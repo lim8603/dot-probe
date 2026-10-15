@@ -19,7 +19,7 @@
 //! list (`equipments.ports`), each referencing it through `equipment_port_id`
 //! (`reconcile_unit_ports`); the placement decides only the contact node and
 //! the port's `enabled` override. Label, level, communication ID, direction,
-//! offset and protocol are stripped on save and filled from the unit on read,
+//! contact offset and protocol are stripped on save and filled from the unit on read,
 //! the same rule as a placement's name and type. The contact node is
 //! **optional**: an enabled port without one is caught by the promotion gate
 //! (`world_ir`). All five collections carry `enabled` (design value, default
@@ -63,19 +63,21 @@ pub struct Overlay {
     ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints?, service_point?,
     ///                 enabled? } ],
     ///    "links": [ { id, from, to, speed_limit?, cost?, width?, enabled? } ],
-    ///    "ports": [ { id, equip_id?, equipment_port_id?, node_id?, pose?, workspace?,
-    ///                 label?, level?, comm_id?, direction?, offset?, direct_comm?,
+    ///    "ports": [ { id, equip_id?, equipment_port_id?, node_id?, workspace?,
+    ///                 label?, level?, comm_id?, direction?, contact_offset?, direct_comm?,
     ///                 enabled?, equipment_enabled? } ],
     ///    "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
     ///                      enabled? } ] }`
     ///
     /// Coordinates are site metres and `theta` is radians; a link's `speed_limit` is
-    /// m/s and `width` metres; a port's `offset` is mm from the equipment's origin.
+    /// m/s and `width` metres; a port's `contact_offset` is mm from its contact node.
+    /// A port has no position of its own: it sits at its contact node (ADR-094), and a
+    /// `pose` or retired `offset` sent on a port is dropped on save.
     /// Node, link, port and equipment shapes follow `probe_world::entity`. A link goes
     /// one way, `from` -> `to` (ADR-072). Unknown top-level keys are kept.
     ///
     /// A port with `equipment_port_id` references a port of the placed unit: `label`,
-    /// `level`, `comm_id`, `direction`, `offset` and `direct_comm` are **filled from
+    /// `level`, `comm_id`, `direction`, `contact_offset` and `direct_comm` are **filled from
     /// the unit on read** and stripped on save (ADR-066, ADR-063). Without it the port
     /// is physical only and carries its own values. A placement writes only the
     /// contact node and `enabled`.
@@ -717,11 +719,6 @@ fn validate_ports(
             return Err(ApiError::Validation(format!("{ctx}.level must be integer")));
         }
 
-        // The port's own pose is optional; without one, the contact node's position stands in.
-        if p.contains_key("pose") {
-            validate_pose(p, "pose", &ctx)?;
-        }
-
         // A direction, when present, is one of In / Out / Both; absent reads as Both
         // (`probe_world::PortDirection`). Typos are refused at save. A referenced port
         // has its direction stripped on save (the unit carries it), so this check
@@ -914,12 +911,11 @@ pub(crate) fn equipment_refs(data: &Value) -> Vec<Uuid> {
 ///
 /// A placement writes only two things on a referenced port: the contact node
 /// (`node_id`) and `enabled`.
-const DERIVED_PORT_KEYS: [&str; 8] = [
+const DERIVED_PORT_KEYS: [&str; 7] = [
     "label",
     "level",
     "comm_id",
     "direction",
-    "offset",
     "contact_offset",
     "direct_comm",
     "equipment_enabled",
@@ -928,7 +924,7 @@ const DERIVED_PORT_KEYS: [&str; 8] = [
 /// Before saving: a placement that references a unit keeps only its reference,
 /// pose and placement attributes. An overlay that copied the name and type would
 /// keep them after the master data changed (ADR-062). A unit port reference is
-/// the same: label, level, communication ID, direction, offset and protocol are
+/// the same: label, level, communication ID, direction, contact offset and protocol are
 /// facts of the unit (ADR-066, ADR-063). **`enabled` is the exception**: it is
 /// the placement's own value and is saved, and only the unit's
 /// `equipment_enabled` is stripped.
@@ -936,7 +932,8 @@ const DERIVED_PORT_KEYS: [&str; 8] = [
 /// The protocol is stripped from **every** port: a physical-only port that
 /// references no unit has no place to carry one (the unit's port owns it), and a
 /// legacy placement's `direct_comm` goes too, so nothing an older editor sends
-/// survives in the stored copy.
+/// survives in the stored copy. So do a port's `pose` and retired `offset`: a
+/// port sits at its contact node, at its offset from that node (ADR-094).
 fn strip_derived(data: &mut Value) {
     if let Some(items) = data.get_mut("equipments").and_then(Value::as_array_mut) {
         for item in items.iter_mut() {
@@ -956,6 +953,8 @@ fn strip_derived(data: &mut Value) {
             let Some(obj) = item.as_object_mut() else {
                 continue;
             };
+            obj.remove("pose");
+            obj.remove("offset");
             if obj
                 .get("equipment_port_id")
                 .and_then(Value::as_str)
@@ -1013,8 +1012,8 @@ fn unit_placements(data: &Value) -> Vec<(String, Uuid)> {
 /// ADR-066.
 ///
 /// - A row pointing at unit port P (`equip_id` = the placement,
-///   `equipment_port_id` = P) stays as it is (contact node, direction and pose
-///   are what a person set). Otherwise a new row `{placement}-{P}` stands up
+///   `equipment_port_id` = P) stays as it is (its contact node and enabled
+///   override are what a person set). Otherwise a new row `{placement}-{P}` stands up
 ///   without a contact node (the tray). A physical port already named
 ///   `{placement}-{P}` by the older naming rule is **adopted** as the reference,
 ///   so a contact assigned by hand is not lost.
@@ -1185,7 +1184,7 @@ struct EquipmentFacts {
 /// specifications live on the type and are not carried. A placement whose unit
 /// was deleted stays but is not filled (deleting a placed unit is refused with
 /// 409, so the normal path never produces one). Unit port references get their
-/// label, level, communication ID, direction, offset, protocol and
+/// label, level, communication ID, direction, contact offset, protocol and
 /// `equipment_enabled` from the unit, and rows pointing at a port the unit no
 /// longer has are dropped.
 ///
@@ -1296,9 +1295,6 @@ fn apply_unit_ports(data: &mut Value, units: &[UnitPorts]) {
             }
             if let Some(direction) = &fact.direction {
                 obj.insert("direction".into(), json!(direction));
-            }
-            if let Some(offset) = &fact.offset {
-                obj.insert("offset".into(), json!(offset));
             }
             if let Some(offset) = &fact.contact_offset {
                 obj.insert("contact_offset".into(), json!(offset));

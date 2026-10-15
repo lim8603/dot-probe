@@ -630,7 +630,6 @@ export interface components {
              *     single-level unit. Same meaning as `probe_world::Port::level`.
              */
             level?: number | null;
-            offset?: null | components["schemas"]["PortOffset"];
         };
         EquipmentType: {
             /** Format: date-time */
@@ -1191,19 +1190,21 @@ export interface components {
              *        "nodes": [ { id, label?, position: { x, y, theta }, constraints?, service_point?,
              *                     enabled? } ],
              *        "links": [ { id, from, to, speed_limit?, cost?, width?, enabled? } ],
-             *        "ports": [ { id, equip_id?, equipment_port_id?, node_id?, pose?, workspace?,
-             *                     label?, level?, comm_id?, direction?, offset?, direct_comm?,
+             *        "ports": [ { id, equip_id?, equipment_port_id?, node_id?, workspace?,
+             *                     label?, level?, comm_id?, direction?, contact_offset?, direct_comm?,
              *                     enabled?, equipment_enabled? } ],
              *        "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
              *                          enabled? } ] }`
              *
              *     Coordinates are site metres and `theta` is radians; a link's `speed_limit` is
-             *     m/s and `width` metres; a port's `offset` is mm from the equipment's origin.
+             *     m/s and `width` metres; a port's `contact_offset` is mm from its contact node.
+             *     A port has no position of its own: it sits at its contact node (ADR-094), and a
+             *     `pose` or retired `offset` sent on a port is dropped on save.
              *     Node, link, port and equipment shapes follow `probe_world::entity`. A link goes
              *     one way, `from` -> `to` (ADR-072). Unknown top-level keys are kept.
              *
              *     A port with `equipment_port_id` references a port of the placed unit: `label`,
-             *     `level`, `comm_id`, `direction`, `offset` and `direct_comm` are **filled from
+             *     `level`, `comm_id`, `direction`, `contact_offset` and `direct_comm` are **filled from
              *     the unit on read** and stripped on save (ADR-066, ADR-063). Without it the port
              *     is physical only and carries its own values. A placement writes only the
              *     contact node and `enabled`.
@@ -1350,21 +1351,6 @@ export interface components {
             updated_at: string;
             /** Format: int32 */
             usage_count: number;
-        };
-        /**
-         * @description Where a port sits on its equipment, in mm from the equipment's origin — the
-         *     same shape the World IR carries (`probe_world::PortOffset`).
-         */
-        PortOffset: {
-            /** Format: int32 */
-            x: number;
-            /** Format: int32 */
-            y: number;
-            /**
-             * Format: int32
-             * @description Height above the equipment's base. `0` is the base, not "unknown".
-             */
-            z: number;
         };
         /**
          * @description A port's protocol reference — the same shape the World IR carries

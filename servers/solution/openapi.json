@@ -1150,17 +1150,6 @@
             ],
             "format": "int32",
             "description": "Stack order of a multi-level rack (0-based, low to high); absent on a\nsingle-level unit. Same meaning as `probe_world::Port::level`."
-          },
-          "offset": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/PortOffset",
-                "description": "Where this port sits on the equipment, from the equipment's own origin in\n**mm** (ADR-066) — the same machine put on another drawing has its doors\nin the same places. Absent = never measured.\n\nMeasured with the equipment at 0 rad; a placement at another angle turns\n`x` and `y` with it, and `z` is the height above the equipment's base.\n⚠ Not the overlay port's `pose`, which is a position on the site plane in\nmetres and the way the port faces.\n\nRetired by [`contact_offset`](Self::contact_offset) (ADR-094): it read the\ncontact node as the node in front of the equipment. Kept, unedited, for\nthe docking goal robots use until they read the dock from the layout."
-              }
-            ]
           }
         }
       },
@@ -2346,7 +2335,7 @@
         ],
         "properties": {
           "data": {
-            "description": "The overlay document:\n\n`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...], enabled? } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints?, service_point?,\n                enabled? } ],\n   \"links\": [ { id, from, to, speed_limit?, cost?, width?, enabled? } ],\n   \"ports\": [ { id, equip_id?, equipment_port_id?, node_id?, pose?, workspace?,\n                label?, level?, comm_id?, direction?, offset?, direct_comm?,\n                enabled?, equipment_enabled? } ],\n   \"equipments\": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,\n                     enabled? } ] }`\n\nCoordinates are site metres and `theta` is radians; a link's `speed_limit` is\nm/s and `width` metres; a port's `offset` is mm from the equipment's origin.\nNode, link, port and equipment shapes follow `probe_world::entity`. A link goes\none way, `from` -> `to` (ADR-072). Unknown top-level keys are kept.\n\nA port with `equipment_port_id` references a port of the placed unit: `label`,\n`level`, `comm_id`, `direction`, `offset` and `direct_comm` are **filled from\nthe unit on read** and stripped on save (ADR-066, ADR-063). Without it the port\nis physical only and carries its own values. A placement writes only the\ncontact node and `enabled`.\n\nA port's `enabled` has two layers: `enabled` is **this placement's override**\n(stored, applies only when present) and `equipment_enabled` is the unit's\ndesign value, a **read-only derived** field. The effective value is the\noverride, else the design value, else true. The other four collections'\n`enabled` is the design value (absent = true).\n\nAn equipment placement with `equipment_id` references a master-data unit\n(ADR-062): `label`, `equipment_type`, `properties`, `type_name`,\n`manufacturer_id` and `type_is_system` are filled on read and stripped on\nsave. Without it the placement is a legacy one that carries its own\n`equipment_type` string.\n\n`direct_comm` is the protocol reference the **port** carries (read-only on a\nplacement): on read it gains `protocol_name`, `protocol_medium`,\n`protocol_version`, `protocol_stage_count` and `protocol_is_system`, which are\nstripped on save."
+            "description": "The overlay document:\n\n`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...], enabled? } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints?, service_point?,\n                enabled? } ],\n   \"links\": [ { id, from, to, speed_limit?, cost?, width?, enabled? } ],\n   \"ports\": [ { id, equip_id?, equipment_port_id?, node_id?, workspace?,\n                label?, level?, comm_id?, direction?, contact_offset?, direct_comm?,\n                enabled?, equipment_enabled? } ],\n   \"equipments\": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,\n                     enabled? } ] }`\n\nCoordinates are site metres and `theta` is radians; a link's `speed_limit` is\nm/s and `width` metres; a port's `contact_offset` is mm from its contact node.\nA port has no position of its own: it sits at its contact node (ADR-094), and a\n`pose` or retired `offset` sent on a port is dropped on save.\nNode, link, port and equipment shapes follow `probe_world::entity`. A link goes\none way, `from` -> `to` (ADR-072). Unknown top-level keys are kept.\n\nA port with `equipment_port_id` references a port of the placed unit: `label`,\n`level`, `comm_id`, `direction`, `contact_offset` and `direct_comm` are **filled from\nthe unit on read** and stripped on save (ADR-066, ADR-063). Without it the port\nis physical only and carries its own values. A placement writes only the\ncontact node and `enabled`.\n\nA port's `enabled` has two layers: `enabled` is **this placement's override**\n(stored, applies only when present) and `equipment_enabled` is the unit's\ndesign value, a **read-only derived** field. The effective value is the\noverride, else the design value, else true. The other four collections'\n`enabled` is the design value (absent = true).\n\nAn equipment placement with `equipment_id` references a master-data unit\n(ADR-062): `label`, `equipment_type`, `properties`, `type_name`,\n`manufacturer_id` and `type_is_system` are filled on read and stripped on\nsave. Without it the placement is a legacy one that carries its own\n`equipment_type` string.\n\n`direct_comm` is the protocol reference the **port** carries (read-only on a\nplacement): on read it gains `protocol_name`, `protocol_medium`,\n`protocol_version`, `protocol_stage_count` and `protocol_is_system`, which are\nstripped on save."
           },
           "solution_id": {
             "type": "string",
@@ -2611,30 +2600,6 @@
           "usage_count": {
             "type": "integer",
             "format": "int32"
-          }
-        }
-      },
-      "PortOffset": {
-        "type": "object",
-        "description": "Where a port sits on its equipment, in mm from the equipment's origin — the\nsame shape the World IR carries (`probe_world::PortOffset`).",
-        "required": [
-          "x",
-          "y",
-          "z"
-        ],
-        "properties": {
-          "x": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "y": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "z": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Height above the equipment's base. `0` is the base, not \"unknown\"."
           }
         }
       },

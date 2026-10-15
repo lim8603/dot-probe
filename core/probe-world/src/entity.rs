@@ -135,14 +135,6 @@ pub struct Port {
     /// rack, and inventing a number here would be a measurement we never took.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<i32>,
-    /// Where the port is and which way it faces, on the site plane in metres and
-    /// radians. `theta` points from the port toward the side robots come in from;
-    /// a robot works out its docking pose from it and its own transfer side. For a
-    /// port with an [`offset`](Self::offset) the position follows from the offset
-    /// and its placement, and only `theta` is the port's own. Absent = the port
-    /// cannot be docked at: work there waits. See ADR-089.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pose: Option<Pose>,
     /// Which way payloads move through this port: `In` receives, `Out`
     /// dispenses, `Both` (default) does either. A port authored before this
     /// field existed round-trips as `Both`.
@@ -172,12 +164,6 @@ pub struct Port {
     /// the editor flags, not a value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comm_id: Option<String>,
-    /// Retired: where this port sits from its equipment's origin, which read the
-    /// contact node as the node in front of the equipment. Kept only for the
-    /// docking goal robots use until they read the dock from the layout. See
-    /// [`contact_offset`](Self::contact_offset) and ADR-094.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offset: Option<PortOffset>,
     /// Where this port sits from its contact node (ADR-094). A fact of the unit
     /// and its dock, so it follows the unit into every layout; absent = never
     /// measured.
@@ -206,28 +192,6 @@ pub struct ContactOffset {
     pub y: i32,
     /// Height of the load surface above the contact node's floor. `0` is the
     /// floor, not "unknown".
-    pub z: i32,
-}
-
-/// Retired: where a port sits on its equipment, measured from the equipment's
-/// own origin (ADR-066), which ADR-094 replaced with [`ContactOffset`].
-///
-/// `x` and `y` are measured with the equipment standing at 0 rad, so they read
-/// straight off a drawing of it; a placement at another angle turns them with
-/// it, and the port lands at the placement's position plus the turned offset.
-/// `z` is the port's height above the equipment's base, where the transfer
-/// device meets it, and does not turn.
-///
-/// **Not [`Port::pose`].** That is a position on the site plane in metres; this
-/// is a fact of the machine in **millimetres**: the same stocker put on another
-/// drawing has its doors in the same places. Millimetres are integers because
-/// that is the precision a site drawing carries; a tenth of a millimetre here
-/// would be a measurement nobody took.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct PortOffset {
-    pub x: i32,
-    pub y: i32,
-    /// Height above the equipment's base. `0` is not "unknown" — it is the base.
     pub z: i32,
 }
 
@@ -650,16 +614,10 @@ mod tests {
             label: None,
             node_id: "N-100".into(),
             level: Some(1),
-            pose: Some(Pose::new(5.0, 5.0, 0.0)),
             direction: PortDirection::In,
             equip_id: Some("E-RACK-1".into()),
             direct_comm: None,
             comm_id: Some("STK02-A".into()),
-            offset: Some(PortOffset {
-                x: 250,
-                y: 0,
-                z: 1200,
-            }),
             workspace: Some(Polygon::new(vec![
                 [4.0, 4.0],
                 [6.0, 4.0],
@@ -681,7 +639,6 @@ mod tests {
         assert_eq!(parsed.direction, PortDirection::In);
         assert_eq!(parsed.equip_id.as_deref(), Some("E-RACK-1"));
         assert_eq!(parsed.comm_id.as_deref(), Some("STK02-A"));
-        assert_eq!(parsed.offset.map(|o| (o.x, o.z)), Some((250, 1200)));
         assert_eq!(parsed.contact_offset.map(|o| (o.y, o.z)), Some((-40, 1250)));
         assert!(parsed.workspace.is_some());
     }
@@ -694,7 +651,6 @@ mod tests {
         let port: Port = serde_json::from_str(json).unwrap();
         assert_eq!(port.node_id, "N-100");
         assert!(port.level.is_none());
-        assert!(port.pose.is_none());
         // No side declared means either way, not unknown — and it stays absent
         // from the wire so untouched ports don't grow a field.
         assert_eq!(port.direction, PortDirection::Both);
@@ -713,7 +669,7 @@ mod tests {
     /// the site alone can supply, so silently defaulting it would invent a place.
     #[test]
     fn port_requires_node() {
-        let json = r#"{"id":"P-1","pose":{"x":0,"y":0,"theta":0}}"#;
+        let json = r#"{"id":"P-1","level":1}"#;
         assert!(serde_json::from_str::<Port>(json).is_err());
     }
 

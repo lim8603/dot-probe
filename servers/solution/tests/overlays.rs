@@ -322,7 +322,8 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
         ],
         "ports": [
             { "id": "p1", "label": "dock", "node_id": "n1",
-              "pose": { "x": 5.0, "y": 5.0, "theta": 2.5 } },
+              "pose": { "x": 5.0, "y": 5.0, "theta": 2.5 },
+              "offset": { "x": 250, "y": 0, "z": 1200 } },
             { "id": "p1-2f", "label": "dock level 2", "node_id": "n1", "level": 2 }
         ],
         "equipments": [
@@ -336,7 +337,11 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
     let (_, body, _) = send(&fx.app, "GET", &uri, None, None).await;
     assert_eq!(body["data"]["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(body["data"]["links"][0]["to"], "n2");
-    assert_eq!(body["data"]["ports"][0]["pose"]["theta"], 2.5);
+    assert!(
+        body["data"]["ports"][0].get("pose").is_none()
+            && body["data"]["ports"][0].get("offset").is_none(),
+        "a port sits at its contact node; a pose or retired offset sent is dropped"
+    );
     assert_eq!(
         body["data"]["ports"][1]["node_id"], "n1",
         "two ports sharing one node is the normal shape of a multi-level rack"
@@ -1080,30 +1085,31 @@ async fn unit_ports_follow_the_placement() {
     assert!(ports[0].get("direction").is_none(), "{}", ports[0]);
     assert!(ports[0].get("label").is_none(), "{}", ports[0]);
 
-    // Give the unit a direction and an offset: the placement reads both.
+    // Give the unit a direction and a contact offset: the placement reads both.
     let (status, edited, _) = send(
         &fx.app,
         "PUT",
         &unit_uri,
         Some(unit_body(json!([
-            { "id": "A1", "direction": "In", "offset": { "x": 250, "y": 0, "z": 1200 } }
+            { "id": "A1", "direction": "In", "contact_offset": { "x": 250, "y": 0, "z": 1200 } }
         ]))),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {edited}");
     assert_eq!(edited["ports"][0]["direction"], "In");
-    assert_eq!(edited["ports"][0]["offset"]["z"], 1200);
+    assert_eq!(edited["ports"][0]["contact_offset"]["z"], 1200);
     let (status, body, _) = send(&fx.app, "GET", &uri, None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["data"]["ports"][0]["direction"], "In");
     assert_eq!(
-        body["data"]["ports"][0]["offset"],
+        body["data"]["ports"][0]["contact_offset"],
         json!({ "x": 250, "y": 0, "z": 1200 })
     );
     let stored = overlay_data().await;
     assert!(
-        stored["ports"][0].get("direction").is_none() && stored["ports"][0].get("offset").is_none(),
+        stored["ports"][0].get("direction").is_none()
+            && stored["ports"][0].get("contact_offset").is_none(),
         "what a port is belongs to the unit: {}",
         stored["ports"][0]
     );

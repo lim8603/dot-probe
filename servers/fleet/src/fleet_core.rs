@@ -129,8 +129,8 @@ pub struct MissingProtocol {
 
 /// Why a task at an equipment port cannot go out.
 ///
-/// A port without a pose is not one of them: the dock is the layout's entry
-/// link, which the promotion gate checks. See ADR-094.
+/// The dock itself is not one of them: it is the layout's entry link, which the
+/// promotion gate checks. See ADR-094.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unworkable {
     /// The port has the robot run a protocol the world carries no body for.
@@ -343,10 +343,7 @@ impl WorldContext {
     /// address. The way into the dock is the layout's entry link, not part of this
     /// block. See ADR-085 and ADR-094.
     ///
-    /// A port that still has a pose also gets the retired docking goal, for a
-    /// robot that docks by it: its pose's facing, at the place its offset puts it
-    /// on the placement (measured with the equipment at 0, turned with the
-    /// placement), or at the pose's position without an offset. `Ok(None)` when
+    /// `Ok(None)` when
     /// `place` is not a port of an equipment placement: a node, or a floor spot
     /// where there is no equipment to work.
     ///
@@ -9597,12 +9594,10 @@ mod tests {
             label: None,
             node_id: "N1".to_string(),
             level: None,
-            pose: None,
             direction: probe_world::PortDirection::default(),
             equip_id: Some("EQ1".to_string()),
             direct_comm: None,
             comm_id: None,
-            offset: None,
             workspace: None,
             contact_offset: None,
         };
@@ -9625,12 +9620,10 @@ mod tests {
             label: None,
             node_id: "N1".to_string(),
             level: None,
-            pose: None,
             direction: probe_world::PortDirection::default(),
             equip_id: None,
             direct_comm: None,
             comm_id: None,
-            offset: None,
             workspace: None,
             contact_offset: None,
         };
@@ -12869,12 +12862,10 @@ mod tests {
             label: Some(label.to_string()),
             node_id: "B".to_string(),
             level: None,
-            pose: None,
             direction: probe_world::PortDirection::default(),
             equip_id: None,
             direct_comm: None,
             comm_id: None,
-            offset: None,
             workspace: None,
             contact_offset: None,
         }
@@ -13046,7 +13037,6 @@ mod tests {
         use probe_host_interface::HostStepKind::Pick;
         let mut port = labelled_port("P-RACK", "Rack A");
         port.equip_id = Some("EQ-1".to_owned());
-        port.pose = Some(Pose::new(21.0, 0.0, std::f64::consts::PI));
         let mut core = core_with_ports(&[port]);
         steps_order(&mut core, "MES-PB", vec![(Pick, "P-RACK")]);
 
@@ -13091,12 +13081,11 @@ mod tests {
         PinnedProtocol::new(id.to_owned(), 3, "RF".to_owned(), false, body)
     }
 
-    /// Port `P-RACK` a metre past node B, facing back at it, level 2 of
+    /// Port `P-RACK` on contact node B, level 2 of
     /// placement `EQ-1`, running protocol `p-1` with its second stage set to
     /// 240 s, run by `executor`.
     fn equipment_port(executor: ProtocolExecutor) -> probe_world::Port {
         let mut port = labelled_port("P-RACK", "Rack A");
-        port.pose = Some(Pose::new(21.0, 0.0, std::f64::consts::PI));
         port.equip_id = Some("EQ-1".to_owned());
         port.level = Some(2);
         port.comm_id = Some("RF-7".to_owned());
