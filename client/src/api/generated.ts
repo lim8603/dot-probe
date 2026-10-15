@@ -1444,7 +1444,7 @@ export interface components {
             id: string;
             /** @description Seeded standard template: read-only, clone-only. */
             is_system: boolean;
-            /** @description `IR` | `RF`. */
+            /** @description One of [`MEDIA`]. */
             medium: string;
             name: string;
             /**

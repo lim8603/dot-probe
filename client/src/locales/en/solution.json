@@ -638,7 +638,10 @@
       "badge": "Standard template"
     },
     "medium": {
-      "all": "All media"
+      "all": "All media",
+      "IR": "IR",
+      "RF": "RF",
+      "NONE": "No signal"
     },
     "direction": {
       "both": "Both ways",

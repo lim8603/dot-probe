@@ -206,6 +206,9 @@
           "y": 30,
           "theta": 0
         },
+        "direct_comm": {
+          "protocol_id": "std-signal-less-transfer"
+        },
         "equip_id": "EQ-RACK-N",
         "contact_offset": {
           "x": 400,
@@ -223,6 +226,9 @@
           "y": 30,
           "theta": 0
         },
+        "direct_comm": {
+          "protocol_id": "std-signal-less-transfer"
+        },
         "equip_id": "EQ-RACK-N",
         "contact_offset": {
           "x": 400,
@@ -239,6 +245,9 @@
           "x": 12.1,
           "y": 10,
           "theta": 0
+        },
+        "direct_comm": {
+          "protocol_id": "std-signal-less-transfer"
         },
         "equip_id": "EQ-RACK-S",
         "contact_offset": {
@@ -649,5 +658,22 @@
         }
       }
     ]
-  }
+  },
+  "protocols": [
+    {
+      "id": "std-signal-less-transfer",
+      "version": 1,
+      "medium": "NONE",
+      "body": {
+        "signals": { "robot_to_equipment": [], "equipment_to_robot": [] },
+        "stages": [
+          { "name": "로봇 도킹", "expect": [], "output": [], "timeout_s": 300, "action": "dock" },
+          { "name": "로봇 이재", "expect": [], "output": [], "timeout_s": 60, "action": "transfer" },
+          { "name": "로봇 이재 완료", "expect": [], "output": [], "timeout_s": 60, "action": "transfer_done" },
+          { "name": "로봇 언도킹", "expect": [], "output": [], "timeout_s": 300, "action": "undock" }
+        ]
+      },
+      "digest": "27e797e03fefca57947e5b8b6446eddbfec62f518dc29b77a5816cc4f74ea12d"
+    }
+  ]
 }

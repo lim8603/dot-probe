@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { type components } from '../../api/types';
 import { type PortProtocol, pickProtocol, stageTimeouts, withStageTimeouts } from './equipmentPortList';
+import { type ProtocolMedium } from '../../features/master/useProtocols';
 import { fs } from '../../theme/tokens';
 import { unitAdornment } from './withUnit';
 
@@ -48,7 +49,7 @@ export default function PortProtocolField({
   };
 
   const tail = (p: Protocol) =>
-    t('port.protocolTail', { medium: p.medium, version: p.version, count: p.body.stages.length });
+    t('port.protocolTail', { medium: t(`protocols.medium.${p.medium as ProtocolMedium}`), version: p.version, count: p.body.stages.length });
 
   return (
     <Stack spacing={0.75} sx={{ flex: 1, minWidth: 220 }} data-testid="port-protocol">

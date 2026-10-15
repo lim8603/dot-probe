@@ -2810,7 +2810,7 @@
           },
           "medium": {
             "type": "string",
-            "description": "`IR` | `RF`."
+            "description": "One of [`MEDIA`]."
           },
           "name": {
             "type": "string"

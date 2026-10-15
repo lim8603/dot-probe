@@ -95,7 +95,8 @@ pub mod capability {
         CHARGE_CONTACTOR,
     ];
 
-    /// The PIO capability a protocol's medium (`IR` or `RF`) asks of a robot.
+    /// The PIO capability a protocol's medium (`IR` or `RF`) asks of a robot;
+    /// `None` for a medium that needs no PIO module, such as `NONE`.
     #[must_use]
     pub fn pio_for_medium(medium: &str) -> Option<&'static str> {
         match medium {
@@ -611,6 +612,7 @@ mod tests {
         assert_eq!(capability::pio_for_medium("RF"), Some(capability::PIO_RF));
         assert_eq!(capability::pio_for_medium("IR"), Some(capability::PIO_IR));
         assert_eq!(capability::pio_for_medium("rf"), None);
+        assert_eq!(capability::pio_for_medium("NONE"), None);
         for id in [capability::PIO_RF, capability::PIO_IR] {
             let def = capability::definition(id).unwrap();
             assert_eq!(def.grain, Grain::Ability);

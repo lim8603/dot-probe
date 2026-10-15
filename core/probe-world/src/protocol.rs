@@ -286,7 +286,8 @@ pub struct PinnedProtocol {
     /// `protocols.id` of the Solution master data, as ports reference it.
     pub id: String,
     pub version: u32,
-    /// `IR` or `RF`: the PIO module the robot talks through.
+    /// `IR` or `RF`: the PIO module the robot talks through. `NONE`: the
+    /// equipment trades no signals, and the body maps none. See ADR-085.
     pub medium: String,
     /// Signals are asserted by a low line.
     #[serde(default)]

@@ -638,7 +638,10 @@
       "badge": "표준 템플릿"
     },
     "medium": {
-      "all": "매체 전체"
+      "all": "매체 전체",
+      "IR": "IR",
+      "RF": "RF",
+      "NONE": "신호 없음"
     },
     "direction": {
       "both": "양방향",
