@@ -423,13 +423,10 @@ pub fn judge_handshake(
         (_, Some(HandshakeCause::PlaceOccupied), _) if !pick => {
             (PayloadJudgement::Present, PayloadPlace::OnRobot { robot })
         }
-        (_, Some(HandshakeCause::PayloadAbsent), _) if pick => {
+        (_, Some(HandshakeCause::PayloadAbsent), _) | (_, _, PayloadHolder::Equipment) if pick => {
             (PayloadJudgement::Absent, PayloadPlace::Origin { target })
         }
         (_, _, PayloadHolder::Unknown) => (PayloadJudgement::Unknown, PayloadPlace::Unknown),
-        (_, _, PayloadHolder::Equipment) if pick => {
-            (PayloadJudgement::Absent, PayloadPlace::Origin { target })
-        }
         (_, _, PayloadHolder::Equipment) => (
             PayloadJudgement::Absent,
             PayloadPlace::Destination { target },
