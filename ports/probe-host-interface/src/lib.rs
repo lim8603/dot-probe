@@ -504,6 +504,8 @@ pub enum HostHandshakeCause {
     RobotAction,
     /// The equipment asked to move the payload the other way than the order.
     DirectionMismatch,
+    /// The robot's lift stood short of the height to work the port at.
+    LiftHeight,
 }
 
 /// The equipment handshake an order ended on: which port, where the handshake

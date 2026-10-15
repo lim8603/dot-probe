@@ -1031,6 +1031,29 @@ fn a_failure_while_docking_halts_with_the_lines_held_when_the_way_back_fails() {
     assert!(halted.peer.is_some());
 }
 
+/// A lift short of its height stops the robot where it stands: no drive back out,
+/// the lines held as they were inside the equipment, and the failure names the lift.
+#[test]
+fn a_lift_short_of_its_height_halts_where_it_stands() {
+    let (mut ex, mut input, out, mut events) = dock_started(receive_plan(1));
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(
+        out.drive,
+        Progress::Failed(ActionFailure::LiftHeight),
+    ));
+    let halted = ex.step(&input, &mut events);
+    assert!(ex.is_over(), "no retry");
+    assert!(
+        halted.drive.is_none_or(|d| d.kind != DriveTo::EntryNode),
+        "no drive back out"
+    );
+    assert_eq!(halted.lines, VALID | TR_REQ);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::Finished(Err(f)) if f.cause == Cause::LiftHeight
+    )));
+}
+
 /// Fails a docking outside its tolerance with the robot's sensor at `own_load`,
 /// backs out to read `back_load`, then shows the equipment's `after` bits; returns
 /// whether the executor started again.

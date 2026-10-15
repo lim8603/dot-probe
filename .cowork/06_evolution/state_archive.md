@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #303 | 2026-10-14 | TASK-221 S6(데모 랙 = 설비 도크 `48af31ad`) · S3b(출생 신고 `drive` + 관제 도크 가드 `c1a36513`) · 높이 미도달 = Critical 알람 + 그 자리 멈춤(`3ba7d9b6` · ADR-094 D5 정정) · Pulse merge `5a891058`(도킹 재작성 · 포크 이재) · 리뷰 001 처리 · **도메인 원칙 P16 무언정지** · REQ-069 | §#303 하베스트 이관분 | session_2026-10-14_004.md |
 | #301 | 2026-10-14 | **ADR-094 Accepted · ADR-089 Superseded**(도킹 = 도크 안으로 들어가는 경로망 경로) · TASK-221 S0 – S5(계약 · 관제 · 승격 검사 `dock_shape` · `contact_offset` · 편집기) · Pulse merge `1a4c6cac`(부팅 식별 v3) · ADR-091 정정 · REQ-068(REQ-067 갈음) · 디자인 요청 39 | §#301 하베스트 이관분 | session_2026-10-14_002.md |
 | #298 | 2026-10-13 | 간헐 실패 둘 = 시험 경합(관제 `ledger_restart` = 정상 보류 판정 · `5258fe30` / Solution `pool` = 부하 아래 새 백엔드 첫 문장 멈춤 · `9442666e`) · 리뷰 2026-10-13 001(실결함 4 · 시뮬레이터 셋 고침 `ba990d5d`) · 002(실결함 3 · Pulse 몫) · **TASK-210 S1 Done**(WSL 1 – 300 대 · 두 대 주행 주기 초과 0) · 메모리 26 → 23 | §#298 하베스트 이관분 | session_2026-10-13_003.md |
 | #296 | 2026-10-13 | **TASK-210 S0 승인 · S1 ◐**(ADR-070 Am.5 · `servers/robot-sim` · `robot-sim-serve` · 명단 · 개발 스택 두 대 · 두 칸 시드 · 두 로봇 주문 드릴) · 리뷰 002 처리 · Pulse merge 셋(리뷰 고침 `eeff2bbe` · S2d `a5a0649b` · S2e `25f5373f`) · REQ-065 · 066 · **TASK-220 신설**(규모별 리허설 현장) · `ledger_restart` 간헐 실패 발견 | §#296 하베스트 이관분 | session_2026-10-13_001.md |
@@ -6138,6 +6139,38 @@ my_state.md 참조 세션 로그 #291 줄: - [session_2026-10-12_001.md](session
 ### 다음 시작점 — #293
 
 **▶ 다음 (#293 마감 · 2026-10-12)** — ~~① TASK-209 S1 – S4~~ ✅(#293 · S6 남음) → ② **TASK-210 S0 – S1**(설계 + 가상 로봇 2 대 tracer · S0 에 접속 주소 계약 · 착수 때 이월 B6 · B45 · B50 · B64 트리거 도래) ③ TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 – S3(마이그레이션 = **0103**) → **TASK-218 · 219 S0 함께** ④ **TASK-214 A1 · A2**(TASK-211 S3 전) ⑤ TASK-212 S1 → **TASK-215** → TASK-210 S3. 메인 몫 끼움 = **TASK-206 S1c**(에이전트 종료 코드 75 · ADR-048 Am.9) · TASK-209 S6(해제 증거 칸 · 만료 · 분류 칸 — Pulse 와 함께). **Pulse** = merge 끝 알림 전달(#293 채팅) → 새 브랜치 **TASK-207 S2d**(충전 한 번 기록 · 스키마 v2 · 따로 리뷰) → **S2e**(부품 작동 횟수). **리뷰** = REQ-064 회신 대기(S1b · REQ-063 고침 · S2a – c · TASK-209). **게이트** = WSL 전체 + Windows 서버 게이트 · 동시에 돌리지 않는다 · WSL `target/` 은 #293 에 지움(다음 바퀴 처음부터 빌드) · CI = 11/1 정기(macOS 에서 `probe-net` · Pulse `host_clock` 처음 — `Cargo.lock` 한 줄). 〔#291 판 = session_2026-10-12_001.md §마감〕
+
+## #303 하베스트 이관분
+
+> project_state.md 에서 최근 3 세션 밖으로 밀린 원문(#303 마감 · 2026-10-14).
+
+### 핵심 필드 「상태」
+
+| 상태 | **Green — #301(2026-10-14)**: **ADR-094 Accepted · ADR-089 Superseded**(접점 = 도크 안의 마지막 노드 · 진입 링크 · 접점 기준 오프셋 — Master 정의 · Pulse #300) · TASK-221 S0 – S5(`f4e498ba` · `5d775716` · `8ae4517b` · `f31b4ac3` · `c309a4c9` · `50d63ddd`) · Pulse merge `1a4c6cac`(부팅 식별 v3) · WSL 전체 게이트 초록 `f31b4ac3` · e2e 156 + 1(고친 뒤 단독 통과) · REQ-068 · 디자인 요청 39 / #298 = [state_archive.md](state_archive.md) §#301 하베스트 이관분 |
+
+### 한 줄 상태
+
+**Build Phase — #301(2026-10-14): ADR-089 를 ADR-094 로 대체했다 — 도킹은 도크 안으로 들어가는 경로망 경로다. 메인 몫 계약 · 관제 · 승격 검사 · 오프셋 · 편집기(TASK-221 S0 – S5)를 끝냈고, Pulse 가 그 위에서 도킹을 다시 만든다. 다음 = 데모 월드의 창고 랙을 설비 도크로(TASK-221 S6).**
+
+### 현재 작업 스트림 #296
+
+- **#296** — 브리핑(리뷰 002 미처리) → 리뷰 002 판정(R1 결함 아님 · R2 – R6 실결함) → Master 「서버 이름 다시 · 이미 정해 놓지 않았나」 → 컨셉 이름 · 디렉터리 규칙 → `robot-sim-serve` · 디렉터리도 → 「로봇 도메인을 그대로 쓰나 · 계열 확장?」(D12) → S0 승인 → Pulse 고침 넷 merge → S1 명단 · 개발 스택 두 대 → 시드 · 드릴(설비 없는 노드에 놓기 = 로봇 거절 → 두 칸 레이아웃) → Pulse S2d · S2e merge → Master 「100 · 200 · 300 대 시드를 제대로」 → TASK-220 · 순서 → 마감. 상세 = session_2026-10-13_001.md.
+
+### 다음 시작점 #301 판
+
+**▶ 다음 (#301 마감 · 2026-10-14)** — ① **TASK-221 S6 데모 월드**(Master #301 「고치는데, 다음 세션에서」): `deploy/examples/demo-world.ir.json` 의 창고 북 랙 1 · 2층 · 남 포트를 설비(랙) + 도크 안 접점(`dock` · `no-rotation`) + 진입 노드 · 진입 · 반대 링크(정밀 · 헤딩 정합) + `contact_offset` 으로 · 링 위 통과 노드에서 떼어 냄 → `run-local-stack.ps1` `DEMO_PATROL` · `servers/fleet/tests/demo_world.rs` · e2e(`fleet-monitor` · `order-simulation` · `simulation-sync` 의 노드 이름) · 승격 검사 `dock_shape` 통과 확인 ② Pulse 회신 대기 = S3b 출생 신고 칸(기구학 · 이재 면) · 높이 미도달의 모양(알람 코드 / 핸드셰이크 원인) · 도킹 재작성 merge → S7 ③ 디자인 요청 39 회신 ④ REQ-068 회신 ⑤ 그 뒤 #298 순서(TASK-220 S0 …). 게이트 = 데모 · e2e 바뀌면 WSL 전체 + e2e. 푸시 = #301 마감에 `[skip ci]` · CI 정기 = 11/1(10 월 잔여 ≈ 146).
+
+### 📨 Pulse 전할 말 #298 → #301 판(원문)
+
+**📨 Pulse 에 전할 말 (#298) — #301 에 대부분 갈음**: ① merge `baacff35` 는 Pulse 가 이미 알고 새 브랜치에서 일함 ② `boot_identity` → Pulse 가 R1 을 고쳐 merge `1a4c6cac` ③ ADR-090 D7 → ADR-094 D12 로 다시 정정 ④ REQ-067 → REQ-068 이 갈음. #301 의 전할 말(ADR-094 승인 · S1 – S5 · 물을 것)은 Master 가 그때그때 전함. Master #301 「메인과 pulse 둘 다 그거 끝내고 전할말 전하자」 = TASK-221 이 끝나면 남은 것을 새로 써서 전한다. 원문 = state_archive §#301 하베스트 이관분.
+
+### AI 핸드오프 메모 #287
+
+- **#287 (2026-10-11)** — 코드 `d8644348` · `3f3a9c5c` · `cb833c37` · `bb3f14ca` · `d9da3fbc` · `472d8cc8` · `538bad03` · 기록 다수 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` 변경 = 새 크레이트 `probe-net` · 외부 의존 추가 없음 · CI = 11/1 정기 · Master 「권고대로」). 게이트 = `538bad03` 두 OS 전체 초록. **남은 위험**: macOS 미검증(`probe-net` · 11/1) · REQ-061 회신 대기 · Pulse 전할 말 미전달(#285 · #287 ⑦ ⑧) · `target/` Windows 60.3 GB · WSL 38 GB(정리 = Master 답).
+
+### my_state.md 참조 세션 로그 #296 줄
+
+- [session_2026-10-13_001.md](session_logs/session_2026-10-13_001.md) (#296) — 리뷰 002 처리 · TASK-210 S0 승인(이름 `robot-sim` · D11 · D12) · S1 명단 · 개발 스택 두 대 · 두 칸 시드 · 두 로봇 주문 드릴 · Pulse merge 셋 · REQ-065 · 066 · TASK-220 신설 · `ledger_restart` 간헐 실패 발견
 
 ## #301 하베스트 이관분
 

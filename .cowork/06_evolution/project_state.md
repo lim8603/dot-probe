@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **최우선 = TASK-221**(#301 · ADR-094 · ADR-089 대체 — S0 – S5 Done · 남음 = S6 데모 월드 랙을 설비 도크로(다음 세션 ① · Master #301) · S3b 배정 전 가림(Pulse 출생 신고 계약 뒤) · S7 은퇴 칸 걷기(Pulse 도킹 재작성 merge 뒤) · Pulse 조각 = 레이아웃 경로 → 도킹 재작성 → 포크 이재) · 그 뒤 = **In Progress = TASK-202 · 203 · 206 · 207 · 209 · 210**(#291 정의) · **Planned = TASK-220** · 순서 = §다음 시작점 · Parked = TASK-197 · 150 |
-| 상태 | **Green — #301(2026-10-14)**: **ADR-094 Accepted · ADR-089 Superseded**(접점 = 도크 안의 마지막 노드 · 진입 링크 · 접점 기준 오프셋 — Master 정의 · Pulse #300) · TASK-221 S0 – S5(`f4e498ba` · `5d775716` · `8ae4517b` · `f31b4ac3` · `c309a4c9` · `50d63ddd`) · Pulse merge `1a4c6cac`(부팅 식별 v3) · WSL 전체 게이트 초록 `f31b4ac3` · e2e 156 + 1(고친 뒤 단독 통과) · REQ-068 · 디자인 요청 39 / #298 = [state_archive.md](state_archive.md) §#301 하베스트 이관분 |
+| 활성 Task | **최우선 = TASK-221**(#303 · ADR-094 — S0 – S6 · S3b · 높이 미도달 계약 Done · Pulse 도킹 재작성 · 포크 이재 merge `5a891058` · 남음 = Pulse 포크 감시 → 알람 + `LiftHeight` · 데모 월드 드릴 · S6 e2e 빈 DB · S7 은퇴 칸 걷기) · 그 뒤 = **In Progress = TASK-202 · 203 · 206 · 207 · 209 · 210**(#291 정의) · **Planned = TASK-220** · 순서 = §다음 시작점 · Parked = TASK-197 · 150 |
+| 상태 | **Green — #303(2026-10-14)**: TASK-221 S6 `48af31ad`(데모 랙 = 설비 도크) · S3b `c1a36513`(출생 신고 `drive` + 관제 도크 가드) · 높이 미도달 `3ba7d9b6`(알람 `LIFT_HEIGHT_NOT_REACHED` Critical + 원인 `LiftHeight` · 그 자리 멈춤 · ADR-094 D5 정정) · Pulse merge `5a891058`(도킹 재작성 · 포크 이재 · 리뷰 R1) · 리뷰 001 처리(R2 · R3 `cd92c943`) · **도메인 원칙 P16 무언정지** · WSL 전체 게이트 셋 초록 · REQ-069 / #301 = [state_archive.md](state_archive.md) §#303 하베스트 이관분 |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-10-14 (#301 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-14_002.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-10-14 (#303 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-14_004.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-10-14_002.md (#301) · session_2026-10-13_003.md (#298) · session_2026-10-13_001.md (#296) · Pulse = session_2026-10-14_001.md (#300 · 같은 날 진행) |
+| 참조 세션 로그 | session_2026-10-14_004.md (#303) · session_2026-10-14_002.md (#301) · session_2026-10-13_003.md (#298) · Pulse = session_2026-10-14_003.md (#302 · 같은 날 진행) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,15 +43,15 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #301(2026-10-14): ADR-089 를 ADR-094 로 대체했다 — 도킹은 도크 안으로 들어가는 경로망 경로다. 메인 몫 계약 · 관제 · 승격 검사 · 오프셋 · 편집기(TASK-221 S0 – S5)를 끝냈고, Pulse 가 그 위에서 도킹을 다시 만든다. 다음 = 데모 월드의 창고 랙을 설비 도크로(TASK-221 S6).**
+**Build Phase — #303(2026-10-14): ADR-094 도킹의 메인 몫(계약 · 관제 · 승격 검사 · 오프셋 · 편집기 · 데모 월드 · 배정 가드)이 끝났고, Pulse 의 도킹 재작성과 포크 이재가 develop 에 들어왔다. 리프트 높이 미도달은 Critical 알람으로 그 자리에 멈추고(Master — 무언정지가 가장 위험하다 · P16), 다음 = Pulse 포크 감시를 그 알람으로 · 데모 월드 드릴.**
 
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#303** — 「이전 세션에 이어서」 + Pulse #302 회신(③ 출생 신고 칸 · ④ 높이 미도달) → S6 데모 랙 = 설비 도크 → 리뷰 001(R2 · R3 고침 · R1 = Pulse) → S3b `drive` + 관제 도크 가드 → Master 되물음(「다른 원인도 알람이 없어?」 · 「원인은 있는데 알람은 없다?」) → **P16 무언정지**(「가장 위험한게 무언정지」 · 의도되지 않은 행위 = 알람 · 처리 = 등급) → 높이 미도달 = Critical · 그 자리 멈춤(「리프트를 도로 내려야 · 하드웨어 검사」) → Pulse merge `5a891058` → 계약 `3ba7d9b6` → 마감. 상세 = session_2026-10-14_004.md.
 - **#301** — 브리핑(📨 #298 먼저) → Master 「ADR 갈아엎어야 하는 일 · 최우선 · 전할 말은 둘 다 끝낸 뒤」 + Pulse #300 요청 넷 → 영향 조사(analyst 셋 · 핵심 원문 대조 · 표준 표 = 허가 뒤 도킹) → Pulse 현장 절차(Master 확정) → 권고 가 · 나(Master 「대가 = 이탈 대기 신호 B15」 · 「권고대로」) → ADR-094 초안 · TASK-221 → Pulse 최종본 · 초안 R-1 – R-12 대조 → 「권고대로. 승인」 → S1 · S0 · S2 · Pulse D8(이재 면 · 셋째 거절 사유) → Pulse merge 요청(`d6ca43b9`) · ADR-091 → S3 · S4 · S5 → REQ 파일 수정 실수 정정 · REQ-068 → Master 「데모 고치는데 다음 세션에서」 → 마감. 상세 = session_2026-10-14_002.md.
 - **#298** — 「이전 세션에 이어서」 → Pulse 물음(S2e merge 됐나) 답 · 리뷰 처리 절은 메인 → ① `ledger_restart` WSL 16 번째 재현 · 남은 원장 행 = `restored_unclaimed` 보류(첫 작업 완료) → 시험 경합 · 로봇 출발 위치 → `pool` 부하 아래 재현 · 계측(두 번째 문장 = 새 연결 · 서버 멈춤 ~2 s) → `SHOW statement_timeout` → 리뷰 001 대조 · R2 – R4 고침(정지 신호 시험 · 변이 확인) → 리뷰 002 반입 · 대조 → Master 「② · 메모리 정리 · 마무리」 → WSL 측정 · 두 대 주행 측정 → 메모리 26 → 23 → 마감. 상세 = session_2026-10-13_003.md.
-- **#296** — 브리핑(리뷰 002 미처리) → 리뷰 002 판정(R1 결함 아님 · R2 – R6 실결함) → Master 「서버 이름 다시 · 이미 정해 놓지 않았나」 → 컨셉 이름 · 디렉터리 규칙 → `robot-sim-serve` · 디렉터리도 → 「로봇 도메인을 그대로 쓰나 · 계열 확장?」(D12) → S0 승인 → Pulse 고침 넷 merge → S1 명단 · 개발 스택 두 대 → 시드 · 드릴(설비 없는 노드에 놓기 = 로봇 거절 → 두 칸 레이아웃) → Pulse S2d · S2e merge → Master 「100 · 200 · 300 대 시드를 제대로」 → TASK-220 · 순서 → 마감. 상세 = session_2026-10-13_001.md.
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
 ---
@@ -61,7 +61,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-221** | **도킹을 도크 안으로 들어가는 경로로 (ADR-094 · ADR-089 대체)** | Forge + Lux + Sage · 로봇 쪽 Pulse | **In Progress (#301) — S0 – S5 Done** | 2026-10-14 (#301) | **다음 = S6 데모 월드 랙을 설비 도크로**(Master #301 「다음 세션에서」) · S3b = Pulse 출생 신고 칸(기구학 · 이재 면) 뒤 · S7 = Pulse 도킹 재작성 merge 뒤 · Pulse 조각 = 레이아웃 경로 → 도킹 재작성 → 포크 이재 · 리뷰 = REQ-068 · 디자인 = 요청 39. 근거 = [TASK-221.md](../04_implementation/tasks/TASK-221.md) · [ADR-094](../03_design_artifacts/adrs/ADR-094_Docking_Is_A_Route_Into_The_Dock.md) |
+| **TASK-221** | **도킹을 도크 안으로 들어가는 경로로 (ADR-094 · ADR-089 대체)** | Forge + Lux + Sage · 로봇 쪽 Pulse | **In Progress (#303) — S0 – S6 · S3b · 높이 미도달 계약 Done · Pulse 재작성 · 포크 이재 merge** | 2026-10-14 (#303) | **다음 = Pulse 포크 감시 → 알람 `LIFT_HEIGHT_NOT_REACHED` + `LiftHeight`**(기다림 · 작업 정지 · 물러남 걷기) · 가상 모델 `[fork]` · 데모 월드 도크 드릴(스택 조율 Master) · S6 e2e 빈 DB 확인 · S7 은퇴 칸 걷기 · 리뷰 = REQ-068 · 069 · 디자인 = 요청 39. 근거 = [TASK-221.md](../04_implementation/tasks/TASK-221.md) · [ADR-094](../03_design_artifacts/adrs/ADR-094_Docking_Is_A_Route_Into_The_Dock.md) |
 | **PROP-003** | **프로토콜 적합 · 배선 공백 (D1~D5 구현)** | Forge + Sage | **In Progress (#216)** | 2026-09-25 (#216) | ① 정지 순서 둘째 조각 = 에이전트 우회(관제 응답 없음의 원인 판정 · 전제 P1 Solution 이 관제 설치본을 안다 · P2 Fleet `ManagedSoftwareService` — Master 계획: Fleet 이 에이전트에 호스트 자원을 주기적으로 물어 하트비트 · Solution 이 관제 SW 목록을 에이전트에 넘김) ② 콘솔 표시(예약 상태 · 철회 · 정지 모드 · 정지 확정 · 막는 미션) 디자인 요청. 근거 = [PROP-003](../members/lim8603/proposals/PROP-003_protocol_fit_and_wiring_gaps.md) · ADR-039 Am.4 · ADR-051 Am.1 · ADR-070 Am.3 |
 | **TASK-134 · 135** | **교통 막힘 (RSK-013)** | Forge + Sage | **Planned — 보류 (#233 Master)** | 2026-09-30 (#233) | Master #233: 「리스크가 아니라 관제 정책 — 아직 논의할 MS · TASK 까지 못 갔다 · 이야기에 따라 MS 하나가 될 수 있다 · 일정에서 확인하고 다시」. 착수하지 않는다. 실사 자료(막힘의 모양 넷 · 있는 재료 · 질문 넷) = [TASK-134_design.md](../04_implementation/tasks/TASK-134_design.md) — 정책 논의 때 재료로만 쓴다 |
 | **TASK-206 · 207** | **부팅 자가 검증 · 로봇 누적 데이터** | Forge + Sage · 로봇 쪽 Pulse | **In Progress (#293) — 206 S0 · S1 · S1b Done · 207 S0 · S1 · S2(a – c) Done**(merge #293 `57778cdf` · 리뷰 REQ-063 고침 함께) | 2026-10-12 (#293) | ~~S2d~~ ✅(충전 한 번 기록 · 스키마 v2 · 보존 20,000 · merge `a5a0649b`) · ~~S2e~~ ✅(부품 작동 횟수 · merge `25f5373f`) — 리뷰 = REQ-066 · 리뷰 002 고침 merge `eeff2bbe`(REQ-065) · **Pulse 몫 S2 끝** · 리뷰 2026-10-13 002 고침 셋 merge `baacff35`(#298) · **TASK-206 S2 시작**(`6c474955` 끝까지 주행한 관제 경로도 표지를 지움 · 읽지 못한 표지 = 도크 · ADR-090 D7 #299 개정) · 다음 = **Pulse: 리뷰 001 R1**(`boot_identity` `c427c5b5` 위 저장소 v3) → TASK-206 S2 본체 · TASK-206 S2 는 IMU 부착 경로와 도킹 표지 해제 조건을 함께 정한 뒤 · 메인 몫 = **TASK-206 S1c**(에이전트 종료 코드 75) · TASK-206 S5 콘솔 번역 둘 · TASK-207 S3 – S6. 리뷰 = **REQ-064** → 보고서 002 #296 처리(R2 – R6 실결함 · Pulse 고침 = S2d 전 · TASK-209 몫 결함 없음). 근거 = [ADR-090](../03_design_artifacts/adrs/ADR-090_Robot_Boot_Self_Test_Gate.md) · [ADR-091](../03_design_artifacts/adrs/ADR-091_Robot_Keeps_Its_Lifetime_Counters.md) |
@@ -90,10 +90,10 @@
 
 **🖥 RT PC = Pulse 전용 (#277 Master)** — 메인 게이트는 Windows 만 · RT PC 리눅스 게이트는 Master 에게 먼저 묻는다.
 
-**▶ 다음 (#301 마감 · 2026-10-14)** — ① **TASK-221 S6 데모 월드**(Master #301 「고치는데, 다음 세션에서」): `deploy/examples/demo-world.ir.json` 의 창고 북 랙 1 · 2층 · 남 포트를 설비(랙) + 도크 안 접점(`dock` · `no-rotation`) + 진입 노드 · 진입 · 반대 링크(정밀 · 헤딩 정합) + `contact_offset` 으로 · 링 위 통과 노드에서 떼어 냄 → `run-local-stack.ps1` `DEMO_PATROL` · `servers/fleet/tests/demo_world.rs` · e2e(`fleet-monitor` · `order-simulation` · `simulation-sync` 의 노드 이름) · 승격 검사 `dock_shape` 통과 확인 ② Pulse 회신 대기 = S3b 출생 신고 칸(기구학 · 이재 면) · 높이 미도달의 모양(알람 코드 / 핸드셰이크 원인) · 도킹 재작성 merge → S7 ③ 디자인 요청 39 회신 ④ REQ-068 회신 ⑤ 그 뒤 #298 순서(TASK-220 S0 …). 게이트 = 데모 · e2e 바뀌면 WSL 전체 + e2e. 푸시 = #301 마감에 `[skip ci]` · CI 정기 = 11/1(10 월 잔여 ≈ 146).
+**▶ 다음 (#303 마감 · 2026-10-14)** — ⓪ **아래 📨 Pulse 전할 말을 브리핑에서 먼저 다시 꺼낸다**(Master #303 「Pulse에게 넘길 말도 내일 브리핑에 다시 말해줘」) ① Master 가 있을 때: **S6 e2e 를 빈 DB 로**(e2e 시드는 시드 솔루션이 있으면 건너뛴다 · 방화벽 창) · **데모 월드 도크 드릴**(Pulse 제안 · 스택 조율) ② Pulse 회신 = 포크 감시 → 알람 + `LiftHeight` · 가상 모델 `[fork]` → merge → S7 은퇴 칸 걷기 ③ **무언정지 점검(P16)** — 의도되지 않은 멈춤 · 이상동작인데 알람이 없는 갈래(로봇 · 관제) · 짐이 움직이기 전 실패 원인(설비 지연 · 신호 없음 · 자세 · 인터록)의 알람과 해제 증거 — 분석 에이전트 읽기 전용 · **Master 답 대기**(#303 에 물음) ④ 디자인 요청 39 · REQ-068 · 069 회신 ⑤ 그 뒤 #298 순서(TASK-220 S0 …). 게이트 = WSL 전체(`3ba7d9b6` 초록). 푸시 = #303 마감에 `[skip ci]` · CI 정기 = 11/1(10 월 잔여 ≈ 146).
 
 
-**📨 Pulse 에 전할 말 (#298) — #301 에 대부분 갈음**: ① merge `baacff35` 는 Pulse 가 이미 알고 새 브랜치에서 일함 ② `boot_identity` → Pulse 가 R1 을 고쳐 merge `1a4c6cac` ③ ADR-090 D7 → ADR-094 D12 로 다시 정정 ④ REQ-067 → REQ-068 이 갈음. #301 의 전할 말(ADR-094 승인 · S1 – S5 · 물을 것)은 Master 가 그때그때 전함. Master #301 「메인과 pulse 둘 다 그거 끝내고 전할말 전하자」 = TASK-221 이 끝나면 남은 것을 새로 써서 전한다. 원문 = state_archive §#301 하베스트 이관분.
+**📨 Pulse 에 전할 말 (#303 · 미전달 — 내일 브리핑에 Master 에게 다시)**: ① merge `5a891058` = `pulse/fork-transfer` 전부(docking 포함) · 게이트 = Pulse `f5767704` 판정 유효(차이 = 메인 문서뿐) · 렌즈 ⑥(신고 값 ↔ `dock_fit`) 메인 대조 = 같음 · 나머지 렌즈 = REQ-069. ② **높이 미도달 = Master #303 확정**(ADR-094 D5 정정 · 도메인 원칙 P16 「무언정지」): 접점 인식 거리 안인데 리프트가 높이에 못 미침 = 의도되지 않은 상태 → 그때 알람 `LIFT_HEIGHT_NOT_REACHED`(카탈로그 기본 Critical · 모델 `[alarms]` 덮어쓰기)를 세우고 정지는 등급이 한다(주행 · 리프트 모두) · 핸드셰이크 = `ActionFailure::LiftHeight` 보고 → 실행기가 단계와 무관하게 그 자리 `Halted`(물러남 · 재시도 없음 · develop `3ba7d9b6`) · 근거(Master) = 같은 진입을 다시 하려면 리프트를 내려야 하고 두세 번 해도 같을 가능성이 높다(센서 · 리프트 처짐 = 하드웨어 점검) · **로봇 몫** = `watch_fork` 의 기다림(`wait_s`) · 작업 정지(`holding`) · 물러남 갈래를 걷고 알람 + `LiftHeight` 로 · 진입 노드에서 미리 올리며 기다리는 것(`leave_within_mm`)은 절차가 정한 대기 = 알람 아님(P16). ③ 남은 Pulse 몫 = 가상 모델 `[fork]` · 포크 시연 통합 시험 · 데모 월드 도크(`48af31ad` · 접점 `N-RACK-N` · `N-RACK-S` · z 300 / 1300 / 300 mm) 드릴(스택 조율 = Master). (#298 전할 말의 남은 것 = TASK-221 이 끝나면 새로 써서 전함 · Master #301.)
 
 
 **📨 (#285 · #287 · #288 묶음 = 전달문 1 – 7) — 종결(#291 확인)**: 전달됨(#288 · Master 「전달했다」) → Pulse 회신 = session_2026-10-11_008.md(#289) P1 · P2 · 참고 셋 → `2795f367` 반영 → `84dee375` ADR-090 · 091 Accepted · REQ-062 = 리뷰 006 처리 끝. 남은 Pulse 몫 = 위 ⑤ `bundle_fetch` · TASK-206 · 207 S1. 전달문 원문 = session_2026-10-11_007.md §Pulse 전할 말.
@@ -232,9 +232,9 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **#303 (2026-10-14)** — 코드 `cd92c943` · `48af31ad` · `c1a36513` · `3ba7d9b6` · merge `5a891058`(Pulse) · 기록 `003cbe9f` · `30f5ab7a` · `2823b4d0` · `5a0c3361` · `adab1fe0` · REQ-069 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` · 워크플로 변경 없음 · CI = 11/1). 게이트 = WSL 전체 셋 초록(`48af31ad` · `c1a36513` · `3ba7d9b6` — 마지막은 Pulse merge 포함). **남은 위험**: S6 e2e(빈 DB 시드 승격) 미실행 — 승격 검사 통과는 analyst 손 계산 예측뿐 · Pulse 포크 감시는 아직 기다림 · 물러남으로 `RobotAction` 보고(알람 미발행) · R2 판별 시험 없음 · macOS 미검증 · Windows 서버 게이트(관제 · Solution 스위트)는 이번에 안 돌림(WSL 만) · Docker 데이터 계층 켜 둠.
 - **#301 (2026-10-14)** — 코드 `f4e498ba` · `5d775716` · `8ae4517b` · `f31b4ac3` · `c309a4c9` · `50d63ddd` · merge `1a4c6cac`(Pulse `d6ca43b9`) · 기록 다수 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` · 워크플로 변경 없음 · CI = 11/1). 게이트 = WSL 전체 셋(`f4e498ba` 관제 감시자 시험 한 번 늦음 — Windows 빌드와 겹친 부하 · 단독 10/10 · `1a4c6cac` · `f31b4ac3` 초록) · S5 = Windows 범위 + e2e. **남은 위험**: S5 뒤 WSL 전체 게이트는 안 돌림(Windows Solution · 관제 · 클라이언트 · e2e 만) · macOS 미검증 · 로봇은 아직 `dock_pose` 로 도킹(Pulse 재작성 전) · `target/` 둘 다 지움(Master #301 — WSL 46 GB · Windows 84.4 GiB → 다음 첫 빌드가 길다) · 메모리 색인 정리(#301) · Docker 데이터 계층 켜 둠.
 - **#291 (2026-10-12)** — 코드 `c7354403`(Solution 짝 DB 알림 갈래 · 로캘) · `ad635a2d` · `f2d14403`(시험) · merge `729a6ec0`(Pulse 다섯) · 기록 다수 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` 변경 = 작업공간 내부만 · 10 월 잔여 ≈ 146 < 풀런 · CI = 11/1). **남은 위험**: macOS 미검증(로봇 서버 `rusqlite` 첫 링크) · 고친 두 시험 뒤 전체 게이트는 다시 안 돎(해당 스위트만) · Pulse S1b 세 커밋 merge 대기(`ce7f15ef` · `fbc88f2e` · `07133f36` — S2 와 묶어) · REQ-063 회신 대기 · Docker 데이터 계층 켜 둠.
-- **#287 (2026-10-11)** — 코드 `d8644348` · `3f3a9c5c` · `cb833c37` · `bb3f14ca` · `d9da3fbc` · `472d8cc8` · `538bad03` · 기록 다수 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` 변경 = 새 크레이트 `probe-net` · 외부 의존 추가 없음 · CI = 11/1 정기 · Master 「권고대로」). 게이트 = `538bad03` 두 OS 전체 초록. **남은 위험**: macOS 미검증(`probe-net` · 11/1) · REQ-061 회신 대기 · Pulse 전할 말 미전달(#285 · #287 ⑦ ⑧) · `target/` Windows 60.3 GB · WSL 38 GB(정리 = Master 답).
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
 ---
@@ -267,6 +267,8 @@
 ---
 
 ## 최근 승인된 결정
+
+**#303 (2026-10-14)**: **도메인 원칙 P16 「무언정지가 가장 위험하다」**(Master 「로봇이 멈추거나 이상동작인데 알람이 없으면 그게 무언정지」 · 「가장 위험한게 무언정지」 · 「의도되지 않은 행위는 알람, 등급에 따른 Fault 처리 · 의도된 상태는 알람 아님」) · **높이 미도달 = Critical 알람 + 그 자리 멈춤**(Master 「움직일 수 없는게 맞아」 · 「리프트를 도로 내려야 · 두번 세번 해도 마찬가지 · 하드웨어 검사」 · 「알람처리 · 등급은 알람 하나하나에 설정」 → ADR-094 D5 · D6 정정 · #300 「기다림 → 기한 → 물러남」 대체) · Pulse 출생 신고 칸 모양 = 그대로(S3b).
 
 **#301 (2026-10-14)**: **ADR-094 Accepted · ADR-089 Superseded** — 접점 = 도크 안의 마지막 노드 · 진입 링크 = 경로망 링크(자세 · 회전 · 정밀) · 포트 = 접점 기준 오프셋(소유 = 개체 · 축 = 진입 링크 도착 방향 · 새 키) · PIO = 진입 노드에서 허가 뒤 진입 · 실패 · 재시도 = 진입 노드 · 이탈 = 언도킹 단계가 반대 링크(대가 = 이탈 대기 신호 B15) · 층마다 다시 들어감(제자리 = B125) · 노드 인식 거리 20 cm · 높이 미도달 = 설계로 + 최후 방어 · 리프트 안전 규칙 = B124 · 포크 이재 = TASK-221 Pulse 조각 · 이재 면 = 판정 재료 · 리뷰 판정 = 포인터만 · 데모 랙 = 설비 도크로(다음 세션).
 

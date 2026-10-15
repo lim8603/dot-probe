@@ -197,6 +197,8 @@ enum HandshakeCause {
   HANDSHAKE_CAUSE_ROBOT_ACTION = 5;
   // The equipment asked to move the payload the other way than the order.
   HANDSHAKE_CAUSE_DIRECTION_MISMATCH = 6;
+  // The robot's lift stood short of the height to work the port at.
+  HANDSHAKE_CAUSE_LIFT_HEIGHT = 7;
 }
 
 // The equipment handshake an order ended on, so the upstream can tell an
