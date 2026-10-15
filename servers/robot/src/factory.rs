@@ -293,6 +293,8 @@ pub struct Fitted {
     pub roles: Vec<DeviceRole>,
     /// The PIO module, when the model fits one.
     pub pio: Option<FittedPio>,
+    /// The equipment a simulated robot works at, when it is simulated.
+    pub sim: Option<SimPorts>,
 }
 
 /// A PIO module, running.
@@ -301,12 +303,16 @@ pub struct FittedPio {
     pub handle: PioHandle,
     /// The media it speaks.
     pub media: PioCapability,
-    /// On a simulated robot, what puts the equipment of a task's port in front of
-    /// it.
-    pub set_up: Option<PortSetUp>,
-    /// On a simulated robot, where its transfer device moves a payload: the port
-    /// set up last.
-    pub transfer_peer: Option<TransferPeer>,
+}
+
+/// The equipment a simulated robot works at. It stands apart from the PIO module:
+/// a robot works ports through its transfer device whether or not a module talks
+/// to them.
+pub struct SimPorts {
+    /// What puts the equipment of a task's port in front of the robot.
+    pub set_up: PortSetUp,
+    /// Where its transfer device moves a payload: the port set up last.
+    pub transfer_peer: TransferPeer,
 }
 
 /// How often the PIO module reads its equipment, in ms: as often as the
@@ -337,6 +343,7 @@ pub fn attach_devices(
 ) -> Result<Fitted, FactoryError> {
     let mut roles = Vec::with_capacity(config.devices.len());
     let mut pio = None;
+    let mut sim = None;
     let circuit = Circuit::default();
     let mut on_main_contactor = Vec::new();
     for device in &config.devices {
@@ -353,7 +360,9 @@ pub fn attach_devices(
             auto_connect: true,
         };
         if device.kind == "virtual_pio" {
-            pio = Some(attach_pio(process, device, task(PIO_CYCLE_MS), &circuit)?);
+            let (module, equipment) = attach_pio(process, device, task(PIO_CYCLE_MS), &circuit)?;
+            pio = Some(module);
+            sim = Some(equipment);
             roles.push(DeviceRole::Pio);
         } else {
             roles.push(attach_device(process, device, task(50), &circuit)?);
@@ -371,7 +380,41 @@ pub fn attach_devices(
             "[safety_fields] needs a protective-stop device among [[devices]]",
         ));
     }
-    Ok(Fitted { roles, pio })
+    if sim.is_none() {
+        sim = sim_without_pio(config);
+    }
+    Ok(Fitted { roles, pio, sim })
+}
+
+/// The equipment a simulated robot with no PIO module works at: a robot whose
+/// transfer device is simulated; `None` for any other.
+#[cfg(feature = "virtual")]
+fn sim_without_pio(config: &ModelConfig) -> Option<SimPorts> {
+    config
+        .attachment
+        .as_ref()
+        .is_some_and(|a| a.kind.starts_with("virtual_"))
+        .then(|| {
+            sim_ports(crate::sim_equipment::SimulatedEquipment::new(
+                probe_handshake::Scenario::Normal,
+            ))
+        })
+}
+
+/// Nothing is simulated without virtual devices.
+#[cfg(not(feature = "virtual"))]
+fn sim_without_pio(_config: &ModelConfig) -> Option<SimPorts> {
+    None
+}
+
+/// What `equipment` sets up, and where a transfer device moves a payload there.
+#[cfg(feature = "virtual")]
+fn sim_ports(equipment: crate::sim_equipment::SimulatedEquipment) -> SimPorts {
+    let transfer_peer = equipment.transfer_peer();
+    SimPorts {
+        set_up: Box::new(move |step| equipment.set_up(step)),
+        transfer_peer,
+    }
 }
 
 /// Assembles a virtual PIO module, `type = "virtual_pio"`, and runs it in
@@ -390,7 +433,7 @@ fn attach_pio(
     section: &DeviceSection,
     task: DeviceTaskConfig,
     circuit: &Circuit,
-) -> Result<FittedPio, FactoryError> {
+) -> Result<(FittedPio, SimPorts), FactoryError> {
     let media = pio_media(section)?;
     let scenario = match section.params.get("scenario") {
         None => probe_handshake::Scenario::Normal,
@@ -419,13 +462,7 @@ fn attach_pio(
             device: section.id.clone(),
             reason: e.to_string(),
         })?;
-    let transfer_peer = equipment.transfer_peer();
-    Ok(FittedPio {
-        handle,
-        media,
-        set_up: Some(Box::new(move |step| equipment.set_up(step))),
-        transfer_peer: Some(transfer_peer),
-    })
+    Ok((FittedPio { handle, media }, sim_ports(equipment)))
 }
 
 /// Stub when no virtual-device feature is compiled in.
@@ -438,7 +475,7 @@ fn attach_pio(
     section: &DeviceSection,
     _task: DeviceTaskConfig,
     _circuit: &Circuit,
-) -> Result<FittedPio, FactoryError> {
+) -> Result<(FittedPio, SimPorts), FactoryError> {
     Err(FactoryError::FeatureDisabled {
         slot: "device",
         kind: section.kind.clone(),
@@ -995,6 +1032,26 @@ situations = ["forward"]
         let att = cfg.attachment.expect("attachment section present");
         let rt = build_attachment(&att, None, None).unwrap();
         assert_eq!(rt.attachment_type(), probe_attachment::AttachmentType::Lift);
+    }
+
+    /// A robot works ports through its transfer device whether or not a PIO module
+    /// talks to them: a simulated one has its equipment without one.
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_simulated_transfer_device_has_its_equipment_without_a_pio_module() {
+        let cfg = ModelConfig::from_toml_str(include_str!("../models/virtual_default.toml"))
+            .expect("default model config parses");
+        let mut process = spawn(&cfg);
+        let fitted = attach_devices(&mut process, &cfg).unwrap();
+        assert!(fitted.pio.is_none());
+        assert!(fitted.sim.is_some(), "the lift's equipment is simulated");
+
+        let bare = model(BRAKE, None);
+        let mut process = spawn(&bare);
+        assert!(
+            attach_devices(&mut process, &bare).unwrap().sim.is_none(),
+            "nothing to work ports with"
+        );
     }
 
     #[cfg(feature = "virtual")]

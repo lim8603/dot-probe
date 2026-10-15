@@ -1064,7 +1064,7 @@ pub struct Robot<'a> {
     /// The runtime's events, subscribed before the handshake begins.
     pub events: broadcast::Receiver<RuntimeEvent>,
     /// The PIO module.
-    pub pio: &'a mut PioHandle,
+    pub pio: Option<&'a mut PioHandle>,
     /// The transfer device, if the robot has one.
     pub transfer: Option<&'a AttachmentEnds>,
     /// The transfer device has a load sensor of its own. Without one, its load flag
@@ -1099,7 +1099,7 @@ impl<'a> Robot<'a> {
     #[must_use]
     pub fn of(
         control: &'a AsyncHandle,
-        pio: &'a mut PioHandle,
+        pio: Option<&'a mut PioHandle>,
         transfer: Option<&'a AttachmentEnds>,
     ) -> Self {
         Self {
@@ -1192,7 +1192,10 @@ fn sense<'a>(
     let transfer = robot.transfer.map(AttachmentEnds::snapshot);
     Sensed {
         now_ms,
-        pio: robot.pio.heard(),
+        pio: robot
+            .pio
+            .as_mut()
+            .map_or_else(PioHeard::default, |pio| pio.heard()),
         own_load: transfer.filter(|_| robot.senses_load).map(|t| t.loaded),
         pose: robot.motion.borrow().pose,
         duty: *robot.duty.borrow(),
@@ -1286,10 +1289,12 @@ pub async fn run(
         drain_paths(&mut robot.events, &mut completed, &mut dropped);
         let commands = work.cycle(&sense(&mut robot, now_ms(), &completed, &dropped));
         apply_charger(robot.charge.as_ref(), commands.charger);
-        robot.pio.command(commands.pio);
-        robot.pio.set_transferring(commands.transferring);
-        if commands.transfer_fault {
-            robot.pio.report_transfer_fault();
+        if let Some(pio) = robot.pio.as_mut() {
+            pio.command(commands.pio);
+            pio.set_transferring(commands.transferring);
+            if commands.transfer_fault {
+                pio.report_transfer_fault();
+            }
         }
         if commands.lift_short {
             robot.control.report_lift_short();

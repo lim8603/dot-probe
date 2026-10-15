@@ -27,7 +27,7 @@ use crate::boot::Boot;
 use crate::counters::{self, COMMIT_INTERVAL, CounterBook, CounterWriterHandle, items};
 use crate::data_dir::{self, DataDir};
 use crate::dock_marker::DockMarker;
-use crate::factory::{self, DeviceRole, FittedPio, TransferPeer};
+use crate::factory::{self, DeviceRole, FittedPio, PortSetUp, TransferPeer};
 use crate::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use crate::fleet_link::{Identity, Link};
 use crate::lifetime;
@@ -125,7 +125,11 @@ pub async fn assemble(
     let docking = docking_model(config)?;
     let (mut process, alarm_table) = spawn_robot(config, spec.robot_id, spec.restarted_on_reset)?;
     let mut fitted = attach_devices(&mut process, config)?;
-    let transfer_peer = fitted.pio.as_mut().and_then(|p| p.transfer_peer.take());
+    let (set_up, transfer_peer) = fitted
+        .sim
+        .take()
+        .map(|sim| (sim.set_up, sim.transfer_peer))
+        .unzip();
     attach_attachment(&mut process, config, transfer_peer)?;
     let kept = keep_lifetime(&mut process, spec.data_dir).await;
     let counter_writer = kept.counter_writer;
@@ -137,7 +141,7 @@ pub async fn assemble(
             (spec.robot_id, brokers),
             spec.boot,
             alarm_table.clone(),
-            (fitted.pio, charge),
+            (fitted.pio, set_up, charge),
             docking,
             (kept.dock_marker, counters),
         )
@@ -387,7 +391,8 @@ struct FleetStart {
     brokers: Brokers,
     /// The transfer device has a load sensor.
     senses_load: bool,
-    /// How the robot works at equipment, when it has a PIO module.
+    /// How the robot works at equipment, when it has a PIO module or a transfer
+    /// device.
     port: Option<PortTools>,
     /// The dock marker, when the robot has a data directory.
     dock_marker: Option<DockMarker>,
@@ -397,7 +402,8 @@ struct FleetStart {
 
 impl FleetStart {
     /// The link of the robot `config` builds, `fleet` naming its id and brokers,
-    /// for this `boot`; `pio` is its PIO module, if it has one; `dock_marker` keeps
+    /// for this `boot`; `pio` is its PIO module, if it has one, and `set_up` puts a
+    /// task's port in front of it when it is simulated; `dock_marker` keeps
     /// its docking across a stop and `counters` count its tasks and transfers, when it
     /// has a data directory.
     fn new(
@@ -405,7 +411,11 @@ impl FleetStart {
         (robot_id, brokers): (uuid::Uuid, Brokers),
         boot: Boot,
         alarm_table: probe_robot::AlarmTable,
-        (pio, charge): (Option<FittedPio>, Option<ChargeContactor>),
+        (pio, set_up, charge): (
+            Option<FittedPio>,
+            Option<PortSetUp>,
+            Option<ChargeContactor>,
+        ),
         docking: DockingModel,
         (dock_marker, counters): (Option<DockMarker>, Option<Arc<CounterBook>>),
     ) -> Self {
@@ -428,10 +438,10 @@ impl FleetStart {
             ),
             brokers,
             senses_load: config.attachment.as_ref().is_some_and(factory::senses_load),
-            port: pio.map(|p| PortTools {
-                pio: tokio::sync::Mutex::new(p.handle),
+            port: (pio.is_some() || config.attachment.is_some()).then(|| PortTools {
+                pio: tokio::sync::Mutex::new(pio.map(|p| p.handle)),
                 docking,
-                set_up: p.set_up,
+                set_up,
                 charge,
                 alarm_table: table,
             }),

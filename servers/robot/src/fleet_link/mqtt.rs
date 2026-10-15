@@ -186,8 +186,9 @@ impl RobotFeed {
 
 /// How the robot works at equipment.
 pub struct PortTools {
-    /// The PIO module, held by one handshake at a time.
-    pub pio: tokio::sync::Mutex<PioHandle>,
+    /// The PIO module, when the robot has one. Held by one handshake at a time
+    /// either way: a robot works one port at a time.
+    pub pio: tokio::sync::Mutex<Option<PioHandle>>,
     /// How the robot docks.
     pub docking: DockingModel,
     /// On a simulated robot, puts the equipment of a task's port in front of it
@@ -561,8 +562,9 @@ impl Seat {
         dock: &Dock,
     ) -> Result<(), Ending> {
         let Some(port) = &self.feed.port else {
-            // The link takes equipment work only from a robot with a PIO module.
-            return Err(Ending::of("equipment work needs the robot's PIO module"));
+            return Err(Ending::of(
+                "equipment work needs the robot's transfer device or PIO module",
+            ));
         };
         // Waits out a handshake an emergency stop left running; the task can
         // still be cancelled meanwhile.
@@ -575,7 +577,7 @@ impl Seat {
             step.direction.is_none().then(|| link.charge_stop())
         };
         let ended = self
-            .handshake(port, &mut pio, step, dock, charge_stop)
+            .handshake(port, pio.as_mut(), step, dock, charge_stop)
             .await;
         self.link().end_handshake(run);
         if let Some(book) = &self.feed.counters {
@@ -587,7 +589,7 @@ impl Seat {
     async fn handshake(
         &self,
         port: &PortTools,
-        pio: &mut PioHandle,
+        pio: Option<&mut PioHandle>,
         step: &EquipmentStep,
         dock: &Dock,
         charge_stop: Option<Arc<std::sync::atomic::AtomicBool>>,

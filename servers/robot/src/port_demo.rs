@@ -112,7 +112,11 @@ impl PortDemo {
             .first()
             .map(probe_runtime::AttachmentRuntimeHandle::ends);
         let at = process.async_handle.motion_rx.borrow().pose;
-        let mut robot = Robot::of(&process.async_handle, &mut self.pio, transfer.as_ref());
+        let mut robot = Robot::of(
+            &process.async_handle,
+            Some(&mut self.pio),
+            transfer.as_ref(),
+        );
         robot.senses_load = senses_load;
         let dock = demo_dock(at, model);
         let ended = port_work::run(robot, &self.step, &dock, model).await?;
