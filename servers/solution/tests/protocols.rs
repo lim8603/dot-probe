@@ -226,9 +226,13 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     );
     for row in page["items"].as_array().unwrap() {
         assert_eq!(row["is_system"], true);
-        // The handshakes the robot executes are at version 2; the door has not
-        // changed since it was seeded.
-        let expected = if row["template"] == "door" { 1 } else { 2 };
+        // The handshakes the robot executes are at version 2, the charger at 3 (a
+        // longer way out); the door has not changed since it was seeded.
+        let expected = match row["template"].as_str() {
+            Some("door") => 1,
+            Some("charger") => 3,
+            _ => 2,
+        };
         assert_eq!(row["version"], expected, "{}", row["name"]);
         assert_eq!(row["referenced_by_count"], 0);
         assert!(row["organization_id"].is_null());
@@ -308,6 +312,9 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
             json!("undock"),
         ]
     );
+    // Leaving a charge dock includes the start warning and the precise slow-down
+    // over the way out, so the stage allows as long as docking does.
+    assert_eq!(charger["body"]["stages"][6]["timeout_s"], 60);
     assert_eq!(
         charger["body"]["signals"]["equipment_to_robot"][1],
         json!({"bit": 1, "name": "CHARGING", "behavior": "STATE_MIRROR", "role": "charging"})
