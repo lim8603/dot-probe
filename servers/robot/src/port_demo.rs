@@ -184,7 +184,6 @@ mod tests {
         let rear = DockingModel {
             sides: vec![probe_robot::types::TransferSide {
                 angle_rad: std::f64::consts::PI,
-                reach_m: 0.0,
             }],
             ..DockingModel::default()
         };

@@ -76,7 +76,7 @@ pub enum ConfigError {
     Wheelbase,
     /// A `[[transfer_sides]]` entry (0-based) has an angle that is not a number or
     /// a reach that is negative or not a number.
-    #[error("[[transfer_sides]] entry {0}: angle_rad must be a number and reach_m at least 0")]
+    #[error("[[transfer_sides]] entry {0}: angle_rad must be a number")]
     TransferSide(usize),
     /// A `[fork]` value is out of its range.
     #[error("[fork] {0}")]
@@ -294,18 +294,16 @@ pub struct DriveSection {
     pub wheelbase_m: Option<f64>,
 }
 
-/// `[[transfer_sides]]`: one face a transfer device works through. See ADR-089.
+/// `[[transfer_sides]]`: one face a transfer device works through. See ADR-094.
 ///
 /// ```toml
 /// [[transfer_sides]]
 /// angle_rad = 1.5708   # front 0, left π/2, back π, right −π/2
-/// reach_m = 0.45       # from the body centre to the transfer face
 /// ```
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransferSideSection {
     pub angle_rad: f64,
-    pub reach_m: f64,
 }
 
 /// `[fork]`: how the robot works a port with the fork on its lift. Heights are in
@@ -687,17 +685,15 @@ impl ModelConfig {
     /// in order.
     ///
     /// # Errors
-    /// [`ConfigError::TransferSide`] for an entry whose angle is not a number or
-    /// whose reach is negative or not a number.
+    /// [`ConfigError::TransferSide`] for an entry whose angle is not a number.
     pub fn transfer_sides(&self) -> Result<Vec<TransferSide>, ConfigError> {
         self.transfer_sides
             .iter()
             .enumerate()
             .map(|(i, side)| {
-                if side.angle_rad.is_finite() && side.reach_m.is_finite() && side.reach_m >= 0.0 {
+                if side.angle_rad.is_finite() {
                     Ok(TransferSide {
                         angle_rad: side.angle_rad,
-                        reach_m: side.reach_m,
                     })
                 } else {
                     Err(ConfigError::TransferSide(i))
@@ -1425,25 +1421,17 @@ wheelbase_m = 0.6
 
 [[transfer_sides]]
 angle_rad = 1.5
-reach_m = 0.45
 
 [[transfer_sides]]
 angle_rad = -1.5
-reach_m = 0.45
 ",
         );
         assert_eq!(omni.kinematics().unwrap(), (KinematicsModel::Mecanum, 0.6));
         assert_eq!(
             omni.transfer_sides().unwrap(),
             [
-                TransferSide {
-                    angle_rad: 1.5,
-                    reach_m: 0.45,
-                },
-                TransferSide {
-                    angle_rad: -1.5,
-                    reach_m: 0.45,
-                },
+                TransferSide { angle_rad: 1.5 },
+                TransferSide { angle_rad: -1.5 },
             ]
         );
 
@@ -1452,7 +1440,7 @@ reach_m = 0.45
             Err(ConfigError::Wheelbase)
         ));
         assert!(matches!(
-            model("[[transfer_sides]]\nangle_rad = 0\nreach_m = -0.1\n").transfer_sides(),
+            model("[[transfer_sides]]\nangle_rad = nan\n").transfer_sides(),
             Err(ConfigError::TransferSide(0))
         ));
     }

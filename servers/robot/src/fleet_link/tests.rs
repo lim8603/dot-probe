@@ -388,11 +388,9 @@ fn the_announced_drive_is_what_the_robot_judges_a_dock_by() {
         sides: vec![
             TransferSide {
                 angle_rad: std::f64::consts::PI,
-                reach_m: 0.4,
             },
             TransferSide {
                 angle_rad: -std::f64::consts::FRAC_PI_2,
-                reach_m: 0.3,
             },
         ],
         kinematics: KinematicsModel::Mecanum,

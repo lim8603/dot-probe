@@ -866,10 +866,7 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         "the device at the front would face out of the dock"
     );
     let rear = DockingModel {
-        sides: vec![probe_robot::types::TransferSide {
-            angle_rad: PI,
-            reach_m: 0.0,
-        }],
+        sides: vec![probe_robot::types::TransferSide { angle_rad: PI }],
         ..DockingModel::default()
     };
     assert!(
