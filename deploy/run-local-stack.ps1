@@ -66,6 +66,12 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotEquipment error:4
 #
+# A fork at a dock (ADR-094): -Fork makes the first robot, which starts beside the
+# demo world's two-level north rack, the fork model deploy/robot-sim/dev-fork.toml;
+# the second keeps its conveyor.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -Fork
+#
 # NOTE on ports (ADR-057): every listener this stack binds now
 # sits below every OS's dynamic/ephemeral range — Linux 32768-60999, Windows/macOS
 # 49152-65535 — Fleet gRPC 21061, order-sim 21071/21081/21091, Solution agent 27420
@@ -84,6 +90,7 @@ param(
     [switch]$Conduit,     # conduit MQTT robot mode: embedded broker + the drive simulator's two robots, no order-sim
     [switch]$NoPatrol,    # (with -Conduit) no DEMO_PATROL: the robots wait for orders
     [string]$RobotEquipment = "", # (with -Conduit) the simulated equipment at every port: normal | stall:N | error:N | silent
+    [switch]$Fork,        # (with -Conduit) the first robot is the fork model (deploy/robot-sim/dev-fork.toml)
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
@@ -421,16 +428,21 @@ if ($Conduit) {
         $body = [regex]::Replace($body, '[\x00-\x1F\x7F]', { param($m) '\u{0:X4}' -f [int][char]$m.Value })
         '"' + $body + '"'
     }
-    $model = Join-Path $repo "deploy\robot-sim\dev-amr.toml"
-    if ($RobotEquipment) {
-        # The equipment's behaviour is the PIO module's `scenario` in the model.
+    # The equipment's behaviour is the PIO module's `scenario` in each model.
+    function SimModel([string]$file) {
+        $model = Join-Path $repo "deploy\robot-sim\$file"
+        if (-not $RobotEquipment) { return $model }
         $text = [IO.File]::ReadAllText($model, $utf8) -replace 'scenario = "normal"', "scenario = `"$RobotEquipment`""
-        $model = Join-Path $runtime "robot-sim-model.toml"
+        $model = Join-Path $runtime "robot-sim-$file"
         [IO.File]::WriteAllText($model, $text, $utf8)
+        return $model
     }
+    $amr = SimModel "dev-amr.toml"
+    $fork = if ($Fork) { SimModel "dev-fork.toml" } else { $amr }
     $roster = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
     if (-not $Plaintext) { $roster += "ca = $(TomlString "$certs\ca.crt")" }
     foreach ($r in $simRobots) {
+        $model = if ($r -eq $simRobots[0]) { $fork } else { $amr }
         $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)",
             "start = { x = $($r.X).0, y = $($r.Y).0 }")
         if (-not $Plaintext) {
