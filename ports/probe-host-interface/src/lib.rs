@@ -506,6 +506,13 @@ pub enum HostHandshakeCause {
     DirectionMismatch,
     /// The robot's lift stood short of the height to work the port at.
     LiftHeight,
+    /// The robot found no payload to pick at the port.
+    PayloadAbsent,
+    /// The robot found the place to drop on already taken.
+    PlaceOccupied,
+    /// After the transfer, the robot's payload sensor says otherwise than the
+    /// order; where the payload is is not known.
+    LoadMismatch,
 }
 
 /// The equipment handshake an order ended on: which port, where the handshake

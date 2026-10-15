@@ -149,6 +149,9 @@ pub fn handshake_to_pb(failure: &HandshakeFailure) -> pb::HandshakeFailure {
                 HandshakeCause::Interlock => pb::HandshakeCause::Interlock,
                 HandshakeCause::RobotAction => pb::HandshakeCause::RobotAction,
                 HandshakeCause::LiftHeight => pb::HandshakeCause::LiftHeight,
+                HandshakeCause::PayloadAbsent => pb::HandshakeCause::PayloadAbsent,
+                HandshakeCause::PlaceOccupied => pb::HandshakeCause::PlaceOccupied,
+                HandshakeCause::LoadMismatch => pb::HandshakeCause::LoadMismatch,
                 HandshakeCause::DirectionMismatch => pb::HandshakeCause::DirectionMismatch,
                 HandshakeCause::MovedOff => pb::HandshakeCause::MovedOff,
             })
@@ -182,6 +185,9 @@ pub(crate) fn handshake_from_pb(failure: &pb::HandshakeFailure) -> HandshakeFail
             Ok(pb::HandshakeCause::Interlock) => Some(HandshakeCause::Interlock),
             Ok(pb::HandshakeCause::RobotAction) => Some(HandshakeCause::RobotAction),
             Ok(pb::HandshakeCause::LiftHeight) => Some(HandshakeCause::LiftHeight),
+            Ok(pb::HandshakeCause::PayloadAbsent) => Some(HandshakeCause::PayloadAbsent),
+            Ok(pb::HandshakeCause::PlaceOccupied) => Some(HandshakeCause::PlaceOccupied),
+            Ok(pb::HandshakeCause::LoadMismatch) => Some(HandshakeCause::LoadMismatch),
             Ok(pb::HandshakeCause::DirectionMismatch) => Some(HandshakeCause::DirectionMismatch),
             Ok(pb::HandshakeCause::MovedOff) => Some(HandshakeCause::MovedOff),
             Ok(pb::HandshakeCause::Unspecified) | Err(_) => None,
@@ -324,8 +330,8 @@ pub(crate) mod tests {
     #[test]
     fn a_handshake_failure_survives_the_wire() {
         use HandshakeCause::{
-            DirectionMismatch, EquipmentDelay, Interlock, LiftHeight, MovedOff, NoSignal,
-            PoseTolerance, RobotAction,
+            DirectionMismatch, EquipmentDelay, Interlock, LiftHeight, LoadMismatch, MovedOff,
+            NoSignal, PayloadAbsent, PlaceOccupied, PoseTolerance, RobotAction,
         };
         let causes = [
             NoSignal,
@@ -336,6 +342,9 @@ pub(crate) mod tests {
             DirectionMismatch,
             MovedOff,
             LiftHeight,
+            PayloadAbsent,
+            PlaceOccupied,
+            LoadMismatch,
         ];
         let phases = [
             TransferPhase::Before,

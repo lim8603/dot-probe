@@ -13592,6 +13592,38 @@ mod tests {
         );
     }
 
+    /// Equipment that trades no signals asks no PIO module of the robot: a loader
+    /// without one is sent an order that picks there, and one that drops there
+    /// too, the protocol saying no way and the port no address. See ADR-085.
+    #[test]
+    fn a_port_over_no_medium_needs_no_robot_pio_module() {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let mut signal_less = pinned("p-1");
+        signal_less.medium = "NONE".to_owned();
+        let mut port = equipment_port(ProtocolExecutor::Robot);
+        port.comm_id = None;
+        let orders = [
+            ("MES-NONE-PICK", vec![(Pick, "P-RACK")]),
+            ("MES-NONE-DROP", vec![(Pick, "P-RACK"), (Drop, "P-RACK")]),
+        ];
+        for (order, steps) in orders {
+            let mut core = core_at_port(port.clone(), vec![signal_less.clone()]);
+            assert_eq!(
+                core.world.as_ref().unwrap().pio_capability_of("P-RACK"),
+                None
+            );
+            let host = steps_order(&mut core, order, steps);
+            let next = core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+            assert!(
+                host.status_of(order)
+                    .is_some_and(|r| r.state != HostOrderState::Rejected),
+                "{order}: {:?}",
+                host.status_of(order)
+            );
+            assert_eq!(next.dispatches.len(), 1, "{order}");
+        }
+    }
+
     /// A protocol that hands payloads out of the equipment: its material signal
     /// is expected on before the transfer.
     fn handing_out(id: &str) -> PinnedProtocol {
@@ -17874,6 +17906,52 @@ mod tests {
         let hold = &core.held()[&mission];
         assert_eq!(hold.judgement, PayloadJudgement::Unknown);
         assert_eq!(hold.place, PayloadPlace::Unknown);
+    }
+
+    /// At equipment that trades no signals the robot's own finding places the
+    /// payload, the sensors alone saying nothing: no payload to pick ends the
+    /// order with it at the pickup, a drop place found taken holds it aboard, and
+    /// a load that disagrees after the transfer holds it unknown. See ADR-085.
+    #[test]
+    fn a_robots_own_finding_places_the_payload_where_no_signal_says() {
+        use probe_fleet_interface::equipment::{HandshakeCause, PayloadHolder, TransferPhase};
+        use probe_host_interface::HostHandshakeCause;
+        let report = |phase, cause| HandshakeFailure {
+            cause: Some(cause),
+            ..handshake_report(phase, PayloadHolder::Unknown)
+        };
+
+        let absent = report(TransferPhase::Before, HandshakeCause::PayloadAbsent);
+        let (core, host) = fail_handover("pick", Some(&absent));
+        assert!(core.held().is_empty(), "nothing aboard, nothing held");
+        let (state, _, place) = ending_of(&host);
+        assert_eq!(state, HostOrderState::Failed);
+        assert_eq!(
+            place,
+            Some(HostPayloadLocation::Origin {
+                target: Some("P-SRC".into())
+            })
+        );
+        assert_eq!(
+            equipment_failure_of(&host).and_then(|f| f.cause),
+            Some(HostHandshakeCause::PayloadAbsent)
+        );
+
+        let taken = report(TransferPhase::Before, HandshakeCause::PlaceOccupied);
+        let (core, _host) = fail_handover("drop", Some(&taken));
+        let hold = core.held().values().next().expect("held");
+        assert_eq!(hold.judgement, PayloadJudgement::Present);
+
+        for kind in ["pick", "drop"] {
+            let mismatch = HandshakeFailure {
+                payload: PayloadHolder::Robot,
+                ..report(TransferPhase::After, HandshakeCause::LoadMismatch)
+            };
+            let (core, _host) = fail_handover(kind, Some(&mismatch));
+            let hold = core.held().values().next().expect("held");
+            assert_eq!(hold.judgement, PayloadJudgement::Unknown, "{kind}");
+            assert_eq!(hold.place, PayloadPlace::Unknown, "{kind}");
+        }
     }
 
     /// A failure while the payload moved, sensors that do not say, or no report

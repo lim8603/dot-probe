@@ -1054,6 +1054,95 @@ fn a_lift_short_of_its_height_halts_where_it_stands() {
     )));
 }
 
+/// Steps a receive `plan` on from the docking to the cycle that runs the
+/// transfer device.
+fn transfer_started(plan: Plan) -> (Executor, Inputs, Outputs, Vec<Event>) {
+    let (mut ex, mut input, out, mut events) = dock_started(plan);
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(out.drive, Progress::Done));
+    ex.step(&input, &mut events);
+    input.pio = Some(equipment(U_REQ | MAT | E_SEND));
+    let mut out = ex.step(&input, &mut events);
+    while out.transfer.is_none() {
+        input.now_ms += TICK_MS;
+        out = ex.step(&input, &mut events);
+    }
+    assert_eq!(out.transfer.unwrap().kind, TransferCommand::Run);
+    (ex, input, out, events)
+}
+
+/// No payload found once the fork is in, before it lifts: the robot backs out to
+/// the entry node and fails without a retry, the payload never having moved.
+#[test]
+fn no_payload_found_before_the_lift_backs_out_and_is_not_retried() {
+    let (mut ex, mut input, out, mut events) = transfer_started(receive_plan(1));
+    input.now_ms += TICK_MS;
+    input.transfer = Some(Report {
+        id: out.transfer.unwrap().id,
+        progress: Progress::Failed(ActionFailure::PayloadAbsent),
+    });
+    let leaving = ex.step(&input, &mut events);
+    assert_eq!(leaving.drive.unwrap().kind, DriveTo::EntryNode);
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(leaving.drive, Progress::Done));
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(MAT));
+    ex.step(&input, &mut events);
+    let failure = finished(&events).unwrap().unwrap_err();
+    assert_eq!(failure.cause, Cause::PayloadAbsent);
+    assert_eq!(failure.phase, Phase::Before);
+    assert_eq!(failure.retries_used, 0);
+    assert!(!events.iter().any(|e| matches!(e, Event::TransferFault(_))));
+}
+
+/// A place found taken before the robot drives in fails the docking the same
+/// way: back to the entry node, no retry.
+#[test]
+fn a_place_found_taken_before_driving_in_backs_out_and_is_not_retried() {
+    let (mut ex, mut input, out, mut events) = dock_started(receive_plan(1));
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(
+        out.drive,
+        Progress::Failed(ActionFailure::PlaceOccupied),
+    ));
+    let leaving = ex.step(&input, &mut events);
+    assert_eq!(leaving.drive.unwrap().kind, DriveTo::EntryNode);
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(leaving.drive, Progress::Done));
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(MAT));
+    ex.step(&input, &mut events);
+    let failure = finished(&events).unwrap().unwrap_err();
+    assert_eq!(failure.cause, Cause::PlaceOccupied);
+    assert_eq!(failure.retries_used, 0);
+}
+
+/// A payload sensor that disagrees after the transfer stops the robot where it
+/// stands: no drive back out, and no transfer fault, which is the linked
+/// equipment's emergency.
+#[test]
+fn a_load_that_disagrees_after_the_transfer_halts_where_it_stands() {
+    let (mut ex, mut input, out, mut events) = transfer_started(receive_plan(1));
+    input.now_ms += TICK_MS;
+    input.transfer = Some(Report {
+        id: out.transfer.unwrap().id,
+        progress: Progress::Failed(ActionFailure::LoadMismatch),
+    });
+    let halted = ex.step(&input, &mut events);
+    assert!(ex.is_over(), "no retry");
+    assert!(
+        halted.drive.is_none_or(|d| d.kind != DriveTo::EntryNode),
+        "no drive back out"
+    );
+    assert!(!events.iter().any(|e| matches!(e, Event::TransferFault(_))));
+    assert_eq!(
+        finished(&events).unwrap().unwrap_err().cause,
+        Cause::LoadMismatch
+    );
+}
+
 /// Fails a docking outside its tolerance with the robot's sensor at `own_load`,
 /// backs out to read `back_load`, then shows the equipment's `after` bits; returns
 /// whether the executor started again.

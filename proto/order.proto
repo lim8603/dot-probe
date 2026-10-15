@@ -199,6 +199,13 @@ enum HandshakeCause {
   HANDSHAKE_CAUSE_DIRECTION_MISMATCH = 6;
   // The robot's lift stood short of the height to work the port at.
   HANDSHAKE_CAUSE_LIFT_HEIGHT = 7;
+  // The robot found no payload to pick at the port.
+  HANDSHAKE_CAUSE_PAYLOAD_ABSENT = 8;
+  // The robot found the place to drop on already taken.
+  HANDSHAKE_CAUSE_PLACE_OCCUPIED = 9;
+  // After the transfer, the robot's payload sensor says otherwise than the
+  // order; where the payload is is not known.
+  HANDSHAKE_CAUSE_LOAD_MISMATCH = 10;
 }
 
 // The equipment handshake an order ended on, so the upstream can tell an

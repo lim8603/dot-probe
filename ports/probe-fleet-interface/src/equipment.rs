@@ -162,6 +162,13 @@ pub enum HandshakeCause {
     MovedOff,
     /// The lift stood short of the height to work the port at.
     LiftHeight,
+    /// The robot's sensors found no payload to pick, before it was lifted.
+    PayloadAbsent,
+    /// The robot's sensors found the place to drop on taken, before the drop.
+    PlaceOccupied,
+    /// After the transfer, the robot's payload sensor says otherwise than the
+    /// order: a pick left it empty, or a drop left the payload on it.
+    LoadMismatch,
 }
 
 /// Who holds the payload after the failure.

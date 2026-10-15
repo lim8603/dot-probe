@@ -451,6 +451,9 @@ enum HandshakeCause {
   HANDSHAKE_CAUSE_DIRECTION_MISMATCH = 6;  // the equipment asked to move the payload the other way
   HANDSHAKE_CAUSE_MOVED_OFF = 7;           // people moved the robot off the charger while its contacts touched
   HANDSHAKE_CAUSE_LIFT_HEIGHT = 8;         // the lift stood short of the height to work the port at
+  HANDSHAKE_CAUSE_PAYLOAD_ABSENT = 9;      // no payload to pick, found before it was lifted
+  HANDSHAKE_CAUSE_PLACE_OCCUPIED = 10;     // the place to drop on is taken, found before the drop
+  HANDSHAKE_CAUSE_LOAD_MISMATCH = 11;      // after the transfer the payload sensor says otherwise than the order
 }
 
 // Who holds the payload after the failure.

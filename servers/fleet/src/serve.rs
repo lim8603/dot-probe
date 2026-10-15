@@ -2208,6 +2208,9 @@ fn proto_equipment_failure(
         Some(C::RobotAction) => PC::RobotAction,
         Some(C::DirectionMismatch) => PC::DirectionMismatch,
         Some(C::LiftHeight) => PC::LiftHeight,
+        Some(C::PayloadAbsent) => PC::PayloadAbsent,
+        Some(C::PlaceOccupied) => PC::PlaceOccupied,
+        Some(C::LoadMismatch) => PC::LoadMismatch,
         _ => PC::Unspecified,
     };
     probe_proto::order::EquipmentFailure {
