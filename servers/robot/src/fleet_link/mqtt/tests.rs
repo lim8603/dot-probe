@@ -649,18 +649,12 @@ fn a_handshake_counts_a_transfer_only_when_it_ends_well_with_a_payload_direction
         port: "C1".into(),
         contact_node: "N1".into(),
         level: None,
-        dock_pose: Some(probe_fleet_interface::equipment::DockPose {
-            x: 1.0,
-            y: 0.0,
-            theta: 0.0,
-        }),
         contact_offset: None,
         dock_tolerance: None,
         direction: None,
         protocol: None,
         comm_id: None,
         retries: 0,
-        height_mm: None,
     };
     let transfer = probe_fleet_interface::equipment::EquipmentStep {
         direction: Some(TransferDirection::Receive),

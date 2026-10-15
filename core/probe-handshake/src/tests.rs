@@ -10,7 +10,7 @@ use probe_device::{PioAddress, PioLink, PioPeer, PioSample};
 use probe_world::protocol::{PinnedProtocol, ProtocolBody, SignalRole};
 
 use probe_fleet_interface::equipment::{
-    DockPose, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
+    EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
     TransferPhase,
 };
 
@@ -1459,18 +1459,12 @@ fn equipment_step(protocol: Option<PinnedProtocol>, direction: TransferDirection
         port: "p-1".into(),
         contact_node: "n-12".into(),
         level: None,
-        dock_pose: Some(DockPose {
-            x: 1.0,
-            y: 2.0,
-            theta: 0.0,
-        }),
         contact_offset: None,
         dock_tolerance: None,
         direction: Some(direction),
         protocol,
         comm_id: Some("STK02A".into()),
         retries: 1,
-        height_mm: None,
     }
 }
 

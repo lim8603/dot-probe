@@ -46,7 +46,6 @@ fn pick_at(contact: &str) -> EquipmentStep {
         port: "A1".into(),
         contact_node: contact.into(),
         level: None,
-        dock_pose: None,
         contact_offset: None,
         dock_tolerance: None,
         direction: Some(TransferDirection::Receive),
@@ -59,7 +58,6 @@ fn pick_at(contact: &str) -> EquipmentStep {
         )),
         comm_id: Some("STK02A".into()),
         retries: 0,
-        height_mm: None,
     }
 }
 

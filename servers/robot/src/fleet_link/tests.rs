@@ -308,14 +308,12 @@ fn port_task(
         port: "A1".into(),
         contact_node: "B".into(),
         level: None,
-        dock_pose: None,
         contact_offset: None,
         dock_tolerance: None,
         direction: Some(direction),
         protocol,
         comm_id: Some("STK02A".into()),
         retries: 0,
-        height_mm: None,
     };
     pb::DispatchRequest {
         task_type: match direction {

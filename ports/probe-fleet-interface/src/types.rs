@@ -728,18 +728,12 @@ mod tests {
                 port: "P-1".to_owned(),
                 contact_node: "N-1".to_owned(),
                 level: Some(1),
-                dock_pose: Some(crate::equipment::DockPose {
-                    x: 1.0,
-                    y: 2.0,
-                    theta: 0.5,
-                }),
                 contact_offset: None,
                 dock_tolerance: None,
                 direction: Some(crate::equipment::TransferDirection::Receive),
                 protocol: None,
                 comm_id: Some("RF-1".to_owned()),
                 retries: 1,
-                height_mm: None,
             })
             .with_param("speed", serde_json::json!(1.5));
         spec.required_capabilities = vec![CapabilityId::new(capability::DOCKING)];

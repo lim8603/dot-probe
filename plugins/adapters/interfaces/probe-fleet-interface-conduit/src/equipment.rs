@@ -9,8 +9,8 @@
 //! transfer, an unreadable payload holder as unknown.
 
 use probe_fleet_interface::equipment::{
-    ContactOffset, DockPose, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure,
-    PayloadHolder, TransferDirection, TransferPhase,
+    ContactOffset, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder,
+    TransferDirection, TransferPhase,
 };
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 
@@ -24,11 +24,6 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
         port: step.port.clone(),
         contact_node: step.contact_node.clone(),
         level: step.level,
-        dock_pose: step.dock_pose.map(|p| pb::DockPose {
-            x: p.x,
-            y: p.y,
-            theta: p.theta,
-        }),
         dock_tolerance: step.dock_tolerance.map(|t| pb::DockTolerance {
             position_m: t.position_m,
             heading_rad: t.heading_rad,
@@ -51,7 +46,6 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
         }),
         comm_id: step.comm_id.clone().unwrap_or_default(),
         retries: u32::from(step.retries),
-        height_mm: step.height_mm,
         contact_offset: step.contact_offset.map(|o| pb::ContactOffset {
             x_mm: o.x_mm,
             y_mm: o.y_mm,
@@ -64,8 +58,8 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
 ///
 /// # Errors
 /// Why the block cannot be run: an unreadable direction, more retries than the
-/// contract allows, or a protocol body that does not parse. A block without a
-/// docking goal is read: the dock is the layout's entry link. See ADR-094.
+/// contract allows, or a protocol body that does not parse. The dock is the
+/// layout's entry link, so the block names none. See ADR-094.
 pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, String> {
     let direction = match pb::TransferDirection::try_from(step.direction) {
         Ok(pb::TransferDirection::Receive) => Some(TransferDirection::Receive),
@@ -98,11 +92,6 @@ pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, Stri
         port: step.port.clone(),
         contact_node: step.contact_node.clone(),
         level: step.level,
-        dock_pose: step.dock_pose.as_ref().map(|p| DockPose {
-            x: p.x,
-            y: p.y,
-            theta: p.theta,
-        }),
         contact_offset: step.contact_offset.as_ref().map(|o| ContactOffset {
             x_mm: o.x_mm,
             y_mm: o.y_mm,
@@ -116,7 +105,6 @@ pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, Stri
         protocol,
         comm_id: (!step.comm_id.is_empty()).then(|| step.comm_id.clone()),
         retries,
-        height_mm: step.height_mm,
     })
 }
 
@@ -244,11 +232,6 @@ pub(crate) mod tests {
             port: "out-1".to_owned(),
             contact_node: "n-12".to_owned(),
             level: Some(2),
-            dock_pose: Some(DockPose {
-                x: 12.5,
-                y: -3.25,
-                theta: 1.5,
-            }),
             contact_offset: Some(ContactOffset {
                 x_mm: 0,
                 y_mm: -40,
@@ -262,7 +245,6 @@ pub(crate) mod tests {
             protocol: Some(bidirectional()),
             comm_id: Some("RF-0042".to_owned()),
             retries: 1,
-            height_mm: Some(850),
         }
     }
 
@@ -274,18 +256,15 @@ pub(crate) mod tests {
         let read = equipment_from_pb(&pb::EquipmentStep::decode(wire.as_slice()).unwrap());
         assert_eq!(read, Ok(step()));
 
-        // Neither the retired docking goal nor an offset: read, since the dock is
-        // the layout's entry link.
+        // No offset, tolerance or protocol: read all the same.
         let bare = EquipmentStep {
             level: None,
-            dock_pose: None,
             contact_offset: None,
             dock_tolerance: None,
             direction: Some(TransferDirection::Deliver),
             protocol: None,
             comm_id: None,
             retries: 0,
-            height_mm: None,
             ..step()
         };
         assert_eq!(equipment_from_pb(&equipment_to_pb(&bare)), Ok(bare));
