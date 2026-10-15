@@ -47,6 +47,7 @@ use uuid::Uuid;
 
 use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref};
 use crate::bundle_fetch;
+use crate::dock_marker::DockMarker;
 use crate::factory::PortSetUp;
 use crate::port_work::{self, ChargeStop, DockingModel, Place, Robot};
 
@@ -140,7 +141,7 @@ pub struct RobotFeed {
     pub port: Option<PortTools>,
     /// The dock marker, which a path the fleet sent driven to its end removes;
     /// `None` when the robot has no data directory.
-    pub dock_marker: Option<crate::dock_marker::DockMarker>,
+    pub dock_marker: Option<DockMarker>,
     /// The lifetime counters, which count the tasks done and the transfers; `None`
     /// when the robot keeps none.
     pub counters: Option<Arc<crate::counters::CounterBook>>,
@@ -486,12 +487,19 @@ impl Seat {
         } else if job.path.is_empty() {
             Ok(())
         } else {
-            match watch_path(&self.link, &self.feed.duty, events, run, job.path_id).await {
-                Ok(Driven::Completed) => {
-                    if let Some(marker) = &self.feed.dock_marker {
-                        // Counted as the drive ends: a docking the next task begins
-                        // while the removal waits writes again, and keeps its marker.
-                        let writes = marker.writes();
+            let marker = self.feed.dock_marker.as_ref();
+            match watch_path(
+                &self.link,
+                &self.feed.duty,
+                events,
+                run,
+                job.path_id,
+                marker,
+            )
+            .await
+            {
+                Ok(Driven::Completed { marker_writes }) => {
+                    if let (Some(marker), Some(writes)) = (marker, marker_writes) {
                         port_work::unmark_left(
                             marker,
                             writes,
@@ -634,21 +642,36 @@ fn lock(link: &Mutex<Link>) -> MutexGuard<'_, Link> {
 /// How a path the robot did not fail ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Driven {
-    /// The runtime drove it to its end.
-    Completed,
+    /// The runtime drove it to its end, with the dock marker's writes begun by
+    /// then; `None` without a marker, or once a later take has begun, whose
+    /// docking the marker may already be.
+    Completed { marker_writes: Option<u64> },
     /// The robot left its take first, whose ending is already told and whose path
     /// its order dropped.
     Left,
 }
 
+/// The dock `marker`'s writes begun so far, for removing it once take `run`'s path
+/// ended; `None` once a later take has begun on `link`. Read under the lock that
+/// guards `link`: see [`watch_path`].
+pub(super) fn marker_writes(link: &Link, run: Run, marker: Option<&DockMarker>) -> Option<u64> {
+    marker.filter(|_| link.latest(run)).map(DockMarker::writes)
+}
+
 /// Watches path `path` of take `run` to its end, reading the runtime's `events`
 /// from before the path started. Returns how it ended.
+///
+/// The marker's writes are counted under the link's lock, while no later take has
+/// begun: a take begins only under that lock, and its docking writes the marker
+/// after, so the count cannot be that docking's. Counted after the lock is let go,
+/// a stalled watcher could read the next docking's count and remove its marker.
 pub(super) async fn watch_path(
     link: &Mutex<Link>,
     duty: &watch::Receiver<DutySample>,
     mut events: broadcast::Receiver<RuntimeEvent>,
     run: Run,
     path: Uuid,
+    marker: Option<&DockMarker>,
 ) -> Result<Driven, &'static str> {
     let started = Instant::now();
     let mut taken_up = false;
@@ -662,7 +685,9 @@ pub(super) async fn watch_path(
         loop {
             match events.try_recv() {
                 Ok(RuntimeEvent::NavigationCompleted { task_id }) if task_id == path => {
-                    return Ok(Driven::Completed);
+                    return Ok(Driven::Completed {
+                        marker_writes: marker_writes(&lock(link), run, marker),
+                    });
                 }
                 Ok(RuntimeEvent::NavigationRefused { task_id }) if task_id == path => {
                     return Err(PATH_REFUSED);

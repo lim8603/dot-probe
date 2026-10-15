@@ -955,7 +955,9 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
             RuntimeEvent::NavigationCompleted {
                 task_id: Uuid::nil(),
             },
-            Ok(super::mqtt::Driven::Completed),
+            Ok(super::mqtt::Driven::Completed {
+                marker_writes: None,
+            }),
         ),
         (
             RuntimeEvent::NavigationRefused {
@@ -1009,10 +1011,41 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
         events_tx.send(ending).unwrap();
         let link = std::sync::Mutex::new(link);
         assert_eq!(
-            super::mqtt::watch_path(&link, &duty, events, job.run, job.path_id).await,
+            super::mqtt::watch_path(&link, &duty, events, job.run, job.path_id, None).await,
             expected
         );
     }
+}
+
+#[tokio::test]
+async fn a_finished_path_counts_the_marker_writes_only_while_no_later_take_has_begun() {
+    let on = layout("f1", 2.0);
+    let dir = std::env::temp_dir().join(format!("probe-marker-writes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = crate::dock_marker::DockMarker::in_dir(&dir);
+    let mut link = ready(&on);
+    let first = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    marker.set("C").await.unwrap();
+    let counted = super::mqtt::marker_writes(&link, first, Some(&marker));
+    assert_eq!(counted, Some(marker.writes()));
+    assert_eq!(super::mqtt::marker_writes(&link, first, None), None);
+
+    link.take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+        .unwrap();
+    assert_eq!(
+        super::mqtt::marker_writes(&link, first, Some(&marker)),
+        counted,
+        "cancelled with nothing taken since, the path still left the dock"
+    );
+
+    take(&mut link, &navigate(&task(2), MISSION, &["B"], &on.0));
+    marker.set("C").await.unwrap();
+    assert_eq!(
+        super::mqtt::marker_writes(&link, first, Some(&marker)),
+        None,
+        "the next docking may have written the marker already"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

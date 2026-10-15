@@ -696,6 +696,12 @@ impl Link {
         run.number == self.takes && self.frontier.task == run.task.to_string()
     }
 
+    /// Whether no take has begun since `run`, which may since have ended.
+    #[must_use]
+    pub fn latest(&self, run: Run) -> bool {
+        run.number == self.takes
+    }
+
     /// The handshake of take `run` begins. Returns `false`, beginning none, when
     /// the robot is no longer on that take.
     pub fn begin_handshake(&mut self, run: Run) -> bool {
