@@ -213,12 +213,17 @@ impl Sampler {
                 if let Some(seen) = self.host_up {
                     book.add(items::PC_ON_S, up.saturating_sub(seen).as_secs_f64());
                 }
+                // The host was on before this run watched it, so this boot's base
+                // may lie below the stored one, which as a counter cannot go down.
+                // Only a base the store can hold is this boot's: below it the boot
+                // stays untold, and the next start in it watches again rather than
+                // going on from another boot's base.
                 let base = book.value(items::PC_ON_S) - up.as_secs_f64();
-                book.add(
-                    items::PC_ON_BOOT_BASE_S,
-                    base - book.value(items::PC_ON_BOOT_BASE_S),
-                );
-                book.base_moved();
+                let stored = book.value(items::PC_ON_BOOT_BASE_S);
+                if base >= stored {
+                    book.add(items::PC_ON_BOOT_BASE_S, base - stored);
+                    book.base_moved();
+                }
             }
         }
         self.host_up = Some(up);

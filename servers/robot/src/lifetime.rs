@@ -244,6 +244,27 @@ mod tests {
         assert!(close(book.value(items::PC_ON_S), 1_801.0));
     }
 
+    /// A host on long before the first run watched it puts this boot's base below the
+    /// stored one, which a counter cannot go down to. The run counts what it watched
+    /// and leaves the boot untold, so a restart in the same boot watches again rather
+    /// than going on from the old base with the whole of the host's time up.
+    #[test]
+    fn a_base_below_the_stored_one_leaves_the_boot_untold() {
+        let book = stored(1_700.0, 1_000.0, None);
+        let record = run(&book, Some("y"), marker_failed(), 1_000, 1_100);
+        assert!(close(book.value(items::PC_ON_S), 1_800.0));
+        assert_eq!(record, Some(PcBoot::new(None, 1_000.0)));
+        run(&book, Some("y"), marker_failed(), 1_100, 1_101);
+        assert!(close(book.value(items::PC_ON_S), 1_801.0));
+        run(&book, Some("y"), BootCheck::NewBoot, 1_101, 1_102);
+        assert!(
+            close(book.value(items::PC_ON_S), 1_802.0),
+            "a marker written later tells nothing against the untold record: {}",
+            book.value(items::PC_ON_S)
+        );
+        assert!(close(book.value(items::OS_BOOTS), 0.0));
+    }
+
     /// A watched run names this boot only once a sample moved the base: before that
     /// the base may be another boot's, and the next start must not go on from it.
     #[test]
