@@ -275,7 +275,7 @@ if ($sol.lifecycle -ne "live") {
         $start = $cell.Start
         $nodes += @{ id = $start.id; position = @{ x = $start.x; y = $start.y; theta = 0 } }
         foreach ($end in @($cell.Pick, $cell.Drop)) {
-            # Away from the start along x: the port 0.4 m further, the conveyor 1 m.
+            # Away from the start along x: the conveyor 1 m past the contact node.
             $out = [Math]::Sign($end.x - $start.x)
             $nodes += @{ id = $end.node; position = @{ x = $end.x; y = $end.y; theta = 0 }; constraints = @("dock", "no-rotation") }
             $links += @(
@@ -284,7 +284,6 @@ if ($sol.lifecycle -ne "live") {
             )
             $ports += @{
                 id = "$($end.placement)-A1"; equip_id = $end.placement; equipment_port_id = "A1"; node_id = $end.node
-                pose = @{ x = $end.x + 0.4 * $out; y = $end.y; theta = $(if ($out -gt 0) { [Math]::PI } else { 0 }) }
             }
             $equipments += @{ id = $end.placement; equipment_id = $units[$end.placement].id; pose = @{ x = $end.x + $out; y = $end.y; theta = 0 } }
         }
