@@ -27,6 +27,12 @@ export interface Cell {
   direction?: PortDirection | null;
   /** Port position in mm from its contact node (ADR-094); port cells only. */
   contact_offset?: PortOffset | null;
+  /**
+   * Retired port position in mm from the equipment's origin (ADR-094). Nothing here edits
+   * it; it is only carried, because the server replaces a type's cells with what is saved
+   * and dropping it would erase the stored value.
+   */
+  offset?: PortOffset | null;
 }
 
 /** Port values a cell carries; the same set `updateCell` may change. */
@@ -160,6 +166,7 @@ export function parseCellArray(value: unknown): CellArray {
         enabled: c.enabled !== false,
         direction: isPortDirection(c.direction) ? c.direction : null,
         contact_offset: offsetOf(c.contact_offset),
+        offset: offsetOf(c.offset),
       });
     }
   }
@@ -178,6 +185,7 @@ function carry(cell: Cell, old: Cell, keepId: boolean): Cell {
     enabled: old.enabled,
     direction: old.direction ?? null,
     contact_offset: old.contact_offset ?? null,
+    offset: old.offset ?? null,
   };
 }
 
@@ -266,7 +274,7 @@ export function serializeCellArray(arr: CellArray): CellArrayJson {
     cols: arr.cols,
     levels: arr.levels,
     ...(arr.mode === 'list' ? { mode: 'list' as const } : {}),
-    cells: arr.cells.map(({ id, row, col, level, label, enabled, direction, contact_offset }) => ({
+    cells: arr.cells.map(({ id, row, col, level, label, enabled, direction, contact_offset, offset }) => ({
       id,
       row,
       col,
@@ -275,6 +283,7 @@ export function serializeCellArray(arr: CellArray): CellArrayJson {
       enabled,
       ...(direction ? { direction } : {}),
       ...(contact_offset ? { contact_offset } : {}),
+      ...(offset ? { offset } : {}),
     })),
   };
 }

@@ -215,9 +215,18 @@ $commId = 0
 foreach ($end in @($cells | ForEach-Object { $_.Pick; $_.Drop })) {
     $protocol = if ($end.placement -in @("pl-1", "pl-3")) { $transfer } else { $load }
     $commId++
-    $port = @{ id = "A1"; direct_comm = @{ protocol_id = $protocol.id } }
+    # The load surface 0.4 m past the contact node, where the conveyor reaches, at an
+    # assumed belt height: the promotion gate refuses a dock port nobody measured.
+    $port = @{
+        id = "A1"; direct_comm = @{ protocol_id = $protocol.id }
+        contact_offset = @{ x = 400; y = 0; z = 700 }
+    }
     if ($Medium -eq "RF") { $port.comm_id = "DEV-A$commId" }
     $unit = Ensure "/equipments" "name" $end.unit @{ name = $end.unit; type_id = $conveyorType.id; ports = @($port) }
+    if (-not (@($unit.ports) | Where-Object { $_.id -eq "A1" -and $_.contact_offset })) {
+        Info "measuring $($end.unit) port A1 from its contact node"
+        $unit = Api PUT "/equipments/$($unit.id)" @{ name = $unit.name; type_id = $unit.type_id; ports = @($port) }
+    }
     $units[$end.placement] = $unit
     Ok "conveyor $($end.unit) ($($unit.id)), port A1 runs $($protocol.name)"
 }

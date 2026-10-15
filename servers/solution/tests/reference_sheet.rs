@@ -70,7 +70,8 @@ async fn seed(fx: &Fixture) -> Seed {
         &format!("/api/v1/equipments/{unit_id}"),
         Some(json!({ "name": unit["name"], "type_id": unit["type_id"],
                      // The unit port carries the direction (ADR-066).
-                     "ports": [ { "id": "A1", "label": "Left inbound", "direction": "In" } ] })),
+                     "ports": [ { "id": "A1", "label": "Left inbound", "direction": "In",
+                                  "contact_offset": { "x": 400, "y": 0, "z": 700 } } ] })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{unit}");

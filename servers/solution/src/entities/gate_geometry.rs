@@ -597,37 +597,54 @@ mod tests {
     /// The way into and out of a dock is neither a passing lane nor a bend a
     /// steering robot rounds: a 1 m wide pair into a dock, entered at a right
     /// angle off the aisle, fails neither check, while the same pair between two
-    /// aisle nodes still does. See ADR-094.
+    /// aisle nodes still does. A `dock` mark on a node robots drive through is no
+    /// dock and excuses nothing. See ADR-094.
     #[test]
     fn a_dock_is_no_lane_and_no_bend() {
-        let aisle_and_dock = |dock: bool| {
+        let aisle_and_dock = |dock: bool, through: bool| {
             let mut contact = node("c", 10.0, 1.5);
             if dock {
                 contact["constraints"] = json!(["dock", "no-rotation"]);
             }
-            json!({
+            let mut overlay = json!({
                 "nodes": [node("a", 0.0, 0.0), node("e", 10.0, 0.0), contact],
                 "links": [
                     { "id": "ae", "from": "a", "to": "e", "width": 3.0 },
                     { "id": "ea", "from": "e", "to": "a", "width": 3.0 },
-                    { "id": "in", "from": "e", "to": "c", "width": 1.0 },
-                    { "id": "out", "from": "c", "to": "e", "width": 1.0 }
+                    { "id": "in", "from": "e", "to": "c", "width": 1.0,
+                      "drive": { "orientation": std::f64::consts::PI, "precise": true } },
+                    { "id": "out", "from": "c", "to": "e", "width": 1.0,
+                      "drive": { "precise": true } }
                 ]
-            })
+            });
+            if through {
+                overlay["nodes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(node("z", 20.0, 1.5));
+                let links = overlay["links"].as_array_mut().unwrap();
+                links.push(json!({ "id": "cz", "from": "c", "to": "z", "width": 3.0 }));
+                links.push(json!({ "id": "zc", "from": "z", "to": "c", "width": 3.0 }));
+            }
+            overlay
         };
         let robots = [robot("steer", 0.9, 1.0, Some(STEERING), Some(3.0))];
-        for (dock, expected) in [(true, CheckStatus::Passed), (false, CheckStatus::Failed)] {
-            let overlay = aisle_and_dock(dock);
+        for (dock, through, expected) in [
+            (true, false, CheckStatus::Passed),
+            (false, false, CheckStatus::Failed),
+            (true, true, CheckStatus::Failed),
+        ] {
+            let overlay = aisle_and_dock(dock, through);
             let checks = run(&overlay, &robots, Some(&[]));
             assert_eq!(
                 find(&checks, cat::TWO_WAY_LINK_WIDE).status,
                 expected,
-                "lane, dock {dock}"
+                "lane, dock {dock}, through {through}"
             );
             assert_eq!(
                 find(&checks, cat::TURNING_RADIUS_FITS).status,
                 expected,
-                "bend, dock {dock}"
+                "bend, dock {dock}, through {through}"
             );
         }
     }

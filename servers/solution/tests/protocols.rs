@@ -633,7 +633,8 @@ async fn unit_talking(fx: &Fixture, org: &str, protocol_id: &str) -> String {
         // without one the promotion gate refuses (ADR-063).
         Some(
             json!({ "name": name("pin-unit"), "type_id": type_id, "organization_id": org,
-                     "ports": [ { "id": "A1", "comm_id": "PIN-A1", "direct_comm": {
+                     "ports": [ { "id": "A1", "comm_id": "PIN-A1",
+                         "contact_offset": { "x": 400, "y": 0, "z": 700 }, "direct_comm": {
                          "protocol_id": protocol_id, "timeout_overrides": { "1": 45 } } } ] }),
         ),
         None,
@@ -1041,6 +1042,7 @@ async fn a_rollback_judges_the_ports_of_the_pack_it_runs() {
     let type_id = types["items"][0]["id"].as_str().unwrap().to_owned();
     let port = |label: &str| {
         json!([ { "id": "A1", "label": label, "comm_id": "RB-A1",
+                  "contact_offset": { "x": 400, "y": 0, "z": 700 },
                   "direct_comm": { "protocol_id": protocol_id } } ])
     };
     let (status, unit) = send(

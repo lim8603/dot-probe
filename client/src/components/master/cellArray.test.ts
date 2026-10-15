@@ -115,6 +115,21 @@ describe('cellArray', () => {
     expect(json.cells[1]).toEqual({ id: 'A2', row: 0, col: 1, level: 0, enabled: true });
   });
 
+  // The retired offset from the equipment origin is not edited here, yet saving the type
+  // after a rename or a resize must not drop it (ADR-094).
+  it('carries the retired offset through read, edit, resize and save', () => {
+    const read = parseCellArray({
+      rows: 1,
+      cols: 1,
+      levels: 1,
+      cells: [{ id: 'A1', row: 0, col: 0, level: 0, offset: { x: 250, y: 0, z: 1200 } }],
+    });
+    const edited = resizeCellArray(updateCell(read, 'A1', { label: '입구' }), 1, 2, 1);
+    const json = serializeCellArray(edited);
+    expect(json.cells[0]).toMatchObject({ id: 'A1', label: '입구', offset: { x: 250, y: 0, z: 1200 } });
+    expect(json.cells[1]).not.toHaveProperty('offset');
+  });
+
   // `0, 0, 0` is a measurement at the equipment origin, not "never measured".
   it('keeps a zero offset as a measurement', () => {
     const arr = updateCell(fromDims(1, 1, 1), 'A1', { contact_offset: { x: 0, y: 0, z: 0 } });

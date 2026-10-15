@@ -227,7 +227,10 @@ pub(crate) struct Link<'a> {
     /// How a robot drives the link; `None` = the defaults. A drive the world
     /// could not read is refused on save, so it reads as `None` only if absent.
     pub drive: Option<LinkDrive>,
-    /// Whether either end is a node inside a dock.
+    /// Whether either end is the contact node of a dock drawn as one: marked,
+    /// a dead end, driven in and out precisely with one heading (see
+    /// [`dock_defect`]). The geometry checks excuse such a link, so a `dock`
+    /// mark alone on a node robots drive through must not count.
     pub touches_dock: bool,
 }
 
@@ -276,7 +279,7 @@ impl<'a> Layout<'a> {
                     drive: l
                         .get("drive")
                         .and_then(|d| serde_json::from_value(d.clone()).ok()),
-                    touches_dock: docks.contains(from) || docks.contains(to),
+                    touches_dock: false,
                 })
             })
             .collect();
@@ -301,7 +304,7 @@ impl<'a> Layout<'a> {
                     .collect()
             })
             .collect();
-        Self {
+        let mut layout = Self {
             nodes,
             links,
             ports,
@@ -310,7 +313,17 @@ impl<'a> Layout<'a> {
             no_rotation,
             wait_zones,
             design: obj,
+        };
+        let drawn: HashSet<&str> = layout
+            .docks
+            .iter()
+            .copied()
+            .filter(|contact| dock_defect(&layout, contact).is_none())
+            .collect();
+        for link in &mut layout.links {
+            link.touches_dock = drawn.contains(link.from) || drawn.contains(link.to);
         }
+        layout
     }
 }
 
@@ -728,10 +741,14 @@ const DOCK_HEADING_TOLERANCE_DEG: f64 = 0.5;
 /// node is marked `dock` and `no-rotation` and is a dead end whose one
 /// neighbour, the entry node, leads both in and back out; both links are driven
 /// in precise mode, the entry link sets the heading, and the robot leaves with
-/// the heading it arrived with, since it does not turn in the dock. A port with
-/// no equipment is a floor spot, not a dock, and is not asked. See ADR-094.
+/// the heading it arrived with, since it does not turn in the dock. Each such
+/// port says where its load surface sits from the contact node
+/// (`contact_offset`): the robot lifts and reaches by it, and an absent value is
+/// never measured, not zero. A port with no equipment is a floor spot, not a
+/// dock, and is not asked. See ADR-094.
 fn dock_shape(layout: &Layout<'_>) -> CheckResult {
-    let mut by_contact: Vec<(&str, Vec<String>)> = Vec::new();
+    // Contact node → (every port on it, the ports without an offset).
+    let mut by_contact: Vec<(&str, Vec<String>, Vec<String>)> = Vec::new();
     for port in &layout.ports {
         let owned = port
             .get("equip_id")
@@ -743,18 +760,32 @@ fn dock_shape(layout: &Layout<'_>) -> CheckResult {
         if !owned || !layout.nodes.contains_key(node) {
             continue;
         }
-        match by_contact.iter_mut().find(|(c, _)| *c == node) {
-            Some((_, names)) => names.push(port_name(port)),
-            None => by_contact.push((node, vec![port_name(port)])),
+        let measured = port.get("contact_offset").is_some_and(Value::is_object);
+        let i = by_contact
+            .iter()
+            .position(|(c, _, _)| *c == node)
+            .unwrap_or_else(|| {
+                by_contact.push((node, Vec::new(), Vec::new()));
+                by_contact.len() - 1
+            });
+        let entry = &mut by_contact[i];
+        entry.1.push(port_name(port));
+        if !measured {
+            entry.2.push(port_name(port));
         }
     }
-    let mut wrong: Vec<String> = by_contact
-        .iter()
-        .filter_map(|(contact, names)| {
-            let why = dock_defect(layout, contact)?;
-            Some(format!("{} @ {contact} ({why})", names.join(" · ")))
-        })
-        .collect();
+    let mut wrong: Vec<String> = Vec::new();
+    for (contact, names, unmeasured) in &by_contact {
+        if let Some(why) = dock_defect(layout, contact) {
+            wrong.push(format!("{} @ {contact} ({why})", names.join(" · ")));
+        }
+        if !unmeasured.is_empty() {
+            wrong.push(format!(
+                "{} @ {contact} (접점 기준 오프셋 없음)",
+                unmeasured.join(" · ")
+            ));
+        }
+    }
     if wrong.is_empty() {
         return CheckResult::passed(cat::DOCK_SHAPE);
     }
@@ -762,7 +793,7 @@ fn dock_shape(layout: &Layout<'_>) -> CheckResult {
     CheckResult::failed(
         cat::DOCK_SHAPE,
         format!(
-            "도크 모양이 맞지 않는 접점 {}곳: {} — 접점에 「도크」 · 「회전 불가」를 달고, 진입 노드 하나에서만 드나들게 진입 · 반대 링크를 정밀 주행으로 그리고 자세를 맞추세요",
+            "도크가 맞지 않는 포트 {}건: {} — 접점에 「도크」 · 「회전 불가」를 달고, 진입 노드 하나에서만 드나들게 진입 · 반대 링크를 정밀 주행으로 그리고 자세를 맞추세요. 설비 포트마다 접점 기준 오프셋을 재어 넣으세요",
             wrong.len(),
             summarise(&wrong)
         ),
@@ -1044,8 +1075,10 @@ mod tests {
                 { "id": "out", "from": "c", "to": "e", "drive": { "precise": true } }
             ],
             "ports": [
-                { "id": "R-1", "node_id": "c", "equip_id": "pl-1", "level": 0 },
-                { "id": "R-2", "node_id": "c", "equip_id": "pl-1", "level": 1 },
+                { "id": "R-1", "node_id": "c", "equip_id": "pl-1", "level": 0,
+                  "contact_offset": { "x": 400, "y": 0, "z": 300 } },
+                { "id": "R-2", "node_id": "c", "equip_id": "pl-1", "level": 1,
+                  "contact_offset": { "x": 400, "y": 0, "z": 1300 } },
                 { "id": "spot", "node_id": "a" }
             ]
         })
@@ -1096,6 +1129,22 @@ mod tests {
             let detail = check.detail.unwrap_or_default();
             assert!(detail.contains("R-1 · R-2 @ c"), "{detail}");
         }
+
+        // A port nobody measured from its contact node: the robot would not know
+        // where the load surface is. Only that port is named.
+        let mut unmeasured = docked();
+        unmeasured["ports"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("contact_offset");
+        let check = dock_check(&unmeasured);
+        assert_eq!(check.status, CheckStatus::Failed);
+        let detail = check.detail.unwrap_or_default();
+        assert!(
+            detail.contains("R-1 @ c") && detail.contains("오프셋"),
+            "{detail}"
+        );
+        assert!(!detail.contains("R-2"), "{detail}");
 
         // A map-fixed heading that keeps the robot facing back into the dock.
         let mut global = docked();
