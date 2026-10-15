@@ -5,7 +5,8 @@
 //! runs, and reports a failed handshake with where it failed. Fitted with a
 //! virtual contactor bank too, it charges at a simulated charger until its
 //! battery is full, records the charge and its contactor's closing in its data
-//! directory, and winds a charge the fleet cancels down the usual way out.
+//! directory, and winds a charge the fleet cancels down the usual way out. Every
+//! port is worked through a dock the layout the fleet hands over draws.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
 // not the fixture helpers they call, and a panic in setup is this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -18,9 +19,10 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::equipment::{
-    DockPose, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
+    EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
     TransferPhase,
 };
+use probe_fleet_interface::handover::{BundleNotice, LayoutRef, LayoutSlot};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use probe_fleet_interface::{
     CANCELLED, FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot, RobotStateUpdated,
@@ -28,6 +30,10 @@ use probe_fleet_interface::{
 };
 use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
+use probe_world::{
+    BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutLink, LayoutNode,
+    LinkDrive, node_constraint,
+};
 use uuid::Uuid;
 
 const MODEL: &str = include_str!("../models/virtual_default.toml");
@@ -84,7 +90,6 @@ transfer_ms = {transfer_ms}
 
 [[transfer_sides]]
 angle_rad = 0.0
-reach_m = 0.4
 
 [docking]
 tolerance_m = 0.005
@@ -143,12 +148,7 @@ fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
         port: "A1".into(),
         contact_node: "N1".into(),
         level: None,
-        // The port faces back toward the robot at the origin.
-        dock_pose: Some(DockPose {
-            x: 1.0,
-            y: 0.0,
-            theta: std::f64::consts::PI,
-        }),
+        dock_pose: None,
         contact_offset: None,
         dock_tolerance: None,
         direction: Some(direction),
@@ -163,6 +163,103 @@ fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
         retries: 0,
         height_mm: None,
     }
+}
+
+/// The layout the fleet hands over: the entry node `N0` where the robot starts, at
+/// the origin, and the dock `N1` 0.6 m ahead of it, driven into forward and backed
+/// out of; its notice, without the address to fetch it at, and bytes. The way out
+/// fits the standard charger's 10 s to undock, start warning and precise stop
+/// included.
+fn layout() -> (BundleNotice, Vec<u8>) {
+    let node = |id: &str, x: f64, constraints: Vec<String>| LayoutNode {
+        id: id.into(),
+        x,
+        y: 0.0,
+        theta: 0.0,
+        z: None,
+        constraints,
+        service_point: false,
+        enabled: true,
+        arrival_radius: None,
+    };
+    let link = |from: &str, to: &str, orientation: f64| LayoutLink {
+        id: format!("{from}-{to}"),
+        from: from.into(),
+        to: to.into(),
+        speed_limit: None,
+        cost: None,
+        drive: Some(LinkDrive {
+            orientation,
+            precise: true,
+            ..LinkDrive::default()
+        }),
+        enabled: true,
+    };
+    let bundle = LayoutBundle {
+        format: LAYOUT_FORMAT.into(),
+        map: "f1".into(),
+        frame: LAYOUT_FRAME.into(),
+        nodes: vec![
+            node("N0", 0.0, Vec::new()),
+            node(
+                "N1",
+                0.6,
+                vec![
+                    node_constraint::DOCK.to_owned(),
+                    node_constraint::NO_ROTATION.to_owned(),
+                ],
+            ),
+        ],
+        links: vec![
+            link("N0", "N1", 0.0),
+            link("N1", "N0", std::f64::consts::PI),
+        ],
+        node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
+    };
+    let bytes = bundle.to_bytes();
+    let id = bundle.identity();
+    (
+        BundleNotice {
+            kind: BUNDLE_KIND_LAYOUT.into(),
+            map: id.map,
+            hash: id.hash,
+            size: bytes.len() as u64,
+            url: String::new(),
+        },
+        bytes,
+    )
+}
+
+/// Answers every fetch with `bytes` over plaintext HTTP, as a fleet's listener does
+/// in a test build; the address it listens on.
+fn serve_layout(bytes: Vec<u8>) -> std::net::SocketAddr {
+    use std::io::{Read, Write};
+
+    let files = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = files.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in files.incoming() {
+            let Ok(mut stream) = stream else {
+                return;
+            };
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                if stream.read(&mut byte).unwrap_or(0) == 0 {
+                    break;
+                }
+                head.push(byte[0]);
+            }
+            let mut reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                bytes.len()
+            )
+            .into_bytes();
+            reply.extend_from_slice(&bytes);
+            let _ = stream.write_all(&reply);
+        }
+    });
+    addr
 }
 
 fn free_port() -> u16 {
@@ -219,6 +316,8 @@ struct Linked {
     capabilities: Vec<String>,
     /// The agent's lower axis.
     peer: u16,
+    /// The layout handed over, which every task names.
+    layout: LayoutRef,
 }
 
 impl Linked {
@@ -281,12 +380,21 @@ impl Linked {
             .recv_timeout(Duration::from_secs(30))
             .expect("robot-serve's announcement");
         let boot = announced.boot_id;
+        let (notice, bytes) = layout();
+        let files = serve_layout(bytes);
+        let layout = LayoutRef {
+            map: notice.map.clone(),
+            hash: notice.hash.clone(),
+        };
         let _ = fleet.init(&InitRobot {
             robot_id,
             boot_id: boot.clone(),
             fleet_epoch: "epoch-1".into(),
             reclaim: Vec::new(),
-            layout_current: None,
+            layout_current: Some(BundleNotice {
+                url: format!("http://{files}/files/v1/layout/{}", notice.hash),
+                ..notice
+            }),
             layout_next: None,
             emergency_stop: false,
             paused: false,
@@ -301,9 +409,17 @@ impl Linked {
             events,
             capabilities: announced.capabilities,
             peer,
+            layout,
         };
         linked.await_state("with this boot handed over", |s| {
             s.handover.handover_boot_id.as_deref() == Some(boot.as_str())
+        });
+        let planned = linked.layout.clone();
+        linked.await_state("on the layout handed over", |s| {
+            s.handover.layout_active
+                == Some(LayoutSlot {
+                    layout: Some(planned.clone()),
+                })
         });
         linked
     }
@@ -436,7 +552,9 @@ impl Linked {
     /// fleet offers refused work again: a robot still starting up refuses work as
     /// `initializing`.
     fn work(&mut self, kind: &str, step: EquipmentStep) -> Uuid {
-        let task = TaskSpec::new(Uuid::new_v4(), kind).with_equipment(step);
+        let task = TaskSpec::new(Uuid::new_v4(), kind)
+            .with_equipment(step)
+            .with_route(Vec::new(), self.layout.clone());
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             match self.fleet.dispatch(&task).unwrap() {
@@ -683,7 +801,9 @@ fn a_robot_without_a_charge_contactor_refuses_a_charge() {
         "{:?}",
         linked.capabilities
     );
-    let task = TaskSpec::new(Uuid::new_v4(), "charge").with_equipment(charge_step());
+    let task = TaskSpec::new(Uuid::new_v4(), "charge")
+        .with_equipment(charge_step())
+        .with_route(Vec::new(), linked.layout.clone());
     let deadline = Instant::now() + Duration::from_secs(30);
     let refused = loop {
         match linked.fleet.dispatch(&task).unwrap() {
@@ -726,7 +846,8 @@ fn a_host_short_of_memory_is_reported_to_the_fleet_and_its_danger_refuses_work()
     linked.push_host(9, 10);
     linked.await_state("with the host's Danger", |s| has(s, "HOST_MEMORY_DANGER"));
     let task = TaskSpec::new(Uuid::new_v4(), "pick")
-        .with_equipment(step(transfer, TransferDirection::Receive));
+        .with_equipment(step(transfer, TransferDirection::Receive))
+        .with_route(Vec::new(), linked.layout.clone());
     let deadline = Instant::now() + Duration::from_secs(30);
     let refused = loop {
         match linked.fleet.dispatch(&task).unwrap() {

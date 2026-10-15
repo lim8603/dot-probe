@@ -2,7 +2,8 @@
 //! the fleet as the robot server's own robot is: each starts where the roster puts
 //! it, keeps its data in its own folder, and carries out the fleet's work at
 //! equipment that behaves as its own model says — one transfer goes through, the
-//! other's equipment raises its error before anything moves.
+//! other's equipment raises its error before anything moves. Each works its port
+//! through a dock the layout the fleet hands over draws.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
 // not the fixture helpers they call, and a panic in setup is this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -14,14 +15,19 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::equipment::{
-    DockPose, EquipmentStep, HandshakeCause, PayloadHolder, TransferDirection, TransferPhase,
+    EquipmentStep, HandshakeCause, PayloadHolder, TransferDirection, TransferPhase,
 };
+use probe_fleet_interface::handover::{BundleNotice, LayoutRef, LayoutSlot};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, TaskSpec};
 use probe_fleet_interface::{
     FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot, RobotStateUpdated, RobotTaskEvent,
 };
 use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
+use probe_world::{
+    BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutLink, LayoutNode,
+    LinkDrive, node_constraint,
+};
 use uuid::Uuid;
 
 const MODEL: &str = include_str!("../../../deploy/robot-sim/dev-amr.toml");
@@ -33,18 +39,14 @@ fn transfer_body() -> ProtocolBody {
     serde_json::from_str(json).expect("a protocol body")
 }
 
-/// A pick at a port whose robot-facing pose is one metre ahead of (`x`, `y`).
-fn pick_at(x: f64, y: f64) -> EquipmentStep {
+/// A pick at a port worked from the dock at `contact`.
+fn pick_at(contact: &str) -> EquipmentStep {
     EquipmentStep {
         equipment_id: "stocker-1".into(),
         port: "A1".into(),
-        contact_node: "N1".into(),
+        contact_node: contact.into(),
         level: None,
-        dock_pose: Some(DockPose {
-            x: x + 1.0,
-            y,
-            theta: std::f64::consts::PI,
-        }),
+        dock_pose: None,
         contact_offset: None,
         dock_tolerance: None,
         direction: Some(TransferDirection::Receive),
@@ -59,6 +61,106 @@ fn pick_at(x: f64, y: f64) -> EquipmentStep {
         retries: 0,
         height_mm: None,
     }
+}
+
+/// The layout the fleet hands over: a dock 0.6 m ahead of each robot's start, `N1`
+/// entered from `N0` at the origin and `M1` from `M0` 5 m along y, each driven into
+/// forward and backed out of; its notice, without the address to fetch it at, and
+/// bytes.
+fn layout() -> (BundleNotice, Vec<u8>) {
+    let node = |id: &str, x: f64, y: f64, constraints: Vec<String>| LayoutNode {
+        id: id.into(),
+        x,
+        y,
+        theta: 0.0,
+        z: None,
+        constraints,
+        service_point: false,
+        enabled: true,
+        arrival_radius: None,
+    };
+    let dock = || {
+        vec![
+            node_constraint::DOCK.to_owned(),
+            node_constraint::NO_ROTATION.to_owned(),
+        ]
+    };
+    let link = |from: &str, to: &str, orientation: f64| LayoutLink {
+        id: format!("{from}-{to}"),
+        from: from.into(),
+        to: to.into(),
+        speed_limit: None,
+        cost: None,
+        drive: Some(LinkDrive {
+            orientation,
+            precise: true,
+            ..LinkDrive::default()
+        }),
+        enabled: true,
+    };
+    let back = std::f64::consts::PI;
+    let bundle = LayoutBundle {
+        format: LAYOUT_FORMAT.into(),
+        map: "f1".into(),
+        frame: LAYOUT_FRAME.into(),
+        nodes: vec![
+            node("N0", 0.0, 0.0, Vec::new()),
+            node("N1", 0.6, 0.0, dock()),
+            node("M0", 0.0, 5.0, Vec::new()),
+            node("M1", 0.6, 5.0, dock()),
+        ],
+        links: vec![
+            link("N0", "N1", 0.0),
+            link("N1", "N0", back),
+            link("M0", "M1", 0.0),
+            link("M1", "M0", back),
+        ],
+        node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
+    };
+    let bytes = bundle.to_bytes();
+    let id = bundle.identity();
+    (
+        BundleNotice {
+            kind: BUNDLE_KIND_LAYOUT.into(),
+            map: id.map,
+            hash: id.hash,
+            size: bytes.len() as u64,
+            url: String::new(),
+        },
+        bytes,
+    )
+}
+
+/// Answers every fetch with `bytes` over plaintext HTTP, as a fleet's listener does
+/// in a test build; the address it listens on.
+fn serve_layout(bytes: Vec<u8>) -> std::net::SocketAddr {
+    use std::io::{Read, Write};
+
+    let files = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = files.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in files.incoming() {
+            let Ok(mut stream) = stream else {
+                return;
+            };
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                if stream.read(&mut byte).unwrap_or(0) == 0 {
+                    break;
+                }
+                head.push(byte[0]);
+            }
+            let mut reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                bytes.len()
+            )
+            .into_bytes();
+            reply.extend_from_slice(&bytes);
+            let _ = stream.write_all(&reply);
+        }
+    });
+    addr
 }
 
 /// Starts a plaintext MQTT broker on a free loopback port and returns the port.
@@ -124,11 +226,20 @@ struct Seat {
     fleet: MqttConduitAdapter,
     states: mpsc::Receiver<RobotStateUpdated>,
     events: mpsc::Receiver<RobotTaskEvent>,
+    /// The layout handed over, which every task names.
+    layout: LayoutRef,
 }
 
 impl Seat {
-    /// Connects the fleet's adapter to robot `id` and hands the robot over.
-    fn hand_over(port: u16, id: Uuid, simulator: &mut Simulator) -> Self {
+    /// Connects the fleet's adapter to robot `id` and hands the robot over, with
+    /// the layout `on` to fetch from `files`.
+    fn hand_over(
+        port: u16,
+        id: Uuid,
+        on: &BundleNotice,
+        files: std::net::SocketAddr,
+        simulator: &mut Simulator,
+    ) -> Self {
         let mut fleet =
             MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, id, Capabilities::new())
                 .unwrap();
@@ -145,7 +256,10 @@ impl Seat {
             boot_id: boot.clone(),
             fleet_epoch: "epoch-1".into(),
             reclaim: Vec::new(),
-            layout_current: None,
+            layout_current: Some(BundleNotice {
+                url: format!("http://{files}/files/v1/layout/{}", on.hash),
+                ..on.clone()
+            }),
             layout_next: None,
             emergency_stop: false,
             paused: false,
@@ -158,9 +272,20 @@ impl Seat {
             fleet,
             states,
             events,
+            layout: LayoutRef {
+                map: on.map.clone(),
+                hash: on.hash.clone(),
+            },
         };
         seat.await_state(simulator, "with this boot handed over", |s| {
             s.handover.handover_boot_id.as_deref() == Some(boot.as_str())
+        });
+        let planned = seat.layout.clone();
+        seat.await_state(simulator, "on the layout handed over", |s| {
+            s.handover.layout_active
+                == Some(LayoutSlot {
+                    layout: Some(planned.clone()),
+                })
         });
         seat
     }
@@ -193,7 +318,9 @@ impl Seat {
     /// Dispatches a pick at `step` until the robot takes it: a robot still starting
     /// up refuses work as `initializing`.
     fn work(&mut self, step: EquipmentStep) -> Uuid {
-        let task = TaskSpec::new(Uuid::new_v4(), "pick").with_equipment(step);
+        let task = TaskSpec::new(Uuid::new_v4(), "pick")
+            .with_equipment(step)
+            .with_route(Vec::new(), self.layout.clone());
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             match self.fleet.dispatch(&task).unwrap() {
@@ -277,8 +404,10 @@ start = {{ x = 0.0, y = 5.0 }}
         dir: dir.clone(),
     };
 
-    let mut seat_a = Seat::hand_over(port, a, &mut simulator);
-    let mut seat_b = Seat::hand_over(port, b, &mut simulator);
+    let (on, bytes) = layout();
+    let files = serve_layout(bytes);
+    let mut seat_a = Seat::hand_over(port, a, &on, files, &mut simulator);
+    let mut seat_b = Seat::hand_over(port, b, &on, files, &mut simulator);
     seat_b.await_state(&mut simulator, "at its roster's start", |s| {
         s.x.abs() < 1e-6 && (s.y - 5.0).abs() < 1e-6
     });
@@ -294,8 +423,8 @@ start = {{ x = 0.0, y = 5.0 }}
     );
 
     // Both robots work at once, each at its own equipment.
-    let pick_a = seat_a.work(pick_at(0.0, 0.0));
-    let pick_b = seat_b.work(pick_at(0.0, 5.0));
+    let pick_a = seat_a.work(pick_at("N1"));
+    let pick_b = seat_b.work(pick_at("M1"));
 
     let picked = seat_a
         .ended(&mut simulator, pick_a)

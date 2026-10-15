@@ -21,7 +21,7 @@ use probe_runtime::pio_binding::PioHandle;
 
 use crate::factory::TransferPeer;
 use crate::layout_store::Dock;
-use crate::port_work::{self, DockingModel, Place, Robot};
+use crate::port_work::{self, DockingModel, Robot};
 use crate::sim_equipment::SimulatedEquipment;
 
 /// Reads of contact the virtual PIO module needs before a radio peer is heard.
@@ -114,8 +114,8 @@ impl PortDemo {
         let at = process.async_handle.motion_rx.borrow().pose;
         let mut robot = Robot::of(&process.async_handle, &mut self.pio, transfer.as_ref());
         robot.senses_load = senses_load;
-        let place = Place::Dock(demo_dock(at, model));
-        let ended = port_work::run(robot, &self.step, &place, model).await?;
+        let dock = demo_dock(at, model);
+        let ended = port_work::run(robot, &self.step, &dock, model).await?;
         let snapshot = process
             .attachment_handles()
             .first()
@@ -184,7 +184,6 @@ mod tests {
         let rear = DockingModel {
             sides: vec![probe_robot::types::TransferSide {
                 angle_rad: std::f64::consts::PI,
-                reach_m: 0.0,
             }],
             ..DockingModel::default()
         };

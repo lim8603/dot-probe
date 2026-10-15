@@ -10,7 +10,7 @@ use probe_device::{Connectable, DeviceDriver, PioCapability, PioPort};
 use probe_device_pio_virtual::VirtualPio;
 use probe_device_pio_virtual::world::{EquipmentWorld, PortSpec, WorldPio};
 use probe_fleet_interface::equipment::{
-    DockPose, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder,
+    DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder,
     TransferDirection, TransferPhase,
 };
 use probe_handshake::Scenario;
@@ -24,7 +24,7 @@ use probe_runtime::teleop::AttachmentAction;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use uuid::Uuid;
 
-use super::{CYCLE_MS, DockingModel, Place, PortWork, Sensed, undock_goal};
+use super::{CYCLE_MS, DockingModel, PortWork, Sensed};
 use crate::layout_store::Dock;
 use probe_fleet_interface::equipment::dock_refusal::{CANNOT_DRIVE_ENTRY, TRANSFER_SIDE_AWAY};
 
@@ -35,12 +35,8 @@ const CONTACT: Pose = Pose {
     y: 0.0,
     theta: 0.0,
 };
-/// The port, facing the contact node: a robot docks there heading +x.
-const DOCK: DockPose = DockPose {
-    x: 1.5,
-    y: 0.0,
-    theta: std::f64::consts::PI,
-};
+/// The contact node inside the equipment, 1.5 m ahead of the entry node along +x.
+const DOCK: (f64, f64) = (1.5, 0.0);
 const TIGHT: DockTolerance = DockTolerance {
     position_m: 0.01,
     heading_rad: 0.02,
@@ -74,7 +70,7 @@ fn step(spec: &PortSpec, direction: TransferDirection, retries: u8) -> Equipment
         port: spec.id.clone(),
         contact_node: "N1".into(),
         level: None,
-        dock_pose: Some(DOCK),
+        dock_pose: None,
         contact_offset: None,
         dock_tolerance: Some(TIGHT),
         direction: Some(direction),
@@ -105,7 +101,7 @@ struct SimRobot {
     /// The conveyor's run: forward or not, and cycles left.
     conveyor: Option<(bool, u32)>,
     mode: RuntimeMode,
-    /// Lands this far off the docking pose along x.
+    /// Lands this far off the contact node along x.
     dock_off_m: f64,
     /// The runtime never takes a path up.
     refuses_paths: bool,
@@ -126,10 +122,8 @@ struct SimRobot {
     legs: Vec<Leg>,
     /// Every path the robot was told to drive, in order.
     paths: Vec<Vec<Waypoint>>,
-    /// Where the layout places the contact node, when it does.
-    contact: Option<(f64, f64)>,
-    /// Where it docks from, when the layout draws the dock.
-    place: Option<Place>,
+    /// The dock it works the port through.
+    dock: Dock,
     /// Every change of the stage of work, in order.
     stages: Vec<Option<WorkStage>>,
     /// The charge contactor reads closed: it follows the request a cycle later.
@@ -209,8 +203,7 @@ impl SimRobot {
             dock_off_m: 0.0,
             legs: Vec::new(),
             paths: Vec::new(),
-            contact: None,
-            place: None,
+            dock: drawn_dock(),
             stages: Vec::new(),
             refuses_paths: false,
             refuses_aloud: false,
@@ -254,15 +247,9 @@ impl SimRobot {
     }
 
     fn begin(&self, step: &EquipmentStep, now: u64) -> PortWork {
-        PortWork::start(
-            step,
-            self.pose,
-            &self.place.clone().unwrap_or(Place::Legacy(self.contact)),
-            &self.model,
-            now,
-        )
-        .unwrap()
-        .unwrap()
+        PortWork::start(step, self.pose, &self.dock, &self.model, now)
+            .unwrap()
+            .unwrap()
     }
 
     /// One cycle at `now`; the handshake's result once it ends.
@@ -387,7 +374,7 @@ impl SimRobot {
                 self.duty.run = RobotRunState::Idle;
             } else if left == 0 {
                 self.pose = goal;
-                if (goal.x - DOCK.x).abs() < 1e-9 {
+                if (goal.x - DOCK.0).abs() < 1e-9 {
                     self.pose.x += self.dock_off_m;
                 }
                 self.path = None;
@@ -596,7 +583,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
     let mut work = PortWork::start(
         &dispatch,
         CONTACT,
-        &Place::Legacy(None),
+        &drawn_dock(),
         &DockingModel::default(),
         0,
     )
@@ -677,258 +664,6 @@ fn equipment_falling_silent_while_the_payload_moves_raises_the_transfer_fault() 
 
     assert_eq!(result.unwrap_err().phase, TransferPhase::During);
     assert!(faulted);
-}
-
-#[test]
-fn the_robot_docks_on_a_fixed_heading_and_backs_out_on_it_without_turning() {
-    let [transfer, _, _] = seeded_bodies();
-    let spec = port(transfer, true);
-    let mut robot = SimRobot::new(&spec, false);
-
-    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
-
-    assert_eq!(result, Ok(()));
-    let held = Attitude::Fixed { heading: 0.0 };
-    assert_eq!(
-        robot.legs,
-        [
-            Leg {
-                attitude: held,
-                turn_at_start: true,
-                precise: true,
-            },
-            Leg {
-                attitude: held,
-                turn_at_start: false,
-                precise: true,
-            },
-        ]
-    );
-}
-
-/// A drive to a node ends near it, not on it: a robot that stopped off the
-/// contact node, turned away and to the side of the docking axis, drives to the
-/// node first, turns onto the axis there and docks straight in, and backs out to
-/// the node. See ADR-089.
-#[test]
-fn a_robot_stopped_off_the_contact_node_drives_to_it_before_docking() {
-    let [transfer, _, _] = seeded_bodies();
-    let spec = port(transfer, true);
-    let mut robot = SimRobot::new(&spec, false);
-    robot.pose = Pose {
-        x: 0.05,
-        y: 0.3,
-        theta: 2.25,
-    };
-    robot.contact = Some((CONTACT.x, CONTACT.y));
-
-    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
-
-    assert_eq!(result, Ok(()));
-    let into = &robot.paths[0];
-    assert_eq!(into.len(), 2, "{into:?}");
-    assert_eq!((into[0].x, into[0].y), (CONTACT.x, CONTACT.y));
-    assert_eq!(
-        into[0].leg,
-        Leg {
-            attitude: Attitude::Tangent { offset: 0.0 },
-            turn_at_start: true,
-            precise: true,
-        }
-    );
-    assert_eq!(into[1].leg.attitude, Attitude::Fixed { heading: 0.0 });
-    assert!(into[1].leg.turn_at_start, "turns onto the axis at the node");
-    let out = robot.paths.last().unwrap();
-    assert_eq!(out.len(), 1);
-    assert!(out[0].x.abs() < 1e-9 && out[0].y.abs() < 1e-9, "{out:?}");
-}
-
-#[test]
-fn a_robot_backs_out_along_the_docking_axis_or_the_side_it_came_in_from() {
-    let dock = Pose {
-        x: 2.0,
-        y: 1.0,
-        theta: std::f64::consts::FRAC_PI_2,
-    };
-    let near = |a: Pose, b: Pose| {
-        (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9 && (a.theta - b.theta).abs() < 1e-9
-    };
-    // Came in from behind, 3 cm beside the axis: backs out on the axis.
-    let behind = Pose {
-        x: 2.03,
-        y: 0.0,
-        theta: 0.0,
-    };
-    assert!(near(
-        undock_goal(dock, behind),
-        Pose {
-            x: 2.0,
-            y: 0.0,
-            theta: dock.theta,
-        }
-    ));
-    // Came in sideways: backs out to where it began.
-    let beside = Pose {
-        x: 1.0,
-        y: 1.02,
-        theta: dock.theta,
-    };
-    assert!(near(
-        undock_goal(dock, beside),
-        Pose {
-            x: 1.0,
-            y: 1.02,
-            theta: dock.theta,
-        }
-    ));
-}
-
-#[test]
-fn a_robot_with_two_sides_docks_with_the_one_that_needs_the_least_turn() {
-    use probe_robot::types::TransferSide;
-    use std::f64::consts::{FRAC_PI_2, PI};
-
-    let model = DockingModel {
-        sides: vec![
-            TransferSide {
-                angle_rad: FRAC_PI_2,
-                reach_m: 0.3,
-            },
-            TransferSide {
-                angle_rad: -FRAC_PI_2,
-                reach_m: 0.3,
-            },
-        ],
-        ..DockingModel::default()
-    };
-    let port = Pose {
-        x: 5.0,
-        y: 2.0,
-        theta: PI,
-    };
-    let at = |theta| Pose {
-        x: 4.7,
-        y: 0.0,
-        theta,
-    };
-
-    // Heading about −y: the left side goes against the port.
-    let left = model.docking_pose(port, at(-FRAC_PI_2 + 0.1)).unwrap();
-    assert!((left.theta + FRAC_PI_2).abs() < 1e-9, "{left:?}");
-    // Heading about +y: the right side does.
-    let right = model.docking_pose(port, at(FRAC_PI_2 - 0.1)).unwrap();
-    assert!((right.theta - FRAC_PI_2).abs() < 1e-9, "{right:?}");
-    assert!((right.x - 4.7).abs() < 1e-9 && (right.y - 2.0).abs() < 1e-9);
-}
-
-#[test]
-fn a_robot_docks_only_through_a_side_its_kinematics_drives_straight_into() {
-    use probe_robot::types::{KinematicsModel, TransferSide};
-    use std::f64::consts::{FRAC_PI_2, PI};
-
-    let left = TransferSide {
-        angle_rad: FRAC_PI_2,
-        reach_m: 0.3,
-    };
-    let port = Pose {
-        x: 5.0,
-        y: 0.0,
-        theta: PI,
-    };
-    // In front of the port, facing it.
-    let at = Pose {
-        x: 3.0,
-        y: 0.0,
-        theta: -FRAC_PI_2,
-    };
-    let sideways = DockingModel {
-        sides: vec![left],
-        ..DockingModel::default()
-    };
-    assert_eq!(
-        sideways.docking_pose(port, at),
-        None,
-        "a differential robot"
-    );
-    assert!(!sideways.can_dock(port, (at.x, at.y)));
-    let omni = DockingModel {
-        kinematics: KinematicsModel::Mecanum,
-        ..sideways.clone()
-    };
-    assert!(omni.can_dock(port, (at.x, at.y)), "slides sideways in");
-
-    // The left side needs the least turn from this heading, but only the front
-    // can be driven into.
-    let both = DockingModel {
-        sides: vec![left, TransferSide::FRONT],
-        ..DockingModel::default()
-    };
-    let dock = both.docking_pose(port, at).unwrap();
-    assert!(
-        dock.theta.abs() < 1e-9 && (dock.x - 5.0).abs() < 1e-9,
-        "{dock:?}"
-    );
-}
-
-#[test]
-fn a_port_the_robot_cannot_drive_into_from_where_it_stands_is_refused() {
-    let [transfer, _, _] = seeded_bodies();
-    let spec = port(transfer, true);
-    let mut beside = step(&spec, TransferDirection::Receive, 0);
-    beside.dock_pose.as_mut().unwrap().theta = std::f64::consts::FRAC_PI_2;
-    let at = Pose {
-        x: 0.0,
-        y: 0.0,
-        theta: 0.0,
-    };
-    assert_eq!(
-        PortWork::start(
-            &beside,
-            at,
-            &Place::Legacy(None),
-            &DockingModel::default(),
-            0
-        )
-        .err(),
-        Some(super::CANNOT_DOCK.to_owned())
-    );
-    let ahead = step(&spec, TransferDirection::Receive, 0);
-    assert!(matches!(
-        PortWork::start(
-            &ahead,
-            at,
-            &Place::Legacy(None),
-            &DockingModel::default(),
-            0
-        ),
-        Ok(Some(_))
-    ));
-}
-
-/// A robot that stopped a millimetre beside where it docks, as a drive ends,
-/// docks: so short a leg has no direction to judge it by.
-#[test]
-fn a_robot_stopped_just_beside_its_docking_pose_docks() {
-    let [transfer, _, _] = seeded_bodies();
-    let spec = port(transfer, true);
-    let work = step(&spec, TransferDirection::Receive, 0);
-    let model = DockingModel::default();
-    let origin = Pose {
-        x: 0.0,
-        y: 0.0,
-        theta: 0.0,
-    };
-    let dock = model
-        .docking_pose(super::port_pose(&work).unwrap(), origin)
-        .expect("docks from the origin");
-    let beside = Pose {
-        y: dock.y + 0.001,
-        ..dock
-    };
-    assert!(matches!(
-        PortWork::start(&work, beside, &Place::Legacy(None), &model, 0),
-        Ok(Some(_))
-    ));
 }
 
 #[test]
@@ -1035,7 +770,7 @@ impl SimLift {
 fn drawn_dock() -> Dock {
     Dock {
         entry: (CONTACT.x, CONTACT.y),
-        into: Waypoint::new(DOCK.x, 0.0).with_leg(drawn(0.0, true)),
+        into: Waypoint::new(DOCK.0, 0.0).with_leg(drawn(0.0, true)),
         out: Waypoint::new(CONTACT.x, CONTACT.y).with_leg(drawn(std::f64::consts::PI, false)),
     }
 }
@@ -1053,7 +788,6 @@ fn through_a_drawn_dock_the_robot_drives_its_links_in_and_out() {
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
     let mut robot = SimRobot::new(&spec, false);
-    robot.place = Some(Place::Dock(drawn_dock()));
 
     let (result, faulted) = robot.run(&step(&spec, TransferDirection::Receive, 0));
 
@@ -1073,7 +807,7 @@ fn through_a_drawn_dock_the_robot_drives_its_links_in_and_out() {
                 ..dock.out
             }],
         ],
-        "the links' legs, no docking pose worked out"
+        "the links' legs as drawn"
     );
     assert_eq!(robot.pose, CONTACT, "back on the entry node");
 }
@@ -1083,7 +817,6 @@ fn a_failure_in_a_drawn_dock_backs_out_by_its_link_to_the_entry_node() {
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
     let mut robot = SimRobot::new(&spec, false);
-    robot.place = Some(Place::Dock(drawn_dock()));
     robot.dock_off_m = 0.05;
 
     let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
@@ -1101,7 +834,6 @@ fn a_robot_stopped_off_the_entry_node_steps_onto_it_before_the_way_in() {
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
     let mut robot = SimRobot::new(&spec, false);
-    robot.place = Some(Place::Dock(drawn_dock()));
     robot.pose = Pose {
         x: -0.1,
         y: 0.05,
@@ -1114,7 +846,7 @@ fn a_robot_stopped_off_the_entry_node_steps_onto_it_before_the_way_in() {
     let onto = &robot.paths[0][0];
     assert_eq!((onto.x, onto.y), (CONTACT.x, CONTACT.y));
     assert!(onto.leg.precise);
-    assert!((robot.paths[0][1].x - DOCK.x).abs() < 1e-12);
+    assert!((robot.paths[0][1].x - DOCK.0).abs() < 1e-12);
 }
 
 #[test]
@@ -1124,7 +856,7 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
     assert_eq!(front.judge(&drawn_dock()), Ok(0.0));
 
     let backed_in = Dock {
-        into: Waypoint::new(DOCK.x, 0.0).with_leg(drawn(PI, true)),
+        into: Waypoint::new(DOCK.0, 0.0).with_leg(drawn(PI, true)),
         out: Waypoint::new(0.0, 0.0).with_leg(drawn(0.0, false)),
         ..drawn_dock()
     };
@@ -1134,10 +866,7 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         "the device at the front would face out of the dock"
     );
     let rear = DockingModel {
-        sides: vec![probe_robot::types::TransferSide {
-            angle_rad: PI,
-            reach_m: 0.0,
-        }],
+        sides: vec![probe_robot::types::TransferSide { angle_rad: PI }],
         ..DockingModel::default()
     };
     assert!(
@@ -1155,13 +884,13 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         "it would have to turn in the dock"
     );
     let sideways = Dock {
-        into: Waypoint::new(DOCK.x, 0.0).with_leg(drawn(FRAC_PI_2, true)),
+        into: Waypoint::new(DOCK.0, 0.0).with_leg(drawn(FRAC_PI_2, true)),
         ..drawn_dock()
     };
     assert_eq!(front.judge(&sideways), Err(CANNOT_DRIVE_ENTRY));
 
     let free_in = Dock {
-        into: Waypoint::new(DOCK.x, 0.0),
+        into: Waypoint::new(DOCK.0, 0.0),
         ..drawn_dock()
     };
     assert_eq!(

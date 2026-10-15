@@ -42,7 +42,6 @@ loaded = {loaded}
 
 [[transfer_sides]]
 angle_rad = 0.0
-reach_m = 0.4
 
 [docking]
 tolerance_m = 0.005

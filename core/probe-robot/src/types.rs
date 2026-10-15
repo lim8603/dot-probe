@@ -671,39 +671,20 @@ pub enum Attitude {
     Fixed { heading: f64 },
 }
 
-/// A face of the robot that a transfer device works through. See ADR-089.
+/// A face of the robot that a transfer device works through: a dock is driven
+/// into with one of them facing into it. Where the robot stands is the dock's
+/// contact node, so the face's distance from the body centre plays no part. See
+/// ADR-094.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TransferSide {
     /// Which way the device faces on the body, counter-clockwise from the
     /// robot's forward axis: front 0, left π/2, back π, right −π/2 (rad).
     pub angle_rad: f64,
-    /// From the body centre to the transfer face, along `angle_rad` (m).
-    pub reach_m: f64,
 }
 
 impl TransferSide {
-    /// A device at the front, worked from the body centre: the robot drives
-    /// onto the port's position facing it.
-    pub const FRONT: Self = Self {
-        angle_rad: 0.0,
-        reach_m: 0.0,
-    };
-
-    /// Where the robot stands to work `port` through this side.
-    ///
-    /// `port.theta` is the way the port faces, toward the robots that come to
-    /// it. The robot's heading puts this side against the port, `h = facing +
-    /// π − angle`, and its centre stands `reach_m` out from the port along the
-    /// facing.
-    #[must_use]
-    pub fn docking_pose(&self, port: Pose) -> Pose {
-        let (sin_f, cos_f) = port.theta.sin_cos();
-        Pose::new(
-            port.x + self.reach_m * cos_f,
-            port.y + self.reach_m * sin_f,
-            crate::kinematics::normalize_angle(port.theta + std::f64::consts::PI - self.angle_rad),
-        )
-    }
+    /// A device at the front.
+    pub const FRONT: Self = Self { angle_rad: 0.0 };
 }
 
 impl Waypoint {
@@ -763,40 +744,6 @@ mod tests {
         let cmd = VelocityCommand::new(1.5, 0.3);
         assert!((cmd.speed() - 1.5).abs() < 1e-10);
         assert!(!cmd.is_stopped());
-    }
-
-    #[test]
-    fn a_transfer_side_stands_its_reach_out_from_the_port_and_faces_it() {
-        use std::f64::consts::{FRAC_PI_2, PI};
-        let near = |a: Pose, b: Pose| {
-            (a.x - b.x).abs() < 1e-9
-                && (a.y - b.y).abs() < 1e-9
-                && crate::kinematics::delta_theta(a.theta, b.theta).abs() < 1e-9
-        };
-        // The port faces −x, toward robots coming from there.
-        let port = Pose::new(5.0, 2.0, PI);
-        let side = |angle_rad, reach_m| TransferSide { angle_rad, reach_m };
-
-        // A front device heads +x into the port.
-        assert!(near(
-            side(0.0, 0.4).docking_pose(port),
-            Pose::new(4.6, 2.0, 0.0)
-        ));
-        // A left one heads −y, so its left side points +x at the port.
-        assert!(near(
-            side(FRAC_PI_2, 0.3).docking_pose(port),
-            Pose::new(4.7, 2.0, -FRAC_PI_2)
-        ));
-        // A back one backs in, heading −x.
-        assert!(near(
-            side(PI, 0.4).docking_pose(port),
-            Pose::new(4.6, 2.0, PI)
-        ));
-        // With no side named, the robot drives onto the port facing it.
-        assert!(near(
-            TransferSide::FRONT.docking_pose(port),
-            Pose::new(5.0, 2.0, 0.0)
-        ));
     }
 
     #[test]

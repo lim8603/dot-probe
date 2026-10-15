@@ -9,7 +9,7 @@ use probe_fleet_interface::equipment::{
     ContactOffset, EquipmentStep, HandshakeCause, TransferDirection,
 };
 
-use super::super::{DockingModel, Fork, NO_OFFSET, OUT_OF_REACH, Place, PortWork};
+use super::super::{DockingModel, Fork, NO_OFFSET, OUT_OF_REACH, PortWork};
 use super::{CONTACT, DOCK, SimLift, SimRobot, drawn_dock, port, seeded_bodies, step};
 
 /// The port's load surface above the floor at its contact node, in mm.
@@ -32,7 +32,6 @@ const OVER: i32 = SURFACE_MM + 50 - 100;
 /// [`drawn_dock`].
 fn forked(spec: &super::PortSpec, loaded: bool, fork: Fork, rate_mm: i32) -> SimRobot {
     let mut robot = SimRobot::new(spec, loaded);
-    robot.place = Some(Place::Dock(drawn_dock()));
     robot.model = DockingModel {
         fork: Some(fork),
         ..DockingModel::default()
@@ -114,7 +113,7 @@ fn a_lift_short_of_its_height_near_the_contact_node_stops_the_robot_there_under_
         "the path stops where the robot stands"
     );
     assert_eq!(robot.legs, [drawn_dock().into.leg], "no backing out");
-    let off = (DOCK.x - robot.pose.x).hypot(robot.pose.y);
+    let off = (DOCK.0 - robot.pose.x).hypot(robot.pose.y);
     assert!(
         off > 0.0 && off <= 0.2 + 1e-9,
         "stopped within the contact node's arrival radius, short of it: {:?}",
@@ -194,7 +193,7 @@ fn a_drive_in_that_ends_before_the_lift_is_there_stops_the_robot_on_the_dock() {
     assert_eq!(failure.cause, Some(HandshakeCause::LiftHeight));
     assert!(robot.lift_short, "the alarm is raised");
     assert!(
-        (robot.pose.x - DOCK.x).abs() < 1e-9,
+        (robot.pose.x - DOCK.0).abs() < 1e-9,
         "on the dock: {:?}",
         robot.pose
     );
@@ -210,9 +209,8 @@ fn a_port_without_its_offset_or_too_low_for_the_fork_is_refused_before_anything_
         fork: Some(FORK),
         ..DockingModel::default()
     };
-    let start = |step: &EquipmentStep| {
-        PortWork::start(step, CONTACT, &Place::Dock(drawn_dock()), &model, 0).map(|_| ())
-    };
+    let start =
+        |step: &EquipmentStep| PortWork::start(step, CONTACT, &drawn_dock(), &model, 0).map(|_| ());
 
     let unmeasured = step(&spec, TransferDirection::Receive, 0);
     assert_eq!(start(&unmeasured), Err(NO_OFFSET.to_owned()));
