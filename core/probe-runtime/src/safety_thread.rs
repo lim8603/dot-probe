@@ -180,6 +180,10 @@ pub struct SafetyInputs {
     /// The handshake reported a failure while its payload moved; it stands while the
     /// payload is still marked moving.
     transfer_fault: std::sync::atomic::AtomicBool,
+    /// One past the E-Stop clears counted when the fork's lift was last reported
+    /// short of its height, 0 before any report: the alarm stands while no reset
+    /// has come since.
+    lift_short: std::sync::atomic::AtomicU64,
     /// How short of memory the host runs, encoded by [`encode_host_memory`]: written by
     /// whoever reads the host, read by the safety loop.
     host_memory: std::sync::atomic::AtomicU8,
@@ -483,6 +487,7 @@ impl SafetyInputs {
                 pio_link: std::sync::atomic::AtomicU8::new(encode_link(None)),
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
+                lift_short: std::sync::atomic::AtomicU64::new(0),
                 host_memory: std::sync::atomic::AtomicU8::new(encode_host_memory(None)),
                 data_store: std::sync::atomic::AtomicU8::new(0),
                 reset_button: std::sync::atomic::AtomicU8::new(0),
@@ -896,6 +901,18 @@ impl SafetyInputs {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
+    /// Reports the fork's lift standing short of the height the robot works a port
+    /// at. `LIFT_HEIGHT_NOT_REACHED` stands until a person resets after the report:
+    /// the lift needs lowering and inspecting, which nothing the robot reads can
+    /// tell has been done. At the default Critical grade the robot's latched fault
+    /// outlasts the reset and only a restart clears it. Wait-free.
+    pub fn report_lift_short(&self) {
+        self.lift_short.fetch_max(
+            self.estop_clears().saturating_add(1),
+            std::sync::atomic::Ordering::AcqRel,
+        );
+    }
+
     /// Says how short of memory the host runs: the grade of its `HOST_MEMORY_*` alarm,
     /// or `None` when it does not run short or is not known. The alarm slows or pauses
     /// the robot by its grade as any other does. Wait-free.
@@ -1002,6 +1019,14 @@ impl SafetyInputs {
                 .load(std::sync::atomic::Ordering::Acquire)
         {
             raw.raise(codes::PIO_TRANSFER_FAULT);
+        }
+    }
+
+    /// Raises `LIFT_HEIGHT_NOT_REACHED` from a report of the lift standing short of
+    /// its height until the first reset after it.
+    fn raise_lift_short(&self, raw: &mut ActiveAlarms) {
+        if self.estop_clears() < self.lift_short.load(std::sync::atomic::Ordering::Acquire) {
+            raw.raise(codes::LIFT_HEIGHT_NOT_REACHED);
         }
     }
 
@@ -1540,6 +1565,7 @@ fn safety_loop(
                 devices.check(inputs, now_ms, contactor.main_conducting(), &mut raw);
             inputs.record_boot(boot, covered);
             inputs.raise_transfer_fault(&mut raw);
+            inputs.raise_lift_short(&mut raw);
             inputs.raise_host_memory(&mut raw);
             inputs.raise_data_store(&mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
@@ -1812,6 +1838,31 @@ mod tests {
         assert_eq!(
             codes::ROBOT_DATA_STORE_FAILED.spec().grade,
             probe_robot::AlarmGrade::Warning
+        );
+    }
+
+    #[test]
+    fn a_lift_short_of_its_height_raises_its_alarm_until_a_person_resets_after_it() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let raised = || {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_lift_short(&mut raw);
+            raw.contains(codes::LIFT_HEIGHT_NOT_REACHED)
+        };
+        inputs.clear_estop();
+        assert!(!raised(), "a reset with nothing reported raises nothing");
+        inputs.report_lift_short();
+        assert!(raised());
+        assert!(raised(), "it stands with nothing more said");
+        inputs.clear_estop();
+        assert!(!raised());
+        inputs.report_lift_short();
+        assert!(raised(), "a later report raises it again");
+        inputs.clear_estop();
+        assert!(!raised());
+        assert_eq!(
+            codes::LIFT_HEIGHT_NOT_REACHED.spec().grade,
+            probe_robot::AlarmGrade::Critical
         );
     }
 

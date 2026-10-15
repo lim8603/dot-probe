@@ -95,4 +95,4 @@ up_limit_m = 1.0
 # over_mm = 50
 # tolerance_mm = 4       # a height this close counts as reached
 # leave_within_mm = 0    # leave the entry node only this close; absent leaves at once
-# wait_s = 30            # how long to wait for the lift before the step fails
+# wait_s = 30            # how long to wait there for it before the robot stops under an alarm

@@ -314,9 +314,9 @@ pub struct TransferSideSection {
 /// A pick comes in `under_mm` below the load surface and lifts the payload to
 /// `over_mm` above it; a drop comes in `over_mm` above and sets the payload down
 /// to `under_mm` below, so the fork comes out free. The lift moves toward the
-/// height it comes in at from the start of the drive in, and the robot waits for
-/// it, held on its path, wherever it stands within the contact node's arrival
-/// radius. See ADR-094.
+/// height it comes in at from the start of the drive in, and must stand there
+/// once the robot is within the contact node's arrival radius: short of it there,
+/// the robot stops where it stands under `LIFT_HEIGHT_NOT_REACHED`. See ADR-094.
 ///
 /// ```toml
 /// [fork]
@@ -326,11 +326,12 @@ pub struct TransferSideSection {
 /// over_mm = 50
 /// tolerance_mm = 4       # a height this close counts as reached
 /// leave_within_mm = 0    # leave the entry node only this close to the height to come in at
-/// wait_s = 30            # how long the robot waits for a height before the step fails
+/// wait_s = 30            # how long the robot waits at the entry node for that
 /// ```
 ///
 /// Without `leave_within_mm` the robot leaves the entry node at once and the lift
-/// rises on the way in; 0 has it reach the height first.
+/// rises on the way in; 0 has it reach the height first. A lift not that close by
+/// `wait_s` stops the robot at the entry node under the same alarm.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ForkSection {
