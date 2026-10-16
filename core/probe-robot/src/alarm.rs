@@ -126,7 +126,19 @@ macro_rules! catalog {
         /// keeps its number and meaning (ADR-079 D7).
         pub mod codes {
             use super::AlarmCode;
-            catalog!(@consts 0u16; $( $(#[$doc])* $name )*);
+
+            /// Numbers the codes in declaration order, without the macro recursion
+            /// a counter would need for a catalog this long.
+            #[expect(non_camel_case_types, reason = "named after the codes")]
+            #[repr(u16)]
+            enum Number {
+                $( $name, )*
+            }
+
+            $(
+                $(#[$doc])*
+                pub const $name: AlarmCode = AlarmCode(Number::$name as u16);
+            )*
         }
 
         /// Every alarm, indexed by [`AlarmCode::index`].
@@ -139,12 +151,6 @@ macro_rules! catalog {
                 debounce_ms: 0,
             }, )*
         ];
-    };
-    (@consts $n:expr; ) => {};
-    (@consts $n:expr; $(#[$doc:meta])* $name:ident $($rest:tt)*) => {
-        $(#[$doc])*
-        pub const $name: AlarmCode = AlarmCode($n);
-        catalog!(@consts $n + 1; $($rest)*);
     };
 }
 
@@ -278,10 +284,8 @@ catalog! {
     /// Stale indicator data: the robot cannot give the start warning, so it does not
     /// start.
     INDICATOR_COMM_LOSS = Danger, Communication;
-    /// Never raised. A handshake that fails before the payload moves, or after it
-    /// arrives, ends its task and the failure goes up with the task's result; nothing is
-    /// left for an alarm to wait on. The code stays so its name is never reused. See
-    /// ADR-085 and ADR-079.
+    /// Never raised: each stage has its own timeout code, `PIO_TIMEOUT_RECEIVE_00` and
+    /// on. The code stays so its name is never reused. See ADR-085 and ADR-079.
     PIO_TIMEOUT = Warning, Payload;
     /// The payload was moving when the handshake failed: a step timed out, the
     /// equipment raised its error, or the PIO link dropped. An emergency stop that a
@@ -330,9 +334,121 @@ catalog! {
     /// The IMU is silent: the robot cannot tell how it stands, and its localization
     /// goes on without it. What reads the IMU treats silence as not knowing.
     IMU_COMM_LOSS = Warning, Communication;
+    /// A stage of a pick outlasted its time: the cause, standing beside whatever
+    /// alarm stops the robot where it stood. The number is the stage a handshake
+    /// failure reports, `_00` to `_15`. It clears once the robot has dropped every
+    /// PIO line at the entry node, or on a reset. See ADR-085.
+    PIO_TIMEOUT_RECEIVE_00 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_01 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_02 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_03 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_04 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_05 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_06 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_07 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_08 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_09 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_10 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_11 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_12 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_13 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_14 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_15 = Warning, Payload;
+    /// A stage of a drop outlasted its time: the cause, standing beside whatever
+    /// alarm stops the robot where it stood. The number is the stage a handshake
+    /// failure reports, `_00` to `_15`. It clears once the robot has dropped every
+    /// PIO line at the entry node, or on a reset. See ADR-085.
+    PIO_TIMEOUT_DELIVER_00 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_01 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_02 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_03 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_04 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_05 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_06 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_07 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_08 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_09 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_10 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_11 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_12 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_13 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_14 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_15 = Warning, Payload;
+    /// A stage of a charge outlasted its time: the cause, standing beside whatever
+    /// alarm stops the robot where it stood. The number is the stage a handshake
+    /// failure reports, `_00` to `_15`. It clears once the robot has dropped every
+    /// PIO line at the entry node, or on a reset. See ADR-085.
+    PIO_TIMEOUT_CHARGE_00 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_01 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_02 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_03 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_04 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_05 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_06 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_07 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_08 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_09 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_10 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_11 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_12 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_13 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_14 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_15 = Warning, Payload;
+    /// A stage timed out after the payload moved, the robot still in the dock: it
+    /// stands there with its PIO lines as they were, and the equipment may hold its
+    /// light curtain muted for it. An emergency stop that a person resets once they
+    /// have seen to the robot and the equipment. See ADR-085.
+    PIO_HALTED_IN_DOCK = Emergency, Payload;
+    /// The robot cannot drive a leg of its path: its kinematics cannot keep the
+    /// heading the leg asks for, or it starts off heading wrong where it may not
+    /// turn. An emergency stop that a person resets. See ADR-085.
+    PATH_LEG_UNDRIVABLE = Emergency, Drive;
+    /// The robot stopped at the end of a precise leg with its heading out of the
+    /// leg's tolerance. An emergency stop that a person resets. See ADR-085.
+    PRECISE_LEG_MISSED = Emergency, Drive;
+    /// The robot strayed from its path while driving: farther from the line, or
+    /// heading further off it, than the model allows. An emergency stop that a
+    /// person resets. See ADR-085.
+    PATH_DEVIATION = Emergency, Drive;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
+
+/// The most stages one protocol run walks, each with its own timeout code. The
+/// Solution refuses to store a protocol whose run is longer.
+pub const PIO_STAGES: usize = 16;
+
+/// What a protocol run does, which names its stage-timeout codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PioRun {
+    Receive,
+    Deliver,
+    Charge,
+}
+
+/// The timeout code of `stage` in a run of `run`, numbered as a handshake failure
+/// reports its stage; `None` past [`PIO_STAGES`].
+#[must_use]
+pub const fn pio_stage_timeout(run: PioRun, stage: usize) -> Option<AlarmCode> {
+    if stage >= PIO_STAGES {
+        return None;
+    }
+    let first = match run {
+        PioRun::Receive => codes::PIO_TIMEOUT_RECEIVE_00,
+        PioRun::Deliver => codes::PIO_TIMEOUT_DELIVER_00,
+        PioRun::Charge => codes::PIO_TIMEOUT_CHARGE_00,
+    };
+    // Each run's codes are declared in stage order, one after another.
+    #[expect(clippy::cast_possible_truncation, reason = "stage is below PIO_STAGES")]
+    let offset = stage as u16;
+    Some(AlarmCode(first.0 + offset))
+}
+
+// Declared in stage order: the lookup above counts on it.
+const _: () = assert!(codes::PIO_TIMEOUT_RECEIVE_15.0 == codes::PIO_TIMEOUT_RECEIVE_00.0 + 15);
+const _: () = assert!(codes::PIO_TIMEOUT_DELIVER_00.0 == codes::PIO_TIMEOUT_RECEIVE_15.0 + 1);
+const _: () = assert!(codes::PIO_TIMEOUT_DELIVER_15.0 == codes::PIO_TIMEOUT_DELIVER_00.0 + 15);
+const _: () = assert!(codes::PIO_TIMEOUT_CHARGE_15.0 == codes::PIO_TIMEOUT_CHARGE_00.0 + 15);
 
 // ── Active set ─────────────────────────────────────────────────────────
 
@@ -693,6 +809,39 @@ impl Default for AlarmFilter {
 mod tests {
     use super::codes::*;
     use super::*;
+
+    #[test]
+    fn each_stage_of_each_run_has_its_own_timeout_code() {
+        for (run, name) in [
+            (PioRun::Receive, "RECEIVE"),
+            (PioRun::Deliver, "DELIVER"),
+            (PioRun::Charge, "CHARGE"),
+        ] {
+            for stage in 0..PIO_STAGES {
+                let code = pio_stage_timeout(run, stage).unwrap();
+                assert_eq!(code.name(), format!("PIO_TIMEOUT_{name}_{stage:02}"));
+                assert_eq!(
+                    code.spec().grade,
+                    AlarmGrade::Warning,
+                    "the cause, not the stop"
+                );
+                assert_eq!(code.spec().category, AlarmCategory::Payload);
+            }
+            assert_eq!(pio_stage_timeout(run, PIO_STAGES), None);
+        }
+    }
+
+    #[test]
+    fn a_robot_halted_in_the_dock_or_failing_its_path_stops_for_a_person() {
+        for code in [
+            codes::PIO_HALTED_IN_DOCK,
+            codes::PATH_LEG_UNDRIVABLE,
+            codes::PRECISE_LEG_MISSED,
+            codes::PATH_DEVIATION,
+        ] {
+            assert_eq!(code.spec().grade, AlarmGrade::Emergency, "{code:?}");
+        }
+    }
 
     #[test]
     fn catalog_numbers_follow_declaration_and_names_are_unique() {
