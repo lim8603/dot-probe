@@ -288,6 +288,7 @@ wasm-pack build core/probe-world --target web --features wasm && wasm-pack build
 ```
 
 - **시간** — 첫 바퀴(빈 `target/` · `npm ci` 포함) 12 분(#280): Solution 2 분 · 관제 2.4 분 · agent 0.7 분. Windows 의 같은 묶음 33 분보다 짧다. `target/` 은 약 27 GB(배포판 안 ext4).
+- **스크립트로 돌릴 때** — Windows 쪽에서 `wsl -e bash <스크립트>` 로 부르면 비대화형이라 `~/.profile` · `~/.bashrc` 를 읽지 않아 `cargo` 가 없다(종료 127 · gates.py 는 `FileNotFoundError`). 스크립트 머리에 `source ~/.cargo/env` 를 두고, 로그는 WSL 안에 쓴다(`exec > ~/gate-NNN.log 2>&1`). #310 에 이 줄이 없는 옛 스크립트를 옮겨 첫 실행이 0 분에 끝났다.
 - **빠른 확인(미커밋)** — 한 크레이트를 커밋 전에 리눅스로 볼 때만 `/mnt/d` 소스를 직접 빌드한다: `cd /mnt/d/GitHub/lim8603/dot-probe && CARGO_TARGET_DIR=~/probe-target-wsl cargo test -p <crate>`. 다른 세션이 편집 중인 파일까지 잡힌다 — 판정은 클론에서.
 - **root 드릴** — 빌드한 시험 바이너리만 root 로 돌린다(root 툴체인은 두지 않는다): `cargo test -p <crate> --test <t> --no-run` 이 찍는 경로를 `wsl -u root -e systemd-run --scope -p MemoryMax=… <바이너리> --ignored --exact <시험>` 으로. 메모리 상한 드릴은 `-p OOMPolicy=continue` 를 준다 — 기본 `stop` 은 스코프 안의 OOM 정리 하나에 스코프 전체를 멈춘다.
 - **DB** — Windows 게이트와 동시에 돌려도 되도록 `*_wsl_test` 를 쓴다(§2-4). 같은 DB 로 동시에 돌리지 않는다.
