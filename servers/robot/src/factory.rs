@@ -460,7 +460,7 @@ fn simulated_equipment(
             FactoryError::InvalidParam {
                 device: device.id.clone(),
                 key: "scenario",
-                expected: "normal, stall:N, error:N or silent",
+                expected: "normal, stall:N, error:N, silent or misplaced",
             }
         })?,
     };

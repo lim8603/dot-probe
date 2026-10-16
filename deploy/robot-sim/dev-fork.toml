@@ -34,7 +34,7 @@ initial_soc = 0.85
 drain_per_cycle = 0.00001
 
 # The equipment at a port answers the handshake as `scenario` says: "normal", or
-# "stall:N", "error:N" or "silent" from step N (run-local-stack -RobotEquipment).
+# "stall:N", "error:N" or "silent" from step N, or "misplaced" (run-local-stack -RobotEquipment).
 [[devices]]
 id = "pio"
 type = "virtual_pio"
