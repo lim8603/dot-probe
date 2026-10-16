@@ -21,6 +21,21 @@ describe('alarmSentence', () => {
     expect(alarmSentence(tOf('ko'), 'order_payload_held', { order: 'W-1' }, 'x')).toContain('운반물을 실었을');
   });
 
+  it('promises no wait for a failed charge while the robot stands on its own alarm', () => {
+    const failed = { charger: 'CH-1', reason: 'handshake', wait_s: '30' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const held = alarmSentence(tOf(lng), 'robot_charge_failed', { ...failed, variant: 'held' }, 'x');
+      expect(held).not.toContain('30');
+      expect(held).not.toBe(alarmSentence(tOf(lng), 'robot_charge_failed', failed, 'x'));
+    }
+    expect(alarmSentence(tOf('ko'), 'robot_charge_failed', { ...failed, variant: 'held' }, 'x')).toContain(
+      '알람이 풀리면',
+    );
+    expect(alarmSentence(tOf('ko'), 'robot_charge_stopped', { charger: 'CH-1', wait_s: '30', variant: 'held' }, 'x')).toContain(
+      '알람이 풀리면',
+    );
+  });
+
   it('shows a robot’s own alarm as written', () => {
     expect(alarmSentence(tOf('ko'), 'motor_overheat', {}, 'Motor 2 over 90 C')).toBe('Motor 2 over 90 C');
   });

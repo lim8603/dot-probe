@@ -5078,22 +5078,43 @@ impl FleetCore {
         for input in inputs.iter().filter(|i| !i.silent) {
             let robot = input.robot_id;
             let source = robot.to_string();
+            // A robot standing on an alarm that refuses work is not sent to charge
+            // again once the wait is over: it waits for its own alarm to be cleared,
+            // most often by a person on the spot, so the wait is not promised then.
+            let held = !input.reported_fault.is_clear()
+                || input
+                    .reported_alarms
+                    .iter()
+                    .any(ReportedAlarm::refuses_work);
+            let again = if held {
+                "it is sent to charge again once the robot's own alarm is cleared, to \
+                 another charger first"
+            } else {
+                "it is sent to charge again after a wait, to another charger first"
+            };
+            let with_variant = |mut params: BTreeMap<String, String>| {
+                if held {
+                    params.insert("variant".to_owned(), "held".to_owned());
+                }
+                params
+            };
 
             let grade = self.held_charge_grade(CHARGE_STOPPED_CODE, &source, input.battery);
             let alarm = self.stopped_charges.get(&robot).map(|stopped| {
                 Alarm::new(
                     CHARGE_STOPPED_CODE,
                     grade,
-                    "the robot stopped its charge on its own safety policy — check its \
-                     battery alarms and the charger; it is sent to charge again after a \
-                     wait, to another charger first",
+                    format!(
+                        "the robot stopped its charge on its own safety policy — check its \
+                         battery alarms and the charger; {again}"
+                    ),
                     &source,
                     now,
                 )
-                .with_params(alarm_params([
+                .with_params(with_variant(alarm_params([
                     ("charger", stopped.charger.to_string()),
                     ("wait_s", (stopped.wait_ms / 1000).to_string()),
-                ]))
+                ])))
             });
             self.stand_alarm(CHARGE_STOPPED_CODE, &source, alarm);
 
@@ -5102,17 +5123,18 @@ impl FleetCore {
                 Alarm::new(
                     CHARGE_FAILED_CODE,
                     grade,
-                    "the robot's charge cycle failed — check what it failed on and the \
-                     charger; it is sent to charge again after a wait, to another charger \
-                     first",
+                    format!(
+                        "the robot's charge cycle failed — check what it failed on and the \
+                         charger; {again}"
+                    ),
                     &source,
                     now,
                 )
-                .with_params(alarm_params([
+                .with_params(with_variant(alarm_params([
                     ("charger", failed.charger.to_string()),
                     ("reason", failed.reason.clone()),
                     ("wait_s", (failed.wait_ms / 1000).to_string()),
-                ]))
+                ])))
             });
             self.stand_alarm(CHARGE_FAILED_CODE, &source, alarm);
 
@@ -11362,6 +11384,54 @@ mod tests {
         core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.6, vec![done])]);
         assert!(event_names(&core).contains(&"ChargingCompleted"));
         assert!(standing(&core, CHARGE_FAILED_CODE, robot).is_none());
+    }
+
+    /// A robot whose charge failed and that stands on an alarm refusing work, such
+    /// as a stage of the charger's handshake timing out on the charger, is not sent
+    /// again after the wait: the fleet's alarm says it waits for the robot's alarm,
+    /// and says the wait again once that alarm is gone.
+    #[test]
+    fn a_failed_charge_on_a_robot_held_by_its_own_alarm_promises_no_wait() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let (_, charge) = charging_at_any(&mut core, robot);
+        let failed = RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: charge,
+            error: probe_fleet_interface::HANDSHAKE.to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        let mut held = charge_input(robot, 0.0, 0.0, false, 0.2, vec![failed]);
+        held.reported_alarms = vec![ReportedAlarm {
+            code: "PIO_TIMEOUT_CHARGE_05".to_owned(),
+            grade: WireAlarmGrade::Emergency,
+            message: "timed out".to_owned(),
+            recovery: WireAlarmRecovery::Manual,
+            blocks_work: None,
+        }];
+        core.begin_tick(std::slice::from_ref(&held));
+        let alarm = standing(&core, CHARGE_FAILED_CODE, robot).expect("raised");
+        assert_eq!(
+            alarm.params.get("variant").map(String::as_str),
+            Some("held")
+        );
+        assert!(
+            alarm
+                .message
+                .contains("once the robot's own alarm is cleared")
+        );
+
+        held.task_events.clear();
+        for _ in 0..(2 * CHARGE_FAILED_RETRY_FIRST_MS / DEFAULT_TICK_DT_MS) {
+            let d = core.begin_tick(std::slice::from_ref(&held));
+            assert!(d.dispatches.is_empty(), "not sent while its alarm stands");
+        }
+
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, false, 0.2, vec![])]);
+        let alarm = standing(&core, CHARGE_FAILED_CODE, robot).expect("still raised");
+        assert!(!alarm.params.contains_key("variant"));
+        assert!(alarm.message.contains("after a wait"));
     }
 
     /// The robot ending its charge task as the fleet told it to stop is the end
