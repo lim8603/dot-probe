@@ -194,15 +194,26 @@ Ok "fleet install $($instance.id) on $hostName"
 
 # --- 2) the robot: the stand-in, with the PIO module ------------------------------
 $pio = if ($Medium -eq "RF") { "pio_rf" } else { "pio_ir" }
+# Both simulated robots sense the payload they carry, the conveyor always and the
+# fork through its lift: the evidence the rack, which trades no signals, rests on.
+$sensing = "payload_presence_detection"
 $model = Ensure "/robot-models" "name" "$name-amr" @{
     name         = "$name-amr"
     robot_type   = "AMR"
     robot_kind   = "amr"
-    capabilities = @("navigation", "load_handling", $pio)
+    capabilities = @("navigation", "load_handling", $sensing, $pio)
     width_mm     = 600
     depth_mm     = 900
     drive        = "differential"
     payload_slots = @{ rows = 1; cols = 1; levels = 1; cells = @(@{ id = "A1"; row = 0; col = 0; level = 0 }) }
+}
+if (@($model.capabilities) -notcontains $sensing) {
+    # The update replaces the whole model, so the rest goes back as it was.
+    Info "declaring that $($model.name) senses its payload"
+    $body = @{}
+    foreach ($field in $model.PSObject.Properties) { $body[$field.Name] = $field.Value }
+    $body.capabilities = @(@($model.capabilities) + $sensing)
+    $model = Api PUT "/robot-models/$($model.id)" $body
 }
 $fleetRobots = foreach ($serial in $robotSerials) {
     $robot = Ensure "/robot-instances" "serial_number" $serial @{ model_id = $model.id; serial_number = $serial }
