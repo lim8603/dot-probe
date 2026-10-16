@@ -4,7 +4,7 @@
 //! The step is the one a dispatch would carry, and the robot works at it as a
 //! simulated robot in serve mode does ([`SimulatedEquipment`]): with one robot and
 //! no world to draw a dock in, the dock lies straight out from its transfer side
-//! ([`demo_dock`]).
+//! (`demo_dock`).
 
 use std::time::Duration;
 

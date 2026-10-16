@@ -174,7 +174,7 @@ impl LayoutStore {
     /// on. A task without a path checks only the layout.
     ///
     /// The first waypoint is reached from wherever the robot stands; every later
-    /// one by the leg the link into it gives ([`leg_of`]), within its node's
+    /// one by the leg the link into it gives (`leg_of`), within its node's
     /// arrival radius.
     ///
     /// # Errors
