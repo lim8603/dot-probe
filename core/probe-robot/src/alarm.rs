@@ -313,7 +313,8 @@ catalog! {
     /// Stale system panel data: a person at the robot cannot reset it.
     SYSTEM_PANEL_COMM_LOSS = Danger, Communication;
     /// The lift stood short of the height the robot works a port at as it reached
-    /// the contact node: a lift sensor out of true or a sagging lift, which trying
+    /// the contact node, or stopped short of the height it works to on the
+    /// transfer: a lift sensor out of true or a sagging lift, which trying
     /// again would most likely repeat. The robot stops where it stands, drive and
     /// lift, for a person to lower the lift and inspect it; the handshake ends there
     /// without backing out. See ADR-094.
