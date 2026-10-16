@@ -1060,6 +1060,10 @@ fn a_lift_short_of_its_height_halts_where_it_stands() {
 fn a_lift_short_of_its_height_on_the_transfer_halts_where_it_stands() {
     let (mut ex, mut input, out, mut events) = transfer_started(receive_plan(1));
     input.now_ms += TICK_MS;
+    input.transfer = Some(Report {
+        id: out.transfer.unwrap().id,
+        progress: Progress::Running,
+    });
     input.own_load = Some(true);
     ex.step(&input, &mut events);
     input.now_ms += TICK_MS;

@@ -355,6 +355,37 @@ fn a_robot_with_no_payload_sensor_at_all_trusts_the_upstream() {
     assert!(!robot.load_mismatch);
 }
 
+/// Without a load sensor of its own, a robot waiting on the sensor at the fork's
+/// root has not started the transfer: a payload missing there fails it before
+/// the lift moves, and the robot backs out.
+#[test]
+fn a_payload_missing_at_the_forks_root_fails_before_the_transfer_without_a_load_sensor() {
+    let spec = rack(false);
+    let mut robot = forked(&spec, false, FORK, 2_000);
+    robot.senses_load = false;
+    robot.seats = true;
+
+    let (result, faulted) = robot.run(&fork_step(&spec, TransferDirection::Receive));
+
+    let failure = result.unwrap_err();
+    assert_eq!(failure.cause, Some(HandshakeCause::PayloadAbsent));
+    assert_eq!(failure.phase, TransferPhase::Before);
+    assert!(
+        !faulted && !robot.load_mismatch,
+        "no alarm of a moved payload"
+    );
+    assert_eq!(
+        robot.lift_orders,
+        [UNDER],
+        "the transfer lift is never ordered"
+    );
+    assert_eq!(
+        robot.legs,
+        [drawn_dock().into.leg, drawn_dock().out.leg],
+        "backed out"
+    );
+}
+
 #[test]
 fn a_payload_sensor_that_cannot_tell_fails_the_work_before_the_robot_moves() {
     let spec = rack(true);
@@ -398,6 +429,34 @@ fn a_lift_stopped_short_on_the_transfer_stops_the_robot_there_under_its_alarm() 
             robot.legs,
             [drawn_dock().into.leg],
             "{name}: no backing out"
+        );
+    }
+}
+
+/// A model may grade the lift's alarm below a stop. A path sent while the robot
+/// waits at the entry node for its lift, and not taken up yet, waits in the command
+/// queue: a drive in that fails on the lift stops it there all the same.
+#[test]
+fn a_drive_in_failed_on_the_lift_stops_its_path_still_in_the_command_queue() {
+    let [transfer, _, _] = seeded_bodies();
+    for (spec, name) in [(port(transfer, true), "signalled"), (rack(true), "rack")] {
+        let fork = Fork {
+            leave_within_mm: Some(0),
+            wait_ms: 20,
+            ..FORK
+        };
+        let mut robot = forked(&spec, false, fork, 40);
+        robot.queue_ms = 200;
+
+        let (result, _) = robot.run(&fork_step(&spec, TransferDirection::Receive));
+
+        let failure = result.unwrap_err();
+        assert_eq!(failure.cause, Some(HandshakeCause::LiftHeight), "{name}");
+        assert!(robot.path.is_none(), "{name}: not taken up before the end");
+        robot.settle();
+        assert!(
+            robot.path.is_none() && robot.duty.task.is_none(),
+            "{name}: the failed drive in never starts late"
         );
     }
 }
