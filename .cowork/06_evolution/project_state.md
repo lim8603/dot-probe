@@ -90,10 +90,10 @@
 
 **🖥 RT PC = Pulse 전용 (#277 Master)** — 메인 게이트는 Windows 만 · RT PC 리눅스 게이트는 Master 에게 먼저 묻는다.
 
-**▶ 다음 (#306 마감 · 2026-10-16)** — ① **개발 DB 재시드**(`dev-robot-cells` 설비 포트 넷 = 도크 표시 · 오프셋 없음 · 정지 → 오버레이 → 승격 · **Pulse 스택과 겹치는지 Master 확인 대기**(#306 「이렇게 해도 되겠냐」에 답 없이 마감)) ② **Pulse S8 실행 갈래**(📨 #306 전달 뒤 `NONE` 매체 · 원인 보고 · 알람) merge → **데모 월드 도크 드릴**(`run-local-stack.ps1 -Conduit -Fork` · 데모 랙 셋 = 신호 없는 규약) ③ S8 N3 초안(포트 「재하 감지」 · 근거 하나 승격 검사 · 면제) Master 검토 ④ 무언정지 점검(P16 · #303 물음 · Master 답 대기) · 디자인 39 · REQ-070 · **REQ-071** 회신 ⑤ 그 뒤 #298 순서(TASK-220 S0 …). 게이트 = WSL 전체 `16b5326b` · Windows 서버(스위트 `7cf42f80` · S7 뒤 Solution · 관제 · clippy 둘 `16b5326b`) · e2e `16b5326b`. 푸시 = #306 마감에 `[skip ci]` · CI 정기 = 11/1. 다음 마이그레이션 = **0105**.
+**▶ 다음 (#306 마감 · 2026-10-16)** — ~~① 개발 DB 재시드~~ ✅ #308(`c4c5f47b` 시드 `-Redraw` = 같은 이름 draft 복제 → 오버레이 → 승격 · live `0c9b84a2` · 셀 드릴 normal · error:4 PASS · 함께 고침 `458730e9` = `-Conduit` 스택이 로봇 앞에서 멈추던 결함(#305 `104c0f90` 의 `$fork` ↔ `-Fork`) — **Pulse 는 드릴 전에 develop 을 다시 merge**) ② **Pulse S8 실행 갈래**(📨 #306 전달됨 · Pulse #307 진행 중 · `NONE` 매체 · 원인 보고 · 알람) merge → **데모 월드 도크 드릴**(`run-local-stack.ps1 -Conduit -Fork` · 데모 랙 셋 = 신호 없는 규약) ③ S8 N3 초안(포트 「재하 감지」 · 근거 하나 승격 검사 · 면제) Master 검토 ④ 무언정지 점검(P16 · #303 물음 · Master 답 대기) · 디자인 39 · REQ-070 · **REQ-071** 회신 ⑤ 그 뒤 #298 순서(TASK-220 S0 …). 게이트 = WSL 전체 `16b5326b` · Windows 서버(스위트 `7cf42f80` · S7 뒤 Solution · 관제 · clippy 둘 `16b5326b`) · e2e `16b5326b`. 푸시 = #306 마감에 `[skip ci]` · CI 정기 = 11/1. 다음 마이그레이션 = **0105**.
 
 
-**📨 Pulse 에 전할 말 (#306) — 전달 대기(Master)**: 원문 = session_2026-10-15_003.md §📨 Pulse 에 전할 말(① – ⑧) — S8 메인 계약(원인 셋 · 매체 `NONE` · 로봇 몫) · 데모 랙 · 0104 공유 시험 DB · 겹칠 파일 · S7 로 없어진 `EquipmentStep` · `Port` 칸.
+**📨 Pulse 에 전할 말 (#306) — 전달됨(#308 Master · Pulse #307 이 받아 develop merge `b75eb125` 뒤 S8 실행 갈래)**: 원문 = session_2026-10-15_003.md §📨 Pulse 에 전할 말(① – ⑧) — S8 메인 계약(원인 셋 · 매체 `NONE` · 로봇 몫) · 데모 랙 · 0104 공유 시험 DB · 겹칠 파일 · S7 로 없어진 `EquipmentStep` · `Port` 칸.
 
 
 **📨 Pulse 에 전할 말 (#305) — 전달됨(Master)**: 원문 = session_2026-10-15_002.md §📨 Pulse 에 전할 말(① – ⑦) + S8 결정 ① · ② 답(ADR-085 §#305 · 같은 로그). Pulse 회신 = #304 로그.
