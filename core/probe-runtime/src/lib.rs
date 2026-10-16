@@ -39,6 +39,7 @@ pub mod error;
 pub mod exchange;
 pub mod fieldbus;
 pub mod host_clock;
+pub mod imu_feed;
 pub mod joystick_thread;
 pub mod maintenance;
 pub mod payload_sensor;

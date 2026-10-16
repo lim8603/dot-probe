@@ -360,7 +360,8 @@ impl ControlThreadHandle {
 /// Spawn the control thread and algorithm threads.
 ///
 /// Algorithm ports are moved into their own threads. `ControlThread` reads
-/// their latest outputs via watch channels each tick.
+/// their latest outputs via watch channels each tick. The localization reads the
+/// robot's IMU through `imu`, which reads as none fitted until an IMU answers.
 ///
 /// `health` is the safety thread's published cycle — alarm grade,
 /// [`MotionEnvelope`] and health demand as one
@@ -396,6 +397,7 @@ pub fn spawn(
     localization: Box<dyn LocalizationPort>,
     navigation: Box<dyn NavigationPort>,
     perception: Box<dyn PerceptionPort>,
+    imu: crate::imu_feed::ImuInput,
 ) -> ControlThreadHandle {
     let heartbeat = Heartbeat::new();
     let health = health
@@ -435,7 +437,7 @@ pub fn spawn(
         thread::Builder::new()
             .name("probe-localization".into())
             .spawn(move || {
-                localization_loop(localization, loc_tx, loc_shutdown);
+                localization_loop(localization, imu, loc_tx, loc_shutdown);
             })
             .expect("failed to spawn localization thread"),
     );
@@ -944,6 +946,7 @@ fn handle_command(
 #[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn localization_loop(
     mut port: Box<dyn LocalizationPort>,
+    mut imu: crate::imu_feed::ImuInput,
     mut tx: WatchSender<LocalizationEstimate>,
     shutdown: ShutdownSignal,
 ) {
@@ -963,14 +966,15 @@ fn localization_loop(
         let started = timer.begin();
 
         let timestamp_ms = epoch.elapsed().as_millis() as u64;
+        let (imu, imu_health) = imu.latest();
         // Uses its own previous output as an odometry placeholder.
         // TODO: wire actual odometry pose from ControlThread via watch channel.
         let input = LocalizationInput {
             odometry_pose: port.output().pose,
             scan: None, // TODO: wire ScannerPort data
             scan_health: None,
-            imu: None, // TODO: wire ImuPort data
-            imu_health: None,
+            imu,
+            imu_health,
             timestamp_ms,
         };
         match port.update(&input) {
@@ -1254,6 +1258,7 @@ mod tests {
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
 
         // Let it run
@@ -1282,6 +1287,7 @@ mod tests {
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
 
         // Send initialize command
@@ -1330,6 +1336,7 @@ mod tests {
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
 
         let drain_modes = |h: &mut ControlThreadHandle| {
@@ -1389,6 +1396,7 @@ mod tests {
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
         send(&mut handle, ControlCommand::Initialize);
         for _ in 0..2 {
@@ -1453,6 +1461,7 @@ mod tests {
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
         send(&mut handle, ControlCommand::Initialize);
         let leg = |heading, turn_at_start| Leg {
@@ -1515,6 +1524,7 @@ mod tests {
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
 
         // Initialize
@@ -1580,6 +1590,7 @@ mod tests {
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
         send(&mut handle, ControlCommand::Initialize);
         send(&mut handle, ControlCommand::EmergencyStop);
@@ -1766,6 +1777,7 @@ mod tests {
             }),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
         send(&mut handle, ControlCommand::Initialize);
         send(
@@ -1838,6 +1850,7 @@ mod tests {
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
         send(&mut robot, ControlCommand::Initialize);
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1878,6 +1891,7 @@ mod tests {
             }),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
         send(&mut robot, ControlCommand::Initialize);
         // Idle, so work is refused for the fault the safety loop latches and not for
@@ -1917,6 +1931,7 @@ mod tests {
             }),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
         let overdue = |robot: &mut ControlThreadHandle| {
             link(robot)
@@ -2045,6 +2060,7 @@ mod tests {
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
         );
 
         send(&mut handle, ControlCommand::Initialize);

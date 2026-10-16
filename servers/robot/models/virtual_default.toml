@@ -75,6 +75,12 @@ drain_per_cycle = 0.00001
 # first_answer_s = 60
 # power = "control"
 
+# An IMU on a robot standing level and still, read by the localization; it declares
+# an accelerometer and orientation, no gyroscope.
+# [[devices]]
+# id = "imu"
+# type = "virtual_imu"
+
 # Direct-control attachment sub-runtime on a virtual lift.
 [attachment]
 id = "fork-1"

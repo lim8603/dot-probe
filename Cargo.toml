@@ -58,6 +58,7 @@ members = [
     "plugins/devices/switches/probe-device-operating-switch-virtual",
     "plugins/devices/panels/probe-device-system-panel-virtual",
     "plugins/devices/indicators/probe-device-indicator-virtual",
+    "plugins/devices/imus/probe-device-imu-virtual",
     "plugins/devices/pio/probe-device-pio-virtual",
     "plugins/devices/attachments/probe-attachment-conveyor-virtual",
     "plugins/devices/attachments/probe-attachment-lift-virtual",
