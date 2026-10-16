@@ -136,6 +136,18 @@ impl ControlSender {
         self.safety.report_work_fault(fault);
     }
 
+    /// Reports that step `stage` of a protocol run of `run` outlasted its time. The
+    /// safety loop raises its alarm until the robot settles it or a person resets.
+    pub fn report_stage_timeout(&self, run: probe_robot::alarm::PioRun, stage: usize) {
+        self.safety.report_stage_timeout(run, stage);
+    }
+
+    /// Settles the stage timeouts reported so far: the robot dropped its PIO lines
+    /// off the dock.
+    pub fn settle_stage_timeouts(&self) {
+        self.safety.settle_stage_timeouts();
+    }
+
     /// Sends a command to the control thread, in order.
     ///
     /// An E-Stop is raised on the safety inputs before this awaits anything:

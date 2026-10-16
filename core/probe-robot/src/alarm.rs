@@ -394,10 +394,10 @@ catalog! {
     PIO_TIMEOUT_CHARGE_13 = Warning, Payload;
     PIO_TIMEOUT_CHARGE_14 = Warning, Payload;
     PIO_TIMEOUT_CHARGE_15 = Warning, Payload;
-    /// A stage timed out after the payload moved, the robot still in the dock: it
-    /// stands there with its PIO lines as they were, and the equipment may hold its
-    /// light curtain muted for it. An emergency stop that a person resets once they
-    /// have seen to the robot and the equipment. See ADR-085.
+    /// A step timed out and the handshake ended with the robot still in the dock,
+    /// its PIO lines perhaps as they were: the equipment may hold its light curtain
+    /// muted for it. An emergency stop that a person resets once they have seen to
+    /// the robot and the equipment. See ADR-085.
     PIO_HALTED_IN_DOCK = Emergency, Payload;
     /// The robot cannot drive a leg of its path: its kinematics cannot keep the
     /// heading the leg asks for, or it starts off heading wrong where it may not

@@ -1334,6 +1334,28 @@ fn an_emergency_stop_ends_a_task_in_its_handshake() {
     );
 }
 
+/// Each step's timeout is its own alarm, sixteen to a run: a longer run is refused
+/// before the robot moves, so no step raises another's.
+#[test]
+fn a_protocol_running_past_sixteen_steps_is_refused() {
+    let on = docked("f1");
+    let mut link = ready(&on);
+    let mut body = transfer_protocol();
+    let last = body.stages.last().unwrap().clone();
+    while body.stages.len() <= probe_robot::alarm::PIO_STAGES {
+        body.stages.push(last.clone());
+    }
+    let long = PinnedProtocol::new("p-3".into(), 1, "RF".into(), false, body);
+    assert!(matches!(
+        link.offer(&pick(&task(1), Some(long), &on.0)),
+        Dispatch::Refuse(reason) if reason.contains("past the 16")
+    ));
+    assert!(matches!(
+        link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)),
+        Dispatch::Take(_)
+    ));
+}
+
 #[test]
 fn equipment_work_needs_the_robots_own_handshake_and_pio() {
     let on = docked("f1");
