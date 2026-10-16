@@ -327,6 +327,9 @@ catalog! {
     /// A payload sensor is silent: the robot cannot tell, ahead of a transfer without
     /// signals, whether the port holds a payload.
     PAYLOAD_SENSOR_COMM_LOSS = Warning, Communication;
+    /// The IMU is silent: the robot cannot tell how it stands, and its localization
+    /// goes on without it. What reads the IMU treats silence as not knowing.
+    IMU_COMM_LOSS = Warning, Communication;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

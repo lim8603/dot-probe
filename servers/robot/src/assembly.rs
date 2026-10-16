@@ -431,6 +431,7 @@ impl FleetStart {
                         config,
                         pio.as_ref().map(|p| p.media),
                         charge.is_some(),
+                        sensing.before_entry.is_some() || sensing.before_lift.is_some(),
                     ),
                     charges: charge.is_some(),
                     docking: docking.clone(),
@@ -457,16 +458,22 @@ impl FleetStart {
 /// What the model fits, by the fleet's capability names: what the robot
 /// announces, so the fleet gives it only work it can carry out. `pio` is the
 /// media of its PIO module, if it has one; `charges`, whether a charge contactor
-/// is fitted.
+/// is fitted; `senses_ports`, whether a payload sensor checks a port before the
+/// payload moves.
+///
+/// A robot senses the payload when any of its layers does, the load sensor on its
+/// transfer device or a sensor that checks the port: either gives a transfer
+/// without signals its evidence, at every port the robot works. See ADR-085.
 fn fitted_capabilities(
     config: &ModelConfig,
     pio: Option<PioCapability>,
     charges: bool,
+    senses_ports: bool,
 ) -> Vec<String> {
     let mut fitted = vec![capability::NAVIGATION.to_owned()];
     if let Some(attachment) = &config.attachment {
         fitted.push(capability::LOAD_HANDLING.to_owned());
-        if factory::senses_load(attachment) {
+        if factory::senses_load(attachment) || senses_ports {
             fitted.push(capability::PAYLOAD_PRESENCE_DETECTION.to_owned());
         }
     }
@@ -482,4 +489,34 @@ fn fitted_capabilities(
         fitted.push(capability::CHARGE_CONTACTOR.to_owned());
     }
     fitted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn senses_payload(config: &ModelConfig, senses_ports: bool) -> bool {
+        fitted_capabilities(config, None, false, senses_ports)
+            .iter()
+            .any(|c| c == capability::PAYLOAD_PRESENCE_DETECTION)
+    }
+
+    #[test]
+    fn a_robot_senses_the_payload_with_any_layer() {
+        let no_load_sensor =
+            ModelConfig::from_toml_str(include_str!("../models/virtual_default.toml")).unwrap();
+        assert!(!senses_payload(&no_load_sensor, false), "nothing senses it");
+        assert!(
+            senses_payload(&no_load_sensor, true),
+            "a sensor checking the port is enough"
+        );
+
+        let load_sensor =
+            ModelConfig::from_toml_str(include_str!("../../../deploy/robot-sim/dev-fork.toml"))
+                .unwrap();
+        assert!(
+            senses_payload(&load_sensor, false),
+            "the load sensor is enough"
+        );
+    }
 }

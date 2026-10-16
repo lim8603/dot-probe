@@ -190,6 +190,8 @@ pub struct RobotProcess {
     device_boot: std::collections::HashMap<String, DeviceBoot>,
     /// The field end, waiting for a protective-stop device.
     field_feed: Option<FieldFeed>,
+    /// The localization's IMU end, waiting for an IMU.
+    imu_feed: Option<crate::imu_feed::ImuFeed>,
     /// Who holds the robot to its field set's top speed, when the model selects field
     /// sets; its protective-stop device must then take them.
     field_speed_guard: Option<probe_robot::SpeedGuard>,
@@ -257,6 +259,7 @@ impl RobotProcess {
             initial_pose: config.initial_pose,
             system_reset: config.system_reset,
         };
+        let (imu_feed, imu_input) = crate::imu_feed::imu_channel();
         let mut control_handle = crate::control_thread::spawn(
             control_config,
             safety_handle.inputs.clone(),
@@ -266,6 +269,7 @@ impl RobotProcess {
             localization,
             navigation,
             perception,
+            imu_input,
         );
 
         // 3. Async bridge — takes the control link whole. `control_thread::spawn`
@@ -306,6 +310,7 @@ impl RobotProcess {
             contactor_feed,
             device_boot: std::collections::HashMap::new(),
             field_feed,
+            imu_feed: Some(imu_feed),
             field_speed_guard,
             async_handle,
         }
@@ -743,6 +748,32 @@ impl RobotProcess {
             codes::PAYLOAD_SENSOR_COMM_LOSS,
         )?;
         Ok(reading)
+    }
+
+    /// Runs the robot's IMU on its own thread, feeding the localization each reading;
+    /// a silent IMU reaches it as no reading with an error health. The safety thread
+    /// raises `IMU_COMM_LOSS` when it stays silent for [`DEVICE_STALE_MS`]. Returns the
+    /// device's index in the device manager.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when an IMU is already attached or the safety
+    /// thread watches as many devices as it can, or once `Initialize` was sent.
+    pub fn attach_imu<D>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + probe_device::ImuPort + Send + 'static,
+    {
+        // Checked before the feed is taken, which a refusal would otherwise lose.
+        self.assembling()?;
+        let feed = self
+            .imu_feed
+            .take()
+            .ok_or_else(|| RuntimeError::DeviceFeed("an IMU is already attached".into()))?;
+        let (publish, lost) = feed.into_publishers::<D>();
+        self.attach_device_until_lost(driver, config, publish, lost, codes::IMU_COMM_LOSS)
     }
 
     /// Runs the system panel on its own thread: the control loop reads its reset button
@@ -4139,6 +4170,183 @@ mod tests {
         set.lock().unwrap().1 = false;
         assert!(alarms_until(&process, |a| !a.contains(codes::PAYLOAD_SENSOR_COMM_LOSS)).await);
         assert!(read_until(Some(false)).await, "it reads again once back");
+        process.shutdown().await.unwrap();
+    }
+
+    /// An IMU whose link the test breaks; each read stamps a later reading.
+    struct TestImu {
+        inner: probe_device::StubImu,
+        broken: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        reads: u64,
+        connected: bool,
+    }
+
+    impl TestImu {
+        fn broken(&self) -> bool {
+            self.broken.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+
+    impl DeviceInfo for TestImu {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for TestImu {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            if self.broken() {
+                return Err(DeviceError::Transport("the test broke the IMU".into()));
+            }
+            self.reads += 1;
+            self.inner.set_reading(probe_device::ImuData {
+                angular_velocity: Some([0.0; 3]),
+                linear_acceleration: Some([0.0, 0.0, 9.8]),
+                magnetic_field: None,
+                orientation: None,
+                timestamp_ms: self.reads,
+            });
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl Connectable for TestImu {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            if self.broken() {
+                return Err(DeviceError::Transport("the test broke the IMU".into()));
+            }
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl probe_device::ImuPort for TestImu {
+        fn capabilities(&self) -> probe_device::ImuCapability {
+            self.inner.capabilities()
+        }
+        fn latest_reading(&self) -> Option<&probe_device::ImuData> {
+            self.inner.latest_reading()
+        }
+    }
+
+    /// What the localization was last given of the IMU: its reading's stamp and its
+    /// health's status.
+    type SeenImu =
+        std::sync::Arc<std::sync::Mutex<Option<(Option<u64>, Option<probe_device::SensorStatus>)>>>;
+
+    /// A localization standing still that keeps what it was last given of the IMU.
+    struct ImuWatchingLocalization {
+        inner: StubLocalization,
+        seen: SeenImu,
+    }
+
+    impl LocalizationPort for ImuWatchingLocalization {
+        #[allow(clippy::unnecessary_literal_bound)]
+        fn name(&self) -> &str {
+            "ImuWatchingLocalization"
+        }
+        fn interval_ms(&self) -> u64 {
+            10
+        }
+        fn update(
+            &mut self,
+            input: &probe_localization::LocalizationInput,
+        ) -> Result<(), probe_localization::LocalizationError> {
+            *self.seen.lock().unwrap() = Some((
+                input.imu.map(|r| r.timestamp_ms),
+                input.imu_health.map(|h| h.status),
+            ));
+            self.inner.update(input)
+        }
+        fn output(&self) -> probe_localization::LocalizationEstimate {
+            self.inner.output()
+        }
+        fn reset(&mut self, pose: Pose) {
+            self.inner.reset(pose);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_imu_s_readings_reach_the_localization_and_a_silent_one_reads_as_none() {
+        let seen = SeenImu::default();
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(ImuWatchingLocalization {
+                inner: StubLocalization::new(Pose::ORIGIN),
+                seen: std::sync::Arc::clone(&seen),
+            }),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let broken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let imu = |id: &str| TestImu {
+            inner: probe_device::StubImu::new_6dof(id, 50.0),
+            broken: std::sync::Arc::clone(&broken),
+            reads: 0,
+            connected: false,
+        };
+        let task = |id: &str| DeviceTaskConfig {
+            device_id: id.into(),
+            ..bms_task()
+        };
+        process.attach_imu(imu("imu"), task("imu")).unwrap();
+        let err = process.attach_imu(imu("imu-2"), task("imu-2")).unwrap_err();
+        assert!(matches!(err, RuntimeError::DeviceFeed(_)), "{err}");
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        let seen_until = |wanted: fn(Option<u64>, Option<probe_device::SensorStatus>) -> bool| {
+            let seen = std::sync::Arc::clone(&seen);
+            async move {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while std::time::Instant::now() < deadline {
+                    if let Some((stamp, status)) = *seen.lock().unwrap()
+                        && wanted(stamp, status)
+                    {
+                        return true;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                false
+            }
+        };
+        let reading = |stamp: Option<u64>, status| {
+            stamp.is_some() && status == Some(probe_device::SensorStatus::Ok)
+        };
+        assert!(seen_until(reading).await, "the localization reads the IMU");
+
+        broken.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            seen_until(|stamp, status| stamp.is_none()
+                && status == Some(probe_device::SensorStatus::Error))
+            .await,
+            "a silent IMU reads as no reading"
+        );
+        assert!(alarms_until(&process, |a| a.contains(codes::IMU_COMM_LOSS)).await);
+
+        broken.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(alarms_until(&process, |a| !a.contains(codes::IMU_COMM_LOSS)).await);
+        assert!(seen_until(reading).await, "it reads again once back");
         process.shutdown().await.unwrap();
     }
 }

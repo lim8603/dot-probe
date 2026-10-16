@@ -267,6 +267,8 @@ pub enum DeviceRole {
     ForkSeat,
     /// The system panel: its reset button resets alarms, or the whole robot when held.
     SystemPanel,
+    /// The IMU: the localization reads it.
+    Imu,
 }
 
 impl fmt::Display for DeviceRole {
@@ -282,6 +284,7 @@ impl fmt::Display for DeviceRole {
             Self::PayloadScan => "payload scan",
             Self::ForkSeat => "fork seat",
             Self::SystemPanel => "system panel",
+            Self::Imu => "IMU",
         })
     }
 }
@@ -732,6 +735,14 @@ fn attach_device(
             );
             process.attach_system_panel(panel, task).map_err(refused)?;
             Ok(DeviceRole::SystemPanel)
+        }
+        "virtual_imu" => {
+            let imu = probe_device_imu_virtual::VirtualImu::new(
+                section.id.clone(),
+                probe_device_imu_virtual::Tilt::default(),
+            );
+            process.attach_imu(imu, task).map_err(refused)?;
+            Ok(DeviceRole::Imu)
         }
         "virtual_indicator" => {
             let indicator =
@@ -1200,7 +1211,7 @@ situations = ["forward"]
     }
 
     /// The development stack's fork robot checks a rack that trades no signals at
-    /// both layers.
+    /// both layers, and fits an IMU.
     #[cfg(feature = "virtual")]
     #[tokio::test(flavor = "multi_thread")]
     async fn the_development_fork_model_fits_a_payload_sensor_at_each_layer() {
@@ -1211,6 +1222,7 @@ situations = ["forward"]
         let fitted = attach_devices(&mut process, &cfg).unwrap();
         assert!(fitted.sensing.before_entry.is_some() && fitted.sensing.before_lift.is_some());
         assert!(fitted.pio.is_some());
+        assert!(fitted.roles.contains(&DeviceRole::Imu));
     }
 
     #[cfg(feature = "virtual")]
@@ -1583,6 +1595,31 @@ type = \"virtual_system_panel\"
                 "{panel}[[devices]]
 id = \"panel-2\"
 type = \"virtual_system_panel\"
+"
+            ))
+            .unwrap_err(),
+            FactoryError::Attach { .. }
+        ));
+    }
+
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_virtual_imu_is_fitted_once() {
+        let attach = |devices: &str| {
+            let cfg = model(devices, None);
+            let mut process = spawn(&cfg);
+            attach_devices(&mut process, &cfg).map(|fitted| fitted.roles)
+        };
+        let imu = "[[devices]]
+id = \"imu\"
+type = \"virtual_imu\"
+";
+        assert_eq!(attach(imu).unwrap(), vec![DeviceRole::Imu]);
+        assert!(matches!(
+            attach(&format!(
+                "{imu}[[devices]]
+id = \"imu-2\"
+type = \"virtual_imu\"
 "
             ))
             .unwrap_err(),

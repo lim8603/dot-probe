@@ -242,7 +242,7 @@ impl SelfTestSection {
         }
         if self.brake_release_test {
             return Err(ConfigError::SelfTest(
-                "brake_release_test needs an IMU fitted to the robot, which this build cannot attach",
+                "brake_release_test = true: this build does not run the brake release test yet",
             ));
         }
         match (self.main_contactor, self.main_contactor_reclose) {
