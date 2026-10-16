@@ -272,6 +272,7 @@ fn robot_starting(
             model: "virtual-amr".into(),
             capabilities: vec!["navigation".into()],
             charges: false,
+            senses_load: true,
             docking: crate::port_work::DockingModel::default(),
         },
         boot,

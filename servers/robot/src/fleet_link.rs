@@ -29,7 +29,8 @@
 //! layout switched on and refuses one planned on another layout, on none, or
 //! through a node it lacks (ADR-087). It moves a payload only through its own
 //! handshake, so it refuses equipment work where it runs none, whose protocol
-//! cannot run, or that needs a PIO module it does not carry. A dispatch it already holds,
+//! cannot run, that needs a PIO module it does not carry, or that trades signals
+//! without a load sensor of the robot's own to end on. A dispatch it already holds,
 //! running or done within the mission, is answered and not taken again: the
 //! fleet offers a task again when its answer came late. A completion rides the
 //! state frame (the task joins the mission's finished ones); any other ending is
@@ -87,6 +88,9 @@ pub struct Identity {
     /// The robot has a charge contactor, to charge at a charger it works over its
     /// own PIO module.
     pub charges: bool,
+    /// The robot has a load sensor of its own on its transfer device, which a
+    /// transfer over signals ends on.
+    pub senses_load: bool,
     /// Which ports it can drive into, and how.
     pub docking: DockingModel,
 }
@@ -612,7 +616,9 @@ impl Link {
     /// other way, trades signals over a PIO module this robot does not carry, or
     /// where the robot runs no handshake: the robot moves a payload only through
     /// its own handshake, and a task done without moving it would be reported as
-    /// done.
+    /// done. A transfer over signals also needs the robot's own load sensor: it
+    /// ends there, and without one it would stand with the payload moved until
+    /// its stage times out.
     fn check_equipment(&self, step: &EquipmentStep) -> Result<(), String> {
         let Some(plan) = probe_handshake::dispatch::plan_for(step)
             .map_err(|e| format!("equipment.protocol: {e}"))?
@@ -645,13 +651,19 @@ impl Link {
             PioMedium::Rf => capability::PIO_RF,
             PioMedium::Ir => capability::PIO_IR,
         };
-        if self.identity.capabilities.iter().any(|c| c == needs) {
-            Ok(())
-        } else {
-            Err(format!(
+        if !self.identity.capabilities.iter().any(|c| c == needs) {
+            return Err(format!(
                 "equipment.protocol: needs {needs}, which this robot lacks"
-            ))
+            ));
         }
+        if step.direction.is_some() && !self.identity.senses_load {
+            return Err(
+                "equipment.protocol: trades signals, and a transfer over them ends on a \
+                 load sensor of the robot's own, which this robot lacks"
+                    .to_owned(),
+            );
+        }
+        Ok(())
     }
 
     /// Answers an interrupt: what the robot is to do, or why it will not.
