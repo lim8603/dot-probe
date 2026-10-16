@@ -234,6 +234,13 @@ fn validate_medium_fits(medium: &str, body: &ProtocolBody) -> ApiResult<()> {
     Ok(())
 }
 
+/// Stages one run walks at most: the shared stages plus the longest branch.
+///
+/// A stage that times out raises the alarm coded for its number, and the
+/// catalog holds one code per number up to this bound, so a longer run would
+/// time out under a code that names another stage or none. See ADR-085.
+pub(crate) const MAX_RUN_STAGES: usize = 16;
+
 /// Body rules — every bit unique and within the byte, every name unique
 /// within its direction, every stage naming only signals the map defines.
 pub(crate) fn validate_body(body: &ProtocolBody) -> ApiResult<()> {
@@ -242,7 +249,31 @@ pub(crate) fn validate_body(body: &ProtocolBody) -> ApiResult<()> {
         validate_direction(&body.signals.equipment_to_robot, "equipment_to_robot")?;
     validate_stages(&body.stages, &robot_names, &equipment_names, "stages")?;
     validate_branches(body, &robot_names, &equipment_names)?;
+    validate_run_length(body)?;
     validate_actions(body)
+}
+
+/// Every run, the shared stages and then one branch, stays within
+/// [`MAX_RUN_STAGES`]; stages are numbered along the run, a branch's after the
+/// shared ones.
+fn validate_run_length(body: &ProtocolBody) -> ApiResult<()> {
+    let shared = body.stages.len();
+    let runs: Vec<(String, usize)> = if body.branches.is_empty() {
+        vec![("stages".to_owned(), shared)]
+    } else {
+        body.branches
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (format!("branches[{i}].stages"), shared + b.stages.len()))
+            .collect()
+    };
+    match runs.into_iter().find(|(_, len)| *len > MAX_RUN_STAGES) {
+        Some((path, len)) => Err(validation(format!(
+            "{path}: a run walks {len} stages, more than {MAX_RUN_STAGES} — each stage has \
+             its own timeout alarm and there are {MAX_RUN_STAGES} of them"
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn validate_stages(
@@ -1263,6 +1294,38 @@ mod tests {
             ..acting(StageAction::TransferDone)
         });
         assert!(refusal(&after_transfer).starts_with("branches[1].stages: expect MAT"));
+    }
+
+    /// Each stage of a run times out under its own alarm code, so a run never
+    /// walks more stages than there are codes. A branch counts after the shared
+    /// stages, and the standard bodies stay within the bound.
+    #[test]
+    fn a_run_walks_no_more_stages_than_it_has_timeout_alarms() {
+        let filler = || stage(&[], &["VALID"]);
+        assert!(validate_body(&body(vec![filler(); MAX_RUN_STAGES])).is_ok());
+        let long = refusal(&body(vec![filler(); MAX_RUN_STAGES + 1]));
+        let over = format!("a run walks {} stages", MAX_RUN_STAGES + 1);
+        assert!(long.starts_with(&format!("stages: {over}")), "{long}");
+
+        let mut forked = forked();
+        forked.stages.extend(vec![filler(); MAX_RUN_STAGES - 2]);
+        assert!(validate_body(&forked).is_ok());
+        forked.branches[1].stages.push(filler());
+        let branch = refusal(&forked);
+        assert!(
+            branch.starts_with(&format!("branches[1].stages: {over}")),
+            "{branch}"
+        );
+
+        for seed in [
+            include_str!("../../migrations/0099_standard_protocols_v2.sql"),
+            include_str!("../../migrations/0104_signal_less_transfer.sql"),
+        ] {
+            for text in seed.split("$j$").skip(1).step_by(2) {
+                let standard: ProtocolBody = serde_json::from_str(text).unwrap();
+                assert!(validate_run_length(&standard).is_ok(), "{text}");
+            }
+        }
     }
 
     fn refusal(body: &ProtocolBody) -> String {
