@@ -77,6 +77,7 @@ MS-006 scope"*). 화면에는 다섯 초록불이 뜨는데 셋은 아무것도 
 | `loaded_width` | 적재 시 폭이 로봇 폭을 넘는다 — 위 셋의 입력 | 기하 | (입력) | ✓ **S3 ✅ (#210)** `gate_geometry::loaded` — 선언 운반물 × 슬롯: 적재 자리 모델은 `cols × 폭` · `rows × 길이`(폭은 몸 가로, 길이는 몸 세로 — 배치가 아니라 상한), `forklift` 는 팔레트가 앞에 실려 깊이 + 길이. 치수 없는 운반물은 봉투를 못 넓힌다(로봇 단독 봉투 유지) |
 | `links_avoid_walls` | 벽을 가로지르는 링크(B9 · ADR-020 §6) | 기하 | 차단(예외 — 문) | ✓ **S3 ✅ (#210)** `structure_segments` × 링크 선분 엄밀 교차. 배경을 못 읽으면 `skipped`, 구조 층이 없으면 통과 |
 | `rf_port_has_protocol` | 규약 없는 RF 포트 | 포트 · 지시서 | 차단 | ✓ 통신 ID 가 있는데 규약이 없는 켜진 포트 — **S1 ✅** |
+| `signal_less_port_evidence` | 신호 없는 이재의 근거 | 포트 · 지시서 | 차단 | ✓ 규약 매체가 `NONE` 인 켜진 포트마다 포트의 재하 감지 또는 배정된 로봇의 `payload_presence_detection` — 둘 다 없으면 면제로만(ADR-085 N3 · #308) |
 | `rf_port_has_comm_id` | ID 없는 RF 포트 | 포트 · 지시서 | 차단 | ✓ 있음(`world_ir::ports_of` · TASK-182) |
 | `instruction_targets_resolve` | 작업양식 `target` 리터럴이 오버레이 노드/포트에 없다 | 포트 · 지시서 | 차단 | ✓ 선언 양식 `mission_skeleton` × 노드 id · 포트 id · 별칭 — **S1 ✅** |
 | `pins_resolve` | SW · 규약 · 지시서 · 양식 · 릴리즈 핀 해석 | 포트 · 지시서 | 차단 | ✓ 있음(Compatibility) |
