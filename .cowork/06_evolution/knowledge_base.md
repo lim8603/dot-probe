@@ -279,6 +279,7 @@
 - **통합 시험이 만드는 행은 스위트 이름 도우미(`common::name()`)로 이름 짓는다** (#284) — 다음 실행의 정리는 스위트 접두어로 행을 지운다. 스위트 행을 참조(FK `RESTRICT`)하는 행을 접두어 없는 이름으로 남기면 그 다음 실행의 정리가 FK 로 막혀 **스위트 전체가 0.2 초 만에 실패**한다(변이 시험이 거짓으로 「잡힘」을 낸다). 새 시험은 두 번 연속 돌려 정리까지 확인한다.
 - **간헐 실패는 실패한 판의 상태를 지우기 전에 읽는다** (#298) — DB 시험은 다음 실행의 정리가 지우기 전까지 행이 남는다. 첫 실패에서 반복을 멈추고 그 행을 읽으면 가설 없이 갈래가 보인다(`ledger_restart` = 원장 `bindings.holds` 의 `restored_unclaimed` 보류 → 시험 경합 · 가설 「옛 상태가 덮음」은 틀렸다). 시간 여유가 좁은 단언(0.1 s vs 1 s)은 부하 아래 새 연결의 첫 문장에서 깨진다 — 설정값을 읽어 단언하고(`SHOW statement_timeout`), 취소된 문장 뒤 sqlx 풀은 **새 연결**을 연다. 재현 = WSL 에서 Solution DB 스위트를 함께 돌리며 단독 반복.
 - **마이그레이션을 더하면 `servers/solution/src/lib.rs` 의 `MIGRATION_COUNT` 도 올린다** (#284) — 단일 시험 바이너리(`--test x`)는 통과하고 전체 스위트의 lib 시험 둘만 실패한다.
+- **「검사 뒤 저장」 경합은 시험용 훅 없이 테이블 잠금으로 연다** (#308 리뷰 R3) — 시험 트랜잭션이 `LOCK TABLE t IN SHARE MODE` 를 쥐면 핸들러의 읽기 · 검사는 지나가고 INSERT/UPDATE 만 기다린다. `pg_stat_activity` 에서 `wait_event_type = 'Lock'` 인 그 문장을 본 뒤 같은 트랜잭션으로 원본을 바꾸고 커밋하면 리뷰가 말한 순서가 결정적으로 재현된다(`servers/solution/tests/protocols.rs` `a_clone_copies_the_body_it_checked`). 요청과 바꾸기는 `tokio::join!` 으로 한 태스크에서(빌린 라우터를 `spawn` 하면 `Send` 가 맞지 않는다).
 
 ---
 

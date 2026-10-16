@@ -300,6 +300,7 @@ wasm-pack build core/probe-world --target web --features wasm && wasm-pack build
 
 | 함정 | 증상 | 대응 |
 |------|------|------|
+| PowerShell 변수 이름은 대소문자를 가리지 않는다 | 스크립트 안의 `$fork = "경로"` 가 매개변수 `[switch]$Fork` 를 덮어써 「String → SwitchParameter 변환 불가」로 멈춤 — 스위치를 주지 않아도 같다(`run-local-stack.ps1 -Conduit` 가 로봇 앞에서 멈춤 · #308) | 매개변수와 대소문자만 다른 지역 변수를 두지 않는다(`$firstModel`) · 스크립트를 고친 뒤 실제로 한 번 돌린다 |
 | protoc PATH 차단 (4551) | rust-analyzer 침묵 사망 · 빌드 실패 | §1-4 명시 경로 |
 | vite 잔류 프로세스 | 5173 점유 시 **말없이 5174+ 로 이동** → Playwright 가 옛 코드를 테스트 | 기동 전 `netstat -ano \| grep :517` 후 잔존 프로세스 종료 |
 | vite 는 IPv6 바인딩 | `curl 127.0.0.1:5173` 거부 → "안 떴다" 오판 | `localhost:5173` 으로 확인 |
