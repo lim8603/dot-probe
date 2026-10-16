@@ -213,6 +213,25 @@ function StandardProtocol([string]$template) {
     if (-not $found) { Die "no standard $template protocol for $Medium - the seed migrations did not run" }
     return $found
 }
+# Gives each port $offsets names the contact offset it lacks: the promotion gate
+# refuses a dock port nobody measured. The update replaces the whole unit, so
+# everything else on it, the ports' own values included, goes back as it was.
+function MeasurePorts($unit, [hashtable]$offsets) {
+    $missing = @($unit.ports | Where-Object { $offsets.ContainsKey($_.id) -and -not $_.contact_offset })
+    if (-not $missing.Count) { return $unit }
+    Info "measuring $($unit.name) port(s) $(($missing | ForEach-Object { $_.id }) -join ', ') from the contact node"
+    $ports = foreach ($p in @($unit.ports)) {
+        if ($offsets.ContainsKey($p.id) -and -not $p.contact_offset) {
+            $p | Add-Member -NotePropertyName contact_offset -NotePropertyValue $offsets[$p.id] -Force
+        }
+        $p
+    }
+    return Api PUT "/equipments/$($unit.id)" @{
+        name = $unit.name; type_id = $unit.type_id; properties = $unit.properties
+        capabilities = @($unit.capabilities); organization_id = $unit.organization_id; ports = @($ports)
+    }
+}
+
 $transfer = StandardProtocol "transfer"   # the equipment hands the payload over
 $load = StandardProtocol "load"           # the equipment takes it
 $conveyorType = (Api GET "/equipment-types?page=0&page_size=10&filter[kind]=Conveyor&filter[is_system]=true").items |
@@ -224,17 +243,12 @@ foreach ($end in @($cells | ForEach-Object { $_.Pick; $_.Drop })) {
     $protocol = if ($end.placement -in @("pl-1", "pl-3")) { $transfer } else { $load }
     $commId++
     # The load surface 0.4 m past the contact node, where the conveyor reaches, at an
-    # assumed belt height: the promotion gate refuses a dock port nobody measured.
-    $port = @{
-        id = "A1"; direct_comm = @{ protocol_id = $protocol.id }
-        contact_offset = @{ x = 400; y = 0; z = 700 }
-    }
+    # assumed belt height.
+    $offset = @{ x = 400; y = 0; z = 700 }
+    $port = @{ id = "A1"; direct_comm = @{ protocol_id = $protocol.id }; contact_offset = $offset }
     if ($Medium -eq "RF") { $port.comm_id = "DEV-A$commId" }
     $unit = Ensure "/equipments" "name" $end.unit @{ name = $end.unit; type_id = $conveyorType.id; ports = @($port) }
-    if (-not (@($unit.ports) | Where-Object { $_.id -eq "A1" -and $_.contact_offset })) {
-        Info "measuring $($end.unit) port A1 from its contact node"
-        $unit = Api PUT "/equipments/$($unit.id)" @{ name = $unit.name; type_id = $unit.type_id; ports = @($port) }
-    }
+    $unit = MeasurePorts $unit @{ A1 = $offset }
     $units[$end.placement] = $unit
     Ok "conveyor $($end.unit) ($($unit.id)), port A1 runs $($protocol.name)"
 }
