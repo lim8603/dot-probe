@@ -25,13 +25,19 @@ pub enum Scenario {
     ErrorAt(u16),
     /// Out of reach: the robot's module never hears it.
     Silent,
+    /// The payload is not where the task expects it: the port holds none for a pick,
+    /// or one already for a drop. The equipment otherwise keeps its protocol, so its
+    /// material signal, where it has one, tells the robot what the robot's own
+    /// payload sensors tell at equipment that trades no signals.
+    Misplaced,
 }
 
 impl std::str::FromStr for Scenario {
     type Err = String;
 
     /// `normal`, `stall:N` (never gets to step N), `error:N` (raises its error at
-    /// step N) or `silent` (out of reach).
+    /// step N), `silent` (out of reach) or `misplaced` (the payload is not where the
+    /// task expects it).
     fn from_str(spec: &str) -> Result<Self, Self::Err> {
         let spec = spec.trim();
         let step = |n: &str| {
@@ -41,10 +47,11 @@ impl std::str::FromStr for Scenario {
         match spec.split_once(':') {
             None if spec.is_empty() || spec == "normal" => Ok(Self::Normal),
             None if spec == "silent" => Ok(Self::Silent),
+            None if spec == "misplaced" => Ok(Self::Misplaced),
             Some(("stall", n)) => step(n).map(Self::StallAt),
             Some(("error", n)) => step(n).map(Self::ErrorAt),
             _ => Err(format!(
-                "equipment scenario `{spec}`: expected normal, stall:N, error:N or silent"
+                "equipment scenario `{spec}`: expected normal, stall:N, error:N, silent or misplaced"
             )),
         }
     }

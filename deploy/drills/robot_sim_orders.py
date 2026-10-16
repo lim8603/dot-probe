@@ -16,6 +16,12 @@ orders to end:
                        trades no signals instead of its conveyors: a pick at the
                        lower level and a drop at the upper one, then it stands
                        at the rack dock's entry node
+  --fork --equipment misplaced
+                       the rack's pick only, at a rack holding no payload: the
+                       fork's scanner finds it empty from the entry node, so the
+                       order fails as payload absent with the payload never
+                       having left the pick port and the robot never having
+                       driven in
 
 Needs the Docker data tier, `grpcurl` on PATH, and the seed applied once:
 
@@ -28,6 +34,7 @@ end unless `--keep`. Exit 0 = every expectation held.
   python deploy/drills/robot_sim_orders.py --equipment normal
   python deploy/drills/robot_sim_orders.py --equipment error:4
   python deploy/drills/robot_sim_orders.py --fork
+  python deploy/drills/robot_sim_orders.py --fork --equipment misplaced
 """
 
 import argparse
@@ -109,14 +116,17 @@ def last_frame_robots() -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--equipment", default="normal", help="normal or error:N (default normal)")
+    parser.add_argument(
+        "--equipment", default="normal", help="normal, error:N or misplaced (default normal)")
     parser.add_argument("--keep", action="store_true", help="leave the stack up at the end")
     parser.add_argument("--fork", action="store_true", help="the first robot works the rack as a fork")
     args = parser.parse_args()
     failing = args.equipment != "normal"
-    if failing and args.fork:
-        # The equipment scenario drives the PIO module, and the rack has none.
-        sys.exit("--fork runs with --equipment normal only")
+    misplaced = args.equipment == "misplaced"
+    if failing and args.fork != misplaced:
+        # A step-numbered scenario drives the PIO module, and the rack has none; a
+        # misplaced payload is what the fork's own sensors are there to find.
+        sys.exit("--fork runs with --equipment normal or misplaced, and misplaced only with --fork")
 
     flags = ["-Conduit", "-Plaintext", "-NoPatrol"]
     if failing:
@@ -128,7 +138,9 @@ def main() -> int:
     stack(*flags)
     wait("both robots took the fleet's handover", lambda: handovers() >= 2, 120)
 
-    cells = [RACK, CELLS[1]] if args.fork else CELLS
+    # A misplaced pick at the conveyor cell would stall its equipment for the
+    # step's whole time-out; the rack alone shows the scanner's finding.
+    cells = [RACK] if misplaced else [RACK, CELLS[1]] if args.fork else CELLS
     orders = []
     for cell in cells:
         answer = grpc("SubmitOrder", {
@@ -151,8 +163,8 @@ def main() -> int:
         open_ = [s for s in statuses if s.get("state", "ORDER_RECEIVED") in ("ORDER_RECEIVED", "ORDER_PROCESSING")]
         return None if open_ else statuses
 
-    statuses = wait("both orders ended", ended, 240)
-    print(f"both ended in {time.monotonic() - started:.0f} s")
+    statuses = wait("the orders ended", ended, 240)
+    print(f"ended in {time.monotonic() - started:.0f} s")
 
     failures = []
     robots = last_frame_robots()
@@ -166,6 +178,17 @@ def main() -> int:
                 failures.append(f"{oid}: expected a failed handshake, got {state} {failure}")
             elif place.get("kind") != "PAYLOAD_PLACE_ORIGIN" or place.get("target") != cell["pick"]:
                 failures.append(f"{oid}: the payload should never have left {cell['pick']}: {place}")
+            if misplaced:
+                cause = (failure or {}).get("cause")
+                if cause != "HANDSHAKE_CAUSE_PAYLOAD_ABSENT":
+                    failures.append(f"{oid}: expected the scanner's payload absent, got {cause}")
+                robot = robots.get(cell["robot"])
+                x, y = cell["done_at"]
+                if not robot or abs(robot["x"] - x) > 0.5 or abs(robot["y"] - y) > 0.5:
+                    failures.append(f"{cell['robot']} should never have left the entry node {cell['done_at']}: {robot}")
+                else:
+                    print(f"{cell['robot']} stays at the rack dock's entry node "
+                          f"({robot['x']:.2f}, {robot['y']:.2f})")
         else:
             if state != "ORDER_COMPLETED":
                 failures.append(f"{oid}: expected completed, got {state} {status.get('errorMessage', '')}")

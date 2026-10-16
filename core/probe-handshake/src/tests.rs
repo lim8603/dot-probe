@@ -1735,7 +1735,15 @@ fn an_equipment_scenario_reads_from_its_spec() {
     assert_eq!(" silent ".parse(), Ok(Scenario::Silent));
     assert_eq!("stall:3".parse(), Ok(Scenario::StallAt(3)));
     assert_eq!("error:4".parse(), Ok(Scenario::ErrorAt(4)));
-    for bad in ["error", "error:x", "stall:-1", "jam:2", "loud"] {
+    assert_eq!("misplaced".parse(), Ok(Scenario::Misplaced));
+    for bad in [
+        "error",
+        "error:x",
+        "stall:-1",
+        "jam:2",
+        "loud",
+        "misplaced:1",
+    ] {
         assert!(bad.parse::<Scenario>().is_err(), "{bad}");
     }
 }

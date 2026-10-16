@@ -1,7 +1,8 @@
 //! The equipment a simulated robot works at: before each handshake the robot's
 //! virtual PIO module and conveyor are put in front of a port built from the
 //! task's step, with the payload where the task expects it, on the equipment for
-//! a pick and off it for a drop.
+//! a pick and off it for a drop, unless the scenario misplaces it
+//! ([`Scenario::Misplaced`]).
 //!
 //! The port lasts as long as the task. A layout carries no equipment, and a
 //! world whose ports outlast tasks and robots, so a payload one robot leaves is
@@ -134,12 +135,14 @@ impl SimulatedEquipment {
             .protocol
             .clone()
             .ok_or("the step runs no handshake: it carries no protocol")?;
+        // A charger holds no payload, misplaced or not.
+        let misplaced = scenario == Scenario::Misplaced && step.direction.is_some();
         let world = Arc::new(
             EquipmentWorld::new([PortSpec {
                 id: step.port.clone(),
                 protocol,
                 comm_id: step.comm_id.clone(),
-                material: step.direction == Some(TransferDirection::Receive),
+                material: (step.direction == Some(TransferDirection::Receive)) != misplaced,
             }])
             .map_err(|e| e.to_string())?,
         );
@@ -599,6 +602,26 @@ mod tests {
             Some(true),
             "a rack that trades no signals holds its payload all the same"
         );
+
+        for (direction, found) in [
+            (TransferDirection::Receive, false),
+            (TransferDirection::Deliver, true),
+        ] {
+            equipment
+                .set_up_as(
+                    &step("A3", transfer_body(), Some(direction)),
+                    Scenario::Misplaced,
+                )
+                .unwrap();
+            sensor.read().unwrap();
+            assert_eq!(
+                sensor.payload(),
+                Some(found),
+                "{direction:?}: a misplaced payload is not where the task expects it"
+            );
+        }
+        equipment.set_up(&rack).unwrap();
+        sensor.read().unwrap();
 
         let held = equipment.station.lock().unwrap();
         sensor.read().unwrap();
