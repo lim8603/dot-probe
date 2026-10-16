@@ -438,11 +438,13 @@ if ($Conduit) {
         return $model
     }
     $amr = SimModel "dev-amr.toml"
-    $fork = if ($Fork) { SimModel "dev-fork.toml" } else { $amr }
+    # Not $fork: PowerShell names are case-blind, so that would assign a path to
+    # the -Fork switch and stop the script.
+    $firstModel = if ($Fork) { SimModel "dev-fork.toml" } else { $amr }
     $roster = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
     if (-not $Plaintext) { $roster += "ca = $(TomlString "$certs\ca.crt")" }
     foreach ($r in $simRobots) {
-        $model = if ($r -eq $simRobots[0]) { $fork } else { $amr }
+        $model = if ($r -eq $simRobots[0]) { $firstModel } else { $amr }
         $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)",
             "start = { x = $($r.X).0, y = $($r.Y).0 }")
         if (-not $Plaintext) {
