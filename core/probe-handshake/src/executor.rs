@@ -701,10 +701,9 @@ impl Executor {
             let cause = match failed {
                 ActionFailure::PayloadAbsent
                 | ActionFailure::PlaceOccupied
-                | ActionFailure::LoadMismatch => failed.cause(),
-                ActionFailure::PoseTolerance
-                | ActionFailure::Blocked
-                | ActionFailure::LiftHeight => Cause::RobotAction,
+                | ActionFailure::LoadMismatch
+                | ActionFailure::LiftHeight => failed.cause(),
+                ActionFailure::PoseTolerance | ActionFailure::Blocked => Cause::RobotAction,
             };
             return self.fail(inputs, seen, index, cause, events);
         }
@@ -1033,8 +1032,9 @@ impl Executor {
             };
             return;
         }
-        // A lift short of its height stays where it stands: backing out drives a
-        // robot whose lift a person must lower and inspect first. See ADR-094.
+        // A lift short of its height, on the way in or on the transfer, stays where
+        // it stands: backing out drives a robot whose lift a person must lower and
+        // inspect first, its fork perhaps caught under the payload. See ADR-094.
         // So does a payload sensor that disagrees after the transfer: the payload
         // may hang between the fork and the place. See ADR-085.
         if matches!(cause, Cause::LiftHeight | Cause::LoadMismatch) {

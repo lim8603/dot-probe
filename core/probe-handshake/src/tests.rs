@@ -1054,6 +1054,31 @@ fn a_lift_short_of_its_height_halts_where_it_stands() {
     )));
 }
 
+/// A lift stopped short of its height on the transfer halts the same way, even
+/// with the payload moving: no transfer fault, no drive back out.
+#[test]
+fn a_lift_short_of_its_height_on_the_transfer_halts_where_it_stands() {
+    let (mut ex, mut input, out, mut events) = transfer_started(receive_plan(1));
+    input.now_ms += TICK_MS;
+    input.own_load = Some(true);
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    input.transfer = Some(Report {
+        id: out.transfer.unwrap().id,
+        progress: Progress::Failed(ActionFailure::LiftHeight),
+    });
+    let halted = ex.step(&input, &mut events);
+    assert!(ex.is_over(), "no retry");
+    assert!(
+        halted.drive.is_none_or(|d| d.kind != DriveTo::EntryNode),
+        "no drive back out"
+    );
+    assert!(!events.iter().any(|e| matches!(e, Event::TransferFault(_))));
+    let failure = finished(&events).unwrap().unwrap_err();
+    assert_eq!(failure.cause, Cause::LiftHeight);
+    assert_eq!(failure.phase, Phase::During);
+}
+
 /// Steps a receive `plan` on from the docking to the cycle that runs the
 /// transfer device.
 fn transfer_started(plan: Plan) -> (Executor, Inputs, Outputs, Vec<Event>) {

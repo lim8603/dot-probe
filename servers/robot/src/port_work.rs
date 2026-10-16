@@ -41,7 +41,8 @@
 //!   there by the end of that wait, fails the drive in with the lift's own cause:
 //!   the robot stays where it stands under `LIFT_HEIGHT_NOT_REACHED`. A transfer
 //!   is done once the lift stands at its height and the robot's load sensor, when
-//!   it has one, reads what the transfer is for.
+//!   it has one, reads what the transfer is for; a lift that stops short of that
+//!   height fails it the same way, whatever the load sensor reads.
 //! - **Charge** asks for the robot's charge contactor closed or open. From the
 //!   touch of the charger's contacts until it lets the robot go, the robot is
 //!   held at the charger whatever its mode. People taking the robot out of
@@ -945,6 +946,9 @@ impl PortWork {
         fork.short = true;
     }
 
+    /// Watches the transfer device until it stops: done at its goal, or failed. A
+    /// fork's lift stopped short of the height it works to fails with the lift's own
+    /// cause and raises its alarm, as on the way in.
     fn watch_transfer(&mut self, sensed: &Sensed<'_>) {
         let Some(transfer) = &mut self.transfer else {
             return;
@@ -974,6 +978,17 @@ impl PortWork {
         let load_right = sensed.own_load.is_none_or(|loaded| loaded == self.receive);
         transfer.progress = match (at_height, load_right) {
             (true, true) => Progress::Done,
+            (false, _) => {
+                if let Some(fork) = &mut self.fork {
+                    tracing::warn!(
+                        "fork: the lift stopped at {:?} mm, not {} mm, on the transfer",
+                        sensed.lift_mm,
+                        fork.work_mm
+                    );
+                    fork.short = true;
+                }
+                Progress::Failed(ActionFailure::LiftHeight)
+            }
             // Without signals the robot's own sensor is the only word on where the
             // payload went.
             (true, false) if let Some(checks) = &mut self.unsignalled => {

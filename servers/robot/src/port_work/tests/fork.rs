@@ -378,3 +378,26 @@ fn a_payload_sensor_that_cannot_tell_fails_the_work_before_the_robot_moves() {
         robot.ended_ms
     );
 }
+
+#[test]
+fn a_lift_stopped_short_on_the_transfer_stops_the_robot_there_under_its_alarm() {
+    let [transfer, _, _] = seeded_bodies();
+    for (spec, name) in [(port(transfer, true), "signalled"), (rack(true), "rack")] {
+        let mut robot = forked(&spec, false, FORK, 2_000);
+        // Past the height it comes in at, short of the one it lifts to.
+        robot.lift.as_mut().unwrap().stalls_at = Some(i32::midpoint(UNDER, OVER));
+
+        let (result, faulted) = robot.run(&fork_step(&spec, TransferDirection::Receive));
+
+        let failure = result.unwrap_err();
+        assert_eq!(failure.cause, Some(HandshakeCause::LiftHeight), "{name}");
+        assert!(robot.lift_short, "{name}: the alarm is raised");
+        assert!(!faulted && !robot.load_mismatch, "{name}: no other alarm");
+        assert_eq!(robot.lift_orders, [UNDER, OVER], "{name}");
+        assert_eq!(
+            robot.legs,
+            [drawn_dock().into.leg],
+            "{name}: no backing out"
+        );
+    }
+}
