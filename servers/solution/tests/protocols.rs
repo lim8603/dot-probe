@@ -215,6 +215,7 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
         names,
         [
             "프로브 표준 도어",
+            "프로브 표준 신호 없는 이재",
             "프로브 표준 양방향 IR",
             "프로브 표준 양방향 RF",
             "프로브 표준 이재 IR",
@@ -227,10 +228,11 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     for row in page["items"].as_array().unwrap() {
         assert_eq!(row["is_system"], true);
         // The handshakes the robot executes are at version 2, the charger at 3 (a
-        // longer way out); the door has not changed since it was seeded.
-        let expected = match row["template"].as_str() {
-            Some("door") => 1,
-            Some("charger") => 3,
+        // longer way out); the door and the protocol over no medium have not
+        // changed since they were seeded.
+        let expected = match (row["template"].as_str(), row["medium"].as_str()) {
+            (Some("door"), _) | (_, Some("NONE")) => 1,
+            (Some("charger"), _) => 3,
             _ => 2,
         };
         assert_eq!(row["version"], expected, "{}", row["name"]);
@@ -282,6 +284,31 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
             (json!("ERROR"), "error".to_owned()),
         ]
     );
+    // Equipment that trades no signals: no map, no direction (the task says
+    // which way), and stages that are the robot's own actions. See ADR-085.
+    let signal_less = system_protocol(app, "프로브 표준 신호 없는 이재").await;
+    assert_eq!(signal_less["medium"], "NONE");
+    assert!(signal_less["direction"].is_null());
+    assert_eq!(
+        signal_less["body"]["signals"],
+        json!({ "robot_to_equipment": [], "equipment_to_robot": [] })
+    );
+    let signal_less_actions: Vec<_> = signal_less["body"]["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|st| st["action"].clone())
+        .collect();
+    assert_eq!(
+        signal_less_actions,
+        [
+            json!("dock"),
+            json!("transfer"),
+            json!("transfer_done"),
+            json!("undock")
+        ]
+    );
+
     // The bidirectional branches carry the same marks, numbered on from the
     // shared stages: the load branch expects its place empty up to stage 5.
     let both = system_protocol(app, "프로브 표준 양방향 RF").await;

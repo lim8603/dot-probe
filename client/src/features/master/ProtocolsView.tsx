@@ -52,6 +52,7 @@ import {
   useProtocolReferences,
   type Protocol,
   type ProtocolBody,
+  type ProtocolMedium,
 } from './useProtocols';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
@@ -394,7 +395,9 @@ export default function ProtocolsView() {
         width: 70,
         align: 'center',
         headerAlign: 'center',
-        renderCell: (params) => <Chip variant="outlined" label={String(params.value)} sx={{ height: 20, fontSize: fs.tag }} />,
+        renderCell: (params) => (
+          <Chip variant="outlined" label={t(`protocols.medium.${params.value as ProtocolMedium}`)} sx={{ height: 20, fontSize: fs.tag }} />
+        ),
       },
       {
         field: 'referenced_by_count',
@@ -449,7 +452,7 @@ export default function ProtocolsView() {
                   <MenuItem value="">{t('protocols.medium.all')}</MenuItem>
                   {PROTOCOL_MEDIA.map((m) => (
                     <MenuItem key={m} value={m}>
-                      {m}
+                      {t(`protocols.medium.${m}`)}
                     </MenuItem>
                   ))}
                 </FilterSelect>
@@ -532,7 +535,7 @@ export default function ProtocolsView() {
                   : [
                       {
                         label: t('protocols.detail.medium'),
-                        value: selected.medium,
+                        value: t(`protocols.medium.${selected.medium as ProtocolMedium}`),
                         editor: editing ? (
                           <TextField
                             select
@@ -543,7 +546,7 @@ export default function ProtocolsView() {
                           >
                             {PROTOCOL_MEDIA.map((m) => (
                               <MenuItem key={m} value={m}>
-                                {m}
+                                {t(`protocols.medium.${m}`)}
                               </MenuItem>
                             ))}
                           </TextField>
@@ -730,7 +733,7 @@ export default function ProtocolsView() {
             <TextField {...field} select label={t('protocols.form.medium')}>
               {PROTOCOL_MEDIA.map((m) => (
                 <MenuItem key={m} value={m}>
-                  {m}
+                  {t(`protocols.medium.${m}`)}
                 </MenuItem>
               ))}
             </TextField>
@@ -776,7 +779,7 @@ export default function ProtocolsView() {
             >
               {PROTOCOL_MEDIA.map((m) => (
                 <MenuItem key={m} value={m}>
-                  {m}
+                  {t(`protocols.medium.${m}`)}
                 </MenuItem>
               ))}
             </TextField>

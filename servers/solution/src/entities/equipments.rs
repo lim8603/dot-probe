@@ -14,7 +14,7 @@
 //! **Which ports exist is the type's; what each port is, the unit's** (ADR-066).
 //! The unit's port set is its type's cell set — a unit never adds or removes a
 //! port, and a change to the type's cells reaches every unit of it
-//! (`follow_type`). A port's label, direction, offset and `enabled` are
+//! (`follow_type`). A port's label, direction, contact offset and `enabled` are
 //! copied from the cell once and are the unit's from then on; its RF comm id
 //! and protocol are set on the unit only. A layout placement references these
 //! ports by id and writes only the contact node and its own `enabled`
@@ -92,20 +92,6 @@ pub struct EquipmentPort {
     /// port at a two-way protocol and stand it as inbound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<String>,
-    /// Where this port sits on the equipment, from the equipment's own origin in
-    /// **mm** (ADR-066) — the same machine put on another drawing has its doors
-    /// in the same places. Absent = never measured.
-    ///
-    /// Measured with the equipment at 0 rad; a placement at another angle turns
-    /// `x` and `y` with it, and `z` is the height above the equipment's base.
-    /// ⚠ Not the overlay port's `pose`, which is a position on the site plane in
-    /// metres and the way the port faces.
-    ///
-    /// Retired by [`contact_offset`](Self::contact_offset) (ADR-094): it read the
-    /// contact node as the node in front of the equipment. Kept, unedited, for
-    /// the docking goal robots use until they read the dock from the layout.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offset: Option<PortOffset>,
     /// Where this port sits from its contact node, in **mm** (ADR-094): `x` into
     /// the dock along the entry link, `y` to its left, `z` from the contact
     /// node's floor up to the load surface. A fact of the unit and its dock, so
@@ -145,16 +131,6 @@ pub const PORT_DIRECTIONS: [&str; 3] = ["In", "Out", "Both"];
 /// its peer with an address of at most 16 bytes, so a longer ID could never
 /// be dialled.
 pub const COMM_ID_MAX_BYTES: usize = 16;
-
-/// Where a port sits on its equipment, in mm from the equipment's origin — the
-/// same shape the World IR carries (`probe_world::PortOffset`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PortOffset {
-    pub x: i32,
-    pub y: i32,
-    /// Height above the equipment's base. `0` is the base, not "unknown".
-    pub z: i32,
-}
 
 /// Where a port sits from its contact node, in mm — the same shape the World IR
 /// carries (`probe_world::ContactOffset`).
@@ -216,11 +192,6 @@ pub(crate) fn seed_ports(type_ports: &Value) -> Vec<EquipmentPort> {
             // Copied from the cell once; from here on the unit's value is the
             // source of truth.
             direction: cell.direction.map(|d| d.as_wire().to_owned()),
-            offset: cell.offset.map(|o| PortOffset {
-                x: o.x,
-                y: o.y,
-                z: o.z,
-            }),
             contact_offset: cell.contact_offset.map(|o| ContactOffset {
                 x: o.x,
                 y: o.y,

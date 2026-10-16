@@ -21,21 +21,6 @@ pub enum TransferDirection {
     Deliver,
 }
 
-/// A port's position and the way it faces, in the map frame: metres and
-/// radians, `theta` toward the side robots come in from.
-///
-/// Retired: it read the contact node as the node in front of the equipment and
-/// had the robot work out a docking pose of its own. A robot now docks by
-/// driving the entry link into the contact node, so the Fleet stops sending
-/// this once robots read the dock from the layout, and the type goes then. See
-/// ADR-094.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct DockPose {
-    pub x: f64,
-    pub y: f64,
-    pub theta: f64,
-}
-
 /// How far a robot stopped on the contact node may stand from it and still
 /// transfer. See ADR-094.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -93,9 +78,6 @@ pub struct EquipmentStep {
     /// node carries a single port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<i32>,
-    /// Retired, see [`DockPose`]. `None` once the Fleet stops sending it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dock_pose: Option<DockPose>,
     /// Where the port sits from the contact node. `None` = never measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_offset: Option<ContactOffset>,
@@ -116,18 +98,13 @@ pub struct EquipmentStep {
     /// or the Fleet runs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol: Option<PinnedProtocol>,
-    /// The port's PIO radio address. `None` for an infrared port.
+    /// The port's PIO radio address. `None` for an infrared port and for one
+    /// that trades no signals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comm_id: Option<String>,
     /// How many times a failure before the transfer may start over. 0 = never.
     #[serde(default)]
     pub retries: u8,
-    /// The port's height above its equipment's base, in mm. Retired with
-    /// [`DockPose`]: the height a robot lifts to is
-    /// [`contact_offset`](Self::contact_offset)'s `z`, measured from the contact
-    /// node's floor.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub height_mm: Option<i32>,
 }
 
 /// Where a handshake stood when it failed, measured by the payload.
@@ -162,6 +139,13 @@ pub enum HandshakeCause {
     MovedOff,
     /// The lift stood short of the height to work the port at.
     LiftHeight,
+    /// The robot's sensors found no payload to pick, before it was lifted.
+    PayloadAbsent,
+    /// The robot's sensors found the place to drop on taken, before the drop.
+    PlaceOccupied,
+    /// After the transfer, the robot's payload sensor says otherwise than the
+    /// order: a pick left it empty, or a drop left the payload on it.
+    LoadMismatch,
 }
 
 /// Who holds the payload after the failure.
@@ -246,18 +230,12 @@ mod tests {
             port: "out-1".to_owned(),
             contact_node: "n-12".to_owned(),
             level: None,
-            dock_pose: Some(DockPose {
-                x: 1.0,
-                y: 2.0,
-                theta: 0.0,
-            }),
             contact_offset: None,
             dock_tolerance: None,
             direction: Some(TransferDirection::Receive),
             protocol: None,
             comm_id: None,
             retries: 0,
-            height_mm: None,
         });
         let json = serde_json::to_value(&task).unwrap();
         assert_eq!(json["equipment"]["direction"], "receive");

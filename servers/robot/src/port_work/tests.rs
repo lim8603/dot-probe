@@ -70,14 +70,12 @@ fn step(spec: &PortSpec, direction: TransferDirection, retries: u8) -> Equipment
         port: spec.id.clone(),
         contact_node: "N1".into(),
         level: None,
-        dock_pose: None,
         contact_offset: None,
         dock_tolerance: Some(TIGHT),
         direction: Some(direction),
         protocol: Some(spec.protocol.clone()),
         comm_id: spec.comm_id.clone(),
         retries,
-        height_mm: None,
     }
 }
 

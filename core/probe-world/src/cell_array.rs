@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::entity::{ContactOffset, PortDirection, PortOffset};
+use crate::entity::{ContactOffset, PortDirection};
 
 /// How a [`CellArray`]'s cells are addressed.
 ///
@@ -79,10 +79,6 @@ pub struct Cell {
     /// never declared, which the port reads as `Both` (ADR-066).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<PortDirection>,
-    /// Retired: where the port sits on the equipment, from its origin in mm.
-    /// See [`contact_offset`](Self::contact_offset).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offset: Option<PortOffset>,
     /// Where the port this cell becomes sits from its contact node, in mm
     /// (ADR-094). Absent = not measured; the type declares the shape, the site
     /// measures the dock.
@@ -147,7 +143,6 @@ impl CellArray {
                             // Per-cell values start undeclared: the type's author fills them and
                             // instance registration copies them.
                             direction: None,
-                            offset: None,
                             contact_offset: None,
                         });
                     }
@@ -356,7 +351,6 @@ mod tests {
             label: None,
             enabled: true,
             direction: None,
-            offset: None,
             contact_offset: None,
         });
         assert_eq!(

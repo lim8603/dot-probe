@@ -175,19 +175,17 @@ const LINK_KEYS: [&str; 7] = [
 /// The overlay's top-level key for the network's node arrival radius (metres),
 /// carried to the world's navigation layer under the same name.
 pub(crate) const NODE_ARRIVAL_RADIUS: &str = "node_arrival_radius";
-const PORT_KEYS: [&str; 13] = [
+const PORT_KEYS: [&str; 11] = [
     "id",
     "label",
     "node_id",
     "level",
-    "pose",
     "direction",
     "equip_id",
     "comm_id",
-    // The protocol reference and the offsets travel on the port; they come from
+    // The protocol reference and the offset travel on the port; they come from
     // the enriched overlay. See ADR-063, ADR-066 and ADR-094.
     "direct_comm",
-    "offset",
     "contact_offset",
     "workspace",
     "enabled",
@@ -832,21 +830,22 @@ mod tests {
         );
     }
 
-    /// Both offsets travel into the pack: the one from the contact node is the
-    /// height a robot lifts to, and the retired one still places the docking
-    /// goal robots use until they read the dock from the layout. See ADR-094.
+    /// The offset from the contact node travels into the pack: it is the height
+    /// a robot lifts to. A port's pose and the retired offset from the equipment
+    /// origin do not, so an overlay saved before they went cannot bring them
+    /// back. See ADR-094.
     #[test]
     fn a_ports_offset_travels_into_the_pack() {
         let mut ov = overlay();
         ov["ports"] = json!([{ "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1",
+                               "pose": { "x": 5.0, "y": 5.0, "theta": 1.0 },
                                "offset": { "x": 250, "y": 0, "z": 1200 },
                                "contact_offset": { "x": 0, "y": -40, "z": 1250 } }]);
         let port = &assemble(&background(), &ov, &[unit()], &[])
             .unwrap()
             .world_ir["semantic"]["ports"][0];
-        assert_eq!(
-            port["offset"],
-            json!({ "x": 250, "y": 0, "z": 1200 }),
+        assert!(
+            port.get("offset").is_none() && port.get("pose").is_none(),
             "{port}"
         );
         assert_eq!(

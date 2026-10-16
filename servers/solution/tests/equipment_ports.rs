@@ -27,7 +27,7 @@ fn cells(n: u32) -> Value {
             if i == 0 {
                 cell["label"] = json!("Inbound");
                 cell["direction"] = json!("In");
-                cell["offset"] = json!({ "x": 0, "y": -300, "z": 900 });
+                cell["contact_offset"] = json!({ "x": 0, "y": -300, "z": 900 });
             }
             cell
         })
@@ -137,7 +137,7 @@ async fn a_unit_edits_its_ports_but_not_their_number() {
     );
     assert_eq!(unit["ports"][0]["direction"], "In");
     assert_eq!(
-        unit["ports"][0]["offset"],
+        unit["ports"][0]["contact_offset"],
         json!({ "x": 0, "y": -300, "z": 900 })
     );
     assert!(

@@ -14,8 +14,8 @@ pub mod types;
 
 pub use adapter::FleetInterfacePort;
 pub use equipment::{
-    ContactOffset, DockPose, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure,
-    PayloadHolder, TransferDirection, TransferPhase, dock_refusal,
+    ContactOffset, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder,
+    TransferDirection, TransferPhase, dock_refusal,
 };
 pub use error::AdapterError;
 pub use handover::{

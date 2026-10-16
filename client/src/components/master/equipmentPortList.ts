@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import { type components } from '../../api/types';
 
 export type EquipmentPort = components['schemas']['EquipmentPort'];
-export type PortOffset = components['schemas']['PortOffset'];
+export type ContactOffset = components['schemas']['ContactOffset'];
 export type PortProtocol = components['schemas']['PortProtocol'];
 
 /**
@@ -28,7 +28,7 @@ export function directionOf(value: unknown): PortDirection {
  * An offset (mm) exists only when all three axes are integers; anything less is "never
  * measured". `0, 0, 0` is a real measurement at the equipment origin.
  */
-export function offsetOf(raw: unknown): PortOffset | null {
+export function offsetOf(raw: unknown): ContactOffset | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
   const ints = [o.x, o.y, o.z].map((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null));
@@ -37,7 +37,7 @@ export function offsetOf(raw: unknown): PortOffset | null {
 }
 
 /** "250, 0, 1200 mm"; tables, read rows and tooltips share this text. */
-export function formatOffset(offset: PortOffset | null | undefined): string | null {
+export function formatOffset(offset: ContactOffset | null | undefined): string | null {
   return offset ? `${offset.x}, ${offset.y}, ${offset.z} mm` : null;
 }
 

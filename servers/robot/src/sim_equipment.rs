@@ -348,7 +348,7 @@ mod tests {
     use probe_device_bms_virtual::VirtualBattery;
     use probe_device_contactor_virtual::VirtualContactorBank;
     use probe_device_pio_virtual::VirtualPio;
-    use probe_fleet_interface::equipment::{DockPose, EquipmentStep, TransferDirection};
+    use probe_fleet_interface::equipment::{EquipmentStep, TransferDirection};
     use probe_handshake::{Event, Executor, Failure, Inputs, Progress, Report, dispatch};
     use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 
@@ -377,11 +377,6 @@ mod tests {
             port: port.into(),
             contact_node: "N1".into(),
             level: None,
-            dock_pose: Some(DockPose {
-                x: 1.5,
-                y: 0.0,
-                theta: 0.0,
-            }),
             contact_offset: None,
             dock_tolerance: None,
             direction,
@@ -394,7 +389,6 @@ mod tests {
             )),
             comm_id: Some("CHG01A".into()),
             retries: 0,
-            height_mm: None,
         }
     }
 

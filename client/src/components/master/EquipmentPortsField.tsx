@@ -87,7 +87,7 @@ export default function EquipmentPortsField({
           viewOf={(id) => {
             const port = portOf(id);
             return port
-              ? { label: port.label, enabled: port.enabled !== false, direction: directionOf(port.direction), offset: port.contact_offset }
+              ? { label: port.label, enabled: port.enabled !== false, direction: directionOf(port.direction), contact_offset: port.contact_offset }
               : undefined;
           }}
           selectedIds={selectedIds}

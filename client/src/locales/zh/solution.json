@@ -638,7 +638,10 @@
       "badge": "标准模板"
     },
     "medium": {
-      "all": "全部介质"
+      "all": "全部介质",
+      "IR": "IR",
+      "RF": "RF",
+      "NONE": "无信号"
     },
     "direction": {
       "both": "双向",
@@ -1831,9 +1834,6 @@
       "portFilterAll": "全部 {{count}}",
       "thisLayout": "本图纸",
       "contactNodeMissing": "无接点节点",
-      "portFacing": "朝向",
-      "portFacingHint": "从端口指向机器人驶来一侧的角度。设备旋转时随之旋转。",
-      "portPoseMissing": "无朝向 — 无法对接",
       "portOwnerMissingShort": "无所属设备",
       "id": "id",
       "duplicateId": "重复 id",

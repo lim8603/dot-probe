@@ -126,19 +126,17 @@ message EquipmentStep {
   // undocking ends there and a retry starts over from there.
   string contact_node = 3;
   optional int32 level = 4;  // the port's place in its node's stack, low to high; absent for a node with one port
-  // Retired: a port's position and facing, from when the contact node was read as
-  // the node in front of the equipment. Absent once the fleet stops sending it.
-  DockPose dock_pose = 5;
+  // A port's position and facing, and its height above the equipment's base, from
+  // when the contact node was read as the node in front of the equipment.
+  reserved 5, 11;
+  reserved "dock_pose", "height_mm";
   DockTolerance dock_tolerance = 6;  // stopping on the contact node; the port's own, absent = the robot model's
   TransferDirection direction = 7;
   // The handshake the robot runs. Absent when it runs none here: the port has no
   // protocol, or the fleet runs it.
   ResolvedProtocol protocol = 8;
-  string comm_id = 9;        // the port's PIO radio address; empty for an infrared port
+  string comm_id = 9;        // the port's PIO radio address; empty for an infrared port and one that trades no signals
   uint32 retries = 10;       // how many times a failure before the transfer may start over; 0 = never, at most 255
-  // Retired with dock_pose: the port's height above its equipment's base, in mm.
-  // The height a robot lifts to is contact_offset.z_mm.
-  optional int32 height_mm = 11;
   ContactOffset contact_offset = 12;  // where the port sits from the contact node; absent = never measured
 }
 
@@ -149,13 +147,6 @@ message ContactOffset {
   int32 x_mm = 1;
   int32 y_mm = 2;
   int32 z_mm = 3;
-}
-
-// Retired: a port's position and the way it faces, in the map frame.
-message DockPose {
-  double x = 1;      // m
-  double y = 2;      // m
-  double theta = 3;  // rad, toward the side robots come in from
 }
 
 // How far a robot stopped on the contact node may stand from it and still transfer.
@@ -451,6 +442,9 @@ enum HandshakeCause {
   HANDSHAKE_CAUSE_DIRECTION_MISMATCH = 6;  // the equipment asked to move the payload the other way
   HANDSHAKE_CAUSE_MOVED_OFF = 7;           // people moved the robot off the charger while its contacts touched
   HANDSHAKE_CAUSE_LIFT_HEIGHT = 8;         // the lift stood short of the height to work the port at
+  HANDSHAKE_CAUSE_PAYLOAD_ABSENT = 9;      // no payload to pick, found before it was lifted
+  HANDSHAKE_CAUSE_PLACE_OCCUPIED = 10;     // the place to drop on is taken, found before the drop
+  HANDSHAKE_CAUSE_LOAD_MISMATCH = 11;      // after the transfer the payload sensor says otherwise than the order
 }
 
 // Who holds the payload after the failure.

@@ -26,9 +26,8 @@ use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure, TransferPhase};
 use probe_fleet_interface::{
     AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId,
-    ContactOffset, DockPose, EquipmentStep, Interrupt, ReclaimAction, ReclaimVerdict,
-    ReportedAlarm, RobotFaultState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection,
-    capability,
+    ContactOffset, EquipmentStep, Interrupt, ReclaimAction, ReclaimVerdict, ReportedAlarm,
+    RobotFaultState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection, capability,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
@@ -40,8 +39,8 @@ use probe_orchestration::{
     ZoneRequest,
 };
 use probe_world::{
-    BundleRef, Equipment, LayoutBundle, PinnedProtocol, Port, Pose, ProtocolExecutor, RouteGraph,
-    Zone, node_constraint,
+    BundleRef, Equipment, LayoutBundle, PinnedProtocol, Port, ProtocolExecutor, RouteGraph, Zone,
+    node_constraint,
 };
 
 use crate::overrides::{OverrideKind, Overrides};
@@ -130,8 +129,8 @@ pub struct MissingProtocol {
 
 /// Why a task at an equipment port cannot go out.
 ///
-/// A port without a pose is not one of them: the dock is the layout's entry
-/// link, which the promotion gate checks. See ADR-094.
+/// The dock itself is not one of them: it is the layout's entry link, which the
+/// promotion gate checks. See ADR-094.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unworkable {
     /// The port has the robot run a protocol the world carries no body for.
@@ -147,9 +146,6 @@ struct WorldDesign {
     /// Equipment `enabled`, by placement id — a disabled placement takes all of
     /// its ports with it.
     equipment_enabled: HashMap<String, bool>,
-    /// Equipment placement poses, by placement id: where a port with an offset
-    /// sits on the site.
-    equipment_poses: HashMap<String, Pose>,
     /// The protocol versions the solution pinned, by protocol id: the bodies a
     /// robot runs at the ports that name them. See ADR-085.
     protocols: HashMap<String, PinnedProtocol>,
@@ -169,7 +165,6 @@ impl WorldContext {
                 zones,
                 ports: Vec::new(),
                 equipment_enabled: HashMap::new(),
-                equipment_poses: HashMap::new(),
                 protocols: HashMap::new(),
                 layout: None,
             },
@@ -186,7 +181,6 @@ impl WorldContext {
                 zones,
                 ports: ports.to_vec(),
                 equipment_enabled: HashMap::new(),
-                equipment_poses: HashMap::new(),
                 protocols: HashMap::new(),
                 layout: None,
             },
@@ -211,10 +205,6 @@ impl WorldContext {
                 equipment_enabled: equipments
                     .iter()
                     .map(|e| (e.id.clone(), e.enabled))
-                    .collect(),
-                equipment_poses: equipments
-                    .iter()
-                    .map(|e| (e.id.clone(), e.pose.clone()))
                     .collect(),
                 protocols: HashMap::new(),
                 layout: None,
@@ -353,10 +343,7 @@ impl WorldContext {
     /// address. The way into the dock is the layout's entry link, not part of this
     /// block. See ADR-085 and ADR-094.
     ///
-    /// A port that still has a pose also gets the retired docking goal, for a
-    /// robot that docks by it: its pose's facing, at the place its offset puts it
-    /// on the placement (measured with the equipment at 0, turned with the
-    /// placement), or at the pose's position without an offset. `Ok(None)` when
+    /// `Ok(None)` when
     /// `place` is not a port of an equipment placement: a node, or a floor spot
     /// where there is no equipment to work.
     ///
@@ -418,36 +405,16 @@ impl WorldContext {
             ),
             _ => None,
         };
-        let dock_pose = port.pose.as_ref().map(|pose| {
-            let (x, y) = match (port.offset, self.design.equipment_poses.get(&equipment_id)) {
-                (Some(offset), Some(placement)) => {
-                    let (dx, dy) = (f64::from(offset.x) / 1000.0, f64::from(offset.y) / 1000.0);
-                    let (sin, cos) = placement.theta.sin_cos();
-                    (
-                        placement.x + dx * cos - dy * sin,
-                        placement.y + dx * sin + dy * cos,
-                    )
-                }
-                _ => (pose.x, pose.y),
-            };
-            DockPose {
-                x,
-                y,
-                theta: pose.theta,
-            }
-        });
         Ok(Some(EquipmentStep {
             equipment_id,
             port: port.id.clone(),
             contact_node: port.node_id.clone(),
             level: port.level,
-            dock_pose,
             contact_offset: port.contact_offset.map(|o| ContactOffset {
                 x_mm: o.x,
                 y_mm: o.y,
                 z_mm: o.z,
             }),
-            height_mm: port.offset.map(|o| o.z),
             dock_tolerance: None,
             direction,
             protocol,
@@ -6121,7 +6088,6 @@ impl FleetCore {
             .as_ref()
             .and_then(|w| w.graph.get_node(&step.contact_node))
             .map(|n| (n.position.x, n.position.y))
-            .or_else(|| step.dock_pose.map(|p| (p.x, p.y)))
             .unwrap_or_default();
         (Some(step.contact_node.clone()), xy)
     }
@@ -9469,7 +9435,7 @@ mod tests {
     use probe_router_astar::AstarRouter;
     use probe_scheduler_greedy::GreedyScheduler;
     use probe_traffic_basic::BasicTrafficManager;
-    use probe_world::{Polygon, RouteLink, RouteNode, Zone};
+    use probe_world::{Polygon, Pose, RouteLink, RouteNode, Zone};
 
     use crate::mission::{Mission, MissionSpec};
     use crate::task::{Task, TaskDag};
@@ -9628,12 +9594,10 @@ mod tests {
             label: None,
             node_id: "N1".to_string(),
             level: None,
-            pose: None,
             direction: probe_world::PortDirection::default(),
             equip_id: Some("EQ1".to_string()),
             direct_comm: None,
             comm_id: None,
-            offset: None,
             workspace: None,
             contact_offset: None,
         };
@@ -9656,12 +9620,10 @@ mod tests {
             label: None,
             node_id: "N1".to_string(),
             level: None,
-            pose: None,
             direction: probe_world::PortDirection::default(),
             equip_id: None,
             direct_comm: None,
             comm_id: None,
-            offset: None,
             workspace: None,
             contact_offset: None,
         };
@@ -12900,12 +12862,10 @@ mod tests {
             label: Some(label.to_string()),
             node_id: "B".to_string(),
             level: None,
-            pose: None,
             direction: probe_world::PortDirection::default(),
             equip_id: None,
             direct_comm: None,
             comm_id: None,
-            offset: None,
             workspace: None,
             contact_offset: None,
         }
@@ -13077,7 +13037,6 @@ mod tests {
         use probe_host_interface::HostStepKind::Pick;
         let mut port = labelled_port("P-RACK", "Rack A");
         port.equip_id = Some("EQ-1".to_owned());
-        port.pose = Some(Pose::new(21.0, 0.0, std::f64::consts::PI));
         let mut core = core_with_ports(&[port]);
         steps_order(&mut core, "MES-PB", vec![(Pick, "P-RACK")]);
 
@@ -13122,12 +13081,11 @@ mod tests {
         PinnedProtocol::new(id.to_owned(), 3, "RF".to_owned(), false, body)
     }
 
-    /// Port `P-RACK` a metre past node B, facing back at it, level 2 of
+    /// Port `P-RACK` on contact node B, level 2 of
     /// placement `EQ-1`, running protocol `p-1` with its second stage set to
     /// 240 s, run by `executor`.
     fn equipment_port(executor: ProtocolExecutor) -> probe_world::Port {
         let mut port = labelled_port("P-RACK", "Rack A");
-        port.pose = Some(Pose::new(21.0, 0.0, std::f64::consts::PI));
         port.equip_id = Some("EQ-1".to_owned());
         port.level = Some(2);
         port.comm_id = Some("RF-7".to_owned());
@@ -13157,8 +13115,8 @@ mod tests {
     }
 
     /// A pick at an equipment port carries the work there, resolved from the
-    /// world: the contact node, the retired docking goal, the protocol with the
-    /// port's timeouts written in under the pinned digest, the radio address. The
+    /// world: the contact node, the protocol with the port's timeouts written in
+    /// under the pinned digest, the radio address. The
     /// drive to the port carries the same block, so the robot knows to stop at
     /// the entry node for the handshake (ADR-094).
     #[test]
@@ -13180,16 +13138,6 @@ mod tests {
         assert_eq!(step.port, "P-RACK");
         assert_eq!(step.contact_node, "B");
         assert_eq!(step.level, Some(2));
-        assert_eq!(
-            step.dock_pose,
-            Some(DockPose {
-                x: 21.0,
-                y: 0.0,
-                theta: std::f64::consts::PI
-            }),
-            "the port's position and the way it faces"
-        );
-        assert_eq!(step.height_mm, None, "a port with no offset has no height");
         assert_eq!(step.direction, Some(TransferDirection::Receive));
         assert_eq!(step.comm_id.as_deref(), Some("RF-7"));
         assert_eq!(step.retries, 2, "the port's own retry count");
@@ -13199,28 +13147,17 @@ mod tests {
         assert_eq!(protocol.digest, pinned("p-1").digest);
     }
 
-    /// A drop hands the payload over, and a port with a pose of its own docks
-    /// there rather than at its contact node.
+    /// A drop hands the payload over.
     #[test]
-    fn a_drop_hands_over_and_docks_at_the_ports_own_pose() {
+    fn a_drop_hands_the_payload_over() {
         use probe_host_interface::HostStepKind::Drop;
-        let mut port = equipment_port(ProtocolExecutor::Robot);
-        port.pose = Some(Pose::new(21.0, 0.5, 1.5));
-        let mut core = core_at_port(port, vec![pinned("p-1")]);
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
         // A drop first names the robot holding the payload (ADR-035 A2-4).
         pinned_steps_order(&mut core, "MES-DR", "R-1", vec![(Drop, "P-RACK")]);
         core.begin_tick(&[with_serial(rf_loader(Uuid::new_v4(), 0.0), "R-1")]);
 
         let step = task_spec(&core, 1).equipment.unwrap();
         assert_eq!(step.direction, Some(TransferDirection::Deliver));
-        assert_eq!(
-            step.dock_pose,
-            Some(DockPose {
-                x: 21.0,
-                y: 0.5,
-                theta: 1.5
-            })
-        );
     }
 
     /// Where the Fleet runs the handshake, the robot is given the port but no
@@ -13277,63 +13214,13 @@ mod tests {
         );
     }
 
-    /// A port with an offset sits where its equipment placement puts it: the
-    /// offset is measured with the equipment at 0 and turns with the placement,
-    /// and its height travels as it is. The way it faces is the port pose's.
+    /// A pick at an equipment port goes out once the drive to it is done, with
+    /// the port's protocol and nothing waiting: the dock is the layout's entry
+    /// link, which the promotion gate checks. See ADR-094.
     #[test]
-    fn a_port_with_an_offset_sits_where_its_placement_puts_it() {
+    fn a_pick_at_a_port_goes_out_once_the_drive_is_done() {
         use probe_host_interface::HostStepKind::Pick;
-        let mut port = equipment_port(ProtocolExecutor::Robot);
-        port.pose = Some(Pose::new(0.0, 0.0, 1.0));
-        port.offset = Some(probe_world::PortOffset {
-            x: 1000,
-            y: 250,
-            z: 850,
-        });
-        let placement: probe_world::Equipment = serde_json::from_value(serde_json::json!({
-            "id": "EQ-1",
-            "equipment_type": "stocker",
-            "pose": { "x": 20.0, "y": 0.0, "theta": std::f64::consts::FRAC_PI_2 },
-        }))
-        .unwrap();
-        let mut core = core_with_world();
-        let (graph, zones) = line_world();
-        core.install_world(
-            WorldContext::with_ports_and_equipment(graph, zones, &[port], &[placement])
-                .with_protocols(vec![pinned("p-1")]),
-        );
-        steps_order(&mut core, "MES-OF", vec![(Pick, "P-RACK")]);
-        core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
-
-        let step = task_spec(&core, 1)
-            .equipment
-            .expect("the pick works the port");
-        assert!(
-            (step.dock_pose.unwrap().x - 19.75).abs() < 1e-9,
-            "{:?}",
-            step.dock_pose
-        );
-        assert!(
-            (step.dock_pose.unwrap().y - 1.0).abs() < 1e-9,
-            "{:?}",
-            step.dock_pose
-        );
-        assert!(
-            (step.dock_pose.unwrap().theta - 1.0).abs() < 1e-9,
-            "the pose's facing"
-        );
-        assert_eq!(step.height_mm, Some(850));
-    }
-
-    /// A pick at an equipment port with no pose goes out all the same, without
-    /// the retired docking goal: the dock is the layout's entry link, which the
-    /// promotion gate checks. See ADR-094.
-    #[test]
-    fn a_pick_at_a_port_without_a_pose_goes_out_without_a_docking_goal() {
-        use probe_host_interface::HostStepKind::Pick;
-        let mut port = equipment_port(ProtocolExecutor::Robot);
-        port.pose = None;
-        let mut core = core_at_port(port, vec![pinned("p-1")]);
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
         steps_order(&mut core, "MES-NP", vec![(Pick, "P-RACK")]);
         let robot = Uuid::new_v4();
 
@@ -13357,7 +13244,6 @@ mod tests {
             .find(|d| d.spec.task_type == "pick")
             .expect("the pick goes out");
         let step = pick.spec.equipment.as_ref().expect("with the port's work");
-        assert_eq!(step.dock_pose, None);
         assert!(step.protocol.is_some());
         assert_eq!(core.active_alarms().count(), 0, "nothing waits");
     }
@@ -13590,6 +13476,38 @@ mod tests {
             host.status_of("MES-PIO")
                 .is_some_and(|r| r.state != HostOrderState::Rejected)
         );
+    }
+
+    /// Equipment that trades no signals asks no PIO module of the robot: a loader
+    /// without one is sent an order that picks there, and one that drops there
+    /// too, the protocol saying no way and the port no address. See ADR-085.
+    #[test]
+    fn a_port_over_no_medium_needs_no_robot_pio_module() {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let mut signal_less = pinned("p-1");
+        signal_less.medium = "NONE".to_owned();
+        let mut port = equipment_port(ProtocolExecutor::Robot);
+        port.comm_id = None;
+        let orders = [
+            ("MES-NONE-PICK", vec![(Pick, "P-RACK")]),
+            ("MES-NONE-DROP", vec![(Pick, "P-RACK"), (Drop, "P-RACK")]),
+        ];
+        for (order, steps) in orders {
+            let mut core = core_at_port(port.clone(), vec![signal_less.clone()]);
+            assert_eq!(
+                core.world.as_ref().unwrap().pio_capability_of("P-RACK"),
+                None
+            );
+            let host = steps_order(&mut core, order, steps);
+            let next = core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+            assert!(
+                host.status_of(order)
+                    .is_some_and(|r| r.state != HostOrderState::Rejected),
+                "{order}: {:?}",
+                host.status_of(order)
+            );
+            assert_eq!(next.dispatches.len(), 1, "{order}");
+        }
     }
 
     /// A protocol that hands payloads out of the equipment: its material signal
@@ -17874,6 +17792,52 @@ mod tests {
         let hold = &core.held()[&mission];
         assert_eq!(hold.judgement, PayloadJudgement::Unknown);
         assert_eq!(hold.place, PayloadPlace::Unknown);
+    }
+
+    /// At equipment that trades no signals the robot's own finding places the
+    /// payload, the sensors alone saying nothing: no payload to pick ends the
+    /// order with it at the pickup, a drop place found taken holds it aboard, and
+    /// a load that disagrees after the transfer holds it unknown. See ADR-085.
+    #[test]
+    fn a_robots_own_finding_places_the_payload_where_no_signal_says() {
+        use probe_fleet_interface::equipment::{HandshakeCause, PayloadHolder, TransferPhase};
+        use probe_host_interface::HostHandshakeCause;
+        let report = |phase, cause| HandshakeFailure {
+            cause: Some(cause),
+            ..handshake_report(phase, PayloadHolder::Unknown)
+        };
+
+        let absent = report(TransferPhase::Before, HandshakeCause::PayloadAbsent);
+        let (core, host) = fail_handover("pick", Some(&absent));
+        assert!(core.held().is_empty(), "nothing aboard, nothing held");
+        let (state, _, place) = ending_of(&host);
+        assert_eq!(state, HostOrderState::Failed);
+        assert_eq!(
+            place,
+            Some(HostPayloadLocation::Origin {
+                target: Some("P-SRC".into())
+            })
+        );
+        assert_eq!(
+            equipment_failure_of(&host).and_then(|f| f.cause),
+            Some(HostHandshakeCause::PayloadAbsent)
+        );
+
+        let taken = report(TransferPhase::Before, HandshakeCause::PlaceOccupied);
+        let (core, _host) = fail_handover("drop", Some(&taken));
+        let hold = core.held().values().next().expect("held");
+        assert_eq!(hold.judgement, PayloadJudgement::Present);
+
+        for kind in ["pick", "drop"] {
+            let mismatch = HandshakeFailure {
+                payload: PayloadHolder::Robot,
+                ..report(TransferPhase::After, HandshakeCause::LoadMismatch)
+            };
+            let (core, _host) = fail_handover(kind, Some(&mismatch));
+            let hold = core.held().values().next().expect("held");
+            assert_eq!(hold.judgement, PayloadJudgement::Unknown, "{kind}");
+            assert_eq!(hold.place, PayloadPlace::Unknown, "{kind}");
+        }
     }
 
     /// A failure while the payload moved, sensors that do not say, or no report

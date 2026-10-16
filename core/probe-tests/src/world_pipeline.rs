@@ -38,7 +38,7 @@ fn sample_ir_json() -> &'static str {
                 {"id":"door-main","equipment_type":"door","pose":{"x":50,"y":0,"theta":1.57},"properties":{}}
             ],
             "ports": [
-                {"id":"dock-1","node_id":"N-dock","pose":{"x":10,"y":10,"theta":0}}
+                {"id":"dock-1","node_id":"N-dock"}
             ]
         },
         "operational": {

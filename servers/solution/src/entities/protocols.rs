@@ -63,8 +63,10 @@ const SPEC: ListSpec = ListSpec {
 };
 
 /// Media a protocol can run over — a property of the protocol, not of the
-/// port (ADR-063).
-pub const MEDIA: [&str; 2] = ["IR", "RF"];
+/// port (ADR-063). `NONE` = the equipment trades no signals with the robot: no
+/// PIO module, no communication ID, and stages that are the robot's own actions
+/// (ADR-085).
+pub const MEDIA: [&str; 3] = ["IR", "RF", "NONE"];
 /// Standard templates a protocol starts from; `custom` = authored from the
 /// skeleton.
 pub const TEMPLATES: [&str; 6] = [
@@ -89,7 +91,7 @@ pub struct Protocol {
     pub organization_id: Option<Uuid>,
     /// Seeded standard template: read-only, clone-only.
     pub is_system: bool,
-    /// `IR` | `RF`.
+    /// One of [`MEDIA`].
     pub medium: String,
     /// One of [`TEMPLATES`].
     pub template: String,
@@ -216,6 +218,20 @@ fn validate_medium(medium: &str) -> ApiResult<()> {
     } else {
         Err(validation(format!("medium must be one of {MEDIA:?}")))
     }
+}
+
+/// A protocol over no medium maps no signals: nothing carries them, and a stage
+/// that waited on one would wait until it timed out.
+fn validate_medium_fits(medium: &str, body: &ProtocolBody) -> ApiResult<()> {
+    let signals = &body.signals;
+    if medium == "NONE"
+        && !(signals.robot_to_equipment.is_empty() && signals.equipment_to_robot.is_empty())
+    {
+        return Err(validation(
+            "signals: a protocol over medium `NONE` trades no signals with the equipment",
+        ));
+    }
+    Ok(())
 }
 
 /// Body rules — every bit unique and within the byte, every name unique
@@ -588,6 +604,7 @@ fn validate(body: &UpsertProtocol) -> ApiResult<()> {
     if !is_both && !body.body.branches.is_empty() {
         return Err(validation("branches are only for direction `both`"));
     }
+    validate_medium_fits(&body.medium, &body.body)?;
     validate_body(&body.body)
 }
 
@@ -847,6 +864,7 @@ async fn clone(
     }
     let source = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     let medium = body.medium.unwrap_or(source.medium);
+    validate_medium_fits(&medium, &source.body)?;
     let mut tx = state.pool.begin().await?;
     let new_id: Uuid = sqlx::query_scalar(
         "INSERT INTO protocols
@@ -1392,5 +1410,36 @@ mod tests {
 
         assert!(validate(&upsert(Some("robot_to_equipment"), forked)).is_err());
         assert!(validate(&upsert(Some("both"), body(vec![stage(&[], &["VALID"])]))).is_err());
+    }
+
+    /// The standard protocol over no medium passes the body rules and maps no
+    /// signals, and a body that maps any is refused over that medium.
+    #[test]
+    fn a_protocol_over_no_medium_maps_no_signals() {
+        let seed = include_str!("../../migrations/0104_signal_less_transfer.sql");
+        let bodies: Vec<&str> = seed.split("$j$").skip(1).step_by(2).collect();
+        assert_eq!(bodies.len(), 1);
+        let seeded: ProtocolBody = serde_json::from_str(bodies[0]).unwrap();
+        let none = |protocol_body: ProtocolBody| UpsertProtocol {
+            medium: "NONE".to_owned(),
+            template: "custom".to_owned(),
+            ..upsert(None, protocol_body)
+        };
+        validate(&none(seeded.clone())).unwrap();
+        let actions: Vec<_> = seeded.stages.iter().filter_map(|st| st.action).collect();
+        assert_eq!(
+            actions,
+            [
+                StageAction::Dock,
+                StageAction::Transfer,
+                StageAction::TransferDone,
+                StageAction::Undock
+            ]
+        );
+
+        let signalled = body(vec![stage(&[], &[])]);
+        assert!(validate(&none(signalled.clone())).is_err());
+        assert!(validate_medium_fits("RF", &signalled).is_ok());
+        assert!(validate_medium_fits("RF", &seeded).is_ok());
     }
 }

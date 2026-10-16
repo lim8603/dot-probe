@@ -51,7 +51,6 @@ import {
   isIdTaken,
   type LinkEnd,
   linkEndPatch,
-  moveEquipmentCommand,
   nextItemId,
   nextPortLevel,
   renameCommand,
@@ -445,7 +444,6 @@ export default function LayoutEditorView() {
         ...(typeof port.level === 'number' ? { level: port.level } : {}),
         ...(port.comm_id ? { comm_id: port.comm_id } : {}),
         ...(port.direction ? { direction: port.direction as OverlayPort['direction'] } : {}),
-        ...(port.offset ? { offset: port.offset } : {}),
         ...(port.contact_offset ? { contact_offset: port.contact_offset } : {}),
         ...(port.direct_comm ? { direct_comm: port.direct_comm } : {}),
         ...(port.enabled === false ? { equipment_enabled: false } : {}),
@@ -538,9 +536,7 @@ export default function LayoutEditorView() {
       if (!before) return;
       // OL has already moved the point. Attached link lines derive from the document and follow at once.
       history.run(
-        kind === 'node'
-          ? { kind: 'move', collection: 'nodes', id: itemId, before, after }
-          : moveEquipmentCommand(current, itemId, before, after),
+        { kind: 'move', collection: kind === 'node' ? 'nodes' : 'equipments', id: itemId, before, after },
         { canvasAlreadyUpdated: true },
       );
     },

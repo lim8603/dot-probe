@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { CardRow } from './CardRow';
 import { unitAdornment } from './withUnit';
 import { COMBO_CHEVRON_LEFT_SX, RIGHT_INPUT } from './fieldStyles';
-import { PORT_DIRECTIONS, type PortDirection, type PortOffset, directionOf } from './equipmentPortList';
+import { PORT_DIRECTIONS, type PortDirection, type ContactOffset, directionOf } from './equipmentPortList';
 
 /**
  * Direction and offset inputs for a port (equipment type cell or instance port).
@@ -60,9 +60,9 @@ export function PortDirectionField({
 const AXES = ['x', 'y', 'z'] as const;
 
 /**
- * Position from the equipment origin, one mm field per axis. An offset exists only when all
- * three axes are filled; any empty axis stores no offset (`0, 0, 0` is a real measurement at
- * the origin). Typing the first axis fills the others with 0.
+ * Position from the contact node (ADR-094), one mm field per axis. An offset exists only when all
+ * three axes are filled; any empty axis stores no offset (`0, 0, 0` is a real measurement at the
+ * contact node). Typing the first axis fills the others with 0.
  */
 export function PortOffsetField({
   value,
@@ -72,8 +72,8 @@ export function PortOffsetField({
   layout = 'row',
   labelWidth = 84,
 }: {
-  value: PortOffset | null | undefined;
-  onChange: (next: PortOffset | null) => void;
+  value: ContactOffset | null | undefined;
+  onChange: (next: ContactOffset | null) => void;
   disabled?: boolean;
   /**
    * Whether picked cells disagree on offset. The fields stay editable, since one value may

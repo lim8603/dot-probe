@@ -638,7 +638,10 @@
       "badge": "표준 템플릿"
     },
     "medium": {
-      "all": "매체 전체"
+      "all": "매체 전체",
+      "IR": "IR",
+      "RF": "RF",
+      "NONE": "신호 없음"
     },
     "direction": {
       "both": "양방향",
@@ -1831,9 +1834,6 @@
       "portFilterAll": "전체 {{count}}",
       "thisLayout": "이 도면",
       "contactNodeMissing": "접점 노드 없음",
-      "portFacing": "바라보는 방향",
-      "portFacingHint": "포트에서 로봇이 다가오는 쪽을 향하는 각도입니다. 설비를 돌리면 함께 돕니다.",
-      "portPoseMissing": "바라보는 방향 없음 — 도킹할 수 없음",
       "portOwnerMissingShort": "소유 설비 없음",
       "id": "id",
       "duplicateId": "중복 id",

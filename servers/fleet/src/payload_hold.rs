@@ -369,6 +369,9 @@ pub fn host_equipment_failure(step: &Task, report: &HandshakeFailure) -> HostEqu
         HandshakeCause::RobotAction => HostHandshakeCause::RobotAction,
         HandshakeCause::DirectionMismatch => HostHandshakeCause::DirectionMismatch,
         HandshakeCause::LiftHeight => HostHandshakeCause::LiftHeight,
+        HandshakeCause::PayloadAbsent => HostHandshakeCause::PayloadAbsent,
+        HandshakeCause::PlaceOccupied => HostHandshakeCause::PlaceOccupied,
+        HandshakeCause::LoadMismatch => HostHandshakeCause::LoadMismatch,
     });
     HostEquipmentFailure::new(step.target().map(str::to_owned), phase, cause)
 }
@@ -397,6 +400,11 @@ pub fn judge_reported<S: BuildHasher, R: BuildHasher>(
 /// Where the payload is after the failed handshake `report` of `step`, a pick
 /// or a drop of `robot`'s: the robot's load sensor and the equipment's
 /// material signal say it. See ADR-085.
+///
+/// Where the equipment trades no signals, the robot's own finding stands in for
+/// the material signal: no payload to pick leaves nothing aboard, a drop place
+/// found taken leaves the payload aboard, and a sensor that disagrees after the
+/// transfer leaves it not known.
 #[must_use]
 pub fn judge_handshake(
     step: &Task,
@@ -404,15 +412,22 @@ pub fn judge_handshake(
     robot: Uuid,
 ) -> (PayloadJudgement, PayloadPlace) {
     let target = step.target().map(str::to_owned);
-    match (report.phase, report.payload) {
-        (TransferPhase::During, _) | (_, PayloadHolder::Unknown) => {
+    let pick = step.task_type() == "pick";
+    match (report.phase, report.cause, report.payload) {
+        (TransferPhase::During, ..) | (_, Some(HandshakeCause::LoadMismatch), _) => {
             (PayloadJudgement::Unknown, PayloadPlace::Unknown)
         }
-        (_, PayloadHolder::Robot) => (PayloadJudgement::Present, PayloadPlace::OnRobot { robot }),
-        (_, PayloadHolder::Equipment) if step.task_type() == "pick" => {
+        (_, _, PayloadHolder::Robot) => {
+            (PayloadJudgement::Present, PayloadPlace::OnRobot { robot })
+        }
+        (_, Some(HandshakeCause::PlaceOccupied), _) if !pick => {
+            (PayloadJudgement::Present, PayloadPlace::OnRobot { robot })
+        }
+        (_, Some(HandshakeCause::PayloadAbsent), _) | (_, _, PayloadHolder::Equipment) if pick => {
             (PayloadJudgement::Absent, PayloadPlace::Origin { target })
         }
-        (_, PayloadHolder::Equipment) => (
+        (_, _, PayloadHolder::Unknown) => (PayloadJudgement::Unknown, PayloadPlace::Unknown),
+        (_, _, PayloadHolder::Equipment) => (
             PayloadJudgement::Absent,
             PayloadPlace::Destination { target },
         ),

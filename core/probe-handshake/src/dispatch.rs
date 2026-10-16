@@ -72,6 +72,9 @@ pub fn report(failure: &Failure, protocol: &PinnedProtocol) -> HandshakeFailure 
             Cause::DirectionMismatch => HandshakeCause::DirectionMismatch,
             Cause::MovedOff => HandshakeCause::MovedOff,
             Cause::LiftHeight => HandshakeCause::LiftHeight,
+            Cause::PayloadAbsent => HandshakeCause::PayloadAbsent,
+            Cause::PlaceOccupied => HandshakeCause::PlaceOccupied,
+            Cause::LoadMismatch => HandshakeCause::LoadMismatch,
         }),
         retries_used: failure.retries_used,
         payload: match failure.payload {

@@ -12,7 +12,7 @@ import {
   rectCellIds,
   rowLetters,
 } from './cellArray';
-import { type PortDirection, type PortOffset, directionOf, formatOffset } from './equipmentPortList';
+import { type PortDirection, type ContactOffset, directionOf, formatOffset } from './equipmentPortList';
 import { fs } from '../../theme/tokens';
 
 /** What one cell shows; the source differs by context (type cell, instance port, placement port). */
@@ -20,7 +20,7 @@ export interface PortView {
   label?: string | null;
   enabled: boolean;
   direction?: PortDirection | null;
-  offset?: PortOffset | null;
+  contact_offset?: ContactOffset | null;
 }
 
 /** Direction glyph (`dir-in`, `dir-out`, `dir-both` in icon-map). Shape and tooltip carry the meaning. */
@@ -108,7 +108,7 @@ export default function PortLayout({
     [
       view.label ? `${id} · ${view.label}` : id,
       ...(showDirection ? [t(`port.directionOption.${directionOf(view.direction)}`)] : []),
-      ...(showDirection && view.offset ? [formatOffset(view.offset) ?? ''] : []),
+      ...(showDirection && view.contact_offset ? [formatOffset(view.contact_offset) ?? ''] : []),
       ...(view.enabled ? [] : [t('cellArray.disabledText')]),
     ].join(' · ');
   const nameOf = (id: string, off: boolean) => (off ? `${id} ${t('cellArray.disabledText')}` : id);

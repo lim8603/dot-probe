@@ -163,3 +163,37 @@ fn demo_world_rack_ports_stand_in_docks() {
         assert!(port.contact_offset.is_some(), "{} has its offset", port.id);
     }
 }
+
+/// The demo racks trade no signals with the robot (ADR-085): every rack port
+/// runs a protocol over no medium that the world carries, so no robot needs a
+/// PIO module to work them, and its digest is its body's, as promotion writes it.
+#[test]
+fn demo_world_rack_ports_run_a_protocol_over_no_medium() {
+    let model = demo_world();
+    for protocol in &model.protocols {
+        assert_eq!(
+            protocol.digest,
+            probe_world::protocol::digest(&protocol.body),
+            "{}",
+            protocol.id
+        );
+    }
+    let racked: Vec<_> = model
+        .semantic
+        .ports
+        .iter()
+        .filter(|p| p.equip_id.is_some())
+        .collect();
+    assert_eq!(racked.len(), 3);
+    for port in racked {
+        let dc = port
+            .direct_comm
+            .as_ref()
+            .expect("a rack port runs a protocol");
+        let protocol = model
+            .protocol(&dc.protocol_id)
+            .expect("the world carries it");
+        assert_eq!(protocol.medium, "NONE", "{}", port.id);
+        assert!(port.comm_id.is_none(), "{} has no address", port.id);
+    }
+}

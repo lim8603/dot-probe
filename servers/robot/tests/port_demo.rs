@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use probe_fleet_interface::equipment::{ContactOffset, DockPose, EquipmentStep, TransferDirection};
+use probe_fleet_interface::equipment::{ContactOffset, EquipmentStep, TransferDirection};
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 
 const MODEL: &str = include_str!("../models/virtual_default.toml");
@@ -101,11 +101,6 @@ fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
         contact_node: "N1".into(),
         level: None,
         // The port faces back toward the robot at the origin.
-        dock_pose: Some(DockPose {
-            x: 1.0,
-            y: 0.0,
-            theta: std::f64::consts::PI,
-        }),
         contact_offset: None,
         dock_tolerance: None,
         direction: Some(direction),
@@ -118,7 +113,6 @@ fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
         )),
         comm_id: Some("STK02A".into()),
         retries: 0,
-        height_mm: None,
     }
 }
 

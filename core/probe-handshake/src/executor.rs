@@ -74,6 +74,13 @@ pub enum Cause {
     MovedOff,
     /// The lift stood short of the height to work the port at.
     LiftHeight,
+    /// The robot's sensors found no payload to pick, before it was lifted.
+    PayloadAbsent,
+    /// The robot's sensors found the place to drop on taken, before the drop.
+    PlaceOccupied,
+    /// After the transfer, the robot's payload sensor says otherwise than the
+    /// order: a pick left it empty, or a drop left the payload on it.
+    LoadMismatch,
 }
 
 /// Where the payload is, as the sensors tell.
@@ -141,6 +148,26 @@ pub enum ActionFailure {
     Blocked,
     /// The lift stood short of the height to work the port at.
     LiftHeight,
+    /// No payload to pick, found before it was lifted.
+    PayloadAbsent,
+    /// The place to drop on is taken, found before the drop.
+    PlaceOccupied,
+    /// After the transfer, the payload sensor says otherwise than the order.
+    LoadMismatch,
+}
+
+impl ActionFailure {
+    /// What the handshake reports for a drive that failed so.
+    fn cause(self) -> Cause {
+        match self {
+            Self::PoseTolerance => Cause::PoseTolerance,
+            Self::Blocked => Cause::RobotAction,
+            Self::LiftHeight => Cause::LiftHeight,
+            Self::PayloadAbsent => Cause::PayloadAbsent,
+            Self::PlaceOccupied => Cause::PlaceOccupied,
+            Self::LoadMismatch => Cause::LoadMismatch,
+        }
+    }
 }
 
 /// How far an order has got.
@@ -648,8 +675,16 @@ impl Executor {
         if seen.link_up && seen.bits & self.plan.roles.error != 0 {
             return self.fail(inputs, seen, index, Cause::Interlock, events);
         }
-        if let Some(Progress::Failed(_)) = self.transfer_progress(inputs) {
-            return self.fail(inputs, seen, index, Cause::RobotAction, events);
+        if let Some(Progress::Failed(failed)) = self.transfer_progress(inputs) {
+            let cause = match failed {
+                ActionFailure::PayloadAbsent
+                | ActionFailure::PlaceOccupied
+                | ActionFailure::LoadMismatch => failed.cause(),
+                ActionFailure::PoseTolerance
+                | ActionFailure::Blocked
+                | ActionFailure::LiftHeight => Cause::RobotAction,
+            };
+            return self.fail(inputs, seen, index, cause, events);
         }
         // Safety opened the contactor under the charge.
         if self.charge && self.contact == Contact::Closed && inputs.charge_contactor != Some(true) {
@@ -707,14 +742,8 @@ impl Executor {
                                 self.away = false;
                             }
                         }
-                        Some(Progress::Failed(ActionFailure::PoseTolerance)) => {
-                            return self.fail(inputs, seen, index, Cause::PoseTolerance, events);
-                        }
-                        Some(Progress::Failed(ActionFailure::Blocked)) => {
-                            return self.fail(inputs, seen, index, Cause::RobotAction, events);
-                        }
-                        Some(Progress::Failed(ActionFailure::LiftHeight)) => {
-                            return self.fail(inputs, seen, index, Cause::LiftHeight, events);
+                        Some(Progress::Failed(failed)) => {
+                            return self.fail(inputs, seen, index, failed.cause(), events);
                         }
                         Some(Progress::Running) | None => ready = false,
                     }
@@ -964,7 +993,9 @@ impl Executor {
         }
         // A lift short of its height stays where it stands: backing out drives a
         // robot whose lift a person must lower and inspect first. See ADR-094.
-        if cause == Cause::LiftHeight {
+        // So does a payload sensor that disagrees after the transfer: the payload
+        // may hang between the fork and the place. See ADR-085.
+        if matches!(cause, Cause::LiftHeight | Cause::LoadMismatch) {
             return self.halt(failure, events);
         }
         match failure.phase {
@@ -987,7 +1018,10 @@ impl Executor {
                     | Cause::RobotAction
                     | Cause::DirectionMismatch
                     | Cause::MovedOff
-                    | Cause::LiftHeight => false,
+                    | Cause::LiftHeight
+                    | Cause::PayloadAbsent
+                    | Cause::PlaceOccupied
+                    | Cause::LoadMismatch => false,
                 };
                 let retry = entry_related
                     && self.at_start(inputs, seen)
