@@ -140,7 +140,8 @@ impl ControlSender {
     ///
     /// An E-Stop is raised on the safety inputs before this awaits anything:
     /// the safety thread brakes on it whatever the queues hold. A clear
-    /// captures the requests made so far, so it cannot take back a later stop.
+    /// captures the requests made and the work faults reported so far, so it
+    /// cannot take back a later stop or fault, however long it waits in the queue.
     ///
     /// # Errors
     /// [`CommandChannelClosed`] after shutdown. An E-Stop is still raised.
@@ -152,7 +153,7 @@ impl ControlSender {
             }
             ControlCommand::ClearEmergencyStop { through: None } => {
                 ControlCommand::ClearEmergencyStop {
-                    through: Some(self.safety.estop_requests()),
+                    through: Some(self.safety.frontier()),
                 }
             }
             other => other,
@@ -360,7 +361,9 @@ mod tests {
         ));
         assert!(matches!(
             ends.commands.pop(),
-            Ok(ControlCommand::ClearEmergencyStop { through: Some(1) })
+            Ok(ControlCommand::ClearEmergencyStop {
+                through: Some(crate::safety_thread::ResetFrontier { stops: 1, work: 0 })
+            })
         ));
 
         shutdown.trigger();

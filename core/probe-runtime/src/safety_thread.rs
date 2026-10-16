@@ -103,13 +103,18 @@ impl Default for SafetyThreadConfig {
 /// through a slot of its own, other readers through a peek. The E-Stop is
 /// two counters any thread may move: requests made, and requests a clear has
 /// covered. It stands while the first is ahead, so a clear only takes back the
-/// requests its sender had seen and a newer one survives it.
+/// requests its sender had seen and a newer one survives it. Work faults are
+/// counted and covered the same way ([`ResetFrontier`]).
 pub struct SafetyInputs {
     battery: crate::exchange::BroadcastHandle<BatteryStatus>,
     contactor: crate::exchange::BroadcastHandle<ContactorBankStatus>,
     estop_requests: std::sync::atomic::AtomicU64,
     estop_cleared_through: std::sync::atomic::AtomicU64,
     estop_clears: std::sync::atomic::AtomicU64,
+    /// Work faults reported so far, of every kind.
+    work_reports: std::sync::atomic::AtomicU64,
+    /// Work fault reports a person's reset has covered.
+    work_cleared_through: std::sync::atomic::AtomicU64,
     /// Devices whose silence raises an alarm, registered once each after start-up.
     watched: [std::sync::OnceLock<WatchedDevice>; MAX_WATCHED_DEVICES],
     fields: crate::exchange::BroadcastHandle<ProtectiveFieldStatus>,
@@ -180,9 +185,8 @@ pub struct SafetyInputs {
     /// The handshake reported a failure while its payload moved; it stands while the
     /// payload is still marked moving.
     transfer_fault: std::sync::atomic::AtomicBool,
-    /// For each [`WorkFault`], one past the E-Stop clears counted when it was last
-    /// reported, 0 before any report: its alarm stands while no reset has come
-    /// since.
+    /// For each [`WorkFault`], the number its latest report took among all work
+    /// fault reports, 0 before any: its alarm stands until a reset covers it.
     work_faults: [std::sync::atomic::AtomicU64; WorkFault::ALL.len()],
     /// How short of memory the host runs, encoded by [`encode_host_memory`]: written by
     /// whoever reads the host, read by the safety loop.
@@ -371,6 +375,17 @@ pub enum DataStore {
     DockMarker = 2,
 }
 
+/// What a person's reset covers: the E-Stop requests made and the work faults
+/// reported by the time it was sent. A stop raised or a fault reported after
+/// stands, however late the reset is carried out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResetFrontier {
+    /// E-Stop requests made.
+    pub stops: u64,
+    /// Work faults reported.
+    pub work: u64,
+}
+
 /// A fault in the robot's work at equipment that leaves it stopped for a person.
 /// See [`SafetyInputs::report_work_fault`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -488,6 +503,8 @@ impl SafetyInputs {
                 estop_requests: std::sync::atomic::AtomicU64::new(0),
                 estop_cleared_through: std::sync::atomic::AtomicU64::new(0),
                 estop_clears: std::sync::atomic::AtomicU64::new(0),
+                work_reports: std::sync::atomic::AtomicU64::new(0),
+                work_cleared_through: std::sync::atomic::AtomicU64::new(0),
                 watched: std::array::from_fn(|_| std::sync::OnceLock::new()),
                 fields: fields.handle(),
                 requested_field_set: std::sync::atomic::AtomicU16::new(NO_FIELD_SET),
@@ -927,14 +944,16 @@ impl SafetyInputs {
 
     /// Reports `fault`: its alarm stands until a person resets after the report,
     /// since what it asks of people, such as lowering and inspecting a lift or
-    /// finding a payload, is nothing the robot reads can tell has been done. At
-    /// the default Critical grade the robot's latched fault outlasts the reset and
-    /// only a restart clears it. Wait-free.
+    /// finding a payload, is nothing the robot reads can tell has been done. A
+    /// reset sent before the report and carried out after it leaves it standing.
+    /// At the default Critical grade the robot's latched fault outlasts the reset
+    /// and only a restart clears it. Wait-free.
     pub fn report_work_fault(&self, fault: WorkFault) {
-        self.work_faults[fault as usize].fetch_max(
-            self.estop_clears().saturating_add(1),
-            std::sync::atomic::Ordering::AcqRel,
-        );
+        let report = self
+            .work_reports
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            .saturating_add(1);
+        self.work_faults[fault as usize].fetch_max(report, std::sync::atomic::Ordering::AcqRel);
     }
 
     /// Says how short of memory the host runs: the grade of its `HOST_MEMORY_*` alarm,
@@ -1046,13 +1065,15 @@ impl SafetyInputs {
         }
     }
 
-    /// Raises the alarm of each [`WorkFault`] reported and not reset since.
+    /// Raises the alarm of each [`WorkFault`] whose latest report no reset covers.
     fn raise_work_faults(&self, raw: &mut ActiveAlarms) {
-        let clears = self.estop_clears();
+        let covered = self
+            .work_cleared_through
+            .load(std::sync::atomic::Ordering::Acquire);
         for fault in WorkFault::ALL {
             let reported =
                 self.work_faults[fault as usize].load(std::sync::atomic::Ordering::Acquire);
-            if clears < reported {
+            if reported > covered {
                 raw.raise(fault.code());
             }
         }
@@ -1119,19 +1140,31 @@ impl SafetyInputs {
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// Clears every request made so far and counts the clear.
-    pub fn clear_estop(&self) {
-        self.clear_estop_through(self.estop_requests());
+    /// What a reset sent now covers.
+    #[must_use]
+    pub fn frontier(&self) -> ResetFrontier {
+        ResetFrontier {
+            stops: self.estop_requests(),
+            work: self.work_reports.load(std::sync::atomic::Ordering::Acquire),
+        }
     }
 
-    /// Clears the requests up to `through` and counts the clear; a request
-    /// made after `through` was captured still stands.
+    /// Clears every request made and every work fault reported so far, and counts
+    /// the clear.
+    pub fn clear_estop(&self) {
+        self.clear_estop_through(self.frontier());
+    }
+
+    /// Clears the requests and work faults up to `through` and counts the clear; a
+    /// request made or a fault reported after `through` was captured still stands.
     ///
-    /// The flag goes down before the count goes up, so a reader that loads
-    /// the count first and sees this clear also sees the flag down.
-    pub fn clear_estop_through(&self, through: u64) {
+    /// The flags go down before the count goes up, so a reader that loads the
+    /// count first and sees this clear also sees them down.
+    pub fn clear_estop_through(&self, through: ResetFrontier) {
         self.estop_cleared_through
-            .fetch_max(through, std::sync::atomic::Ordering::AcqRel);
+            .fetch_max(through.stops, std::sync::atomic::Ordering::AcqRel);
+        self.work_cleared_through
+            .fetch_max(through.work, std::sync::atomic::Ordering::AcqRel);
         self.estop_clears
             .fetch_add(1, std::sync::atomic::Ordering::Release);
     }
@@ -1900,6 +1933,40 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_sent_before_a_work_fault_leaves_it_standing_however_late_it_lands() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let raised = |fault: WorkFault| {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_work_faults(&mut raw);
+            raw.contains(fault.code())
+        };
+        let queued = inputs.frontier(); // a person's reset, sent and not yet carried out
+        inputs.report_work_fault(WorkFault::LiftShort);
+        inputs.clear_estop_through(queued);
+        assert!(
+            raised(WorkFault::LiftShort),
+            "the reset was sent before the fault"
+        );
+
+        let after = inputs.frontier();
+        inputs.report_work_fault(WorkFault::LoadMismatch);
+        inputs.clear_estop_through(after);
+        assert!(
+            !raised(WorkFault::LiftShort),
+            "a reset sent after it lowers it"
+        );
+        assert!(
+            raised(WorkFault::LoadMismatch),
+            "a fault reported since stands"
+        );
+
+        inputs.clear_estop_through(queued); // a stale reset moves nothing back
+        assert!(raised(WorkFault::LoadMismatch));
+        inputs.clear_estop();
+        assert!(!raised(WorkFault::LoadMismatch));
+    }
+
+    #[test]
     fn a_verdict_made_before_a_device_was_registered_does_not_pass_it() {
         let (inputs, _feeds) = SafetyInputs::new(1.0);
         inputs.record_boot(BootVerdict::Passed, 0);
@@ -1968,11 +2035,11 @@ mod tests {
     fn a_clear_takes_back_only_the_requests_its_sender_saw() {
         let (inp, _feeds) = SafetyInputs::new(1.0);
         inp.request_estop();
-        let seen = inp.estop_requests();
+        let seen = inp.frontier();
         inp.request_estop(); // a new stop after the clear was sent
         inp.clear_estop_through(seen);
         assert!(inp.is_estop_requested(), "the newer stop survives");
-        inp.clear_estop_through(inp.estop_requests());
+        inp.clear_estop_through(inp.frontier());
         assert!(!inp.is_estop_requested());
         inp.clear_estop_through(seen); // a stale clear arriving late moves nothing back
         assert!(!inp.is_estop_requested());

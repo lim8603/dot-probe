@@ -77,10 +77,13 @@ pub enum ControlCommand {
     /// Emergency stop. [`crate::async_bridge::AsyncHandle::send`] raises it on
     /// the safety inputs before queueing, so a full queue cannot hold it back.
     EmergencyStop,
-    /// Clear the emergency stop: the requests made up to `through`, or every
-    /// request made so far when `None`. The async handle fills it at send time,
-    /// so a stop raised after the clear was sent is not taken back with it.
-    ClearEmergencyStop { through: Option<u64> },
+    /// Clear the emergency stop and the work faults: those `through` covers, or
+    /// every one so far when `None`. The async handle fills it at send time, so a
+    /// stop raised or a fault reported after the clear was sent is not taken back
+    /// with it.
+    ClearEmergencyStop {
+        through: Option<crate::safety_thread::ResetFrontier>,
+    },
     /// Cancel current task.
     CancelTask,
     /// The fleet holds the robot still for traffic (`true`) or lets it go on.
@@ -767,15 +770,15 @@ fn wait_for_start(
 
 /// A person's alarm reset, through the command or the reset button. Always taken: the
 /// first safety cycle after it decides what it lowers (see ADR-079). A reset that was
-/// sent `through` a number of stops leaves a stop raised after it.
+/// sent `through` a frontier leaves a stop raised or a work fault reported after it.
 fn alarm_reset(
     runtime: &mut RobotRuntime,
     safety_inputs: &crate::safety_thread::SafetyInputs,
     clears_seen: &mut u64,
-    through: Option<u64>,
+    through: Option<crate::safety_thread::ResetFrontier>,
 ) {
-    let through = through.unwrap_or_else(|| safety_inputs.estop_requests());
-    if safety_inputs.estop_requests() > through {
+    let through = through.unwrap_or_else(|| safety_inputs.frontier());
+    if safety_inputs.estop_requests() > through.stops {
         permit_alloc(|| tracing::warn!("ClearEmergencyStop overtaken by a newer stop"));
         return;
     }
