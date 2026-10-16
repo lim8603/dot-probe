@@ -20,7 +20,7 @@ fn gate_check<'a>(gate: &'a serde_json::Value, key: &str) -> &'a serde_json::Val
         .and_then(|items| items.iter().find(|c| c["key"] == key))
         .unwrap_or(&serde_json::Value::Null)
 }
-use common::{Fixture, fixture};
+use common::{Fixture, fixture, scratch_fixture};
 
 async fn send(
     app: &Router,
@@ -457,10 +457,14 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
 /// the copy cannot carry signals into a protocol over `NONE`: the test holds the
 /// table so the clone has read and checked the source and waits to insert, gives
 /// the source signals and lets the clone go on.
+///
+/// The wait it watches for is the only proof the clone got past its check, and a
+/// create's insert reads the same, so the test runs on a database of its own:
+/// on the shared one a sibling test's create blocked by the same lock would let
+/// the edit land before the clone has read the source.
 #[tokio::test]
 async fn a_clone_copies_the_body_it_checked() {
-    let Some(fx) = fixture().await else {
-        eprintln!("skipping: TEST_DATABASE_URL not set");
+    let Some((fx, _db)) = scratch_fixture().await else {
         return;
     };
     let app = &fx.app;
@@ -499,7 +503,8 @@ async fn a_clone_copies_the_body_it_checked() {
         loop {
             let waiting: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM pg_stat_activity
-                  WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO protocols%'",
+                  WHERE datname = current_database()
+                    AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO protocols%'",
             )
             .fetch_one(&fx.pool)
             .await
