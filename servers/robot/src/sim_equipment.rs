@@ -554,6 +554,13 @@ mod tests {
         ))
     }
 
+    /// The standard transfer without signals as the Solution seeds it.
+    fn signal_less_body() -> ProtocolBody {
+        seeded(include_str!(
+            "../../../servers/solution/migrations/0104_signal_less_transfer.sql"
+        ))
+    }
+
     #[test]
     fn a_payload_sensor_reads_whether_the_port_the_robot_faces_holds_a_payload() {
         let equipment = SimulatedEquipment::new(Scenario::Normal);
@@ -577,11 +584,27 @@ mod tests {
         sensor.read().unwrap();
         assert_eq!(sensor.payload(), Some(false), "a drop's port is free");
 
+        let rack = step("R1", signal_less_body(), Some(TransferDirection::Receive));
+        let rack = EquipmentStep {
+            protocol: rack
+                .protocol
+                .map(|p| PinnedProtocol::new(p.id, p.version, "NONE".into(), false, p.body)),
+            comm_id: None,
+            ..rack
+        };
+        equipment.set_up(&rack).unwrap();
+        sensor.read().unwrap();
+        assert_eq!(
+            sensor.payload(),
+            Some(true),
+            "a rack that trades no signals holds its payload all the same"
+        );
+
         let held = equipment.station.lock().unwrap();
         sensor.read().unwrap();
         assert_eq!(
             sensor.payload(),
-            Some(false),
+            Some(true),
             "kept while a set-up holds the station"
         );
         drop(held);

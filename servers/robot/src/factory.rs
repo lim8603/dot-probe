@@ -1199,6 +1199,20 @@ situations = ["forward"]
         ));
     }
 
+    /// The development stack's fork robot checks a rack that trades no signals at
+    /// both layers.
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_development_fork_model_fits_a_payload_sensor_at_each_layer() {
+        let cfg =
+            ModelConfig::from_toml_str(include_str!("../../../deploy/robot-sim/dev-fork.toml"))
+                .unwrap();
+        let mut process = spawn(&cfg);
+        let fitted = attach_devices(&mut process, &cfg).unwrap();
+        assert!(fitted.sensing.before_entry.is_some() && fitted.sensing.before_lift.is_some());
+        assert!(fitted.pio.is_some());
+    }
+
     #[cfg(feature = "virtual")]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_virtual_robot_warns_before_its_first_automatic_start() {

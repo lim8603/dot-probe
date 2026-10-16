@@ -8,7 +8,9 @@
 //! over, empty equipment takes one. A port whose protocol charges is a charger
 //! instead, which moves no payload ([`SimCharger`]); its output and the end of its
 //! charge are shared with whatever simulates the battery
-//! ([`EquipmentWorld::charger`]).
+//! ([`EquipmentWorld::charger`]). A port whose protocol trades no signals never
+//! answers: only its payload is there, for the robot's transfer device and
+//! payload sensors.
 //!
 //! A robot reaches the ports through its own [`WorldPio`]. A radio peer is found
 //! by its address. An infrared peer carries no address, so it is the port the robot
@@ -115,7 +117,8 @@ impl std::fmt::Debug for Clock {
 #[derive(Debug)]
 struct Port {
     id: String,
-    peer: PioPeer,
+    /// `None` for equipment that trades no signals.
+    peer: Option<PioPeer>,
     material: Arc<AtomicBool>,
     state: Mutex<PortState>,
 }
@@ -165,7 +168,7 @@ impl EquipmentWorld {
             if built.iter().any(|p| p.id == port.id) {
                 return Err(WorldError::DuplicatePort(port.id));
             }
-            if port.peer.medium() == PioMedium::Rf
+            if port.peer.is_some_and(|peer| peer.medium() == PioMedium::Rf)
                 && let Some(other) = built.iter().find(|p| p.peer == port.peer)
             {
                 return Err(WorldError::SharedAddress(other.id.clone(), port.id));
@@ -289,13 +292,16 @@ impl Port {
                 source: ConvertError::Plan(PlanError::NoBranchForDirection),
             });
         };
+        let answers = |side: Option<(Option<PioPeer>, SimEquipment)>| {
+            side.filter(|_| peer.is_some()).map(|(_, e)| e)
+        };
         Ok(Self {
             id: spec.id,
             peer,
             material,
             state: Mutex::new(PortState {
-                hands_over: hands_over.map(|(_, e)| e),
-                takes: takes.map(|(_, e)| e),
+                hands_over: answers(hands_over),
+                takes: answers(takes),
                 active: if spec.material {
                     Direction::Receive
                 } else {
@@ -310,7 +316,8 @@ impl Port {
 }
 
 /// The equipment's side of `spec` for a robot moving the payload `direction`, with
-/// its PIO peer; `None` when the protocol has no branch going that way.
+/// its PIO peer, if it trades signals; `None` when the protocol has no branch going
+/// that way.
 ///
 /// A one-way protocol builds the same side both ways, since its body does not say
 /// which way it goes: equipment keeping it with the payload in the wrong place stalls,
@@ -319,7 +326,7 @@ fn equipment(
     spec: &PortSpec,
     direction: Direction,
     material: &Arc<AtomicBool>,
-) -> Result<Option<(PioPeer, SimEquipment)>, ConvertError> {
+) -> Result<Option<(Option<PioPeer>, SimEquipment)>, ConvertError> {
     let plan =
         match Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), Some(direction), 0) {
             Ok(plan) => plan,
@@ -428,11 +435,12 @@ impl PioResponder for WorldPio {
     fn respond(&mut self, peer: &PioPeer, outputs: u8) -> PioResponse {
         let ports = &self.world.ports;
         let index = match peer.medium() {
-            PioMedium::Rf => ports.iter().position(|p| p.peer == *peer),
+            PioMedium::Rf => ports.iter().position(|p| p.peer == Some(*peer)),
             PioMedium::Ir => Some(self.facing.port.load(Ordering::Acquire)).filter(|&i| {
                 ports
                     .get(i)
-                    .is_some_and(|p| p.peer.medium() == PioMedium::Ir)
+                    .and_then(|p| p.peer)
+                    .is_some_and(|p| p.medium() == PioMedium::Ir)
             }),
         };
         index.map_or(OUT_OF_REACH, |index| self.answer(index, outputs))

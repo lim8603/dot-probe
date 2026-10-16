@@ -154,8 +154,9 @@ pub enum PlanError {
 /// A resolved protocol, ready to run against one equipment port.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
-    /// The equipment the PIO module talks to.
-    pub peer: PioPeer,
+    /// The equipment the PIO module talks to; `None` for equipment that trades no
+    /// signals, where the robot's own actions carry every step.
+    pub peer: Option<PioPeer>,
     /// Whether signals are asserted by a low line.
     pub active_low: bool,
     /// Which way the payload moves; `None` when the run moves none and charges.
@@ -245,6 +246,12 @@ impl Plan {
             return Err(PlanError::TooManySteps);
         }
         Ok(())
+    }
+
+    /// Whether the equipment trades signals with the robot.
+    #[must_use]
+    pub const fn signalled(&self) -> bool {
+        self.peer.is_some()
     }
 
     /// The equipment's lines as meanings.

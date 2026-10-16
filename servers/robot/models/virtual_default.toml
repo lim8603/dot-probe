@@ -96,3 +96,18 @@ up_limit_m = 1.0
 # tolerance_mm = 4       # a height this close counts as reached
 # leave_within_mm = 0    # leave the entry node only this close; absent leaves at once
 # wait_s = 30            # how long to wait there for it before the robot stops under an alarm
+
+# Payload sensors that check the upstream at equipment that trades no signals (ADR-085),
+# one per layer and each read where its layer stands: virtual_payload_scan from the
+# entry node, before the robot drives in (a distance sensor, a camera, a scanner at
+# the fork's tip); virtual_fork_seat once the fork is in, before it lifts (a switch at
+# the fork's root). A pick finding no payload, or a drop the place taken, fails before
+# the payload moves. Without them the upstream's word stands, up to the load sensor
+# on the fork once the transfer is done. Both read the port a simulated robot faces.
+# [[devices]]
+# id = "payload_scan"
+# type = "virtual_payload_scan"
+#
+# [[devices]]
+# id = "fork_seat"
+# type = "virtual_fork_seat"

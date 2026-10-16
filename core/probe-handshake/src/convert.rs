@@ -33,6 +33,10 @@ pub enum ConvertError {
     /// The protocol names a PIO medium the robot does not know.
     #[error("unknown PIO medium {0:?}")]
     UnknownMedium(String),
+    /// A protocol over no medium names signals that nothing could carry: its steps
+    /// would wait for them forever.
+    #[error("a protocol over no medium names signals")]
+    SignalsWithoutMedium,
     /// A radio port without a usable address.
     #[error("the port's PIO address: {0}")]
     Address(#[from] PioAddressError),
@@ -160,12 +164,13 @@ impl Plan {
     /// The plan for running `protocol` at a port, moving the payload `direction`, or
     /// charging when the work moves none.
     ///
-    /// `comm_id` is the port's radio address; an infrared protocol ignores it.
+    /// `comm_id` is the port's radio address; an infrared protocol and one over no
+    /// medium (`NONE`, equipment that trades no signals) ignore it.
     /// `retries` is how many times a failure before the transfer starts over.
     ///
     /// # Errors
-    /// [`ConvertError`] when the medium is unknown, a radio port has no usable
-    /// address, the body names a signal its map lacks, a branch's direction cannot
+    /// [`ConvertError`] when the medium is unknown, a protocol over no medium names
+    /// signals, a radio port has no usable address, the body names a signal its map lacks, a branch's direction cannot
     /// be read, work that moves no payload meets a protocol that does not charge,
     /// or the plan built is refused.
     pub fn from_protocol(
@@ -174,12 +179,22 @@ impl Plan {
         direction: Option<Direction>,
         retries: u8,
     ) -> Result<Self, ConvertError> {
+        let body = &protocol.body;
         let peer = match protocol.medium.as_str() {
-            "IR" => PioPeer::ir(),
-            "RF" => PioPeer::rf(PioAddress::new(comm_id.unwrap_or_default().as_bytes())?)?,
+            "IR" => Some(PioPeer::ir()),
+            "RF" => Some(PioPeer::rf(PioAddress::new(
+                comm_id.unwrap_or_default().as_bytes(),
+            )?)?),
+            "NONE" => {
+                if !(body.signals.equipment_to_robot.is_empty()
+                    && body.signals.robot_to_equipment.is_empty())
+                {
+                    return Err(ConvertError::SignalsWithoutMedium);
+                }
+                None
+            }
             other => return Err(ConvertError::UnknownMedium(other.to_owned())),
         };
-        let body = &protocol.body;
         let equipment = Side(&body.signals.equipment_to_robot);
         let robot = Side(&body.signals.robot_to_equipment);
         let roles = Roles {

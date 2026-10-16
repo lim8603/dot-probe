@@ -38,6 +38,16 @@
 //! stop or a failure backs out as before a transfer. A robot that people moved off
 //! the charger ([`Executor::moved_off`]) ends at once instead: the contacts are
 //! already apart, and nothing drives. See ADR-085.
+//!
+//! # Equipment that trades no signals
+//!
+//! A plan with no PIO peer runs against equipment that never answers, such as a
+//! plain rack: every step is answered as soon as the robot's own action is done,
+//! and the upstream's word, or the robot's own payload sensors, stand in for the
+//! equipment's. Only the robot's load sensor tells that the payload moves, and
+//! nothing watches a link while it does. A sensor that finds no payload to pick or
+//! the place to drop on taken fails the run before the payload moves: found from
+//! the entry node, the robot never went in. See ADR-085.
 
 use probe_device::{PioLink, PioPeer, PioSample};
 
@@ -392,7 +402,7 @@ impl Executor {
     /// [`PlanError`] when the plan's shape is refused.
     pub fn new(plan: Plan, now_ms: u64) -> Result<Self, PlanError> {
         plan.check()?;
-        let peer = Some(plan.peer);
+        let peer = plan.peer;
         Ok(Self {
             plan,
             state: State::Connect { since: now_ms },
@@ -487,7 +497,15 @@ impl Executor {
         self.outputs(inputs)
     }
 
+    /// What the equipment shows this cycle. Equipment that trades no signals is
+    /// always there and always silent.
     fn see(&self, inputs: &Inputs) -> Seen {
+        if !self.plan.signalled() {
+            return Seen {
+                bits: 0,
+                link_up: true,
+            };
+        }
         match inputs.pio {
             Some(PioSample {
                 inputs: lines,
@@ -528,6 +546,7 @@ impl Executor {
     /// Marks the payload moving once the transfer device has run and either load
     /// sensor has left its starting state. Before the device runs a sensor reading
     /// means nothing about this transfer; a sensor that cannot be read counts as moved.
+    /// Equipment that trades no signals has no material signal to look at.
     fn watch_load(&mut self, inputs: &Inputs, seen: Seen) {
         if self.carry != Carry::Started {
             return;
@@ -538,8 +557,9 @@ impl Executor {
         let own_moved = inputs
             .own_load
             .is_none_or(|loaded| loaded != direction.loaded_before());
-        let material_moved = !seen.link_up
-            || (seen.bits & self.plan.roles.material != 0) != direction.material_before();
+        let material_moved = self.plan.signalled()
+            && (!seen.link_up
+                || (seen.bits & self.plan.roles.material != 0) != direction.material_before());
         if own_moved || material_moved {
             self.carry = Carry::Moving;
         }
@@ -548,15 +568,17 @@ impl Executor {
     /// Whether both load sensors read as they did before the transfer: the robot's
     /// own and the equipment's material signal. A sensor that cannot be read does not,
     /// and a protocol whose signals give no material role leaves the equipment's
-    /// unread. A charge is at its start until the charger's contacts touch.
+    /// unread. Equipment that trades no signals leaves the robot's sensor alone to
+    /// tell. A charge is at its start until the charger's contacts touch.
     fn at_start(&self, inputs: &Inputs, seen: Seen) -> bool {
         let Some(direction) = self.plan.direction else {
             return self.contact == Contact::Apart;
         };
         inputs.own_load == Some(direction.loaded_before())
-            && self.plan.roles.material != 0
-            && seen.link_up
-            && (seen.bits & self.plan.roles.material != 0) == direction.material_before()
+            && (!self.plan.signalled()
+                || (self.plan.roles.material != 0
+                    && seen.link_up
+                    && (seen.bits & self.plan.roles.material != 0) == direction.material_before()))
     }
 
     fn phase(&self) -> Phase {
@@ -699,7 +721,10 @@ impl Executor {
         }
         let paused_now = paused_ms + pause_from.map_or(0, |from| now.saturating_sub(from));
         if now >= entered + step.timeout_ms + paused_now {
-            let cause = if seen.link_up && seen.bits != 0 {
+            // Without signals only the robot's own action can hold a step up.
+            let cause = if !self.plan.signalled() {
+                Cause::RobotAction
+            } else if seen.link_up && seen.bits != 0 {
                 Cause::EquipmentDelay
             } else {
                 Cause::NoSignal
@@ -743,6 +768,16 @@ impl Executor {
                             }
                         }
                         Some(Progress::Failed(failed)) => {
+                            // Found from the entry node: the robot never went in,
+                            // and has nothing to back out of.
+                            if action == StepAction::Dock
+                                && matches!(
+                                    failed,
+                                    ActionFailure::PayloadAbsent | ActionFailure::PlaceOccupied
+                                )
+                            {
+                                self.away = false;
+                            }
                             return self.fail(inputs, seen, index, failed.cause(), events);
                         }
                         Some(Progress::Running) | None => ready = false,
@@ -810,14 +845,21 @@ impl Executor {
 
     /// Whether the robot may enter `next`: what its action waits for before its
     /// signals rise has happened. Orders the charge contactor on the way.
+    ///
+    /// A transfer is done once the device is and the robot's load sensor reads the
+    /// goal. A robot without one, at equipment that trades no signals, has nothing
+    /// to read and trusts the upstream; with signals it is no robot to hand a
+    /// payload to.
     fn gate_open(&mut self, next: Step, inputs: &Inputs, seen: Seen) -> bool {
         match next.action {
             Some(StepAction::TransferDone) => {
                 let device_done = self.transfer_progress(inputs) == Some(Progress::Done);
-                let at_goal = self
-                    .plan
-                    .direction
-                    .is_some_and(|d| inputs.own_load == Some(!d.loaded_before()));
+                let signalled = self.plan.signalled();
+                let at_goal = self.plan.direction.is_some_and(|d| {
+                    inputs
+                        .own_load
+                        .map_or(!signalled, |loaded| loaded != d.loaded_before())
+                });
                 if device_done && at_goal {
                     self.carry = Carry::Arrived;
                 }
@@ -1091,7 +1133,14 @@ impl Executor {
                 events.push(Event::Retrying {
                     attempt: self.retries_used,
                 });
-                let restart = 1.min(self.plan.steps.len() - 1);
+                // The lines just seen down answer a first step that only waits for
+                // them; a first step that acts, as a docking does at equipment
+                // that trades no signals, is run again.
+                let restart = if first.action.is_some() {
+                    0
+                } else {
+                    1.min(self.plan.steps.len() - 1)
+                };
                 self.enter(restart, inputs.now_ms, events);
             } else {
                 self.finish(ended, events);
@@ -1158,7 +1207,10 @@ impl Executor {
             },
             drive: self.drive,
             transfer: self.transfer,
-            transferring: self.carry == Carry::Moving && self.state != State::Finished,
+            // No link to watch at equipment that trades no signals.
+            transferring: self.carry == Carry::Moving
+                && self.state != State::Finished
+                && self.plan.signalled(),
             step,
             action,
             charge: self.charge,

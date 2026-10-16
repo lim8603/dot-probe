@@ -514,3 +514,44 @@ fn a_transfer_port_is_no_charger() {
     let (world, _) = clocked([radio("stk-1", transfer, "STK01A", true)]);
     assert!(world.charger("stk-1").is_none());
 }
+
+#[test]
+fn a_rack_that_trades_no_signals_never_answers_and_still_holds_its_payload() {
+    const SEED: &str =
+        include_str!("../../../../../../servers/solution/migrations/0104_signal_less_transfer.sql");
+    let body: ProtocolBody = serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap();
+    let [transfer, _, _] = seeded_bodies();
+    let spec = PortSpec {
+        id: "R1".into(),
+        protocol: protocol(body, "NONE"),
+        comm_id: None,
+        material: true,
+    };
+    let world = Arc::new(
+        EquipmentWorld::new([spec.clone(), radio("A1", transfer, "STK02A", true)]).unwrap(),
+    );
+    let mut robot = world.robot();
+    assert!(robot.facing().face(Some("R1")));
+    for outputs in [0, 0b10] {
+        assert!(
+            !robot.respond(&PioPeer::ir(), outputs).reachable,
+            "a rack is no infrared peer, even faced"
+        );
+    }
+    assert!(
+        robot.respond(&rf("STK02A"), 0).reachable,
+        "the radio port still is"
+    );
+
+    let material = world.material("R1").unwrap();
+    let mut loaded = false;
+    let result = run(
+        &mut module(robot),
+        &mut loaded,
+        &material,
+        plan(&spec, Direction::Receive),
+    );
+    assert_eq!(result, Ok(()));
+    assert!(loaded, "the robot's own transfer moved the payload");
+    assert!(!material.load(Ordering::Acquire));
+}

@@ -51,6 +51,16 @@
 //!   charger, and its charge ends at once with nothing driven. Without a docking
 //!   tolerance that cannot be told, and the charger's own loss of contact ends the
 //!   charge instead.
+//! - **Equipment that trades no signals** leaves the robot's own payload sensors,
+//!   where it has them, to check what the upstream says, each at its layer
+//!   ([`TransferSensing`]): from the entry node before the drive in, and once the
+//!   fork is in, before it lifts. A payload missing for a pick or a place taken
+//!   for a drop fails the work there, before the payload moves: the robot stays at
+//!   the entry node, or backs out without lifting. The robot's load sensor reading
+//!   otherwise once the transfer is done stops it where it stands under
+//!   `TRANSFER_LOAD_MISMATCH`, the payload's place unknown. A layer is read once
+//!   the robot has stood at it for [`SENSE_SETTLE_MS`], and a sensor that still
+//!   cannot tell by [`SENSE_WAIT_MS`] fails the work as the robot's own action.
 //!
 //! See ADR-085.
 
@@ -98,6 +108,12 @@ pub const TRANSFER_START_MS: u64 = 500;
 /// before it counts as pulled off the charger, in ms: longer than the pose
 /// estimate jumps.
 pub const MOVED_OFF_MS: u64 = 1_000;
+/// How long a payload sensor's layer is read only after the robot stands at it, in
+/// ms: a sensor reads at its own rate, and its first readings may be of where the
+/// robot came from.
+pub const SENSE_SETTLE_MS: u64 = 200;
+/// How long a payload sensor may go on not telling before the work fails, in ms.
+pub const SENSE_WAIT_MS: u64 = 1_000;
 
 /// What the robot senses on one cycle.
 #[derive(Debug, Clone, Copy)]
@@ -128,6 +144,10 @@ pub struct Sensed<'a> {
     /// A raised alarm on which the robot ends a charge itself
     /// ([`AlarmTable::stops_charge`]).
     pub stops_charge: Option<AlarmCode>,
+    /// The payload sensor looking from the entry node.
+    pub before_entry: Layer,
+    /// The payload sensor reading once the fork is in, before it lifts.
+    pub before_lift: Layer,
 }
 
 /// What the robot should do after one cycle.
@@ -145,6 +165,9 @@ pub struct Commands {
     pub transfer_fault: bool,
     /// The fork's lift stood short of its height: raise `LIFT_HEIGHT_NOT_REACHED`.
     pub lift_short: bool,
+    /// Without signals, the payload is not where the transfer should have left it,
+    /// or no one knows where: raise `TRANSFER_LOAD_MISMATCH`.
+    pub load_mismatch: bool,
     /// A path to start.
     pub navigate: Option<(Uuid, Vec<Waypoint>)>,
     /// Stop the path in progress: no drive is ordered any more.
@@ -216,6 +239,38 @@ pub struct TransferSensing {
     pub before_lift: Option<PayloadReading>,
 }
 
+/// What one layer of a robot's payload sensing reads on a cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Layer {
+    /// The robot has no sensor at this layer: the upstream's word stands.
+    #[default]
+    Unfitted,
+    /// Its sensor is silent or cannot tell.
+    Unread,
+    /// Its sensor finds a payload (`true`) or none.
+    Reads(bool),
+}
+
+impl Layer {
+    /// The layer `reading` gives, `None` for a layer without a sensor.
+    fn of(reading: Option<&PayloadReading>) -> Self {
+        reading.map_or(Self::Unfitted, |reading| {
+            reading.payload().map_or(Self::Unread, Self::Reads)
+        })
+    }
+}
+
+/// What a payload sensor's finding means for the order it was read for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Carry the order out.
+    Go,
+    /// Read again next cycle.
+    Wait,
+    /// Fail the order so.
+    Fail(ActionFailure),
+}
+
 /// A drive order being carried out.
 #[derive(Debug, Clone, Copy)]
 struct Drive {
@@ -262,6 +317,17 @@ pub struct PortWork {
     fork: Option<ForkWork>,
     /// The lift height to send as the drive in starts, in mm.
     lift: Option<i32>,
+    /// `None` when the equipment trades signals with the robot.
+    unsignalled: Option<Unsignalled>,
+}
+
+/// The robot's own checks at equipment that trades no signals.
+#[derive(Debug, Clone, Copy, Default)]
+struct Unsignalled {
+    /// The order whose payload sensor layer is being read, and since when.
+    reading: Option<(u32, u64)>,
+    /// A load reading otherwise than the transfer, not yet reported for the alarm.
+    mismatch: bool,
 }
 
 /// The fork's part in one handshake.
@@ -312,6 +378,7 @@ impl PortWork {
         let Some(protocol) = step.protocol.clone() else {
             return Ok(None);
         };
+        let signalled = plan.signalled();
         let executor =
             Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
         let way = Way::through(dock, at, model)?;
@@ -347,6 +414,7 @@ impl PortWork {
             charge: step.direction.is_none().then(ChargeWatch::default),
             fork,
             lift: None,
+            unsignalled: (!signalled).then(Unsignalled::default),
         }))
     }
 
@@ -441,6 +509,7 @@ impl PortWork {
             transferring: out.transferring,
             transfer_fault: false,
             lift_short: false,
+            load_mismatch: false,
             navigate: None,
             cancel_navigation: false,
             transfer: None,
@@ -457,10 +526,7 @@ impl PortWork {
         }
         match out.drive {
             Some(order) if self.drive.is_none_or(|d| d.order != order.id) => {
-                commands.navigate = Some(self.start_drive(order.id, order.kind, now));
-                // A drive in that must wait for the lift holds the robot before its
-                // first step, not a cycle into it.
-                self.watch_fork(sensed);
+                self.take_drive(order.id, order.kind, sensed, &mut commands);
             }
             Some(_) => {}
             None => {
@@ -472,32 +538,18 @@ impl PortWork {
         if let Some(order) = out.transfer
             && self.transfer.is_none_or(|t| t.order != order.id)
         {
-            let run = order.kind == TransferCommand::Run;
-            self.transfer = Some(Transfer {
-                order: order.id,
-                command: order.kind,
-                since: now,
-                started: false,
-                progress: if run {
-                    Progress::Running
-                } else {
-                    Progress::Done
-                },
-            });
-            commands.transfer = Some(if !run {
-                AttachmentCommand::Cancel
-            } else if let Some(fork) = &self.fork {
-                AttachmentCommand::Action(AttachmentAction::LiftTo {
-                    height_mm: fork.work_mm,
-                })
-            } else if self.receive {
-                AttachmentCommand::Action(AttachmentAction::ConveyorForward)
-            } else {
-                AttachmentCommand::Action(AttachmentAction::ConveyorReverse)
-            });
+            self.take_transfer(order.id, order.kind, sensed, &mut commands);
+        }
+        if let Some(checks) = &mut self.unsignalled {
+            commands.load_mismatch = std::mem::take(&mut checks.mismatch);
         }
         for event in &self.events {
             match event {
+                // Without signals there is no link for a moving payload to lose, but
+                // a run that fails while it moves leaves it where no one knows.
+                Event::TransferFault(_) if self.unsignalled.is_some() => {
+                    commands.load_mismatch = true;
+                }
                 Event::TransferFault(_) => commands.transfer_fault = true,
                 Event::Finished(result) => {
                     commands.finished =
@@ -566,6 +618,127 @@ impl PortWork {
         }
     }
 
+    /// Takes up drive order `order` to `to`: the path to start once the drive in
+    /// has checked the upstream, or the order failed or done with nothing moved.
+    fn take_drive(
+        &mut self,
+        order: u32,
+        to: DriveTo,
+        sensed: &Sensed<'_>,
+        commands: &mut Commands,
+    ) {
+        let now = sensed.now_ms;
+        let verdict = if to == DriveTo::Dock {
+            self.judge(order, sensed.before_entry, now)
+        } else {
+            Verdict::Go
+        };
+        let unmoved = |progress| Drive {
+            order,
+            to,
+            path: Uuid::nil(),
+            since: now,
+            taken_up: false,
+            progress,
+        };
+        match verdict {
+            // A robot that never set off into the dock has nothing to drive out of.
+            Verdict::Go if to == DriveTo::EntryNode && !self.on_dock => {
+                self.drive = Some(unmoved(Progress::Done));
+            }
+            Verdict::Go => {
+                commands.navigate = Some(self.start_drive(order, to, now));
+                // A drive in that must wait for the lift holds the robot before its
+                // first step, not a cycle into it.
+                self.watch_fork(sensed);
+            }
+            Verdict::Wait => {}
+            // Nothing has moved: no path, and the robot stays off the dock.
+            Verdict::Fail(failure) => self.drive = Some(unmoved(Progress::Failed(failure))),
+        }
+    }
+
+    /// Takes up transfer order `order`: the command for the transfer device once a
+    /// pick has checked the upstream, or the order failed unsent.
+    fn take_transfer(
+        &mut self,
+        order: u32,
+        command: TransferCommand,
+        sensed: &Sensed<'_>,
+        commands: &mut Commands,
+    ) {
+        let run = command == TransferCommand::Run;
+        // Only a pick has a payload to find at the fork's root.
+        let verdict = if run && self.receive {
+            self.judge(order, sensed.before_lift, sensed.now_ms)
+        } else {
+            Verdict::Go
+        };
+        let progress = match verdict {
+            Verdict::Go if run => Progress::Running,
+            Verdict::Go => Progress::Done,
+            Verdict::Wait => return,
+            Verdict::Fail(failure) => Progress::Failed(failure),
+        };
+        self.transfer = Some(Transfer {
+            order,
+            command,
+            since: sensed.now_ms,
+            started: false,
+            progress,
+        });
+        if verdict != Verdict::Go {
+            return;
+        }
+        commands.transfer = Some(if !run {
+            AttachmentCommand::Cancel
+        } else if let Some(fork) = &self.fork {
+            AttachmentCommand::Action(AttachmentAction::LiftTo {
+                height_mm: fork.work_mm,
+            })
+        } else if self.receive {
+            AttachmentCommand::Action(AttachmentAction::ConveyorForward)
+        } else {
+            AttachmentCommand::Action(AttachmentAction::ConveyorReverse)
+        });
+    }
+
+    /// What payload sensor layer `layer` says of order `order` at `now`, at
+    /// equipment that trades no signals; signalled equipment answers for itself.
+    /// Ahead of a pick the payload must be there, ahead of a drop the place free.
+    fn judge(&mut self, order: u32, layer: Layer, now: u64) -> Verdict {
+        let receive = self.receive;
+        let Some(checks) = self.unsignalled.as_mut() else {
+            return Verdict::Go;
+        };
+        if layer == Layer::Unfitted {
+            return Verdict::Go;
+        }
+        let since = match checks.reading {
+            Some((held, since)) if held == order => since,
+            _ => {
+                checks.reading = Some((order, now));
+                now
+            }
+        };
+        let waited = now.saturating_sub(since);
+        let verdict = match layer {
+            _ if waited < SENSE_SETTLE_MS => Verdict::Wait,
+            Layer::Reads(false) if receive => Verdict::Fail(ActionFailure::PayloadAbsent),
+            Layer::Reads(true) if !receive => Verdict::Fail(ActionFailure::PlaceOccupied),
+            Layer::Unread if waited < SENSE_WAIT_MS => Verdict::Wait,
+            Layer::Unread => {
+                tracing::warn!("payload sensor: still cannot tell after {SENSE_WAIT_MS} ms");
+                Verdict::Fail(ActionFailure::Blocked)
+            }
+            Layer::Reads(_) | Layer::Unfitted => Verdict::Go,
+        };
+        if verdict != Verdict::Wait {
+            checks.reading = None;
+        }
+        verdict
+    }
+
     /// The module's sample, or `None` once it has fallen silent or refused the peer.
     fn pio(&mut self, heard: PioHeard, now: u64) -> Option<PioSample> {
         if heard.reads != self.reads.0 {
@@ -624,7 +797,10 @@ impl PortWork {
     /// The stage of work the robot is in, for its safety fields.
     fn stage(&self) -> Option<WorkStage> {
         match self.drive {
-            Some(drive) if drive.to == DriveTo::EntryNode => Some(WorkStage::Undocking),
+            // A drive with no path moved nothing.
+            Some(drive) if drive.to == DriveTo::EntryNode && !drive.path.is_nil() => {
+                Some(WorkStage::Undocking)
+            }
             Some(drive) if drive.to == DriveTo::Dock && drive.progress == Progress::Running => {
                 Some(WorkStage::Docking)
             }
@@ -792,14 +968,19 @@ impl PortWork {
         if !transfer.started && sensed.now_ms.saturating_sub(transfer.since) < TRANSFER_START_MS {
             return;
         }
-        let at_goal = sensed.own_load.is_none_or(|loaded| loaded == self.receive)
-            && self
-                .fork
-                .is_none_or(|fork| fork.at(sensed.lift_mm, fork.work_mm));
-        transfer.progress = if at_goal {
-            Progress::Done
-        } else {
-            Progress::Failed(ActionFailure::Blocked)
+        let at_height = self
+            .fork
+            .is_none_or(|fork| fork.at(sensed.lift_mm, fork.work_mm));
+        let load_right = sensed.own_load.is_none_or(|loaded| loaded == self.receive);
+        transfer.progress = match (at_height, load_right) {
+            (true, true) => Progress::Done,
+            // Without signals the robot's own sensor is the only word on where the
+            // payload went.
+            (true, false) if let Some(checks) = &mut self.unsignalled => {
+                checks.mismatch = true;
+                Progress::Failed(ActionFailure::LoadMismatch)
+            }
+            _ => Progress::Failed(ActionFailure::Blocked),
         };
     }
 }
@@ -1084,6 +1265,9 @@ pub struct Robot<'a> {
     /// The transfer device has a load sensor of its own. Without one, its load flag
     /// says nothing, and a transfer is judged without it.
     pub senses_load: bool,
+    /// The payload sensors that check the upstream at equipment that trades no
+    /// signals.
+    pub sensing: TransferSensing,
     /// The charge contactor, if the robot has one to charge with.
     pub charge: Option<ChargeContactor>,
     /// Set by the fleet's cancel to stop the charge under way.
@@ -1124,6 +1308,7 @@ impl<'a> Robot<'a> {
             pio,
             transfer,
             senses_load: false,
+            sensing: TransferSensing::default(),
             charge: None,
             stop: None,
             dock_marker: None,
@@ -1221,6 +1406,8 @@ fn sense<'a>(
         stops_charge: robot
             .alarms
             .and_then(|(alarms, table)| table.stops_charge(&alarms.borrow())),
+        before_entry: Layer::of(robot.sensing.before_entry.as_ref()),
+        before_lift: Layer::of(robot.sensing.before_lift.as_ref()),
     }
 }
 
@@ -1314,6 +1501,11 @@ pub async fn run(
             robot
                 .control
                 .report_work_fault(probe_runtime::safety_thread::WorkFault::LiftShort);
+        }
+        if commands.load_mismatch {
+            robot
+                .control
+                .report_work_fault(probe_runtime::safety_thread::WorkFault::LoadMismatch);
         }
         // Before the drive in starts: the marker must be on disk before the robot is.
         if work.on_dock() != on_dock {

@@ -138,7 +138,8 @@ pub struct RobotFeed {
     /// The transfer device has a load sensor, which the frame reports; without
     /// one the robot's load goes unreported.
     pub senses_load: bool,
-    /// How the robot works at equipment; `None` on a robot without a PIO module.
+    /// How the robot works at equipment; `None` on a robot with neither a PIO module
+    /// nor a transfer device.
     pub port: Option<PortTools>,
     /// The dock marker, which a path the fleet sent driven to its end removes;
     /// `None` when the robot has no data directory.
@@ -607,6 +608,7 @@ impl Seat {
             pio,
             transfer: self.feed.transfer.as_ref(),
             senses_load: self.feed.senses_load,
+            sensing: port.sensing.clone(),
             charge: port.charge.clone(),
             stop: charge_stop,
             dock_marker: self.feed.dock_marker.clone(),
