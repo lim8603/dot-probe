@@ -54,7 +54,8 @@ def unguarded_check_before_commit(cmd):
                 continue
             if any(s in (";", "\n", "||", "&") for s in between):
                 return segment.strip()
-            if "|" in between and not pipefail:
+            # A pipe hides only the exit status of the command right before it.
+            if between[0] == "|" and not pipefail:
                 return segment.strip()
     return None
 
