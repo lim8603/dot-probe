@@ -530,7 +530,14 @@ async fn a_clone_copies_the_body_it_checked() {
     );
 
     for id in [cloned["id"].as_str().unwrap(), &source_id.to_string()] {
-        let (status, body) = send(app, "DELETE", &format!("/api/v1/protocols/{id}"), None, None).await;
+        let (status, body) = send(
+            app,
+            "DELETE",
+            &format!("/api/v1/protocols/{id}"),
+            None,
+            None,
+        )
+        .await;
         assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
     }
     delete_org(app, &org).await;
