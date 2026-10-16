@@ -579,10 +579,22 @@ impl PortWork {
                 .is_some_and(|d| d.to == DriveTo::Dock && d.progress == Progress::Running);
         commands.lift_short = std::mem::take(&mut fork.short);
         // A halted handshake keeps its drive order, and a model may grade the alarm
-        // below a stop: the path stops here so the robot stays where it stands.
-        if commands.lift_short
-            && let Some(drive) = self.drive
+        // below a stop: so long as the drive in stands failed on the lift, its path
+        // is stopped where the robot stands, and one ordered on the very cycle the
+        // lift was found short is never sent, nor is the lift moved.
+        if let Some(drive) = self.drive
+            && drive.progress == Progress::Failed(ActionFailure::LiftHeight)
         {
+            if commands
+                .navigate
+                .as_ref()
+                .is_some_and(|(path, _)| *path == drive.path)
+            {
+                commands.navigate = None;
+                commands.fork.lift = None;
+                // It never set off, so the dock marker is not written.
+                self.on_dock = false;
+            }
             commands.cancel_navigation |= sensed.duty.task == Some(drive.path);
         }
     }

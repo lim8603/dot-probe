@@ -401,3 +401,31 @@ fn a_lift_stopped_short_on_the_transfer_stops_the_robot_there_under_its_alarm() 
         );
     }
 }
+
+#[test]
+fn a_lift_found_short_on_the_cycle_the_drive_in_is_ordered_never_starts_its_path() {
+    let [transfer, _, _] = seeded_bodies();
+    for (spec, name) in [(port(transfer, true), "signalled"), (rack(true), "rack")] {
+        // The entry node lies within the contact node's arrival radius, and the
+        // lift is far below the height it comes in at.
+        let mut robot = forked(&spec, false, FORK, 40);
+        robot.dock.into.arrival_m = Some(2.0);
+
+        let (result, faulted) = robot.run(&fork_step(&spec, TransferDirection::Receive));
+
+        let failure = result.unwrap_err();
+        assert_eq!(failure.cause, Some(HandshakeCause::LiftHeight), "{name}");
+        assert!(robot.lift_short, "{name}: the alarm is raised");
+        assert!(!faulted, "{name}");
+        assert!(
+            robot.paths.is_empty(),
+            "{name}: the failed drive in never starts"
+        );
+        assert!(
+            robot.lift_orders.is_empty(),
+            "{name}: nor is the lift moved"
+        );
+        assert_eq!(robot.on_dock, [false], "{name}: never on the dock");
+        assert_eq!(robot.pose, CONTACT, "{name}: still on the entry node");
+    }
+}
