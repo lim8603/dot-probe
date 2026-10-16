@@ -547,8 +547,17 @@ impl Executor {
     /// sensor has left its starting state. Before the device runs a sensor reading
     /// means nothing about this transfer; a sensor that cannot be read counts as moved.
     /// Equipment that trades no signals has no material signal to look at.
+    ///
+    /// The device has run once its report shows it running or done. An order the
+    /// robot holds back, waiting on its payload sensors, is not reported, and one
+    /// they fail is reported failed at once: either leaves the payload unmoved.
     fn watch_load(&mut self, inputs: &Inputs, seen: Seen) {
-        if self.carry != Carry::Started {
+        if self.carry != Carry::Started
+            || !matches!(
+                self.transfer_progress(inputs),
+                Some(Progress::Running | Progress::Done)
+            )
+        {
             return;
         }
         let Some(direction) = self.plan.direction else {

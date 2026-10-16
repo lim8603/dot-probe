@@ -171,7 +171,8 @@ pub struct Commands {
     pub load_mismatch: bool,
     /// A path to start.
     pub navigate: Option<(Uuid, Vec<Waypoint>)>,
-    /// Stop the path in progress: no drive is ordered any more.
+    /// Stop a path the work gave up on, in progress or still queued. It is sent
+    /// ahead of [`navigate`](Self::navigate), so it never stops this cycle's new path.
     pub cancel_navigation: bool,
     /// A command for the transfer device.
     pub transfer: Option<AttachmentCommand>,
@@ -281,6 +282,10 @@ struct Drive {
     since: u64,
     /// The runtime has taken the path up.
     taken_up: bool,
+    /// The path was sent and the runtime has not been seen to end it: it may run,
+    /// or wait in the command queue to run later. Sending a path succeeds once it
+    /// is queued, so a path not seen yet is no path not sent.
+    may_run: bool,
     progress: Progress,
 }
 
@@ -291,6 +296,10 @@ struct Transfer {
     command: TransferCommand,
     since: u64,
     started: bool,
+    /// The handshake has been told the device runs. Until then the transfer is not
+    /// judged, so the handshake never learns of a failure of a device it was never
+    /// told runs and takes the payload for unmoved.
+    reported: bool,
     progress: Progress,
 }
 
@@ -499,6 +508,9 @@ impl PortWork {
             emergency_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
             charge_contactor: sensed.charge_contactor,
         };
+        if let Some(transfer) = &mut self.transfer {
+            transfer.reported = true;
+        }
         self.events.clear();
         let out = self.executor.step(&inputs, &mut self.events);
 
@@ -525,6 +537,11 @@ impl PortWork {
         if let Some(watch) = &mut self.charge {
             watch.at_charger = out.at_charger;
         }
+        if let Some(drive) = &mut self.drive
+            && matches!(drive.progress, Progress::Failed(_))
+        {
+            commands.cancel_navigation |= std::mem::take(&mut drive.may_run);
+        }
         match out.drive {
             Some(order) if self.drive.is_none_or(|d| d.order != order.id) => {
                 self.take_drive(order.id, order.kind, sensed, &mut commands);
@@ -532,7 +549,7 @@ impl PortWork {
             Some(_) => {}
             None => {
                 if let Some(drive) = self.drive.take() {
-                    commands.cancel_navigation = sensed.duty.task == Some(drive.path);
+                    commands.cancel_navigation |= drive.may_run;
                 }
             }
         }
@@ -559,15 +576,15 @@ impl PortWork {
                 Event::StepEntered(_) | Event::Retrying { .. } => {}
             }
         }
-        self.fork_commands(sensed, &mut commands);
+        self.fork_commands(&mut commands);
         commands.stage = self.stage();
         commands
     }
 
     /// What the fork's part asks this cycle: the lift's height for the drive in, the
-    /// hold at the entry node, and for a lift short of its height, the alarm and the
-    /// path stopped.
-    fn fork_commands(&mut self, sensed: &Sensed<'_>, commands: &mut Commands) {
+    /// hold at the entry node, and for a lift short of its height, the alarm and no
+    /// path sent.
+    fn fork_commands(&mut self, commands: &mut Commands) {
         commands.fork.lift = self.lift.take();
         let Some(fork) = &mut self.fork else {
             return;
@@ -578,24 +595,21 @@ impl PortWork {
                 .drive
                 .is_some_and(|d| d.to == DriveTo::Dock && d.progress == Progress::Running);
         commands.lift_short = std::mem::take(&mut fork.short);
-        // A halted handshake keeps its drive order, and a model may grade the alarm
-        // below a stop: so long as the drive in stands failed on the lift, its path
-        // is stopped where the robot stands, and one ordered on the very cycle the
-        // lift was found short is never sent, nor is the lift moved.
-        if let Some(drive) = self.drive
+        // A model may grade the alarm below a stop. A drive in that failed on the
+        // lift has its path stopped like any failed drive; one ordered on the very
+        // cycle the lift was found short is never sent, nor is the lift moved.
+        if let Some(drive) = &mut self.drive
             && drive.progress == Progress::Failed(ActionFailure::LiftHeight)
-        {
-            if commands
+            && commands
                 .navigate
                 .as_ref()
                 .is_some_and(|(path, _)| *path == drive.path)
-            {
-                commands.navigate = None;
-                commands.fork.lift = None;
-                // It never set off, so the dock marker is not written.
-                self.on_dock = false;
-            }
-            commands.cancel_navigation |= sensed.duty.task == Some(drive.path);
+        {
+            commands.navigate = None;
+            commands.fork.lift = None;
+            drive.may_run = false;
+            // It never set off, so the dock marker is not written.
+            self.on_dock = false;
         }
     }
 
@@ -610,6 +624,7 @@ impl PortWork {
     pub fn drive_refused(&mut self) {
         if let Some(drive) = &mut self.drive {
             drive.progress = Progress::Failed(ActionFailure::Blocked);
+            drive.may_run = false;
         }
     }
 
@@ -652,6 +667,7 @@ impl PortWork {
             path: Uuid::nil(),
             since: now,
             taken_up: false,
+            may_run: false,
             progress,
         };
         match verdict {
@@ -698,6 +714,7 @@ impl PortWork {
             command,
             since: sensed.now_ms,
             started: false,
+            reported: false,
             progress,
         });
         if verdict != Verdict::Go {
@@ -788,6 +805,7 @@ impl PortWork {
             path,
             since: now,
             taken_up: false,
+            may_run: true,
             progress: Progress::Running,
         });
         let waypoints = match to {
@@ -841,11 +859,14 @@ impl PortWork {
         }
         if sensed.dropped.contains(&drive.path) {
             drive.progress = Progress::Failed(ActionFailure::Blocked);
+            drive.may_run = false;
             return;
         }
         let completed = sensed.completed.contains(&drive.path);
         if sensed.duty.task == Some(drive.path) {
             drive.taken_up = true;
+        } else if completed || drive.taken_up {
+            drive.may_run = false;
         }
         drive.progress = if completed
             // The completion was missed, but the robot rests where the path ended.
@@ -965,7 +986,10 @@ impl PortWork {
         let Some(transfer) = &mut self.transfer else {
             return;
         };
-        if transfer.command != TransferCommand::Run || transfer.progress != Progress::Running {
+        if transfer.command != TransferCommand::Run
+            || transfer.progress != Progress::Running
+            || !transfer.reported
+        {
             return;
         }
         let Some(mode) = sensed.transfer_device else {
@@ -1438,16 +1462,36 @@ fn sense<'a>(
     }
 }
 
-/// Carries out what the fork's part asks: the hold on the robot's path, sent only
-/// when it changes (`held` = as last sent), and the lift's height.
-async fn apply_fork(robot: &Robot<'_>, command: ForkCommand, held: &mut bool, work: &mut PortWork) {
-    if command.hold != *held {
-        *held = command.hold;
-        let _ = robot
-            .control
-            .send(ControlCommand::HoldForWork(command.hold))
-            .await;
+/// What the work tells the runtime ahead of this cycle's path, in order: the
+/// cancel, which goes ahead of a new path it would otherwise stop, then the hold
+/// on the path when it changes from `sent`, the hold as last sent. Stopping a path
+/// lets go of the hold as well, so after a cancel a hold still wanted is asked for
+/// again.
+fn ahead_of_path(cancel: bool, wanted: bool, sent: &mut bool) -> [Option<ControlCommand>; 2] {
+    let cancel = cancel.then(|| {
+        *sent = false;
+        ControlCommand::CancelTask
+    });
+    let hold = (wanted != *sent).then(|| {
+        *sent = wanted;
+        ControlCommand::HoldForWork(wanted)
+    });
+    [cancel, hold]
+}
+
+/// Sends what [`ahead_of_path`] gives, in order. A closed channel means the runtime
+/// is gone, and the path with it.
+async fn send_ahead_of_path(robot: &Robot<'_>, commands: &Commands, held: &mut bool) {
+    for command in ahead_of_path(commands.cancel_navigation, commands.fork.hold, held)
+        .into_iter()
+        .flatten()
+    {
+        let _ = robot.control.send(command).await;
     }
+}
+
+/// Sends the lift to the height the fork's part asks for.
+fn apply_lift(robot: &Robot<'_>, command: ForkCommand, work: &mut PortWork) {
     if let Some(height_mm) = command.lift {
         let lift = AttachmentCommand::Action(AttachmentAction::LiftTo { height_mm });
         match robot.transfer {
@@ -1534,6 +1578,7 @@ pub async fn run(
                 .control
                 .report_work_fault(probe_runtime::safety_thread::WorkFault::LoadMismatch);
         }
+        send_ahead_of_path(&robot, &commands, &mut held).await;
         // Before the drive in starts: the marker must be on disk before the robot is.
         if work.on_dock() != on_dock {
             on_dock = work.on_dock();
@@ -1545,7 +1590,7 @@ pub async fn run(
             .await;
         }
         // Before the path: a robot that must wait for its lift never starts moving.
-        apply_fork(&robot, commands.fork, &mut held, &mut work).await;
+        apply_lift(&robot, commands.fork, &mut work);
         if let Some((task_id, waypoints)) = commands.navigate
             && robot
                 .control
@@ -1554,10 +1599,6 @@ pub async fn run(
                 .is_err()
         {
             work.drive_refused();
-        }
-        if commands.cancel_navigation {
-            // A closed channel means the runtime is gone, and the path with it.
-            let _ = robot.control.send(ControlCommand::CancelTask).await;
         }
         // After the path it belongs to: starting a path does not clear it.
         if commands.stage != stage {

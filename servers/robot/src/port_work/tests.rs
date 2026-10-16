@@ -105,6 +105,11 @@ struct SimRobot {
     refuses_paths: bool,
     /// The runtime refuses every path and says so.
     refuses_aloud: bool,
+    /// Paths and cancels wait this long in the command queue, in order, before the
+    /// runtime takes them, in ms.
+    queue_ms: u64,
+    /// What waits in the command queue, and when the runtime takes it.
+    queue: std::collections::VecDeque<(u64, PathCommand)>,
     dropped: Vec<Uuid>,
     /// When the handshake ended, ms.
     ended_ms: u64,
@@ -166,6 +171,9 @@ struct SimRobot {
     load_mismatch: bool,
 }
 
+/// A path for the runtime to start, or for `None`, the path in progress to stop.
+type PathCommand = Option<(Uuid, Vec<Waypoint>)>;
+
 /// A lift moving a fixed step a cycle toward its target, in mm.
 #[derive(Debug, Clone, Copy)]
 struct SimLift {
@@ -215,6 +223,8 @@ impl SimRobot {
             stages: Vec::new(),
             refuses_paths: false,
             refuses_aloud: false,
+            queue_ms: 0,
+            queue: std::collections::VecDeque::new(),
             dropped: Vec::new(),
             ended_ms: 0,
             loses_completions: false,
@@ -322,6 +332,10 @@ impl SimRobot {
             if let Some(mm) = commands.fork.lift {
                 self.lift_to(mm, false);
             }
+            // As the work sends them: the cancel ahead of the path.
+            if commands.cancel_navigation {
+                self.queue.push_back((now + self.queue_ms, None));
+            }
             if let Some(result) = commands.finished {
                 self.ended_ms = now;
                 self.cancelled_at_end = commands.cancel_navigation;
@@ -329,33 +343,15 @@ impl SimRobot {
             }
             self.pio.select_peer(commands.pio.peer).unwrap();
             self.pio.set_outputs(commands.pio.lines);
-            if let Some((id, _)) = &commands.navigate
-                && self.refuses_aloud
-            {
-                self.dropped.push(*id);
-            } else if let Some((id, waypoints)) = commands.navigate
-                && !self.refuses_paths
-            {
-                let goal = waypoints.last().unwrap();
-                self.legs.push(goal.leg);
-                self.paths.push(waypoints.clone());
-                let goal = Pose {
-                    x: goal.x,
-                    y: goal.y,
-                    theta: goal.theta.unwrap(),
-                };
-                self.path = Some((id, goal, self.path_cycles));
-                self.path_from = self.pose;
-                self.duty.task = Some(id);
-                self.duty.run = RobotRunState::Navigating;
+            if let Some(path) = commands.navigate {
+                self.queue.push_back((now + self.queue_ms, Some(path)));
+            }
+            while self.queue.front().is_some_and(|(due, _)| *due <= now) {
+                let (_, command) = self.queue.pop_front().unwrap();
+                self.take_command(command);
             }
             if self.stages.last() != Some(&commands.stage) {
                 self.stages.push(commands.stage);
-            }
-            if commands.cancel_navigation {
-                self.path = None;
-                self.duty.task = None;
-                self.duty.run = RobotRunState::Idle;
             }
             match commands.transfer {
                 Some(AttachmentCommand::Action(AttachmentAction::ConveyorForward)) => {
@@ -379,6 +375,42 @@ impl SimRobot {
             self.advance();
         }
         None
+    }
+
+    /// The runtime takes `command` from its queue: a path to start, or `None` to
+    /// stop the one in progress.
+    fn take_command(&mut self, command: PathCommand) {
+        match command {
+            None => {
+                self.path = None;
+                self.duty.task = None;
+                self.duty.run = RobotRunState::Idle;
+            }
+            Some((id, _)) if self.refuses_aloud => self.dropped.push(id),
+            Some(_) if self.refuses_paths => {}
+            Some((id, waypoints)) => {
+                let goal = waypoints.last().unwrap();
+                self.legs.push(goal.leg);
+                self.paths.push(waypoints.clone());
+                let goal = Pose {
+                    x: goal.x,
+                    y: goal.y,
+                    theta: goal.theta.unwrap(),
+                };
+                self.path = Some((id, goal, self.path_cycles));
+                self.path_from = self.pose;
+                self.duty.task = Some(id);
+                self.duty.run = RobotRunState::Navigating;
+            }
+        }
+    }
+
+    /// The runtime takes whatever still waits in its command queue, as it would
+    /// once the handshake has ended.
+    fn settle(&mut self) {
+        while let Some((_, command)) = self.queue.pop_front() {
+            self.take_command(command);
+        }
     }
 
     /// Sends the lift to `mm`, for the transfer or not.
@@ -554,6 +586,53 @@ fn a_path_the_runtime_never_takes_up_fails_as_the_robots_own_action() {
 }
 
 #[test]
+fn a_cancel_goes_ahead_of_the_hold_and_lets_it_be_asked_for_again() {
+    let sent = |cancel, hold, held: &mut bool| {
+        super::ahead_of_path(cancel, hold, held)
+            .into_iter()
+            .flatten()
+            .map(|c| format!("{c:?}"))
+            .collect::<Vec<_>>()
+    };
+    let mut held = true;
+    assert_eq!(
+        sent(true, true, &mut held),
+        ["CancelTask", "HoldForWork(true)"],
+        "the cancel let go of it"
+    );
+    assert!(held);
+    assert!(
+        sent(false, true, &mut held).is_empty(),
+        "sent when it changes"
+    );
+    assert_eq!(sent(true, false, &mut held), ["CancelTask"]);
+    assert!(!held);
+    assert_eq!(sent(false, true, &mut held), ["HoldForWork(true)"]);
+}
+
+/// A path not taken up in time may still wait in the command queue: failing it
+/// stops it too, so it never starts once the work has given up on it.
+#[test]
+fn a_path_not_taken_up_in_time_never_starts_late() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.queue_ms = super::DRIVE_TAKE_UP_MS + 500;
+    // A path that started late would still be under way at the end.
+    robot.path_cycles = u32::MAX;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
+    robot.settle();
+    assert!(
+        robot.path.is_none() && robot.duty.task.is_none(),
+        "no path of the work runs: {:?}",
+        robot.path
+    );
+}
+
+#[test]
 fn a_path_the_runtime_refuses_fails_at_once_not_after_the_take_up_wait() {
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
@@ -620,6 +699,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
         path: Uuid::new_v4(),
         since: 0,
         taken_up: true,
+        may_run: true,
         progress: probe_handshake::Progress::Running,
     });
     for pose in [CONTACT, work.way.dock] {

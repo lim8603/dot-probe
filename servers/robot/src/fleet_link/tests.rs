@@ -40,6 +40,7 @@ fn link_with(capabilities: &[&str]) -> Link {
             model: "virtual-amr".into(),
             capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
             charges: true,
+            senses_load: true,
             docking: crate::port_work::DockingModel::default(),
         },
         boot(),
@@ -1378,6 +1379,28 @@ fn equipment_work_needs_the_robots_own_handshake_and_pio() {
         panic!("a robot with an RF module takes it");
     };
     assert_eq!(job.equipment.unwrap().port, "A1");
+}
+
+/// A robot without a load sensor of its own moves payloads only where no signals
+/// are traded: a transfer over them would end on that sensor.
+#[test]
+fn a_robot_without_its_own_load_sensor_refuses_a_transfer_over_signals() {
+    let on = docked("f1");
+    let mut link = link_with(&["navigation", "pio_rf"]);
+    link.identity.senses_load = false;
+    taken(link.take_init(&pb::InitRobot {
+        layout_current: Some(notice_pb(&on.0)),
+        ..this_boot()
+    }));
+    link.receive_layout(&on.0, &on.1).unwrap();
+    assert!(matches!(
+        link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)),
+        Dispatch::Refuse(reason) if reason.contains("load sensor")
+    ));
+    assert!(matches!(
+        link.offer(&pick(&task(1), Some(rack_protocol()), &on.0)),
+        Dispatch::Take(_)
+    ));
 }
 
 /// The seeded transfer protocol only hands a payload to the robot: a drop there

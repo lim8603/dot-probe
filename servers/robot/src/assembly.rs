@@ -158,19 +158,18 @@ pub async fn assemble(
 
 /// How the model docks.
 ///
+/// A fork needs no load sensor of its own: at equipment that trades no signals the
+/// robot checks the port with what sensors it has and trusts the upstream for the
+/// rest. Work over signals, which ends on that sensor, is refused where it is
+/// taken. See ADR-085.
+///
 /// # Errors
 /// A model whose transfer sides, dock tolerance, kinematics, leg tuning or fork do
-/// not parse, or one with a fork and no lift to move it that senses its payload: a
-/// transfer ends on the robot's own load sensor.
+/// not parse, or one with a fork and no lift to move it.
 pub fn docking_model(config: &ModelConfig) -> Result<DockingModel, Box<dyn std::error::Error>> {
     let fork = config.fork()?;
-    if fork.is_some()
-        && !config
-            .attachment
-            .as_ref()
-            .is_some_and(|att| factory::lifts(att) && factory::senses_load(att))
-    {
-        return Err("[fork] needs a lift with a load sensor as the model's [attachment]".into());
+    if fork.is_some() && !config.attachment.as_ref().is_some_and(factory::lifts) {
+        return Err("[fork] needs a lift as the model's [attachment]".into());
     }
     Ok(DockingModel {
         sides: config.transfer_sides()?,
@@ -422,6 +421,7 @@ impl FleetStart {
         (dock_marker, counters): (Option<DockMarker>, Option<Arc<CounterBook>>),
     ) -> Self {
         let table = alarm_table.clone();
+        let senses_load = config.attachment.as_ref().is_some_and(factory::senses_load);
         Self {
             link: Link::new(
                 Identity {
@@ -434,13 +434,14 @@ impl FleetStart {
                         sensing.before_entry.is_some() || sensing.before_lift.is_some(),
                     ),
                     charges: charge.is_some(),
+                    senses_load,
                     docking: docking.clone(),
                 },
                 boot,
                 alarm_table,
             ),
             brokers,
-            senses_load: config.attachment.as_ref().is_some_and(factory::senses_load),
+            senses_load,
             port: (pio.is_some() || config.attachment.is_some()).then(|| PortTools {
                 pio: tokio::sync::Mutex::new(pio.map(|p| p.handle)),
                 docking,
@@ -518,5 +519,24 @@ mod tests {
             senses_payload(&load_sensor, false),
             "the load sensor is enough"
         );
+    }
+
+    #[test]
+    fn a_fork_needs_a_lift_and_no_load_sensor_of_its_own() {
+        let mut config =
+            ModelConfig::from_toml_str(include_str!("../../../deploy/robot-sim/dev-fork.toml"))
+                .unwrap();
+        config
+            .attachment
+            .as_mut()
+            .unwrap()
+            .params
+            .insert("load_sensor".into(), toml::Value::Boolean(false));
+        assert!(
+            docking_model(&config).unwrap().fork.is_some(),
+            "it checks ports with the sensors it has"
+        );
+        config.attachment = None;
+        assert!(docking_model(&config).is_err(), "nothing lifts the fork");
     }
 }
