@@ -609,9 +609,10 @@ impl Link {
     }
 
     /// Refuses equipment work whose protocol cannot run, moves payloads only the
-    /// other way, needs a PIO module this robot does not carry, or where the robot
-    /// runs no handshake: the robot moves a payload only through its own
-    /// handshake, and a task done without moving it would be reported as done.
+    /// other way, trades signals over a PIO module this robot does not carry, or
+    /// where the robot runs no handshake: the robot moves a payload only through
+    /// its own handshake, and a task done without moving it would be reported as
+    /// done.
     fn check_equipment(&self, step: &EquipmentStep) -> Result<(), String> {
         let Some(plan) = probe_handshake::dispatch::plan_for(step)
             .map_err(|e| format!("equipment.protocol: {e}"))?
@@ -636,7 +637,11 @@ impl Link {
             };
             return Err(format!("equipment.protocol: moves no payload {way}"));
         }
-        let needs = match plan.peer.medium() {
+        // Equipment that trades no signals needs no PIO module.
+        let Some(peer) = plan.peer else {
+            return Ok(());
+        };
+        let needs = match peer.medium() {
             PioMedium::Rf => capability::PIO_RF,
             PioMedium::Ir => capability::PIO_IR,
         };

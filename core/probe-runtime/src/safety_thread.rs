@@ -180,10 +180,10 @@ pub struct SafetyInputs {
     /// The handshake reported a failure while its payload moved; it stands while the
     /// payload is still marked moving.
     transfer_fault: std::sync::atomic::AtomicBool,
-    /// One past the E-Stop clears counted when the fork's lift was last reported
-    /// short of its height, 0 before any report: the alarm stands while no reset
-    /// has come since.
-    lift_short: std::sync::atomic::AtomicU64,
+    /// For each [`WorkFault`], one past the E-Stop clears counted when it was last
+    /// reported, 0 before any report: its alarm stands while no reset has come
+    /// since.
+    work_faults: [std::sync::atomic::AtomicU64; WorkFault::ALL.len()],
     /// How short of memory the host runs, encoded by [`encode_host_memory`]: written by
     /// whoever reads the host, read by the safety loop.
     host_memory: std::sync::atomic::AtomicU8,
@@ -371,6 +371,30 @@ pub enum DataStore {
     DockMarker = 2,
 }
 
+/// A fault in the robot's work at equipment that leaves it stopped for a person.
+/// See [`SafetyInputs::report_work_fault`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkFault {
+    /// The fork's lift stood short of the height the robot works a port at.
+    LiftShort = 0,
+    /// After a transfer without signals, the fork's payload sensor disagreed with
+    /// the upstream.
+    LoadMismatch = 1,
+}
+
+impl WorkFault {
+    const ALL: [Self; 2] = [Self::LiftShort, Self::LoadMismatch];
+
+    /// The alarm it raises.
+    #[must_use]
+    pub fn code(self) -> AlarmCode {
+        match self {
+            Self::LiftShort => codes::LIFT_HEIGHT_NOT_REACHED,
+            Self::LoadMismatch => codes::TRANSFER_LOAD_MISMATCH,
+        }
+    }
+}
+
 /// Which power a device runs on, which says when its first-answer time starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PowerRail {
@@ -487,7 +511,7 @@ impl SafetyInputs {
                 pio_link: std::sync::atomic::AtomicU8::new(encode_link(None)),
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
-                lift_short: std::sync::atomic::AtomicU64::new(0),
+                work_faults: Default::default(),
                 host_memory: std::sync::atomic::AtomicU8::new(encode_host_memory(None)),
                 data_store: std::sync::atomic::AtomicU8::new(0),
                 reset_button: std::sync::atomic::AtomicU8::new(0),
@@ -901,13 +925,13 @@ impl SafetyInputs {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
-    /// Reports the fork's lift standing short of the height the robot works a port
-    /// at. `LIFT_HEIGHT_NOT_REACHED` stands until a person resets after the report:
-    /// the lift needs lowering and inspecting, which nothing the robot reads can
-    /// tell has been done. At the default Critical grade the robot's latched fault
-    /// outlasts the reset and only a restart clears it. Wait-free.
-    pub fn report_lift_short(&self) {
-        self.lift_short.fetch_max(
+    /// Reports `fault`: its alarm stands until a person resets after the report,
+    /// since what it asks of people, such as lowering and inspecting a lift or
+    /// finding a payload, is nothing the robot reads can tell has been done. At
+    /// the default Critical grade the robot's latched fault outlasts the reset and
+    /// only a restart clears it. Wait-free.
+    pub fn report_work_fault(&self, fault: WorkFault) {
+        self.work_faults[fault as usize].fetch_max(
             self.estop_clears().saturating_add(1),
             std::sync::atomic::Ordering::AcqRel,
         );
@@ -1022,11 +1046,15 @@ impl SafetyInputs {
         }
     }
 
-    /// Raises `LIFT_HEIGHT_NOT_REACHED` from a report of the lift standing short of
-    /// its height until the first reset after it.
-    fn raise_lift_short(&self, raw: &mut ActiveAlarms) {
-        if self.estop_clears() < self.lift_short.load(std::sync::atomic::Ordering::Acquire) {
-            raw.raise(codes::LIFT_HEIGHT_NOT_REACHED);
+    /// Raises the alarm of each [`WorkFault`] reported and not reset since.
+    fn raise_work_faults(&self, raw: &mut ActiveAlarms) {
+        let clears = self.estop_clears();
+        for fault in WorkFault::ALL {
+            let reported =
+                self.work_faults[fault as usize].load(std::sync::atomic::Ordering::Acquire);
+            if clears < reported {
+                raw.raise(fault.code());
+            }
         }
     }
 
@@ -1565,7 +1593,7 @@ fn safety_loop(
                 devices.check(inputs, now_ms, contactor.main_conducting(), &mut raw);
             inputs.record_boot(boot, covered);
             inputs.raise_transfer_fault(&mut raw);
-            inputs.raise_lift_short(&mut raw);
+            inputs.raise_work_faults(&mut raw);
             inputs.raise_host_memory(&mut raw);
             inputs.raise_data_store(&mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
@@ -1842,28 +1870,33 @@ mod tests {
     }
 
     #[test]
-    fn a_lift_short_of_its_height_raises_its_alarm_until_a_person_resets_after_it() {
+    fn a_work_fault_raises_its_alarm_until_a_person_resets_after_it() {
         let (inputs, _feeds) = SafetyInputs::new(1.0);
         let raised = || {
             let mut raw = ActiveAlarms::NONE;
-            inputs.raise_lift_short(&mut raw);
-            raw.contains(codes::LIFT_HEIGHT_NOT_REACHED)
+            inputs.raise_work_faults(&mut raw);
+            WorkFault::ALL.map(|fault| raw.contains(fault.code()))
         };
         inputs.clear_estop();
-        assert!(!raised(), "a reset with nothing reported raises nothing");
-        inputs.report_lift_short();
-        assert!(raised());
-        assert!(raised(), "it stands with nothing more said");
-        inputs.clear_estop();
-        assert!(!raised());
-        inputs.report_lift_short();
-        assert!(raised(), "a later report raises it again");
-        inputs.clear_estop();
-        assert!(!raised());
         assert_eq!(
-            codes::LIFT_HEIGHT_NOT_REACHED.spec().grade,
-            probe_robot::AlarmGrade::Critical
+            raised(),
+            [false; 2],
+            "a reset with nothing reported raises nothing"
         );
+        inputs.report_work_fault(WorkFault::LiftShort);
+        assert_eq!(raised(), [true, false]);
+        assert_eq!(raised(), [true, false], "it stands with nothing more said");
+        inputs.report_work_fault(WorkFault::LoadMismatch);
+        assert_eq!(raised(), [true, true], "each stands on its own");
+        inputs.clear_estop();
+        assert_eq!(raised(), [false; 2]);
+        inputs.report_work_fault(WorkFault::LoadMismatch);
+        assert_eq!(raised(), [false, true], "a later report raises it again");
+        inputs.clear_estop();
+        assert_eq!(raised(), [false; 2]);
+        for fault in WorkFault::ALL {
+            assert_eq!(fault.code().spec().grade, probe_robot::AlarmGrade::Critical);
+        }
     }
 
     #[test]

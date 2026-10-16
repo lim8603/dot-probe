@@ -354,6 +354,13 @@ fn rf_protocol() -> PinnedProtocol {
     PinnedProtocol::new("p-1".into(), 2, "RF".into(), false, transfer_protocol())
 }
 
+/// The standard transfer without signals, as the Solution seeds it.
+fn rack_protocol() -> PinnedProtocol {
+    const SEED: &str = include_str!("../../../solution/migrations/0104_signal_less_transfer.sql");
+    let body = serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap();
+    PinnedProtocol::new("p-2".into(), 1, "NONE".into(), false, body)
+}
+
 #[test]
 fn the_announcement_names_this_boot_and_the_contract() {
     let announced = link().announcement(WALL_MS);
@@ -1359,6 +1366,13 @@ fn equipment_work_needs_the_robots_own_handshake_and_pio() {
         without_pio.offer(&pick(&task(1), Some(rf_protocol()), &on.0)),
         Dispatch::Refuse(reason) if reason.contains("needs pio_rf")
     ));
+    assert!(
+        matches!(
+            without_pio.offer(&pick(&task(1), Some(rack_protocol()), &on.0)),
+            Dispatch::Take(_)
+        ),
+        "equipment that trades no signals needs no PIO module"
+    );
 
     let Dispatch::Take(job) = link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)) else {
         panic!("a robot with an RF module takes it");

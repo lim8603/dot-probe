@@ -1,16 +1,18 @@
 //! A robot that works ports with the fork on its lift, through a dock the layout
 //! draws: the lift's heights against the port's load surface, the wait for the
 //! lift at the entry node, a lift short of its height, and the refusals before
-//! anything moves.
+//! anything moves. Last, the fork at a rack that trades no signals, checking the
+//! upstream with the robot's own payload sensors.
 
 use std::sync::atomic::Ordering;
 
 use probe_fleet_interface::equipment::{
-    ContactOffset, EquipmentStep, HandshakeCause, TransferDirection,
+    ContactOffset, EquipmentStep, HandshakeCause, TransferDirection, TransferPhase,
 };
+use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 
-use super::super::{DockingModel, Fork, NO_OFFSET, OUT_OF_REACH, PortWork};
-use super::{CONTACT, DOCK, SimLift, SimRobot, drawn_dock, port, seeded_bodies, step};
+use super::super::{DockingModel, Fork, NO_OFFSET, OUT_OF_REACH, PortWork, SENSE_WAIT_MS};
+use super::{CONTACT, DOCK, PortSpec, SimLift, SimRobot, drawn_dock, port, seeded_bodies, step};
 
 /// The port's load surface above the floor at its contact node, in mm.
 const SURFACE_MM: i32 = 1_200;
@@ -228,4 +230,151 @@ fn a_port_without_its_offset_or_too_low_for_the_fork_is_refused_before_anything_
     );
     low.contact_offset.as_mut().unwrap().z_mm = 1_550;
     assert_eq!(start(&low), Ok(()), "lifts it to the up end-stop");
+}
+
+// ── At a rack that trades no signals ───────────────────────────────────
+
+/// A rack keeping the standard transfer without signals, holding a payload or not.
+fn rack(material: bool) -> PortSpec {
+    const SEED: &str =
+        include_str!("../../../../../servers/solution/migrations/0104_signal_less_transfer.sql");
+    let body: ProtocolBody = serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap();
+    PortSpec {
+        id: "A1".into(),
+        protocol: PinnedProtocol::new("p-1".into(), 1, "NONE".into(), false, body),
+        comm_id: None,
+        material,
+    }
+}
+
+#[test]
+fn a_pick_and_a_drop_at_a_rack_run_on_the_robots_own_sensors() {
+    for (direction, material, loaded, orders) in [
+        (TransferDirection::Receive, true, false, [UNDER, OVER]),
+        (TransferDirection::Deliver, false, true, [OVER, UNDER]),
+    ] {
+        let spec = rack(material);
+        let mut robot = forked(&spec, loaded, FORK, 2_000);
+        robot.scans = true;
+        robot.seats = true;
+
+        let (result, faulted) = robot.run(&fork_step(&spec, direction));
+
+        assert_eq!(result, Ok(()), "{direction:?}");
+        assert!(!faulted, "{direction:?}: no link to lose");
+        assert_eq!(robot.lift_orders, orders, "{direction:?}");
+        assert_eq!(robot.loaded, !loaded, "{direction:?}");
+        assert_eq!(robot.material.load(Ordering::Acquire), !material);
+        assert_eq!(robot.pose, CONTACT, "{direction:?}: back on the entry node");
+        assert!(!robot.load_mismatch);
+    }
+}
+
+#[test]
+fn a_payload_missing_or_a_place_taken_seen_from_the_entry_node_moves_nothing() {
+    for (direction, material, loaded, cause) in [
+        (
+            TransferDirection::Receive,
+            false,
+            false,
+            HandshakeCause::PayloadAbsent,
+        ),
+        (
+            TransferDirection::Deliver,
+            true,
+            true,
+            HandshakeCause::PlaceOccupied,
+        ),
+    ] {
+        let spec = rack(material);
+        let mut robot = forked(&spec, loaded, FORK, 2_000);
+        robot.scans = true;
+        robot.seats = true;
+
+        let (result, faulted) = robot.run(&fork_step(&spec, direction));
+
+        let failure = result.unwrap_err();
+        assert_eq!(failure.cause, Some(cause), "{direction:?}");
+        assert_eq!(failure.phase, TransferPhase::Before);
+        assert!(!faulted && !robot.load_mismatch, "{direction:?}: no alarm");
+        assert!(robot.paths.is_empty(), "{direction:?}: never drove");
+        assert!(robot.lift_orders.is_empty(), "{direction:?}: never lifted");
+        assert_eq!(robot.on_dock, [false], "{direction:?}: never on the dock");
+        assert!(robot.stages.iter().all(Option::is_none), "{direction:?}");
+    }
+}
+
+#[test]
+fn no_payload_at_the_forks_root_backs_out_without_lifting() {
+    let spec = rack(false);
+    let mut robot = forked(&spec, false, FORK, 2_000);
+    robot.seats = true;
+
+    let (result, faulted) = robot.run(&fork_step(&spec, TransferDirection::Receive));
+
+    let failure = result.unwrap_err();
+    assert_eq!(failure.cause, Some(HandshakeCause::PayloadAbsent));
+    assert_eq!(failure.phase, TransferPhase::Before);
+    assert!(!faulted && !robot.load_mismatch);
+    assert_eq!(robot.lift_orders, [UNDER], "never lifted");
+    assert_eq!(
+        robot.legs,
+        [drawn_dock().into.leg, drawn_dock().out.leg],
+        "in, and back out along the link"
+    );
+    assert_eq!(robot.pose, CONTACT);
+}
+
+#[test]
+fn a_fork_found_empty_after_the_lift_stops_the_robot_there_under_its_alarm() {
+    let spec = rack(false);
+    let mut robot = forked(&spec, false, FORK, 2_000);
+
+    let (result, faulted) = robot.run(&fork_step(&spec, TransferDirection::Receive));
+
+    let failure = result.unwrap_err();
+    assert_eq!(failure.cause, Some(HandshakeCause::LoadMismatch));
+    assert!(robot.load_mismatch, "the alarm is raised");
+    assert!(!faulted, "no link-loss emergency");
+    assert_eq!(robot.lift_orders, [UNDER, OVER]);
+    assert_eq!(robot.legs, [drawn_dock().into.leg], "no backing out");
+}
+
+#[test]
+fn a_robot_with_no_payload_sensor_at_all_trusts_the_upstream() {
+    // The upstream says a payload is there and it is not: nothing on the robot can
+    // tell, so the work ends as done.
+    let spec = rack(false);
+    let mut robot = forked(&spec, false, FORK, 2_000);
+    robot.senses_load = false;
+
+    let (result, _) = robot.run(&fork_step(&spec, TransferDirection::Receive));
+
+    assert_eq!(result, Ok(()));
+    assert!(!robot.loaded);
+    assert!(!robot.load_mismatch);
+}
+
+#[test]
+fn a_payload_sensor_that_cannot_tell_fails_the_work_before_the_robot_moves() {
+    let spec = rack(true);
+    let mut robot = forked(&spec, false, FORK, 2_000);
+    robot.scans = true;
+    robot.sensors_silent = true;
+
+    let (result, _) = robot.run(&fork_step(&spec, TransferDirection::Receive));
+
+    let failure = result.unwrap_err();
+    assert_eq!(failure.cause, Some(HandshakeCause::RobotAction));
+    assert!(robot.paths.is_empty(), "never drove");
+    assert!(
+        robot.stages.iter().all(Option::is_none),
+        "never in a stage of work: {:?}",
+        robot.stages
+    );
+    assert!(
+        robot.ended_ms >= SENSE_WAIT_MS,
+        "waited for a reading: {} ms",
+        robot.ended_ms
+    );
 }

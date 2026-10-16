@@ -24,7 +24,7 @@ use probe_runtime::teleop::AttachmentAction;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use uuid::Uuid;
 
-use super::{CYCLE_MS, DockingModel, PortWork, Sensed};
+use super::{CYCLE_MS, DockingModel, Layer, PortWork, Sensed};
 use crate::layout_store::Dock;
 use probe_fleet_interface::equipment::dock_refusal::{CANNOT_DRIVE_ENTRY, TRANSFER_SIDE_AWAY};
 
@@ -154,6 +154,16 @@ struct SimRobot {
     lift_short: bool,
     /// The cycle the handshake ended on stopped the path in progress.
     cancelled_at_end: bool,
+    /// The robot has a payload sensor looking from the entry node.
+    scans: bool,
+    /// The robot has a payload sensor at the fork's root.
+    seats: bool,
+    /// Its payload sensors cannot tell.
+    sensors_silent: bool,
+    /// The transfer device has a load sensor of its own.
+    senses_load: bool,
+    /// The work reported a load otherwise than the transfer.
+    load_mismatch: bool,
 }
 
 /// A lift moving a fixed step a cycle toward its target, in mm.
@@ -226,6 +236,20 @@ impl SimRobot {
             lift_orders: Vec::new(),
             lift_short: false,
             cancelled_at_end: false,
+            scans: false,
+            seats: false,
+            sensors_silent: false,
+            senses_load: true,
+            load_mismatch: false,
+        }
+    }
+
+    /// What a payload sensor reads of the port, if the robot has one there.
+    fn layer(&self, fitted: bool) -> Layer {
+        match (fitted, self.sensors_silent) {
+            (false, _) => Layer::Unfitted,
+            (true, true) => Layer::Unread,
+            (true, false) => Layer::Reads(self.material.load(Ordering::Acquire)),
         }
     }
 
@@ -268,7 +292,7 @@ impl SimRobot {
                     reads: self.reads,
                     refused: false,
                 },
-                own_load: Some(self.loaded),
+                own_load: self.senses_load.then_some(self.loaded),
                 pose: self.pose,
                 duty: self.duty,
                 completed: &self.completed,
@@ -277,6 +301,8 @@ impl SimRobot {
                 lift_mm: self.lift.map(|lift| lift.mm),
                 charge_contactor: Some(self.charge_closed),
                 stops_charge: self.stops_charge,
+                before_entry: self.layer(self.scans),
+                before_lift: self.layer(self.seats),
             };
             let commands = work.cycle(&sensed);
             if self.on_dock.last() != Some(&work.on_dock()) {
@@ -289,6 +315,7 @@ impl SimRobot {
             self.dropped.clear();
             *faulted |= commands.transfer_fault;
             self.lift_short |= commands.lift_short;
+            self.load_mismatch |= commands.load_mismatch;
             self.charge_closed = commands.charger.close;
             self.held = commands.charger.hold;
             self.work_held = commands.fork.hold;
@@ -613,6 +640,8 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             lift_mm: None,
             charge_contactor: None,
             stops_charge: None,
+            before_entry: Layer::Unfitted,
+            before_lift: Layer::Unfitted,
         });
         assert_eq!(
             work.drive.unwrap().progress,
@@ -734,7 +763,8 @@ mod fork;
 
 impl SimLift {
     /// One cycle of the lift; returns its mode. A transfer move that ends moves the
-    /// payload: onto the robot when it went up, off it when it went down.
+    /// payload: onto the robot when it went up under one, off it when it went down
+    /// carrying one.
     fn advance(&mut self, loaded: &mut bool, material: &AtomicBool) -> RuntimeMode {
         let goal = self.stalls_at.map_or(self.target, |stall| {
             if (self.mm..=self.target).contains(&stall) || (self.target..=self.mm).contains(&stall)
@@ -748,10 +778,14 @@ impl SimLift {
         self.mm += (goal - self.mm).clamp(-self.rate_mm, self.rate_mm);
         if self.transfer && self.mm == self.target {
             self.transfer = false;
-            if self.mm != before {
-                *loaded = self.mm > before;
+            let up = self.mm > before;
+            if up && material.load(Ordering::Acquire) {
+                *loaded = true;
+                material.store(false, Ordering::Release);
+            } else if self.mm < before && *loaded {
+                *loaded = false;
+                material.store(true, Ordering::Release);
             }
-            material.store(!*loaded, Ordering::Release);
         }
         if self.mm != goal {
             RuntimeMode::Active

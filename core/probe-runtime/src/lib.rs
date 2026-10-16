@@ -41,6 +41,7 @@ pub mod fieldbus;
 pub mod host_clock;
 pub mod joystick_thread;
 pub mod maintenance;
+pub mod payload_sensor;
 pub mod pio_binding;
 pub mod process;
 pub mod realtime;
@@ -74,6 +75,7 @@ pub use joystick_thread::{
     SharedJoystickState, joystick_channel,
 };
 pub use maintenance::{MaintenanceConfig, MaintenanceHandle};
+pub use payload_sensor::PayloadReading;
 pub use process::{DeviceBoot, RobotProcess, RobotProcessConfig};
 pub use recording::{RecordingConfig, RecordingHandle};
 pub use safety_thread::{BootVerdict, DataStore, PowerRail};

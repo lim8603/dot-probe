@@ -40,6 +40,16 @@ id = "pio"
 type = "virtual_pio"
 scenario = "normal"
 
+# It checks a rack that trades no signals with its own payload sensors (ADR-085):
+# from the entry node before it drives in, and at the fork's root before it lifts.
+[[devices]]
+id = "payload_scan"
+type = "virtual_payload_scan"
+
+[[devices]]
+id = "fork_seat"
+type = "virtual_fork_seat"
+
 # A fork needs to sense the payload on it: a transfer ends on the robot's own sensor.
 [attachment]
 id = "fork-1"

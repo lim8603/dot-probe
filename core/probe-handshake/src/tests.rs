@@ -73,7 +73,7 @@ fn receive_plan(retries: u8) -> Plan {
     use StepAction::{Dock, Transfer, TransferDone, Undock};
     let held = U_REQ | MAT;
     Plan {
-        peer: peer(),
+        peer: Some(peer()),
         active_low: false,
         direction: Some(Direction::Receive),
         roles: roles(),
@@ -105,7 +105,7 @@ fn receive_plan(retries: u8) -> Plan {
 fn deliver_plan() -> Plan {
     use StepAction::{Dock, Transfer, TransferDone, Undock};
     Plan {
-        peer: peer(),
+        peer: Some(peer()),
         active_low: false,
         direction: Some(Direction::Deliver),
         roles: roles(),
@@ -1096,21 +1096,22 @@ fn no_payload_found_before_the_lift_backs_out_and_is_not_retried() {
     assert!(!events.iter().any(|e| matches!(e, Event::TransferFault(_))));
 }
 
-/// A place found taken before the robot drives in fails the docking the same
-/// way: back to the entry node, no retry.
+/// A place found taken before the robot drives in fails the docking where the
+/// robot stands, at the entry node: nothing to drive back out of, no retry.
 #[test]
-fn a_place_found_taken_before_driving_in_backs_out_and_is_not_retried() {
+fn a_place_found_taken_before_driving_in_stays_at_the_entry_node_and_is_not_retried() {
     let (mut ex, mut input, out, mut events) = dock_started(receive_plan(1));
+    let docking = out.drive.unwrap();
     input.now_ms += TICK_MS;
     input.drive = Some(report(
         out.drive,
         Progress::Failed(ActionFailure::PlaceOccupied),
     ));
-    let leaving = ex.step(&input, &mut events);
-    assert_eq!(leaving.drive.unwrap().kind, DriveTo::EntryNode);
+    let staying = ex.step(&input, &mut events);
+    assert_eq!(staying.drive, Some(docking), "no drive back out");
     input.now_ms += TICK_MS;
-    input.drive = Some(report(leaving.drive, Progress::Done));
-    ex.step(&input, &mut events);
+    let down = ex.step(&input, &mut events);
+    assert_eq!(down.lines, 0, "at the entry node, so down at once");
     input.now_ms += TICK_MS;
     input.pio = Some(equipment(MAT));
     ex.step(&input, &mut events);
@@ -1288,7 +1289,7 @@ fn the_seeded_standard_protocols_become_the_plans_the_executor_runs() {
         );
     }
     let infrared = Plan::from_protocol(&pinned(transfer, "IR"), None, Some(Direction::Receive), 0);
-    assert_eq!(infrared.unwrap().peer, PioPeer::ir());
+    assert_eq!(infrared.unwrap().peer, Some(PioPeer::ir()));
 }
 
 #[test]
@@ -1746,3 +1747,4 @@ fn simulated_equipment_catches_up_with_a_robot_that_passed_a_step_unseen() {
 }
 
 mod charge;
+mod signal_less;

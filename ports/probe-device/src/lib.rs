@@ -31,6 +31,7 @@ pub mod indicator;
 pub mod iomap;
 pub mod joystick;
 pub mod operating_switch;
+pub mod payload_sensor;
 pub mod pio;
 pub mod position_feedback;
 pub mod power_state;
@@ -69,6 +70,7 @@ pub use joystick::{
     StubJoystick, StubJoystickNone, button,
 };
 pub use operating_switch::{OperatingSwitchPort, StubOperatingSwitch, SwitchPosition};
+pub use payload_sensor::{PayloadSensorPort, StubPayloadSensor};
 pub use pio::{
     PioAddress, PioCapability, PioCommandError, PioCommands, PioLink, PioMedium, PioPeer, PioPort,
     PioSample, StubPio,
