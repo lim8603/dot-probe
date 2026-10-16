@@ -185,10 +185,19 @@ later picks this solution at its handover, because the install carries this
 host's name. The script prints an order per cell, a pick at its transfer port and
 a drop at its load port.
 
+A live solution is never drawn again, so a database seeded before the layout
+changed keeps the old one. `-Redraw` draws it again: a draft copy named
+`dev-robot-cells` takes the seed's layout and is promoted, which stops the live
+one and retires it. Restart the stack afterwards, as for a first promotion.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw
+```
+
 `deploy/drills/robot_sim_orders.py` runs the whole round on top of the seed: it
 restarts the stack, orders a pick and a drop per cell, and checks that both
-orders complete with each payload at its drop port and each robot at its own
-cell's drop port — or, with `--equipment error:4`, that both fail at the pick with
+orders complete with each payload at its drop port and each robot backed out of
+its own cell's drop dock to the dock's entry node, the cell's start node — or, with `--equipment error:4`, that both fail at the pick with
 the payload still at the pick port.
 
 ```powershell

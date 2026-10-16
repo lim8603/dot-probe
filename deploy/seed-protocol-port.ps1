@@ -26,8 +26,15 @@
 # Every step finds what an earlier run made before making it, so running again
 # changes nothing. The demo solution is left alone.
 #
+# A live solution is never drawn again, so one an older seed promoted keeps the
+# layout it was promoted with. -Redraw draws it again the way a site would: a
+# draft copy under the same name takes this seed's layout and is promoted, which
+# stops the live one and retires it. A run that failed part way finds that draft
+# and goes on from it.
+#
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext
+#   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw
 #
 # Starting the solution hands the fleet its world (the ports and their protocol
 # bodies) and its roster (the robots with their PIO modules). A robot server takes
@@ -43,6 +50,7 @@ param(
     [string]$User = "developer",
     [string]$Password = "developer",
     [switch]$Plaintext,                       # the stack runs with -Plaintext (fleet gRPC over http)
+    [switch]$Redraw,                          # promote this seed's layout over a live dev-robot-cells
     [ValidateSet("RF", "IR")] [string]$Medium = "RF"
 )
 
@@ -254,7 +262,22 @@ function LiveOwner($exceptId) {
         Select-Object -First 1
 }
 
-$sol = Find "/solutions" "name" $solName
+# The solution under this seed's name that is still in use, a retired one never:
+# the draft a redraw left before the live one it replaces.
+function SeedSolution {
+    $q = "page=0&page_size=100&filter[name]=" + [Uri]::EscapeDataString($solName)
+    $named = @((Api GET "/solutions?$q").items) | Where-Object { $_.name -eq $solName -and $_.lifecycle -ne "retired" }
+    $draft = $named | Where-Object { $_.lifecycle -eq "draft" } | Select-Object -First 1
+    if ($draft) { return $draft }
+    return $named | Select-Object -First 1
+}
+
+$sol = SeedSolution
+if ($sol -and $sol.lifecycle -eq "live" -and $Redraw) {
+    # The copy runs on no fleet of its own: its promotion takes the live one's.
+    Info "copying live $solName into a draft to draw it again"
+    $sol = Api POST "/solutions/$($sol.id)/clone" @{ name = $solName }
+}
 if (-not $sol) {
     $body = @{ name = $solName; map_id = $map.id }
     $owner = LiveOwner $null

@@ -7,7 +7,8 @@ that takes it. The drill orders a pick and a drop per cell and waits for both
 orders to end:
 
   --equipment normal   both orders complete, each payload at its cell's drop port,
-                       and each robot stands at the drop port of its own cell
+                       and each robot stands where it backed out of its own
+                       cell's drop dock
   --equipment error:4  every port's equipment raises its error at step 4, so both
                        orders fail at their pick with the payload never having
                        left the pick port
@@ -38,10 +39,12 @@ SCRATCH = REPO / "storages" / "robot-sim-drill"
 FLEET = "127.0.0.1:21061"
 
 # The seed's cells: the pick port, the drop port, and the robot whose start is in
-# that cell with where it stands once it has dropped.
+# that cell with where it stands once it has dropped. A robot backs out of a dock
+# to its entry node when the transfer ends, and the drop dock's entry node is the
+# cell's start node. See ADR-094.
 CELLS = [
-    {"pick": "pl-1-A1", "drop": "pl-2-A1", "robot": "CONDUIT-01", "drop_at": (10.0, 30.0)},
-    {"pick": "pl-3-A1", "drop": "pl-4-A1", "robot": "CONDUIT-02", "drop_at": (10.0, 10.0)},
+    {"pick": "pl-1-A1", "drop": "pl-2-A1", "robot": "CONDUIT-01", "done_at": (14.0, 30.0)},
+    {"pick": "pl-3-A1", "drop": "pl-4-A1", "robot": "CONDUIT-02", "done_at": (14.0, 10.0)},
 ]
 
 
@@ -157,13 +160,14 @@ def main() -> int:
             if not robot:
                 failures.append(f"{cell['robot']}: not in the fleet's last frame")
             else:
-                x, y = cell["drop_at"]
+                x, y = cell["done_at"]
                 if abs(robot["x"] - x) > 0.5 or abs(robot["y"] - y) > 0.5:
                     failures.append(
-                        f"{cell['robot']} should stand at its cell's drop port {cell['drop_at']}, "
+                        f"{cell['robot']} should stand at its drop dock's entry node {cell['done_at']}, "
                         f"stands at ({robot['x']:.2f}, {robot['y']:.2f})")
                 else:
-                    print(f"{cell['robot']} stands at its drop port ({robot['x']:.2f}, {robot['y']:.2f})")
+                    print(f"{cell['robot']} stands at its drop dock's entry node "
+                          f"({robot['x']:.2f}, {robot['y']:.2f})")
 
     if not args.keep:
         stack("-Stop")
