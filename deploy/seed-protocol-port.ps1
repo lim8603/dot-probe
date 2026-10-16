@@ -19,6 +19,11 @@
 #
 #     The two start nodes are linked, so the background is one network.
 #
+#   - a two-level rack that trades no signals (the standard signal-less protocol,
+#     medium NONE), its dock N8 (14, 31.5) off cell 1's start node: ports pl-5-A1
+#     (300 mm) and pl-5-A1-L2 (1300 mm). Only a fork works it, so it is the first
+#     robot's when the stack runs with -Fork, and no conveyor robot is sent there.
+#
 #   - solution dev-robot-cells on that background with that install and those
 #     robots, promoted to live. It takes the fleet install over from the live
 #     solution on the same background, which it stops first.
@@ -67,9 +72,7 @@ $solName = "dev-robot-cells"
 $robotSerials = @("CONDUIT-01", "CONDUIT-02")
 # A cell per robot: where it starts, the port it picks at and the one it drops at.
 # Each port's node is a dock off the start node (ADR-094): marked dock and
-# no-rotation, driven into forwards and backed out of, both links precise. The
-# port's pose (0.4 m on, facing back) is the retired docking goal robots use
-# until they read the dock from the layout.
+# no-rotation, driven into forwards and backed out of, both links precise.
 $cells = @(
     @{ Start = @{ id = "N1"; x = 14; y = 30 }
        Pick  = @{ node = "N2"; x = 18; y = 30; placement = "pl-1"; unit = "$name-conveyor" }
@@ -78,6 +81,10 @@ $cells = @(
        Pick  = @{ node = "N6"; x = 18; y = 10; placement = "pl-3"; unit = "$name-conveyor-2" }
        Drop  = @{ node = "N7"; x = 10; y = 10; placement = "pl-4"; unit = "$name-conveyor-in-2" } }
 )
+# The rack's dock, north of cell 1's start node, and its two surfaces 0.4 m past
+# the contact node at the demo world's rack heights.
+$rack = @{ node = "N8"; x = 14; y = 31.5; from = "N1"; placement = "pl-5"; unit = "$name-rack"
+           offsets = [ordered]@{ "A1" = @{ x = 400; y = 0; z = 300 }; "A1-L2" = @{ x = 400; y = 0; z = 1300 } } }
 
 function Info($m) { Write-Host "[seed] $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "[seed] $m" -ForegroundColor Green }
@@ -216,12 +223,12 @@ function StandardProtocol([string]$template) {
 # Gives each port $offsets names the contact offset it lacks: the promotion gate
 # refuses a dock port nobody measured. The update replaces the whole unit, so
 # everything else on it, the ports' own values included, goes back as it was.
-function MeasurePorts($unit, [hashtable]$offsets) {
-    $missing = @($unit.ports | Where-Object { $offsets.ContainsKey($_.id) -and -not $_.contact_offset })
+function MeasurePorts($unit, [Collections.IDictionary]$offsets) {
+    $missing = @($unit.ports | Where-Object { $offsets.Contains($_.id) -and -not $_.contact_offset })
     if (-not $missing.Count) { return $unit }
     Info "measuring $($unit.name) port(s) $(($missing | ForEach-Object { $_.id }) -join ', ') from the contact node"
     $ports = foreach ($p in @($unit.ports)) {
-        if ($offsets.ContainsKey($p.id) -and -not $p.contact_offset) {
+        if ($offsets.Contains($p.id) -and -not $p.contact_offset) {
             $p | Add-Member -NotePropertyName contact_offset -NotePropertyValue $offsets[$p.id] -Force
         }
         $p
@@ -252,6 +259,24 @@ foreach ($end in @($cells | ForEach-Object { $_.Pick; $_.Drop })) {
     $units[$end.placement] = $unit
     Ok "conveyor $($end.unit) ($($unit.id)), port A1 runs $($protocol.name)"
 }
+
+# --- 3b) the rack, two levels at one dock ---------------------------------------------
+# No standard type is a rack, so the seed keeps its own.
+$signalLess = (Api GET "/protocols?page=0&page_size=100&filter[is_system]=true&filter[medium]=NONE").items |
+    Select-Object -First 1
+if (-not $signalLess) { Die "no standard signal-less protocol - the seed migrations did not run" }
+$rackType = Ensure "/equipment-types" "name" $rack.unit @{
+    name = $rack.unit; kind = "Rack"
+    ports = @{ rows = 1; cols = 1; levels = 2; cells = @(
+        @{ id = "A1"; row = 0; col = 0; level = 0 },
+        @{ id = "A1-L2"; row = 0; col = 0; level = 1 }) }
+}
+$rackPorts = foreach ($id in $rack.offsets.Keys) {
+    @{ id = $id; direct_comm = @{ protocol_id = $signalLess.id }; contact_offset = $rack.offsets[$id] }
+}
+$unit = Ensure "/equipments" "name" $rack.unit @{ name = $rack.unit; type_id = $rackType.id; ports = @($rackPorts) }
+$units[$rack.placement] = MeasurePorts $unit $rack.offsets
+Ok "rack $($rack.unit) ($($unit.id)), ports A1 and A1-L2 run $($signalLess.name)"
 
 # --- 4) the background ------------------------------------------------------------------
 $map = Ensure "/maps" "name" "$name-map" @{ name = "$name-map" }
@@ -331,6 +356,17 @@ if ($sol.lifecycle -ne "live") {
         @{ id = "L-N1-N3"; from = "N1"; to = "N3" },
         @{ id = "L-N3-N1"; from = "N3"; to = "N1" }
     )
+    # The rack's dock, the same shape as a conveyor's, with a port per level; the
+    # rack stands 0.8 m past the contact node.
+    $nodes += @{ id = $rack.node; position = @{ x = $rack.x; y = $rack.y; theta = 0 }; constraints = @("dock", "no-rotation") }
+    $links += @(
+        @{ id = "L-$($rack.from)-$($rack.node)"; from = $rack.from; to = $rack.node; drive = @{ precise = $true } },
+        @{ id = "L-$($rack.node)-$($rack.from)"; from = $rack.node; to = $rack.from; drive = @{ orientation = [Math]::PI; precise = $true } }
+    )
+    foreach ($id in $rack.offsets.Keys) {
+        $ports += @{ id = "$($rack.placement)-$id"; equip_id = $rack.placement; equipment_port_id = $id; node_id = $rack.node }
+    }
+    $equipments += @{ id = $rack.placement; equipment_id = $units[$rack.placement].id; pose = @{ x = $rack.x; y = $rack.y + 0.8; theta = 0 } }
     Api PUT "/solutions/$($sol.id)/overlay" @{ data = @{
         zones = @(@{ id = "z1"; name = "work-area"; taxonomy = "work"; polygon = @(@(6, 6), @(22, 6), @(22, 34), @(6, 34)) })
         nodes = $nodes
@@ -384,4 +420,6 @@ foreach ($cell in $cells) {
         '"steps":[{"kind":"STEP_PICK","target":"' + $from + '"},{"kind":"STEP_DROP","target":"' + $to + '"}]}'
     Write-Host "  grpcurl $tls -import-path proto -proto order.proto -d '$order' 127.0.0.1:21061 probe.order.OrderService/SubmitOrder"
 }
+Write-Host "With -Fork, the first robot's order picks at the rack's lower level and drops at its upper one"
+Write-Host "(deploy/drills/robot_sim_orders.py --fork)."
 Write-Host "Watch storages/local-stack/fleet.log and robot-sim.log."

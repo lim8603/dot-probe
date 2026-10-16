@@ -12,6 +12,10 @@ orders to end:
   --equipment error:4  every port's equipment raises its error at step 4, so both
                        orders fail at their pick with the payload never having
                        left the pick port
+  --fork               the first robot is the fork model and works the rack that
+                       trades no signals instead of its conveyors: a pick at the
+                       lower level and a drop at the upper one, then it stands
+                       at the rack dock's entry node
 
 Needs the Docker data tier, `grpcurl` on PATH, and the seed applied once:
 
@@ -23,6 +27,7 @@ end unless `--keep`. Exit 0 = every expectation held.
 
   python deploy/drills/robot_sim_orders.py --equipment normal
   python deploy/drills/robot_sim_orders.py --equipment error:4
+  python deploy/drills/robot_sim_orders.py --fork
 """
 
 import argparse
@@ -46,6 +51,9 @@ CELLS = [
     {"pick": "pl-1-A1", "drop": "pl-2-A1", "robot": "CONDUIT-01", "done_at": (14.0, 30.0)},
     {"pick": "pl-3-A1", "drop": "pl-4-A1", "robot": "CONDUIT-02", "done_at": (14.0, 10.0)},
 ]
+# The first robot's work with -Fork: the rack's two levels share one dock, whose
+# entry node is cell 1's start node.
+RACK = {"pick": "pl-5-A1", "drop": "pl-5-A1-L2", "robot": "CONDUIT-01", "done_at": (14.0, 30.0)}
 
 
 def stack(*flags: str) -> None:
@@ -103,19 +111,26 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--equipment", default="normal", help="normal or error:N (default normal)")
     parser.add_argument("--keep", action="store_true", help="leave the stack up at the end")
+    parser.add_argument("--fork", action="store_true", help="the first robot works the rack as a fork")
     args = parser.parse_args()
     failing = args.equipment != "normal"
+    if failing and args.fork:
+        # The equipment scenario drives the PIO module, and the rack has none.
+        sys.exit("--fork runs with --equipment normal only")
 
-    print(f"stack: -Conduit -Plaintext -NoPatrol, equipment {args.equipment}")
-    stack("-Stop")
     flags = ["-Conduit", "-Plaintext", "-NoPatrol"]
     if failing:
         flags += ["-RobotEquipment", args.equipment]
+    if args.fork:
+        flags.append("-Fork")
+    print(f"stack: {' '.join(flags)}")
+    stack("-Stop")
     stack(*flags)
     wait("both robots took the fleet's handover", lambda: handovers() >= 2, 120)
 
+    cells = [RACK, CELLS[1]] if args.fork else CELLS
     orders = []
-    for cell in CELLS:
+    for cell in cells:
         answer = grpc("SubmitOrder", {
             "order_source": "MES",
             "envelope": {"message_id": str(uuid.uuid4())},

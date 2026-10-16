@@ -176,6 +176,12 @@ protocol):
 | 1 | `N1` (14, 30) | `pl-1-A1` (`N2` 18, 30) | `pl-2-A1` (`N5` 10, 30) |
 | 2 | `N3` (14, 10) | `pl-3-A1` (`N6` 18, 10) | `pl-4-A1` (`N7` 10, 10) |
 
+Beside cell 1 stands a two-level rack that trades no signals (the standard
+signal-less protocol, medium `NONE`): its dock `N8` (14, 31.5) off `N1`, the
+lower port `pl-5-A1` at 300 mm and the upper `pl-5-A1-L2` at 1300 mm, as on the
+demo world's racks. Only a fork works it, so it is the first robot's when the
+stack runs with `-Fork`.
+
 Solution `dev-robot-cells` on that background is promoted and started; it takes
 the fleet install over from the live solution on the same background, which the
 script stops first (an order left under way there keeps it stopping — cancel it
@@ -200,9 +206,14 @@ orders complete with each payload at its drop port and each robot backed out of
 its own cell's drop dock to the dock's entry node, the cell's start node — or, with `--equipment error:4`, that both fail at the pick with
 the payload still at the pick port.
 
+With `--fork` the stack runs with `-Fork` and the first robot picks at the
+rack's lower level and drops at its upper one, then stands at the rack dock's
+entry node; the second keeps its cell.
+
 ```powershell
 python deploy/drills/robot_sim_orders.py --equipment normal
 python deploy/drills/robot_sim_orders.py --equipment error:4
+python deploy/drills/robot_sim_orders.py --fork
 ```
 
 `-NoPatrol` keeps `DEMO_PATROL` off the robots, and `-RobotEquipment` picks
