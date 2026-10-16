@@ -453,6 +453,89 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     delete_org(app, &org).await;
 }
 
+/// A clone copies the body it checked. An edit that lands between the check and
+/// the copy cannot carry signals into a protocol over `NONE`: the test holds the
+/// table so the clone has read and checked the source and waits to insert, gives
+/// the source signals and lets the clone go on.
+#[tokio::test]
+async fn a_clone_copies_the_body_it_checked() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let org = create_org(app).await;
+    let quiet = json!({
+        "signals": { "robot_to_equipment": [], "equipment_to_robot": [] },
+        "stages": [{ "name": "wait", "expect": [], "output": [], "timeout_s": 30 }]
+    });
+    let (status, source) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&name("quiet"), &org, &quiet)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {source}");
+    let source_id: Uuid = source["id"].as_str().unwrap().parse().unwrap();
+
+    // SHARE lets the clone read the source but not insert its copy.
+    let mut hold = fx.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE protocols IN SHARE MODE")
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let clone_uri = format!("/api/v1/protocols/{source_id}/clone");
+    let cloning = send(
+        app,
+        "POST",
+        &clone_uri,
+        Some(json!({ "name": name("quiet-none"), "organization_id": org, "medium": "NONE" })),
+        None,
+    );
+    let edit_while_it_waits = async {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity
+                  WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO protocols%'",
+            )
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+            if waiting > 0 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the clone never waited to insert"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        sqlx::query("UPDATE protocols SET body = $2 WHERE id = $1")
+            .bind(source_id)
+            .bind(sqlx::types::Json(custom_body()))
+            .execute(&mut *hold)
+            .await
+            .unwrap();
+        hold.commit().await.unwrap();
+    };
+    let ((status, cloned), ()) = tokio::join!(cloning, edit_while_it_waits);
+    assert_eq!(status, StatusCode::CREATED, "body = {cloned}");
+    assert_eq!(cloned["medium"], "NONE");
+    assert_eq!(
+        cloned["body"]["signals"], quiet["signals"],
+        "the clone took the edit made after its check: {cloned}"
+    );
+
+    for id in [cloned["id"].as_str().unwrap(), &source_id.to_string()] {
+        let (status, body) = send(app, "DELETE", &format!("/api/v1/protocols/{id}"), None, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
+    }
+    delete_org(app, &org).await;
+}
+
 /// An authored protocol: body validation refusals, one name per owner, and an
 /// unpinned edit that lands in place (version stays 1).
 #[tokio::test]

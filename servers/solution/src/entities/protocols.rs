@@ -866,17 +866,21 @@ async fn clone(
     let medium = body.medium.unwrap_or(source.medium);
     validate_medium_fits(&medium, &source.body)?;
     let mut tx = state.pool.begin().await?;
+    // The copy is the row that was checked: reading the source again here would
+    // copy an edit that landed after the check, past the medium's rule.
     let new_id: Uuid = sqlx::query_scalar(
         "INSERT INTO protocols
             (name, organization_id, medium, template, direction, active_low, body)
-         SELECT $2, $3, $4, template, direction, active_low, body
-         FROM protocols WHERE id = $1
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING id",
     )
-    .bind(id)
     .bind(body.name.trim())
     .bind(body.organization_id)
     .bind(&medium)
+    .bind(&source.template)
+    .bind(&source.direction)
+    .bind(source.active_low)
+    .bind(sqlx::types::Json(&source.body))
     .fetch_one(&mut *tx)
     .await?;
     snapshot(&mut tx, new_id, 1, user.user_id, None).await?;
