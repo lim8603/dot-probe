@@ -7,7 +7,7 @@
 | 역할 | Robot-side Real-time Developer |
 | 담당 영역 | 로봇 실행 코드 — `servers/robot` · `core/probe-runtime` · `core/probe-robot` · 로봇 쪽 장치 · 드라이버 코드 · RT PC 설정 · 측정 스크립트 · `docs/hardwares/` · ADR-078 |
 | LLM 매핑 | 세션별 Human이 선택 |
-| 실행 위치 | worktree `D:\GitHub\lim8603\dot-probe-rt` · 브랜치 `pulse/*` · RT PC 는 SSH 로만(측정 대상 PC 위에서 에이전트 · 편집기 · 빌드를 돌리지 않는다) |
+| 실행 위치 | worktree `D:\GitHub\lim8603\dot-probe-rt` · 브랜치 `pulse/*` · RT PC 는 SSH 로만(PC 위에서 에이전트 · 편집기를 켜지 않는다 · **측정 중에는 빌드 · 게이트를 돌리지 않는다** — 측정 중이 아니면 리눅스 검증은 WSL 보다 RT PC 가 먼저: 작업 사본 `~/src/dot-probe` · 산출물 `/data/build/target` 은 메인 게이트(`/data/build/gate` · `gate-target`)와 따로라 메인과 무관하게 돌린다 · 시작 전 `pgrep -x cargo` · `docker ps` 로 메인 게이트가 돌고 있지 않은지 · 끝나면 쉬는지 확인 · `dev_environment_guide.md` §3-3 · `rt_target_pc_guide.md` §7-1) |
 | 신설 | #243 (2026-10-03, Master 「RT 리눅스쪽은 멤버 한명을 늘려서 pulse … 로봇 실행 코드만 관여」 → 경계 두 가지 「권고대로」) |
 
 ## 행동 계약
