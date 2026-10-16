@@ -164,6 +164,9 @@ export default function EquipmentPortsField({
               <CardValue>{offsetMixed ? t('cellArray.multipleValues') : (selected.contact_offset?.[axis] ?? '—')}</CardValue>
             </CardRow>
           ))}
+          <CardRow label={t('port.sensesPayload')}>
+            <CardValue>{t(selected.senses_payload ? 'port.sensesPayloadOn' : 'port.sensesPayloadOff')}</CardValue>
+          </CardRow>
           <CardRow label={t('equipments.instances.ports.use')}>
             <CardValue>{t(selected.enabled !== false ? 'port.useOn' : 'port.useOff')}</CardValue>
           </CardRow>
@@ -216,6 +219,18 @@ export default function EquipmentPortsField({
               mixed={offsetMixed}
               onChange={(next) => patch({ contact_offset: next })}
               disabled={!editable}
+            />
+            <FormControlLabel
+              sx={{ mr: 0 }}
+              control={
+                <Switch
+                  checked={selected.senses_payload === true}
+                  disabled={!editable}
+                  onChange={(e) => patch({ senses_payload: e.target.checked })}
+                  slotProps={{ input: { role: 'switch', 'aria-label': t('port.sensesPayload') } }}
+                />
+              }
+              label={t('port.sensesPayload')}
             />
           </Stack>
 

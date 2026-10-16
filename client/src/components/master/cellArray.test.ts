@@ -78,6 +78,26 @@ describe('cellArray', () => {
     expect(json.cells[1]).toEqual({ id: 'A2', row: 0, col: 1, level: 0, enabled: true });
   });
 
+  it('carries payload sensing through read, resize and save, and sends it only when set', () => {
+    const read = parseCellArray({
+      rows: 1,
+      cols: 2,
+      levels: 1,
+      cells: [
+        { id: 'A1', row: 0, col: 0, level: 0, senses_payload: true },
+        { id: 'A2', row: 0, col: 1, level: 0, senses_payload: 'yes' },
+      ],
+    });
+    expect(read.cells[0].senses_payload).toBe(true);
+    expect(read.cells[1].senses_payload, 'only a true boolean senses').toBe(false);
+    const grown = resizeCellArray(read, 1, 3, 1);
+    expect(grown.cells[0].senses_payload).toBe(true);
+    const json = serializeCellArray(grown);
+    expect(json.cells[0]).toMatchObject({ id: 'A1', senses_payload: true });
+    expect(json.cells[1]).not.toHaveProperty('senses_payload');
+    expect(json.cells[2]).not.toHaveProperty('senses_payload');
+  });
+
   // Port cells declare direction and offset, which registration copies to the instance's ports.
   it('carries a port cell direction and offset through read, resize and save', () => {
     const read = parseCellArray({

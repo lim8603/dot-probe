@@ -27,10 +27,12 @@ export interface Cell {
   direction?: PortDirection | null;
   /** Port position in mm from its contact node (ADR-094); port cells only. */
   contact_offset?: ContactOffset | null;
+  /** Whether the equipment senses a payload at this port (ADR-085); port cells only. */
+  senses_payload?: boolean;
 }
 
 /** Port values a cell carries; the same set `updateCell` may change. */
-export type CellPortValues = Pick<Cell, 'label' | 'enabled' | 'direction' | 'contact_offset'>;
+export type CellPortValues = Pick<Cell, 'label' | 'enabled' | 'direction' | 'contact_offset' | 'senses_payload'>;
 
 /** `grid` = rows x columns x levels, `list` = one by one. */
 export type CellMode = 'grid' | 'list';
@@ -160,6 +162,7 @@ export function parseCellArray(value: unknown): CellArray {
         enabled: c.enabled !== false,
         direction: isPortDirection(c.direction) ? c.direction : null,
         contact_offset: offsetOf(c.contact_offset),
+        senses_payload: c.senses_payload === true,
       });
     }
   }
@@ -178,6 +181,7 @@ function carry(cell: Cell, old: Cell, keepId: boolean): Cell {
     enabled: old.enabled,
     direction: old.direction ?? null,
     contact_offset: old.contact_offset ?? null,
+    senses_payload: old.senses_payload ?? false,
   };
 }
 
@@ -228,7 +232,7 @@ export function setCellMode(prev: CellArray, mode: CellMode): CellArray {
   };
 }
 
-/** Updates one cell's label, enabled flag, direction or offset; key and position stay. */
+/** Updates one cell's label, enabled flag, direction, offset or payload sensing; key and position stay. */
 export function updateCell(arr: CellArray, id: string, patch: Partial<CellPortValues>): CellArray {
   return {
     ...arr,
@@ -266,7 +270,7 @@ export function serializeCellArray(arr: CellArray): CellArrayJson {
     cols: arr.cols,
     levels: arr.levels,
     ...(arr.mode === 'list' ? { mode: 'list' as const } : {}),
-    cells: arr.cells.map(({ id, row, col, level, label, enabled, direction, contact_offset }) => ({
+    cells: arr.cells.map(({ id, row, col, level, label, enabled, direction, contact_offset, senses_payload }) => ({
       id,
       row,
       col,
@@ -275,6 +279,7 @@ export function serializeCellArray(arr: CellArray): CellArrayJson {
       enabled,
       ...(direction ? { direction } : {}),
       ...(contact_offset ? { contact_offset } : {}),
+      ...(senses_payload ? { senses_payload } : {}),
     })),
   };
 }

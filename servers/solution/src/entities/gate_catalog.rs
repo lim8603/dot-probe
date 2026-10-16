@@ -78,6 +78,7 @@ pub const TWO_WAY_LINK_WIDE: &str = "two_way_link_wide";
 pub const TURNING_RADIUS_FITS: &str = "turning_radius_fits";
 pub const LINKS_AVOID_WALLS: &str = "links_avoid_walls";
 pub const RF_PORT_HAS_PROTOCOL: &str = "rf_port_has_protocol";
+pub const SIGNAL_LESS_PORT_EVIDENCE: &str = "signal_less_port_evidence";
 pub const INSTRUCTION_TARGETS_RESOLVE: &str = "instruction_targets_resolve";
 pub const JOB_TEMPLATES_HAVE_STEPS: &str = "job_templates_have_steps";
 pub const PINS_RESOLVE: &str = "pins_resolve";
@@ -174,6 +175,11 @@ pub const CATALOG: &[CheckSpec] = &[
     ),
     spec_of(
         RF_PORT_HAS_PROTOCOL,
+        GateGroup::PortsInstructions,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        SIGNAL_LESS_PORT_EVIDENCE,
         GateGroup::PortsInstructions,
         GateSeverity::Blocking,
     ),

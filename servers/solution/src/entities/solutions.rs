@@ -2200,6 +2200,28 @@ async fn assigned_envelopes(
     .bind(&ids)
     .fetch_all(&state.pool)
     .await?;
+    // The models one of whose assigned units senses payloads, read as the fleet
+    // declares a robot's capabilities: the unit's override, else its model's.
+    let instances: Vec<Uuid> = assignments
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("instances").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|id| id.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+        .collect();
+    let sensing: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT i.model_id
+         FROM robot_instances i
+         JOIN robot_models m ON m.id = i.model_id
+         WHERE i.id = ANY($1) AND COALESCE(i.capabilities_override, m.capabilities) @> $2",
+    )
+    .bind(&instances)
+    .bind(serde_json::json!([
+        probe_fleet_interface::capability::PAYLOAD_PRESENCE_DETECTION
+    ]))
+    .fetch_all(&state.pool)
+    .await?;
     let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
     let mut envelopes = Vec::with_capacity(rows.len());
     let mut models = Vec::with_capacity(rows.len());
@@ -2224,6 +2246,7 @@ async fn assigned_envelopes(
             units: units.get(&id).copied().unwrap_or(0),
             runtime_min: runtime,
             charge_time_min: charge,
+            senses_payload: sensing.contains(&id),
         });
     }
     Ok((envelopes, models))

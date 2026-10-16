@@ -193,11 +193,12 @@ async fn update(
     // type and fits every unit of it. A cell that a layout wires to a node is
     // not cut silently — the save is refused with 409 naming the wiring.
     let mut tx = state.pool.begin().await?;
-    let units: Vec<(Uuid, Value)> =
-        sqlx::query_as("SELECT id, ports FROM equipments WHERE type_id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_all(&mut *tx)
-            .await?;
+    let units: Vec<(Uuid, Value, Value)> = sqlx::query_as(
+        "SELECT id, ports, capabilities FROM equipments WHERE type_id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
     let kept: Vec<String> = equipments::seed_ports(&body.ports)
         .into_iter()
         .map(|p| p.id)
@@ -207,7 +208,7 @@ async fn update(
         .map(|p| p.id)
         .filter(|key| !kept.contains(key))
         .collect();
-    let unit_ids: Vec<Uuid> = units.iter().map(|(unit, _)| *unit).collect();
+    let unit_ids: Vec<Uuid> = units.iter().map(|(unit, ..)| *unit).collect();
     let cut = equipments::contacts_on(&mut tx, &unit_ids, &cut_keys).await?;
     if !cut.is_empty() {
         return Err(equipments::contacts_conflict(&cut));
@@ -235,15 +236,20 @@ async fn update(
     let Some(id) = updated else {
         return Err(stale_or_missing(&mut *tx, SPEC.table, id).await);
     };
-    for (unit, ports) in &units {
+    for (unit, ports, capabilities) in &units {
         let own = equipments::parse_ports(ports);
         let next = equipments::follow_type(&body.ports, &own);
         if next != own {
-            sqlx::query("UPDATE equipments SET ports = $2, updated_at = now() WHERE id = $1")
-                .bind(unit)
-                .bind(equipments::ports_json(&next))
-                .execute(&mut *tx)
-                .await?;
+            // A new cell may bring a sensing port, a cut one take the last away.
+            sqlx::query(
+                "UPDATE equipments SET ports = $2, capabilities = $3, updated_at = now()
+                 WHERE id = $1",
+            )
+            .bind(unit)
+            .bind(equipments::ports_json(&next))
+            .bind(equipments::sensing_follows_ports(capabilities, &next))
+            .execute(&mut *tx)
+            .await?;
         }
     }
     tx.commit().await?;

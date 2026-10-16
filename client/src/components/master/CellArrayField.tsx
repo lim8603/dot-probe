@@ -209,6 +209,18 @@ export default function CellArrayField({
                 onChange={(next) => patchSelected({ contact_offset: next })}
                 disabled={!editable}
               />
+              <FormControlLabel
+                sx={{ mr: 0 }}
+                control={
+                  <Switch
+                    checked={selected.senses_payload === true}
+                    onChange={(e) => patchSelected({ senses_payload: e.target.checked })}
+                    disabled={!editable}
+                    slotProps={{ input: { role: 'switch', 'aria-label': t('port.sensesPayload') } }}
+                  />
+                }
+                label={t('port.sensesPayload')}
+              />
             </Stack>
           )}
         </Stack>

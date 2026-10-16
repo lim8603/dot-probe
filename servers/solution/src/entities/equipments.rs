@@ -98,6 +98,12 @@ pub struct EquipmentPort {
     /// it follows the unit into every layout. Absent = never measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_offset: Option<ContactOffset>,
+    /// Whether the unit senses a payload at this port: what a transfer that
+    /// trades no signals can rest on besides the robot's own sensors (ADR-085).
+    /// The unit's `payload_presence_detection` capability follows from its
+    /// ports. Absent = not sensing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub senses_payload: bool,
     /// How this port talks to a robot (ADR-063): the protocol it runs, plus
     /// per-stage timeout overrides. Absent = physical only, no
     /// direct-communication target.
@@ -197,6 +203,7 @@ pub(crate) fn seed_ports(type_ports: &Value) -> Vec<EquipmentPort> {
                 y: o.y,
                 z: o.z,
             }),
+            senses_payload: cell.senses_payload,
             // The protocol is the unit's to set; a cell declares only a position.
             direct_comm: None,
             comm_id: None,
@@ -223,6 +230,30 @@ pub(crate) fn follow_type(type_ports: &Value, current: &[EquipmentPort]) -> Vec<
             None => seed,
         })
         .collect()
+}
+
+/// The unit's capability list with `payload_presence_detection` following its
+/// ports: there while a port senses the payload, gone when none does. The port
+/// is where the fact is kept, because a transfer rests on the sensor at its own
+/// port; deriving the unit's word from it keeps the two from disagreeing, so a
+/// value sent for this one capability is not kept (ADR-085).
+#[must_use]
+pub(crate) fn sensing_follows_ports(capabilities: &Value, ports: &[EquipmentPort]) -> Value {
+    use probe_fleet_interface::capability::PAYLOAD_PRESENCE_DETECTION;
+    let mut list: Vec<Value> = capabilities
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|c| c.as_str() != Some(PAYLOAD_PRESENCE_DETECTION))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    if ports.iter().any(|p| p.senses_payload) {
+        list.push(Value::from(PAYLOAD_PRESENCE_DETECTION));
+    }
+    Value::Array(list)
 }
 
 /// A list the client sent must name exactly the type's cells — a unit edits
@@ -476,6 +507,8 @@ pub struct UpsertEquipment {
     #[serde(default = "empty_object")]
     pub properties: Value,
     /// Omitted = declares nothing (a complete answer, not a missing one).
+    /// `payload_presence_detection` is not taken from here: the server sets it
+    /// while a port has `senses_payload`.
     #[serde(default = "super::empty_array")]
     pub capabilities: Value,
     /// Owner organization; `null` clears it.
@@ -542,7 +575,9 @@ async fn create_batch(
         super::settings::batch_prefix(&state.pool, super::settings::BATCH_PREFIX_EQUIPMENT).await?;
     let names = body.names.serials(&default_prefix)?;
     let mut tx = state.pool.begin().await?;
-    let ports = ports_json(&seed_ports(&type_ports(&mut tx, body.type_id).await?));
+    let seeded = seed_ports(&type_ports(&mut tx, body.type_id).await?);
+    let capabilities = sensing_follows_ports(&body.capabilities, &seeded);
+    let ports = ports_json(&seeded);
     let taken: Vec<String> =
         sqlx::query_scalar("SELECT name FROM equipments WHERE name = ANY($1) ORDER BY 1")
             .bind(&names)
@@ -562,7 +597,7 @@ async fn create_batch(
             .bind(name)
             .bind(body.type_id)
             .bind(&body.properties)
-            .bind(&body.capabilities)
+            .bind(&capabilities)
             .bind(body.organization_id)
             .bind(&ports)
             .fetch_one(&mut *tx)
@@ -602,7 +637,7 @@ async fn create(
     .bind(&body.name)
     .bind(body.type_id)
     .bind(&body.properties)
-    .bind(&body.capabilities)
+    .bind(sensing_follows_ports(&body.capabilities, &ports))
     .bind(body.organization_id)
     .bind(ports_json(&ports))
     .fetch_one(&mut *tx)
@@ -692,7 +727,7 @@ async fn update(
     .bind(&body.name)
     .bind(body.type_id)
     .bind(&body.properties)
-    .bind(&body.capabilities)
+    .bind(sensing_follows_ports(&body.capabilities, &ports))
     .bind(body.organization_id)
     .bind(expected)
     .bind(ports_json(&ports))

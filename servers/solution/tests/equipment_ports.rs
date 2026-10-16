@@ -238,6 +238,70 @@ async fn a_types_cells_reach_its_units() {
     delete(&fx.app, "equipment-types", &ty).await;
 }
 
+/// Payload sensing is kept per port, and the unit's `payload_presence_detection`
+/// follows it: a cell that senses gives a new unit the capability, a unit whose
+/// ports stop sensing loses it, and a value sent for the capability itself is
+/// not kept.
+#[tokio::test]
+async fn a_units_payload_sensing_follows_its_ports() {
+    let Some(fx) = fixture().await else { return };
+    let mut array = cells(2);
+    array["cells"][1]["senses_payload"] = json!(true);
+    let (status, ty) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(json!({ "name": name("sensing-type"), "kind": "Conveyor", "ports": array })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{ty}");
+    let caps = |unit: &Value| -> Vec<String> {
+        unit["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+
+    let (status, unit) = new_unit(&fx.app, &ty, json!({ "capabilities": ["x-tagged"] })).await;
+    assert_eq!(status, StatusCode::CREATED, "{unit}");
+    assert_eq!(unit["ports"][1]["senses_payload"], true);
+    assert!(unit["ports"][0].get("senses_payload").is_none());
+    assert_eq!(caps(&unit), ["x-tagged", "payload_presence_detection"]);
+
+    let mut body = upsert_body(
+        &unit,
+        &ty["id"],
+        Some(json!([{ "id": "A1" }, { "id": "A2", "senses_payload": false }])),
+    );
+    body["capabilities"] = json!(["x-tagged", "payload_presence_detection"]);
+    let (status, quiet) = put_unit(&fx.app, &unit, body).await;
+    assert_eq!(status, StatusCode::OK, "{quiet}");
+    assert_eq!(
+        caps(&quiet),
+        ["x-tagged"],
+        "no port senses, so the unit does not"
+    );
+
+    let (status, back) = put_unit(
+        &fx.app,
+        &quiet,
+        upsert_body(
+            &quiet,
+            &ty["id"],
+            Some(json!([{ "id": "A1", "senses_payload": true }, { "id": "A2" }])),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{back}");
+    assert_eq!(caps(&back), ["x-tagged", "payload_presence_detection"]);
+
+    delete(&fx.app, "equipments", &back).await;
+    delete(&fx.app, "equipment-types", &ty).await;
+}
+
 /// Cutting a cell whose port a layout wires to a node is refused and names the
 /// unit, the port and the solution, so the reason is visible; once unwired it
 /// goes.

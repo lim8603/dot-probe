@@ -630,6 +630,13 @@ export interface components {
              *     single-level unit. Same meaning as `probe_world::Port::level`.
              */
             level?: number | null;
+            /**
+             * @description Whether the unit senses a payload at this port: what a transfer that
+             *     trades no signals can rest on besides the robot's own sensors (ADR-085).
+             *     The unit's `payload_presence_detection` capability follows from its
+             *     ports. Absent = not sensing.
+             */
+            senses_payload?: boolean;
         };
         EquipmentType: {
             /** Format: date-time */
@@ -1191,8 +1198,8 @@ export interface components {
              *                     enabled? } ],
              *        "links": [ { id, from, to, speed_limit?, cost?, width?, enabled? } ],
              *        "ports": [ { id, equip_id?, equipment_port_id?, node_id?, workspace?,
-             *                     label?, level?, comm_id?, direction?, contact_offset?, direct_comm?,
-             *                     enabled?, equipment_enabled? } ],
+             *                     label?, level?, comm_id?, direction?, contact_offset?, senses_payload?,
+             *                     direct_comm?, enabled?, equipment_enabled? } ],
              *        "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
              *                          enabled? } ] }`
              *
@@ -1204,7 +1211,7 @@ export interface components {
              *     one way, `from` -> `to` (ADR-072). Unknown top-level keys are kept.
              *
              *     A port with `equipment_port_id` references a port of the placed unit: `label`,
-             *     `level`, `comm_id`, `direction`, `contact_offset` and `direct_comm` are **filled from
+             *     `level`, `comm_id`, `direction`, `contact_offset`, `senses_payload` and `direct_comm` are **filled from
              *     the unit on read** and stripped on save (ADR-066, ADR-063). Without it the port
              *     is physical only and carries its own values. A placement writes only the
              *     contact node and `enabled`.
@@ -2813,7 +2820,11 @@ export interface components {
             username: string;
         };
         UpsertEquipment: {
-            /** @description Omitted = declares nothing (a complete answer, not a missing one). */
+            /**
+             * @description Omitted = declares nothing (a complete answer, not a missing one).
+             *     `payload_presence_detection` is not taken from here: the server sets it
+             *     while a port has `senses_payload`.
+             */
             capabilities?: unknown;
             name: string;
             /**

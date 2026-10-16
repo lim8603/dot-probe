@@ -84,10 +84,20 @@ pub struct Cell {
     /// measures the dock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_offset: Option<ContactOffset>,
+    /// Whether the equipment senses a payload at the port this cell becomes: the
+    /// evidence a transfer that trades no signals can rest on (ADR-085). Rows
+    /// written before this field read as not sensing.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub senses_payload: bool,
 }
 
 const fn enabled_by_default() -> bool {
     true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Why a [`CellArray`] was rejected.
@@ -144,6 +154,7 @@ impl CellArray {
                             // instance registration copies them.
                             direction: None,
                             contact_offset: None,
+                            senses_payload: false,
                         });
                     }
                 }
@@ -352,6 +363,7 @@ mod tests {
             enabled: true,
             direction: None,
             contact_offset: None,
+            senses_payload: false,
         });
         assert_eq!(
             grid.validate(),

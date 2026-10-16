@@ -742,6 +742,9 @@
       "z": "Z"
     },
     "offsetNone": "Never measured",
+    "sensesPayload": "Payload sensor",
+    "sensesPayloadOn": "Senses",
+    "sensesPayloadOff": "Does not sense",
     "protocol": "Protocol",
     "protocolNone": "No protocol",
     "protocolOpen": "Open protocol",
@@ -1238,6 +1241,7 @@
       "turning_radius_fits": "Turning radius",
       "links_avoid_walls": "No links through walls",
       "rf_port_has_protocol": "RF port protocol",
+      "signal_less_port_evidence": "Signal-less transfer evidence",
       "instruction_targets_resolve": "Job template targets resolve",
       "job_templates_have_steps": "Job templates have steps",
       "background_assembles": "Background pin · World IR assembly",
@@ -1314,6 +1318,9 @@
       },
       "rf_port_has_protocol": {
         "pass": "Every addressed port has a protocol"
+      },
+      "signal_less_port_evidence": {
+        "pass": "Every signal-less port has something to confirm the payload"
       },
       "instruction_targets_resolve": {
         "pass": "Every job template target is in the layout"

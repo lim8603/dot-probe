@@ -66,6 +66,10 @@ pub(crate) struct AssignedModel {
     pub runtime_min: Option<i32>,
     /// Minutes to fill an empty battery; `None` = not entered.
     pub charge_time_min: Option<i32>,
+    /// Whether an assigned unit of this model declares
+    /// `payload_presence_detection` — its own override, else the model's list,
+    /// as the fleet reads it.
+    pub senses_payload: bool,
 }
 
 /// One enabled battery swap station in the overlay.
@@ -104,6 +108,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
                 cat::DOCK_SHAPE,
                 cat::WAIT_NODES_ENOUGH,
                 cat::RF_PORT_HAS_PROTOCOL,
+                cat::SIGNAL_LESS_PORT_EVIDENCE,
                 cat::INSTRUCTION_TARGETS_RESOLVE,
             ] {
                 out.push(CheckResult::skipped(key, NO_OVERLAY));
@@ -125,6 +130,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             out.push(dock_shape(&layout));
             out.push(wait_nodes_enough(&layout, robots));
             out.push(rf_port_has_protocol(&layout));
+            out.push(signal_less_port_evidence(&layout, inputs.models));
             out.push(instruction_targets_resolve(
                 &layout,
                 inputs.skeletons,
@@ -886,6 +892,40 @@ fn rf_port_has_protocol(layout: &Layout<'_>) -> CheckResult {
     }
 }
 
+/// A transfer at equipment that trades no signals rests on someone's word that
+/// the payload is where it should be: a sensor at the port, or one the robot
+/// carries (ADR-085). A port over medium `NONE` passes when its unit senses
+/// there or an assigned robot senses payloads. A site that runs on the
+/// upstream's word alone waives this check, and the waiver records who chose so.
+fn signal_less_port_evidence(layout: &Layout<'_>, models: &[AssignedModel]) -> CheckResult {
+    let robot_senses = models.iter().any(|m| m.senses_payload);
+    let bare: Vec<String> = layout
+        .ports
+        .iter()
+        .filter(|p| {
+            p.get("direct_comm")
+                .and_then(|dc| dc.get("protocol_medium"))
+                .and_then(Value::as_str)
+                == Some("NONE")
+        })
+        .filter(|p| p.get("senses_payload").and_then(Value::as_bool) != Some(true))
+        .map(|p| port_name(p))
+        .collect();
+    if bare.is_empty() || robot_senses {
+        CheckResult::passed(cat::SIGNAL_LESS_PORT_EVIDENCE)
+    } else {
+        CheckResult::failed(
+            cat::SIGNAL_LESS_PORT_EVIDENCE,
+            format!(
+                "신호 없는 이재 포트 {}개에 짐을 확인할 근거가 없습니다: {} — 포트에 재하 감지를 표시하거나 \
+                 짐 센서를 가진 로봇을 배정하세요. 상위 보고만 믿고 운영한다면 이 검사를 면제합니다",
+                bare.len(),
+                summarise(&bare)
+            ),
+        )
+    }
+}
+
 /// A declared job template must reach the fleet as a template it installs:
 /// steps are read the way delivery reads them (`skeleton_steps`), and the fleet
 /// installs only a template with at least one step whose every step has a known
@@ -1188,6 +1228,7 @@ mod tests {
             units: 1,
             runtime_min: Some(480),
             charge_time_min: Some(120),
+            senses_payload: false,
         }
     }
 
@@ -1201,6 +1242,7 @@ mod tests {
             units,
             runtime_min: Some(runtime),
             charge_time_min: Some(charge),
+            senses_payload: false,
         }
     }
 
@@ -1518,6 +1560,64 @@ mod tests {
         );
         let d = detail(&checks, cat::RF_PORT_HAS_PROTOCOL);
         assert!(d.contains("1개: P1"), "{d}");
+    }
+
+    #[test]
+    fn a_signal_less_port_needs_a_sensor_at_the_port_or_on_a_robot() {
+        let none = |id: &str, senses: bool| {
+            let mut port = json!({ "id": id, "node_id": "b",
+                                   "direct_comm": { "protocol_id": "p", "protocol_medium": "NONE" } });
+            if senses {
+                port["senses_payload"] = json!(true);
+            }
+            port
+        };
+        let mut overlay = square();
+        overlay["ports"] = json!([
+            none("bare", false),
+            none("sensed", true),
+            { "id": "radio", "node_id": "b", "comm_id": "RF-01",
+              "direct_comm": { "protocol_id": "q", "protocol_medium": "RF" } },
+            { "id": "off", "node_id": "b", "enabled": false,
+              "direct_comm": { "protocol_id": "p", "protocol_medium": "NONE" } }
+        ]);
+        let check = |overlay: &Value, models: &[AssignedModel]| {
+            let checks = evaluate(&Inputs {
+                assignments: &roster(1),
+                overlay: Some(overlay),
+                charger_count: 1,
+                charger_ratio: 0.3,
+                skeletons: &[],
+                payloads: &[],
+                payloads_missing: 0,
+                models,
+                swap_stations: &[],
+                labels_name_ports: true,
+            });
+            let result = checks
+                .into_iter()
+                .find(|c| c.key == cat::SIGNAL_LESS_PORT_EVIDENCE)
+                .unwrap();
+            (result.status, result.detail.unwrap_or_default())
+        };
+        // Only the port with neither a sensor of its own nor a sensing robot is named.
+        let (status, detail) = check(&overlay, &[model("amr", 1)]);
+        assert_eq!(status, CheckStatus::Failed);
+        assert!(
+            detail.contains("1개") && detail.contains("bare"),
+            "{detail}"
+        );
+        assert!(
+            !detail.contains("sensed") && !detail.contains("off"),
+            "{detail}"
+        );
+        // A robot that senses payloads covers every port it may work.
+        let mut sensing = model("amr", 1);
+        sensing.senses_payload = true;
+        assert_eq!(check(&overlay, &[sensing]).0, CheckStatus::Passed);
+        // No port over NONE, nothing to ask.
+        overlay["ports"] = json!([none("sensed", true)]);
+        assert_eq!(check(&overlay, &[model("amr", 1)]).0, CheckStatus::Passed);
     }
 
     #[test]

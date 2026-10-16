@@ -1091,7 +1091,8 @@ async fn unit_ports_follow_the_placement() {
         "PUT",
         &unit_uri,
         Some(unit_body(json!([
-            { "id": "A1", "direction": "In", "contact_offset": { "x": 250, "y": 0, "z": 1200 } }
+            { "id": "A1", "direction": "In", "contact_offset": { "x": 250, "y": 0, "z": 1200 },
+              "senses_payload": true }
         ]))),
         None,
     )
@@ -1106,10 +1107,12 @@ async fn unit_ports_follow_the_placement() {
         body["data"]["ports"][0]["contact_offset"],
         json!({ "x": 250, "y": 0, "z": 1200 })
     );
+    assert_eq!(body["data"]["ports"][0]["senses_payload"], true);
     let stored = overlay_data().await;
     assert!(
         stored["ports"][0].get("direction").is_none()
-            && stored["ports"][0].get("contact_offset").is_none(),
+            && stored["ports"][0].get("contact_offset").is_none()
+            && stored["ports"][0].get("senses_payload").is_none(),
         "what a port is belongs to the unit: {}",
         stored["ports"][0]
     );

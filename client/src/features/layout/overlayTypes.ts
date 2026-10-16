@@ -183,6 +183,11 @@ export interface OverlayPort extends Switchable {
    */
   contact_offset?: OverlayPortOffset;
   /**
+   * Whether the instance senses a payload at this port (ADR-085), read from the instance; the
+   * editor does not change it.
+   */
+  senses_payload?: boolean;
+  /**
    * Protocol this port uses to talk to robots (ADR-063). On a reference port it is read from the
    * instance; absent means a physical-only port. The editor does not change it.
    */
@@ -291,6 +296,7 @@ const DERIVED_PORT_KEYS = [
   'comm_id',
   'direction',
   'contact_offset',
+  'senses_payload',
   'direct_comm',
   'equipment_enabled',
 ] as const;
@@ -472,6 +478,7 @@ function parsePort(raw: unknown): OverlayPort[] {
         : {}),
       ...(typeof p.comm_id === 'string' && p.comm_id.trim() ? { comm_id: p.comm_id } : {}),
       ...parseContactOffset(p.contact_offset),
+      ...(p.senses_payload === true ? { senses_payload: true } : {}),
       ...parseDirectComm(p.direct_comm),
       ...(typeof p.equipment_enabled === 'boolean' ? { equipment_enabled: p.equipment_enabled } : {}),
       ...parseEnabled(p.enabled),
@@ -532,6 +539,7 @@ function serializePort(port: OverlayPort): Record<string, unknown> {
     // A physical-only port keeps its own direction (no instance fills it in).
     delete out.direct_comm;
     delete out.contact_offset;
+    delete out.senses_payload;
     delete out.equipment_enabled;
   }
   return out;

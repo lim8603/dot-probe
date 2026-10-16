@@ -64,8 +64,8 @@ pub struct Overlay {
     ///                 enabled? } ],
     ///    "links": [ { id, from, to, speed_limit?, cost?, width?, enabled? } ],
     ///    "ports": [ { id, equip_id?, equipment_port_id?, node_id?, workspace?,
-    ///                 label?, level?, comm_id?, direction?, contact_offset?, direct_comm?,
-    ///                 enabled?, equipment_enabled? } ],
+    ///                 label?, level?, comm_id?, direction?, contact_offset?, senses_payload?,
+    ///                 direct_comm?, enabled?, equipment_enabled? } ],
     ///    "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
     ///                      enabled? } ] }`
     ///
@@ -77,7 +77,7 @@ pub struct Overlay {
     /// one way, `from` -> `to` (ADR-072). Unknown top-level keys are kept.
     ///
     /// A port with `equipment_port_id` references a port of the placed unit: `label`,
-    /// `level`, `comm_id`, `direction`, `contact_offset` and `direct_comm` are **filled from
+    /// `level`, `comm_id`, `direction`, `contact_offset`, `senses_payload` and `direct_comm` are **filled from
     /// the unit on read** and stripped on save (ADR-066, ADR-063). Without it the port
     /// is physical only and carries its own values. A placement writes only the
     /// contact node and `enabled`.
@@ -911,12 +911,13 @@ pub(crate) fn equipment_refs(data: &Value) -> Vec<Uuid> {
 ///
 /// A placement writes only two things on a referenced port: the contact node
 /// (`node_id`) and `enabled`.
-const DERIVED_PORT_KEYS: [&str; 7] = [
+const DERIVED_PORT_KEYS: [&str; 8] = [
     "label",
     "level",
     "comm_id",
     "direction",
     "contact_offset",
+    "senses_payload",
     "direct_comm",
     "equipment_enabled",
 ];
@@ -924,8 +925,8 @@ const DERIVED_PORT_KEYS: [&str; 7] = [
 /// Before saving: a placement that references a unit keeps only its reference,
 /// pose and placement attributes. An overlay that copied the name and type would
 /// keep them after the master data changed (ADR-062). A unit port reference is
-/// the same: label, level, communication ID, direction, contact offset and protocol are
-/// facts of the unit (ADR-066, ADR-063). **`enabled` is the exception**: it is
+/// the same: label, level, communication ID, direction, contact offset, payload
+/// sensing and protocol are facts of the unit (ADR-066, ADR-063). **`enabled` is the exception**: it is
 /// the placement's own value and is saved, and only the unit's
 /// `equipment_enabled` is stripped.
 ///
@@ -1298,6 +1299,9 @@ fn apply_unit_ports(data: &mut Value, units: &[UnitPorts]) {
             }
             if let Some(offset) = &fact.contact_offset {
                 obj.insert("contact_offset".into(), json!(offset));
+            }
+            if fact.senses_payload {
+                obj.insert("senses_payload".into(), Value::Bool(true));
             }
             if let Some(dc) = &fact.direct_comm {
                 obj.insert("direct_comm".into(), json!(dc));

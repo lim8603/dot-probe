@@ -742,6 +742,9 @@
       "z": "Z"
     },
     "offsetNone": "未测量",
+    "sensesPayload": "货物检测",
+    "sensesPayloadOn": "检测",
+    "sensesPayloadOff": "不检测",
     "protocol": "协议",
     "protocolNone": "无协议",
     "protocolOpen": "打开协议",
@@ -1238,6 +1241,7 @@
       "turning_radius_fits": "转弯半径",
       "links_avoid_walls": "无穿墙链路",
       "rf_port_has_protocol": "RF 端口协议",
+      "signal_less_port_evidence": "无信号移载的依据",
       "instruction_targets_resolve": "作业模板目的地解析",
       "job_templates_have_steps": "作业模板有步骤",
       "background_assembles": "背景固定 · World IR 组装",
@@ -1314,6 +1318,9 @@
       },
       "rf_port_has_protocol": {
         "pass": "每个有通信 ID 的端口都有协议"
+      },
+      "signal_less_port_evidence": {
+        "pass": "每个无信号移载端口都有确认货物的依据"
       },
       "instruction_targets_resolve": {
         "pass": "作业模板的目的地都在布局中"
