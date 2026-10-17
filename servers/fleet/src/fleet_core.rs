@@ -3728,23 +3728,19 @@ impl FleetCore {
             }
         }
         // The docks it drives into count the same way: a robot whose model cannot
-        // drive one of them cannot run it (ADR-094).
-        let places: Vec<&str> = if judged_by_steps {
-            order.steps.iter().map(|s| s.target.as_str()).collect()
-        } else {
-            match &order.intent {
-                OrderIntent::Transport {
-                    origin,
-                    destination,
-                    ..
-                } => vec![origin.as_str(), destination.as_str()],
-                OrderIntent::Move { destination, .. } => vec![destination.as_str()],
-                _ => Vec::new(),
-            }
-        };
-        let docks: Vec<Dock> = places
+        // drive one of them cannot run it. Only a pick or a drop goes into a dock;
+        // other work at a dock's port is done at its entry node, and an order
+        // without steps only drives. See ADR-094.
+        let docks: Vec<Dock> = order
+            .steps
             .iter()
-            .filter_map(|place| world.dock_at(place).map(|(_, dock)| dock))
+            .filter(|s| {
+                matches!(
+                    Self::host_step_kind(s.kind),
+                    StepKind::Pick | StepKind::Drop
+                )
+            })
+            .filter_map(|s| world.dock_at(&s.target).map(|(_, dock)| dock))
             .collect();
         // A named robot runs it alone, so it alone is judged: another robot that
         // could is no reason to give the work to one that cannot.
@@ -7168,15 +7164,26 @@ impl FleetCore {
             }
         }
         let planned = self.routes.get(&robot_id).cloned();
+        // A drive to a dock's contact node with no pick or drop there is sent to
+        // the dock's entry node instead (see `pending_task_spec`).
+        let task_id = TaskId::from_uuid(task_uuid);
+        let entry = self
+            .missions
+            .iter()
+            .find_map(|m| m.dag().task(task_id))
+            .and_then(Task::target)
+            .and_then(|target| self.world.as_ref()?.dock_entry(target))
+            .map(str::to_owned);
         if let Some(task) = self.find_task_mut(task_uuid)
             && task.assign().is_ok()
         {
             let _ = task.dispatch();
-            // The route held for the robot is this task's when it ends at the task's
-            // target; it is kept on the task so a restart takes back the same one.
+            // The route held for the robot is this task's when it ends where the
+            // task was sent; it is kept on the task so a restart takes back the
+            // same one.
             if let Some(route) = planned
-                && task.target().is_some()
-                && route.last().map(String::as_str) == task.target()
+                && let Some(end) = route.last().map(String::as_str)
+                && (task.target() == Some(end) || entry.as_deref() == Some(end))
             {
                 task.record_route(route);
             }
@@ -8921,10 +8928,9 @@ impl FleetCore {
         let Some(world) = self.world.as_ref() else {
             return Vec::new();
         };
-        let acts = [StepKind::Pick, StepKind::Drop].map(StepKind::action_task_type);
         let mut pio = Vec::new();
         for task in mission.dag().tasks() {
-            if task.state() != TaskState::Pending || !acts.contains(&Some(task.task_type())) {
+            if task.state() != TaskState::Pending || !Self::hands_over(task) {
                 continue;
             }
             if let Some(cap) = task
@@ -8938,16 +8944,24 @@ impl FleetCore {
         pio
     }
 
-    /// The docks `mission`'s pending tasks drive into, each as the capability a
-    /// robot needs to be given them: only a robot whose model can drive the dock
-    /// takes the mission. See ADR-094.
+    /// Whether `task` is a pick or a drop: the only work that hands a payload
+    /// over at a port, and so the only work that goes into a dock. See ADR-094.
+    fn hands_over(task: &Task) -> bool {
+        [StepKind::Pick, StepKind::Drop]
+            .map(StepKind::action_task_type)
+            .contains(&Some(task.task_type()))
+    }
+
+    /// The docks `mission`'s pending picks and drops go into, each as the
+    /// capability a robot needs to be given them: only a robot whose model can
+    /// drive the dock takes the mission. See ADR-094.
     fn mission_docks(&self, mission: &Mission) -> Vec<String> {
         let Some(world) = self.world.as_ref() else {
             return Vec::new();
         };
         let mut docks: Vec<String> = Vec::new();
         for task in mission.dag().tasks() {
-            if task.state() != TaskState::Pending {
+            if task.state() != TaskState::Pending || !Self::hands_over(task) {
                 continue;
             }
             if let Some((contact, _)) = task.target().and_then(|place| world.dock_at(place)) {
@@ -8960,8 +8974,8 @@ impl FleetCore {
         docks
     }
 
-    /// The docks of the running missions' pending tasks, by the capability that
-    /// names each.
+    /// The docks of the running missions' pending picks and drops, by the
+    /// capability that names each.
     fn wanted_docks(&self) -> Vec<(String, Dock)> {
         let Some(world) = self.world.as_ref() else {
             return Vec::new();
@@ -8972,7 +8986,7 @@ impl FleetCore {
                 continue;
             }
             for task in mission.dag().tasks() {
-                if task.state() != TaskState::Pending {
+                if task.state() != TaskState::Pending || !Self::hands_over(task) {
                     continue;
                 }
                 if let Some((contact, dock)) = task.target().and_then(|place| world.dock_at(place))
@@ -19031,6 +19045,75 @@ mod tests {
         let drive = task_spec(&core, 0);
         assert_eq!(drive.target.as_ref().map(TaskBinding::place), Some("B"));
         assert!(drive.equipment.is_none());
+    }
+
+    /// A robot whose model cannot work a dock still takes a work instruction at
+    /// its port, done at the entry node: only a pick or a drop goes into a dock,
+    /// so only those ask the robot to drive it, at intake and at allocation.
+    #[test]
+    fn a_work_instruction_at_a_dock_asks_nothing_of_how_the_robot_docks() {
+        use probe_host_interface::HostStepKind::{Pick, WorkInstruction};
+        let rear = |robot: Uuid| {
+            let mut input = docking_loader(robot, 0.0, &[3142]);
+            input
+                .capabilities
+                .add(capability::WORK_INSTRUCTION_EXECUTION);
+            input
+        };
+
+        let mut core = core_at_dock();
+        let host = steps_order(&mut core, "MES-WI-REAR", vec![(WorkInstruction, "P-DOCK")]);
+        let robot = Uuid::new_v4();
+        let decision = core.begin_tick(&[rear(robot)]);
+        assert!(
+            host.status_of("MES-WI-REAR")
+                .is_some_and(|r| r.state != HostOrderState::Rejected),
+            "taken"
+        );
+        let drive = decision
+            .dispatches
+            .iter()
+            .find(|d| d.robot_id == robot)
+            .expect("given to the robot");
+        assert_eq!(
+            drive.spec.target.as_ref().map(TaskBinding::place),
+            Some("B")
+        );
+
+        // A pick at the same port still drives into the dock and is refused.
+        let mut core = core_at_dock();
+        let host = steps_order(&mut core, "MES-PICK-REAR", vec![(Pick, "P-DOCK")]);
+        core.begin_tick(&[rear(Uuid::new_v4())]);
+        assert_eq!(
+            refusal(&host, "MES-PICK-REAR"),
+            HostRejectionReason::NoCapableRobot
+        );
+    }
+
+    /// The drive to a dock's entry node for work done outside it keeps its route
+    /// on the task, so a restart takes back the route the robot was sent rather
+    /// than one into the dock.
+    #[test]
+    fn a_drive_sent_to_the_entry_node_keeps_its_route() {
+        use probe_host_interface::HostStepKind::WorkInstruction;
+        let mut core = core_at_dock();
+        steps_order(&mut core, "MES-WI-ROUTE", vec![(WorkInstruction, "P-DOCK")]);
+        let mut robot = loader(Uuid::new_v4(), 0.0);
+        robot
+            .capabilities
+            .add(capability::WORK_INSTRUCTION_EXECUTION);
+        let decision = core.begin_tick(std::slice::from_ref(&robot));
+        let drive = decision
+            .dispatches
+            .iter()
+            .find(|d| d.robot_id == robot.robot_id)
+            .expect("dispatched");
+        core.confirm_dispatch(drive.task_uuid, robot.robot_id);
+
+        let task = core
+            .find_task_mut(drive.task_uuid)
+            .expect("the drive's task");
+        assert_eq!(task.route().last().map(String::as_str), Some("B"));
     }
 
     /// An order that names a robot is judged by that robot alone: naming a
