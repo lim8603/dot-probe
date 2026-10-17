@@ -76,7 +76,7 @@ pub fn task_spec_to_order(task: &TaskSpec, header: Vda5050Header) -> Vda5050Orde
         start_node_id: "ORIGIN".into(),
         end_node_id: target_node_id,
         released: true,
-        max_speed: None,
+        maximum_speed: None,
         actions: vec![],
     };
 

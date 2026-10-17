@@ -95,8 +95,9 @@ pub struct Vda5050Edge {
     pub start_node_id: String,
     pub end_node_id: String,
     pub released: bool,
+    /// m/s; the 3.0 name, `maximumSpeed`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_speed: Option<f64>,
+    pub maximum_speed: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Vda5050Action>,
 }
@@ -551,11 +552,12 @@ mod tests {
             start_node_id: "N1".into(),
             end_node_id: "N2".into(),
             released: true,
-            max_speed: Some(1.5),
+            maximum_speed: Some(1.5),
             actions: vec![],
         };
         let json = serde_json::to_string(&edge).unwrap();
+        assert!(json.contains(r#""maximumSpeed":1.5"#), "{json}");
         let parsed: Vda5050Edge = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.max_speed, Some(1.5));
+        assert_eq!(parsed.maximum_speed, Some(1.5));
     }
 }

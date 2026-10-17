@@ -1264,6 +1264,24 @@ export function PortCard({
               }
             />
           </Row>
+          {/* On equipment, the offset from the contact node is this placement's too (ADR-094). */}
+          {port.equip_id && (
+            <PortOffsetField
+              layout="stacked"
+              labelWidth={LABEL}
+              value={port.contact_offset ?? null}
+              disabled={readOnly}
+              onChange={(next) =>
+                run({
+                  kind: 'edit',
+                  collection: 'ports',
+                  id: port.id,
+                  before: { contact_offset: port.contact_offset },
+                  after: { contact_offset: next ?? undefined },
+                })
+              }
+            />
+          )}
         </>
       )}
       {/*

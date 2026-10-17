@@ -530,15 +530,18 @@ function serializeEquipment(equipment: OverlayEquipment): Record<string, unknown
  * Port for the saved envelope: a reference port keeps only its reference, owner, contact node,
  * pose and enabled override. The protocol is stripped from every port (it belongs to the
  * instance port).
+ *
+ * A physical-only port keeps its own direction, and on equipment its own contact offset: no
+ * instance holds either, and the promotion gate asks every equipment port for the offset
+ * (ADR-094). A floor spot with no equipment has nothing to lift to, so its offset is dropped.
  */
 function serializePort(port: OverlayPort): Record<string, unknown> {
   const out: Record<string, unknown> = { ...port };
   if (isUnitPort(port)) {
     for (const key of DERIVED_PORT_KEYS) delete out[key];
   } else {
-    // A physical-only port keeps its own direction (no instance fills it in).
     delete out.direct_comm;
-    delete out.contact_offset;
+    if (!port.equip_id) delete out.contact_offset;
     delete out.senses_payload;
     delete out.equipment_enabled;
   }

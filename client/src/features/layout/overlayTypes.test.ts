@@ -129,6 +129,23 @@ describe('parseOverlay', () => {
     ).toMatchObject({ label: '물리', direction: 'Out', enabled: false });
   });
 
+  it('a physical port on equipment keeps its own contact offset; a floor spot drops it', () => {
+    const offset = { x: 400, y: 0, z: 300 };
+    const doc = parseOverlay({
+      nodes: [{ id: 'n1', position: pose(0, 0) }],
+      ports: [
+        { id: 'owned', equip_id: 'pl', node_id: 'n1', contact_offset: offset },
+        { id: 'floor', node_id: 'n1', contact_offset: offset },
+      ],
+    });
+    const out = serializeOverlay(doc) as { ports: Record<string, unknown>[] };
+    expect(
+      out.ports.find((p) => p.id === 'owned')?.contact_offset,
+      'no instance holds it, and the promotion gate asks for it (ADR-094)',
+    ).toEqual(offset);
+    expect(out.ports.find((p) => p.id === 'floor')).not.toHaveProperty('contact_offset');
+  });
+
   it('port effective enabled = placement ?? instance ?? enabled (ADR-066)', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],
