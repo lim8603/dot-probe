@@ -129,6 +129,9 @@ pub async fn assemble(
     if config.self_test.brake == probe_runtime::config::BrakeTest::Feedback {
         process.check_brake_hold_at_start()?;
     }
+    if config.self_test.main_contactor == probe_runtime::config::MainContactorTest::OpenRequest {
+        process.test_main_contactor_at_start()?;
+    }
     let (set_up, transfer_peer) = fitted
         .sim
         .take()
@@ -585,6 +588,73 @@ stuck_released = {stuck}
             assert_eq!(raised, fails, "self test fails: {fails}");
             robot.process.shutdown().await.unwrap();
         }
+    }
+
+    /// The safety-fields model tests its main contactor: the virtual bank starts closed,
+    /// is asked open, opens and closes again once the request is withdrawn, and the
+    /// robot starts. A welded one faults the start.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_main_contactor_is_seen_open_at_start_and_a_welded_one_faults_it() {
+        use probe_robot::alarm::codes::CONTACTOR_WELD_DETECTED;
+        use probe_robot::{RobotFaultState, RobotRunState};
+        for welded in [false, true] {
+            let config = ModelConfig::from_toml_str(
+                &include_str!("../models/virtual_safety_fields.toml")
+                    .replace("# main_welded = false", &format!("main_welded = {welded}")),
+            )
+            .unwrap();
+            let robot = assemble(&config, spec()).await.unwrap();
+            robot
+                .process
+                .send_command(ControlCommand::Initialize)
+                .await
+                .unwrap();
+            let mut duty = robot.process.async_handle.duty_rx.clone();
+            let over = tokio::time::timeout(
+                Duration::from_secs(20),
+                duty.wait_for(|d| d.run == RobotRunState::Idle),
+            )
+            .await
+            .expect("start-up over")
+            .unwrap()
+            .fault;
+            assert_eq!(over != RobotFaultState::None, welded, "welded: {welded}");
+            let mut alarms = robot.process.async_handle.alarms_rx.clone();
+            let raised = tokio::time::timeout(
+                Duration::from_secs(5),
+                alarms.wait_for(|a| a.contains(CONTACTOR_WELD_DETECTED)),
+            )
+            .await
+            .is_ok();
+            assert_eq!(raised, welded, "welded: {welded}");
+            if !welded {
+                let tally = std::sync::Arc::clone(&robot.process.async_handle.tally);
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while tally.contactor_closes().map(|(_, main, _)| main) != Some(1) {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                })
+                .await
+                .expect("the main contactor closed again once");
+            }
+            robot.process.shutdown().await.unwrap();
+        }
+    }
+
+    #[test]
+    fn an_open_request_needs_a_bank_with_a_main_contactor() {
+        let config =
+            ModelConfig::from_toml_str(&include_str!("../models/virtual_default.toml").replace(
+                "main_contactor = \"none\"",
+                "main_contactor = \"open_request\"\nmain_contactor_reclose = \"manual_reset\"",
+            ))
+            .unwrap();
+        let refused = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(assemble(&config, spec()))
+            .err()
+            .expect("refused without a contactor bank");
+        assert!(refused.to_string().contains("main contactor"), "{refused}");
     }
 
     /// The safety-fields model running the brake release test, with an IMU and, when

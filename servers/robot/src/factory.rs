@@ -688,11 +688,14 @@ fn attach_device(
         }
         "virtual_contactor" => {
             let transition_cycles = int_param(section, "transition_cycles", 4, 1..=100)?;
-            let bank = probe_device_contactor_virtual::VirtualContactorBank::new(
+            let mut bank = probe_device_contactor_virtual::VirtualContactorBank::new(
                 section.id.clone(),
                 u32::try_from(transition_cycles).unwrap_or(u32::MAX),
             )
             .with_charge_mirror(circuit.contactor());
+            if bool_param(section, "main_welded", false)? {
+                bank = bank.welded_main();
+            }
             process.attach_contactor(bank, task).map_err(refused)?;
             Ok(DeviceRole::Contactor)
         }

@@ -34,6 +34,7 @@ use std::thread::{self, JoinHandle};
 
 use assert_no_alloc::{assert_no_alloc, permit_alloc};
 
+use probe_device::contactor::ContactorState;
 use probe_device::protective_stop::SelfTest;
 use probe_device::{IndicatorMode, PioLink, SwitchPosition};
 use probe_robot::RobotModeState;
@@ -166,6 +167,13 @@ pub struct SafetyInputs {
     /// A contactor bank is attached, which reports whether the main contactor is
     /// closed.
     contactor_fitted: std::sync::atomic::AtomicBool,
+    /// The contactor bank attached has a main contactor.
+    main_contactor_fitted: std::sync::atomic::AtomicBool,
+    /// Start-up waits to see the main contactor open, asking for its cut when it
+    /// finds it conducting.
+    main_open_tested: std::sync::atomic::AtomicBool,
+    /// The start-up check asks for the main contactor's cut.
+    boot_cut: std::sync::atomic::AtomicBool,
     /// Every device is attached: no device is watched and no contactor bank fitted
     /// after this, so a contactor not fitted by now is one the robot does not have.
     /// See [`close_assembly`](Self::close_assembly).
@@ -639,6 +647,9 @@ impl SafetyInputs {
                 release_test: std::sync::OnceLock::new(),
                 imu_tilt_mrad: std::sync::atomic::AtomicU32::new(u32::MAX),
                 contactor_fitted: std::sync::atomic::AtomicBool::new(false),
+                main_contactor_fitted: std::sync::atomic::AtomicBool::new(false),
+                main_open_tested: std::sync::atomic::AtomicBool::new(false),
+                boot_cut: std::sync::atomic::AtomicBool::new(false),
                 assembled: std::sync::atomic::AtomicBool::new(false),
                 boot: std::sync::atomic::AtomicU16::new(encode_boot(BootVerdict::Pending, 0)),
                 brake_release: std::sync::atomic::AtomicBool::new(false),
@@ -853,7 +864,13 @@ impl SafetyInputs {
     /// the last one sampled the E-Stop clears from before the latest reset. Keeping it
     /// there means a reset with nothing standing does not cut the drive's power for a
     /// cycle, and a reset with a cut standing withdraws it only on a fresh verdict.
+    ///
+    /// The start-up check of the main contactor asks for the cut too, without a full
+    /// stop: the one cut the robot asks for outside one. See ADR-090.
     pub(crate) fn main_cut_wanted(&self) -> Option<bool> {
+        if self.boot_cut.load(std::sync::atomic::Ordering::Acquire) {
+            return Some(true);
+        }
         match self.stop_verdict.load(std::sync::atomic::Ordering::Acquire) {
             NO_VERDICT => None,
             FULL_STOP => Some(true),
@@ -1058,6 +1075,32 @@ impl SafetyInputs {
     pub(crate) fn fit_contactor(&self) {
         self.contactor_fitted
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Records whether the contactor bank attached has a main contactor.
+    pub(crate) fn note_main_contactor(&self, fitted: bool) {
+        self.main_contactor_fitted
+            .store(fitted, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether a contactor bank with a main contactor is attached.
+    pub(crate) fn main_contactor_fitted(&self) -> bool {
+        self.contactor_fitted
+            .load(std::sync::atomic::Ordering::Acquire)
+            && self
+                .main_contactor_fitted
+                .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Has start-up wait to see the main contactor open.
+    pub(crate) fn test_main_open(&self) {
+        self.main_open_tested
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    fn ask_boot_cut(&self, cut: bool) {
+        self.boot_cut
+            .store(cut, std::sync::atomic::Ordering::Release);
     }
 
     /// Ends the assembly: from here no device is watched and no contactor bank fitted,
@@ -1474,6 +1517,99 @@ impl SafetyInputs {
     }
 }
 
+/// How long the main contactor has to open once the start-up check asks for its
+/// cut, in ms: a contactor drops out in tens of ms and the PLC answers within its
+/// cycle.
+const MAIN_OPEN_TEST_MS: u64 = 2_000;
+
+/// The safety loop's memory of the main contactor's start-up check, for a model that
+/// asks for it: start-up waits until the contactor has been seen open since the robot
+/// started.
+///
+/// One found open needs nothing more: after a cold start the contactor is open until
+/// a person's reset, and a welded one reads conducting with its coil off. One found
+/// conducting, as after a restart of the software alone, is asked open and the
+/// request withdrawn once it opens; the PLC, or a person's reset on a model that
+/// recloses by hand, closes it again. A person is never made to reset twice. One that
+/// stays conducting past [`MAIN_OPEN_TEST_MS`] is welded: start-up fails, until
+/// restarted, with `CONTACTOR_WELD_DETECTED`. A bank that falls silent meanwhile is
+/// not taken for welded: its own code stands and the time starts again. See ADR-090.
+#[derive(Debug, Default)]
+struct MainOpenCheck {
+    step: MainOpenStep,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum MainOpenStep {
+    /// No report of the main contactor yet.
+    #[default]
+    Waiting,
+    /// Found conducting; the cut asked for since `since`.
+    Asking {
+        since: u64,
+    },
+    Seen,
+    Welded,
+}
+
+impl MainOpenCheck {
+    /// The start-up verdict once the main contactor is judged too. `main` is what the
+    /// bank last reported of it.
+    fn judge(
+        &mut self,
+        before: BootVerdict,
+        inputs: &SafetyInputs,
+        main: Option<ContactorState>,
+        now_ms: u64,
+        raw: &mut ActiveAlarms,
+    ) -> BootVerdict {
+        if !inputs
+            .main_open_tested
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return before;
+        }
+        // Open only as reported parted: one still dropping out or in a fault is
+        // neither seen open nor taken for welded.
+        let open = matches!(
+            main,
+            Some(ContactorState::Open | ContactorState::PreCharging)
+        );
+        let conducting = main.is_some_and(ContactorState::is_conducting);
+        self.step = match self.step {
+            MainOpenStep::Waiting | MainOpenStep::Asking { .. } if open => {
+                inputs.ask_boot_cut(false);
+                MainOpenStep::Seen
+            }
+            MainOpenStep::Waiting if conducting => {
+                inputs.ask_boot_cut(true);
+                MainOpenStep::Asking { since: now_ms }
+            }
+            MainOpenStep::Asking { .. } if raw.contains(codes::CONTACTOR_CONTROLLER_COMM_LOSS) => {
+                MainOpenStep::Asking { since: now_ms }
+            }
+            MainOpenStep::Asking { since }
+                if conducting && now_ms.saturating_sub(since) > MAIN_OPEN_TEST_MS =>
+            {
+                inputs.ask_boot_cut(false);
+                MainOpenStep::Welded
+            }
+            step => step,
+        };
+        match self.step {
+            MainOpenStep::Seen => before,
+            MainOpenStep::Welded => {
+                raw.raise(codes::CONTACTOR_WELD_DETECTED);
+                BootVerdict::Failed
+            }
+            MainOpenStep::Waiting | MainOpenStep::Asking { .. } => match before {
+                BootVerdict::Passed => BootVerdict::Pending,
+                verdict => verdict,
+            },
+        }
+    }
+}
+
 /// The safety loop's memory of the brake's start-up check, for a model that asks
 /// for it: start-up waits until the release switches have reported every brake
 /// held, and fails for good, until restarted, on an engage timeout reported first.
@@ -1754,6 +1890,7 @@ struct DeviceWatch {
     /// The protective-stop device reported its self test failed. Never cleared, as
     /// `no_answer`: a device that found itself unfit is not trusted on a later pass.
     self_test_failed: bool,
+    main_open: MainOpenCheck,
     brake_hold: BrakeHoldCheck,
     release_test: ReleaseTest,
 }
@@ -1765,6 +1902,7 @@ impl DeviceWatch {
             power_up: [None; MAX_WATCHED_DEVICES],
             no_answer: [false; MAX_WATCHED_DEVICES],
             self_test_failed: false,
+            main_open: MainOpenCheck::default(),
             brake_hold: BrakeHoldCheck::default(),
             release_test: ReleaseTest::default(),
         }
@@ -1774,10 +1912,10 @@ impl DeviceWatch {
     /// stale time since it first answered, [`codes::DEVICE_NO_ANSWER_AT_BOOT`] for
     /// one that never answered in its first-answer time, and
     /// [`codes::SAFETY_SELF_TEST_FAILED`] once the protective-stop device reports its
-    /// self test failed; returns the start-up verdict on them, on the brake's hold
-    /// ([`BrakeHoldCheck`]) and on the brake release test ([`ReleaseTest`]), with how
-    /// many devices it looked at. `main_closed` says the main contactor is reported
-    /// closed.
+    /// self test failed; returns the start-up verdict on them, on the main contactor
+    /// ([`MainOpenCheck`]), on the brake's hold ([`BrakeHoldCheck`]) and on the brake
+    /// release test ([`ReleaseTest`]), with how many devices it looked at. `main` is
+    /// what the contactor bank last reported of the main contactor.
     ///
     /// A flag a device reports at start-up fails nothing here: it raises its own code
     /// at its own grade, as it does at any other time.
@@ -1785,9 +1923,10 @@ impl DeviceWatch {
         &mut self,
         inputs: &SafetyInputs,
         now_ms: u64,
-        (main_closed, fields): (bool, ProtectiveFieldStatus),
+        (main, fields): (Option<ContactorState>, ProtectiveFieldStatus),
         raw: &mut ActiveAlarms,
     ) -> (BootVerdict, usize) {
+        let main_closed = main.is_some_and(ContactorState::is_conducting);
         // Assembled first: a contactor is fitted before the assembly closes, so once
         // it reads closed, a contactor not fitted is one the robot does not have.
         // Before that it may only not be attached yet.
@@ -1813,7 +1952,12 @@ impl DeviceWatch {
                     PowerRail::Control => true,
                     PowerRail::MainContactor => main_closed || no_contactor,
                 };
-                if powered && self.power_up[i].is_none() {
+                // Timed from the latest closing: a device whose power was cut before
+                // it answered, by the start-up check of the main contactor among others,
+                // waits for its power again.
+                if !powered {
+                    self.power_up[i] = None;
+                } else if self.power_up[i].is_none() {
                     self.power_up[i] = Some(now_ms);
                 }
                 let overdue = self.power_up[i]
@@ -1843,7 +1987,8 @@ impl DeviceWatch {
             raw.raise(codes::SAFETY_SELF_TEST_FAILED);
             verdict = BootVerdict::Failed;
         }
-        let held = self.brake_hold.judge(verdict, inputs);
+        let opened = self.main_open.judge(verdict, inputs, main, now_ms, raw);
+        let held = self.brake_hold.judge(opened, inputs);
         (
             self.release_test.judge(held, inputs, fields, now_ms, raw),
             covered,
@@ -2203,8 +2348,8 @@ fn safety_loop(
             }
 
             // A silent device's last values are not the device's: its code pauses.
-            let main_closed = contactor.main_conducting();
-            let (boot, covered) = devices.check(inputs, now_ms, (main_closed, fields), &mut raw);
+            let (boot, covered) =
+                devices.check(inputs, now_ms, (contactor.main_state, fields), &mut raw);
             inputs.record_boot(boot, covered);
             inputs.raise_transfer_fault(&mut raw);
             inputs.raise_equipment_paused(&mut raw);
@@ -2312,7 +2457,10 @@ mod tests {
         let (verdict, _) = watch.check(
             inputs,
             now_ms,
-            (main_closed, ProtectiveFieldStatus::UNKNOWN),
+            (
+                main_closed.then_some(ContactorState::Closed),
+                ProtectiveFieldStatus::UNKNOWN,
+            ),
             &mut raw,
         );
         (verdict, raw)
@@ -2327,7 +2475,7 @@ mod tests {
         fields: ProtectiveFieldStatus,
     ) -> (BootVerdict, ActiveAlarms) {
         let mut raw = ActiveAlarms::NONE;
-        let (verdict, _) = watch.check(inputs, now_ms, (false, fields), &mut raw);
+        let (verdict, _) = watch.check(inputs, now_ms, (None, fields), &mut raw);
         (verdict, raw)
     }
 
@@ -2472,6 +2620,208 @@ mod tests {
         }
     }
 
+    /// Inputs with a contactor bank that has a main contactor, tested at start-up.
+    fn testing_the_main_contactor() -> SafetyInputs {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        inputs.fit_contactor();
+        inputs.note_main_contactor(true);
+        inputs.test_main_open();
+        inputs
+    }
+
+    /// One check at `now_ms` with the bank reporting the main contactor `main`.
+    fn look_main(
+        watch: &mut DeviceWatch,
+        inputs: &SafetyInputs,
+        now_ms: u64,
+        main: ContactorState,
+    ) -> (BootVerdict, ActiveAlarms) {
+        let mut raw = ActiveAlarms::NONE;
+        let (verdict, _) = watch.check(
+            inputs,
+            now_ms,
+            (Some(main), ProtectiveFieldStatus::UNKNOWN),
+            &mut raw,
+        );
+        (verdict, raw)
+    }
+
+    #[test]
+    fn a_main_contactor_found_open_passes_without_a_cut() {
+        for found in [ContactorState::Open, ContactorState::PreCharging] {
+            let inputs = testing_the_main_contactor();
+            let mut watch = DeviceWatch::new();
+            assert_eq!(
+                look(&mut watch, &inputs, 0, false).0,
+                BootVerdict::Pending,
+                "no report yet"
+            );
+            assert_eq!(
+                look_main(&mut watch, &inputs, 10, found),
+                (BootVerdict::Passed, ActiveAlarms::NONE)
+            );
+            assert_ne!(inputs.main_cut_wanted(), Some(true), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_main_contactor_found_closed_is_asked_open_and_the_cut_withdrawn_once_open() {
+        let inputs = testing_the_main_contactor();
+        let mut watch = DeviceWatch::new();
+        assert_eq!(
+            look_main(&mut watch, &inputs, 0, ContactorState::Closed).0,
+            BootVerdict::Pending
+        );
+        assert_eq!(inputs.main_cut_wanted(), Some(true), "asked open");
+        assert_eq!(
+            look_main(&mut watch, &inputs, 100, ContactorState::Opening).0,
+            BootVerdict::Pending,
+            "dropping out is not yet open"
+        );
+        assert_eq!(inputs.main_cut_wanted(), Some(true));
+        assert_eq!(
+            look_main(&mut watch, &inputs, 200, ContactorState::Open),
+            (BootVerdict::Passed, ActiveAlarms::NONE)
+        );
+        assert_ne!(inputs.main_cut_wanted(), Some(true), "withdrawn");
+        assert_eq!(
+            look_main(&mut watch, &inputs, 300, ContactorState::Closed),
+            (BootVerdict::Passed, ActiveAlarms::NONE),
+            "closed again, as the PLC or a reset closes it, and not asked open again"
+        );
+        assert_ne!(inputs.main_cut_wanted(), Some(true));
+    }
+
+    #[test]
+    fn a_main_contactor_that_stays_closed_is_welded_for_good() {
+        let inputs = testing_the_main_contactor();
+        let mut watch = DeviceWatch::new();
+        look_main(&mut watch, &inputs, 0, ContactorState::Closed);
+        assert_eq!(
+            look_main(
+                &mut watch,
+                &inputs,
+                MAIN_OPEN_TEST_MS,
+                ContactorState::Closed
+            )
+            .0,
+            BootVerdict::Pending
+        );
+        let (verdict, raw) = look_main(
+            &mut watch,
+            &inputs,
+            MAIN_OPEN_TEST_MS + 1,
+            ContactorState::Closed,
+        );
+        assert_eq!(verdict, BootVerdict::Failed);
+        assert!(raw.contains(codes::CONTACTOR_WELD_DETECTED));
+        assert_ne!(
+            inputs.main_cut_wanted(),
+            Some(true),
+            "a full stop asks for the cut from here"
+        );
+        let (verdict, raw) = look_main(&mut watch, &inputs, 9_000, ContactorState::Open);
+        assert_eq!(
+            verdict,
+            BootVerdict::Failed,
+            "a late open does not clear it"
+        );
+        assert!(raw.contains(codes::CONTACTOR_WELD_DETECTED));
+    }
+
+    #[test]
+    fn a_main_contactor_dropping_out_or_in_a_fault_is_neither_open_nor_welded() {
+        for state in [ContactorState::Opening, ContactorState::Fault] {
+            let inputs = testing_the_main_contactor();
+            let mut watch = DeviceWatch::new();
+            assert_eq!(
+                look_main(&mut watch, &inputs, 0, state).0,
+                BootVerdict::Pending
+            );
+            assert_ne!(
+                inputs.main_cut_wanted(),
+                Some(true),
+                "{state:?} is not asked open"
+            );
+
+            look_main(&mut watch, &inputs, 10, ContactorState::Closed);
+            let (verdict, raw) = look_main(&mut watch, &inputs, 10_000, state);
+            assert_eq!(verdict, BootVerdict::Pending, "{state:?} past its time");
+            assert!(!raw.contains(codes::CONTACTOR_WELD_DETECTED));
+        }
+    }
+
+    #[test]
+    fn a_silent_bank_is_not_taken_for_welded() {
+        let inputs = testing_the_main_contactor();
+        let mut check = MainOpenCheck::default();
+        let mut quiet = ActiveAlarms::NONE;
+        let closed = Some(ContactorState::Closed);
+        check.judge(BootVerdict::Passed, &inputs, closed, 0, &mut quiet);
+        let mut lost = ActiveAlarms::NONE;
+        lost.raise(codes::CONTACTOR_CONTROLLER_COMM_LOSS);
+        assert_eq!(
+            check.judge(BootVerdict::Passed, &inputs, closed, 5_000, &mut lost),
+            BootVerdict::Pending
+        );
+        assert!(!lost.contains(codes::CONTACTOR_WELD_DETECTED));
+        let mut back = ActiveAlarms::NONE;
+        assert_eq!(
+            check.judge(
+                BootVerdict::Passed,
+                &inputs,
+                closed,
+                5_000 + MAIN_OPEN_TEST_MS,
+                &mut back
+            ),
+            BootVerdict::Pending,
+            "timed again from the bank's return"
+        );
+        assert_eq!(
+            check.judge(
+                BootVerdict::Passed,
+                &inputs,
+                closed,
+                5_001 + MAIN_OPEN_TEST_MS,
+                &mut back
+            ),
+            BootVerdict::Failed
+        );
+    }
+
+    #[test]
+    fn a_main_contactor_not_tested_leaves_the_verdict_alone() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        inputs.fit_contactor();
+        inputs.note_main_contactor(true);
+        let mut watch = DeviceWatch::new();
+        assert_eq!(
+            look_main(&mut watch, &inputs, 0, ContactorState::Closed),
+            (BootVerdict::Passed, ActiveAlarms::NONE)
+        );
+        assert_ne!(inputs.main_cut_wanted(), Some(true));
+    }
+
+    #[test]
+    fn a_device_whose_power_is_cut_before_it_answers_is_timed_again_from_the_closing() {
+        let (inputs, _heartbeat) = watched(PowerRail::MainContactor, 1_000);
+        inputs.fit_contactor();
+        let mut watch = DeviceWatch::new();
+        look(&mut watch, &inputs, 0, true);
+        look(&mut watch, &inputs, 500, false);
+        let (verdict, raw) = look(&mut watch, &inputs, 1_600, false);
+        assert_eq!(verdict, BootVerdict::Pending, "no power, no time");
+        assert!(raw.is_empty(), "{raw:?}");
+        look(&mut watch, &inputs, 1_700, true);
+        assert_eq!(
+            look(&mut watch, &inputs, 2_700, true).0,
+            BootVerdict::Pending
+        );
+        let (verdict, raw) = look(&mut watch, &inputs, 2_701, true);
+        assert_eq!(verdict, BootVerdict::Failed);
+        assert!(raw.contains(codes::DEVICE_NO_ANSWER_AT_BOOT));
+    }
+
     #[test]
     fn a_device_behind_the_main_contactor_is_timed_from_the_contactor_closing() {
         let (inputs, _heartbeat) = watched(PowerRail::MainContactor, 1_000);
@@ -2539,12 +2889,8 @@ mod tests {
         let (inputs, _feeds) = SafetyInputs::new(1.0);
         let mut watch = DeviceWatch::new();
         let mut raw = ActiveAlarms::NONE;
-        let (verdict, covered) = watch.check(
-            &inputs,
-            0,
-            (false, ProtectiveFieldStatus::UNKNOWN),
-            &mut raw,
-        );
+        let (verdict, covered) =
+            watch.check(&inputs, 0, (None, ProtectiveFieldStatus::UNKNOWN), &mut raw);
         assert_eq!((verdict, covered), (BootVerdict::Passed, 0));
         // Registered between the check and its publication.
         assert!(inputs.watch_device(indicator()));

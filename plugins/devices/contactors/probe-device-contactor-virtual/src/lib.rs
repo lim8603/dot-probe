@@ -10,8 +10,10 @@
 //! contactor follows the robot's commands, and the PLC alone drives the precharge
 //! relay. Every read refreshes the frame's timestamp, so the safety thread watches it
 //! like a real controller. A bank given a charge mirror shows on it whether the
-//! charge contactor is closed, for whatever simulates the circuit behind it. See
-//! ADR-079.
+//! charge contactor is closed, for whatever simulates the circuit behind it. A bank
+//! built with [`VirtualContactorBank::welded_main`] keeps its main contactor closed
+//! through a cut, as a welded one reads, for the start-up check to find. See ADR-079
+//! and ADR-090.
 
 use probe_device::contactor::{
     ContactorCapability, ContactorCommandError, ContactorId, ContactorPort,
@@ -62,6 +64,8 @@ pub struct VirtualContactorBank {
     connected: bool,
     /// Set on every read while the charge contactor is closed.
     charge_closed: Option<Arc<AtomicBool>>,
+    /// The main contactor does not drop out on a cut.
+    main_welded: bool,
 }
 
 impl VirtualContactorBank {
@@ -99,7 +103,16 @@ impl VirtualContactorBank {
             epoch: std::time::Instant::now(),
             connected: false,
             charge_closed: None,
+            main_welded: false,
         }
+    }
+
+    /// A bank whose main contactor stays closed through a cut request, its contacts
+    /// welded. It reports itself closed, not welded: finding the weld is the robot's.
+    #[must_use]
+    pub fn welded_main(mut self) -> Self {
+        self.main_welded = true;
+        self
     }
 
     /// Shows on `mirror`, from the next read on, whether the charge contactor is
@@ -132,6 +145,7 @@ impl VirtualContactorBank {
     fn sequence_main(&mut self) {
         let cut = self.desired[MAIN] == Some(RequestableState::Open);
         match (self.states[MAIN], cut) {
+            (ContactorState::Closed, true) if self.main_welded => {}
             (ContactorState::Closed, true) => {
                 self.start(MAIN, ContactorState::Opening, ContactorState::Open);
             }
