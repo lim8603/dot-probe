@@ -172,8 +172,11 @@ pub struct Commands {
     pub load_mismatch: bool,
     /// A step outlasted its time: raise that step's timeout alarm, by its number.
     pub stage_timeout: Option<u16>,
-    /// The robot has dropped its PIO lines off the dock after a step timed out:
-    /// settle the step timeouts.
+    /// Without signals, a pick found no payload at the port before the robot drove
+    /// in or lifted: raise `PAYLOAD_ABSENT_AT_PORT`.
+    pub payload_absent: bool,
+    /// The handshake ended off the dock, its PIO lines dropped, after a step timed
+    /// out or a pick found no payload: settle those alarms.
     pub settle_timeouts: bool,
     /// A step timed out and the handshake ended with the robot still in the dock:
     /// raise `PIO_HALTED_IN_DOCK`.
@@ -356,6 +359,10 @@ struct Unsignalled {
     reading: Option<(u32, u64)>,
     /// A load reading otherwise than the transfer, not yet reported for the alarm.
     mismatch: bool,
+    /// A pick found no payload at the port, not yet reported for the alarm.
+    absent: bool,
+    /// Its alarm waits for the handshake to end at the entry node to settle.
+    absent_unsettled: bool,
 }
 
 /// The fork's part in one handshake.
@@ -552,6 +559,7 @@ impl PortWork {
             lift_short: false,
             load_mismatch: false,
             stage_timeout: None,
+            payload_absent: false,
             settle_timeouts: false,
             halted_in_dock: false,
             navigate: None,
@@ -591,7 +599,20 @@ impl PortWork {
         }
         if let Some(checks) = &mut self.unsignalled {
             commands.load_mismatch = std::mem::take(&mut checks.mismatch);
+            commands.payload_absent = std::mem::take(&mut checks.absent);
         }
+        self.event_commands(&mut commands);
+        self.fork_commands(&mut commands);
+        commands.stage = self.stage();
+        commands
+    }
+
+    /// What the executor's events of this cycle ask: the alarms they raise or
+    /// settle, and the handshake's end.
+    fn event_commands(&mut self, commands: &mut Commands) {
+        // A pick that found no payload settles its alarm as a timed-out step does, by
+        // ending the handshake at the entry node; a step may time out this very cycle.
+        let absent = self.unsignalled.is_some_and(|c| c.absent_unsettled);
         for event in &self.events {
             match event {
                 // Without signals there is no link for a moving payload to lose, but
@@ -606,22 +627,20 @@ impl PortWork {
                 }
                 // The lines are down at the entry node before a retry.
                 Event::Retrying { .. } => {
-                    commands.settle_timeouts = self.timed_out && !self.on_dock;
+                    commands.settle_timeouts = (self.timed_out || absent) && !self.on_dock;
                 }
                 Event::Finished(result) => {
                     commands.finished =
                         Some(result.map_err(|failure| dispatch::report(&failure, &self.protocol)));
-                    // A timed-out step asks for the lines down off the dock: done once
-                    // the handshake ends there, never while the robot stands in it.
-                    commands.settle_timeouts = self.timed_out && !self.on_dock;
+                    // A timed-out step asks for the lines down off the dock, and a pick
+                    // that found no payload for the robot back at the entry node: done
+                    // once the handshake ends there, never while the robot stands in it.
+                    commands.settle_timeouts = (self.timed_out || absent) && !self.on_dock;
                     commands.halted_in_dock = self.timed_out && self.on_dock;
                 }
                 Event::StepEntered(_) => {}
             }
         }
-        self.fork_commands(&mut commands);
-        commands.stage = self.stage();
-        commands
     }
 
     /// What the fork's part asks this cycle: the lift's height for the drive in, the
@@ -823,6 +842,10 @@ impl PortWork {
         };
         if verdict != Verdict::Wait {
             checks.reading = None;
+        }
+        if verdict == Verdict::Fail(ActionFailure::PayloadAbsent) {
+            checks.absent = true;
+            checks.absent_unsettled = true;
         }
         verdict
     }
@@ -1617,8 +1640,11 @@ fn report_alarms(control: &ControlSender, commands: &Commands, run: PioRun) {
     if let Some(stage) = commands.stage_timeout {
         control.report_stage_timeout(run, usize::from(stage));
     }
+    if commands.payload_absent {
+        control.report_payload_absent();
+    }
     if commands.settle_timeouts {
-        control.settle_stage_timeouts();
+        control.settle_at_entry_node();
     }
     if commands.halted_in_dock {
         control.report_work_fault(WorkFault::HaltedInDock);

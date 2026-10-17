@@ -189,16 +189,17 @@ pub struct SafetyInputs {
     /// For each [`WorkFault`], the number its latest report took among all work
     /// fault reports, 0 before any: its alarm stands until a reset covers it.
     work_faults: [std::sync::atomic::AtomicU64; WorkFault::ALL.len()],
-    /// For each stage-timeout code, in [`stage_timeout_code`] order, the number its
-    /// latest report took among all work fault reports, 0 before any.
-    stage_timeouts: [std::sync::atomic::AtomicU64; STAGE_TIMEOUTS],
-    /// Stage-timeout reports up to this number are settled: the robot dropped its
-    /// PIO lines off the dock after them.
+    /// For each alarm the robot settles by standing at the entry node again, in
+    /// [`entry_code`] order, the number its latest report took among all work fault
+    /// reports, 0 before any.
+    entry_reports: [std::sync::atomic::AtomicU64; ENTRY_SLOTS],
+    /// Entry-node reports up to this number are settled: the handshake ended off
+    /// the dock after them, its PIO lines dropped.
     stage_settled_through: std::sync::atomic::AtomicU64,
-    /// For each stage-timeout code, the report the safety loop last raised it for,
+    /// For each entry-node alarm, the report the safety loop last raised it for,
     /// written by the safety loop alone: every report is raised at least once,
     /// however soon it is settled.
-    stage_shown: [std::sync::atomic::AtomicU64; STAGE_TIMEOUTS],
+    entry_shown: [std::sync::atomic::AtomicU64; ENTRY_SLOTS],
     /// How short of memory the host runs, encoded by [`encode_host_memory`]: written by
     /// whoever reads the host, read by the safety loop.
     host_memory: std::sync::atomic::AtomicU8,
@@ -428,6 +429,10 @@ impl WorkFault {
 const RUNS: [PioRun; 3] = [PioRun::Receive, PioRun::Deliver, PioRun::Charge];
 /// One slot per step of each run.
 const STAGE_TIMEOUTS: usize = RUNS.len() * PIO_STAGES;
+/// The slot of `PAYLOAD_ABSENT_AT_PORT`, after the stage timeouts.
+const PAYLOAD_ABSENT_SLOT: usize = STAGE_TIMEOUTS;
+/// The alarms the robot settles by standing at the entry node again.
+const ENTRY_SLOTS: usize = STAGE_TIMEOUTS + 1;
 
 /// Where `run`'s slots start, in steps.
 const fn run_slot(run: PioRun) -> usize {
@@ -438,12 +443,15 @@ const fn run_slot(run: PioRun) -> usize {
     }
 }
 
-/// The code of stage-timeout slot `slot`.
+/// The code of entry-node slot `slot`.
 #[expect(
     clippy::expect_used,
     reason = "a slot below STAGE_TIMEOUTS names a run and a stage below PIO_STAGES"
 )]
-fn stage_timeout_code(slot: usize) -> AlarmCode {
+fn entry_code(slot: usize) -> AlarmCode {
+    if slot == PAYLOAD_ABSENT_SLOT {
+        return codes::PAYLOAD_ABSENT_AT_PORT;
+    }
     probe_robot::alarm::pio_stage_timeout(RUNS[slot / PIO_STAGES], slot % PIO_STAGES)
         .expect("every slot has a code")
 }
@@ -567,9 +575,9 @@ impl SafetyInputs {
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
                 work_faults: Default::default(),
-                stage_timeouts: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
+                entry_reports: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
                 stage_settled_through: std::sync::atomic::AtomicU64::new(0),
-                stage_shown: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
+                entry_shown: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
                 host_memory: std::sync::atomic::AtomicU8::new(encode_host_memory(None)),
                 data_store: std::sync::atomic::AtomicU8::new(0),
                 reset_button: std::sync::atomic::AtomicU8::new(0),
@@ -1000,7 +1008,7 @@ impl SafetyInputs {
     /// Reports that step `stage` of a protocol run of `run` outlasted its time,
     /// numbered as a handshake failure numbers its step. Its alarm stands until the
     /// robot drops its PIO lines off the dock after it
-    /// ([`settle_stage_timeouts`](Self::settle_stage_timeouts)) or a person resets
+    /// ([`settle_at_entry_node`](Self::settle_at_entry_node)) or a person resets
     /// after it. A step past the last code counts as the last: the robot refuses a
     /// longer run before it starts. Wait-free.
     pub fn report_stage_timeout(&self, run: PioRun, stage: usize) {
@@ -1009,13 +1017,27 @@ impl SafetyInputs {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
             .saturating_add(1);
         let slot = run_slot(run) * PIO_STAGES + stage.min(PIO_STAGES - 1);
-        self.stage_timeouts[slot].fetch_max(report, std::sync::atomic::Ordering::AcqRel);
+        self.entry_reports[slot].fetch_max(report, std::sync::atomic::Ordering::AcqRel);
     }
 
-    /// Settles every stage timeout reported so far: the robot dropped its PIO lines
-    /// off the dock, the state the timeouts ask for. Each still stands for one safety
-    /// cycle. Wait-free.
-    pub fn settle_stage_timeouts(&self) {
+    /// Reports that a pick at equipment that trades no signals found no payload at
+    /// the port before the robot drove in or lifted. Its alarm stands until the
+    /// robot stands at the entry node again
+    /// ([`settle_at_entry_node`](Self::settle_at_entry_node)) or a person resets
+    /// after it. Wait-free.
+    pub fn report_payload_absent(&self) {
+        let report = self
+            .work_reports
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            .saturating_add(1);
+        self.entry_reports[PAYLOAD_ABSENT_SLOT]
+            .fetch_max(report, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    /// Settles every entry-node alarm reported so far: the handshake ended off the
+    /// dock with its PIO lines dropped, the state those alarms ask for. Each still
+    /// stands for one safety cycle. Wait-free.
+    pub fn settle_at_entry_node(&self) {
         let reported = self.work_reports.load(std::sync::atomic::Ordering::Acquire);
         self.stage_settled_through
             .fetch_max(reported, std::sync::atomic::Ordering::AcqRel);
@@ -1144,23 +1166,23 @@ impl SafetyInputs {
         }
     }
 
-    /// Raises each stage-timeout alarm whose latest report neither a reset covers nor
+    /// Raises each entry-node alarm whose latest report neither a reset covers nor
     /// the robot has settled, and once any report it has not yet raised.
-    fn raise_stage_timeouts(&self, raw: &mut ActiveAlarms) {
+    fn raise_entry_reports(&self, raw: &mut ActiveAlarms) {
         let covered = self
             .work_cleared_through
             .load(std::sync::atomic::Ordering::Acquire);
         let settled = self
             .stage_settled_through
             .load(std::sync::atomic::Ordering::Acquire);
-        for (slot, reported) in self.stage_timeouts.iter().enumerate() {
+        for (slot, reported) in self.entry_reports.iter().enumerate() {
             let reported = reported.load(std::sync::atomic::Ordering::Acquire);
             if reported <= covered {
                 continue;
             }
-            let shown = &self.stage_shown[slot];
+            let shown = &self.entry_shown[slot];
             if reported > settled || reported > shown.load(std::sync::atomic::Ordering::Relaxed) {
-                raw.raise(stage_timeout_code(slot));
+                raw.raise(entry_code(slot));
                 shown.store(reported, std::sync::atomic::Ordering::Relaxed);
             }
         }
@@ -1714,7 +1736,7 @@ fn safety_loop(
             inputs.record_boot(boot, covered);
             inputs.raise_transfer_fault(&mut raw);
             inputs.raise_work_faults(&mut raw);
-            inputs.raise_stage_timeouts(&mut raw);
+            inputs.raise_entry_reports(&mut raw);
             inputs.raise_host_memory(&mut raw);
             inputs.raise_data_store(&mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
@@ -2038,7 +2060,7 @@ mod tests {
         let (inputs, _feeds) = SafetyInputs::new(1.0);
         let raised = || {
             let mut raw = ActiveAlarms::NONE;
-            inputs.raise_stage_timeouts(&mut raw);
+            inputs.raise_entry_reports(&mut raw);
             raw.iter().collect::<Vec<_>>()
         };
         assert!(raised().is_empty());
@@ -2050,12 +2072,12 @@ mod tests {
             [codes::PIO_TIMEOUT_DELIVER_03],
             "it stands with nothing more said"
         );
-        inputs.settle_stage_timeouts();
+        inputs.settle_at_entry_node();
         assert!(raised().is_empty(), "settled off the dock");
 
         // Settled before the safety loop looked: it still stands for one cycle.
         inputs.report_stage_timeout(PioRun::Charge, 0);
-        inputs.settle_stage_timeouts();
+        inputs.settle_at_entry_node();
         assert_eq!(raised(), [codes::PIO_TIMEOUT_CHARGE_00]);
         assert!(raised().is_empty());
 
@@ -2071,10 +2093,42 @@ mod tests {
         assert!(raised().is_empty());
 
         // A settling counts only what was reported before it.
-        inputs.settle_stage_timeouts();
+        inputs.settle_at_entry_node();
         inputs.report_stage_timeout(PioRun::Receive, 1);
         assert_eq!(raised(), [codes::PIO_TIMEOUT_RECEIVE_01]);
         assert_eq!(raised(), [codes::PIO_TIMEOUT_RECEIVE_01]);
+    }
+
+    /// A pick that found no payload at the port raises its warning, which the robot
+    /// settles by standing at the entry node again, as it does a stage timeout.
+    #[test]
+    fn no_payload_at_the_port_stands_until_the_robot_is_back_at_the_entry_node() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let raised = || {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_entry_reports(&mut raw);
+            raw.iter().collect::<Vec<_>>()
+        };
+        assert_eq!(
+            codes::PAYLOAD_ABSENT_AT_PORT.spec().grade,
+            probe_robot::AlarmGrade::Warning
+        );
+
+        inputs.report_payload_absent();
+        assert_eq!(raised(), [codes::PAYLOAD_ABSENT_AT_PORT]);
+        assert_eq!(raised(), [codes::PAYLOAD_ABSENT_AT_PORT]);
+        inputs.settle_at_entry_node();
+        assert!(raised().is_empty(), "back at the entry node");
+
+        // Found from the entry node, it settles at once and still stands a cycle.
+        inputs.report_payload_absent();
+        inputs.settle_at_entry_node();
+        assert_eq!(raised(), [codes::PAYLOAD_ABSENT_AT_PORT]);
+        assert!(raised().is_empty());
+
+        inputs.report_payload_absent();
+        inputs.clear_estop();
+        assert!(raised().is_empty(), "or a person resets");
     }
 
     #[test]

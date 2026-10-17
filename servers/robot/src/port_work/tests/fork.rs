@@ -303,7 +303,16 @@ fn a_payload_missing_or_a_place_taken_seen_from_the_entry_node_moves_nothing() {
         let failure = result.unwrap_err();
         assert_eq!(failure.cause, Some(cause), "{direction:?}");
         assert_eq!(failure.phase, TransferPhase::Before);
-        assert!(!faulted && !robot.load_mismatch, "{direction:?}: no alarm");
+        assert!(!faulted && !robot.load_mismatch, "{direction:?}");
+        let receive = direction == TransferDirection::Receive;
+        assert_eq!(
+            robot.payload_absent, receive,
+            "{direction:?}: no payload where the order said, an alarm"
+        );
+        assert_eq!(
+            robot.settled, receive,
+            "{direction:?}: settled at the entry node"
+        );
         assert!(robot.paths.is_empty(), "{direction:?}: never drove");
         assert!(robot.lift_orders.is_empty(), "{direction:?}: never lifted");
         assert_eq!(robot.on_dock, [false], "{direction:?}: never on the dock");
@@ -330,6 +339,8 @@ fn no_payload_at_the_forks_root_backs_out_without_lifting() {
         "in, and back out along the link"
     );
     assert_eq!(robot.pose, CONTACT);
+    assert!(robot.payload_absent, "the alarm is raised");
+    assert!(robot.settled, "and settled once back at the entry node");
 }
 
 #[test]

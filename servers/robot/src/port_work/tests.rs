@@ -170,9 +170,11 @@ struct SimRobot {
     senses_load: bool,
     /// The work reported a load otherwise than the transfer.
     load_mismatch: bool,
+    /// The work reported no payload at the port.
+    payload_absent: bool,
     /// The steps whose timeouts the work raised, in order.
     stage_timeouts: Vec<u16>,
-    /// The work settled its step timeouts.
+    /// The work settled its entry-node alarms.
     settled: bool,
     /// The work raised `PIO_HALTED_IN_DOCK`.
     halted_in_dock: bool,
@@ -258,6 +260,7 @@ impl SimRobot {
             sensors_silent: false,
             senses_load: true,
             load_mismatch: false,
+            payload_absent: false,
             stage_timeouts: Vec::new(),
             settled: false,
             halted_in_dock: false,
@@ -336,6 +339,7 @@ impl SimRobot {
             *faulted |= commands.transfer_fault;
             self.lift_short |= commands.lift_short;
             self.load_mismatch |= commands.load_mismatch;
+            self.payload_absent |= commands.payload_absent;
             self.stage_timeouts.extend(commands.stage_timeout);
             self.settled |= commands.settle_timeouts;
             self.halted_in_dock |= commands.halted_in_dock;

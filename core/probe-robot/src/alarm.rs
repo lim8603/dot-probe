@@ -410,6 +410,11 @@ catalog! {
     /// heading further off it, than the model allows. An emergency stop that a
     /// person resets. See ADR-085.
     PATH_DEVIATION = Emergency, Drive;
+    /// A pick at equipment that trades no signals found no payload at the port, by
+    /// the robot's own sensors before it drove in or before it lifted: the payload
+    /// the order named is not there. The order fails; the alarm clears once the
+    /// robot stands at the entry node again, or on a reset. See ADR-085.
+    PAYLOAD_ABSENT_AT_PORT = Warning, Payload;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
