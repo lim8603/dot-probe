@@ -240,6 +240,24 @@ impl Ending {
     }
 }
 
+/// What starts `job`'s path on the runtime, in order: out of a dock, the undocking
+/// stage ahead of the path it covers, so the robot leaves on the dock's own safety
+/// fields; nothing for work without a path.
+pub(super) fn path_commands(job: &Job) -> [Option<ControlCommand>; 2] {
+    if job.path.is_empty() {
+        return [None, None];
+    }
+    [
+        job.undocks.then_some(ControlCommand::SetWorkStage(Some(
+            probe_robot::WorkStage::Undocking,
+        ))),
+        Some(ControlCommand::StartNavigation {
+            task_id: job.path_id,
+            waypoints: job.path.clone(),
+        }),
+    ]
+}
+
 /// The robot's wall clock, Unix ms, UTC.
 fn wall_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -450,25 +468,14 @@ impl Seat {
             let events = self.feed.events.resubscribe();
             // Started here, in the order of what the fleet sends, so an interrupt
             // that follows reaches the runtime after the path it acts on.
-            let started = if job.path.is_empty() {
-                true
-            } else {
-                // Out of the dock on its own safety fields, as an undocking goes.
-                if job.undocks {
-                    let _ = self
-                        .feed
-                        .control
-                        .send(ControlCommand::SetWorkStage(Some(
-                            probe_robot::WorkStage::Undocking,
-                        )))
-                        .await;
+            let mut started = true;
+            for command in path_commands(&job).into_iter().flatten() {
+                let path = matches!(command, ControlCommand::StartNavigation { .. });
+                let sent = self.feed.control.send(command).await.is_ok();
+                if path {
+                    started = sent;
                 }
-                let start = ControlCommand::StartNavigation {
-                    task_id: job.path_id,
-                    waypoints: job.path.clone(),
-                };
-                self.feed.control.send(start).await.is_ok()
-            };
+            }
             self.report();
             tokio::spawn(Arc::clone(self).run(*job, started, events));
         }

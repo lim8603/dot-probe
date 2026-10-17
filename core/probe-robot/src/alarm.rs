@@ -438,8 +438,8 @@ catalog! {
     /// device again. A device that reports no result raises nothing. See ADR-090.
     SAFETY_SELF_TEST_FAILED = Critical, SafetySensor;
     /// The check after a charge could not see the charge contactor open: its
-    /// auxiliary contact said nothing within the check's time. Nothing is known to
-    /// be wrong, and work goes on. It clears once a later check sees the contactor
+    /// auxiliary contact said nothing within the check's time, or the contactor bank
+    /// fell silent. Nothing is known to be wrong, and work goes on. It clears once a later check sees the contactor
     /// open. See ADR-090.
     CONTACTOR_OPEN_UNCONFIRMED = Warning, Power;
 }
