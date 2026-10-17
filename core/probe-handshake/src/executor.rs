@@ -1069,7 +1069,14 @@ impl Executor {
             }
             Phase::After => self.finish(Err(failure), events),
             Phase::Before => {
-                let past_docking = self.plan.dock_index(self.branch).is_some_and(|d| index > d);
+                // Docked: past the docking step, or on it with its drive in done, as
+                // when the equipment drops a signal once the robot is in.
+                let past_docking = self.plan.dock_index(self.branch).is_some_and(|d| {
+                    index > d
+                        || (index == d
+                            && self.away
+                            && self.drive_progress(inputs) == Some(Progress::Done))
+                });
                 let entry_related = match cause {
                     Cause::PoseTolerance => true,
                     Cause::NoSignal | Cause::EquipmentDelay => past_docking,

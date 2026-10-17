@@ -1247,6 +1247,53 @@ fn a_docking_in_a_branch_makes_a_later_timeout_retryable() {
     assert_eq!(again.step, Some(1));
 }
 
+/// The docking step timing out with the docking's drive reported as `driven`, the
+/// equipment having dropped its request once the robot was in: the events up to
+/// the robot's next step, once it has backed out to the entry node.
+fn docking_step_timed_out(driven: Progress) -> (Vec<Event>, Option<u16>) {
+    let (mut ex, mut input, out, mut events) = dock_started(receive_plan(1));
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(MAT));
+    input.drive = Some(report(out.drive, driven));
+    assert_eq!(ex.step(&input, &mut events).step, Some(3));
+    input.now_ms += 300_000;
+    let leaving = ex.step(&input, &mut events);
+    assert_eq!(leaving.drive.unwrap().kind, DriveTo::EntryNode);
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(leaving.drive, Progress::Done));
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    let next = ex.step(&input, &mut events);
+    (events, next.step)
+}
+
+#[test]
+fn equipment_signals_lost_on_the_docking_step_once_docked_are_retried() {
+    let (events, step) = docking_step_timed_out(Progress::Done);
+    assert!(
+        events.contains(&Event::Retrying { attempt: 1 }),
+        "{events:?}"
+    );
+    assert_eq!(step, Some(1));
+}
+
+#[test]
+fn a_docking_step_timing_out_before_the_robot_is_in_is_not_retried() {
+    let (events, _) = docking_step_timed_out(Progress::Running);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Retrying { .. })),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Finished(Err(_)))),
+        "{events:?}"
+    );
+}
+
 #[test]
 fn backing_out_of_a_docking_in_a_branch_has_the_docking_steps_time() {
     let (mut ex, mut input, out, mut events) = dock_started(branched_receive_plan(1));
