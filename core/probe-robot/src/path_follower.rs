@@ -624,6 +624,11 @@ impl PathFollower {
     }
 
     /// Non-holonomic planner: turn first, then drive.
+    ///
+    /// The robot turns on the spot until it faces the waypoint within
+    /// [`LegTuning::depart_rad`], and only then drives, steering on toward it.
+    /// Driving while it still turned would sweep an arc beside the leg, a metre
+    /// and more for a turn round, where the path network leaves no room for it.
     fn compute_nonholonomic_velocity(
         &self,
         dx: f64,
@@ -634,8 +639,10 @@ impl PathFollower {
         let desired_theta = dy.atan2(dx);
         let angle_error = kinematics::delta_theta(robot_theta, desired_theta);
 
-        // Proportional control: turn first, then drive
         let angular = (angle_error * self.angular_gain).clamp(-self.max_angular, self.max_angular);
+        if angle_error.abs() > self.tuning.depart_rad {
+            return VelocityCommand::new(0.0, angular);
+        }
 
         // Reduce linear speed when turning sharply
         let turn_factor = 1.0 - (angle_error.abs() / std::f64::consts::PI).min(1.0);

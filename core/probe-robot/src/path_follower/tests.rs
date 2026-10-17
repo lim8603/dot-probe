@@ -671,3 +671,25 @@ fn a_heading_held_along_a_line_is_one_a_differential_robot_drives_either_way() {
         "10 mm beside"
     );
 }
+
+/// A differential robot turned away from a leg without a rule turns on the spot
+/// before it drives, rather than sweeping an arc beside the leg.
+#[test]
+fn a_differential_robot_turns_on_the_spot_before_it_drives_a_free_leg() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(-2.0, 0.0)]);
+    let trace = drive(&mut p, (0.0, 0.0, 0.0), 30.0);
+    assert!(p.is_complete());
+    let widest = trace
+        .iter()
+        .map(|((_, y, _), _)| y.abs())
+        .fold(0.0, f64::max);
+    assert!(widest < 0.05, "swept {widest} m beside the leg");
+    let depart = LegTuning::default().depart_rad;
+    for ((x, y, theta), command) in &trace {
+        let error = kinematics::delta_theta(*theta, (0.0 - y).atan2(-2.0 - x)).abs();
+        if error > depart {
+            assert_eq!(command.linear, 0.0, "drove {error} rad turned away");
+        }
+    }
+}
