@@ -164,8 +164,8 @@ pub async fn assemble(
 /// taken. See ADR-085.
 ///
 /// # Errors
-/// A model whose transfer sides, dock tolerance, kinematics, leg tuning or fork do
-/// not parse, or one with a fork and no lift to move it.
+/// A model whose transfer sides, charge sides, dock tolerance, kinematics, leg
+/// tuning or fork do not parse, or one with a fork and no lift to move it.
 pub fn docking_model(config: &ModelConfig) -> Result<DockingModel, Box<dyn std::error::Error>> {
     let fork = config.fork()?;
     if fork.is_some() && !config.attachment.as_ref().is_some_and(factory::lifts) {
@@ -173,6 +173,7 @@ pub fn docking_model(config: &ModelConfig) -> Result<DockingModel, Box<dyn std::
     }
     Ok(DockingModel {
         sides: config.transfer_sides()?,
+        charge_sides: config.charge_sides()?,
         tolerance: config.dock_tolerance()?,
         kinematics: config.kinematics()?.0,
         tuning: config.leg_tuning()?,
@@ -538,5 +539,21 @@ mod tests {
         );
         config.attachment = None;
         assert!(docking_model(&config).is_err(), "nothing lifts the fork");
+    }
+
+    /// The model's charge contacts come from its own `[[charge_sides]]`, apart
+    /// from the faces it transfers through.
+    #[test]
+    fn the_charge_contacts_come_from_the_model() {
+        let text = include_str!("../../../deploy/robot-sim/dev-amr.toml");
+        let plain = docking_model(&ModelConfig::from_toml_str(text).unwrap()).unwrap();
+        assert!(plain.charge_sides.is_empty(), "contacts at the front");
+        let rear = format!("{text}\n[[charge_sides]]\nangle_rad = 3.0\n");
+        let rear = docking_model(&ModelConfig::from_toml_str(&rear).unwrap()).unwrap();
+        assert_eq!(
+            rear.charge_sides,
+            [probe_robot::types::TransferSide { angle_rad: 3.0 }]
+        );
+        assert_eq!(rear.sides, plain.sides, "its transfer sides as they were");
     }
 }

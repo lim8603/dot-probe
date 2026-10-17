@@ -1064,14 +1064,14 @@ fn a_fixed_heading_dock_link_takes_a_differential_robot_only_along_its_heading()
     let differential = DockingModel::default();
     let off = 2.4_f64.to_radians();
 
-    assert_eq!(differential.judge(&drawn_at(0.0)), Ok(0.0));
+    assert_eq!(differential.judge(&drawn_at(0.0), false), Ok(0.0));
     assert_eq!(
-        differential.judge(&drawn_at(0.0005)),
+        differential.judge(&drawn_at(0.0005), false),
         Ok(0.0005),
         "within a milliradian"
     );
     assert_eq!(
-        differential.judge(&drawn_at(off)),
+        differential.judge(&drawn_at(off), false),
         Err(CANNOT_DRIVE_ENTRY),
         "off by as little as it can miss at"
     );
@@ -1079,14 +1079,14 @@ fn a_fixed_heading_dock_link_takes_a_differential_robot_only_along_its_heading()
         kinematics: probe_robot::types::KinematicsModel::Mecanum,
         ..DockingModel::default()
     };
-    assert_eq!(omni.judge(&drawn_at(off)), Ok(off));
+    assert_eq!(omni.judge(&drawn_at(off), false), Ok(off));
 }
 
 #[test]
 fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
     use std::f64::consts::{FRAC_PI_2, PI};
     let front = DockingModel::default();
-    assert_eq!(front.judge(&drawn_dock()), Ok(0.0));
+    assert_eq!(front.judge(&drawn_dock(), false), Ok(0.0));
 
     let backed_in = Dock {
         into: Waypoint::new(DOCK.0, 0.0).with_leg(drawn(PI, true)),
@@ -1094,7 +1094,7 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         ..drawn_dock()
     };
     assert_eq!(
-        front.judge(&backed_in),
+        front.judge(&backed_in, false),
         Err(TRANSFER_SIDE_AWAY),
         "the device at the front would face out of the dock"
     );
@@ -1103,7 +1103,7 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         ..DockingModel::default()
     };
     assert!(
-        rear.judge(&backed_in)
+        rear.judge(&backed_in, false)
             .is_ok_and(|heading| probe_math::angle::delta_theta(heading, PI).abs() < 1e-9)
     );
 
@@ -1112,7 +1112,7 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         ..drawn_dock()
     };
     assert_eq!(
-        front.judge(&out_forward),
+        front.judge(&out_forward, false),
         Err(CANNOT_DRIVE_ENTRY),
         "it would have to turn in the dock"
     );
@@ -1120,14 +1120,14 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         into: Waypoint::new(DOCK.0, 0.0).with_leg(drawn(FRAC_PI_2, true)),
         ..drawn_dock()
     };
-    assert_eq!(front.judge(&sideways), Err(CANNOT_DRIVE_ENTRY));
+    assert_eq!(front.judge(&sideways, false), Err(CANNOT_DRIVE_ENTRY));
 
     let free_in = Dock {
         into: Waypoint::new(DOCK.0, 0.0),
         ..drawn_dock()
     };
     assert_eq!(
-        front.judge(&free_in),
+        front.judge(&free_in, false),
         Ok(0.0),
         "a way in without a rule is forward"
     );

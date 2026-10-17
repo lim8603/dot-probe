@@ -418,7 +418,7 @@ impl PortWork {
         let signalled = plan.signalled();
         let executor =
             Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
-        let way = Way::through(dock, at, model)?;
+        let way = Way::through(dock, at, model, step.direction.is_none())?;
         let fork = match (model.fork, step.direction) {
             (Some(fork), Some(direction)) => {
                 let surface = step.contact_offset.ok_or(NO_OFFSET)?.z_mm;
@@ -1100,6 +1100,9 @@ pub struct DockingModel {
     /// The faces its transfer devices work through. None is one device at the
     /// front, worked from the body centre ([`TransferSide::FRONT`]).
     pub sides: Vec<TransferSide>,
+    /// The faces its charge contacts sit on, which a charger's dock turns in
+    /// instead. None is contacts at the front.
+    pub charge_sides: Vec<TransferSide>,
     /// Its own docking tolerance, where the port sets none.
     pub tolerance: Option<DockTolerance>,
     /// How it drives: which ways it can travel holding a heading.
@@ -1115,6 +1118,7 @@ impl Default for DockingModel {
     fn default() -> Self {
         Self {
             sides: Vec::new(),
+            charge_sides: Vec::new(),
             tolerance: None,
             kinematics: KinematicsModel::Differential,
             tuning: LegTuning::default(),
@@ -1200,17 +1204,23 @@ pub const OUT_OF_REACH: &str =
 /// handshake starts at the entry node, and a robot inside does not turn to get
 /// there. A drive out by the link back out comes first.
 pub const IN_THE_DOCK: &str = "equipment: the robot stands inside the dock, past its entry node; it must drive out by the link back out before work there starts";
+/// Why a robot refuses to charge at a charger whose entry link, driven as drawn,
+/// turns none of its charge contacts into the dock. The fleet does not judge it:
+/// where the contacts sit is the robot model's own.
+pub const CHARGE_SIDE_AWAY: &str = "equipment: driving the charger's entry link as drawn turns none of this robot's charge contacts into the dock";
 
 impl DockingModel {
     /// Whether this robot can work a port through `dock`, and its heading on the
     /// contact node if so: it can drive the way in and the way back out as drawn,
     /// leaving with the heading it arrived with since it does not turn in the dock,
-    /// and arrives with a transfer side facing into the dock. A way in without a
-    /// rule of its own is driven forward along the link. See ADR-094.
+    /// and arrives with a transfer side facing into the dock, or a face its charge
+    /// contacts sit on when it comes to `charge`. A way in without a rule of its
+    /// own is driven forward along the link. See ADR-094.
     ///
     /// # Errors
-    /// The refusal to name: [`CANNOT_DRIVE_ENTRY`] or [`TRANSFER_SIDE_AWAY`].
-    pub fn judge(&self, dock: &Dock) -> Result<f64, &'static str> {
+    /// The refusal to name: [`CANNOT_DRIVE_ENTRY`], [`TRANSFER_SIDE_AWAY`] or
+    /// [`CHARGE_SIDE_AWAY`].
+    pub fn judge(&self, dock: &Dock, charge: bool) -> Result<f64, &'static str> {
         let mut follower = PathFollower::new(self.kinematics, 1.0, 1.0);
         follower.set_leg_tuning(self.tuning);
         let (x, y) = dock.entry;
@@ -1240,13 +1250,18 @@ impl DockingModel {
         follower
             .check(&[into, out], x, y, heading)
             .map_err(|_| CANNOT_DRIVE_ENTRY)?;
-        self.sides()
+        let (faces, away) = if charge {
+            (or_front(&self.charge_sides), CHARGE_SIDE_AWAY)
+        } else {
+            (self.sides(), TRANSFER_SIDE_AWAY)
+        };
+        faces
             .iter()
             .any(|side| {
                 delta_theta(heading + side.angle_rad, inward).abs() <= self.tuning.depart_rad
             })
             .then_some(heading)
-            .ok_or(TRANSFER_SIDE_AWAY)
+            .ok_or(away)
     }
 
     /// How it drives into a dock, as it tells the fleet when it announces itself:
@@ -1271,11 +1286,16 @@ impl DockingModel {
 
     /// The sides its transfer devices work through.
     fn sides(&self) -> &[TransferSide] {
-        if self.sides.is_empty() {
-            &[TransferSide::FRONT]
-        } else {
-            &self.sides
-        }
+        or_front(&self.sides)
+    }
+}
+
+/// `faces`, or the front for none.
+fn or_front(faces: &[TransferSide]) -> &[TransferSide] {
+    if faces.is_empty() {
+        &[TransferSide::FRONT]
+    } else {
+        faces
     }
 }
 
@@ -1309,9 +1329,10 @@ struct Way {
 impl Way {
     /// The way through `dock`, from a robot standing at `at`: the way in and out
     /// as [`ruled`], each ending with the heading the robot holds in the dock.
-    /// A robot standing [`inside`] it is refused with [`IN_THE_DOCK`].
-    fn through(dock: &Dock, at: Pose, model: &DockingModel) -> Result<Self, String> {
-        let heading = model.judge(dock).map_err(str::to_owned)?;
+    /// A robot standing [`inside`] it is refused with [`IN_THE_DOCK`]. A dock the
+    /// robot comes to `charge` at is judged by its charge contacts.
+    fn through(dock: &Dock, at: Pose, model: &DockingModel, charge: bool) -> Result<Self, String> {
+        let heading = model.judge(dock, charge).map_err(str::to_owned)?;
         if inside(dock, at) {
             return Err(IN_THE_DOCK.to_owned());
         }

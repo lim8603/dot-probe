@@ -182,7 +182,7 @@ mod tests {
         let front = DockingModel::default();
         assert!(
             front
-                .judge(&demo_dock(at, &front))
+                .judge(&demo_dock(at, &front), false)
                 .is_ok_and(|heading| (heading - at.theta).abs() < 1e-9)
         );
         let rear = DockingModel {
@@ -191,8 +191,11 @@ mod tests {
             }],
             ..DockingModel::default()
         };
-        assert!(rear.judge(&demo_dock(at, &rear)).is_ok_and(|heading| {
-            probe_math::angle::delta_theta(heading, at.theta).abs() < 1e-9
-        }));
+        assert!(
+            rear.judge(&demo_dock(at, &rear), false)
+                .is_ok_and(|heading| {
+                    probe_math::angle::delta_theta(heading, at.theta).abs() < 1e-9
+                })
+        );
     }
 }
