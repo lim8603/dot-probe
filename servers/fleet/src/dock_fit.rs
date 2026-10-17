@@ -56,10 +56,11 @@ impl Dock {
     }
 }
 
-/// How close a tangent rule must face along its link or straight back for a
-/// robot that is not mecanum (rad). The robot's path follower holds the same
-/// bound, and the two judgements must agree.
-const TANGENT_EPS: f64 = 1e-3;
+/// How close a tangent rule must face along its link or straight back, and how
+/// closely a fixed-heading dock link must run along that heading, for a robot
+/// that is not mecanum (rad). The robot judges a dock with the same bound, and
+/// the two judgements must agree.
+const OFFSET_EPS: f64 = 1e-3;
 
 /// Whether a robot that drives as `drive` says can work a port through `dock`,
 /// judged as the robot judges the dock when it takes the work: it can
@@ -101,8 +102,8 @@ fn arrival_heading(drive: &AnnouncedDrive, dock: &Dock) -> Option<f64> {
     let inward = inward(dock);
     let depart = f64::from(drive.depart_mrad) / 1000.0;
     let mecanum = drive.kinematics == Kinematics::Mecanum;
-    let heading = leg_heading(mecanum, inward, dock.into, depart)?;
-    let leaving = leg_heading(mecanum, inward + PI, dock.back, depart)?;
+    let heading = leg_heading(mecanum, inward, dock.into)?;
+    let leaving = leg_heading(mecanum, inward + PI, dock.back)?;
     (wrapped(leaving - heading).abs() <= depart).then_some(heading)
 }
 
@@ -116,20 +117,22 @@ fn inward(dock: &Dock) -> f64 {
 ///
 /// A robot that is not mecanum travels only along its heading: a tangent rule
 /// must face along the link or straight back, and a fixed heading must lie
-/// within `depart` of the link's axis. The robot's follower also takes a fixed
-/// heading further off the axis when the link is so short that the robot still
-/// stops within its stop tolerance; that tolerance is not announced, so such a
-/// link is refused here, the stricter side.
-fn leg_heading(mecanum: bool, travel: f64, rule: Option<LinkDrive>, depart: f64) -> Option<f64> {
+/// along the link's axis as closely. Its departure tolerance is not enough for a
+/// fixed heading: the robot closes on the line by steering across it inside the
+/// dock, and whether it settles before the end rests on its gains and speed.
+/// The robot also takes a fixed heading further off the axis when the link is
+/// so short that it still stops within its stop tolerance; that tolerance is
+/// not announced, so such a link is refused here, the stricter side.
+fn leg_heading(mecanum: bool, travel: f64, rule: Option<LinkDrive>) -> Option<f64> {
     let rule = rule.unwrap_or_default();
     match rule.orientation_type {
         OrientationType::Tangential => {
             let offset = wrapped(rule.orientation);
-            (mecanum || offset.abs() <= TANGENT_EPS || PI - offset.abs() <= TANGENT_EPS)
+            (mecanum || offset.abs() <= OFFSET_EPS || PI - offset.abs() <= OFFSET_EPS)
                 .then_some(travel + offset)
         }
         OrientationType::Global => (mecanum
-            || wrapped(rule.orientation - travel).sin().abs() <= depart.sin())
+            || wrapped(rule.orientation - travel).sin().abs() <= OFFSET_EPS.sin())
         .then_some(rule.orientation),
     }
 }
@@ -224,6 +227,29 @@ mod tests {
         assert!(can_work(
             &drive(Kinematics::Differential, &[3142]),
             &facing_east
+        ));
+    }
+
+    /// A robot that is not mecanum closes on a fixed-heading link's line by
+    /// steering across it inside the dock, so it takes a fixed heading only as
+    /// closely along the link as a tangent rule, as the robot's own judgement does;
+    /// within its departure tolerance is not close enough.
+    #[test]
+    fn a_fixed_heading_off_the_axis_is_driven_only_by_a_mecanum_robot() {
+        let global = |orientation: f64| {
+            dock(Some(LinkDrive {
+                orientation,
+                orientation_type: OrientationType::Global,
+                ..LinkDrive::default()
+            }))
+        };
+        let front = drive(Kinematics::Differential, &[]);
+        assert!(can_work(&front, &global(PI + 0.0005)));
+        assert!(!can_work(&front, &global(PI + 2.4_f64.to_radians())));
+        assert!(!can_drive(&front, &global(PI + 2.4_f64.to_radians())));
+        assert!(can_work(
+            &drive(Kinematics::Mecanum, &[]),
+            &global(PI + 2.4_f64.to_radians())
         ));
     }
 
