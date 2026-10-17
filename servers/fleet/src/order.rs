@@ -150,6 +150,9 @@ pub enum RejectionReason {
     /// payload is aboard some robot already, and with two laden robots a guess
     /// would unload the wrong payload (ADR-035 Amendment 2).
     DropWithoutRobot,
+    /// A move names a dock, by its port or its contact node: the robot would be
+    /// in the dock with no handshake. See ADR-094.
+    MoveIntoDock,
 }
 
 impl RejectionReason {
@@ -170,6 +173,7 @@ impl RejectionReason {
             Self::NoServicePoint => "NoServicePoint",
             Self::PortDirectionMismatch => "PortDirectionMismatch",
             Self::DropWithoutRobot => "DropWithoutRobot",
+            Self::MoveIntoDock => "MoveIntoDock",
         }
     }
 }
@@ -223,6 +227,7 @@ impl From<RejectionReason> for probe_host_interface::HostRejectionReason {
             RejectionReason::NoServicePoint => Self::NoServicePoint,
             RejectionReason::PortDirectionMismatch => Self::PortDirectionMismatch,
             RejectionReason::DropWithoutRobot => Self::DropWithoutRobot,
+            RejectionReason::MoveIntoDock => Self::MoveIntoDock,
         }
     }
 }

@@ -464,6 +464,8 @@ export default function OrderDialog({
         return t('order.reject.portDirectionMismatch');
       case 'DropWithoutRobot':
         return t('order.reject.dropWithoutRobot');
+      case 'MoveIntoDock':
+        return t('order.reject.moveIntoDock');
       case 'UnknownRobot':
         return t('order.reject.unknownRobotServer');
       case 'FleetNotReady':

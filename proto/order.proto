@@ -89,6 +89,10 @@ enum RejectionReason {
   // The order's first pick or drop is a drop, but `robot` is empty. Its payload is
   // already aboard some robot and only the upstream knows which one.
   REJECTION_DROP_WITHOUT_ROBOT = 14;
+  // A move names a dock, by its port or its contact node. A robot goes into a dock
+  // only through a pick or drop at its port, with the handshake; to stand by a dock,
+  // move to its entry node.
+  REJECTION_MOVE_INTO_DOCK = 15;
 }
 
 // What the order wants.

@@ -395,6 +395,10 @@ pub enum HostRejectionReason {
     /// payload is already aboard some robot and only the upstream knows which;
     /// the Fleet will not guess and unload the wrong one (ADR-035 Amendment 2).
     DropWithoutRobot,
+    /// A move names a dock, by its port or its contact node. A robot goes into a
+    /// dock only through a pick or drop at its port, with the handshake; to stand
+    /// by a dock, move to its entry node. See ADR-094.
+    MoveIntoDock,
 }
 
 /// How far an order had got when the upstream withdrew it (ADR-034).

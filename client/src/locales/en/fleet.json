@@ -574,6 +574,7 @@
       "noServicePoint": "A target has no reachable service point.",
       "portDirectionMismatch": "A step's port runs its handshake only the other way — pick where the port hands payloads out, drop where it takes them in.",
       "dropWithoutRobot": "An order that starts with a drop must name the robot carrying its payload.",
+      "moveIntoDock": "A move cannot go into a dock — a robot enters a dock only through a pick or drop at its port. To stand by the dock, move to its entry node.",
       "fleetNotReady": "The fleet cannot take orders right now — submit again shortly.",
       "refused": "The order was refused ({{reason}}).",
       "noSession": "Session expired — please sign in again.",

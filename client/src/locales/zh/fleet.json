@@ -574,6 +574,7 @@
       "noServicePoint": "有目标没有可达的维护点。",
       "portDirectionMismatch": "该端口的协议只按相反方向交接 — 在送出货物的端口取货，在接收货物的端口放货。",
       "dropWithoutRobot": "以放货开始的订单必须指定载有货物的机器人。",
+      "moveIntoDock": "移动无法进入停靠位 — 机器人只能通过该端口的取货或放货进入停靠位。如需停在停靠位旁，请移动到其进入节点。",
       "fleetNotReady": "管控当前无法接收订单 — 请稍后重新提交。",
       "refused": "订单被拒绝（{{reason}}）。",
       "noSession": "会话已过期 — 请重新登录。",

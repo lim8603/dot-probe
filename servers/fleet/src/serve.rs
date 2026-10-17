@@ -2130,6 +2130,7 @@ fn proto_rejection_reason(reason: Option<probe_host_interface::HostRejectionReas
         Some(R::NoServicePoint) => ProtoRejectionReason::RejectionNoServicePoint,
         Some(R::PortDirectionMismatch) => ProtoRejectionReason::RejectionPortDirectionMismatch,
         Some(R::DropWithoutRobot) => ProtoRejectionReason::RejectionDropWithoutRobot,
+        Some(R::MoveIntoDock) => ProtoRejectionReason::RejectionMoveIntoDock,
         _ => ProtoRejectionReason::RejectionUnspecified,
     };
     r as i32

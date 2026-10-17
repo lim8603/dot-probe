@@ -319,6 +319,19 @@ impl WorldContext {
         Dock::of(&self.design.graph, contact).map(|dock| (contact, dock))
     }
 
+    /// The entry node of the dock around `contact`, read as [`dock_at`](Self::dock_at)
+    /// reads the dock. `None` where `contact` stands in no dock.
+    #[must_use]
+    pub fn dock_entry(&self, contact: &str) -> Option<&str> {
+        Dock::of(&self.design.graph, contact)?;
+        self.design
+            .graph
+            .links()
+            .iter()
+            .find(|l| l.enabled && l.to == contact)
+            .map(|l| l.from.as_str())
+    }
+
     /// What kind of place `place` is, as the site is designed: a port, with the
     /// equipment placement it belongs to, or else a route node. A port switched
     /// off is still a port; whether it can be worked now is another question.
@@ -3596,6 +3609,26 @@ impl FleetCore {
         Ok(())
     }
 
+    /// Refuses an order that moves a robot into a dock, by a port or a contact
+    /// node, in a step or, without steps, as its destination. A move goes to a
+    /// place, never into a dock: a robot goes into one only through a pick or drop
+    /// at its port, with the handshake. See ADR-094.
+    fn judge_moves(world: &WorldContext, order: &HostOrder) -> Result<(), RejectionReason> {
+        let into_dock = |place: &str| world.dock_at(place).is_some();
+        let into = if order.steps.is_empty() {
+            matches!(&order.intent, OrderIntent::Move { destination, .. } if into_dock(destination))
+        } else {
+            order
+                .steps
+                .iter()
+                .any(|s| Self::host_step_kind(s.kind) == StepKind::Move && into_dock(&s.target))
+        };
+        if into {
+            return Err(RejectionReason::MoveIntoDock);
+        }
+        Ok(())
+    }
+
     fn admit(&self, order: &HostOrder, inputs: &[RobotInput]) -> Result<(), RejectionReason> {
         let Some(world) = self.world.as_ref().filter(|_| self.ready_to_judge(inputs)) else {
             return Err(RejectionReason::FleetNotReady);
@@ -3656,6 +3689,7 @@ impl FleetCore {
             // A transport with steps and a job template were judged on their steps above.
             _ => {}
         }
+        Self::judge_moves(world, order)?;
         // A named robot that is not in the fleet is refused. Silently handing the
         // work to any robot would make the pin meaningless while the ledger claims
         // it was honoured. With no robot named, the fleet chooses.
@@ -9279,9 +9313,18 @@ impl FleetCore {
                     }
                     if task.task_type() == NAVIGATE
                         && let (Some(node), Some(world)) = (task.target(), self.world.as_ref())
-                        && let Some(step) = Self::work_ahead(mission, task_id, node, world)?
                     {
-                        spec = spec.with_equipment(step);
+                        match Self::work_ahead(mission, task_id, node, world)? {
+                            Some(step) => spec = spec.with_equipment(step),
+                            // No pick or drop at a dock's stand: what is done there,
+                            // such as a work instruction, is done outside, at the
+                            // entry node. See ADR-094.
+                            None => {
+                                if let Some(entry) = world.dock_entry(node) {
+                                    spec.target = Some(TaskBinding::node(entry));
+                                }
+                            }
+                        }
                     }
                     // The layout the dispatch is planned on, also for a task that
                     // does not drive: a robot with another switched on refuses it.
@@ -18904,6 +18947,63 @@ mod tests {
         }
         assert!(!decision.dispatches.is_empty(), "the work went out");
         assert!(decision.dispatches.iter().all(|d| d.robot_id == front));
+    }
+
+    /// A move straight into a dock, by its port or its contact node, as the
+    /// order's destination or as a step, is refused: it would put the robot in
+    /// the dock with no handshake. A move to the dock's entry node is taken.
+    #[test]
+    fn a_move_into_a_dock_is_refused() {
+        use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind};
+        let submit = |core: &mut FleetCore, order: HostOrder| {
+            let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+            core.set_host(Box::new(host.clone()));
+            host.submit(order);
+            host
+        };
+        let mut stepped = HostOrder::new("MES-STEP", "M", "B", "pallet");
+        stepped.steps = vec![HostOrderStep::new(HostStepKind::Move, "P-DOCK")];
+        for order in [
+            HostOrder::moving("MES-PORT", "P-DOCK"),
+            HostOrder::moving("MES-NODE", "D"),
+            stepped,
+        ] {
+            let id = order.external_id.clone();
+            let mut core = core_at_dock();
+            let host = submit(&mut core, order);
+            core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+            assert_eq!(
+                refusal(&host, &id),
+                HostRejectionReason::MoveIntoDock,
+                "{id}"
+            );
+        }
+
+        let mut core = core_at_dock();
+        let host = submit(&mut core, HostOrder::moving("MES-ENTRY", "B"));
+        core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+        assert!(
+            host.status_of("MES-ENTRY")
+                .is_some_and(|r| r.state != HostOrderState::Rejected)
+        );
+    }
+
+    /// A work instruction at a dock's port, with no pick or drop at that stand, is
+    /// done at the entry node: nothing there calls for the robot inside the dock.
+    #[test]
+    fn a_work_instruction_at_a_dock_port_is_done_at_the_entry_node() {
+        use probe_host_interface::HostStepKind::WorkInstruction;
+        let mut core = core_at_dock();
+        steps_order(&mut core, "MES-WI-DOCK", vec![(WorkInstruction, "P-DOCK")]);
+        let mut robot = loader(Uuid::new_v4(), 0.0);
+        robot
+            .capabilities
+            .add(capability::WORK_INSTRUCTION_EXECUTION);
+        core.begin_tick(&[robot]);
+
+        let drive = task_spec(&core, 0);
+        assert_eq!(drive.target.as_ref().map(TaskBinding::place), Some("B"));
+        assert!(drive.equipment.is_none());
     }
 
     /// An order that names a robot is judged by that robot alone: naming a

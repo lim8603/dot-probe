@@ -679,17 +679,18 @@ fn rejection_reason(raw: i32) -> Option<RejectionReason> {
         ProtoRejectionReason::RejectionNoCapableRobot => Some(RejectionReason::NoCapableRobot),
         ProtoRejectionReason::RejectionPositionUnknown => Some(RejectionReason::PositionUnknown),
         // Job-template, robot-targeting and no-service-point refusals cannot reach this
-        // simulator, which issues transport orders only; a port-direction or unpinned-drop
-        // refusal answers a reservation's steps. Any of them is treated like `UNSPECIFIED`:
-        // counted as a refusal but kept out of the distribution, so no bar appears for a
-        // reason it has no label for.
+        // simulator, which issues transport orders only; a port-direction, unpinned-drop
+        // or move-into-dock refusal answers a reservation's steps. Any of them is treated
+        // like `UNSPECIFIED`: counted as a refusal but kept out of the distribution, so no
+        // bar appears for a reason it has no label for.
         ProtoRejectionReason::RejectionUnspecified
         | ProtoRejectionReason::RejectionUnknownJobTemplate
         | ProtoRejectionReason::RejectionUnboundTemplateBinding
         | ProtoRejectionReason::RejectionUnknownRobot
         | ProtoRejectionReason::RejectionNoServicePoint
         | ProtoRejectionReason::RejectionPortDirectionMismatch
-        | ProtoRejectionReason::RejectionDropWithoutRobot => None,
+        | ProtoRejectionReason::RejectionDropWithoutRobot
+        | ProtoRejectionReason::RejectionMoveIntoDock => None,
     }
 }
 
