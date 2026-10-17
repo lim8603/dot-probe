@@ -280,6 +280,7 @@
 - **간헐 실패는 실패한 판의 상태를 지우기 전에 읽는다** (#298) — DB 시험은 다음 실행의 정리가 지우기 전까지 행이 남는다. 첫 실패에서 반복을 멈추고 그 행을 읽으면 가설 없이 갈래가 보인다(`ledger_restart` = 원장 `bindings.holds` 의 `restored_unclaimed` 보류 → 시험 경합 · 가설 「옛 상태가 덮음」은 틀렸다). 시간 여유가 좁은 단언(0.1 s vs 1 s)은 부하 아래 새 연결의 첫 문장에서 깨진다 — 설정값을 읽어 단언하고(`SHOW statement_timeout`), 취소된 문장 뒤 sqlx 풀은 **새 연결**을 연다. 재현 = WSL 에서 Solution DB 스위트를 함께 돌리며 단독 반복.
 - **마이그레이션을 더하면 `servers/solution/src/lib.rs` 의 `MIGRATION_COUNT` 도 올린다** (#284) — 단일 시험 바이너리(`--test x`)는 통과하고 전체 스위트의 lib 시험 둘만 실패한다.
 - **「검사 뒤 저장」 경합은 시험용 훅 없이 테이블 잠금으로 연다** (#308 리뷰 R3) — 시험 트랜잭션이 `LOCK TABLE t IN SHARE MODE` 를 쥐면 핸들러의 읽기 · 검사는 지나가고 INSERT/UPDATE 만 기다린다. `pg_stat_activity` 에서 `wait_event_type = 'Lock'` 인 그 문장을 본 뒤 같은 트랜잭션으로 원본을 바꾸고 커밋하면 리뷰가 말한 순서가 결정적으로 재현된다(`servers/solution/tests/protocols.rs` `a_clone_copies_the_body_it_checked`). 요청과 바꾸기는 `tokio::join!` 으로 한 태스크에서(빌린 라우터를 `spawn` 하면 `Send` 가 맞지 않는다).
+- **판정과 실행은 같은 그래프 · 같은 규칙을 봐야 한다** (#319) — 관제의 접수 판정은 켜진 그래프(`WorldContext.graph`)로, 디스패치 경로는 레이아웃 교체 때만 바뀌는 계획기의 설계 그래프로 짜서, 운영자가 끈 통로로도 로봇이 다녔다. 문서(`set_overrides` 「rebuild the world the planner walks」)는 의도를 말했지만 코드는 아니었다. 규칙을 새로 더할 때(충전 전용 · 정지 금지 · 구역)는 **경로를 계산하는 자리를 모두 세고** 한 함수(`WorldContext::route` · `closed_for`)를 지나게 한 뒤, 「판정은 통과 · 실행은 다른 길」을 시험으로 고정한다(꺼진 통로 다섯 경우).
 
 ---
 

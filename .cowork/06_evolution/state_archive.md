@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #319 | 2026-10-18 | 브리핑 · `cargo clean` · 메모리 정리 · **TASK-227 Done**(S2 Pulse · S3 충전 전용 · 정지 금지 + 계획기가 꺼진 통로를 몰랐던 결함 · S4 제한 · 안전 구역 · S5 문서 불일치 · VDA5050 `maximumSpeed` · 편집기 물리 포트 오프셋) · 리뷰 004 처리(메인 R2 · R6 · Pulse R1 · R3 · R4 · R5) · Pulse merge 셋 · REQ-084 · 085 · 요청 파일 가드 | §#319 하베스트 이관분 | session_2026-10-17_009.md |
 | #317 | 2026-10-17 | 브리핑 · WSL 클론 target 삭제 · 리뷰 003 R1 – R3 고침(설정 재전송 단조 시계 · 미전달 Caution · 철회 = 빈 설정) · Pulse merge 둘(`e51981d8` · `ab821cdb` — TASK-222 S8 · TASK-224 S7 · TASK-225 S1 · 수락 알람 집합) · **볼트 사전조사 확인 · TASK-220 계획**(gaps · plan · TASK-226 – 229 · B126 · 볼트 조사 R003) · TASK-227 S1 겹친 구역 · REQ-082 · 083 | §#317 하베스트 이관분 | session_2026-10-17_007.md |
 | #315 | 2026-10-17 | Pulse merge 넷(TASK-206 S2 · S3 · S4 · 리뷰 001 R1) · Master 「merge 는 알아서」 · **TASK-222 S8 메인**(Solution 0105 · 승격 `deviation_limits_set` · 로스터 → 관제 → InitRobot · SyncRobot `robot_settings` · 해시 보고 재전송 · 상태 칸 23) · 리뷰 2026-10-17 002 처리(R3 · R5 · R6 · R2 승격 · R4 → ADR-095 D5 `stay_docked`) · ADR-090 D2 · D3-1 · D9 · **TASK-225 행위 점검** · e2e 157 · REQ-079 · 080 · 081 | §#315 하베스트 이관분 | session_2026-10-17_005.md |
 | #313 | 2026-10-17 | Pulse merge 둘 `88d93337` · `51aaaafd`(리뷰 003 Pulse 몫 · TASK-222 S3b – S4 · 제자리 충전 · 규칙 없는 구간 제자리 회전) · 관제 고정 헤딩 도크 1 mrad · 리뷰 2026-10-17 001 처리(R2 – R4 메인 · R1 Pulse) · Master #314 결정 기록(이탈 문턱 = Solution 로봇 모델 · TASK-222 S8) · **ADR-095 · TASK-224**(충전 뒤 대기 노드 / 머묾 옵션 · 기본 wait_node · 충전기 점유 · 제자리 충전) · e2e 157 · REQ-077 · 078 | §#313 하베스트 이관분 | session_2026-10-17_003.md |
@@ -6482,3 +6483,37 @@ PIO 단계 타임아웃 알람의 로봇 몫 앞 절반(S2 · S3)이 들어왔�
 ### 최근 승인된 결정
 
 **#311 (2026-10-17)**: **도크에 들어가는 길은 받기 · 놓기 하나**(Master 「권고대로」 — 이동은 접수 거절 `REJECTION_MOVE_INTO_DOCK` · 작업지시만 있는 자리는 진입 노드 · ADR-094 D12-a) · **도크 진입 링크도 두 로봇 길이 검사**(Master 「도킹하는동안 뒤로 지나갈 수도 있어」 · 「고쳐줘」 · D9 정정 · 도크 앞 양보 관례 = B15) · **충전 접점 위치는 로봇 몫 · 관제는 충전 규격과 링크만**(Master 「로봇에게는 충전해라 명령이 중요하지」 · D8 보강 · 「보통 제조사 전용 규격」 → TASK-223) · ADR-085 「등급의 주인」(Master #309) · `PIO_HALTED_IN_DOCK` 일반화 승인 · 순간 알람은 다음 프레임에 한 번(S3d).
+
+## #319 하베스트 이관분
+
+> project_state.md 에서 최근 3 세션 밖으로 밀린 원문(#319 마감 · 2026-10-18).
+
+### 핵심 필드 「상태」 — #317
+
+| 상태 | **Green — #317(2026-10-17)**: 리뷰 003 R1 – R3 메인 고침 `c796ac87` · Pulse merge 둘 `e51981d8`(TASK-222 S8 로봇 · TASK-224 S7 · 리뷰 002 R1 · R7 · R2 로봇) · `ab821cdb`(TASK-225 S1 컨택터 점검 · 작업 수락 알람 집합 = 메모리 시험 결함 고침) · **TASK-227 S1** 겹친 구역 `c3abd435` · **TASK-220 사전조사 확인 · 계획 승인 · TASK-226 – 229 등재** · REQ-082 · 083 · 게이트 = `e51981d8` 워크스페이스 4,041 · `c3abd435` 관제 890 · merge 뒤 `ab821cdb` Windows fmt · clippy 셋 · 워크스페이스 4,058 초록. |
+
+### 한 줄 상태 — #317
+
+**Build Phase — #317(2026-10-17): 리뷰 003 을 고치고(설정 재전송 단조 시계 · 미전달 알람 · 철회) Pulse merge 둘로 TASK-222 S8 · TASK-224 S7 · TASK-225 S1 이 끝났다. 볼트 사전조사를 이어받아 빈칸을 찾고 계획을 세웠다(TASK-220 재편 · TASK-226 곡선 링크 · 227 선언된 뜻 · 228 · 229 정책 · 볼트 조사 R003). 첫 조각으로 겹친 구역 결함을 고쳤다(TASK-227 S1). 다음 = TASK-227 S2 · TASK-220 S0.**
+
+### 현재 작업 스트림
+
+- **#313** — 브리핑 → Pulse 넘김(`pulse/stage-alarms-2` merge `88d93337` · 메인 몫 = 관제 고정 헤딩 도크 1 mrad `8369de99` · TASK-222 · ADR-085 · ADR-094) → 게이트 둘 · REQ-077 → Pulse #314 넘김 둘(제자리 충전 · 이탈 문턱 = Solution 로봇 모델) → 관제 충전 정책 확인 → Master 「충전 뒤 대기장소 / 그 자리 = 옵션」 · 「대기 노드」 · 리뷰 001 반입(R2 · R3 `bc3b4e77` · R4 훅 `95b76fe4` · R1 = Pulse) → Master 「기본값은 wait_node」 → ADR-095 · TASK-224(`55620925` · `f53daeca` · `3fbe0266`) → Pulse merge `51aaaafd`(제자리 충전 · 규칙 없는 구간 제자리 회전 · 이탈 감시) · 게이트 · e2e 157 · REQ-078 → Master 「전할 말은 다음 세션에 · 마감」. 상세 = session_2026-10-17_003.md.
+
+### AI 핸드오프 메모
+
+- **#313 (2026-10-17)** — 코드 `8369de99` · `95b76fe4`(훅) · `bc3b4e77` · `55620925` · `f53daeca` · `3fbe0266` · merge `88d93337` · `51aaaafd`(Pulse) · ADR-095 · TASK-224 · REQ-077 · 078 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · 정기 = 11/1). 📨 #313 = 다음 브리핑 때 Master 에게. 다음 = TASK-222 S8(새 마이그레이션 0105 게이트 전에 Pulse 가 Solution 스위트를 쓰는지 Master 에게 한 줄) · TASK-220 S0(Master 에게 먼저).
+
+### 다음 시작점 — #317 · #319 진행 메모
+
+**▶ 다음 (#317 · 2026-10-17)** — **단계 1** ① **TASK-227 S2**(링크 `speed_limit` 을 로봇 경로까지 — 관제 몫 + Pulse 추종기) → S3 · S4 · S5 ② **TASK-220 S0**(반입 기록 · 데이터 층 · 사양 스키마 · ADR 생성기 정본 = 저장소 Rust) ③ Master 현장 질문 하나씩(남음: 실시간 제어 영역 · 뒤로 지나갈지/기다릴지 · 고정 로봇 · 전실 · 문 · 앵커 방식 · 반송 빈도 — 로봇 크기는 #317 에 받음) ④ 볼트 R003 회신이 오면 반입. 그 밖 = TASK-225 S2(관제 몫 · 칸 22 는 Pulse 와) · TASK-224 S5 드릴 · TASK-222 S7 · S5 · S6. **리뷰** = REQ-082 · 083 회신 대기. **게이트** = merge 뒤 `ab821cdb` Windows fmt · clippy 셋 · 워크스페이스 4,058 초록. 다음 마이그레이션 = 0106. CI 정기 = 11/1. 계획 = `tasks/TASK-220_plan.md` · 빈칸 = `tasks/TASK-220_gaps.md`.
+
+**▶ #319 진행(마감 전 메모)** — TASK-227 S2 Done(Pulse `80dd42bd` · merge `3e27424f` · 계약은 꾸러미에 있었다) · VDA5050 edge 상한 → TASK-142 · **S3 Done `3ba71f13`**(+ 계획기가 꺼진 노드 · 링크를 몰랐던 실결함 고침 · 교체 경계 `255929d7` · 교통 대기 자리 → B15) · **S4 Done `88c80865`**(Master 「restricted = 허가된 일만」 · `safety` = 통과 금지 · `rules_ref` → TASK-228) · Pulse merge `pulse/gaps` = `310a03b8` · **리뷰 004 반입 · 처리**(여섯 실결함 · 메인 R2 · R6 고침 `255929d7` · R1 · R3 · R4 · R5 = Pulse) · REQ-084(S4 포함 · 기준점 `88c80865`) · **TASK-227 Done**(S5 = 문서 불일치 · VDA5050 `maximumSpeed` · 편집기 물리 포트 오프셋). 다음 메인 = TASK-220 S0(반입 기록 · 데이터 층 · 사양 스키마 · 생성기 정본 ADR).
+
+**📨 Pulse 에 전할 말 (#319) — 전달함(#319 Master)**: merge `pulse/link-speed` = `3e27424f`(겹침 없음 · 합친 트리 clippy · 로봇 · 관제 스위트 초록) · 메인 몫 끝(TASK-227 S2 Done · ADR-094 D5 구현 포인터 · B101 = 속도 상한 해소 · 남은 둘은 새 링크 칸이 먼저라 트리거 미도래 · REQ-084 에 `80dd42bd` · 렌즈 ⑧ – ⑫) · 브랜치 `pulse/link-speed` 지워도 됨 · **리뷰 004(`review_2026-10-17_004.md`) Pulse 몫 넷 — 메인이 코드로 대조해 모두 실결함**: R1 `CONTACTOR_OPEN_UNCONFIRMED`(Warning · Power)가 `stops_charge` 에 걸려 다음 충전이 멈춤 → 해제 조건(다음 합격)에 못 닿음 · R3 Undock 없는 유효 충전 규약에서 출발 보류를 마지막 단계 `finish` 가 안 봄 · R4 Stay 가 Undock 뒤 규약 단계까지 건너뜀(ADR-095 D5 = 언도킹 주행만 뺌) · R5 실패 뒤 한 주기 보류가 알람 발행의 동기화가 아님. 처리 절에 Pulse 처리를 덧붙여 달라.
+
+**📨 Pulse 에 전할 말 (#317 셋째) — 전달함(#319 Master)**: merge `pulse/behavior-check` = `ab821cdb` · merge 뒤 `ab821cdb` Windows fmt · clippy 셋 · 워크스페이스 4,058 초록 · 메인 몫 끝(TASK-225 S1 Done · ADR-090 D9 구현 기록 · B20 에 `CONTACTOR_OPEN_UNCONFIRMED` · `CONTACTOR_AUX_FEEDBACK_MISMATCH` 안내 덧붙임) · REQ-083 · 브랜치 둘(`pulse/behavior-check` · `pulse/dispatch-alarms`) 지워도 됨 · 다음 Pulse 몫 후보 = TASK-227 S2 로봇 추종기(링크 `speed_limit` — 메인 계약 뒤) · TASK-226 S3(곡선 추종 · ADR 뒤).
+
+### 최근 승인된 결정
+
+**#258 (2026-10-07)**: **양방향 규약에서 설비가 태스크 방향과 반대 요청을 올리면 즉시 이재 전 실패 · 원인 「방향 불일치」**(D9 어휘 추가 · Master 질의 「즉시 실패 · 새 원인」 → ADR-085 #258) · `cargo clean` = 작업이 끝날 때 마지막에 · 디자인 요청 = 지난 시안 뒤의 화면을 한 번에(→ 요청 36). AI 결정(ADR-085 안 기술 규칙 · 보고함): 갈래 경계 = 공통 단계가 스스로 맞으면 `when` 만 · 아니면 `when` + 갈래 첫 단계 · 갈래 첫 단계는 `when` 을 기대(검증) · 규약 다이제스트 = 정규 JSON SHA-256 · 월드팩 `protocols` = IR 안(비면 생략) · `comm_id` ≤ 16 바이트.
