@@ -237,12 +237,7 @@ impl SelfTestSection {
     /// [`ConfigError::SelfTest`] naming the key.
     pub fn check(&self) -> Result<(), ConfigError> {
         match self.brake {
-            BrakeTest::None => {}
-            BrakeTest::Feedback => {
-                return Err(ConfigError::SelfTest(
-                    "brake = \"feedback\": this build does not run the brake test yet",
-                ));
-            }
+            BrakeTest::None | BrakeTest::Feedback => {}
             BrakeTest::HoldingTorque => {
                 return Err(ConfigError::SelfTest(
                     "brake = \"holding_torque\" needs a drive port, which this build does not have",
@@ -1088,7 +1083,6 @@ long_press_s = {bad}
             ModelConfig::from_toml_str(&format!("[robot]\nname = \"r\"\n{section}\n"))
         };
         for (key, value) in [
-            ("brake", "\"feedback\""),
             ("brake", "\"holding_torque\""),
             ("brake_release_test", "true"),
             ("main_contactor", "\"open_request\""),
@@ -1100,6 +1094,10 @@ long_press_s = {bad}
             );
         }
         assert!(with("main_contactor", "\"plc\"").is_ok());
+        assert!(
+            with("brake", "\"feedback\"").is_ok(),
+            "the release switches are read"
+        );
         let reclose = ModelConfig::from_toml_str(&format!(
             "[robot]\nname = \"r\"\n{NO_SELF_TEST}main_contactor_reclose = \"plc_auto\"\n"
         ));

@@ -577,7 +577,11 @@ impl RobotProcess {
     where
         D: Connectable + BrakePort + Send + 'static,
     {
+        let switches = driver
+            .capabilities()
+            .contains(probe_device::brake::BrakeCapability::RELEASE_SWITCH_FEEDBACK);
         let (publish, lost) = self.brake_publisher(&config.device_id)?;
+        self.safety_inputs()?.note_brake_switches(switches);
         self.attach_device_until_lost(
             driver,
             config,
@@ -597,6 +601,11 @@ impl RobotProcess {
         S: BusSlave + BrakePort + Send + 'static,
     {
         let inputs = self.fit_brake()?;
+        inputs.note_brake_switches(
+            slave
+                .capabilities()
+                .contains(probe_device::brake::BrakeCapability::RELEASE_SWITCH_FEEDBACK),
+        );
         let tally = std::sync::Arc::clone(&self.async_handle.tally);
         tally.name_brake(slave.device_id());
         Ok(crate::brake_binding::bus_slave(
@@ -606,6 +615,25 @@ impl RobotProcess {
             self.shutdown.clone(),
             tally,
         ))
+    }
+
+    /// Has start-up wait until the brake's release switches report every brake held:
+    /// the robot is not `Idle` before, and an engage timeout reported first fails
+    /// start-up until the process restarts. Call it once the brake is attached and
+    /// before `Initialize`. See ADR-090.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] without a brake, with one that does not report its
+    /// release switches, or once `Initialize` was sent.
+    pub fn check_brake_hold_at_start(&self) -> Result<(), RuntimeError> {
+        let inputs = self.assembling()?;
+        if !inputs.brake_switches_fitted() {
+            return Err(RuntimeError::DeviceFeed(
+                "brake = \"feedback\" needs a brake that reports its release switches".into(),
+            ));
+        }
+        inputs.check_brake_hold();
+        Ok(())
     }
 
     /// The brake's cycle, its engagements counted under `name`, and what tells the
@@ -2901,6 +2929,31 @@ mod tests {
         );
         let tally = std::sync::Arc::clone(&process.async_handle.tally);
         assert_eq!(tally.brake_engagements(), Some(("bms", 0)));
+        process.shutdown().await.unwrap();
+    }
+
+    /// A model that checks its brake by the release switches needs a brake that
+    /// reports them, attached before `Initialize`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_brake_check_at_start_needs_a_brake_that_reports_its_switches() {
+        let spawn = || {
+            RobotProcess::spawn(
+                test_process_config(),
+                Box::new(StubLocalization::new(Pose::ORIGIN)),
+                Box::new(StubNavigation::new()),
+                Box::new(StubPerception::new()),
+            )
+        };
+        let process = spawn();
+        assert!(process.check_brake_hold_at_start().is_err(), "no brake");
+        process.shutdown().await.unwrap();
+
+        let mut process = spawn();
+        process.attach_brake(TestBrake::new(), bms_task()).unwrap();
+        assert!(
+            process.check_brake_hold_at_start().is_err(),
+            "a brake without release switches"
+        );
         process.shutdown().await.unwrap();
     }
 

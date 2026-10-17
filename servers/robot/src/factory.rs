@@ -720,11 +720,14 @@ fn attach_device(
         "virtual_brake" => {
             let brakes = int_param(section, "brakes", 2, 1..=8)?;
             let transition_cycles = int_param(section, "transition_cycles", 2, 0..=100)?;
-            let brake = probe_device_brake_virtual::VirtualBrakeBank::new(
+            let mut brake = probe_device_brake_virtual::VirtualBrakeBank::new(
                 section.id.clone(),
                 u8::try_from(brakes).unwrap_or(u8::MAX),
                 u32::try_from(transition_cycles).unwrap_or(u32::MAX),
             );
+            if bool_param(section, "stuck_released", false)? {
+                brake = brake.stuck_released();
+            }
             process.attach_brake(brake, task).map_err(refused)?;
             Ok(DeviceRole::Brake)
         }

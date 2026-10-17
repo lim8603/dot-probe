@@ -126,6 +126,9 @@ pub async fn assemble(
     let docking = docking_model(config)?;
     let (mut process, alarm_table) = spawn_robot(config, spec.robot_id, spec.restarted_on_reset)?;
     let mut fitted = attach_devices(&mut process, config)?;
+    if config.self_test.brake == probe_runtime::config::BrakeTest::Feedback {
+        process.check_brake_hold_at_start()?;
+    }
     let (set_up, transfer_peer) = fitted
         .sim
         .take()
@@ -496,6 +499,102 @@ fn fitted_capabilities(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The default virtual model checking its brake by the release switches, with a
+    /// virtual brake that is `stuck` released or not.
+    fn checking_its_brake(stuck: bool) -> ModelConfig {
+        let text = include_str!("../models/virtual_default.toml").replace(
+            "brake = \"none\"                 # none",
+            "brake = \"feedback\"             # none",
+        );
+        ModelConfig::from_toml_str(&format!(
+            "{text}
+[[devices]]
+id = \"brake\"
+type = \"virtual_brake\"
+stuck_released = {stuck}
+"
+        ))
+        .unwrap()
+    }
+
+    fn spec() -> RobotSpec {
+        RobotSpec {
+            robot_id: uuid::Uuid::new_v4(),
+            brokers: None,
+            data_dir: None,
+            boot: Boot {
+                id: uuid::Uuid::new_v4(),
+                utc_offset: chrono::FixedOffset::east_opt(0).unwrap(),
+            },
+            restarted_on_reset: false,
+        }
+    }
+
+    /// A model that checks its brake by the release switches starts once they
+    /// report it held; a brake that does not hold faults the start with the
+    /// brake's own engage timeout, and a model with no such brake does not start.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_model_checking_its_brake_starts_only_on_a_brake_that_holds() {
+        use probe_robot::{RobotFaultState, RobotRunState};
+        let wait =
+            |process: &RobotProcess,
+             done: fn(&probe_runtime::control_thread::DutySample) -> bool| {
+                let mut duty = process.async_handle.duty_rx.clone();
+                async move {
+                    tokio::time::timeout(Duration::from_secs(10), duty.wait_for(done))
+                        .await
+                        .is_ok()
+                }
+            };
+
+        let held = assemble(&checking_its_brake(false), spec()).await.unwrap();
+        held.process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        assert!(
+            wait(&held.process, |d| d.run == RobotRunState::Idle
+                && d.fault == RobotFaultState::None)
+            .await,
+            "started on a brake that holds"
+        );
+        held.process.shutdown().await.unwrap();
+
+        let stuck = assemble(&checking_its_brake(true), spec()).await.unwrap();
+        stuck
+            .process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(
+            stuck.process.async_handle.duty_rx.borrow().run,
+            RobotRunState::Initializing,
+            "not started on a brake whose switches have not reported it held"
+        );
+        assert!(
+            wait(&stuck.process, |d| d.run == RobotRunState::Idle
+                && d.fault != RobotFaultState::None)
+            .await,
+            "the start faults"
+        );
+        assert!(
+            stuck
+                .process
+                .async_handle
+                .alarms_rx
+                .borrow()
+                .contains(probe_robot::alarm::codes::BRAKE_ENGAGE_TIMEOUT)
+        );
+        stuck.process.shutdown().await.unwrap();
+
+        let mut no_brake = checking_its_brake(false);
+        no_brake
+            .devices
+            .retain(|device| device.kind != "virtual_brake");
+        assert!(assemble(&no_brake, spec()).await.is_err());
+    }
 
     fn senses_payload(config: &ModelConfig, senses_ports: bool) -> bool {
         fitted_capabilities(config, None, false, senses_ports)

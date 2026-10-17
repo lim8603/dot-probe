@@ -149,6 +149,12 @@ pub struct SafetyInputs {
     brake_fault: std::sync::atomic::AtomicU8,
     /// A brake device is attached.
     brake_fitted: std::sync::atomic::AtomicBool,
+    /// The brake attached reports its release switches.
+    brake_switches_fitted: std::sync::atomic::AtomicBool,
+    /// Start-up waits for the release switches to report the brake held.
+    brake_hold_checked: std::sync::atomic::AtomicBool,
+    /// Every brake last reported engaged, by its state and its release switch.
+    brake_held: std::sync::atomic::AtomicBool,
     /// A contactor bank is attached, which reports whether the main contactor is
     /// closed.
     contactor_fitted: std::sync::atomic::AtomicBool,
@@ -592,6 +598,9 @@ impl SafetyInputs {
                 cut_clears: std::sync::atomic::AtomicU64::new(0),
                 brake_fault: std::sync::atomic::AtomicU8::new(BrakeFault::None.encode()),
                 brake_fitted: std::sync::atomic::AtomicBool::new(false),
+                brake_switches_fitted: std::sync::atomic::AtomicBool::new(false),
+                brake_hold_checked: std::sync::atomic::AtomicBool::new(false),
+                brake_held: std::sync::atomic::AtomicBool::new(false),
                 contactor_fitted: std::sync::atomic::AtomicBool::new(false),
                 assembled: std::sync::atomic::AtomicBool::new(false),
                 boot: std::sync::atomic::AtomicU16::new(encode_boot(BootVerdict::Pending, 0)),
@@ -886,6 +895,32 @@ impl SafetyInputs {
         !self
             .brake_fitted
             .swap(true, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// Records whether the brake attached reports its release switches.
+    pub(crate) fn note_brake_switches(&self, fitted: bool) {
+        self.brake_switches_fitted
+            .store(fitted, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether a brake that reports its release switches is attached.
+    pub(crate) fn brake_switches_fitted(&self) -> bool {
+        self.brake_fitted.load(std::sync::atomic::Ordering::Acquire)
+            && self
+                .brake_switches_fitted
+                .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Has start-up wait for the brake's release switches to report it held.
+    pub(crate) fn check_brake_hold(&self) {
+        self.brake_hold_checked
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Records whether every brake last reported engaged by its release switch.
+    pub(crate) fn store_brake_held(&self, held: bool) {
+        self.brake_held
+            .store(held, std::sync::atomic::Ordering::Release);
     }
 
     /// Marks a system panel as attached; `false` when one already is.
@@ -1352,6 +1387,38 @@ impl SafetyInputs {
     }
 }
 
+/// The safety loop's memory of the brake's start-up check, for a model that asks
+/// for it: start-up waits until the release switches have reported every brake
+/// held, and fails for good, until restarted, on an engage timeout reported first.
+/// The timeout's own alarm, `BRAKE_ENGAGE_TIMEOUT`, is the brake fault's. See
+/// ADR-090.
+#[derive(Debug, Default)]
+struct BrakeHoldCheck {
+    held: bool,
+    failed: bool,
+}
+
+impl BrakeHoldCheck {
+    /// The start-up verdict once the brake's hold is judged too.
+    fn judge(&mut self, devices: BootVerdict, inputs: &SafetyInputs) -> BootVerdict {
+        if !inputs
+            .brake_hold_checked
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return devices;
+        }
+        if !self.held && !self.failed {
+            self.held = inputs.brake_held.load(std::sync::atomic::Ordering::Acquire);
+            self.failed = !self.held && inputs.brake_fault() == BrakeFault::EngageTimeout;
+        }
+        match devices {
+            _ if self.failed => BootVerdict::Failed,
+            BootVerdict::Passed if !self.held => BootVerdict::Pending,
+            verdict => verdict,
+        }
+    }
+}
+
 /// The safety loop's memory of each watched device: the last heartbeat it saw and
 /// when, when its first-answer time started, and whether it ran past it.
 struct DeviceWatch {
@@ -1360,6 +1427,7 @@ struct DeviceWatch {
     /// Never cleared: only a new process checks the device again. Raising it again
     /// every cycle keeps the fault standing through a reset.
     no_answer: [bool; MAX_WATCHED_DEVICES],
+    brake_hold: BrakeHoldCheck,
 }
 
 impl DeviceWatch {
@@ -1368,14 +1436,15 @@ impl DeviceWatch {
             seen: [(u64::MAX, 0); MAX_WATCHED_DEVICES],
             power_up: [None; MAX_WATCHED_DEVICES],
             no_answer: [false; MAX_WATCHED_DEVICES],
+            brake_hold: BrakeHoldCheck::default(),
         }
     }
 
     /// Raises the code of every watched device whose heartbeat has not moved for its
     /// stale time since it first answered, and [`codes::DEVICE_NO_ANSWER_AT_BOOT`]
     /// for one that never answered in its first-answer time; returns the start-up
-    /// verdict on them with how many it looked at. `main_closed` says the main
-    /// contactor is reported closed.
+    /// verdict on them and on the brake's hold ([`BrakeHoldCheck`]), with how many
+    /// devices it looked at. `main_closed` says the main contactor is reported closed.
     fn check(
         &mut self,
         inputs: &SafetyInputs,
@@ -1432,7 +1501,7 @@ impl DeviceWatch {
                 verdict = BootVerdict::Failed;
             }
         }
-        (verdict, covered)
+        (self.brake_hold.judge(verdict, inputs), covered)
     }
 }
 
@@ -2069,6 +2138,66 @@ mod tests {
             codes::ROBOT_DATA_STORE_FAILED.spec().grade,
             probe_robot::AlarmGrade::Warning
         );
+    }
+
+    /// Start-up waits for the release switches to report the brake held, when the
+    /// model asks for it; an engage timeout reported first fails it until restarted,
+    /// and one after the hold was seen is the brake fault's own business.
+    #[test]
+    fn start_up_waits_for_the_brake_held_and_fails_on_an_engage_timeout_first() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let mut check = BrakeHoldCheck::default();
+        assert_eq!(
+            check.judge(BootVerdict::Passed, &inputs),
+            BootVerdict::Passed,
+            "a model that does not ask"
+        );
+        inputs.check_brake_hold();
+        assert_eq!(
+            check.judge(BootVerdict::Passed, &inputs),
+            BootVerdict::Pending
+        );
+        assert_eq!(
+            check.judge(BootVerdict::Failed, &inputs),
+            BootVerdict::Failed,
+            "a device that never answered fails it as before"
+        );
+        inputs.store_brake_held(true);
+        assert_eq!(
+            check.judge(BootVerdict::Pending, &inputs),
+            BootVerdict::Pending
+        );
+        assert_eq!(
+            check.judge(BootVerdict::Passed, &inputs),
+            BootVerdict::Passed
+        );
+        inputs.store_brake_held(false);
+        inputs.store_brake_fault(BrakeFault::EngageTimeout);
+        for _ in 0..3 {
+            assert_eq!(
+                check.judge(BootVerdict::Passed, &inputs),
+                BootVerdict::Passed,
+                "once held, later faults are the brake's own alarms"
+            );
+        }
+
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let mut check = BrakeHoldCheck::default();
+        inputs.check_brake_hold();
+        inputs.store_brake_fault(BrakeFault::EngageTimeout);
+        assert_eq!(
+            check.judge(BootVerdict::Passed, &inputs),
+            BootVerdict::Failed
+        );
+        inputs.store_brake_fault(BrakeFault::None);
+        inputs.store_brake_held(true);
+        for _ in 0..3 {
+            assert_eq!(
+                check.judge(BootVerdict::Passed, &inputs),
+                BootVerdict::Failed,
+                "until the process restarts"
+            );
+        }
     }
 
     #[test]
