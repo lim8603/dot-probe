@@ -550,16 +550,45 @@ fn the_equipment_error_fails_at_once_and_is_not_retried() {
 
 #[test]
 fn the_equipment_pause_stops_the_steps_clock() {
-    // Step 2 allows 180 s; the equipment pauses 400 s once it raises its request.
+    // Step 2 allows 180 s; the equipment pauses 250 s once it raises its request,
+    // short of the pause limit.
     let script = Script {
-        pause_ms: 400_000,
+        pause_ms: 250_000,
         ..Script::default()
     };
     let mut world = World::new(Direction::Receive, script);
     let mut ex = Executor::new(receive_plan(0), 0).unwrap();
     world.run(&mut ex, HOUR);
     assert_eq!(world.finished(), Some(Ok(())), "{:?}", world.events);
-    assert!(world.now > 400_000);
+    assert!(world.now > 250_000);
+}
+
+/// One pause that lasts past the pause limit times its step out, the equipment's
+/// delay its cause, as the step's own clock would; meanwhile the robot is told the
+/// equipment pauses.
+#[test]
+fn a_pause_past_its_limit_times_the_step_out() {
+    let script = Script {
+        pause_ms: 400_000,
+        ..Script::default()
+    };
+    let mut world = World::new(Direction::Receive, script);
+    let mut ex = Executor::new(receive_plan(0), 0).unwrap();
+    assert!(world.run(&mut ex, 100_000).paused, "paused at 100 s");
+    world.run(&mut ex, HOUR);
+    let failure = world.finished().unwrap().unwrap_err();
+    assert_eq!(failure.cause, Cause::EquipmentDelay);
+    assert!(
+        world.events.contains(&Event::TimedOut(failure.step)),
+        "{:?}",
+        world.events
+    );
+    assert!(
+        world.now < 400_000,
+        "ended at the limit, before the pause: {} ms",
+        world.now
+    );
+    assert!(!ex.step(&world.inputs(), &mut Vec::new()).paused);
 }
 
 #[test]

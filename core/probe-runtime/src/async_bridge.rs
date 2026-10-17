@@ -149,6 +149,12 @@ impl ControlSender {
         self.safety.report_payload_absent();
     }
 
+    /// Says whether the equipment pauses the step of the handshake under way; the
+    /// safety loop raises `EQUIPMENT_PAUSED` meanwhile.
+    pub fn set_equipment_paused(&self, paused: bool) {
+        self.safety.set_equipment_paused(paused);
+    }
+
     /// Settles the entry-node alarms reported so far: the handshake ended off the
     /// dock with its PIO lines dropped.
     pub fn settle_at_entry_node(&self) {

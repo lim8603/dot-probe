@@ -415,6 +415,10 @@ catalog! {
     /// the order named is not there. The order fails; the alarm clears once the
     /// robot stands at the entry node again, or on a reset. See ADR-085.
     PAYLOAD_ABSENT_AT_PORT = Warning, Payload;
+    /// The equipment pauses the stage of the handshake under way, which stops the
+    /// stage's clock. It clears as the pause ends; a pause that lasts past its limit
+    /// times the stage out with that stage's own alarm. See ADR-085.
+    EQUIPMENT_PAUSED = Caution, Payload;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

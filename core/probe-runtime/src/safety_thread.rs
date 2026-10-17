@@ -186,6 +186,9 @@ pub struct SafetyInputs {
     /// The handshake reported a failure while its payload moved; it stands while the
     /// payload is still marked moving.
     transfer_fault: std::sync::atomic::AtomicBool,
+    /// The equipment pauses the step of the handshake under way: written by the
+    /// handshake, read by the safety loop.
+    equipment_paused: std::sync::atomic::AtomicBool,
     /// For each [`WorkFault`], the number its latest report took among all work
     /// fault reports, 0 before any: its alarm stands until a reset covers it.
     work_faults: [std::sync::atomic::AtomicU64; WorkFault::ALL.len()],
@@ -574,6 +577,7 @@ impl SafetyInputs {
                 pio_link: std::sync::atomic::AtomicU8::new(encode_link(None)),
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
+                equipment_paused: std::sync::atomic::AtomicBool::new(false),
                 work_faults: Default::default(),
                 entry_reports: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
                 stage_settled_through: std::sync::atomic::AtomicU64::new(0),
@@ -991,6 +995,13 @@ impl SafetyInputs {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
+    /// Says whether the equipment pauses the step of the handshake under way: while it
+    /// does, the safety loop raises `EQUIPMENT_PAUSED`. Wait-free.
+    pub fn set_equipment_paused(&self, paused: bool) {
+        self.equipment_paused
+            .store(paused, std::sync::atomic::Ordering::Release);
+    }
+
     /// Reports `fault`: its alarm stands until a person resets after the report,
     /// since what it asks of people, such as lowering and inspecting a lift or
     /// finding a payload, is nothing the robot reads can tell has been done. A
@@ -1132,6 +1143,16 @@ impl SafetyInputs {
         match self.stop_verdict.load(Ordering::Acquire) {
             NO_VERDICT | FULL_STOP => false,
             _ => self.charge_cut.load(Ordering::Acquire) != (request >> 1) + 1,
+        }
+    }
+
+    /// Raises `EQUIPMENT_PAUSED` while the equipment pauses the handshake's step.
+    fn raise_equipment_paused(&self, raw: &mut ActiveAlarms) {
+        if self
+            .equipment_paused
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            raw.raise(codes::EQUIPMENT_PAUSED);
         }
     }
 
@@ -1735,6 +1756,7 @@ fn safety_loop(
                 devices.check(inputs, now_ms, contactor.main_conducting(), &mut raw);
             inputs.record_boot(boot, covered);
             inputs.raise_transfer_fault(&mut raw);
+            inputs.raise_equipment_paused(&mut raw);
             inputs.raise_work_faults(&mut raw);
             inputs.raise_entry_reports(&mut raw);
             inputs.raise_host_memory(&mut raw);
@@ -2097,6 +2119,28 @@ mod tests {
         inputs.report_stage_timeout(PioRun::Receive, 1);
         assert_eq!(raised(), [codes::PIO_TIMEOUT_RECEIVE_01]);
         assert_eq!(raised(), [codes::PIO_TIMEOUT_RECEIVE_01]);
+    }
+
+    /// The equipment's pause stands as a caution for as long as the handshake says
+    /// it lasts.
+    #[test]
+    fn an_equipment_pause_stands_while_it_lasts() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let raised = || {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_equipment_paused(&mut raw);
+            raw.contains(codes::EQUIPMENT_PAUSED)
+        };
+        assert_eq!(
+            codes::EQUIPMENT_PAUSED.spec().grade,
+            probe_robot::AlarmGrade::Caution
+        );
+        assert!(!raised());
+        inputs.set_equipment_paused(true);
+        assert!(raised());
+        assert!(raised(), "it stands with nothing more said");
+        inputs.set_equipment_paused(false);
+        assert!(!raised());
     }
 
     /// A pick that found no payload at the port raises its warning, which the robot

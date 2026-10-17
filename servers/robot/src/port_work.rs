@@ -178,6 +178,8 @@ pub struct Commands {
     /// The handshake ended off the dock, its PIO lines dropped, after a step timed
     /// out or a pick found no payload: settle those alarms.
     pub settle_timeouts: bool,
+    /// The equipment pauses the step under way: raise `EQUIPMENT_PAUSED`.
+    pub equipment_paused: bool,
     /// A step timed out and the handshake ended with the robot still in the dock:
     /// raise `PIO_HALTED_IN_DOCK`.
     pub halted_in_dock: bool,
@@ -561,6 +563,7 @@ impl PortWork {
             stage_timeout: None,
             payload_absent: false,
             settle_timeouts: false,
+            equipment_paused: out.paused,
             halted_in_dock: false,
             navigate: None,
             cancel_navigation: false,
@@ -1643,6 +1646,7 @@ fn report_alarms(control: &ControlSender, commands: &Commands, run: PioRun) {
     if commands.payload_absent {
         control.report_payload_absent();
     }
+    control.set_equipment_paused(commands.equipment_paused);
     if commands.settle_timeouts {
         control.settle_at_entry_node();
     }
@@ -1659,6 +1663,15 @@ async fn send_ahead_of_path(robot: &Robot<'_>, commands: &Commands, held: &mut b
         .flatten()
     {
         let _ = robot.control.send(command).await;
+    }
+}
+
+/// Lets the equipment's pause alarm go as it is dropped.
+struct Unpause(ControlSender);
+
+impl Drop for Unpause {
+    fn drop(&mut self) {
+        self.0.set_equipment_paused(false);
     }
 }
 
@@ -1720,6 +1733,9 @@ pub async fn run(
     let Some(mut work) = PortWork::start(step, at, dock, model, now_ms())? else {
         return Ok(None);
     };
+    // However the handshake ends, at its end or dropped with its task, no pause of
+    // the equipment is left standing.
+    let _unpause = Unpause(robot.control.clone());
     let mut completed = Vec::new();
     let mut dropped = Vec::new();
     let mut stage = None;
