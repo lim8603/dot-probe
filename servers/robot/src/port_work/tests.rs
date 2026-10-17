@@ -122,6 +122,9 @@ struct SimRobot {
     conveyor_stalls: bool,
     /// The equipment falls silent once the conveyor starts.
     silent_while_moving: bool,
+    /// The conveyor faults as the payload leaves the equipment, before the robot's
+    /// sensor reads it on.
+    faults_as_it_moves: bool,
     /// The leg of every path the robot was told to drive, in order.
     legs: Vec<Leg>,
     /// Every path the robot was told to drive, in order.
@@ -240,6 +243,7 @@ impl SimRobot {
             stops_short: false,
             conveyor_stalls: false,
             silent_while_moving: false,
+            faults_as_it_moves: false,
             charge_closed: false,
             held: false,
             stops_charge: None,
@@ -485,6 +489,12 @@ impl SimRobot {
         if let Some((forward, left)) = self.conveyor {
             if self.silent_while_moving {
                 self.world.set_scenario("A1", Scenario::Silent);
+            }
+            if left == 2 && self.faults_as_it_moves {
+                self.material.store(!forward, Ordering::Release);
+                self.conveyor = None;
+                self.mode = RuntimeMode::Error;
+                return;
             }
             if left == 2 && !self.conveyor_stalls && self.loaded != forward {
                 self.loaded = forward;
@@ -794,6 +804,24 @@ fn equipment_falling_silent_while_the_payload_moves_raises_the_transfer_fault() 
 
     assert_eq!(result.unwrap_err().phase, TransferPhase::During);
     assert!(faulted);
+}
+
+/// A conveyor that faults as the payload leaves the equipment, the robot's sensor
+/// not yet reading it on, fails the transfer while the payload moves: the robot
+/// raises the transfer fault and stays where it stands, never backing out with the
+/// payload between it and the equipment.
+#[test]
+fn a_conveyor_faulting_as_the_payload_moves_raises_the_transfer_fault_where_it_stands() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.faults_as_it_moves = true;
+
+    let (result, faulted) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result.unwrap_err().phase, TransferPhase::During);
+    assert!(faulted);
+    assert_eq!(robot.legs.len(), 1, "in, and not out");
 }
 
 #[test]

@@ -392,6 +392,9 @@ pub struct Executor {
     /// stops partway still leaves the robot inside the equipment.
     away: bool,
     carry: Carry,
+    /// The transfer order the device has reported running or done for: it ran,
+    /// whatever it reports after.
+    ran: Option<u32>,
     peer: Option<PioPeer>,
     /// The robot's signals, as meanings.
     bits: u8,
@@ -433,6 +436,7 @@ impl Executor {
             retries_used: 0,
             away: false,
             carry: Carry::Idle,
+            ran: None,
             peer,
             bits: 0,
             drive: None,
@@ -572,16 +576,22 @@ impl Executor {
     /// means nothing about this transfer; a sensor that cannot be read counts as moved.
     /// Equipment that trades no signals has no material signal to look at.
     ///
-    /// The device has run once its report shows it running or done. An order the
-    /// robot holds back, waiting on its payload sensors, is not reported, and one
-    /// they fail is reported failed at once: either leaves the payload unmoved.
+    /// The device has run once its report has shown it running or done for this
+    /// order, and stays so through a failure reported after: the sample that brings
+    /// the failure may be the first to show the payload moved. An order the robot
+    /// holds back, waiting on its payload sensors, is not reported, and one they fail
+    /// is reported failed at once: either leaves the payload unmoved. See ADR-085.
     fn watch_load(&mut self, inputs: &Inputs, seen: Seen) {
-        if self.carry != Carry::Started
-            || !matches!(
-                self.transfer_progress(inputs),
-                Some(Progress::Running | Progress::Done)
-            )
-        {
+        if matches!(
+            self.transfer_progress(inputs),
+            Some(Progress::Running | Progress::Done)
+        ) {
+            self.ran = self.transfer.map(|order| order.id);
+        }
+        let ran = self
+            .transfer
+            .is_some_and(|order| self.ran == Some(order.id));
+        if self.carry != Carry::Started || !ran {
             return;
         }
         let Some(direction) = self.plan.direction else {

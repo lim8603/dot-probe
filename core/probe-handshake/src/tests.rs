@@ -1154,6 +1154,48 @@ fn no_payload_found_before_the_lift_backs_out_and_is_not_retried() {
     assert!(!events.iter().any(|e| matches!(e, Event::TransferFault(_))));
 }
 
+/// A transfer the device has run, reported failed with the sample that first shows
+/// the payload left the equipment, failed while the payload moved: the robot stays
+/// where it stands with a transfer fault and does not back out. So does one whose
+/// link drops as the failure comes.
+#[test]
+fn a_run_transfer_failing_as_the_payload_moves_halts_where_it_stands() {
+    for lost_link in [false, true] {
+        let (mut ex, mut input, out, mut events) = transfer_started(receive_plan(0));
+        let id = out.transfer.unwrap().id;
+        input.now_ms += TICK_MS;
+        input.transfer = Some(Report {
+            id,
+            progress: Progress::Running,
+        });
+        ex.step(&input, &mut events);
+        assert!(!ex.is_over(), "started, not yet moving");
+
+        events.clear();
+        input.now_ms += TICK_MS;
+        input.pio = (!lost_link).then(|| equipment(U_REQ | E_SEND));
+        input.transfer = Some(Report {
+            id,
+            progress: Progress::Failed(ActionFailure::Blocked),
+        });
+        let stopped = ex.step(&input, &mut events);
+        assert!(ex.is_over(), "lost link {lost_link}");
+        assert!(
+            stopped.drive.is_none_or(|d| d.kind != DriveTo::EntryNode),
+            "lost link {lost_link}: no backing out"
+        );
+        assert!(
+            events.iter().any(|e| matches!(e, Event::TransferFault(_))),
+            "lost link {lost_link}"
+        );
+        assert_eq!(
+            finished(&events).unwrap().unwrap_err().phase,
+            Phase::During,
+            "lost link {lost_link}"
+        );
+    }
+}
+
 /// A place found taken before the robot drives in fails the docking where the
 /// robot stands, at the entry node: nothing to drive back out of, no retry.
 #[test]
