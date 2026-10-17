@@ -9295,8 +9295,11 @@ impl FleetCore {
     }
 
     /// The work at an equipment port that the drive `nav` to `node` leads to: the
-    /// pick or drop that waits on the drive and works a port whose contact node is
-    /// `node`. `Ok(None)` when the drive leads to no such work.
+    /// pick or drop done at that stand, before the next drive, that works a port
+    /// whose contact node is `node`. Other work at the stand ahead of it, such as a
+    /// work instruction, does not part the drive from it: without the block the
+    /// robot would drive on into the dock with no handshake. `Ok(None)` when the
+    /// drive leads to no such work.
     ///
     /// # Errors
     /// As [`WorldContext::equipment_step`].
@@ -9306,22 +9309,33 @@ impl FleetCore {
         node: &str,
         world: &WorldContext,
     ) -> Result<Option<EquipmentStep>, Unworkable> {
-        for next in mission.dag().tasks() {
-            if !next.dependencies().contains(&nav) {
-                continue;
-            }
-            let direction = match next.task_type() {
-                t if Some(t) == StepKind::Pick.action_task_type() => TransferDirection::Receive,
-                t if Some(t) == StepKind::Drop.action_task_type() => TransferDirection::Deliver,
-                _ => continue,
-            };
-            let Some(place) = next.target() else {
-                continue;
-            };
-            if let Some(step) = world.equipment_step(place, direction)?
-                && step.contact_node == node
-            {
-                return Ok(Some(step));
+        let mut at_stand = vec![nav];
+        let mut seen = 0;
+        while seen < at_stand.len() {
+            let done = at_stand[seen];
+            seen += 1;
+            for next in mission.dag().tasks() {
+                if !next.dependencies().contains(&done) || next.task_type() == NAVIGATE {
+                    continue;
+                }
+                let direction = match next.task_type() {
+                    t if Some(t) == StepKind::Pick.action_task_type() => TransferDirection::Receive,
+                    t if Some(t) == StepKind::Drop.action_task_type() => TransferDirection::Deliver,
+                    _ => {
+                        if !at_stand.contains(&next.id()) {
+                            at_stand.push(next.id());
+                        }
+                        continue;
+                    }
+                };
+                let Some(place) = next.target() else {
+                    continue;
+                };
+                if let Some(step) = world.equipment_step(place, direction)?
+                    && step.contact_node == node
+                {
+                    return Ok(Some(step));
+                }
             }
         }
         Ok(None)
@@ -13255,6 +13269,34 @@ mod tests {
         assert_eq!(protocol.body.stages[0].timeout_s, 30);
         assert_eq!(protocol.body.stages[1].timeout_s, 240);
         assert_eq!(protocol.digest, pinned("p-1").digest);
+    }
+
+    /// Other work at the same stand before the pick does not part the drive from
+    /// it: the drive still carries the pick's work, so the robot stops at the entry
+    /// node for the handshake instead of driving into the dock.
+    #[test]
+    fn work_before_the_pick_at_the_same_port_keeps_the_drive_carrying_it() {
+        use probe_host_interface::HostStepKind::{Pick, WorkInstruction};
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        steps_order(
+            &mut core,
+            "MES-WI",
+            vec![(WorkInstruction, "P-RACK"), (Pick, "P-RACK")],
+        );
+        let mut robot = rf_loader(Uuid::new_v4(), 0.0);
+        robot
+            .capabilities
+            .add(capability::WORK_INSTRUCTION_EXECUTION);
+        core.begin_tick(&[robot]);
+
+        let step = task_spec(&core, 2)
+            .equipment
+            .expect("the pick works the port");
+        assert_eq!(
+            task_spec(&core, 0).equipment.as_ref(),
+            Some(&step),
+            "the drive carries the work ahead"
+        );
     }
 
     /// A drop hands the payload over.
