@@ -133,16 +133,20 @@ pub struct WorldContext {
 }
 
 /// A zone in force that routes keep out of, and what of the usable graph it
-/// covers: the nodes inside it and the links that enter it.
+/// covers: the nodes inside it and the links that lie in it.
 ///
 /// A `safety` zone keeps every route out and no move ends in it. A `restricted`
 /// zone admits only the work it holds: a move that starts or ends inside it may
-/// cross it, no other. A robot already standing in either may leave it.
+/// cross it, no other. A robot already standing in either may leave it; out of
+/// a safety zone it only leaves, so a route that came out does not go back in.
 #[derive(Debug, Clone)]
 struct KeepOut {
     safety: bool,
     nodes: HashSet<String>,
+    /// Every link that lies in the zone somewhere along it, from inside or not.
     links: Vec<String>,
+    /// Of `links`, those that start outside the zone: the ways into it.
+    entering: Vec<String>,
 }
 
 impl KeepOut {
@@ -155,33 +159,37 @@ impl KeepOut {
                 if !safety && !zone.tags.contains(&ZoneTaxonomy::Restricted) {
                     return None;
                 }
-                let nodes = graph
+                let nodes: HashSet<String> = graph
                     .nodes()
                     .filter(|n| zone.polygon.contains_point(n.position.x, n.position.y))
                     .map(|n| n.id.clone())
                     .collect();
-                let links = graph
-                    .links()
-                    .iter()
-                    .filter(|l| {
-                        let (Some(from), Some(to)) =
-                            (graph.get_node(&l.from), graph.get_node(&l.to))
-                        else {
-                            return false;
-                        };
-                        zone.polygon
-                            .entry_along(
-                                [from.position.x, from.position.y],
-                                [to.position.x, to.position.y],
-                            )
-                            .is_some()
-                    })
-                    .map(|l| l.id.clone())
-                    .collect();
+                let mut links = Vec::new();
+                let mut entering = Vec::new();
+                for l in graph.links() {
+                    let (Some(from), Some(to)) = (graph.get_node(&l.from), graph.get_node(&l.to))
+                    else {
+                        continue;
+                    };
+                    let lies_in = zone
+                        .polygon
+                        .entry_along(
+                            [from.position.x, from.position.y],
+                            [to.position.x, to.position.y],
+                        )
+                        .is_some();
+                    if lies_in {
+                        links.push(l.id.clone());
+                        if !nodes.contains(&l.from) {
+                            entering.push(l.id.clone());
+                        }
+                    }
+                }
                 Some(Self {
                     safety,
                     nodes,
                     links,
+                    entering,
                 })
             })
             .collect()
@@ -387,14 +395,16 @@ impl WorldContext {
     /// The nodes and links a route from `origin` to `destination` may not use,
     /// by id and sorted: those switched off, and those of every zone it keeps
     /// out of — a `safety` zone unless the route starts in it, a `restricted`
-    /// one unless it starts or ends in it.
+    /// one unless it starts or ends in it. A route that starts in a safety zone
+    /// may still not take a way into it, so once out it stays out.
     fn closed_for(&self, origin: &str, destination: &str) -> (Vec<String>, Vec<String>) {
         let mut nodes = self.closed_nodes.clone();
         let mut links = self.closed_links.clone();
         for keep in &self.keep_outs {
-            let open =
-                keep.nodes.contains(origin) || (!keep.safety && keep.nodes.contains(destination));
-            if !open {
+            let starts_in = keep.nodes.contains(origin);
+            if starts_in && keep.safety {
+                links.extend(keep.entering.iter().cloned());
+            } else if !starts_in && (keep.safety || !keep.nodes.contains(destination)) {
                 nodes.extend(keep.nodes.iter().cloned());
                 links.extend(keep.links.iter().cloned());
             }
@@ -445,6 +455,16 @@ impl WorldContext {
         self.keep_outs
             .iter()
             .any(|keep| (keep.safety || !safety) && keep.nodes.contains(node))
+    }
+
+    /// Whether a robot may be sent to stand on `node` to charge: it is switched
+    /// on, not drawn no-stop and not in a safety zone. A charging-only node is
+    /// what a charger's node is for.
+    fn charges_on(&self, node: &str) -> bool {
+        self.graph
+            .get_node(node)
+            .is_some_and(|n| !n.has_constraint(node_constraint::NO_STOP))
+            && !self.kept_out(node, true)
     }
 
     /// A request to plan `task_id` for `robot_id` from `origin` to `destination`
@@ -989,9 +1009,10 @@ pub const CHARGE_STOPPED_CODE: &str = "robot_charge_stopped";
 /// later would clear it, so it stands as no alarm. See ADR-085.
 pub const PULLED_OFF_CHARGER_CODE: &str = "robot_pulled_off_charger";
 
-/// A robot needs charging and no charger of the world fits it: each is worked
-/// over the robot's own PIO module, and the robot lacks a charge contactor or
-/// the module the port's protocol medium asks for. Chargers that fit but are
+/// A robot needs charging and no charger of the world can take it: each is
+/// worked over the robot's own PIO module, and the robot lacks a charge
+/// contactor or the module the port's protocol medium asks for, or every one it
+/// fits stands on a node no robot may be sent to. Chargers that fit but are
 /// taken are only waited for. Its grade rises with the charge as
 /// [`CHARGE_HELD_LADEN_CODE`]'s does. See ADR-085.
 pub const CHARGE_HELD_UNFIT_CODE: &str = "robot_charge_held_unfit";
@@ -5491,14 +5512,17 @@ impl FleetCore {
     /// silent robot's stand as they are.
     fn signal_charge_trouble(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
-        let steps: Vec<Option<EquipmentStep>> = self
+        let stands: Vec<(Option<EquipmentStep>, bool)> = self
             .chargers
             .iter()
             .filter_map(|c| {
-                self.world
+                let step = self
+                    .world
                     .as_ref()
                     .map_or(Ok(None), |w| w.charger_step(c.id().as_str()))
-                    .ok()
+                    .ok()?;
+                let open = self.charger_open(c.id(), step.as_ref());
+                Some((step, open))
             })
             .collect();
         for input in inputs.iter().filter(|i| !i.silent) {
@@ -5564,40 +5588,52 @@ impl FleetCore {
             });
             self.stand_alarm(CHARGE_FAILED_CODE, &source, alarm);
 
-            let alarm = self.unfit_for_chargers(input, &steps, now);
+            let alarm = self.unfit_for_chargers(input, &stands, now);
             self.stand_alarm(CHARGE_HELD_UNFIT_CODE, &source, alarm);
         }
     }
 
     /// The [`CHARGE_HELD_UNFIT_CODE`] alarm for `input`'s robot when it needs
-    /// charging and fits none of the chargers that run `steps`. A robot fitted for
-    /// a charger yet kept from every one is barred by the docks, and the alarm
-    /// says so rather than send someone to refit it.
+    /// charging and no charger of `stands` — each charger's step and whether its
+    /// stand is [open](Self::charger_open) — can take it. A robot fitted for a
+    /// charger yet kept from every one is barred either by the docks or, when
+    /// every charger it fits stands where no robot may be sent, by where they
+    /// stand; the alarm says which rather than send someone to refit it.
     fn unfit_for_chargers(
         &self,
         input: &RobotInput,
-        steps: &[Option<EquipmentStep>],
+        stands: &[(Option<EquipmentStep>, bool)],
         now: u64,
     ) -> Option<Alarm> {
         let robot = input.robot_id;
-        let unfit = input.battery.is_finite()
+        let needs = input.battery.is_finite()
             && input.battery <= self.low_soc
             && !self.laden.contains(&robot)
             && !self.charge_assignments.contains_key(&robot)
-            && !steps.is_empty()
-            && !steps
-                .iter()
-                .any(|step| self.charger_fits(input, step.as_ref()));
-        if !unfit {
+            && !stands.is_empty();
+        if !needs {
             return None;
         }
-        let docks_bar = steps
+        let fitting: Vec<bool> = stands
             .iter()
-            .any(|step| self.charger_equipped(input, step.as_ref()));
+            .filter(|(step, _)| self.charger_fits(input, step.as_ref()))
+            .map(|(_, open)| *open)
+            .collect();
+        if fitting.contains(&true) {
+            return None;
+        }
+        let docks_bar = stands
+            .iter()
+            .any(|(step, _)| self.charger_equipped(input, step.as_ref()));
         let source = robot.to_string();
         let grade = self.held_charge_grade(CHARGE_HELD_UNFIT_CODE, &source, input.battery);
         let mut params = alarm_params([("battery", format!("{:.0}", input.battery * 100.0))]);
-        let message = if docks_bar {
+        let message = if !fitting.is_empty() {
+            params.insert("variant".to_owned(), "closed".to_owned());
+            "the robot needs charging and no charger can take it — every charger it fits \
+             stands on a node switched off, drawn no-stop or inside a safety zone; switch the \
+             node on or redraw it, or move the charger"
+        } else if docks_bar {
             params.insert("variant".to_owned(), "dock".to_owned());
             "the robot needs charging and no charger fits it — its model cannot drive into \
              and out of the dock of any charger it is fitted for; check the postures the \
@@ -6279,7 +6315,12 @@ impl FleetCore {
             match assignment.stage {
                 ChargeStage::Dispatching => {
                     // (Re)emit the nav-to-dock dispatch until the robot accepts.
-                    let spec = self.charge_nav_spec(&assignment, robot_id, inputs);
+                    let (spec, unrouted) = self.charge_nav_spec(&assignment, robot_id, inputs);
+                    if let Some(why) = unrouted {
+                        self.charge_assignments.remove(&robot_id);
+                        self.drop_unrouted_charge(robot_id, &assignment.charger, &why);
+                        continue;
+                    }
                     dispatches.push(DispatchIntent {
                         robot_id,
                         task_uuid: assignment.nav_task,
@@ -6384,10 +6425,12 @@ impl FleetCore {
             let (task_uuid, spec) = if in_place {
                 (assignment.charge_task, self.charge_task_spec(&assignment))
             } else {
-                (
-                    assignment.nav_task,
-                    self.charge_nav_spec(&assignment, input.robot_id, inputs),
-                )
+                let (spec, unrouted) = self.charge_nav_spec(&assignment, input.robot_id, inputs);
+                if let Some(why) = unrouted {
+                    self.drop_unrouted_charge(input.robot_id, &assignment.charger, &why);
+                    continue;
+                }
+                (assignment.nav_task, spec)
             };
             dispatches.push(DispatchIntent {
                 robot_id: input.robot_id,
@@ -6482,8 +6525,9 @@ impl FleetCore {
     /// still references it, **and** no other robot stands on it. A robot in
     /// `Releasing` has commanded its charger `Idle` but may still be docked, and
     /// one whose cycle has ended may stay on its charger (ADR-095), so a charger
-    /// reporting `Idle` is not enough. A charger whose port cannot be worked is
-    /// passed over ([`judge_charger_ports`](Self::judge_charger_ports)).
+    /// reporting `Idle` is not enough. A charger whose port cannot be worked
+    /// ([`judge_charger_ports`](Self::judge_charger_ports)) or whose stand no
+    /// robot may be sent to ([`charger_open`](Self::charger_open)) is passed over.
     fn reserve_free_charger(
         &self,
         input: &RobotInput,
@@ -6511,7 +6555,10 @@ impl FleetCore {
                     other.robot_id != input.robot_id && self.keeps(other, node.as_deref(), xy)
                 });
                 let here = self.stands_on(input, node.as_deref(), xy);
-                (!taken && self.charger_fits(input, step.as_ref())).then_some((c, step, here))
+                (!taken
+                    && self.charger_fits(input, step.as_ref())
+                    && self.charger_open(c.id(), step.as_ref()))
+                .then_some((c, step, here))
             })
             .collect();
         let ended_at: Vec<&ChargerId> = [&self.stopped_charges, &self.failed_charges]
@@ -6766,18 +6813,22 @@ impl FleetCore {
         self.note_ended_tasks([assignment.charge_task]);
     }
 
-    /// The dock node (nearest route node a robot may stand on, if a world is
-    /// configured) and world position of a charger. A no-stop node is passed
-    /// over; a node kept for charging is what a charger's node is for.
+    /// The node a charger stands on, if a world is configured, and its world
+    /// position: the node of the world as drawn nearest it, switched on or not.
+    ///
+    /// The robot charges on that node and no other: a node further off is not
+    /// where the charger's contacts are. A charger whose node no robot may be
+    /// sent to is passed over ([`charger_open`](Self::charger_open)) rather than
+    /// another node taken in its place.
     fn charger_dock(&self, charger_id: &ChargerId) -> (Option<String>, (f64, f64)) {
         let Some(charger) = self.charger(charger_id) else {
             return (None, (0.0, 0.0));
         };
         let xy = charger.position();
         let node = self.world.as_ref().and_then(|w| {
-            w.graph
+            w.design
+                .graph
                 .nodes()
-                .filter(|n| !n.has_constraint(node_constraint::NO_STOP))
                 .map(|n| ((n.position.x - xy.0).hypot(n.position.y - xy.1), &n.id))
                 .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)))
                 .map(|(_, id)| id.clone())
@@ -6785,8 +6836,20 @@ impl FleetCore {
         (node, xy)
     }
 
+    /// Whether a robot may be sent to `charger`'s stand to charge, as
+    /// [`WorldContext::charges_on`] judges its node. Without a world, every
+    /// charger may.
+    fn charger_open(&self, charger: &ChargerId, step: Option<&EquipmentStep>) -> bool {
+        match (self.charger_stand(charger, step).0, self.world.as_ref()) {
+            (Some(node), Some(world)) => world.charges_on(&node),
+            _ => true,
+        }
+    }
+
     /// Build the nav-to-dock spec for a charge cycle, planning + attaching a
-    /// route (and storing it for per-hop gating) when a world is configured.
+    /// route (and storing it for per-hop gating) when a world is configured, with
+    /// the planner's failure beside it: a drive no route reaches does not go out
+    /// ([`drop_unrouted_charge`](Self::drop_unrouted_charge)).
     ///
     /// The drive carries the charger's step when the robot runs its protocol, so
     /// the robot stops at the entry node for the handshake. See ADR-094.
@@ -6795,7 +6858,7 @@ impl FleetCore {
         assignment: &ChargeAssignment,
         robot_id: Uuid,
         inputs: &[RobotInput],
-    ) -> TaskSpec {
+    ) -> (TaskSpec, Option<PlanError>) {
         let mut spec = TaskSpec::new(assignment.nav_task, "navigate")
             .with_param("target_x", serde_json::json!(assignment.dock_xy.0))
             .with_param("target_y", serde_json::json!(assignment.dock_xy.1));
@@ -6805,7 +6868,23 @@ impl FleetCore {
         if let Some(step) = &assignment.step {
             spec = spec.with_equipment(step.clone());
         }
-        self.plan_and_attach_route(robot_id, spec, inputs)
+        self.try_plan_route(robot_id, spec, inputs)
+    }
+
+    /// Ends a charge cycle whose drive to `charger` no route reaches before
+    /// anything goes out for it: the charger is let go and the cycle counts as
+    /// failed, so the robot waits and then tries another charger first. A drive
+    /// sent without its route would reach the charger by whatever way the robot
+    /// takes, through what the world keeps it out of. See
+    /// [`CHARGE_FAILED_CODE`].
+    fn drop_unrouted_charge(&mut self, robot_id: Uuid, charger: &ChargerId, why: &PlanError) {
+        let _ = self.command_charger(charger, ChargeCommand::Idle);
+        self.clear_route(robot_id);
+        self.note_failed_charge(
+            robot_id,
+            charger,
+            &format!("no route reaches the charger: {why}"),
+        );
     }
 
     /// Build the parked-charge spec. At a charger the robot works over its own
@@ -11026,6 +11105,46 @@ mod tests {
         );
     }
 
+    /// A route out of a safety zone does not come back in: once out, the zone
+    /// is kept out of as for any route.
+    #[test]
+    fn a_route_out_of_a_safety_zone_does_not_come_back_in() {
+        let nodes = vec![
+            node("A", 1.0, 1.0),
+            node("B", 1.0, 2.0),
+            node("X", 3.0, 1.0),
+            node("G", 3.0, 2.0),
+        ];
+        let links = [
+            link("AX", "A", "X"),
+            link("XB", "X", "B"),
+            link("BG", "B", "G"),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let zone = Zone {
+            polygon: Polygon::new(vec![[0.0, 0.0], [2.0, 0.0], [2.0, 3.0], [0.0, 3.0]]),
+            tags: vec![ZoneTaxonomy::Safety],
+            ..square_zone("S", 0.0, 0.0)
+        };
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![zone]);
+        let world = core.world.as_ref().unwrap();
+        assert!(world.route("A", "X").is_ok(), "the way out");
+        assert!(
+            world.route("A", "G").is_err(),
+            "the only way on comes back in"
+        );
+
+        let (mission, _) = nav_mission_to("G");
+        core.submit_mission(mission).unwrap();
+        let decision = core.begin_tick(&[input(Uuid::new_v4(), 1.0, 1.0, true)]);
+        assert!(decision.dispatches.is_empty(), "{decision:?}");
+    }
+
     #[test]
     fn a_software_update_sits_out_of_a_zone_routes_keep_out_of() {
         for tag in [ZoneTaxonomy::Restricted, ZoneTaxonomy::Safety] {
@@ -11741,6 +11860,97 @@ mod tests {
         assert_eq!(route, &serde_json::json!(["A", "M", "B"]));
         // Charger was reserved for the robot.
         assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+    }
+
+    /// [`charge_core`] with `edit` applied to its nodes and `zones` drawn.
+    fn charge_core_with(edit: impl Fn(&mut Vec<RouteNode>), zones: Vec<Zone>) -> FleetCore {
+        let mut nodes = vec![
+            node("A", 0.0, 0.0),
+            node("M", 10.0, 0.0),
+            node("B", 20.0, 0.0),
+        ];
+        edit(&mut nodes);
+        let graph = RouteGraph::from_nodes_and_links(
+            nodes,
+            &[two_way("AM", "A", "M"), two_way("MB", "M", "B")].concat(),
+        );
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones)
+        .with_charger(Box::new(StubCharger::new("dock", (20.0, 0.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9)
+    }
+
+    /// A charger stands on the node nearest it. Where no robot may be sent
+    /// there — the node drawn no-stop, switched off or inside a safety zone — the
+    /// charger is passed over rather than another node taken for its contact,
+    /// and an alarm says why the robot that needs charging waits.
+    #[test]
+    fn a_charger_whose_node_no_robot_may_stand_on_is_passed_over() {
+        let safety = Zone {
+            polygon: Polygon::new(vec![[18.0, -2.0], [22.0, -2.0], [22.0, 2.0], [18.0, 2.0]]),
+            tags: vec![ZoneTaxonomy::Safety],
+            ..square_zone("S", 0.0, 0.0)
+        };
+        let mut switched_off = charge_core();
+        switched_off.set_overrides(Overrides::from_wire([("node", "B", false)]));
+        let no_stop = charge_core_with(
+            |nodes| {
+                nodes[2]
+                    .constraints
+                    .push(node_constraint::NO_STOP.to_owned());
+            },
+            vec![],
+        );
+        let cases = [
+            ("no-stop", no_stop),
+            ("switched off", switched_off),
+            ("safety", charge_core_with(|_| {}, vec![safety])),
+        ];
+        for (why, mut core) in cases {
+            let robot = Uuid::new_v4();
+            for _ in 0..2 {
+                let d = core.begin_tick(&[charge_input(robot, 10.0, 0.0, true, 0.2, vec![])]);
+                assert!(d.dispatches.is_empty(), "{why}: {:?}", d.dispatches);
+                assert!(core.charging_robots().is_empty(), "{why}");
+                assert_eq!(dock_status(&core), ChargerStatus::Available, "{why}");
+            }
+            let alarm = standing(&core, CHARGE_HELD_UNFIT_CODE, robot).expect(why);
+            assert_eq!(alarm.params["variant"], "closed", "{why}");
+        }
+    }
+
+    /// A charge drive no route reaches is not sent: the charger is let go and
+    /// the cycle counts as failed, so the robot waits and tries another charger
+    /// first, rather than a drive without a route going out.
+    #[test]
+    fn a_charge_drive_no_route_reaches_is_not_sent() {
+        let mut core = charge_core();
+        core.set_overrides(Overrides::from_wire([("link", "MB", false)]));
+        let robot = Uuid::new_v4();
+        for _ in 0..2 {
+            let d = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+            assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+            assert!(core.charging_robots().is_empty());
+            assert_eq!(dock_status(&core), ChargerStatus::Available);
+        }
+        let alarm = standing(&core, CHARGE_FAILED_CODE, robot).expect("raised");
+        assert_eq!(alarm.params["charger"], "dock");
+
+        // A drive sent while a route reached is not sent again without one.
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let low = || charge_input(robot, 0.0, 0.0, true, 0.2, vec![]);
+        assert_eq!(core.begin_tick(&[low()]).dispatches.len(), 1);
+        core.set_overrides(Overrides::from_wire([("link", "MB", false)]));
+        let d = core.begin_tick(&[low()]);
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+        assert!(core.charging_robots().is_empty());
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+        assert!(standing(&core, CHARGE_FAILED_CODE, robot).is_some());
     }
 
     #[test]

@@ -47,6 +47,20 @@ describe('alarmSentence', () => {
     );
   });
 
+  it('names where the chargers stand when every charger a robot fits is closed to it', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const closed = alarmSentence(tOf(lng), 'robot_charge_held_unfit', { battery: '20', variant: 'closed' }, 'x');
+      expect(closed).toContain('20');
+      expect(closed).not.toBe(alarmSentence(tOf(lng), 'robot_charge_held_unfit', { battery: '20' }, 'x'));
+      expect(closed).not.toBe(
+        alarmSentence(tOf(lng), 'robot_charge_held_unfit', { battery: '20', variant: 'dock' }, 'x'),
+      );
+    }
+    expect(alarmSentence(tOf('ko'), 'robot_charge_held_unfit', { battery: '20', variant: 'closed' }, 'x')).toContain(
+      '안전 구역',
+    );
+  });
+
   it('shows a robot’s own alarm as written', () => {
     expect(alarmSentence(tOf('ko'), 'motor_overheat', {}, 'Motor 2 over 90 C')).toBe('Motor 2 over 90 C');
   });
