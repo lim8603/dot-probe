@@ -77,6 +77,7 @@ use probe_handshake::{
     ActionFailure, DriveTo, Event, Executor, Inputs, Progress, Report, TransferCommand, dispatch,
 };
 use probe_math::angle::delta_theta;
+use probe_robot::alarm::PioRun;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::types::{Attitude, KinematicsModel, Leg, Pose, TransferSide, Waypoint};
 use probe_robot::{
@@ -169,6 +170,14 @@ pub struct Commands {
     /// Without signals, the payload is not where the transfer should have left it,
     /// or no one knows where: raise `TRANSFER_LOAD_MISMATCH`.
     pub load_mismatch: bool,
+    /// A step outlasted its time: raise that step's timeout alarm, by its number.
+    pub stage_timeout: Option<u16>,
+    /// The robot has dropped its PIO lines off the dock after a step timed out:
+    /// settle the step timeouts.
+    pub settle_timeouts: bool,
+    /// A step timed out and the handshake ended with the robot still in the dock:
+    /// raise `PIO_HALTED_IN_DOCK`.
+    pub halted_in_dock: bool,
     /// A path to start.
     pub navigate: Option<(Uuid, Vec<Waypoint>)>,
     /// Stop a path the work gave up on, in progress or still queued. It is sent
@@ -305,6 +314,10 @@ struct Transfer {
 
 /// One handshake at one port. See the module documentation.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact about the one handshake"
+)]
 pub struct PortWork {
     executor: Executor,
     protocol: PinnedProtocol,
@@ -323,6 +336,8 @@ pub struct PortWork {
     events: Vec<Event>,
     /// `None` for work that moves a payload.
     charge: Option<ChargeWatch>,
+    /// A step of this handshake has timed out.
+    timed_out: bool,
     /// `None` unless the robot moves the payload with the fork on its lift.
     fork: Option<ForkWork>,
     /// The lift height to send as the drive in starts, in mm.
@@ -422,6 +437,7 @@ impl PortWork {
             reads: (0, now_ms),
             events: Vec::new(),
             charge: step.direction.is_none().then(ChargeWatch::default),
+            timed_out: false,
             fork,
             lift: None,
             unsignalled: (!signalled).then(Unsignalled::default),
@@ -523,6 +539,9 @@ impl PortWork {
             transfer_fault: false,
             lift_short: false,
             load_mismatch: false,
+            stage_timeout: None,
+            settle_timeouts: false,
+            halted_in_dock: false,
             navigate: None,
             cancel_navigation: false,
             transfer: None,
@@ -569,11 +588,23 @@ impl PortWork {
                     commands.load_mismatch = true;
                 }
                 Event::TransferFault(_) => commands.transfer_fault = true,
+                Event::TimedOut(stage) => {
+                    self.timed_out = true;
+                    commands.stage_timeout = Some(*stage);
+                }
+                // The lines are down at the entry node before a retry.
+                Event::Retrying { .. } => {
+                    commands.settle_timeouts = self.timed_out && !self.on_dock;
+                }
                 Event::Finished(result) => {
                     commands.finished =
                         Some(result.map_err(|failure| dispatch::report(&failure, &self.protocol)));
+                    // A timed-out step asks for the lines down off the dock: done once
+                    // the handshake ends there, never while the robot stands in it.
+                    commands.settle_timeouts = self.timed_out && !self.on_dock;
+                    commands.halted_in_dock = self.timed_out && self.on_dock;
                 }
-                Event::StepEntered(_) | Event::Retrying { .. } => {}
+                Event::StepEntered(_) => {}
             }
         }
         self.fork_commands(&mut commands);
@@ -610,6 +641,18 @@ impl PortWork {
             drive.may_run = false;
             // It never set off, so the dock marker is not written.
             self.on_dock = false;
+        }
+    }
+
+    /// What the protocol run does, which names its steps' timeout codes.
+    #[must_use]
+    pub fn run_kind(&self) -> PioRun {
+        if self.charge.is_some() {
+            PioRun::Charge
+        } else if self.receive {
+            PioRun::Receive
+        } else {
+            PioRun::Deliver
         }
     }
 
@@ -1479,6 +1522,27 @@ fn ahead_of_path(cancel: bool, wanted: bool, sent: &mut bool) -> [Option<Control
     [cancel, hold]
 }
 
+/// Tells the safety loop what alarms the work raises or settles this cycle, after
+/// the PIO lines went out: a settling counts on the lines being down.
+fn report_alarms(control: &ControlSender, commands: &Commands, run: PioRun) {
+    use probe_runtime::safety_thread::WorkFault;
+    if commands.lift_short {
+        control.report_work_fault(WorkFault::LiftShort);
+    }
+    if commands.load_mismatch {
+        control.report_work_fault(WorkFault::LoadMismatch);
+    }
+    if let Some(stage) = commands.stage_timeout {
+        control.report_stage_timeout(run, usize::from(stage));
+    }
+    if commands.settle_timeouts {
+        control.settle_stage_timeouts();
+    }
+    if commands.halted_in_dock {
+        control.report_work_fault(WorkFault::HaltedInDock);
+    }
+}
+
 /// Sends what [`ahead_of_path`] gives, in order. A closed channel means the runtime
 /// is gone, and the path with it.
 async fn send_ahead_of_path(robot: &Robot<'_>, commands: &Commands, held: &mut bool) {
@@ -1568,16 +1632,7 @@ pub async fn run(
                 pio.report_transfer_fault();
             }
         }
-        if commands.lift_short {
-            robot
-                .control
-                .report_work_fault(probe_runtime::safety_thread::WorkFault::LiftShort);
-        }
-        if commands.load_mismatch {
-            robot
-                .control
-                .report_work_fault(probe_runtime::safety_thread::WorkFault::LoadMismatch);
-        }
+        report_alarms(&robot.control, &commands, work.run_kind());
         send_ahead_of_path(&robot, &commands, &mut held).await;
         // Before the drive in starts: the marker must be on disk before the robot is.
         if work.on_dock() != on_dock {

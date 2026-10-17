@@ -60,6 +60,7 @@ use probe_fleet_interface_conduit::{
     pb, sync_from_pb,
 };
 use probe_robot::admission::{self, Refusal};
+use probe_robot::alarm::PIO_STAGES;
 use probe_robot::types::{Pose, Waypoint};
 use probe_robot::{
     ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState, RobotRunState,
@@ -625,6 +626,17 @@ impl Link {
         else {
             return Err("equipment.protocol: none for the robot to run".to_owned());
         };
+        // A step past the last timeout code would raise another step's alarm.
+        let longest = (0..plan.branches.len())
+            .map(|b| plan.len(Some(b)))
+            .max()
+            .unwrap_or_else(|| plan.len(None));
+        if longest > PIO_STAGES {
+            return Err(format!(
+                "equipment.protocol: runs {longest} steps, past the {PIO_STAGES} that \
+                 timeout alarms number"
+            ));
+        }
         if step.direction.is_none() && !self.identity.charges {
             return Err("equipment: this robot has no charge contactor to charge with".to_owned());
         }

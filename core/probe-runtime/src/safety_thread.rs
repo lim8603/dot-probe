@@ -37,6 +37,7 @@ use assert_no_alloc::{assert_no_alloc, permit_alloc};
 use probe_device::{IndicatorMode, PioLink, SwitchPosition};
 use probe_robot::RobotModeState;
 use probe_robot::alarm::codes;
+use probe_robot::alarm::{PIO_STAGES, PioRun};
 use probe_robot::safety::SafetyMonitor;
 use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
 use probe_robot::{
@@ -188,6 +189,16 @@ pub struct SafetyInputs {
     /// For each [`WorkFault`], the number its latest report took among all work
     /// fault reports, 0 before any: its alarm stands until a reset covers it.
     work_faults: [std::sync::atomic::AtomicU64; WorkFault::ALL.len()],
+    /// For each stage-timeout code, in [`stage_timeout_code`] order, the number its
+    /// latest report took among all work fault reports, 0 before any.
+    stage_timeouts: [std::sync::atomic::AtomicU64; STAGE_TIMEOUTS],
+    /// Stage-timeout reports up to this number are settled: the robot dropped its
+    /// PIO lines off the dock after them.
+    stage_settled_through: std::sync::atomic::AtomicU64,
+    /// For each stage-timeout code, the report the safety loop last raised it for,
+    /// written by the safety loop alone: every report is raised at least once,
+    /// however soon it is settled.
+    stage_shown: [std::sync::atomic::AtomicU64; STAGE_TIMEOUTS],
     /// How short of memory the host runs, encoded by [`encode_host_memory`]: written by
     /// whoever reads the host, read by the safety loop.
     host_memory: std::sync::atomic::AtomicU8,
@@ -395,10 +406,12 @@ pub enum WorkFault {
     /// After a transfer without signals, the fork's payload sensor disagreed with
     /// the upstream.
     LoadMismatch = 1,
+    /// A step timed out and the handshake ended with the robot still in the dock.
+    HaltedInDock = 2,
 }
 
 impl WorkFault {
-    const ALL: [Self; 2] = [Self::LiftShort, Self::LoadMismatch];
+    const ALL: [Self; 3] = [Self::LiftShort, Self::LoadMismatch, Self::HaltedInDock];
 
     /// The alarm it raises.
     #[must_use]
@@ -406,8 +419,33 @@ impl WorkFault {
         match self {
             Self::LiftShort => codes::LIFT_HEIGHT_NOT_REACHED,
             Self::LoadMismatch => codes::TRANSFER_LOAD_MISMATCH,
+            Self::HaltedInDock => codes::PIO_HALTED_IN_DOCK,
         }
     }
+}
+
+/// The runs whose steps have timeout codes, in slot order.
+const RUNS: [PioRun; 3] = [PioRun::Receive, PioRun::Deliver, PioRun::Charge];
+/// One slot per step of each run.
+const STAGE_TIMEOUTS: usize = RUNS.len() * PIO_STAGES;
+
+/// Where `run`'s slots start, in steps.
+const fn run_slot(run: PioRun) -> usize {
+    match run {
+        PioRun::Receive => 0,
+        PioRun::Deliver => 1,
+        PioRun::Charge => 2,
+    }
+}
+
+/// The code of stage-timeout slot `slot`.
+#[expect(
+    clippy::expect_used,
+    reason = "a slot below STAGE_TIMEOUTS names a run and a stage below PIO_STAGES"
+)]
+fn stage_timeout_code(slot: usize) -> AlarmCode {
+    probe_robot::alarm::pio_stage_timeout(RUNS[slot / PIO_STAGES], slot % PIO_STAGES)
+        .expect("every slot has a code")
 }
 
 /// Which power a device runs on, which says when its first-answer time starts.
@@ -529,6 +567,9 @@ impl SafetyInputs {
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
                 work_faults: Default::default(),
+                stage_timeouts: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
+                stage_settled_through: std::sync::atomic::AtomicU64::new(0),
+                stage_shown: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
                 host_memory: std::sync::atomic::AtomicU8::new(encode_host_memory(None)),
                 data_store: std::sync::atomic::AtomicU8::new(0),
                 reset_button: std::sync::atomic::AtomicU8::new(0),
@@ -956,6 +997,30 @@ impl SafetyInputs {
         self.work_faults[fault as usize].fetch_max(report, std::sync::atomic::Ordering::AcqRel);
     }
 
+    /// Reports that step `stage` of a protocol run of `run` outlasted its time,
+    /// numbered as a handshake failure numbers its step. Its alarm stands until the
+    /// robot drops its PIO lines off the dock after it
+    /// ([`settle_stage_timeouts`](Self::settle_stage_timeouts)) or a person resets
+    /// after it. A step past the last code counts as the last: the robot refuses a
+    /// longer run before it starts. Wait-free.
+    pub fn report_stage_timeout(&self, run: PioRun, stage: usize) {
+        let report = self
+            .work_reports
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            .saturating_add(1);
+        let slot = run_slot(run) * PIO_STAGES + stage.min(PIO_STAGES - 1);
+        self.stage_timeouts[slot].fetch_max(report, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    /// Settles every stage timeout reported so far: the robot dropped its PIO lines
+    /// off the dock, the state the timeouts ask for. Each still stands for one safety
+    /// cycle. Wait-free.
+    pub fn settle_stage_timeouts(&self) {
+        let reported = self.work_reports.load(std::sync::atomic::Ordering::Acquire);
+        self.stage_settled_through
+            .fetch_max(reported, std::sync::atomic::Ordering::AcqRel);
+    }
+
     /// Says how short of memory the host runs: the grade of its `HOST_MEMORY_*` alarm,
     /// or `None` when it does not run short or is not known. The alarm slows or pauses
     /// the robot by its grade as any other does. Wait-free.
@@ -1075,6 +1140,28 @@ impl SafetyInputs {
                 self.work_faults[fault as usize].load(std::sync::atomic::Ordering::Acquire);
             if reported > covered {
                 raw.raise(fault.code());
+            }
+        }
+    }
+
+    /// Raises each stage-timeout alarm whose latest report neither a reset covers nor
+    /// the robot has settled, and once any report it has not yet raised.
+    fn raise_stage_timeouts(&self, raw: &mut ActiveAlarms) {
+        let covered = self
+            .work_cleared_through
+            .load(std::sync::atomic::Ordering::Acquire);
+        let settled = self
+            .stage_settled_through
+            .load(std::sync::atomic::Ordering::Acquire);
+        for (slot, reported) in self.stage_timeouts.iter().enumerate() {
+            let reported = reported.load(std::sync::atomic::Ordering::Acquire);
+            if reported <= covered {
+                continue;
+            }
+            let shown = &self.stage_shown[slot];
+            if reported > settled || reported > shown.load(std::sync::atomic::Ordering::Relaxed) {
+                raw.raise(stage_timeout_code(slot));
+                shown.store(reported, std::sync::atomic::Ordering::Relaxed);
             }
         }
     }
@@ -1627,6 +1714,7 @@ fn safety_loop(
             inputs.record_boot(boot, covered);
             inputs.raise_transfer_fault(&mut raw);
             inputs.raise_work_faults(&mut raw);
+            inputs.raise_stage_timeouts(&mut raw);
             inputs.raise_host_memory(&mut raw);
             inputs.raise_data_store(&mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
@@ -1913,23 +2001,80 @@ mod tests {
         inputs.clear_estop();
         assert_eq!(
             raised(),
-            [false; 2],
+            [false; 3],
             "a reset with nothing reported raises nothing"
         );
         inputs.report_work_fault(WorkFault::LiftShort);
-        assert_eq!(raised(), [true, false]);
-        assert_eq!(raised(), [true, false], "it stands with nothing more said");
+        assert_eq!(raised(), [true, false, false]);
+        assert_eq!(
+            raised(),
+            [true, false, false],
+            "it stands with nothing more said"
+        );
         inputs.report_work_fault(WorkFault::LoadMismatch);
-        assert_eq!(raised(), [true, true], "each stands on its own");
+        inputs.report_work_fault(WorkFault::HaltedInDock);
+        assert_eq!(raised(), [true; 3], "each stands on its own");
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 2]);
+        assert_eq!(raised(), [false; 3]);
         inputs.report_work_fault(WorkFault::LoadMismatch);
-        assert_eq!(raised(), [false, true], "a later report raises it again");
+        assert_eq!(
+            raised(),
+            [false, true, false],
+            "a later report raises it again"
+        );
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 2]);
-        for fault in WorkFault::ALL {
+        assert_eq!(raised(), [false; 3]);
+        for fault in [WorkFault::LiftShort, WorkFault::LoadMismatch] {
             assert_eq!(fault.code().spec().grade, probe_robot::AlarmGrade::Critical);
         }
+        assert_eq!(
+            WorkFault::HaltedInDock.code().spec().grade,
+            probe_robot::AlarmGrade::Emergency
+        );
+    }
+
+    #[test]
+    fn a_stage_timeout_stands_until_the_robot_settles_it_off_the_dock_or_a_person_resets() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let raised = || {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_stage_timeouts(&mut raw);
+            raw.iter().collect::<Vec<_>>()
+        };
+        assert!(raised().is_empty());
+
+        inputs.report_stage_timeout(PioRun::Deliver, 3);
+        assert_eq!(raised(), [codes::PIO_TIMEOUT_DELIVER_03]);
+        assert_eq!(
+            raised(),
+            [codes::PIO_TIMEOUT_DELIVER_03],
+            "it stands with nothing more said"
+        );
+        inputs.settle_stage_timeouts();
+        assert!(raised().is_empty(), "settled off the dock");
+
+        // Settled before the safety loop looked: it still stands for one cycle.
+        inputs.report_stage_timeout(PioRun::Charge, 0);
+        inputs.settle_stage_timeouts();
+        assert_eq!(raised(), [codes::PIO_TIMEOUT_CHARGE_00]);
+        assert!(raised().is_empty());
+
+        // In the dock nothing settles it: a person resets.
+        inputs.report_stage_timeout(PioRun::Receive, 15);
+        inputs.report_stage_timeout(PioRun::Receive, 40);
+        assert_eq!(
+            raised(),
+            [codes::PIO_TIMEOUT_RECEIVE_15],
+            "a step past the last counts as the last"
+        );
+        inputs.clear_estop();
+        assert!(raised().is_empty());
+
+        // A settling counts only what was reported before it.
+        inputs.settle_stage_timeouts();
+        inputs.report_stage_timeout(PioRun::Receive, 1);
+        assert_eq!(raised(), [codes::PIO_TIMEOUT_RECEIVE_01]);
+        assert_eq!(raised(), [codes::PIO_TIMEOUT_RECEIVE_01]);
     }
 
     #[test]

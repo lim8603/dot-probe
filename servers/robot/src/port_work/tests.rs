@@ -14,6 +14,7 @@ use probe_fleet_interface::equipment::{
     TransferDirection, TransferPhase,
 };
 use probe_handshake::Scenario;
+use probe_robot::alarm::PioRun;
 use probe_robot::types::{Attitude, Leg, Pose, Waypoint};
 use probe_robot::{RobotRunState, WorkStage};
 use probe_runtime::attachment_runtime::AttachmentCommand;
@@ -169,6 +170,12 @@ struct SimRobot {
     senses_load: bool,
     /// The work reported a load otherwise than the transfer.
     load_mismatch: bool,
+    /// The steps whose timeouts the work raised, in order.
+    stage_timeouts: Vec<u16>,
+    /// The work settled its step timeouts.
+    settled: bool,
+    /// The work raised `PIO_HALTED_IN_DOCK`.
+    halted_in_dock: bool,
 }
 
 /// A path for the runtime to start, or for `None`, the path in progress to stop.
@@ -251,6 +258,9 @@ impl SimRobot {
             sensors_silent: false,
             senses_load: true,
             load_mismatch: false,
+            stage_timeouts: Vec::new(),
+            settled: false,
+            halted_in_dock: false,
         }
     }
 
@@ -326,6 +336,9 @@ impl SimRobot {
             *faulted |= commands.transfer_fault;
             self.lift_short |= commands.lift_short;
             self.load_mismatch |= commands.load_mismatch;
+            self.stage_timeouts.extend(commands.stage_timeout);
+            self.settled |= commands.settle_timeouts;
+            self.halted_in_dock |= commands.halted_in_dock;
             self.charge_closed = commands.charger.close;
             self.held = commands.charger.hold;
             self.work_held = commands.fork.hold;
@@ -1010,4 +1023,120 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         Ok(0.0),
         "a way in without a rule is forward"
     );
+}
+
+/// A pick at a port whose equipment never gets to step `stall`.
+fn stalled_pick(stall: u16, retries: u8) -> (SimRobot, Result<(), HandshakeFailure>, bool) {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.world.set_scenario("A1", Scenario::StallAt(stall));
+    let (result, faulted) = robot.run(&step(&spec, TransferDirection::Receive, retries));
+    (robot, result, faulted)
+}
+
+#[test]
+fn a_step_timing_out_before_the_dock_raises_its_alarm_and_settles_it_at_the_entry_node() {
+    let (robot, result, faulted) = stalled_pick(1, 0);
+
+    let failure = result.unwrap_err();
+    assert_eq!((failure.stage, failure.phase), (2, TransferPhase::Before));
+    assert_eq!(robot.stage_timeouts, [2], "the step that timed out");
+    assert!(robot.settled, "the lines are down off the dock");
+    assert!(!robot.halted_in_dock && !faulted);
+    assert_eq!(robot.on_dock, [false], "never drove in");
+}
+
+#[test]
+fn a_step_timing_out_in_the_dock_before_the_transfer_settles_once_backed_out() {
+    let (robot, result, faulted) = stalled_pick(4, 1);
+
+    let failure = result.unwrap_err();
+    assert_eq!((failure.stage, failure.phase), (5, TransferPhase::Before));
+    assert_eq!(robot.stage_timeouts, [5, 5], "the first try and the retry");
+    assert!(robot.settled);
+    assert!(!robot.halted_in_dock && !faulted);
+    assert_eq!(robot.on_dock.last(), Some(&false), "backed out");
+}
+
+#[test]
+fn a_step_timing_out_on_the_transfer_halts_in_the_dock_beside_the_transfer_fault() {
+    let (robot, result, faulted) = stalled_pick(6, 0);
+
+    let failure = result.unwrap_err();
+    assert_eq!((failure.stage, failure.phase), (6, TransferPhase::During));
+    assert_eq!(robot.stage_timeouts, [6]);
+    assert!(faulted, "the transfer fault stands too");
+    assert!(robot.halted_in_dock, "stopped in the dock for a person");
+    assert!(!robot.settled, "nothing settles it in the dock");
+}
+
+#[test]
+fn the_last_release_timing_out_at_the_entry_node_settles_there() {
+    let (robot, result, _) = stalled_pick(8, 0);
+
+    let failure = result.unwrap_err();
+    assert_eq!((failure.stage, failure.phase), (9, TransferPhase::After));
+    assert_eq!(robot.stage_timeouts, [9]);
+    assert!(robot.settled && !robot.halted_in_dock);
+    assert!(robot.loaded, "the payload was handed over");
+}
+
+#[test]
+fn a_robot_that_cannot_back_out_in_time_stays_halted_in_the_dock_under_the_steps_alarm() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.world.set_scenario("A1", Scenario::StallAt(4));
+    let step = step(&spec, TransferDirection::Receive, 0);
+    let mut work = robot.begin(&step, 0);
+    let mut faulted = false;
+    let mut now = 0;
+    let result = loop {
+        assert!(now < GIVE_UP_MS, "the handshake did not end");
+        // Docked: the drive out never gets there.
+        if robot.legs.len() == 1 && robot.path.is_none() {
+            robot.path_cycles = u32::MAX;
+        }
+        if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+            break result;
+        }
+        now += CYCLE_MS;
+    };
+
+    let failure = result.unwrap_err();
+    assert_eq!(failure.phase, TransferPhase::Before);
+    assert_eq!(robot.stage_timeouts, [5, 5], "the step, then the drive out");
+    assert!(robot.halted_in_dock);
+    assert!(!robot.settled);
+}
+
+#[test]
+fn a_run_names_its_steps_timeout_codes_by_what_it_does() {
+    let [transfer, _, both] = seeded_bodies();
+    for (spec, direction, run) in [
+        (
+            port(transfer, true),
+            Some(TransferDirection::Receive),
+            PioRun::Receive,
+        ),
+        (
+            port(both, false),
+            Some(TransferDirection::Deliver),
+            PioRun::Deliver,
+        ),
+    ] {
+        let mut dispatch = step(&spec, TransferDirection::Receive, 0);
+        dispatch.direction = direction;
+        let work = PortWork::start(
+            &dispatch,
+            CONTACT,
+            &drawn_dock(),
+            &DockingModel::default(),
+            0,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(work.run_kind(), run);
+    }
 }

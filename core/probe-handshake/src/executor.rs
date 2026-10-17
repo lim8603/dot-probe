@@ -257,6 +257,11 @@ pub enum Event {
     },
     /// The payload was moving when the handshake failed: an emergency.
     TransferFault(Cause),
+    /// A step outlasted its time, numbered as a failure numbers its step: waiting
+    /// for the link, in the step, opening a charge contactor, backing out of the
+    /// dock, or waiting for the equipment's lines to drop at the end. Each is that
+    /// step's own alarm. See ADR-085.
+    TimedOut(u16),
     /// The handshake is over.
     Finished(Result<(), Failure>),
 }
@@ -673,6 +678,7 @@ impl Executor {
         if seen.link_up {
             self.enter(0, inputs.now_ms, events);
         } else if inputs.now_ms >= since.saturating_add(self.plan.steps[0].timeout_ms) {
+            events.push(Event::TimedOut(0));
             let failure = self.failure(inputs, seen, 0, Cause::NoSignal);
             self.finish(Err(failure), events);
         }
@@ -737,6 +743,7 @@ impl Executor {
             } else {
                 Cause::NoSignal
             };
+            events.push(Event::TimedOut(number(index)));
             return self.fail(inputs, seen, index, cause, events);
         }
 
@@ -990,6 +997,7 @@ impl Executor {
                 self.enter(next, now, events);
             }
         } else if now >= since.saturating_add(limit.saturating_mul(2)) {
+            events.push(Event::TimedOut(number(disconnect)));
             let failure = self.failure(inputs, seen, disconnect, Cause::RobotAction);
             self.halt(failure, events);
         }
@@ -1103,6 +1111,7 @@ impl Executor {
                     if inputs.now_ms
                         >= since.saturating_add(self.plan.retreat_timeout_ms(self.branch))
                     {
+                        events.push(Event::TimedOut(failure.step));
                         self.state = State::Halted;
                         events.push(Event::Finished(Err(failure)));
                     }
@@ -1155,6 +1164,7 @@ impl Executor {
                 self.finish(ended, events);
             }
         } else if inputs.now_ms >= since.saturating_add(first.timeout_ms) {
+            events.push(Event::TimedOut(0));
             self.finish(ended, events);
         }
     }
