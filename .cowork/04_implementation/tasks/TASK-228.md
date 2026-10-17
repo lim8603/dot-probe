@@ -20,7 +20,7 @@
 
 ## 3. 결정할 것 (착수 때 · 시드 측정을 근거로)
 
-- 구역 속성의 모양 — VDA5050 3.0 구역 종류(`BLOCKED` · `RELEASE` · `SPEED_LIMIT` · `DIRECTED` · `PENALTY` …) 바탕인가 · 동시 N 대(3.0 에 없음)가 필요한가.
+- 구역 속성의 모양 — VDA5050 3.0 구역 종류(`BLOCKED` · `RELEASE` · `SPEED_LIMIT` · `DIRECTED` · `PENALTY` …) 바탕인가 · 동시 N 대(3.0 에 없음)가 필요한가. **`Zone.rules_ref` 를 그 자리로 쓸지 걷을지도 함께**(#319 TASK-227 S4 에서 옮김 — overlay · 편집기에 칸이 없고 IR · 관제가 읽지 않는다). 이미 정한 뜻 = `restricted` 허가된 일만 · `safety` 통과 금지(TASK-227 S4 · Master #319).
 - 포트 점유 — 두 번째 로봇을 어디서 기다리게 하는가(대기 노드 · 진입 노드 앞 · 배정 보류) · 교통 정책 마일스톤에 묶는가.
 
 ## 4. 조각
