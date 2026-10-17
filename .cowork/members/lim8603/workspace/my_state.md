@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-17 (#313) |
-| 참조 세션 로그 | session_2026-10-17_003.md (#313) · session_2026-10-17_001.md (#311) · session_2026-10-16_004.md (#310) |
+| 마지막 갱신일 | 2026-10-17 (#315) |
+| 참조 세션 로그 | session_2026-10-17_005.md (#315) · session_2026-10-17_003.md (#313) · session_2026-10-17_001.md (#311) |
 
 ---
 
@@ -22,15 +22,16 @@
 
 | Task ID | 제목 | 상태 | 다음 |
 |---------|------|------|------|
-| **TASK-222** | PIO 단계 타임아웃 알람 · 주행 실패 알람 (ADR-085 §#310) | In Progress (#313) — 로봇 몫 S2 – S4 전부 Done(merge `88d93337` · `51aaaafd`) | **다음 = S8 이탈 문턱 Solution 쪽**(0105 · 승격 검사 · `robot_settings` 범위 · 화면 칸) · S7 · S5(54) · S6 |
-| **TASK-224** | 충전 뒤 거취 옵션 · 충전기 점유 · 제자리 충전 (ADR-095) | In Progress (#313) — S1 – S4 Done | S5 드릴(Pulse 와) · 알려진 한계 = TASK-224 §4 |
+| **TASK-222** | PIO 단계 타임아웃 알람 · 주행 실패 알람 (ADR-085 §#310) | In Progress (#315) — 로봇 몫 S2 – S4 · **S8 메인 Done**(`7abbb5c5` · `8a6e7ec9`) | 남음 = Pulse 감시 잇기 · S7 · S5(번역) · S6 |
+| **TASK-224** | 충전 뒤 거취 옵션 · 충전기 점유 · 제자리 충전 (ADR-095) | In Progress (#315) — S1 – S4 · S6 Done(D5 `stay_docked` `bc174d65`) | S7(Pulse) · S5 드릴(Pulse 와) · 알려진 한계 = TASK-224 §4 |
+| **TASK-225** | 행위 점검: 기동과 충전 뒤 진출 전 (ADR-090 D9) | Planned (#316) — S0 Done | **S2 관제 몫**(진행 표시 · 점검 중 배정 없음 · ADR-095 순서 · 칸 22 는 Pulse 와) · S1 = Pulse |
 | TASK-209 | 알람 해제 조건 정비 (ADR-079 Am.10) | In Progress (#293) — S1 – S5 Done | S6(해제 증거 칸 · 만료 · 분류 칸 — Pulse 와 함께) = 순서의 빈자리 |
 | TASK-210 | 주행 시뮬레이션 서버 | In Progress (#298) — S0 · S1 Done(WSL 1 – 300 대 · 두 대 주행 주기 초과 0 · 리뷰 고침 `ba990d5d`) | S2 기동 · S3 규모 — 50 대 주행은 TASK-220 S1 |
 | TASK-203 · 202 · 201 | 인계 · 레이아웃 꾸러미 · 로봇 ↔ 운반물 | 203 · 202 In Progress · 201 Planned | ③ 203 측위 사유 · 시계 문턱 · 202 S4 · 201 S1 – S3(0103) |
 | TASK-218 · 219 | 운반물 신원 · 다중 적재 | Planned (#291) | ③ 뒤 S0 함께(현장 절차는 하나씩) |
 | TASK-214 | 콘솔 구현 몫 | Planned (#291) | ④ A1(31) · A2(33) = TASK-211 S3 전 |
 | TASK-212 → 215 | 주문 피크 → 우선순위 · aging · 충전 조기 종료 | Planned | ⑤ TASK-212 S1 → 215 → TASK-210 S3 |
-| TASK-206 · 207 | 부팅 자가 검증 · 누적 데이터 | In Progress (#296) — 207 S2 전부 Done(리뷰 002 고침 `eeff2bbe` · S2d `a5a0649b` · S2e `25f5373f` · REQ-065 · 066) | 메인 = 206 S1c(에이전트 종료 코드 75) · S5 번역 · Pulse = 206 S2(도킹 표지 해제 조건) |
+| TASK-206 · 207 | 부팅 자가 검증 · 누적 데이터 | In Progress (#315) — 206 S2 · S3 · S4 Done(merge #315) · 207 S2 전부 Done | 메인 = 206 S1c(에이전트 종료 코드 75) · S5 번역(새 코드 둘 포함) · 207 S3 – S6 |
 | TASK-220 | 규모별 리허설 현장 (50 · 100 · 200 · 300 대) | Planned (#296) | **다음** S0 = Master 와 만드는 방법 논의(첫 주제 = 현장 유형 · **시작 직전에 Master 에게 먼저 알림** #308) → S1 50 대(그 위에서 주행 중 측정) |
 | TASK-223 | 충전 규격으로 충전기 ↔ 로봇 모델 짝짓기 | Planned (#311) | S0 ADR(판정 규칙 · `connector_type` 거취 · 백필) — 착수 시점 = Master |
 | TASK-216 · 217 | 설비 규약 후속 · 운반물 판정 사다리 | Planned (#291) | 217 = TASK-216 N5 뒤 |
@@ -38,9 +39,9 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#313)」 — **브리핑 첫머리에 📨 #313(Pulse 에 전할 말)을 Master 에게 다시 말한다**(Master #313) → ① TASK-222 S8(새 마이그레이션 게이트 전에 Pulse 가 Solution 스위트를 쓰는지 한 줄) ② TASK-220 S0(시작 직전 Master 에게) ③ TASK-224 S5 드릴 ④ TASK-222 S7 · Pulse 렌즈 ⑤ ⑤ TASK-222 S5 · S6 ⑥ TASK-223 S0 = Master 시점 ⑦ TASK-214 B6. 다음 마이그레이션 = 0105(`MIGRATION_COUNT` 와 한 쌍). 치환 스크립트 = Write 파일 · heredoc 금지. 검사와 커밋은 `&&` 로만 · 검사 → 커밋 사이에 파이프 금지(훅 `git_guard.py` · #313 부터 `pipefail` 도 안 받음). 머지는 **`git merge` 로 시작하는 명령**으로(허용 규칙 `Bash(git merge:*)` 는 접두어 — `cd … &&` 로 시작하면 분류기에 막힌다 #313).
-- 리뷰 = REQ-077 · REQ-078 회신 대기 · 리뷰 2026-10-17 001 = #313 처리 끝(R1 = Pulse 몫) · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ). **도메인 원칙 P16(무언정지)** — 설계 · 리뷰에서 「의도되지 않은 멈춤 · 이상동작에 알람이 서는가」를 먼저 묻는다. **도크 규칙(ADR-094 #311)** — 도크에는 받기 · 놓기로만 · 진입 링크도 두 로봇 검사 · 충전 접점 위치는 로봇 몫(관제는 규격 · 링크만).
-- 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트를 동시에 돌리지 않는다 · Docker 는 꺼져 있으면 AI 가 켠다 · 게이트 로그는 WSL 안 `~/gate-run.log` 에도 tee(Windows 쪽 리다이렉트 파일 앞부분이 지워진 적 있음 #296).
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#315)」 — **브리핑 첫머리에 📨 #315 셋째(S3 merge 확인)를 Master 에게 말한다** → ① TASK-220 S0(시작 직전 Master 에게) ② TASK-224 S5 드릴 ③ TASK-225 S2 ④ TASK-222 S7 · S5 · S6 ⑤ TASK-223 S0 = Master 시점 ⑥ TASK-214 B6. 다음 마이그레이션 = 0106(`MIGRATION_COUNT` 와 한 쌍 · `servers/solution/src/lib.rs`). **merge 는 알아서**(Master #315) — `git merge` 로 시작하는 명령 한 줄. 치환 스크립트 = Write 파일 · heredoc 금지. 검사와 커밋은 `&&` 로만(파이프 금지 · 훅). Pulse 는 Solution 스위트 · 로컬 스택을 쓰지 않는다(#315 확인 · 마이그레이션 게이트에 묻지 않음).
+- 리뷰 = REQ-080 · 081 회신 대기 · 리뷰 2026-10-17 002 = #315 처리 끝(R1 · R7 · R2 로봇 쪽 = Pulse) · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ). **도메인 원칙 P16(무언정지)** — 설계 · 리뷰에서 「의도되지 않은 멈춤 · 이상동작에 알람이 서는가」를 먼저 묻는다. **도크 규칙(ADR-094 #311)** — 도크에는 받기 · 놓기로만 · 진입 링크도 두 로봇 검사 · 충전 접점 위치는 로봇 몫(관제는 규격 · 링크만).
+- 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트의 Solution 스위트를 같은 Postgres 에 동시에 돌리지 않는다(연결 한도 100 · #315) · Docker 는 꺼져 있으면 AI 가 켠다 · 게이트 로그는 WSL 안 `~/gate-run.log` 에도 tee(Windows 쪽 리다이렉트 파일 앞부분이 지워진 적 있음 #296).
 
 ## 이월 항목 (개인)
 
@@ -49,7 +50,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-17_005.md](session_logs/session_2026-10-17_005.md) (#315) — Pulse merge 넷 · TASK-222 S8 메인 · 리뷰 002 처리 · ADR-095 D5 · ADR-090 D9 · TASK-225 · REQ-079 · 080 · 081
 - [session_2026-10-17_003.md](session_logs/session_2026-10-17_003.md) (#313) — Pulse merge 둘 · 관제 고정 헤딩 1 mrad · 리뷰 2026-10-17 001 처리 · Master #314 결정 기록(TASK-222 S8) · ADR-095 · TASK-224(충전 뒤 거취 · 점유 · 제자리 충전) · e2e 157 · REQ-077 · 078
 - [session_2026-10-17_001.md](session_logs/session_2026-10-17_001.md) (#311) — Pulse merge(TASK-222 S2 · S3) · 디자인 39 · 리뷰 003 처리 · ADR-094 D12-a · D9 정정 · D8 충전 접점 · TASK-223 · REQ-076
-- [session_2026-10-16_004.md](session_logs/session_2026-10-16_004.md) (#310) — 훅 · Pulse merge 둘 · 리뷰 002 처리 · P16 점검 → ADR-085 §#310 PIO 단계 타임아웃 알람 · TASK-222(S1 · S5a) · TASK-221 Done · REQ-075
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
