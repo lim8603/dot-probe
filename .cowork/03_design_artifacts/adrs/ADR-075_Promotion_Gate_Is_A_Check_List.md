@@ -61,6 +61,7 @@ MS-006 scope"*). 화면에는 다섯 초록불이 뜨는데 셋은 아무것도 
 | `robots_fit_nodes` | 로봇 수 > 켜진 노드 수 | 구성 | 차단 | ✓ 배정 + `nodes[]` `enabled` — **S1 ✅** |
 | `chargers_enough` | 충전기가 터무니없이 부족 | 구성 | 경고 | ✓ `Charger` 배치 수 · 로봇 수 · 비율 = 설정 `gate.charger_ratio`(기본 0.3 · Master #209) — **S1 ✅** |
 | `payload_handling_covered` | 선언한 운반물을 나를 로봇이 배정에 없다 — 팔레트(`fork_stacked`) 는 `forklift` 종류, 그 밖은 적재 자리(`payload_slots`) 있는 모델 | 구성 | 차단 | ✓ **S3 ✅ (#210)** — 선언 = `solutions.payload_ids`(0078) · 운반물 `handling` · 모델 `robot_kind` · `payload_slots` 셀 수. 선언 없음 · 적재 방식 없음 = `skipped`. 슬롯 종류 어휘는 세우지 않았다 — 종류(`forklift`)와 슬롯 유무가 이미 재료다 |
+| `deviation_limits_set` | 배정된 로봇 모델에 주행 이탈 감시 문턱(선까지 거리 · 헤딩 오차)이 비어 있다 — 비면 로봇이 이탈을 감시할 기준이 없다 | 구성 | 차단 | ✗ 칸 신설 예정(로봇 모델 기준정보 · 마이그레이션 0105 · TASK-222 S8 · #314 Master 「권고대로」 — 문턱의 정본은 Solution 로봇 모델이고 로봇은 SyncRobot 으로 받는다 · ADR-085 §#310 T7 · ADR-088 D1) |
 | `battery_swap_enough` | 배터리 교체장치의 예비 배터리 수량 | 구성 | 경고 | ✓ **S4 ✅ (#211)** — Master 공식 = 정상 상태 순환 모델: 로봇 모델 `runtime_min` · `charge_time_min`(0079) · `SwapStation` 타입 스펙 `spare_batteries`(개체 `properties` 가 덮어쓴다) · 필요 예비 = ⌈Σ 배정 수 × 충전 시간 ÷ 가동 시간⌉. 교체장치 없음 = `skipped`(충전 방식 — `chargers_enough` 가 대신) · 시간값 · 예비 수 없음 = `skipped`(무엇을 입력할지 이름으로) |
 | `route_connected` | 막다른 길 · 들어가면 못 나오는 길 | 경로 그래프 | 차단 | ✓ `route_graph_defect` — **S1 ✅** SCC · 고립/출구 없음/진입 없음/오가지 못함 |
 | `links_unique` | 같은 노드쌍에 링크 둘(겹쳐서 눈에 안 보인다) | 경로 그래프 | 차단 | ✓ `links[].from/to` — **S1 ✅** |

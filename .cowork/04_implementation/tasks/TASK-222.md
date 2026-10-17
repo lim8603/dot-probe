@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#313)** — 메인 S1 · S5a Done · Pulse S2 · S3 Done(merge #311) · S3b · S3c · S3d · S4 (가) Done(merge `88d93337` #313) · 남음 = Pulse S4 (나)(Master 물음 대기) · 메인 S5 · S7 · 함께 S6 |
+| 상태 | **In Progress (#313)** — 메인 S1 · S5a Done · Pulse S2 · S3 Done(merge #311) · S3b · S3c · S3d · S4 (가) Done(merge `88d93337` #313) · 남음 = Pulse S4 (나)(#314 결정 · 착수) · 메인 S5 · S7 · S8(#314 신설) · 함께 S6 |
 | 담당 | Forge + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 · MS-006 |
 | Intent | INT-002 · INT-006 |
@@ -26,7 +26,8 @@ PIO 단계가 시한을 넘으면 그 단계의 알람이 서고, 주행이 실�
 | S3b | 신호 없는 받기의 「짐 없음」 = `PAYLOAD_ABSENT_AT_PORT` Warning · 로봇이 진입 노드에 서면 해제(ADR-085 §#310 N2 정정 · Master 「권고대로」) | Pulse | ✅ `9b466b6b` — 진입 전 · 들기 전 두 층 · 안전 루프(서기 · 해제 · 한 주기 · 리셋 · 등급) · 변이 둘 실패 확인 |
 | S3c | 설비 pause — 켜지면 `EQUIPMENT_PAUSED` Caution(꺼지면 해제) · 한 번의 pause 가 상한(기본 300 s 잠정)을 넘으면 그 단계의 PIO 타임아웃 알람으로(J3 · Master 「권고대로」) | Pulse | ✅ `54a593b5` — 로봇 상수 `PAUSE_LIMIT_MS` · 넘으면 원인 `EquipmentDelay` · 변이 실패 확인 · 알려진 한계 = drop 가드 `Unpause` 단위 시험 없음(S6) · 물러남 · 신호 내림 대기 중 pause 는 시계를 멈추지 않음(기존 TODO) |
 | S4 (가) | 주행 실패 알람(T7) — `LegFault` 를 알람으로 | Pulse | ✅ `8548e56a` — `Kinematics` · `NoTurn` → `PATH_LEG_UNDRIVABLE` · `Missed` → `PRECISE_LEG_MISSED`(둘 다 Emergency · 사람 리셋) · 도킹 진입 `Missed` 도 물러나지 않고 그 자리에 섬 · 변이 실패 확인 |
-| S4 (나) | 주행 중 이탈 감시 `PATH_DEVIATION`(선까지 거리 · 헤딩 오차 > 모델 설정 문턱) | Pulse | Master 물음 대기 — 범위(자세 규칙 구간만 / 일반 주행 구간까지) · 설정이 없을 때 기본값(끔 / 넉넉한 값으로 켬) · Pulse 권고 = 전 구간 · 켬 |
+| S4 (나) | 주행 중 이탈 감시 `PATH_DEVIATION`(선까지 거리 · 헤딩 오차 > 모델 설정 문턱) | Pulse | #314 Master 「권고대로」 = **전 구간 · 회피 이탈 · 복귀 중엔 감시 멈춤**(회피 미연결이라 입력만) · 문턱 = S8 로 받은 값 · 계약 전엔 내장 잠정값(0.5 m · 45°) · `LegFault` 새 갈래 → `WorkFault` → `PATH_DEVIATION` |
+| S8 | 이탈 문턱의 Solution 쪽(#314 Master 「권고대로」 · ADR-085 §#310 T7 · ADR-075 · ADR-088 D1 #314) — 정본 = 로봇 모델 기준정보 칸 둘(선까지 거리 mm · 헤딩 오차 °) · 마이그레이션 0105 · 승격 검사 `deviation_limits_set`(차단) · InitRobot + SyncRobot `robot_settings` 범위(해시 · 통째로) · 콘솔 로봇 모델 화면 입력 | 메인 → Pulse 소비 | 마이그레이션 · 게이트 시험 · conduit 왕복 · 화면 |
 | S5a | 관제 충전 알람의 「다시 보냄」 문구 — 로봇이 작업 거절 알람으로 서 있으면 변형 `held`(「로봇 알람이 풀린 뒤」) · J4 | 메인 | ✅ `9db2a2a2` — 관제 시험(변이 = 판정 전체를 거짓 → 실패) · vitest 로캘 셋 |
 | S5 | 콘솔 번역 — 새 코드 54 개(`45a32629` 52 · `9b466b6b` `PAYLOAD_ABSENT_AT_PORT` · `54a593b5` `EQUIPMENT_PAUSED`) · B20 묶음과 함께(콘솔은 아직 로봇 알람 코드를 번역하지 않는다) | 메인 | vitest · 로캘 셋 |
 | S7 | 포트마다 pause 상한 덮어쓰기 `direct_comm.pause_limit_s` — 월드 칸 · Solution 검증 · 편집기 · conduit → 로봇(없으면 기본 300 s = 로봇 상수 `PAUSE_LIMIT_MS`) | 메인 계약 → Pulse 소비(로봇 TODO 자리 = S3c) | 왕복 시험 · 편집기 |
