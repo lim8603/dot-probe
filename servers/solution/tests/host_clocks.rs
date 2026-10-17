@@ -132,14 +132,12 @@ async fn a_real_agent_is_read_and_its_reading_lands_on_the_ledger() {
 #[tokio::test]
 async fn a_host_that_does_not_answer_keeps_no_new_reading() {
     let Some(fx) = fixture().await else { return };
-    // Bound and dropped: nothing listens there any more.
-    let dead = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().to_string()
-    };
-    assert_eq!(clock_watch::read_host(&dead).await, None);
+    // A privileged port no test can listen on. A port bound and dropped is not
+    // dead: a parallel test's agent can take it and answer.
+    let dead = "127.0.0.1:1";
+    assert_eq!(clock_watch::read_host(dead).await, None);
 
-    let id = seed_agent(&fx, &dead).await;
+    let id = seed_agent(&fx, dead).await;
     clock_watch::measure_all(&fx.pool).await.expect("measure");
     assert_eq!(stored(&fx, id).await, None, "no reading is invented");
 }
