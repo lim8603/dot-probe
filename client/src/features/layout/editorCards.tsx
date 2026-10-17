@@ -57,6 +57,7 @@ import {
   linkEndPatch,
   portsOnNode,
 } from './editorCommands';
+import { contactCommand, ownerCommand } from './dockMarks';
 import { ALIGN_HOWS, type AlignHow, alignNodesCommand } from './nodeAlignment';
 import {
   ZONE_TAXONOMY,
@@ -83,9 +84,6 @@ const LABEL = 84;
  * outside the list show as is.
  */
 const NODE_CONSTRAINT_OPTIONS = ['charging-only', 'no-stop', 'dock', 'no-rotation'];
-
-/** Marks every contact node of an equipment port carries (ADR-094). */
-const DOCK_MARKS = ['dock', 'no-rotation'];
 
 /** The node arrival radius a layout without its own uses, metres (probe-world `DEFAULT_NODE_ARRIVAL_RADIUS_M`). */
 const DEFAULT_ARRIVAL_RADIUS_M = 0.2;
@@ -704,24 +702,6 @@ export function NodeCard({
   );
 }
 
-/**
- * Points `port` at the contact node `next`. A port of an equipment placement stands in a dock, so
- * the node also takes the dock marks it lacks: one undo step takes back both. See ADR-094.
- */
-function contactCommand(doc: OverlayDocument, port: OverlayPort, next: string | undefined): EditorCommand {
-  const assign: EditorCommand = { kind: 'edit', collection: 'ports', id: port.id, before: { node_id: port.node_id }, after: { node_id: next } };
-  const node = next && port.equip_id ? doc.nodes.find((n) => n.id === next) : undefined;
-  const missing = node ? DOCK_MARKS.filter((mark) => !node.constraints.includes(mark)) : [];
-  if (!node || missing.length === 0) return assign;
-  return {
-    kind: 'batch',
-    commands: [
-      assign,
-      { kind: 'edit', collection: 'nodes', id: node.id, before: { constraints: node.constraints }, after: { constraints: [...node.constraints, ...missing] } },
-    ],
-  };
-}
-
 /* ───────────────────────── Link ───────────────────────── */
 
 export function LinkCard({
@@ -1244,15 +1224,7 @@ export function PortCard({
                   htmlInput: { 'data-testid': 'port-owner-select' },
                   select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': t('layoutEditor.properties.portOwner') } },
                 }}
-                onChange={(event) =>
-                  run({
-                    kind: 'edit',
-                    collection: 'ports',
-                    id: port.id,
-                    before: { equip_id: port.equip_id },
-                    after: { equip_id: event.target.value || undefined },
-                  })
-                }
+                onChange={(event) => run(ownerCommand(doc, port, event.target.value || undefined))}
                 sx={COMBO_CHEVRON_LEFT_SX}
               >
                 <MenuItem value="">
