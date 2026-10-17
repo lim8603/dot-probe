@@ -1196,11 +1196,18 @@ impl SafetyInputs {
             .store(paused, std::sync::atomic::Ordering::Release);
     }
 
-    /// Every alarm the safety loop raised since the last take, though it may be down
-    /// again: for the fleet's state frames, so that one which stood a single cycle
-    /// is still reported once. One reader takes them. Wait-free.
+    /// Every alarm the safety loop or the control loop raised since the last take,
+    /// though it may be down again: for the fleet's state frames, so that one which
+    /// stood a single cycle is still reported once. One reader takes them. Wait-free.
     pub fn take_raised_since(&self) -> ActiveAlarms {
         self.raised_since.take()
+    }
+
+    /// Adds the alarms the control loop has standing, its own raised after the
+    /// safety snapshot among them, to those [`take_raised_since`](Self::take_raised_since)
+    /// gives. Wait-free.
+    pub(crate) fn note_raised(&self, alarms: &ActiveAlarms) {
+        self.raised_since.add(alarms);
     }
 
     /// Reports `fault`: its alarm stands until a person resets after the report,
