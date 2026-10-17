@@ -577,9 +577,14 @@ impl Linked {
         let task = TaskSpec::new(Uuid::new_v4(), kind)
             .with_equipment(step)
             .with_route(Vec::new(), self.layout.clone());
+        self.work_on(&task)
+    }
+
+    /// Sends `task` until the robot, once started up, takes it.
+    fn work_on(&mut self, task: &TaskSpec) -> Uuid {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            match self.fleet.dispatch(&task).unwrap() {
+            match self.fleet.dispatch(task).unwrap() {
                 AdapterAck::Accepted => return task.task_id,
                 AdapterAck::Rejected { reason } if reason == INITIALIZING => {
                     assert!(Instant::now() <= deadline, "the robot never started up");
@@ -779,6 +784,20 @@ fn a_robot_with_a_charge_contactor_charges_at_a_charger_until_its_battery_is_ful
     assert!(record.started_ms <= record.ended_ms, "{record:?}");
     // The charge contactor closed for it, counted under the bank's name.
     assert!(linked.part_counter("mc", "charge_closes") >= 1.0);
+}
+
+/// A charge the fleet keeps on the charger ends with the robot on it, not driven out.
+#[test]
+fn a_charge_the_fleet_keeps_on_the_charger_ends_with_the_robot_on_it() {
+    let mut linked = Linked::start("charge-stay", &charging_model("normal", 0.9, 0.0005));
+    let mut task = TaskSpec::new(Uuid::new_v4(), "charge")
+        .with_equipment(charge_step())
+        .with_route(Vec::new(), linked.layout.clone());
+    task.stay_docked = true;
+    let charge = linked.work_on(&task);
+    let charged = linked.done(charge);
+    assert!(charged.battery > 0.99, "full: {}", charged.battery);
+    assert!(charged.x > 0.3, "on the charger: {}", charged.x);
 }
 
 /// A robot that checks its charge contactor after a charge drives out once it reads

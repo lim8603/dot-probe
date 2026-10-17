@@ -6,9 +6,11 @@ use probe_fleet_interface::{
     PATH_FAILED, PATH_REFUSED,
 };
 use probe_fleet_interface_conduit::{CONTRACT_VERSION, equipment_from_pb, equipment_to_pb, pb};
+use probe_robot::WorkStage;
 use probe_robot::alarm::codes;
 use probe_robot::types::Pose;
 use probe_robot::{ActiveAlarms, AlarmTable, RobotFaultState, RobotModeState, RobotRunState};
+use probe_runtime::control_thread::ControlCommand;
 use probe_runtime::control_thread::DutySample;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use probe_world::{
@@ -1283,6 +1285,18 @@ fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
     assert_eq!(job.path.len(), 1, "from where the robot stands");
     assert!(job.path[0].leg.precise);
     assert_eq!(job.leaves.as_deref(), Some("B"));
+    let [stage, path] = super::mqtt::path_commands(&job);
+    assert!(
+        matches!(
+            stage,
+            Some(ControlCommand::SetWorkStage(Some(WorkStage::Undocking)))
+        ),
+        "the undocking stage first: {stage:?}"
+    );
+    assert!(
+        matches!(path, Some(ControlCommand::StartNavigation { task_id, .. }) if task_id == job.path_id),
+        "then the path: {path:?}"
+    );
 
     let mut link = ready(&on);
     let Dispatch::Take(job) = link.offer(&navigate(&task(2), "m2", &["A", "B"], &on.0)) else {
@@ -1290,6 +1304,9 @@ fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
     };
     assert!(!job.undocks, "into the dock is no undocking");
     assert_eq!(job.path.len(), 2);
+    let [stage, path] = super::mqtt::path_commands(&job);
+    assert!(stage.is_none(), "no stage: {stage:?}");
+    assert!(matches!(path, Some(ControlCommand::StartNavigation { .. })));
 }
 
 /// A task's kind and its step's way go together: a pick takes, a drop hands over,

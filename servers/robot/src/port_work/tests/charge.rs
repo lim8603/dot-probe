@@ -16,7 +16,7 @@ use probe_world::protocol::ProtocolBody;
 
 use super::super::{
     CHARGE_SIDE_AWAY, CONTACTOR_CHECK_MS, ChargeStop, ContactorCheck, DockingModel, IN_THE_DOCK,
-    PortWork,
+    PortWork, check_alarms,
 };
 use super::{Aux, CONTACT, CYCLE_MS, DOCK, GIVE_UP_MS, SimRobot, TIGHT, drawn_dock, port, step};
 
@@ -146,6 +146,37 @@ fn a_charge_contactor_not_seen_open_keeps_the_robot_on_the_charger() {
     assert!(!robot.charge_closed);
 }
 
+/// An auxiliary contact that comes to agree only after the check's time fails the
+/// check all the same: a contactor that slow is a fault, whatever it reports later.
+#[test]
+fn a_charge_contactor_seen_open_too_late_fails_the_check() {
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Agrees {
+        after_ms: CONTACTOR_CHECK_MS + super::super::CONTACTOR_SILENT_MS / 2,
+    };
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_contactor_after_charge();
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.contactor_checks, [ContactorCheck::Failed]);
+    assert_eq!(robot.legs.len(), 1, "in only: it stays");
+}
+
+/// A bank that falls silent as the contactor opens leaves its last report, the
+/// contactor closed, standing: the check waits for the bank to be found silent and
+/// is unconfirmed, and the robot drives out.
+#[test]
+fn a_contactor_bank_fallen_silent_leaves_the_check_unconfirmed() {
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::BankFallsSilent;
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_contactor_after_charge();
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.contactor_checks, [ContactorCheck::Unconfirmed]);
+    assert_eq!(robot.legs.len(), 2, "in and out");
+}
+
 /// An auxiliary contact that says nothing leaves the check unconfirmed, and the
 /// robot drives out.
 #[test]
@@ -158,6 +189,19 @@ fn a_charge_contactor_whose_aux_contact_says_nothing_is_unconfirmed() {
     assert_eq!(run.result, Ok(()));
     assert_eq!(robot.contactor_checks, [ContactorCheck::Unconfirmed]);
     assert_eq!(robot.legs.len(), 2, "in and out");
+}
+
+/// A failed check reports its fault, and every check but an unconfirmed one clears
+/// the warning one before it left.
+#[test]
+fn a_check_after_a_charge_tells_the_safety_loop_what_it_found() {
+    use probe_runtime::safety_thread::WorkFault;
+    assert_eq!(
+        check_alarms(ContactorCheck::Failed),
+        (Some(WorkFault::ChargeContactorNotOpen), false)
+    );
+    assert_eq!(check_alarms(ContactorCheck::Passed), (None, false));
+    assert_eq!(check_alarms(ContactorCheck::Unconfirmed), (None, true));
 }
 
 /// A robot that does not check its charge contactor drives out whatever its

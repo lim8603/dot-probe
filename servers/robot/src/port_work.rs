@@ -124,6 +124,10 @@ pub const SENSE_WAIT_MS: u64 = 1_000;
 /// with its auxiliary contact agreeing, in ms: longer than a contactor bank takes to
 /// debounce its auxiliary contact.
 pub const CONTACTOR_CHECK_MS: u64 = 1_000;
+/// How long a contactor bank may say nothing before the safety loop finds it
+/// silent, in ms: a check that saw the charge contactor not open waits this long
+/// past its time for the bank to be found silent, and is unconfirmed then.
+pub const CONTACTOR_SILENT_MS: u64 = probe_runtime::process::DEVICE_STALE_MS as u64;
 
 /// What the robot senses on one cycle.
 #[derive(Debug, Clone, Copy)]
@@ -155,6 +159,9 @@ pub struct Sensed<'a> {
     /// `Some(false)` when the auxiliary contact reports otherwise, `None` when it
     /// says nothing or the robot has no charge contactor.
     pub charge_open: Option<bool>,
+    /// The contactor bank has fallen silent: `CONTACTOR_CONTROLLER_COMM_LOSS` stands,
+    /// and what it last reported is no longer the contactor's.
+    pub contactor_silent: bool,
     /// A raised alarm on which the robot ends a charge itself
     /// ([`AlarmTable::stops_charge`]).
     pub stops_charge: Option<AlarmCode>,
@@ -254,8 +261,8 @@ pub enum ContactorCheck {
     /// By the check's time it did not: `CONTACTOR_AUX_FEEDBACK_MISMATCH` stands
     /// until a person resets, and the robot stays on the charger.
     Failed,
-    /// By the check's time its auxiliary contact had said nothing:
-    /// `CONTACTOR_OPEN_UNCONFIRMED` stands, and the robot goes on.
+    /// By the check's time its auxiliary contact had said nothing, or the bank fell
+    /// silent: `CONTACTOR_OPEN_UNCONFIRMED` stands, and the robot goes on.
     Unconfirmed,
 }
 
@@ -268,6 +275,9 @@ struct ContactorWatch {
     opened_at: Option<u64>,
     /// What the check found.
     found: Option<ContactorCheck>,
+    /// When the check's time ran out with the contactor not seen open, in ms: it
+    /// fails unless the bank is found silent by [`CONTACTOR_SILENT_MS`] later.
+    unseen_at: Option<u64>,
     /// The failure went out a cycle ago: the safety loop has raised its alarm since,
     /// and the run may end.
     failure_out: bool,
@@ -560,10 +570,12 @@ impl PortWork {
     }
 
     /// What the check after a charge finds on this cycle, if it finds it now. The
-    /// contactor read open with its auxiliary contact agreeing passes at once; by the
-    /// check's time anything else fails, or is unconfirmed while the contact says
-    /// nothing. A contact still moving disagrees for a moment, so nothing fails
-    /// sooner. A failure keeps the robot on the charger.
+    /// contactor read open with its auxiliary contact agreeing within the check's time
+    /// passes at once. Past it, a contact that says nothing is unconfirmed, and one
+    /// not seen open fails unless the bank turns out to have fallen silent, its last
+    /// report standing for nothing: that is unconfirmed too. A contact still moving
+    /// disagrees for a moment, so nothing fails sooner. A failure keeps the robot on
+    /// the charger.
     fn judge_contactor(&mut self, sensed: &Sensed<'_>) -> Option<ContactorCheck> {
         let check = self.contactor_check.as_mut()?;
         if check.found == Some(ContactorCheck::Failed) {
@@ -571,11 +583,18 @@ impl PortWork {
             return None;
         }
         let opened_at = check.opened_at.filter(|_| check.found.is_none())?;
-        let found = match sensed.charge_open {
-            Some(true) => ContactorCheck::Passed,
-            _ if sensed.now_ms.saturating_sub(opened_at) < CONTACTOR_CHECK_MS => return None,
-            Some(false) => ContactorCheck::Failed,
-            None => ContactorCheck::Unconfirmed,
+        let now = sensed.now_ms;
+        let found = match (check.unseen_at, sensed.charge_open) {
+            (None, Some(true)) => ContactorCheck::Passed,
+            (None, _) if now.saturating_sub(opened_at) < CONTACTOR_CHECK_MS => return None,
+            (_, None) => ContactorCheck::Unconfirmed,
+            _ if sensed.contactor_silent => ContactorCheck::Unconfirmed,
+            (None, Some(false)) => {
+                check.unseen_at = Some(now);
+                return None;
+            }
+            (Some(at), _) if now.saturating_sub(at) < CONTACTOR_SILENT_MS => return None,
+            (Some(_), _) => ContactorCheck::Failed,
         };
         check.found = Some(found);
         if found == ContactorCheck::Failed {
@@ -1777,6 +1796,11 @@ fn sense<'a>(
             .charge
             .as_ref()
             .and_then(ChargeContactor::open_confirmed),
+        contactor_silent: robot.alarms.is_some_and(|(alarms, _)| {
+            alarms
+                .borrow()
+                .contains(probe_robot::alarm::codes::CONTACTOR_CONTROLLER_COMM_LOSS)
+        }),
         stops_charge: robot
             .alarms
             .and_then(|(alarms, table)| table.stops_charge(&alarms.borrow())),
@@ -1825,14 +1849,24 @@ fn report_alarms(control: &ControlSender, commands: &Commands, run: PioRun) {
     if commands.halted_in_dock {
         control.report_work_fault(WorkFault::HaltedInDock);
     }
-    match commands.contactor_check {
-        Some(ContactorCheck::Failed) => {
-            control.report_work_fault(WorkFault::ChargeContactorNotOpen);
-            control.set_contactor_open_unconfirmed(false);
+    if let Some(found) = commands.contactor_check {
+        let (fault, unconfirmed) = check_alarms(found);
+        if let Some(fault) = fault {
+            control.report_work_fault(fault);
         }
-        Some(ContactorCheck::Passed) => control.set_contactor_open_unconfirmed(false),
-        Some(ContactorCheck::Unconfirmed) => control.set_contactor_open_unconfirmed(true),
-        None => {}
+        control.set_contactor_open_unconfirmed(unconfirmed);
+    }
+}
+
+/// What the check after a charge that found `found` tells the safety loop: the work
+/// fault to report, if any, and whether the contactor stands unconfirmed. Any
+/// finding but an unconfirmed one clears the warning a check before left.
+fn check_alarms(found: ContactorCheck) -> (Option<probe_runtime::safety_thread::WorkFault>, bool) {
+    use probe_runtime::safety_thread::WorkFault;
+    match found {
+        ContactorCheck::Failed => (Some(WorkFault::ChargeContactorNotOpen), false),
+        ContactorCheck::Passed => (None, false),
+        ContactorCheck::Unconfirmed => (None, true),
     }
 }
 

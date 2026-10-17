@@ -89,6 +89,9 @@ enum Aux {
     Disagrees,
     /// It says nothing.
     Silent,
+    /// The whole bank falls silent as the contactor is asked open: its last report,
+    /// the contactor closed, stands until the safety loop finds it silent.
+    BankFallsSilent,
 }
 
 /// A robot around [`PortWork`], with knobs for the ways its own parts fail.
@@ -305,7 +308,19 @@ impl SimRobot {
             ),
             Aux::Disagrees => Some(false),
             Aux::Silent => None,
+            // Its last report, from before the contactor was asked open.
+            Aux::BankFallsSilent => Some(self.charge_opened_at.is_none() && !self.charge_closed),
         }
+    }
+
+    /// Whether the safety loop has found the contactor bank silent at `now`: some
+    /// cycles after it has said nothing for the time it may, as its alarm reaches
+    /// the work through the control loop and the bridge.
+    fn contactor_silent(&self, now: u64) -> bool {
+        matches!(self.charge_aux, Aux::BankFallsSilent)
+            && self.charge_opened_at.is_some_and(|at| {
+                now.saturating_sub(at) >= super::CONTACTOR_SILENT_MS + 3 * CYCLE_MS
+            })
     }
 
     /// What a payload sensor reads of the port, if the robot has one there.
@@ -338,6 +353,31 @@ impl SimRobot {
             .unwrap()
     }
 
+    /// What the robot senses at `now`.
+    fn sensed(&self, now: u64) -> Sensed<'_> {
+        Sensed {
+            now_ms: now,
+            pio: PioHeard {
+                sample: self.pio.latest_sample(),
+                reads: self.reads,
+                refused: false,
+            },
+            own_load: self.senses_load.then_some(self.loaded),
+            pose: self.pose,
+            duty: self.duty,
+            completed: &self.completed,
+            dropped: &self.dropped,
+            transfer_device: Some(self.mode),
+            lift_mm: self.lift.map(|lift| lift.mm),
+            charge_contactor: Some(self.charge_closed),
+            charge_open: self.charge_open(now),
+            contactor_silent: self.contactor_silent(now),
+            stops_charge: self.stops_charge,
+            before_entry: self.layer(self.scans),
+            before_lift: self.layer(self.seats),
+        }
+    }
+
     /// One cycle at `now`; the handshake's result once it ends.
     fn cycle(
         &mut self,
@@ -349,27 +389,7 @@ impl SimRobot {
             self.pio.write().unwrap();
             self.pio.read().unwrap();
             self.reads += 1;
-            let sensed = Sensed {
-                now_ms: now,
-                pio: PioHeard {
-                    sample: self.pio.latest_sample(),
-                    reads: self.reads,
-                    refused: false,
-                },
-                own_load: self.senses_load.then_some(self.loaded),
-                pose: self.pose,
-                duty: self.duty,
-                completed: &self.completed,
-                dropped: &self.dropped,
-                transfer_device: Some(self.mode),
-                lift_mm: self.lift.map(|lift| lift.mm),
-                charge_contactor: Some(self.charge_closed),
-                charge_open: self.charge_open(now),
-                stops_charge: self.stops_charge,
-                before_entry: self.layer(self.scans),
-                before_lift: self.layer(self.seats),
-            };
-            let commands = work.cycle(&sensed);
+            let commands = work.cycle(&self.sensed(now));
             if self.on_dock.last() != Some(&work.on_dock()) {
                 self.on_dock.push(work.on_dock());
             }
@@ -798,6 +818,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             lift_mm: None,
             charge_contactor: None,
             charge_open: None,
+            contactor_silent: false,
             stops_charge: None,
             before_entry: Layer::Unfitted,
             before_lift: Layer::Unfitted,
