@@ -638,7 +638,7 @@ fn control_loop(
                     &mut clears_seen,
                 );
                 runtime.drain_events_into(|event| {
-                    publish(&mut ends.events, &mut dropped_events, event);
+                    publish(&safety_inputs, &mut ends.events, &mut dropped_events, event);
                 });
             }
 
@@ -646,7 +646,7 @@ fn control_loop(
             let now_ms = started.duration_since(epoch).as_millis() as u64;
             let panel = (&mut reset_button, &mut panel_losses, agent, now_ms);
             if let Some(event) = read_panel(panel, &mut runtime, &safety_inputs, &mut clears_seen) {
-                publish(&mut ends.events, &mut dropped_events, event);
+                publish(&safety_inputs, &mut ends.events, &mut dropped_events, event);
             }
 
             // 2. Sample the safety thread's latest cycle — **one wait-free read**
@@ -696,7 +696,7 @@ fn control_loop(
             runtime.set_field_report(health.field_set, health.field_warnings);
             runtime.set_brake_report(safety_inputs.brake_report());
             runtime.tick_into(delta_ms, verdict.envelope, &safety_alarms, |event| {
-                publish(&mut ends.events, &mut dropped_events, event);
+                publish(&safety_inputs, &mut ends.events, &mut dropped_events, event);
             });
             // The safety scanner's, the brake's and the indicator's device threads send
             // these on their next writes.
@@ -868,7 +868,19 @@ fn publish_state(ends: &mut LoopEnds, runtime: &RobotRuntime, localized: bool, b
 
 /// Queues an event for the async bridge. A full queue drops it; only the first
 /// drop is logged, so a stalled bridge does not turn every tick into log I/O.
-fn publish(evt_tx: &mut rtrb::Producer<RuntimeEvent>, dropped: &mut u64, event: RuntimeEvent) {
+///
+/// A path dropped at a leg the robot could not drive reports its work fault to
+/// `safety` first, wait-free: its alarm stands until a person resets, and it does
+/// not hang on the event reaching anyone.
+fn publish(
+    safety: &crate::safety_thread::SafetyInputs,
+    evt_tx: &mut rtrb::Producer<RuntimeEvent>,
+    dropped: &mut u64,
+    event: RuntimeEvent,
+) {
+    if let RuntimeEvent::NavigationFailed { fault, .. } = &event {
+        safety.report_work_fault(crate::safety_thread::WorkFault::of_leg(fault.fault));
+    }
     if evt_tx.push(event).is_err() {
         *dropped += 1;
         if *dropped == 1 {
@@ -1452,9 +1464,10 @@ mod tests {
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
         safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
+        let safety_inputs = std::sync::Arc::new(safety_inputs);
         let mut handle = spawn(
             test_config(),
-            std::sync::Arc::new(safety_inputs),
+            std::sync::Arc::clone(&safety_inputs),
             safety_feeds,
             crate::thread::health_channel().1,
             shutdown.clone(),
@@ -1464,6 +1477,11 @@ mod tests {
             crate::imu_feed::imu_channel().1,
         );
         send(&mut handle, ControlCommand::Initialize);
+        let path_faults = || {
+            let mut raised = ActiveAlarms::NONE;
+            safety_inputs.raise_work_faults(&mut raised);
+            raised.contains(probe_robot::alarm::codes::PATH_LEG_UNDRIVABLE)
+        };
         let leg = |heading, turn_at_start| Leg {
             attitude: Attitude::Fixed { heading },
             turn_at_start,
@@ -1483,6 +1501,7 @@ mod tests {
             matches!(end, Some(RuntimeEvent::NavigationCompleted { .. })),
             "{end:?}"
         );
+        assert!(!path_faults());
 
         // The free leg ends facing +x; the next allows no turn to +y.
         let stuck = uuid::Uuid::new_v4();
@@ -1501,6 +1520,7 @@ mod tests {
             matches!(end, Some(RuntimeEvent::NavigationFailed { .. })),
             "{end:?}"
         );
+        assert!(path_faults(), "the leg it gave up on stands for a person");
 
         shutdown.trigger();
         handle.join().unwrap();

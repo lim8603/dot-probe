@@ -405,8 +405,8 @@ pub struct ResetFrontier {
     pub work: u64,
 }
 
-/// A fault in the robot's work at equipment that leaves it stopped for a person.
-/// See [`SafetyInputs::report_work_fault`].
+/// A fault in the robot's work, at equipment or on its path, that leaves it stopped
+/// for a person. See [`SafetyInputs::report_work_fault`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkFault {
     /// The fork's lift stood short of the height the robot works a port at.
@@ -416,10 +416,32 @@ pub enum WorkFault {
     LoadMismatch = 1,
     /// A step timed out and the handshake ended with the robot still in the dock.
     HaltedInDock = 2,
+    /// The robot met a leg of its path it cannot drive: its kinematics cannot hold
+    /// the leg's heading, or it starts off heading wrong where it may not turn.
+    LegUndrivable = 3,
+    /// A precise leg ended off its line or its heading.
+    LegMissed = 4,
 }
 
 impl WorkFault {
-    const ALL: [Self; 3] = [Self::LiftShort, Self::LoadMismatch, Self::HaltedInDock];
+    const ALL: [Self; 5] = [
+        Self::LiftShort,
+        Self::LoadMismatch,
+        Self::HaltedInDock,
+        Self::LegUndrivable,
+        Self::LegMissed,
+    ];
+
+    /// The fault a leg the robot gave up on reports.
+    #[must_use]
+    pub fn of_leg(fault: probe_robot::LegFault) -> Self {
+        match fault {
+            probe_robot::LegFault::Kinematics | probe_robot::LegFault::NoTurn => {
+                Self::LegUndrivable
+            }
+            probe_robot::LegFault::Missed => Self::LegMissed,
+        }
+    }
 
     /// The alarm it raises.
     #[must_use]
@@ -428,6 +450,8 @@ impl WorkFault {
             Self::LiftShort => codes::LIFT_HEIGHT_NOT_REACHED,
             Self::LoadMismatch => codes::TRANSFER_LOAD_MISMATCH,
             Self::HaltedInDock => codes::PIO_HALTED_IN_DOCK,
+            Self::LegUndrivable => codes::PATH_LEG_UNDRIVABLE,
+            Self::LegMissed => codes::PRECISE_LEG_MISSED,
         }
     }
 }
@@ -1186,7 +1210,7 @@ impl SafetyInputs {
     }
 
     /// Raises the alarm of each [`WorkFault`] whose latest report no reset covers.
-    fn raise_work_faults(&self, raw: &mut ActiveAlarms) {
+    pub(crate) fn raise_work_faults(&self, raw: &mut ActiveAlarms) {
         let covered = self
             .work_cleared_through
             .load(std::sync::atomic::Ordering::Acquire);
@@ -2058,35 +2082,59 @@ mod tests {
         inputs.clear_estop();
         assert_eq!(
             raised(),
-            [false; 3],
+            [false; 5],
             "a reset with nothing reported raises nothing"
         );
         inputs.report_work_fault(WorkFault::LiftShort);
-        assert_eq!(raised(), [true, false, false]);
+        assert_eq!(raised(), [true, false, false, false, false]);
         assert_eq!(
             raised(),
-            [true, false, false],
+            [true, false, false, false, false],
             "it stands with nothing more said"
         );
-        inputs.report_work_fault(WorkFault::LoadMismatch);
-        inputs.report_work_fault(WorkFault::HaltedInDock);
-        assert_eq!(raised(), [true; 3], "each stands on its own");
+        for fault in [
+            WorkFault::LoadMismatch,
+            WorkFault::HaltedInDock,
+            WorkFault::LegUndrivable,
+            WorkFault::LegMissed,
+        ] {
+            inputs.report_work_fault(fault);
+        }
+        assert_eq!(raised(), [true; 5], "each stands on its own");
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 3]);
+        assert_eq!(raised(), [false; 5]);
         inputs.report_work_fault(WorkFault::LoadMismatch);
         assert_eq!(
             raised(),
-            [false, true, false],
+            [false, true, false, false, false],
             "a later report raises it again"
         );
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 3]);
+        assert_eq!(raised(), [false; 5]);
         for fault in [WorkFault::LiftShort, WorkFault::LoadMismatch] {
             assert_eq!(fault.code().spec().grade, probe_robot::AlarmGrade::Critical);
         }
+        for fault in [
+            WorkFault::HaltedInDock,
+            WorkFault::LegUndrivable,
+            WorkFault::LegMissed,
+        ] {
+            assert_eq!(
+                fault.code().spec().grade,
+                probe_robot::AlarmGrade::Emergency
+            );
+        }
         assert_eq!(
-            WorkFault::HaltedInDock.code().spec().grade,
-            probe_robot::AlarmGrade::Emergency
+            WorkFault::of_leg(probe_robot::LegFault::Kinematics),
+            WorkFault::LegUndrivable
+        );
+        assert_eq!(
+            WorkFault::of_leg(probe_robot::LegFault::NoTurn),
+            WorkFault::LegUndrivable
+        );
+        assert_eq!(
+            WorkFault::of_leg(probe_robot::LegFault::Missed),
+            WorkFault::LegMissed
         );
     }
 
