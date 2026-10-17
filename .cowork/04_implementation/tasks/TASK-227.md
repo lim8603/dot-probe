@@ -1,0 +1,24 @@
+# TASK-227 — 선언된 뜻을 실행에 잇기: 구역 · 링크 속도 · 노드 제약
+
+| 항목 | 값 |
+|---|---|
+| 상태 | **Planned (#317)** — 등재 · 다음 = S1 |
+| 담당 | Forge + Sage · S2 로봇 쪽 = Pulse |
+| Milestone | MS-005 |
+| Intent | INT-004 |
+| 유래 | #317 사전조사 확인 — 계약 · 편집기에 칸이 있고 문서 · 주석이 뜻을 약속하는데 관제 · 로봇이 실행 때 읽지 않는 칸, 그리고 겹친 구역 결함 → 계획 「모두 제안대로」 |
+| 관련 | ADR-094 D5(진입 링크 속도 = `speed_limit`) · ADR-072 · ADR-075 · `core/probe-world/src/types.rs`(`ZoneTaxonomy` 주석) · [TASK-220_gaps.md](TASK-220_gaps.md) P2 · P3 · P4 · 문서 불일치 |
+
+## 1. 목표
+
+이미 정한 뜻을 실제로 동작하게 한다. 새 정책은 만들지 않는다 — 정책이 걸린 구역 속성 · 포트 점유는 TASK-228.
+
+## 2. 조각
+
+| # | 내용 | 몫 | 확인 |
+|---|---|---|---|
+| S1 | **겹친 구역 점유 결함** — 로봇이 선 자리가 구역 둘에 들면 첫 구역만 점유한다(`fleet_core.rs` `zone_of` = 첫 일치) → 든 구역 모두 | 메인 | 결함 재현 시험 · 변이 |
+| S2 | **링크 `speed_limit` 을 로봇까지** — 관제 경로점에 링크 상한을 싣고 로봇 추종기가 지킨다(ADR-094 D5 진입 링크 감속 · 호 속도) · VDA5050 매퍼 `maximumSpeed` | 메인(계약 · 관제) + Pulse(추종기) | 관제 · 로봇 시험 |
+| S3 | **노드 `charging-only` · `no-stop`** — 경로가 충전 전용 노드를 지나가지 않고 · 정지 금지 노드에 서지 않는다(목적지 · 대기 · 교통 대기 자리) | 메인 | 경로 계획 시험 |
+| S4 | **`restricted` · `safety` 구역** — 경로 계획이 통과하지 않는다(`types.rs` 주석 「traversal keep-out」) · `rules_ref` 를 World IR 로. 「restricted = 통과 금지인가 · 허가된 일만인가」는 착수 때 한 줄 확인 | 메인 | 경로 계획 시험 |
+| S5 | **문서 불일치** — `domain_model.md` 링크 칸 · ADR-020 방향 서술(포인터) · 용어집 정비 지점 · `interface_contract.md` `maxSpeed` → 3.0 `maximumSpeed` · ADR-064 레이어 의미 「5종」 → 3종 · 편집기가 옛 배치 포트의 `contact_offset` 을 지우는데 `dock_shape` 는 요구하는 어긋남 | 메인 | 문서 · 편집기 시험 |
