@@ -6,7 +6,7 @@
 
 use probe_device::bms::BmsPort;
 use probe_device::brake::BrakePort;
-use probe_device::contactor::ContactorPort;
+use probe_device::contactor::{ContactorId, ContactorPort};
 use probe_device::protective_stop::{ProtectiveStopCapability, ProtectiveStopPort};
 use probe_device::{BusSlave, Connectable, FieldbusPort, JoystickPort, OperatingSwitchPort};
 use probe_localization::LocalizationPort;
@@ -408,7 +408,9 @@ impl RobotProcess {
     where
         D: Connectable + ContactorPort + Send + 'static,
     {
+        let main = driver.supported_ids().contains(&ContactorId::Main);
         let (publish, lost, first) = self.contactor_publisher(&config.device_id)?;
+        self.safety_inputs()?.note_main_contactor(main);
         self.attach_reporting_device(
             driver,
             config,
@@ -428,8 +430,10 @@ impl RobotProcess {
     where
         S: BusSlave + ContactorPort + Send + 'static,
     {
+        let main = slave.supported_ids().contains(&ContactorId::Main);
         let (publish, lost, first) = self.contactor_publisher(slave.device_id())?;
         let inputs = self.safety_inputs()?;
+        inputs.note_main_contactor(main);
         let shutdown = self.shutdown.clone();
         // Inputs it cannot trust are not published, but the cut request does not come
         // from them and is still staged.
@@ -632,6 +636,27 @@ impl RobotProcess {
             self.shutdown.clone(),
             tally,
         ))
+    }
+
+    /// Has start-up wait until the main contactor has been seen open since the robot
+    /// started: one found conducting is asked open, the request withdrawn once it
+    /// opens, and one that stays conducting fails start-up as welded until the process
+    /// restarts. One found open, as after a cold start, needs nothing more. Call it
+    /// once the contactor bank is attached and before `Initialize`. See ADR-090.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] without a contactor bank that has a main contactor,
+    /// or once `Initialize` was sent.
+    pub fn test_main_contactor_at_start(&self) -> Result<(), RuntimeError> {
+        let inputs = self.assembling()?;
+        if !inputs.main_contactor_fitted() {
+            return Err(RuntimeError::DeviceFeed(
+                "main_contactor = \"open_request\" needs a contactor bank with a main contactor"
+                    .into(),
+            ));
+        }
+        inputs.test_main_open();
+        Ok(())
     }
 
     /// Has start-up wait until the brake's release switches report every brake held:

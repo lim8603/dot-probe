@@ -10,6 +10,10 @@
 //! brake's rule, on the same verdict. Withdrawing only lets the PLC close the
 //! contactor again; on a real robot its sequence starts from the reset button.
 //!
+//! The one cut asked for without a full stop is the start-up check's, on a model that
+//! tests its main contactor: asked when the check finds it conducting, withdrawn once
+//! it reads open. See ADR-090.
+//!
 //! A main contactor that does not conduct raises `CONTACTOR_MAIN_OPEN` from the bank's
 //! own report. It is [`AlarmGrade::Danger`] and does not latch, so it neither holds the
 //! verdict that withdraws a cut nor needs a reset of its own once the contactor closes.

@@ -15,7 +15,8 @@ control_interval_ms = 20
 brake = "feedback"             # none | feedback | holding_torque; the release switches report it held
 brake_release_test = false     # release and engage again; needs an IMU fitted and brake = "feedback"
 # level_limit_deg = 2.0        # how far from level it may run, with brake_release_test = true
-main_contactor = "none"        # plc | open_request | none
+main_contactor = "open_request" # plc | open_request | none; seen open, asked open when found closed
+main_contactor_reclose = "plc_auto" # plc_auto | manual_reset, with open_request
 localization_motion = "none"   # none | rotate_in_place
 # block_work_until_tested = false
 
@@ -56,11 +57,13 @@ transition_cycles = 2
 # The contactor bank of a powered robot and the PLC behind its main contactor: main
 # closed, precharge and charge open. A full stop asks the PLC to cut the main contactor;
 # a reset that clears it lets the PLC precharge and close it again. Each move takes a
-# few device cycles.
+# few device cycles. main_welded = true makes a main contactor that does not drop out on
+# a cut, and the start faults on it.
 [[devices]]
 id = "contactor"
 type = "virtual_contactor"
 transition_cycles = 4
+# main_welded = false
 
 # The indicators: a tower lamp with a buzzer showing the robot's state and the start
 # warning.

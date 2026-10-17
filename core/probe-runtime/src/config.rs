@@ -172,6 +172,7 @@ pub struct ModelConfig {
 /// brake_release_test = false
 /// # level_limit_deg = 2.0         # with brake_release_test = true
 /// main_contactor = "plc"          # plc | open_request | none
+/// # main_contactor_reclose = "plc_auto"   # with open_request: plc_auto | manual_reset
 /// localization_motion = "none"    # none | rotate_in_place
 /// ```
 #[derive(Debug, Clone, Deserialize)]
@@ -212,7 +213,8 @@ pub enum BrakeTest {
 pub enum MainContactorTest {
     /// The safety PLC does; the robot reads the result.
     Plc,
-    /// The robot asks for it open and reads it open.
+    /// The robot reads it open since it started, asking for it open when it finds
+    /// it conducting.
     OpenRequest,
     /// Nobody.
     None,
@@ -248,8 +250,8 @@ impl SelfTestSection {
             .map(f64::to_radians)
     }
 
-    /// Refuses a step this build cannot carry out, and a reclose without the request
-    /// it follows.
+    /// Refuses a step this build cannot carry out, an open request without how the
+    /// contactor closes again, and a reclose without the request it follows.
     ///
     /// # Errors
     /// [`ConfigError::SelfTest`] naming the key.
@@ -286,12 +288,12 @@ impl SelfTestSection {
             _ => {}
         }
         match (self.main_contactor, self.main_contactor_reclose) {
-            (MainContactorTest::OpenRequest, _) => {
+            (MainContactorTest::OpenRequest, None) => {
                 return Err(ConfigError::SelfTest(
-                    "main_contactor = \"open_request\": this build does not ask for the contactor open at start-up",
+                    "main_contactor = \"open_request\" needs main_contactor_reclose: plc_auto or manual_reset",
                 ));
             }
-            (_, Some(_)) => {
+            (MainContactorTest::Plc | MainContactorTest::None, Some(_)) => {
                 return Err(ConfigError::SelfTest(
                     "main_contactor_reclose goes with main_contactor = \"open_request\" only",
                 ));
@@ -1130,7 +1132,6 @@ long_press_s = {bad}
         for (key, value) in [
             ("brake", "\"holding_torque\""),
             ("brake_release_test", "true"),
-            ("main_contactor", "\"open_request\""),
             ("localization_motion", "\"rotate_in_place\""),
         ] {
             assert!(
@@ -1147,6 +1148,29 @@ long_press_s = {bad}
             "[robot]\nname = \"r\"\n{NO_SELF_TEST}main_contactor_reclose = \"plc_auto\"\n"
         ));
         assert!(matches!(reclose, Err(ConfigError::SelfTest(_))));
+    }
+
+    #[test]
+    fn an_open_request_of_the_main_contactor_needs_how_it_closes_again() {
+        let with = |keys: &str| {
+            ModelConfig::from_toml_str(&format!(
+                "[robot]\nname = \"r\"\n[self_test]\nbrake = \"none\"\nbrake_release_test = false\n{keys}localization_motion = \"none\"\n"
+            ))
+        };
+        assert!(matches!(
+            with("main_contactor = \"open_request\"\n"),
+            Err(ConfigError::SelfTest(_))
+        ));
+        for reclose in ["plc_auto", "manual_reset"] {
+            let config = with(&format!(
+                "main_contactor = \"open_request\"\nmain_contactor_reclose = \"{reclose}\"\n"
+            ))
+            .unwrap();
+            assert_eq!(
+                config.self_test.main_contactor,
+                MainContactorTest::OpenRequest
+            );
+        }
     }
 
     /// The brake release test needs its level limit, within reason, and the brake's
