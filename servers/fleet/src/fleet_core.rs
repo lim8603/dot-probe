@@ -4151,6 +4151,23 @@ impl FleetCore {
         self.stand_alarm(code, "fleet", alarm);
     }
 
+    /// Raise an alarm about `robot` (source = its id) that stands while a
+    /// condition the runtime watches lasts, or clear it with `None`.
+    pub fn stand_robot_alarm(
+        &mut self,
+        code: &str,
+        robot: Uuid,
+        grade: AlarmGrade,
+        text: Option<(String, BTreeMap<String, String>)>,
+    ) {
+        let now = self.clock.sim_time_ms();
+        let source = robot.to_string();
+        let alarm = text.map(|(message, params)| {
+            Alarm::new(code, grade, message, &source, now).with_params(params)
+        });
+        self.stand_alarm(code, &source, alarm);
+    }
+
     /// The unfinished orders the ledger holds that this fleet could not read: a
     /// `Warning` stands while any is not settled ([`Self::settle_unreadable`]).
     pub fn note_unreadable_orders(&mut self, orders: Vec<Uuid>) {

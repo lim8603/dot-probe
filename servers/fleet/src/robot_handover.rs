@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{
     BundleNotice, HandoverReport, InitRobot, ReclaimVerdict, RobotAnnounce, RobotSettings,
@@ -132,39 +133,116 @@ impl InitIntent {
     }
 }
 
-/// Per robot, when its settings last went out while the robot reported other
-/// ones. A robot reports the hash of the settings it holds in its state frame,
-/// so an update that did not arrive is sent again at [`RESEND_AFTER_MS`] until
-/// the robot reports the fleet's own.
-#[derive(Debug, Default)]
+/// How long a robot may go on reporting other settings than the fleet's before
+/// it is shown as not having taken them: three sends.
+pub const SETTINGS_UNDELIVERED_AFTER: Duration = Duration::from_millis(3 * RESEND_AFTER_MS);
+
+/// Settings a robot does not report holding yet.
+#[derive(Debug)]
+struct Pending {
+    /// The hash of the settings last sent.
+    want: String,
+    /// Since when the robot has reported other settings than the fleet's.
+    since: Instant,
+    /// When they last went out.
+    sent_at: Instant,
+}
+
+/// What [`SettingsTracker::due`] decides for a robot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SettingsDue {
+    /// Send the settings now.
+    pub send: bool,
+    /// The robot has reported other settings for longer than the undelivered
+    /// limit.
+    pub undelivered: bool,
+}
+
+/// Per robot, settings sent that the robot does not report holding yet. A robot
+/// reports the hash of the settings it holds in its state frame, so an update
+/// that did not arrive is sent again at [`RESEND_AFTER_MS`] until the robot
+/// reports the fleet's own, and one that never arrives is shown.
+///
+/// Measured on the monotonic clock: a resend is about a real link, so a wall
+/// clock set back, or a simulation paused or run fast, does not change its
+/// pace.
+#[derive(Debug)]
 pub struct SettingsTracker {
-    sent_at: HashMap<Uuid, u64>,
+    pending: HashMap<Uuid, Pending>,
+    resend_after: Duration,
+    undelivered_after: Duration,
+}
+
+impl Default for SettingsTracker {
+    fn default() -> Self {
+        Self {
+            pending: HashMap::new(),
+            resend_after: Duration::from_millis(RESEND_AFTER_MS),
+            undelivered_after: SETTINGS_UNDELIVERED_AFTER,
+        }
+    }
 }
 
 impl SettingsTracker {
-    /// Whether to send `robot` the settings whose hash is `want` now, recording
-    /// the send when it is. `held` is the hash the robot reports: `None` from a
-    /// robot that does not say, which is never sent to, since nothing would
-    /// tell the fleet the settings arrived.
-    pub fn due(&mut self, robot: Uuid, held: Option<&str>, want: &str, now_ms: u64) -> bool {
-        if held.is_none_or(|held| held == want) {
-            self.sent_at.remove(&robot);
-            return false;
+    /// A tracker on another pace, so a test need not wait seconds.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_pace(resend_after: Duration, undelivered_after: Duration) -> Self {
+        Self {
+            pending: HashMap::new(),
+            resend_after,
+            undelivered_after,
         }
-        if self
-            .sent_at
-            .get(&robot)
-            .is_some_and(|at| now_ms.saturating_sub(*at) < RESEND_AFTER_MS)
-        {
-            return false;
-        }
-        self.sent_at.insert(robot, now_ms);
-        true
     }
 
-    /// Forgets robots no longer registered.
-    pub fn retain(&mut self, robots: &HashSet<Uuid>) {
-        self.sent_at.retain(|robot, _| robots.contains(robot));
+    /// Whether to send `robot` the settings whose hash is `want` now, recording
+    /// the send when it is, and whether it has gone without them too long.
+    /// `held` is the hash the robot reports: `None` from a robot that does not
+    /// say, which is never sent to, since nothing would tell the fleet the
+    /// settings arrived.
+    ///
+    /// New settings go out at once, also while older ones are still pending;
+    /// the time without the fleet's settings runs on from the first mismatch.
+    pub fn due(
+        &mut self,
+        robot: Uuid,
+        held: Option<&str>,
+        want: &str,
+        now: Instant,
+    ) -> SettingsDue {
+        if held.is_none_or(|held| held == want) {
+            self.pending.remove(&robot);
+            return SettingsDue::default();
+        }
+        let pending = self.pending.entry(robot).or_insert_with(|| Pending {
+            want: String::new(),
+            since: now,
+            sent_at: now,
+        });
+        let send = pending.want != want
+            || now.saturating_duration_since(pending.sent_at) >= self.resend_after;
+        if send {
+            want.clone_into(&mut pending.want);
+            pending.sent_at = now;
+        }
+        SettingsDue {
+            send,
+            undelivered: now.saturating_duration_since(pending.since) >= self.undelivered_after,
+        }
+    }
+
+    /// Forgets robots no longer registered, and returns them.
+    pub fn retain(&mut self, robots: &HashSet<Uuid>) -> Vec<Uuid> {
+        let gone: Vec<Uuid> = self
+            .pending
+            .keys()
+            .filter(|robot| !robots.contains(robot))
+            .copied()
+            .collect();
+        for robot in &gone {
+            self.pending.remove(robot);
+        }
+        gone
     }
 }
 
@@ -334,16 +412,83 @@ mod tests {
     #[test]
     fn settings_go_again_until_the_robot_reports_them() {
         let robot = Uuid::new_v4();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
         let mut tracker = SettingsTracker::default();
-        assert!(tracker.due(robot, Some(""), "h2", 1_000));
-        assert!(!tracker.due(robot, Some(""), "h2", 1_000 + RESEND_AFTER_MS - 1));
-        assert!(tracker.due(robot, Some("h1"), "h2", 1_000 + RESEND_AFTER_MS));
-        assert!(!tracker.due(robot, Some("h2"), "h2", 1_000 + 3 * RESEND_AFTER_MS));
+        assert!(tracker.due(robot, Some(""), "h2", at(0)).send);
         assert!(
-            tracker.due(robot, Some("h2"), "h3", 1_000 + 3 * RESEND_AFTER_MS),
+            !tracker
+                .due(robot, Some(""), "h2", at(RESEND_AFTER_MS - 1))
+                .send
+        );
+        assert!(
+            tracker
+                .due(robot, Some("h1"), "h2", at(RESEND_AFTER_MS))
+                .send
+        );
+        assert!(
+            !tracker
+                .due(robot, Some("h2"), "h2", at(3 * RESEND_AFTER_MS))
+                .send
+        );
+        assert!(
+            tracker
+                .due(robot, Some("h2"), "h3", at(3 * RESEND_AFTER_MS))
+                .send,
             "a change after the robot caught up goes at once"
         );
-        assert!(!tracker.due(robot, None, "h3", 1_000 + 9 * RESEND_AFTER_MS));
+        assert!(
+            tracker
+                .due(robot, Some("h2"), "h4", at(3 * RESEND_AFTER_MS + 1))
+                .send,
+            "a change while the last is pending goes at once too"
+        );
+        assert!(!tracker.due(robot, None, "h4", at(9 * RESEND_AFTER_MS)).send);
+    }
+
+    /// A robot that goes on reporting other settings is undelivered past the
+    /// limit, counted from the first mismatch whatever was sent since, and is
+    /// no longer once it reports the fleet's.
+    #[test]
+    fn settings_not_taken_past_the_limit_are_undelivered() {
+        let robot = Uuid::new_v4();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let limit = 3 * RESEND_AFTER_MS;
+        let mut tracker = SettingsTracker::default();
+        assert!(!tracker.due(robot, Some(""), "h1", at(0)).undelivered);
+        assert!(
+            !tracker
+                .due(robot, Some(""), "h2", at(limit - 1))
+                .undelivered
+        );
+        let late = tracker.due(robot, Some(""), "h2", at(limit));
+        assert!(
+            late.undelivered,
+            "the newer settings do not restart the count"
+        );
+        assert!(
+            !tracker
+                .due(robot, Some("h2"), "h2", at(limit + 1))
+                .undelivered
+        );
+        assert!(
+            !tracker
+                .due(robot, Some(""), "h3", at(limit + 2))
+                .undelivered,
+            "a new mismatch counts afresh"
+        );
+    }
+
+    #[test]
+    fn settings_of_robots_gone_are_forgotten_and_named() {
+        let (kept, gone) = (Uuid::new_v4(), Uuid::new_v4());
+        let now = Instant::now();
+        let mut tracker = SettingsTracker::default();
+        tracker.due(kept, Some(""), "h", now);
+        tracker.due(gone, Some(""), "h", now);
+        assert_eq!(tracker.retain(&HashSet::from([kept])), vec![gone]);
+        assert!(tracker.retain(&HashSet::from([kept])).is_empty());
     }
 
     #[test]

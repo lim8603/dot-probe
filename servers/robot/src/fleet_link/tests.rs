@@ -1627,7 +1627,8 @@ fn a_route_into_a_drawn_dock_stops_at_the_entry_node_for_the_handshake() {
 
 /// The settings the fleet sets reach the robot through its handover and later
 /// updates, go back as their hash in every frame, and come out as orders only
-/// when they change. A late update is left.
+/// when they change. A late update is left, and settings withdrawn arrive as
+/// ones that set nothing.
 #[test]
 fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
     use probe_fleet_interface::{DeviationLimits, RobotSettings};
@@ -1691,4 +1692,18 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
         "a late update of the same generation"
     );
     assert_eq!(link.settings(), Some(&limits(300, 349)));
+
+    let orders = link
+        .take_sync(&settings_sync(&RobotSettings::default(), 4))
+        .expect("applied");
+    assert_eq!(
+        orders.settings,
+        Some(RobotSettings::default()),
+        "the fleet sets nothing now"
+    );
+    assert_eq!(
+        state(&link).robot_settings_hash,
+        Some(String::new()),
+        "reported as one handed none"
+    );
 }

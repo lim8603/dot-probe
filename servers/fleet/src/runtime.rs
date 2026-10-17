@@ -749,6 +749,11 @@ pub struct RunState {
 /// Alarm code of a fleet still waiting for its handover past the deadline.
 pub const HANDOVER_OVERDUE_CODE: &str = "fleet_handover_overdue";
 
+/// Alarm code of a robot that has gone on reporting other settings than the
+/// fleet's past [`SETTINGS_UNDELIVERED_AFTER`](crate::robot_handover::SETTINGS_UNDELIVERED_AFTER).
+/// A `Caution`: the robot keeps its work and runs on the values it holds.
+pub const SETTINGS_UNDELIVERED_CODE: &str = "robot_settings_undelivered";
+
 /// A boot waiting for its solution's handover, timed on the monotonic clock.
 #[derive(Debug)]
 struct HandoverWait {
@@ -1612,33 +1617,45 @@ impl FleetRuntime {
     }
 
     /// Sends each robot that took its handover the settings it does not report
-    /// holding, again at the resend pace until it does. A robot not heard, or one
-    /// still before its handover, is left: the handover it is sent carries the
-    /// settings. Not waited on, like the handovers. See ADR-088.
+    /// holding, again at the resend pace until it does, and stands
+    /// [`SETTINGS_UNDELIVERED_CODE`] on one that goes too long without them. A
+    /// robot not heard, or one still before its handover, is left as it stands:
+    /// the handover it is sent carries the settings. Not waited on, like the
+    /// handovers. See ADR-088.
+    ///
+    /// A robot no roster declares is set nothing, and one still holding the
+    /// settings of a roster that dropped it is sent that: it runs on its own
+    /// values like a robot never declared.
     fn send_settings(&mut self) {
         let robots: HashSet<Uuid> = self.handles.iter().map(|h| h.robot_id).collect();
-        self.settings_syncs.retain(&robots);
-        let now = self.core.wall_ms();
+        let mut verdicts: Vec<(Uuid, bool)> = self
+            .settings_syncs
+            .retain(&robots)
+            .into_iter()
+            .map(|robot| (robot, false))
+            .collect();
+        let now = Instant::now();
         let syncs = &mut self.settings_syncs;
         for handle in &self.handles {
-            let Some(settings) = handle
-                .serial_number()
-                .and_then(|serial| self.declared_settings.get(serial))
-            else {
-                continue;
-            };
             let report = handle.latest_report();
             let handover = &report.snapshot.handover;
             if report.snapshot.silent || !handover.handed_over() {
                 continue;
             }
+            let settings = handle
+                .serial_number()
+                .and_then(|serial| self.declared_settings.get(serial))
+                .cloned()
+                .unwrap_or_default();
             let want = settings.hash();
-            if !syncs.due(
+            let due = syncs.due(
                 handle.robot_id,
                 handover.report.robot_settings_hash.as_deref(),
                 &want,
                 now,
-            ) {
+            );
+            verdicts.push((handle.robot_id, due.undelivered));
+            if !due.send {
                 continue;
             }
             let sync = probe_fleet_interface::SyncRobot {
@@ -1653,6 +1670,23 @@ impl FleetRuntime {
             if let Err(e) = handle.command_tx.try_send(Command::Sync(Box::new(sync))) {
                 tracing::warn!(robot = %handle.robot_id, error = %e, "settings not handed to the robot's actor; sent again later");
             }
+        }
+        for (robot, undelivered) in verdicts {
+            let text = undelivered.then(|| {
+                (
+                    "the robot has not taken the settings the fleet sends it, such as its path \
+                     deviation limits — it keeps its work and runs on the values it holds; check \
+                     its connection and software version"
+                        .to_owned(),
+                    std::collections::BTreeMap::new(),
+                )
+            });
+            self.core.stand_robot_alarm(
+                SETTINGS_UNDELIVERED_CODE,
+                robot,
+                probe_alarm::AlarmGrade::Caution,
+                text,
+            );
         }
     }
 
@@ -4912,6 +4946,110 @@ mod tests {
             1,
             "the same roster changes nothing"
         );
+
+        runtime.shutdown().await;
+    }
+
+    /// Settings the robot does not report taking are sent again and stand an
+    /// alarm until it does; a robot its roster drops is sent settings that set
+    /// nothing, and once it reports holding those it is left like a robot never
+    /// declared.
+    #[tokio::test]
+    async fn settings_not_taken_are_shown_and_a_dropped_robot_is_told_they_are_gone() {
+        use probe_fleet_interface::{DeviationLimits, HandoverReport, RobotSettings, SyncScope};
+
+        let limits = |path_mm, heading_mrad| RobotSettings {
+            deviation: Some(DeviationLimits {
+                path_mm,
+                heading_mrad,
+            }),
+        };
+        let declare = |settings: &RobotSettings| {
+            vec![RobotDeclaration {
+                serial_number: "SIM-07".to_owned(),
+                robot_id: None,
+                capabilities: nav_caps(),
+                longer_side_m: None,
+                deviation: settings.deviation,
+            }]
+        };
+        let inits = Arc::new(Mutex::new(Vec::new()));
+        let syncs = Arc::new(Mutex::new(Vec::new()));
+        let robot = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.settings_syncs =
+            SettingsTracker::with_pace(Duration::from_millis(20), Duration::from_millis(100));
+        runtime.apply_robot_roster("sol-1", declare(&limits(500, 785)), None);
+        let inner = AnnouncingPort::new(robot, Arc::clone(&inits));
+        let state = inner.senders.0.clone();
+        runtime.register_robot(
+            RobotSession::new(Box::new(SettingsPort {
+                inner,
+                syncs: Arc::clone(&syncs),
+            }))
+            .with_serial_number("SIM-07"),
+        );
+        let report = |held: &RobotSettings| {
+            let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            frame.handover = HandoverReport {
+                boot_id: Some("boot-1".to_owned()),
+                handover_boot_id: Some("boot-1".to_owned()),
+                robot_settings_hash: Some(held.hash()),
+                ..HandoverReport::default()
+            };
+            state.send(frame).unwrap();
+        };
+        let undelivered = |runtime: &FleetRuntime| {
+            runtime.core.active_alarms().any(|a| {
+                a.code.as_str() == SETTINGS_UNDELIVERED_CODE && a.source == robot.to_string()
+            })
+        };
+
+        ticks(&mut runtime).await;
+        report(&limits(500, 785));
+        ticks(&mut runtime).await;
+        assert!(syncs.lock().unwrap().is_empty(), "the robot holds them");
+        assert!(!undelivered(&runtime));
+
+        runtime.apply_robot_roster("sol-1", declare(&limits(300, 349)), None);
+        ticks(&mut runtime).await;
+        ticks(&mut runtime).await;
+        assert!(
+            syncs.lock().unwrap().len() >= 2,
+            "sent again while not taken"
+        );
+        assert!(undelivered(&runtime), "not taken past the limit");
+
+        report(&limits(300, 349));
+        ticks(&mut runtime).await;
+        assert!(
+            !undelivered(&runtime),
+            "cleared once the robot reports them"
+        );
+
+        runtime.apply_robot_roster("sol-1", Vec::new(), None);
+        ticks(&mut runtime).await;
+        let last = syncs.lock().unwrap().last().cloned().expect("sent");
+        assert_eq!(
+            last.scope,
+            SyncScope::RobotSettings {
+                settings: RobotSettings::default()
+            }
+        );
+        assert_eq!(last.hash, "", "settings that set nothing hash empty");
+
+        report(&RobotSettings::default());
+        ticks(&mut runtime).await;
+        let count = syncs.lock().unwrap().len();
+        ticks(&mut runtime).await;
+        assert_eq!(syncs.lock().unwrap().len(), count, "nothing more to send");
+        assert!(!undelivered(&runtime));
 
         runtime.shutdown().await;
     }

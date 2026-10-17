@@ -175,8 +175,8 @@ pub struct DeviationLimits {
 }
 
 /// What the fleet sets on a robot from its model's master data: the robot
-/// settings scope (ADR-088). A field left `None` is one the model does not set,
-/// and the robot keeps its own value for it.
+/// settings scope (ADR-088). A field left `None` is one the fleet does not set:
+/// the robot changes nothing for it and runs on what it already holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RobotSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -188,8 +188,15 @@ impl RobotSettings {
     /// compute it with this one function: the robot reports the hash of the
     /// settings it holds, and the fleet sends them again until it reads back
     /// the hash of its own.
+    ///
+    /// Settings that set nothing hash empty, as holding none does, so a robot
+    /// never handed any and one told that a withdrawn roster's settings are
+    /// gone report the same.
     #[must_use]
     pub fn hash(&self) -> String {
+        if *self == Self::default() {
+            return String::new();
+        }
         let deviation = self.deviation.map_or_else(
             || "-".to_owned(),
             |d| format!("{}/{}", d.path_mm, d.heading_mrad),
@@ -444,7 +451,7 @@ mod tests {
     }
 
     /// The hash names the settings: equal settings, equal hash; any limit
-    /// changed, or none set, another.
+    /// changed, or none set, another. Nothing set hashes empty.
     #[test]
     fn the_settings_hash_follows_the_limits() {
         let limits = |path_mm, heading_mrad| RobotSettings {
@@ -457,7 +464,8 @@ mod tests {
         assert_ne!(limits(500, 785).hash(), limits(501, 785).hash());
         assert_ne!(limits(500, 785).hash(), limits(500, 786).hash());
         assert_ne!(limits(500, 785).hash(), RobotSettings::default().hash());
-        assert_eq!(RobotSettings::default().hash().len(), 64);
+        assert_eq!(limits(500, 785).hash().len(), 64);
+        assert_eq!(RobotSettings::default().hash(), "");
     }
 }
 
