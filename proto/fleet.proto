@@ -209,6 +209,10 @@ message RobotConfig {
   // off the route network beyond 1.5 times the longer side.
   uint32 width_mm = 6;
   uint32 depth_mm = 7;
+  // The robot model's path deviation limits; 0 = not entered. The fleet hands
+  // them to the robot, which stops with PATH_DEVIATION beyond them.
+  uint32 path_deviation_mm = 8;
+  uint32 heading_deviation_deg = 9;
 }
 
 // One job template: its id and ordered steps. A step `target` may hold a `{slot}`

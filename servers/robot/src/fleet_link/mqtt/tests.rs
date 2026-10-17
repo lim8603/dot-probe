@@ -612,6 +612,8 @@ fn a_layout_the_handover_names_is_fetched_from_the_fleet_and_driven_on() {
             fleet_clock_ms: 0,
             not_ready: Vec::new(),
             layout_generation: 0,
+            robot_settings: None,
+            robot_settings_generation: 0,
         })
         .unwrap();
     let planned = LayoutRef {

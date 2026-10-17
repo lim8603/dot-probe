@@ -2608,9 +2608,24 @@ fn roster_from_configs(
             robot_id: uuid::Uuid::parse_str(&config.robot_id).ok(),
             capabilities,
             longer_side_m: (longer_mm > 0).then(|| f64::from(longer_mm) / 1000.0),
+            deviation: deviation_limits(config.path_deviation_mm, config.heading_deviation_deg),
         });
     }
     Ok(roster)
+}
+
+/// A model's deviation limits as the robot takes them: the heading turned from
+/// whole degrees into milliradians. `None` unless both are entered.
+fn deviation_limits(
+    path_mm: u32,
+    heading_deg: u32,
+) -> Option<probe_fleet_interface::DeviationLimits> {
+    (path_mm > 0 && heading_deg > 0).then(|| probe_fleet_interface::DeviationLimits {
+        path_mm,
+        // Degrees are at most a few hundred, so the rounded product fits.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        heading_mrad: (f64::from(heading_deg).to_radians() * 1000.0).round() as u32,
+    })
 }
 
 /// The answer for a scope that reports only whether it changed.
@@ -5898,6 +5913,35 @@ mod tests {
         assert_eq!(sides, vec![Some(0.9), None]);
     }
 
+    /// The declaration carries the model's deviation limits with the heading in
+    /// milliradians; a model missing either one (0 on the wire) declares none.
+    #[test]
+    fn a_roster_declares_the_deviation_limits_of_the_model() {
+        let config = |path_deviation_mm, heading_deviation_deg| RobotConfig {
+            serial_number: "SIM-01".to_string(),
+            path_deviation_mm,
+            heading_deviation_deg,
+            ..Default::default()
+        };
+        let limits: Vec<Option<probe_fleet_interface::DeviationLimits>> =
+            roster_from_configs(vec![config(500, 45), config(500, 0), config(0, 45)])
+                .expect("valid roster")
+                .iter()
+                .map(|d| d.deviation)
+                .collect();
+        assert_eq!(
+            limits,
+            vec![
+                Some(probe_fleet_interface::DeviationLimits {
+                    path_mm: 500,
+                    heading_mrad: 785,
+                }),
+                None,
+                None
+            ]
+        );
+    }
+
     #[test]
     fn calendar_day_window_spans_one_local_day() {
         // An explicit day: [midnight, next midnight) in server-local time. Span
@@ -6091,6 +6135,8 @@ mod tests {
                         capability_params: std::collections::HashMap::new(),
                         width_mm: 0,
                         depth_mm: 0,
+                        path_deviation_mm: 0,
+                        heading_deviation_deg: 0,
                     }],
                 })),
             )))
@@ -6391,6 +6437,8 @@ mod tests {
                     capability_params: std::collections::HashMap::new(),
                     width_mm: 0,
                     depth_mm: 0,
+                    path_deviation_mm: 0,
+                    heading_deviation_deg: 0,
                 }],
             })),
         }
@@ -6927,6 +6975,8 @@ mod tests {
                     capability_params: std::collections::HashMap::new(),
                     width_mm: 0,
                     depth_mm: 0,
+                    path_deviation_mm: 0,
+                    heading_deviation_deg: 0,
                 }],
             })),
         )
@@ -7125,6 +7175,8 @@ mod tests {
                         capability_params: std::collections::HashMap::new(),
                         width_mm: 0,
                         depth_mm: 0,
+                        path_deviation_mm: 0,
+                        heading_deviation_deg: 0,
                     }],
                 })),
             ))

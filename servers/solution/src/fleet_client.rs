@@ -50,6 +50,8 @@ struct RobotRow {
     capabilities_override: Option<Value>,
     width_mm: Option<i32>,
     depth_mm: Option<i32>,
+    path_deviation_mm: Option<i32>,
+    heading_deviation_deg: Option<i32>,
 }
 
 impl RobotRow {
@@ -102,7 +104,8 @@ fn assigned_instances(assignments: &Value) -> Vec<Uuid> {
 /// Content hash of a roster — what lets the fleet answer "same as before" and
 /// makes re-sending free (ADR-039).
 ///
-/// Covers the serial, the capability ids and the footprint, in a fixed order. Position must not
+/// Covers the serial, the capability ids, the footprint and the deviation limits, in a fixed
+/// order. Position must not
 /// matter: two rosters that declare the same thing have to hash the same, or
 /// the no-op never fires and every save re-applies.
 fn roster_hash(configs: &[RobotConfig]) -> String {
@@ -112,11 +115,13 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
             let mut caps: Vec<&str> = c.capabilities.iter().map(String::as_str).collect();
             caps.sort_unstable();
             format!(
-                "{}\u{1f}{}\u{1f}{}x{}",
+                "{}\u{1f}{}\u{1f}{}x{}\u{1f}{}/{}",
                 c.serial_number,
                 caps.join("\u{1e}"),
                 c.width_mm,
-                c.depth_mm
+                c.depth_mm,
+                c.path_deviation_mm,
+                c.heading_deviation_deg
             )
         })
         .collect();
@@ -161,7 +166,7 @@ pub async fn own_roster(
         // header follows the current name.
         "SELECT i.id, i.serial_number, mo.name AS manufacturer,
                 m.capabilities AS model_capabilities, i.capabilities_override,
-                m.width_mm, m.depth_mm
+                m.width_mm, m.depth_mm, m.path_deviation_mm, m.heading_deviation_deg
          FROM robot_instances i
          JOIN robot_models m ON m.id = i.model_id
          LEFT JOIN organizations mo ON mo.id = m.manufacturer_id
@@ -196,6 +201,8 @@ pub async fn own_roster(
                 capability_params: std::collections::HashMap::new(),
                 width_mm: footprint_mm(row.width_mm),
                 depth_mm: footprint_mm(row.depth_mm),
+                path_deviation_mm: footprint_mm(row.path_deviation_mm),
+                heading_deviation_deg: footprint_mm(row.heading_deviation_deg),
             })
             .collect(),
     ))
@@ -412,7 +419,8 @@ pub async fn shutdown_fleet(
     }))
 }
 
-/// A footprint side as the wire carries it: 0 when not entered (or not positive).
+/// A positive model number as the wire carries it (a footprint side, a deviation
+/// limit): 0 when not entered (or not positive).
 fn footprint_mm(side: Option<i32>) -> u32 {
     side.and_then(|mm| u32::try_from(mm).ok()).unwrap_or(0)
 }
@@ -1495,6 +1503,8 @@ mod tests {
             capabilities_override: over,
             width_mm: None,
             depth_mm: None,
+            path_deviation_mm: None,
+            heading_deviation_deg: None,
         }
     }
 
@@ -1628,6 +1638,8 @@ mod tests {
             capability_params: std::collections::HashMap::new(),
             width_mm: 0,
             depth_mm: 0,
+            path_deviation_mm: 0,
+            heading_deviation_deg: 0,
         }
     }
 
@@ -1662,6 +1674,22 @@ mod tests {
         resized.width_mm = 600;
         resized.depth_mm = 900;
         assert_ne!(roster_hash(&before), roster_hash(&[resized]));
+    }
+
+    /// A model's deviation limits reach running robots through the roster, so
+    /// changing either one must change the hash, or the fleet keeps the old.
+    #[test]
+    fn changing_a_deviation_limit_changes_the_hash() {
+        let mut before = config("SIM-01", &["navigation"]);
+        before.path_deviation_mm = 500;
+        before.heading_deviation_deg = 45;
+        let mut farther = before.clone();
+        farther.path_deviation_mm = 600;
+        let mut wider = before.clone();
+        wider.heading_deviation_deg = 50;
+        let hash = roster_hash(std::slice::from_ref(&before));
+        assert_ne!(hash, roster_hash(&[farther]));
+        assert_ne!(hash, roster_hash(&[wider]));
     }
 
     /// Withdrawing the last robot must not hash like "nothing changed" — an

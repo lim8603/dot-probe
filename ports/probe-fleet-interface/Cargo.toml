@@ -11,6 +11,7 @@ description = "RobotAdapter Port Trait, Capabilities, and TaskSpec — core doma
 probe-world = { path = "../../core/probe-world" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
 uuid = { version = "1", features = ["v4", "serde"] }
 

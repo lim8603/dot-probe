@@ -114,6 +114,7 @@ fn dispatch_once_started(fleet: &mut MqttConduitAdapter, task: &TaskSpec) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
     let port = broker();
     let robot_id = Uuid::new_v4();
@@ -182,6 +183,8 @@ fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
         fleet_clock_ms: 0,
         not_ready: Vec::new(),
         layout_generation: 0,
+        robot_settings: None,
+        robot_settings_generation: 0,
     });
     await_state(&states, &mut robot, "with this boot handed over", |s| {
         s.handover.handover_boot_id.as_deref() == Some(boot.as_str())

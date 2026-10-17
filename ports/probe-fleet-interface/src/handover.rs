@@ -5,6 +5,7 @@
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 /// The conduit contract version this build speaks. A robot announces the one it
@@ -163,6 +164,41 @@ pub enum Kinematics {
     DoubleSteer,
 }
 
+/// How far a driving robot may stray from the leg it drives before it stops
+/// with `PATH_DEVIATION`. Both are positive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviationLimits {
+    /// Farthest from the leg's line, mm.
+    pub path_mm: u32,
+    /// Largest heading error on a leg that holds a heading, mrad.
+    pub heading_mrad: u32,
+}
+
+/// What the fleet sets on a robot from its model's master data: the robot
+/// settings scope (ADR-088). A field left `None` is one the model does not set,
+/// and the robot keeps its own value for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RobotSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deviation: Option<DeviationLimits>,
+}
+
+impl RobotSettings {
+    /// SHA-256 (hex) of the settings in a fixed text form. Fleet and robot both
+    /// compute it with this one function: the robot reports the hash of the
+    /// settings it holds, and the fleet sends them again until it reads back
+    /// the hash of its own.
+    #[must_use]
+    pub fn hash(&self) -> String {
+        let deviation = self.deviation.map_or_else(
+            || "-".to_owned(),
+            |d| format!("{}/{}", d.path_mm, d.heading_mrad),
+        );
+        let digest = Sha256::digest(format!("deviation={deviation}\n").as_bytes());
+        format!("{digest:x}")
+    }
+}
+
 /// What becomes of a task a robot said it holds when it came back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -206,6 +242,12 @@ pub struct InitRobot {
     pub not_ready: Vec<String>,
     /// The generation of the layout scope this handover carries.
     pub layout_generation: u64,
+    /// The robot settings scope; `None` from a fleet that sets none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub robot_settings: Option<RobotSettings>,
+    /// The generation of the robot settings scope this handover carries.
+    #[serde(default)]
+    pub robot_settings_generation: u64,
 }
 
 /// One scope of what changes while a robot runs.
@@ -215,6 +257,9 @@ pub enum SyncScope {
     Layout {
         current: Option<BundleNotice>,
         next: Option<BundleNotice>,
+    },
+    RobotSettings {
+        settings: RobotSettings,
     },
 }
 
@@ -237,25 +282,42 @@ pub struct SyncRobot {
 pub struct SyncOrder {
     epoch: Option<String>,
     layout: u64,
+    robot_settings: u64,
+}
+
+/// Which scopes of a handover are current, to be applied. See
+/// [`SyncOrder::take_init`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InitCurrent {
+    pub layout: bool,
+    pub robot_settings: bool,
 }
 
 impl SyncOrder {
     /// Takes the handover of the robot's boot: its fleet run and the generations
-    /// of what it carries. Returns whether what it carries for its scopes is
+    /// of what it carries. Returns, per scope, whether what it carries is
     /// current, to be applied: always for another run, which starts its
     /// generations over; for the run already held, only when it is not behind
     /// the generation held. A late or repeated handover of that run never
     /// lowers a generation, nor brings back the scope an update replaced.
     #[must_use]
-    pub fn take_init(&mut self, init: &InitRobot) -> bool {
+    pub fn take_init(&mut self, init: &InitRobot) -> InitCurrent {
         if self.epoch.as_deref() == Some(init.fleet_epoch.as_str()) {
-            let current = init.layout_generation >= self.layout;
+            let current = InitCurrent {
+                layout: init.layout_generation >= self.layout,
+                robot_settings: init.robot_settings_generation >= self.robot_settings,
+            };
             self.layout = self.layout.max(init.layout_generation);
+            self.robot_settings = self.robot_settings.max(init.robot_settings_generation);
             current
         } else {
             self.epoch = Some(init.fleet_epoch.clone());
             self.layout = init.layout_generation;
-            true
+            self.robot_settings = init.robot_settings_generation;
+            InitCurrent {
+                layout: true,
+                robot_settings: true,
+            }
         }
     }
 
@@ -268,6 +330,7 @@ impl SyncOrder {
         }
         let held = match sync.scope {
             SyncScope::Layout { .. } => &mut self.layout,
+            SyncScope::RobotSettings { .. } => &mut self.robot_settings,
         };
         if sync.generation <= *held {
             return false;
@@ -294,6 +357,8 @@ mod tests {
             fleet_clock_ms: 0,
             not_ready: Vec::new(),
             layout_generation,
+            robot_settings: None,
+            robot_settings_generation: 0,
         }
     }
 
@@ -317,7 +382,7 @@ mod tests {
         let mut order = SyncOrder::default();
         assert!(!order.take(&sync("e2", 5)), "no handover taken yet");
 
-        assert!(order.take_init(&init("e2", 2)));
+        assert!(order.take_init(&init("e2", 2)).layout);
         assert!(!order.take(&sync("e1", 9)), "another fleet run");
         assert!(!order.take(&sync("e2", 2)), "what the handover carried");
         assert!(order.take(&sync("e2", 3)));
@@ -325,7 +390,7 @@ mod tests {
         assert!(!order.take(&sync("e2", 1)), "an earlier generation");
 
         assert!(
-            order.take_init(&init("e3", 1)),
+            order.take_init(&init("e3", 1)).layout,
             "a new fleet run is current"
         );
         assert!(order.take(&sync("e3", 2)), "a new fleet run starts over");
@@ -336,19 +401,63 @@ mod tests {
     #[test]
     fn a_repeated_handover_of_the_run_does_not_lower_a_generation() {
         let mut order = SyncOrder::default();
-        assert!(order.take_init(&init("e2", 2)));
+        assert!(order.take_init(&init("e2", 2)).layout);
         assert!(order.take(&sync("e2", 4)));
         assert!(
-            !order.take_init(&init("e2", 2)),
+            !order.take_init(&init("e2", 2)).layout,
             "behind the update applied: its scope is not current"
         );
         assert!(
             !order.take(&sync("e2", 3)),
             "a repeated init cannot lower the scope"
         );
-        assert!(order.take_init(&init("e2", 4)), "level with it: current");
+        assert!(
+            order.take_init(&init("e2", 4)).layout,
+            "level with it: current"
+        );
         assert!(!order.take(&sync("e2", 4)), "already applied");
         assert!(order.take(&sync("e2", 5)));
+    }
+
+    /// The two scopes keep their generations apart: an update of one neither
+    /// raises nor stales the other.
+    #[test]
+    fn each_scope_keeps_its_own_generation() {
+        let settings = |generation: u64| SyncRobot {
+            scope: SyncScope::RobotSettings {
+                settings: RobotSettings::default(),
+            },
+            ..sync("e2", generation)
+        };
+        let mut order = SyncOrder::default();
+        let mut handover = init("e2", 1);
+        handover.robot_settings_generation = 3;
+        let current = order.take_init(&handover);
+        assert!(current.layout && current.robot_settings);
+        assert!(!order.take(&settings(3)), "what the handover carried");
+        assert!(order.take(&sync("e2", 2)), "the layout scope is at 1");
+        assert!(order.take(&settings(4)));
+
+        let current = order.take_init(&handover);
+        assert!(!current.layout, "behind the layout update");
+        assert!(!current.robot_settings, "behind the settings update");
+    }
+
+    /// The hash names the settings: equal settings, equal hash; any limit
+    /// changed, or none set, another.
+    #[test]
+    fn the_settings_hash_follows_the_limits() {
+        let limits = |path_mm, heading_mrad| RobotSettings {
+            deviation: Some(DeviationLimits {
+                path_mm,
+                heading_mrad,
+            }),
+        };
+        assert_eq!(limits(500, 785).hash(), limits(500, 785).hash());
+        assert_ne!(limits(500, 785).hash(), limits(501, 785).hash());
+        assert_ne!(limits(500, 785).hash(), limits(500, 786).hash());
+        assert_ne!(limits(500, 785).hash(), RobotSettings::default().hash());
+        assert_eq!(RobotSettings::default().hash().len(), 64);
     }
 }
 
@@ -375,4 +484,8 @@ pub struct HandoverReport {
     /// The layout received and verified, not switched on yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_ready: Option<LayoutSlot>,
+    /// [`RobotSettings::hash`] of the settings it holds; empty when it holds
+    /// none from a fleet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub robot_settings_hash: Option<String>,
 }

@@ -3,8 +3,9 @@
 //! ADR-088.
 
 use probe_fleet_interface::handover::{
-    AnnouncedDrive, BundleNotice, HandoverReport, InitRobot, Kinematics, LayoutRef, LayoutSlot,
-    ReclaimAction, ReclaimVerdict, RobotAnnounce, SyncRobot, SyncScope,
+    AnnouncedDrive, BundleNotice, DeviationLimits, HandoverReport, InitRobot, Kinematics,
+    LayoutRef, LayoutSlot, ReclaimAction, ReclaimVerdict, RobotAnnounce, RobotSettings, SyncRobot,
+    SyncScope,
 };
 use probe_fleet_interface::state::{RobotModeState, RobotRunState};
 use uuid::Uuid;
@@ -60,6 +61,30 @@ fn notice_from_pb(notice: &pb::BundleNotice) -> BundleNotice {
         hash: notice.hash.clone(),
         size: notice.size,
         url: notice.url.clone(),
+    }
+}
+
+#[must_use]
+pub fn settings_to_pb(settings: &RobotSettings) -> pb::RobotSettings {
+    pb::RobotSettings {
+        deviation: settings.deviation.map(|d| pb::DeviationLimits {
+            path_mm: d.path_mm,
+            heading_mrad: d.heading_mrad,
+        }),
+    }
+}
+
+/// Limits with a zero read as not set: a robot does not watch against a zero.
+#[must_use]
+pub fn settings_from_pb(settings: &pb::RobotSettings) -> RobotSettings {
+    RobotSettings {
+        deviation: settings
+            .deviation
+            .filter(|d| d.path_mm > 0 && d.heading_mrad > 0)
+            .map(|d| DeviationLimits {
+                path_mm: d.path_mm,
+                heading_mrad: d.heading_mrad,
+            }),
     }
 }
 
@@ -120,6 +145,7 @@ pub fn report_from_pb(msg: &pb::RobotState) -> HandoverReport {
         utc_offset_s: msg.utc_offset_s,
         layout_active: msg.layout_active.as_ref().map(slot_from_pb),
         layout_ready: msg.layout_ready.as_ref().map(slot_from_pb),
+        robot_settings_hash: msg.robot_settings_hash.clone(),
     }
 }
 
@@ -206,6 +232,8 @@ pub fn init_to_pb(init: &InitRobot) -> pb::InitRobot {
         fleet_clock_ms: init.fleet_clock_ms,
         not_ready: init.not_ready.clone(),
         layout_generation: init.layout_generation,
+        robot_settings: init.robot_settings.as_ref().map(settings_to_pb),
+        robot_settings_generation: init.robot_settings_generation,
     }
 }
 
@@ -248,6 +276,8 @@ pub fn init_from_pb(msg: &pb::InitRobot) -> Result<InitRobot, String> {
         fleet_clock_ms: msg.fleet_clock_ms,
         not_ready: msg.not_ready.clone(),
         layout_generation: msg.layout_generation,
+        robot_settings: msg.robot_settings.as_ref().map(settings_from_pb),
+        robot_settings_generation: msg.robot_settings_generation,
     })
 }
 
@@ -261,6 +291,9 @@ pub fn sync_to_pb(sync: &SyncRobot) -> pb::SyncRobot {
                 current: current.as_ref().map(notice_to_pb),
                 next: next.as_ref().map(notice_to_pb),
             }),
+            SyncScope::RobotSettings { settings } => {
+                pb::sync_robot::Scope::RobotSettings(settings_to_pb(settings))
+            }
         }),
         fleet_epoch: sync.fleet_epoch.clone(),
         generation: sync.generation,
@@ -278,6 +311,9 @@ pub fn sync_from_pb(msg: &pb::SyncRobot) -> Result<SyncRobot, String> {
         Some(pb::sync_robot::Scope::Layout(layout)) => SyncScope::Layout {
             current: layout.current.as_ref().map(notice_from_pb),
             next: layout.next.as_ref().map(notice_from_pb),
+        },
+        Some(pb::sync_robot::Scope::RobotSettings(settings)) => SyncScope::RobotSettings {
+            settings: settings_from_pb(settings),
         },
         None => return Err("sync.scope: no scope this robot knows".to_owned()),
     };
@@ -324,6 +360,13 @@ mod tests {
             fleet_clock_ms: 1_791_000_000_000,
             not_ready: vec!["layout".into()],
             layout_generation: 4,
+            robot_settings: Some(RobotSettings {
+                deviation: Some(DeviationLimits {
+                    path_mm: 500,
+                    heading_mrad: 785,
+                }),
+            }),
+            robot_settings_generation: 2,
         };
         let wire = init_to_pb(&init).encode_to_vec();
         assert_eq!(
@@ -344,7 +387,24 @@ mod tests {
         let wire = sync_to_pb(&sync).encode_to_vec();
         assert_eq!(
             sync_from_pb(&pb::SyncRobot::decode(wire.as_slice()).unwrap()),
-            Ok(sync)
+            Ok(sync.clone())
+        );
+
+        let settings = SyncRobot {
+            scope: SyncScope::RobotSettings {
+                settings: RobotSettings {
+                    deviation: Some(DeviationLimits {
+                        path_mm: 300,
+                        heading_mrad: 175,
+                    }),
+                },
+            },
+            ..sync
+        };
+        let wire = sync_to_pb(&settings).encode_to_vec();
+        assert_eq!(
+            sync_from_pb(&pb::SyncRobot::decode(wire.as_slice()).unwrap()),
+            Ok(settings)
         );
 
         let announce = RobotAnnounce {
@@ -420,6 +480,8 @@ mod tests {
             fleet_clock_ms: 0,
             not_ready: Vec::new(),
             layout_generation: 0,
+            robot_settings: None,
+            robot_settings_generation: 0,
         });
         msg.reclaim[0].action = pb::ReclaimAction::Unspecified.into();
         assert!(init_from_pb(&msg).unwrap_err().starts_with("init.reclaim"));
@@ -439,5 +501,29 @@ mod tests {
         assert_eq!(report.layout_ready, None);
         frame.layout_active = None;
         assert_eq!(report_from_pb(&frame).layout_active, None);
+    }
+
+    /// Settings a robot holds none of are told from a robot that does not say,
+    /// and a limit of zero reads as not set.
+    #[test]
+    fn settings_read_as_the_robot_reports_them() {
+        let mut frame = pb::RobotState {
+            robot_settings_hash: Some(String::new()),
+            ..Default::default()
+        };
+        assert_eq!(
+            report_from_pb(&frame).robot_settings_hash,
+            Some(String::new())
+        );
+        frame.robot_settings_hash = None;
+        assert_eq!(report_from_pb(&frame).robot_settings_hash, None);
+
+        let zero = pb::RobotSettings {
+            deviation: Some(pb::DeviationLimits {
+                path_mm: 0,
+                heading_mrad: 785,
+            }),
+        };
+        assert_eq!(settings_from_pb(&zero), RobotSettings::default());
     }
 }

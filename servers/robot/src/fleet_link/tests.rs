@@ -1624,3 +1624,71 @@ fn a_route_into_a_drawn_dock_stops_at_the_entry_node_for_the_handshake() {
         "no handshake of the robot's own"
     );
 }
+
+/// The settings the fleet sets reach the robot through its handover and later
+/// updates, go back as their hash in every frame, and come out as orders only
+/// when they change. A late update is left.
+#[test]
+fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
+    use probe_fleet_interface::{DeviationLimits, RobotSettings};
+
+    let limits = |path_mm, heading_mrad| RobotSettings {
+        deviation: Some(DeviationLimits {
+            path_mm,
+            heading_mrad,
+        }),
+    };
+    let settings_sync = |settings: &RobotSettings, generation| pb::SyncRobot {
+        hash: settings.hash(),
+        scope: Some(pb::sync_robot::Scope::RobotSettings(
+            probe_fleet_interface_conduit::settings_to_pb(settings),
+        )),
+        ..sync("e1", generation)
+    };
+    let mut link = link();
+    assert_eq!(
+        state(&link).robot_settings_hash,
+        Some(String::new()),
+        "none held yet"
+    );
+
+    let handover = pb::InitRobot {
+        robot_settings: Some(probe_fleet_interface_conduit::settings_to_pb(&limits(
+            500, 785,
+        ))),
+        robot_settings_generation: 2,
+        ..this_boot()
+    };
+    let orders = taken(link.take_init(&handover));
+    assert_eq!(orders.settings, Some(limits(500, 785)));
+    assert_eq!(link.settings(), Some(&limits(500, 785)));
+    assert_eq!(
+        state(&link).robot_settings_hash,
+        Some(limits(500, 785).hash())
+    );
+    assert_eq!(
+        taken(link.take_init(&handover)).settings,
+        None,
+        "the same handover again changes nothing"
+    );
+
+    assert!(
+        link.take_sync(&settings_sync(&limits(300, 349), 2))
+            .is_none(),
+        "not above the handover"
+    );
+    let orders = link
+        .take_sync(&settings_sync(&limits(300, 349), 3))
+        .expect("applied");
+    assert_eq!(orders.settings, Some(limits(300, 349)));
+    assert_eq!(
+        state(&link).robot_settings_hash,
+        Some(limits(300, 349).hash())
+    );
+    assert!(
+        link.take_sync(&settings_sync(&limits(500, 785), 3))
+            .is_none(),
+        "a late update of the same generation"
+    );
+    assert_eq!(link.settings(), Some(&limits(300, 349)));
+}

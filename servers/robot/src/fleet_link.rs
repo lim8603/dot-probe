@@ -48,7 +48,7 @@ pub mod mqtt;
 use probe_device::PioMedium;
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure, TransferDirection};
 use probe_fleet_interface::handover::{
-    BundleNotice, ReclaimAction, RobotAnnounce, SyncOrder, SyncScope,
+    BundleNotice, ReclaimAction, RobotAnnounce, RobotSettings, SyncOrder, SyncScope,
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -131,6 +131,9 @@ pub struct Orders {
     pub ended: Option<pb::TaskFailed>,
     /// Layout bundles to fetch and hand to [`Link::receive_layout`].
     pub fetch: Vec<BundleNotice>,
+    /// Settings the fleet set on the robot from its model, when they changed:
+    /// for the robot's runtime to watch its drives by.
+    pub settings: Option<RobotSettings>,
 }
 
 /// What became of a handover the fleet sent.
@@ -241,6 +244,9 @@ pub struct Link {
     notices: Vec<BundleNotice>,
     /// The hash of the layout update last applied.
     layout_hash: Option<String>,
+    /// What the fleet set on this robot from its model; `None` until a fleet
+    /// sets any. Its hash goes back in every state frame.
+    settings: Option<RobotSettings>,
     /// The hashes of the bundles being fetched.
     fetching: Vec<String>,
     frontier: Frontier,
@@ -272,6 +278,7 @@ impl Link {
             layouts: LayoutStore::new(),
             notices: Vec::new(),
             layout_hash: None,
+            settings: None,
             fetching: Vec::new(),
             frontier: Frontier::default(),
             attempt: 0,
@@ -285,6 +292,12 @@ impl Link {
     #[must_use]
     pub fn robot_id(&self) -> Uuid {
         self.identity.robot_id
+    }
+
+    /// What the fleet set on this robot from its model, if it set any.
+    #[must_use]
+    pub fn settings(&self) -> Option<&RobotSettings> {
+        self.settings.as_ref()
     }
 
     /// The task the robot is on, if any.
@@ -332,6 +345,11 @@ impl Link {
             layout_active: Some(slot(self.layouts.active())),
             layout_ready: Some(slot(self.layouts.ready())),
             run_state: self.run_state(seen.duty.run).into(),
+            robot_settings_hash: Some(
+                self.settings
+                    .as_ref()
+                    .map_or_else(String::new, RobotSettings::hash),
+            ),
         }
     }
 
@@ -389,10 +407,14 @@ impl Link {
             orders.robot.push(RobotOrder::Hold(held));
         }
         // A handover behind the update applied would bring its layouts back.
-        if current {
+        if current.layout {
             // What the handover carries replaces the scope an update set.
             self.layout_hash = None;
             orders.fetch = self.notice(init.layout_current, init.layout_next);
+        }
+        if current.robot_settings && self.settings != init.robot_settings {
+            self.settings.clone_from(&init.robot_settings);
+            orders.settings = Some(self.settings.clone().unwrap_or_default());
         }
         Handover::Taken(orders)
     }
@@ -411,6 +433,12 @@ impl Link {
                 if self.layout_hash.as_deref() != Some(sync.hash.as_str()) {
                     self.layout_hash = Some(sync.hash);
                     orders.fetch = self.notice(current, next);
+                }
+            }
+            SyncScope::RobotSettings { settings } => {
+                if self.settings.as_ref() != Some(&settings) {
+                    self.settings = Some(settings.clone());
+                    orders.settings = Some(settings);
                 }
             }
         }

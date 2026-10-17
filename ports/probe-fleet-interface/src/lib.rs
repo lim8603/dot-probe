@@ -20,10 +20,10 @@ pub use equipment::{
 pub use error::AdapterError;
 pub use handover::{
     ACCEPTED_CONTRACTS, ALARM_REFUSAL_PREFIX, AnnouncedDrive, BUSY, BundleNotice, CANCELLED,
-    CHARGE_STOPPED, CONTRACT_VERSION, EMERGENCY_STOP, FAULT, HANDSHAKE, HandoverReport,
-    INITIALIZING, InitRobot, Kinematics, LAYOUT_MISMATCH, LayoutRef, LayoutSlot, NO_HANDOVER,
-    NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED, PATH_REFUSED, ReclaimAction, ReclaimVerdict,
-    RobotAnnounce, SyncOrder, SyncRobot, SyncScope, alarm_refusal,
+    CHARGE_STOPPED, CONTRACT_VERSION, DeviationLimits, EMERGENCY_STOP, FAULT, HANDSHAKE,
+    HandoverReport, INITIALIZING, InitCurrent, InitRobot, Kinematics, LAYOUT_MISMATCH, LayoutRef,
+    LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED, PATH_REFUSED, ReclaimAction,
+    ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope, alarm_refusal,
 };
 pub use state::{
     AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,

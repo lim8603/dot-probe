@@ -317,6 +317,14 @@ impl Seat {
     /// Carries out what the fleet asked, reports the state that follows, then
     /// the task it ended, if any.
     async fn carry_out(self: &Arc<Self>, orders: Orders) {
+        if let Some(settings) = &orders.settings {
+            // TODO: hand the deviation limits to the path follower, which watches
+            // with its built-in limits until then.
+            tracing::info!(
+                deviation = ?settings.deviation,
+                "fleet link: the fleet set the robot's settings"
+            );
+        }
         for order in orders.robot {
             let command = match order {
                 RobotOrder::CancelTask => ControlCommand::CancelTask,

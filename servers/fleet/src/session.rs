@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, FleetInterfacePort, InitRobot, Interrupt,
-    RobotAnnounce, RobotTaskEvent, TaskSpec,
+    RobotAnnounce, RobotTaskEvent, SyncRobot, TaskSpec,
 };
 use uuid::Uuid;
 
@@ -307,6 +307,16 @@ impl RobotSession {
     /// Propagates [`AdapterError`] from the underlying interface.
     pub fn init(&mut self, init: &InitRobot) -> Result<bool, AdapterError> {
         Ok(self.port.init(init)?.is_accepted())
+    }
+
+    /// Send the robot one scope of what changes while it runs. Returns whether
+    /// the adapter took it on its way; only the robot's state frame says it
+    /// arrived.
+    ///
+    /// # Errors
+    /// Propagates [`AdapterError`] from the underlying interface.
+    pub fn sync(&mut self, sync: &SyncRobot) -> Result<bool, AdapterError> {
+        Ok(self.port.sync(sync)?.is_accepted())
     }
 
     /// Send an interrupt (e.g. cancel) to the robot. Returns whether the robot

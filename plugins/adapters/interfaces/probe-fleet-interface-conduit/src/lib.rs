@@ -61,7 +61,7 @@ mod handover;
 pub use handover::{
     CONTRACT_VERSION, announce_from_pb, announce_to_pb, init_from_pb, init_to_pb, layout_from_pb,
     layout_to_pb, mode_from_pb, mode_to_pb, report_from_pb, run_state_from_pb, run_state_to_pb,
-    slot_to_pb, sync_from_pb, sync_to_pb,
+    settings_from_pb, settings_to_pb, slot_to_pb, sync_from_pb, sync_to_pb,
 };
 mod port_work;
 use port_work::{Outcome, PortWork};
@@ -2570,6 +2570,8 @@ mod tracer {
             fleet_clock_ms: 0,
             not_ready: Vec::new(),
             layout_generation: 0,
+            robot_settings: None,
+            robot_settings_generation: 0,
         };
         within(HANDOVER_ACK_TIMEOUT, &mut || adapter.init(&init));
         let sync = probe_fleet_interface::SyncRobot {
@@ -4261,6 +4263,8 @@ mod handover_tracer {
             fleet_clock_ms: 0,
             not_ready: Vec::new(),
             layout_generation: 0,
+            robot_settings: None,
+            robot_settings_generation: 0,
         }
     }
 

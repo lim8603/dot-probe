@@ -399,6 +399,8 @@ impl Linked {
             fleet_clock_ms: 0,
             not_ready: Vec::new(),
             layout_generation: 0,
+            robot_settings: None,
+            robot_settings_generation: 0,
         });
         let mut linked = Self {
             robot,

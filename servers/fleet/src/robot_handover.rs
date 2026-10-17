@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use probe_fleet_interface::{
-    BundleNotice, HandoverReport, InitRobot, ReclaimVerdict, RobotAnnounce,
+    BundleNotice, HandoverReport, InitRobot, ReclaimVerdict, RobotAnnounce, RobotSettings,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -93,9 +93,18 @@ pub struct LayoutNotices {
     pub generation: u64,
 }
 
+/// The robot settings part of a handover: what the robot's model sets on it,
+/// `None` for a robot no roster declares, and the generation of the scope.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingsNotice {
+    pub settings: Option<RobotSettings>,
+    pub generation: u64,
+}
+
 impl InitIntent {
     /// The handover as the robot receives it, completed with the fleet run, the
-    /// emergency stop latch, the fleet clock (Unix ms, UTC) and the layout.
+    /// emergency stop latch, the fleet clock (Unix ms, UTC), the layout and the
+    /// robot's settings.
     #[must_use]
     pub fn into_init(
         self,
@@ -103,6 +112,7 @@ impl InitIntent {
         emergency_stop: bool,
         fleet_clock_ms: i64,
         layout: LayoutNotices,
+        settings: SettingsNotice,
     ) -> InitRobot {
         InitRobot {
             robot_id: self.robot_id,
@@ -116,7 +126,45 @@ impl InitIntent {
             fleet_clock_ms,
             not_ready: self.not_ready,
             layout_generation: layout.generation,
+            robot_settings: settings.settings,
+            robot_settings_generation: settings.generation,
         }
+    }
+}
+
+/// Per robot, when its settings last went out while the robot reported other
+/// ones. A robot reports the hash of the settings it holds in its state frame,
+/// so an update that did not arrive is sent again at [`RESEND_AFTER_MS`] until
+/// the robot reports the fleet's own.
+#[derive(Debug, Default)]
+pub struct SettingsTracker {
+    sent_at: HashMap<Uuid, u64>,
+}
+
+impl SettingsTracker {
+    /// Whether to send `robot` the settings whose hash is `want` now, recording
+    /// the send when it is. `held` is the hash the robot reports: `None` from a
+    /// robot that does not say, which is never sent to, since nothing would
+    /// tell the fleet the settings arrived.
+    pub fn due(&mut self, robot: Uuid, held: Option<&str>, want: &str, now_ms: u64) -> bool {
+        if held.is_none_or(|held| held == want) {
+            self.sent_at.remove(&robot);
+            return false;
+        }
+        if self
+            .sent_at
+            .get(&robot)
+            .is_some_and(|at| now_ms.saturating_sub(*at) < RESEND_AFTER_MS)
+        {
+            return false;
+        }
+        self.sent_at.insert(robot, now_ms);
+        true
+    }
+
+    /// Forgets robots no longer registered.
+    pub fn retain(&mut self, robots: &HashSet<Uuid>) {
+        self.sent_at.retain(|robot, _| robots.contains(robot));
     }
 }
 
@@ -278,6 +326,24 @@ mod tests {
             "back on a new connection"
         );
         assert!(!tracker.warn_unannounced(robot, &announced("b", 1), true));
+    }
+
+    /// Settings the robot does not hold yet go out at once and again at the
+    /// resend pace; once it reports them, or from a robot that does not say,
+    /// nothing goes.
+    #[test]
+    fn settings_go_again_until_the_robot_reports_them() {
+        let robot = Uuid::new_v4();
+        let mut tracker = SettingsTracker::default();
+        assert!(tracker.due(robot, Some(""), "h2", 1_000));
+        assert!(!tracker.due(robot, Some(""), "h2", 1_000 + RESEND_AFTER_MS - 1));
+        assert!(tracker.due(robot, Some("h1"), "h2", 1_000 + RESEND_AFTER_MS));
+        assert!(!tracker.due(robot, Some("h2"), "h2", 1_000 + 3 * RESEND_AFTER_MS));
+        assert!(
+            tracker.due(robot, Some("h2"), "h3", 1_000 + 3 * RESEND_AFTER_MS),
+            "a change after the robot caught up goes at once"
+        );
+        assert!(!tracker.due(robot, None, "h3", 1_000 + 9 * RESEND_AFTER_MS));
     }
 
     #[test]

@@ -233,6 +233,9 @@ message RobotState {
   // What the robot is doing (ADR-079 Amendment 8). UNSPECIFIED: not reported, and
   // the fleet reads a robot on a task as navigating and any other as idle.
   RunState run_state = 20;
+  // RobotSettings hash of the settings the robot holds (see RobotSettings);
+  // empty when it holds none from a fleet, absent on a robot that does not say.
+  optional string robot_settings_hash = 21;
 }
 
 // The robot's run axis. A robot still starting up (looking for its first pose)
@@ -308,6 +311,26 @@ message InitRobot {
   // The generation of the layout scope this handover carries. A SyncRobot of
   // the layout scope applies only above it.
   uint64 layout_generation = 11;
+  // What the fleet sets on the robot from its model; absent = a fleet that sets
+  // none, and the robot keeps its own values.
+  RobotSettings robot_settings = 12;
+  // The generation of the robot settings scope this handover carries.
+  uint64 robot_settings_generation = 13;
+}
+
+// What the fleet sets on a robot from its model's master data (ADR-088). A field
+// absent is one the model does not set. Its hash is the SHA-256 (hex) of a fixed
+// text form both sides compute with the same function; the robot reports the
+// hash of what it holds in RobotState.robot_settings_hash.
+message RobotSettings {
+  DeviationLimits deviation = 1;
+}
+
+// How far a driving robot may stray from the leg it drives before it stops with
+// PATH_DEVIATION. Both positive; a zero reads as not set.
+message DeviationLimits {
+  uint32 path_mm = 1;       // farthest from the leg's line
+  uint32 heading_mrad = 2;  // largest heading error on a leg that holds a heading
 }
 
 message ReclaimVerdict {
@@ -332,6 +355,7 @@ message SyncRobot {
   string hash = 2;
   oneof scope {
     LayoutSync layout = 3;
+    RobotSettings robot_settings = 6;
   }
   string fleet_epoch = 4;
   uint64 generation = 5;  // per scope, rising within a fleet run

@@ -52,7 +52,7 @@ use crate::fleet_core::{
     FleetCore, ProcessOutcome, RobotInput, TickReport, UnstartedOnStop, UpdateReadySignal,
 };
 use crate::mission::Mission;
-use crate::robot_handover::InitIntent;
+use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
 use crate::supervisor::DEFAULT_CIRCUIT_BREAKER_THRESHOLD;
@@ -184,6 +184,8 @@ enum Command {
     ForgetTask(Uuid),
     /// Hand the robot the fleet's handover for one boot. See ADR-088.
     Init(Box<InitRobot>),
+    /// Send the robot one scope of what changes while it runs. See ADR-088.
+    Sync(Box<probe_fleet_interface::SyncRobot>),
     /// Stop the Actor task.
     Shutdown,
 }
@@ -350,6 +352,14 @@ impl RobotActor {
                             Some(Ok(true)) | None => {}
                             Some(Ok(false)) => tracing::warn!(%robot, "the adapter refused the handover; sent again later"),
                             Some(Err(e)) => tracing::warn!(%robot, error = %e, "handover not delivered; sent again later"),
+                        }
+                    }
+                    Some(Command::Sync(sync)) => {
+                        let robot = self.session.robot_id();
+                        match self.guarded("sync", |actor| off_worker(|| actor.session.sync(&sync))) {
+                            Some(Ok(true)) | None => {}
+                            Some(Ok(false)) => tracing::warn!(%robot, "the adapter refused the update; sent again later"),
+                            Some(Err(e)) => tracing::warn!(%robot, error = %e, "update not delivered; sent again later"),
                         }
                     }
                     Some(Command::Shutdown) | None => break,
@@ -581,6 +591,16 @@ pub struct FleetRuntime {
     /// Serial → the model's longer footprint side (m), for the robots whose model
     /// has a size. Derived from [`rosters`](Self::rosters) like the capabilities.
     declared_sizes: HashMap<String, f64>,
+    /// Serial → the settings the fleet sets on the robot from its model, for
+    /// every robot a roster declares. Derived from [`rosters`](Self::rosters)
+    /// like the capabilities. A robot no roster declares is handed no settings.
+    declared_settings: HashMap<String, probe_fleet_interface::RobotSettings>,
+    /// The generation of the robot settings scope: raised whenever a roster
+    /// changes any robot's settings, so a robot takes an update above the
+    /// handover it holds and leaves a late one. See ADR-088.
+    settings_generation: u64,
+    /// Which robots were sent settings they have not reported back yet.
+    settings_syncs: SettingsTracker,
     /// One roster per owner. A site is divided among solutions (ADR-039), so
     /// a fleet can hold several, and a whole-snapshot replacement must replace
     /// **its own** — otherwise one solution's empty roster recalls another's
@@ -778,6 +798,9 @@ struct OwnedRoster {
     ids: HashMap<String, Uuid>,
     /// Serial → longer footprint side (m), for the robots whose model has a size.
     sizes: HashMap<String, f64>,
+    /// Serial → the model's path deviation limits, for the robots whose model
+    /// has them.
+    deviations: HashMap<String, probe_fleet_interface::DeviationLimits>,
 }
 
 /// One robot's commissioned identity, as `InitFleet` delivers it (ADR-038).
@@ -792,6 +815,9 @@ pub struct RobotDeclaration {
     pub capabilities: Capabilities,
     /// The model's longer footprint side (m); `None` when not entered.
     pub longer_side_m: Option<f64>,
+    /// The model's path deviation limits, handed to the robot as its settings;
+    /// `None` when not entered.
+    pub deviation: Option<probe_fleet_interface::DeviationLimits>,
 }
 
 /// A declared channel with no registered robot behind it yet. The
@@ -886,6 +912,9 @@ impl FleetRuntime {
             ledger_stalled: false,
             declared_capabilities: HashMap::new(),
             declared_sizes: HashMap::new(),
+            declared_settings: HashMap::new(),
+            settings_generation: 0,
+            settings_syncs: SettingsTracker::default(),
             rosters: HashMap::new(),
             signal_tx: None,
             stop: None,
@@ -1031,6 +1060,8 @@ impl FleetRuntime {
         let mut next: HashMap<String, Capabilities> = HashMap::with_capacity(roster.len());
         let mut next_ids: HashMap<String, Uuid> = HashMap::new();
         let mut next_sizes: HashMap<String, f64> = HashMap::new();
+        let mut next_deviations: HashMap<String, probe_fleet_interface::DeviationLimits> =
+            HashMap::new();
         let mut unsized_serials: Vec<String> = Vec::new();
         let mut outcome = RosterOutcome {
             applied: true,
@@ -1053,6 +1084,9 @@ impl FleetRuntime {
                 }
                 None => unsized_serials.push(declaration.serial_number.clone()),
             }
+            if let Some(limits) = declaration.deviation {
+                next_deviations.insert(declaration.serial_number.clone(), limits);
+            }
             next.insert(declaration.serial_number, capabilities);
         }
         outcome.removed = previous
@@ -1063,6 +1097,7 @@ impl FleetRuntime {
         previous.declarations = next;
         previous.ids = next_ids;
         previous.sizes = next_sizes;
+        previous.deviations = next_deviations;
         previous.hash = hash.map(str::to_owned);
         if !unsized_serials.is_empty() {
             unsized_serials.sort_unstable();
@@ -1090,6 +1125,7 @@ impl FleetRuntime {
             .flat_map(|r| r.sizes.iter())
             .map(|(serial, side)| (serial.clone(), *side))
             .collect();
+        self.rebuild_settings();
         for handle in &mut self.handles {
             let Some(serial) = handle.serial_number.as_deref() else {
                 continue;
@@ -1105,6 +1141,28 @@ impl FleetRuntime {
 
         outcome.deferred = self.active_mission_count();
         outcome
+    }
+
+    /// Rebuilds the settings each declared robot is handed from the rosters, and
+    /// raises the scope's generation when any robot's settings changed.
+    fn rebuild_settings(&mut self) {
+        let settings: HashMap<String, probe_fleet_interface::RobotSettings> = self
+            .rosters
+            .values()
+            .flat_map(|r| {
+                r.declarations.keys().map(|serial| {
+                    let deviation = r.deviations.get(serial).copied();
+                    (
+                        serial.clone(),
+                        probe_fleet_interface::RobotSettings { deviation },
+                    )
+                })
+            })
+            .collect();
+        if settings != self.declared_settings {
+            self.declared_settings = settings;
+            self.settings_generation += 1;
+        }
     }
 
     /// Declared channels no registered robot answers for yet — what the serve
@@ -1525,12 +1583,75 @@ impl FleetRuntime {
             let Some(handle) = self.handles.iter().find(|h| h.robot_id == intent.robot_id) else {
                 continue;
             };
-            let init =
-                intent
-                    .clone()
-                    .into_init(&self.fleet_epoch, emergency_stop, clock, layout.clone());
+            let settings = SettingsNotice {
+                settings: self.settings_of(handle).cloned(),
+                generation: self.settings_generation,
+            };
+            let init = intent.clone().into_init(
+                &self.fleet_epoch,
+                emergency_stop,
+                clock,
+                layout.clone(),
+                settings,
+            );
             if let Err(e) = handle.command_tx.try_send(Command::Init(Box::new(init))) {
                 tracing::warn!(robot = %intent.robot_id, error = %e, "handover not handed to the robot's actor; sent again later");
+            }
+        }
+    }
+
+    /// The settings the fleet sets on the robot of `handle`; `None` for one no
+    /// roster declares.
+    fn settings_of(
+        &self,
+        handle: &RobotActorHandle,
+    ) -> Option<&probe_fleet_interface::RobotSettings> {
+        handle
+            .serial_number()
+            .and_then(|serial| self.declared_settings.get(serial))
+    }
+
+    /// Sends each robot that took its handover the settings it does not report
+    /// holding, again at the resend pace until it does. A robot not heard, or one
+    /// still before its handover, is left: the handover it is sent carries the
+    /// settings. Not waited on, like the handovers. See ADR-088.
+    fn send_settings(&mut self) {
+        let robots: HashSet<Uuid> = self.handles.iter().map(|h| h.robot_id).collect();
+        self.settings_syncs.retain(&robots);
+        let now = self.core.wall_ms();
+        let syncs = &mut self.settings_syncs;
+        for handle in &self.handles {
+            let Some(settings) = handle
+                .serial_number()
+                .and_then(|serial| self.declared_settings.get(serial))
+            else {
+                continue;
+            };
+            let report = handle.latest_report();
+            let handover = &report.snapshot.handover;
+            if report.snapshot.silent || !handover.handed_over() {
+                continue;
+            }
+            let want = settings.hash();
+            if !syncs.due(
+                handle.robot_id,
+                handover.report.robot_settings_hash.as_deref(),
+                &want,
+                now,
+            ) {
+                continue;
+            }
+            let sync = probe_fleet_interface::SyncRobot {
+                robot_id: handle.robot_id,
+                hash: want,
+                scope: probe_fleet_interface::SyncScope::RobotSettings {
+                    settings: settings.clone(),
+                },
+                fleet_epoch: self.fleet_epoch.clone(),
+                generation: self.settings_generation,
+            };
+            if let Err(e) = handle.command_tx.try_send(Command::Sync(Box::new(sync))) {
+                tracing::warn!(robot = %handle.robot_id, error = %e, "settings not handed to the robot's actor; sent again later");
             }
         }
     }
@@ -2353,6 +2474,7 @@ impl FleetRuntime {
         // not hold up every other robot's commands.
         let mut wedged = self.deliver_traffic(&decision.interrupts).await;
         self.send_inits(&decision.inits);
+        self.send_settings();
 
         let ledger_down = ledger.as_deref().is_some_and(DispatchGate::ledger_down);
         let held = self.held_back(ledger, &decision.dispatches).await;
@@ -2971,6 +3093,7 @@ mod tests {
                 robot_id: None,
                 capabilities: caps,
                 longer_side_m: None,
+                deviation: None,
             }],
             None,
         );
@@ -3078,6 +3201,7 @@ mod tests {
                 robot_id: None,
                 capabilities: caps,
                 longer_side_m: None,
+                deviation: None,
             }]
         };
         rt.apply_robot_roster("sol-a", declare("SIM-A"), None);
@@ -3132,6 +3256,7 @@ mod tests {
                 robot_id: None,
                 capabilities: caps,
                 longer_side_m: None,
+                deviation: None,
             }]
         };
         let session = || {
@@ -3185,6 +3310,7 @@ mod tests {
             robot_id,
             capabilities,
             longer_side_m: None,
+            deviation: None,
         }]
     }
 
@@ -3310,6 +3436,7 @@ mod tests {
                 robot_id: None,
                 capabilities: nav_caps(),
                 longer_side_m: side,
+                deviation: None,
             }]
         };
 
@@ -3336,6 +3463,7 @@ mod tests {
                 robot_id: None,
                 capabilities: caps,
                 longer_side_m: None,
+                deviation: None,
             }],
             None,
         );
@@ -3370,6 +3498,7 @@ mod tests {
                 robot_id: None,
                 capabilities: declared_caps,
                 longer_side_m: None,
+                deviation: None,
             }],
             None,
         );
@@ -3404,6 +3533,7 @@ mod tests {
                 robot_id: None,
                 capabilities: caps,
                 longer_side_m: None,
+                deviation: None,
             }]
         };
 
@@ -3433,6 +3563,7 @@ mod tests {
                 robot_id: None,
                 capabilities: Capabilities::new(),
                 longer_side_m: None,
+                deviation: None,
             }]
         };
         assert!(
@@ -3465,6 +3596,7 @@ mod tests {
                 robot_id: None,
                 capabilities: caps,
                 longer_side_m: None,
+                deviation: None,
             }]
         };
 
@@ -3504,6 +3636,7 @@ mod tests {
                 robot_id: None,
                 capabilities: caps,
                 longer_side_m: None,
+                deviation: None,
             }]
         };
 
@@ -4480,7 +4613,7 @@ mod tests {
             Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated>>>,
         event_rx: Mutex<Option<std::sync::mpsc::Receiver<RobotTaskEvent>>>,
         announce_rx: Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotAnnounce>>>,
-        _senders: (
+        senders: (
             std::sync::mpsc::Sender<probe_fleet_interface::RobotStateUpdated>,
             std::sync::mpsc::Sender<RobotTaskEvent>,
             std::sync::mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
@@ -4520,7 +4653,7 @@ mod tests {
                 state_rx: Mutex::new(Some(state_rx)),
                 event_rx: Mutex::new(Some(event_rx)),
                 announce_rx: Mutex::new(Some(announce_rx)),
-                _senders: (state_tx, event_tx, announce_tx),
+                senders: (state_tx, event_tx, announce_tx),
             }
         }
     }
@@ -4622,6 +4755,163 @@ mod tests {
         );
         assert_eq!(current.size, served.len() as u64);
         assert_eq!(init.layout_next, None, "nothing reserved");
+
+        runtime.shutdown().await;
+    }
+
+    /// A robot that announces one boot, records the handovers and updates it is
+    /// sent, and reports what the test sends through `state`.
+    struct SettingsPort {
+        inner: AnnouncingPort,
+        syncs: Arc<Mutex<Vec<probe_fleet_interface::SyncRobot>>>,
+    }
+
+    impl FleetInterfacePort for SettingsPort {
+        fn adapter_id(&self) -> Uuid {
+            self.inner.adapter_id()
+        }
+        fn robot_id(&self) -> Uuid {
+            self.inner.robot_id()
+        }
+        fn capabilities(&self) -> &Capabilities {
+            self.inner.capabilities()
+        }
+        fn dispatch(
+            &mut self,
+            task: &TaskSpec,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            self.inner.dispatch(task)
+        }
+        fn interrupt(
+            &mut self,
+            interrupt: &Interrupt,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            self.inner.interrupt(interrupt)
+        }
+        fn subscribe_state(
+            &self,
+        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
+            self.inner.subscribe_state()
+        }
+        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
+            self.inner.subscribe_events()
+        }
+        fn subscribe_announce(
+            &self,
+        ) -> Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotAnnounce>> {
+            self.inner.subscribe_announce()
+        }
+        fn init(
+            &mut self,
+            init: &InitRobot,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            self.inner.init(init)
+        }
+        fn sync(
+            &mut self,
+            sync: &probe_fleet_interface::SyncRobot,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            self.syncs.lock().unwrap().push(sync.clone());
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+    }
+
+    /// A few ticks, each after the robot actors had time to poll.
+    async fn ticks(runtime: &mut FleetRuntime) {
+        for _ in 0..4 {
+            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 10)).await;
+            runtime.tick().await;
+        }
+    }
+
+    /// The model's deviation limits reach the robot: the handover carries them,
+    /// a roster that changes them raises the scope's generation and sends them,
+    /// and a robot that reports holding them is sent nothing.
+    #[tokio::test]
+    async fn a_robot_is_handed_its_models_deviation_limits_and_their_changes() {
+        use probe_fleet_interface::{DeviationLimits, HandoverReport, RobotSettings, SyncScope};
+
+        let limits = |path_mm, heading_mrad| RobotSettings {
+            deviation: Some(DeviationLimits {
+                path_mm,
+                heading_mrad,
+            }),
+        };
+        let declare = |settings: &RobotSettings| {
+            vec![RobotDeclaration {
+                serial_number: "SIM-07".to_owned(),
+                robot_id: None,
+                capabilities: nav_caps(),
+                longer_side_m: None,
+                deviation: settings.deviation,
+            }]
+        };
+        let inits = Arc::new(Mutex::new(Vec::new()));
+        let syncs = Arc::new(Mutex::new(Vec::new()));
+        let robot = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.apply_robot_roster("sol-1", declare(&limits(500, 785)), None);
+        let inner = AnnouncingPort::new(robot, Arc::clone(&inits));
+        let state = inner.senders.0.clone();
+        runtime.register_robot(
+            RobotSession::new(Box::new(SettingsPort {
+                inner,
+                syncs: Arc::clone(&syncs),
+            }))
+            .with_serial_number("SIM-07"),
+        );
+        let report = |held: &RobotSettings| {
+            let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            frame.handover = HandoverReport {
+                boot_id: Some("boot-1".to_owned()),
+                handover_boot_id: Some("boot-1".to_owned()),
+                robot_settings_hash: Some(held.hash()),
+                ..HandoverReport::default()
+            };
+            state.send(frame).unwrap();
+        };
+
+        ticks(&mut runtime).await;
+        let init = inits.lock().unwrap().first().cloned().expect("handed over");
+        assert_eq!(init.robot_settings, Some(limits(500, 785)));
+        let first = init.robot_settings_generation;
+        assert!(first > 0, "a roster with settings raises the generation");
+
+        report(&limits(500, 785));
+        ticks(&mut runtime).await;
+        assert!(syncs.lock().unwrap().is_empty(), "the robot holds them");
+
+        runtime.apply_robot_roster("sol-1", declare(&limits(300, 349)), None);
+        ticks(&mut runtime).await;
+        let sent = syncs.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "once, then not again before the resend pace");
+        assert_eq!(
+            sent[0].scope,
+            SyncScope::RobotSettings {
+                settings: limits(300, 349)
+            }
+        );
+        assert_eq!(sent[0].hash, limits(300, 349).hash());
+        assert!(sent[0].generation > first);
+
+        report(&limits(300, 349));
+        runtime.apply_robot_roster("sol-1", declare(&limits(300, 349)), None);
+        ticks(&mut runtime).await;
+        assert_eq!(
+            syncs.lock().unwrap().len(),
+            1,
+            "the same roster changes nothing"
+        );
 
         runtime.shutdown().await;
     }

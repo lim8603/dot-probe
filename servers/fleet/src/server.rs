@@ -225,7 +225,8 @@ impl FleetServer {
             }
         }
 
-        // This driver keeps no emergency stop latch, so no handover carries one.
+        // This driver keeps no emergency stop latch and takes no roster, so no
+        // handover carries a stop or robot settings.
         let clock = i64::try_from(self.core.wall_ms()).unwrap_or(i64::MAX);
         let core = &self.core;
         self.bundles
@@ -234,9 +235,13 @@ impl FleetServer {
             });
         let layout = self.bundles.notices();
         for intent in &decision.inits {
-            let init = intent
-                .clone()
-                .into_init(&self.fleet_epoch, false, clock, layout.clone());
+            let init = intent.clone().into_init(
+                &self.fleet_epoch,
+                false,
+                clock,
+                layout.clone(),
+                crate::robot_handover::SettingsNotice::default(),
+            );
             if let Some(session) = self.supervisor.session_mut(intent.robot_id)
                 && !matches!(session.init(&init), Ok(true))
             {
