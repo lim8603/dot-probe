@@ -1314,15 +1314,7 @@ impl Way {
                 y,
                 theta: heading,
             },
-            approach: approach(
-                Pose {
-                    x,
-                    y,
-                    theta: at.theta,
-                },
-                at,
-                model,
-            ),
+            approach: approach(dock, at, model),
             into: held(&dock.into),
             out: held(&dock.out),
             near_m: dock.into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M),
@@ -1350,17 +1342,35 @@ fn ruled(waypoint: &Waypoint) -> Waypoint {
 /// more than the entry node's arrival radius: farther in than a drive to the entry
 /// node ends, where only a docking leaves a robot.
 fn inside(dock: &Dock, at: Pose) -> bool {
+    let reach = dock.out.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
+    along(dock, at).is_some_and(|(ahead, _)| ahead > reach)
+}
+
+/// Where `at` lies against the entry line of `dock`, in m: how far past the entry
+/// node toward the contact node, and how far to either side. `None` for a dock
+/// whose two nodes coincide.
+fn along(dock: &Dock, at: Pose) -> Option<(f64, f64)> {
     let (x, y) = dock.entry;
     let (dx, dy) = (dock.into.x - x, dock.into.y - y);
     let length = dx.hypot(dy);
-    let reach = dock.out.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
-    length > 0.0 && ((at.x - x) * dx + (at.y - y) * dy) / length > reach
+    let (ox, oy) = (at.x - x, at.y - y);
+    (length > 0.0).then(|| {
+        (
+            (ox * dx + oy * dy) / length,
+            (ox * dy - oy * dx).abs() / length,
+        )
+    })
 }
 
-/// A precise leg onto `entry` for a robot standing at `at` off it.
-fn approach(entry: Pose, at: Pose, model: &DockingModel) -> Option<Waypoint> {
-    ((entry.x - at.x).hypot(entry.y - at.y) > model.tuning.arrive_offset_m).then(|| {
-        Waypoint::new(entry.x, entry.y).with_leg(Leg {
+/// A precise leg onto the entry node of `dock` for a robot standing at `at` off
+/// it. None for one that stopped past it on the entry line: that robot drives in
+/// from where it stands, where going back would turn it round twice.
+fn approach(dock: &Dock, at: Pose, model: &DockingModel) -> Option<Waypoint> {
+    let (x, y) = dock.entry;
+    let off = model.tuning.arrive_offset_m;
+    let on_the_line = along(dock, at).is_some_and(|(ahead, aside)| ahead > 0.0 && aside <= off);
+    ((x - at.x).hypot(y - at.y) > off && !on_the_line).then(|| {
+        Waypoint::new(x, y).with_leg(Leg {
             attitude: Attitude::Tangent { offset: 0.0 },
             turn_at_start: true,
             precise: true,

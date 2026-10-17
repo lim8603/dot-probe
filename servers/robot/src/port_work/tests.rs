@@ -980,6 +980,36 @@ fn a_robot_stopped_off_the_entry_node_steps_onto_it_before_the_way_in() {
     assert!((robot.paths[0][1].x - DOCK.0).abs() < 1e-12);
 }
 
+/// A robot that stopped past the entry node on the entry line drives in from where
+/// it stands; going back onto the node would turn it round there and again. Off
+/// the line it steps onto the node first.
+#[test]
+fn a_robot_stopped_past_the_entry_node_on_the_entry_line_drives_straight_in() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let first_path = |y: f64| {
+        let mut robot = SimRobot::new(&spec, false);
+        robot.pose = Pose {
+            x: 0.1,
+            y,
+            theta: 0.0,
+        };
+        let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+        assert_eq!(result, Ok(()));
+        robot.paths[0]
+            .iter()
+            .map(|w| (w.x, w.y))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(first_path(0.0), [DOCK], "on the line");
+    assert_eq!(
+        first_path(0.05),
+        [(CONTACT.x, CONTACT.y), DOCK],
+        "off the line"
+    );
+}
+
 /// A robot standing inside the dock, as after a halt there, is refused before
 /// anything moves: its way onto the entry node would start with a turn in the
 /// equipment. Within the entry node's arrival radius past it, it stands at the
