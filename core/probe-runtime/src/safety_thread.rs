@@ -1196,11 +1196,18 @@ impl SafetyInputs {
             .store(paused, std::sync::atomic::Ordering::Release);
     }
 
-    /// Every alarm the safety loop raised since the last take, though it may be down
-    /// again: for the fleet's state frames, so that one which stood a single cycle
-    /// is still reported once. One reader takes them. Wait-free.
+    /// Every alarm the safety loop or the control loop raised since the last take,
+    /// though it may be down again: for the fleet's state frames, so that one which
+    /// stood a single cycle is still reported once. One reader takes them. Wait-free.
     pub fn take_raised_since(&self) -> ActiveAlarms {
         self.raised_since.take()
+    }
+
+    /// Adds the alarms the control loop has standing, its own raised after the
+    /// safety snapshot among them, to those [`take_raised_since`](Self::take_raised_since)
+    /// gives. Wait-free.
+    pub(crate) fn note_raised(&self, alarms: &ActiveAlarms) {
+        self.raised_since.add(alarms);
     }
 
     /// Reports `fault`: its alarm stands until a person resets after the report,
@@ -1725,7 +1732,9 @@ impl Default for ReleaseTest {
 
 impl ReleaseTest {
     /// The start-up verdict once the release test is judged too, raising what the
-    /// test leaves standing into `raw`.
+    /// test leaves standing into `raw`. An IMU whose silence this cycle already
+    /// raised into `raw` reads no tilt: its last reading stays stored until its
+    /// thread gives up on the device, and it is not the robot's stand now.
     fn judge(
         &mut self,
         before: BootVerdict,
@@ -1737,8 +1746,9 @@ impl ReleaseTest {
         let Some(plan) = inputs.release_test.get() else {
             return before;
         };
+        let imu_current = !raw.contains(codes::IMU_COMM_LOSS);
         let readiness = if before == BootVerdict::Passed {
-            readiness(plan, inputs, fields)
+            readiness(plan, inputs, fields, imu_current)
         } else {
             Readiness::No("the checks that move nothing have not passed")
         };
@@ -1849,13 +1859,15 @@ enum Readiness {
     No(&'static str),
 }
 
-/// Whether the brakes may be released for the brake release test now.
+/// Whether the brakes may be released for the brake release test now. Without
+/// `imu_current` the IMU's tilt is not read.
 fn readiness(
     plan: &ReleaseTestPlan,
     inputs: &SafetyInputs,
     fields: ProtectiveFieldStatus,
+    imu_current: bool,
 ) -> Readiness {
-    let tilt = inputs.imu_tilt();
+    let tilt = inputs.imu_tilt().filter(|_| imu_current);
     let intruded =
         fields.estop || fields.hw_protective || fields.sw_protective || fields.warnings != 0;
     if plan.docked {
@@ -3032,6 +3044,70 @@ mod tests {
         adjust(&inputs, &mut plan, &mut fields);
         assert!(inputs.plan_release_test(plan));
         (inputs, fields)
+    }
+
+    /// The release scene with its IMU watched, silent after one level reading, and
+    /// a second device that answers late.
+    fn release_scene_watching_the_imu() -> (SafetyInputs, ProtectiveFieldStatus, Heartbeat) {
+        let (inputs, fields) = release_scene(|_, _, _| {});
+        let imu = Heartbeat::new();
+        let other = Heartbeat::new();
+        for (name, code, heartbeat) in [
+            ("imu", codes::IMU_COMM_LOSS, &imu),
+            ("indicator", codes::INDICATOR_COMM_LOSS, &other),
+        ] {
+            assert!(inputs.watch_device(WatchedDevice {
+                name: name.into(),
+                code,
+                heartbeat: heartbeat.clone(),
+                stale_ms: 1_000,
+                first_answer_ms: 60_000,
+                rail: PowerRail::Control,
+                first_report: None,
+            }));
+        }
+        imu.beat();
+        (inputs, fields, other)
+    }
+
+    #[test]
+    fn a_silent_imu_reads_no_tilt_and_the_brakes_are_not_released_on_its_last_reading() {
+        let (inputs, fields, other) = release_scene_watching_the_imu();
+        let mut watch = DeviceWatch::new();
+        let mut raw = ActiveAlarms::NONE;
+        watch.check(&inputs, 0, (None, fields), &mut raw);
+        assert!(
+            !inputs.brake_test_release_asked(),
+            "the other device has not answered"
+        );
+
+        other.beat();
+        let mut raw = ActiveAlarms::NONE;
+        watch.check(&inputs, 1_501, (None, fields), &mut raw);
+        assert!(raw.contains(codes::IMU_COMM_LOSS));
+        assert!(
+            !inputs.brake_test_release_asked(),
+            "not released on the IMU's last reading"
+        );
+    }
+
+    #[test]
+    fn an_imu_falling_silent_during_the_release_engages_the_brakes_again() {
+        let (inputs, fields, other) = release_scene_watching_the_imu();
+        other.beat();
+        let mut watch = DeviceWatch::new();
+        let mut raw = ActiveAlarms::NONE;
+        watch.check(&inputs, 0, (None, fields), &mut raw);
+        assert!(
+            inputs.brake_test_release_asked(),
+            "a current IMU lets it run"
+        );
+
+        other.beat();
+        let mut raw = ActiveAlarms::NONE;
+        watch.check(&inputs, 1_001, (None, fields), &mut raw);
+        assert!(raw.contains(codes::IMU_COMM_LOSS));
+        assert!(!inputs.brake_test_release_asked(), "engaged again at once");
     }
 
     /// The brakes report released, by their state and their switches.

@@ -1078,6 +1078,32 @@ fn a_robot_standing_inside_the_dock_is_refused_before_it_moves() {
     );
 }
 
+/// An entry node drawn with an arrival radius past the contact node does not make a
+/// robot standing on the contact node one outside the dock.
+#[test]
+fn an_entry_radius_reaching_the_contact_does_not_let_a_robot_start_inside() {
+    let [transfer, _, _] = seeded_bodies();
+    let dispatch = step(&port(transfer, true), TransferDirection::Receive, 0);
+    let mut dock = drawn_dock();
+    dock.out.arrival_m = Some(2.0);
+    let at = |x: f64| Pose {
+        x,
+        y: 0.0,
+        theta: 0.0,
+    };
+    assert_eq!(
+        PortWork::start(&dispatch, at(DOCK.0), &dock, &DockingModel::default(), 0)
+            .map(|work| work.is_some()),
+        Err(IN_THE_DOCK.to_owned()),
+    );
+    assert_eq!(
+        PortWork::start(&dispatch, at(0.15), &dock, &DockingModel::default(), 0)
+            .map(|work| work.is_some()),
+        Ok(true),
+        "at the entry node"
+    );
+}
+
 /// A differential robot drives a fixed-heading dock link only along its heading:
 /// drawn a couple of degrees off, the robot would steer across the line inside the
 /// dock and may miss the contact node. An omnidirectional robot slides along it.

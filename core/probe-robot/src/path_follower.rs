@@ -25,10 +25,10 @@ use crate::types::{Attitude, DriveProfile, KinematicsModel, Leg, VelocityCommand
 /// waypoint following layer.
 ///
 /// The robot may not stray from a leg: farther from it, or heading further off
-/// it, than [`LegTuning::deviation_m`] and [`LegTuning::deviation_rad`] allow, the
-/// path is dropped with [`LegFault::Deviated`]. That holds on every leg, except
-/// while the navigation strategy steers round an obstacle and back
-/// ([`PathFollower::set_avoiding`]).
+/// it, than its [`LegDeviation`] allows, the path is dropped with
+/// [`LegFault::Deviated`]. That holds on every leg, except while the navigation
+/// strategy steers round an obstacle and back ([`PathFollower::set_avoiding`]).
+/// Without limits the robot does not watch for it.
 ///
 /// Nothing here allocates once a path is set, so the control thread can run it.
 #[derive(Debug)]
@@ -105,15 +105,24 @@ pub struct LegTuning {
     /// With [`PathFollower::angular_gain`] `g` the approach is critically damped
     /// at `g / 4` and damped 0.7 at `g / 2`.
     pub line_gain: f64,
+    /// How far the robot may stray from a leg; `None` until the fleet sets them.
+    pub deviation: Option<LegDeviation>,
+}
+
+/// How far a robot may stray from the leg it drives before it has left it. The
+/// fleet sets them from the robot's model in the Solution, not the robot's own
+/// configuration. See ADR-088 and ADR-085.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LegDeviation {
     /// A robot farther than this from both the leg as drawn and the line it holds
     /// has left the leg (m). Wider than a node's arrival radius: a leg starts
     /// where the robot reached the last one.
-    pub deviation_m: f64,
+    pub line_m: f64,
     /// A robot aligned on a leg with an attitude rule that heads further off it
-    /// than this has left the leg (rad). Wider than [`Self::depart_rad`], which
+    /// than this has left the leg (rad). Wider than [`LegTuning::depart_rad`], which
     /// the steering toward the line may take. A leg without a rule sets no
     /// heading: the robot turns toward its end however it starts.
-    pub deviation_rad: f64,
+    pub heading_rad: f64,
 }
 
 impl LegTuning {
@@ -156,10 +165,7 @@ impl Default for LegTuning {
             stop_m: 0.002,
             arrive_offset_m: 0.005,
             line_gain: 1.0,
-            // TODO: take each model's limits from the fleet's robot settings once
-            // they are sent; these generous ones stand until then.
-            deviation_m: 0.5,
-            deviation_rad: 45.0_f64.to_radians(),
+            deviation: None,
         }
     }
 }
@@ -273,6 +279,17 @@ impl PathFollower {
         self.tuning = tuning;
     }
 
+    /// Sets how far the robot may stray from its legs, from the leg it drives on.
+    pub fn set_leg_deviation(&mut self, deviation: Option<LegDeviation>) {
+        self.tuning.deviation = deviation;
+    }
+
+    /// How far the robot may stray from its legs.
+    #[must_use]
+    pub fn leg_deviation(&self) -> Option<LegDeviation> {
+        self.tuning.deviation
+    }
+
     /// Whether the navigation strategy steers round an obstacle and back: the
     /// robot is off its legs by design, and is not taken to have strayed. Watching
     /// resumes once it is back.
@@ -318,6 +335,12 @@ impl PathFollower {
     #[must_use]
     pub fn current_waypoint(&self) -> Option<&Waypoint> {
         self.waypoints.get(self.current_index)
+    }
+
+    /// Which leg the robot drives, 0-based: the one to [`Self::current_waypoint`].
+    #[must_use]
+    pub fn leg_index(&self) -> usize {
+        self.current_index
     }
 
     /// Why the current leg cannot be driven, once the follower has found it.
@@ -579,11 +602,11 @@ impl PathFollower {
     }
 
     /// Whether a robot at `(x, y, theta)` has left the leg from `origin` to `wp`:
-    /// farther than [`LegTuning::deviation_m`] from both the leg as drawn and
+    /// farther than [`LegDeviation::line_m`] from both the leg as drawn and
     /// `line`, the line a leg with an attitude rule holds, or aligned on such a
-    /// leg and heading further off it than [`LegTuning::deviation_rad`]. A
+    /// leg and heading further off it than [`LegDeviation::heading_rad`]. A
     /// differential robot starts a fixed-heading leg off its line and closes on it
-    /// on the way, between the two.
+    /// on the way, between the two. Without limits it never has.
     fn strayed(
         &self,
         origin: (f64, f64),
@@ -593,13 +616,15 @@ impl PathFollower {
         y: f64,
         theta: f64,
     ) -> bool {
+        let Some(limit) = self.tuning.deviation else {
+            return false;
+        };
         let drawn = segment_distance(origin, (wp.x, wp.y), (x, y));
         let held = line.map_or(f64::INFINITY, |l| l.offset(x, y).abs());
         let off_heading = line.is_some_and(|l| {
-            self.aligned
-                && kinematics::delta_theta(theta, l.heading).abs() > self.tuning.deviation_rad
+            self.aligned && kinematics::delta_theta(theta, l.heading).abs() > limit.heading_rad
         });
-        drawn.min(held) > self.tuning.deviation_m || off_heading
+        drawn.min(held) > limit.line_m || off_heading
     }
 
     /// Whether a robot at `(x, y, theta)` stands at `line`'s end with its heading,

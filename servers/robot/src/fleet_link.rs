@@ -48,7 +48,8 @@ pub mod mqtt;
 use probe_device::PioMedium;
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure, TransferDirection};
 use probe_fleet_interface::handover::{
-    BundleNotice, ReclaimAction, RobotAnnounce, RobotSettings, SyncOrder, SyncScope,
+    BundleNotice, DeviationLimits, ReclaimAction, RobotAnnounce, RobotSettings, SyncOrder,
+    SyncScope,
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -119,6 +120,8 @@ pub enum RobotOrder {
     EmergencyStop,
     /// Hold still for traffic, or go on.
     Hold(bool),
+    /// Watch its legs with these limits, as the fleet set them from its model.
+    SetDeviation(DeviationLimits),
 }
 
 /// What a message from the fleet asks the robot to do now.
@@ -175,6 +178,11 @@ pub struct Job {
     pub dock: Option<Dock>,
     /// The node the path leaves by a link out of it, when it has one.
     pub leaves: Option<String>,
+    /// The fleet keeps the robot on the charger once its charge ends.
+    pub stays: bool,
+    /// The path starts on a dock's contact node: its first leg is the link out,
+    /// driven as an undocking is. See ADR-095.
+    pub undocks: bool,
 }
 
 /// The robot's answer to a dispatch.
@@ -414,7 +422,7 @@ impl Link {
         }
         if current.robot_settings && self.settings != init.robot_settings {
             self.settings.clone_from(&init.robot_settings);
-            orders.settings = Some(self.settings.clone().unwrap_or_default());
+            orders.set(self.settings.clone().unwrap_or_default());
         }
         Handover::Taken(orders)
     }
@@ -438,7 +446,7 @@ impl Link {
             SyncScope::RobotSettings { settings } => {
                 if self.settings.as_ref() != Some(&settings) {
                     self.settings = Some(settings.clone());
-                    orders.settings = Some(settings);
+                    orders.set(settings);
                 }
             }
         }
@@ -572,15 +580,16 @@ impl Link {
             hash: l.hash.clone(),
         });
         let route = self.stopping_short(layout.as_ref(), msg, equipment.as_ref())?;
-        let path = self
-            .layouts
-            .path(layout.as_ref(), route)
-            .map_err(|refusal| match refusal {
-                PathRefusal::LayoutMismatch
-                | PathRefusal::UnknownNode(_)
-                | PathRefusal::UnknownLink(..)
-                | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
-            })?;
+        let mut path =
+            self.layouts
+                .path(layout.as_ref(), route)
+                .map_err(|refusal| match refusal {
+                    PathRefusal::LayoutMismatch
+                    | PathRefusal::UnknownNode(_)
+                    | PathRefusal::UnknownLink(..)
+                    | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
+                })?;
+        let undocks = self.undocking(layout.as_ref(), route, &mut path)?;
         let dock = match &equipment {
             Some(step) => Some(self.dock(layout.as_ref(), step)?),
             None => None,
@@ -596,7 +605,36 @@ impl Link {
             equipment,
             dock,
             leaves: route.first().filter(|_| route.len() > 1).cloned(),
+            stays: msg.stay_docked && msg.task_type == "charge",
+            undocks,
         })
+    }
+
+    /// Whether a path along `route` leaves a dock: it starts on a contact node and
+    /// goes out by the dock's link to the entry node, as a robot the fleet kept on a
+    /// charger does. Its first leg is then driven as an undocking drives it, precise
+    /// and as the link's rule holds the robot, from where it stands; the robot's
+    /// stage of work for its safety fields is undocking until the entry node. See
+    /// ADR-095 and ADR-094.
+    fn undocking(
+        &self,
+        layout: Option<&BundleRef>,
+        route: &[String],
+        path: &mut Vec<Waypoint>,
+    ) -> Result<bool, String> {
+        let [contact, next, ..] = route else {
+            return Ok(false);
+        };
+        let Some(dock) = self.layouts.dock(layout, contact)? else {
+            return Ok(false);
+        };
+        let entry = self.layouts.node(layout, next);
+        if entry != Some(dock.entry) || path.len() < 2 {
+            return Ok(false);
+        }
+        path.remove(0);
+        path[0] = crate::port_work::ruled(&path[0]);
+        Ok(true)
     }
 
     /// The route of `msg` as the robot drives it: short of its last node when the
@@ -906,6 +944,27 @@ fn slot(layout: Option<&BundleRef>) -> pb::LayoutSlot {
             map: l.map.clone(),
             hash: l.hash.clone(),
         }),
+    }
+}
+
+impl Orders {
+    /// Takes the robot settings the fleet set, and orders the robot to hold what
+    /// they set. A field a model leaves unset orders nothing: the robot keeps its
+    /// own.
+    fn set(&mut self, settings: RobotSettings) {
+        if let Some(limits) = settings.deviation {
+            self.robot.push(RobotOrder::SetDeviation(limits));
+        }
+        self.settings = Some(settings);
+    }
+}
+
+/// The deviation limits the fleet sets, in the path follower's units: mm to m,
+/// mrad to rad.
+pub(crate) fn leg_deviation(limits: DeviationLimits) -> probe_robot::LegDeviation {
+    probe_robot::LegDeviation {
+        line_m: f64::from(limits.path_mm) / 1_000.0,
+        heading_rad: f64::from(limits.heading_mrad) / 1_000.0,
     }
 }
 

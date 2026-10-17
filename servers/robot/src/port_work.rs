@@ -489,6 +489,12 @@ impl PortWork {
         }
     }
 
+    /// Has a charge end on the charger, without the drive out. See
+    /// [`Executor::stay_on_the_charger`].
+    pub fn stay_on_the_charger(&mut self) {
+        self.executor.stay_on_the_charger();
+    }
+
     /// Who stopped the charge before the charger ended it, if anyone did.
     #[must_use]
     pub fn stopped(&self) -> Option<ChargeStop> {
@@ -1425,7 +1431,7 @@ fn at_contact(dock: &Dock, at: Pose, heading: f64, model: &DockingModel) -> bool
 /// slows and stops to the millimetre beside the equipment and its safety fields
 /// know the stage, and forward along the link where the link draws no rule, since a
 /// leg without one turns toward its end and this one ends in the dock.
-fn ruled(waypoint: &Waypoint) -> Waypoint {
+pub(crate) fn ruled(waypoint: &Waypoint) -> Waypoint {
     let attitude = match waypoint.leg.attitude {
         Attitude::Free => Attitude::Tangent { offset: 0.0 },
         drawn => drawn,
@@ -1440,8 +1446,20 @@ fn ruled(waypoint: &Waypoint) -> Waypoint {
 /// Whether `at` lies past the entry node of `dock`, toward its contact node, by
 /// more than the entry node's arrival radius: farther in than a drive to the entry
 /// node ends, where only a docking leaves a robot.
+///
+/// The entry node's radius counts only short of the contact node's: one drawn to
+/// reach it must not let a robot standing docked start work as if it stood outside.
+/// A dock whose two radii overlap leaves the entry node itself, the promotion gate
+/// refusing such a dock.
 fn inside(dock: &Dock, at: Pose) -> bool {
-    let reach = dock.out.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
+    let (x, y) = dock.entry;
+    let length = (dock.into.x - x).hypot(dock.into.y - y);
+    let contact = dock.into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
+    let reach = dock
+        .out
+        .arrival_m
+        .unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M)
+        .min((length - contact).max(0.0));
     along(dock, at).is_some_and(|(ahead, _)| ahead > reach)
 }
 
@@ -1515,6 +1533,9 @@ pub struct Robot<'a> {
     /// The robot's raised alarms and how this model grades them, for the alarms on
     /// which it ends a charge itself.
     pub alarms: Option<(&'a watch::Receiver<ActiveAlarms>, &'a AlarmTable)>,
+    /// The fleet keeps the robot on the charger once the charge ends: it does not
+    /// drive out. See [`Executor::stay_on_the_charger`].
+    pub stays: bool,
 }
 
 /// How a handshake ended.
@@ -1550,6 +1571,7 @@ impl<'a> Robot<'a> {
             stop: None,
             dock_marker: None,
             alarms: None,
+            stays: false,
         }
     }
 }
@@ -1768,6 +1790,9 @@ pub async fn run(
     let Some(mut work) = PortWork::start(step, at, dock, model, now_ms())? else {
         return Ok(None);
     };
+    if robot.stays {
+        work.stay_on_the_charger();
+    }
     // However the handshake ends, at its end or dropped with its task, no pause of
     // the equipment is left standing.
     let _unpause = Unpause(robot.control.clone());

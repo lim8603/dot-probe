@@ -5,6 +5,19 @@ fn planner(model: KinematicsModel) -> PathFollower {
     PathFollower::new(model, 1.5, 1.0)
 }
 
+/// Deviation limits as a fleet would set them.
+const WATCH: LegDeviation = LegDeviation {
+    line_m: 0.5,
+    heading_rad: std::f64::consts::FRAC_PI_4,
+};
+
+/// A differential planner watching for straying with [`WATCH`].
+fn watching() -> PathFollower {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_leg_deviation(Some(WATCH));
+    p
+}
+
 #[test]
 fn empty_planner_is_complete() {
     let p = planner(KinematicsModel::Differential);
@@ -701,9 +714,9 @@ fn a_differential_robot_turns_on_the_spot_before_it_drives_a_free_leg() {
 /// dropped. Inside the limit it drives on.
 #[test]
 fn a_robot_farther_off_a_leg_than_the_limit_has_strayed() {
-    let limit = LegTuning::default().deviation_m;
+    let limit = WATCH.line_m;
     let strayed = |aside: f64| {
-        let mut p = planner(KinematicsModel::Differential);
+        let mut p = watching();
         p.set_waypoints(vec![Waypoint::new(4.0, 0.0)]);
         p.advance_if_arrived(0.0, 0.0, 0.0);
         p.advance_if_arrived(2.0, aside, 0.0);
@@ -718,13 +731,13 @@ fn a_robot_farther_off_a_leg_than_the_limit_has_strayed() {
 /// limit has strayed; turning on the spot to align has not.
 #[test]
 fn a_robot_heading_further_off_a_ruled_leg_than_the_limit_has_strayed() {
-    let limit = LegTuning::default().deviation_rad;
+    let limit = WATCH.heading_rad;
     let ruled = Leg {
         attitude: Attitude::Tangent { offset: 0.0 },
         turn_at_start: true,
         precise: false,
     };
-    let mut p = planner(KinematicsModel::Differential);
+    let mut p = watching();
     p.set_waypoints(vec![Waypoint::new(4.0, 0.0).with_leg(ruled)]);
     p.advance_if_arrived(0.0, 0.0, FRAC_PI_2);
     assert_eq!(p.fault(), None, "turning to align");
@@ -746,19 +759,33 @@ fn a_robot_closing_on_a_fixed_headings_line_from_the_drawn_leg_has_not_strayed()
         turn_at_start: true,
         precise: false,
     };
-    assert!(10.0 * heading.sin() > LegTuning::default().deviation_m);
-    let mut p = planner(KinematicsModel::Differential);
+    assert!(10.0 * heading.sin() > WATCH.line_m);
+    let mut p = watching();
     p.set_waypoints(vec![Waypoint::new(10.0, 0.0).with_leg(leg)]);
     drive(&mut p, (0.0, 0.0, heading), 60.0);
     assert!(p.is_complete(), "{:?}", p.fault());
+}
+
+/// Without limits from the fleet the robot does not watch for straying; once they
+/// are set it does, from the leg it drives on.
+#[test]
+fn a_robot_watches_for_straying_once_its_limits_are_set() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(4.0, 0.0)]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    p.advance_if_arrived(1.0, 2.0, 0.0);
+    assert_eq!(p.fault(), None, "no limits");
+    p.set_leg_deviation(Some(WATCH));
+    p.advance_if_arrived(1.5, 2.0, 0.0);
+    assert_eq!(p.fault().map(|f| f.fault), Some(LegFault::Deviated));
 }
 
 /// While the navigation strategy steers round an obstacle the robot is off its leg
 /// by design; once it is back, watching resumes.
 #[test]
 fn a_robot_steering_round_an_obstacle_has_not_strayed() {
-    let aside = LegTuning::default().deviation_m + 0.3;
-    let mut p = planner(KinematicsModel::Differential);
+    let aside = WATCH.line_m + 0.3;
+    let mut p = watching();
     p.set_waypoints(vec![Waypoint::new(4.0, 0.0)]);
     p.advance_if_arrived(0.0, 0.0, 0.0);
     p.set_avoiding(true);

@@ -1242,6 +1242,56 @@ fn a_cancel_during_a_charge_stops_it_instead_of_being_refused() {
     link.end_handshake(job.run);
 }
 
+/// A charge the fleet keeps on the charger is taken to stay; one it does not, and
+/// work that is no charge, are not.
+#[test]
+fn a_charge_the_fleet_keeps_on_the_charger_is_taken_to_stay() {
+    let on = docked("f1");
+    for (stay, expected) in [(true, true), (false, false)] {
+        let mut link = ready(&on);
+        let mut request = charge(&task(1), &on.0);
+        request.stay_docked = stay;
+        let Dispatch::Take(job) = link.offer(&request) else {
+            panic!("a robot with a charge contactor takes a charge");
+        };
+        assert_eq!(job.stays, expected);
+    }
+    let mut link = ready(&on);
+    let mut pick = port_task(
+        &task(2),
+        TransferDirection::Receive,
+        Some(rf_protocol()),
+        &on.0,
+    );
+    pick.stay_docked = true;
+    let Dispatch::Take(job) = link.offer(&pick) else {
+        panic!("the pick is taken");
+    };
+    assert!(!job.stays, "only a charge stays");
+}
+
+/// A path from a dock's contact node leaves by the link out as an undocking does:
+/// from where the robot stands, precise; a path elsewhere is driven as drawn.
+#[test]
+fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
+    let on = docked("f1");
+    let mut link = ready(&on);
+    let Dispatch::Take(job) = link.offer(&navigate(&task(1), "m1", &["B", "A"], &on.0)) else {
+        panic!("the move off the contact is taken");
+    };
+    assert!(job.undocks);
+    assert_eq!(job.path.len(), 1, "from where the robot stands");
+    assert!(job.path[0].leg.precise);
+    assert_eq!(job.leaves.as_deref(), Some("B"));
+
+    let mut link = ready(&on);
+    let Dispatch::Take(job) = link.offer(&navigate(&task(2), "m2", &["A", "B"], &on.0)) else {
+        panic!("the move is taken");
+    };
+    assert!(!job.undocks, "into the dock is no undocking");
+    assert_eq!(job.path.len(), 2);
+}
+
 /// A task's kind and its step's way go together: a pick takes, a drop hands over,
 /// a charge moves nothing; and a robot without a charge contactor charges nowhere.
 #[test]
@@ -1662,6 +1712,16 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
     };
     let orders = taken(link.take_init(&handover));
     assert_eq!(orders.settings, Some(limits(500, 785)));
+    assert!(
+        orders
+            .robot
+            .contains(&RobotOrder::SetDeviation(DeviationLimits {
+                path_mm: 500,
+                heading_mrad: 785,
+            })),
+        "{:?}",
+        orders.robot
+    );
     assert_eq!(link.settings(), Some(&limits(500, 785)));
     assert_eq!(
         state(&link).robot_settings_hash,
@@ -1683,6 +1743,13 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
         .expect("applied");
     assert_eq!(orders.settings, Some(limits(300, 349)));
     assert_eq!(
+        orders.robot,
+        [RobotOrder::SetDeviation(DeviationLimits {
+            path_mm: 300,
+            heading_mrad: 349,
+        })]
+    );
+    assert_eq!(
         state(&link).robot_settings_hash,
         Some(limits(300, 349).hash())
     );
@@ -1693,17 +1760,26 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
     );
     assert_eq!(link.settings(), Some(&limits(300, 349)));
 
-    let orders = link
-        .take_sync(&settings_sync(&RobotSettings::default(), 4))
-        .expect("applied");
-    assert_eq!(
-        orders.settings,
-        Some(RobotSettings::default()),
-        "the fleet sets nothing now"
+    let unset = RobotSettings { deviation: None };
+    let orders = link.take_sync(&settings_sync(&unset, 4)).expect("applied");
+    assert_eq!(orders.settings, Some(unset));
+    assert!(
+        orders.robot.is_empty(),
+        "a model that sets none leaves the robot's own"
     );
     assert_eq!(
         state(&link).robot_settings_hash,
         Some(String::new()),
         "reported as one handed none"
     );
+}
+
+#[test]
+fn the_fleets_deviation_limits_reach_the_path_follower_in_its_units() {
+    let deviation = super::leg_deviation(probe_fleet_interface::handover::DeviationLimits {
+        path_mm: 150,
+        heading_mrad: 87,
+    });
+    assert!((deviation.line_m - 0.15).abs() < 1e-12);
+    assert!((deviation.heading_rad - 0.087).abs() < 1e-12);
 }

@@ -98,6 +98,9 @@ pub enum ControlCommand {
     SetGoal { goal: Pose },
     /// Cancel navigation goal.
     CancelGoal,
+    /// How far the robot may stray from its legs, as the fleet set it from the
+    /// robot's model. See ADR-088.
+    SetLegDeviation(probe_robot::LegDeviation),
 }
 
 // ── Queues ─────────────────────────────────────────────────────────────
@@ -713,7 +716,7 @@ fn control_loop(
             // 6. Publish the latest motion, raised alarms and duty
             let localized = (pose.found() || pose_timeout_ms.is_none()) && !verdict.lost;
             let battery = safety_inputs.battery_status().preferred_soc;
-            publish_state(&mut ends, &runtime, localized, battery);
+            publish_state(&mut ends, &runtime, &safety_inputs, (localized, battery));
 
             // 7. Read latest algorithm outputs (not consumed yet)
             let _nav = nav_rx.latest();
@@ -848,7 +851,17 @@ fn tally_tick(
 }
 
 /// Publishes the robot's motion, raised alarms and duty after a tick.
-fn publish_state(ends: &mut LoopEnds, runtime: &RobotRuntime, localized: bool, battery: f32) {
+/// Publishes the runtime's latest motion, alarms and duty. The alarms also go to
+/// `safety`'s raised-since set: the latest-value channel keeps only the last, and an
+/// alarm the control loop raised for one tick, such as a pose dropping in quality,
+/// is still reported to the fleet once.
+fn publish_state(
+    ends: &mut LoopEnds,
+    runtime: &RobotRuntime,
+    safety: &crate::safety_thread::SafetyInputs,
+    (localized, battery): (bool, f32),
+) {
+    safety.note_raised(runtime.active_alarms());
     ends.motion.send_latest(MotionSample {
         pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
         speed: runtime.current_velocity().speed(),
@@ -946,6 +959,9 @@ fn handle_command(
         }
         ControlCommand::CancelGoal => {
             let _ = nav_goal_tx.push(NavGoalCommand::Cancel);
+        }
+        ControlCommand::SetLegDeviation(deviation) => {
+            runtime.set_leg_deviation(Some(deviation));
         }
     }
 }
@@ -1218,6 +1234,50 @@ mod tests {
         );
         assert!(inputs.is_estop_requested());
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+    }
+
+    /// An alarm the control loop raises for one tick and drops is still in the
+    /// raised-since set the fleet's next frame takes, once.
+    #[test]
+    fn an_alarm_the_control_loop_raised_for_a_tick_is_reported_once() {
+        use probe_robot::alarm::codes::LOCALIZATION_DEGRADED;
+        let (safety, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let (_link, mut ends) = control_link();
+        let mut rt = RobotRuntime::new(test_config().robot_config);
+        for up in [true, false] {
+            let mut alarms = ActiveAlarms::NONE;
+            alarms.set(LOCALIZATION_DEGRADED, up);
+            rt.tick_into(20, MotionEnvelope::FULL_STOP, &alarms, |_| {});
+            publish_state(&mut ends, &rt, &safety, (true, 0.8));
+        }
+        assert!(safety.take_raised_since().contains(LOCALIZATION_DEGRADED));
+        assert!(
+            !safety.take_raised_since().contains(LOCALIZATION_DEGRADED),
+            "once"
+        );
+    }
+
+    #[test]
+    fn the_fleets_deviation_limits_reach_the_runtime() {
+        let mut rt = RobotRuntime::new(test_config().robot_config);
+        assert_eq!(rt.leg_deviation(), None, "none until the fleet sets them");
+        let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let (mut goals, _goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut retire, _retired_reader) = rtrb::RingBuffer::new(8);
+        let mut clears = inputs.estop_clears();
+        let limits = probe_robot::LegDeviation {
+            line_m: 0.2,
+            heading_rad: 0.3,
+        };
+        handle_command(
+            &mut rt,
+            ControlCommand::SetLegDeviation(limits),
+            &mut goals,
+            &mut retire,
+            &inputs,
+            &mut clears,
+        );
+        assert_eq!(rt.leg_deviation(), Some(limits));
     }
 
     fn test_config() -> ControlThreadConfig {

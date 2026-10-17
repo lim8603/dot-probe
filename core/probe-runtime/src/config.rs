@@ -819,10 +819,8 @@ impl ModelConfig {
                 defaults.line_gain,
                 "line_gain must be a positive number",
             )?,
-            // The model's limits are entered with the robot model in the Solution,
-            // not here.
-            deviation_m: defaults.deviation_m,
-            deviation_rad: defaults.deviation_rad,
+            // The fleet sets them from the robot model in the Solution.
+            deviation: None,
         };
         if tuning.align_rad > tuning.depart_rad {
             return Err(ConfigError::PreciseDrive(
