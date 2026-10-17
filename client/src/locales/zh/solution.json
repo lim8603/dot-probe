@@ -506,6 +506,8 @@
       "turningRadius": "转弯半径",
       "batteryCycle": "电池周期",
       "batteryCycleValue": "运行 {{runtime}} 分 · 充电 {{charge}} 分",
+      "deviation": "行驶偏离阈值",
+      "deviationValue": "离线 {{distance}} mm · 航向 {{heading}}°",
       "drive": "驱动方式",
       "slots": "载货位",
       "noSlots": "无载货位 — 该型号不承载物料",
@@ -540,12 +542,15 @@
       "turningRadiusMm": "转弯半径 (mm)",
       "runtimeMin": "满电运行时间 (分)",
       "chargeTimeMin": "充电时间 (分)",
+      "pathDeviationMm": "路径偏离距离 (mm)",
+      "headingDeviationDeg": "航向误差 (°)",
       "slots": "载货位"
     },
     "validation": {
       "required": "此项为必填项",
       "positive": "请输入大于 0 的整数",
       "nonNegative": "请输入 0 以上的数",
+      "headingRange": "请输入 1 – 180 之间的整数",
       "json": "必须为 JSON 对象格式"
     },
     "instances": {
@@ -1227,6 +1232,7 @@
       "chargers_enough": "充电器数量",
       "payload_handling_covered": "载荷搬运方式覆盖",
       "battery_swap_enough": "备用电池数",
+      "deviation_limits_set": "偏离阈值已填写",
       "live_fleet": "实机调度",
       "route_connected": "路径图连通",
       "links_unique": "每对节点一条链路",
@@ -1279,6 +1285,9 @@
       },
       "battery_swap_enough": {
         "pass": "换电站的备用电池足以覆盖机器人的电池周期"
+      },
+      "deviation_limits_set": {
+        "pass": "每个行驶的机器人型号都已填写路径偏离距离和航向误差"
       },
       "live_fleet": {
         "pass": "所选调度成为该背景的实机调度"

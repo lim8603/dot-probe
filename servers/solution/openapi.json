@@ -3362,6 +3362,14 @@
             ],
             "description": "Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds."
           },
+          "heading_deviation_deg": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Largest heading error on a leg that holds a heading, degrees (1 to 180).\n`None` = not entered."
+          },
           "height_mm": {
             "type": [
               "integer",
@@ -3417,6 +3425,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "path_deviation_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Farthest a driving robot may be from its leg's line before it stops with\n`PATH_DEVIATION`, mm. The fleet hands it to every robot of the model; the\npromotion gate's `deviation_limits_set` refuses a driving model without\nit. `None` = not entered."
           },
           "payload_slots": {
             "type": "object",
@@ -6018,6 +6034,14 @@
             ],
             "description": "Drive type; must belong to the kind's family. Omitted, `null` or blank = not\ndeclared."
           },
+          "heading_deviation_deg": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Degrees, 1 to 180."
+          },
           "height_mm": {
             "type": [
               "integer",
@@ -6057,6 +6081,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "path_deviation_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "mm, positive."
           },
           "payload_slots": {
             "type": "object",

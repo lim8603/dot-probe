@@ -64,6 +64,7 @@ pub const ROBOTS_FIT_NODES: &str = "robots_fit_nodes";
 pub const CHARGERS_ENOUGH: &str = "chargers_enough";
 pub const PAYLOAD_HANDLING_COVERED: &str = "payload_handling_covered";
 pub const BATTERY_SWAP_ENOUGH: &str = "battery_swap_enough";
+pub const DEVIATION_LIMITS_SET: &str = "deviation_limits_set";
 pub const LIVE_FLEET: &str = "live_fleet";
 pub const ROUTE_CONNECTED: &str = "route_connected";
 pub const LINKS_UNIQUE: &str = "links_unique";
@@ -119,6 +120,11 @@ pub const CATALOG: &[CheckSpec] = &[
         BATTERY_SWAP_ENOUGH,
         GateGroup::Composition,
         GateSeverity::Advisory,
+    ),
+    spec_of(
+        DEVIATION_LIMITS_SET,
+        GateGroup::Composition,
+        GateSeverity::Blocking,
     ),
     spec_of(LIVE_FLEET, GateGroup::Composition, GateSeverity::Blocking),
     spec_of(

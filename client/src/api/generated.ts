@@ -1714,6 +1714,12 @@ export interface components {
             drive?: string | null;
             /**
              * Format: int32
+             * @description Largest heading error on a leg that holds a heading, degrees (1 to 180).
+             *     `None` = not entered.
+             */
+            heading_deviation_deg?: number | null;
+            /**
+             * Format: int32
              * @description Height of the physical envelope, mm.
              */
             height_mm?: number | null;
@@ -1745,6 +1751,14 @@ export interface components {
             /** @description Carries more than one payload at a time; off = at most one slot. */
             multi_load: boolean;
             name: string;
+            /**
+             * Format: int32
+             * @description Farthest a driving robot may be from its leg's line before it stops with
+             *     `PATH_DEVIATION`, mm. The fleet hands it to every robot of the model; the
+             *     promotion gate's `deviation_limits_set` refuses a driving model without
+             *     it. `None` = not entered.
+             */
+            path_deviation_mm?: number | null;
             /** @description What the robot carries: a `CellArray` of payload slots. See ADR-066. */
             payload_slots: Record<string, never>;
             /**
@@ -3024,6 +3038,11 @@ export interface components {
              *     declared.
              */
             drive?: string | null;
+            /**
+             * Format: int32
+             * @description Degrees, 1 to 180.
+             */
+            heading_deviation_deg?: number | null;
             /** Format: int32 */
             height_mm?: number | null;
             kinematics_model?: string | null;
@@ -3035,6 +3054,11 @@ export interface components {
             /** @description Off (default) = the slot array holds at most one cell. */
             multi_load?: boolean;
             name: string;
+            /**
+             * Format: int32
+             * @description mm, positive.
+             */
+            path_deviation_mm?: number | null;
             /** @description `CellArray`; omitted = no slots. */
             payload_slots?: Record<string, never>;
             /** Format: int32 */

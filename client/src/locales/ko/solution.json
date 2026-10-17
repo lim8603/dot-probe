@@ -506,6 +506,8 @@
       "turningRadius": "회전 반경",
       "batteryCycle": "배터리 주기",
       "batteryCycleValue": "가동 {{runtime}}분 · 충전 {{charge}}분",
+      "deviation": "주행 이탈 문턱",
+      "deviationValue": "선까지 {{distance}} mm · 헤딩 {{heading}}°",
       "drive": "구동 방식",
       "slots": "적재 자리",
       "noSlots": "적재 자리 없음 — 운반물을 싣지 않는 모델입니다",
@@ -540,12 +542,15 @@
       "turningRadiusMm": "회전 반경 (mm)",
       "runtimeMin": "만충 가동 시간 (분)",
       "chargeTimeMin": "충전 시간 (분)",
+      "pathDeviationMm": "경로 이탈 거리 (mm)",
+      "headingDeviationDeg": "헤딩 오차 (°)",
       "slots": "적재 자리"
     },
     "validation": {
       "required": "필수 항목입니다",
       "positive": "0보다 큰 정수를 입력하세요",
       "nonNegative": "0 이상의 수를 입력하세요",
+      "headingRange": "1 – 180 사이의 정수를 입력하세요",
       "json": "JSON 객체 형식이어야 합니다"
     },
     "instances": {
@@ -1227,6 +1232,7 @@
       "chargers_enough": "충전기 수",
       "payload_handling_covered": "운반물 적재 방식 커버",
       "battery_swap_enough": "예비 배터리 수",
+      "deviation_limits_set": "이탈 문턱 입력",
       "live_fleet": "라이브 관제",
       "route_connected": "경로 그래프 연결",
       "links_unique": "노드쌍당 링크 하나",
@@ -1279,6 +1285,9 @@
       },
       "battery_swap_enough": {
         "pass": "교체장치의 예비 배터리가 로봇 주기에 충분합니다"
+      },
+      "deviation_limits_set": {
+        "pass": "주행하는 로봇 모델마다 경로 이탈 거리와 헤딩 오차가 있습니다"
       },
       "live_fleet": {
         "pass": "고른 관제가 이 배경의 라이브 관제가 됩니다"

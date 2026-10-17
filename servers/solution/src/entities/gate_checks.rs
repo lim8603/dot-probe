@@ -66,6 +66,10 @@ pub(crate) struct AssignedModel {
     pub runtime_min: Option<i32>,
     /// Minutes to fill an empty battery; `None` = not entered.
     pub charge_time_min: Option<i32>,
+    /// Path deviation limit, mm; `None` = not entered.
+    pub path_deviation_mm: Option<i32>,
+    /// Heading deviation limit, degrees; `None` = not entered.
+    pub heading_deviation_deg: Option<i32>,
     /// Whether an assigned unit of this model declares
     /// `payload_presence_detection` — its own override, else the model's list,
     /// as the fleet reads it.
@@ -94,6 +98,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
         robots_assigned(robots),
         payload_handling_covered(inputs.payloads, inputs.payloads_missing, inputs.models),
         job_templates_have_steps(inputs.skeletons),
+        deviation_limits_set(inputs.models),
     ];
     match inputs.overlay.and_then(Value::as_object) {
         None => {
@@ -198,6 +203,43 @@ fn chargers_enough(robots: usize, chargers: usize, ratio: f64) -> CheckResult {
         )
     } else {
         CheckResult::passed(cat::CHARGERS_ENOUGH)
+    }
+}
+
+/// Every assigned model that drives must say how far its robots may stray from
+/// a leg before they stop: the robot has nothing to watch its drive against
+/// otherwise. Fixed kinds (arms) do not drive and are not asked.
+fn deviation_limits_set(models: &[AssignedModel]) -> CheckResult {
+    let driving: Vec<&AssignedModel> = models
+        .iter()
+        .filter(|m| {
+            m.units > 0
+                && super::robot_models::family_of(&m.kind)
+                    != super::robot_models::RobotFamily::Fixed
+        })
+        .collect();
+    if driving.is_empty() {
+        return CheckResult::skipped(
+            cat::DEVIATION_LIMITS_SET,
+            "주행하는 로봇 모델이 배정되지 않았습니다",
+        );
+    }
+    let missing: Vec<String> = driving
+        .iter()
+        .filter(|m| m.path_deviation_mm.is_none() || m.heading_deviation_deg.is_none())
+        .map(|m| format!("「{}」", m.name))
+        .collect();
+    if missing.is_empty() {
+        CheckResult::passed(cat::DEVIATION_LIMITS_SET)
+    } else {
+        CheckResult::failed(
+            cat::DEVIATION_LIMITS_SET,
+            format!(
+                "이탈 문턱이 없는 로봇 모델 {}개: {} — 로봇 모델 기준정보에 경로 이탈 거리와 헤딩 오차를 입력하세요",
+                missing.len(),
+                summarise(&missing)
+            ),
+        )
     }
 }
 
@@ -1250,7 +1292,8 @@ mod tests {
         }
     }
 
-    /// One unit of `kind` with `slots` cells and a 480 / 120 minute battery cycle.
+    /// One unit of `kind` with `slots` cells, a 480 / 120 minute battery cycle
+    /// and 500 mm / 45° deviation limits.
     fn model(kind: &str, slots: usize) -> AssignedModel {
         AssignedModel {
             name: kind.to_owned(),
@@ -1259,6 +1302,8 @@ mod tests {
             units: 1,
             runtime_min: Some(480),
             charge_time_min: Some(120),
+            path_deviation_mm: Some(500),
+            heading_deviation_deg: Some(45),
             senses_payload: false,
         }
     }
@@ -1273,6 +1318,8 @@ mod tests {
             units,
             runtime_min: Some(runtime),
             charge_time_min: Some(charge),
+            path_deviation_mm: Some(500),
+            heading_deviation_deg: Some(45),
             senses_payload: false,
         }
     }
@@ -1348,6 +1395,67 @@ mod tests {
         let no_spares = run_swap(&[cycle(1, 480, 120)], &[station(None)]);
         assert_eq!(no_spares.status, CheckStatus::Skipped);
         assert!(no_spares.detail.as_deref().unwrap().contains("「swapper」"));
+    }
+
+    fn run_deviation(models: &[AssignedModel]) -> CheckResult {
+        evaluate(&Inputs {
+            assignments: &roster(1),
+            overlay: None,
+            charger_count: 1,
+            charger_ratio: 0.3,
+            skeletons: &[],
+            payloads: &[],
+            payloads_missing: 0,
+            models,
+            swap_stations: &[],
+            labels_name_ports: true,
+        })
+        .into_iter()
+        .find(|c| c.key == cat::DEVIATION_LIMITS_SET)
+        .expect("deviation check")
+    }
+
+    /// A driving model without either limit blocks and is named; an arm is not
+    /// asked, nor is a model with no unit assigned. The check needs no layout.
+    #[test]
+    fn a_driving_model_without_deviation_limits_blocks() {
+        assert_eq!(
+            run_deviation(&[model("amr", 0)]).status,
+            CheckStatus::Passed
+        );
+        for missing in [
+            AssignedModel {
+                path_deviation_mm: None,
+                ..model("amr", 0)
+            },
+            AssignedModel {
+                heading_deviation_deg: None,
+                ..model("forklift", 1)
+            },
+        ] {
+            let name = missing.name.clone();
+            let failed = run_deviation(&[model("agv", 0), missing]);
+            assert_eq!(failed.status, CheckStatus::Failed);
+            let detail = failed.detail.as_deref().unwrap();
+            assert!(detail.contains(&format!("「{name}」")), "{detail}");
+            assert!(!detail.contains("「agv」"), "{detail}");
+        }
+        let arm = AssignedModel {
+            path_deviation_mm: None,
+            heading_deviation_deg: None,
+            ..model("manipulator", 0)
+        };
+        assert_eq!(run_deviation(&[arm]).status, CheckStatus::Skipped);
+        let unassigned = AssignedModel {
+            units: 0,
+            path_deviation_mm: None,
+            ..model("amr", 0)
+        };
+        assert_eq!(run_deviation(&[unassigned]).status, CheckStatus::Skipped);
+        assert_eq!(
+            cat::spec(cat::DEVIATION_LIMITS_SET).unwrap().severity,
+            cat::GateSeverity::Blocking
+        );
     }
 
     fn run_handling(payloads: &[DeclaredPayload], models: &[AssignedModel]) -> CheckResult {

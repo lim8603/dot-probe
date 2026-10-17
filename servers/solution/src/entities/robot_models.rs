@@ -169,6 +169,14 @@ pub struct RobotModel {
     pub runtime_min: Option<i32>,
     /// Minutes to charge an empty battery full. `None` = not entered.
     pub charge_time_min: Option<i32>,
+    /// Farthest a driving robot may be from its leg's line before it stops with
+    /// `PATH_DEVIATION`, mm. The fleet hands it to every robot of the model; the
+    /// promotion gate's `deviation_limits_set` refuses a driving model without
+    /// it. `None` = not entered.
+    pub path_deviation_mm: Option<i32>,
+    /// Largest heading error on a leg that holds a heading, degrees (1 to 180).
+    /// `None` = not entered.
+    pub heading_deviation_deg: Option<i32>,
     /// One of [`ROBOT_KINDS`].
     pub robot_kind: String,
     /// Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds.
@@ -231,6 +239,12 @@ pub struct UpsertRobotModel {
     pub runtime_min: Option<i32>,
     #[serde(default)]
     pub charge_time_min: Option<i32>,
+    /// mm, positive.
+    #[serde(default)]
+    pub path_deviation_mm: Option<i32>,
+    /// Degrees, 1 to 180.
+    #[serde(default)]
+    pub heading_deviation_deg: Option<i32>,
     /// Defaults to `amr`, the most common kind.
     #[serde(default = "default_kind")]
     pub robot_kind: String,
@@ -290,10 +304,19 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
         ("turning_radius_mm", body.turning_radius_mm),
         ("runtime_min", body.runtime_min),
         ("charge_time_min", body.charge_time_min),
+        ("path_deviation_mm", body.path_deviation_mm),
     ] {
         if value.is_some_and(|v| v <= 0) {
             return Err(ApiError::Validation(format!("{name} must be positive")));
         }
+    }
+    if body
+        .heading_deviation_deg
+        .is_some_and(|deg| !(1..=180).contains(&deg))
+    {
+        return Err(ApiError::Validation(
+            "heading_deviation_deg must be from 1 to 180".to_owned(),
+        ));
     }
     if body
         .max_payload_kg
@@ -413,9 +436,10 @@ async fn create(
             (name, manufacturer_id, robot_type, capabilities, capability_params,
              kinematics_model, localization_strategy, width_mm, depth_mm, height_mm,
              max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm,
-             drive, multi_load, serial_prefix, turning_radius_mm, runtime_min, charge_time_min)
+             drive, multi_load, serial_prefix, turning_radius_mm, runtime_min, charge_time_min,
+             path_deviation_mm, heading_deviation_deg)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-                 $20, $21, $22)
+                 $20, $21, $22, $23, $24)
          RETURNING id",
     )
     .bind(&body.name)
@@ -440,6 +464,8 @@ async fn create(
     .bind(body.turning_radius_mm)
     .bind(body.runtime_min)
     .bind(body.charge_time_min)
+    .bind(body.path_deviation_mm)
+    .bind(body.heading_deviation_deg)
     .fetch_one(&state.pool)
     .await?;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -463,6 +489,7 @@ async fn update(
             battery = $14, comm = $15, robot_kind = $16, payload_slots = $17,
             reach_mm = $18, drive = $19, multi_load = $20, serial_prefix = $21,
             turning_radius_mm = $22, runtime_min = $23, charge_time_min = $24,
+            path_deviation_mm = $25, heading_deviation_deg = $26,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING id",
@@ -491,6 +518,8 @@ async fn update(
     .bind(body.turning_radius_mm)
     .bind(body.runtime_min)
     .bind(body.charge_time_min)
+    .bind(body.path_deviation_mm)
+    .bind(body.heading_deviation_deg)
     .fetch_optional(&state.pool)
     .await?;
     if updated.is_none() {

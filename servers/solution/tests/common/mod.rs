@@ -704,10 +704,12 @@ pub async fn seed_sw_instance(pool: &PgPool, label: &str) -> Uuid {
 /// One robot model with one instance, in the `robot_assignments` shape a
 /// solution takes. The gate refuses an empty roster (`robots_assigned`), so every
 /// suite that promotes needs one, plus one node to stand it on
-/// ([`promotable_overlay`]).
+/// ([`promotable_overlay`]). The model carries deviation limits, which the gate
+/// refuses a driving model without (`deviation_limits_set`).
 pub async fn seed_roster(pool: &PgPool) -> Value {
     let model_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
+        "INSERT INTO robot_models (name, robot_type, path_deviation_mm, heading_deviation_deg)
+         VALUES ($1, 'amr', 500, 45) RETURNING id",
     )
     .bind(name("gate-model"))
     .fetch_one(pool)

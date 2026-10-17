@@ -2101,7 +2101,8 @@ async fn field_checks(
 }
 
 /// `(id, name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind,
-/// payload_slots, runtime_min, charge_time_min)` of one robot model.
+/// payload_slots, runtime_min, charge_time_min, path_deviation_mm,
+/// heading_deviation_deg)` of one robot model.
 type EnvelopeRow = (
     Uuid,
     String,
@@ -2111,6 +2112,8 @@ type EnvelopeRow = (
     Option<i32>,
     String,
     Value,
+    Option<i32>,
+    Option<i32>,
     Option<i32>,
     Option<i32>,
 );
@@ -2194,7 +2197,7 @@ async fn assigned_envelopes(
     }
     let rows: Vec<EnvelopeRow> = sqlx::query_as(
         "SELECT id, name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind, payload_slots,
-                runtime_min, charge_time_min
+                runtime_min, charge_time_min, path_deviation_mm, heading_deviation_deg
          FROM robot_models WHERE id = ANY($1) ORDER BY name",
     )
     .bind(&ids)
@@ -2225,7 +2228,8 @@ async fn assigned_envelopes(
     let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
     let mut envelopes = Vec::with_capacity(rows.len());
     let mut models = Vec::with_capacity(rows.len());
-    for (id, name, width, depth, drive, radius, kind, slots, runtime, charge) in rows {
+    for (id, name, width, depth, drive, radius, kind, slots, runtime, charge, line, heading) in rows
+    {
         // A stored slot array always deserializes (the write validated it);
         // a row older than the column reads as no slots.
         let slots: probe_world::CellArray = serde_json::from_value(slots).unwrap_or_default();
@@ -2246,6 +2250,8 @@ async fn assigned_envelopes(
             units: units.get(&id).copied().unwrap_or(0),
             runtime_min: runtime,
             charge_time_min: charge,
+            path_deviation_mm: line,
+            heading_deviation_deg: heading,
             senses_payload: sensing.contains(&id),
         });
     }

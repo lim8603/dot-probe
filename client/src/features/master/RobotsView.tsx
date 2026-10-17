@@ -82,6 +82,12 @@ interface ModelFormValues {
   /** Runtime on a full charge and charge time (minutes); inputs to the promotion gate `battery_swap_enough`. */
   runtime_min: string;
   charge_time_min: string;
+  /**
+   * Path deviation limits (mm, degrees) the fleet hands to every robot of the model; driving kinds only.
+   * The promotion gate `deviation_limits_set` refuses a driving model without them.
+   */
+  path_deviation_mm: string;
+  heading_deviation_deg: string;
   comm: string;
   /** Serial prefix for this model; empty falls back to the global setting. */
   serial_prefix: string;
@@ -106,6 +112,8 @@ const EMPTY_FORM: ModelFormValues = {
   battery: '',
   runtime_min: '',
   charge_time_min: '',
+  path_deviation_mm: '',
+  heading_deviation_deg: '',
   comm: '',
   serial_prefix: '',
   payload_slots: EMPTY_CELL_ARRAY,
@@ -177,6 +185,11 @@ export default function RobotsView() {
         turning_radius_mm: positiveInt,
         runtime_min: positiveInt,
         charge_time_min: positiveInt,
+        path_deviation_mm: positiveInt,
+        heading_deviation_deg: positiveInt.refine(
+          (v) => v === '' || Number(v) <= 180,
+          t('robots.validation.headingRange'),
+        ),
         max_payload_kg: z
           .string()
           .trim()
@@ -253,6 +266,8 @@ export default function RobotsView() {
         battery: data?.battery ?? '',
         runtime_min: str(data?.runtime_min),
         charge_time_min: str(data?.charge_time_min),
+        path_deviation_mm: str(data?.path_deviation_mm),
+        heading_deviation_deg: str(data?.heading_deviation_deg),
         comm: data?.comm ?? '',
         serial_prefix: data?.serial_prefix ?? '',
         payload_slots: parseCellArray(data?.payload_slots),
@@ -345,6 +360,9 @@ export default function RobotsView() {
       battery: values.battery.trim() || null,
       runtime_min: optionalInt(values.runtime_min),
       charge_time_min: optionalInt(values.charge_time_min),
+      // A fixed robot does not drive; switching to a fixed kind drops the limits.
+      path_deviation_mm: fixed ? null : optionalInt(values.path_deviation_mm),
+      heading_deviation_deg: fixed ? null : optionalInt(values.heading_deviation_deg),
       comm: values.comm.trim() || null,
       serial_prefix: values.serial_prefix.trim() || null,
       // Multi-load off means one slot, sent as a 1x1x1 cell array.
@@ -640,6 +658,36 @@ export default function RobotsView() {
             )}
           />
         </Box>
+        {!isFixedKind(kindInForm) && (
+          <Box sx={{ display: 'flex', gap: 1.5 }}>
+            <Controller
+              name="path_deviation_mm"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <TextField
+                  {...field}
+                  {...withUnit(t('robots.form.pathDeviationMm'), { htmlInput: { inputMode: 'numeric' } })}
+                  fullWidth
+                  error={!!fieldState.error}
+                  helperText={fieldState.error?.message}
+                />
+              )}
+            />
+            <Controller
+              name="heading_deviation_deg"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <TextField
+                  {...field}
+                  {...withUnit(t('robots.form.headingDeviationDeg'), { htmlInput: { inputMode: 'numeric' } })}
+                  fullWidth
+                  error={!!fieldState.error}
+                  helperText={fieldState.error?.message}
+                />
+              )}
+            />
+          </Box>
+        )}
         <Controller
           name="serial_prefix"
           control={form.control}
@@ -799,6 +847,20 @@ export default function RobotsView() {
                           charge: selectedModel.charge_time_min ?? '–',
                         }),
                 },
+                ...(isFixedKind(robotKindOf(selectedModel.robot_kind))
+                  ? []
+                  : [
+                      {
+                        label: t('robots.detail.deviation'),
+                        value:
+                          selectedModel.path_deviation_mm == null && selectedModel.heading_deviation_deg == null
+                            ? null
+                            : t('robots.detail.deviationValue', {
+                                distance: selectedModel.path_deviation_mm ?? '–',
+                                heading: selectedModel.heading_deviation_deg ?? '–',
+                              }),
+                      },
+                    ]),
                 { label: t('robots.detail.comm'), value: selectedModel.comm },
                 {
                   // Prefix: model, then global setting. When empty, say that the global value applies.

@@ -65,6 +65,27 @@ async function ensure(
   return created.id;
 }
 
+/**
+ * Gives a seed robot model made before it had deviation limits its limits, so a database
+ * seeded earlier still promotes. The update replaces the whole row, so the rest goes back as it was.
+ */
+async function ensureDeviationLimits(
+  api: Awaited<ReturnType<typeof playwrightRequest.newContext>>,
+  token: string,
+  modelId: string,
+) {
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const res = await api.get(`/api/v1/robot-models/${modelId}`, auth);
+  expect(res.ok(), `read seed robot model (${res.status()})`).toBeTruthy();
+  const model = (await res.json()) as Record<string, unknown>;
+  if (model.path_deviation_mm != null && model.heading_deviation_deg != null) return;
+  const put = await api.put(`/api/v1/robot-models/${modelId}`, {
+    ...auth,
+    data: { ...model, path_deviation_mm: 500, heading_deviation_deg: 45 },
+  });
+  expect(put.ok(), `give the seed robot model deviation limits (${put.status()}): ${await put.text()}`).toBeTruthy();
+}
+
 setup('fixed demo seed gives every master view something to show', async () => {
   const api = await playwrightRequest.newContext({ baseURL: 'http://localhost:5173' });
   const token = await apiToken(api);
@@ -98,7 +119,11 @@ setup('fixed demo seed gives every master view something to show', async () => {
     // Battery cycle, which `battery_swap_enough` estimates from once a swap station is placed. The demo charges instead.
     runtime_min: 480,
     charge_time_min: 120,
+    // Path deviation limits, without which `deviation_limits_set` refuses to promote a driving model.
+    path_deviation_mm: 500,
+    heading_deviation_deg: 45,
   });
+  await ensureDeviationLimits(api, token, modelId);
   await ensure(api, token, 'robot-instances', 'serial_number', SEED.robotSerial, {
     model_id: modelId,
     serial_number: SEED.robotSerial,

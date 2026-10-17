@@ -206,13 +206,23 @@ $model = Ensure "/robot-models" "name" "$name-amr" @{
     depth_mm     = 900
     drive        = "differential"
     payload_slots = @{ rows = 1; cols = 1; levels = 1; cells = @(@{ id = "A1"; row = 0; col = 0; level = 0 }) }
+    # The promotion gate refuses a driving model without deviation limits.
+    path_deviation_mm     = 500
+    heading_deviation_deg = 45
 }
-if (@($model.capabilities) -notcontains $sensing) {
+$noLimits = ($null -eq $model.path_deviation_mm) -or ($null -eq $model.heading_deviation_deg)
+if ((@($model.capabilities) -notcontains $sensing) -or $noLimits) {
     # The update replaces the whole model, so the rest goes back as it was.
-    Info "declaring that $($model.name) senses its payload"
+    Info "declaring that $($model.name) senses its payload and how far it may stray"
     $body = @{}
     foreach ($field in $model.PSObject.Properties) { $body[$field.Name] = $field.Value }
-    $body.capabilities = @(@($model.capabilities) + $sensing)
+    if (@($model.capabilities) -notcontains $sensing) {
+        $body.capabilities = @(@($model.capabilities) + $sensing)
+    }
+    if ($noLimits) {
+        $body.path_deviation_mm = 500
+        $body.heading_deviation_deg = 45
+    }
     $model = Api PUT "/robot-models/$($model.id)" $body
 }
 $fleetRobots = foreach ($serial in $robotSerials) {

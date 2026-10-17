@@ -1771,6 +1771,79 @@ async fn promote_estimates_spare_batteries_from_the_battery_cycle() {
     teardown_seed(&fx.pool, &hash).await;
 }
 
+/// A driving model without deviation limits blocks the promotion and is named;
+/// entering both limits on the model clears it. The gate reads the limits from
+/// the model row, so the check runs against the database, not a fixture.
+#[tokio::test]
+async fn promote_refuses_a_driving_model_without_deviation_limits() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let hash = seed_world_pack(&fx.pool).await;
+    let roster = common::seed_roster(&fx.pool).await;
+    let model_id = Uuid::parse_str(roster[0]["model_id"].as_str().unwrap()).unwrap();
+    let model_name: String = sqlx::query_scalar("SELECT name FROM robot_models WHERE id = $1")
+        .bind(model_id)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE robot_models SET heading_deviation_deg = NULL WHERE id = $1")
+        .bind(model_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+
+    let id = create_solution_on(&fx, &hash, "deviation-limits").await;
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}"),
+        Some(json!({ "name": "deviation-limits", "robot_assignments": roster })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/overlay"),
+        Some(json!({ "data": common::promotable_overlay() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    common::ensure_live_fleet(&fx.pool, &id).await;
+    let promote_path = format!("/api/v1/solutions/{id}/promote");
+    let promote = || send(&fx.app, "POST", &promote_path, Some(json!({})));
+
+    let (_, refused) = promote().await;
+    assert_eq!(refused["promoted"], false, "{refused}");
+    let verdict = check(&refused["gate"], "deviation_limits_set");
+    assert_eq!(verdict["status"], "failed", "{verdict}");
+    assert_eq!(verdict["severity"], "blocking");
+    assert!(
+        verdict["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("「{model_name}」")),
+        "{verdict}"
+    );
+
+    sqlx::query("UPDATE robot_models SET heading_deviation_deg = 30 WHERE id = $1")
+        .bind(model_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (_, promoted) = promote().await;
+    assert_eq!(promoted["promoted"], true, "{promoted}");
+    assert_eq!(
+        check(&promoted["gate"], "deviation_limits_set")["status"],
+        "passed"
+    );
+
+    sql_cleanup(&fx.pool, &[&id]).await;
+    teardown_seed(&fx.pool, &hash).await;
+}
+
 /// Waiving a route defect still yields a world pack: assembly does not wait on
 /// the route check, so the live solution has something to run.
 #[tokio::test]
