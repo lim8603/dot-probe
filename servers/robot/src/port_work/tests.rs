@@ -157,6 +157,11 @@ struct SimRobot {
     contactor_checks: Vec<ContactorCheck>,
     /// When the last check after a charge found what it found, in ms.
     contactor_checked_ms: u64,
+    /// When a check after a charge failed, in ms.
+    contactor_failed_ms: Option<u64>,
+    /// How long after a failed check its alarm shows where the fleet link reads
+    /// alarms, in ms; `None` never.
+    failure_shows_after: Option<u64>,
     /// The work holds the robot at a charger.
     held: bool,
     /// An alarm on which the robot ends a charge itself.
@@ -271,6 +276,8 @@ impl SimRobot {
             charge_opened_at: None,
             contactor_checks: Vec::new(),
             contactor_checked_ms: 0,
+            contactor_failed_ms: None,
+            failure_shows_after: Some(2 * CYCLE_MS),
             held: false,
             stops_charge: None,
             on_dock: Vec::new(),
@@ -372,6 +379,9 @@ impl SimRobot {
             charge_contactor: Some(self.charge_closed),
             charge_open: self.charge_open(now),
             contactor_silent: self.contactor_silent(now),
+            check_failure_shown: self
+                .failure_shows_after
+                .is_some_and(|after| self.contactor_failed_ms.is_some_and(|at| now >= at + after)),
             stops_charge: self.stops_charge,
             before_entry: self.layer(self.scans),
             before_lift: self.layer(self.seats),
@@ -412,6 +422,9 @@ impl SimRobot {
             if let Some(found) = commands.contactor_check {
                 self.contactor_checks.push(found);
                 self.contactor_checked_ms = now;
+                if found == ContactorCheck::Failed {
+                    self.contactor_failed_ms = Some(now);
+                }
             }
             self.held = commands.charger.hold;
             self.work_held = commands.fork.hold;
@@ -819,6 +832,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             charge_contactor: None,
             charge_open: None,
             contactor_silent: false,
+            check_failure_shown: false,
             stops_charge: None,
             before_entry: Layer::Unfitted,
             before_lift: Layer::Unfitted,

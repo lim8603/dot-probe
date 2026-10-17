@@ -128,6 +128,10 @@ pub const CONTACTOR_CHECK_MS: u64 = 1_000;
 /// silent, in ms: a check that saw the charge contactor not open waits this long
 /// past its time for the bank to be found silent, and is unconfirmed then.
 pub const CONTACTOR_SILENT_MS: u64 = probe_runtime::process::DEVICE_STALE_MS as u64;
+/// How long a run whose check failed waits for the failure's alarm to stand where
+/// the fleet link reads alarms, in ms: it comes within a few cycles, and past this
+/// the end is not held any longer.
+pub const CHECK_ALARM_WAIT_MS: u64 = 1_000;
 
 /// What the robot senses on one cycle.
 #[derive(Debug, Clone, Copy)]
@@ -162,6 +166,10 @@ pub struct Sensed<'a> {
     /// The contactor bank has fallen silent: `CONTACTOR_CONTROLLER_COMM_LOSS` stands,
     /// and what it last reported is no longer the contactor's.
     pub contactor_silent: bool,
+    /// A failed check's alarm, `CONTACTOR_AUX_FEEDBACK_MISMATCH`, stands in the
+    /// alarms the fleet link reports: the state frame the link sends ahead of the
+    /// work's end carries it.
+    pub check_failure_shown: bool,
     /// A raised alarm on which the robot ends a charge itself
     /// ([`AlarmTable::stops_charge`]).
     pub stops_charge: Option<AlarmCode>,
@@ -278,15 +286,18 @@ struct ContactorWatch {
     /// When the check's time ran out with the contactor not seen open, in ms: it
     /// fails unless the bank is found silent by [`CONTACTOR_SILENT_MS`] later.
     unseen_at: Option<u64>,
-    /// The failure went out a cycle ago: the safety loop has raised its alarm since,
-    /// and the run may end.
+    /// When the check failed, in ms.
+    failed_at: Option<u64>,
+    /// The failure's alarm stands where the fleet link reads alarms, or did not come
+    /// within [`CHECK_ALARM_WAIT_MS`]: the run may end.
     failure_out: bool,
 }
 
 impl ContactorWatch {
     /// Whether the robot waits on the charger for the check: the contactor was
-    /// closed, and the check has found nothing yet, or a failure whose alarm may not
-    /// be up yet. The fleet hears the charge's end after the alarm.
+    /// closed, and the check has found nothing yet, or a failure whose alarm the
+    /// fleet link does not report yet. The fleet hears the charge's end after the
+    /// alarm.
     fn holds(&self) -> bool {
         self.closed
             && match self.found {
@@ -579,7 +590,10 @@ impl PortWork {
     fn judge_contactor(&mut self, sensed: &Sensed<'_>) -> Option<ContactorCheck> {
         let check = self.contactor_check.as_mut()?;
         if check.found == Some(ContactorCheck::Failed) {
-            check.failure_out = true;
+            let waited = check
+                .failed_at
+                .is_some_and(|at| sensed.now_ms.saturating_sub(at) >= CHECK_ALARM_WAIT_MS);
+            check.failure_out |= sensed.check_failure_shown || waited;
             return None;
         }
         let opened_at = check.opened_at.filter(|_| check.found.is_none())?;
@@ -598,6 +612,7 @@ impl PortWork {
         };
         check.found = Some(found);
         if found == ContactorCheck::Failed {
+            check.failed_at = Some(now);
             self.executor.stay_on_the_charger();
         }
         Some(found)
@@ -1802,6 +1817,11 @@ fn sense<'a>(
             alarms
                 .borrow()
                 .contains(probe_robot::alarm::codes::CONTACTOR_CONTROLLER_COMM_LOSS)
+        }),
+        check_failure_shown: robot.alarms.is_some_and(|(alarms, _)| {
+            alarms
+                .borrow()
+                .contains(probe_robot::alarm::codes::CONTACTOR_AUX_FEEDBACK_MISMATCH)
         }),
         stops_charge: robot
             .alarms

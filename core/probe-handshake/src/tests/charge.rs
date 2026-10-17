@@ -281,6 +281,92 @@ fn the_robots_own_check_on_the_charger_holds_its_departure() {
     }
 }
 
+/// A protocol that ends without an undocking step is held at its last step all
+/// the same: the run does not end while the robot's own check holds it.
+#[test]
+fn the_robots_own_check_holds_the_end_of_a_protocol_without_an_undocking() {
+    let mut plan = charge_plan();
+    plan.steps.last_mut().unwrap().action = None;
+    assert!(plan.check().is_ok());
+    let mut executor = Executor::new(plan, 0).unwrap();
+    let mut bench = Bench::new();
+    executor.hold_departure(true);
+    bench.run_until(&mut executor, |b| b.charger == Charger::Released);
+    let until = bench.now + 5_000;
+    bench.run_until(&mut executor, |b| b.now >= until);
+    assert_eq!(bench.finished(), None, "held at the last step");
+    executor.hold_departure(false);
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())));
+    assert_eq!(
+        bench.drives,
+        [DriveTo::Dock],
+        "no undocking step, no drive out"
+    );
+}
+
+/// A charge stopped at a charger whose protocol ends with its disconnecting step is
+/// held at its end as well: the contactor opens, and the run does not end while the
+/// robot's own check holds it.
+#[test]
+fn the_robots_own_check_holds_the_end_of_a_charge_stopped_where_its_protocol_ends() {
+    let mut plan = charge_plan();
+    let disconnect = plan
+        .action_index(StepAction::ChargeDisconnect, None)
+        .unwrap();
+    plan.steps.truncate(disconnect + 1);
+    assert!(plan.check().is_ok());
+    let mut executor = Executor::new(plan, 0).unwrap();
+    let mut bench = Bench::new();
+    bench.run_until(&mut executor, Bench::charging);
+    executor.stop_charge();
+    executor.hold_departure(true);
+    let until = bench.now + 5_000;
+    bench.run_until(&mut executor, |b| b.now >= until);
+    assert_eq!(bench.finished(), None, "held at its end");
+    assert!(!bench.closed, "the contactor opened");
+    executor.hold_departure(false);
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())));
+}
+
+/// A charge kept on the charger leaves out its undocking drive only: the protocol's
+/// steps after it run as they do for a drive out, and one of them failing halts
+/// the robot on the charger.
+#[test]
+fn a_charge_kept_on_the_charger_runs_the_steps_after_its_undocking() {
+    let with_tail = || {
+        let mut plan = charge_plan();
+        let mut tail = *plan.steps.last().unwrap();
+        tail.action = None;
+        tail.must_on = READY;
+        tail.must_off = 0;
+        tail.outputs = 0;
+        plan.steps.push(tail);
+        assert!(plan.check().is_ok());
+        plan
+    };
+    for stays in [false, true] {
+        let mut executor = Executor::new(with_tail(), 0).unwrap();
+        if stays {
+            executor.stay_on_the_charger();
+        }
+        let mut bench = Bench::new();
+        bench.run(&mut executor);
+        assert!(
+            matches!(bench.finished(), Some(Err(_))),
+            "the tail waits for an answer that never comes, stays {stays}: {:?}",
+            bench.finished()
+        );
+        let drives = if stays {
+            vec![DriveTo::Dock]
+        } else {
+            vec![DriveTo::Dock, DriveTo::EntryNode]
+        };
+        assert_eq!(bench.drives, drives, "stays {stays}");
+    }
+}
+
 /// The contactor closes on the charger's contacts and before power is asked for,
 /// opens once the output is off and before the robot asks to be released, and the
 /// robot leaves only once released.

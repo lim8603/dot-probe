@@ -391,6 +391,9 @@ enum Release {
     /// Nowhere: the fleet keeps it on the charger, and its next move leaves by the
     /// link out.
     Stay,
+    /// As [`Self::Stay`], once the undocking step has let the robot go: the drive is
+    /// left out, and the steps after it go on where the robot stands.
+    Stayed,
 }
 
 /// Runs one handshake. See the module documentation.
@@ -494,9 +497,10 @@ impl Executor {
 
     /// Has a charge end on the charger, as the fleet asks of a site that keeps
     /// charged robots there: the run disconnects as every charge does, the contactor
-    /// opened and both sides' lines down, and ends without the drive out. The robot's
-    /// next move leaves by the link out. Changes nothing in a run that moves a
-    /// payload. See ADR-095.
+    /// opened and both sides' lines down, and goes on through the protocol's steps
+    /// with the undocking drive left out: a step after it that fails halts the robot
+    /// where it stands, as any failure once the charger's contacts have touched does.
+    /// The robot's next move leaves by the link out. Changes nothing in a run that moves a payload. See ADR-095.
     pub fn stay_on_the_charger(&mut self) {
         if self.plan.direction.is_none() && self.release == Release::DriveOut {
             self.release = Release::Stay;
@@ -504,8 +508,9 @@ impl Executor {
     }
 
     /// Holds the robot on the charger, or lets it go: while held, a check of its own
-    /// runs there, and the run waits at its undocking step before the drive out or
-    /// its end on the charger. Changes nothing in a run that moves a payload.
+    /// runs there, and the run waits before the drive out and before it ends,
+    /// whether at its undocking step or at a last step of a protocol that has none.
+    /// Changes nothing in a run that moves a payload.
     pub fn hold_departure(&mut self, held: bool) {
         self.departure_held = held && self.plan.direction.is_none();
     }
@@ -868,16 +873,21 @@ impl Executor {
                     if action == StepAction::Undock && self.departure_held {
                         ready = false;
                     }
-                    if ready
-                        && action == StepAction::Undock
-                        && (self.release != Release::DriveOut
-                            || self.wind == (Wind::Stopped { drive: false }))
-                    {
-                        // Released: the people who took the robot over move it, or it
-                        // stays on the charger for its next move.
-                        return self.finish(Ok(()), events);
+                    if ready && action == StepAction::Undock {
+                        if self.release == Release::People
+                            || self.wind == (Wind::Stopped { drive: false })
+                        {
+                            // Released: the people who took the robot over move it.
+                            return self.finish(Ok(()), events);
+                        }
+                        // Released, to stay on the charger for its next move: the
+                        // drive is left out, and the steps after it go on.
+                        if self.release == Release::Stay {
+                            self.release = Release::Stayed;
+                        }
                     }
-                    if ready {
+                    let drives = !(action == StepAction::Undock && self.release == Release::Stayed);
+                    if ready && drives {
                         if action == StepAction::Dock {
                             self.away = true;
                             self.order_drive(DriveTo::Dock);
@@ -886,7 +896,7 @@ impl Executor {
                         }
                         acted = true;
                     }
-                    ready = false;
+                    ready &= !drives;
                 }
             }
             Some(StepAction::Transfer) => {
@@ -918,6 +928,11 @@ impl Executor {
             self.branch = fork;
         }
         if next >= self.plan.len(self.branch) {
+            // The robot's own check on the charger holds the end as it holds the
+            // drive out.
+            if self.departure_held {
+                return;
+            }
             return self.finish(Ok(()), events);
         }
         let gate = *self
@@ -1064,7 +1079,9 @@ impl Executor {
         if !self.charge && inputs.charge_contactor != Some(true) {
             let next = disconnect + 1;
             if next >= self.plan.len(None) {
-                self.finish(Ok(()), events);
+                if !self.departure_held {
+                    self.finish(Ok(()), events);
+                }
             } else {
                 self.enter(next, now, events);
             }
