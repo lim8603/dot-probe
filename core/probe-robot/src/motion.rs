@@ -74,6 +74,12 @@ impl VelocityShaper {
         self.clamp_accel_to_profile();
     }
 
+    /// How fast the shaped velocity slows down, m/s².
+    #[must_use]
+    pub fn linear_decel(&self) -> f64 {
+        self.profile.linear_decel
+    }
+
     /// Override the profile (e.g. for custom tuning).
     pub fn set_profile(&mut self, profile: DriveProfile) {
         self.profile = profile;

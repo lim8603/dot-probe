@@ -1,5 +1,5 @@
 use super::*;
-use crate::types::DriveMethod;
+use crate::types::{DriveMethod, Leg};
 
 fn planner(model: KinematicsModel) -> PathFollower {
     PathFollower::new(model, 1.5, 1.0)
@@ -110,6 +110,7 @@ fn a_waypoint_is_reached_within_its_own_arrival_distance() {
         attitude: Attitude::Tangent { offset: 0.0 },
         turn_at_start: true,
         precise: false,
+        speed_limit: None,
     };
     let mut p = planner(KinematicsModel::Differential);
     p.set_waypoints(vec![
@@ -305,11 +306,90 @@ fn last(trace: &[(RobotPose, VelocityCommand)]) -> RobotPose {
     trace.last().unwrap().0
 }
 
+/// A leg's speed limit caps the follower's speed on it, however it is driven.
+#[test]
+fn a_leg_is_driven_no_faster_than_its_speed_limit() {
+    let limit = |speed_limit| Leg {
+        speed_limit,
+        ..Leg::FREE
+    };
+    for kinematics in [KinematicsModel::Differential, KinematicsModel::Mecanum] {
+        let mut p = PathFollower::new(kinematics, 1.0, 1.0);
+        p.set_waypoints(vec![Waypoint::new(10.0, 0.0).with_leg(limit(Some(0.3)))]);
+        let v = p.compute_velocity(0.0, 0.0, 0.0);
+        assert!((v.speed() - 0.3).abs() < 1e-9, "{kinematics:?}: {v:?}");
+        p.set_waypoints(vec![Waypoint::new(10.0, 0.0).with_leg(limit(None))]);
+        let v = p.compute_velocity(0.0, 0.0, 0.0);
+        assert!((v.speed() - 1.0).abs() < 1e-9, "{kinematics:?}: {v:?}");
+    }
+
+    let mut p = PathFollower::new(KinematicsModel::Differential, 1.0, 1.0);
+    let ruled = Leg {
+        attitude: Attitude::Tangent { offset: 0.0 },
+        speed_limit: Some(0.4),
+        ..Leg::FREE
+    };
+    p.set_waypoints(vec![Waypoint::new(10.0, 0.0).with_leg(ruled)]);
+    assert!(!p.advance_if_arrived(0.0, 0.0, 0.0), "aligned, under way");
+    let v = p.compute_velocity(0.0, 0.0, 0.0);
+    assert!((v.linear - 0.4).abs() < 1e-9, "{v:?}");
+}
+
+/// A slower leg ahead is slowed into, at the robot's rate of slowing down, so the
+/// robot is down to its limit where the leg begins: within the arrival distance
+/// of the waypoint that ends the leg driven. Without a rate it is not. A robot
+/// that slows down slowly is held back long before the leg.
+#[test]
+fn a_slower_leg_ahead_is_slowed_into() {
+    let slow = Leg {
+        speed_limit: Some(0.2),
+        ..Leg::FREE
+    };
+    let path = vec![
+        Waypoint::new(10.0, 0.0),
+        Waypoint::new(12.0, 0.0).with_leg(slow),
+    ];
+    let mut p = PathFollower::new(KinematicsModel::Differential, 1.0, 1.0);
+    p.set_waypoints(path);
+    assert!(
+        (p.compute_velocity(7.0, 0.0, 0.0).linear - 1.0).abs() < 1e-9,
+        "no rate"
+    );
+
+    let decel = 0.1;
+    p.set_slow_down(decel);
+    let cap = |x: f64| {
+        let to_next = 10.0 - x - p.arrival_threshold;
+        0.2f64.mul_add(0.2, 2.0 * decel * to_next).sqrt()
+    };
+    assert!(
+        (p.compute_velocity(0.0, 0.0, 0.0).linear - 1.0).abs() < 1e-9,
+        "far yet"
+    );
+    let v = p.compute_velocity(7.0, 0.0, 0.0).linear;
+    assert!(
+        v < 1.0 && (v - cap(7.0)).abs() < 1e-9,
+        "{v} against {}",
+        cap(7.0)
+    );
+    let edge = 10.0 - p.arrival_threshold;
+    assert!(
+        p.compute_velocity(edge, 0.0, 0.0).linear <= 0.2 + 1e-9,
+        "at the switch"
+    );
+    p.set_slow_down(0.0);
+    assert!(
+        (p.compute_velocity(7.0, 0.0, 0.0).linear - 1.0).abs() < 1e-9,
+        "no rate again"
+    );
+}
+
 fn dock(heading: f64) -> Leg {
     Leg {
         attitude: Attitude::Fixed { heading },
         turn_at_start: true,
         precise: true,
+        speed_limit: None,
     }
 }
 
@@ -377,6 +457,7 @@ fn undock(heading: f64) -> Leg {
         attitude: Attitude::Fixed { heading },
         turn_at_start: false,
         precise: true,
+        speed_limit: None,
     }
 }
 
@@ -409,6 +490,7 @@ fn a_long_leg_at_full_speed_closes_on_its_line_without_swinging_across() {
         attitude: Attitude::Fixed { heading: 0.0 },
         turn_at_start: true,
         precise: false,
+        speed_limit: None,
     };
     p.set_waypoints(vec![Waypoint::new(6.0, 0.0).with_leg(leg)]);
     let trace = drive(&mut p, (0.0, 0.3, 0.0), 60.0);
@@ -538,6 +620,7 @@ fn a_tangent_leg_drives_backward_with_the_offset_pi() {
         attitude: Attitude::Tangent { offset: PI },
         turn_at_start: false,
         precise: false,
+        speed_limit: None,
     };
     // Heading 0 and the leg runs toward −x: backward with no turn.
     p.set_waypoints(vec![Waypoint::new(-2.0, 0.0).with_leg(leg)]);
@@ -736,6 +819,7 @@ fn a_robot_heading_further_off_a_ruled_leg_than_the_limit_has_strayed() {
         attitude: Attitude::Tangent { offset: 0.0 },
         turn_at_start: true,
         precise: false,
+        speed_limit: None,
     };
     let mut p = watching();
     p.set_waypoints(vec![Waypoint::new(4.0, 0.0).with_leg(ruled)]);
@@ -758,6 +842,7 @@ fn a_robot_closing_on_a_fixed_headings_line_from_the_drawn_leg_has_not_strayed()
         attitude: Attitude::Fixed { heading },
         turn_at_start: true,
         precise: false,
+        speed_limit: None,
     };
     assert!(10.0 * heading.sin() > WATCH.line_m);
     let mut p = watching();

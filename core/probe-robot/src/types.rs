@@ -632,6 +632,10 @@ pub struct Leg {
     /// The leg ends with the model's precise approach: slow inside the approach
     /// zone and a stop to the millimetre.
     pub precise: bool,
+    /// The fastest the robot may drive the leg, m/s, as the link it follows sets
+    /// it; `None` sets no limit of the leg's own. The robot is down to it by the
+    /// time the leg begins. See ADR-094.
+    pub speed_limit: Option<f64>,
 }
 
 impl Leg {
@@ -640,6 +644,7 @@ impl Leg {
         attitude: Attitude::Free,
         turn_at_start: true,
         precise: false,
+        speed_limit: None,
     };
 
     /// Whether this leg carries no rule.

@@ -1010,6 +1010,7 @@ fn drawn(offset: f64, turn_at_start: bool) -> Leg {
         attitude: Attitude::Tangent { offset },
         turn_at_start,
         precise: true,
+        speed_limit: None,
     }
 }
 
@@ -1180,6 +1181,7 @@ fn a_fixed_heading_dock_link_takes_a_differential_robot_only_along_its_heading()
         attitude: Attitude::Fixed { heading },
         turn_at_start,
         precise: true,
+        speed_limit: None,
     };
     let drawn_at = |heading: f64| Dock {
         into: Waypoint::new(DOCK.0, 0.0).with_leg(fixed(heading, true)),

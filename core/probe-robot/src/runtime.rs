@@ -306,6 +306,9 @@ impl RobotRuntime {
         let mut path_follower =
             PathFollower::new(config.kinematics, config.max_linear, config.max_angular);
         path_follower.set_leg_tuning(config.leg_tuning);
+        let shaper = VelocityShaper::new(DriveMethod::Straight);
+        // A slower leg ahead is slowed into as fast as the shaper lets the robot slow.
+        path_follower.set_slow_down(shaper.linear_decel());
 
         let steering_servo = if config.kinematics == KinematicsModel::SingleSteer {
             Some(SteeringServo::new())
@@ -322,7 +325,7 @@ impl RobotRuntime {
             odometry,
             path_follower,
             motor,
-            shaper: VelocityShaper::new(DriveMethod::Straight),
+            shaper,
             steering_servo,
             safety: SafetyMonitor::new(),
             battery: 1.0,
@@ -1921,6 +1924,60 @@ mod tests {
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
     }
 
+    /// A leg its link limits is driven at the limit from where it begins: the robot
+    /// slows ahead of it at the rate its velocity shaper slows down, and drives the
+    /// leg before at speed.
+    #[test]
+    fn a_leg_with_a_speed_limit_is_driven_at_it_from_where_it_begins() {
+        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+            .with_position(0.0, 0.0, 0.0)
+            .with_start_warning(crate::StartWarningConfig {
+                warning_ms: 0,
+                ..crate::StartWarningConfig::default()
+            });
+        let mut rt = RobotRuntime::new(config);
+        rt.initialize().unwrap();
+        assert_eq!(
+            rt.path_follower.slow_down(),
+            Some(rt.shaper.linear_decel()),
+            "slowed into at the shaper's rate"
+        );
+        let slow = crate::types::Leg {
+            speed_limit: Some(0.2),
+            ..crate::types::Leg::FREE
+        };
+        let task = TaskSpec::new(Uuid::nil(), "navigate");
+        rt.start_navigation(
+            &task,
+            vec![
+                Waypoint::new(4.0, 0.0),
+                Waypoint::new(6.0, 0.0).with_leg(slow),
+            ],
+        )
+        .unwrap();
+        let (mut before, mut on) = (0.0f64, 0.0f64);
+        for _ in 0..2_000 {
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |_| {},
+            );
+            let v = rt.current_velocity().linear.abs();
+            if rt.path_follower.leg_index() == 0 {
+                before = before.max(v);
+            } else {
+                on = on.max(v);
+            }
+            if rt.run == RobotRunState::Idle {
+                break;
+            }
+        }
+        assert!(before > 0.8, "the leg before at speed: {before}");
+        assert!(on <= 0.2 + 1e-9, "the limited leg: {on}");
+        assert!(rt.x() > 5.8, "reached the end: {}", rt.x());
+    }
+
     /// Drives `rt` for `ms` in 20 ms ticks under `safety`, returning its events.
     fn drive(rt: &mut RobotRuntime, safety: &ActiveAlarms, ms: u64) -> Vec<RuntimeEvent> {
         let mut events = Vec::new();
@@ -2286,6 +2343,7 @@ mod tests {
             attitude: crate::types::Attitude::Fixed { heading: 0.0 },
             turn_at_start: true,
             precise: true,
+            speed_limit: None,
         };
         rt.start_navigation(&dock, vec![Waypoint::new(0.1, 0.0).with_leg(leg)])
             .unwrap();
@@ -2632,6 +2690,7 @@ mod tests {
             attitude: crate::types::Attitude::Fixed { heading },
             turn_at_start,
             precise: true,
+            speed_limit: None,
         }
     }
 

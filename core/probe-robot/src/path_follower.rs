@@ -1,6 +1,6 @@
 use crate::kinematics;
 use crate::motion;
-use crate::types::{Attitude, DriveProfile, KinematicsModel, Leg, VelocityCommand, Waypoint};
+use crate::types::{Attitude, DriveProfile, KinematicsModel, VelocityCommand, Waypoint};
 
 /// Path follower — waypoint-following motion controller.
 ///
@@ -52,6 +52,10 @@ pub struct PathFollower {
     /// Drive profile for arrival deceleration. When `Some`, the follower
     /// caps velocity using physics-based arrival deceleration.
     arrival_profile: Option<DriveProfile>,
+    /// How fast the robot slows down, m/s²: a leg slower than the one driven is
+    /// slowed into at this rate, so the robot is down to its limit as it begins.
+    /// `None` slows only once the slower leg has begun.
+    slow_down: Option<f64>,
     tuning: LegTuning,
     /// Where the current leg starts: the previous waypoint, or where the robot
     /// stood on the first cycle of the path. `None` until that cycle.
@@ -266,6 +270,7 @@ impl PathFollower {
             angular_gain: 2.0,
             gentle_heading_gain: 0.5,
             arrival_profile: None,
+            slow_down: None,
             tuning: LegTuning::default(),
             origin: None,
             aligned: false,
@@ -317,6 +322,19 @@ impl PathFollower {
     /// Disable arrival deceleration (velocity is only clamped by max).
     pub fn clear_arrival_profile(&mut self) {
         self.arrival_profile = None;
+    }
+
+    /// Sets how fast the robot slows down, m/s², for a leg slower than the one it
+    /// drives to be slowed into ahead of it. A rate that is not positive slows
+    /// nothing ahead.
+    pub fn set_slow_down(&mut self, decel: f64) {
+        self.slow_down = (decel.is_finite() && decel > 0.0).then_some(decel);
+    }
+
+    /// How fast the robot slows down into a slower leg ahead, m/s².
+    #[must_use]
+    pub fn slow_down(&self) -> Option<f64> {
+        self.slow_down
     }
 
     /// Clear all waypoints (task cancelled or completed).
@@ -420,7 +438,7 @@ impl PathFollower {
         }
         let origin = self.origin.unwrap_or((robot_x, robot_y));
         match self.line(origin, wp) {
-            Ok(Some(line)) => self.leg_velocity(&line, wp.leg, robot_x, robot_y, robot_theta),
+            Ok(Some(line)) => self.leg_velocity(&line, wp, robot_x, robot_y, robot_theta),
             Ok(None) => self.free_velocity(wp, robot_x, robot_y, robot_theta),
             Err(_) => VelocityCommand::ZERO,
         }
@@ -531,6 +549,25 @@ impl PathFollower {
 
     // ── Private ────────────────────────────────────────────────────
 
+    /// The fastest the robot may drive `to_next` metres before the leg to `wp` gives
+    /// way to the next: the follower's top speed, the leg's limit, and the next
+    /// leg's, slowed into over that distance at the robot's rate of slowing down.
+    fn top_speed(&self, wp: &Waypoint, to_next: f64) -> f64 {
+        let own = wp
+            .leg
+            .speed_limit
+            .map_or(self.max_linear, |limit| limit.min(self.max_linear));
+        let ahead = self
+            .waypoints
+            .get(self.current_index + 1)
+            .and_then(|next| next.leg.speed_limit)
+            .zip(self.slow_down)
+            .map_or(f64::INFINITY, |(next, decel)| {
+                next.mul_add(next, 2.0 * decel * to_next.max(0.0)).sqrt()
+            });
+        own.min(ahead)
+    }
+
     /// How near `wp` counts as reached at the end of a leg that is not precise.
     fn arrival(&self, wp: &Waypoint) -> f64 {
         wp.arrival_m.unwrap_or(self.arrival_threshold)
@@ -638,7 +675,15 @@ impl PathFollower {
 
     /// Velocity along a leg with an attitude rule: a turn on the spot until
     /// aligned, then the line held at the leg's speed.
-    fn leg_velocity(&self, line: &Line, leg: Leg, x: f64, y: f64, theta: f64) -> VelocityCommand {
+    fn leg_velocity(
+        &self,
+        line: &Line,
+        wp: &Waypoint,
+        x: f64,
+        y: f64,
+        theta: f64,
+    ) -> VelocityCommand {
+        let leg = wp.leg;
         let heading_error = kinematics::delta_theta(theta, line.heading);
         let turn =
             |error: f64| (error * self.angular_gain).clamp(-self.max_angular, self.max_angular);
@@ -649,7 +694,13 @@ impl PathFollower {
         } else if remaining <= 0.0 {
             VelocityCommand::ZERO
         } else {
-            let mut speed = remaining.min(self.max_linear);
+            let done_within = if leg.precise {
+                self.tuning.stop_m
+            } else {
+                self.arrival(wp)
+            };
+            let top = self.top_speed(wp, remaining - done_within);
+            let mut speed = remaining.min(top);
             if leg.precise && remaining <= self.tuning.approach_zone_m {
                 speed = speed.min(self.tuning.creep_mps).max(self.tuning.settle_mps);
             }
@@ -657,8 +708,7 @@ impl PathFollower {
             if self.kinematics == KinematicsModel::Mecanum {
                 // World velocity along the line plus a pull back onto it, turned
                 // into the robot frame.
-                let pull =
-                    -(self.tuning.line_gain * offset).clamp(-self.max_linear, self.max_linear);
+                let pull = -(self.tuning.line_gain * offset).clamp(-top, top);
                 let wx = speed * line.ux - pull * line.uy;
                 let wy = speed * line.uy + pull * line.ux;
                 let (sin_t, cos_t) = theta.sin_cos();
@@ -708,10 +758,11 @@ impl PathFollower {
             return VelocityCommand::ZERO;
         }
 
+        let top = self.top_speed(wp, distance - self.arrival(wp));
         let raw = if self.kinematics == KinematicsModel::Mecanum {
-            self.compute_mecanum_velocity(dx, dy, distance, robot_theta, wp)
+            self.compute_mecanum_velocity(dx, dy, (distance, top), robot_theta, wp)
         } else {
-            self.compute_nonholonomic_velocity(dx, dy, distance, robot_theta)
+            self.compute_nonholonomic_velocity(dx, dy, (distance, top), robot_theta)
         };
 
         // Apply arrival deceleration if a profile is configured.
@@ -738,7 +789,7 @@ impl PathFollower {
         &self,
         dx: f64,
         dy: f64,
-        distance: f64,
+        (distance, top): (f64, f64),
         robot_theta: f64,
     ) -> VelocityCommand {
         let desired_theta = dy.atan2(dx);
@@ -751,18 +802,19 @@ impl PathFollower {
 
         // Reduce linear speed when turning sharply
         let turn_factor = 1.0 - (angle_error.abs() / std::f64::consts::PI).min(1.0);
-        let linear = (distance.min(self.max_linear) * turn_factor).max(0.0);
+        let linear = (distance.min(top) * turn_factor).max(0.0);
 
         VelocityCommand::new(linear, angular)
     }
 
     /// Mecanum planner: decompose world-frame error into robot-frame (vx, vy)
-    /// and head directly toward target using omnidirectional movement.
+    /// and head directly toward target using omnidirectional movement, no faster
+    /// than `top`.
     fn compute_mecanum_velocity(
         &self,
         dx: f64,
         dy: f64,
-        distance: f64,
+        (distance, top): (f64, f64),
         robot_theta: f64,
         wp: &Waypoint,
     ) -> VelocityCommand {
@@ -772,8 +824,8 @@ impl PathFollower {
         let local_x = dx * cos_t + dy * sin_t; // forward component
         let local_y = -dx * sin_t + dy * cos_t; // lateral component
 
-        // Scale to max speed, proportional to distance
-        let speed = distance.min(self.max_linear);
+        // Scale to the top speed, proportional to distance
+        let speed = distance.min(top);
         let scale = if distance > 1e-9 {
             speed / distance
         } else {

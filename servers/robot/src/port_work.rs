@@ -1565,6 +1565,7 @@ pub(crate) fn ruled(waypoint: &Waypoint) -> Waypoint {
     waypoint.clone().with_leg(Leg {
         attitude,
         precise: true,
+        speed_limit: None,
         ..waypoint.leg
     })
 }
@@ -1617,6 +1618,7 @@ fn approach(dock: &Dock, at: Pose, model: &DockingModel) -> Option<Waypoint> {
             attitude: Attitude::Tangent { offset: 0.0 },
             turn_at_start: true,
             precise: true,
+            speed_limit: None,
         })
     })
 }
