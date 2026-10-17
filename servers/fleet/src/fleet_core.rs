@@ -537,12 +537,14 @@ impl WorldContext {
         &self.ports
     }
 
-    /// The id of the zone whose polygon contains `(x, y)`, if any (first match).
-    fn zone_of(&self, x: f64, y: f64) -> Option<&str> {
+    /// The ids of every zone whose polygon contains `(x, y)`. Zones may
+    /// overlap, and a robot standing where they do holds them all.
+    fn zones_of(&self, x: f64, y: f64) -> Vec<&str> {
         self.zones
             .iter()
-            .find(|z| z.polygon.contains_point(x, y))
+            .filter(|z| z.polygon.contains_point(x, y))
             .map(|z| z.id.as_str())
+            .collect()
     }
 
     /// The graph node id nearest to `(x, y)`.
@@ -563,20 +565,18 @@ impl WorldContext {
         })
     }
 
-    /// The next zone other than `cur_zone` a robot at `(x, y)` would enter
-    /// driving the rest of `route`. `None` if it enters none.
+    /// The zones a robot at `(x, y)`, standing in `current`, would enter next
+    /// driving the rest of `route`; empty if it enters none. Usually one: more
+    /// only where zone edges meet at the point it crosses, so it enters them
+    /// together.
     ///
     /// The way is walked as the robot drives it, straight from where it stands
     /// to the node it drives to next and on from node to node, and a zone counts
     /// where that line first meets it. A zone a link runs through stands in the
-    /// way though neither end of the link is in it.
-    fn next_hop_zone(
-        &self,
-        route: &[String],
-        x: f64,
-        y: f64,
-        cur_zone: Option<&str>,
-    ) -> Option<String> {
+    /// way though neither end of the link is in it. Every zone the robot already
+    /// stands in is left out: one of them is not ahead, and asking for it would
+    /// hide the zone that is.
+    fn next_hop_zones(&self, route: &[String], x: f64, y: f64, current: &[&str]) -> Vec<String> {
         let points: Vec<[f64; 2]> = route
             .iter()
             .filter_map(|id| self.graph.get_node(id))
@@ -597,20 +597,29 @@ impl WorldContext {
 
         let mut from = here;
         for to in points.get(next..).unwrap_or_default() {
-            let entered = self
+            let entries: Vec<(f64, &Zone)> = self
                 .zones
                 .iter()
-                .filter(|z| Some(z.id.as_str()) != cur_zone)
+                .filter(|z| !current.contains(&z.id.as_str()))
                 .filter_map(|z| z.polygon.entry_along(from, *to).map(|t| (t, z)))
-                .min_by(|(a, _), (b, _)| a.total_cmp(b));
-            if let Some((_, zone)) = entered {
-                return Some(zone.id.clone());
+                .collect();
+            if let Some(first) = entries.iter().map(|(t, _)| *t).min_by(f64::total_cmp) {
+                let length = distance(&from, to);
+                return entries
+                    .iter()
+                    .filter(|(t, _)| (t - first) * length <= SAME_ENTRY_M)
+                    .map(|(_, zone)| zone.id.clone())
+                    .collect();
             }
             from = *to;
         }
-        None
+        Vec::new()
     }
 }
+
+/// How close two zone entries along a robot's way are taken as one crossing,
+/// in metres: edges drawn to meet, apart only by rounding.
+const SAME_ENTRY_M: f64 = 1e-6;
 
 fn distance(a: &[f64; 2], b: &[f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
@@ -1507,9 +1516,10 @@ pub struct FleetCore {
     /// sends no Resume), so each is sent one on the next tick unless traffic holds
     /// it again by then.
     released: BTreeSet<Uuid>,
-    /// The zone each robot was most recently granted entry to, so a `Grant` is
-    /// recorded once per zone-entry rather than every tick it re-requests.
-    last_grant: HashMap<Uuid, String>,
+    /// The zones each robot was most recently granted entry to (more than one
+    /// where it crosses into several at one point), so a `Grant` is recorded
+    /// once per zone entry rather than every tick it re-requests.
+    last_grant: HashMap<Uuid, Vec<String>>,
     /// Which robot each in-flight task was dispatched to (task uuid → robot
     /// uuid), so a hard cancel can interrupt the executing robot.
     task_robot: HashMap<Uuid, Uuid>,
@@ -2845,14 +2855,14 @@ impl FleetCore {
             }
         };
         for &(robot_id, x, y) in positions {
-            let current = world.zone_of(x, y);
-            if let Some(zone_id) = current {
+            let current = world.zones_of(x, y);
+            for zone_id in &current {
                 push(zone_id, robot_id, false);
             }
-            if let Some(granted) = self.last_grant.get(&robot_id)
-                && current != Some(granted.as_str())
-            {
-                push(granted, robot_id, true);
+            for granted in self.last_grant.get(&robot_id).into_iter().flatten() {
+                if !current.contains(&granted.as_str()) {
+                    push(granted, robot_id, true);
+                }
             }
         }
         states
@@ -6789,9 +6799,9 @@ impl FleetCore {
                 Ok(route) => {
                     let (x, y) = input.position;
                     let zone_ahead = self.world.as_ref().is_some_and(|world| {
-                        world
-                            .next_hop_zone(&route, x, y, world.zone_of(x, y))
-                            .is_some()
+                        !world
+                            .next_hop_zones(&route, x, y, &world.zones_of(x, y))
+                            .is_empty()
                     });
                     tracing::info!(robot = %robot_id, task = %task_uuid, "route taken back for a robot driving restored work");
                     self.routes.insert(robot_id, route);
@@ -6938,21 +6948,20 @@ impl FleetCore {
             let mut clear_ahead = Vec::new();
             for input in inputs {
                 let (x, y) = input.position;
-                let cur_zone = world.zone_of(x, y);
-                if let Some(zone_id) = cur_zone {
-                    occupancy.push(ZoneOccupancy {
-                        zone_id: zone_id.to_string(),
-                        robot_id: input.robot_id,
-                    });
-                }
+                let current = world.zones_of(x, y);
+                occupancy.extend(current.iter().map(|zone_id| ZoneOccupancy {
+                    zone_id: (*zone_id).to_string(),
+                    robot_id: input.robot_id,
+                }));
                 if let Some(route) = self.routes.get(&input.robot_id) {
-                    match world.next_hop_zone(route, x, y, cur_zone) {
-                        Some(next_zone) => requests.push(ZoneRequest {
-                            robot_id: input.robot_id,
-                            zone_id: next_zone,
-                        }),
-                        None => clear_ahead.push(input.robot_id),
+                    let ahead = world.next_hop_zones(route, x, y, &current);
+                    if ahead.is_empty() {
+                        clear_ahead.push(input.robot_id);
                     }
+                    requests.extend(ahead.into_iter().map(|zone_id| ZoneRequest {
+                        robot_id: input.robot_id,
+                        zone_id,
+                    }));
                 }
             }
             (occupancy, requests, clear_ahead)
@@ -6966,41 +6975,27 @@ impl FleetCore {
         }
 
         // Phase 2 — arbitrate and turn verdicts into Pause/Resume edges + events.
-        let requesters: Vec<Uuid> = requests.iter().map(|r| r.robot_id).collect();
+        // A robot about to cross into several zones at one point (their edges
+        // meet where it crosses) asks for each and goes once all are granted.
+        let mut asked: Vec<(Uuid, Vec<String>)> = Vec::new();
+        for request in &requests {
+            match asked
+                .iter_mut()
+                .find(|(robot, _)| *robot == request.robot_id)
+            {
+                Some((_, zones)) => zones.push(request.zone_id.clone()),
+                None => asked.push((request.robot_id, vec![request.zone_id.clone()])),
+            }
+        }
         let decisions = self.traffic.evaluate(&TrafficContext {
             occupancy,
             requests,
         });
-        let mut granted = HashSet::new();
+        let mut granted: HashMap<Uuid, Vec<String>> = HashMap::new();
         for decision in decisions {
             match decision {
                 TrafficDecision::Grant { robot_id, zone_id } => {
-                    granted.insert(robot_id);
-                    // Record the grant once per new zone-entry (it re-requests
-                    // the same next zone every tick until it physically crosses).
-                    if self.last_grant.get(&robot_id) != Some(&zone_id) {
-                        let envelope = self.envelope();
-                        self.append(ProbeEvent::ZoneEntryGranted {
-                            envelope,
-                            robot_id: robot_id.to_string(),
-                            zone_id: zone_id.clone(),
-                        });
-                        self.last_grant.insert(robot_id, zone_id);
-                    }
-                    if self.paused.remove(&robot_id) {
-                        interrupts.push(InterruptIntent {
-                            robot_id,
-                            interrupt: Interrupt::Resume,
-                        });
-                    }
-                }
-                TrafficDecision::Wait { robot_id, .. } => {
-                    if self.paused.insert(robot_id) {
-                        interrupts.push(InterruptIntent {
-                            robot_id,
-                            interrupt: Interrupt::Pause,
-                        });
-                    }
+                    granted.entry(robot_id).or_default().push(zone_id);
                 }
                 TrafficDecision::Deny {
                     robot_id,
@@ -7014,31 +7009,48 @@ impl FleetCore {
                         zone_id,
                         reason,
                     });
-                    if self.paused.insert(robot_id) {
-                        interrupts.push(InterruptIntent {
-                            robot_id,
-                            interrupt: Interrupt::Pause,
-                        });
-                    }
                 }
-                // `TrafficDecision` is `#[non_exhaustive]` (see ADR-019):
-                // an unknown verdict carries no readable robot_id here, so it
-                // cannot be handled per-robot — the fail-closed floor below
-                // pauses every requester that was not explicitly granted.
+                // `TrafficDecision` is `#[non_exhaustive]` (see ADR-019): a
+                // `Wait`, or a verdict this server does not know, grants
+                // nothing, and the floor below holds the robot.
                 _ => {}
             }
         }
         // Fail-closed floor: motion needs no grant — only a Pause stops a
-        // robot — so a request answered by an unknown verdict (or not answered
-        // at all) would otherwise drive on into a contested zone. Pause every
-        // requester without a grant this tick; for the known verdicts this is
-        // a no-op (Wait/Deny already paused above, and the robot re-requests
-        // every tick so a later Grant still resumes it).
-        for robot_id in requesters {
-            if !granted.contains(&robot_id) && self.paused.insert(robot_id) {
+        // robot — so a robot goes only when every zone it asked for was
+        // granted. A Wait, a Deny, an unknown verdict or no answer at all
+        // holds it, and it asks again every tick, so a later Grant resumes it.
+        for (robot_id, zones) in asked {
+            let all_granted = granted
+                .get(&robot_id)
+                .is_some_and(|got| zones.iter().all(|zone| got.contains(zone)));
+            if !all_granted {
+                if self.paused.insert(robot_id) {
+                    interrupts.push(InterruptIntent {
+                        robot_id,
+                        interrupt: Interrupt::Pause,
+                    });
+                }
+                continue;
+            }
+            // Record each grant once per new zone entry: the robot asks for the
+            // same zones every tick until it physically crosses.
+            let before = self.last_grant.get(&robot_id).cloned().unwrap_or_default();
+            if before != zones {
+                for zone_id in zones.iter().filter(|zone| !before.contains(zone)) {
+                    let envelope = self.envelope();
+                    self.append(ProbeEvent::ZoneEntryGranted {
+                        envelope,
+                        robot_id: robot_id.to_string(),
+                        zone_id: zone_id.clone(),
+                    });
+                }
+                self.last_grant.insert(robot_id, zones);
+            }
+            if self.paused.remove(&robot_id) {
                 interrupts.push(InterruptIntent {
                     robot_id,
-                    interrupt: Interrupt::Pause,
+                    interrupt: Interrupt::Resume,
                 });
             }
         }
@@ -10049,7 +10061,7 @@ mod tests {
         let mut off = square_zone("Z-off", 0.0, 10.0);
         off.enabled = false;
         let world = WorldContext::new(RouteGraph::default(), vec![off]);
-        assert!(world.zone_of(1.0, 1.0).is_none(), "no rule applies there");
+        assert!(world.zones_of(1.0, 1.0).is_empty(), "no rule applies there");
     }
 
     /// One equipment placement; these tests look only at `enabled`.
@@ -20073,6 +20085,111 @@ mod tests {
             input(holder, 1.5, 0.0, false),
         ]);
         assert!(!paused(&verdicts), "a zone it has driven past");
+    }
+
+    /// Where zones overlap, a robot standing in both holds both: another robot
+    /// is not let into the second, and the robot itself asks for the zone ahead,
+    /// not for one it already stands in.
+    #[test]
+    fn a_robot_where_zones_overlap_holds_them_all() {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
+            &two_way("AB", "A", "B"),
+        );
+        let core_on = |zones: Vec<Zone>| {
+            FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(graph.clone())),
+                Box::new(BasicTrafficManager::new()),
+            )
+            .with_world(graph.clone(), zones)
+        };
+        let (holder, robot) = (Uuid::new_v4(), Uuid::new_v4());
+        let paused = |verdicts: &[InterruptIntent], who: Uuid| {
+            verdicts
+                .iter()
+                .any(|v| v.robot_id == who && matches!(v.interrupt, Interrupt::Pause))
+        };
+
+        // Z1 4 – 6 and Z2 5 – 7 overlap at 5 – 6, where the holder stands. A robot
+        // coming from B meets Z2 first.
+        let mut core = core_on(vec![
+            square_zone("Z1", 4.0, 6.0),
+            square_zone("Z2", 5.0, 7.0),
+        ]);
+        core.routes.insert(robot, vec!["B".into(), "A".into()]);
+        let verdicts = core.gate_traffic(&[
+            input(holder, 5.5, 0.0, false),
+            input(robot, 10.0, 0.0, false),
+        ]);
+        assert!(
+            paused(&verdicts, robot),
+            "the second zone the holder stands in is held too"
+        );
+        let states = core.zone_states(&[(holder, 5.5, 0.0)]);
+        assert_eq!(states.len(), 2, "{states:?}");
+        assert!(states.iter().all(|s| s.occupants == vec![holder]));
+
+        // The robot in Z1 ∩ Z2 heading to B asks for Z3 ahead, which another holds.
+        let mut core = core_on(vec![
+            square_zone("Z1", 4.0, 6.0),
+            square_zone("Z2", 5.0, 7.0),
+            square_zone("Z3", 8.0, 9.0),
+        ]);
+        core.routes.insert(robot, vec!["A".into(), "B".into()]);
+        let verdicts = core.gate_traffic(&[
+            input(robot, 5.5, 0.0, false),
+            input(holder, 8.5, 0.0, false),
+        ]);
+        assert!(
+            paused(&verdicts, robot),
+            "held out of the zone ahead, not let on for one it stands in"
+        );
+    }
+
+    /// Zones whose edges meet where a robot crosses are entered together: it
+    /// asks for each and goes only once all are granted.
+    #[test]
+    fn zones_entered_at_one_point_are_all_asked_for() {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
+            &[link("AB", "A", "B")],
+        );
+        let core = || {
+            FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(graph.clone())),
+                Box::new(BasicTrafficManager::new()),
+            )
+            .with_world(
+                graph.clone(),
+                vec![square_zone("Za", 4.0, 6.0), square_zone("Zb", 4.0, 8.0)],
+            )
+        };
+        let (robot, holder) = (Uuid::new_v4(), Uuid::new_v4());
+        let paused = |verdicts: &[InterruptIntent]| {
+            verdicts
+                .iter()
+                .any(|v| v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause))
+        };
+
+        let mut held = core();
+        held.routes.insert(robot, vec!["A".into(), "B".into()]);
+        let verdicts = held.gate_traffic(&[
+            input(robot, 0.0, 0.0, false),
+            input(holder, 7.0, 0.0, false),
+        ]);
+        assert!(paused(&verdicts), "Zb, entered with Za, is held");
+
+        let mut free = core();
+        free.routes.insert(robot, vec!["A".into(), "B".into()]);
+        let verdicts = free.gate_traffic(&[input(robot, 0.0, 0.0, false)]);
+        assert!(!paused(&verdicts), "both free: it goes");
+        let granted: Vec<&str> = event_names(&free)
+            .into_iter()
+            .filter(|name| *name == "ZoneEntryGranted")
+            .collect();
+        assert_eq!(granted.len(), 2, "one grant recorded per zone");
     }
 
     /// Ticks with `robots` as they stand, taking every dispatch and reporting
