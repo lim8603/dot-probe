@@ -769,19 +769,22 @@ impl AlarmTable {
 
     /// The first raised alarm in `active` on which the robot ends a charge itself,
     /// through the charger's separation: a power alarm from Warning up, other than
-    /// the state-of-charge bands, which are why the robot charges. A stop grade
-    /// needs no word here as well: safety opens the contactor itself. See ADR-079
-    /// Amendment 7.
+    /// the state-of-charge bands, which are why the robot charges, and a charge
+    /// contactor the check after a charge could not see open, which tells of no risk
+    /// and clears only once a later charge's check sees it open. A stop grade needs
+    /// no word here as well: safety opens the contactor itself. See ADR-079
+    /// Amendment 7 and ADR-090.
     #[must_use]
     pub fn stops_charge(&self, active: &ActiveAlarms) -> Option<AlarmCode> {
-        const CHARGE_BANDS: [AlarmCode; 4] = [
+        const CHARGES_ON: [AlarmCode; 5] = [
             codes::BATTERY_SOC_CAUTION,
             codes::BATTERY_SOC_WARNING,
             codes::BATTERY_SOC_DANGER,
             codes::BATTERY_SOC_EMERGENCY,
+            codes::CONTACTOR_OPEN_UNCONFIRMED,
         ];
         active.iter().find(|&code| {
-            !CHARGE_BANDS.contains(&code)
+            !CHARGES_ON.contains(&code)
                 && code.spec().category == AlarmCategory::Power
                 && self.grade(code) >= AlarmGrade::Warning
         })
@@ -1141,6 +1144,21 @@ mod tests {
         let mut active = ActiveAlarms::NONE;
         active.raise(codes::CHARGE_NO_CURRENT);
         assert_eq!(lowered.stops_charge(&active), None, "a model may lower it");
+    }
+
+    /// A charge contactor the check after a charge could not see open ends no charge:
+    /// the next charge's check is what clears it. Any other power warning still does.
+    #[test]
+    fn an_unconfirmed_charge_contactor_ends_no_charge() {
+        let table = AlarmTable::catalog();
+        let mut active = ActiveAlarms::NONE;
+        active.raise(codes::CONTACTOR_OPEN_UNCONFIRMED);
+        assert_eq!(table.stops_charge(&active), None);
+        active.raise(codes::BMS_CALIBRATION_INVALID);
+        assert_eq!(
+            table.stops_charge(&active),
+            Some(codes::BMS_CALIBRATION_INVALID)
+        );
     }
 
     /// A host short of memory refuses new work only at Danger, and never ends a charge:

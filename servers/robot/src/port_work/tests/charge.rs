@@ -15,8 +15,8 @@ use probe_robot::{RobotModeState, WorkStage};
 use probe_world::protocol::ProtocolBody;
 
 use super::super::{
-    CHARGE_SIDE_AWAY, CONTACTOR_CHECK_MS, ChargeStop, ContactorCheck, DockingModel, IN_THE_DOCK,
-    PortWork, check_alarms,
+    CHARGE_SIDE_AWAY, CHECK_ALARM_WAIT_MS, CONTACTOR_CHECK_MS, ChargeStop, ContactorCheck,
+    DockingModel, IN_THE_DOCK, PortWork, check_alarms,
 };
 use super::{Aux, CONTACT, CYCLE_MS, DOCK, GIVE_UP_MS, SimRobot, TIGHT, drawn_dock, port, step};
 
@@ -32,7 +32,12 @@ fn charger_body() -> ProtocolBody {
 
 /// A robot in automatic before a charger, and the charge step.
 fn at_charger() -> (SimRobot, EquipmentStep, ChargerLink) {
-    let spec = port(charger_body(), false);
+    at_charger_keeping(charger_body())
+}
+
+/// As [`at_charger`], at a charger keeping `body`.
+fn at_charger_keeping(body: ProtocolBody) -> (SimRobot, EquipmentStep, ChargerLink) {
+    let spec = port(body, false);
     let mut robot = SimRobot::new(&spec, false);
     robot.duty.mode = RobotModeState::Automatic;
     let link = robot.world.charger(&spec.id).unwrap();
@@ -146,6 +151,31 @@ fn a_charge_contactor_not_seen_open_keeps_the_robot_on_the_charger() {
     assert!(!robot.charge_closed);
 }
 
+/// A failed check holds the charge's end until its alarm stands where the fleet
+/// link reads alarms, however late it comes, and no longer than the wait for it.
+#[test]
+fn a_failed_check_ends_the_charge_once_its_alarm_shows() {
+    for (shows, ends_after) in [
+        (Some(300), 300),
+        (Some(2 * CHECK_ALARM_WAIT_MS), CHECK_ALARM_WAIT_MS),
+        (None, CHECK_ALARM_WAIT_MS),
+    ] {
+        let (mut robot, step, link) = at_charger();
+        robot.charge_aux = Aux::Disagrees;
+        robot.failure_shows_after = shows;
+        let run = charge(&mut robot, &step, &link, |_, work, _| {
+            work.check_contactor_after_charge();
+        });
+        assert_eq!(run.result, Ok(()), "shows {shows:?}");
+        let failed = robot.contactor_failed_ms.expect("the check failed");
+        let held = robot.ended_ms - failed;
+        assert!(
+            held >= ends_after && held <= ends_after + 3 * CYCLE_MS,
+            "shows {shows:?}: ended {held} ms after the failure"
+        );
+    }
+}
+
 /// An auxiliary contact that comes to agree only after the check's time fails the
 /// check all the same: a contactor that slow is a fault, whatever it reports later.
 #[test]
@@ -160,6 +190,48 @@ fn a_charge_contactor_seen_open_too_late_fails_the_check() {
     assert_eq!(run.result, Ok(()));
     assert_eq!(robot.contactor_checks, [ContactorCheck::Failed]);
     assert_eq!(robot.legs.len(), 1, "in only: it stays");
+}
+
+/// The warning an unconfirmed check leaves stops no next charge: that charge runs,
+/// is checked, and its pass is what clears the warning.
+#[test]
+fn a_charge_after_an_unconfirmed_check_runs_and_is_checked() {
+    let mut active = probe_robot::alarm::ActiveAlarms::NONE;
+    active.raise(probe_robot::alarm::codes::CONTACTOR_OPEN_UNCONFIRMED);
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Agrees { after_ms: 0 };
+    robot.stops_charge = probe_robot::AlarmTable::catalog().stops_charge(&active);
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_contactor_after_charge();
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.work.stopped(), None, "not stopped by the warning");
+    assert!(run.powered >= FILLS_IN, "charged");
+    assert_eq!(robot.contactor_checks, [ContactorCheck::Passed]);
+    assert_eq!(
+        check_alarms(ContactorCheck::Passed),
+        (None, false),
+        "which clears it"
+    );
+}
+
+/// At a charger whose protocol ends without an undocking step the check holds the
+/// charge's end all the same, and a contactor not seen open fails it.
+#[test]
+fn a_protocol_without_an_undocking_waits_for_the_check_to_end() {
+    let mut body = charger_body();
+    body.stages.last_mut().unwrap().action = None;
+    let (mut robot, step, link) = at_charger_keeping(body);
+    robot.charge_aux = Aux::Disagrees;
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_contactor_after_charge();
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.contactor_checks, [ContactorCheck::Failed]);
+    assert!(
+        robot.ended_ms > robot.contactor_checked_ms,
+        "ended after the check"
+    );
 }
 
 /// A bank that falls silent as the contactor opens leaves its last report, the
