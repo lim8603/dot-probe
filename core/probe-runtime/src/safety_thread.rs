@@ -2418,7 +2418,6 @@ fn safety_loop(
             // A silent device's last values are not the device's: its code pauses.
             let (boot, covered) =
                 devices.check(inputs, now_ms, (contactor.main_state, fields), &mut raw);
-            inputs.record_boot(boot, covered);
             inputs.raise_transfer_fault(&mut raw);
             inputs.raise_work_flags(&mut raw);
             inputs.raise_work_faults(&mut raw);
@@ -2460,6 +2459,10 @@ fn safety_loop(
                 field_set: fields.active_set,
                 field_warnings: fields.warnings,
             });
+            // After the health that carries a failure's alarm: a control tick that
+            // reads the start-up failed reads its Critical too, and never shows the
+            // robot idle and unfaulted in between.
+            inputs.record_boot(boot, covered);
         });
 
         heartbeat.beat();
