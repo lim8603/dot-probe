@@ -155,6 +155,13 @@ impl ControlSender {
         self.safety.set_equipment_paused(paused);
     }
 
+    /// Every alarm the safety loop raised since the last take, though it may be down
+    /// again, for the fleet's state frames. One reader takes them.
+    #[must_use]
+    pub fn take_raised_since(&self) -> probe_robot::alarm::ActiveAlarms {
+        self.safety.take_raised_since()
+    }
+
     /// Settles the entry-node alarms reported so far: the handshake ended off the
     /// dock with its PIO lines dropped.
     pub fn settle_at_entry_node(&self) {

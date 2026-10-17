@@ -521,6 +521,34 @@ impl ActiveAlarms {
     }
 }
 
+/// The alarms raised at any moment since a reader last took them, for a reader that
+/// looks less often than the loop raising them: an alarm that stood one cycle
+/// between two looks is still seen once. Wait-free on both sides, no allocation.
+#[derive(Debug, Default)]
+pub struct RaisedSince {
+    words: [std::sync::atomic::AtomicU64; WORDS],
+}
+
+impl RaisedSince {
+    /// Adds every alarm raised in `alarms`.
+    pub fn add(&self, alarms: &ActiveAlarms) {
+        for (word, raised) in self.words.iter().zip(alarms.words) {
+            if raised != 0 {
+                word.fetch_or(raised, std::sync::atomic::Ordering::Release);
+            }
+        }
+    }
+
+    /// Every alarm added since the last take, leaving none.
+    pub fn take(&self) -> ActiveAlarms {
+        ActiveAlarms {
+            words: std::array::from_fn(|i| {
+                self.words[i].swap(0, std::sync::atomic::Ordering::AcqRel)
+            }),
+        }
+    }
+}
+
 impl fmt::Debug for ActiveAlarms {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_set().entries(self.iter()).finish()
@@ -850,6 +878,29 @@ mod tests {
         ] {
             assert_eq!(code.spec().grade, AlarmGrade::Emergency, "{code:?}");
         }
+    }
+
+    /// What was raised between two takes is taken once, whatever was raised or
+    /// lowered in between.
+    #[test]
+    fn alarms_raised_since_the_last_take_are_taken_once() {
+        let since = RaisedSince::default();
+        assert!(since.take().is_empty());
+        let mut first = ActiveAlarms::NONE;
+        first.raise(codes::PIO_TIMEOUT_RECEIVE_03);
+        since.add(&first);
+        since.add(&ActiveAlarms::NONE);
+        let mut second = ActiveAlarms::NONE;
+        second.raise(codes::EQUIPMENT_PAUSED);
+        since.add(&second);
+
+        let taken = since.take();
+        assert!(
+            taken.contains(codes::PIO_TIMEOUT_RECEIVE_03),
+            "though down again"
+        );
+        assert!(taken.contains(codes::EQUIPMENT_PAUSED));
+        assert!(since.take().is_empty(), "taken once");
     }
 
     #[test]

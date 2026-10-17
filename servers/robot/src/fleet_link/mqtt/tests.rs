@@ -667,3 +667,34 @@ fn a_handshake_counts_a_transfer_only_when_it_ends_well_with_a_payload_direction
     assert!((book.value(items::TRANSFERS) - 1.0).abs() < f64::EPSILON);
     assert!(book.value(items::TASKS_DONE).abs() < f64::EPSILON);
 }
+
+/// An alarm that stood a moment between two state frames still reaches the fleet,
+/// once, and a later frame says it is down: a stage timeout settled at once, as at
+/// the entry node, stands a single safety cycle.
+#[test]
+fn an_alarm_up_and_down_between_two_frames_reaches_the_fleet_once() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let process = robot_on(&runtime, robot_id, None, port);
+    let fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+    started(&runtime, &process);
+    let code = "PIO_TIMEOUT_RECEIVE_03";
+    let has = |state: &RobotStateUpdated| state.alarms.iter().any(|a| a.code == code);
+    await_state(&states, "without the alarm", |s| !has(s));
+
+    let control = process.async_handle.sender();
+    control.report_stage_timeout(probe_robot::alarm::PioRun::Receive, 3);
+    control.settle_at_entry_node();
+
+    await_state(&states, "with the moment's alarm", has);
+    await_state(&states, "with it down again", |s| !has(s));
+}

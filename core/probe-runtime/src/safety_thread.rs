@@ -189,6 +189,10 @@ pub struct SafetyInputs {
     /// The equipment pauses the step of the handshake under way: written by the
     /// handshake, read by the safety loop.
     equipment_paused: std::sync::atomic::AtomicBool,
+    /// Every alarm the safety loop raised since the fleet link last took them: the
+    /// loop runs faster than the control loop and the state frames sample, so an
+    /// alarm that stood a cycle would otherwise never reach the fleet.
+    raised_since: probe_robot::alarm::RaisedSince,
     /// For each [`WorkFault`], the number its latest report took among all work
     /// fault reports, 0 before any: its alarm stands until a reset covers it.
     work_faults: [std::sync::atomic::AtomicU64; WorkFault::ALL.len()],
@@ -578,6 +582,7 @@ impl SafetyInputs {
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
                 equipment_paused: std::sync::atomic::AtomicBool::new(false),
+                raised_since: probe_robot::alarm::RaisedSince::default(),
                 work_faults: Default::default(),
                 entry_reports: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
                 stage_settled_through: std::sync::atomic::AtomicU64::new(0),
@@ -1000,6 +1005,13 @@ impl SafetyInputs {
     pub fn set_equipment_paused(&self, paused: bool) {
         self.equipment_paused
             .store(paused, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Every alarm the safety loop raised since the last take, though it may be down
+    /// again: for the fleet's state frames, so that one which stood a single cycle
+    /// is still reported once. One reader takes them. Wait-free.
+    pub fn take_raised_since(&self) -> ActiveAlarms {
+        self.raised_since.take()
     }
 
     /// Reports `fault`: its alarm stands until a person resets after the report,
@@ -1762,6 +1774,7 @@ fn safety_loop(
             inputs.raise_host_memory(&mut raw);
             inputs.raise_data_store(&mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
+            inputs.raised_since.add(&alarms);
             let final_alarm = config.alarm_table.worst(&alarms);
             inputs.decide_full_stop(
                 brake_binding::engage_demanded(final_alarm, estop),
