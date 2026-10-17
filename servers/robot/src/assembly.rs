@@ -152,6 +152,13 @@ pub async fn assemble(
     let counter_writer = kept.counter_writer;
     let counters = counter_writer.as_ref().map(CounterWriterHandle::book);
     let charge = charge_contactor(&process, &fitted.roles);
+    if config
+        .behavior_check
+        .as_ref()
+        .is_some_and(probe_runtime::BehaviorCheckSection::checks_contactor)
+    {
+        process.check_charge_contactor_after_charges()?;
+    }
     let fleet = spec.brokers.map(|brokers| {
         FleetStart::new(
             config,
@@ -466,6 +473,7 @@ impl FleetStart {
                 charge,
                 alarm_table: table,
                 sensing,
+                behavior_check: config.behavior_check.clone(),
             }),
             dock_marker,
             counters,
@@ -806,6 +814,35 @@ stuck_released = {stuck}
             .devices
             .retain(|device| device.kind != "virtual_brake");
         assert!(assemble(&no_brake, spec()).await.is_err());
+    }
+
+    /// A model that checks its charge contactor after a charge needs a bank that
+    /// reports the charge contactor's auxiliary contact.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn checking_the_charge_contactor_needs_its_aux_contact() {
+        let checking = |bank: &str| {
+            ModelConfig::from_toml_str(&format!(
+                "{}
+[behavior_check]
+after_charge = [\"contactor\"]
+",
+                include_str!("../models/virtual_safety_fields.toml")
+                    .replace("# main_welded = false", bank)
+            ))
+            .unwrap()
+        };
+        let refused = assemble(&checking(""), spec())
+            .await
+            .err()
+            .expect("refused without the auxiliary contact");
+        assert!(
+            refused.to_string().contains("auxiliary contact"),
+            "{refused}"
+        );
+        let robot = assemble(&checking("aux_feedback = true"), spec())
+            .await
+            .unwrap();
+        robot.process.shutdown().await.unwrap();
     }
 
     fn senses_payload(config: &ModelConfig, senses_ports: bool) -> bool {

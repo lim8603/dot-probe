@@ -6,7 +6,7 @@
 
 use probe_device::bms::BmsPort;
 use probe_device::brake::BrakePort;
-use probe_device::contactor::{ContactorId, ContactorPort};
+use probe_device::contactor::{ContactorCapability, ContactorId, ContactorPort};
 use probe_device::protective_stop::{ProtectiveStopCapability, ProtectiveStopPort};
 use probe_device::{BusSlave, Connectable, FieldbusPort, JoystickPort, OperatingSwitchPort};
 use probe_localization::LocalizationPort;
@@ -409,8 +409,11 @@ impl RobotProcess {
         D: Connectable + ContactorPort + Send + 'static,
     {
         let main = driver.supported_ids().contains(&ContactorId::Main);
+        let charge_aux = reports_charge_aux(&driver);
         let (publish, lost, first) = self.contactor_publisher(&config.device_id)?;
-        self.safety_inputs()?.note_main_contactor(main);
+        let inputs = self.safety_inputs()?;
+        inputs.note_main_contactor(main);
+        inputs.note_charge_aux(charge_aux);
         self.attach_reporting_device(
             driver,
             config,
@@ -431,9 +434,11 @@ impl RobotProcess {
         S: BusSlave + ContactorPort + Send + 'static,
     {
         let main = slave.supported_ids().contains(&ContactorId::Main);
+        let charge_aux = reports_charge_aux(&slave);
         let (publish, lost, first) = self.contactor_publisher(slave.device_id())?;
         let inputs = self.safety_inputs()?;
         inputs.note_main_contactor(main);
+        inputs.note_charge_aux(charge_aux);
         let shutdown = self.shutdown.clone();
         // Inputs it cannot trust are not published, but the cut request does not come
         // from them and is still staged.
@@ -656,6 +661,22 @@ impl RobotProcess {
             ));
         }
         inputs.test_main_open();
+        Ok(())
+    }
+
+    /// Checks that the robot can check its charge contactor after a charge: a contactor
+    /// bank is attached that reports the charge contactor's auxiliary contact. Call it
+    /// once the bank is attached. See ADR-090.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] without such a bank.
+    pub fn check_charge_contactor_after_charges(&self) -> Result<(), RuntimeError> {
+        if !self.safety_inputs()?.charge_aux_fitted() {
+            return Err(RuntimeError::DeviceFeed(
+                "[behavior_check] after_charge = [\"contactor\"] needs a contactor bank that                  reports its charge contactor's auxiliary contact"
+                    .into(),
+            ));
+        }
         Ok(())
     }
 
@@ -1459,6 +1480,14 @@ impl Drop for RobotProcess {
             );
         }
     }
+}
+
+/// Whether `bank` has a charge contactor whose auxiliary contact it reports.
+fn reports_charge_aux(bank: &impl ContactorPort) -> bool {
+    bank.supported_ids().contains(&ContactorId::Charge)
+        && bank
+            .capabilities()
+            .contains(ContactorCapability::AUX_FEEDBACK)
 }
 
 #[cfg(test)]

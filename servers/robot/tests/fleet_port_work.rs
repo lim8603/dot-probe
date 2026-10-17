@@ -132,6 +132,28 @@ type = \"virtual_contactor\"
     )
 }
 
+/// As [`charging_model`], checking its charge contactor after a charge, with `bank`
+/// added to the contactor bank's settings.
+fn checking_model(bank: &str) -> String {
+    let base = charging_model("normal", 0.9, 0.0005);
+    let checking = base.replace(
+        "type = \"virtual_contactor\"
+",
+        &format!(
+            "type = \"virtual_contactor\"
+{bank}
+"
+        ),
+    );
+    assert_ne!(checking, base, "the charging model's contactor bank");
+    format!(
+        "{checking}
+[behavior_check]
+after_charge = [\"contactor\"]
+"
+    )
+}
+
 /// The charge at the standard charger before the robot at the origin.
 fn charge_step() -> EquipmentStep {
     EquipmentStep {
@@ -757,6 +779,45 @@ fn a_robot_with_a_charge_contactor_charges_at_a_charger_until_its_battery_is_ful
     assert!(record.started_ms <= record.ended_ms, "{record:?}");
     // The charge contactor closed for it, counted under the bank's name.
     assert!(linked.part_counter("mc", "charge_closes") >= 1.0);
+}
+
+/// A robot that checks its charge contactor after a charge drives out once it reads
+/// open, and raises nothing for it.
+#[test]
+fn a_robot_checking_its_charge_contactor_drives_out_once_it_reads_open() {
+    let mut linked = Linked::start("charge-check", &checking_model("aux_feedback = true"));
+    let charge = linked.work("charge", charge_step());
+    let charged = linked.done(charge);
+    assert!(charged.x.abs() < 0.05, "drove out: {}", charged.x);
+    assert!(
+        !charged
+            .alarms
+            .iter()
+            .any(|a| a.code.starts_with("CONTACTOR_")),
+        "{:?}",
+        charged.alarms
+    );
+}
+
+/// A charge contactor whose auxiliary contact hangs fails the check after the
+/// charge: the charge is done, its alarm is up by the time the fleet hears so, and
+/// it stands with the robot on the charger.
+#[test]
+fn a_charge_contactor_whose_aux_contact_hangs_keeps_the_robot_on_the_charger() {
+    let mut linked = Linked::start("charge-hang", &checking_model("charge_aux_hangs = true"));
+    let has = |s: &RobotStateUpdated| {
+        s.alarms
+            .iter()
+            .any(|a| a.code == "CONTACTOR_AUX_FEEDBACK_MISMATCH")
+    };
+    let charge = linked.work("charge", charge_step());
+    let ended = linked.done(charge);
+    assert!(has(&ended), "up with the charge's end: {:?}", ended.alarms);
+    assert!(ended.x > 0.3, "on the charger: {}", ended.x);
+    std::thread::sleep(Duration::from_secs(2));
+    let later = linked.await_state("a moment later", |_| true);
+    assert!(has(&later), "it stands: {:?}", later.alarms);
+    assert!(later.x > 0.3, "still on the charger: {}", later.x);
 }
 
 #[test]

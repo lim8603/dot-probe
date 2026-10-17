@@ -122,6 +122,17 @@ impl ChargeContactor {
     pub fn conducting(&self) -> bool {
         self.inputs.contactor_status().charge_conducting()
     }
+
+    /// Whether the bank reports the contactor open with its auxiliary contact
+    /// agreeing: `Some(false)` when the auxiliary contact reports otherwise, `None`
+    /// when it says nothing.
+    #[must_use]
+    pub fn open_confirmed(&self) -> Option<bool> {
+        let status = self.inputs.contactor_status();
+        status.charge_aux_matches.map(|agrees| {
+            agrees && status.charge_state == Some(probe_device::contactor::ContactorState::Open)
+        })
+    }
 }
 
 impl std::fmt::Debug for ChargeContactor {
@@ -424,5 +435,30 @@ mod tests {
             charge(&inputs, &mut b, &stopping),
             Some(RequestableState::Open)
         );
+    }
+
+    #[test]
+    fn the_charge_contactor_reads_open_only_with_its_aux_contact_agreeing() {
+        use probe_device::contactor::ContactorState;
+        use probe_robot::snapshot::ContactorBankStatus;
+        let (inputs, mut feeds) = SafetyInputs::new(1.0);
+        let charge = ChargeContactor::new(std::sync::Arc::new(inputs));
+        let mut read = |charge_state, charge_aux_matches| {
+            feeds.set_contactor_status(ContactorBankStatus {
+                charge_state: Some(charge_state),
+                charge_aux_matches,
+                ..ContactorBankStatus::UNKNOWN
+            });
+            charge.open_confirmed()
+        };
+        assert_eq!(read(ContactorState::Open, Some(true)), Some(true));
+        assert_eq!(read(ContactorState::Open, Some(false)), Some(false));
+        assert_eq!(
+            read(ContactorState::Opening, Some(true)),
+            Some(false),
+            "not open yet"
+        );
+        assert_eq!(read(ContactorState::Closed, Some(true)), Some(false));
+        assert_eq!(read(ContactorState::Open, None), None, "nothing said");
     }
 }

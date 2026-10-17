@@ -200,6 +200,10 @@ catalog! {
     BMS_SENSOR_FAULT = Warning, SafetySensor;
     /// Raised by the bank flag or by any contactor reporting welded.
     CONTACTOR_WELD_DETECTED = Critical, Power;
+    /// Raised by the bank's debounced flag, or by the check after a charge finding
+    /// the charge contactor not open with its auxiliary contact agreeing: that one
+    /// stands until a person resets, and the robot stays on the charger. See
+    /// ADR-090.
     CONTACTOR_AUX_FEEDBACK_MISMATCH = Emergency, Power;
     CONTACTOR_PRECHARGE_TIMEOUT = Emergency, Power;
     CONTACTOR_PRECHARGE_VOLTAGE_LOW = Emergency, Power;
@@ -433,6 +437,11 @@ catalog! {
     /// stop it. A later pass does not clear it, nor does a reset; a restart reads the
     /// device again. A device that reports no result raises nothing. See ADR-090.
     SAFETY_SELF_TEST_FAILED = Critical, SafetySensor;
+    /// The check after a charge could not see the charge contactor open: its
+    /// auxiliary contact said nothing within the check's time. Nothing is known to
+    /// be wrong, and work goes on. It clears once a later check sees the contactor
+    /// open. See ADR-090.
+    CONTACTOR_OPEN_UNCONFIRMED = Warning, Power;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

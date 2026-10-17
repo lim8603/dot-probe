@@ -420,6 +420,8 @@ pub struct Executor {
     wind: Wind,
     /// Where the robot goes once the charger lets it go.
     release: Release,
+    /// See [`hold_departure`](Self::hold_departure).
+    departure_held: bool,
     /// What the caller asked for and the next cycle takes up.
     asked: Option<Ask>,
 }
@@ -458,6 +460,7 @@ impl Executor {
             contact: Contact::Apart,
             wind: Wind::Running,
             release: Release::DriveOut,
+            departure_held: false,
             asked: None,
         })
     }
@@ -498,6 +501,13 @@ impl Executor {
         if self.plan.direction.is_none() && self.release == Release::DriveOut {
             self.release = Release::Stay;
         }
+    }
+
+    /// Holds the robot on the charger, or lets it go: while held, a check of its own
+    /// runs there, and the run waits at its undocking step before the drive out or
+    /// its end on the charger. Changes nothing in a run that moves a payload.
+    pub fn hold_departure(&mut self, held: bool) {
+        self.departure_held = held && self.plan.direction.is_none();
     }
 
     /// The robot no longer stands where it docked for a charge: people moved it off
@@ -854,6 +864,10 @@ impl Executor {
                         Some(Progress::Running) | None => ready = false,
                     }
                 } else {
+                    // The robot's own check on the charger goes first.
+                    if action == StepAction::Undock && self.departure_held {
+                        ready = false;
+                    }
                     if ready
                         && action == StepAction::Undock
                         && (self.release != Release::DriveOut

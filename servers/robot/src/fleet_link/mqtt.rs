@@ -210,6 +210,9 @@ pub struct PortTools {
     pub alarm_table: probe_robot::AlarmTable,
     /// Its payload sensors, for a transfer without signals.
     pub sensing: port_work::TransferSensing,
+    /// What the model checks of its own behaviour at set times; `None` checks
+    /// nothing.
+    pub behavior_check: Option<probe_runtime::BehaviorCheckSection>,
 }
 
 impl std::fmt::Debug for PortTools {
@@ -658,6 +661,31 @@ impl Seat {
         ended
     }
 
+    /// Whether the robot checks its charge contactor after the charge `step` asks
+    /// for: the model checks it, and this charge is one it checks after among those
+    /// it has begun. The lifetime count takes in a charge only once its current has
+    /// flowed, so this one is added to it.
+    fn checks_contactor(&self, port: &PortTools, step: &EquipmentStep) -> bool {
+        let Some(checks) = port
+            .behavior_check
+            .as_ref()
+            .filter(|checks| checks.checks_contactor() && step.direction.is_none())
+        else {
+            return false;
+        };
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a count of charges, whole and far below 2^53"
+        )]
+        let charges = self
+            .feed
+            .counters
+            .as_ref()
+            .map(|book| book.value(crate::counters::items::CHARGES).max(0.0) as u64 + 1);
+        checks.due_after(charges)
+    }
+
     async fn handshake(
         &self,
         port: &PortTools,
@@ -683,6 +711,7 @@ impl Seat {
             dock_marker: self.feed.dock_marker.clone(),
             alarms: Some((&self.feed.alarms, &port.alarm_table)),
             stays,
+            checks_contactor: self.checks_contactor(port, step),
         };
         match port_work::run(robot, step, dock, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.

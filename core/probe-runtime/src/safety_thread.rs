@@ -169,6 +169,9 @@ pub struct SafetyInputs {
     contactor_fitted: std::sync::atomic::AtomicBool,
     /// The contactor bank attached has a main contactor.
     main_contactor_fitted: std::sync::atomic::AtomicBool,
+    /// The contactor bank attached has a charge contactor whose auxiliary contact
+    /// it reports.
+    charge_aux_fitted: std::sync::atomic::AtomicBool,
     /// Start-up waits to see the main contactor open, asking for its cut when it
     /// finds it conducting.
     main_open_tested: std::sync::atomic::AtomicBool,
@@ -211,6 +214,9 @@ pub struct SafetyInputs {
     /// The equipment pauses the step of the handshake under way: written by the
     /// handshake, read by the safety loop.
     equipment_paused: std::sync::atomic::AtomicBool,
+    /// The last check after a charge could not see the charge contactor open:
+    /// written by the handshake, read by the safety loop.
+    contactor_open_unconfirmed: std::sync::atomic::AtomicBool,
     /// Every alarm the safety loop raised since the fleet link last took them: the
     /// loop runs faster than the control loop and the state frames sample, so an
     /// alarm that stood a cycle would otherwise never reach the fleet.
@@ -466,16 +472,20 @@ pub enum WorkFault {
     LegMissed = 4,
     /// The robot strayed from a leg while driving it.
     LegDeviated = 5,
+    /// The check after a charge found the charge contactor not open with its
+    /// auxiliary contact agreeing.
+    ChargeContactorNotOpen = 6,
 }
 
 impl WorkFault {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::LiftShort,
         Self::LoadMismatch,
         Self::HaltedInDock,
         Self::LegUndrivable,
         Self::LegMissed,
         Self::LegDeviated,
+        Self::ChargeContactorNotOpen,
     ];
 
     /// The fault a leg the robot gave up on reports.
@@ -500,6 +510,7 @@ impl WorkFault {
             Self::LegUndrivable => codes::PATH_LEG_UNDRIVABLE,
             Self::LegMissed => codes::PRECISE_LEG_MISSED,
             Self::LegDeviated => codes::PATH_DEVIATION,
+            Self::ChargeContactorNotOpen => codes::CONTACTOR_AUX_FEEDBACK_MISMATCH,
         }
     }
 }
@@ -648,6 +659,7 @@ impl SafetyInputs {
                 imu_tilt_mrad: std::sync::atomic::AtomicU32::new(u32::MAX),
                 contactor_fitted: std::sync::atomic::AtomicBool::new(false),
                 main_contactor_fitted: std::sync::atomic::AtomicBool::new(false),
+                charge_aux_fitted: std::sync::atomic::AtomicBool::new(false),
                 main_open_tested: std::sync::atomic::AtomicBool::new(false),
                 boot_cut: std::sync::atomic::AtomicBool::new(false),
                 assembled: std::sync::atomic::AtomicBool::new(false),
@@ -663,6 +675,7 @@ impl SafetyInputs {
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
                 equipment_paused: std::sync::atomic::AtomicBool::new(false),
+                contactor_open_unconfirmed: std::sync::atomic::AtomicBool::new(false),
                 raised_since: probe_robot::alarm::RaisedSince::default(),
                 work_faults: Default::default(),
                 entry_reports: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
@@ -1083,6 +1096,23 @@ impl SafetyInputs {
             .store(fitted, std::sync::atomic::Ordering::Release);
     }
 
+    /// Records whether the contactor bank attached reports its charge contactor's
+    /// auxiliary contact.
+    pub(crate) fn note_charge_aux(&self, fitted: bool) {
+        self.charge_aux_fitted
+            .store(fitted, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether a contactor bank is attached that reports its charge contactor's
+    /// auxiliary contact.
+    pub(crate) fn charge_aux_fitted(&self) -> bool {
+        self.contactor_fitted
+            .load(std::sync::atomic::Ordering::Acquire)
+            && self
+                .charge_aux_fitted
+                .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Whether a contactor bank with a main contactor is attached.
     pub(crate) fn main_contactor_fitted(&self) -> bool {
         self.contactor_fitted
@@ -1194,6 +1224,15 @@ impl SafetyInputs {
     pub fn set_equipment_paused(&self, paused: bool) {
         self.equipment_paused
             .store(paused, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Says whether the last check after a charge could not see the charge
+    /// contactor open: while it could not, the safety loop raises
+    /// `CONTACTOR_OPEN_UNCONFIRMED`. A reset does not clear it; a later check that
+    /// sees the contactor open does. Wait-free.
+    pub fn set_contactor_open_unconfirmed(&self, unconfirmed: bool) {
+        self.contactor_open_unconfirmed
+            .store(unconfirmed, std::sync::atomic::Ordering::Release);
     }
 
     /// Every alarm the safety loop or the control loop raised since the last take,
@@ -1361,6 +1400,23 @@ impl SafetyInputs {
             .load(std::sync::atomic::Ordering::Acquire)
         {
             raw.raise(codes::EQUIPMENT_PAUSED);
+        }
+    }
+
+    /// Raises the alarms the robot's work keeps standing for as long as it says.
+    fn raise_work_flags(&self, raw: &mut ActiveAlarms) {
+        self.raise_equipment_paused(raw);
+        self.raise_contactor_open_unconfirmed(raw);
+    }
+
+    /// Raises `CONTACTOR_OPEN_UNCONFIRMED` while the last check after a charge could
+    /// not see the charge contactor open.
+    fn raise_contactor_open_unconfirmed(&self, raw: &mut ActiveAlarms) {
+        if self
+            .contactor_open_unconfirmed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            raw.raise(codes::CONTACTOR_OPEN_UNCONFIRMED);
         }
     }
 
@@ -2364,7 +2420,7 @@ fn safety_loop(
                 devices.check(inputs, now_ms, (contactor.main_state, fields), &mut raw);
             inputs.record_boot(boot, covered);
             inputs.raise_transfer_fault(&mut raw);
-            inputs.raise_equipment_paused(&mut raw);
+            inputs.raise_work_flags(&mut raw);
             inputs.raise_work_faults(&mut raw);
             inputs.raise_entry_reports(&mut raw);
             inputs.raise_host_memory(&mut raw);
@@ -3336,14 +3392,14 @@ mod tests {
         inputs.clear_estop();
         assert_eq!(
             raised(),
-            [false; 6],
+            [false; 7],
             "a reset with nothing reported raises nothing"
         );
         inputs.report_work_fault(WorkFault::LiftShort);
-        assert_eq!(raised(), [true, false, false, false, false, false]);
+        assert_eq!(raised(), [true, false, false, false, false, false, false]);
         assert_eq!(
             raised(),
-            [true, false, false, false, false, false],
+            [true, false, false, false, false, false, false],
             "it stands with nothing more said"
         );
         for fault in [
@@ -3352,20 +3408,21 @@ mod tests {
             WorkFault::LegUndrivable,
             WorkFault::LegMissed,
             WorkFault::LegDeviated,
+            WorkFault::ChargeContactorNotOpen,
         ] {
             inputs.report_work_fault(fault);
         }
-        assert_eq!(raised(), [true; 6], "each stands on its own");
+        assert_eq!(raised(), [true; 7], "each stands on its own");
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 6]);
+        assert_eq!(raised(), [false; 7]);
         inputs.report_work_fault(WorkFault::LoadMismatch);
         assert_eq!(
             raised(),
-            [false, true, false, false, false, false],
+            [false, true, false, false, false, false, false],
             "a later report raises it again"
         );
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 6]);
+        assert_eq!(raised(), [false; 7]);
         for fault in [WorkFault::LiftShort, WorkFault::LoadMismatch] {
             assert_eq!(fault.code().spec().grade, probe_robot::AlarmGrade::Critical);
         }
@@ -3374,6 +3431,7 @@ mod tests {
             WorkFault::LegUndrivable,
             WorkFault::LegMissed,
             WorkFault::LegDeviated,
+            WorkFault::ChargeContactorNotOpen,
         ] {
             assert_eq!(
                 fault.code().spec().grade,
@@ -3405,6 +3463,7 @@ mod tests {
                 codes::PATH_LEG_UNDRIVABLE,
                 codes::PRECISE_LEG_MISSED,
                 codes::PATH_DEVIATION,
+                codes::CONTACTOR_AUX_FEEDBACK_MISMATCH,
             ]
         );
     }
@@ -3472,6 +3531,28 @@ mod tests {
         assert!(raised());
         assert!(raised(), "it stands with nothing more said");
         inputs.set_equipment_paused(false);
+        assert!(!raised());
+    }
+
+    /// A contactor the check after a charge could not see open stands as a warning
+    /// until a later check sees it open.
+    #[test]
+    fn an_unconfirmed_charge_contactor_stands_until_a_later_check_sees_it_open() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let raised = || {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_contactor_open_unconfirmed(&mut raw);
+            raw.contains(codes::CONTACTOR_OPEN_UNCONFIRMED)
+        };
+        assert_eq!(
+            codes::CONTACTOR_OPEN_UNCONFIRMED.spec().grade,
+            probe_robot::AlarmGrade::Warning
+        );
+        assert!(!raised());
+        inputs.set_contactor_open_unconfirmed(true);
+        assert!(raised());
+        assert!(raised(), "it stands with nothing more said");
+        inputs.set_contactor_open_unconfirmed(false);
         assert!(!raised());
     }
 
