@@ -9,12 +9,13 @@ use probe_fleet_interface::equipment::dock_refusal::TRANSFER_SIDE_AWAY;
 use probe_fleet_interface::equipment::{
     EquipmentStep, HandshakeCause, HandshakeFailure, TransferDirection, TransferPhase,
 };
-use probe_robot::RobotModeState;
-use probe_robot::types::TransferSide;
+use probe_handshake::Scenario;
+use probe_robot::types::{Pose, TransferSide};
+use probe_robot::{RobotModeState, WorkStage};
 use probe_world::protocol::ProtocolBody;
 
-use super::super::{CHARGE_SIDE_AWAY, ChargeStop, DockingModel, PortWork};
-use super::{CONTACT, CYCLE_MS, GIVE_UP_MS, SimRobot, drawn_dock, port, step};
+use super::super::{CHARGE_SIDE_AWAY, ChargeStop, DockingModel, IN_THE_DOCK, PortWork};
+use super::{CONTACT, CYCLE_MS, DOCK, GIVE_UP_MS, SimRobot, TIGHT, drawn_dock, port, step};
 
 /// Cycles of power into the closed contactor that fill the battery.
 const FILLS_IN: u32 = 150;
@@ -258,4 +259,124 @@ fn people_taking_over_after_the_fleet_stopped_the_charge_get_the_robot() {
     assert_eq!(run.work.stopped(), Some(ChargeStop::Fleet));
     assert_eq!(robot.legs.len(), 1, "in only: people move it out");
     assert!(!robot.charge_closed);
+}
+
+/// Where the robot stands docked at the charger.
+const DOCKED: Pose = Pose {
+    x: DOCK.0,
+    y: DOCK.1,
+    theta: 0.0,
+};
+
+/// A robot standing docked at the charger it is sent to charge at, as after a
+/// charge people stopped, charges where it stands and only drives out.
+#[test]
+fn a_robot_docked_at_its_charger_charges_where_it_stands() {
+    let (mut robot, step, link) = at_charger();
+    robot.pose = DOCKED;
+    let run = charge(&mut robot, &step, &link, |_, _, _| {});
+    assert_eq!(run.result, Ok(()));
+    assert!(run.powered >= FILLS_IN);
+    assert_eq!(robot.legs.len(), 1, "out only");
+    assert!(!robot.charge_closed);
+    assert_eq!(
+        robot.stages.first(),
+        Some(&Some(WorkStage::Transfer)),
+        "the safety fields know the robot stands in the equipment from the start"
+    );
+}
+
+/// A robot restarted on the charger mid-charge, its contactor still closed and the
+/// charger still giving power, starts over from the first step where it stands:
+/// the charger's output goes off and the contactor opens before it charges again.
+#[test]
+fn a_robot_restarted_mid_charge_charges_again_where_it_stands() {
+    let (mut robot, step, link) = at_charger();
+    let mut work = robot.begin(&step, 0);
+    let mut faulted = false;
+    let mut now = 0;
+    while !(link.output.load(Ordering::Acquire) && robot.charge_closed) {
+        assert!(robot.cycle(&mut work, now, &mut faulted).is_none());
+        now += CYCLE_MS;
+        assert!(now < GIVE_UP_MS, "the charge never began");
+    }
+    drop(work);
+
+    let mut both_off = false;
+    let run = charge(&mut robot, &step, &link, |r, _, _| {
+        both_off |= !link.output.load(Ordering::Acquire) && !r.charge_closed;
+    });
+    assert_eq!(run.result, Ok(()));
+    assert!(both_off, "the output went off and the contactor opened");
+    assert!(run.powered >= FILLS_IN);
+    assert_eq!(robot.legs.len(), 2, "in before the restart, out after");
+}
+
+/// Only a charge at the charger the robot stands docked at starts inside the dock:
+/// on its contact node, within the node's arrival radius and turned no farther off
+/// than a leg may start without a turn. Halfway in, or turned away, it is refused.
+#[test]
+fn only_a_robot_docked_at_its_charger_starts_a_charge_inside_the_dock() {
+    let (_, step, _) = at_charger();
+    let from = |x: f64, theta: f64| {
+        let at = Pose { x, y: 0.0, theta };
+        PortWork::start(&step, at, &drawn_dock(), &DockingModel::default(), 0)
+            .map(|work| work.is_some())
+    };
+    assert_eq!(from(DOCK.0, 0.0), Ok(true), "docked");
+    assert_eq!(
+        from(DOCK.0 - 0.15, 0.0),
+        Ok(true),
+        "within the arrival radius"
+    );
+    assert_eq!(
+        from(DOCK.0 / 2.0, 0.0),
+        Err(IN_THE_DOCK.to_owned()),
+        "halfway in"
+    );
+    assert_eq!(
+        from(DOCK.0, 0.2),
+        Err(IN_THE_DOCK.to_owned()),
+        "turned off its heading"
+    );
+}
+
+/// Off its docked pose by more than the docking tolerance, the robot drives out
+/// rather than charge there, as after a docking that missed; a retry docks from
+/// the entry node as any other.
+#[test]
+fn a_robot_off_its_docked_pose_at_the_charger_drives_out_rather_than_charge() {
+    let off = Pose {
+        x: DOCK.0 - 0.05,
+        ..DOCKED
+    };
+    let (mut robot, step, link) = at_charger();
+    robot.model.tolerance = Some(TIGHT);
+    robot.pose = off;
+    let run = charge(&mut robot, &step, &link, |_, _, _| {});
+    let failure = run.result.unwrap_err();
+    assert_eq!(failure.cause, Some(HandshakeCause::PoseTolerance));
+    assert_eq!(run.powered, 0);
+    assert_eq!(robot.legs.len(), 1, "out only");
+
+    let (mut robot, mut step, link) = at_charger();
+    step.retries = 1;
+    robot.model.tolerance = Some(TIGHT);
+    robot.pose = off;
+    let run = charge(&mut robot, &step, &link, |_, _, _| {});
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.legs.len(), 3, "out, in again and out");
+}
+
+/// A charger that never answers a robot docked at it leaves the robot there,
+/// stopped for people, with nothing driven.
+#[test]
+fn a_charger_that_never_answers_a_robot_docked_at_it_leaves_the_robot_there() {
+    let (mut robot, step, link) = at_charger();
+    robot.pose = DOCKED;
+    robot.world.set_scenario("A1", Scenario::Silent);
+    let run = charge(&mut robot, &step, &link, |_, _, _| {});
+    assert!(run.result.is_err());
+    assert!(robot.halted_in_dock, "stopped in the dock for a person");
+    assert!(robot.legs.is_empty());
 }

@@ -26,9 +26,15 @@
 //!
 //! # A charge
 //!
-//! A run that moves no payload charges. The robot's charge contactor closes once the
-//! charger's contacts touch the robot and before power is asked for, and opens once
-//! the charger's output is off, before the robot asks to be released. Once the
+//! A run that moves no payload charges. Its first step waits, besides what the
+//! protocol lists, for the charger's output off and the robot's charge contactor
+//! open: the run may begin with the robot already at the charger, and nothing of
+//! an earlier charge it lost may be left live. A contactor found closed stays
+//! closed until the charger's output is off, as every charge opens it.
+//!
+//! The robot's charge contactor closes once the charger's contacts touch the robot
+//! and before power is asked for, and opens once the charger's output is off,
+//! before the robot asks to be released. Once the
 //! contacts have touched, every end goes the same way out, whether the charger
 //! finished, the charge was stopped early ([`Executor::stop_charge`]) or a step
 //! failed: the robot drops its request for power, opens the contactor once the
@@ -490,6 +496,7 @@ impl Executor {
         let seen = self.see(inputs);
         self.watch_load(inputs, seen);
         self.note_touch(inputs, seen);
+        self.hold_found_closed(inputs, seen);
         match self.asked.take() {
             Some(Ask::Stop { drive }) => self.take_stop(inputs, seen, drive, events),
             Some(Ask::MovedOff) => self.take_moved_off(inputs, seen, events),
@@ -752,7 +759,7 @@ impl Executor {
             // Without signals only the robot's own action can hold a step up.
             let cause = if paused_too_long {
                 Cause::EquipmentDelay
-            } else if !self.plan.signalled() {
+            } else if !self.plan.signalled() || (index == 0 && self.contactor_stuck(inputs, seen)) {
                 Cause::RobotAction
             } else if seen.link_up && seen.bits != 0 {
                 Cause::EquipmentDelay
@@ -781,7 +788,7 @@ impl Executor {
                     (self.contact == Contact::Apart || next.must_on != 0) && next.matches(seen.bits)
                 })
         };
-        let mut ready = seen.link_up && answered;
+        let mut ready = seen.link_up && answered && (index != 0 || self.settled(inputs, seen));
         if let Some(picked) = fork
             && seen.link_up
             && self.plan.branches[picked].opposite
@@ -1165,7 +1172,7 @@ impl Executor {
             Err(failure)
         };
         let first = self.plan.steps[0];
-        if seen.link_up && first.matches(seen.bits) {
+        if seen.link_up && first.matches(seen.bits) && self.settled(inputs, seen) {
             // The payload may have moved while the robot backed out.
             if then == Then::Retry && self.at_start(inputs, seen) {
                 self.retries_used += 1;
@@ -1203,6 +1210,43 @@ impl Executor {
             Some(failure) => Err(failure),
             None => result,
         }));
+    }
+
+    /// Whether nothing is left of an earlier charge for the first step to start on:
+    /// the charger's output off, whatever the protocol lists for the step, and the
+    /// robot's charge contactor open. A charge may start with the robot already at
+    /// the charger, as after a restart there, the charger's contacts perhaps still
+    /// out against it.
+    fn settled(&self, inputs: &Inputs, seen: Seen) -> bool {
+        self.plan.direction.is_some()
+            || (seen.bits & self.plan.roles.charging == 0 && inputs.charge_contactor != Some(true))
+    }
+
+    /// Keeps a charge contactor found closed before the charger's contacts touch,
+    /// as after a restart mid-charge, closed until the charger's output is off: it
+    /// opens as at the end of every charge, never under power while that can be
+    /// told. Lowering the lines comes first, and asks the charger to stop. Once the
+    /// step's time runs out the run ends, and the contactor opens with it.
+    fn hold_found_closed(&mut self, inputs: &Inputs, seen: Seen) {
+        let starting = matches!(
+            self.state,
+            State::Connect { .. } | State::Run { index: 0, .. } | State::AllOff { .. }
+        );
+        if self.plan.direction.is_some() || self.contact != Contact::Apart || !starting {
+            return;
+        }
+        let output_off = seen.link_up && seen.bits & self.plan.roles.charging == 0;
+        self.charge = inputs.charge_contactor == Some(true) && !output_off;
+    }
+
+    /// The robot's charge contactor reads closed with the charger's output off and
+    /// nothing asking for it closed: the robot's own contactor will not open.
+    fn contactor_stuck(&self, inputs: &Inputs, seen: Seen) -> bool {
+        self.plan.direction.is_none()
+            && !self.charge
+            && inputs.charge_contactor == Some(true)
+            && seen.link_up
+            && seen.bits & self.plan.roles.charging == 0
     }
 
     /// Whether the robot is driving in or out, or about to: it does not stand
