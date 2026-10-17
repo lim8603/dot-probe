@@ -689,7 +689,10 @@ fn a_differential_robot_turns_on_the_spot_before_it_drives_a_free_leg() {
     for ((x, y, theta), command) in &trace {
         let error = kinematics::delta_theta(*theta, (0.0 - y).atan2(-2.0 - x)).abs();
         if error > depart {
-            assert_eq!(command.linear, 0.0, "drove {error} rad turned away");
+            assert!(
+                command.linear.abs() <= f64::EPSILON,
+                "drove {error} rad turned away"
+            );
         }
     }
 }
