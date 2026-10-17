@@ -39,8 +39,8 @@ use probe_orchestration::{
     ZoneRequest,
 };
 use probe_world::{
-    BundleRef, Equipment, LayoutBundle, PinnedProtocol, Port, ProtocolExecutor, RouteGraph, Zone,
-    node_constraint,
+    BundleRef, Equipment, LayoutBundle, PinnedProtocol, Port, ProtocolExecutor, RouteGraph,
+    RouteNode, Zone, ZoneTaxonomy, node_constraint,
 };
 
 use crate::overrides::{OverrideKind, Overrides};
@@ -65,7 +65,7 @@ use crate::payload_hold::{
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
 use crate::readiness::{ClockFrame, ClockLevel, ClockTolerance, Readiness, Unready};
 use crate::robot_handover::{HandoverInput, HandoverTracker, InitIntent};
-use crate::site_policy::{ExceptionReport, HeldOnStop, SitePolicy, TargetNaming};
+use crate::site_policy::{ChargeDone, ExceptionReport, HeldOnStop, SitePolicy, TargetNaming};
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
 
@@ -321,6 +321,28 @@ impl WorldContext {
     pub fn dock_at<'a>(&'a self, place: &'a str) -> Option<(&'a str, Dock)> {
         let contact = self.node_of(place);
         Dock::of(&self.design.graph, contact).map(|dock| (contact, dock))
+    }
+
+    /// The nodes a robot with no work waits on: switched-on service points and
+    /// nodes inside a wait zone in force, as the promotion gate counts them, but
+    /// never a dock's contact node. By id, so a choice among them is the same on
+    /// every run. See ADR-095.
+    #[must_use]
+    pub fn wait_nodes(&self) -> Vec<&RouteNode> {
+        let mut nodes: Vec<&RouteNode> = self
+            .graph
+            .nodes()
+            .filter(|n| !n.constraints.iter().any(|c| c == node_constraint::DOCK))
+            .filter(|n| {
+                n.service_point
+                    || self.zones.iter().any(|z| {
+                        z.tags.contains(&ZoneTaxonomy::Wait)
+                            && z.polygon.contains_point(n.position.x, n.position.y)
+                    })
+            })
+            .collect();
+        nodes.sort_by(|a, b| a.id.cmp(&b.id));
+        nodes
     }
 
     /// The entry node of the dock around `contact`, read as [`dock_at`](Self::dock_at)
@@ -1029,9 +1051,9 @@ pub enum UnstartedOnStop {
     Hold,
 }
 
-/// An idle robot sent, before a reserved swap, to a node of the current world
-/// that stands on the new route network, so the swap does not leave it off the
-/// graph (ADR-039 Amendment 4).
+/// An idle robot the fleet sends to a node outside any mission: before a
+/// reserved swap, to a node that stands on the new route network (ADR-039
+/// Amendment 4), or once charged, off its charger to a wait node (ADR-095).
 #[derive(Debug, Clone)]
 struct ParkMove {
     /// The synthetic navigate task's id.
@@ -1419,6 +1441,9 @@ pub struct FleetCore {
     off_graph_factor: f64,
     /// Idle robots being moved onto the new route network before a swap, by robot.
     park_moves: HashMap<Uuid, ParkMove>,
+    /// Charged robots being moved off their chargers to a wait node, by robot
+    /// (ADR-095).
+    wait_moves: HashMap<Uuid, ParkMove>,
     /// See [`set_park_limit_m`](Self::set_park_limit_m).
     park_limit_m: f64,
     /// Stopping for the solution it serves: no order is taken and
@@ -1719,6 +1744,7 @@ impl FleetCore {
             off_graph_default_m: DEFAULT_OFF_GRAPH_TOLERANCE_M,
             off_graph_factor: DEFAULT_OFF_GRAPH_SIZE_FACTOR,
             park_moves: HashMap::new(),
+            wait_moves: HashMap::new(),
             park_limit_m: DEFAULT_PARK_LIMIT_M,
             stopping: false,
             awaiting_handover: false,
@@ -2558,7 +2584,12 @@ impl FleetCore {
         missions.sort_unstable();
         let mut charging = self.charging_robots();
         charging.sort_unstable();
-        let mut parking: Vec<Uuid> = self.park_moves.keys().copied().collect();
+        let mut parking: Vec<Uuid> = self
+            .park_moves
+            .keys()
+            .chain(self.wait_moves.keys())
+            .copied()
+            .collect();
         parking.sort_unstable();
         SwapBlockers {
             missions,
@@ -4652,13 +4683,15 @@ impl FleetCore {
             .collect()
     }
 
-    /// Robots with work, a charge cycle or a park move: not free to be moved.
+    /// Robots with work, a charge cycle, a park move or a move to a wait node:
+    /// not free to be moved.
     fn busy_robots(&self) -> HashSet<Uuid> {
         self.task_robot
             .values()
             .chain(self.mission_robot.values())
             .chain(self.charge_assignments.keys())
             .chain(self.park_moves.keys())
+            .chain(self.wait_moves.keys())
             .copied()
             .collect()
     }
@@ -4732,6 +4765,101 @@ impl FleetCore {
                 .with_param("target_y", serde_json::json!(y));
         }
         self.plan_and_attach_route(robot, spec, inputs)
+    }
+
+    /// Sends each robot that stands on a charger with no work, and no cycle of
+    /// the fleet's, to the nearest free wait node, when the site says so
+    /// (ADR-095). Moves not yet accepted are re-emitted. A robot with no free
+    /// wait node stays where it is and is tried again next tick; a layout short
+    /// of wait nodes is the promotion gate's to point out, not an alarm's.
+    ///
+    /// None starts while a swap is reserved, the fleet stops or a hand-over is
+    /// awaited, as with charge cycles.
+    fn send_charged_to_wait(&mut self, inputs: &[RobotInput]) -> Vec<DispatchIntent> {
+        self.wait_moves.retain(|robot, _| {
+            inputs
+                .iter()
+                .find(|i| i.robot_id == *robot)
+                .is_none_or(|i| !i.tripped)
+        });
+        let mut resend: Vec<(Uuid, ParkMove)> = self
+            .wait_moves
+            .iter()
+            .filter(|(_, wait)| !wait.accepted)
+            .map(|(robot, wait)| (*robot, wait.clone()))
+            .collect();
+        resend.sort_unstable_by_key(|(robot, _)| *robot);
+        if self.site.charge_done == ChargeDone::WaitNode
+            && self.reserved_world.is_none()
+            && !self.stopping
+            && !self.awaiting_handover
+        {
+            let busy = self.busy_robots();
+            let mut sorted: Vec<&RobotInput> = inputs.iter().collect();
+            sorted.sort_unstable_by_key(|i| i.robot_id);
+            for input in sorted {
+                if !Self::park_candidate(input, &busy) || !self.on_a_charger(input) {
+                    continue;
+                }
+                if let Some(node) = self.free_wait_node(input, inputs) {
+                    let wait = ParkMove {
+                        task: Uuid::new_v4(),
+                        node,
+                        accepted: false,
+                    };
+                    self.wait_moves.insert(input.robot_id, wait.clone());
+                    resend.push((input.robot_id, wait));
+                }
+            }
+        }
+        resend
+            .into_iter()
+            .map(|(robot, wait)| DispatchIntent {
+                robot_id: robot,
+                task_uuid: wait.task,
+                spec: self.park_spec(&wait, robot, inputs),
+            })
+            .collect()
+    }
+
+    /// Whether `input`'s robot stands on one of the fleet's chargers.
+    fn on_a_charger(&self, input: &RobotInput) -> bool {
+        self.chargers.iter().any(|c| {
+            let step = self
+                .world
+                .as_ref()
+                .and_then(|w| w.charger_step(c.id().as_str()).ok().flatten());
+            let (node, xy) = self.charger_stand(c.id(), step.as_ref());
+            self.stands_on(input, node.as_deref(), xy)
+        })
+    }
+
+    /// The wait node nearest `input`'s robot by route that no other robot stands
+    /// on or is being sent to, if any.
+    fn free_wait_node(&self, input: &RobotInput, inputs: &[RobotInput]) -> Option<String> {
+        let world = self.world.as_ref()?;
+        let (x, y) = input.position;
+        let start = world.graph.nearest_node(x, y)?;
+        world
+            .wait_nodes()
+            .into_iter()
+            .filter(|n| {
+                !inputs.iter().any(|other| {
+                    other.robot_id != input.robot_id
+                        && self.stands_on(other, Some(&n.id), (n.position.x, n.position.y))
+                })
+            })
+            .filter(|n| !self.wait_moves.values().any(|wait| wait.node == n.id))
+            .filter_map(|n| {
+                let cost = if n.id == start.id {
+                    0.0
+                } else {
+                    world.graph.shortest_path(&start.id, &n.id).ok()?.total_cost
+                };
+                Some((cost, n.id.clone()))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+            .map(|(_, id)| id)
     }
 
     /// Judge each localized robot's distance from the route network and raise or
@@ -5366,6 +5494,8 @@ impl FleetCore {
         // Before a reserved swap, idle robots the new network would leave off the
         // graph are moved onto it, and the swap waits for them.
         dispatches.extend(self.park_for_swap(inputs));
+        // A robot charged and idle on its charger leaves it, as the site says.
+        dispatches.extend(self.send_charged_to_wait(inputs));
 
         let (allocations, mut signals) = self.allocate(inputs, &mut dispatches, unroutable);
         self.pace_refused(&mut dispatches);
@@ -5906,6 +6036,7 @@ impl FleetCore {
                 || !input.available
                 || self.off_graph.contains(&input.robot_id)
                 || self.park_moves.contains_key(&input.robot_id)
+                || self.wait_moves.contains_key(&input.robot_id)
                 // A non-finite SoC reading (NaN/inf from a malformed driver) is
                 // not "low" — `NaN > low_soc` is false, which would otherwise
                 // trigger a spurious charge cycle on an unknown battery.
@@ -6388,13 +6519,13 @@ impl FleetCore {
     }
 
     /// Whether `task` is one the fleet drives `robot_id` with outside any
-    /// mission: a step of its charge cycle, or its park move before a swap.
+    /// mission: a step of its charge cycle, its park move before a swap, or its
+    /// move to a wait node.
     fn is_own_task(&self, robot_id: Uuid, task: Uuid) -> bool {
         self.is_charge_task(robot_id, task)
-            || self
-                .park_moves
-                .get(&robot_id)
-                .is_some_and(|park| park.task == task)
+            || [&self.park_moves, &self.wait_moves]
+                .iter()
+                .any(|moves| moves.get(&robot_id).is_some_and(|park| park.task == task))
     }
 
     /// Takes the fleet's own tasks a robot lists as finished on its state
@@ -7207,11 +7338,13 @@ impl FleetCore {
         if let Some(boot) = self.robot_boot.get(&robot_id) {
             self.task_boot.insert(task_uuid, boot.clone());
         }
-        if let Some(park) = self.park_moves.get_mut(&robot_id)
-            && park.task == task_uuid
-        {
-            park.accepted = true;
-            return;
+        for moves in [&mut self.park_moves, &mut self.wait_moves] {
+            if let Some(park) = moves.get_mut(&robot_id)
+                && park.task == task_uuid
+            {
+                park.accepted = true;
+                return;
+            }
         }
         // Charge cycle: a confirmed dispatch advances the stage past its
         // awaiting-acceptance gate (so it stops being re-emitted next tick).
@@ -9256,6 +9389,7 @@ impl FleetCore {
                 !input.tripped
                     && !self.charge_assignments.contains_key(&input.robot_id)
                     && !self.park_moves.contains_key(&input.robot_id)
+                    && !self.wait_moves.contains_key(&input.robot_id)
                     && !locked.contains(&input.robot_id)
                     && self.robot_in_service(input)
                     && self.takes_work(input.robot_id)
@@ -9285,18 +9419,26 @@ impl FleetCore {
             self.apply_charge_event(event);
             return;
         }
-        // A park move before a swap ends when the robot arrives or gives up; a
-        // robot that gives up is judged off the graph after the swap.
-        if self
-            .park_moves
-            .get(&robot_uuid)
-            .is_some_and(|park| park.task == event.task_id())
-        {
+        // A park move before a swap, or a move to a wait node, ends when the
+        // robot arrives or gives up; a robot that gives up a park move is judged
+        // off the graph after the swap, one that gives up a wait move is sent
+        // again from where it stands.
+        let own = |moves: &HashMap<Uuid, ParkMove>| {
+            moves
+                .get(&robot_uuid)
+                .is_some_and(|park| park.task == event.task_id())
+        };
+        let (park, wait) = (own(&self.park_moves), own(&self.wait_moves));
+        if park || wait {
             if matches!(
                 event,
                 RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
             ) {
-                self.park_moves.remove(&robot_uuid);
+                if park {
+                    self.park_moves.remove(&robot_uuid);
+                } else {
+                    self.wait_moves.remove(&robot_uuid);
+                }
                 self.clear_route(robot_uuid);
             }
             return;
@@ -11127,6 +11269,104 @@ mod tests {
         assert_eq!(d.dispatches.len(), 1);
         assert_eq!(d.dispatches[0].spec.task_type, "charge");
         assert_eq!(core.charger_occupants().get("dock"), Some(&robot));
+    }
+
+    /// The line world with the charger at `B`, `A` a service point and `M` inside
+    /// a wait zone: both are wait nodes, `M` the nearer to the charger.
+    fn wait_core() -> FleetCore {
+        let (graph, mut zones) = line_world();
+        let mut nodes: Vec<RouteNode> = graph.nodes().cloned().collect();
+        for n in &mut nodes {
+            n.service_point = n.id == "A";
+        }
+        let graph = RouteGraph::from_nodes_and_links(nodes, graph.links());
+        for zone in &mut zones {
+            if zone.id == "ZM" {
+                zone.tags = vec![probe_world::ZoneTaxonomy::Wait];
+            }
+        }
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones)
+        .with_charger(Box::new(StubCharger::new("dock", (20.0, 0.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9)
+    }
+
+    /// A charged robot with no work leaves the charger for the nearest wait node,
+    /// and the charger is free for the next robot once it has. See ADR-095.
+    #[test]
+    fn a_charged_robot_leaves_the_charger_for_the_nearest_wait_node() {
+        let mut core = wait_core();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.95, vec![])]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        let drive = &d.dispatches[0];
+        assert_eq!(drive.spec.task_type, "navigate");
+        assert_eq!(
+            drive.spec.target.as_ref().map(TaskBinding::place),
+            Some("M")
+        );
+        core.confirm_dispatch(drive.task_uuid, robot);
+
+        let arrived = RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: drive.task_uuid,
+        };
+        let other = Uuid::new_v4();
+        let d = core.begin_tick(&[
+            charge_input(robot, 10.0, 0.0, true, 0.95, vec![arrived]),
+            charge_input(other, 0.0, 0.0, true, 0.1, vec![]),
+        ]);
+        assert!(
+            d.dispatches.iter().all(|d| d.robot_id != robot),
+            "it stays at the wait node"
+        );
+        assert!(
+            d.dispatches.iter().any(|d| d.robot_id == other),
+            "the charger is free"
+        );
+    }
+
+    /// A site that keeps charged robots on their chargers sends none away.
+    #[test]
+    fn a_site_that_keeps_robots_on_their_chargers_sends_none_away() {
+        let mut core = wait_core();
+        core.set_site_policy(SitePolicy {
+            charge_done: ChargeDone::Stay,
+            ..SitePolicy::default()
+        });
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.95, vec![])]);
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+    }
+
+    /// A wait node another robot stands on is passed over for the next nearest;
+    /// with none free the robot stays on its charger, and no alarm stands.
+    #[test]
+    fn a_wait_node_another_robot_stands_on_is_passed_over() {
+        let mut core = wait_core();
+        let (robot, at_m, at_a) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let d = core.begin_tick(&[
+            charge_input(robot, 20.0, 0.0, true, 0.95, vec![]),
+            charge_input(at_m, 10.0, 0.0, true, 0.95, vec![]),
+        ]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(
+            d.dispatches[0].spec.target.as_ref().map(TaskBinding::place),
+            Some("A")
+        );
+
+        let mut core = wait_core();
+        let d = core.begin_tick(&[
+            charge_input(robot, 20.0, 0.0, true, 0.95, vec![]),
+            charge_input(at_m, 10.0, 0.0, true, 0.95, vec![]),
+            charge_input(at_a, 0.0, 0.0, true, 0.95, vec![]),
+        ]);
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+        assert_eq!(core.active_alarms().count(), 0);
     }
 
     /// A robot that reports on its state stream (conduit) names the charge cycle's
