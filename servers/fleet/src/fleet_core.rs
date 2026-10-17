@@ -550,6 +550,19 @@ impl WorldContext {
         self.graph.nearest_node(x, y).map(|n| n.id.as_str())
     }
 
+    /// Whether a robot at `(x, y)` has reached node `id`: the node is the one
+    /// nearest it and it stands within the node's arrival radius, as a robot
+    /// judges its own arrival. Nearest alone is not there: the nearest node of a
+    /// robot halfway along a long link is the far end.
+    fn reached(&self, id: &str, x: f64, y: f64) -> bool {
+        self.graph.nearest_node(x, y).is_some_and(|n| {
+            let radius = n
+                .arrival_radius
+                .unwrap_or_else(|| self.graph.node_arrival_radius());
+            n.id == id && (n.position.x - x).hypot(n.position.y - y) <= radius
+        })
+    }
+
     /// The next zone other than `cur_zone` a robot at `(x, y)` would enter
     /// driving the rest of `route`. `None` if it enters none.
     ///
@@ -4842,21 +4855,38 @@ impl FleetCore {
     }
 
     /// The wait node nearest `input`'s robot by route that no other robot stands
-    /// on or is being sent to, if any.
+    /// on or is being sent to, if any. A charger's own place is never one: the
+    /// move is there to clear the charger. Another robot is being sent to a node
+    /// when its route, of whatever work, ends there.
     fn free_wait_node(&self, input: &RobotInput, inputs: &[RobotInput]) -> Option<String> {
         let world = self.world.as_ref()?;
         let (x, y) = input.position;
         let start = world.graph.nearest_node(x, y)?;
+        let chargers: Vec<String> = self
+            .chargers
+            .iter()
+            .filter_map(|c| {
+                let step = world.charger_step(c.id().as_str()).ok().flatten();
+                self.charger_stand(c.id(), step.as_ref()).0
+            })
+            .collect();
         world
             .wait_nodes()
             .into_iter()
+            .filter(|n| !chargers.contains(&n.id))
             .filter(|n| {
                 !inputs.iter().any(|other| {
                     other.robot_id != input.robot_id
-                        && self.stands_on(other, Some(&n.id), (n.position.x, n.position.y))
+                        && self.keeps(other, Some(&n.id), (n.position.x, n.position.y))
                 })
             })
             .filter(|n| !self.wait_moves.values().any(|wait| wait.node == n.id))
+            .filter(|n| {
+                !self
+                    .routes
+                    .iter()
+                    .any(|(robot, route)| *robot != input.robot_id && route.last() == Some(&n.id))
+            })
             .filter_map(|n| {
                 let cost = if n.id == start.id {
                     0.0
@@ -6163,10 +6193,27 @@ impl FleetCore {
         }
     }
 
-    /// Whether `input`'s robot stands where a robot charges: on `node`, as the
-    /// node nearest it, or without a world within [`CHARGER_STAND_M`] of `xy`. A
-    /// robot that does not know where it is stands nowhere.
+    /// Whether `input`'s robot stands on a place: reached `node` (nearest it and
+    /// within its arrival radius), or without a world within
+    /// [`CHARGER_STAND_M`] of `xy`. What counts for this robot's own moves —
+    /// charging where it stands, leaving a charger — since driving is skipped on
+    /// it. A robot that does not know where it is stands nowhere.
     fn stands_on(&self, input: &RobotInput, node: Option<&str>, xy: (f64, f64)) -> bool {
+        if !input.localized {
+            return false;
+        }
+        let (x, y) = input.position;
+        match (node, self.world.as_ref()) {
+            (Some(node), Some(world)) => world.reached(node, x, y),
+            _ => (x - xy.0).hypot(y - xy.1) <= CHARGER_STAND_M,
+        }
+    }
+
+    /// Whether `input`'s robot keeps a place from other robots: `node` is the
+    /// node nearest it, or without a world it is within [`CHARGER_STAND_M`] of
+    /// `xy`. Wider than [`stands_on`](Self::stands_on) on purpose: a robot on
+    /// its way onto or off a place still holds it.
+    fn keeps(&self, input: &RobotInput, node: Option<&str>, xy: (f64, f64)) -> bool {
         if !input.localized {
             return false;
         }
@@ -6234,7 +6281,7 @@ impl FleetCore {
                     .ok()?;
                 let (node, xy) = self.charger_stand(c.id(), step.as_ref());
                 let taken = inputs.iter().any(|other| {
-                    other.robot_id != input.robot_id && self.stands_on(other, node.as_deref(), xy)
+                    other.robot_id != input.robot_id && self.keeps(other, node.as_deref(), xy)
                 });
                 let here = self.stands_on(input, node.as_deref(), xy);
                 (!taken && self.charger_fits(input, step.as_ref())).then_some((c, step, here))
@@ -11486,6 +11533,78 @@ mod tests {
         ]);
         assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
         assert_eq!(core.active_alarms().count(), 0);
+    }
+
+    /// A robot whose nearest node is the charger's but that has not reached it
+    /// drives there before it charges; one on it charges where it stands.
+    #[test]
+    fn a_robot_short_of_its_charger_drives_there_before_it_charges() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 16.0, 0.0, true, 0.2, vec![])]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(d.dispatches[0].spec.task_type, "navigate");
+        assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+        assert!(!event_names(&core).contains(&"ChargingStarted"));
+
+        let mut core = charge_core();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.2, vec![])]);
+        assert_eq!(d.dispatches[0].spec.task_type, "charge");
+    }
+
+    /// A wait node another robot's route ends at, whatever its work, is not
+    /// free: with the other wait node stood on, the charged robot has none.
+    #[test]
+    fn a_wait_node_other_work_is_headed_to_is_passed_over() {
+        let mut core = wait_core();
+        let (other, charged) = (Uuid::new_v4(), Uuid::new_v4());
+        core.routes.insert(other, vec!["A".into(), "M".into()]);
+        let going = charge_input(other, 0.0, 0.0, false, 0.95, vec![]);
+        let idle = charge_input(charged, 20.0, 0.0, true, 0.95, vec![]);
+        assert_eq!(
+            core.free_wait_node(&idle, &[going.clone(), idle.clone()]),
+            None
+        );
+
+        core.routes.remove(&other);
+        assert_eq!(
+            core.free_wait_node(&idle, &[going, idle.clone()])
+                .as_deref(),
+            Some("M"),
+            "once the route is done, M is free again"
+        );
+    }
+
+    /// A charger's own place is never the wait node a charged robot leaves for,
+    /// though it is marked as one: the move is there to clear the charger.
+    #[test]
+    fn a_charged_robot_does_not_wait_on_its_own_charger() {
+        let (graph, mut zones) = line_world();
+        let mut nodes: Vec<RouteNode> = graph.nodes().cloned().collect();
+        for n in &mut nodes {
+            n.service_point = n.id == "A" || n.id == "B";
+        }
+        let graph = RouteGraph::from_nodes_and_links(nodes, graph.links());
+        for zone in &mut zones {
+            if zone.id == "ZM" {
+                zone.tags = vec![probe_world::ZoneTaxonomy::Wait];
+            }
+        }
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones)
+        .with_charger(Box::new(StubCharger::new("dock", (20.0, 0.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9);
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.95, vec![])]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(
+            d.dispatches[0].spec.target.as_ref().map(TaskBinding::place),
+            Some("M")
+        );
     }
 
     /// A robot that reports on its state stream (conduit) names the charge cycle's

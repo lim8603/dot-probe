@@ -892,6 +892,15 @@ fn dock_defect(layout: &Layout<'_>, contact: &str) -> Option<String> {
             "진입 링크 {length:.2} m 가 접점 인식 거리 {radius:.2} m 이하 — 진입 노드에서 이미 접점에 닿은 것으로 봄"
         ));
     }
+    // A robot counts as in the dock once it is past the entry node's arrival
+    // radius along the link. Unless both radii fit in the link, one at the
+    // contact reads as outside and may start work meant for outside the dock.
+    let entry_radius = layout.arrival_radius(entry.from);
+    if entry_radius + radius >= length {
+        return Some(format!(
+            "진입 노드 인식 거리 {entry_radius:.2} m + 접점 인식 거리 {radius:.2} m 가 진입 링크 {length:.2} m 이상 — 접점에 선 로봇을 도크 밖으로 봄"
+        ));
+    }
     let along = (c[1] - e[1]).atan2(c[0] - e[0]);
     let heading = |drive: LinkDrive, travel: f64| match drive.orientation_type {
         OrientationType::Tangential => travel + drive.orientation,
@@ -1202,9 +1211,12 @@ mod tests {
     fn a_port_of_an_equipment_stands_in_a_dock() {
         assert_eq!(dock_check(&docked()).status, CheckStatus::Passed);
 
-        let spoiled: [Spoil; 9] = [
+        let spoiled: [Spoil; 10] = [
             ("인식 거리", |o| {
                 o["nodes"][2]["arrival_radius"] = json!(2.5);
+            }),
+            ("진입 노드 인식 거리", |o| {
+                o["nodes"][1]["arrival_radius"] = json!(1.9);
             }),
             ("인식 거리", |o| {
                 o["node_arrival_radius"] = json!(2.0);
