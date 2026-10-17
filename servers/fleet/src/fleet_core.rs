@@ -4774,8 +4774,12 @@ impl FleetCore {
     /// of wait nodes is the promotion gate's to point out, not an alarm's.
     ///
     /// None starts while a swap is reserved, the fleet stops or a hand-over is
-    /// awaited, as with charge cycles.
-    fn send_charged_to_wait(&mut self, inputs: &[RobotInput]) -> Vec<DispatchIntent> {
+    /// awaited, as with charge cycles, nor for a robot `given` work this tick.
+    fn send_charged_to_wait(
+        &mut self,
+        inputs: &[RobotInput],
+        given: &HashSet<Uuid>,
+    ) -> Vec<DispatchIntent> {
         self.wait_moves.retain(|robot, _| {
             inputs
                 .iter()
@@ -4798,7 +4802,10 @@ impl FleetCore {
             let mut sorted: Vec<&RobotInput> = inputs.iter().collect();
             sorted.sort_unstable_by_key(|i| i.robot_id);
             for input in sorted {
-                if !Self::park_candidate(input, &busy) || !self.on_a_charger(input) {
+                if !Self::park_candidate(input, &busy)
+                    || given.contains(&input.robot_id)
+                    || !self.on_a_charger(input)
+                {
                     continue;
                 }
                 if let Some(node) = self.free_wait_node(input, inputs) {
@@ -5494,10 +5501,14 @@ impl FleetCore {
         // Before a reserved swap, idle robots the new network would leave off the
         // graph are moved onto it, and the swap waits for them.
         dispatches.extend(self.park_for_swap(inputs));
-        // A robot charged and idle on its charger leaves it, as the site says.
-        dispatches.extend(self.send_charged_to_wait(inputs));
 
-        let (allocations, mut signals) = self.allocate(inputs, &mut dispatches, unroutable);
+        let (allocations, mut signals, left) = self.allocate(inputs, &mut dispatches, unroutable);
+        // A robot charged and idle on its charger leaves it, as the site says,
+        // after work had its turn: one called back for work takes the work, not
+        // another move.
+        let given: HashSet<Uuid> = dispatches.iter().map(|d| d.robot_id).collect();
+        dispatches.extend(self.send_charged_to_wait(inputs, &given));
+        interrupts.extend(self.call_back_from_wait(inputs, &left));
         self.pace_refused(&mut dispatches);
         signals.extend(self.watch_software_updates());
 
@@ -5514,15 +5525,15 @@ impl FleetCore {
     }
 
     /// Allocates this tick's work and turns it into dispatches, each with its
-    /// route; settles what is held back. Returns how many allocations were made
-    /// and the update-ready signals the dispatches raise. `unroutable` = drives
-    /// whose restored route found no way.
+    /// route; settles what is held back. Returns how many allocations were made,
+    /// the update-ready signals the dispatches raise, and the free tasks no robot
+    /// took. `unroutable` = drives whose restored route found no way.
     fn allocate(
         &mut self,
         inputs: &[RobotInput],
         dispatches: &mut Vec<DispatchIntent>,
         unroutable: Vec<(Uuid, PlanError)>,
-    ) -> (usize, Vec<UpdateReadySignal>) {
+    ) -> (usize, Vec<UpdateReadySignal>, Vec<TaskView>) {
         // A mission already under way keeps its robot: the second leg of a
         // transport carries what the first leg picked up. Those tasks never
         // reach the scheduler — first-fit would hand them to whichever robot is
@@ -5563,7 +5574,53 @@ impl FleetCore {
         ));
         let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
         self.judge_held(&held, &planned);
-        (allocations.len(), signals)
+        let left = free_tasks
+            .into_iter()
+            .filter(|t| !planned.contains(&t.task_id))
+            .collect();
+        (allocations.len(), signals, left)
+    }
+
+    /// Calls back robots on their way to a wait node that could take work no
+    /// free robot took this tick: their move is cancelled, and once a robot has
+    /// let it go the work is allocated to it as to any idle robot. One robot is
+    /// called back for each task left. See ADR-095.
+    ///
+    /// The fit is judged on capabilities, as the scheduler judges it, rather
+    /// than by asking the scheduler: allocation may keep state, and a robot
+    /// called back may still be passed over for another when it stops.
+    fn call_back_from_wait(
+        &self,
+        inputs: &[RobotInput],
+        left: &[TaskView],
+    ) -> Vec<InterruptIntent> {
+        if left.is_empty() || self.wait_moves.is_empty() {
+            return Vec::new();
+        }
+        let mut waiting: Vec<RobotView> = self
+            .robot_views(inputs, true)
+            .into_iter()
+            .filter(|r| self.wait_moves.get(&r.robot_id).is_some_and(|w| w.accepted))
+            .collect();
+        waiting.sort_unstable_by_key(|r| r.robot_id);
+        let mut called = Vec::new();
+        for task in left {
+            let Some(at) = waiting.iter().position(|r| {
+                task.required_capabilities
+                    .iter()
+                    .all(|cap| r.capabilities.has(cap.as_str()))
+            }) else {
+                continue;
+            };
+            let robot = waiting.swap_remove(at);
+            called.push(InterruptIntent {
+                robot_id: robot.robot_id,
+                interrupt: Interrupt::CancelTask {
+                    task_id: self.wait_moves[&robot.robot_id].task,
+                },
+            });
+        }
+        called
     }
 
     /// Build the update-ready signal for a dispatched `software-update` hold
@@ -9375,6 +9432,13 @@ impl FleetCore {
     }
 
     fn gather_robot_views(&self, inputs: &[RobotInput]) -> Vec<RobotView> {
+        self.robot_views(inputs, false)
+    }
+
+    /// The robots work can go to, as [`gather_robot_views`](Self::gather_robot_views)
+    /// gathers them, and with `waiting` also those on their way to a wait node,
+    /// which can be called back for it (ADR-095).
+    fn robot_views(&self, inputs: &[RobotInput], waiting: bool) -> Vec<RobotView> {
         // A held mission's robot may carry its payload: no other work. A robot
         // a finished order left carrying takes only work pinned to it.
         let mut locked = self.held_robots();
@@ -9389,7 +9453,7 @@ impl FleetCore {
                 !input.tripped
                     && !self.charge_assignments.contains_key(&input.robot_id)
                     && !self.park_moves.contains_key(&input.robot_id)
-                    && !self.wait_moves.contains_key(&input.robot_id)
+                    && (waiting || !self.wait_moves.contains_key(&input.robot_id))
                     && !locked.contains(&input.robot_id)
                     && self.robot_in_service(input)
                     && self.takes_work(input.robot_id)
@@ -11327,6 +11391,61 @@ mod tests {
         assert!(
             d.dispatches.iter().any(|d| d.robot_id == other),
             "the charger is free"
+        );
+    }
+
+    /// A robot on its way to a wait node is called back when work comes that no
+    /// free robot takes: the move is cancelled, and once the robot has let it go
+    /// the work goes to it. With no work the move runs on. See ADR-095.
+    #[test]
+    fn a_robot_on_its_way_to_a_wait_node_is_called_back_for_work() {
+        let mut core = wait_core();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.95, vec![])]);
+        let wait = d.dispatches[0].task_uuid;
+        core.confirm_dispatch(wait, robot);
+        let driving = charge_input(robot, 15.0, 0.0, false, 0.95, vec![]);
+        let d = core.begin_tick(std::slice::from_ref(&driving));
+        assert!(d.interrupts.is_empty(), "no work, no call back");
+
+        // Work the robot cannot do does not call it back.
+        let lift = Task::new(NAVIGATE)
+            .with_capability(capability::NAVIGATION)
+            .with_capability(capability::LOAD_HANDLING)
+            .with_target("M");
+        core.submit_mission(Mission::new(
+            MissionSpec::new("lift"),
+            TaskDag::new(vec![lift]).unwrap(),
+        ))
+        .unwrap();
+        let d = core.begin_tick(std::slice::from_ref(&driving));
+        assert!(d.interrupts.is_empty(), "{:?}", d.interrupts);
+
+        let (mission, _) = nav_mission_to("A");
+        core.submit_mission(mission).unwrap();
+        let d = core.begin_tick(std::slice::from_ref(&driving));
+        assert!(
+            sent_to(&d, robot, &Interrupt::CancelTask { task_id: wait }),
+            "{:?}",
+            d.interrupts
+        );
+        assert!(
+            d.dispatches.is_empty(),
+            "the work waits for the robot to stop"
+        );
+
+        let let_go = RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: wait,
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        let d = core.begin_tick(&[charge_input(robot, 15.0, 0.0, true, 0.95, vec![let_go])]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(
+            d.dispatches[0].spec.target.as_ref().map(TaskBinding::place),
+            Some("A")
         );
     }
 
