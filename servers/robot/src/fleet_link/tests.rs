@@ -1242,6 +1242,34 @@ fn a_cancel_during_a_charge_stops_it_instead_of_being_refused() {
     link.end_handshake(job.run);
 }
 
+/// A charge the fleet keeps on the charger is taken to stay; one it does not, and
+/// work that is no charge, are not.
+#[test]
+fn a_charge_the_fleet_keeps_on_the_charger_is_taken_to_stay() {
+    let on = docked("f1");
+    for (stay, expected) in [(true, true), (false, false)] {
+        let mut link = ready(&on);
+        let mut request = charge(&task(1), &on.0);
+        request.stay_docked = stay;
+        let Dispatch::Take(job) = link.offer(&request) else {
+            panic!("a robot with a charge contactor takes a charge");
+        };
+        assert_eq!(job.stays, expected);
+    }
+    let mut link = ready(&on);
+    let mut pick = port_task(
+        &task(2),
+        TransferDirection::Receive,
+        Some(rf_protocol()),
+        &on.0,
+    );
+    pick.stay_docked = true;
+    let Dispatch::Take(job) = link.offer(&pick) else {
+        panic!("the pick is taken");
+    };
+    assert!(!job.stays, "only a charge stays");
+}
+
 /// A task's kind and its step's way go together: a pick takes, a drop hands over,
 /// a charge moves nothing; and a robot without a charge contactor charges nowhere.
 #[test]

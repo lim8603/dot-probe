@@ -547,7 +547,7 @@ impl Seat {
             }
         };
         let ended = match (driven, job.equipment.as_ref().zip(job.dock.as_ref())) {
-            (Ok(()), Some((step, dock))) => self.work_at_port(run, step, dock).await,
+            (Ok(()), Some((step, dock))) => self.work_at_port(run, step, dock, job.stays).await,
             (driven, _) => driven,
         };
         match ended {
@@ -590,6 +590,7 @@ impl Seat {
         run: Run,
         step: &EquipmentStep,
         dock: &Dock,
+        stays: bool,
     ) -> Result<(), Ending> {
         let Some(port) = &self.feed.port else {
             return Err(Ending::of(
@@ -607,7 +608,7 @@ impl Seat {
             step.direction.is_none().then(|| link.charge_stop())
         };
         let ended = self
-            .handshake(port, pio.as_mut(), step, dock, charge_stop)
+            .handshake(port, pio.as_mut(), (step, dock), charge_stop, stays)
             .await;
         self.link().end_handshake(run);
         if let Some(book) = &self.feed.counters {
@@ -620,9 +621,9 @@ impl Seat {
         &self,
         port: &PortTools,
         pio: Option<&mut PioHandle>,
-        step: &EquipmentStep,
-        dock: &Dock,
+        (step, dock): (&EquipmentStep, &Dock),
         charge_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+        stays: bool,
     ) -> Result<(), Ending> {
         if let Some(set_up) = &port.set_up {
             set_up(step).map_err(Ending::of)?;
@@ -640,6 +641,7 @@ impl Seat {
             stop: charge_stop,
             dock_marker: self.feed.dock_marker.clone(),
             alarms: Some((&self.feed.alarms, &port.alarm_table)),
+            stays,
         };
         match port_work::run(robot, step, dock, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.

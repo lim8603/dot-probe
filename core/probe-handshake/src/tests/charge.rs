@@ -373,6 +373,31 @@ fn a_charge_stopped_for_people_ends_on_the_release_without_driving_out() {
     assert_eq!(bench.drives, vec![DriveTo::Dock]);
 }
 
+/// A charge the fleet keeps on the charger disconnects as every charge does, the
+/// contactor opened and the lines down once the charger lets go, and ends without
+/// driving out; a stop by the fleet on the way keeps it there too.
+#[test]
+fn a_charge_that_stays_on_the_charger_disconnects_and_does_not_drive_out() {
+    for stopped in [false, true] {
+        let (mut executor, mut bench) = start();
+        executor.stay_on_the_charger();
+        if stopped {
+            bench.run_until(&mut executor, Bench::charging);
+            executor.stop_charge();
+        }
+        let out = bench.run(&mut executor);
+        assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+        assert!(
+            bench.seen.contains(&Charger::Released),
+            "stopped: {stopped}"
+        );
+        assert!(!bench.broke_live);
+        assert_eq!(bench.drives, vec![DriveTo::Dock], "stopped: {stopped}");
+        assert!(!out.charge && !bench.closed);
+        assert_eq!(out.lines, 0, "stopped: {stopped}");
+    }
+}
+
 /// Before the charger's contacts touch, people taking the robot over end the run
 /// where the robot stands: it does not back out.
 #[test]

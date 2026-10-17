@@ -489,6 +489,12 @@ impl PortWork {
         }
     }
 
+    /// Has a charge end on the charger, without the drive out. See
+    /// [`Executor::stay_on_the_charger`].
+    pub fn stay_on_the_charger(&mut self) {
+        self.executor.stay_on_the_charger();
+    }
+
     /// Who stopped the charge before the charger ended it, if anyone did.
     #[must_use]
     pub fn stopped(&self) -> Option<ChargeStop> {
@@ -1527,6 +1533,9 @@ pub struct Robot<'a> {
     /// The robot's raised alarms and how this model grades them, for the alarms on
     /// which it ends a charge itself.
     pub alarms: Option<(&'a watch::Receiver<ActiveAlarms>, &'a AlarmTable)>,
+    /// The fleet keeps the robot on the charger once the charge ends: it does not
+    /// drive out. See [`Executor::stay_on_the_charger`].
+    pub stays: bool,
 }
 
 /// How a handshake ended.
@@ -1562,6 +1571,7 @@ impl<'a> Robot<'a> {
             stop: None,
             dock_marker: None,
             alarms: None,
+            stays: false,
         }
     }
 }
@@ -1780,6 +1790,9 @@ pub async fn run(
     let Some(mut work) = PortWork::start(step, at, dock, model, now_ms())? else {
         return Ok(None);
     };
+    if robot.stays {
+        work.stay_on_the_charger();
+    }
     // However the handshake ends, at its end or dropped with its task, no pause of
     // the equipment is left standing.
     let _unpause = Unpause(robot.control.clone());

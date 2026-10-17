@@ -178,6 +178,8 @@ pub struct Job {
     pub dock: Option<Dock>,
     /// The node the path leaves by a link out of it, when it has one.
     pub leaves: Option<String>,
+    /// The fleet keeps the robot on the charger once its charge ends.
+    pub stays: bool,
 }
 
 /// The robot's answer to a dispatch.
@@ -599,6 +601,7 @@ impl Link {
             equipment,
             dock,
             leaves: route.first().filter(|_| route.len() > 1).cloned(),
+            stays: msg.stay_docked && msg.task_type == "charge",
         })
     }
 

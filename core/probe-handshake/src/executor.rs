@@ -380,6 +380,19 @@ enum Carry {
     Arrived,
 }
 
+/// Where a charging robot goes once the charger lets it go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Release {
+    /// Back out to the entry node, as the charge protocol ends.
+    DriveOut,
+    /// Nowhere: people took the robot over, whoever stopped the charge and however
+    /// it ends, and they move it.
+    People,
+    /// Nowhere: the fleet keeps it on the charger, and its next move leaves by the
+    /// link out.
+    Stay,
+}
+
 /// Runs one handshake. See the module documentation.
 #[derive(Debug, Clone)]
 pub struct Executor {
@@ -405,9 +418,8 @@ pub struct Executor {
     charge: bool,
     contact: Contact,
     wind: Wind,
-    /// People took the robot over: once the charger lets it go, the run ends
-    /// with no drive out, whoever stopped the charge and however it ends.
-    handed_over: bool,
+    /// Where the robot goes once the charger lets it go.
+    release: Release,
     /// What the caller asked for and the next cycle takes up.
     asked: Option<Ask>,
 }
@@ -445,7 +457,7 @@ impl Executor {
             charge: false,
             contact: Contact::Apart,
             wind: Wind::Running,
-            handed_over: false,
+            release: Release::DriveOut,
             asked: None,
         })
     }
@@ -468,12 +480,23 @@ impl Executor {
     /// however the charge is ending already, stopped by someone else first or past
     /// its disconnecting step, as long as the drive out has not been ordered.
     pub fn stop_charge_for_people(&mut self) {
-        if self.plan.direction.is_some() || self.handed_over {
+        if self.plan.direction.is_some() || self.release == Release::People {
             return;
         }
-        self.handed_over = true;
+        self.release = Release::People;
         if self.asked.is_none() {
             self.asked = Some(Ask::Stop { drive: false });
+        }
+    }
+
+    /// Has a charge end on the charger, as the fleet asks of a site that keeps
+    /// charged robots there: the run disconnects as every charge does, the contactor
+    /// opened and both sides' lines down, and ends without the drive out. The robot's
+    /// next move leaves by the link out. Changes nothing in a run that moves a
+    /// payload. See ADR-095.
+    pub fn stay_on_the_charger(&mut self) {
+        if self.plan.direction.is_none() && self.release == Release::DriveOut {
+            self.release = Release::Stay;
         }
     }
 
@@ -833,9 +856,11 @@ impl Executor {
                 } else {
                     if ready
                         && action == StepAction::Undock
-                        && (self.handed_over || self.wind == (Wind::Stopped { drive: false }))
+                        && (self.release != Release::DriveOut
+                            || self.wind == (Wind::Stopped { drive: false }))
                     {
-                        // Released: the people who took the robot over move it.
+                        // Released: the people who took the robot over move it, or it
+                        // stays on the charger for its next move.
                         return self.finish(Ok(()), events);
                     }
                     if ready {

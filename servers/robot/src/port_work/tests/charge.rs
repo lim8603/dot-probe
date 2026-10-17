@@ -91,6 +91,20 @@ fn a_charge_ends_once_the_battery_is_full_and_the_robot_drives_out() {
     assert!(!robot.charge_closed);
 }
 
+/// A charge the fleet keeps on the charger ends with the robot on the contact: it
+/// docks, charges and disconnects, and does not drive out.
+#[test]
+fn a_charge_kept_on_the_charger_ends_with_the_robot_on_the_contact() {
+    let (mut robot, step, link) = at_charger();
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.stay_on_the_charger();
+    });
+    assert_eq!(run.result, Ok(()));
+    assert!(run.powered >= FILLS_IN);
+    assert_eq!(robot.legs.len(), 1, "in only: it stays");
+    assert!(!robot.charge_closed);
+}
+
 /// A charger's dock turns the robot's charge contacts in, not a transfer side: a
 /// robot that transfers through its back charges at a dock driven in forward,
 /// where its contacts sit at the front, and not with its contacts at the back.
