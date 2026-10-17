@@ -1,7 +1,7 @@
 //! The site's options a solution sets in `InitFleet.policy_json`.
 //!
 //! The document is the solution's policy as a whole; this reads the parts the
-//! fleet acts on today, the `payload_hold` object and `order_targets`. Keys it does not know are
+//! fleet acts on today, the `payload_hold` and `charge` objects and `order_targets`. Keys it does not know are
 //! ignored and a missing key keeps its default, so other consumers can grow the
 //! document without the fleet refusing it. A known key with a value outside its
 //! vocabulary refuses the hand-over: a typo must not quietly run the site on a
@@ -49,6 +49,24 @@ pub enum TargetNaming {
     Auto,
 }
 
+/// Where a robot goes once its charge is done and it has no work. See ADR-095.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChargeDone {
+    /// It leaves the charger for the nearest free wait node, so the charger is
+    /// free for the next robot.
+    #[default]
+    WaitNode,
+    /// It waits on the charger, for a site with a charger for each robot.
+    Stay,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Charge {
+    when_done: ChargeDone,
+}
+
 /// The site's options the fleet acts on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -63,6 +81,9 @@ pub struct SitePolicy {
     /// `payload_hold`.
     #[serde(skip)]
     pub order_targets: TargetNaming,
+    /// See [`ChargeDone`]. `when_done` of the document's `charge` object.
+    #[serde(skip)]
+    pub charge_done: ChargeDone,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +92,8 @@ struct Document {
     payload_hold: SitePolicy,
     #[serde(default)]
     order_targets: TargetNaming,
+    #[serde(default)]
+    charge: Charge,
 }
 
 impl SitePolicy {
@@ -87,6 +110,7 @@ impl SitePolicy {
         serde_json::from_str::<Document>(raw)
             .map(|doc| SitePolicy {
                 order_targets: doc.order_targets,
+                charge_done: doc.charge.when_done,
                 ..doc.payload_hold
             })
             .map_err(|e| format!("policy_json: {e}"))
@@ -104,11 +128,12 @@ mod tests {
             exception_report: ExceptionReport::Silent,
             on_stop: HeldOnStop::Inherit,
             order_targets: TargetNaming::Auto,
+            charge_done: ChargeDone::WaitNode,
         };
         assert_eq!(SitePolicy::parse("").unwrap(), defaults);
         assert_eq!(SitePolicy::parse("{}").unwrap(), defaults);
         assert_eq!(
-            SitePolicy::parse(r#"{"payload_hold": {}}"#).unwrap(),
+            SitePolicy::parse(r#"{"payload_hold": {}, "charge": {}}"#).unwrap(),
             defaults
         );
     }
@@ -119,6 +144,7 @@ mod tests {
             r#"{
                 "planner": "astar",
                 "order_targets": "id",
+                "charge": {"when_done": "stay", "low_soc": 0.2},
                 "payload_hold": {
                     "min_grade": "L3",
                     "exception_report": "notify",
@@ -135,6 +161,7 @@ mod tests {
                 exception_report: ExceptionReport::Notify,
                 on_stop: HeldOnStop::Wait,
                 order_targets: TargetNaming::Id,
+                charge_done: ChargeDone::Stay,
             }
         );
     }
@@ -145,6 +172,7 @@ mod tests {
         assert!(err.contains("policy_json"), "{err}");
         assert!(SitePolicy::parse(r#"{"payload_hold": {"on_stop": "linger"}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"order_targets": "label"}"#).is_err());
+        assert!(SitePolicy::parse(r#"{"charge": {"when_done": "home"}}"#).is_err());
         assert!(SitePolicy::parse("[1, 2]").is_err());
     }
 }

@@ -80,6 +80,10 @@ pub const DEFAULT_LOW_SOC: f64 = 0.3;
 /// releases the charger.
 pub const DEFAULT_TARGET_SOC: f64 = 0.9;
 
+/// How near (m) a robot stands to a charger with no route node to be on it,
+/// where the fleet runs without a world.
+const CHARGER_STAND_M: f64 = 0.5;
+
 /// How far (m) a robot whose model has no size may stand from the route network
 /// before it is off the graph. See [`FleetCore::set_off_graph_tolerance`].
 pub const DEFAULT_OFF_GRAPH_TOLERANCE_M: f64 = 1.0;
@@ -5911,16 +5915,19 @@ impl FleetCore {
                 continue;
             }
             // None free that fits this robot — another may fit, or next tick.
-            let Some((charger, step)) = self.reserve_free_charger(input) else {
+            let Some((charger, step)) = self.reserve_free_charger(input, inputs) else {
                 continue;
             };
-            let (dock_node, dock_xy) = match &step {
-                Some(step) => self.contact_node_dock(step),
-                None => self.charger_dock(&charger),
-            };
+            let (dock_node, dock_xy) = self.charger_stand(&charger, step.as_ref());
+            // On the charger already: it charges there, with no drive. See ADR-095.
+            let in_place = self.stands_on(input, dock_node.as_deref(), dock_xy);
             let assignment = ChargeAssignment {
                 charger,
-                stage: ChargeStage::Dispatching,
+                stage: if in_place {
+                    ChargeStage::Docking
+                } else {
+                    ChargeStage::Dispatching
+                },
                 nav_task: Uuid::new_v4(),
                 charge_task: Uuid::new_v4(),
                 target_soc: self.target_soc,
@@ -5929,30 +5936,96 @@ impl FleetCore {
                 step,
                 releasing_since_ms: None,
             };
-            let spec = self.charge_nav_spec(&assignment, input.robot_id, inputs);
+            let (task_uuid, spec) = if in_place {
+                (assignment.charge_task, self.charge_task_spec(&assignment))
+            } else {
+                (
+                    assignment.nav_task,
+                    self.charge_nav_spec(&assignment, input.robot_id, inputs),
+                )
+            };
             dispatches.push(DispatchIntent {
                 robot_id: input.robot_id,
-                task_uuid: assignment.nav_task,
+                task_uuid,
                 spec,
             });
-            self.charge_assignments.insert(input.robot_id, assignment);
+            let (robot_id, charger, direct) = (
+                input.robot_id,
+                assignment.charger.clone(),
+                assignment.step.is_some(),
+            );
+            self.charge_assignments.insert(robot_id, assignment);
+            if in_place {
+                self.reached_charger(robot_id, &charger, direct);
+            }
         }
     }
 
-    /// Reserve the first free charger `input`'s robot fits, commanding it
-    /// `Reserve`. Returns its id and the step at its port when the robot works it
-    /// over its own PIO, or `None` if none is free. The charger the robot's last
-    /// charge stopped at is passed over while another is free.
+    /// Where a robot stands to charge at `charger`: the contact node of its port
+    /// when the robot works the charger over its own PIO, else the charger's own
+    /// place and the node nearest it.
+    fn charger_stand(
+        &self,
+        charger: &ChargerId,
+        step: Option<&EquipmentStep>,
+    ) -> (Option<String>, (f64, f64)) {
+        match step {
+            Some(step) => self.contact_node_dock(step),
+            None => self.charger_dock(charger),
+        }
+    }
+
+    /// Whether `input`'s robot stands where a robot charges: on `node`, as the
+    /// node nearest it, or without a world within [`CHARGER_STAND_M`] of `xy`. A
+    /// robot that does not know where it is stands nowhere.
+    fn stands_on(&self, input: &RobotInput, node: Option<&str>, xy: (f64, f64)) -> bool {
+        if !input.localized {
+            return false;
+        }
+        let (x, y) = input.position;
+        match (node, self.world.as_ref()) {
+            (Some(node), Some(world)) => world.nearest_node_id(x, y) == Some(node),
+            _ => (x - xy.0).hypot(y - xy.1) <= CHARGER_STAND_M,
+        }
+    }
+
+    /// The cycle has its robot on the charger: power is asked for and the cycle
+    /// waits for the robot to take the charge. A charger the robot works over its
+    /// own PIO is asked for power by the protocol, not by the fleet.
+    fn reached_charger(&mut self, robot_id: Uuid, charger: &ChargerId, direct: bool) {
+        if !direct {
+            let _ = self.command_charger(charger, ChargeCommand::Charge);
+        }
+        if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
+            a.stage = ChargeStage::Docking;
+        }
+        // The nav route has served its purpose; drop it so the parked, charging
+        // robot stops taking part in per-hop traffic gating.
+        self.clear_route(robot_id);
+        let envelope = self.envelope();
+        self.append(ProbeEvent::ChargingStarted {
+            envelope,
+            robot_id: robot_id.to_string(),
+            charger_id: charger.to_string(),
+        });
+    }
+
+    /// Reserve a free charger `input`'s robot fits, commanding it `Reserve`.
+    /// Returns its id and the step at its port when the robot works it over its
+    /// own PIO, or `None` if none is free. The charger the robot stands on comes
+    /// first; then the first in order. The charger the robot's last charge
+    /// stopped at is passed over while another is free.
     ///
-    /// A charger is free only if it reports assignable **and** no active
-    /// assignment still references it: a robot in `Releasing` has commanded its
-    /// charger `Idle` but may still be physically docked, so the freshly-`Idle`
-    /// station must not be re-reserved for another robot in the same tick. A
-    /// charger whose port cannot be worked is passed over
-    /// ([`judge_charger_ports`](Self::judge_charger_ports)).
+    /// A charger is free only if it reports assignable, no active assignment
+    /// still references it, **and** no other robot stands on it. A robot in
+    /// `Releasing` has commanded its charger `Idle` but may still be docked, and
+    /// one whose cycle has ended may stay on its charger (ADR-095), so a charger
+    /// reporting `Idle` is not enough. A charger whose port cannot be worked is
+    /// passed over ([`judge_charger_ports`](Self::judge_charger_ports)).
     fn reserve_free_charger(
         &self,
         input: &RobotInput,
+        inputs: &[RobotInput],
     ) -> Option<(ChargerId, Option<EquipmentStep>)> {
         let mut free: Vec<_> = self
             .chargers
@@ -5971,7 +6044,12 @@ impl FleetCore {
                     .as_ref()
                     .map_or(Ok(None), |w| w.charger_step(c.id().as_str()))
                     .ok()?;
-                self.charger_fits(input, step.as_ref()).then_some((c, step))
+                let (node, xy) = self.charger_stand(c.id(), step.as_ref());
+                let taken = inputs.iter().any(|other| {
+                    other.robot_id != input.robot_id && self.stands_on(other, node.as_deref(), xy)
+                });
+                let here = self.stands_on(input, node.as_deref(), xy);
+                (!taken && self.charger_fits(input, step.as_ref())).then_some((c, step, here))
             })
             .collect();
         let ended_at: Vec<&ChargerId> = [&self.stopped_charges, &self.failed_charges]
@@ -5979,14 +6057,15 @@ impl FleetCore {
             .filter_map(|waits| waits.get(&input.robot_id))
             .map(|wait| &wait.charger)
             .collect();
+        free.sort_by_key(|(_, _, here)| !here);
         let pick = free
             .iter()
-            .position(|(c, _)| !ended_at.contains(&c.id()))
+            .position(|(c, _, _)| !ended_at.contains(&c.id()))
             .unwrap_or(0);
         if free.is_empty() {
             return None;
         }
-        let (charger, step) = free.swap_remove(pick);
+        let (charger, step, _) = free.swap_remove(pick);
         // Reserve it (best-effort; a driver that rejects is skipped next tick).
         charger.set_desired(ChargeCommand::Reserve).ok()?;
         Some((charger.id().clone(), step))
@@ -6364,24 +6443,7 @@ impl FleetCore {
             // same arrival.
             RobotTaskEvent::TaskCompleted { .. } if task_id == nav_task && !driving => {}
             RobotTaskEvent::TaskCompleted { .. } if task_id == nav_task => {
-                // A charger the robot works over its own PIO is asked for power
-                // by the protocol, not by the fleet.
-                if !direct {
-                    let _ = self.command_charger(&charger, ChargeCommand::Charge);
-                }
-                if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
-                    a.stage = ChargeStage::Docking;
-                }
-                // The nav route has served its purpose; drop it so the parked,
-                // charging robot stops participating in per-hop traffic gating
-                // (mirrors the mission path's clear-on-complete).
-                self.clear_route(robot_id);
-                let envelope = self.envelope();
-                self.append(ProbeEvent::ChargingStarted {
-                    envelope,
-                    robot_id: robot_id.to_string(),
-                    charger_id: charger.to_string(),
-                });
+                self.reached_charger(robot_id, &charger, direct);
             }
             // The robot freed itself (the stop ack, or a nav/charge failure):
             // release the charger and end the cycle. A completion the fleet
@@ -10997,16 +11059,74 @@ mod tests {
         assert!(!names.contains(&"TaskFailed"));
         assert!(!names.contains(&"TaskCompleted"));
 
-        // A subsequent low-`SoC` robot can reserve the now-free charger, proving
-        // it was released.
+        // A subsequent low-`SoC` robot can reserve the charger once the charged
+        // robot has left it, proving it was released.
         let other = Uuid::new_v4();
         let d6 = core.begin_tick(&[
-            charge_input(robot, 20.0, 0.0, true, 0.95, vec![]),
+            charge_input(robot, 10.0, 0.0, true, 0.95, vec![]),
             charge_input(other, 0.0, 0.0, true, 0.1, vec![]),
         ]);
         assert_eq!(d6.dispatches.len(), 1);
         assert_eq!(d6.dispatches[0].robot_id, other);
         assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+    }
+
+    /// A charger a robot stands on is not free for another, though no cycle of
+    /// the fleet's holds it: the robot that charged there, or one restarted on
+    /// it, is in the dock the other would drive into. See ADR-095.
+    #[test]
+    fn a_charger_a_robot_stands_on_is_not_given_to_another() {
+        let mut core = charge_core();
+        let (standing, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let d = core.begin_tick(&[
+            charge_input(standing, 20.0, 0.0, true, 0.95, vec![]),
+            charge_input(other, 0.0, 0.0, true, 0.1, vec![]),
+        ]);
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+    }
+
+    /// A robot that needs charge while it stands on a charger it fits charges
+    /// there: the charge goes out with no drive, and the cycle starts as on an
+    /// arrival. See ADR-095.
+    #[test]
+    fn a_robot_low_on_its_charger_charges_where_it_stands() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.2, vec![])]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(d.dispatches[0].spec.task_type, "charge");
+        assert_eq!(dock_status(&core), ChargerStatus::Charging);
+        assert!(event_names(&core).contains(&"ChargingStarted"));
+
+        let charge_task = d.dispatches[0].task_uuid;
+        core.confirm_dispatch(charge_task, robot);
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.95, vec![])]);
+        assert!(matches!(
+            d.interrupts[..],
+            [InterruptIntent { interrupt: Interrupt::CancelTask { task_id }, .. }] if task_id == charge_task
+        ));
+    }
+
+    /// Of two free chargers, a robot standing on one charges on that one, though
+    /// the other comes first.
+    #[test]
+    fn a_robot_on_a_charger_takes_that_one_before_another() {
+        let (graph, zones) = line_world();
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones)
+        .with_charger(Box::new(StubCharger::new("first", (0.0, 0.0), 7_000.0)))
+        .with_charger(Box::new(StubCharger::new("dock", (20.0, 0.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9);
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.2, vec![])]);
+        assert_eq!(d.dispatches.len(), 1);
+        assert_eq!(d.dispatches[0].spec.task_type, "charge");
+        assert_eq!(core.charger_occupants().get("dock"), Some(&robot));
     }
 
     /// A robot that reports on its state stream (conduit) names the charge cycle's
@@ -11371,7 +11491,7 @@ mod tests {
     #[test]
     fn a_robot_that_stops_its_charge_waits_and_tries_another_charger() {
         let mut core =
-            charge_core().with_charger(Box::new(StubCharger::new("dock-2", (0.0, 0.0), 7_000.0)));
+            charge_core().with_charger(Box::new(StubCharger::new("dock-2", (10.0, 0.0), 7_000.0)));
         let robot = Uuid::new_v4();
         let stopped = |task: Uuid| RobotTaskEvent::TaskFailed {
             robot_id: robot,
@@ -11440,7 +11560,7 @@ mod tests {
     #[test]
     fn a_robot_whose_charge_fails_waits_and_tries_another_charger() {
         let mut core =
-            charge_core().with_charger(Box::new(StubCharger::new("dock-2", (0.0, 0.0), 7_000.0)));
+            charge_core().with_charger(Box::new(StubCharger::new("dock-2", (10.0, 0.0), 7_000.0)));
         let robot = Uuid::new_v4();
         let failed = |task: Uuid, error: &str| RobotTaskEvent::TaskFailed {
             robot_id: robot,
@@ -11690,8 +11810,8 @@ mod tests {
             "B must not be dispatched to the charger A is still releasing"
         );
 
-        // A frees itself (CancelTask ack) → its assignment clears, and only now
-        // can B reserve the freed charger.
+        // A frees itself (CancelTask ack) → its assignment clears, but A still
+        // stands on the charger, so B waits (ADR-095).
         let d4 = core.begin_tick(&[
             charge_input(
                 a,
@@ -11710,8 +11830,18 @@ mod tests {
             charge_input(b, 0.0, 0.0, true, 0.1, vec![]),
         ]);
         assert!(
-            d4.dispatches.iter().any(|d| d.robot_id == b),
-            "B should reserve the charger once A has freed it"
+            d4.dispatches.iter().all(|d| d.robot_id != b),
+            "B must not be dispatched to the charger A still stands on"
+        );
+
+        // A has left the charger → only now can B reserve it.
+        let d5 = core.begin_tick(&[
+            charge_input(a, 10.0, 0.0, true, 0.95, vec![]),
+            charge_input(b, 0.0, 0.0, true, 0.1, vec![]),
+        ]);
+        assert!(
+            d5.dispatches.iter().any(|d| d.robot_id == b),
+            "B should reserve the charger once A has left it"
         );
         assert_eq!(dock_status(&core), ChargerStatus::Reserved);
     }
@@ -18917,6 +19047,32 @@ mod tests {
             assert_eq!(dock_status(&core), ChargerStatus::Reserved);
             assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
         }
+    }
+
+    /// A robot low on charge at the contact node of a charger it works over its
+    /// own PIO charges there: the charge carries the port's step and no drive goes
+    /// out, so the robot runs the protocol from the start without docking again.
+    /// See ADR-095 and ADR-094 D12-a.
+    #[test]
+    fn a_robot_low_in_a_charger_dock_charges_there_over_its_pio() {
+        let mut core = core_at_dock_with(
+            equipment_port(ProtocolExecutor::Robot),
+            vec![pinned("p-1")],
+            0.0,
+        )
+        .with_charger(Box::new(StubCharger::new("EQ-1", (21.5, 0.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9);
+        let robot = Uuid::new_v4();
+        let input = handed_over(
+            fitted_input(robot, 21.5, 0.0, true, 0.2, vec![]),
+            probe_fleet_interface::CONTRACT_VERSION,
+            &[capability::PIO_RF, capability::CHARGE_CONTACTOR],
+        );
+        let d = core.begin_tick(&[input]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        let charge = &d.dispatches[0].spec;
+        assert_eq!(charge.task_type, "charge");
+        assert!(charge.equipment.is_some(), "the port's step rides along");
     }
 
     /// A differential loader that announced its transfer faces at `sides`
