@@ -202,6 +202,9 @@ pub struct ForkCommand {
     pub lift: Option<i32>,
     /// Hold the robot still on its path: it waits at the entry node for the lift.
     pub hold: bool,
+    /// Stop the lift where it stands: the drive in failed on it, and the robot
+    /// stays where it is.
+    pub stop: bool,
 }
 
 /// What a charge asks of the robot on one cycle.
@@ -369,8 +372,17 @@ struct ForkWork {
     waiting_since: Option<u64>,
     /// It waits there, held on its path.
     holding: bool,
-    /// The lift stood short of its height, not yet reported for the alarm.
-    short: bool,
+    /// Where the lift stood short of its height, not yet reported for the alarm.
+    short: Option<Shortfall>,
+}
+
+/// Where a fork's lift was found short of its height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shortfall {
+    /// On the drive in: the robot stays where it is, and so does the lift.
+    WayIn,
+    /// On the transfer, where the lift has stopped already.
+    Transfer,
 }
 
 impl ForkWork {
@@ -419,7 +431,7 @@ impl PortWork {
                     under_way: false,
                     waiting_since: None,
                     holding: false,
-                    short: false,
+                    short: None,
                 })
             }
             _ => None,
@@ -625,10 +637,12 @@ impl PortWork {
             && self
                 .drive
                 .is_some_and(|d| d.to == DriveTo::Dock && d.progress == Progress::Running);
-        commands.lift_short = std::mem::take(&mut fork.short);
+        let short = fork.short.take();
+        commands.lift_short = short.is_some();
+        commands.fork.stop = short == Some(Shortfall::WayIn);
         // A model may grade the alarm below a stop. A drive in that failed on the
-        // lift has its path stopped like any failed drive; one ordered on the very
-        // cycle the lift was found short is never sent, nor is the lift moved.
+        // lift has its path and its lift stopped; one ordered on the very cycle the
+        // lift was found short is never sent, nor is the lift moved.
         if let Some(drive) = &mut self.drive
             && drive.progress == Progress::Failed(ActionFailure::LiftHeight)
             && commands
@@ -638,6 +652,7 @@ impl PortWork {
         {
             commands.navigate = None;
             commands.fork.lift = None;
+            commands.fork.stop = false;
             drive.may_run = false;
             // It never set off, so the dock marker is not written.
             self.on_dock = false;
@@ -838,7 +853,7 @@ impl PortWork {
                 fork.under_way = false;
                 fork.waiting_since = None;
                 fork.holding = false;
-                fork.short = false;
+                fork.short = None;
                 self.lift = Some(fork.come_in_mm);
             }
         }
@@ -945,7 +960,7 @@ impl PortWork {
                 fork.come_in_mm
             );
             drive.progress = Progress::Failed(ActionFailure::LiftHeight);
-            fork.short = true;
+            fork.short = Some(Shortfall::WayIn);
         }
         if drive.to == DriveTo::Dock && drive.progress == Progress::Done {
             self.docked = true;
@@ -1019,7 +1034,7 @@ impl PortWork {
             );
         }
         drive.progress = Progress::Failed(ActionFailure::LiftHeight);
-        fork.short = true;
+        fork.short = Some(Shortfall::WayIn);
     }
 
     /// Watches the transfer device until it stops: done at its goal, or failed. A
@@ -1064,7 +1079,7 @@ impl PortWork {
                         sensed.lift_mm,
                         fork.work_mm
                     );
-                    fork.short = true;
+                    fork.short = Some(Shortfall::Transfer);
                 }
                 Progress::Failed(ActionFailure::LiftHeight)
             }
@@ -1573,8 +1588,14 @@ async fn send_ahead_of_path(robot: &Robot<'_>, commands: &Commands, held: &mut b
     }
 }
 
-/// Sends the lift to the height the fork's part asks for.
+/// Sends the lift to the height the fork's part asks for, or stops it.
 fn apply_lift(robot: &Robot<'_>, command: ForkCommand, work: &mut PortWork) {
+    if command.stop
+        && let Some(device) = robot.transfer
+        && device.send(AttachmentCommand::Cancel).is_err()
+    {
+        tracing::warn!("fork: the lift cannot be told to stop");
+    }
     if let Some(height_mm) = command.lift {
         let lift = AttachmentCommand::Action(AttachmentAction::LiftTo { height_mm });
         match robot.transfer {

@@ -180,6 +180,8 @@ fn a_lift_not_close_enough_by_the_end_of_the_wait_stops_the_robot_at_the_entry_n
     assert_eq!(robot.pose, CONTACT, "never left the entry node");
     assert_eq!(robot.legs, [drawn_dock().into.leg], "no backing out");
     assert!(!robot.work_held, "the hold went with the drive in");
+    let lift = robot.lift.unwrap();
+    assert_eq!(lift.target, lift.mm, "the lift stopped where it stood");
 }
 
 #[test]
@@ -201,6 +203,11 @@ fn a_drive_in_that_ends_before_the_lift_is_there_stops_the_robot_on_the_dock() {
     );
     assert_eq!(robot.legs, [drawn_dock().into.leg], "no backing out");
     assert_eq!(robot.lift_orders, [UNDER], "no transfer");
+    let lift = robot.lift.unwrap();
+    assert!(
+        lift.target == lift.mm && lift.mm < UNDER,
+        "the lift stopped short where it stood: {lift:?}"
+    );
 }
 
 #[test]

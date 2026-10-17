@@ -342,17 +342,17 @@ impl SimRobot {
             self.charge_closed = commands.charger.close;
             self.held = commands.charger.hold;
             self.work_held = commands.fork.hold;
+            if commands.fork.stop
+                && let Some(lift) = &mut self.lift
+            {
+                lift.target = lift.mm;
+            }
             if let Some(mm) = commands.fork.lift {
                 self.lift_to(mm, false);
             }
             // As the work sends them: the cancel ahead of the path.
             if commands.cancel_navigation {
                 self.queue.push_back((now + self.queue_ms, None));
-            }
-            if let Some(result) = commands.finished {
-                self.ended_ms = now;
-                self.cancelled_at_end = commands.cancel_navigation;
-                return Some(result);
             }
             self.pio.select_peer(commands.pio.peer).unwrap();
             self.pio.set_outputs(commands.pio.lines);
@@ -384,6 +384,12 @@ impl SimRobot {
                 }
                 Some(other) => panic!("unexpected transfer command {other:?}"),
                 None => {}
+            }
+            // Last, as the robot's handshake ends once it has sent the cycle's own.
+            if let Some(result) = commands.finished {
+                self.ended_ms = now;
+                self.cancelled_at_end = commands.cancel_navigation;
+                return Some(result);
             }
             self.advance();
         }
