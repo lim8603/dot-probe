@@ -6,7 +6,7 @@ use crate::device_info::DeviceInfo;
 use crate::types::{SensorHealth, SensorStatus};
 
 use super::port::ProtectiveStopPort;
-use super::types::{ProtectiveStopCapability, SafetyZone};
+use super::types::{ProtectiveStopCapability, SafetyZone, SelfTest};
 
 // ── StubProtectiveStop ─────────────────────────────────────
 
@@ -48,6 +48,7 @@ pub struct StubProtectiveStop {
     active_set: Option<u8>,
     confirms_sets: bool,
     speed_tripped: bool,
+    self_test: SelfTest,
 }
 
 impl StubProtectiveStop {
@@ -72,12 +73,18 @@ impl StubProtectiveStop {
             active_set: None,
             confirms_sets: true,
             speed_tripped: false,
+            self_test: SelfTest::NotReported,
         }
     }
 
     /// Sets whether the speed monitoring has cut the drive.
     pub fn set_speed_monitor_tripped(&mut self, tripped: bool) {
         self.speed_tripped = tripped;
+    }
+
+    /// Sets what the device's self test reports.
+    pub fn set_self_test(&mut self, result: SelfTest) {
+        self.self_test = result;
     }
 
     /// Sets the breached warning fields, bit `i` for field `i + 1`, in place of the
@@ -164,6 +171,10 @@ impl ProtectiveStopPort for StubProtectiveStop {
 
     fn speed_monitor_tripped(&self) -> bool {
         self.speed_tripped
+    }
+
+    fn self_test(&self) -> SelfTest {
+        self.self_test
     }
 
     fn select_field_set(&mut self, set: u8) {

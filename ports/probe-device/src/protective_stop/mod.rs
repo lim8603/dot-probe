@@ -16,7 +16,7 @@ pub mod types;
 
 pub use port::ProtectiveStopPort;
 pub use stub::{StubProtectiveStop, StubProtectiveStopNone};
-pub use types::{ProtectiveStopCapability, SafetyZone};
+pub use types::{ProtectiveStopCapability, SafetyZone, SelfTest};
 
 #[cfg(test)]
 mod tests {

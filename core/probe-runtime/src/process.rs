@@ -30,8 +30,8 @@ use crate::joystick_thread::{JoystickThreadConfig, JoystickThreadHandle, SharedJ
 use crate::maintenance::{MaintenanceConfig, MaintenanceHandle};
 use crate::recording::{RecordingConfig, RecordingHandle};
 use crate::safety_thread::{
-    BatteryFeed, ContactorFeed, FieldFeed, PowerRail, SafetyThreadConfig, SafetyThreadHandle,
-    WatchedDevice,
+    BatteryFeed, ContactorFeed, FieldFeed, FirstReport, PowerRail, SafetyThreadConfig,
+    SafetyThreadHandle, WatchedDevice,
 };
 use crate::supervisor::SupervisorConfig;
 use crate::teleop::TeleopInterlock;
@@ -332,8 +332,15 @@ impl RobotProcess {
     where
         D: Connectable + BmsPort + Send + 'static,
     {
-        let publish = self.bms_publisher()?;
-        self.attach_device(driver, config, publish, codes::BMS_COMMUNICATION_LOST)
+        let (publish, first) = self.bms_publisher()?;
+        self.attach_reporting_device(
+            driver,
+            config,
+            publish,
+            || {},
+            codes::BMS_COMMUNICATION_LOST,
+            Some(first),
+        )
     }
 
     /// A BMS on a fieldbus: [`attach_bms`](Self::attach_bms)'s work for slave `index`,
@@ -346,24 +353,26 @@ impl RobotProcess {
     where
         S: BusSlave + BmsPort + Send + 'static,
     {
-        let publish = self.bms_publisher()?;
-        Ok(SlaveBinding::new(
-            index,
-            codes::BMS_COMMUNICATION_LOST,
-            slave,
-            publish,
-        ))
+        let (publish, first) = self.bms_publisher()?;
+        Ok(
+            SlaveBinding::new(index, codes::BMS_COMMUNICATION_LOST, slave, publish)
+                .reporting(first),
+        )
     }
 
+    /// The BMS's cycle, and what it marks on its first frame: a BMS answers its
+    /// cycle before it has telemetry to give.
     fn bms_publisher<D: BmsPort>(
         &mut self,
-    ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
+    ) -> Result<(impl FnMut(&mut D) + Send + 'static, FirstReport), RuntimeError> {
         let mut feed = self.battery_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("the battery is simulated or a BMS is already attached".into())
         })?;
         let tally = std::sync::Arc::clone(&self.async_handle.tally);
         let mut meter = crate::tally::ChargeMeter::new(self.charge_flow_a);
-        Ok(move |bms: &mut D| {
+        let first = FirstReport::default();
+        let reported = first.clone();
+        let publish = move |bms: &mut D| {
             if let Some(frame) = bms.latest_telemetry() {
                 let hottest_cell = frame.cell_temperatures_c.iter().copied().reduce(f32::max);
                 meter.frame(
@@ -377,8 +386,10 @@ impl RobotProcess {
                     },
                 );
                 feed.publish(probe_robot::snapshot::BatteryStatus::from(frame));
+                reported.mark();
             }
-        })
+        };
+        Ok((publish, first))
     }
 
     /// Runs a contactor controller on its own thread, publishing each frame to the
@@ -397,13 +408,14 @@ impl RobotProcess {
     where
         D: Connectable + ContactorPort + Send + 'static,
     {
-        let (publish, lost) = self.contactor_publisher(&config.device_id)?;
-        self.attach_device_until_lost(
+        let (publish, lost, first) = self.contactor_publisher(&config.device_id)?;
+        self.attach_reporting_device(
             driver,
             config,
             publish,
             move || lost.mark(),
             codes::CONTACTOR_CONTROLLER_COMM_LOSS,
+            Some(first),
         )
     }
 
@@ -416,7 +428,7 @@ impl RobotProcess {
     where
         S: BusSlave + ContactorPort + Send + 'static,
     {
-        let (publish, lost) = self.contactor_publisher(slave.device_id())?;
+        let (publish, lost, first) = self.contactor_publisher(slave.device_id())?;
         let inputs = self.safety_inputs()?;
         let shutdown = self.shutdown.clone();
         // Inputs it cannot trust are not published, but the cut request does not come
@@ -430,7 +442,8 @@ impl RobotProcess {
                 lost.mark();
                 crate::contactor_binding::command(controller, &inputs, &shutdown);
             },
-        ))
+        )
+        .reporting(first))
     }
 
     /// The contactor bank's cycle, its closes counted under `name`, and what tells the
@@ -442,6 +455,7 @@ impl RobotProcess {
         (
             impl FnMut(&mut D) + Send + Sync + 'static,
             crate::tally::Lost,
+            FirstReport,
         ),
         RuntimeError,
     > {
@@ -455,6 +469,8 @@ impl RobotProcess {
         tally.name_contactor(name);
         let mut closing = crate::tally::ContactorCycles::default();
         let lost = closing.lost();
+        let first = FirstReport::default();
+        let reported = first.clone();
         let publish = move |controller: &mut D| {
             let status = controller
                 .latest_telemetry()
@@ -468,10 +484,11 @@ impl RobotProcess {
             closing.see(&tally, closed(|s| s.main_state), closed(|s| s.charge_state));
             if let Some(status) = status {
                 feed.publish(status);
+                reported.mark();
             }
             crate::contactor_binding::command(controller, &inputs, &shutdown);
         };
-        Ok((publish, lost))
+        Ok((publish, lost, first))
     }
 
     /// Runs a protective-stop device (a safety scanner, or the safety controller in front
@@ -948,7 +965,7 @@ impl RobotProcess {
         for slave in &slaves {
             self.watch_heartbeat(
                 format!("{} slave {}", config.device_id, slave.index()),
-                slave.heartbeat(),
+                (slave.heartbeat(), slave.first_report()),
                 slave.code(),
                 boot,
             )?;
@@ -996,6 +1013,25 @@ impl RobotProcess {
         P: FnMut(&mut D) + Send + 'static,
         L: FnMut() + Send + 'static,
     {
+        self.attach_reporting_device(driver, config, publish, lost, code, None)
+    }
+
+    /// [`attach_device_until_lost`](Self::attach_device_until_lost) for a device whose
+    /// first answer is `first_report`, marked by `publish`, when it has one.
+    fn attach_reporting_device<D, P, L>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+        publish: P,
+        lost: L,
+        code: probe_robot::AlarmCode,
+        first_report: Option<FirstReport>,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + Send + 'static,
+        P: FnMut(&mut D) + Send + 'static,
+        L: FnMut() + Send + 'static,
+    {
         // Refused before its thread starts, which nothing would then watch.
         self.assembling()?;
         let name = config.device_id.clone();
@@ -1007,7 +1043,7 @@ impl RobotProcess {
             RuntimeError::DeviceFeed("the device task just added is missing".into())
         })?;
         self.real_time.push((name.clone(), heartbeat.clone()));
-        self.watch_heartbeat(name, heartbeat, code, boot)?;
+        self.watch_heartbeat(name, (heartbeat, first_report), code, boot)?;
         Ok(index)
     }
 
@@ -1048,7 +1084,7 @@ impl RobotProcess {
     fn watch_heartbeat(
         &mut self,
         name: String,
-        heartbeat: crate::thread::Heartbeat,
+        (heartbeat, first_report): (crate::thread::Heartbeat, Option<FirstReport>),
         code: probe_robot::AlarmCode,
         (first_answer, rail): (std::time::Duration, PowerRail),
     ) -> Result<(), RuntimeError> {
@@ -1059,6 +1095,7 @@ impl RobotProcess {
             stale_ms: DEVICE_STALE_MS,
             first_answer_ms: u64::try_from(first_answer.as_millis()).unwrap_or(u64::MAX),
             rail,
+            first_report,
         }) {
             Ok(())
         } else {
@@ -1775,6 +1812,8 @@ mod tests {
         at_ms: u64,
         /// Reports charging at 10 A.
         charging: bool,
+        /// Answers its cycles without ever giving a frame.
+        frameless: bool,
     }
 
     impl TestBms {
@@ -1798,6 +1837,7 @@ mod tests {
                     connected: false,
                     at_ms: 0,
                     charging: false,
+                    frameless: false,
                 },
                 soc,
                 silent,
@@ -1821,6 +1861,9 @@ mod tests {
         fn read(&mut self) -> Result<(), DeviceError> {
             if self.silent.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(DeviceError::Timeout);
+            }
+            if self.frameless {
+                return Ok(());
             }
             self.at_ms += 1;
             let mut frame = probe_device::bms::StubBms::idle_frame(
@@ -2251,6 +2294,48 @@ mod tests {
             "{refused}"
         );
         assert!(process.device_manager().device_states().is_empty());
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bms_that_answers_its_cycles_without_telemetry_never_answered() {
+        use probe_robot::alarm::codes;
+
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_battery_from_device(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let (mut bms, _soc, _silent) = TestBms::new();
+        bms.frameless = true;
+        process.set_device_boot(
+            "bms",
+            DeviceBoot {
+                first_answer: Some(std::time::Duration::from_millis(600)),
+                rail: PowerRail::Control,
+            },
+        );
+        process.attach_bms(bms, bms_task()).unwrap();
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+
+        assert!(alarms_until(&process, |a| a.contains(codes::DEVICE_NO_ANSWER_AT_BOOT)).await);
+        assert!(
+            duty_until(&process, |d| d.run == probe_robot::RobotRunState::Idle
+                && d.fault == probe_robot::RobotFaultState::Fault)
+            .await
+        );
+        assert!(
+            !process
+                .async_handle
+                .alarms_rx
+                .borrow()
+                .contains(codes::BMS_COMMUNICATION_LOST),
+            "its cycles keep it from being lost"
+        );
         process.shutdown().await.unwrap();
     }
 

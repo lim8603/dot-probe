@@ -28,11 +28,14 @@ type = "stub"
 [algorithms.perception]
 type = "stub"
 
-# The protective-stop device: E-Stop, fields and field sets. Its fields stay clear.
+# The protective-stop device: E-Stop, fields and field sets. Its fields stay clear. It
+# reports its self test passed; self_test_fails = true makes it report it failed, and the
+# start faults on it.
 [[devices]]
 id = "scanner_front"
 type = "virtual_safety_scanner"
 # speed_monitoring = true    # for speed_guard = "safety_controller"
+# self_test_fails = false
 
 # The operating switch: automatic | manual | maintenance.
 [[devices]]

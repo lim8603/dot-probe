@@ -115,6 +115,10 @@ impl ProtectiveStopCapability {
     /// [`ProtectiveStopPort::speed_monitor_tripped`](super::ProtectiveStopPort::speed_monitor_tripped).
     pub const SPEED_MONITORING: Self = Self(1 << 4);
 
+    /// The device tests itself and reports the result through
+    /// [`ProtectiveStopPort::self_test`](super::ProtectiveStopPort::self_test).
+    pub const SELF_TEST: Self = Self(1 << 5);
+
     /// Returns an empty capability set.
     #[must_use]
     pub const fn empty() -> Self {
@@ -129,7 +133,8 @@ impl ProtectiveStopCapability {
                 | Self::ZONE_MONITORING.0
                 | Self::MUTING.0
                 | Self::FIELD_SETS.0
-                | Self::SPEED_MONITORING.0,
+                | Self::SPEED_MONITORING.0
+                | Self::SELF_TEST.0,
         )
     }
 
@@ -184,4 +189,21 @@ impl Sub for ProtectiveStopCapability {
     fn sub(self, rhs: Self) -> Self {
         Self(self.0 & !rhs.0)
     }
+}
+
+// ── SelfTest ───────────────────────────────────────────────
+
+/// What a protective-stop device's own self test found, as the device reports it.
+///
+/// The robot does not test its stop sources by hand: it reads what the safety
+/// controller or scanner found about itself. See ADR-090.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SelfTest {
+    /// The device reports no result: it does not test itself, or has not finished.
+    /// Nothing can confirm it, so it raises no warning either.
+    #[default]
+    NotReported,
+    Passed,
+    /// The device found itself unfit to guard the robot.
+    Failed,
 }

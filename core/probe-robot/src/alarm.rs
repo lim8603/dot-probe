@@ -428,6 +428,11 @@ catalog! {
     /// does; an engage that does not come is `BRAKE_ENGAGE_TIMEOUT`. See ADR-090 and
     /// ADR-079.
     BRAKE_REENGAGE_UNCONFIRMED = Warning, Drive;
+    /// A protective-stop device (a safety scanner, or the safety controller in front
+    /// of several) reports its own self test failed: the robot cannot trust it to
+    /// stop it. A later pass does not clear it, nor does a reset; a restart reads the
+    /// device again. A device that reports no result raises nothing. See ADR-090.
+    SAFETY_SELF_TEST_FAILED = Critical, SafetySensor;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
