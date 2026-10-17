@@ -136,6 +136,16 @@ pub async fn assemble(
         .unzip();
     attach_attachment(&mut process, config, transfer_peer)?;
     let kept = keep_lifetime(&mut process, spec.data_dir).await;
+    if let Some(limit) = config.self_test.release_test_limit_rad() {
+        // A robot whose transfer device senses no load cannot tell it carries none.
+        let load = config
+            .attachment
+            .as_ref()
+            .filter(|section| factory::senses_load(section))
+            .and_then(|_| process.attachment_handles().first())
+            .map(probe_runtime::attachment_runtime::AttachmentRuntimeHandle::shared_snapshot);
+        process.test_brake_release_at_start(limit, load, kept.docked_at_start)?;
+    }
     let counter_writer = kept.counter_writer;
     let counters = counter_writer.as_ref().map(CounterWriterHandle::book);
     let charge = charge_contactor(&process, &fitted.roles);
@@ -529,6 +539,92 @@ stuck_released = {stuck}
             },
             restarted_on_reset: false,
         }
+    }
+
+    /// The safety-fields model running the brake release test, with an IMU and, when
+    /// `load_sensor`, a conveyor that senses its load.
+    fn testing_the_release(imu: bool, load_sensor: bool) -> ModelConfig {
+        let mut text = include_str!("../models/virtual_safety_fields.toml").replace(
+            "brake_release_test = false     # release",
+            "level_limit_deg = 2.0\nbrake_release_test = true      # release",
+        );
+        if imu {
+            text.push_str("\n[[devices]]\nid = \"imu\"\ntype = \"virtual_imu\"\n");
+        }
+        if load_sensor {
+            text.push_str("\n[attachment]\nid = \"conveyor-1\"\ntype = \"virtual_conveyor\"\n");
+        }
+        ModelConfig::from_toml_str(&text).unwrap()
+    }
+
+    /// The brake release test releases the brakes and engages them again before the
+    /// robot is idle; a robot that cannot tell it carries nothing starts without it,
+    /// the warning standing; a model without an IMU does not start.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_brake_release_test_runs_at_start_on_a_robot_that_can_tell_it_may() {
+        use probe_robot::RobotRunState;
+        use probe_robot::alarm::codes::BRAKE_REENGAGE_UNCONFIRMED;
+        let start = |config: ModelConfig| async move {
+            let robot = assemble(&config, spec()).await.unwrap();
+            robot
+                .process
+                .send_command(ControlCommand::Initialize)
+                .await
+                .unwrap();
+            let mut duty = robot.process.async_handle.duty_rx.clone();
+            tokio::time::timeout(
+                Duration::from_secs(20),
+                duty.wait_for(|d| d.run == RobotRunState::Idle),
+            )
+            .await
+            .expect("started")
+            .unwrap();
+            robot
+        };
+
+        let tested = start(testing_the_release(true, true)).await;
+        let engaged = tested.process.async_handle.tally.brake_engagements();
+        assert_eq!(
+            engaged.map(|(_, n)| n),
+            Some(1),
+            "released and engaged once; alarms {:?}",
+            tested
+                .process
+                .async_handle
+                .alarms_rx
+                .borrow()
+                .iter()
+                .map(probe_robot::AlarmCode::name)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            !tested
+                .process
+                .async_handle
+                .alarms_rx
+                .borrow()
+                .contains(BRAKE_REENGAGE_UNCONFIRMED)
+        );
+        tested.process.shutdown().await.unwrap();
+
+        let untested = start(testing_the_release(true, false)).await;
+        let engaged = untested.process.async_handle.tally.brake_engagements();
+        assert_eq!(engaged.map(|(_, n)| n), Some(0), "never released");
+        assert!(
+            untested
+                .process
+                .async_handle
+                .alarms_rx
+                .borrow()
+                .contains(BRAKE_REENGAGE_UNCONFIRMED)
+        );
+        untested.process.shutdown().await.unwrap();
+
+        assert!(
+            assemble(&testing_the_release(false, true), spec())
+                .await
+                .is_err()
+        );
     }
 
     /// A model that checks its brake by the release switches starts once they

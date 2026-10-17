@@ -43,27 +43,53 @@ pub struct ImuFeed {
 impl ImuFeed {
     /// The work after each good cycle, and the one when its reading stops being
     /// current. Both run on the device thread.
+    /// Each also tells `safety` how far from level the robot stands, for the brake
+    /// release test.
     pub(crate) fn into_publishers<D: ImuPort>(
         self,
+        safety: Arc<crate::safety_thread::SafetyInputs>,
     ) -> (
         impl FnMut(&mut D) + Send + 'static,
         impl FnMut() + Send + 'static,
     ) {
         let Self { mut tx, silent } = self;
         let lost = Arc::clone(&silent);
+        let lost_safety = Arc::clone(&safety);
         (
             move |imu: &mut D| {
+                let data = imu.latest_reading().copied();
+                safety.store_imu_tilt(data.as_ref().and_then(tilt));
                 tx.send_latest(ImuSample {
-                    data: imu.latest_reading().copied(),
+                    data,
                     health: imu.health(),
                 });
                 // After the reading: a reader between the two sees the new reading
                 // as silent for one cycle, never an old one as current.
                 silent.store(false, Ordering::Release);
             },
-            move || lost.store(true, Ordering::Release),
+            move || {
+                lost.store(true, Ordering::Release);
+                lost_safety.store_imu_tilt(None);
+            },
         )
     }
+}
+
+/// How far from level `data` reads the robot, in rad: the angle between its up axis
+/// and the vertical, by the fused orientation, else by gravity in the accelerometer
+/// of a robot standing still. `None` when the reading tells neither.
+fn tilt(data: &ImuData) -> Option<f64> {
+    if let Some([w, x, y, z]) = data.orientation {
+        let norm = w * w + x * x + y * y + z * z;
+        if norm > f64::EPSILON {
+            // The up axis's vertical component: the rotation matrix's (2, 2) term.
+            let up = 1.0 - 2.0 * (x * x + y * y) / norm;
+            return Some(up.clamp(-1.0, 1.0).acos());
+        }
+    }
+    let [ax, ay, az] = data.linear_acceleration?;
+    let g = (ax * ax + ay * ay + az * az).sqrt();
+    (g > 1.0).then(|| (az / g).clamp(-1.0, 1.0).acos())
 }
 
 /// The localization thread's end.
@@ -112,10 +138,55 @@ mod tests {
         assert_eq!(input.latest(), (None, None));
     }
 
+    /// The tilt is the angle between the robot's up axis and the vertical: by the
+    /// fused orientation when the IMU gives one, else by gravity in its accelerometer.
+    #[test]
+    fn the_tilt_is_read_from_the_orientation_else_from_gravity() {
+        let at = |orientation: Option<[f64; 4]>, acceleration: Option<[f64; 3]>| ImuData {
+            angular_velocity: None,
+            linear_acceleration: acceleration,
+            magnetic_field: None,
+            orientation,
+            timestamp_ms: 0,
+        };
+        let close = |tilt: Option<f64>, deg: f64| {
+            tilt.is_some_and(|rad| (rad - deg.to_radians()).abs() < 1e-9)
+        };
+        let half = 3.0_f64.to_radians() / 2.0;
+        // A 3 degree roll, with a yaw that must not count.
+        let (yaw_s, yaw_c) = (0.4_f64).sin_cos();
+        let rolled = [
+            half.cos() * yaw_c,
+            half.sin() * yaw_c,
+            -half.sin() * yaw_s,
+            half.cos() * yaw_s,
+        ];
+        assert!(
+            close(tilt(&at(Some(rolled), Some([0.0, 0.0, 9.81]))), 3.0),
+            "the orientation first"
+        );
+        assert!(close(tilt(&at(Some([1.0, 0.0, 0.0, 0.0]), None)), 0.0));
+        let g = 9.81;
+        let pitched = [
+            g * 2.0_f64.to_radians().sin(),
+            0.0,
+            g * 2.0_f64.to_radians().cos(),
+        ];
+        assert!(close(tilt(&at(None, Some(pitched))), 2.0));
+        assert_eq!(
+            tilt(&at(None, Some([0.0, 0.0, 0.1]))),
+            None,
+            "no gravity to read"
+        );
+        assert_eq!(tilt(&at(None, None)), None);
+    }
+
     #[test]
     fn a_reading_reaches_the_localization_and_a_silent_imu_reads_as_none() {
         let (feed, mut input) = imu_channel();
-        let (mut publish, mut lost) = feed.into_publishers::<StubImu>();
+        let (safety, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let safety = Arc::new(safety);
+        let (mut publish, mut lost) = feed.into_publishers::<StubImu>(Arc::clone(&safety));
         let mut imu = StubImu::new_6dof("imu", 50.0);
         imu.set_reading(reading(20));
         publish(&mut imu);
@@ -123,8 +194,14 @@ mod tests {
             input.latest(),
             (Some(reading(20)), Some(SensorHealth::ok(20)))
         );
+        assert_eq!(
+            safety.imu_tilt(),
+            Some(0.0),
+            "level, for the brake release test"
+        );
 
         lost();
+        assert_eq!(safety.imu_tilt(), None, "a silent IMU tells no tilt");
         let (data, health) = input.latest();
         assert_eq!(data, None, "a silent IMU's last reading is not current");
         let health = health.expect("the IMU is fitted");

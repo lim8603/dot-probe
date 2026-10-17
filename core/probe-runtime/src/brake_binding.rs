@@ -123,8 +123,9 @@ pub(crate) fn cycle<B: BrakePort + ?Sized>(
     inputs.store_brakes_released(
         brake.supported_ids().is_empty() || telemetry.is_some_and(all_released),
     );
-    let release =
-        inputs.brake_release_wanted() && inputs.run_permitted() && !shutdown.is_triggered();
+    let release = (inputs.brake_release_wanted() || inputs.brake_test_release_asked())
+        && inputs.run_permitted()
+        && !shutdown.is_triggered();
     command_all(
         brake,
         if release {

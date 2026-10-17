@@ -13,7 +13,8 @@ control_interval_ms = 20
 # cannot carry out is refused at start-up.
 [self_test]
 brake = "feedback"             # none | feedback | holding_torque; the release switches report it held
-brake_release_test = false     # release and engage again; needs an IMU fitted
+brake_release_test = false     # release and engage again; needs an IMU fitted and brake = "feedback"
+# level_limit_deg = 2.0        # how far from level it may run, with brake_release_test = true
 main_contactor = "none"        # plc | open_request | none
 localization_motion = "none"   # none | rotate_in_place
 # block_work_until_tested = false

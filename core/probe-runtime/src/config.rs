@@ -170,6 +170,7 @@ pub struct ModelConfig {
 /// [self_test]
 /// brake = "none"                  # none | feedback | holding_torque
 /// brake_release_test = false
+/// # level_limit_deg = 2.0         # with brake_release_test = true
 /// main_contactor = "plc"          # plc | open_request | none
 /// localization_motion = "none"    # none | rotate_in_place
 /// ```
@@ -179,6 +180,10 @@ pub struct SelfTestSection {
     pub brake: BrakeTest,
     /// Release the brakes and engage them again, on a robot with an IMU fitted.
     pub brake_release_test: bool,
+    /// How far from level, by its IMU, the robot may stand for the brake release
+    /// test, in degrees; required with it, refused without it.
+    #[serde(default)]
+    pub level_limit_deg: Option<f64>,
     pub main_contactor: MainContactorTest,
     /// How the main contactor closes again after `open_request`; required with it.
     #[serde(default)]
@@ -229,7 +234,20 @@ pub enum LocalizationMotion {
     RotateInPlace,
 }
 
+/// The steepest stand a model may allow for the brake release test, in degrees: a
+/// limit above it is a slip of the pen, not a slope a released robot stays on.
+const MAX_LEVEL_LIMIT_DEG: f64 = 10.0;
+
 impl SelfTestSection {
+    /// How far from level the robot may stand for the brake release test, in rad;
+    /// `None` when the model does not run it.
+    #[must_use]
+    pub fn release_test_limit_rad(&self) -> Option<f64> {
+        self.level_limit_deg
+            .filter(|_| self.brake_release_test)
+            .map(f64::to_radians)
+    }
+
     /// Refuses a step this build cannot carry out, and a reclose without the request
     /// it follows.
     ///
@@ -244,10 +262,28 @@ impl SelfTestSection {
                 ));
             }
         }
-        if self.brake_release_test {
-            return Err(ConfigError::SelfTest(
-                "brake_release_test = true: this build does not run the brake release test yet",
-            ));
+        match (self.brake_release_test, self.level_limit_deg) {
+            (true, None) => {
+                return Err(ConfigError::SelfTest(
+                    "brake_release_test = true needs level_limit_deg",
+                ));
+            }
+            (true, Some(deg)) if !(deg.is_finite() && deg > 0.0 && deg <= MAX_LEVEL_LIMIT_DEG) => {
+                return Err(ConfigError::SelfTest(
+                    "level_limit_deg must be above 0 and at most 10",
+                ));
+            }
+            (true, Some(_)) if self.brake != BrakeTest::Feedback => {
+                return Err(ConfigError::SelfTest(
+                    "brake_release_test = true needs brake = \"feedback\": the release switches tell the brakes engaged again",
+                ));
+            }
+            (false, Some(_)) => {
+                return Err(ConfigError::SelfTest(
+                    "level_limit_deg goes with brake_release_test = true only",
+                ));
+            }
+            _ => {}
         }
         match (self.main_contactor, self.main_contactor_reclose) {
             (MainContactorTest::OpenRequest, _) => {
@@ -863,52 +899,57 @@ impl ModelConfig {
     /// [`ConfigError::StopAdmitsWork`] for letting new work in under a code that stops the
     /// robot.
     pub fn alarm_table(&self) -> Result<AlarmTable, ConfigError> {
-        self.alarms
-            .iter()
-            .try_fold(AlarmTable::catalog(), |table, (name, over)| {
-                let code = AlarmCode::from_name(name)
-                    .ok_or_else(|| ConfigError::UnknownAlarm(name.clone()))?;
-                let table = match over.grade {
-                    Some(grade) if AlarmTable::lowers_a_stop(code, grade) => {
-                        return Err(ConfigError::StopLowered(name.clone()));
-                    }
-                    Some(grade) => table.with_grade(code, grade),
-                    None => table,
-                };
-                let mut table = match over.debounce_ms {
-                    Some(ms) if ms > 0 && table.stops(code) => {
-                        return Err(ConfigError::StopDebounced(name.clone()));
-                    }
-                    Some(ms) => table.with_debounce(code, ms),
-                    None => table,
-                };
-                let attributes = over.stop.is_some()
-                    || over.resume_hold_ms.is_some()
-                    || over.slow_factor.is_some();
-                if attributes && table.stops(code) {
-                    return Err(ConfigError::StopAttribute(name.clone()));
+        let catalog = AlarmTable::catalog();
+        // A model that refuses work until the brake release test has run refuses it
+        // while that is unconfirmed; an override of its own still wins.
+        let base = if self.self_test.block_work_until_tested {
+            catalog.with_blocks_work(probe_robot::alarm::codes::BRAKE_REENGAGE_UNCONFIRMED, true)
+        } else {
+            catalog
+        };
+        self.alarms.iter().try_fold(base, |table, (name, over)| {
+            let code = AlarmCode::from_name(name)
+                .ok_or_else(|| ConfigError::UnknownAlarm(name.clone()))?;
+            let table = match over.grade {
+                Some(grade) if AlarmTable::lowers_a_stop(code, grade) => {
+                    return Err(ConfigError::StopLowered(name.clone()));
                 }
-                if let Some(mode) = over.stop {
-                    table = table.with_stop_mode(code, mode);
+                Some(grade) => table.with_grade(code, grade),
+                None => table,
+            };
+            let mut table = match over.debounce_ms {
+                Some(ms) if ms > 0 && table.stops(code) => {
+                    return Err(ConfigError::StopDebounced(name.clone()));
                 }
-                if let Some(ms) = over.resume_hold_ms {
-                    table = table.with_resume_hold(code, ms);
+                Some(ms) => table.with_debounce(code, ms),
+                None => table,
+            };
+            let attributes =
+                over.stop.is_some() || over.resume_hold_ms.is_some() || over.slow_factor.is_some();
+            if attributes && table.stops(code) {
+                return Err(ConfigError::StopAttribute(name.clone()));
+            }
+            if let Some(mode) = over.stop {
+                table = table.with_stop_mode(code, mode);
+            }
+            if let Some(ms) = over.resume_hold_ms {
+                table = table.with_resume_hold(code, ms);
+            }
+            if let Some(factor) = over.slow_factor {
+                if !(factor > 0.0 && factor <= 1.0) {
+                    return Err(ConfigError::SlowFactor(name.clone()));
                 }
-                if let Some(factor) = over.slow_factor {
-                    if !(factor > 0.0 && factor <= 1.0) {
-                        return Err(ConfigError::SlowFactor(name.clone()));
-                    }
-                    table = table.with_slow_factor(code, factor);
+                table = table.with_slow_factor(code, factor);
+            }
+            match over.blocks_work {
+                Some(false) if table.stops(code) => {
+                    return Err(ConfigError::StopAdmitsWork(name.clone()));
                 }
-                match over.blocks_work {
-                    Some(false) if table.stops(code) => {
-                        return Err(ConfigError::StopAdmitsWork(name.clone()));
-                    }
-                    Some(blocks) => table = table.with_blocks_work(code, blocks),
-                    None => {}
-                }
-                Ok(table)
-            })
+                Some(blocks) => table = table.with_blocks_work(code, blocks),
+                None => {}
+            }
+            Ok(table)
+        })
     }
 }
 
@@ -1102,6 +1143,60 @@ long_press_s = {bad}
             "[robot]\nname = \"r\"\n{NO_SELF_TEST}main_contactor_reclose = \"plc_auto\"\n"
         ));
         assert!(matches!(reclose, Err(ConfigError::SelfTest(_))));
+    }
+
+    /// The brake release test needs its level limit, within reason, and the brake's
+    /// release switches checked; a limit without the test is refused. A model that
+    /// refuses work until tested refuses it while the test is unconfirmed, unless it
+    /// says otherwise for that code.
+    #[test]
+    fn the_brake_release_test_needs_its_level_limit_and_the_brakes_switches() {
+        let with = |keys: &str| {
+            ModelConfig::from_toml_str(&format!(
+                "[robot]\nname = \"r\"\n[self_test]\n{keys}main_contactor = \"none\"\nlocalization_motion = \"none\"\n"
+            ))
+        };
+        let testing = "brake = \"feedback\"\nbrake_release_test = true\n";
+        let config = with(&format!("{testing}level_limit_deg = 2.0\n")).unwrap();
+        let limit = config.self_test.release_test_limit_rad().unwrap();
+        assert!((limit - 2.0_f64.to_radians()).abs() < 1e-12);
+        for keys in [
+            testing.to_owned(),
+            format!("{testing}level_limit_deg = 0.0\n"),
+            format!("{testing}level_limit_deg = 10.5\n"),
+            format!("{testing}level_limit_deg = nan\n"),
+            "brake = \"none\"\nbrake_release_test = true\nlevel_limit_deg = 2.0\n".to_owned(),
+            "brake = \"feedback\"\nbrake_release_test = false\nlevel_limit_deg = 2.0\n".to_owned(),
+        ] {
+            assert!(
+                matches!(with(&keys), Err(ConfigError::SelfTest(_))),
+                "{keys}"
+            );
+        }
+        let off = with("brake = \"none\"\nbrake_release_test = false\n").unwrap();
+        assert_eq!(off.self_test.release_test_limit_rad(), None);
+
+        let unconfirmed = probe_robot::alarm::codes::BRAKE_REENGAGE_UNCONFIRMED;
+        assert!(
+            !off.alarm_table().unwrap().blocks_work(unconfirmed),
+            "a warning"
+        );
+        let blocking = format!("{testing}level_limit_deg = 2.0\nblock_work_until_tested = true\n");
+        assert!(
+            with(&blocking)
+                .unwrap()
+                .alarm_table()
+                .unwrap()
+                .blocks_work(unconfirmed)
+        );
+        let overridden = ModelConfig::from_toml_str(&format!(
+            "[robot]\nname = \"r\"\n[self_test]\n{blocking}main_contactor = \"none\"\nlocalization_motion = \"none\"\n[alarms.BRAKE_REENGAGE_UNCONFIRMED]\nblocks_work = false\n"
+        ))
+        .unwrap();
+        assert!(
+            !overridden.alarm_table().unwrap().blocks_work(unconfirmed),
+            "its own say wins"
+        );
     }
 
     #[test]
