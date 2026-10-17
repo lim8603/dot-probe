@@ -241,7 +241,11 @@
                   </svg>
                   <sc-for list="{{ graphNodes }}" as="nd" hint-placeholder-count="7">
                     <div style="{{ nd._wrapStyle }}" title="{{ nd.title }}">
-                      <span style="{{ nd._dotStyle }}"></span>
+                      <span style="{{ nd._dotStyle }}">
+                        <sc-if value="{{ nd.isDock }}" hint-placeholder-val="{{ false }}">
+                          <span style="{{ nd._plateStyle }}"></span>
+                        </sc-if>
+                      </span>
                       <sc-if value="{{ nd.showLabel }}" hint-placeholder-val="{{ true }}">
                         <span style="{{ nd._labelStyle }}">{{ nd.label }}</span>
                       </sc-if>
@@ -1360,7 +1364,7 @@ class Component extends DCLogic {
       { id: "N2", label: "", x: 72, y: 40 },
       { id: "B", label: "B · 적재", x: 87, y: 20 },
       { id: "N3", label: "", x: 46, y: 40 },
-      { id: "D", label: "D · 충전 도크", x: 46, y: 26 },
+      { id: "D", label: "D · 충전 도크", x: 46, y: 26, dock: true },
     ];
     this.LINKS = [["A", "N1"], ["N1", "M"], ["M", "N2"], ["N2", "B"], ["M", "N3"], ["N3", "D"]];
     this.ZONES = [
@@ -2458,12 +2462,21 @@ class Component extends DCLogic {
       const a = nodeById[pair[0]], b = nodeById[pair[1]];
       return { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: graphLinkColor };
     });
+    // 도크 = 네모 + 진입 반대편 막이판 · 회전 불가 = 네모(편집기와 같은 기호 · 링크 자세 표지는 편집기만)
+    const plateDir = (n) => {
+      const nb = this.LINKS.filter(p => p[0] === n.id || p[1] === n.id).map(p => p[0] === n.id ? p[1] : p[0]);
+      if (nb.length !== 1) return [0, -1];
+      const m = nodeById[nb[0]], dx = n.x - m.x, dy = n.y - m.y, L = Math.sqrt(dx * dx + dy * dy) || 1;
+      return [dx / L, dy / L];
+    };
     const graphNodes = this.NODES.map(n => ({
-      title: T("노드 ", "Node ") + n.id,
+      isDock: !!n.dock,
+      _plateStyle: (() => { const u = plateDir(n), sz = n.label ? 10 : 7; return "position:absolute; left:calc(50% + " + (u[0] * (sz / 2 + 4)).toFixed(1) + "px); top:calc(50% + " + (u[1] * (sz / 2 + 4)).toFixed(1) + "px); width:3px; height:" + (sz + 6) + "px; border-radius:1px; background:" + graphNodeColor + "; transform:translate(-50%,-50%) rotate(" + (Math.atan2(u[1], u[0]) * 180 / Math.PI).toFixed(1) + "deg);"; })(),
+      title: T("노드 ", "Node ") + n.id + (n.dock ? T(" · 도크", " · Dock") : "") + (n.dock || n.noRotate ? T(" · 회전 불가", " · No rotate") : ""),
       label: tx(n.label),
       showLabel: !!n.label,
       _wrapStyle: "position:absolute; left:" + n.x + "%; top:" + n.y + "%; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:3px; pointer-events:none; z-index:2;",
-      _dotStyle: "width:" + (n.label ? 10 : 7) + "px; height:" + (n.label ? 10 : 7) + "px; border-radius:50%; box-sizing:border-box; background:" + (dark ? "#181c1f" : "#eef1f4") + "; border:2px solid " + graphNodeColor + ";",
+      _dotStyle: "position:relative; width:" + (n.label ? 10 : 7) + "px; height:" + (n.label ? 10 : 7) + "px; border-radius:" + (n.dock || n.noRotate ? "2px" : "50%") + "; box-sizing:border-box; background:" + (dark ? "#181c1f" : "#eef1f4") + "; border:2px solid " + graphNodeColor + ";",
       _labelStyle: "font-size:9.5px; font-weight:700; letter-spacing:.02em; white-space:nowrap; color:" + (dark ? "#90CAF9" : t.primary) + ";",
     }));
 

@@ -92,7 +92,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
     <div style="{{ canvasWrap }}">
       <div style="{{ canvasGridBg }}"></div>
 
-      <div style="{{ stage }}">
+      <div style="{{ stage }}" onClick="{{ onStageBlank }}">
         <svg style="{{ stageSvg }}" viewBox="0 0 800 600" preserveAspectRatio="none">
           <rect x="40" y="40" width="720" height="520" rx="4" fill="none" stroke="{{ wallStroke }}" stroke-width="2"></rect>
           <line x1="380" y1="40" x2="380" y2="260" stroke="{{ wallStroke }}" stroke-width="2"></line>
@@ -118,6 +118,13 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
             <sc-for list="{{ links }}" as="l" hint-placeholder-count="4">
               <line x1="{{ l.x1 }}" y1="{{ l.y1 }}" x2="{{ l.x2 }}" y2="{{ l.y2 }}" stroke="{{ l._stroke }}" stroke-width="{{ l._width }}" stroke-dasharray="{{ l._dash }}" style="pointer-events:none;"></line>
               <polygon points="{{ l._arrow }}" fill="{{ l._stroke }}" style="pointer-events:none;"></polygon>
+              <sc-if value="{{ l.precise }}" hint-placeholder-val="{{ false }}">
+                <path d="{{ l._precisePath }}" stroke="{{ l._stroke }}" stroke-width="2.5" fill="none" style="pointer-events:none;"></path>
+              </sc-if>
+              <sc-if value="{{ l.hasHead }}" hint-placeholder-val="{{ false }}">
+                <line x1="{{ l.mx }}" y1="{{ l.my }}" x2="{{ l.hx }}" y2="{{ l.hy }}" stroke="{{ l._stroke }}" stroke-width="2.5" stroke-linecap="round" style="pointer-events:none;"></line>
+                <circle cx="{{ l.mx }}" cy="{{ l.my }}" r="4.5" fill="{{ l._paper }}" stroke="{{ l._stroke }}" stroke-width="2" style="pointer-events:none;"></circle>
+              </sc-if>
             </sc-for>
             <sc-for list="{{ linkHits }}" as="lh" hint-placeholder-count="4">
               <line x1="{{ lh.x1 }}" y1="{{ lh.y1 }}" x2="{{ lh.x2 }}" y2="{{ lh.y2 }}" stroke="transparent" stroke-width="16" style="cursor:pointer; pointer-events:stroke;" onClick="{{ lh._onClick }}"></line>
@@ -148,6 +155,9 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
             <sc-for list="{{ nodes }}" as="n" hint-placeholder-count="5">
               <div style="{{ n._style }}" onClick="{{ n._onClick }}" title="{{ n.tooltip }}">
                 <span style="{{ n._dotStyle }}"></span>
+                <sc-if value="{{ n.isDock }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ n._plateStyle }}"></span>
+                </sc-if>
                 <span style="{{ n._labelStyle }}">{{ n.name }}</span>
               </div>
             </sc-for>
@@ -543,9 +553,13 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                 <span style="{{ fLabel }}">제약</span>
                 <div style="{{ chipsRight }}">
                   <sc-for list="{{ constraintChips }}" as="cc" hint-placeholder-count="2">
-                    <div style="{{ cc._style }}" onClick="{{ cc._onClick }}">{{ cc.label }}</div>
+                    <div style="{{ cc._style }}" onClick="{{ cc._onClick }}" title="{{ cc.tip }}">{{ cc.label }}</div>
                   </sc-for>
                 </div>
+              </div>
+              <div style="{{ fRow }}">
+                <span style="{{ fLabel }}">인식 거리 · m</span>
+                <input style="{{ fInput }}" value="{{ nodeArrVal }}" onChange="{{ onNodeArr }}" placeholder="{{ nodeArrPh }}" disabled="{{ isReadonly }}"></input>
               </div>
             </sc-if>
 
@@ -580,6 +594,53 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                 <span style="{{ fLabel }}">제한 속도 · m/s</span>
                 <input style="{{ fInput }}" value="{{ linkSpeedVal }}" onChange="{{ onLinkSpeed }}" placeholder="{{ mixedPh }}" disabled="{{ isReadonly }}"></input>
               </div>
+              <div style="{{ fRow }}">
+                <span style="{{ fLabel }}">자세</span>
+                <div style="{{ comboWrap }}">
+                  <span style="{{ comboChevron }}">{{ chevronIcon }}</span>
+                  <select style="{{ comboSelect }}" value="{{ linkPoseVal }}" onChange="{{ onLinkPose }}" disabled="{{ isReadonly }}">
+                    <option value="__mixed" disabled="{{ true }}">여러 값</option>
+                    <option value="fwd">전진</option>
+                    <option value="rev">후진</option>
+                    <option value="left">왼쪽 옆</option>
+                    <option value="right">오른쪽 옆</option>
+                    <option value="angle">진행 방향 기준 각도</option>
+                    <option value="heading">지도 기준 고정 헤딩</option>
+                  </select>
+                </div>
+              </div>
+              <sc-if value="{{ linkPoseAngle }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">{{ linkDegLabel }}</span>
+                  <input style="{{ fInput }}" value="{{ linkDegVal }}" onChange="{{ onLinkDeg }}" placeholder="{{ mixedPh }}" disabled="{{ isReadonly }}"></input>
+                </div>
+              </sc-if>
+              <div style="{{ fRow }}">
+                <span style="{{ fLabel }}">제자리 회전</span>
+                <span style="{{ fReadDim }}"></span>
+                <div style="{{ linkSpinToggle }}" onClick="{{ onLinkSpin }}">
+                  <span style="{{ tglKnob }}"></span>
+                </div>
+              </div>
+              <div style="{{ fRow }}">
+                <span style="{{ fLabel }}">정밀 주행</span>
+                <span style="{{ fReadDim }}"></span>
+                <div style="{{ linkPreciseToggle }}" onClick="{{ onLinkPrecise }}">
+                  <span style="{{ tglKnob }}"></span>
+                </div>
+              </div>
+              <sc-if value="{{ linkRevShow }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">반대 링크</span>
+                  <span style="{{ fRead }}">{{ linkRevText }}</span>
+                  <sc-if value="{{ linkRevBtnShow }}" hint-placeholder-val="{{ false }}">
+                    <button style="{{ linkRevBtn }}" onClick="{{ onLinkRev }}" disabled="{{ isReadonly }}">{{ linkRevBtnLabel }}</button>
+                  </sc-if>
+                </div>
+                <sc-if value="{{ linkRevWarn }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ warnLine }}">{{ alertIconSm }}{{ linkRevWarnText }}</div>
+                </sc-if>
+              </sc-if>
             </sc-if>
 
             <sc-if value="{{ isZoneCard }}" hint-placeholder-val="{{ false }}">
@@ -623,9 +684,39 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
         </sc-if>
 
         <sc-if value="{{ showEmptyProp }}" hint-placeholder-val="{{ false }}">
-          <div style="{{ emptyPropBox }}">
-            <span style="{{ emptyPropIconWrap }}">{{ layersIcon }}</span>
-            <div style="{{ emptyPropText }}">선택 없음</div>
+          <div style="{{ propCard }}">
+            <div style="{{ cardHead }}">
+              <span style="{{ propKindChip }}">레이아웃</span>
+            </div>
+            <div style="{{ fRow }}">
+              <span style="{{ fLabel }}">인식 거리 · m</span>
+              <input style="{{ fInput }}" value="{{ layoutRadiusVal }}" onChange="{{ onLayoutRadius }}" disabled="{{ isReadonly }}"></input>
+            </div>
+            <sc-if value="{{ layoutOverrideShow }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ fRow }}">
+                <span style="{{ fLabel }}">따로 정한 노드</span>
+                <span style="{{ fRead }}">{{ layoutOverrideText }}</span>
+              </div>
+            </sc-if>
+            <div style="{{ scopeHead }}">
+              <span style="{{ scopeTitle }}">지도 기호</span>
+            </div>
+            <div style="{{ legendRow }}">
+              <span style="{{ legendGlyph }}"><svg width="28" height="18" viewBox="0 0 28 18"><rect x="8" y="3" width="12" height="12" rx="2" fill="currentColor"></rect></svg></span>
+              <span>회전 불가</span>
+            </div>
+            <div style="{{ legendRow }}">
+              <span style="{{ legendGlyph }}"><svg width="28" height="18" viewBox="0 0 28 18"><rect x="6" y="3" width="12" height="12" rx="2" fill="currentColor"></rect><rect x="21" y="1" width="3" height="16" rx="1" fill="currentColor"></rect></svg></span>
+              <span>도크 · 회전 불가</span>
+            </div>
+            <div style="{{ legendRow }}">
+              <span style="{{ legendGlyph }}"><svg width="28" height="18" viewBox="0 0 28 18"><line x1="1" y1="12" x2="27" y2="12" stroke="currentColor" stroke-width="2"></line><line x1="14" y1="12" x2="14" y2="2" stroke="currentColor" stroke-width="2" stroke-linecap="round"></line><circle cx="14" cy="12" r="3.5" fill="{{ legendPaper }}" stroke="currentColor" stroke-width="1.6"></circle></svg></span>
+              <span>로봇 머리 방향 · 전진 아님</span>
+            </div>
+            <div style="{{ legendRow }}">
+              <span style="{{ legendGlyph }}"><svg width="28" height="18" viewBox="0 0 28 18"><line x1="1" y1="9" x2="27" y2="9" stroke="currentColor" stroke-width="2"></line><path d="M5 4 L5 14 M23 4 L23 14" stroke="currentColor" stroke-width="2"></path></svg></span>
+              <span>정밀 주행</span>
+            </div>
           </div>
         </sc-if>
       </sc-if>
@@ -699,7 +790,8 @@ class Component extends DCLogic {
       { id: "1000", label: "", x: 19, y: 54, constraints: [] },
       { id: "2000", label: "피킹 A", x: 30, y: 46, constraints: ["no-stop"] },
       { id: "1010", label: "", x: 58, y: 40, constraints: [] },
-      { id: "2010", label: "피킹 B", x: 44, y: 62, constraints: [] },
+      { id: "2010", label: "피킹 B", x: 44, y: 62, constraints: ["no-rotate"] },
+      { id: "1011", label: "", x: 52, y: 22, constraints: ["dock", "no-rotate"], arrival: "0.05" },
       { id: "1020", label: "충전 대기", x: 25, y: 70, constraints: ["charging-only"] },
       { id: "1030", label: "", x: 50, y: 80, constraints: [] },
     ];
@@ -708,18 +800,20 @@ class Component extends DCLogic {
       { id: "5001", from: "1000", to: "2000", speed: 1.2 },
       { id: "5006", from: "2000", to: "1000", speed: 0.8 },
       { id: "5002", from: "2000", to: "1010", speed: 1.2 },
-      { id: "5003", from: "1010", to: "2010", speed: 1.0 },
+      { id: "5003", from: "1010", to: "2010", speed: 1.0, pose: "left" },
+      { id: "5007", from: "1010", to: "1011", speed: 0.3, pose: "fwd", precise: true },
+      { id: "5008", from: "1011", to: "1010", speed: 0.3, pose: "rev" },
       { id: "5004", from: "1000", to: "1020", speed: 0.6 },
       { id: "5005", from: "2010", to: "1030", speed: 1.2 },
     ];
     // 노드 제약 둘(#203 B63) — 「양방향」 칩 은퇴. 방향은 링크의 속성이고(ADR-072) 노드에는 방향이 없다
-    this.CONSTRAINTS = [{ k: "charging-only", l: "충전 전용" }, { k: "no-stop", l: "정차 금지" }];
+    this.CONSTRAINTS = [{ k: "dock", l: "도크" }, { k: "no-rotate", l: "회전 불가" }, { k: "charging-only", l: "충전 전용" }, { k: "no-stop", l: "정차 금지" }];
     // 포트 별칭 표본 — 실제 값은 설비 타입 셀 배열의 label 에서 온다(#189 답 4)
     this.PORT_ALIASES = { p1: "좌측 입고구", p2: "우측 출고구" };
     // 배치(오버레이)는 개체를 가리키기만 한다 — 이름·타입·제조사는 기준정보에서 읽는다(ADR-062).
     this.EQUIPS = [
       { id: "e1", name: "충전기 CH-01", typeLabel: "파워차지 PC-2K", maker: "파워차지", nodeId: "1020", cell: false, x: 31, y: 76, rot: 0, protocolId: "pf3" },
-      { id: "e2", name: "STK-02", typeLabel: "STK 크레인 S6", maker: "비로보틱스", nodeId: "1010", cell: false, x: 66, y: 33, rot: 90, protocolId: "pf1", toOverrides: { "2": 240 } },
+      { id: "e2", name: "STK-02", typeLabel: "STK 크레인 S6", maker: "비로보틱스", nodeId: "1011", cell: false, x: 70, y: 20, rot: 90, protocolId: "pf1", toOverrides: { "2": 240 } },
       { id: "e3", name: "컨베이어 CV-1", typeLabel: "범용 컨베이어", maker: null, generic: true, nodeId: "1000", cell: false, x: 13, y: 44, rot: 270 },
     ];
     // 기준정보 개체 명부 — 편집기는 고르기만 한다
@@ -793,8 +887,8 @@ class Component extends DCLogic {
       CHG_REQ: "충전 요청", STOP_REQ: "충전 종료 요청", CHG_RDY: "충전 준비", CHARGING: "충전 중", FAULT: "설비 이상",
     };
     this.PORTS = [
-      { id: "p1", kind: "dock", label: "STK02-IN01-P", col: 1, level: 1, dir: "in", equipId: "e2", nodeId: "1010", ox: 0.8, oy: 0, oz: 150, commId: "STK02-A" },
-      { id: "p2", kind: "dock", label: "STK02-OUT01-P", col: 1, level: 2, dir: "out", equipId: "e2", nodeId: "1010", ox: 0.8, oy: 0, oz: 1150 },
+      { id: "p1", kind: "dock", label: "STK02-IN01-P", col: 1, level: 1, dir: "in", equipId: "e2", nodeId: "1011", ox: 0.8, oy: 0, oz: 150, commId: "STK02-A" },
+      { id: "p2", kind: "dock", label: "STK02-OUT01-P", col: 1, level: 2, dir: "out", equipId: "e2", nodeId: "1011", ox: 0.8, oy: 0, oz: 1150 },
       { id: "p3", kind: "charge", label: "CH01-CHG01-P", col: 1, level: 1, dir: null, equipId: "e1", nodeId: "1020", ox: 0.6, oy: -0.2, oz: 300 },
       { id: "p5", kind: "pick", label: "CV1-PICK02-P", col: 1, level: 1, dir: "out", equipId: "e3", nodeId: "1000", ox: -0.5, oy: 0.3, oz: 900 },
       { id: "p4", kind: "pick", label: "CV1-PICK01-P", col: 1, level: 1, dir: "out", equipId: "e3", nodeId: null, ox: 0, oy: 0, oz: 900 },
@@ -1017,7 +1111,9 @@ class Component extends DCLogic {
         ev.preventDefault();
         this.setState(p => ({ jumpOpen: !p.jumpOpen, jumpQ: "", jumpMiss: false }));
       } else if (ev.key === "Escape") {
-        this.setState({ selPortIds: [], portAnchorId: null, jumpOpen: false, changesOpen: false, multi: null, pickEnd: null });
+        const st = this.state;
+        const layered = st.jumpOpen || st.changesOpen || st.pickEnd || (st.selPortIds && st.selPortIds.length) || st.multi;
+        this.setState(layered ? { selPortIds: [], portAnchorId: null, jumpOpen: false, changesOpen: false, multi: null, pickEnd: null } : { selection: null, multi: null });
       } else if ((ev.key === "Delete" || ev.key === "Backspace") && !/^(INPUT|SELECT|TEXTAREA)$/.test((ev.target && ev.target.tagName) || "")) {
         if (this._deleteSel) { ev.preventDefault(); this._deleteSel(); }
       }
@@ -1061,7 +1157,7 @@ class Component extends DCLogic {
     const isDel = (kind, id) => !!deleted[kind + ":" + id];
     const NODES_EFF = this.NODES.filter(n => !isDel("node", n.id)).map(n => nodeEdits[n.id] ? Object.assign({}, n, nodeEdits[n.id]) : n);
     const nodeById = {}; NODES_EFF.forEach(n => { nodeById[n.id] = n; });
-    const LINKS_EFF = this.LINKS.filter(l => !isDel("link", l.id)).map(l => linkEdits[l.id] ? Object.assign({}, l, linkEdits[l.id]) : l).filter(l => nodeById[l.from] && nodeById[l.to]);
+    const LINKS_EFF = this.LINKS.concat(s.addedLinks || []).filter(l => !isDel("link", l.id)).map(l => linkEdits[l.id] ? Object.assign({}, l, linkEdits[l.id]) : l).filter(l => nodeById[l.from] && nodeById[l.to]);
     const linkById = {}; LINKS_EFF.forEach(l => { linkById[l.id] = l; });
     const zoneEdits = s.zoneEdits || {};
     const ZONES_EFF = this.ZONE_DEFS.filter(z => !isDel("zone", z.id)).map(z => zoneEdits[z.id] ? Object.assign({}, z, zoneEdits[z.id]) : z);
@@ -1262,7 +1358,20 @@ class Component extends DCLogic {
       const nx = -uy * shift, ny = ux * shift;
       x1 += ux * 12 + nx; y1 += uy * 12 + ny; x2 += -ux * 12 + nx; y2 += -uy * 12 + ny;
       const ax = x2 - ux * 10, ay = y2 - uy * 10, px = -uy * 4.5, py = ux * 4.5;
+      // 화살 = 진행 방향 · 가운데 동그라미 + 코 = 로봇 머리(전진이 아닐 때만) · 양끝 가로막대 = 정밀(ADR-094)
+      const pose = l.pose || "fwd", deg = (parseFloat(l.poseDeg) || 0) * Math.PI / 180;
+      const head = pose === "rev" ? [-ux, -uy] : pose === "left" ? [-uy, ux] : pose === "right" ? [uy, -ux]
+        : pose === "angle" ? [ux * Math.cos(deg) + uy * Math.sin(deg), -ux * Math.sin(deg) + uy * Math.cos(deg)]
+        : pose === "heading" ? [Math.cos(deg), -Math.sin(deg)] : null;
+      const mx = (x1 + ax) / 2, my = (y1 + ay) / 2;
+      const bar = (bx, by) => "M" + (bx - uy * 5).toFixed(1) + " " + (by + ux * 5).toFixed(1) + " L" + (bx + uy * 5).toFixed(1) + " " + (by - ux * 5).toFixed(1);
       return {
+        precise: !!l.precise,
+        _precisePath: bar(x1 + ux * 3, y1 + uy * 3) + " " + bar(ax - ux * 2, ay - uy * 2),
+        hasHead: !!head,
+        mx: mx, my: my,
+        hx: head ? mx + head[0] * 11 : mx, hy: head ? my + head[1] * 11 : my,
+        _paper: t.paper,
         // 선은 머리 밑동에서 끝낸다 — 끝까지 그으면 굵은 선의 평평한 끝이 삼각 꼭지를 덮어 뭉뚝해 보였다(마스터)
         x1: x1, y1: y1, x2: ax, y2: ay,
         _arrow: x2.toFixed(1) + "," + y2.toFixed(1) + " " + (ax + px).toFixed(1) + "," + (ay + py).toFixed(1) + " " + (ax - px).toFixed(1) + "," + (ay - py).toFixed(1),
@@ -1281,13 +1390,23 @@ class Component extends DCLogic {
       const off = isObjOff("node", n.id);
       const picking = !!s.pickEnd;
       const color = flagged ? t.error : t.primary;
+      // 회전 불가 = 네모 · 도크 = 네모 + 진입 반대편 막이판(색이 아니라 모양이 말한다)
+      const cons = n.constraints || [];
+      const isDock = cons.indexOf("dock") !== -1, noRot = isDock || cons.indexOf("no-rotate") !== -1;
+      const rad = noRot ? "3px" : "50%";
+      const nb = {}; LINKS_EFF.forEach(l => { if (l.from === n.id) nb[l.to] = 1; if (l.to === n.id) nb[l.from] = 1; });
+      const nbIds = Object.keys(nb).filter(k => nodeById[k]);
+      let pux = 0, puy = -1;
+      if (nbIds.length === 1) { const m = nodeById[nbIds[0]]; const ddx = (n.x - m.x) * 8, ddy = (n.y - m.y) * 6, L = Math.sqrt(ddx * ddx + ddy * ddy) || 1; pux = ddx / L; puy = ddy / L; }
       return {
+        isDock: isDock,
+        _plateStyle: "position:absolute; left:calc(50% + " + (pux * 14).toFixed(1) + "px); top:calc(50% + " + (puy * 14).toFixed(1) + "px); width:4px; height:22px; border-radius:1px; background:" + (off ? (dark ? "#9a9a9a" : "#8a8a8a") : color) + "; transform:translate(-50%,-50%) rotate(" + (Math.atan2(puy, pux) * 180 / Math.PI).toFixed(1) + "deg); pointer-events:none;",
         name: (off ? "✕ " : "") + n.id,
-        tooltip: "노드 " + n.id + (n.label ? " · " + n.label : "") + (flagged ? " · 도달 불가" : "") + (off ? " · 사용 안 함" : ""),
+        tooltip: "노드 " + n.id + (n.label ? " · " + n.label : "") + (isDock ? " · 도크" : "") + (noRot ? " · 회전 불가" : "") + (flagged ? " · 도달 불가" : "") + (off ? " · 사용 안 함" : ""),
         _style: "position:absolute; left:" + n.x + "%; top:" + n.y + "%; width:16px; height:16px; transform:translate(-50%,-50%); cursor:pointer; pointer-events:auto; z-index:7;",
         _dotStyle: off
-          ? "display:block; box-sizing:border-box; width:16px; height:16px; border-radius:50%; background:" + (dark ? "#242424" : "#f2f2f2") + "; border:2px dashed " + (dark ? "#9a9a9a" : "#8a8a8a") + "; box-shadow:0 0 0 3px " + (selected ? t.primary : (dark ? "rgba(255,255,255,.12)" : "#fff")) + ";"
-          : "display:block; width:16px; height:16px; border-radius:50%; background:" + color + "; box-shadow:0 0 0 3px " + (selected || picking ? t.primary : (dark ? "rgba(255,255,255,.12)" : "#fff")) + (selected ? ", 0 0 0 6px rgba(21,101,192,.2)" : "") + ";",
+          ? "display:block; box-sizing:border-box; width:16px; height:16px; border-radius:" + rad + "; background:" + (dark ? "#242424" : "#f2f2f2") + "; border:2px dashed " + (dark ? "#9a9a9a" : "#8a8a8a") + "; box-shadow:0 0 0 3px " + (selected ? t.primary : (dark ? "rgba(255,255,255,.12)" : "#fff")) + ";"
+          : "display:block; width:16px; height:16px; border-radius:" + rad + "; background:" + color + "; box-shadow:0 0 0 3px " + (selected || picking ? t.primary : (dark ? "rgba(255,255,255,.12)" : "#fff")) + (selected ? ", 0 0 0 6px rgba(21,101,192,.2)" : "") + ";",
         _labelStyle: "position:absolute; left:50%; top:20px; transform:translateX(-50%); font-size:10.5px; font-weight:700; color:" + (off ? (dark ? "#b5b5b5" : "#5f5f5f") : (dark ? "#fff" : "#222")) + "; background:" + (dark ? "rgba(0,0,0,.55)" : "rgba(255,255,255,.85)") + "; padding:1px 6px; border-radius:4px; white-space:nowrap; pointer-events:none;",
         _onClick: (ev) => selectEl("node", n, ev),
       };
@@ -1665,6 +1784,30 @@ class Component extends DCLogic {
     const linksSel = objKind === "link" ? objIds.map(i => linkById[i]).filter(Boolean) : [];
     const zonesSel = objKind === "zone" ? objIds.map(i => zoneById[i]).filter(Boolean) : [];
     const commonV = (arr, fn) => { if (!arr.length) return null; const v = fn(arr[0]); return arr.every(o => fn(o) === v) ? v : "__mixed"; };
+    // 링크 주행 칸(ADR-094) · 반대 링크 = 도크에 닿는 링크 하나를 골랐을 때만(질문 C)
+    const POSE_OPP = { fwd: "rev", rev: "fwd", left: "right", right: "left", angle: "angle", heading: "heading" };
+    const poseOf = (l) => l.pose || "fwd";
+    const spinOf = (l) => l.spin !== false;
+    const tglStyle = (on, mixed) => "flex:none; width:34px; height:19px; box-sizing:border-box; border-radius:10px; padding:2px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; display:flex; align-items:center; justify-content:" + (on ? "flex-end" : "flex-start") + "; background:" + (on ? t.primary : (dark ? "#3a3a3a" : "#cfcfcf")) + ";" + (mixed ? " outline:1px dashed " + t.primary + "; outline-offset:2px;" : "");
+    const linkPoseV = commonV(linksSel, poseOf);
+    const linkDegV = commonV(linksSel, l => l.poseDeg == null ? "" : String(l.poseDeg));
+    const linkSpinV = commonV(linksSel, spinOf);
+    const linkPreciseV = commonV(linksSel, l => !!l.precise);
+    const isDockNode = (n) => !!n && (n.constraints || []).indexOf("dock") !== -1;
+    const revInfo = (() => {
+      if (!selLink || linksSel.length !== 1) return null;
+      if (!isDockNode(nodeById[selLink.from]) && !isDockNode(nodeById[selLink.to])) return null;
+      const rev = LINKS_EFF.filter(x => x.from === selLink.to && x.to === selLink.from)[0] || null;
+      const p = poseOf(selLink), expPose = POSE_OPP[p], d = parseFloat(selLink.poseDeg) || 0;
+      const needsDeg = expPose === "angle" || expPose === "heading";
+      const expDeg = p === "angle" ? (d + 180) % 360 : d;
+      const want = { pose: expPose, poseDeg: needsDeg ? String(expDeg) : null, precise: true, spin: spinOf(selLink) };
+      const ok = !!rev && poseOf(rev) === expPose && (!needsDeg || (parseFloat(rev.poseDeg) || 0) === expDeg) && !!rev.precise && !!selLink.precise;
+      return { rev: rev, want: want, ok: ok };
+    })();
+    const layoutR = (() => { const v = parseFloat(s.layoutRadius); return s.layoutRadius == null || isNaN(v) ? 0.2 : v; })();
+    const nodeArrV = commonV(nodesSel, n => n.arrival == null ? "" : String(n.arrival));
+    const overrideCount = NODES_EFF.filter(n => n.arrival != null && n.arrival !== "").length;
     const deleteSel = () => {
       if (isReadonly) return;
       const kind = objKind || (s.selection && s.selection.kind === "equip" ? "equip" : "");
@@ -1841,6 +1984,7 @@ class Component extends DCLogic {
       canvasWrap: "flex:1; min-width:0; position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden; background:" + t.mapBg + ";",
       canvasGridBg: "position:absolute; inset:0; background-image:linear-gradient(" + t.mapLine + " 1px, transparent 1px), linear-gradient(90deg, " + t.mapLine + " 1px, transparent 1px); background-size:28px 28px;",
       stage: "position:absolute; inset:0;",
+      onStageBlank: (ev) => { const tg = ev.target; if (tg === ev.currentTarget || (tg && tg.tagName && tg.tagName.toLowerCase() === "svg")) this.setState({ selection: null, multi: null, selPortIds: [], portAnchorId: null, pickEnd: null }); },
       stageSvg: "position:absolute; inset:0; width:100%; height:100%; z-index:1;",
       overlayLayer: "position:absolute; inset:0; z-index:4; pointer-events:none;",
       wallStroke: t.wallStroke,
@@ -1975,13 +2119,16 @@ class Component extends DCLogic {
         const all = nodesSel.length > 0 && have === nodesSel.length, some = have > 0 && !all;
         return {
           label: c.l,
-          _style: "display:inline-flex; align-items:center; height:24px; padding:0 9px; border-radius:12px; font-size:11px; font-weight:700; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px " + (some ? "dashed " + t.primary : "solid " + (all ? t.primary : t.border)) + "; background:" + (all ? t.primary : "transparent") + "; color:" + (all ? "#fff" : (some ? t.primary : t.textMute)) + ";",
+          tip: c.k === "no-rotate" && nodesSel.some(isDockNode) ? "도크는 늘 회전 불가" : "",
+          _style: "display:inline-flex; align-items:center; height:24px; padding:0 9px; border-radius:12px; font-size:11px; font-weight:700; cursor:" + (isReadonly || (c.k === "no-rotate" && nodesSel.some(isDockNode)) ? "not-allowed" : "pointer") + "; border:1px " + (some ? "dashed " + t.primary : "solid " + (all ? t.primary : t.border)) + "; background:" + (all ? t.primary : "transparent") + "; color:" + (all ? "#fff" : (some ? t.primary : t.textMute)) + ";",
           _onClick: () => {
             if (isReadonly || !nodesSel.length) return;
+            if (c.k === "no-rotate" && nodesSel.some(isDockNode)) return;
             const turnOn = !all;
+            const adds = turnOn ? (c.k === "dock" ? ["dock", "no-rotate"] : [c.k]) : [];
             this.setState(p => {
               const ne = Object.assign({}, p.nodeEdits);
-              nodesSel.forEach(n => { const cur = (n.constraints || []).filter(x => x !== c.k); ne[n.id] = Object.assign({}, ne[n.id], { constraints: turnOn ? cur.concat([c.k]) : cur }); });
+              nodesSel.forEach(n => { const cur = (n.constraints || []).filter(x => x !== c.k && adds.indexOf(x) === -1); ne[n.id] = Object.assign({}, ne[n.id], { constraints: cur.concat(adds) }); });
               return { nodeEdits: ne };
             });
           },
@@ -1997,6 +2144,41 @@ class Component extends DCLogic {
       onPickFrom: () => { if (!isReadonly) this.setState(p => ({ pickEnd: p.pickEnd === "from" ? null : "from" })); },
       onPickTo: () => { if (!isReadonly) this.setState(p => ({ pickEnd: p.pickEnd === "to" ? null : "to" })); },
       mixedPh: objMulti ? "여러 값" : "",
+      nodeArrVal: nodeArrV === null || nodeArrV === "__mixed" ? "" : nodeArrV,
+      nodeArrPh: nodeArrV === "__mixed" ? "여러 값" : "기본 " + layoutR.toFixed(2),
+      onNodeArr: (ev) => { const raw = ev.target.value.trim(); nodesSel.forEach(n => patchNode(n.id, { arrival: raw === "" ? null : raw })); },
+      layoutRadiusVal: s.layoutRadius == null ? "0.20" : s.layoutRadius,
+      onLayoutRadius: (ev) => { if (!isReadonly) this.setState({ layoutRadius: ev.target.value, dirty: true }); },
+      layoutOverrideShow: overrideCount > 0,
+      layoutOverrideText: overrideCount + "곳",
+      legendRow: "display:flex; align-items:center; gap:10px; min-height:26px; font-size:11.5px; font-weight:600; color:" + t.text + ";",
+      legendGlyph: "flex:none; width:28px; display:flex; justify-content:center; color:" + t.primary + ";",
+      legendPaper: t.paper,
+      linkPoseVal: linkPoseV === null ? "fwd" : linkPoseV,
+      onLinkPose: (ev) => { const v = ev.target.value; if (v === "__mixed" || isReadonly) return; linksSel.forEach(l => patchLink(l.id, { pose: v })); },
+      linkPoseAngle: linkPoseV === "angle" || linkPoseV === "heading",
+      linkDegLabel: linkPoseV === "heading" ? "헤딩 · °" : "각도 · °",
+      linkDegVal: linkDegV === null || linkDegV === "__mixed" ? "" : linkDegV,
+      onLinkDeg: (ev) => { const raw = ev.target.value.trim(); linksSel.forEach(l => patchLink(l.id, { poseDeg: raw === "" ? null : raw })); },
+      linkSpinToggle: tglStyle(linkSpinV === true, linkSpinV === "__mixed"),
+      onLinkSpin: () => { if (isReadonly) return; const on = linkSpinV !== true; linksSel.forEach(l => patchLink(l.id, { spin: on })); },
+      linkPreciseToggle: tglStyle(linkPreciseV === true, linkPreciseV === "__mixed"),
+      onLinkPrecise: () => { if (isReadonly) return; const on = linkPreciseV !== true; linksSel.forEach(l => patchLink(l.id, { precise: on })); },
+      tglKnob: "width:15px; height:15px; border-radius:50%; background:#fff;",
+      linkRevShow: !!revInfo,
+      linkRevText: revInfo ? (revInfo.rev ? revInfo.rev.id : "없음") : "",
+      linkRevBtnShow: !!revInfo && !revInfo.ok,
+      linkRevBtnLabel: revInfo && revInfo.rev ? "맞추기" : "만들기",
+      linkRevWarn: !!revInfo && !revInfo.ok,
+      linkRevWarnText: revInfo && !revInfo.rev ? "도크 모양 — 반대 링크 없음" : "도크 모양 — 자세 · 정밀이 짝과 어긋남",
+      linkRevBtn: "flex:none; white-space:nowrap; height:26px; padding:0 10px; border-radius:5px; border:1px solid " + t.primary + "; background:transparent; color:" + t.primary + "; font-size:11.5px; font-weight:700; cursor:" + (isReadonly ? "not-allowed" : "pointer") + ";",
+      onLinkRev: () => {
+        if (isReadonly || !revInfo) return;
+        patchLink(selLink.id, { precise: true });
+        if (revInfo.rev) { patchLink(revInfo.rev.id, revInfo.want); return; }
+        const nid = String(Math.max.apply(null, LINKS_EFF.map(l => parseInt(l.id, 10) || 0)) + 1);
+        this.setState(p => ({ addedLinks: (p.addedLinks || []).concat([Object.assign({ id: nid, from: selLink.to, to: selLink.from, speed: selLink.speed }, revInfo.want)]), dirty: true }));
+      },
       onZoneName: (ev) => { const v = ev.target.value; if (selZone) patchZone(selZone.id, { name: v }); },
       onZoneTax: (ev) => { const v = ev.target.value; if (v === "__mixed" || isReadonly) return; zonesSel.forEach(z => patchZone(z.id, { key: v })); },
       isEquipSel: !instPicking && !!(s.selection && s.selection.kind === "equip"),
