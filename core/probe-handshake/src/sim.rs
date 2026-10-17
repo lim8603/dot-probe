@@ -172,7 +172,8 @@ impl SimEquipment {
 /// disconnecting step waits for if the charge was done; it lets the robot go when
 /// the robot asks to be released (the outputs of the step after the disconnecting
 /// one), also with its contacts out and no power asked for yet, and draws its
-/// contacts back once the robot lowers them. A [`Scenario`]
+/// contacts back once the robot lowers them, or every line once the charge has
+/// ended. A [`Scenario`]
 /// stalls it before a step or silences it; it raises no error. See ADR-085.
 #[derive(Debug, Clone)]
 pub struct SimCharger {
@@ -266,6 +267,7 @@ impl SimCharger {
                 Course::Releasing
             }
             Course::Releasing if Some(robot) != release => Course::Idle,
+            Course::Ended { .. } if robot == 0 => Course::Idle,
             course => course,
         };
         self.output

@@ -51,7 +51,11 @@
 //!   found outside the docking tolerance for [`MOVED_OFF_MS`] was pulled off the
 //!   charger, and its charge ends at once with nothing driven. Without a docking
 //!   tolerance that cannot be told, and the charger's own loss of contact ends the
-//!   charge instead.
+//!   charge instead. A robot standing docked at the charger it is sent to charge
+//!   at, as after a restart there, charges where it stands: the handshake runs from
+//!   its first step, which waits for the charger's output off and the contactor
+//!   open, and only the drive in is skipped. Inside any other dock the robot
+//!   refuses the work ([`IN_THE_DOCK`]).
 //! - **Equipment that trades no signals** leaves the robot's own payload sensors,
 //!   where it has them, to check what the upstream says, each at its layer
 //!   ([`TransferSensing`]): from the entry node before the drive in, and once the
@@ -445,6 +449,7 @@ impl PortWork {
             }
             _ => None,
         };
+        let in_place = way.in_place;
         Ok(Some(Self {
             executor,
             protocol,
@@ -453,8 +458,8 @@ impl PortWork {
             tolerance: step.dock_tolerance.or(model.tolerance),
             drive: None,
             transfer: None,
-            docked: false,
-            on_dock: false,
+            docked: in_place,
+            on_dock: in_place,
             reads: (0, now_ms),
             events: Vec::new(),
             charge: step.direction.is_none().then(ChargeWatch::default),
@@ -693,8 +698,9 @@ impl PortWork {
         }
     }
 
-    /// The robot may stand on the dock: from the start of the drive in until the
-    /// drive out is done. The dock marker follows it.
+    /// The robot may stand on the dock: from the start of the drive in, or of the
+    /// work for a robot docked there already, until the drive out is done. The
+    /// dock marker follows it.
     #[must_use]
     pub fn on_dock(&self) -> bool {
         self.on_dock
@@ -754,6 +760,16 @@ impl PortWork {
             // A robot that never set off into the dock has nothing to drive out of.
             Verdict::Go if to == DriveTo::EntryNode && !self.on_dock => {
                 self.drive = Some(unmoved(Progress::Done));
+            }
+            // Docked at the charger already: the docking is judged where it stands.
+            Verdict::Go if to == DriveTo::Dock && self.way.in_place => {
+                self.drive = Some(unmoved(
+                    if within(sensed.pose, self.way.dock, self.tolerance) {
+                        Progress::Done
+                    } else {
+                        Progress::Failed(ActionFailure::PoseTolerance)
+                    },
+                ));
             }
             Verdict::Go => {
                 commands.navigate = Some(self.start_drive(order, to, now));
@@ -873,6 +889,7 @@ impl PortWork {
         let path = Uuid::new_v4();
         if to == DriveTo::EntryNode {
             self.docked = false;
+            self.way.in_place = false;
         } else {
             self.on_dock = true;
             if let Some(fork) = &mut self.fork {
@@ -1228,7 +1245,8 @@ pub const OUT_OF_REACH: &str =
     "equipment: the port's load surface lies outside where this robot's fork can work it";
 /// Why a robot refuses work at a dock it stands inside, as after a halt there: the
 /// handshake starts at the entry node, and a robot inside does not turn to get
-/// there. A drive out by the link back out comes first.
+/// there. A drive out by the link back out comes first. A charge at the charger
+/// the robot stands docked at is not refused: it starts where the robot stands.
 pub const IN_THE_DOCK: &str = "equipment: the robot stands inside the dock, past its entry node; it must drive out by the link back out before work there starts";
 /// Why a robot refuses to charge at a charger whose entry link, driven as drawn,
 /// turns none of its charge contacts into the dock. The fleet does not judge it:
@@ -1350,16 +1368,23 @@ struct Way {
     /// The contact node's arrival radius, in m: within it the fork's lift must
     /// stand at its height.
     near_m: f64,
+    /// The robot stands docked at the charger it charges at, as after a restart
+    /// there or a charge people stopped: the drive in is done where it stands,
+    /// until the robot first drives out.
+    in_place: bool,
 }
 
 impl Way {
     /// The way through `dock`, from a robot standing at `at`: the way in and out
     /// as [`ruled`], each ending with the heading the robot holds in the dock.
-    /// A robot standing [`inside`] it is refused with [`IN_THE_DOCK`]. A dock the
-    /// robot comes to `charge` at is judged by its charge contacts.
+    /// A robot standing [`inside`] it is refused with [`IN_THE_DOCK`], unless it
+    /// comes to `charge` there and stands docked already ([`at_contact`]). A dock
+    /// the robot comes to charge at is judged by its charge contacts.
     fn through(dock: &Dock, at: Pose, model: &DockingModel, charge: bool) -> Result<Self, String> {
         let heading = model.judge(dock, charge).map_err(str::to_owned)?;
-        if inside(dock, at) {
+        let inside = inside(dock, at);
+        let in_place = charge && inside && at_contact(dock, at, heading, model);
+        if inside && !in_place {
             return Err(IN_THE_DOCK.to_owned());
         }
         let (x, y) = dock.entry;
@@ -1382,8 +1407,18 @@ impl Way {
             into: held(&dock.into),
             out: held(&dock.out),
             near_m: dock.into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M),
+            in_place,
         })
     }
+}
+
+/// Whether `at` stands docked on the contact node of `dock`, held at `heading`:
+/// within the node's arrival radius, and turned no farther off than a leg may
+/// start without a turn, as the way out starts.
+fn at_contact(dock: &Dock, at: Pose, heading: f64, model: &DockingModel) -> bool {
+    let reach = dock.into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
+    (at.x - dock.into.x).hypot(at.y - dock.into.y) <= reach
+        && delta_theta(heading, at.theta).abs() <= model.tuning.depart_rad
 }
 
 /// `waypoint` as a docking drives it: precise whatever the link says, so the robot

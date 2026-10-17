@@ -82,8 +82,9 @@ struct Bench {
     charger: Charger,
     seen: Vec<Charger>,
     quirk: Quirk,
-    /// Safety holds the contactor open.
-    cut: bool,
+    /// What holds the contactor whatever is asked: open (`Some(false)`, as safety
+    /// cuts it) or closed (`Some(true)`, a welded one).
+    stuck: Option<bool>,
     /// The contactor reads closed.
     closed: bool,
     /// The contactor opened while the charger's output was on.
@@ -102,7 +103,7 @@ impl Bench {
             charger: Charger::Idle,
             seen: vec![Charger::Idle],
             quirk: Quirk::None,
-            cut: false,
+            stuck: None,
             closed: false,
             broke_live: false,
             lines: 0,
@@ -160,7 +161,7 @@ impl Bench {
     }
 
     fn apply(&mut self, out: &Outputs) {
-        let closed = out.charge && !self.cut;
+        let closed = self.stuck.unwrap_or(out.charge);
         if self.closed && !closed && matches!(self.charger, Charger::Charging { .. }) {
             self.broke_live = true;
         }
@@ -197,6 +198,8 @@ impl Bench {
                 Charger::Released
             }
             Charger::Released if lines & COMPT == 0 => Charger::Idle,
+            // A robot that lowers every line, as on a restart, starts over.
+            Charger::Done | Charger::Stopped if lines == 0 => Charger::Idle,
             other => other,
         };
         if next != self.charger {
@@ -308,7 +311,7 @@ fn a_charge_stopped_before_the_contacts_touch_backs_out() {
 fn a_contactor_opened_under_the_charge_fails_it_after_the_release() {
     let (mut executor, mut bench) = start();
     bench.run_until(&mut executor, Bench::charging);
-    bench.cut = true;
+    bench.stuck = Some(false);
     bench.run(&mut executor);
     let Some(Err(failure)) = bench.finished() else {
         panic!("a cut charge fails: {:?}", bench.events);
@@ -623,4 +626,68 @@ fn people_taking_over_a_charge_already_ending_get_the_robot_where_it_stands() {
     assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
     assert!(bench.seen.contains(&Charger::Released));
     assert_eq!(bench.drives, vec![DriveTo::Dock]);
+}
+
+/// A run begun at the charger mid-charge, as after a restart there with the
+/// contactor still closed and power still on.
+fn restarted_mid_charge() -> (Executor, Bench) {
+    let (executor, mut bench) = start();
+    bench.charger = Charger::Charging { since: 0 };
+    bench.seen = vec![bench.charger];
+    bench.closed = true;
+    bench.lines = CHG_REQ;
+    (executor, bench)
+}
+
+/// Restarted mid-charge, the robot lowers its lines first and opens the contactor
+/// only once the charger's output is off, then charges from the first step.
+#[test]
+fn a_charge_begun_mid_charge_opens_the_contactor_only_once_the_output_is_off() {
+    let (mut executor, mut bench) = restarted_mid_charge();
+    let first = bench.cycle(&mut executor);
+    assert_eq!(first.lines, 0, "lines down first");
+    assert!(first.charge, "the contactor held closed under power");
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+    assert!(!bench.broke_live, "never opened under power");
+    assert!(bench.seen.contains(&Charger::Stopped));
+    assert!(bench.seen.contains(&Charger::Done));
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::EntryNode]);
+}
+
+/// A charger that keeps its output on holds the first step: nothing goes on, the
+/// contactor stays closed until the step's time runs out, and nothing drives.
+#[test]
+fn a_charger_left_giving_power_holds_the_first_step_until_it_times_out() {
+    let (mut executor, mut bench) = restarted_mid_charge();
+    bench.quirk = Quirk::Deaf;
+    while bench.finished().is_none() && bench.now < LIMIT_MS {
+        let out = bench.cycle(&mut executor);
+        if bench.finished().is_none() {
+            assert!(
+                out.charge,
+                "the contactor opened under power at {} ms",
+                bench.now
+            );
+        }
+    }
+    let failure = bench.finished().unwrap().unwrap_err();
+    assert_eq!((failure.step, failure.cause), (0, Cause::EquipmentDelay));
+    assert!(bench.events.contains(&Event::TimedOut(0)));
+    assert!(!bench.events.contains(&Event::StepEntered(1)));
+    assert!(bench.drives.is_empty());
+}
+
+/// A contactor that will not open holds the first step, and its time-out is the
+/// robot's own.
+#[test]
+fn a_contactor_that_will_not_open_holds_the_first_step() {
+    let (mut executor, mut bench) = start();
+    bench.stuck = Some(true);
+    bench.closed = true;
+    bench.run(&mut executor);
+    let failure = bench.finished().unwrap().unwrap_err();
+    assert_eq!((failure.step, failure.cause), (0, Cause::RobotAction));
+    assert!(!bench.events.contains(&Event::StepEntered(1)));
+    assert!(bench.drives.is_empty());
 }
