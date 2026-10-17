@@ -609,6 +609,8 @@ mod tests {
                 robot_id: Uuid::new_v4(),
                 origin: "A".into(),
                 destination: "B".into(),
+                closed_nodes: Vec::new(),
+                closed_links: Vec::new(),
             })
             .unwrap();
         assert_eq!(plan.waypoints, vec!["A", "B"]);

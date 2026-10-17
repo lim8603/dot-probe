@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
-use crate::entity::{RouteLink, RouteNode};
+use crate::entity::{RouteLink, RouteNode, node_constraint};
 use crate::error::WorldError;
 use crate::layer::DEFAULT_NODE_ARRIVAL_RADIUS_M;
 use crate::types::Pose;
@@ -192,15 +192,39 @@ impl RouteGraph {
 
     /// A* shortest path from `start` to `goal`.
     ///
+    /// A node kept for charging ([`RouteNode::passable`] false) may start or end
+    /// the path but is never passed through.
+    ///
     /// # Errors
     ///
     /// Returns `RouteNodeNotFound` if start/goal are unknown, or `NoPath` if unreachable.
     pub fn shortest_path(&self, start: &str, goal: &str) -> Result<PathResult, WorldError> {
-        if !self.nodes.contains_key(start) {
-            return Err(WorldError::RouteNodeNotFound(start.to_owned()));
-        }
-        if !self.nodes.contains_key(goal) {
-            return Err(WorldError::RouteNodeNotFound(goal.to_owned()));
+        self.shortest_path_avoiding(start, goal, &[], &[])
+    }
+
+    /// [`shortest_path`](Self::shortest_path) without the nodes and links in
+    /// `closed_nodes` and `closed_links`, by id: what a caller holding the design
+    /// graph knows to be switched off right now. A closed node takes its links
+    /// with it, as [`retain_enabled`](Self::retain_enabled) does, and a closed
+    /// endpoint is as unknown as one the graph lacks.
+    ///
+    /// # Errors
+    ///
+    /// Returns `RouteNodeNotFound` if start/goal are unknown or closed, or
+    /// `NoPath` if unreachable.
+    pub fn shortest_path_avoiding(
+        &self,
+        start: &str,
+        goal: &str,
+        closed_nodes: &[String],
+        closed_links: &[String],
+    ) -> Result<PathResult, WorldError> {
+        let closed_nodes: HashSet<&str> = closed_nodes.iter().map(String::as_str).collect();
+        let closed_links: HashSet<&str> = closed_links.iter().map(String::as_str).collect();
+        for end in [start, goal] {
+            if !self.nodes.contains_key(end) || closed_nodes.contains(end) {
+                return Err(WorldError::RouteNodeNotFound(end.to_owned()));
+            }
         }
 
         let goal_pos = &self.nodes[goal].position;
@@ -233,9 +257,18 @@ impl RouteGraph {
             if current.f_score > current_f + 1e-9 {
                 continue;
             }
+            // The goal returned above, so only the start may leave a charger's node.
+            if current.node_id != start && !self.nodes[&current.node_id].passable() {
+                continue;
+            }
 
             if let Some(neighbors) = self.adjacency.get(&current.node_id) {
                 for neighbor in neighbors {
+                    if closed_links.contains(neighbor.link_id.as_str())
+                        || closed_nodes.contains(neighbor.node_id.as_str())
+                    {
+                        continue;
+                    }
                     let tentative_g = current_g + neighbor.cost;
                     let prev_g = g_score
                         .get(&neighbor.node_id)
@@ -293,6 +326,10 @@ impl RouteGraph {
     /// The **service-point** node nearest `from` by graph distance (shortest-path
     /// cost), for parking a robot during a software update.
     ///
+    /// A service point the robot may not end a move on (no-stop, kept for
+    /// charging) or that stands inside a dock is left out: the robot would sit
+    /// there for the whole update.
+    ///
     /// `None` when the graph declares no service point, or none is reachable from
     /// `from`. `from` itself counts at zero cost when it is a service point.
     ///
@@ -302,7 +339,9 @@ impl RouteGraph {
     pub fn nearest_service_point(&self, from: &str) -> Option<&str> {
         self.nodes
             .values()
-            .filter(|n| n.service_point)
+            .filter(|n| {
+                n.service_point && n.ends_moves() && !n.has_constraint(node_constraint::DOCK)
+            })
             .filter_map(|n| {
                 if n.id == from {
                     Some((0.0, n.id.as_str()))
@@ -491,6 +530,86 @@ mod tests {
         assert_eq!(path.node_ids, vec!["A", "C"]);
     }
 
+    /// A --C-- B the short way through a charger's node, A --D-- B the long way.
+    fn around_a_charger() -> RouteGraph {
+        let mut charger = make_node("C", 5.0, 0.0);
+        charger.constraints = vec![node_constraint::CHARGING_ONLY.into()];
+        let nodes = vec![
+            make_node("A", 0.0, 0.0),
+            make_node("B", 10.0, 0.0),
+            charger,
+            make_node("D", 5.0, 8.0),
+        ];
+        let links: Vec<RouteLink> = [
+            two_way("AC", "A", "C"),
+            two_way("CB", "C", "B"),
+            two_way("AD", "A", "D"),
+            two_way("DB", "D", "B"),
+        ]
+        .concat();
+        RouteGraph::from_nodes_and_links(nodes, &links)
+    }
+
+    #[test]
+    fn a_route_goes_around_a_charging_only_node_and_may_start_or_end_on_it() {
+        let graph = around_a_charger();
+        assert_eq!(
+            graph.shortest_path("A", "B").unwrap().node_ids,
+            ["A", "D", "B"]
+        );
+        assert_eq!(graph.shortest_path("A", "C").unwrap().node_ids, ["A", "C"]);
+        assert_eq!(graph.shortest_path("C", "B").unwrap().node_ids, ["C", "B"]);
+        assert_eq!(graph.shortest_path("C", "C").unwrap().node_ids, ["C"]);
+
+        // With the long way gone, nothing else leads through the charger.
+        let only_through = graph.retain_enabled(&|n| n.id != "D", &|_| true);
+        assert!(matches!(
+            only_through.shortest_path("A", "B"),
+            Err(WorldError::NoPath { .. })
+        ));
+    }
+
+    #[test]
+    fn a_route_avoids_closed_nodes_and_links_and_a_closed_end_is_unknown() {
+        let nodes = vec![
+            make_node("A", 0.0, 0.0),
+            make_node("B", 10.0, 0.0),
+            make_node("M", 5.0, 0.0),
+            make_node("D", 5.0, 8.0),
+        ];
+        let links: Vec<RouteLink> = [
+            two_way("AM", "A", "M"),
+            two_way("MB", "M", "B"),
+            two_way("AD", "A", "D"),
+            two_way("DB", "D", "B"),
+        ]
+        .concat();
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let ids = |ids: &[&str]| ids.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let route = |closed_nodes: &[&str], closed_links: &[&str]| {
+            graph
+                .shortest_path_avoiding("A", "B", &ids(closed_nodes), &ids(closed_links))
+                .map(|p| p.node_ids)
+        };
+
+        assert_eq!(route(&[], &[]).unwrap(), ["A", "M", "B"]);
+        assert_eq!(route(&["M"], &[]).unwrap(), ["A", "D", "B"]);
+        assert_eq!(route(&[], &["MB"]).unwrap(), ["A", "D", "B"]);
+        assert_eq!(
+            route(&[], &["MB~r"]).unwrap(),
+            ["A", "M", "B"],
+            "only the link closed is closed, not its reverse"
+        );
+        assert!(matches!(
+            route(&["M", "D"], &[]),
+            Err(WorldError::NoPath { .. })
+        ));
+        assert!(matches!(
+            route(&["B"], &[]),
+            Err(WorldError::RouteNodeNotFound(id)) if id == "B"
+        ));
+    }
+
     #[test]
     fn no_path() {
         let nodes = vec![make_node("A", 0.0, 0.0), make_node("B", 1.0, 0.0)];
@@ -631,6 +750,34 @@ mod tests {
         assert_eq!(graph.nearest_service_point("B"), Some("A"));
         // A service point resolves to itself at zero cost.
         assert_eq!(graph.nearest_service_point("C"), Some("C"));
+    }
+
+    #[test]
+    fn a_service_point_a_robot_may_not_stand_on_is_passed_over() {
+        //  A(sp) --1-- B --1-- C(sp) --1-- D(sp)
+        for constraint in [
+            node_constraint::NO_STOP,
+            node_constraint::CHARGING_ONLY,
+            node_constraint::DOCK,
+        ] {
+            let mut near = sp_node("C", 2.0, 0.0);
+            near.constraints = vec![constraint.into()];
+            let nodes = vec![
+                sp_node("A", -1.0, 0.0),
+                make_node("B", 1.0, 0.0),
+                near,
+                sp_node("D", 3.5, 0.0),
+            ];
+            let links = [
+                two_way("L1", "A", "B"),
+                two_way("L2", "B", "C"),
+                two_way("L3", "C", "D"),
+            ]
+            .concat();
+            let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+            assert_eq!(graph.nearest_service_point("B"), Some("A"), "{constraint}");
+            assert_eq!(graph.nearest_service_point("C"), Some("D"), "{constraint}");
+        }
     }
 
     #[test]

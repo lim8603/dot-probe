@@ -220,8 +220,9 @@ pub enum HoldError {
     /// leg to send elsewhere; settle it instead.
     #[error("the work left is not a single drive; settle it instead")]
     NotRedirectable,
-    /// The place is not in the world the fleet runs on.
-    #[error("the place is not in the running world")]
+    /// The place is not in the world the fleet runs on, or a robot may not stand
+    /// there: a node it only passes, or one kept for charging.
+    #[error("the place is not one to stand on in the running world")]
     UnknownPlace,
 }
 

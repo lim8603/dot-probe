@@ -122,6 +122,11 @@ pub struct WorldContext {
     /// to work them. A port is usable when the port, its equipment and its
     /// contact node are all on.
     ports: PortMap,
+    /// Derived: the designed nodes and links the graph above leaves out, by id
+    /// and sorted. The planner plugin keeps the design graph it was built on,
+    /// so every plan request names these.
+    closed_nodes: Vec<String>,
+    closed_links: Vec<String>,
 }
 
 /// A port has the robot run a protocol the world carries no body for.
@@ -289,12 +294,51 @@ impl WorldContext {
             let reachable = graph.get_node(&p.node_id).is_some();
             (equipment_on && port_on && reachable).then(|| (p.id.clone(), p.node_id.clone()))
         }));
+        let mut closed_nodes: Vec<String> = design
+            .graph
+            .nodes()
+            .filter(|n| graph.get_node(&n.id).is_none())
+            .map(|n| n.id.clone())
+            .collect();
+        closed_nodes.sort();
+        let open_links: std::collections::HashSet<&str> =
+            graph.links().iter().map(|l| l.id.as_str()).collect();
+        let mut closed_links: Vec<String> = design
+            .graph
+            .links()
+            .iter()
+            .filter(|l| !open_links.contains(l.id.as_str()))
+            .map(|l| l.id.clone())
+            .collect();
+        closed_links.sort();
+        closed_links.dedup();
         Self {
             design,
             overrides,
             graph,
             zones,
             ports,
+            closed_nodes,
+            closed_links,
+        }
+    }
+
+    /// A request to plan `task_id` for `robot_id` from `origin` to `destination`
+    /// on this world as it is now, naming what is switched off.
+    fn plan_request(
+        &self,
+        task_id: Uuid,
+        robot_id: Uuid,
+        origin: String,
+        destination: String,
+    ) -> PlanRequest {
+        PlanRequest {
+            task_id,
+            robot_id,
+            origin,
+            destination,
+            closed_nodes: self.closed_nodes.clone(),
+            closed_links: self.closed_links.clone(),
         }
     }
 
@@ -325,14 +369,14 @@ impl WorldContext {
 
     /// The nodes a robot with no work waits on: switched-on service points and
     /// nodes inside a wait zone in force, as the promotion gate counts them, but
-    /// never a dock's contact node. By id, so a choice among them is the same on
-    /// every run. See ADR-095.
+    /// never a dock's contact node nor a node a move may not end on. By id, so a
+    /// choice among them is the same on every run. See ADR-095.
     #[must_use]
     pub fn wait_nodes(&self) -> Vec<&RouteNode> {
         let mut nodes: Vec<&RouteNode> = self
             .graph
             .nodes()
-            .filter(|n| !n.constraints.iter().any(|c| c == node_constraint::DOCK))
+            .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
             .filter(|n| {
                 n.service_point
                     || self.zones.iter().any(|z| {
@@ -499,12 +543,16 @@ impl WorldContext {
     }
 
     /// The route node a robot stands on for `place`, if it can stand there now: a
-    /// node that is on, or the contact node of a usable port. `None` for anything
-    /// else — a zone, a typo, a place switched off.
+    /// node that is on, or the contact node of a usable port, where a move may
+    /// end. `None` for anything else — a zone, a typo, a place switched off, a
+    /// node robots only pass or one kept for charging.
     #[must_use]
     pub fn place_node<'a>(&'a self, place: &'a str) -> Option<&'a str> {
         let node = self.ports.node_of(place);
-        self.graph.get_node(node).map(|_| node)
+        self.graph
+            .get_node(node)
+            .filter(|n| n.ends_moves())
+            .map(|_| node)
     }
 
     /// The name an order carries `place` by under `naming`.
@@ -4756,7 +4804,8 @@ impl FleetCore {
     /// near enough.
     ///
     /// A contact node is left out: a robot parked there stands in the equipment
-    /// with no handshake under way. See ADR-094.
+    /// with no handshake under way. See ADR-094. So is a node a move may not end
+    /// on.
     fn park_node_for(&self, input: &RobotInput) -> Option<String> {
         if !input.localized {
             return None;
@@ -4772,7 +4821,7 @@ impl FleetCore {
         let lead = (start.position.x - x).hypot(start.position.y - y);
         current
             .nodes()
-            .filter(|n| !n.constraints.iter().any(|c| c == node_constraint::DOCK))
+            .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
             .filter(|n| {
                 next.distance_to_network(n.position.x, n.position.y)
                     .is_some_and(|d| d <= tolerance)
@@ -6566,18 +6615,22 @@ impl FleetCore {
         self.note_ended_tasks([assignment.charge_task]);
     }
 
-    /// The dock node (nearest route node, if a world is configured) and world
-    /// position of a charger.
+    /// The dock node (nearest route node a robot may stand on, if a world is
+    /// configured) and world position of a charger. A no-stop node is passed
+    /// over; a node kept for charging is what a charger's node is for.
     fn charger_dock(&self, charger_id: &ChargerId) -> (Option<String>, (f64, f64)) {
         let Some(charger) = self.charger(charger_id) else {
             return (None, (0.0, 0.0));
         };
         let xy = charger.position();
-        let node = self
-            .world
-            .as_ref()
-            .and_then(|w| w.nearest_node_id(xy.0, xy.1))
-            .map(str::to_string);
+        let node = self.world.as_ref().and_then(|w| {
+            w.graph
+                .nodes()
+                .filter(|n| !n.has_constraint(node_constraint::NO_STOP))
+                .map(|n| ((n.position.x - xy.0).hypot(n.position.y - xy.1), &n.id))
+                .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)))
+                .map(|(_, id)| id.clone())
+        });
         (node, xy)
     }
 
@@ -6847,23 +6900,18 @@ impl FleetCore {
         task_id: Uuid,
         target: String,
     ) -> Result<Vec<String>, PlanError> {
-        let origin = self
+        let req = self
             .world
             .as_ref()
             .filter(|_| input.localized)
-            .and_then(|w| w.nearest_node_id(input.position.0, input.position.1))
-            .map(str::to_owned)
+            .and_then(|w| {
+                let origin = w.nearest_node_id(input.position.0, input.position.1)?;
+                Some(w.plan_request(task_id, input.robot_id, origin.to_owned(), target))
+            })
             .ok_or_else(|| {
                 PlanError::UnknownNode(format!("where robot {} stands", input.robot_id))
             })?;
-        self.planner
-            .plan(&PlanRequest {
-                task_id,
-                robot_id: input.robot_id,
-                origin,
-                destination: target,
-            })
-            .map(|plan| plan.waypoints)
+        self.planner.plan(&req).map(|plan| plan.waypoints)
     }
 
     /// Per-hop traffic gating (ADR-015, only when a world is configured):
@@ -7416,7 +7464,7 @@ impl FleetCore {
         mut spec: TaskSpec,
         inputs: &[RobotInput],
     ) -> (TaskSpec, Option<PlanError>) {
-        let endpoints = {
+        let req = {
             let Some(world) = self.world.as_ref() else {
                 return (spec, None);
             };
@@ -7428,18 +7476,12 @@ impl FleetCore {
             };
             world
                 .nearest_node_id(input.position.0, input.position.1)
-                .map(|origin| (origin.to_string(), target))
+                .map(|origin| world.plan_request(spec.task_id, robot_id, origin.to_owned(), target))
         };
-        let Some((origin, destination)) = endpoints else {
+        let Some(req) = req else {
             return (spec, None);
         };
 
-        let req = PlanRequest {
-            task_id: spec.task_id,
-            robot_id,
-            origin,
-            destination,
-        };
         let plan = match self.planner.plan(&req) {
             Ok(plan) => plan,
             Err(why) => return (spec, Some(why)),
@@ -8666,7 +8708,8 @@ impl FleetCore {
     ///
     /// # Errors
     /// [`HoldError::NotHeld`] for a mission not held;
-    /// [`HoldError::UnknownPlace`] for a place the running world does not have;
+    /// [`HoldError::UnknownPlace`] for a place the running world does not have
+    /// or no move may end on ([`WorldContext::place_node`]);
     /// [`HoldError::NotRedirectable`] when more than one drive is left.
     pub fn redirect_held(&mut self, mission: Uuid, place: &str) -> Result<Uuid, HoldError> {
         let missions = self.hold_scope(MissionId::from_uuid(mission));
@@ -8676,12 +8719,7 @@ impl FleetCore {
         let node = self
             .world
             .as_ref()
-            .map(|w| w.node_of(place))
-            .filter(|node| {
-                self.world
-                    .as_ref()
-                    .is_some_and(|w| w.graph.get_node(node).is_some())
-            })
+            .and_then(|w| w.place_node(place))
             .map(str::to_owned)
             .ok_or(HoldError::UnknownPlace)?;
         let mut legs = Vec::new();
@@ -10691,6 +10729,109 @@ mod tests {
         assert_eq!(route, &serde_json::json!(["A", "M", "B"]));
         // Gating ran before allocation, so the first tick issues no interrupts.
         assert!(decision.interrupts.is_empty());
+    }
+
+    /// A(0)—M(10)—B(20) the short way and A—D(10, 15)—B the long way, with the
+    /// planner built on the graph as drawn, as a world install builds it.
+    fn core_with_detour(edit: impl Fn(&mut Vec<RouteNode>)) -> FleetCore {
+        let mut nodes = vec![
+            node("A", 0.0, 0.0),
+            node("M", 10.0, 0.0),
+            node("B", 20.0, 0.0),
+            node("D", 10.0, 15.0),
+        ];
+        edit(&mut nodes);
+        let links = [
+            two_way("AM", "A", "M"),
+            two_way("MB", "M", "B"),
+            two_way("AD", "A", "D"),
+            two_way("DB", "D", "B"),
+        ]
+        .concat();
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![])
+    }
+
+    fn dispatched_route(core: &mut FleetCore, target: &str) -> serde_json::Value {
+        let (mission, _) = nav_mission_to(target);
+        core.submit_mission(mission).unwrap();
+        let decision = core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+        decision.dispatches[0].spec.parameters["route"].clone()
+    }
+
+    #[test]
+    fn a_dispatch_is_routed_around_what_is_switched_off() {
+        let mut open = core_with_detour(|_| {});
+        assert_eq!(
+            dispatched_route(&mut open, "B"),
+            serde_json::json!(["A", "M", "B"])
+        );
+
+        let mut node_off = core_with_detour(|_| {});
+        node_off.set_overrides(Overrides::from_wire([("node", "M", false)]));
+        assert_eq!(
+            dispatched_route(&mut node_off, "B"),
+            serde_json::json!(["A", "D", "B"])
+        );
+
+        let mut link_off = core_with_detour(|_| {});
+        link_off.set_overrides(Overrides::from_wire([("link", "MB", false)]));
+        assert_eq!(
+            dispatched_route(&mut link_off, "B"),
+            serde_json::json!(["A", "D", "B"])
+        );
+
+        let mut drawn_off = core_with_detour(|nodes| nodes[1].enabled = false);
+        assert_eq!(
+            dispatched_route(&mut drawn_off, "B"),
+            serde_json::json!(["A", "D", "B"]),
+            "a node drawn switched off is off for the planner too"
+        );
+
+        let mut back_on = core_with_detour(|nodes| nodes[1].enabled = false);
+        back_on.set_overrides(Overrides::from_wire([("node", "M", true)]));
+        assert_eq!(
+            dispatched_route(&mut back_on, "B"),
+            serde_json::json!(["A", "M", "B"]),
+            "the live layer switches a drawn-off node back on"
+        );
+    }
+
+    #[test]
+    fn a_dispatch_goes_around_a_charging_only_node() {
+        let mut core = core_with_detour(|nodes| {
+            nodes[1].constraints = vec![node_constraint::CHARGING_ONLY.into()];
+        });
+        assert_eq!(
+            dispatched_route(&mut core, "B"),
+            serde_json::json!(["A", "D", "B"])
+        );
+    }
+
+    #[test]
+    fn no_move_ends_and_no_robot_waits_on_a_no_stop_or_charging_only_node() {
+        let mut nodes = vec![
+            node("S1", 0.0, 0.0),
+            node("S2", 10.0, 0.0),
+            node("S3", 20.0, 0.0),
+        ];
+        nodes[0].constraints = vec![node_constraint::NO_STOP.into()];
+        nodes[1].constraints = vec![node_constraint::CHARGING_ONLY.into()];
+        for n in &mut nodes {
+            n.service_point = true;
+        }
+        let world = WorldContext::new(RouteGraph::from_nodes_and_links(nodes, &[]), vec![]);
+        assert_eq!(world.place_node("S1"), None);
+        assert_eq!(world.place_node("S2"), None);
+        assert_eq!(world.place_node("S3"), Some("S3"));
+        let waits: Vec<&str> = world.wait_nodes().iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(waits, ["S3"]);
     }
 
     #[test]

@@ -257,6 +257,9 @@ pub(crate) struct Layout<'a> {
     pub docks: HashSet<&'a str>,
     /// Enabled nodes a robot may not turn on (the `no-rotation` constraint).
     pub no_rotation: HashSet<&'a str>,
+    /// Enabled nodes no move other than a charge may end on (the `no-stop` and
+    /// `charging-only` constraints).
+    pub no_stand: HashSet<&'a str>,
     /// Polygons of enabled `wait` zones.
     pub wait_zones: Vec<Vec<[f64; 2]>>,
     /// The whole overlay, switched-off items included: the fleet reads a step's
@@ -298,6 +301,8 @@ impl<'a> Layout<'a> {
         };
         let docks = marked(node_constraint::DOCK);
         let no_rotation = marked(node_constraint::NO_ROTATION);
+        let mut no_stand = marked(node_constraint::NO_STOP);
+        no_stand.extend(marked(node_constraint::CHARGING_ONLY));
         let nodes: HashMap<&str, Option<[f64; 2]>> = items(obj, "nodes")
             .iter()
             .filter(|n| is_enabled(n))
@@ -359,6 +364,7 @@ impl<'a> Layout<'a> {
             service_points,
             docks,
             no_rotation,
+            no_stand,
             wait_zones,
             design: obj,
         };
@@ -551,12 +557,14 @@ fn payload_handling_covered(
 /// An idle robot needs somewhere to stand that is not a lane.
 ///
 /// Wait-capable nodes are enabled nodes flagged `service_point`, plus enabled
-/// nodes inside an enabled `wait` zone. Advisory: a site may park on chargers or
-/// work nodes on purpose.
+/// nodes inside an enabled `wait` zone, leaving out the nodes the fleet never
+/// sends an idle robot to: a dock's contact node, a no-stop node and one kept
+/// for charging. Advisory: a site may park on chargers or work nodes on purpose.
 fn wait_nodes_enough(layout: &Layout<'_>, robots: usize) -> CheckResult {
     let capable = layout
         .nodes
         .iter()
+        .filter(|(id, _)| !layout.docks.contains(*id) && !layout.no_stand.contains(*id))
         .filter(|(id, pos)| {
             layout.service_points.contains(id)
                 || pos.is_some_and(|p| layout.wait_zones.iter().any(|ring| inside(p, ring)))
@@ -1926,5 +1934,22 @@ mod tests {
         overlay["zones"][0]["enabled"] = json!(false);
         let c = run(&roster(2), Some(&overlay));
         assert_eq!(status(&c, cat::WAIT_NODES_ENOUGH), CheckStatus::Failed);
+    }
+
+    #[test]
+    fn a_wait_node_does_not_count_where_the_fleet_would_not_park_a_robot() {
+        for mark in ["no-stop", "charging-only", "dock"] {
+            let mut overlay = square();
+            overlay["nodes"][2]["service_point"] = json!(true);
+            let c = run(&roster(2), Some(&overlay));
+            assert_eq!(status(&c, cat::WAIT_NODES_ENOUGH), CheckStatus::Passed);
+            overlay["nodes"][2]["constraints"] = json!([mark]);
+            let c = run(&roster(2), Some(&overlay));
+            assert_eq!(
+                status(&c, cat::WAIT_NODES_ENOUGH),
+                CheckStatus::Failed,
+                "{mark}"
+            );
+        }
     }
 }

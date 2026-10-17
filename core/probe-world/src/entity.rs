@@ -266,6 +266,28 @@ pub struct RouteNode {
     pub enabled: bool,
 }
 
+impl RouteNode {
+    /// Whether the node carries `constraint`, one of [`node_constraint`].
+    #[must_use]
+    pub fn has_constraint(&self, constraint: &str) -> bool {
+        self.constraints.iter().any(|c| c == constraint)
+    }
+
+    /// Whether a route may pass through the node on its way elsewhere: not one
+    /// kept for charging.
+    #[must_use]
+    pub fn passable(&self) -> bool {
+        !self.has_constraint(node_constraint::CHARGING_ONLY)
+    }
+
+    /// Whether a move other than a charge may end here: not a node a robot only
+    /// passes, nor one kept for charging.
+    #[must_use]
+    pub fn ends_moves(&self) -> bool {
+        self.passable() && !self.has_constraint(node_constraint::NO_STOP)
+    }
+}
+
 /// serde helper — skip a `false` bool on serialize (there is no `Default`-based
 /// skip for scalars).
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -450,7 +472,12 @@ where
 /// Direction is a link's attribute (ADR-072), so there is no `bidirectional`
 /// node constraint.
 pub mod node_constraint {
+    /// A robot comes here only to charge: no route passes through it and no
+    /// other work ends on it, so a robot on its way elsewhere never stands
+    /// across a charger's spot.
     pub const CHARGING_ONLY: &str = "charging-only";
+    /// A robot passes but never stands here: no move ends on it, and no robot
+    /// is parked or left waiting on it.
     pub const NO_STOP: &str = "no-stop";
     /// A robot does not turn on the spot here: it leaves with the heading it
     /// arrived with. Every contact node carries it, because a robot standing in

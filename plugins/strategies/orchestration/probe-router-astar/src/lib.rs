@@ -8,7 +8,9 @@
 //!
 //! The route graph is injected at construction; the Fleet Server builds it from
 //! the loaded `WorldModel` at startup. The `PlannerPort::plan`
-//! signature carries only the request, so the graph is held as state.
+//! signature carries only the request, so the graph is held as state: the
+//! design graph, every node and link drawn. What is switched off right now comes
+//! with each request instead.
 
 use probe_orchestration::{ExecutionPlan, PlanError, PlanRequest, PlannerPort};
 use probe_world::{RouteGraph, WorldError};
@@ -35,7 +37,12 @@ impl AstarRouter {
 
 impl PlannerPort for AstarRouter {
     fn plan(&mut self, req: &PlanRequest) -> Result<ExecutionPlan, PlanError> {
-        match self.graph.shortest_path(&req.origin, &req.destination) {
+        match self.graph.shortest_path_avoiding(
+            &req.origin,
+            &req.destination,
+            &req.closed_nodes,
+            &req.closed_links,
+        ) {
             Ok(path) => Ok(ExecutionPlan {
                 task_id: req.task_id,
                 robot_id: req.robot_id,
@@ -103,6 +110,8 @@ mod tests {
             robot_id: Uuid::new_v4(),
             origin: origin.into(),
             destination: destination.into(),
+            closed_nodes: Vec::new(),
+            closed_links: Vec::new(),
         }
     }
 
@@ -136,6 +145,39 @@ mod tests {
                 origin: "A".to_owned(),
                 destination: "B".to_owned(),
             }
+        );
+    }
+
+    #[test]
+    fn a_closed_node_or_link_is_planned_around_and_a_closed_end_is_unknown() {
+        // A --- B --- C, and A --- D --- C the long way.
+        let nodes = vec![
+            node("A", 0.0, 0.0),
+            node("B", 1.0, 0.0),
+            node("C", 2.0, 0.0),
+            node("D", 1.0, 5.0),
+        ];
+        let links = vec![
+            link("L1", "A", "B"),
+            link("L2", "B", "C"),
+            link("L3", "A", "D"),
+            link("L4", "D", "C"),
+        ];
+        let mut router = AstarRouter::new(RouteGraph::from_nodes_and_links(nodes, &links));
+
+        let mut req = request("A", "C");
+        req.closed_nodes = vec!["B".into()];
+        assert_eq!(router.plan(&req).unwrap().waypoints, ["A", "D", "C"]);
+
+        let mut req = request("A", "C");
+        req.closed_links = vec!["L2".into()];
+        assert_eq!(router.plan(&req).unwrap().waypoints, ["A", "D", "C"]);
+
+        let mut req = request("A", "C");
+        req.closed_nodes = vec!["C".into()];
+        assert_eq!(
+            router.plan(&req).unwrap_err(),
+            PlanError::UnknownNode("C".into())
         );
     }
 

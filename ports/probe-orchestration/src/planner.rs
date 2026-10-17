@@ -15,6 +15,15 @@ pub struct PlanRequest {
     pub origin: String,
     /// Goal node identifier.
     pub destination: String,
+    /// Nodes switched off right now, by id: the route neither passes nor ends
+    /// on them. A planner keeps the graph it was built on, which does not
+    /// change when the site switches something off, so the caller names what
+    /// is off with every request.
+    #[serde(default)]
+    pub closed_nodes: Vec<String>,
+    /// Links switched off right now, by id: the route does not take them.
+    #[serde(default)]
+    pub closed_links: Vec<String>,
 }
 
 /// A planned route: an ordered list of node identifiers.
@@ -75,6 +84,8 @@ mod tests {
             robot_id: Uuid::new_v4(),
             origin: origin.into(),
             destination: destination.into(),
+            closed_nodes: Vec::new(),
+            closed_links: Vec::new(),
         }
     }
 
