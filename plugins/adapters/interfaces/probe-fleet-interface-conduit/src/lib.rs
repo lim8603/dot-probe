@@ -232,6 +232,7 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
         attempt: task.attempt,
         route: task.route.clone(),
         layout: task.layout.as_ref().map(layout_to_pb),
+        stay_docked: task.stay_docked,
     }
 }
 
@@ -2634,6 +2635,16 @@ mod tracer {
             }
         };
         assert_eq!(recovered, task_id, "the executing task survived the hop");
+    }
+
+    /// A task that tells the robot to stay docked says so on the wire, and one
+    /// that does not leaves the robot to undock as its protocol says.
+    #[test]
+    fn staying_docked_rides_the_dispatch() {
+        let mut task = TaskSpec::new(Uuid::new_v4(), "charge");
+        assert!(!to_pb_dispatch(&task).stay_docked);
+        task.stay_docked = true;
+        assert!(to_pb_dispatch(&task).stay_docked);
     }
 
     /// The dispatch carries the full mission fidelity a flat VDA5050 Order drops

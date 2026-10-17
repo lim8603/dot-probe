@@ -424,6 +424,11 @@ pub struct TaskSpec {
     /// on refuses the dispatch (ADR-087).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<crate::handover::LayoutRef>,
+    /// The robot stays on the contact node once the work at the port ends: the
+    /// protocol's closing signals run and its undock drive does not. The robot
+    /// leaves by the back link with its next move. See ADR-095.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stay_docked: bool,
 }
 
 impl TaskSpec {
@@ -443,6 +448,7 @@ impl TaskSpec {
             attempt: 0,
             route: Vec::new(),
             layout: None,
+            stay_docked: false,
         }
     }
 

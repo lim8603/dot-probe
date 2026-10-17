@@ -71,6 +71,10 @@ message DispatchRequest {
   // its layout lacks and a route that names no layout. Absent = a fleet that
   // names none.
   LayoutRef layout = 11;
+  // Stay on the contact node once the work at the port ends: the protocol's
+  // closing signals run, its undock drive does not, and the robot leaves by the
+  // back link with its next move (ADR-095). False = undock as the protocol says.
+  bool stay_docked = 12;
 }
 
 // A layout bundle by name: the map it draws and the SHA-256 (hex) of its bytes

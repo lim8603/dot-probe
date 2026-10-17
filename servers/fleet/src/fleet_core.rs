@@ -6581,16 +6581,23 @@ impl FleetCore {
     /// PIO it carries the port's step, bound to the port, and the robot runs the
     /// charger's protocol from the entry node, driving the entry link the layout
     /// the spec names draws. See ADR-094.
+    /// A charger the robot works over its own PIO ends with the robot driving
+    /// out unless the site keeps charged robots on their chargers: then the robot
+    /// stays on the contact once the protocol's signals are down. See ADR-095.
     fn charge_task_spec(&self, assignment: &ChargeAssignment) -> TaskSpec {
         let mut spec = TaskSpec::new(assignment.charge_task, "charge");
         spec.layout = self.layout_ref();
         match &assignment.step {
-            Some(step) => spec
-                .with_target(TaskBinding::Port {
-                    equipment_id: Some(step.equipment_id.clone()),
-                    port: step.port.clone(),
-                })
-                .with_equipment(step.clone()),
+            Some(step) => {
+                let mut spec = spec
+                    .with_target(TaskBinding::Port {
+                        equipment_id: Some(step.equipment_id.clone()),
+                        port: step.port.clone(),
+                    })
+                    .with_equipment(step.clone());
+                spec.stay_docked = self.site.charge_done == ChargeDone::Stay;
+                spec
+            }
             None => spec,
         }
     }
@@ -11735,6 +11742,24 @@ mod tests {
         assert_eq!(nav_step, charge.equipment);
         core.confirm_dispatch(charge.task_id, robot);
         charge
+    }
+
+    /// A site that keeps charged robots on their chargers tells the robot at a
+    /// charger it works over its own PIO to stay on the contact when the charge
+    /// ends; the default sends it out as the protocol says. See ADR-095.
+    #[test]
+    fn a_direct_charge_stays_docked_only_where_the_site_keeps_robots_on_chargers() {
+        let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+        let charge = charging_at_direct_charger(&mut core, Uuid::new_v4());
+        assert!(!charge.stay_docked);
+
+        let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+        core.set_site_policy(SitePolicy {
+            charge_done: ChargeDone::Stay,
+            ..SitePolicy::default()
+        });
+        let charge = charging_at_direct_charger(&mut core, Uuid::new_v4());
+        assert!(charge.stay_docked);
     }
 
     /// At a charger the robot works over its own PIO, the robot drives to the

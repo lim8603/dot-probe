@@ -237,6 +237,7 @@ impl Task {
             // The dispatch path adds the route and the layout it planned on.
             route: Vec::new(),
             layout: None,
+            stay_docked: false,
         }
     }
 
