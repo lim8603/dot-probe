@@ -1440,8 +1440,20 @@ fn ruled(waypoint: &Waypoint) -> Waypoint {
 /// Whether `at` lies past the entry node of `dock`, toward its contact node, by
 /// more than the entry node's arrival radius: farther in than a drive to the entry
 /// node ends, where only a docking leaves a robot.
+///
+/// The entry node's radius counts only short of the contact node's: one drawn to
+/// reach it must not let a robot standing docked start work as if it stood outside.
+/// A dock whose two radii overlap leaves the entry node itself, the promotion gate
+/// refusing such a dock.
 fn inside(dock: &Dock, at: Pose) -> bool {
-    let reach = dock.out.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
+    let (x, y) = dock.entry;
+    let length = (dock.into.x - x).hypot(dock.into.y - y);
+    let contact = dock.into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
+    let reach = dock
+        .out
+        .arrival_m
+        .unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M)
+        .min((length - contact).max(0.0));
     along(dock, at).is_some_and(|(ahead, _)| ahead > reach)
 }
 
