@@ -1546,6 +1546,7 @@ mod tests {
             attitude: Attitude::Fixed { heading },
             turn_at_start,
             precise: true,
+            speed_limit: None,
         };
 
         let dock = uuid::Uuid::new_v4();

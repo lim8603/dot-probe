@@ -271,6 +271,7 @@ fn a_link_s_drive_becomes_the_leg_into_its_end() {
             },
             turn_at_start: true,
             precise: true,
+            speed_limit: None,
         }
     );
 }
@@ -285,8 +286,53 @@ fn a_node_that_may_not_be_turned_on_forbids_the_turn_whatever_the_link_allows() 
             attitude: Attitude::Tangent { offset: 0.0 },
             turn_at_start: false,
             precise: true,
+            speed_limit: None,
         }
     );
+}
+
+/// A link's speed limit is its leg's, whatever else the leg holds; a limit that is
+/// not a positive speed limits nothing.
+#[test]
+fn a_link_s_speed_limit_is_its_leg_s() {
+    let limited = |limit: Option<f64>, drive: Option<LinkDrive>| {
+        let mut ab = link("A", "B", drive);
+        ab.speed_limit = limit;
+        let layout = bundle(
+            "f1",
+            vec![node("A", 0.0, 0.0), node("B", 1.0, 0.0)],
+            vec![ab],
+        );
+        let (store, id) = switched_on(&layout);
+        store.path(Some(&id), &ids(&["A", "B"])).unwrap()[1].leg
+    };
+    assert_eq!(
+        limited(Some(0.3), None),
+        Leg {
+            speed_limit: Some(0.3),
+            ..Leg::FREE
+        }
+    );
+    let precise = limited(
+        Some(0.2),
+        Some(LinkDrive {
+            orientation: 0.0,
+            orientation_type: OrientationType::Tangential,
+            rotation_allowed: false,
+            precise: true,
+        }),
+    );
+    assert!(precise.precise);
+    assert_eq!(precise.speed_limit, Some(0.2));
+    for nothing in [
+        None,
+        Some(0.0),
+        Some(-1.0),
+        Some(f64::NAN),
+        Some(f64::INFINITY),
+    ] {
+        assert_eq!(limited(nothing, None).speed_limit, None, "{nothing:?}");
+    }
 }
 
 #[test]
@@ -316,6 +362,7 @@ fn a_link_without_a_drive_is_free_unless_its_start_may_not_be_turned_on() {
             attitude: Attitude::Tangent { offset: 0.0 },
             turn_at_start: false,
             precise: false,
+            speed_limit: None,
         }
     );
 }
@@ -340,6 +387,7 @@ fn a_global_orientation_holds_one_heading_along_the_link() {
             attitude: Attitude::Fixed { heading: 1.0 },
             turn_at_start: false,
             precise: false,
+            speed_limit: None,
         }
     );
 }

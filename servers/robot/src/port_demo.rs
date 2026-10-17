@@ -154,6 +154,7 @@ fn demo_dock(at: Pose, model: &DockingModel) -> Dock {
         attitude: Attitude::Tangent { offset },
         turn_at_start,
         precise: true,
+        speed_limit: None,
     };
     Dock {
         entry: (at.x, at.y),

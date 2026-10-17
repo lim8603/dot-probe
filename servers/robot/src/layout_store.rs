@@ -328,17 +328,21 @@ fn link_between<'a>(bundle: &'a LayoutBundle, from: &str, to: &str) -> Option<&'
 /// turns toward its end, so there it is a forward leg along the link that may not
 /// turn. A start node marked [`node_constraint::NO_ROTATION`] forbids the turn
 /// whatever the link allows.
+///
+/// The link's speed limit is the leg's. The promotion gate lets through positive
+/// limits only; anything else limits nothing.
 fn leg_of(link: &LayoutLink, from: &LayoutNode) -> Leg {
     let may_turn = !from
         .constraints
         .iter()
         .any(|c| c == node_constraint::NO_ROTATION);
-    match &link.drive {
+    let leg = match &link.drive {
         None if may_turn => Leg::FREE,
         None => Leg {
             attitude: Attitude::Tangent { offset: 0.0 },
             turn_at_start: false,
             precise: false,
+            speed_limit: None,
         },
         Some(drive) => Leg {
             attitude: match drive.orientation_type {
@@ -351,7 +355,12 @@ fn leg_of(link: &LayoutLink, from: &LayoutNode) -> Leg {
             },
             turn_at_start: drive.rotation_allowed && may_turn,
             precise: drive.precise,
+            speed_limit: None,
         },
+    };
+    Leg {
+        speed_limit: link.speed_limit.filter(|v| v.is_finite() && *v > 0.0),
+        ..leg
     }
 }
 
