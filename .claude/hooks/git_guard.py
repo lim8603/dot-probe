@@ -44,7 +44,6 @@ def unguarded_check_before_commit(cmd):
     """Return the check that a failing exit would not stop from committing, if any."""
     parts = SEPARATOR.split(REDIRECT.sub(" ", QUOTED.sub("''", cmd)))
     segments, seps = parts[0::2], parts[1::2]
-    pipefail = "pipefail" in cmd
     for i, segment in enumerate(segments):
         if not CHECK.search(segment):
             continue
@@ -54,8 +53,9 @@ def unguarded_check_before_commit(cmd):
                 continue
             if any(s in (";", "\n", "||", "&") for s in between):
                 return segment.strip()
-            # A pipe hides only the exit status of the command right before it.
-            if between[0] == "|" and not pipefail:
+            # A pipe hides the check's exit status. `pipefail` is not trusted: the
+            # word may switch it off, sit in an echo or in the commit message.
+            if between[0] == "|":
                 return segment.strip()
     return None
 
@@ -116,7 +116,7 @@ def main():
         emit(
             "deny",
             f"검사(`{check}`)가 빨강이어도 커밋이 들어가는 연결이다(`;` · 줄바꿈 · `||` · 파이프). "
-            "`&&` 로 잇되 파이프는 빼거나 `set -o pipefail` 을 쓰고, 아니면 결과를 본 뒤 따로 커밋한다.",
+            "`&&` 로 잇되 파이프는 빼고(출력은 파일로 받는다), 아니면 결과를 본 뒤 따로 커밋한다.",
         )
         return
     if COMMIT.search(cmd):
