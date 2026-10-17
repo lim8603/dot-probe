@@ -342,6 +342,24 @@ impl WorldContext {
         }
     }
 
+    /// Whether the site as designed marks the node `place` resolves to, itself
+    /// or a port's contact node, as one no move may end on. A switched-off place
+    /// may come back on, so a waiting mission bound there waits; a mark changes
+    /// only with a new world, so a world swap cancels the mission instead.
+    #[must_use]
+    pub fn forbids_ending_at(&self, place: &str) -> bool {
+        let node = self
+            .design
+            .ports
+            .iter()
+            .find(|p| p.id == place)
+            .map_or(place, |p| p.node_id.as_str());
+        self.design
+            .graph
+            .get_node(node)
+            .is_some_and(|n| !n.ends_moves())
+    }
+
     /// Whether the site as designed has a node, port or zone with this id,
     /// switched on or not: what a world swap asks of a waiting mission's targets.
     #[must_use]
@@ -2783,12 +2801,16 @@ impl FleetCore {
                     .iter()
                     .filter(|t| !t.state().is_terminal())
                     .filter_map(Task::target)
-                    .find(|place| !world.knows_place(place))
+                    .find(|place| !world.knows_place(place) || world.forbids_ending_at(place))
                     .map(|place| (m.id().as_uuid(), place.to_owned()))
             })
             .collect();
         for (mission, place) in lost {
-            tracing::warn!(%mission, %place, "the new world has no such place: mission cancelled");
+            tracing::warn!(
+                %mission,
+                %place,
+                "the new world has no such place to stand on: mission cancelled"
+            );
             self.note_ending(MissionId::from_uuid(mission), EndReason::WorldSwap);
             let _ = self.withdraw_mission(MissionId::from_uuid(mission));
         }
@@ -7035,35 +7057,7 @@ impl FleetCore {
                 None => asked.push((request.robot_id, vec![request.zone_id.clone()])),
             }
         }
-        let decisions = self.traffic.evaluate(&TrafficContext {
-            occupancy,
-            requests,
-        });
-        let mut granted: HashMap<Uuid, Vec<String>> = HashMap::new();
-        for decision in decisions {
-            match decision {
-                TrafficDecision::Grant { robot_id, zone_id } => {
-                    granted.entry(robot_id).or_default().push(zone_id);
-                }
-                TrafficDecision::Deny {
-                    robot_id,
-                    zone_id,
-                    reason,
-                } => {
-                    let envelope = self.envelope();
-                    self.append(ProbeEvent::ZoneEntryDenied {
-                        envelope,
-                        robot_id: robot_id.to_string(),
-                        zone_id,
-                        reason,
-                    });
-                }
-                // `TrafficDecision` is `#[non_exhaustive]` (see ADR-019): a
-                // `Wait`, or a verdict this server does not know, grants
-                // nothing, and the floor below holds the robot.
-                _ => {}
-            }
-        }
+        let granted = self.arbitrate_bundles(&occupancy, &asked);
         // Fail-closed floor: motion needs no grant — only a Pause stops a
         // robot — so a robot goes only when every zone it asked for was
         // granted. A Wait, a Deny, an unknown verdict or no answer at all
@@ -7103,6 +7097,75 @@ impl FleetCore {
             }
         }
         interrupts
+    }
+
+    /// Judges the zones each robot asks for as one bundle, so that no robot
+    /// keeps part of one.
+    ///
+    /// A strategy may reserve a zone it grants for the rest of the tick. A
+    /// robot short of one of its zones does not go, so a zone granted to it
+    /// would sit reserved for nobody and could keep the robot standing in
+    /// that zone from leaving, every tick alike. So robots are taken in
+    /// input order, each judged together with the requests of those taken
+    /// before it: it is taken only when it gets all it asked for and those
+    /// before it keep all theirs, and otherwise its requests are left out.
+    ///
+    /// Returns the zones granted, by robot, to the robots taken.
+    fn arbitrate_bundles(
+        &mut self,
+        occupancy: &[ZoneOccupancy],
+        asked: &[(Uuid, Vec<String>)],
+    ) -> HashMap<Uuid, Vec<String>> {
+        let mut taken: Vec<ZoneRequest> = Vec::new();
+        let mut granted: HashMap<Uuid, Vec<String>> = HashMap::new();
+        for (robot_id, zones) in asked {
+            let mut ctx = TrafficContext {
+                occupancy: occupancy.to_vec(),
+                requests: taken.clone(),
+            };
+            ctx.requests.extend(zones.iter().map(|zone_id| ZoneRequest {
+                robot_id: *robot_id,
+                zone_id: zone_id.clone(),
+            }));
+            let decisions = self.traffic.evaluate(&ctx);
+            let trial = ctx.requests;
+            let mut got: HashMap<Uuid, Vec<String>> = HashMap::new();
+            for decision in decisions {
+                match decision {
+                    TrafficDecision::Grant { robot_id, zone_id } => {
+                        got.entry(robot_id).or_default().push(zone_id);
+                    }
+                    // Only this robot's own: those taken before it were judged in
+                    // their own round.
+                    TrafficDecision::Deny {
+                        robot_id: denied,
+                        zone_id,
+                        reason,
+                    } if denied == *robot_id => {
+                        let envelope = self.envelope();
+                        self.append(ProbeEvent::ZoneEntryDenied {
+                            envelope,
+                            robot_id: denied.to_string(),
+                            zone_id,
+                            reason,
+                        });
+                    }
+                    // `TrafficDecision` is `#[non_exhaustive]` (see ADR-019): a
+                    // `Wait`, or a verdict this server does not know, grants
+                    // nothing, and the floor below holds the robot.
+                    _ => {}
+                }
+            }
+            let all_kept = trial.iter().all(|r| {
+                got.get(&r.robot_id)
+                    .is_some_and(|zones| zones.contains(&r.zone_id))
+            });
+            if all_kept {
+                taken = trial;
+                granted = got;
+            }
+        }
+        granted
     }
 
     /// Resumes the held robots among `robots`, whose routes ask for no zone
@@ -11256,6 +11319,39 @@ mod tests {
             .unwrap()
             .state();
         assert_eq!(state, MissionState::Cancelled);
+    }
+
+    #[test]
+    fn a_waiting_mission_whose_target_the_new_world_marks_no_stop_is_cancelled_at_the_swap() {
+        for mark in [node_constraint::NO_STOP, node_constraint::CHARGING_ONLY] {
+            let mut core = core_with_world();
+            let (mission, _) = nav_mission_to("B");
+            let id = mission.id();
+            core.submit_mission(mission).unwrap();
+            let (waiting, _) = nav_mission_to("M");
+            let kept = waiting.id();
+            core.submit_mission(waiting).unwrap();
+
+            let (graph, zones) = line_world();
+            let mut nodes: Vec<RouteNode> = graph.nodes().cloned().collect();
+            nodes
+                .iter_mut()
+                .filter(|n| n.id == "B")
+                .for_each(|n| n.constraints = vec![mark.into()]);
+            let marked = RouteGraph::from_nodes_and_links(nodes, graph.links());
+            core.reserve_world(parts_of(marked, zones));
+            core.begin_tick(&[]);
+            assert!(!core.world_reserved(), "{mark}");
+            let state = |id| {
+                core.missions()
+                    .iter()
+                    .find(|m| m.id() == id)
+                    .unwrap()
+                    .state()
+            };
+            assert_eq!(state(id), MissionState::Cancelled, "{mark}");
+            assert_ne!(state(kept), MissionState::Cancelled, "{mark}");
+        }
     }
 
     #[test]
@@ -20331,6 +20427,59 @@ mod tests {
             .filter(|name| *name == "ZoneEntryGranted")
             .collect();
         assert_eq!(granted.len(), 2, "one grant recorded per zone");
+    }
+
+    /// A robot held back keeps none of the zones it was granted with the rest:
+    /// left reserved, one would stop the robot standing in the other zone from
+    /// leaving through it, every tick alike.
+    #[test]
+    fn a_robot_held_back_does_not_keep_the_zones_it_was_granted() {
+        let rect = |id: &str, y0: f64, y1: f64| Zone {
+            polygon: Polygon::new(vec![[2.0, y0], [8.0, y0], [8.0, y1], [2.0, y1]]),
+            ..square_zone(id, 0.0, 0.0)
+        };
+        // U = [2, 8] × [-2, 2] and V = [2, 8] × [0, 4] overlap along y ∈ [0, 2].
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![
+                node("A0", 0.0, 1.0),
+                node("X", 4.0, 1.0),
+                node("A2", 6.0, 1.0),
+                node("B0", 4.0, -1.0),
+                node("B2", 4.0, 3.0),
+            ],
+            &[
+                link("A0X", "A0", "X"),
+                link("XA2", "X", "A2"),
+                link("B0X", "B0", "X"),
+                link("XB2", "X", "B2"),
+            ],
+        );
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![rect("U", -2.0, 2.0), rect("V", 0.0, 4.0)]);
+        // A, outside both, enters U and V at once at x = 2; B stands in U and
+        // leaves up through V. A comes first.
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        core.routes
+            .insert(a, vec!["A0".into(), "X".into(), "A2".into()]);
+        core.routes
+            .insert(b, vec!["B0".into(), "X".into(), "B2".into()]);
+        let inputs = [input(a, 0.0, 1.0, false), input(b, 4.0, -1.0, false)];
+        let paused = |verdicts: &[InterruptIntent], robot: Uuid| {
+            verdicts
+                .iter()
+                .any(|v| v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause))
+        };
+
+        let first = core.gate_traffic(&inputs);
+        assert!(paused(&first, a), "U is B's: A waits");
+        assert!(!paused(&first, b), "V is free once A keeps none of it");
+        core.gate_traffic(&inputs);
+        assert!(!core.paused.contains(&b), "and so on every tick");
+        assert!(core.paused.contains(&a));
     }
 
     /// Ticks with `robots` as they stand, taking every dispatch and reporting

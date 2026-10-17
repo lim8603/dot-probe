@@ -140,8 +140,10 @@ pub const SETTINGS_UNDELIVERED_AFTER: Duration = Duration::from_millis(3 * RESEN
 /// Settings a robot does not report holding yet.
 #[derive(Debug)]
 struct Pending {
-    /// The hash of the settings last sent.
-    want: String,
+    /// The hash of the settings last sent; `None` until the first send. The
+    /// empty hash is settings like any other (nothing set), so it cannot stand
+    /// for "nothing sent yet".
+    want: Option<String>,
     /// Since when the robot has reported other settings than the fleet's.
     since: Instant,
     /// When they last went out.
@@ -215,14 +217,14 @@ impl SettingsTracker {
             return SettingsDue::default();
         }
         let pending = self.pending.entry(robot).or_insert_with(|| Pending {
-            want: String::new(),
+            want: None,
             since: now,
             sent_at: now,
         });
-        let send = pending.want != want
+        let send = pending.want.as_deref() != Some(want)
             || now.saturating_duration_since(pending.sent_at) >= self.resend_after;
         if send {
-            want.clone_into(&mut pending.want);
+            pending.want = Some(want.to_owned());
             pending.sent_at = now;
         }
         SettingsDue {
@@ -444,6 +446,22 @@ mod tests {
             "a change while the last is pending goes at once too"
         );
         assert!(!tracker.due(robot, None, "h4", at(9 * RESEND_AFTER_MS)).send);
+    }
+
+    /// Withdrawn settings are the empty hash, and they go out at once like any
+    /// other, also to a robot the fleet had nothing pending for.
+    #[test]
+    fn withdrawn_settings_go_out_at_once() {
+        let robot = Uuid::new_v4();
+        let start = Instant::now();
+        let mut tracker = SettingsTracker::default();
+        assert!(tracker.due(robot, Some("old"), "", start).send);
+        assert!(
+            !tracker
+                .due(robot, Some("old"), "", start + Duration::from_millis(1))
+                .send,
+            "then at the resend pace"
+        );
     }
 
     /// A robot that goes on reporting other settings is undelivered past the
