@@ -419,6 +419,15 @@ catalog! {
     /// stage's clock. It clears as the pause ends; a pause that lasts past its limit
     /// times the stage out with that stage's own alarm. See ADR-085.
     EQUIPMENT_PAUSED = Caution, Payload;
+    /// The start-up brake release test did not run, or did not see the brakes
+    /// release: on a slope, with a payload on, with something in the safety fields,
+    /// where the robot may stand docked, or with what tells any of that unread. That
+    /// the brakes engage again is not yet seen. Work goes on unless the model refuses
+    /// it until tested. It clears once the robot has released its brakes and their
+    /// release switches report them engaged again, as the first drive away and stop
+    /// does; an engage that does not come is `BRAKE_ENGAGE_TIMEOUT`. See ADR-090 and
+    /// ADR-079.
+    BRAKE_REENGAGE_UNCONFIRMED = Warning, Drive;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

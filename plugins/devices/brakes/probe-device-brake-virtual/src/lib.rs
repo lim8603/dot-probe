@@ -6,6 +6,12 @@
 //! the safe state of a brake whose controller restarted. A virtual robot with it runs
 //! the real brake handling: held while standing, driving only once every brake
 //! reports released. See ADR-079.
+//!
+//! Its release switches report each brake once it is there, so the start-up check
+//! reads them as a real bank's. Built [`stuck_released`](VirtualBrakeBank::stuck_released)
+//! it is a bank whose brakes do not hold: released from the start and through every
+//! engage, which it flags as an engage timeout once [`ENGAGE_BUDGET_READS`] reads have
+//! passed. See ADR-090.
 
 use probe_device::brake::{
     BrakeCapability, BrakeCommandError, BrakeId, BrakePort, BrakeProtectionFlags, BrakeSnapshot,
@@ -14,6 +20,10 @@ use probe_device::brake::{
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus,
 };
+
+/// How many reads a brake told to engage may go on reporting released before the
+/// bank flags the engage timeout: a second at its rate.
+pub const ENGAGE_BUDGET_READS: u32 = 20;
 
 /// Behavioural virtual brake bank.
 #[derive(Debug)]
@@ -29,6 +39,10 @@ pub struct VirtualBrakeBank {
     telemetry: BrakeTelemetry,
     epoch: std::time::Instant,
     connected: bool,
+    /// Its brakes do not hold, whatever they are sent.
+    stuck_released: bool,
+    /// Reads since each stuck brake was sent `Engaged`.
+    engaging: Vec<u32>,
 }
 
 impl VirtualBrakeBank {
@@ -44,7 +58,7 @@ impl VirtualBrakeBank {
                 state: BrakeState::Engaged,
                 coil_current_ma: None,
                 coil_temperature_c: None,
-                release_switch_feedback: None,
+                release_switch_feedback: Some(false),
                 power_logic: None,
                 last_transition_result: None,
             })
@@ -53,6 +67,7 @@ impl VirtualBrakeBank {
             id: id.into(),
             desired: vec![None; ids.len()],
             remaining: vec![0; ids.len()],
+            engaging: vec![0; ids.len()],
             ids,
             transition_cycles,
             telemetry: BrakeTelemetry {
@@ -62,6 +77,45 @@ impl VirtualBrakeBank {
             },
             epoch: std::time::Instant::now(),
             connected: false,
+            stuck_released: false,
+        }
+    }
+
+    /// The same bank with brakes that do not hold: released from the start, and an
+    /// engage that leaves them released, flagged once [`ENGAGE_BUDGET_READS`] reads
+    /// have passed.
+    #[must_use]
+    pub fn stuck_released(mut self) -> Self {
+        self.stuck_released = true;
+        self.release_all();
+        self
+    }
+
+    /// Every brake released, as one that does not hold reports itself.
+    fn release_all(&mut self) {
+        for snapshot in &mut self.telemetry.snapshots {
+            snapshot.state = BrakeState::Released;
+            snapshot.release_switch_feedback = Some(true);
+        }
+    }
+
+    /// A stuck bank's read: counts the reads each brake has been told to engage, and
+    /// flags the engage timeout past the budget.
+    fn read_stuck(&mut self) {
+        for i in 0..self.ids.len() {
+            if self.desired[i] == Some(RequestableBrakeState::Engaged) {
+                self.engaging[i] = self.engaging[i].saturating_add(1);
+            } else {
+                self.engaging[i] = 0;
+            }
+        }
+        if self
+            .engaging
+            .iter()
+            .any(|&reads| reads > ENGAGE_BUDGET_READS)
+        {
+            self.telemetry.protection_flags =
+                self.telemetry.protection_flags | BrakeProtectionFlags::ENGAGE_TIMEOUT;
         }
     }
 
@@ -106,6 +160,11 @@ impl DeviceDriver for VirtualBrakeBank {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        if self.stuck_released {
+            self.read_stuck();
+            self.stamp();
+            return Ok(());
+        }
         for i in 0..self.ids.len() {
             if self.remaining[i] == 0 {
                 continue;
@@ -114,9 +173,7 @@ impl DeviceDriver for VirtualBrakeBank {
             if self.remaining[i] == 0
                 && let Some(desired) = self.desired[i]
             {
-                let snapshot = &mut self.telemetry.snapshots[i];
-                snapshot.state = desired.as_state();
-                snapshot.last_transition_result = Some(TransitionResult::Completed);
+                arrive(&mut self.telemetry.snapshots[i], desired);
             }
         }
         self.stamp();
@@ -132,14 +189,16 @@ impl DeviceDriver for VirtualBrakeBank {
             let Some(desired) = self.desired[i] else {
                 continue;
             };
+            if self.stuck_released {
+                continue;
+            }
             let snapshot = &mut self.telemetry.snapshots[i];
             let moving_there = self.remaining[i] > 0;
             if snapshot.state == desired.as_state() || moving_there {
                 continue;
             }
             if self.transition_cycles == 0 {
-                snapshot.state = desired.as_state();
-                snapshot.last_transition_result = Some(TransitionResult::Completed);
+                arrive(snapshot, desired);
             } else {
                 snapshot.state = BrakeState::Transitioning;
                 snapshot.last_transition_result = Some(TransitionResult::Pending);
@@ -168,9 +227,15 @@ impl Connectable for VirtualBrakeBank {
         for i in 0..self.ids.len() {
             self.desired[i] = None;
             self.remaining[i] = 0;
+            self.engaging[i] = 0;
             let snapshot = &mut self.telemetry.snapshots[i];
             snapshot.state = BrakeState::Engaged;
+            snapshot.release_switch_feedback = Some(false);
             snapshot.last_transition_result = None;
+        }
+        self.telemetry.protection_flags = BrakeProtectionFlags::empty();
+        if self.stuck_released {
+            self.release_all();
         }
         Ok(())
     }
@@ -178,7 +243,7 @@ impl Connectable for VirtualBrakeBank {
 
 impl BrakePort for VirtualBrakeBank {
     fn capabilities(&self) -> BrakeCapability {
-        BrakeCapability::empty()
+        BrakeCapability::RELEASE_SWITCH_FEEDBACK
     }
     fn supported_ids(&self) -> &[BrakeId] {
         &self.ids
@@ -202,6 +267,13 @@ impl BrakePort for VirtualBrakeBank {
     fn desired_state(&self, id: BrakeId) -> Option<RequestableBrakeState> {
         self.position(id).ok().and_then(|i| self.desired[i])
     }
+}
+
+/// A brake that has moved to `desired`, its release switch reporting so.
+fn arrive(snapshot: &mut BrakeSnapshot, desired: RequestableBrakeState) {
+    snapshot.state = desired.as_state();
+    snapshot.release_switch_feedback = Some(snapshot.state == BrakeState::Released);
+    snapshot.last_transition_result = Some(TransitionResult::Completed);
 }
 
 #[cfg(test)]
@@ -305,5 +377,68 @@ mod tests {
                 .is_err()
         );
         assert_eq!(b.desired_state(BrakeId::Parking), None);
+    }
+
+    fn switches(b: &VirtualBrakeBank) -> Vec<Option<bool>> {
+        b.latest_telemetry()
+            .unwrap()
+            .snapshots
+            .iter()
+            .map(|s| s.release_switch_feedback)
+            .collect()
+    }
+
+    #[test]
+    fn its_release_switches_report_each_brake_once_it_is_there() {
+        let mut b = connected_bank(1);
+        assert_eq!(switches(&b), [Some(false); 2], "engaged from the start");
+        send(&mut b, RequestableBrakeState::Released);
+        b.write().unwrap();
+        assert_eq!(
+            switches(&b),
+            [Some(false); 2],
+            "still engaged while it moves"
+        );
+        b.read().unwrap();
+        assert_eq!(switches(&b), [Some(true); 2]);
+        send(&mut b, RequestableBrakeState::Engaged);
+        b.write().unwrap();
+        b.read().unwrap();
+        assert_eq!(switches(&b), [Some(false); 2]);
+        b.latest_telemetry()
+            .unwrap()
+            .validate_for_capabilities(b.capabilities(), b.supported_ids())
+            .unwrap();
+    }
+
+    #[test]
+    fn a_stuck_bank_stays_released_and_flags_the_engage_timeout_past_its_budget() {
+        let mut b = connected_bank(1).stuck_released();
+        assert_eq!(states(&b), [BrakeState::Released; 2]);
+        assert_eq!(switches(&b), [Some(true); 2]);
+        send(&mut b, RequestableBrakeState::Engaged);
+        let flagged = |b: &VirtualBrakeBank| {
+            b.latest_telemetry()
+                .unwrap()
+                .protection_flags
+                .contains(BrakeProtectionFlags::ENGAGE_TIMEOUT)
+        };
+        for _ in 0..ENGAGE_BUDGET_READS {
+            b.write().unwrap();
+            b.read().unwrap();
+        }
+        assert!(!flagged(&b), "within its budget");
+        assert_eq!(states(&b), [BrakeState::Released; 2]);
+        b.write().unwrap();
+        b.read().unwrap();
+        assert!(flagged(&b));
+
+        b.reset().unwrap();
+        assert!(!flagged(&b), "a reset controller starts clean");
+        assert_eq!(
+            states(&b),
+            [BrakeState::Released; 2],
+            "and still does not hold"
+        );
     }
 }

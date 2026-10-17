@@ -12,8 +12,9 @@ control_interval_ms = 20
 # its first-answer time) run on every start whatever it says. A step this build
 # cannot carry out is refused at start-up.
 [self_test]
-brake = "none"                 # none | feedback | holding_torque
-brake_release_test = false     # release and engage again; needs an IMU fitted
+brake = "feedback"             # none | feedback | holding_torque; the release switches report it held
+brake_release_test = false     # release and engage again; needs an IMU fitted and brake = "feedback"
+# level_limit_deg = 2.0        # how far from level it may run, with brake_release_test = true
 main_contactor = "none"        # plc | open_request | none
 localization_motion = "none"   # none | rotate_in_place
 # block_work_until_tested = false
@@ -40,12 +41,14 @@ type = "virtual_operating_switch"
 position = "automatic"
 
 # The brake bank: one motor-integrated brake per drive wheel, each taking a few device
-# cycles to engage or release.
+# cycles to engage or release, with release switches. stuck_released = true makes a bank
+# that does not hold, and the start faults on it.
 [[devices]]
 id = "brake"
 type = "virtual_brake"
 brakes = 2
 transition_cycles = 2
+# stuck_released = false
 
 # The contactor bank of a powered robot and the PLC behind its main contactor: main
 # closed, precharge and charge open. A full stop asks the PLC to cut the main contactor;

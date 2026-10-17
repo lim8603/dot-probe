@@ -149,6 +149,19 @@ pub struct SafetyInputs {
     brake_fault: std::sync::atomic::AtomicU8,
     /// A brake device is attached.
     brake_fitted: std::sync::atomic::AtomicBool,
+    /// The brake attached reports its release switches.
+    brake_switches_fitted: std::sync::atomic::AtomicBool,
+    /// Start-up waits for the release switches to report the brake held.
+    brake_hold_checked: std::sync::atomic::AtomicBool,
+    /// Every brake last reported engaged, by its state and its release switch.
+    brake_held: std::sync::atomic::AtomicBool,
+    /// The start-up brake release test asks for the brakes released.
+    brake_test_release: std::sync::atomic::AtomicBool,
+    /// What the start-up brake release test runs on, when the model runs it.
+    release_test: std::sync::OnceLock<ReleaseTestPlan>,
+    /// How far from level the IMU last read the robot, in mrad, [`u32::MAX`] when
+    /// it cannot tell.
+    imu_tilt_mrad: std::sync::atomic::AtomicU32,
     /// A contactor bank is attached, which reports whether the main contactor is
     /// closed.
     contactor_fitted: std::sync::atomic::AtomicBool,
@@ -597,6 +610,12 @@ impl SafetyInputs {
                 cut_clears: std::sync::atomic::AtomicU64::new(0),
                 brake_fault: std::sync::atomic::AtomicU8::new(BrakeFault::None.encode()),
                 brake_fitted: std::sync::atomic::AtomicBool::new(false),
+                brake_switches_fitted: std::sync::atomic::AtomicBool::new(false),
+                brake_hold_checked: std::sync::atomic::AtomicBool::new(false),
+                brake_held: std::sync::atomic::AtomicBool::new(false),
+                brake_test_release: std::sync::atomic::AtomicBool::new(false),
+                release_test: std::sync::OnceLock::new(),
+                imu_tilt_mrad: std::sync::atomic::AtomicU32::new(u32::MAX),
                 contactor_fitted: std::sync::atomic::AtomicBool::new(false),
                 assembled: std::sync::atomic::AtomicBool::new(false),
                 boot: std::sync::atomic::AtomicU16::new(encode_boot(BootVerdict::Pending, 0)),
@@ -891,6 +910,82 @@ impl SafetyInputs {
         !self
             .brake_fitted
             .swap(true, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// Records whether the brake attached reports its release switches.
+    pub(crate) fn note_brake_switches(&self, fitted: bool) {
+        self.brake_switches_fitted
+            .store(fitted, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether a brake that reports its release switches is attached.
+    pub(crate) fn brake_switches_fitted(&self) -> bool {
+        self.brake_fitted.load(std::sync::atomic::Ordering::Acquire)
+            && self
+                .brake_switches_fitted
+                .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Has start-up wait for the brake's release switches to report it held.
+    pub(crate) fn check_brake_hold(&self) {
+        self.brake_hold_checked
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Records whether every brake last reported engaged by its release switch.
+    pub(crate) fn store_brake_held(&self, held: bool) {
+        self.brake_held
+            .store(held, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether start-up waits for the brake's release switches to report it held.
+    pub(crate) fn brake_hold_is_checked(&self) -> bool {
+        self.brake_hold_checked
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Whether every brake last reported engaged by its release switch.
+    fn brake_held(&self) -> bool {
+        self.brake_held.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// The start-up brake release test asks for the brakes released (`true`) or
+    /// held. Safety's hold still wins.
+    fn ask_brake_test_release(&self, release: bool) {
+        self.brake_test_release
+            .store(release, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the start-up brake release test asks for the brakes released.
+    pub(crate) fn brake_test_release_asked(&self) -> bool {
+        self.brake_test_release
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Has start-up run the brake release test on `plan`; `false` when it already
+    /// does.
+    pub(crate) fn plan_release_test(&self, plan: ReleaseTestPlan) -> bool {
+        self.release_test.set(plan).is_ok()
+    }
+
+    /// Records how far from level the IMU reads the robot, in rad; `None` when it
+    /// cannot tell.
+    pub(crate) fn store_imu_tilt(&self, tilt_rad: Option<f64>) {
+        // Saturating: a tilt is at most pi, a few thousand mrad.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let mrad = tilt_rad.map_or(u32::MAX, |rad| {
+            (rad * 1000.0).round().clamp(0.0, 4.0e3) as u32
+        });
+        self.imu_tilt_mrad
+            .store(mrad, std::sync::atomic::Ordering::Release);
+    }
+
+    /// How far from level the IMU last read the robot, in rad.
+    pub(crate) fn imu_tilt(&self) -> Option<f64> {
+        let mrad = self
+            .imu_tilt_mrad
+            .load(std::sync::atomic::Ordering::Acquire);
+        (mrad != u32::MAX).then(|| f64::from(mrad) / 1000.0)
     }
 
     /// Marks a system panel as attached; `false` when one already is.
@@ -1357,6 +1452,275 @@ impl SafetyInputs {
     }
 }
 
+/// The safety loop's memory of the brake's start-up check, for a model that asks
+/// for it: start-up waits until the release switches have reported every brake
+/// held, and fails for good, until restarted, on an engage timeout reported first.
+/// The timeout's own alarm, `BRAKE_ENGAGE_TIMEOUT`, is the brake fault's. See
+/// ADR-090.
+#[derive(Debug, Default)]
+struct BrakeHoldCheck {
+    held: bool,
+    failed: bool,
+}
+
+impl BrakeHoldCheck {
+    /// The start-up verdict once the brake's hold is judged too.
+    fn judge(&mut self, devices: BootVerdict, inputs: &SafetyInputs) -> BootVerdict {
+        if !inputs
+            .brake_hold_checked
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return devices;
+        }
+        if !self.held && !self.failed {
+            self.held = inputs.brake_held.load(std::sync::atomic::Ordering::Acquire);
+            self.failed = !self.held && inputs.brake_fault() == BrakeFault::EngageTimeout;
+        }
+        match devices {
+            _ if self.failed => BootVerdict::Failed,
+            BootVerdict::Passed if !self.held => BootVerdict::Pending,
+            verdict => verdict,
+        }
+    }
+}
+
+/// What the start-up brake release test runs on. See
+/// [`RobotProcess::test_brake_release_at_start`](crate::RobotProcess::test_brake_release_at_start).
+#[derive(Debug, Clone)]
+pub(crate) struct ReleaseTestPlan {
+    /// How far from level the robot may stand, in rad.
+    pub level_limit_rad: f64,
+    /// The load sensor that tells the robot carries nothing; `None` when it has none,
+    /// and the test cannot tell.
+    pub load: Option<crate::attachment_runtime::SharedSnapshot>,
+    /// The robot may stand docked as this start finds it.
+    pub docked: bool,
+}
+
+/// How long each move of the brake release test may take, in ms: the release, and
+/// the engage after it.
+const RELEASE_TEST_STEP_MS: u64 = 5_000;
+/// How long the brake release test waits, once the checks that move nothing have
+/// passed, for what it is judged on to be read and met: the IMU's first reading and
+/// the safety fields' set confirmed come within a few device cycles, a person
+/// passing through the fields or a stop raised at start-up go again. Past it the
+/// test does not run.
+const RELEASE_TEST_READ_MS: u64 = 5_000;
+
+/// Where the start-up brake release test stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReleaseStep {
+    /// For the checks that move nothing to pass, and then, since `read_since`, for
+    /// the conditions to be read.
+    Waiting {
+        read_since: Option<u64>,
+    },
+    /// The brakes asked released, since then.
+    Releasing {
+        since: u64,
+    },
+    /// The brakes asked held again, since then; `released` says they were seen
+    /// released first.
+    Engaging {
+        since: u64,
+        released: bool,
+    },
+    Done(ReleaseOutcome),
+}
+
+/// How the start-up brake release test ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReleaseOutcome {
+    /// Released and engaged again, by the release switches.
+    Passed,
+    /// Not run or not seen released: `BRAKE_REENGAGE_UNCONFIRMED` stands until the
+    /// robot is seen to release its brakes and engage them again.
+    Unconfirmed { released_since: bool },
+    /// Told to engage again and did not: start-up fails until restarted.
+    Failed,
+}
+
+/// The start-up brake release test, once the checks that move nothing have passed:
+/// with the robot not where it may stand docked, nothing in its safety fields and
+/// their set confirmed, no payload by its load sensor, level within the model's
+/// limit by its IMU and no stop demanded, the brakes are released and, once their
+/// switches say so, engaged again. A condition not yet read or met is waited for up
+/// to [`RELEASE_TEST_READ_MS`]; one that lasts, the robot docked or no load sensor,
+/// ends the test before it moves at once. A
+/// move that does not end in [`RELEASE_TEST_STEP_MS`] or a condition that breaks on
+/// the way ends the release at once. Start-up waits for it; an engage that does not come fails start-up with
+/// `BRAKE_ENGAGE_TIMEOUT` until restarted. A test that cannot run, or did not see
+/// the release, leaves `BRAKE_REENGAGE_UNCONFIRMED` standing until a later release
+/// and engage are seen. See ADR-090 and ADR-079.
+#[derive(Debug)]
+struct ReleaseTest {
+    step: ReleaseStep,
+}
+
+impl Default for ReleaseTest {
+    fn default() -> Self {
+        Self {
+            step: ReleaseStep::Waiting { read_since: None },
+        }
+    }
+}
+
+impl ReleaseTest {
+    /// The start-up verdict once the release test is judged too, raising what the
+    /// test leaves standing into `raw`.
+    fn judge(
+        &mut self,
+        before: BootVerdict,
+        inputs: &SafetyInputs,
+        fields: ProtectiveFieldStatus,
+        now_ms: u64,
+        raw: &mut ActiveAlarms,
+    ) -> BootVerdict {
+        let Some(plan) = inputs.release_test.get() else {
+            return before;
+        };
+        let readiness = if before == BootVerdict::Passed {
+            readiness(plan, inputs, fields)
+        } else {
+            Readiness::No("the checks that move nothing have not passed")
+        };
+        match (self.step, readiness) {
+            (ReleaseStep::Waiting { .. }, _) if before != BootVerdict::Passed => return before,
+            (ReleaseStep::Waiting { .. }, Readiness::Go) => {
+                inputs.ask_brake_test_release(true);
+                self.step = ReleaseStep::Releasing { since: now_ms };
+                return BootVerdict::Pending;
+            }
+            (ReleaseStep::Waiting { read_since }, Readiness::NotYet(_))
+                if now_ms.saturating_sub(read_since.unwrap_or(now_ms)) <= RELEASE_TEST_READ_MS =>
+            {
+                self.step = ReleaseStep::Waiting {
+                    read_since: read_since.or(Some(now_ms)),
+                };
+                return BootVerdict::Pending;
+            }
+            (ReleaseStep::Waiting { .. }, Readiness::No(why) | Readiness::NotYet(why)) => {
+                log_release_test("not run", why);
+                self.step = ReleaseStep::Done(ReleaseOutcome::Unconfirmed {
+                    released_since: false,
+                });
+            }
+            (ReleaseStep::Releasing { since }, readiness) => {
+                let released = inputs.brake_report() == Some(true);
+                let late = now_ms.saturating_sub(since) > RELEASE_TEST_STEP_MS;
+                let cut = match readiness {
+                    _ if released => None,
+                    Readiness::No(why) | Readiness::NotYet(why) => Some(why),
+                    Readiness::Go if late => Some("the brakes were not seen released in time"),
+                    Readiness::Go => None,
+                };
+                if let Some(why) = cut {
+                    log_release_test("cut short", why);
+                }
+                if released || cut.is_some() {
+                    inputs.ask_brake_test_release(false);
+                    self.step = ReleaseStep::Engaging {
+                        since: now_ms,
+                        released,
+                    };
+                }
+                return BootVerdict::Pending;
+            }
+            (ReleaseStep::Engaging { since, released }, _) => {
+                if inputs.brake_held() {
+                    if released {
+                        log_release_test("passed", "the brakes released and engaged again");
+                    }
+                    self.step = ReleaseStep::Done(if released {
+                        ReleaseOutcome::Passed
+                    } else {
+                        ReleaseOutcome::Unconfirmed {
+                            released_since: false,
+                        }
+                    });
+                } else if inputs.brake_fault() == BrakeFault::EngageTimeout
+                    || now_ms.saturating_sub(since) > RELEASE_TEST_STEP_MS
+                {
+                    log_release_test("failed", "the brakes did not engage again");
+                    self.step = ReleaseStep::Done(ReleaseOutcome::Failed);
+                } else {
+                    return BootVerdict::Pending;
+                }
+            }
+            (ReleaseStep::Done(_), _) => {}
+        }
+        match &mut self.step {
+            ReleaseStep::Done(ReleaseOutcome::Failed) => {
+                raw.raise(codes::BRAKE_ENGAGE_TIMEOUT);
+                BootVerdict::Failed
+            }
+            ReleaseStep::Done(ReleaseOutcome::Unconfirmed { released_since }) => {
+                *released_since |= inputs.brake_report() == Some(true);
+                if *released_since && inputs.brake_held() {
+                    self.step = ReleaseStep::Done(ReleaseOutcome::Passed);
+                } else {
+                    raw.raise(codes::BRAKE_REENGAGE_UNCONFIRMED);
+                }
+                before
+            }
+            _ => before,
+        }
+    }
+}
+
+/// Logs, once, how the brake release test ended and why, for the person who looks.
+fn log_release_test(ended: &str, why: &str) {
+    // Permitted: once per start.
+    permit_alloc(|| {
+        if ended == "failed" {
+            tracing::error!("SafetyThread: brake release test {ended}: {why}");
+        } else {
+            tracing::info!("SafetyThread: brake release test {ended}: {why}");
+        }
+    });
+}
+
+/// Whether the brakes may be released for the brake release test now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Readiness {
+    Go,
+    /// A condition is not read or not met yet, the one named: it may come.
+    NotYet(&'static str),
+    /// A condition that lasts is not met, the one named: the robot may stand
+    /// docked, or no load sensor can tell it carries nothing.
+    No(&'static str),
+}
+
+/// Whether the brakes may be released for the brake release test now.
+fn readiness(
+    plan: &ReleaseTestPlan,
+    inputs: &SafetyInputs,
+    fields: ProtectiveFieldStatus,
+) -> Readiness {
+    let tilt = inputs.imu_tilt();
+    let intruded =
+        fields.estop || fields.hw_protective || fields.sw_protective || fields.warnings != 0;
+    if plan.docked {
+        Readiness::No("the robot may stand docked")
+    } else if plan.load.is_none() {
+        Readiness::No("no load sensor tells the robot carries nothing")
+    } else if plan.load.as_ref().is_some_and(|load| load.get().loaded) {
+        Readiness::NotYet("the robot carries a payload")
+    } else if !inputs.run_permitted() {
+        Readiness::NotYet("a stop is demanded")
+    } else if intruded {
+        Readiness::NotYet("something is in the safety fields")
+    } else if tilt.is_some_and(|tilt| tilt > plan.level_limit_rad) {
+        Readiness::NotYet("the robot stands off level")
+    } else if tilt.is_none() {
+        Readiness::NotYet("the IMU has not read the robot level")
+    } else if fields.active_set.is_none() {
+        Readiness::NotYet("the safety fields' set is not confirmed")
+    } else {
+        Readiness::Go
+    }
+}
+
 /// The safety loop's memory of each watched device: the last heartbeat it saw and
 /// when, when its first-answer time started, and whether it ran past it.
 struct DeviceWatch {
@@ -1365,6 +1729,8 @@ struct DeviceWatch {
     /// Never cleared: only a new process checks the device again. Raising it again
     /// every cycle keeps the fault standing through a reset.
     no_answer: [bool; MAX_WATCHED_DEVICES],
+    brake_hold: BrakeHoldCheck,
+    release_test: ReleaseTest,
 }
 
 impl DeviceWatch {
@@ -1373,19 +1739,22 @@ impl DeviceWatch {
             seen: [(u64::MAX, 0); MAX_WATCHED_DEVICES],
             power_up: [None; MAX_WATCHED_DEVICES],
             no_answer: [false; MAX_WATCHED_DEVICES],
+            brake_hold: BrakeHoldCheck::default(),
+            release_test: ReleaseTest::default(),
         }
     }
 
     /// Raises the code of every watched device whose heartbeat has not moved for its
     /// stale time since it first answered, and [`codes::DEVICE_NO_ANSWER_AT_BOOT`]
     /// for one that never answered in its first-answer time; returns the start-up
-    /// verdict on them with how many it looked at. `main_closed` says the main
-    /// contactor is reported closed.
+    /// verdict on them, on the brake's hold ([`BrakeHoldCheck`]) and on the brake
+    /// release test ([`ReleaseTest`]), with how many devices it looked at.
+    /// `main_closed` says the main contactor is reported closed.
     fn check(
         &mut self,
         inputs: &SafetyInputs,
         now_ms: u64,
-        main_closed: bool,
+        (main_closed, fields): (bool, ProtectiveFieldStatus),
         raw: &mut ActiveAlarms,
     ) -> (BootVerdict, usize) {
         // Assembled first: a contactor is fitted before the assembly closes, so once
@@ -1437,7 +1806,11 @@ impl DeviceWatch {
                 verdict = BootVerdict::Failed;
             }
         }
-        (verdict, covered)
+        let held = self.brake_hold.judge(verdict, inputs);
+        (
+            self.release_test.judge(held, inputs, fields, now_ms, raw),
+            covered,
+        )
     }
 }
 
@@ -1793,8 +2166,8 @@ fn safety_loop(
             }
 
             // A silent device's last values are not the device's: its code pauses.
-            let (boot, covered) =
-                devices.check(inputs, now_ms, contactor.main_conducting(), &mut raw);
+            let main_closed = contactor.main_conducting();
+            let (boot, covered) = devices.check(inputs, now_ms, (main_closed, fields), &mut raw);
             inputs.record_boot(boot, covered);
             inputs.raise_transfer_fault(&mut raw);
             inputs.raise_equipment_paused(&mut raw);
@@ -1898,7 +2271,12 @@ mod tests {
         main_closed: bool,
     ) -> (BootVerdict, ActiveAlarms) {
         let mut raw = ActiveAlarms::NONE;
-        let (verdict, _) = watch.check(inputs, now_ms, main_closed, &mut raw);
+        let (verdict, _) = watch.check(
+            inputs,
+            now_ms,
+            (main_closed, ProtectiveFieldStatus::UNKNOWN),
+            &mut raw,
+        );
         (verdict, raw)
     }
 
@@ -2018,7 +2396,12 @@ mod tests {
         let (inputs, _feeds) = SafetyInputs::new(1.0);
         let mut watch = DeviceWatch::new();
         let mut raw = ActiveAlarms::NONE;
-        let (verdict, covered) = watch.check(&inputs, 0, false, &mut raw);
+        let (verdict, covered) = watch.check(
+            &inputs,
+            0,
+            (false, ProtectiveFieldStatus::UNKNOWN),
+            &mut raw,
+        );
         assert_eq!((verdict, covered), (BootVerdict::Passed, 0));
         // Registered between the check and its publication.
         assert!(inputs.watch_device(indicator()));
@@ -2074,6 +2457,307 @@ mod tests {
             codes::ROBOT_DATA_STORE_FAILED.spec().grade,
             probe_robot::AlarmGrade::Warning
         );
+    }
+
+    /// Start-up waits for the release switches to report the brake held, when the
+    /// model asks for it; an engage timeout reported first fails it until restarted,
+    /// and one after the hold was seen is the brake fault's own business.
+    #[test]
+    fn start_up_waits_for_the_brake_held_and_fails_on_an_engage_timeout_first() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let mut check = BrakeHoldCheck::default();
+        assert_eq!(
+            check.judge(BootVerdict::Passed, &inputs),
+            BootVerdict::Passed,
+            "a model that does not ask"
+        );
+        inputs.check_brake_hold();
+        assert_eq!(
+            check.judge(BootVerdict::Passed, &inputs),
+            BootVerdict::Pending
+        );
+        assert_eq!(
+            check.judge(BootVerdict::Failed, &inputs),
+            BootVerdict::Failed,
+            "a device that never answered fails it as before"
+        );
+        inputs.store_brake_held(true);
+        assert_eq!(
+            check.judge(BootVerdict::Pending, &inputs),
+            BootVerdict::Pending
+        );
+        assert_eq!(
+            check.judge(BootVerdict::Passed, &inputs),
+            BootVerdict::Passed
+        );
+        inputs.store_brake_held(false);
+        inputs.store_brake_fault(BrakeFault::EngageTimeout);
+        for _ in 0..3 {
+            assert_eq!(
+                check.judge(BootVerdict::Passed, &inputs),
+                BootVerdict::Passed,
+                "once held, later faults are the brake's own alarms"
+            );
+        }
+
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let mut check = BrakeHoldCheck::default();
+        inputs.check_brake_hold();
+        inputs.store_brake_fault(BrakeFault::EngageTimeout);
+        assert_eq!(
+            check.judge(BootVerdict::Passed, &inputs),
+            BootVerdict::Failed
+        );
+        inputs.store_brake_fault(BrakeFault::None);
+        inputs.store_brake_held(true);
+        for _ in 0..3 {
+            assert_eq!(
+                check.judge(BootVerdict::Passed, &inputs),
+                BootVerdict::Failed,
+                "until the process restarts"
+            );
+        }
+    }
+
+    /// A robot ready for the brake release test as `adjust` leaves it: level, nothing
+    /// on its load sensor, its safety fields clear with their set confirmed, no stop
+    /// demanded, not docked, its brakes reported engaged by their switches, as the
+    /// checks that move nothing have just seen. Returns its field frame.
+    fn release_scene(
+        adjust: impl FnOnce(&SafetyInputs, &mut ReleaseTestPlan, &mut ProtectiveFieldStatus),
+    ) -> (SafetyInputs, ProtectiveFieldStatus) {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        inputs.fit_brake();
+        inputs.store_brake_held(true);
+        inputs.store_imu_tilt(Some(0.0));
+        inputs.decide_full_stop(false, inputs.estop_clears());
+        let mut plan = ReleaseTestPlan {
+            level_limit_rad: 2.0_f64.to_radians(),
+            load: Some(crate::attachment_runtime::SharedSnapshot::default()),
+            docked: false,
+        };
+        let mut fields = ProtectiveFieldStatus {
+            active_set: Some(0),
+            ..ProtectiveFieldStatus::UNKNOWN
+        };
+        adjust(&inputs, &mut plan, &mut fields);
+        assert!(inputs.plan_release_test(plan));
+        (inputs, fields)
+    }
+
+    /// The brakes report released, by their state and their switches.
+    fn release(inputs: &SafetyInputs) {
+        inputs.store_brakes_released(true);
+        inputs.store_brake_held(false);
+    }
+
+    fn raised(raw: &ActiveAlarms) -> [bool; 2] {
+        [
+            raw.contains(codes::BRAKE_REENGAGE_UNCONFIRMED),
+            raw.contains(codes::BRAKE_ENGAGE_TIMEOUT),
+        ]
+    }
+
+    /// Once the checks that move nothing pass, the test releases the brakes, and
+    /// once their switches report them released, engages them again; start-up waits
+    /// for it and passes once the switches report them engaged.
+    #[test]
+    fn the_brake_release_test_releases_the_brakes_and_engages_them_again() {
+        let (inputs, fields) = release_scene(|_, _, _| {});
+        let mut test = ReleaseTest::default();
+        let mut judge = |verdict, now| {
+            let mut raw = ActiveAlarms::NONE;
+            (
+                test.judge(verdict, &inputs, fields, now, &mut raw),
+                raised(&raw),
+            )
+        };
+        assert_eq!(judge(BootVerdict::Pending, 0).0, BootVerdict::Pending);
+        assert!(
+            !inputs.brake_test_release_asked(),
+            "not before the checks that move nothing"
+        );
+        assert_eq!(judge(BootVerdict::Passed, 10).0, BootVerdict::Pending);
+        assert!(inputs.brake_test_release_asked());
+        release(&inputs);
+        assert_eq!(judge(BootVerdict::Passed, 20).0, BootVerdict::Pending);
+        assert!(
+            !inputs.brake_test_release_asked(),
+            "held again once seen released"
+        );
+        inputs.store_brakes_released(false);
+        assert_eq!(
+            judge(BootVerdict::Passed, 30).0,
+            BootVerdict::Pending,
+            "until the switches say so"
+        );
+        inputs.store_brake_held(true);
+        for now in [40, 50] {
+            assert_eq!(
+                judge(BootVerdict::Passed, now),
+                (BootVerdict::Passed, [false, false])
+            );
+        }
+    }
+
+    /// A test that cannot run leaves the brakes held and the warning standing, and
+    /// start-up goes on: at once for a condition that lasts, past the wait for one
+    /// that may come. The warning clears once the robot is seen to release
+    /// its brakes and engage them again.
+    #[test]
+    fn a_brake_release_test_that_cannot_run_is_unconfirmed_until_a_release_and_engage_are_seen() {
+        type Adjust = fn(&SafetyInputs, &mut ReleaseTestPlan, &mut ProtectiveFieldStatus);
+        let cases: [(&str, bool, Adjust); 8] = [
+            ("tilted", true, |i, _, _| {
+                i.store_imu_tilt(Some(3.0_f64.to_radians()));
+            }),
+            ("tilt unread", true, |i, _, _| i.store_imu_tilt(None)),
+            ("loaded", true, |_, p, _| {
+                if let Some(load) = &p.load {
+                    load.set(crate::teleop_interlock::AttachmentSnapshot {
+                        loaded: true,
+                        ..crate::teleop_interlock::AttachmentSnapshot::default()
+                    });
+                }
+            }),
+            ("no load sensor", false, |_, p, _| p.load = None),
+            ("docked", false, |_, p, _| p.docked = true),
+            ("something in a warning field", true, |_, _, f| {
+                f.warnings = 1;
+            }),
+            ("the field set unconfirmed", true, |_, _, f| {
+                f.active_set = None;
+            }),
+            ("a stop demanded", true, |i, _, _| {
+                i.decide_full_stop(true, i.estop_clears());
+            }),
+        ];
+        for (case, waited, adjust) in cases {
+            let (inputs, fields) = release_scene(adjust);
+            let mut test = ReleaseTest::default();
+            let mut judge = |now| {
+                let mut raw = ActiveAlarms::NONE;
+                (
+                    test.judge(BootVerdict::Passed, &inputs, fields, now, &mut raw),
+                    raised(&raw),
+                )
+            };
+            let start = if waited {
+                assert_eq!(judge(0), (BootVerdict::Pending, [false, false]), "{case}");
+                assert_eq!(
+                    judge(RELEASE_TEST_READ_MS),
+                    (BootVerdict::Pending, [false, false]),
+                    "{case}: waited for"
+                );
+                RELEASE_TEST_READ_MS + 1
+            } else {
+                0
+            };
+            assert_eq!(judge(start), (BootVerdict::Passed, [true, false]), "{case}");
+            assert!(!inputs.brake_test_release_asked(), "{case}: never released");
+            release(&inputs);
+            assert_eq!(
+                judge(start + 10).1,
+                [true, false],
+                "{case}: released, not yet engaged"
+            );
+            inputs.store_brakes_released(false);
+            inputs.store_brake_held(true);
+            assert_eq!(judge(start + 20).1, [false, false], "{case}: engaged again");
+            assert_eq!(judge(start + 30).1, [false, false], "{case}");
+        }
+    }
+
+    /// A condition read late, within the wait, still lets the test run.
+    #[test]
+    fn a_condition_read_within_the_wait_lets_the_test_run() {
+        let (inputs, fields) = release_scene(|i, _, _| i.store_imu_tilt(None));
+        let mut test = ReleaseTest::default();
+        let mut raw = ActiveAlarms::NONE;
+        test.judge(BootVerdict::Passed, &inputs, fields, 0, &mut raw);
+        inputs.store_imu_tilt(Some(0.0));
+        assert_eq!(
+            test.judge(BootVerdict::Passed, &inputs, fields, 100, &mut raw),
+            BootVerdict::Pending
+        );
+        assert!(inputs.brake_test_release_asked());
+    }
+
+    /// Brakes told to engage again that do not, by their switches in time or by the
+    /// engage timeout reported, fail start-up with `BRAKE_ENGAGE_TIMEOUT` for good.
+    #[test]
+    fn brakes_that_do_not_engage_again_fail_start_up() {
+        for reported in [false, true] {
+            let (inputs, fields) = release_scene(|_, _, _| {});
+            let mut test = ReleaseTest::default();
+            let mut judge = |now| {
+                let mut raw = ActiveAlarms::NONE;
+                (
+                    test.judge(BootVerdict::Passed, &inputs, fields, now, &mut raw),
+                    raised(&raw),
+                )
+            };
+            judge(0);
+            release(&inputs);
+            judge(10);
+            assert_eq!(
+                judge(10 + RELEASE_TEST_STEP_MS).0,
+                BootVerdict::Pending,
+                "within its time"
+            );
+            let late = if reported {
+                inputs.store_brake_fault(BrakeFault::EngageTimeout);
+                20 + RELEASE_TEST_STEP_MS
+            } else {
+                11 + RELEASE_TEST_STEP_MS
+            };
+            assert_eq!(
+                judge(late),
+                (BootVerdict::Failed, [false, true]),
+                "reported {reported}"
+            );
+            inputs.store_brake_held(true);
+            assert_eq!(
+                judge(late + 10),
+                (BootVerdict::Failed, [false, true]),
+                "until restarted"
+            );
+        }
+    }
+
+    /// Brakes not seen released in time, or a condition that breaks on the way, are
+    /// engaged again at once; the test then counts as not run.
+    #[test]
+    fn a_release_not_seen_or_cut_short_is_engaged_again_and_unconfirmed() {
+        for cut_short in [false, true] {
+            let (inputs, mut fields) = release_scene(|_, _, _| {});
+            let mut test = ReleaseTest::default();
+            let mut raw = ActiveAlarms::NONE;
+            test.judge(BootVerdict::Passed, &inputs, fields, 0, &mut raw);
+            assert!(inputs.brake_test_release_asked());
+            inputs.store_brake_held(false);
+            let now = if cut_short {
+                fields.sw_protective = true;
+                10
+            } else {
+                1 + RELEASE_TEST_STEP_MS
+            };
+            assert_eq!(
+                test.judge(BootVerdict::Passed, &inputs, fields, now, &mut raw),
+                BootVerdict::Pending
+            );
+            assert!(
+                !inputs.brake_test_release_asked(),
+                "held again, cut short {cut_short}"
+            );
+            inputs.store_brake_held(true);
+            let mut raw = ActiveAlarms::NONE;
+            assert_eq!(
+                test.judge(BootVerdict::Passed, &inputs, fields, now + 10, &mut raw),
+                BootVerdict::Passed
+            );
+            assert_eq!(raised(&raw), [true, false], "cut short {cut_short}");
+        }
     }
 
     #[test]

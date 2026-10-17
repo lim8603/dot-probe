@@ -118,12 +118,14 @@ pub(crate) fn cycle<B: BrakePort + ?Sized>(
         .filter(|_| !brake.supported_ids().is_empty())
         .map(all_released);
     inputs.store_brake_fault(telemetry.map_or(BrakeFault::None, fault_of));
+    inputs.store_brake_held(telemetry.is_some_and(held_by_switches));
     // A bank with no brakes declares there is nothing to hold, and sends no telemetry.
     inputs.store_brakes_released(
         brake.supported_ids().is_empty() || telemetry.is_some_and(all_released),
     );
-    let release =
-        inputs.brake_release_wanted() && inputs.run_permitted() && !shutdown.is_triggered();
+    let release = (inputs.brake_release_wanted() || inputs.brake_test_release_asked())
+        && inputs.run_permitted()
+        && !shutdown.is_triggered();
     command_all(
         brake,
         if release {
@@ -181,6 +183,16 @@ fn command_all<B: BrakePort + ?Sized>(brake: &mut B, state: RequestableBrakeStat
     }
 }
 
+/// Whether every brake in the frame reports engaged, by its state and by its release
+/// switch: the hold a start-up check can trust. A frame of no brakes holds nothing.
+fn held_by_switches(telemetry: &BrakeTelemetry) -> bool {
+    !telemetry.snapshots.is_empty()
+        && telemetry.snapshots.iter().all(|s| {
+            s.state == probe_device::brake::BrakeState::Engaged
+                && s.release_switch_feedback == Some(false)
+        })
+}
+
 /// Whether every brake in the frame reports released.
 fn all_released(telemetry: &BrakeTelemetry) -> bool {
     telemetry.snapshots.iter().all(|s| s.state.is_free())
@@ -231,6 +243,32 @@ mod tests {
         let inputs = inputs();
         cycle(&mut stub, &inputs, &ShutdownSignal::new());
         inputs.brake_fault()
+    }
+
+    /// A frame holds by its switches only when every brake is engaged and its release
+    /// switch says so.
+    #[test]
+    fn only_engaged_brakes_whose_switches_say_so_hold() {
+        use probe_device::brake::BrakeCapability;
+        let frame = |state: BrakeState, switch: Option<bool>| {
+            let mut frame =
+                StubBrake::idle_frame(BrakeCapability::RELEASE_SWITCH_FEEDBACK, &ids(), 0);
+            for snapshot in &mut frame.snapshots {
+                snapshot.state = state;
+                snapshot.release_switch_feedback = switch;
+            }
+            frame
+        };
+        assert!(held_by_switches(&frame(BrakeState::Engaged, Some(false))));
+        assert!(!held_by_switches(&frame(BrakeState::Engaged, Some(true))));
+        assert!(!held_by_switches(&frame(BrakeState::Engaged, None)));
+        assert!(!held_by_switches(&frame(BrakeState::Released, Some(false))));
+        let mut one_off = frame(BrakeState::Engaged, Some(false));
+        one_off.snapshots[1].release_switch_feedback = Some(true);
+        assert!(!held_by_switches(&one_off), "every brake");
+        let mut none = frame(BrakeState::Engaged, Some(false));
+        none.snapshots.clear();
+        assert!(!held_by_switches(&none), "no brake holds nothing");
     }
 
     // ── engage_demanded ───────────────────────────────────────────────
