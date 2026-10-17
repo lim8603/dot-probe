@@ -1220,6 +1220,23 @@ impl DockingModel {
             .heading_of(dock.entry, &into)
             .map_err(|_| CANNOT_DRIVE_ENTRY)?
             .unwrap_or(inward);
+        // A robot that travels along its heading closes on a fixed-heading link's
+        // line by steering across it inside the dock, and whether it settles before
+        // the end rests on its gains and speed: such a link must run along its
+        // heading as closely as a tangent rule must.
+        let tight = LegTuning {
+            depart_rad: probe_robot::path_follower::OFFSET_EPS,
+            ..self.tuning
+        };
+        let along_its_heading = |from: (f64, f64), leg: &Waypoint| match leg.leg.attitude {
+            Attitude::Fixed { heading } => {
+                tight.holds_heading(self.kinematics, from, (leg.x, leg.y), heading)
+            }
+            Attitude::Free | Attitude::Tangent { .. } => true,
+        };
+        if !along_its_heading(dock.entry, &into) || !along_its_heading((into.x, into.y), &out) {
+            return Err(CANNOT_DRIVE_ENTRY);
+        }
         follower
             .check(&[into, out], x, y, heading)
             .map_err(|_| CANNOT_DRIVE_ENTRY)?;

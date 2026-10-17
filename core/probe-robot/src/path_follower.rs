@@ -199,10 +199,11 @@ impl Line {
 
 /// Legs shorter than this have no direction (m).
 const MIN_LEG_M: f64 = 1e-6;
-/// How close a tangent offset must be to 0 or π for a differential robot (rad).
-/// The fleet's dock guard judges with the same value, so it sends a robot only to
-/// docks the robot will drive: change both together.
-const OFFSET_EPS: f64 = 1e-3;
+/// How close a tangent offset must be to 0 or π for a differential robot (rad),
+/// and so how closely a dock link it drives with a fixed heading must run along
+/// that heading. The fleet's dock guard judges with the same value, so it sends a
+/// robot only to docks the robot will drive: change both together.
+pub const OFFSET_EPS: f64 = 1e-3;
 /// The least speed the steering toward a line is scaled by, for a model whose
 /// creep speed is zero (m/s).
 const MIN_PACE_MPS: f64 = 0.01;

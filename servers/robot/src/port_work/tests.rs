@@ -1046,6 +1046,42 @@ fn a_robot_standing_inside_the_dock_is_refused_before_it_moves() {
     );
 }
 
+/// A differential robot drives a fixed-heading dock link only along its heading:
+/// drawn a couple of degrees off, the robot would steer across the line inside the
+/// dock and may miss the contact node. An omnidirectional robot slides along it.
+#[test]
+fn a_fixed_heading_dock_link_takes_a_differential_robot_only_along_its_heading() {
+    let fixed = |heading: f64, turn_at_start: bool| Leg {
+        attitude: Attitude::Fixed { heading },
+        turn_at_start,
+        precise: true,
+    };
+    let drawn_at = |heading: f64| Dock {
+        into: Waypoint::new(DOCK.0, 0.0).with_leg(fixed(heading, true)),
+        out: Waypoint::new(CONTACT.x, CONTACT.y).with_leg(fixed(heading, false)),
+        ..drawn_dock()
+    };
+    let differential = DockingModel::default();
+    let off = 2.4_f64.to_radians();
+
+    assert_eq!(differential.judge(&drawn_at(0.0)), Ok(0.0));
+    assert_eq!(
+        differential.judge(&drawn_at(0.0005)),
+        Ok(0.0005),
+        "within a milliradian"
+    );
+    assert_eq!(
+        differential.judge(&drawn_at(off)),
+        Err(CANNOT_DRIVE_ENTRY),
+        "off by as little as it can miss at"
+    );
+    let omni = DockingModel {
+        kinematics: probe_robot::types::KinematicsModel::Mecanum,
+        ..DockingModel::default()
+    };
+    assert_eq!(omni.judge(&drawn_at(off)), Ok(off));
+}
+
 #[test]
 fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
     use std::f64::consts::{FRAC_PI_2, PI};
