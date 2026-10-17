@@ -630,7 +630,7 @@ probe/v3/fleet-b/HD-AMR-0051/connection
 
 **node 핵심 필드:** `nodeId`, `sequenceId`, `released` (base/horizon 구분), `nodePosition` (x, y, theta, mapId), `actions[]`
 
-**edge 핵심 필드:** `edgeId`, `sequenceId`, `released`, `maxSpeed`, `orientation`, `trajectory` (NURBS), `corridor`, `actions[]`
+**edge 핵심 필드:** `edgeId`, `sequenceId`, `released`, `maximumSpeed`(3.0 이름 · 2.x 는 `maxSpeed`), `orientation`, `trajectory` (NURBS), `corridor`, `actions[]`
 
 **base/horizon 구분:**
 - `released: true` = base — 로봇이 즉시 실행할 수 있는 확정 구간

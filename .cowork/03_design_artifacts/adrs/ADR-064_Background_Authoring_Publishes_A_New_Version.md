@@ -23,7 +23,7 @@
 - 디자인 1차 수정 회신(#187, 마스터 요청 ⑦): *"레이아웃 에디터에 상응하는 배경 저작 화면이 필요하다. 지금은 임포트뿐이라
   발행 전에 배경을 고칠 자리가 없다."* 현장에서 도면은 늘 조금씩 틀린다 — 벽 하나가 빠졌거나, 원점이 랙 모서리가 아니거나,
   도면 축이 현장 축과 몇 도 돌아가 있다. 지금은 그때마다 CAD 로 돌아가 다시 임포트해야 한다.
-- 이미 있는 것: 서버 전량 파싱(`cad::parse` → `DxfDocument{layers, segments}`) · 레이어 시맨틱 5종(`LayerSemantic`) · CRS 변환
+- 이미 있는 것: 서버 전량 파싱(`cad::parse` → `DxfDocument{layers, segments}`) · 레이어 시맨틱 3종(`LayerSemantic` = `Structure` · `Drawing` · `Excluded` — #319 정정: 「5종」으로 적혀 있었다) · CRS 변환
   (`CrsParams{unit_scale, origin_x, origin_y, y_axis_down}::apply`) · 벡터 타일 렌더(`tiles::render_pyramid(PlacedSegment[])`) ·
   래스터 타일 렌더(`render_raster_pyramid`) · 비동기 발행 잡(`map_version_jobs`). **회전은 없다.**
 - #187 에서 솔루션이 배경 **버전을 핀**하게 됐다(0045, ADR-020 §4 이행). 그래서 배경을 고쳐도 기존 솔루션은 움직이지 않는다 —

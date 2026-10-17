@@ -220,13 +220,13 @@ Probe가 사용하는 세계의 단일 진실(SSOT). CAD → IR 변환 후 이 �
 | Entity | `Zone` | id, polygon, tags (ZoneTaxonomy 6종), rules_ref, work_instruction_ref |
 | Entity | `Equipment` | id, type, pose, properties (JSON) — 충전기/도어/엘리베이터 등 |
 | Entity | `Anchor` | id, pose, workspace — 고정 로봇/설비 기준점 |
-| Entity | `RouteNode` | id, position, constraints |
-| Entity | `RouteLink` | id, from, to, direction, speed_limit, cost |
+| Entity | `RouteNode` | id, label, position, constraints(`charging-only` · `no-stop` · `no-rotation` · `dock`), service_point, arrival_radius, enabled — 제약의 뜻 = `probe-world` `node_constraint` (충전 전용 = 출발 · 목적지로만 · 정지 금지 = 지나가기만 · TASK-227 S3) |
+| Entity | `RouteLink` | id, from, to, speed_limit, cost, drive(자세 · 회전 허용 · 정밀 — ADR-094), enabled — **한 방향**(양방향 = 링크 둘 · ADR-072) · `speed_limit` 은 꾸러미로 로봇 구간까지 간다(ADR-094 D5) |
 | Value Object | `WorldPackManifest` | manifest.json 메타데이터 |
 | Value Object | `WorldPackHash` | SHA-256 기반 재현성 해시 |
 | Value Object | `Polygon` | 2D 폴리곤 좌표 배열 |
 | Value Object | `Pose` | x, y, theta (+ optional z/floor) |
-| Value Object | `ZoneTaxonomy` | `work`(작업 영역) / `route`(통행 영역) / `restricted`(금지 영역) / `charge`(충전 영역) / `wait`(대기 영역) / `safety`(안전 영역) — **운영 용도 축** (#099 Master 결정으로 개정) |
+| Value Object | `ZoneTaxonomy` | `work`(작업 영역) / `route`(통행 영역) / `restricted`(제한 영역 — 그 안이 출발 · 목적지인 이동만 지나감) / `charge`(충전 영역) / `wait`(대기 영역) / `safety`(안전 영역 — 통과 금지 · 목적지로도 안 씀 · TASK-227 S4) — **운영 용도 축** (#099 Master 결정으로 개정) |
 
 **불변식 (Invariants):**
 
