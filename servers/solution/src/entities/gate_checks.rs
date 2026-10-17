@@ -262,6 +262,9 @@ pub(crate) struct Layout<'a> {
     pub no_stand: HashSet<&'a str>,
     /// Polygons of enabled `wait` zones.
     pub wait_zones: Vec<Vec<[f64; 2]>>,
+    /// Polygons of enabled `restricted` and `safety` zones: routes keep out of
+    /// them and no robot is left waiting inside.
+    pub keep_out_zones: Vec<Vec<[f64; 2]>>,
     /// The whole overlay, switched-off items included: the fleet reads a step's
     /// target against every node and port it was given, then asks whether the
     /// one it names is on.
@@ -346,17 +349,25 @@ impl<'a> Layout<'a> {
             .filter(|n| n.get("service_point").and_then(Value::as_bool) == Some(true))
             .filter_map(|n| n.get("id").and_then(Value::as_str))
             .collect();
-        let wait_zones = items(obj, "zones")
-            .iter()
-            .filter(|z| is_enabled(z))
-            .filter(|z| z.get("taxonomy").and_then(Value::as_str) == Some("wait"))
-            .filter_map(|z| z.get("polygon").and_then(Value::as_array))
-            .map(|ring| {
-                ring.iter()
-                    .filter_map(|p| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?]))
-                    .collect()
-            })
-            .collect();
+        let rings = |taxonomies: &[&str]| -> Vec<Vec<[f64; 2]>> {
+            items(obj, "zones")
+                .iter()
+                .filter(|z| is_enabled(z))
+                .filter(|z| {
+                    z.get("taxonomy")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| taxonomies.contains(&t))
+                })
+                .filter_map(|z| z.get("polygon").and_then(Value::as_array))
+                .map(|ring| {
+                    ring.iter()
+                        .filter_map(|p| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?]))
+                        .collect()
+                })
+                .collect()
+        };
+        let wait_zones = rings(&["wait"]);
+        let keep_out_zones = rings(&["restricted", "safety"]);
         let mut layout = Self {
             nodes,
             links,
@@ -366,6 +377,7 @@ impl<'a> Layout<'a> {
             no_rotation,
             no_stand,
             wait_zones,
+            keep_out_zones,
             design: obj,
         };
         let drawn: HashSet<&str> = layout
@@ -558,13 +570,16 @@ fn payload_handling_covered(
 ///
 /// Wait-capable nodes are enabled nodes flagged `service_point`, plus enabled
 /// nodes inside an enabled `wait` zone, leaving out the nodes the fleet never
-/// sends an idle robot to: a dock's contact node, a no-stop node and one kept
-/// for charging. Advisory: a site may park on chargers or work nodes on purpose.
+/// sends an idle robot to: a dock's contact node, a no-stop node, one kept for
+/// charging and one inside an enabled `restricted` or `safety` zone. Advisory: a site may park on chargers or work nodes on purpose.
 fn wait_nodes_enough(layout: &Layout<'_>, robots: usize) -> CheckResult {
     let capable = layout
         .nodes
         .iter()
         .filter(|(id, _)| !layout.docks.contains(*id) && !layout.no_stand.contains(*id))
+        .filter(|(_, pos)| {
+            !pos.is_some_and(|p| layout.keep_out_zones.iter().any(|ring| inside(p, ring)))
+        })
         .filter(|(id, pos)| {
             layout.service_points.contains(id)
                 || pos.is_some_and(|p| layout.wait_zones.iter().any(|ring| inside(p, ring)))
@@ -1934,6 +1949,29 @@ mod tests {
         overlay["zones"][0]["enabled"] = json!(false);
         let c = run(&roster(2), Some(&overlay));
         assert_eq!(status(&c, cat::WAIT_NODES_ENOUGH), CheckStatus::Failed);
+    }
+
+    #[test]
+    fn a_wait_node_inside_a_zone_routes_keep_out_of_does_not_count() {
+        for taxonomy in ["restricted", "safety"] {
+            let mut overlay = square();
+            overlay["nodes"][2]["service_point"] = json!(true);
+            overlay["zones"] = json!([{ "id": "k", "taxonomy": taxonomy,
+                "polygon": [[0.9, 0.9], [1.1, 0.9], [1.1, 1.1], [0.9, 1.1]] }]);
+            let c = run(&roster(2), Some(&overlay));
+            assert_eq!(
+                status(&c, cat::WAIT_NODES_ENOUGH),
+                CheckStatus::Failed,
+                "{taxonomy}"
+            );
+            overlay["zones"][0]["enabled"] = json!(false);
+            let c = run(&roster(2), Some(&overlay));
+            assert_eq!(
+                status(&c, cat::WAIT_NODES_ENOUGH),
+                CheckStatus::Passed,
+                "{taxonomy} switched off"
+            );
+        }
     }
 
     #[test]

@@ -39,8 +39,8 @@ use probe_orchestration::{
     ZoneRequest,
 };
 use probe_world::{
-    BundleRef, Equipment, LayoutBundle, PinnedProtocol, Port, ProtocolExecutor, RouteGraph,
-    RouteNode, Zone, ZoneTaxonomy, node_constraint,
+    BundleRef, Equipment, LayoutBundle, PathResult, PinnedProtocol, Port, ProtocolExecutor,
+    RouteGraph, RouteNode, WorldError, Zone, ZoneTaxonomy, node_constraint,
 };
 
 use crate::overrides::{OverrideKind, Overrides};
@@ -127,6 +127,65 @@ pub struct WorldContext {
     /// so every plan request names these.
     closed_nodes: Vec<String>,
     closed_links: Vec<String>,
+    /// Derived: the zones in force no route crosses, with the nodes and links
+    /// of the graph above they cover.
+    keep_outs: Vec<KeepOut>,
+}
+
+/// A zone in force that routes keep out of, and what of the usable graph it
+/// covers: the nodes inside it and the links that enter it.
+///
+/// A `safety` zone keeps every route out and no move ends in it. A `restricted`
+/// zone admits only the work it holds: a move that starts or ends inside it may
+/// cross it, no other. A robot already standing in either may leave it.
+#[derive(Debug, Clone)]
+struct KeepOut {
+    safety: bool,
+    nodes: HashSet<String>,
+    links: Vec<String>,
+}
+
+impl KeepOut {
+    /// The zones of `zones` routes keep out of, as they cover `graph`.
+    fn of(graph: &RouteGraph, zones: &[Zone]) -> Vec<Self> {
+        zones
+            .iter()
+            .filter_map(|zone| {
+                let safety = zone.tags.contains(&ZoneTaxonomy::Safety);
+                if !safety && !zone.tags.contains(&ZoneTaxonomy::Restricted) {
+                    return None;
+                }
+                let nodes = graph
+                    .nodes()
+                    .filter(|n| zone.polygon.contains_point(n.position.x, n.position.y))
+                    .map(|n| n.id.clone())
+                    .collect();
+                let links = graph
+                    .links()
+                    .iter()
+                    .filter(|l| {
+                        let (Some(from), Some(to)) =
+                            (graph.get_node(&l.from), graph.get_node(&l.to))
+                        else {
+                            return false;
+                        };
+                        zone.polygon
+                            .entry_along(
+                                [from.position.x, from.position.y],
+                                [to.position.x, to.position.y],
+                            )
+                            .is_some()
+                    })
+                    .map(|l| l.id.clone())
+                    .collect();
+                Some(Self {
+                    safety,
+                    nodes,
+                    links,
+                })
+            })
+            .collect()
+    }
 }
 
 /// A port has the robot run a protocol the world carries no body for.
@@ -278,7 +337,7 @@ impl WorldContext {
         let link_on =
             |l: &probe_world::RouteLink| overrides.effective(OverrideKind::Link, &l.id, l.enabled);
         let graph = design.graph.retain_enabled(&node_on, &link_on);
-        let zones = design
+        let zones: Vec<Zone> = design
             .zones
             .iter()
             .filter(|z| overrides.effective(OverrideKind::Zone, &z.id, z.enabled))
@@ -312,6 +371,7 @@ impl WorldContext {
             .collect();
         closed_links.sort();
         closed_links.dedup();
+        let keep_outs = KeepOut::of(&graph, &zones);
         Self {
             design,
             overrides,
@@ -320,11 +380,75 @@ impl WorldContext {
             ports,
             closed_nodes,
             closed_links,
+            keep_outs,
         }
     }
 
+    /// The nodes and links a route from `origin` to `destination` may not use,
+    /// by id and sorted: those switched off, and those of every zone it keeps
+    /// out of — a `safety` zone unless the route starts in it, a `restricted`
+    /// one unless it starts or ends in it.
+    fn closed_for(&self, origin: &str, destination: &str) -> (Vec<String>, Vec<String>) {
+        let mut nodes = self.closed_nodes.clone();
+        let mut links = self.closed_links.clone();
+        for keep in &self.keep_outs {
+            let open =
+                keep.nodes.contains(origin) || (!keep.safety && keep.nodes.contains(destination));
+            if !open {
+                nodes.extend(keep.nodes.iter().cloned());
+                links.extend(keep.links.iter().cloned());
+            }
+        }
+        nodes.sort();
+        nodes.dedup();
+        links.sort();
+        links.dedup();
+        (nodes, links)
+    }
+
+    /// The route from `origin` to `destination` on the usable graph, keeping
+    /// out of the zones it may not cross, as a dispatch is planned.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    pub fn route(&self, origin: &str, destination: &str) -> Result<PathResult, WorldError> {
+        let (nodes, links) = self.closed_for(origin, destination);
+        self.graph
+            .shortest_path_avoiding(origin, destination, &nodes, &links)
+    }
+
+    /// The service point nearest `from` by route, where a robot may sit out a
+    /// software update: one a move may end on, outside any dock and any zone
+    /// routes keep out of, since the robot stays there for the whole update.
+    /// Ties break on node id, so every run picks the same.
+    #[must_use]
+    pub fn nearest_service_point(&self, from: &str) -> Option<&str> {
+        self.graph
+            .nodes()
+            .filter(|n| n.service_point && n.ends_moves())
+            .filter(|n| !n.has_constraint(node_constraint::DOCK) && !self.kept_out(&n.id, false))
+            .filter_map(|n| {
+                let cost = if n.id == from {
+                    0.0
+                } else {
+                    self.route(from, &n.id).ok()?.total_cost
+                };
+                Some((cost, n.id.as_str()))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)))
+            .map(|(_, id)| id)
+    }
+
+    /// Whether `node` stands inside a zone in force routes keep out of; with
+    /// `safety`, inside a `safety` zone only.
+    fn kept_out(&self, node: &str, safety: bool) -> bool {
+        self.keep_outs
+            .iter()
+            .any(|keep| (keep.safety || !safety) && keep.nodes.contains(node))
+    }
+
     /// A request to plan `task_id` for `robot_id` from `origin` to `destination`
-    /// on this world as it is now, naming what is switched off.
+    /// on this world as it is now, naming what it may not use.
     fn plan_request(
         &self,
         task_id: Uuid,
@@ -332,13 +456,14 @@ impl WorldContext {
         origin: String,
         destination: String,
     ) -> PlanRequest {
+        let (closed_nodes, closed_links) = self.closed_for(&origin, &destination);
         PlanRequest {
             task_id,
             robot_id,
             origin,
             destination,
-            closed_nodes: self.closed_nodes.clone(),
-            closed_links: self.closed_links.clone(),
+            closed_nodes,
+            closed_links,
         }
     }
 
@@ -387,14 +512,16 @@ impl WorldContext {
 
     /// The nodes a robot with no work waits on: switched-on service points and
     /// nodes inside a wait zone in force, as the promotion gate counts them, but
-    /// never a dock's contact node nor a node a move may not end on. By id, so a
-    /// choice among them is the same on every run. See ADR-095.
+    /// never a dock's contact node, a node a move may not end on, nor one inside
+    /// a zone routes keep out of. By id, so a choice among them is the same on
+    /// every run. See ADR-095.
     #[must_use]
     pub fn wait_nodes(&self) -> Vec<&RouteNode> {
         let mut nodes: Vec<&RouteNode> = self
             .graph
             .nodes()
             .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
+            .filter(|n| !self.kept_out(&n.id, false))
             .filter(|n| {
                 n.service_point
                     || self.zones.iter().any(|z| {
@@ -563,13 +690,14 @@ impl WorldContext {
     /// The route node a robot stands on for `place`, if it can stand there now: a
     /// node that is on, or the contact node of a usable port, where a move may
     /// end. `None` for anything else — a zone, a typo, a place switched off, a
-    /// node robots only pass or one kept for charging.
+    /// node robots only pass, one kept for charging or one inside a `safety`
+    /// zone in force.
     #[must_use]
     pub fn place_node<'a>(&'a self, place: &'a str) -> Option<&'a str> {
         let node = self.ports.node_of(place);
         self.graph
             .get_node(node)
-            .filter(|n| n.ends_moves())
+            .filter(|n| n.ends_moves() && !self.kept_out(node, true))
             .map(|_| node)
     }
 
@@ -3543,7 +3671,6 @@ impl FleetCore {
                     .nearest_node_id(input.position.0, input.position.1)
                     .ok_or(RejectionReason::NoServicePoint)?;
                 let park = world
-                    .graph
                     .nearest_service_point(from)
                     .ok_or(RejectionReason::NoServicePoint)?
                     .to_owned();
@@ -3730,7 +3857,7 @@ impl FleetCore {
             .collect::<Option<Vec<_>>>()
             .ok_or(RejectionReason::DestinationUnavailable)?;
         for leg in nodes.windows(2) {
-            if leg[0] != leg[1] && world.graph.shortest_path(leg[0], leg[1]).is_err() {
+            if leg[0] != leg[1] && world.route(leg[0], leg[1]).is_err() {
                 return Err(RejectionReason::NoRoute);
             }
         }
@@ -3798,7 +3925,7 @@ impl FleetCore {
                 else {
                     return Err(RejectionReason::DestinationUnavailable);
                 };
-                if world.graph.shortest_path(origin, destination).is_err() {
+                if world.route(origin, destination).is_err() {
                     return Err(RejectionReason::NoRoute);
                 }
             }
@@ -4827,13 +4954,14 @@ impl FleetCore {
     ///
     /// A contact node is left out: a robot parked there stands in the equipment
     /// with no handshake under way. See ADR-094. So is a node a move may not end
-    /// on.
+    /// on, and one inside a zone routes keep out of.
     fn park_node_for(&self, input: &RobotInput) -> Option<String> {
         if !input.localized {
             return None;
         }
         let next = &self.reserved_world.as_ref()?.world.graph;
-        let current = &self.world.as_ref()?.graph;
+        let world = self.world.as_ref()?;
+        let current = &world.graph;
         let (x, y) = input.position;
         let tolerance = self.off_graph_tolerance(input);
         if next.distance_to_network(x, y)? <= tolerance {
@@ -4844,6 +4972,7 @@ impl FleetCore {
         current
             .nodes()
             .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
+            .filter(|n| !world.kept_out(&n.id, false))
             .filter(|n| {
                 next.distance_to_network(n.position.x, n.position.y)
                     .is_some_and(|d| d <= tolerance)
@@ -4852,7 +4981,7 @@ impl FleetCore {
                 let route = if n.id == start.id {
                     0.0
                 } else {
-                    current.shortest_path(&start.id, &n.id).ok()?.total_cost
+                    world.route(&start.id, &n.id).ok()?.total_cost
                 };
                 Some((lead + route, n.id.clone()))
             })
@@ -4989,7 +5118,7 @@ impl FleetCore {
                 let cost = if n.id == start.id {
                     0.0
                 } else {
-                    world.graph.shortest_path(&start.id, &n.id).ok()?.total_cost
+                    world.route(&start.id, &n.id).ok()?.total_cost
                 };
                 Some((cost, n.id.clone()))
             })
@@ -10797,6 +10926,13 @@ mod tests {
     /// A(0)—M(10)—B(20) the short way and A—D(10, 15)—B the long way, with the
     /// planner built on the graph as drawn, as a world install builds it.
     fn core_with_detour(edit: impl Fn(&mut Vec<RouteNode>)) -> FleetCore {
+        core_with_detour_and_zones(edit, vec![])
+    }
+
+    fn core_with_detour_and_zones(
+        edit: impl Fn(&mut Vec<RouteNode>),
+        zones: Vec<Zone>,
+    ) -> FleetCore {
         let mut nodes = vec![
             node("A", 0.0, 0.0),
             node("M", 10.0, 0.0),
@@ -10817,15 +10953,117 @@ mod tests {
             Box::new(AstarRouter::new(graph.clone())),
             Box::new(BasicTrafficManager::new()),
         )
-        .with_world(graph, vec![])
+        .with_world(graph, zones)
     }
 
     fn dispatched_route(core: &mut FleetCore, target: &str) -> serde_json::Value {
+        dispatched_route_from(core, (0.0, 0.0), target)
+    }
+
+    fn dispatched_route_from(
+        core: &mut FleetCore,
+        (x, y): (f64, f64),
+        target: &str,
+    ) -> serde_json::Value {
         let (mission, _) = nav_mission_to(target);
         core.submit_mission(mission).unwrap();
-        let decision = core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        let decision = core.begin_tick(&[input(Uuid::new_v4(), x, y, true)]);
         assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
         decision.dispatches[0].spec.parameters["route"].clone()
+    }
+
+    /// A zone tagged `tag` around M of [`core_with_detour`], the short way.
+    fn zone_around_m(tag: ZoneTaxonomy) -> Zone {
+        Zone {
+            polygon: Polygon::new(vec![[8.0, -2.0], [12.0, -2.0], [12.0, 2.0], [8.0, 2.0]]),
+            tags: vec![tag],
+            ..square_zone("Z", 0.0, 0.0)
+        }
+    }
+
+    #[test]
+    fn a_route_keeps_out_of_a_restricted_zone_unless_its_work_is_inside() {
+        let core =
+            || core_with_detour_and_zones(|_| {}, vec![zone_around_m(ZoneTaxonomy::Restricted)]);
+        assert_eq!(
+            dispatched_route(&mut core(), "B"),
+            serde_json::json!(["A", "D", "B"]),
+            "passing through is not its work"
+        );
+        assert_eq!(
+            dispatched_route(&mut core(), "M"),
+            serde_json::json!(["A", "M"]),
+            "work inside goes in"
+        );
+        assert_eq!(
+            dispatched_route_from(&mut core(), (10.0, 0.0), "B"),
+            serde_json::json!(["M", "B"]),
+            "and comes out"
+        );
+        let mut off = core();
+        off.set_overrides(Overrides::from_wire([("zone", "Z", false)]));
+        assert_eq!(
+            dispatched_route(&mut off, "B"),
+            serde_json::json!(["A", "M", "B"]),
+            "a zone switched off loses its rules"
+        );
+    }
+
+    #[test]
+    fn a_route_keeps_out_of_a_safety_zone_and_no_move_ends_in_it() {
+        let core = || core_with_detour_and_zones(|_| {}, vec![zone_around_m(ZoneTaxonomy::Safety)]);
+        assert_eq!(
+            dispatched_route(&mut core(), "B"),
+            serde_json::json!(["A", "D", "B"])
+        );
+        let world = core().world.take().unwrap();
+        assert_eq!(world.place_node("M"), None, "no move ends inside");
+        assert!(world.route("A", "M").is_err());
+        assert_eq!(
+            dispatched_route_from(&mut core(), (10.0, 0.0), "B"),
+            serde_json::json!(["M", "B"]),
+            "a robot found inside may leave"
+        );
+    }
+
+    #[test]
+    fn a_software_update_sits_out_of_a_zone_routes_keep_out_of() {
+        for tag in [ZoneTaxonomy::Restricted, ZoneTaxonomy::Safety] {
+            let core = core_with_detour_and_zones(
+                |nodes| {
+                    nodes
+                        .iter_mut()
+                        .filter(|n| n.id == "M" || n.id == "D")
+                        .for_each(|n| n.service_point = true);
+                },
+                vec![zone_around_m(tag)],
+            );
+            let world = core.world.as_ref().unwrap();
+            assert_eq!(world.nearest_service_point("A"), Some("D"), "{tag:?}");
+        }
+        let open = core_with_detour(|nodes| {
+            nodes
+                .iter_mut()
+                .filter(|n| n.id == "M" || n.id == "D")
+                .for_each(|n| n.service_point = true);
+        });
+        assert_eq!(
+            open.world.as_ref().unwrap().nearest_service_point("A"),
+            Some("M")
+        );
+    }
+
+    #[test]
+    fn no_robot_waits_inside_a_zone_routes_keep_out_of() {
+        for tag in [ZoneTaxonomy::Restricted, ZoneTaxonomy::Safety] {
+            let core = core_with_detour_and_zones(
+                |nodes| nodes.iter_mut().for_each(|n| n.service_point = true),
+                vec![zone_around_m(tag)],
+            );
+            let world = core.world.as_ref().unwrap();
+            let waits: Vec<&str> = world.wait_nodes().iter().map(|n| n.id.as_str()).collect();
+            assert_eq!(waits, ["A", "B", "D"], "{tag:?}");
+        }
     }
 
     #[test]

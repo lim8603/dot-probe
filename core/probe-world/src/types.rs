@@ -214,13 +214,15 @@ pub enum ZoneTaxonomy {
     Work,
     /// Route (traffic) zone.
     Route,
-    /// Restricted zone.
+    /// Restricted zone: only the work it holds goes in. A route crosses it only
+    /// when it starts or ends inside, and no robot is left waiting in it.
     Restricted,
     /// Charging zone.
     Charge,
     /// Waiting zone.
     Wait,
-    /// Safety zone (traversal keep-out).
+    /// Safety zone: a traversal keep-out. No route crosses it and no move ends
+    /// in it; a robot found inside may only leave.
     Safety,
 }
 
