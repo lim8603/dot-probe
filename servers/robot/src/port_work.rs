@@ -1181,6 +1181,10 @@ pub const NOT_A_DOCK: &str =
 /// in under it, or too high to lift a payload over it.
 pub const OUT_OF_REACH: &str =
     "equipment: the port's load surface lies outside where this robot's fork can work it";
+/// Why a robot refuses work at a dock it stands inside, as after a halt there: the
+/// handshake starts at the entry node, and a robot inside does not turn to get
+/// there. A drive out by the link back out comes first.
+pub const IN_THE_DOCK: &str = "equipment: the robot stands inside the dock, past its entry node; it must drive out by the link back out before work there starts";
 
 impl DockingModel {
     /// Whether this robot can work a port through `dock`, and its heading on the
@@ -1273,8 +1277,12 @@ struct Way {
 impl Way {
     /// The way through `dock`, from a robot standing at `at`: the way in and out
     /// as [`ruled`], each ending with the heading the robot holds in the dock.
+    /// A robot standing [`inside`] it is refused with [`IN_THE_DOCK`].
     fn through(dock: &Dock, at: Pose, model: &DockingModel) -> Result<Self, String> {
         let heading = model.judge(dock).map_err(str::to_owned)?;
+        if inside(dock, at) {
+            return Err(IN_THE_DOCK.to_owned());
+        }
         let (x, y) = dock.entry;
         let held = |waypoint: &Waypoint| Waypoint {
             theta: Some(heading),
@@ -1321,6 +1329,17 @@ fn ruled(waypoint: &Waypoint) -> Waypoint {
         precise: true,
         ..waypoint.leg
     })
+}
+
+/// Whether `at` lies past the entry node of `dock`, toward its contact node, by
+/// more than the entry node's arrival radius: farther in than a drive to the entry
+/// node ends, where only a docking leaves a robot.
+fn inside(dock: &Dock, at: Pose) -> bool {
+    let (x, y) = dock.entry;
+    let (dx, dy) = (dock.into.x - x, dock.into.y - y);
+    let length = dx.hypot(dy);
+    let reach = dock.out.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
+    length > 0.0 && ((at.x - x) * dx + (at.y - y) * dy) / length > reach
 }
 
 /// A precise leg onto `entry` for a robot standing at `at` off it.

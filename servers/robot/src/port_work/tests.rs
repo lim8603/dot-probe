@@ -25,7 +25,7 @@ use probe_runtime::teleop::AttachmentAction;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use uuid::Uuid;
 
-use super::{CYCLE_MS, DockingModel, Layer, PortWork, Sensed};
+use super::{CYCLE_MS, DockingModel, IN_THE_DOCK, Layer, PortWork, Sensed};
 use crate::layout_store::Dock;
 use probe_fleet_interface::equipment::dock_refusal::{CANNOT_DRIVE_ENTRY, TRANSFER_SIDE_AWAY};
 
@@ -972,6 +972,42 @@ fn a_robot_stopped_off_the_entry_node_steps_onto_it_before_the_way_in() {
     assert_eq!((onto.x, onto.y), (CONTACT.x, CONTACT.y));
     assert!(onto.leg.precise);
     assert!((robot.paths[0][1].x - DOCK.0).abs() < 1e-12);
+}
+
+/// A robot standing inside the dock, as after a halt there, is refused before
+/// anything moves: its way onto the entry node would start with a turn in the
+/// equipment. Within the entry node's arrival radius past it, it stands at the
+/// entry node.
+#[test]
+fn a_robot_standing_inside_the_dock_is_refused_before_it_moves() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let dispatch = step(&spec, TransferDirection::Receive, 0);
+    let from = |x: f64| {
+        let at = Pose {
+            x,
+            y: 0.0,
+            theta: 0.0,
+        };
+        PortWork::start(&dispatch, at, &drawn_dock(), &DockingModel::default(), 0)
+            .map(|work| work.is_some())
+    };
+
+    assert_eq!(
+        from(DOCK.0),
+        Err(IN_THE_DOCK.to_owned()),
+        "on the contact node"
+    );
+    assert_eq!(
+        from(DOCK.0 / 2.0),
+        Err(IN_THE_DOCK.to_owned()),
+        "halfway in"
+    );
+    assert_eq!(
+        from(0.15),
+        Ok(true),
+        "within the entry node's arrival radius"
+    );
 }
 
 #[test]
