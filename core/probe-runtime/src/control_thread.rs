@@ -98,6 +98,9 @@ pub enum ControlCommand {
     SetGoal { goal: Pose },
     /// Cancel navigation goal.
     CancelGoal,
+    /// How far the robot may stray from its legs, as the fleet set it from the
+    /// robot's model. See ADR-088.
+    SetLegDeviation(probe_robot::LegDeviation),
 }
 
 // ── Queues ─────────────────────────────────────────────────────────────
@@ -947,6 +950,9 @@ fn handle_command(
         ControlCommand::CancelGoal => {
             let _ = nav_goal_tx.push(NavGoalCommand::Cancel);
         }
+        ControlCommand::SetLegDeviation(deviation) => {
+            runtime.set_leg_deviation(Some(deviation));
+        }
     }
 }
 
@@ -1218,6 +1224,29 @@ mod tests {
         );
         assert!(inputs.is_estop_requested());
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+    }
+
+    #[test]
+    fn the_fleets_deviation_limits_reach_the_runtime() {
+        let mut rt = RobotRuntime::new(test_config().robot_config);
+        assert_eq!(rt.leg_deviation(), None, "none until the fleet sets them");
+        let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let (mut goals, _goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut retire, _retired_reader) = rtrb::RingBuffer::new(8);
+        let mut clears = inputs.estop_clears();
+        let limits = probe_robot::LegDeviation {
+            line_m: 0.2,
+            heading_rad: 0.3,
+        };
+        handle_command(
+            &mut rt,
+            ControlCommand::SetLegDeviation(limits),
+            &mut goals,
+            &mut retire,
+            &inputs,
+            &mut clears,
+        );
+        assert_eq!(rt.leg_deviation(), Some(limits));
     }
 
     fn test_config() -> ControlThreadConfig {

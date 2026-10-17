@@ -1661,6 +1661,16 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
     };
     let orders = taken(link.take_init(&handover));
     assert_eq!(orders.settings, Some(limits(500, 785)));
+    assert!(
+        orders
+            .robot
+            .contains(&RobotOrder::SetDeviation(DeviationLimits {
+                path_mm: 500,
+                heading_mrad: 785,
+            })),
+        "{:?}",
+        orders.robot
+    );
     assert_eq!(link.settings(), Some(&limits(500, 785)));
     assert_eq!(
         state(&link).robot_settings_hash,
@@ -1682,6 +1692,13 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
         .expect("applied");
     assert_eq!(orders.settings, Some(limits(300, 349)));
     assert_eq!(
+        orders.robot,
+        [RobotOrder::SetDeviation(DeviationLimits {
+            path_mm: 300,
+            heading_mrad: 349,
+        })]
+    );
+    assert_eq!(
         state(&link).robot_settings_hash,
         Some(limits(300, 349).hash())
     );
@@ -1691,4 +1708,22 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
         "a late update of the same generation"
     );
     assert_eq!(link.settings(), Some(&limits(300, 349)));
+
+    let unset = RobotSettings { deviation: None };
+    let orders = link.take_sync(&settings_sync(&unset, 4)).expect("applied");
+    assert_eq!(orders.settings, Some(unset));
+    assert!(
+        orders.robot.is_empty(),
+        "a model that sets none leaves the robot's own"
+    );
+}
+
+#[test]
+fn the_fleets_deviation_limits_reach_the_path_follower_in_its_units() {
+    let deviation = super::leg_deviation(probe_fleet_interface::handover::DeviationLimits {
+        path_mm: 150,
+        heading_mrad: 87,
+    });
+    assert!((deviation.line_m - 0.15).abs() < 1e-12);
+    assert!((deviation.heading_rad - 0.087).abs() < 1e-12);
 }

@@ -318,8 +318,6 @@ impl Seat {
     /// the task it ended, if any.
     async fn carry_out(self: &Arc<Self>, orders: Orders) {
         if let Some(settings) = &orders.settings {
-            // TODO: hand the deviation limits to the path follower, which watches
-            // with its built-in limits until then.
             tracing::info!(
                 deviation = ?settings.deviation,
                 "fleet link: the fleet set the robot's settings"
@@ -330,6 +328,9 @@ impl Seat {
                 RobotOrder::CancelTask => ControlCommand::CancelTask,
                 RobotOrder::EmergencyStop => ControlCommand::EmergencyStop,
                 RobotOrder::Hold(held) => ControlCommand::Hold(held),
+                RobotOrder::SetDeviation(limits) => {
+                    ControlCommand::SetLegDeviation(super::leg_deviation(limits))
+                }
             };
             if self.feed.control.send(command).await.is_err() {
                 tracing::error!("fleet link: the robot's runtime is gone");

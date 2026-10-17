@@ -48,7 +48,8 @@ pub mod mqtt;
 use probe_device::PioMedium;
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure, TransferDirection};
 use probe_fleet_interface::handover::{
-    BundleNotice, ReclaimAction, RobotAnnounce, RobotSettings, SyncOrder, SyncScope,
+    BundleNotice, DeviationLimits, ReclaimAction, RobotAnnounce, RobotSettings, SyncOrder,
+    SyncScope,
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -119,6 +120,8 @@ pub enum RobotOrder {
     EmergencyStop,
     /// Hold still for traffic, or go on.
     Hold(bool),
+    /// Watch its legs with these limits, as the fleet set them from its model.
+    SetDeviation(DeviationLimits),
 }
 
 /// What a message from the fleet asks the robot to do now.
@@ -414,7 +417,7 @@ impl Link {
         }
         if current.robot_settings && self.settings != init.robot_settings {
             self.settings.clone_from(&init.robot_settings);
-            orders.settings = Some(self.settings.clone().unwrap_or_default());
+            orders.set(self.settings.clone().unwrap_or_default());
         }
         Handover::Taken(orders)
     }
@@ -438,7 +441,7 @@ impl Link {
             SyncScope::RobotSettings { settings } => {
                 if self.settings.as_ref() != Some(&settings) {
                     self.settings = Some(settings.clone());
-                    orders.settings = Some(settings);
+                    orders.set(settings);
                 }
             }
         }
@@ -906,6 +909,27 @@ fn slot(layout: Option<&BundleRef>) -> pb::LayoutSlot {
             map: l.map.clone(),
             hash: l.hash.clone(),
         }),
+    }
+}
+
+impl Orders {
+    /// Takes the robot settings the fleet set, and orders the robot to hold what
+    /// they set. A field a model leaves unset orders nothing: the robot keeps its
+    /// own.
+    fn set(&mut self, settings: RobotSettings) {
+        if let Some(limits) = settings.deviation {
+            self.robot.push(RobotOrder::SetDeviation(limits));
+        }
+        self.settings = Some(settings);
+    }
+}
+
+/// The deviation limits the fleet sets, in the path follower's units: mm to m,
+/// mrad to rad.
+pub(crate) fn leg_deviation(limits: DeviationLimits) -> probe_robot::LegDeviation {
+    probe_robot::LegDeviation {
+        line_m: f64::from(limits.path_mm) / 1_000.0,
+        heading_rad: f64::from(limits.heading_mrad) / 1_000.0,
     }
 }
 

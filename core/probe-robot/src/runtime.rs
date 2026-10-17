@@ -10,7 +10,7 @@ use crate::kinematics;
 use crate::motion::VelocityShaper;
 use crate::motor::{MotorController, SteeringServo};
 use crate::odometry::OdometryEngine;
-use crate::path_follower::{LegTuning, PathFault, PathFollower};
+use crate::path_follower::{LegDeviation, LegTuning, PathFault, PathFollower};
 use crate::pause::SafetyPause;
 use crate::safety::{SafetyMonitor, SafetySpeedLimit};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
@@ -541,6 +541,18 @@ impl RobotRuntime {
     /// left behind cannot outlive the work.
     pub fn set_work_stage(&mut self, stage: Option<WorkStage>) {
         self.work_stage = stage;
+    }
+
+    /// Sets how far the robot may stray from its legs, as the fleet sets it from the
+    /// robot's model; it applies from the leg driven on. See ADR-088.
+    pub fn set_leg_deviation(&mut self, deviation: Option<LegDeviation>) {
+        self.path_follower.set_leg_deviation(deviation);
+    }
+
+    /// How far the robot may stray from its legs; `None` until the fleet sets it.
+    #[must_use]
+    pub fn leg_deviation(&self) -> Option<LegDeviation> {
+        self.path_follower.leg_deviation()
     }
 
     /// The fleet holds the robot still for traffic, or lets it go on. A held robot
@@ -2720,6 +2732,46 @@ mod tests {
         assert_eq!(rt.run_state(), RobotRunState::Idle);
         assert_eq!(rt.current_task(), None);
         assert!(rt.current_velocity().is_stopped());
+    }
+
+    /// Limits the fleet sets apply to the path the robot drives: one that strays
+    /// past them drops its task; without limits it drives on.
+    #[test]
+    fn deviation_limits_set_on_the_runtime_watch_the_path() {
+        let run = |deviation: Option<LegDeviation>| {
+            let mut rt = make_runtime();
+            rt.set_leg_deviation(deviation);
+            let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+            rt.start_navigation(
+                &task,
+                vec![Waypoint::new(1.0, 0.0), Waypoint::new(1.0, 1.0)],
+            )
+            .unwrap();
+            run_to_end(&mut rt, 200)
+        };
+        let tight = LegDeviation {
+            line_m: 0.001,
+            heading_rad: 0.001,
+        };
+        assert!(
+            matches!(
+                run(Some(tight)),
+                Some(RuntimeEvent::NavigationFailed {
+                    fault: PathFault {
+                        fault: crate::path_follower::LegFault::Deviated,
+                        ..
+                    },
+                    ..
+                })
+            ),
+            "{:?}",
+            run(Some(tight))
+        );
+        assert!(
+            matches!(run(None), Some(RuntimeEvent::NavigationCompleted { .. })),
+            "{:?}",
+            run(None)
+        );
     }
 
     #[test]

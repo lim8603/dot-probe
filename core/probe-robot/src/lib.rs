@@ -61,7 +61,7 @@ pub use mapping::{
 pub use motion::{VelocityShaper, apply_arrival_limit, arrival_speed_limit};
 pub use motor::{MotorController, SteeringReadiness, SteeringServo};
 pub use odometry::OdometryEngine;
-pub use path_follower::{LegFault, LegTuning, PathFault, PathFollower};
+pub use path_follower::{LegDeviation, LegFault, LegTuning, PathFault, PathFollower};
 pub use power_envelope::{
     DEFAULT_AMPERES_PER_MPS2, DEFAULT_MAX_ANGULAR_ACCEL, DEFAULT_MAX_LINEAR_ACCEL, DerateTable,
     PowerEnvelope, PowerEnvelopeConfig,
