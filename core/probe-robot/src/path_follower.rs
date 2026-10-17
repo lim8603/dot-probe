@@ -337,6 +337,12 @@ impl PathFollower {
         self.waypoints.get(self.current_index)
     }
 
+    /// Which leg the robot drives, 0-based: the one to [`Self::current_waypoint`].
+    #[must_use]
+    pub fn leg_index(&self) -> usize {
+        self.current_index
+    }
+
     /// Why the current leg cannot be driven, once the follower has found it.
     #[must_use]
     pub fn fault(&self) -> Option<PathFault> {

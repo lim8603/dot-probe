@@ -419,6 +419,16 @@ impl Seat {
             let started = if job.path.is_empty() {
                 true
             } else {
+                // Out of the dock on its own safety fields, as an undocking goes.
+                if job.undocks {
+                    let _ = self
+                        .feed
+                        .control
+                        .send(ControlCommand::SetWorkStage(Some(
+                            probe_robot::WorkStage::Undocking,
+                        )))
+                        .await;
+                }
                 let start = ControlCommand::StartNavigation {
                     task_id: job.path_id,
                     waypoints: job.path.clone(),

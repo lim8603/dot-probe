@@ -538,7 +538,9 @@ impl RobotRuntime {
     /// safety field set; `None` once the work is over.
     ///
     /// The stage is cleared whenever a path ends, is cancelled or stopped, so one
-    /// left behind cannot outlive the work.
+    /// left behind cannot outlive the work. Undocking covers the path's first leg
+    /// alone, the link out of the dock: a path that goes on past the entry node
+    /// drives on without it.
     pub fn set_work_stage(&mut self, stage: Option<WorkStage>) {
         self.work_stage = stage;
     }
@@ -1068,6 +1070,9 @@ impl RobotRuntime {
             self.odometry.y(),
             self.odometry.theta(),
         );
+        if self.work_stage == Some(WorkStage::Undocking) && self.path_follower.leg_index() > 0 {
+            self.work_stage = None;
+        }
         let event = if let Some(fault) = self.path_follower.fault() {
             self.halt();
             self.path_follower.clear();
@@ -2771,6 +2776,38 @@ mod tests {
             matches!(run(None), Some(RuntimeEvent::NavigationCompleted { .. })),
             "{:?}",
             run(None)
+        );
+    }
+
+    /// An undocking stage covers the path's first leg alone: past the entry node the
+    /// robot drives on without it.
+    #[test]
+    fn an_undocking_stage_ends_with_the_paths_first_leg() {
+        let mut rt = make_runtime();
+        rt.set_work_stage(Some(WorkStage::Undocking));
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(
+            &task,
+            vec![Waypoint::new(1.0, 0.0), Waypoint::new(2.0, 0.0)],
+        )
+        .unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..2_000 {
+            rt.tick(10);
+            seen.push((rt.path_follower.leg_index(), rt.work_stage));
+            if rt.path_follower.is_complete() {
+                break;
+            }
+        }
+        assert!(
+            seen.iter()
+                .any(|&(leg, stage)| leg == 0 && stage == Some(WorkStage::Undocking))
+        );
+        assert!(
+            seen.iter()
+                .filter(|(leg, _)| *leg > 0)
+                .all(|&(_, stage)| stage.is_none()),
+            "{seen:?}"
         );
     }
 

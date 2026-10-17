@@ -1431,7 +1431,7 @@ fn at_contact(dock: &Dock, at: Pose, heading: f64, model: &DockingModel) -> bool
 /// slows and stops to the millimetre beside the equipment and its safety fields
 /// know the stage, and forward along the link where the link draws no rule, since a
 /// leg without one turns toward its end and this one ends in the dock.
-fn ruled(waypoint: &Waypoint) -> Waypoint {
+pub(crate) fn ruled(waypoint: &Waypoint) -> Waypoint {
     let attitude = match waypoint.leg.attitude {
         Attitude::Free => Attitude::Tangent { offset: 0.0 },
         drawn => drawn,

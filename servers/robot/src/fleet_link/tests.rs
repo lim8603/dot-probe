@@ -1270,6 +1270,28 @@ fn a_charge_the_fleet_keeps_on_the_charger_is_taken_to_stay() {
     assert!(!job.stays, "only a charge stays");
 }
 
+/// A path from a dock's contact node leaves by the link out as an undocking does:
+/// from where the robot stands, precise; a path elsewhere is driven as drawn.
+#[test]
+fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
+    let on = docked("f1");
+    let mut link = ready(&on);
+    let Dispatch::Take(job) = link.offer(&navigate(&task(1), "m1", &["B", "A"], &on.0)) else {
+        panic!("the move off the contact is taken");
+    };
+    assert!(job.undocks);
+    assert_eq!(job.path.len(), 1, "from where the robot stands");
+    assert!(job.path[0].leg.precise);
+    assert_eq!(job.leaves.as_deref(), Some("B"));
+
+    let mut link = ready(&on);
+    let Dispatch::Take(job) = link.offer(&navigate(&task(2), "m2", &["A", "B"], &on.0)) else {
+        panic!("the move is taken");
+    };
+    assert!(!job.undocks, "into the dock is no undocking");
+    assert_eq!(job.path.len(), 2);
+}
+
 /// A task's kind and its step's way go together: a pick takes, a drop hands over,
 /// a charge moves nothing; and a robot without a charge contactor charges nowhere.
 #[test]

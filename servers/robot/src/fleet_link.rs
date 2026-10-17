@@ -180,6 +180,9 @@ pub struct Job {
     pub leaves: Option<String>,
     /// The fleet keeps the robot on the charger once its charge ends.
     pub stays: bool,
+    /// The path starts on a dock's contact node: its first leg is the link out,
+    /// driven as an undocking is. See ADR-095.
+    pub undocks: bool,
 }
 
 /// The robot's answer to a dispatch.
@@ -577,15 +580,16 @@ impl Link {
             hash: l.hash.clone(),
         });
         let route = self.stopping_short(layout.as_ref(), msg, equipment.as_ref())?;
-        let path = self
-            .layouts
-            .path(layout.as_ref(), route)
-            .map_err(|refusal| match refusal {
-                PathRefusal::LayoutMismatch
-                | PathRefusal::UnknownNode(_)
-                | PathRefusal::UnknownLink(..)
-                | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
-            })?;
+        let mut path =
+            self.layouts
+                .path(layout.as_ref(), route)
+                .map_err(|refusal| match refusal {
+                    PathRefusal::LayoutMismatch
+                    | PathRefusal::UnknownNode(_)
+                    | PathRefusal::UnknownLink(..)
+                    | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
+                })?;
+        let undocks = self.undocking(layout.as_ref(), route, &mut path)?;
         let dock = match &equipment {
             Some(step) => Some(self.dock(layout.as_ref(), step)?),
             None => None,
@@ -602,7 +606,35 @@ impl Link {
             dock,
             leaves: route.first().filter(|_| route.len() > 1).cloned(),
             stays: msg.stay_docked && msg.task_type == "charge",
+            undocks,
         })
+    }
+
+    /// Whether a path along `route` leaves a dock: it starts on a contact node and
+    /// goes out by the dock's link to the entry node, as a robot the fleet kept on a
+    /// charger does. Its first leg is then driven as an undocking drives it, precise
+    /// and as the link's rule holds the robot, from where it stands; the robot's
+    /// stage of work for its safety fields is undocking until the entry node. See
+    /// ADR-095 and ADR-094.
+    fn undocking(
+        &self,
+        layout: Option<&BundleRef>,
+        route: &[String],
+        path: &mut Vec<Waypoint>,
+    ) -> Result<bool, String> {
+        let [contact, next, ..] = route else {
+            return Ok(false);
+        };
+        let Some(dock) = self.layouts.dock(layout, contact)? else {
+            return Ok(false);
+        };
+        let entry = self.layouts.node(layout, next);
+        if entry != Some(dock.entry) || path.len() < 2 {
+            return Ok(false);
+        }
+        path.remove(0);
+        path[0] = crate::port_work::ruled(&path[0]);
+        Ok(true)
     }
 
     /// The route of `msg` as the robot drives it: short of its last node when the
