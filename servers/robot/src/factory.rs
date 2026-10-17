@@ -804,6 +804,7 @@ fn virtual_contactor(
     Ok(bank)
 }
 
+#[cfg(feature = "virtual")]
 fn bool_param(
     section: &DeviceSection,
     key: &'static str,
