@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#317)** — S1 Done(`c3abd435`) · 다음 = S2 `speed_limit` |
+| 상태 | **In Progress (#319)** — S1 Done(`c3abd435`) · S2 = Pulse 몫만(#319 — 계약은 꾸러미에 있다) · S3 Done(#319 · 교통 대기 자리는 B15) · 다음 메인 = S4 |
 | 담당 | Forge + Sage · S2 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-004 |
@@ -18,7 +18,7 @@
 | # | 내용 | 몫 | 확인 |
 |---|---|---|---|
 | S1 | **겹친 구역 점유 결함** — 로봇이 선 자리가 구역 둘에 들면 첫 구역만 점유한다(`fleet_core.rs` `zone_of` = 첫 일치) → 든 구역 모두 | 메인 | ✅ #317 `c3abd435` — 더 깊은 얼굴도 함께: 두 구역에 선 로봇이 이미 든 구역을 「다음 구역」으로 매 틱 요청(`entry_along` 이 안쪽 출발점에 0) → 안에 선 채 멈추거나 앞 구역을 요청 없이 들어감. 고침 = `zones_of`(점유 · 화면 상태) · `next_hop_zones`(지금 든 구역 모두 뺌 · 한 점에서 동시에 드는 구역 모두) · 모두 허가될 때만 진행 · `last_grant` = 목록. 시험 둘 · 변이 셋 잡힘 · 관제 스위트 890 초록 |
-| S2 | **링크 `speed_limit` 을 로봇까지** — 관제 경로점에 링크 상한을 싣고 로봇 추종기가 지킨다(ADR-094 D5 진입 링크 감속 · 호 속도) · VDA5050 매퍼 `maximumSpeed` | 메인(계약 · 관제) + Pulse(추종기) | 관제 · 로봇 시험 |
-| S3 | **노드 `charging-only` · `no-stop`** — 경로가 충전 전용 노드를 지나가지 않고 · 정지 금지 노드에 서지 않는다(목적지 · 대기 · 교통 대기 자리) | 메인 | 경로 계획 시험 |
+| S2 | **링크 `speed_limit` 을 로봇까지** — 로봇 추종기가 링크 상한을 지킨다(ADR-094 D5 진입 링크 감속 · 호 속도). **#319 확인: 계약 · 관제 몫은 이미 있다** — 꾸러미 `LayoutLink.speed_limit`(ADR-087 · `probe.layout.v2`)이 링크마다 싣고, 0 이하는 승격 검사 `link_speed_positive` 가 막고, 로봇은 경로를 링크마다 꾸러미에서 읽는다(`servers/robot/src/layout_store.rs` `leg_of` · TASK-221). 빈 곳 = `leg_of` 가 상한을 버린다 · `Leg`(`core/probe-robot/src/types.rs`)에 칸 없음 · 추종기가 지키지 않음. 디스패치 경로점에 따로 싣지 않는다(출처 둘 · ADR-094 D5 「출처 하나」). VDA5050 edge `maxSpeed` 는 → **TASK-142**(지금 매퍼는 경로를 싣지 않는 `ORIGIN` → 목적지 두 노드 주문이고 서버 소비자가 없다 · 실어댑터가 경로 링크를 매핑할 때 함께) | **Pulse**(`leg_of` → `Leg` → 추종기 · 메인 몫 없음) | 로봇 시험 |
+| S3 | **노드 `charging-only` · `no-stop`** — 경로가 충전 전용 노드를 지나가지 않고 · 정지 금지 노드에 서지 않는다(목적지 · 대기 · 교통 대기 자리) | 메인 | ✅ #319 — `RouteGraph::shortest_path` = 충전 전용 노드는 출발 · 목적지만(판정 · 비용 · 계획기 · 콘솔 미리보기가 한 함수) · `RouteNode::ends_moves` 가 아닌 노드 = 주문 목적지 거절(`place_node` → `DestinationUnavailable`) · 대기 노드 · 대피 노드 · SW 업데이트 정비 지점 · 운영자 「다른 곳으로」에서 뺌 · 일반 충전기 설 자리는 정지 금지 노드를 건넘 · 승격 검사 `wait_nodes_enough` 가 관제와 같은 기준(도크 · 정지 금지 · 충전 전용 뺌). **곁가지 실결함 고침**: 관제 계획기가 꺼진 노드 · 링크를 몰랐다(설계 그래프로 만들어 운영 오버라이드 · 설계 꺼짐을 안 봄 → 접수 판정은 켜진 그래프 · 디스패치는 꺼진 통로로) → `PlanRequest.closed_nodes` · `closed_links`(`WorldContext` 가 매 요청에 실음). **남음**: 교통 대기 자리 — 관제는 서는 자리를 고르지 않는다(거부를 받은 틱의 자리에서 바로 `Pause`) · 정지 금지 노드에 서지 않게 하려면 멈출 자리를 고르는 설계가 필요 = 고급 교통(B15) 몫으로 넘김 |
 | S4 | **`restricted` · `safety` 구역** — 경로 계획이 통과하지 않는다(`types.rs` 주석 「traversal keep-out」) · `rules_ref` 를 World IR 로. 「restricted = 통과 금지인가 · 허가된 일만인가」는 착수 때 한 줄 확인 | 메인 | 경로 계획 시험 |
 | S5 | **문서 불일치** — `domain_model.md` 링크 칸 · ADR-020 방향 서술(포인터) · 용어집 정비 지점 · `interface_contract.md` `maxSpeed` → 3.0 `maximumSpeed` · ADR-064 레이어 의미 「5종」 → 3종 · 편집기가 옛 배치 포트의 `contact_offset` 을 지우는데 `dock_shape` 는 요구하는 어긋남 | 메인 | 문서 · 편집기 시험 |
