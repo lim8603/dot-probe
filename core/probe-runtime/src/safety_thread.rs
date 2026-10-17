@@ -34,6 +34,7 @@ use std::thread::{self, JoinHandle};
 
 use assert_no_alloc::{assert_no_alloc, permit_alloc};
 
+use probe_device::protective_stop::SelfTest;
 use probe_device::{IndicatorMode, PioLink, SwitchPosition};
 use probe_robot::RobotModeState;
 use probe_robot::alarm::codes;
@@ -394,6 +395,27 @@ pub struct WatchedDevice {
     pub stale_ms: u32,
     pub first_answer_ms: u64,
     pub rail: PowerRail,
+    /// For a device whose heartbeat beats on a good cycle that brought no frame: its
+    /// first answer is its first report, not its first beat. `None` when every beat
+    /// carries what the device reported.
+    pub first_report: Option<FirstReport>,
+}
+
+/// That a device has published its first frame. The device thread marks it, the
+/// safety loop reads it. Wait-free.
+#[derive(Debug, Clone, Default)]
+pub struct FirstReport(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl FirstReport {
+    /// Marks the report, after the frame was published: whoever sees the mark sees
+    /// the frame.
+    pub(crate) fn mark(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    fn seen(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
 }
 
 /// One of the stores the robot keeps on its own disk. See
@@ -1729,6 +1751,9 @@ struct DeviceWatch {
     /// Never cleared: only a new process checks the device again. Raising it again
     /// every cycle keeps the fault standing through a reset.
     no_answer: [bool; MAX_WATCHED_DEVICES],
+    /// The protective-stop device reported its self test failed. Never cleared, as
+    /// `no_answer`: a device that found itself unfit is not trusted on a later pass.
+    self_test_failed: bool,
     brake_hold: BrakeHoldCheck,
     release_test: ReleaseTest,
 }
@@ -1739,17 +1764,23 @@ impl DeviceWatch {
             seen: [(u64::MAX, 0); MAX_WATCHED_DEVICES],
             power_up: [None; MAX_WATCHED_DEVICES],
             no_answer: [false; MAX_WATCHED_DEVICES],
+            self_test_failed: false,
             brake_hold: BrakeHoldCheck::default(),
             release_test: ReleaseTest::default(),
         }
     }
 
     /// Raises the code of every watched device whose heartbeat has not moved for its
-    /// stale time since it first answered, and [`codes::DEVICE_NO_ANSWER_AT_BOOT`]
-    /// for one that never answered in its first-answer time; returns the start-up
-    /// verdict on them, on the brake's hold ([`BrakeHoldCheck`]) and on the brake
-    /// release test ([`ReleaseTest`]), with how many devices it looked at.
-    /// `main_closed` says the main contactor is reported closed.
+    /// stale time since it first answered, [`codes::DEVICE_NO_ANSWER_AT_BOOT`] for
+    /// one that never answered in its first-answer time, and
+    /// [`codes::SAFETY_SELF_TEST_FAILED`] once the protective-stop device reports its
+    /// self test failed; returns the start-up verdict on them, on the brake's hold
+    /// ([`BrakeHoldCheck`]) and on the brake release test ([`ReleaseTest`]), with how
+    /// many devices it looked at. `main_closed` says the main contactor is reported
+    /// closed.
+    ///
+    /// A flag a device reports at start-up fails nothing here: it raises its own code
+    /// at its own grade, as it does at any other time.
     fn check(
         &mut self,
         inputs: &SafetyInputs,
@@ -1770,7 +1801,8 @@ impl DeviceWatch {
             let Some(device) = slot.get() else { continue };
             covered += 1;
             let count = device.heartbeat.count();
-            if count > 0 {
+            let answered = count > 0 && device.first_report.as_ref().is_none_or(FirstReport::seen);
+            if answered {
                 if count != self.seen[i].0 {
                     self.seen[i] = (count, now_ms);
                 } else if now_ms.saturating_sub(self.seen[i].1) > u64::from(device.stale_ms) {
@@ -1805,6 +1837,11 @@ impl DeviceWatch {
                 raw.raise(codes::DEVICE_NO_ANSWER_AT_BOOT);
                 verdict = BootVerdict::Failed;
             }
+        }
+        self.self_test_failed |= fields.self_test == SelfTest::Failed;
+        if self.self_test_failed {
+            raw.raise(codes::SAFETY_SELF_TEST_FAILED);
+            verdict = BootVerdict::Failed;
         }
         let held = self.brake_hold.judge(verdict, inputs);
         (
@@ -2259,6 +2296,7 @@ mod tests {
             stale_ms: 1_000,
             first_answer_ms,
             rail,
+            first_report: None,
         }));
         (inputs, heartbeat)
     }
@@ -2280,6 +2318,19 @@ mod tests {
         (verdict, raw)
     }
 
+    /// One check at `now_ms` with the protective-stop device reporting `fields`, the
+    /// main contactor open.
+    fn look_at(
+        watch: &mut DeviceWatch,
+        inputs: &SafetyInputs,
+        now_ms: u64,
+        fields: ProtectiveFieldStatus,
+    ) -> (BootVerdict, ActiveAlarms) {
+        let mut raw = ActiveAlarms::NONE;
+        let (verdict, _) = watch.check(inputs, now_ms, (false, fields), &mut raw);
+        (verdict, raw)
+    }
+
     fn indicator() -> WatchedDevice {
         WatchedDevice {
             name: "indicator".into(),
@@ -2288,6 +2339,7 @@ mod tests {
             stale_ms: 1_000,
             first_answer_ms: 60_000,
             rail: PowerRail::Control,
+            first_report: None,
         }
     }
 
@@ -2327,6 +2379,97 @@ mod tests {
         assert_eq!(verdict, BootVerdict::Passed);
         assert!(raw.contains(codes::SAFETY_SCANNER_COMM_LOSS));
         assert!(!raw.contains(codes::DEVICE_NO_ANSWER_AT_BOOT));
+    }
+
+    /// A BMS watched for its first report, as a BMS answers its cycle before it has
+    /// telemetry.
+    fn reporting_bms(first_answer_ms: u64) -> (SafetyInputs, Heartbeat, FirstReport) {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let heartbeat = Heartbeat::new();
+        let first = FirstReport::default();
+        assert!(inputs.watch_device(WatchedDevice {
+            name: "bms".into(),
+            code: codes::BMS_COMMUNICATION_LOST,
+            heartbeat: heartbeat.clone(),
+            stale_ms: 1_000,
+            first_answer_ms,
+            rail: PowerRail::Control,
+            first_report: Some(first.clone()),
+        }));
+        (inputs, heartbeat, first)
+    }
+
+    #[test]
+    fn a_device_that_beats_without_a_report_has_not_answered() {
+        let (inputs, heartbeat, first) = reporting_bms(5_000);
+        let mut watch = DeviceWatch::new();
+        heartbeat.beat();
+        let (verdict, raw) = look(&mut watch, &inputs, 4_000, false);
+        assert_eq!(verdict, BootVerdict::Pending);
+        assert!(raw.is_empty(), "waiting, not lost: {raw:?}");
+
+        first.mark();
+        heartbeat.beat();
+        assert_eq!(
+            look(&mut watch, &inputs, 4_500, false),
+            (BootVerdict::Passed, ActiveAlarms::NONE)
+        );
+    }
+
+    #[test]
+    fn a_device_that_never_reports_in_its_time_faults_however_it_beats() {
+        let (inputs, heartbeat, first) = reporting_bms(5_000);
+        let mut watch = DeviceWatch::new();
+        for now_ms in [0, 2_000, 4_000] {
+            heartbeat.beat();
+            assert_eq!(
+                look(&mut watch, &inputs, now_ms, false).0,
+                BootVerdict::Pending
+            );
+        }
+        heartbeat.beat();
+        let (verdict, raw) = look(&mut watch, &inputs, 5_001, false);
+        assert_eq!(verdict, BootVerdict::Failed);
+        assert!(raw.contains(codes::DEVICE_NO_ANSWER_AT_BOOT));
+        assert!(!raw.contains(codes::BMS_COMMUNICATION_LOST), "{raw:?}");
+
+        first.mark();
+        heartbeat.beat();
+        let (verdict, raw) = look(&mut watch, &inputs, 6_000, false);
+        assert_eq!(
+            verdict,
+            BootVerdict::Failed,
+            "a late report does not clear it"
+        );
+        assert!(raw.contains(codes::DEVICE_NO_ANSWER_AT_BOOT));
+    }
+
+    #[test]
+    fn a_failed_self_test_fails_start_up_for_good() {
+        let (inputs, heartbeat) = watched(PowerRail::Control, 5_000);
+        heartbeat.beat();
+        let mut watch = DeviceWatch::new();
+        let report = |self_test| ProtectiveFieldStatus {
+            self_test,
+            ..ProtectiveFieldStatus::UNKNOWN
+        };
+        for result in [SelfTest::NotReported, SelfTest::Passed] {
+            assert_eq!(
+                look_at(&mut watch, &inputs, 0, report(result)),
+                (BootVerdict::Passed, ActiveAlarms::NONE),
+                "{result:?} fails nothing"
+            );
+        }
+
+        let (verdict, raw) = look_at(&mut watch, &inputs, 100, report(SelfTest::Failed));
+        assert_eq!(verdict, BootVerdict::Failed);
+        assert!(raw.contains(codes::SAFETY_SELF_TEST_FAILED));
+
+        for result in [SelfTest::Passed, SelfTest::NotReported] {
+            let (verdict, raw) = look_at(&mut watch, &inputs, 200, report(result));
+            assert_eq!(verdict, BootVerdict::Failed, "{result:?} does not clear it");
+            assert!(raw.contains(codes::SAFETY_SELF_TEST_FAILED));
+        }
     }
 
     #[test]

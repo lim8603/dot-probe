@@ -16,7 +16,7 @@
 //! `ProximitySensorHardware`) that add diagnostic detail (raw distances,
 //! dual-circuit status) for maintenance UIs; they are not defined yet.
 
-use super::types::{ProtectiveStopCapability, SafetyZone};
+use super::types::{ProtectiveStopCapability, SafetyZone, SelfTest};
 use crate::device_info::DeviceInfo;
 
 /// Layer 1 behavioral port for protective stop sources.
@@ -41,6 +41,7 @@ use crate::device_info::DeviceInfo;
 /// | [`MUTING`](ProtectiveStopCapability::MUTING) | Zone muting supported (driver-internal control) |
 /// | [`FIELD_SETS`](ProtectiveStopCapability::FIELD_SETS) | `select_field_set()` / `active_field_set()` meaningful |
 /// | [`SPEED_MONITORING`](ProtectiveStopCapability::SPEED_MONITORING) | `speed_monitor_tripped()` meaningful |
+/// | [`SELF_TEST`](ProtectiveStopCapability::SELF_TEST) | `self_test()` meaningful |
 ///
 /// # Field sets
 ///
@@ -98,5 +99,12 @@ pub trait ProtectiveStopPort: DeviceInfo {
     /// [`FIELD_SETS`](ProtectiveStopCapability::FIELD_SETS) ignores it.
     fn select_field_set(&mut self, set: u8) {
         let _ = set;
+    }
+
+    /// What the device's self test found, as of the last read. A driver without
+    /// [`SELF_TEST`](ProtectiveStopCapability::SELF_TEST) reports
+    /// [`SelfTest::NotReported`].
+    fn self_test(&self) -> SelfTest {
+        SelfTest::NotReported
     }
 }

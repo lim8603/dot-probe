@@ -14,7 +14,7 @@ use probe_device::bms::{BmsProtectionFlags, BmsTelemetry, ChargeState};
 use probe_device::contactor::{
     ContactorId, ContactorProtectionFlags, ContactorState, ContactorTelemetry,
 };
-use probe_device::protective_stop::{ProtectiveStopPort, SafetyZone};
+use probe_device::protective_stop::{ProtectiveStopPort, SafetyZone, SelfTest};
 
 /// Lean battery status for safety / power envelope consumers.
 ///
@@ -127,11 +127,11 @@ pub struct ContactorBankStatus {
     pub charge_state: Option<ContactorState>,
     /// Precharge contactor state, if the bank supports it.
     pub precharge_state: Option<ContactorState>,
-    /// `true` when at least one snapshot declared
-    /// `ContactorSnapshot::aux_feedback_matches` as `Some(false)` —
-    /// matches the bank-level `AUX_FEEDBACK_MISMATCH` flag semantics but
-    /// is derived from per-contactor snapshots so it survives snapshot
-    /// aggregation.
+    /// `true` when at least one snapshot reports
+    /// `ContactorSnapshot::aux_feedback_matches` as `Some(false)`. Detail, not a
+    /// fault: the snapshots are not debounced and a moving contact disagrees for a
+    /// moment. The alarm comes from the bank's debounced `AUX_FEEDBACK_MISMATCH`
+    /// flag in [`Self::protection_flags`].
     pub any_aux_mismatch: bool,
     /// Bank-level protection flags.
     pub protection_flags: ContactorProtectionFlags,
@@ -217,8 +217,8 @@ impl From<&ContactorTelemetry> for ContactorBankStatus {
 }
 
 /// What a protective-stop device (a safety scanner, or the safety controller in front
-/// of several) last reported: its wired E-Stop input, the breached fields and the field
-/// set it confirmed. Copied on the device thread after every read.
+/// of several) last reported: its wired E-Stop input, the breached fields, the field
+/// set it confirmed and its self test. Copied on the device thread after every read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -233,6 +233,7 @@ pub struct ProtectiveFieldStatus {
     pub active_set: Option<u8>,
     /// The device's speed monitoring cut the drive.
     pub speed_trip: bool,
+    pub self_test: SelfTest,
 }
 
 impl ProtectiveFieldStatus {
@@ -245,6 +246,7 @@ impl ProtectiveFieldStatus {
         warnings: 0,
         active_set: None,
         speed_trip: false,
+        self_test: SelfTest::NotReported,
     };
 
     /// Reads `port` as it stands after its last read.
@@ -257,6 +259,7 @@ impl ProtectiveFieldStatus {
             warnings: port.warning_fields_violated(),
             active_set: port.active_field_set(),
             speed_trip: port.speed_monitor_tripped(),
+            self_test: port.self_test(),
         }
     }
 }

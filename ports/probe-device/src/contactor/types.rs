@@ -649,6 +649,11 @@ pub struct ContactorSnapshot {
     /// `Some(true)` when the auxiliary / mirror contact agrees with the
     /// reported `state`, `Some(false)` on mismatch. Populated when
     /// [`ContactorCapability::AUX_FEEDBACK`] is declared.
+    ///
+    /// Not debounced: a contact still moving disagrees for a moment, so a
+    /// `Some(false)` alone is no fault. A disagreement that outlasts the driver's
+    /// debounce window is [`ContactorProtectionFlags::AUX_FEEDBACK_MISMATCH`], and
+    /// that flag is what raises the alarm.
     pub aux_feedback_matches: Option<bool>,
     /// Cumulative actuation count. Populated when
     /// [`ContactorCapability::CYCLE_COUNTING`] is declared.

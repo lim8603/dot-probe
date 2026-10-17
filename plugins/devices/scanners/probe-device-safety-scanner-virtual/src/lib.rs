@@ -6,8 +6,14 @@
 //! ever in its fields and its E-Stop is never pressed, because no simulated
 //! world feeds it obstacles; it lets a virtual robot run the real field-set
 //! selection and speed limits end to end. See ADR-079.
+//!
+//! It tests itself as it connects and reports the result, passed unless built with
+//! [`VirtualSafetyScanner::failing_self_test`], so a virtual robot goes through the
+//! start-up check a real one does. See ADR-090.
 
-use probe_device::protective_stop::{ProtectiveStopCapability, ProtectiveStopPort, SafetyZone};
+use probe_device::protective_stop::{
+    ProtectiveStopCapability, ProtectiveStopPort, SafetyZone, SelfTest,
+};
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus,
 };
@@ -22,6 +28,8 @@ pub struct VirtualSafetyScanner {
     /// The set the device reports active.
     active: Option<u8>,
     connected: bool,
+    /// What its self test finds once it connects.
+    finds: SelfTest,
 }
 
 impl VirtualSafetyScanner {
@@ -31,7 +39,8 @@ impl VirtualSafetyScanner {
     pub fn new(id: impl Into<String>, speed_monitoring: bool) -> Self {
         let mut capabilities = ProtectiveStopCapability::E_STOP
             | ProtectiveStopCapability::ZONE_MONITORING
-            | ProtectiveStopCapability::FIELD_SETS;
+            | ProtectiveStopCapability::FIELD_SETS
+            | ProtectiveStopCapability::SELF_TEST;
         if speed_monitoring {
             capabilities = capabilities | ProtectiveStopCapability::SPEED_MONITORING;
         }
@@ -41,7 +50,15 @@ impl VirtualSafetyScanner {
             requested: None,
             active: None,
             connected: false,
+            finds: SelfTest::Passed,
         }
+    }
+
+    /// A scanner whose self test fails, as a device unfit to guard the robot reports.
+    #[must_use]
+    pub fn failing_self_test(mut self) -> Self {
+        self.finds = SelfTest::Failed;
+        self
     }
 }
 
@@ -121,6 +138,14 @@ impl ProtectiveStopPort for VirtualSafetyScanner {
     fn select_field_set(&mut self, set: u8) {
         self.requested = Some(set);
     }
+    /// Nothing before it first connects.
+    fn self_test(&self) -> SelfTest {
+        if self.connected {
+            self.finds
+        } else {
+            SelfTest::NotReported
+        }
+    }
 }
 
 #[cfg(test)]
@@ -176,6 +201,20 @@ mod tests {
         assert!(!field_sets.contains(ProtectiveStopCapability::SPEED_MONITORING));
         let controller = VirtualSafetyScanner::new("b", true).capabilities();
         assert!(controller.contains(ProtectiveStopCapability::SPEED_MONITORING));
+    }
+
+    #[test]
+    fn it_reports_its_self_test_once_connected() {
+        let s = VirtualSafetyScanner::new("scan-v", false);
+        assert!(
+            s.capabilities()
+                .contains(ProtectiveStopCapability::SELF_TEST)
+        );
+        assert_eq!(s.self_test(), SelfTest::NotReported);
+        assert_eq!(connected_scanner().self_test(), SelfTest::Passed);
+        let mut failing = VirtualSafetyScanner::new("scan-v", false).failing_self_test();
+        failing.connect(Duration::from_millis(1)).unwrap();
+        assert_eq!(failing.self_test(), SelfTest::Failed);
     }
 
     #[test]

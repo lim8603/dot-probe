@@ -427,6 +427,7 @@ mod tests {
             warnings: 0b1_0010,
             active_set: Some(3),
             speed_trip: true,
+            ..ProtectiveFieldStatus::UNKNOWN
         };
         raise_field_alarms(&status, &mut out);
         let raised: Vec<_> = out.iter().collect();

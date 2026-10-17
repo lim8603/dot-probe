@@ -20,6 +20,7 @@ use probe_device::{
 };
 use probe_robot::AlarmCode;
 
+use crate::safety_thread::FirstReport;
 use crate::thread::Heartbeat;
 
 /// The work a slave's process data drives, decoded and encoded around it: inputs,
@@ -33,6 +34,7 @@ pub struct SlaveBinding {
     index: usize,
     code: AlarmCode,
     heartbeat: Heartbeat,
+    first_report: Option<FirstReport>,
     cycle: SlaveCycle,
 }
 
@@ -66,6 +68,7 @@ impl SlaveBinding {
             index,
             code,
             heartbeat: Heartbeat::new(),
+            first_report: None,
             cycle: Box::new(move |inputs, outputs, carried| {
                 let decoded = carried
                     && slave.decode(inputs).map_or_else(
@@ -93,6 +96,17 @@ impl SlaveBinding {
     #[must_use]
     pub fn index(&self) -> usize {
         self.index
+    }
+
+    /// Has the slave's first answer wait for `first`, which its work marks on its
+    /// first report. See [`WatchedDevice::first_report`](crate::safety_thread::WatchedDevice::first_report).
+    pub(crate) fn reporting(mut self, first: FirstReport) -> Self {
+        self.first_report = Some(first);
+        self
+    }
+
+    pub(crate) fn first_report(&self) -> Option<FirstReport> {
+        self.first_report.clone()
     }
 
     pub(crate) fn code(&self) -> AlarmCode {

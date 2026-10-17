@@ -698,10 +698,13 @@ fn attach_device(
         }
         "virtual_safety_scanner" => {
             let speed_monitoring = bool_param(section, "speed_monitoring", false)?;
-            let scanner = probe_device_safety_scanner_virtual::VirtualSafetyScanner::new(
+            let mut scanner = probe_device_safety_scanner_virtual::VirtualSafetyScanner::new(
                 section.id.clone(),
                 speed_monitoring,
             );
+            if bool_param(section, "self_test_fails", false)? {
+                scanner = scanner.failing_self_test();
+            }
             process
                 .attach_safety_scanner(scanner, task)
                 .map_err(refused)?;

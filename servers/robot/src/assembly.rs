@@ -541,6 +541,52 @@ stuck_released = {stuck}
         }
     }
 
+    /// A protective-stop device that reports its self test failed faults the start;
+    /// one that reports it passed starts.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_scanner_self_test_faults_the_start() {
+        use probe_robot::alarm::codes::SAFETY_SELF_TEST_FAILED;
+        use probe_robot::{RobotFaultState, RobotRunState};
+        for fails in [false, true] {
+            let config = ModelConfig::from_toml_str(
+                &include_str!("../models/virtual_safety_fields.toml").replace(
+                    "# self_test_fails = false",
+                    &format!("self_test_fails = {fails}"),
+                ),
+            )
+            .unwrap();
+            let robot = assemble(&config, spec()).await.unwrap();
+            robot
+                .process
+                .send_command(ControlCommand::Initialize)
+                .await
+                .unwrap();
+            let mut duty = robot.process.async_handle.duty_rx.clone();
+            let over = tokio::time::timeout(
+                Duration::from_secs(20),
+                duty.wait_for(|d| d.run == RobotRunState::Idle),
+            )
+            .await
+            .expect("start-up over")
+            .unwrap()
+            .fault;
+            assert_eq!(
+                over != RobotFaultState::None,
+                fails,
+                "self test fails: {fails}"
+            );
+            let mut alarms = robot.process.async_handle.alarms_rx.clone();
+            let raised = tokio::time::timeout(
+                Duration::from_secs(5),
+                alarms.wait_for(|a| a.contains(SAFETY_SELF_TEST_FAILED)),
+            )
+            .await
+            .is_ok();
+            assert_eq!(raised, fails, "self test fails: {fails}");
+            robot.process.shutdown().await.unwrap();
+        }
+    }
+
     /// The safety-fields model running the brake release test, with an IMU and, when
     /// `load_sensor`, a conveyor that senses its load.
     fn testing_the_release(imu: bool, load_sensor: bool) -> ModelConfig {
