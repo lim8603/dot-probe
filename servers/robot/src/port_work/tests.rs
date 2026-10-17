@@ -25,7 +25,7 @@ use probe_runtime::teleop::AttachmentAction;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use uuid::Uuid;
 
-use super::{CYCLE_MS, DockingModel, IN_THE_DOCK, Layer, PortWork, Sensed};
+use super::{CYCLE_MS, ContactorCheck, DockingModel, IN_THE_DOCK, Layer, PortWork, Sensed};
 use crate::layout_store::Dock;
 use probe_fleet_interface::equipment::dock_refusal::{CANNOT_DRIVE_ENTRY, TRANSFER_SIDE_AWAY};
 
@@ -78,6 +78,17 @@ fn step(spec: &PortSpec, direction: TransferDirection, retries: u8) -> Equipment
         comm_id: spec.comm_id.clone(),
         retries,
     }
+}
+
+/// How the charge contactor's auxiliary contact behaves.
+#[derive(Debug, Clone, Copy)]
+enum Aux {
+    /// It agrees with the contactor, `after_ms` after the contactor is asked open.
+    Agrees { after_ms: u64 },
+    /// It never agrees with the contactor open, as one whose contacts hang does.
+    Disagrees,
+    /// It says nothing.
+    Silent,
 }
 
 /// A robot around [`PortWork`], with knobs for the ways its own parts fail.
@@ -135,6 +146,14 @@ struct SimRobot {
     stages: Vec<Option<WorkStage>>,
     /// The charge contactor reads closed: it follows the request a cycle later.
     charge_closed: bool,
+    /// What the charge contactor's auxiliary contact says.
+    charge_aux: Aux,
+    /// Since when the charge contactor was asked open again, in ms.
+    charge_opened_at: Option<u64>,
+    /// What the checks after a charge found.
+    contactor_checks: Vec<ContactorCheck>,
+    /// When the last check after a charge found what it found, in ms.
+    contactor_checked_ms: u64,
     /// The work holds the robot at a charger.
     held: bool,
     /// An alarm on which the robot ends a charge itself.
@@ -245,6 +264,10 @@ impl SimRobot {
             silent_while_moving: false,
             faults_as_it_moves: false,
             charge_closed: false,
+            charge_aux: Aux::Agrees { after_ms: 0 },
+            charge_opened_at: None,
+            contactor_checks: Vec::new(),
+            contactor_checked_ms: 0,
             held: false,
             stops_charge: None,
             on_dock: Vec::new(),
@@ -268,6 +291,20 @@ impl SimRobot {
             stage_timeouts: Vec::new(),
             settled: false,
             halted_in_dock: false,
+        }
+    }
+
+    /// What the charge contactor's auxiliary contact tells of it open at `now`.
+    fn charge_open(&self, now: u64) -> Option<bool> {
+        match self.charge_aux {
+            Aux::Agrees { after_ms } => Some(
+                !self.charge_closed
+                    && self
+                        .charge_opened_at
+                        .is_none_or(|at| now.saturating_sub(at) >= after_ms),
+            ),
+            Aux::Disagrees => Some(false),
+            Aux::Silent => None,
         }
     }
 
@@ -327,6 +364,7 @@ impl SimRobot {
                 transfer_device: Some(self.mode),
                 lift_mm: self.lift.map(|lift| lift.mm),
                 charge_contactor: Some(self.charge_closed),
+                charge_open: self.charge_open(now),
                 stops_charge: self.stops_charge,
                 before_entry: self.layer(self.scans),
                 before_lift: self.layer(self.seats),
@@ -347,7 +385,14 @@ impl SimRobot {
             self.stage_timeouts.extend(commands.stage_timeout);
             self.settled |= commands.settle_timeouts;
             self.halted_in_dock |= commands.halted_in_dock;
+            if self.charge_closed && !commands.charger.close {
+                self.charge_opened_at = Some(now);
+            }
             self.charge_closed = commands.charger.close;
+            if let Some(found) = commands.contactor_check {
+                self.contactor_checks.push(found);
+                self.contactor_checked_ms = now;
+            }
             self.held = commands.charger.hold;
             self.work_held = commands.fork.hold;
             if commands.fork.stop
@@ -752,6 +797,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             transfer_device: Some(RuntimeMode::Idle),
             lift_mm: None,
             charge_contactor: None,
+            charge_open: None,
             stops_charge: None,
             before_entry: Layer::Unfitted,
             before_lift: Layer::Unfitted,

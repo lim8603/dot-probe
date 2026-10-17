@@ -125,6 +125,11 @@ pub struct ContactorBankStatus {
     pub main_state: Option<ContactorState>,
     /// Charge contactor state, if the bank supports it.
     pub charge_state: Option<ContactorState>,
+    /// Whether the charge contactor's auxiliary contact agrees with
+    /// [`Self::charge_state`]: `None` when the bank reports no auxiliary contact for
+    /// it. Not debounced, as [`Self::any_aux_mismatch`] is not: the check after a
+    /// charge waits for it to agree on the contactor open.
+    pub charge_aux_matches: Option<bool>,
     /// Precharge contactor state, if the bank supports it.
     pub precharge_state: Option<ContactorState>,
     /// `true` when at least one snapshot reports
@@ -149,6 +154,7 @@ impl ContactorBankStatus {
         timestamp_ms: 0,
         main_state: None,
         charge_state: None,
+        charge_aux_matches: None,
         precharge_state: None,
         any_aux_mismatch: false,
         protection_flags: ContactorProtectionFlags::empty(),
@@ -191,12 +197,16 @@ impl From<&ContactorTelemetry> for ContactorBankStatus {
     fn from(t: &ContactorTelemetry) -> Self {
         let mut main_state = None;
         let mut charge_state = None;
+        let mut charge_aux_matches = None;
         let mut precharge_state = None;
         let mut any_aux_mismatch = false;
         for snap in &t.snapshots {
             match snap.id {
                 ContactorId::Main => main_state = Some(snap.state),
-                ContactorId::Charge => charge_state = Some(snap.state),
+                ContactorId::Charge => {
+                    charge_state = Some(snap.state);
+                    charge_aux_matches = snap.aux_feedback_matches;
+                }
                 ContactorId::Precharge => precharge_state = Some(snap.state),
                 ContactorId::Custom(_) => {}
             }
@@ -208,6 +218,7 @@ impl From<&ContactorTelemetry> for ContactorBankStatus {
             timestamp_ms: t.timestamp_ms,
             main_state,
             charge_state,
+            charge_aux_matches,
             precharge_state,
             any_aux_mismatch,
             protection_flags: t.protection_flags,
@@ -415,6 +426,20 @@ mod tests {
         frame.snapshots[1].aux_feedback_matches = Some(true);
         let s = ContactorBankStatus::from(&frame);
         assert!(s.any_aux_mismatch);
+    }
+
+    #[test]
+    fn bank_status_keeps_the_charge_contactors_aux_contact() {
+        let mut frame = contactor_frame(ContactorState::Open, ContactorState::Open);
+        assert_eq!(ContactorBankStatus::from(&frame).charge_aux_matches, None);
+        frame.snapshots[0].aux_feedback_matches = Some(true);
+        frame.snapshots[1].aux_feedback_matches = Some(false);
+        let s = ContactorBankStatus::from(&frame);
+        assert_eq!(
+            s.charge_aux_matches,
+            Some(false),
+            "the charge contactor's own"
+        );
     }
 
     #[test]

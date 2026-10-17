@@ -687,15 +687,7 @@ fn attach_device(
             Ok(DeviceRole::Bms)
         }
         "virtual_contactor" => {
-            let transition_cycles = int_param(section, "transition_cycles", 4, 1..=100)?;
-            let mut bank = probe_device_contactor_virtual::VirtualContactorBank::new(
-                section.id.clone(),
-                u32::try_from(transition_cycles).unwrap_or(u32::MAX),
-            )
-            .with_charge_mirror(circuit.contactor());
-            if bool_param(section, "main_welded", false)? {
-                bank = bank.welded_main();
-            }
+            let bank = virtual_contactor(section, circuit)?;
             process.attach_contactor(bank, task).map_err(refused)?;
             Ok(DeviceRole::Contactor)
         }
@@ -787,6 +779,31 @@ fn attach_device(
 
 /// Reads a boolean param, `default` when absent. Unlike [`float_param`] a value of
 /// another type is an error: these params decide what a safety device declares.
+#[cfg(feature = "virtual")]
+/// The virtual contactor bank `section` describes, closing the charge circuit of
+/// `circuit`.
+fn virtual_contactor(
+    section: &DeviceSection,
+    circuit: &Circuit,
+) -> Result<probe_device_contactor_virtual::VirtualContactorBank, FactoryError> {
+    let transition_cycles = int_param(section, "transition_cycles", 4, 1..=100)?;
+    let mut bank = probe_device_contactor_virtual::VirtualContactorBank::new(
+        section.id.clone(),
+        u32::try_from(transition_cycles).unwrap_or(u32::MAX),
+    )
+    .with_charge_mirror(circuit.contactor());
+    if bool_param(section, "main_welded", false)? {
+        bank = bank.welded_main();
+    }
+    if bool_param(section, "aux_feedback", false)? {
+        bank = bank.with_aux_feedback();
+    }
+    if bool_param(section, "charge_aux_hangs", false)? {
+        bank = bank.charge_aux_hangs();
+    }
+    Ok(bank)
+}
+
 #[cfg(feature = "virtual")]
 fn bool_param(
     section: &DeviceSection,

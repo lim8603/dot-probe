@@ -171,17 +171,22 @@ impl RobotFeed {
             .map(|t| t.snapshot().loaded)
     }
 
-    /// The state frame for what holds now, with the alarms of `unsent` as well:
-    /// those the safety loop raised since the last frame went out, gathered into it
-    /// here, which the frame carries though they may be down again.
-    fn frame(&self, link: &Link, unsent: &mut ActiveAlarms) -> pb::RobotState {
+    /// The alarms a state frame carries now: those standing, with those of `unsent`,
+    /// the ones the safety loop raised since the last frame went out, gathered into
+    /// it here, though they may be down again.
+    fn reported_alarms(&self, unsent: &mut ActiveAlarms) -> ActiveAlarms {
         unsent.union(&self.control.take_raised_since());
         let mut alarms = *self.alarms.borrow();
         alarms.union(unsent);
+        alarms
+    }
+
+    /// The state frame for what holds now, carrying `alarms`.
+    fn frame(&self, link: &Link, alarms: &ActiveAlarms) -> pb::RobotState {
         let seen = Observed {
             pose: self.motion.borrow().pose,
             duty: *self.duty.borrow(),
-            alarms: &alarms,
+            alarms,
             load: self.load(),
             utc_offset_s: crate::boot::local_offset().local_minus_utc(),
         };
@@ -205,6 +210,9 @@ pub struct PortTools {
     pub alarm_table: probe_robot::AlarmTable,
     /// Its payload sensors, for a transfer without signals.
     pub sensing: port_work::TransferSensing,
+    /// What the model checks of its own behaviour at set times; `None` checks
+    /// nothing.
+    pub behavior_check: Option<probe_runtime::BehaviorCheckSection>,
 }
 
 impl std::fmt::Debug for PortTools {
@@ -244,9 +252,20 @@ struct Seat {
     feed: RobotFeed,
     /// The robot's mutual TLS, for the bundle listener as for the broker.
     tls: Option<Arc<rustls::ClientConfig>>,
-    /// The alarms raised since the last state frame went out, which the next one
-    /// carries: one that stood a moment between two frames is reported once.
-    unsent: Mutex<ActiveAlarms>,
+    /// The alarms the state frames answer for beyond those standing.
+    alarms: Mutex<FrameAlarms>,
+}
+
+/// The alarms the state frames answer for beyond those standing, which reach the
+/// link through the control loop and the bridge cycles after the safety loop
+/// raised them.
+#[derive(Debug, Default)]
+struct FrameAlarms {
+    /// Raised since the last state frame went out, which the next one carries: one
+    /// that stood a moment between two frames is reported once.
+    unsent: ActiveAlarms,
+    /// The ones the last state frame that went out carried.
+    sent: ActiveAlarms,
 }
 
 impl Seat {
@@ -258,7 +277,20 @@ impl Seat {
     /// frame that goes out.
     fn frame(&self) -> pb::RobotState {
         let link = self.link();
-        self.feed.frame(&link, &mut lock(&self.unsent))
+        let alarms = self.feed.reported_alarms(&mut lock(&self.alarms).unsent);
+        self.feed.frame(&link, &alarms)
+    }
+
+    /// The alarms a dispatch is judged on: those the frame going out now carries,
+    /// with those the last one that went out did. The robot takes no work the
+    /// fleet has just been told it refuses, though the safety loop has not raised
+    /// the alarm again since that frame took it and the standing alarms have not
+    /// caught up yet.
+    fn answered_alarms(&self) -> ActiveAlarms {
+        let mut held = lock(&self.alarms);
+        let mut alarms = self.feed.reported_alarms(&mut held.unsent);
+        alarms.union(&held.sent);
+        alarms
     }
 
     fn robot(&self) -> Uuid {
@@ -300,8 +332,9 @@ impl Seat {
     /// if they still stand or this one could not go out.
     fn report(&self) -> pb::RobotState {
         let link = self.link();
-        let mut unsent = lock(&self.unsent);
-        let frame = self.feed.frame(&link, &mut unsent);
+        let mut held = lock(&self.alarms);
+        let alarms = self.feed.reported_alarms(&mut held.unsent);
+        let frame = self.feed.frame(&link, &alarms);
         let sent = self.client.try_publish(
             state_topic(link.robot_id()),
             QoS::AtLeastOnce,
@@ -309,7 +342,8 @@ impl Seat {
             frame.encode_to_vec(),
         );
         if sent.is_ok() {
-            *unsent = ActiveAlarms::NONE;
+            held.unsent = ActiveAlarms::NONE;
+            held.sent = alarms;
         }
         frame
     }
@@ -387,9 +421,9 @@ impl Seat {
             return;
         };
         let duty = *self.feed.duty.borrow();
-        let alarms = *self.feed.alarms.borrow();
         let answer = {
             let mut link = self.link();
+            let alarms = self.answered_alarms();
             link.sense_load(self.feed.load());
             link.take_dispatch(&msg, &duty, &alarms)
         };
@@ -627,6 +661,31 @@ impl Seat {
         ended
     }
 
+    /// Whether the robot checks its charge contactor after the charge `step` asks
+    /// for: the model checks it, and this charge is one it checks after among those
+    /// it has begun. The lifetime count takes in a charge only once its current has
+    /// flowed, so this one is added to it.
+    fn checks_contactor(&self, port: &PortTools, step: &EquipmentStep) -> bool {
+        let Some(checks) = port
+            .behavior_check
+            .as_ref()
+            .filter(|checks| checks.checks_contactor() && step.direction.is_none())
+        else {
+            return false;
+        };
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a count of charges, whole and far below 2^53"
+        )]
+        let charges = self
+            .feed
+            .counters
+            .as_ref()
+            .map(|book| book.value(crate::counters::items::CHARGES).max(0.0) as u64 + 1);
+        checks.due_after(charges)
+    }
+
     async fn handshake(
         &self,
         port: &PortTools,
@@ -652,6 +711,7 @@ impl Seat {
             dock_marker: self.feed.dock_marker.clone(),
             alarms: Some((&self.feed.alarms, &port.alarm_table)),
             stays,
+            checks_contactor: self.checks_contactor(port, step),
         };
         match port_work::run(robot, step, dock, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.
@@ -787,7 +847,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         client,
         feed,
         tls: brokers.tls.clone(),
-        unsent: Mutex::new(ActiveAlarms::NONE),
+        alarms: Mutex::new(FrameAlarms::default()),
     });
 
     let beating = Arc::clone(&seat);

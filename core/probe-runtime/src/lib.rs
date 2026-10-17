@@ -62,8 +62,9 @@ pub use attachment_runtime::{
     SharedRuntimeMode,
 };
 pub use config::{
-    AlgoChoice, AlgorithmsSection, AttachmentSection, ConfigError, DeviceSection, ModelConfig,
-    RobotSection, SimulationLevel, SimulationSection, StartPose,
+    AfterChargeCheck, AlgoChoice, AlgorithmsSection, AttachmentSection, BehaviorCheckSection,
+    ConfigError, DeviceSection, ModelConfig, RobotSection, SimulationLevel, SimulationSection,
+    StartPose,
 };
 pub use contactor_binding::ChargeContactor;
 pub use control_runtime::{ControlRuntime, RuntimeMode};

@@ -12,8 +12,11 @@
 //! like a real controller. A bank given a charge mirror shows on it whether the
 //! charge contactor is closed, for whatever simulates the circuit behind it. A bank
 //! built with [`VirtualContactorBank::welded_main`] keeps its main contactor closed
-//! through a cut, as a welded one reads, for the start-up check to find. See ADR-079
-//! and ADR-090.
+//! through a cut, as a welded one reads, for the start-up check to find. A bank built
+//! [`VirtualContactorBank::with_aux_feedback`] reports each contactor's auxiliary
+//! contact, and one built [`VirtualContactorBank::charge_aux_hangs`] has the charge
+//! contactor's hang closed, for the check after a charge to find. See ADR-079 and
+//! ADR-090.
 
 use probe_device::contactor::{
     ContactorCapability, ContactorCommandError, ContactorId, ContactorPort,
@@ -46,6 +49,10 @@ struct Move {
 
 /// Behavioural virtual contactor bank.
 #[derive(Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate state, fitting or fault of the simulated bank"
+)]
 pub struct VirtualContactorBank {
     id: String,
     ids: [ContactorId; 3],
@@ -66,6 +73,10 @@ pub struct VirtualContactorBank {
     charge_closed: Option<Arc<AtomicBool>>,
     /// The main contactor does not drop out on a cut.
     main_welded: bool,
+    /// The bank reports each contactor's auxiliary contact.
+    aux_feedback: bool,
+    /// The charge contactor's auxiliary contact hangs closed.
+    charge_aux_hangs: bool,
 }
 
 impl VirtualContactorBank {
@@ -104,6 +115,8 @@ impl VirtualContactorBank {
             connected: false,
             charge_closed: None,
             main_welded: false,
+            aux_feedback: false,
+            charge_aux_hangs: false,
         }
     }
 
@@ -112,6 +125,24 @@ impl VirtualContactorBank {
     #[must_use]
     pub fn welded_main(mut self) -> Self {
         self.main_welded = true;
+        self
+    }
+
+    /// A bank that reports each contactor's auxiliary contact: agreeing with the
+    /// contactor, but for the reads while it moves.
+    #[must_use]
+    pub fn with_aux_feedback(mut self) -> Self {
+        self.aux_feedback = true;
+        self
+    }
+
+    /// A bank whose charge contactor's auxiliary contact hangs closed: it agrees
+    /// while the contactor is closed and disagrees once it is not. The bank flags
+    /// nothing itself: finding it is the robot's. Reports the auxiliary contacts.
+    #[must_use]
+    pub fn charge_aux_hangs(mut self) -> Self {
+        self.aux_feedback = true;
+        self.charge_aux_hangs = true;
         self
     }
 
@@ -212,6 +243,12 @@ impl VirtualContactorBank {
                 });
             }
             snapshot.state = self.states[i];
+            snapshot.aux_feedback_matches = self.aux_feedback.then(|| {
+                let hangs = i == CHARGE
+                    && self.charge_aux_hangs
+                    && self.states[i] != ContactorState::Closed;
+                self.moves[i].is_none() && !hangs
+            });
         }
         frame.timestamp_ms = frame.timestamp_ms.max(now);
         self.published = true;
@@ -286,7 +323,11 @@ impl Connectable for VirtualContactorBank {
 
 impl ContactorPort for VirtualContactorBank {
     fn capabilities(&self) -> ContactorCapability {
-        ContactorCapability::PRECHARGE
+        if self.aux_feedback {
+            ContactorCapability::PRECHARGE | ContactorCapability::AUX_FEEDBACK
+        } else {
+            ContactorCapability::PRECHARGE
+        }
     }
     fn supported_ids(&self) -> &[ContactorId] {
         &self.ids
@@ -431,6 +472,68 @@ mod tests {
         for _ in 0..8 {
             assert_eq!(cycle(&mut b), [ContactorState::Open; 3]);
         }
+    }
+
+    /// The charge contactor's auxiliary contact, read over the cycles it is asked
+    /// closed and then open.
+    fn charge_aux_over_a_charge(
+        b: &mut VirtualContactorBank,
+    ) -> Vec<(ContactorState, Option<bool>)> {
+        let mut seen = Vec::new();
+        let mut read = |b: &mut VirtualContactorBank| {
+            cycle(b);
+            let snapshot = &b.latest_telemetry().unwrap().snapshots[CHARGE];
+            seen.push((snapshot.state, snapshot.aux_feedback_matches));
+        };
+        read(b);
+        b.set_desired_state(ContactorId::Charge, RequestableState::Closed)
+            .unwrap();
+        for _ in 0..6 {
+            read(b);
+        }
+        b.set_desired_state(ContactorId::Charge, RequestableState::Open)
+            .unwrap();
+        for _ in 0..6 {
+            read(b);
+        }
+        seen
+    }
+
+    #[test]
+    fn a_bank_reports_its_aux_contacts_only_when_built_to() {
+        let seen = charge_aux_over_a_charge(&mut connected_bank(2));
+        assert!(seen.iter().all(|(_, aux)| aux.is_none()), "{seen:?}");
+
+        let mut b = VirtualContactorBank::new("contactor-v", 2).with_aux_feedback();
+        b.connect(Duration::from_millis(1)).unwrap();
+        assert!(b.capabilities().contains(ContactorCapability::AUX_FEEDBACK));
+        let seen = charge_aux_over_a_charge(&mut b);
+        assert!(
+            seen.contains(&(ContactorState::Opening, Some(false))),
+            "a moving contact disagrees: {seen:?}"
+        );
+        assert_eq!(seen.first(), Some(&(ContactorState::Open, Some(true))));
+        assert_eq!(seen.last(), Some(&(ContactorState::Open, Some(true))));
+        assert!(
+            seen.contains(&(ContactorState::Closed, Some(true))),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn a_hanging_charge_aux_contact_disagrees_once_the_contactor_is_open() {
+        let mut b = VirtualContactorBank::new("contactor-v", 2).charge_aux_hangs();
+        b.connect(Duration::from_millis(1)).unwrap();
+        let seen = charge_aux_over_a_charge(&mut b);
+        assert!(
+            seen.contains(&(ContactorState::Closed, Some(true))),
+            "{seen:?}"
+        );
+        assert_eq!(seen.last(), Some(&(ContactorState::Open, Some(false))));
+        assert!(
+            b.latest_telemetry().unwrap().protection_flags == ContactorProtectionFlags::empty(),
+            "the bank flags nothing itself"
+        );
     }
 
     #[test]

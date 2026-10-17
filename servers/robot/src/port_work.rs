@@ -120,6 +120,10 @@ pub const MOVED_OFF_MS: u64 = 1_000;
 pub const SENSE_SETTLE_MS: u64 = 200;
 /// How long a payload sensor may go on not telling before the work fails, in ms.
 pub const SENSE_WAIT_MS: u64 = 1_000;
+/// How long the check after a charge waits for the charge contactor to read open
+/// with its auxiliary contact agreeing, in ms: longer than a contactor bank takes to
+/// debounce its auxiliary contact.
+pub const CONTACTOR_CHECK_MS: u64 = 1_000;
 
 /// What the robot senses on one cycle.
 #[derive(Debug, Clone, Copy)]
@@ -147,6 +151,10 @@ pub struct Sensed<'a> {
     /// The robot's charge contactor reads closed (`true`) or open; `None` when the
     /// robot has none.
     pub charge_contactor: Option<bool>,
+    /// Whether the charge contactor reads open with its auxiliary contact agreeing:
+    /// `Some(false)` when the auxiliary contact reports otherwise, `None` when it
+    /// says nothing or the robot has no charge contactor.
+    pub charge_open: Option<bool>,
     /// A raised alarm on which the robot ends a charge itself
     /// ([`AlarmTable::stops_charge`]).
     pub stops_charge: Option<AlarmCode>,
@@ -202,6 +210,8 @@ pub struct Commands {
     pub finished: Option<Result<(), HandshakeFailure>>,
     /// What the robot's charge contactor and its hold at a charger should be.
     pub charger: ChargerCommand,
+    /// What the check after a charge found, on the cycle it found it.
+    pub contactor_check: Option<ContactorCheck>,
 }
 
 /// What the fork's part asks of the robot on one cycle.
@@ -234,6 +244,46 @@ pub enum ChargeStop {
     Person,
     /// The robot's safety policy, on this alarm.
     Robot(AlarmCode),
+}
+
+/// What the check after a charge found of the charge contactor. See ADR-090.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactorCheck {
+    /// It read open with its auxiliary contact agreeing.
+    Passed,
+    /// By the check's time it did not: `CONTACTOR_AUX_FEEDBACK_MISMATCH` stands
+    /// until a person resets, and the robot stays on the charger.
+    Failed,
+    /// By the check's time its auxiliary contact had said nothing:
+    /// `CONTACTOR_OPEN_UNCONFIRMED` stands, and the robot goes on.
+    Unconfirmed,
+}
+
+/// The check of the charge contactor after a charge.
+#[derive(Debug, Clone, Copy, Default)]
+struct ContactorWatch {
+    /// The run has asked for the contactor closed.
+    closed: bool,
+    /// Since when the run has asked for it open again, in ms.
+    opened_at: Option<u64>,
+    /// What the check found.
+    found: Option<ContactorCheck>,
+    /// The failure went out a cycle ago: the safety loop has raised its alarm since,
+    /// and the run may end.
+    failure_out: bool,
+}
+
+impl ContactorWatch {
+    /// Whether the robot waits on the charger for the check: the contactor was
+    /// closed, and the check has found nothing yet, or a failure whose alarm may not
+    /// be up yet. The fleet hears the charge's end after the alarm.
+    fn holds(&self) -> bool {
+        self.closed
+            && match self.found {
+                None => true,
+                Some(found) => found == ContactorCheck::Failed && !self.failure_out,
+            }
+    }
 }
 
 /// How a charge in progress is watched.
@@ -348,6 +398,8 @@ pub struct PortWork {
     events: Vec<Event>,
     /// `None` for work that moves a payload.
     charge: Option<ChargeWatch>,
+    /// `None` unless the robot checks its charge contactor after this charge.
+    contactor_check: Option<ContactorWatch>,
     /// A step of this handshake has timed out.
     timed_out: bool,
     /// `None` unless the robot moves the payload with the fork on its lift.
@@ -463,6 +515,7 @@ impl PortWork {
             reads: (0, now_ms),
             events: Vec::new(),
             charge: step.direction.is_none().then(ChargeWatch::default),
+            contactor_check: None,
             timed_out: false,
             fork,
             lift: None,
@@ -495,6 +548,42 @@ impl PortWork {
         self.executor.stay_on_the_charger();
     }
 
+    /// Has the robot check its charge contactor once the charge has opened it, on
+    /// the charger before it drives out or stays there: the run waits until the
+    /// check has found what it finds. Asked again, it goes on with the check it has.
+    /// Changes nothing in a run that moves a payload. See ADR-090.
+    pub fn check_contactor_after_charge(&mut self) {
+        if self.charge.is_some() {
+            self.contactor_check
+                .get_or_insert_with(ContactorWatch::default);
+        }
+    }
+
+    /// What the check after a charge finds on this cycle, if it finds it now. The
+    /// contactor read open with its auxiliary contact agreeing passes at once; by the
+    /// check's time anything else fails, or is unconfirmed while the contact says
+    /// nothing. A contact still moving disagrees for a moment, so nothing fails
+    /// sooner. A failure keeps the robot on the charger.
+    fn judge_contactor(&mut self, sensed: &Sensed<'_>) -> Option<ContactorCheck> {
+        let check = self.contactor_check.as_mut()?;
+        if check.found == Some(ContactorCheck::Failed) {
+            check.failure_out = true;
+            return None;
+        }
+        let opened_at = check.opened_at.filter(|_| check.found.is_none())?;
+        let found = match sensed.charge_open {
+            Some(true) => ContactorCheck::Passed,
+            _ if sensed.now_ms.saturating_sub(opened_at) < CONTACTOR_CHECK_MS => return None,
+            Some(false) => ContactorCheck::Failed,
+            None => ContactorCheck::Unconfirmed,
+        };
+        check.found = Some(found);
+        if found == ContactorCheck::Failed {
+            self.executor.stay_on_the_charger();
+        }
+        Some(found)
+    }
+
     /// Who stopped the charge before the charger ended it, if anyone did.
     #[must_use]
     pub fn stopped(&self) -> Option<ChargeStop> {
@@ -517,7 +606,14 @@ impl PortWork {
         if sensed.duty.mode != RobotModeState::Automatic {
             self.stop_charge(ChargeStop::Person);
         }
-        if let Some(code) = sensed.stops_charge {
+        // The check after the charge raised it: the charge is over, not stopped.
+        let checked = |code| {
+            code == probe_robot::alarm::codes::CONTACTOR_AUX_FEEDBACK_MISMATCH
+                && self
+                    .contactor_check
+                    .is_some_and(|c| c.found == Some(ContactorCheck::Failed))
+        };
+        if let Some(code) = sensed.stops_charge.filter(|&code| !checked(code)) {
             self.stop_charge(ChargeStop::Robot(code));
         }
         let off_dock = watch.at_charger
@@ -541,6 +637,7 @@ impl PortWork {
         self.watch_fork(sensed);
         self.watch_transfer(sensed);
         self.watch_charge(sensed);
+        let contactor_check = self.judge_contactor(sensed);
         let inputs = Inputs {
             now_ms: now,
             pio: self.pio(sensed.pio, now),
@@ -556,11 +653,20 @@ impl PortWork {
             emergency_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
             charge_contactor: sensed.charge_contactor,
         };
+        self.executor
+            .hold_departure(self.contactor_check.is_some_and(|c| c.holds()));
         if let Some(transfer) = &mut self.transfer {
             transfer.reported = true;
         }
         self.events.clear();
         let out = self.executor.step(&inputs, &mut self.events);
+        if let Some(check) = &mut self.contactor_check {
+            if out.charge {
+                check.closed = true;
+            } else if check.closed && check.opened_at.is_none() {
+                check.opened_at = Some(now);
+            }
+        }
 
         let mut commands = Commands {
             pio: PioCommand {
@@ -586,6 +692,7 @@ impl PortWork {
                 close: out.charge,
                 hold: out.at_charger,
             },
+            contactor_check,
         };
         if let Some(watch) = &mut self.charge {
             watch.at_charger = out.at_charger;
@@ -1536,6 +1643,9 @@ pub struct Robot<'a> {
     /// The fleet keeps the robot on the charger once the charge ends: it does not
     /// drive out. See [`Executor::stay_on_the_charger`].
     pub stays: bool,
+    /// The robot checks its charge contactor after the charge. See
+    /// [`PortWork::check_contactor_after_charge`].
+    pub checks_contactor: bool,
 }
 
 /// How a handshake ended.
@@ -1572,6 +1682,7 @@ impl<'a> Robot<'a> {
             dock_marker: None,
             alarms: None,
             stays: false,
+            checks_contactor: false,
         }
     }
 }
@@ -1662,6 +1773,10 @@ fn sense<'a>(
         transfer_device: robot.transfer.map(AttachmentEnds::mode),
         lift_mm: transfer.and_then(|t| t.lift_height_mm),
         charge_contactor: robot.charge.as_ref().map(ChargeContactor::conducting),
+        charge_open: robot
+            .charge
+            .as_ref()
+            .and_then(ChargeContactor::open_confirmed),
         stops_charge: robot
             .alarms
             .and_then(|(alarms, table)| table.stops_charge(&alarms.borrow())),
@@ -1709,6 +1824,15 @@ fn report_alarms(control: &ControlSender, commands: &Commands, run: PioRun) {
     }
     if commands.halted_in_dock {
         control.report_work_fault(WorkFault::HaltedInDock);
+    }
+    match commands.contactor_check {
+        Some(ContactorCheck::Failed) => {
+            control.report_work_fault(WorkFault::ChargeContactorNotOpen);
+            control.set_contactor_open_unconfirmed(false);
+        }
+        Some(ContactorCheck::Passed) => control.set_contactor_open_unconfirmed(false),
+        Some(ContactorCheck::Unconfirmed) => control.set_contactor_open_unconfirmed(true),
+        None => {}
     }
 }
 
@@ -1792,6 +1916,9 @@ pub async fn run(
     };
     if robot.stays {
         work.stay_on_the_charger();
+    }
+    if robot.checks_contactor {
+        work.check_contactor_after_charge();
     }
     // However the handshake ends, at its end or dropped with its task, no pause of
     // the equipment is left standing.

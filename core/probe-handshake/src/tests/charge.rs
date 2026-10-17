@@ -251,6 +251,36 @@ fn the_standard_charger_body_is_a_charge() {
     );
 }
 
+/// A check of the robot's own on the charger holds its departure: released by the
+/// charger, the run orders no drive out, nor ends on the charger, until the check
+/// lets it go.
+#[test]
+fn the_robots_own_check_on_the_charger_holds_its_departure() {
+    for stays in [false, true] {
+        let (mut executor, mut bench) = start();
+        if stays {
+            executor.stay_on_the_charger();
+        }
+        executor.hold_departure(true);
+        bench.run_until(&mut executor, |b| b.charger == Charger::Released);
+        let until = bench.now + 5_000;
+        bench.run_until(&mut executor, |b| b.now >= until);
+        assert_eq!(bench.finished(), None, "held, stays {stays}");
+        assert_eq!(bench.drives, [DriveTo::Dock], "held, stays {stays}");
+        assert!(!bench.closed, "the contactor opened before the hold");
+
+        executor.hold_departure(false);
+        bench.run(&mut executor);
+        assert_eq!(bench.finished(), Some(Ok(())), "stays {stays}");
+        let drives = if stays {
+            vec![DriveTo::Dock]
+        } else {
+            vec![DriveTo::Dock, DriveTo::EntryNode]
+        };
+        assert_eq!(bench.drives, drives, "stays {stays}");
+    }
+}
+
 /// The contactor closes on the charger's contacts and before power is asked for,
 /// opens once the output is off and before the robot asks to be released, and the
 /// robot leaves only once released.

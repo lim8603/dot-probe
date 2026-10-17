@@ -14,8 +14,11 @@ use probe_robot::types::{Pose, TransferSide};
 use probe_robot::{RobotModeState, WorkStage};
 use probe_world::protocol::ProtocolBody;
 
-use super::super::{CHARGE_SIDE_AWAY, ChargeStop, DockingModel, IN_THE_DOCK, PortWork};
-use super::{CONTACT, CYCLE_MS, DOCK, GIVE_UP_MS, SimRobot, TIGHT, drawn_dock, port, step};
+use super::super::{
+    CHARGE_SIDE_AWAY, CONTACTOR_CHECK_MS, ChargeStop, ContactorCheck, DockingModel, IN_THE_DOCK,
+    PortWork,
+};
+use super::{Aux, CONTACT, CYCLE_MS, DOCK, GIVE_UP_MS, SimRobot, TIGHT, drawn_dock, port, step};
 
 /// Cycles of power into the closed contactor that fill the battery.
 const FILLS_IN: u32 = 150;
@@ -89,6 +92,97 @@ fn a_charge_ends_once_the_battery_is_full_and_the_robot_drives_out() {
     assert!(!run.work.moved_off());
     assert_eq!(robot.legs.len(), 2, "in and out");
     assert!(!robot.charge_closed);
+}
+
+/// A robot that checks its charge contactor after a charge drives out once the
+/// contactor reads open with its auxiliary contact agreeing, however late within the
+/// check's time the contact comes to agree, and waits on the charger until then.
+#[test]
+fn a_charge_contactor_seen_open_lets_the_robot_drive_out() {
+    for after_ms in [0, CONTACTOR_CHECK_MS / 2, CONTACTOR_CHECK_MS - CYCLE_MS] {
+        let (mut robot, step, link) = at_charger();
+        robot.charge_aux = Aux::Agrees { after_ms };
+        let mut left_unchecked = false;
+        let run = charge(&mut robot, &step, &link, |robot, work, _| {
+            work.check_contactor_after_charge();
+            left_unchecked |= robot.legs.len() > 1 && robot.contactor_checks.is_empty();
+        });
+        assert_eq!(run.result, Ok(()), "after {after_ms} ms");
+        assert_eq!(
+            robot.contactor_checks,
+            [ContactorCheck::Passed],
+            "after {after_ms} ms"
+        );
+        assert_eq!(robot.legs.len(), 2, "in and out, after {after_ms} ms");
+        assert!(
+            !left_unchecked,
+            "out only once checked, after {after_ms} ms"
+        );
+    }
+}
+
+/// A charge contactor whose auxiliary contact does not agree with it open by the
+/// check's time fails the check, and the robot stays on the charger: the charge
+/// itself is done.
+#[test]
+fn a_charge_contactor_not_seen_open_keeps_the_robot_on_the_charger() {
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Disagrees;
+    let run = charge(&mut robot, &step, &link, |robot, work, _| {
+        work.check_contactor_after_charge();
+        // Its alarm ends a charge, and is up from the cycle after the failure.
+        if !robot.contactor_checks.is_empty() {
+            robot.stops_charge = Some(probe_robot::alarm::codes::CONTACTOR_AUX_FEEDBACK_MISMATCH);
+        }
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.work.stopped(), None, "over, not stopped");
+    assert_eq!(robot.contactor_checks, [ContactorCheck::Failed]);
+    assert!(
+        robot.ended_ms > robot.contactor_checked_ms,
+        "the charge ends a cycle after the failure, its alarm up"
+    );
+    assert_eq!(robot.legs.len(), 1, "in only: it stays");
+    assert!(!robot.charge_closed);
+}
+
+/// An auxiliary contact that says nothing leaves the check unconfirmed, and the
+/// robot drives out.
+#[test]
+fn a_charge_contactor_whose_aux_contact_says_nothing_is_unconfirmed() {
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Silent;
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_contactor_after_charge();
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.contactor_checks, [ContactorCheck::Unconfirmed]);
+    assert_eq!(robot.legs.len(), 2, "in and out");
+}
+
+/// A robot that does not check its charge contactor drives out whatever its
+/// auxiliary contact says, and one kept on the charger checks before the charge
+/// ends there.
+#[test]
+fn only_a_robot_that_checks_its_charge_contactor_waits_for_it() {
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Disagrees;
+    let run = charge(&mut robot, &step, &link, |_, _, _| {});
+    assert_eq!(run.result, Ok(()));
+    assert!(robot.contactor_checks.is_empty());
+    assert_eq!(robot.legs.len(), 2, "in and out");
+
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Agrees {
+        after_ms: CONTACTOR_CHECK_MS / 2,
+    };
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.stay_on_the_charger();
+        work.check_contactor_after_charge();
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.contactor_checks, [ContactorCheck::Passed]);
+    assert_eq!(robot.legs.len(), 1, "in only: it stays");
 }
 
 /// A charge the fleet keeps on the charger ends with the robot on the contact: it

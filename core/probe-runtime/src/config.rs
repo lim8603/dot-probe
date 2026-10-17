@@ -84,6 +84,70 @@ pub enum ConfigError {
     /// A `[fork]` value is out of its range.
     #[error("[fork] {0}")]
     Fork(&'static str),
+    /// A `[behavior_check]` value is out of its range.
+    #[error("[behavior_check] {0}")]
+    BehaviorCheck(&'static str),
+}
+
+/// `[behavior_check]`: what the robot checks of its own behaviour at set times, as a
+/// unit test is run, beyond what it checks at start-up. A check that fails raises its
+/// alarm at once. Absent, the robot checks nothing then. See ADR-090.
+///
+/// ```toml
+/// [behavior_check]
+/// after_charge = ["contactor"]
+/// every_charges = 1
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BehaviorCheckSection {
+    /// The checks after a charge, on the charger before the robot drives out or
+    /// stays there.
+    #[serde(default)]
+    pub after_charge: Vec<AfterChargeCheck>,
+    /// Checks after every this many charges begun over the robot's life: 1, the
+    /// default, after every one.
+    #[serde(default = "BehaviorCheckSection::every_charge")]
+    pub every_charges: u32,
+}
+
+/// A check after a charge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AfterChargeCheck {
+    /// The charge contactor, opened as the charge ended, reads open with its
+    /// auxiliary contact agreeing.
+    Contactor,
+}
+
+impl BehaviorCheckSection {
+    const fn every_charge() -> u32 {
+        1
+    }
+
+    fn check(&self) -> Result<(), ConfigError> {
+        if self.every_charges == 0 {
+            return Err(ConfigError::BehaviorCheck(
+                "every_charges must be at least 1",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether the robot checks its charge contactor after a charge.
+    #[must_use]
+    pub fn checks_contactor(&self) -> bool {
+        self.after_charge.contains(&AfterChargeCheck::Contactor)
+    }
+
+    /// Whether the checks after a charge are due once the robot has begun `charges`
+    /// over its life, the one ending among them: after every
+    /// [`every_charges`](Self::every_charges)-th. A robot that keeps no count checks
+    /// after every one.
+    #[must_use]
+    pub fn due_after(&self, charges: Option<u64>) -> bool {
+        charges.is_none_or(|n| n % u64::from(self.every_charges.max(1)) == 0)
+    }
 }
 
 /// A complete per-model assembly configuration.
@@ -97,6 +161,10 @@ pub struct ModelConfig {
     pub robot: RobotSection,
     /// What the robot checks at start-up beyond the checks it always makes.
     pub self_test: SelfTestSection,
+    /// What the robot checks of its own behaviour at set times. Absent, it checks
+    /// nothing then.
+    #[serde(default)]
+    pub behavior_check: Option<BehaviorCheckSection>,
     /// Algorithm strategy selections (localization / navigation / perception).
     #[serde(default)]
     pub algorithms: AlgorithmsSection,
@@ -635,6 +703,9 @@ impl ModelConfig {
     pub fn from_toml_str(s: &str) -> Result<Self, ConfigError> {
         let config: Self = toml::from_str(s).map_err(|e| ConfigError::Parse(e.to_string()))?;
         config.self_test.check()?;
+        if let Some(checks) = &config.behavior_check {
+            checks.check()?;
+        }
         config.long_press_ms()?;
         // A misspelt code must stop the start, not silently keep the default.
         config.alarm_table()?;
@@ -1069,6 +1140,79 @@ mod tests {
         let cfg = parse("[robot]\nname = \"r\"\n").unwrap();
         assert_eq!(cfg.self_test.brake, BrakeTest::None);
         assert!(!cfg.self_test.block_work_until_tested);
+    }
+
+    #[test]
+    fn a_model_checks_its_behaviour_after_a_charge_only_as_it_says() {
+        let none = parse(
+            "[robot]
+name = \"r\"
+",
+        )
+        .unwrap();
+        assert_eq!(none.behavior_check, None, "absent checks nothing");
+
+        let every = parse(
+            "[robot]
+name = \"r\"
+[behavior_check]
+after_charge = [\"contactor\"]
+",
+        )
+        .unwrap()
+        .behavior_check
+        .unwrap();
+        assert!(every.checks_contactor());
+        assert_eq!(every.every_charges, 1);
+        assert!(every.due_after(Some(7)) && every.due_after(None));
+
+        let third = parse(
+            "[robot]
+name = \"r\"
+[behavior_check]
+after_charge = [\"contactor\"]
+every_charges = 3
+",
+        )
+        .unwrap()
+        .behavior_check
+        .unwrap();
+        let due: Vec<bool> = (1..=6).map(|n| third.due_after(Some(n))).collect();
+        assert_eq!(due, [false, false, true, false, false, true]);
+        assert!(third.due_after(None), "no count: after every charge");
+
+        let empty = parse(
+            "[robot]
+name = \"r\"
+[behavior_check]
+",
+        )
+        .unwrap()
+        .behavior_check
+        .unwrap();
+        assert!(!empty.checks_contactor());
+
+        for bad in [
+            "after_charge = [\"contactor\"]
+every_charges = 0
+",
+            "after_charge = [\"brakes\"]
+",
+            "after_charges = [\"contactor\"]
+",
+        ] {
+            let err = parse(&format!(
+                "[robot]
+name = \"r\"
+[behavior_check]
+{bad}"
+            ))
+            .unwrap_err();
+            assert!(
+                err.to_string().contains("every_charges") || matches!(err, ConfigError::Parse(_)),
+                "{bad}: {err}"
+            );
+        }
     }
 
     #[test]

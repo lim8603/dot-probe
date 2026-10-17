@@ -155,6 +155,12 @@ impl ControlSender {
         self.safety.set_equipment_paused(paused);
     }
 
+    /// Says whether the last check after a charge could not see the charge
+    /// contactor open; the safety loop raises `CONTACTOR_OPEN_UNCONFIRMED` meanwhile.
+    pub fn set_contactor_open_unconfirmed(&self, unconfirmed: bool) {
+        self.safety.set_contactor_open_unconfirmed(unconfirmed);
+    }
+
     /// Every alarm the safety loop raised since the last take, though it may be down
     /// again, for the fleet's state frames. One reader takes them.
     #[must_use]
