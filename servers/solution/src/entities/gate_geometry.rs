@@ -649,6 +649,43 @@ mod tests {
         }
     }
 
+    /// A dock's entry link is held to the two-robot length like any other: robots
+    /// pass behind the entry node while one stands in the dock, so the two must
+    /// not touch. See ADR-094.
+    #[test]
+    fn a_dock_entry_link_must_fit_two_robots() {
+        let docked = |depth: f64| {
+            json!({
+                "nodes": [
+                    node("a", 0.0, 0.0), node("e", 10.0, 0.0),
+                    { "id": "c", "position": { "x": 10.0, "y": depth, "theta": 0.0 },
+                      "constraints": ["dock", "no-rotation"] }
+                ],
+                "links": [
+                    link("ae", "a", "e"), link("ea", "e", "a"),
+                    { "id": "in", "from": "e", "to": "c", "drive": { "precise": true } },
+                    { "id": "out", "from": "c", "to": "e",
+                      "drive": { "orientation": std::f64::consts::PI, "precise": true } }
+                ]
+            })
+        };
+        // Circumscribed diameter of 0.9 × 1.0 m = 1.35 m.
+        let robots = [robot("steer", 0.9, 1.0, Some(STEERING), Some(3.0))];
+        let long = run(&docked(1.5), &robots, Some(&[]));
+        assert_eq!(
+            find(&long, cat::LINK_FITS_TWO_ROBOTS).status,
+            CheckStatus::Passed
+        );
+        let short = run(&docked(1.0), &robots, Some(&[]));
+        let check = find(&short, cat::LINK_FITS_TWO_ROBOTS);
+        assert_eq!(check.status, CheckStatus::Failed);
+        let detail = check.detail.clone().unwrap_or_default();
+        assert!(
+            detail.contains("in (") && detail.contains("out ("),
+            "{detail}"
+        );
+    }
+
     #[test]
     fn without_dimensions_every_geometry_check_is_skipped_not_passed() {
         let overlay = square();
