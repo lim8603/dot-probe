@@ -696,3 +696,77 @@ fn a_differential_robot_turns_on_the_spot_before_it_drives_a_free_leg() {
         }
     }
 }
+
+/// A robot farther off a leg than the deviation limit has strayed: its path is
+/// dropped. Inside the limit it drives on.
+#[test]
+fn a_robot_farther_off_a_leg_than_the_limit_has_strayed() {
+    let limit = LegTuning::default().deviation_m;
+    let strayed = |aside: f64| {
+        let mut p = planner(KinematicsModel::Differential);
+        p.set_waypoints(vec![Waypoint::new(4.0, 0.0)]);
+        p.advance_if_arrived(0.0, 0.0, 0.0);
+        p.advance_if_arrived(2.0, aside, 0.0);
+        p.fault().map(|f| f.fault)
+    };
+    assert_eq!(strayed(limit - 0.05), None);
+    assert_eq!(strayed(limit + 0.05), Some(LegFault::Deviated));
+    assert_eq!(strayed(-limit - 0.05), Some(LegFault::Deviated));
+}
+
+/// Aligned on a leg with an attitude rule, a robot heading further off it than the
+/// limit has strayed; turning on the spot to align has not.
+#[test]
+fn a_robot_heading_further_off_a_ruled_leg_than_the_limit_has_strayed() {
+    let limit = LegTuning::default().deviation_rad;
+    let ruled = Leg {
+        attitude: Attitude::Tangent { offset: 0.0 },
+        turn_at_start: true,
+        precise: false,
+    };
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(4.0, 0.0).with_leg(ruled)]);
+    p.advance_if_arrived(0.0, 0.0, FRAC_PI_2);
+    assert_eq!(p.fault(), None, "turning to align");
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    p.advance_if_arrived(1.0, 0.0, limit - 0.05);
+    assert_eq!(p.fault(), None);
+    p.advance_if_arrived(1.5, 0.0, limit + 0.05);
+    assert_eq!(p.fault().map(|f| f.fault), Some(LegFault::Deviated));
+}
+
+/// A differential robot starts a fixed-heading leg off the line it holds, by the
+/// leg's length times the angle between them, and closes on it on the way:
+/// between the leg as drawn and that line it has not strayed.
+#[test]
+fn a_robot_closing_on_a_fixed_headings_line_from_the_drawn_leg_has_not_strayed() {
+    let heading = 4.0_f64.to_radians();
+    let leg = Leg {
+        attitude: Attitude::Fixed { heading },
+        turn_at_start: true,
+        precise: false,
+    };
+    assert!(10.0 * heading.sin() > LegTuning::default().deviation_m);
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(10.0, 0.0).with_leg(leg)]);
+    drive(&mut p, (0.0, 0.0, heading), 60.0);
+    assert!(p.is_complete(), "{:?}", p.fault());
+}
+
+/// While the navigation strategy steers round an obstacle the robot is off its leg
+/// by design; once it is back, watching resumes.
+#[test]
+fn a_robot_steering_round_an_obstacle_has_not_strayed() {
+    let aside = LegTuning::default().deviation_m + 0.3;
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(4.0, 0.0)]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    p.set_avoiding(true);
+    p.advance_if_arrived(2.0, aside, 0.0);
+    assert_eq!(p.fault(), None);
+    p.set_avoiding(false);
+    p.advance_if_arrived(2.5, 0.0, 0.0);
+    assert_eq!(p.fault(), None, "back on the leg");
+    p.advance_if_arrived(3.0, aside, 0.0);
+    assert_eq!(p.fault().map(|f| f.fault), Some(LegFault::Deviated));
+}

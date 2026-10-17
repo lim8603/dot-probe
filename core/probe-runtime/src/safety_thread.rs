@@ -421,15 +421,18 @@ pub enum WorkFault {
     LegUndrivable = 3,
     /// A precise leg ended off its line or its heading.
     LegMissed = 4,
+    /// The robot strayed from a leg while driving it.
+    LegDeviated = 5,
 }
 
 impl WorkFault {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::LiftShort,
         Self::LoadMismatch,
         Self::HaltedInDock,
         Self::LegUndrivable,
         Self::LegMissed,
+        Self::LegDeviated,
     ];
 
     /// The fault a leg the robot gave up on reports.
@@ -440,6 +443,7 @@ impl WorkFault {
                 Self::LegUndrivable
             }
             probe_robot::LegFault::Missed => Self::LegMissed,
+            probe_robot::LegFault::Deviated => Self::LegDeviated,
         }
     }
 
@@ -452,6 +456,7 @@ impl WorkFault {
             Self::HaltedInDock => codes::PIO_HALTED_IN_DOCK,
             Self::LegUndrivable => codes::PATH_LEG_UNDRIVABLE,
             Self::LegMissed => codes::PRECISE_LEG_MISSED,
+            Self::LegDeviated => codes::PATH_DEVIATION,
         }
     }
 }
@@ -2082,14 +2087,14 @@ mod tests {
         inputs.clear_estop();
         assert_eq!(
             raised(),
-            [false; 5],
+            [false; 6],
             "a reset with nothing reported raises nothing"
         );
         inputs.report_work_fault(WorkFault::LiftShort);
-        assert_eq!(raised(), [true, false, false, false, false]);
+        assert_eq!(raised(), [true, false, false, false, false, false]);
         assert_eq!(
             raised(),
-            [true, false, false, false, false],
+            [true, false, false, false, false, false],
             "it stands with nothing more said"
         );
         for fault in [
@@ -2097,20 +2102,21 @@ mod tests {
             WorkFault::HaltedInDock,
             WorkFault::LegUndrivable,
             WorkFault::LegMissed,
+            WorkFault::LegDeviated,
         ] {
             inputs.report_work_fault(fault);
         }
-        assert_eq!(raised(), [true; 5], "each stands on its own");
+        assert_eq!(raised(), [true; 6], "each stands on its own");
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 5]);
+        assert_eq!(raised(), [false; 6]);
         inputs.report_work_fault(WorkFault::LoadMismatch);
         assert_eq!(
             raised(),
-            [false, true, false, false, false],
+            [false, true, false, false, false, false],
             "a later report raises it again"
         );
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 5]);
+        assert_eq!(raised(), [false; 6]);
         for fault in [WorkFault::LiftShort, WorkFault::LoadMismatch] {
             assert_eq!(fault.code().spec().grade, probe_robot::AlarmGrade::Critical);
         }
@@ -2118,6 +2124,7 @@ mod tests {
             WorkFault::HaltedInDock,
             WorkFault::LegUndrivable,
             WorkFault::LegMissed,
+            WorkFault::LegDeviated,
         ] {
             assert_eq!(
                 fault.code().spec().grade,
@@ -2135,6 +2142,21 @@ mod tests {
         assert_eq!(
             WorkFault::of_leg(probe_robot::LegFault::Missed),
             WorkFault::LegMissed
+        );
+        assert_eq!(
+            WorkFault::of_leg(probe_robot::LegFault::Deviated),
+            WorkFault::LegDeviated
+        );
+        assert_eq!(
+            WorkFault::ALL.map(WorkFault::code),
+            [
+                codes::LIFT_HEIGHT_NOT_REACHED,
+                codes::TRANSFER_LOAD_MISMATCH,
+                codes::PIO_HALTED_IN_DOCK,
+                codes::PATH_LEG_UNDRIVABLE,
+                codes::PRECISE_LEG_MISSED,
+                codes::PATH_DEVIATION,
+            ]
         );
     }
 
