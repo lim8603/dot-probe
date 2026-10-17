@@ -5138,32 +5138,49 @@ impl FleetCore {
             });
             self.stand_alarm(CHARGE_FAILED_CODE, &source, alarm);
 
-            let unfit = input.battery.is_finite()
-                && input.battery <= self.low_soc
-                && !self.laden.contains(&robot)
-                && !self.charge_assignments.contains_key(&robot)
-                && !steps.is_empty()
-                && !steps
-                    .iter()
-                    .any(|step| self.charger_fits(input, step.as_ref()));
-            let grade = self.held_charge_grade(CHARGE_HELD_UNFIT_CODE, &source, input.battery);
-            let alarm = unfit.then(|| {
-                Alarm::new(
-                    CHARGE_HELD_UNFIT_CODE,
-                    grade,
-                    "the robot needs charging and no charger fits it — it lacks a charge \
-                     contactor or the PIO module the chargers' protocol asks for; fit it or \
-                     correct the roster",
-                    &source,
-                    now,
-                )
-                .with_params(alarm_params([(
-                    "battery",
-                    format!("{:.0}", input.battery * 100.0),
-                )]))
-            });
+            let alarm = self.unfit_for_chargers(input, &steps, now);
             self.stand_alarm(CHARGE_HELD_UNFIT_CODE, &source, alarm);
         }
+    }
+
+    /// The [`CHARGE_HELD_UNFIT_CODE`] alarm for `input`'s robot when it needs
+    /// charging and fits none of the chargers that run `steps`. A robot fitted for
+    /// a charger yet kept from every one is barred by the docks, and the alarm
+    /// says so rather than send someone to refit it.
+    fn unfit_for_chargers(
+        &self,
+        input: &RobotInput,
+        steps: &[Option<EquipmentStep>],
+        now: u64,
+    ) -> Option<Alarm> {
+        let robot = input.robot_id;
+        let unfit = input.battery.is_finite()
+            && input.battery <= self.low_soc
+            && !self.laden.contains(&robot)
+            && !self.charge_assignments.contains_key(&robot)
+            && !steps.is_empty()
+            && !steps
+                .iter()
+                .any(|step| self.charger_fits(input, step.as_ref()));
+        if !unfit {
+            return None;
+        }
+        let docks_bar = steps
+            .iter()
+            .any(|step| self.charger_equipped(input, step.as_ref()));
+        let source = robot.to_string();
+        let grade = self.held_charge_grade(CHARGE_HELD_UNFIT_CODE, &source, input.battery);
+        let mut params = alarm_params([("battery", format!("{:.0}", input.battery * 100.0))]);
+        let message = if docks_bar {
+            params.insert("variant".to_owned(), "dock".to_owned());
+            "the robot needs charging and no charger fits it — its model cannot drive into \
+             the dock of any charger it is fitted for; check the chargers' entry links \
+             against the robot's transfer faces"
+        } else {
+            "the robot needs charging and no charger fits it — it lacks a charge contactor \
+             or the PIO module the chargers' protocol asks for; fit it or correct the roster"
+        };
+        Some(Alarm::new(CHARGE_HELD_UNFIT_CODE, grade, message, &source, now).with_params(params))
     }
 
     /// Raises `alarm` for `source` under `code` from the control plane, or
@@ -5946,10 +5963,17 @@ impl FleetCore {
     }
 
     /// Whether `input`'s robot can charge at a charger whose port has it run
-    /// `step`: one it works over its own PIO module asks for a charge contactor
+    /// `step`: it is [fitted](Self::charger_equipped) for it and its model can
+    /// [drive into](Self::charger_drivable) the port's dock.
+    fn charger_fits(&self, input: &RobotInput, step: Option<&EquipmentStep>) -> bool {
+        self.charger_equipped(input, step) && self.charger_drivable(input, step)
+    }
+
+    /// Whether `input`'s robot carries what a charger whose port has it run `step`
+    /// asks for: one it works over its own PIO module asks for a charge contactor
     /// and the module the protocol's medium speaks. Any robot fits a charger the
     /// fleet commands.
-    fn charger_fits(&self, input: &RobotInput, step: Option<&EquipmentStep>) -> bool {
+    fn charger_equipped(&self, input: &RobotInput, step: Option<&EquipmentStep>) -> bool {
         let Some(step) = step else {
             return true;
         };
@@ -5959,6 +5983,22 @@ impl FleetCore {
             .and_then(|w| w.pio_capability_of(&step.port));
         let fitted = self.usable_capabilities(input);
         fitted.has(capability::CHARGE_CONTACTOR) && pio.is_none_or(|cap| fitted.has(cap))
+    }
+
+    /// Whether `input`'s robot's model can drive into the dock of the port a
+    /// charger has it run `step` at, judged as work into a dock is: a robot sent
+    /// to one it cannot drive refuses the charge, and the next charger it is sent
+    /// to may be the same kind. A charger the fleet commands, or one whose port is
+    /// not in a dock, asks nothing. See ADR-094.
+    fn charger_drivable(&self, input: &RobotInput, step: Option<&EquipmentStep>) -> bool {
+        let Some(step) = step else {
+            return true;
+        };
+        let dock = self
+            .world
+            .as_ref()
+            .and_then(|w| w.dock_at(&step.port).map(|(_, dock)| dock));
+        Self::drives_docks(input, dock.iter())
     }
 
     /// The capabilities `input`'s robot can be given work by: its roster, less the
@@ -18676,6 +18716,13 @@ mod tests {
     /// The line world with a dock off `B`: contact node `D` 1.5 m on, driven
     /// into forwards and backed out of, and an equipment port there.
     fn core_at_dock() -> FleetCore {
+        let mut port = labelled_port("P-DOCK", "Dock");
+        port.equip_id = Some("EQ-1".to_owned());
+        core_at_dock_with(port, Vec::new())
+    }
+
+    /// [`core_at_dock`] with `port` at the contact node `D`, carrying `protocols`.
+    fn core_at_dock_with(mut port: probe_world::Port, protocols: Vec<PinnedProtocol>) -> FleetCore {
         let mut core = core_with_world();
         let (graph, zones) = line_world();
         let mut nodes: Vec<RouteNode> = graph.nodes().cloned().collect();
@@ -18696,13 +18743,54 @@ mod tests {
         let mut back = link("BD~r", "D", "B");
         back.drive = Some(precise(std::f64::consts::PI));
         links.extend([into, back]);
-        let mut port = labelled_port("P-DOCK", "Dock");
         port.node_id = "D".to_owned();
-        port.equip_id = Some("EQ-1".to_owned());
         let graph = RouteGraph::from_nodes_and_links(nodes, &links);
         core.set_planner(Box::new(AstarRouter::new(graph.clone())));
-        core.install_world(WorldContext::with_ports(graph, zones, &[port]));
+        core.install_world(
+            WorldContext::with_ports(graph, zones, &[port]).with_protocols(protocols),
+        );
         core
+    }
+
+    /// A robot fitted for a charger it works itself is still not sent to one whose
+    /// dock its model cannot drive, and the alarm says it is the dock, not the
+    /// fitting; a robot that can drive the dock is sent.
+    #[test]
+    fn a_charger_in_a_dock_the_robot_cannot_drive_is_passed_over() {
+        use probe_fleet_interface::{AnnouncedDrive, CONTRACT_VERSION, Kinematics};
+        let charging = |robot: Uuid, sides: &[i32]| {
+            let mut input = handed_over(
+                fitted_input(robot, 0.0, 0.0, true, 0.2, vec![]),
+                CONTRACT_VERSION,
+                &[capability::PIO_RF, capability::CHARGE_CONTACTOR],
+            );
+            input.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
+                kinematics: Kinematics::Differential,
+                transfer_sides_mrad: sides.to_vec(),
+                depart_mrad: 87,
+            });
+            input
+        };
+        let core_at_docked_charger = || {
+            core_at_dock_with(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")])
+                .with_charger(Box::new(StubCharger::new("EQ-1", (21.5, 0.0), 7_000.0)))
+                .with_energy_policy(0.3, 0.9)
+        };
+
+        let mut core = core_at_docked_charger();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charging(robot, &[3142])]);
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+        let alarm = standing(&core, CHARGE_HELD_UNFIT_CODE, robot).expect("raised");
+        assert_eq!(alarm.params["variant"], "dock");
+
+        let mut core = core_at_docked_charger();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charging(robot, &[])]);
+        assert_eq!(d.dispatches.len(), 1);
+        assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+        assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
     }
 
     /// A differential loader that announced its transfer faces at `sides`

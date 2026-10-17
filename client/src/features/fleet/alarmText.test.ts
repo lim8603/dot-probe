@@ -36,6 +36,17 @@ describe('alarmSentence', () => {
     );
   });
 
+  it('names the docks, not the fitting, when only the chargers’ docks keep a robot from charging', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const dock = alarmSentence(tOf(lng), 'robot_charge_held_unfit', { battery: '20', variant: 'dock' }, 'x');
+      expect(dock).toContain('20');
+      expect(dock).not.toBe(alarmSentence(tOf(lng), 'robot_charge_held_unfit', { battery: '20' }, 'x'));
+    }
+    expect(alarmSentence(tOf('ko'), 'robot_charge_held_unfit', { battery: '20', variant: 'dock' }, 'x')).toContain(
+      '도크',
+    );
+  });
+
   it('shows a robot’s own alarm as written', () => {
     expect(alarmSentence(tOf('ko'), 'motor_overheat', {}, 'Motor 2 over 90 C')).toBe('Motor 2 over 90 C');
   });
