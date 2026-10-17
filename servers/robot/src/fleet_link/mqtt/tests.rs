@@ -248,6 +248,18 @@ fn robot_starting(
     port: u16,
     keeps: Keeps,
 ) -> RobotProcess {
+    tuned_robot_starting(runtime, robot_id, on, port, keeps, |_| {})
+}
+
+/// As [`robot_starting`], with its process configured by `tune` first.
+fn tuned_robot_starting(
+    runtime: &tokio::runtime::Runtime,
+    robot_id: Uuid,
+    on: Option<&(BundleNotice, Vec<u8>)>,
+    port: u16,
+    keeps: Keeps,
+    tune: impl FnOnce(&mut RobotProcessConfig),
+) -> RobotProcess {
     let _inside = runtime.enter();
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);
@@ -255,8 +267,10 @@ fn robot_starting(
         warning_ms: 0,
         ..StartWarningConfig::default()
     });
+    let mut process_config = RobotProcessConfig::new(config);
+    tune(&mut process_config);
     let process = RobotProcess::spawn(
-        RobotProcessConfig::new(config),
+        process_config,
         Box::new(StubLocalization::new(probe_robot::types::Pose::ORIGIN)),
         Box::new(StubNavigation::new()),
         Box::new(StubPerception::new()),
@@ -699,4 +713,60 @@ fn an_alarm_up_and_down_between_two_frames_reaches_the_fleet_once() {
 
     await_state(&states, "with the moment's alarm", has);
     await_state(&states, "with it down again", |s| !has(s));
+}
+
+/// A Danger the safety loop raises refuses work from the frame that reports it,
+/// though the standing alarms reach the link through the control loop and the
+/// bridge only cycles later: here the bridge polls slowly, holding them back long
+/// enough for the fleet to dispatch in between.
+#[test]
+fn a_danger_refuses_work_from_the_frame_that_reports_it() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let on = layout(2.0);
+    let process = tuned_robot_starting(
+        &runtime,
+        robot_id,
+        Some(&on),
+        port,
+        Keeps::default(),
+        |config| config.async_bridge.poll_interval_ms = 1_000,
+    );
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+    started(&runtime, &process);
+    let code = "HOST_MEMORY_DANGER";
+
+    process
+        .async_handle
+        .sender()
+        .set_host_memory(Some(probe_robot::AlarmGrade::Danger));
+    await_state(&states, "with the Danger", |s| {
+        s.alarms.iter().any(|a| a.code == code)
+    });
+    let near = TaskSpec::new(Uuid::new_v4(), "navigate").with_route(
+        vec!["A".into(), "B".into()],
+        LayoutRef {
+            map: on.0.map.clone(),
+            hash: on.0.hash.clone(),
+        },
+    );
+    assert_eq!(
+        fleet.dispatch(&near).unwrap(),
+        AdapterAck::Rejected {
+            reason: probe_fleet_interface::alarm_refusal(code)
+        }
+    );
+    runtime.block_on(process.shutdown()).unwrap();
 }
