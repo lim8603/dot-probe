@@ -840,6 +840,16 @@ fn dock_defect(layout: &Layout<'_>, contact: &str) -> Option<String> {
     ) else {
         return None;
     };
+    // A robot at the entry node already within the contact's arrival radius
+    // counts as arrived before it drives in: its lift has no time to reach the
+    // port's height and the run fails on the lift, blaming the hardware.
+    let length = (c[0] - e[0]).hypot(c[1] - e[1]);
+    let radius = layout.arrival_radius(contact);
+    if length <= radius {
+        return Some(format!(
+            "진입 링크 {length:.2} m 가 접점 인식 거리 {radius:.2} m 이하 — 진입 노드에서 이미 접점에 닿은 것으로 봄"
+        ));
+    }
     let along = (c[1] - e[1]).atan2(c[0] - e[0]);
     let heading = |drive: LinkDrive, travel: f64| match drive.orientation_type {
         OrientationType::Tangential => travel + drive.orientation,
@@ -1021,6 +1031,18 @@ fn instruction_targets_resolve(
 }
 
 impl<'a> Layout<'a> {
+    /// How near a robot must come to `node` to count as there, in metres: the
+    /// node's own radius, else the layout's, else the world default. See ADR-094.
+    fn arrival_radius(&self, node: &str) -> f64 {
+        let positive = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|r| *r > 0.0);
+        items(self.design, "nodes")
+            .iter()
+            .find(|n| n.get("id").and_then(Value::as_str) == Some(node))
+            .and_then(|n| positive(n.get("arrival_radius")))
+            .or_else(|| positive(self.design.get("node_arrival_radius")))
+            .unwrap_or(probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M)
+    }
+
     /// Whether `target` names an enabled node or an enabled port, read the way
     /// the fleet reads it (`canonical`).
     fn names(&self, target: &str, labels: bool) -> bool {
@@ -1138,7 +1160,16 @@ mod tests {
     fn a_port_of_an_equipment_stands_in_a_dock() {
         assert_eq!(dock_check(&docked()).status, CheckStatus::Passed);
 
-        let spoiled: [Spoil; 6] = [
+        let spoiled: [Spoil; 9] = [
+            ("인식 거리", |o| {
+                o["nodes"][2]["arrival_radius"] = json!(2.5);
+            }),
+            ("인식 거리", |o| {
+                o["node_arrival_radius"] = json!(2.0);
+            }),
+            ("인식 거리", |o| {
+                o["nodes"][2]["position"]["x"] = json!(5.0);
+            }),
             ("no-rotation", |o| {
                 o["nodes"][2]["constraints"] = json!(["dock"]);
             }),
