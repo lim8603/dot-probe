@@ -142,10 +142,30 @@ impl ControlSender {
         self.safety.report_stage_timeout(run, stage);
     }
 
-    /// Settles the stage timeouts reported so far: the robot dropped its PIO lines
-    /// off the dock.
-    pub fn settle_stage_timeouts(&self) {
-        self.safety.settle_stage_timeouts();
+    /// Reports that a pick at equipment that trades no signals found no payload at
+    /// the port. The safety loop raises its alarm until the robot settles it at the
+    /// entry node or a person resets.
+    pub fn report_payload_absent(&self) {
+        self.safety.report_payload_absent();
+    }
+
+    /// Says whether the equipment pauses the step of the handshake under way; the
+    /// safety loop raises `EQUIPMENT_PAUSED` meanwhile.
+    pub fn set_equipment_paused(&self, paused: bool) {
+        self.safety.set_equipment_paused(paused);
+    }
+
+    /// Every alarm the safety loop raised since the last take, though it may be down
+    /// again, for the fleet's state frames. One reader takes them.
+    #[must_use]
+    pub fn take_raised_since(&self) -> probe_robot::alarm::ActiveAlarms {
+        self.safety.take_raised_since()
+    }
+
+    /// Settles the entry-node alarms reported so far: the handshake ended off the
+    /// dock with its PIO lines dropped.
+    pub fn settle_at_entry_node(&self) {
+        self.safety.settle_at_entry_node();
     }
 
     /// Sends a command to the control thread, in order.

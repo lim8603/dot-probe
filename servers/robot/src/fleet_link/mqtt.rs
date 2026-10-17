@@ -171,9 +171,13 @@ impl RobotFeed {
             .map(|t| t.snapshot().loaded)
     }
 
-    /// The state frame for what holds now.
-    fn frame(&self, link: &Link) -> pb::RobotState {
-        let alarms = *self.alarms.borrow();
+    /// The state frame for what holds now, with the alarms of `unsent` as well:
+    /// those the safety loop raised since the last frame went out, gathered into it
+    /// here, which the frame carries though they may be down again.
+    fn frame(&self, link: &Link, unsent: &mut ActiveAlarms) -> pb::RobotState {
+        unsent.union(&self.control.take_raised_since());
+        let mut alarms = *self.alarms.borrow();
+        alarms.union(unsent);
         let seen = Observed {
             pose: self.motion.borrow().pose,
             duty: *self.duty.borrow(),
@@ -240,11 +244,21 @@ struct Seat {
     feed: RobotFeed,
     /// The robot's mutual TLS, for the bundle listener as for the broker.
     tls: Option<Arc<rustls::ClientConfig>>,
+    /// The alarms raised since the last state frame went out, which the next one
+    /// carries: one that stood a moment between two frames is reported once.
+    unsent: Mutex<ActiveAlarms>,
 }
 
 impl Seat {
     fn link(&self) -> MutexGuard<'_, Link> {
         lock(&self.link)
+    }
+
+    /// The state frame for what holds now, keeping the alarms it carries for the
+    /// frame that goes out.
+    fn frame(&self) -> pb::RobotState {
+        let link = self.link();
+        self.feed.frame(&link, &mut lock(&self.unsent))
     }
 
     fn robot(&self) -> Uuid {
@@ -281,18 +295,22 @@ impl Seat {
         self.report();
     }
 
-    /// Reports the state now, without waiting on a full request queue.
+    /// Reports the state now, without waiting on a full request queue. The alarms
+    /// raised meanwhile are reported with it, and the next frame carries them only
+    /// if they still stand or this one could not go out.
     fn report(&self) -> pb::RobotState {
-        let (robot, frame) = {
-            let link = self.link();
-            (link.robot_id(), self.feed.frame(&link))
-        };
-        let _ = self.client.try_publish(
-            state_topic(robot),
+        let link = self.link();
+        let mut unsent = lock(&self.unsent);
+        let frame = self.feed.frame(&link, &mut unsent);
+        let sent = self.client.try_publish(
+            state_topic(link.robot_id()),
             QoS::AtLeastOnce,
             true,
             frame.encode_to_vec(),
         );
+        if sent.is_ok() {
+            *unsent = ActiveAlarms::NONE;
+        }
         frame
     }
 
@@ -641,9 +659,9 @@ impl Seat {
     }
 }
 
-/// The link is plain data, valid after a panic elsewhere.
-fn lock(link: &Mutex<Link>) -> MutexGuard<'_, Link> {
-    link.lock().unwrap_or_else(PoisonError::into_inner)
+/// What the seat locks is plain data, valid after a panic elsewhere.
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// How a path the robot did not fail ended.
@@ -748,6 +766,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         client,
         feed,
         tls: brokers.tls.clone(),
+        unsent: Mutex::new(ActiveAlarms::NONE),
     });
 
     let beating = Arc::clone(&seat);
@@ -759,7 +778,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
             tokio::select! {
                 _ = beat.tick() => last = Some(beating.report()),
                 _ = poll.tick() => {
-                    let now = beating.feed.frame(&beating.link());
+                    let now = beating.frame();
                     if last.as_ref().is_none_or(|last| changed(last, &now)) {
                         last = Some(beating.report());
                     }

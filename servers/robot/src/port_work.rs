@@ -172,9 +172,14 @@ pub struct Commands {
     pub load_mismatch: bool,
     /// A step outlasted its time: raise that step's timeout alarm, by its number.
     pub stage_timeout: Option<u16>,
-    /// The robot has dropped its PIO lines off the dock after a step timed out:
-    /// settle the step timeouts.
+    /// Without signals, a pick found no payload at the port before the robot drove
+    /// in or lifted: raise `PAYLOAD_ABSENT_AT_PORT`.
+    pub payload_absent: bool,
+    /// The handshake ended off the dock, its PIO lines dropped, after a step timed
+    /// out or a pick found no payload: settle those alarms.
     pub settle_timeouts: bool,
+    /// The equipment pauses the step under way: raise `EQUIPMENT_PAUSED`.
+    pub equipment_paused: bool,
     /// A step timed out and the handshake ended with the robot still in the dock:
     /// raise `PIO_HALTED_IN_DOCK`.
     pub halted_in_dock: bool,
@@ -202,6 +207,9 @@ pub struct ForkCommand {
     pub lift: Option<i32>,
     /// Hold the robot still on its path: it waits at the entry node for the lift.
     pub hold: bool,
+    /// Stop the lift where it stands: the drive in failed on it, and the robot
+    /// stays where it is.
+    pub stop: bool,
 }
 
 /// What a charge asks of the robot on one cycle.
@@ -353,6 +361,10 @@ struct Unsignalled {
     reading: Option<(u32, u64)>,
     /// A load reading otherwise than the transfer, not yet reported for the alarm.
     mismatch: bool,
+    /// A pick found no payload at the port, not yet reported for the alarm.
+    absent: bool,
+    /// Its alarm waits for the handshake to end at the entry node to settle.
+    absent_unsettled: bool,
 }
 
 /// The fork's part in one handshake.
@@ -369,8 +381,17 @@ struct ForkWork {
     waiting_since: Option<u64>,
     /// It waits there, held on its path.
     holding: bool,
-    /// The lift stood short of its height, not yet reported for the alarm.
-    short: bool,
+    /// Where the lift stood short of its height, not yet reported for the alarm.
+    short: Option<Shortfall>,
+}
+
+/// Where a fork's lift was found short of its height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shortfall {
+    /// On the drive in: the robot stays where it is, and so does the lift.
+    WayIn,
+    /// On the transfer, where the lift has stopped already.
+    Transfer,
 }
 
 impl ForkWork {
@@ -406,7 +427,7 @@ impl PortWork {
         let signalled = plan.signalled();
         let executor =
             Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
-        let way = Way::through(dock, at, model)?;
+        let way = Way::through(dock, at, model, step.direction.is_none())?;
         let fork = match (model.fork, step.direction) {
             (Some(fork), Some(direction)) => {
                 let surface = step.contact_offset.ok_or(NO_OFFSET)?.z_mm;
@@ -419,7 +440,7 @@ impl PortWork {
                     under_way: false,
                     waiting_since: None,
                     holding: false,
-                    short: false,
+                    short: None,
                 })
             }
             _ => None,
@@ -540,7 +561,9 @@ impl PortWork {
             lift_short: false,
             load_mismatch: false,
             stage_timeout: None,
+            payload_absent: false,
             settle_timeouts: false,
+            equipment_paused: out.paused,
             halted_in_dock: false,
             navigate: None,
             cancel_navigation: false,
@@ -579,7 +602,20 @@ impl PortWork {
         }
         if let Some(checks) = &mut self.unsignalled {
             commands.load_mismatch = std::mem::take(&mut checks.mismatch);
+            commands.payload_absent = std::mem::take(&mut checks.absent);
         }
+        self.event_commands(&mut commands);
+        self.fork_commands(&mut commands);
+        commands.stage = self.stage();
+        commands
+    }
+
+    /// What the executor's events of this cycle ask: the alarms they raise or
+    /// settle, and the handshake's end.
+    fn event_commands(&mut self, commands: &mut Commands) {
+        // A pick that found no payload settles its alarm as a timed-out step does, by
+        // ending the handshake at the entry node; a step may time out this very cycle.
+        let absent = self.unsignalled.is_some_and(|c| c.absent_unsettled);
         for event in &self.events {
             match event {
                 // Without signals there is no link for a moving payload to lose, but
@@ -594,22 +630,20 @@ impl PortWork {
                 }
                 // The lines are down at the entry node before a retry.
                 Event::Retrying { .. } => {
-                    commands.settle_timeouts = self.timed_out && !self.on_dock;
+                    commands.settle_timeouts = (self.timed_out || absent) && !self.on_dock;
                 }
                 Event::Finished(result) => {
                     commands.finished =
                         Some(result.map_err(|failure| dispatch::report(&failure, &self.protocol)));
-                    // A timed-out step asks for the lines down off the dock: done once
-                    // the handshake ends there, never while the robot stands in it.
-                    commands.settle_timeouts = self.timed_out && !self.on_dock;
+                    // A timed-out step asks for the lines down off the dock, and a pick
+                    // that found no payload for the robot back at the entry node: done
+                    // once the handshake ends there, never while the robot stands in it.
+                    commands.settle_timeouts = (self.timed_out || absent) && !self.on_dock;
                     commands.halted_in_dock = self.timed_out && self.on_dock;
                 }
                 Event::StepEntered(_) => {}
             }
         }
-        self.fork_commands(&mut commands);
-        commands.stage = self.stage();
-        commands
     }
 
     /// What the fork's part asks this cycle: the lift's height for the drive in, the
@@ -625,10 +659,12 @@ impl PortWork {
             && self
                 .drive
                 .is_some_and(|d| d.to == DriveTo::Dock && d.progress == Progress::Running);
-        commands.lift_short = std::mem::take(&mut fork.short);
+        let short = fork.short.take();
+        commands.lift_short = short.is_some();
+        commands.fork.stop = short == Some(Shortfall::WayIn);
         // A model may grade the alarm below a stop. A drive in that failed on the
-        // lift has its path stopped like any failed drive; one ordered on the very
-        // cycle the lift was found short is never sent, nor is the lift moved.
+        // lift has its path and its lift stopped; one ordered on the very cycle the
+        // lift was found short is never sent, nor is the lift moved.
         if let Some(drive) = &mut self.drive
             && drive.progress == Progress::Failed(ActionFailure::LiftHeight)
             && commands
@@ -638,6 +674,7 @@ impl PortWork {
         {
             commands.navigate = None;
             commands.fork.lift = None;
+            commands.fork.stop = false;
             drive.may_run = false;
             // It never set off, so the dock marker is not written.
             self.on_dock = false;
@@ -809,6 +846,10 @@ impl PortWork {
         if verdict != Verdict::Wait {
             checks.reading = None;
         }
+        if verdict == Verdict::Fail(ActionFailure::PayloadAbsent) {
+            checks.absent = true;
+            checks.absent_unsettled = true;
+        }
         verdict
     }
 
@@ -838,7 +879,7 @@ impl PortWork {
                 fork.under_way = false;
                 fork.waiting_since = None;
                 fork.holding = false;
-                fork.short = false;
+                fork.short = None;
                 self.lift = Some(fork.come_in_mm);
             }
         }
@@ -945,7 +986,7 @@ impl PortWork {
                 fork.come_in_mm
             );
             drive.progress = Progress::Failed(ActionFailure::LiftHeight);
-            fork.short = true;
+            fork.short = Some(Shortfall::WayIn);
         }
         if drive.to == DriveTo::Dock && drive.progress == Progress::Done {
             self.docked = true;
@@ -1019,7 +1060,7 @@ impl PortWork {
             );
         }
         drive.progress = Progress::Failed(ActionFailure::LiftHeight);
-        fork.short = true;
+        fork.short = Some(Shortfall::WayIn);
     }
 
     /// Watches the transfer device until it stops: done at its goal, or failed. A
@@ -1064,7 +1105,7 @@ impl PortWork {
                         sensed.lift_mm,
                         fork.work_mm
                     );
-                    fork.short = true;
+                    fork.short = Some(Shortfall::Transfer);
                 }
                 Progress::Failed(ActionFailure::LiftHeight)
             }
@@ -1085,6 +1126,9 @@ pub struct DockingModel {
     /// The faces its transfer devices work through. None is one device at the
     /// front, worked from the body centre ([`TransferSide::FRONT`]).
     pub sides: Vec<TransferSide>,
+    /// The faces its charge contacts sit on, which a charger's dock turns in
+    /// instead. None is contacts at the front.
+    pub charge_sides: Vec<TransferSide>,
     /// Its own docking tolerance, where the port sets none.
     pub tolerance: Option<DockTolerance>,
     /// How it drives: which ways it can travel holding a heading.
@@ -1100,6 +1144,7 @@ impl Default for DockingModel {
     fn default() -> Self {
         Self {
             sides: Vec::new(),
+            charge_sides: Vec::new(),
             tolerance: None,
             kinematics: KinematicsModel::Differential,
             tuning: LegTuning::default(),
@@ -1181,17 +1226,27 @@ pub const NOT_A_DOCK: &str =
 /// in under it, or too high to lift a payload over it.
 pub const OUT_OF_REACH: &str =
     "equipment: the port's load surface lies outside where this robot's fork can work it";
+/// Why a robot refuses work at a dock it stands inside, as after a halt there: the
+/// handshake starts at the entry node, and a robot inside does not turn to get
+/// there. A drive out by the link back out comes first.
+pub const IN_THE_DOCK: &str = "equipment: the robot stands inside the dock, past its entry node; it must drive out by the link back out before work there starts";
+/// Why a robot refuses to charge at a charger whose entry link, driven as drawn,
+/// turns none of its charge contacts into the dock. The fleet does not judge it:
+/// where the contacts sit is the robot model's own.
+pub const CHARGE_SIDE_AWAY: &str = "equipment: driving the charger's entry link as drawn turns none of this robot's charge contacts into the dock";
 
 impl DockingModel {
     /// Whether this robot can work a port through `dock`, and its heading on the
     /// contact node if so: it can drive the way in and the way back out as drawn,
     /// leaving with the heading it arrived with since it does not turn in the dock,
-    /// and arrives with a transfer side facing into the dock. A way in without a
-    /// rule of its own is driven forward along the link. See ADR-094.
+    /// and arrives with a transfer side facing into the dock, or a face its charge
+    /// contacts sit on when it comes to `charge`. A way in without a rule of its
+    /// own is driven forward along the link. See ADR-094.
     ///
     /// # Errors
-    /// The refusal to name: [`CANNOT_DRIVE_ENTRY`] or [`TRANSFER_SIDE_AWAY`].
-    pub fn judge(&self, dock: &Dock) -> Result<f64, &'static str> {
+    /// The refusal to name: [`CANNOT_DRIVE_ENTRY`], [`TRANSFER_SIDE_AWAY`] or
+    /// [`CHARGE_SIDE_AWAY`].
+    pub fn judge(&self, dock: &Dock, charge: bool) -> Result<f64, &'static str> {
         let mut follower = PathFollower::new(self.kinematics, 1.0, 1.0);
         follower.set_leg_tuning(self.tuning);
         let (x, y) = dock.entry;
@@ -1201,16 +1256,38 @@ impl DockingModel {
             .heading_of(dock.entry, &into)
             .map_err(|_| CANNOT_DRIVE_ENTRY)?
             .unwrap_or(inward);
+        // A robot that travels along its heading closes on a fixed-heading link's
+        // line by steering across it inside the dock, and whether it settles before
+        // the end rests on its gains and speed: such a link must run along its
+        // heading as closely as a tangent rule must.
+        let tight = LegTuning {
+            depart_rad: probe_robot::path_follower::OFFSET_EPS,
+            ..self.tuning
+        };
+        let along_its_heading = |from: (f64, f64), leg: &Waypoint| match leg.leg.attitude {
+            Attitude::Fixed { heading } => {
+                tight.holds_heading(self.kinematics, from, (leg.x, leg.y), heading)
+            }
+            Attitude::Free | Attitude::Tangent { .. } => true,
+        };
+        if !along_its_heading(dock.entry, &into) || !along_its_heading((into.x, into.y), &out) {
+            return Err(CANNOT_DRIVE_ENTRY);
+        }
         follower
             .check(&[into, out], x, y, heading)
             .map_err(|_| CANNOT_DRIVE_ENTRY)?;
-        self.sides()
+        let (faces, away) = if charge {
+            (or_front(&self.charge_sides), CHARGE_SIDE_AWAY)
+        } else {
+            (self.sides(), TRANSFER_SIDE_AWAY)
+        };
+        faces
             .iter()
             .any(|side| {
                 delta_theta(heading + side.angle_rad, inward).abs() <= self.tuning.depart_rad
             })
             .then_some(heading)
-            .ok_or(TRANSFER_SIDE_AWAY)
+            .ok_or(away)
     }
 
     /// How it drives into a dock, as it tells the fleet when it announces itself:
@@ -1235,11 +1312,16 @@ impl DockingModel {
 
     /// The sides its transfer devices work through.
     fn sides(&self) -> &[TransferSide] {
-        if self.sides.is_empty() {
-            &[TransferSide::FRONT]
-        } else {
-            &self.sides
-        }
+        or_front(&self.sides)
+    }
+}
+
+/// `faces`, or the front for none.
+fn or_front(faces: &[TransferSide]) -> &[TransferSide] {
+    if faces.is_empty() {
+        &[TransferSide::FRONT]
+    } else {
+        faces
     }
 }
 
@@ -1273,8 +1355,13 @@ struct Way {
 impl Way {
     /// The way through `dock`, from a robot standing at `at`: the way in and out
     /// as [`ruled`], each ending with the heading the robot holds in the dock.
-    fn through(dock: &Dock, at: Pose, model: &DockingModel) -> Result<Self, String> {
-        let heading = model.judge(dock).map_err(str::to_owned)?;
+    /// A robot standing [`inside`] it is refused with [`IN_THE_DOCK`]. A dock the
+    /// robot comes to `charge` at is judged by its charge contacts.
+    fn through(dock: &Dock, at: Pose, model: &DockingModel, charge: bool) -> Result<Self, String> {
+        let heading = model.judge(dock, charge).map_err(str::to_owned)?;
+        if inside(dock, at) {
+            return Err(IN_THE_DOCK.to_owned());
+        }
         let (x, y) = dock.entry;
         let held = |waypoint: &Waypoint| Waypoint {
             theta: Some(heading),
@@ -1291,15 +1378,7 @@ impl Way {
                 y,
                 theta: heading,
             },
-            approach: approach(
-                Pose {
-                    x,
-                    y,
-                    theta: at.theta,
-                },
-                at,
-                model,
-            ),
+            approach: approach(dock, at, model),
             into: held(&dock.into),
             out: held(&dock.out),
             near_m: dock.into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M),
@@ -1323,10 +1402,39 @@ fn ruled(waypoint: &Waypoint) -> Waypoint {
     })
 }
 
-/// A precise leg onto `entry` for a robot standing at `at` off it.
-fn approach(entry: Pose, at: Pose, model: &DockingModel) -> Option<Waypoint> {
-    ((entry.x - at.x).hypot(entry.y - at.y) > model.tuning.arrive_offset_m).then(|| {
-        Waypoint::new(entry.x, entry.y).with_leg(Leg {
+/// Whether `at` lies past the entry node of `dock`, toward its contact node, by
+/// more than the entry node's arrival radius: farther in than a drive to the entry
+/// node ends, where only a docking leaves a robot.
+fn inside(dock: &Dock, at: Pose) -> bool {
+    let reach = dock.out.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
+    along(dock, at).is_some_and(|(ahead, _)| ahead > reach)
+}
+
+/// Where `at` lies against the entry line of `dock`, in m: how far past the entry
+/// node toward the contact node, and how far to either side. `None` for a dock
+/// whose two nodes coincide.
+fn along(dock: &Dock, at: Pose) -> Option<(f64, f64)> {
+    let (x, y) = dock.entry;
+    let (dx, dy) = (dock.into.x - x, dock.into.y - y);
+    let length = dx.hypot(dy);
+    let (ox, oy) = (at.x - x, at.y - y);
+    (length > 0.0).then(|| {
+        (
+            (ox * dx + oy * dy) / length,
+            (ox * dy - oy * dx).abs() / length,
+        )
+    })
+}
+
+/// A precise leg onto the entry node of `dock` for a robot standing at `at` off
+/// it. None for one that stopped past it on the entry line: that robot drives in
+/// from where it stands, where going back would turn it round twice.
+fn approach(dock: &Dock, at: Pose, model: &DockingModel) -> Option<Waypoint> {
+    let (x, y) = dock.entry;
+    let off = model.tuning.arrive_offset_m;
+    let on_the_line = along(dock, at).is_some_and(|(ahead, aside)| ahead > 0.0 && aside <= off);
+    ((x - at.x).hypot(y - at.y) > off && !on_the_line).then(|| {
+        Waypoint::new(x, y).with_leg(Leg {
             attitude: Attitude::Tangent { offset: 0.0 },
             turn_at_start: true,
             precise: true,
@@ -1535,8 +1643,12 @@ fn report_alarms(control: &ControlSender, commands: &Commands, run: PioRun) {
     if let Some(stage) = commands.stage_timeout {
         control.report_stage_timeout(run, usize::from(stage));
     }
+    if commands.payload_absent {
+        control.report_payload_absent();
+    }
+    control.set_equipment_paused(commands.equipment_paused);
     if commands.settle_timeouts {
-        control.settle_stage_timeouts();
+        control.settle_at_entry_node();
     }
     if commands.halted_in_dock {
         control.report_work_fault(WorkFault::HaltedInDock);
@@ -1554,8 +1666,23 @@ async fn send_ahead_of_path(robot: &Robot<'_>, commands: &Commands, held: &mut b
     }
 }
 
-/// Sends the lift to the height the fork's part asks for.
+/// Lets the equipment's pause alarm go as it is dropped.
+struct Unpause(ControlSender);
+
+impl Drop for Unpause {
+    fn drop(&mut self) {
+        self.0.set_equipment_paused(false);
+    }
+}
+
+/// Sends the lift to the height the fork's part asks for, or stops it.
 fn apply_lift(robot: &Robot<'_>, command: ForkCommand, work: &mut PortWork) {
+    if command.stop
+        && let Some(device) = robot.transfer
+        && device.send(AttachmentCommand::Cancel).is_err()
+    {
+        tracing::warn!("fork: the lift cannot be told to stop");
+    }
     if let Some(height_mm) = command.lift {
         let lift = AttachmentCommand::Action(AttachmentAction::LiftTo { height_mm });
         match robot.transfer {
@@ -1606,6 +1733,9 @@ pub async fn run(
     let Some(mut work) = PortWork::start(step, at, dock, model, now_ms())? else {
         return Ok(None);
     };
+    // However the handshake ends, at its end or dropped with its task, no pause of
+    // the equipment is left standing.
+    let _unpause = Unpause(robot.control.clone());
     let mut completed = Vec::new();
     let mut dropped = Vec::new();
     let mut stage = None;

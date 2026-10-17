@@ -550,16 +550,45 @@ fn the_equipment_error_fails_at_once_and_is_not_retried() {
 
 #[test]
 fn the_equipment_pause_stops_the_steps_clock() {
-    // Step 2 allows 180 s; the equipment pauses 400 s once it raises its request.
+    // Step 2 allows 180 s; the equipment pauses 250 s once it raises its request,
+    // short of the pause limit.
     let script = Script {
-        pause_ms: 400_000,
+        pause_ms: 250_000,
         ..Script::default()
     };
     let mut world = World::new(Direction::Receive, script);
     let mut ex = Executor::new(receive_plan(0), 0).unwrap();
     world.run(&mut ex, HOUR);
     assert_eq!(world.finished(), Some(Ok(())), "{:?}", world.events);
-    assert!(world.now > 400_000);
+    assert!(world.now > 250_000);
+}
+
+/// One pause that lasts past the pause limit times its step out, the equipment's
+/// delay its cause, as the step's own clock would; meanwhile the robot is told the
+/// equipment pauses.
+#[test]
+fn a_pause_past_its_limit_times_the_step_out() {
+    let script = Script {
+        pause_ms: 400_000,
+        ..Script::default()
+    };
+    let mut world = World::new(Direction::Receive, script);
+    let mut ex = Executor::new(receive_plan(0), 0).unwrap();
+    assert!(world.run(&mut ex, 100_000).paused, "paused at 100 s");
+    world.run(&mut ex, HOUR);
+    let failure = world.finished().unwrap().unwrap_err();
+    assert_eq!(failure.cause, Cause::EquipmentDelay);
+    assert!(
+        world.events.contains(&Event::TimedOut(failure.step)),
+        "{:?}",
+        world.events
+    );
+    assert!(
+        world.now < 400_000,
+        "ended at the limit, before the pause: {} ms",
+        world.now
+    );
+    assert!(!ex.step(&world.inputs(), &mut Vec::new()).paused);
 }
 
 #[test]
@@ -1245,6 +1274,53 @@ fn a_docking_in_a_branch_makes_a_later_timeout_retryable() {
         "{events:?}"
     );
     assert_eq!(again.step, Some(1));
+}
+
+/// The docking step timing out with the docking's drive reported as `driven`, the
+/// equipment having dropped its request once the robot was in: the events up to
+/// the robot's next step, once it has backed out to the entry node.
+fn docking_step_timed_out(driven: Progress) -> (Vec<Event>, Option<u16>) {
+    let (mut ex, mut input, out, mut events) = dock_started(receive_plan(1));
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(MAT));
+    input.drive = Some(report(out.drive, driven));
+    assert_eq!(ex.step(&input, &mut events).step, Some(3));
+    input.now_ms += 300_000;
+    let leaving = ex.step(&input, &mut events);
+    assert_eq!(leaving.drive.unwrap().kind, DriveTo::EntryNode);
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(leaving.drive, Progress::Done));
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    let next = ex.step(&input, &mut events);
+    (events, next.step)
+}
+
+#[test]
+fn equipment_signals_lost_on_the_docking_step_once_docked_are_retried() {
+    let (events, step) = docking_step_timed_out(Progress::Done);
+    assert!(
+        events.contains(&Event::Retrying { attempt: 1 }),
+        "{events:?}"
+    );
+    assert_eq!(step, Some(1));
+}
+
+#[test]
+fn a_docking_step_timing_out_before_the_robot_is_in_is_not_retried() {
+    let (events, _) = docking_step_timed_out(Progress::Running);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Retrying { .. })),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Finished(Err(_)))),
+        "{events:?}"
+    );
 }
 
 #[test]

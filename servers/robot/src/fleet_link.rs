@@ -609,7 +609,9 @@ impl Link {
             .layouts
             .dock(layout, &step.contact_node)?
             .ok_or(NOT_A_DOCK)?;
-        self.identity.docking.judge(&dock)?;
+        self.identity
+            .docking
+            .judge(&dock, step.direction.is_none())?;
         Ok(dock)
     }
 

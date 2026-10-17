@@ -78,6 +78,9 @@ pub enum ConfigError {
     /// a reach that is negative or not a number.
     #[error("[[transfer_sides]] entry {0}: angle_rad must be a number")]
     TransferSide(usize),
+    /// A `[[charge_sides]]` entry (0-based) has an angle that is not a number.
+    #[error("[[charge_sides]] entry {0}: angle_rad must be a number")]
+    ChargeSide(usize),
     /// A `[fork]` value is out of its range.
     #[error("[fork] {0}")]
     Fork(&'static str),
@@ -143,6 +146,12 @@ pub struct ModelConfig {
     /// None is one device at the front, worked from the body centre.
     #[serde(default)]
     pub transfer_sides: Vec<TransferSideSection>,
+    /// The faces the robot's charge contacts sit on, one entry a face; a charger
+    /// is driven into with one of them facing in. None is contacts at the front.
+    /// The fleet is not told: it sends the robot to charge, and the robot judges
+    /// the charger's dock by its own contacts.
+    #[serde(default)]
+    pub charge_sides: Vec<TransferSideSection>,
     /// How the robot works a port with the fork on its lift. Absent, the robot
     /// transfers with its conveyor.
     #[serde(default)]
@@ -294,7 +303,8 @@ pub struct DriveSection {
     pub wheelbase_m: Option<f64>,
 }
 
-/// `[[transfer_sides]]`: one face a transfer device works through. See ADR-094.
+/// `[[transfer_sides]]`: one face a transfer device works through, and
+/// `[[charge_sides]]`: one face charge contacts sit on. See ADR-094.
 ///
 /// ```toml
 /// [[transfer_sides]]
@@ -304,6 +314,26 @@ pub struct DriveSection {
 #[serde(deny_unknown_fields)]
 pub struct TransferSideSection {
     pub angle_rad: f64,
+}
+
+/// The faces `entries` name, or `error` with the first whose angle is not a number.
+fn faces(
+    entries: &[TransferSideSection],
+    error: fn(usize) -> ConfigError,
+) -> Result<Vec<TransferSide>, ConfigError> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(i, side)| {
+            if side.angle_rad.is_finite() {
+                Ok(TransferSide {
+                    angle_rad: side.angle_rad,
+                })
+            } else {
+                Err(error(i))
+            }
+        })
+        .collect()
 }
 
 /// `[fork]`: how the robot works a port with the fork on its lift. Heights are in
@@ -687,19 +717,15 @@ impl ModelConfig {
     /// # Errors
     /// [`ConfigError::TransferSide`] for an entry whose angle is not a number.
     pub fn transfer_sides(&self) -> Result<Vec<TransferSide>, ConfigError> {
-        self.transfer_sides
-            .iter()
-            .enumerate()
-            .map(|(i, side)| {
-                if side.angle_rad.is_finite() {
-                    Ok(TransferSide {
-                        angle_rad: side.angle_rad,
-                    })
-                } else {
-                    Err(ConfigError::TransferSide(i))
-                }
-            })
-            .collect()
+        faces(&self.transfer_sides, ConfigError::TransferSide)
+    }
+
+    /// The faces the robot's charge contacts sit on: `[[charge_sides]]`, in order.
+    ///
+    /// # Errors
+    /// [`ConfigError::ChargeSide`] for an entry whose angle is not a number.
+    pub fn charge_sides(&self) -> Result<Vec<TransferSide>, ConfigError> {
+        faces(&self.charge_sides, ConfigError::ChargeSide)
     }
 
     /// How this model drives a leg with a held heading: `[precise_drive]`, the
@@ -1442,6 +1468,17 @@ angle_rad = -1.5
         assert!(matches!(
             model("[[transfer_sides]]\nangle_rad = nan\n").transfer_sides(),
             Err(ConfigError::TransferSide(0))
+        ));
+        assert_eq!(plain.charge_sides().unwrap(), []);
+        assert_eq!(
+            model("[[charge_sides]]\nangle_rad = 3.0\n")
+                .charge_sides()
+                .unwrap(),
+            [TransferSide { angle_rad: 3.0 }]
+        );
+        assert!(matches!(
+            model("[[charge_sides]]\nangle_rad = nan\n").charge_sides(),
+            Err(ConfigError::ChargeSide(0))
         ));
     }
 

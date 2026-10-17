@@ -25,7 +25,7 @@ use probe_runtime::teleop::AttachmentAction;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use uuid::Uuid;
 
-use super::{CYCLE_MS, DockingModel, Layer, PortWork, Sensed};
+use super::{CYCLE_MS, DockingModel, IN_THE_DOCK, Layer, PortWork, Sensed};
 use crate::layout_store::Dock;
 use probe_fleet_interface::equipment::dock_refusal::{CANNOT_DRIVE_ENTRY, TRANSFER_SIDE_AWAY};
 
@@ -170,9 +170,11 @@ struct SimRobot {
     senses_load: bool,
     /// The work reported a load otherwise than the transfer.
     load_mismatch: bool,
+    /// The work reported no payload at the port.
+    payload_absent: bool,
     /// The steps whose timeouts the work raised, in order.
     stage_timeouts: Vec<u16>,
-    /// The work settled its step timeouts.
+    /// The work settled its entry-node alarms.
     settled: bool,
     /// The work raised `PIO_HALTED_IN_DOCK`.
     halted_in_dock: bool,
@@ -258,6 +260,7 @@ impl SimRobot {
             sensors_silent: false,
             senses_load: true,
             load_mismatch: false,
+            payload_absent: false,
             stage_timeouts: Vec::new(),
             settled: false,
             halted_in_dock: false,
@@ -336,23 +339,24 @@ impl SimRobot {
             *faulted |= commands.transfer_fault;
             self.lift_short |= commands.lift_short;
             self.load_mismatch |= commands.load_mismatch;
+            self.payload_absent |= commands.payload_absent;
             self.stage_timeouts.extend(commands.stage_timeout);
             self.settled |= commands.settle_timeouts;
             self.halted_in_dock |= commands.halted_in_dock;
             self.charge_closed = commands.charger.close;
             self.held = commands.charger.hold;
             self.work_held = commands.fork.hold;
+            if commands.fork.stop
+                && let Some(lift) = &mut self.lift
+            {
+                lift.target = lift.mm;
+            }
             if let Some(mm) = commands.fork.lift {
                 self.lift_to(mm, false);
             }
             // As the work sends them: the cancel ahead of the path.
             if commands.cancel_navigation {
                 self.queue.push_back((now + self.queue_ms, None));
-            }
-            if let Some(result) = commands.finished {
-                self.ended_ms = now;
-                self.cancelled_at_end = commands.cancel_navigation;
-                return Some(result);
             }
             self.pio.select_peer(commands.pio.peer).unwrap();
             self.pio.set_outputs(commands.pio.lines);
@@ -384,6 +388,12 @@ impl SimRobot {
                 }
                 Some(other) => panic!("unexpected transfer command {other:?}"),
                 None => {}
+            }
+            // Last, as the robot's handshake ends once it has sent the cycle's own.
+            if let Some(result) = commands.finished {
+                self.ended_ms = now;
+                self.cancelled_at_end = commands.cancel_navigation;
+                return Some(result);
             }
             self.advance();
         }
@@ -974,11 +984,113 @@ fn a_robot_stopped_off_the_entry_node_steps_onto_it_before_the_way_in() {
     assert!((robot.paths[0][1].x - DOCK.0).abs() < 1e-12);
 }
 
+/// A robot that stopped past the entry node on the entry line drives in from where
+/// it stands; going back onto the node would turn it round there and again. Off
+/// the line it steps onto the node first.
+#[test]
+fn a_robot_stopped_past_the_entry_node_on_the_entry_line_drives_straight_in() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let first_path = |y: f64| {
+        let mut robot = SimRobot::new(&spec, false);
+        robot.pose = Pose {
+            x: 0.1,
+            y,
+            theta: 0.0,
+        };
+        let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+        assert_eq!(result, Ok(()));
+        robot.paths[0]
+            .iter()
+            .map(|w| (w.x, w.y))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(first_path(0.0), [DOCK], "on the line");
+    assert_eq!(
+        first_path(0.05),
+        [(CONTACT.x, CONTACT.y), DOCK],
+        "off the line"
+    );
+}
+
+/// A robot standing inside the dock, as after a halt there, is refused before
+/// anything moves: its way onto the entry node would start with a turn in the
+/// equipment. Within the entry node's arrival radius past it, it stands at the
+/// entry node.
+#[test]
+fn a_robot_standing_inside_the_dock_is_refused_before_it_moves() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let dispatch = step(&spec, TransferDirection::Receive, 0);
+    let from = |x: f64| {
+        let at = Pose {
+            x,
+            y: 0.0,
+            theta: 0.0,
+        };
+        PortWork::start(&dispatch, at, &drawn_dock(), &DockingModel::default(), 0)
+            .map(|work| work.is_some())
+    };
+
+    assert_eq!(
+        from(DOCK.0),
+        Err(IN_THE_DOCK.to_owned()),
+        "on the contact node"
+    );
+    assert_eq!(
+        from(DOCK.0 / 2.0),
+        Err(IN_THE_DOCK.to_owned()),
+        "halfway in"
+    );
+    assert_eq!(
+        from(0.15),
+        Ok(true),
+        "within the entry node's arrival radius"
+    );
+}
+
+/// A differential robot drives a fixed-heading dock link only along its heading:
+/// drawn a couple of degrees off, the robot would steer across the line inside the
+/// dock and may miss the contact node. An omnidirectional robot slides along it.
+#[test]
+fn a_fixed_heading_dock_link_takes_a_differential_robot_only_along_its_heading() {
+    let fixed = |heading: f64, turn_at_start: bool| Leg {
+        attitude: Attitude::Fixed { heading },
+        turn_at_start,
+        precise: true,
+    };
+    let drawn_at = |heading: f64| Dock {
+        into: Waypoint::new(DOCK.0, 0.0).with_leg(fixed(heading, true)),
+        out: Waypoint::new(CONTACT.x, CONTACT.y).with_leg(fixed(heading, false)),
+        ..drawn_dock()
+    };
+    let differential = DockingModel::default();
+    let off = 2.4_f64.to_radians();
+
+    assert_eq!(differential.judge(&drawn_at(0.0), false), Ok(0.0));
+    assert_eq!(
+        differential.judge(&drawn_at(0.0005), false),
+        Ok(0.0005),
+        "within a milliradian"
+    );
+    assert_eq!(
+        differential.judge(&drawn_at(off), false),
+        Err(CANNOT_DRIVE_ENTRY),
+        "off by as little as it can miss at"
+    );
+    let omni = DockingModel {
+        kinematics: probe_robot::types::KinematicsModel::Mecanum,
+        ..DockingModel::default()
+    };
+    assert_eq!(omni.judge(&drawn_at(off), false), Ok(off));
+}
+
 #[test]
 fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
     use std::f64::consts::{FRAC_PI_2, PI};
     let front = DockingModel::default();
-    assert_eq!(front.judge(&drawn_dock()), Ok(0.0));
+    assert_eq!(front.judge(&drawn_dock(), false), Ok(0.0));
 
     let backed_in = Dock {
         into: Waypoint::new(DOCK.0, 0.0).with_leg(drawn(PI, true)),
@@ -986,7 +1098,7 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         ..drawn_dock()
     };
     assert_eq!(
-        front.judge(&backed_in),
+        front.judge(&backed_in, false),
         Err(TRANSFER_SIDE_AWAY),
         "the device at the front would face out of the dock"
     );
@@ -995,7 +1107,7 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         ..DockingModel::default()
     };
     assert!(
-        rear.judge(&backed_in)
+        rear.judge(&backed_in, false)
             .is_ok_and(|heading| probe_math::angle::delta_theta(heading, PI).abs() < 1e-9)
     );
 
@@ -1004,7 +1116,7 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         ..drawn_dock()
     };
     assert_eq!(
-        front.judge(&out_forward),
+        front.judge(&out_forward, false),
         Err(CANNOT_DRIVE_ENTRY),
         "it would have to turn in the dock"
     );
@@ -1012,14 +1124,14 @@ fn a_drawn_dock_is_judged_by_its_links_and_the_robots_sides() {
         into: Waypoint::new(DOCK.0, 0.0).with_leg(drawn(FRAC_PI_2, true)),
         ..drawn_dock()
     };
-    assert_eq!(front.judge(&sideways), Err(CANNOT_DRIVE_ENTRY));
+    assert_eq!(front.judge(&sideways, false), Err(CANNOT_DRIVE_ENTRY));
 
     let free_in = Dock {
         into: Waypoint::new(DOCK.0, 0.0),
         ..drawn_dock()
     };
     assert_eq!(
-        front.judge(&free_in),
+        front.judge(&free_in, false),
         Ok(0.0),
         "a way in without a rule is forward"
     );

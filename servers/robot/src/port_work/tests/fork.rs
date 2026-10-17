@@ -180,6 +180,8 @@ fn a_lift_not_close_enough_by_the_end_of_the_wait_stops_the_robot_at_the_entry_n
     assert_eq!(robot.pose, CONTACT, "never left the entry node");
     assert_eq!(robot.legs, [drawn_dock().into.leg], "no backing out");
     assert!(!robot.work_held, "the hold went with the drive in");
+    let lift = robot.lift.unwrap();
+    assert_eq!(lift.target, lift.mm, "the lift stopped where it stood");
 }
 
 #[test]
@@ -201,6 +203,11 @@ fn a_drive_in_that_ends_before_the_lift_is_there_stops_the_robot_on_the_dock() {
     );
     assert_eq!(robot.legs, [drawn_dock().into.leg], "no backing out");
     assert_eq!(robot.lift_orders, [UNDER], "no transfer");
+    let lift = robot.lift.unwrap();
+    assert!(
+        lift.target == lift.mm && lift.mm < UNDER,
+        "the lift stopped short where it stood: {lift:?}"
+    );
 }
 
 #[test]
@@ -296,7 +303,16 @@ fn a_payload_missing_or_a_place_taken_seen_from_the_entry_node_moves_nothing() {
         let failure = result.unwrap_err();
         assert_eq!(failure.cause, Some(cause), "{direction:?}");
         assert_eq!(failure.phase, TransferPhase::Before);
-        assert!(!faulted && !robot.load_mismatch, "{direction:?}: no alarm");
+        assert!(!faulted && !robot.load_mismatch, "{direction:?}");
+        let receive = direction == TransferDirection::Receive;
+        assert_eq!(
+            robot.payload_absent, receive,
+            "{direction:?}: no payload where the order said, an alarm"
+        );
+        assert_eq!(
+            robot.settled, receive,
+            "{direction:?}: settled at the entry node"
+        );
         assert!(robot.paths.is_empty(), "{direction:?}: never drove");
         assert!(robot.lift_orders.is_empty(), "{direction:?}: never lifted");
         assert_eq!(robot.on_dock, [false], "{direction:?}: never on the dock");
@@ -323,6 +339,8 @@ fn no_payload_at_the_forks_root_backs_out_without_lifting() {
         "in, and back out along the link"
     );
     assert_eq!(robot.pose, CONTACT);
+    assert!(robot.payload_absent, "the alarm is raised");
+    assert!(robot.settled, "and settled once back at the entry node");
 }
 
 #[test]

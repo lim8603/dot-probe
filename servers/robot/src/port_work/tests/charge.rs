@@ -5,14 +5,16 @@
 use std::sync::atomic::Ordering;
 
 use probe_device_pio_virtual::world::ChargerLink;
+use probe_fleet_interface::equipment::dock_refusal::TRANSFER_SIDE_AWAY;
 use probe_fleet_interface::equipment::{
     EquipmentStep, HandshakeCause, HandshakeFailure, TransferDirection, TransferPhase,
 };
 use probe_robot::RobotModeState;
+use probe_robot::types::TransferSide;
 use probe_world::protocol::ProtocolBody;
 
-use super::super::{ChargeStop, PortWork};
-use super::{CYCLE_MS, GIVE_UP_MS, SimRobot, port, step};
+use super::super::{CHARGE_SIDE_AWAY, ChargeStop, DockingModel, PortWork};
+use super::{CONTACT, CYCLE_MS, GIVE_UP_MS, SimRobot, drawn_dock, port, step};
 
 /// Cycles of power into the closed contactor that fill the battery.
 const FILLS_IN: u32 = 150;
@@ -86,6 +88,45 @@ fn a_charge_ends_once_the_battery_is_full_and_the_robot_drives_out() {
     assert!(!run.work.moved_off());
     assert_eq!(robot.legs.len(), 2, "in and out");
     assert!(!robot.charge_closed);
+}
+
+/// A charger's dock turns the robot's charge contacts in, not a transfer side: a
+/// robot that transfers through its back charges at a dock driven in forward,
+/// where its contacts sit at the front, and not with its contacts at the back.
+#[test]
+fn a_chargers_dock_is_judged_by_the_robots_charge_contacts() {
+    let back = TransferSide {
+        angle_rad: std::f64::consts::PI,
+    };
+    let (mut robot, step, link) = at_charger();
+    robot.model = DockingModel {
+        sides: vec![back],
+        ..DockingModel::default()
+    };
+    assert_eq!(
+        robot.model.judge(&drawn_dock(), false),
+        Err(TRANSFER_SIDE_AWAY)
+    );
+    let run = charge(&mut robot, &step, &link, |_, _, _| {});
+    assert_eq!(
+        run.result,
+        Ok(()),
+        "charged through its contacts at the front"
+    );
+
+    let rear_contacts = DockingModel {
+        charge_sides: vec![back],
+        ..DockingModel::default()
+    };
+    assert_eq!(
+        rear_contacts.judge(&drawn_dock(), true),
+        Err(CHARGE_SIDE_AWAY)
+    );
+    assert!(
+        PortWork::start(&step, CONTACT, &drawn_dock(), &rear_contacts, 0).is_err(),
+        "refused before anything moves"
+    );
+    assert_eq!(rear_contacts.judge(&drawn_dock(), false), Ok(0.0));
 }
 
 /// The robot is held at the charger from the touch of its contacts until it lets

@@ -410,6 +410,15 @@ catalog! {
     /// heading further off it, than the model allows. An emergency stop that a
     /// person resets. See ADR-085.
     PATH_DEVIATION = Emergency, Drive;
+    /// A pick at equipment that trades no signals found no payload at the port, by
+    /// the robot's own sensors before it drove in or before it lifted: the payload
+    /// the order named is not there. The order fails; the alarm clears once the
+    /// robot stands at the entry node again, or on a reset. See ADR-085.
+    PAYLOAD_ABSENT_AT_PORT = Warning, Payload;
+    /// The equipment pauses the stage of the handshake under way, which stops the
+    /// stage's clock. It clears as the pause ends; a pause that lasts past its limit
+    /// times the stage out with that stage's own alarm. See ADR-085.
+    EQUIPMENT_PAUSED = Caution, Payload;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
@@ -509,6 +518,34 @@ impl ActiveAlarms {
     #[must_use]
     pub fn worst_by_catalog(&self) -> Option<AlarmGrade> {
         self.iter().map(|code| code.spec().grade).max()
+    }
+}
+
+/// The alarms raised at any moment since a reader last took them, for a reader that
+/// looks less often than the loop raising them: an alarm that stood one cycle
+/// between two looks is still seen once. Wait-free on both sides, no allocation.
+#[derive(Debug, Default)]
+pub struct RaisedSince {
+    words: [std::sync::atomic::AtomicU64; WORDS],
+}
+
+impl RaisedSince {
+    /// Adds every alarm raised in `alarms`.
+    pub fn add(&self, alarms: &ActiveAlarms) {
+        for (word, raised) in self.words.iter().zip(alarms.words) {
+            if raised != 0 {
+                word.fetch_or(raised, std::sync::atomic::Ordering::Release);
+            }
+        }
+    }
+
+    /// Every alarm added since the last take, leaving none.
+    pub fn take(&self) -> ActiveAlarms {
+        ActiveAlarms {
+            words: std::array::from_fn(|i| {
+                self.words[i].swap(0, std::sync::atomic::Ordering::AcqRel)
+            }),
+        }
     }
 }
 
@@ -841,6 +878,29 @@ mod tests {
         ] {
             assert_eq!(code.spec().grade, AlarmGrade::Emergency, "{code:?}");
         }
+    }
+
+    /// What was raised between two takes is taken once, whatever was raised or
+    /// lowered in between.
+    #[test]
+    fn alarms_raised_since_the_last_take_are_taken_once() {
+        let since = RaisedSince::default();
+        assert!(since.take().is_empty());
+        let mut first = ActiveAlarms::NONE;
+        first.raise(codes::PIO_TIMEOUT_RECEIVE_03);
+        since.add(&first);
+        since.add(&ActiveAlarms::NONE);
+        let mut second = ActiveAlarms::NONE;
+        second.raise(codes::EQUIPMENT_PAUSED);
+        since.add(&second);
+
+        let taken = since.take();
+        assert!(
+            taken.contains(codes::PIO_TIMEOUT_RECEIVE_03),
+            "though down again"
+        );
+        assert!(taken.contains(codes::EQUIPMENT_PAUSED));
+        assert!(since.take().is_empty(), "taken once");
     }
 
     #[test]

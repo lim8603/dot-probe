@@ -222,6 +222,10 @@ pub struct Inputs {
 
 /// What the robot should be doing after one cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate word to a separate part of the robot"
+)]
 pub struct Outputs {
     /// The PIO peer to talk to.
     pub peer: Option<PioPeer>,
@@ -243,7 +247,15 @@ pub struct Outputs {
     /// the robot leaves on the charger's release, or for good once the run halts
     /// there. Nothing may move the robot meanwhile.
     pub at_charger: bool,
+    /// The equipment pauses the step under way.
+    pub paused: bool,
 }
+
+/// How long one pause of the equipment may hold a step up, in ms: past it the step
+/// times out as on its own clock, with the equipment's delay for its cause. A
+/// starting value for every port until sites tell what theirs need. See ADR-085.
+// TODO: take each port's own limit once the fleet sends one.
+pub const PAUSE_LIMIT_MS: u64 = 300_000;
 
 /// Something that happened on a cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -734,9 +746,13 @@ impl Executor {
             paused_ms += now.saturating_sub(from);
         }
         let paused_now = paused_ms + pause_from.map_or(0, |from| now.saturating_sub(from));
-        if now >= entered + step.timeout_ms + paused_now {
+        let paused_too_long =
+            pause_from.is_some_and(|from| now.saturating_sub(from) >= PAUSE_LIMIT_MS);
+        if paused_too_long || now >= entered + step.timeout_ms + paused_now {
             // Without signals only the robot's own action can hold a step up.
-            let cause = if !self.plan.signalled() {
+            let cause = if paused_too_long {
+                Cause::EquipmentDelay
+            } else if !self.plan.signalled() {
                 Cause::RobotAction
             } else if seen.link_up && seen.bits != 0 {
                 Cause::EquipmentDelay
@@ -1069,7 +1085,14 @@ impl Executor {
             }
             Phase::After => self.finish(Err(failure), events),
             Phase::Before => {
-                let past_docking = self.plan.dock_index(self.branch).is_some_and(|d| index > d);
+                // Docked: past the docking step, or on it with its drive in done, as
+                // when the equipment drops a signal once the robot is in.
+                let past_docking = self.plan.dock_index(self.branch).is_some_and(|d| {
+                    index > d
+                        || (index == d
+                            && self.away
+                            && self.drive_progress(inputs) == Some(Progress::Done))
+                });
                 let entry_related = match cause {
                     Cause::PoseTolerance => true,
                     Cause::NoSignal | Cause::EquipmentDelay => past_docking,
@@ -1209,13 +1232,19 @@ impl Executor {
         if inputs.emergency_stop && self.peer.is_some() {
             bits |= self.plan.roles.robot_error;
         }
-        let (step, action, acted) = match self.state {
-            State::Run { index, acted, .. } => (
+        let (step, action, acted, paused) = match self.state {
+            State::Run {
+                index,
+                acted,
+                pause_from,
+                ..
+            } => (
                 Some(number(index)),
                 self.plan.step(index, self.branch).and_then(|s| s.action),
                 acted,
+                pause_from.is_some(),
             ),
-            _ => (None, None, false),
+            _ => (None, None, false, false),
         };
         Outputs {
             peer: self.peer,
@@ -1238,6 +1267,7 @@ impl Executor {
             at_charger: self.contact != Contact::Apart
                 && self.state != State::Finished
                 && !(action == Some(StepAction::Undock) && acted),
+            paused,
         }
     }
 }
