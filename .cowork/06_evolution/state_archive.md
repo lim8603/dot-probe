@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #311 | 2026-10-17 | Pulse merge `adfe3003`(TASK-222 S2 · S3 · ADR-085 「등급의 주인」) · 디자인 39 반입 · 리뷰 2026-10-16 003 처리(메인 고침 다섯 · 격리 하나) · Master 교정 → ADR-094 D12-a(이동은 도크 안으로 가지 않음) · D9 정정(진입 링크 두 로봇 검사) · D8(충전 접점 = 로봇 몫) · TASK-223 신설(충전 규격 짝짓기) · REQ-076 | §#311 하베스트 이관분 | session_2026-10-17_001.md |
 | #310 | 2026-10-16 | 검사 · 커밋 연결 훅 · Pulse merge 둘(IMU 부착 · 리뷰 002 R1 – R3) · 리뷰 002 R4 · P16 무언정지 점검 → **ADR-085 §#310 PIO 단계 타임아웃 = 그 단계의 알람**(Master 교정) · TASK-222 S1 · S5a · TASK-221 Done · REQ-075 | §#310 하베스트 이관분 | session_2026-10-16_004.md |
 | #308 | 2026-10-16 | 개발 DB 재시드(`-Redraw`) · `-Conduit` 스택 결함 · Pulse merge 넷(신호 없는 이재 실행 갈래 · 감지 층 · 리뷰 R1 · R2 · `misplaced`) · 신호 없는 2단 랙 칸 + 포크 드릴 · 리뷰 2026-10-16 001 R3 · R4 · **ADR-085 N3**(포트 「재하 감지」 · 설비 능력 계산 · 승격 검사 `signal_less_port_evidence`) · REQ-072 – 074 | §#308 하베스트 이관분 | session_2026-10-16_002.md |
 | #306 | 2026-10-16 | **TASK-221 S8 메인 계약**(원인 셋 `PayloadAbsent` · `PlaceOccupied` · `LoadMismatch` · 관제 짐 판정 · 매체 `NONE` · 0104 · 표준 「신호 없는 이재」 · 데모 랙) · **S7 메인**(계약 `dock_pose` · `height_mm` · 포트 `pose` · 옛 `offset` 걷기 · 칸 툴팁 결함) · 게이트 · e2e 둘 · REQ-071 | §#306 하베스트 이관분 | session_2026-10-15_003.md |
@@ -6357,3 +6358,31 @@ my_state.md 참조 세션 로그 #291 줄: - [session_2026-10-12_001.md](session
 ### my_state.md 참조 세션 로그 #293 줄
 
 - [session_2026-10-12_003.md](session_logs/session_2026-10-12_003.md) (#293) — 리뷰 001 처리 · TASK-209 S1 – S5 · ADR-035 Am.4 · Pulse merge `57778cdf` · REQ-064 · 두 OS 게이트 · e2e 157.
+
+## #311 하베스트 이관분
+
+> project_state.md · my_state.md 에서 최근 3 세션 밖으로 밀린 원문(#311 마감 · 2026-10-17).
+
+### 핵심 필드 「상태」
+
+| 상태 | **Green — #310(2026-10-16)**: P16 무언정지 점검 → Master 교정 「PIO 타임아웃은 그 자체가 알람 · 알람은 함께 서고 모두 보고」 → **ADR-085 §#310**(단계별 `PIO_TIMEOUT_<방향>_NN` · 자리별 등급 · 주행 실패 알람 · 신호 없는 받기 짐 없음 Warning · 충전기 위 = 도크 안 · 설비 pause 상한) · **TASK-222** 신설(S1 `77238cbf` 규약 실행 16 단계 상한 · S5a `9db2a2a2` 충전 알람 `held`) · **TASK-221 Done**(39 = TASK-214 B6) · Pulse merge 둘(`64c5fccc` IMU 부착 · `3a73d80a` 리뷰 002 R1 – R3) · 리뷰 002 R4 `d61d6beb` · 검사 · 커밋 연결 훅 `2fffb977` · 게이트 = WSL 전체 · Windows 서버 `77238cbf` 초록 · REQ-075 / #308 = [state_archive.md](state_archive.md) §#310 하베스트 이관분 |
+
+### 한 줄 상태
+
+**Build Phase — #310(2026-10-16): 설비 이재의 PIO 단계가 시한을 넘으면 그 단계의 알람이 선다는 원칙이 섰다(ADR-085 §#310 · TASK-222) — 도크 밖 = Warning · 이재 중 · 이재 뒤 도크 안 = Emergency · 주행 실패 · 설비 pause 상한 · 알람은 서로 가리지 않고 모두 보고된다. 메인 몫(16 단계 상한 · 충전 알람 문구)은 끝났고 Pulse 가 카탈로그 · 실행기 몫을 맡는다. TASK-221 은 닫혔다. 다음 = 📨 #310 미전달분 → TASK-220 S0(시작 전 Master 에게).**
+
+### 현재 작업 스트림 #306
+
+- **#306** — 「이전 세션에 이어서」 → S8 메인 계약 조사(`LiftHeight` 길 · 매체 문자열 · DB `VARCHAR(2)` · Pulse `pulse/signal-less-transfer` 이미 알람) → 원인 셋 `93def0f0`(받기 `PayloadAbsent` 가 관제에서 보류될 뻔함 → 판정 고침) → 매체 `NONE` `7cf42f80`(0104 · 검증 · 콘솔 · 데모 랙) → 게이트 둘(clippy 빨강 → `8aad8809`) · e2e 157 → S7 ① `8d5c74c9` → 조사 에이전트(포트 `pose` · `offset` 지도) → S7 ② `92e43f28` · `bb478902` · `16b5326b` → WSL 전체 · e2e → Master 「세션 마무리」 → 마감. 상세 = session_2026-10-15_003.md.
+
+### 다음 시작점 #310
+
+**▶ 다음 (#310 마감 · 2026-10-16)** — ⓪ **📨 #310 미전달분을 브리핑에서 먼저**(Master 「전달문도 다음 브리핑때 알려줘」 · 원문 = session_2026-10-16_004.md §📨 ④ TASK-222 Pulse 몫 S2 – S4 · S3b · S3c · 충전기 J4) ① **TASK-220 S0** — 시작 직전에 Master 에게 먼저 알린다(#308) · 첫 주제 = 현장 유형 ② 메인 몫 끼움 = **TASK-222 S7**(포트 pause 상한 `direct_comm.pause_limit_s` 계약) · **Pulse 렌즈 ⑤ 판단**(관제가 자체 짐 센서 없는 로봇을 미리 거르지 못해 PIO 받기를 다시 내밀 수 있음 — 능력 신고에 칸 없음 · R2 고침 `f03a17ab` 의 귀결) ③ TASK-222 S5(번역 · B20) · S6(드릴) = Pulse S2 – S4 merge 뒤 ④ 리뷰 = REQ-075 회신 대기(#308 N3 · Pulse 다섯 · 메인 셋 · 훅). 게이트 = `77238cbf` WSL 전체 · Windows 서버 초록 · `9db2a2a2` 뒤는 관제 lib · vitest 알람 문구만(다음 게이트에 관제 통합 · 전체 vitest). 푸시 = #310 마감 `[skip ci]` · CI 정기 = 11/1. 다음 마이그레이션 = **0105**. 디자인 MCP = 이 세션 403(새 세션에서 다시 확인).
+
+### my_state.md 참조 세션 로그 #306 줄
+
+- [session_2026-10-15_003.md](session_logs/session_2026-10-15_003.md) (#306) — TASK-221 S8 메인 계약(원인 셋 · 매체 `NONE` · 0104 · 데모 랙) · S7 메인(`dock_pose` · `height_mm` · 포트 `pose` · 옛 `offset` 걷기 · 칸 툴팁 결함) · 게이트 · e2e 둘 · REQ-071
+
+### AI 핸드오프 메모 #306
+
+- **#306 (2026-10-16)** — 코드 `93def0f0` · `7cf42f80` · `8aad8809` · `8d5c74c9` · `92e43f28` · `bb478902` · `16b5326b` · 기록 `9d235de1` · 마감 커밋 · REQ-071. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` · 워크플로 변경 없음 · CI = 11/1). 게이트 = WSL 전체 `16b5326b` 초록(689 s) · Windows 서버(스위트 `7cf42f80` · clippy 둘 `8aad8809` 뒤 · S7 뒤 Solution 538 · 관제 862 · clippy 둘) · e2e 둘. **남은 위험**: 로봇은 아직 `NONE` 을 거절(Pulse 갈래 전 · 전과 같은 결과) · 공유 시험 DB 에 0104 → Pulse 트리 Solution 스위트는 develop merge 뒤 · e2e `sw-packages.spec.ts:181` 간헐 실패 원인 미확인 · 개발 DB `dev-robot-cells` 낡음 · Windows 에이전트 · `probe-system` 스위트는 S7 뒤 안 돌림(WSL 은 돌림) · macOS 미검증 · WSL `target/` 지움(38 GiB → 다음 첫 빌드가 길다) · Windows `target/` 42.9 GB 둠 · Docker 데이터 계층 켜 둠.

@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-222**(#310 · PIO 단계 타임아웃 알람 · S1 Done · Pulse S2 – S4) · 무언정지 점검(P16) = #310 끝(M1 철회 · M2 · M3 = TASK-222 · 남은 현장 물음 J2 · J4) · **TASK-221 Done (#310)**(39 = TASK-214 B6) · 다음 = **TASK-220 S0**(시작 직전 Master 에게 먼저 알림 · #308) · **In Progress = TASK-202 · 203 · 206 · 207 · 209 · 210**(#291 정의) · **Planned = TASK-220** · 순서 = §다음 시작점 · Parked = TASK-197 · 150 |
-| 상태 | **Green — #310(2026-10-16)**: P16 무언정지 점검 → Master 교정 「PIO 타임아웃은 그 자체가 알람 · 알람은 함께 서고 모두 보고」 → **ADR-085 §#310**(단계별 `PIO_TIMEOUT_<방향>_NN` · 자리별 등급 · 주행 실패 알람 · 신호 없는 받기 짐 없음 Warning · 충전기 위 = 도크 안 · 설비 pause 상한) · **TASK-222** 신설(S1 `77238cbf` 규약 실행 16 단계 상한 · S5a `9db2a2a2` 충전 알람 `held`) · **TASK-221 Done**(39 = TASK-214 B6) · Pulse merge 둘(`64c5fccc` IMU 부착 · `3a73d80a` 리뷰 002 R1 – R3) · 리뷰 002 R4 `d61d6beb` · 검사 · 커밋 연결 훅 `2fffb977` · 게이트 = WSL 전체 · Windows 서버 `77238cbf` 초록 · REQ-075 / #308 = [state_archive.md](state_archive.md) §#310 하베스트 이관분 |
+| 활성 Task | **TASK-222**(#311 · S1 · S5a · S2 · S3 Done · 남음 = Pulse S3b · S3c · S3d · S4 → 메인 S7 · S5 · S6) · **TASK-223 Planned (#311)**(충전 규격으로 충전기 ↔ 로봇 모델 짝짓기) · 다음 = **TASK-220 S0**(시작 직전 Master 에게 먼저 알림 · #308) · **In Progress = TASK-202 · 203 · 206 · 207 · 209 · 210 · 222**(#291 정의) · **Planned = TASK-220 · 223** · 순서 = §다음 시작점 · Parked = TASK-197 · 150 |
+| 상태 | **Green — #311(2026-10-17)**: Pulse merge `adfe3003`(TASK-222 S2 · S3 — ADR-085 §#310 「등급의 주인」 = 단계 코드 Warning · Emergency 는 함께 서는 상태 알람(Master #309) · `PIO_HALTED_IN_DOCK` 일반화 승인 · 순간 알람 = 다음 프레임에 한 번 S3d(Master #311)) · 디자인 회신 39 반입 `f73aa29a` · 리뷰 2026-10-16 003 처리(메인 `7bbf4275` · `9aef7d53` · `6462a16a` · `d94ae18b` · 격리 `4bc0cf69`) · Master 교정 셋 = 이동은 도크 안으로 가지 않음 `784ed66a`(ADR-094 D12-a) · 도크 진입 링크도 두 로봇 검사(D9 정정) · 충전 접점 위치 = 로봇 몫(D8) · **TASK-223** 신설 · 게이트 = `d8e28d38` WSL 전체 · Windows 서버 · e2e 157 초록(그 뒤 `db9879b4` · `d94ae18b` = 관제 lib · Solution 게이트 시험 · vitest 알람 문구만) · REQ-076 / #310 = [state_archive.md](state_archive.md) §#311 하베스트 이관분 |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-10-16 (#310 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-16_004.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-10-17 (#311 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-17_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-10-16_004.md (#310) · session_2026-10-16_002.md (#308) · session_2026-10-15_003.md (#306) |
+| 참조 세션 로그 | session_2026-10-17_001.md (#311) · session_2026-10-16_004.md (#310) · session_2026-10-16_002.md (#308) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,14 +43,14 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #310(2026-10-16): 설비 이재의 PIO 단계가 시한을 넘으면 그 단계의 알람이 선다는 원칙이 섰다(ADR-085 §#310 · TASK-222) — 도크 밖 = Warning · 이재 중 · 이재 뒤 도크 안 = Emergency · 주행 실패 · 설비 pause 상한 · 알람은 서로 가리지 않고 모두 보고된다. 메인 몫(16 단계 상한 · 충전 알람 문구)은 끝났고 Pulse 가 카탈로그 · 실행기 몫을 맡는다. TASK-221 은 닫혔다. 다음 = 📨 #310 미전달분 → TASK-220 S0(시작 전 Master 에게).**
+**Build Phase — #311(2026-10-17): PIO 단계 타임아웃 알람의 로봇 몫 앞 절반(S2 · S3)이 들어왔고, Master 교정 셋으로 도크 규칙이 굳었다 — 로봇은 받기 · 놓기로만 도크에 들어가고(이동은 접수 거절 · 작업지시는 진입 노드), 도크 진입 링크도 두 로봇 길이 검사를 받으며(도킹 중에도 뒤로 지나감), 충전 접점 위치는 로봇 모델 몫이다. 충전기 ↔ 모델 짝은 충전 규격 이름으로 맞춘다(TASK-223). 다음 = Pulse 는 리뷰 003 몫 → TASK-222 남은 조각 · 메인은 TASK-220 S0(시작 전 Master 에게).**
 
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#311** — 브리핑(📥 리뷰 003 · 디자인 39 미반입 · 📨 #310 ④) → Pulse 전달(merge 요청 · `PIO_HALTED_IN_DOCK` 일반화 · 순간 알람) → Master 「승인」 → ADR-085 「등급의 주인」 `70c0c688` → merge 가 자동 모드 분류기에 막힘 → Master 「`Bash(git merge:*)` 허용」 → merge `adfe3003` · 게이트 둘 초록 → 디자인 39 반입 `f73aa29a` → 리뷰 003 판정(분석 에이전트) → 메인 고침 넷 · WSL 격리 결함 `4bc0cf69` → D3 「권고대로」 `784ed66a` → D2 「도킹하는동안 뒤로 지나갈 수도 있어」 · 양보 관례(B15) · 「고쳐줘」 → R2 ② 「충전 접점은 관제가 신경 쓸 일 아님」 `d94ae18b` → 「충전 가능 모델은 UI 에서」 · 「설비 타입에 표준화 검토」 · 「보통 제조사 전용 규격」 → TASK-223 → 📨 최종본 · Pulse 「리뷰 먼저」 동의 → Master 「세션 마감」. 상세 = session_2026-10-17_001.md.
 - **#308** — 브리핑 → 「권고대로」 = 개발 DB 재시드(시드 `-Redraw` `c4c5f47b` · 길에서 `-Conduit` 스택 결함 `458730e9`) → Pulse merge 요청 넷(`4a617465` · `7b64a054` · `abd0df7e` · `fd4f7099` · REQ-072 – 074) → 데모 월드 드릴용 새 seed 제안 → Master 「다음 TASK 가 새 seed 인데?」(TASK-220 과 겹침) → 기존 셀 시드에 랙 칸(`fb688de5` · `--fork` PASS) → 리뷰 2026-10-16 001(R3 `8161c3dd` · R4 `45135372` · R1 · R2 = Pulse) → N3 승인 → 기존 능력 `payload_presence_detection`(설비 = 개체 단위) 발견 → Master 「포트 단위가 필요한데 어떻게 연결?」 → 「포트가 원본 · 설비 능력은 계산」 → `70c27618` · 게이트 · e2e 157 → Master 「세션 마감」. 상세 = session_2026-10-16_002.md.
-- **#306** — 「이전 세션에 이어서」 → S8 메인 계약 조사(`LiftHeight` 길 · 매체 문자열 · DB `VARCHAR(2)` · Pulse `pulse/signal-less-transfer` 이미 알람) → 원인 셋 `93def0f0`(받기 `PayloadAbsent` 가 관제에서 보류될 뻔함 → 판정 고침) → 매체 `NONE` `7cf42f80`(0104 · 검증 · 콘솔 · 데모 랙) → 게이트 둘(clippy 빨강 → `8aad8809`) · e2e 157 → S7 ① `8d5c74c9` → 조사 에이전트(포트 `pose` · `offset` 지도) → S7 ② `92e43f28` · `bb478902` · `16b5326b` → WSL 전체 · e2e → Master 「세션 마무리」 → 마감. 상세 = session_2026-10-15_003.md.
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
 ---
@@ -89,10 +89,10 @@
 
 **🖥 RT PC = Pulse 전용 (#277 Master)** — 메인 게이트는 Windows 만 · RT PC 리눅스 게이트는 Master 에게 먼저 묻는다.
 
-**▶ 다음 (#310 마감 · 2026-10-16)** — ⓪ **📨 #310 미전달분을 브리핑에서 먼저**(Master 「전달문도 다음 브리핑때 알려줘」 · 원문 = session_2026-10-16_004.md §📨 ④ TASK-222 Pulse 몫 S2 – S4 · S3b · S3c · 충전기 J4) ① **TASK-220 S0** — 시작 직전에 Master 에게 먼저 알린다(#308) · 첫 주제 = 현장 유형 ② 메인 몫 끼움 = **TASK-222 S7**(포트 pause 상한 `direct_comm.pause_limit_s` 계약) · **Pulse 렌즈 ⑤ 판단**(관제가 자체 짐 센서 없는 로봇을 미리 거르지 못해 PIO 받기를 다시 내밀 수 있음 — 능력 신고에 칸 없음 · R2 고침 `f03a17ab` 의 귀결) ③ TASK-222 S5(번역 · B20) · S6(드릴) = Pulse S2 – S4 merge 뒤 ④ 리뷰 = REQ-075 회신 대기(#308 N3 · Pulse 다섯 · 메인 셋 · 훅). 게이트 = `77238cbf` WSL 전체 · Windows 서버 초록 · `9db2a2a2` 뒤는 관제 lib · vitest 알람 문구만(다음 게이트에 관제 통합 · 전체 vitest). 푸시 = #310 마감 `[skip ci]` · CI 정기 = 11/1. 다음 마이그레이션 = **0105**. 디자인 MCP = 이 세션 403(새 세션에서 다시 확인).
+**▶ 다음 (#311 마감 · 2026-10-17)** — ① **TASK-220 S0** — 시작 직전에 Master 에게 먼저 알린다(#308) · 첫 주제 = 현장 유형 ② 메인 몫 끼움 = **TASK-222 S7**(포트 pause 상한 `direct_comm.pause_limit_s` 계약) · Pulse 렌즈 ⑤(자체 짐 센서 없는 로봇에 관제가 PIO 받기를 다시 내미는 반복 — 능력 신고에 칸 없음) ③ TASK-222 S5(번역 · 새 코드 52 · B20) · S6(드릴) = Pulse S3b – S4 merge 뒤 ④ **TASK-223 S0**(ADR) = Master 가 착수 시점을 정함 ⑤ TASK-214 B6(디자인 39 구현). **Pulse** = 📨 #311 전달됨(Master) · Pulse 제안 「리뷰 먼저」에 메인 동의 — 리뷰 003 몫(R4 ② → R1 → R8 ① → R4 ① · R6 ① → R2 ②) → TASK-222 S3b · S3c · S3d · S4 · `pulse/pio-stage-alarms` 지움은 Pulse. **리뷰** = REQ-075 회신 대기 · REQ-076(#311 · Pulse S2 · S3 + 메인 #311 코드). **게이트** = `d8e28d38` WSL 전체 · Windows 서버 · e2e 157 초록 · `db9879b4` · `d94ae18b` 는 바뀐 크레이트 시험만(다음 게이트에 전체). 푸시 = #311 마감 `[skip ci]` · CI 정기 = 11/1. 다음 마이그레이션 = **0105**. WSL 클론 빌드 디렉터리 = #311 마감 때 비움.
 
 
-**📨 Pulse 에 전할 말 (#311) — 미전달(이 세션 채팅으로 Master 에게 줌)**: 원문 = session_2026-10-17_001.md §📨 Pulse 에 전할 말(① merge `adfe3003` ② ADR-085 해석 `70c0c688` ③ Master #311 결정 둘 = `PIO_HALTED_IN_DOCK` 일반화 승인 · 순간 알람 S3d ④ 남은 몫 S3b · S3c · S3d · S4 ⑤ 리뷰 003 Pulse 몫은 판정 뒤 따로). **#310 ④ 는 이것이 갈음한다**(S2 · S3 끝남 · 해석 바뀜 — 전하지 않음).
+**📨 Pulse 에 전할 말 (#311) — 전달됨(Master)**: 원문 = session_2026-10-17_001.md §📨 Pulse 에 전할 말(① merge `adfe3003` ② ADR-085 해석 `70c0c688` ③ Master #311 결정 둘 = `PIO_HALTED_IN_DOCK` 일반화 승인 · 순간 알람 S3d ④ 남은 몫 S3b · S3c · S3d · S4 ⑤ REQ ⑥ 리뷰 003 판정 · Pulse 몫 · Master 결정 셋). **#310 ④ 는 이것이 갈음했다**(전하지 않음).
 
 
 **📨 Pulse 에 전할 말 (#308) — 전달됨(Master)**: 원문 = session_2026-10-16_002.md §📨 Pulse 에 전할 말(① merge · REQ · ② 리뷰 처리 · ③ 랙 칸 드릴 · ④ N3 = 로봇이 다른 감지 층만 가져도 `payload_presence_detection` 신고).
@@ -240,9 +240,9 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **#311 (2026-10-17)** — 코드 merge `adfe3003`(Pulse `45a32629` · `5fa15a8f`) · `50323dbc` → `d94ae18b` · `7bbf4275` · `9aef7d53` · `6462a16a` · `4bc0cf69` · `784ed66a` · `db9879b4` · 디자인 `f73aa29a` · 기록 다수 · REQ-076 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` — 코드는 #311 게이트 · CI 정기 11/1). `.claude/settings.local.json` allow 에 `Bash(git merge:*)`(gitignore · 자동 모드에서 merge 가 막혀 Master 지시).
 - **#310 (2026-10-16)** — 코드 `2fffb977` · `3daf413b`(훅) · `d61d6beb` · `77238cbf` · `9db2a2a2` · merge `64c5fccc` · `3a73d80a`(Pulse) · 기록 다수 · REQ-075 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` = 내부 크레이트 두 줄 — CI 안 태움 · CI = 11/1). 게이트 = WSL 전체 · Windows 서버 `77238cbf` 초록. **남은 위험**: `9db2a2a2` 뒤 관제 통합 · 전체 vitest · e2e 안 돌림(관제 lib 539 · 알람 문구 · 로캘만) · 관제가 자체 짐 센서 없는 로봇에 PIO 받기를 다시 내밀 수 있음(Pulse 렌즈 ⑤) · pause 상한 기본 300 s 는 잠정(현장 값 대기) · WSL `target/` 지움(Master · 다음 WSL 게이트 첫 빌드가 길다) · Windows `target/` 50 GB 둠 · Docker 데이터 계층 켜 둠 · 디자인 MCP 403(미반입 확인 못 함).
 - **#308 (2026-10-16)** — 코드 `458730e9` · `c4c5f47b` · `8161c3dd` · `308ffe71` · `45135372` · `fb688de5` · `70c27618` · `63a4e5e5` · merge `4a617465` · `7b64a054` · `2a76c3f0` · `abd0df7e` · `fd4f7099`(Pulse) · REQ-072 · 073 · 074 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` · 워크플로 변경 없음 · CI = 11/1). 게이트 = Windows 서버 `308ffe71` · 범위 게이트 `02ef60d5` · `fd4f7099` · N3 트리 전체(위 상태 칸). **남은 위험**: WSL 전체 게이트를 이번 세션에 안 돌림(R3 · N3 의 리눅스 판정 없음 → 다음 세션 첫 게이트) · 사람이 설비에 `payload_presence_detection` 을 직접 넣은 기존 행은 다음 저장 때 빠진다(읽는 곳 없음) · 승격 검사는 로봇 근거를 「배정된 것 중 하나」로 본다(ADR 문구대로 · 이재마다 근거 = TASK-217 S6) · 시드 R4 는 Rust 시험 없이 실행 확인뿐 · Windows `target/` 50.1 GB 둠 · Docker 데이터 계층 켜 둠 · 개발 DB 에 retired `dev-robot-cells` 여럿(`-Redraw` 흔적).
-- **#306 (2026-10-16)** — 코드 `93def0f0` · `7cf42f80` · `8aad8809` · `8d5c74c9` · `92e43f28` · `bb478902` · `16b5326b` · 기록 `9d235de1` · 마감 커밋 · REQ-071. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` · 워크플로 변경 없음 · CI = 11/1). 게이트 = WSL 전체 `16b5326b` 초록(689 s) · Windows 서버(스위트 `7cf42f80` · clippy 둘 `8aad8809` 뒤 · S7 뒤 Solution 538 · 관제 862 · clippy 둘) · e2e 둘. **남은 위험**: 로봇은 아직 `NONE` 을 거절(Pulse 갈래 전 · 전과 같은 결과) · 공유 시험 DB 에 0104 → Pulse 트리 Solution 스위트는 develop merge 뒤 · e2e `sw-packages.spec.ts:181` 간헐 실패 원인 미확인 · 개발 DB `dev-robot-cells` 낡음 · Windows 에이전트 · `probe-system` 스위트는 S7 뒤 안 돌림(WSL 은 돌림) · macOS 미검증 · WSL `target/` 지움(38 GiB → 다음 첫 빌드가 길다) · Windows `target/` 42.9 GB 둠 · Docker 데이터 계층 켜 둠.
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
 ---
@@ -275,6 +275,8 @@
 ---
 
 ## 최근 승인된 결정
+
+**#311 (2026-10-17)**: **도크에 들어가는 길은 받기 · 놓기 하나**(Master 「권고대로」 — 이동은 접수 거절 `REJECTION_MOVE_INTO_DOCK` · 작업지시만 있는 자리는 진입 노드 · ADR-094 D12-a) · **도크 진입 링크도 두 로봇 길이 검사**(Master 「도킹하는동안 뒤로 지나갈 수도 있어」 · 「고쳐줘」 · D9 정정 · 도크 앞 양보 관례 = B15) · **충전 접점 위치는 로봇 몫 · 관제는 충전 규격과 링크만**(Master 「로봇에게는 충전해라 명령이 중요하지」 · D8 보강 · 「보통 제조사 전용 규격」 → TASK-223) · ADR-085 「등급의 주인」(Master #309) · `PIO_HALTED_IN_DOCK` 일반화 승인 · 순간 알람은 다음 프레임에 한 번(S3d).
 
 **#310 (2026-10-16)**: **PIO 단계 타임아웃은 그 단계의 알람이다**(Master 「PIO 를 쓰면 무언정지는 없다 · 타임아웃이 난다」 · 「타임아웃 자체가 알람 · 주행 실패는 주행 실패 알람」 · 「알람은 중복 발생 가능」 · 「보고할 땐 모든 발생 알람」 · 「단계별 코드 · 없으면 만든다」 → 권고 T1 – T8 「권고대로」) = ADR-085 §#310 보강 · TASK-222 · 무언정지 M1 철회 · **B97 = 열지 않음**(#309 승인 · 트리거 = 구동기 포트 결선 B96) · CI 는 내부 크레이트 두 줄 `Cargo.lock` 에 태우지 않음(AI 판단).
 
