@@ -62,27 +62,16 @@ impl Dock {
 const TANGENT_EPS: f64 = 1e-3;
 
 /// Whether a robot that drives as `drive` says can work a port through `dock`,
-/// judged as the robot judges the dock when it takes the work.
-///
-/// Both links are driven by their rules, and a link with none forward along it.
-/// The robot does not turn inside, so it leaves with the heading it came in
-/// with, within `depart`. One of its transfer faces must point into the dock
-/// within `depart`.
+/// judged as the robot judges the dock when it takes the work: it can
+/// [drive](can_drive) the dock, and one of its transfer faces points into the
+/// dock within `depart` at the heading it arrives with.
 #[must_use]
 pub fn can_work(drive: &AnnouncedDrive, dock: &Dock) -> bool {
-    let (dx, dy) = (dock.contact.0 - dock.entry.0, dock.contact.1 - dock.entry.1);
-    let inward = dy.atan2(dx);
-    let depart = f64::from(drive.depart_mrad) / 1000.0;
-    let mecanum = drive.kinematics == Kinematics::Mecanum;
-    let (Some(heading), Some(leaving)) = (
-        leg_heading(mecanum, inward, dock.into, depart),
-        leg_heading(mecanum, inward + PI, dock.back, depart),
-    ) else {
+    let Some(heading) = arrival_heading(drive, dock) else {
         return false;
     };
-    if wrapped(leaving - heading).abs() > depart {
-        return false;
-    }
+    let inward = inward(dock);
+    let depart = f64::from(drive.depart_mrad) / 1000.0;
     let front = [0];
     let sides = if drive.transfer_sides_mrad.is_empty() {
         &front[..]
@@ -92,6 +81,34 @@ pub fn can_work(drive: &AnnouncedDrive, dock: &Dock) -> bool {
     sides
         .iter()
         .any(|side| wrapped(heading + f64::from(*side) / 1000.0 - inward).abs() <= depart)
+}
+
+/// Whether a robot that drives as `drive` says can drive into `dock` and back
+/// out, without asking which of its faces points in. A charger is judged so:
+/// where a model carries its charge contacts is the robot's own business, and
+/// the fleet only sends it to charge.
+#[must_use]
+pub fn can_drive(drive: &AnnouncedDrive, dock: &Dock) -> bool {
+    arrival_heading(drive, dock).is_some()
+}
+
+/// The heading a robot that drives as `drive` says arrives at the contact node
+/// of `dock` with, or `None` when it cannot drive the dock. Both links are
+/// driven by their rules, and a link with none forward along it. The robot does
+/// not turn inside, so it leaves with the heading it came in with, within
+/// `depart`.
+fn arrival_heading(drive: &AnnouncedDrive, dock: &Dock) -> Option<f64> {
+    let inward = inward(dock);
+    let depart = f64::from(drive.depart_mrad) / 1000.0;
+    let mecanum = drive.kinematics == Kinematics::Mecanum;
+    let heading = leg_heading(mecanum, inward, dock.into, depart)?;
+    let leaving = leg_heading(mecanum, inward + PI, dock.back, depart)?;
+    (wrapped(leaving - heading).abs() <= depart).then_some(heading)
+}
+
+/// The direction from the entry node into the dock (rad).
+fn inward(dock: &Dock) -> f64 {
+    (dock.contact.1 - dock.entry.1).atan2(dock.contact.0 - dock.entry.0)
 }
 
 /// The heading a robot keeps on a link travelled at `travel`, or `None` when it
