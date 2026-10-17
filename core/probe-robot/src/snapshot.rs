@@ -127,11 +127,11 @@ pub struct ContactorBankStatus {
     pub charge_state: Option<ContactorState>,
     /// Precharge contactor state, if the bank supports it.
     pub precharge_state: Option<ContactorState>,
-    /// `true` when at least one snapshot declared
-    /// `ContactorSnapshot::aux_feedback_matches` as `Some(false)` —
-    /// matches the bank-level `AUX_FEEDBACK_MISMATCH` flag semantics but
-    /// is derived from per-contactor snapshots so it survives snapshot
-    /// aggregation.
+    /// `true` when at least one snapshot reports
+    /// `ContactorSnapshot::aux_feedback_matches` as `Some(false)`. Detail, not a
+    /// fault: the snapshots are not debounced and a moving contact disagrees for a
+    /// moment. The alarm comes from the bank's debounced `AUX_FEEDBACK_MISMATCH`
+    /// flag in [`Self::protection_flags`].
     pub any_aux_mismatch: bool,
     /// Bank-level protection flags.
     pub protection_flags: ContactorProtectionFlags,
