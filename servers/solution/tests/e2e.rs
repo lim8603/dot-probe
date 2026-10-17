@@ -135,7 +135,10 @@ async fn full_solution_lifecycle_flow() {
         Some(json!({
             "name": "e2e-amr",
             "robot_type": "AMR",
-            "capabilities": ["navigation"]
+            "capabilities": ["navigation"],
+            // A driving model without deviation limits does not promote.
+            "path_deviation_mm": 500,
+            "heading_deviation_deg": 45
         })),
     )
     .await;
