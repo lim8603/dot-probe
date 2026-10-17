@@ -9,6 +9,9 @@ whole head message, body included, and only the head commit counts).
 A check (fmt, clippy, tests, type check, lint, gates.py) chained to a commit so
 that the commit runs even when the check fails is refused: `;`, a newline or
 `||` between them, or the check's exit status hidden behind a pipe.
+A commit is refused while a review request already written is changed in the
+tree: a request is written once (`.cowork/members/sage/requests/README.md`),
+because the review clone may have taken it already; a change goes in a new one.
 """
 
 import json
@@ -38,6 +41,26 @@ CHECK = re.compile(
     r"|\bnpm\s+(?:test|run\s+(?:test|lint|typecheck|e2e)\w*)\b"
 )
 GIT_COMMIT = re.compile(r"^\s*(?:\(\s*)?git\s+(?:-C\s+\S+\s+)?commit\b")
+REQUESTS = ".cowork/members/sage/requests/"
+
+
+def edited_requests(porcelain):
+    """Return the review requests already written that `git status --porcelain` shows changed.
+
+    A new request (untracked or added) is how a request changes, so only a
+    modified, deleted or renamed tracked one counts.
+    """
+    edited = []
+    for line in porcelain.splitlines():
+        if len(line) < 4:
+            continue
+        code, path = line[:2], line[3:].split(" -> ")[0].strip('"')
+        name = path.rsplit("/", 1)[-1]
+        if not path.startswith(REQUESTS) or not name.startswith("REQ-"):
+            continue
+        if code[0] in "MDR" or code[1] in "MD":
+            edited.append(path)
+    return edited
 
 
 def unguarded_check_before_commit(cmd):
@@ -120,6 +143,25 @@ def main():
         )
         return
     if COMMIT.search(cmd):
+        # Not `git()`: it strips the output, and with it the status code of the first line.
+        status = subprocess.run(
+            ["git", "status", "--porcelain", "--", REQUESTS],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ).stdout
+        edited = edited_requests(status)
+        if edited:
+            emit(
+                "deny",
+                "이미 쓴 리뷰 요청을 고친 채 커밋하려 한다: "
+                + ", ".join(edited)
+                + " - 요청 파일은 한 번 쓰면 고치지 않는다(리뷰 클론이 이미 가져갔을 수 있다). "
+                "`git checkout -- <파일>` 로 되돌리고 바뀐 범위 · 렌즈는 새 REQ 로 쓴다. 꼭 고쳐야 하면 Master 에게 묻는다.",
+            )
+            return
         context = (
             "[commit check] recent log (did another session commit meanwhile?):\n"
             + git(cwd, "log", "-3", "--format=%h %an %ar %s")

@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from git_guard import unguarded_check_before_commit  # noqa: E402
+from git_guard import edited_requests, unguarded_check_before_commit  # noqa: E402
 
 
 class CheckBeforeCommit(unittest.TestCase):
@@ -34,6 +34,26 @@ class CheckBeforeCommit(unittest.TestCase):
 
     def test_a_commit_message_naming_a_check_is_not_a_check(self):
         self.assertIsNone(unguarded_check_before_commit('git commit -m "cargo test; fix"'))
+
+
+class RequestsWrittenOnce(unittest.TestCase):
+    REQ = ".cowork/members/sage/requests/REQ-084_x.md"
+
+    def test_a_changed_request_is_named_staged_or_not(self):
+        for code in (" M", "M ", "MM", " D", "D "):
+            self.assertEqual(edited_requests(f"{code} {self.REQ}\n"), [self.REQ], code)
+
+    def test_a_renamed_request_is_named_by_its_old_path(self):
+        self.assertEqual(edited_requests(f"R  {self.REQ} -> {self.REQ}.bak\n"), [self.REQ])
+
+    def test_a_new_request_or_another_file_is_not(self):
+        for line in (
+            f"?? {self.REQ}",
+            f"A  {self.REQ}",
+            " M .cowork/members/sage/requests/README.md",
+            " M .cowork/members/sage/reviews/review_2026-10-17_004.md",
+        ):
+            self.assertEqual(edited_requests(line + "\n"), [], line)
 
 
 if __name__ == "__main__":
