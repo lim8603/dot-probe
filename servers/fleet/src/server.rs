@@ -589,6 +589,7 @@ mod tests {
             },
         ];
         let links = vec![RouteLink {
+            trajectory: None,
             enabled: true,
             id: "L1".into(),
             from: "A".into(),

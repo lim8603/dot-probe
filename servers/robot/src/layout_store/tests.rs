@@ -21,6 +21,7 @@ fn node(id: &str, x: f64, y: f64) -> LayoutNode {
 
 fn link(from: &str, to: &str, drive: Option<LinkDrive>) -> LayoutLink {
     LayoutLink {
+        trajectory: None,
         id: format!("{from}-{to}"),
         from: from.into(),
         to: to.into(),

@@ -7,6 +7,7 @@
 //!
 //! See ADR-087.
 
+use probe_math::nurbs::Nurbs;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -102,6 +103,11 @@ pub struct LayoutLink {
     /// Absent = [`LinkDrive::default`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive: Option<LinkDrive>,
+    /// Absent = the straight line between its nodes. Left out of the bytes
+    /// when absent, so a layout of straight links hashes as it did before
+    /// links could curve. See ADR-096.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trajectory: Option<Nurbs>,
     pub enabled: bool,
 }
 
@@ -140,6 +146,7 @@ impl LayoutBundle {
                 speed_limit: l.speed_limit,
                 cost: l.cost,
                 drive: l.drive,
+                trajectory: l.trajectory.clone(),
                 enabled: l.enabled,
             })
             .collect();
@@ -221,6 +228,7 @@ mod tests {
 
     fn link(id: &str, from: &str, to: &str) -> RouteLink {
         RouteLink {
+            trajectory: None,
             id: id.into(),
             from: from.into(),
             to: to.into(),
@@ -327,7 +335,7 @@ mod tests {
             assert_ne!(hash_of("m1", changed, &links), base, "{what}");
         }
 
-        let link_changes: [Change<RouteLink>; 7] = [
+        let link_changes: [Change<RouteLink>; 8] = [
             ("speed limit", |l| l.speed_limit = Some(0.5)),
             ("cost", |l| l.cost = Some(9.0)),
             ("link switched off", |l| l.enabled = false),
@@ -350,6 +358,9 @@ mod tests {
                     ..LinkDrive::default()
                 });
             }),
+            ("curve", |l| {
+                l.trajectory = Nurbs::arc([0.0, 0.0], 0.3, [5.0, 0.0]);
+            }),
         ];
         for (what, change) in link_changes {
             let mut changed = links.clone();
@@ -364,6 +375,15 @@ mod tests {
             &graph(nodes, &links).with_node_arrival_radius(Some(0.1)),
         );
         assert_ne!(tighter.identity().hash, base, "network arrival radius");
+    }
+
+    /// A straight link writes no curve, so a layout drawn before links could
+    /// curve keeps its bytes and its hash. See ADR-096.
+    #[test]
+    fn a_straight_link_writes_no_curve() {
+        let (nodes, links) = triangle();
+        let bytes = LayoutBundle::from_graph("m1", &graph(nodes, &links)).to_bytes();
+        assert!(!String::from_utf8(bytes).unwrap().contains("trajectory"));
     }
 
     #[test]

@@ -653,6 +653,10 @@ fn validate_links(
             }
         }
 
+        if let Some(trajectory) = l.get("trajectory") {
+            validate_trajectory(obj, l, trajectory, &ctx)?;
+        }
+
         // probe-world `RouteLink`: `speed_limit` (m/s) and `cost` are optional but
         // non-negative. `width` (m) is the measured lane width, which the promotion gate
         // reads instead of the background walls.
@@ -668,6 +672,54 @@ fn validate_links(
         }
     }
     Ok(())
+}
+
+/// Validates a link's curve with the kernel every reader of the world uses, so
+/// a curve the save accepts is one the promoted world can drive: a curve a link
+/// may have, starting on `from` and ending on `to`, that does not cross itself.
+/// The link's endpoints were checked already. See ADR-096.
+fn validate_trajectory(
+    obj: &serde_json::Map<String, Value>,
+    link: &serde_json::Map<String, Value>,
+    trajectory: &Value,
+    ctx: &str,
+) -> Result<(), ApiError> {
+    use probe_world::nurbs::{DEFAULT_POLYLINE_TOLERANCE_M, Nurbs};
+
+    let refuse = |why: String| ApiError::Validation(format!("{ctx}.trajectory: {why}"));
+    let curve =
+        serde_json::from_value::<Nurbs>(trajectory.clone()).map_err(|e| refuse(e.to_string()))?;
+    curve.validate().map_err(|e| refuse(e.to_string()))?;
+    for (endpoint, end) in [("from", curve.start()), ("to", curve.end())] {
+        let node = link
+            .get(endpoint)
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let at = node_position(obj, node)
+            .ok_or_else(|| refuse(format!("node `{node}` has no position")))?;
+        let gap = (end[0] - at[0]).hypot(end[1] - at[1]);
+        if gap > probe_world::entity::TRAJECTORY_END_TOLERANCE_M {
+            return Err(refuse(format!(
+                "the curve's {endpoint} end lies {gap:.3} m from node `{node}` — it must start on \
+                 `from` and end on `to`"
+            )));
+        }
+    }
+    if curve.crosses_itself(DEFAULT_POLYLINE_TOLERANCE_M) {
+        return Err(refuse("the curve crosses itself".to_owned()));
+    }
+    Ok(())
+}
+
+/// Where node `id` of the overlay stands, `[x, y]` in metres.
+fn node_position(obj: &serde_json::Map<String, Value>, id: &str) -> Option<[f64; 2]> {
+    let node = obj
+        .get("nodes")?
+        .as_array()?
+        .iter()
+        .find(|n| n.get("id").and_then(Value::as_str) == Some(id))?;
+    let position = node.get("position")?;
+    Some([position.get("x")?.as_f64()?, position.get("y")?.as_f64()?])
 }
 
 /// Validates ports. The contact node is **optional**, but when present it must
@@ -1376,6 +1428,61 @@ mod tests {
             })
             .collect();
         assert_eq!(serialized, ZONE_TAXONOMY);
+    }
+
+    /// Two nodes 2 m apart along +x and a link between them with `trajectory`.
+    fn curved(trajectory: &serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "nodes": [
+                { "id": "a", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 } },
+                { "id": "b", "position": { "x": 2.0, "y": 2.0, "theta": 0.0 } },
+            ],
+            "links": [{ "id": "l", "from": "a", "to": "b", "trajectory": trajectory }],
+        })
+    }
+
+    /// A curve the kernel draws between the link's nodes is saved; one that is
+    /// malformed, ends off its node or crosses itself is refused. See ADR-096.
+    #[test]
+    fn a_curved_link_is_saved_only_on_its_nodes() {
+        use probe_world::nurbs::{ControlPoint, Nurbs};
+
+        let arc = Nurbs::arc([0.0, 0.0], 0.0, [2.0, 2.0]).expect("an arc");
+        let wire = |c: &Nurbs| serde_json::to_value(c).expect("serialises");
+        assert!(super::validate(&curved(&wire(&arc))).is_ok());
+
+        let mut off = arc.clone();
+        if let Some(last) = off.control_points.last_mut() {
+            last.x += 0.01;
+        }
+        let looped = Nurbs {
+            degree: 3,
+            knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            control_points: vec![
+                ControlPoint::new(0.0, 0.0),
+                ControlPoint::new(0.0, 4.0),
+                ControlPoint::new(-2.0, 1.0),
+                ControlPoint::new(2.0, 2.0),
+            ],
+        };
+        let refused = [
+            ("ends off its node", wire(&off)),
+            ("drawn backwards", wire(&arc.reversed())),
+            ("crosses itself", wire(&looped)),
+            ("not a curve", serde_json::json!({ "degree": 2 })),
+            (
+                "degree out of range",
+                serde_json::json!({ "degree": 5, "knot_vector": [0.0, 1.0],
+                                    "control_points": [{ "x": 0.0, "y": 0.0 }, { "x": 2.0, "y": 2.0 }] }),
+            ),
+        ];
+        for (label, trajectory) in refused {
+            let err = super::validate(&curved(&trajectory)).expect_err(label);
+            assert!(
+                err.to_string().contains("link[0].trajectory"),
+                "{label}: {err}"
+            );
+        }
     }
 
     /// One link is one direction (ADR-072); a two-way connection is written as a pair.

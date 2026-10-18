@@ -10257,6 +10257,7 @@ mod tests {
 
     fn link(id: &str, from: &str, to: &str) -> RouteLink {
         RouteLink {
+            trajectory: None,
             enabled: true,
             id: id.to_string(),
             from: from.to_string(),
@@ -20228,6 +20229,7 @@ mod tests {
                 &[capability::PIO_RF, capability::CHARGE_CONTACTOR],
             );
             input.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
+                follows_curves: false,
                 kinematics,
                 transfer_sides_mrad: sides.to_vec(),
                 depart_mrad: 87,
@@ -20302,6 +20304,7 @@ mod tests {
             &[capability::LOAD_HANDLING],
         );
         robot.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
+            follows_curves: false,
             kinematics: Kinematics::Differential,
             transfer_sides_mrad: sides.to_vec(),
             depart_mrad: 87,

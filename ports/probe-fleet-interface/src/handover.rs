@@ -147,6 +147,11 @@ pub struct AnnouncedDrive {
     /// How far off a link's axis it can hold its heading, and how far a transfer
     /// face may point off the way into the dock.
     pub depart_mrad: u32,
+    /// Whether it drives a curved link along its curve. One that does not, or
+    /// does not say, is planned around curved links: driven straight, a curve
+    /// would cut across whatever lies inside it. See ADR-096.
+    #[serde(default)]
+    pub follows_curves: bool,
 }
 
 /// How a robot's wheels move it. Only a mecanum robot travels any way while

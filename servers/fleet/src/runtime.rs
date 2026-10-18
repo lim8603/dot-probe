@@ -3863,6 +3863,7 @@ mod tests {
             arrival_radius: None,
         };
         let link = |id: &str, from: &str, to: &str| probe_world::RouteLink {
+            trajectory: None,
             enabled: true,
             id: id.to_owned(),
             from: from.to_owned(),

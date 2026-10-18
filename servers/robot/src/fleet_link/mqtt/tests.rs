@@ -163,6 +163,7 @@ fn layout(bx: f64) -> (BundleNotice, Vec<u8>) {
             .iter()
             .zip(["B", "A"])
             .map(|(from, to)| LayoutLink {
+                trajectory: None,
                 id: format!("{from}-{to}"),
                 from: (*from).into(),
                 to: to.into(),

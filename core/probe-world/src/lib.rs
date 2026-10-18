@@ -34,6 +34,9 @@ pub use layout_bundle::{
     BUNDLE_KIND_LAYOUT, BundleRef, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutLink,
     LayoutNode,
 };
+/// The curve kernel a link's shape is read with, so every reader of a world
+/// judges a curve the same way. See ADR-096.
+pub use probe_math::nurbs;
 pub use protocol::{PinnedProtocol, ProtocolBody, SignalRole, StageAction};
 pub use route_graph::{PathResult, RouteGraph};
 pub use types::{Polygon, Pose, ZoneTaxonomy};

@@ -163,13 +163,14 @@ const NODE_KEYS: [&str; 7] = [
     "arrival_radius",
     "enabled",
 ];
-const LINK_KEYS: [&str; 7] = [
+const LINK_KEYS: [&str; 8] = [
     "id",
     "from",
     "to",
     "speed_limit",
     "cost",
     "drive",
+    "trajectory",
     "enabled",
 ];
 /// The overlay's top-level key for the network's node arrival radius (metres),
@@ -620,6 +621,26 @@ mod tests {
         let drive = world.navigation.route_links[0].drive.unwrap();
         assert!((drive.orientation - std::f64::consts::PI).abs() < 1e-12);
         assert!(drive.precise && drive.rotation_allowed);
+    }
+
+    /// A link's curve reaches the world as drawn, and a straight link carries
+    /// none. See ADR-096.
+    #[test]
+    fn a_links_curve_reaches_the_world() {
+        let plain = assemble(&background(), &overlay(), &[unit()], &[]).unwrap();
+        assert!(
+            plain.world_ir["navigation"]["route_links"][0]
+                .get("trajectory")
+                .is_none()
+        );
+
+        let curve = probe_world::nurbs::Nurbs::arc([0.0, 0.0], 0.5, [1.0, 0.0]).unwrap();
+        let mut drawn = overlay();
+        drawn["links"][0]["trajectory"] = serde_json::to_value(&curve).unwrap();
+        let a = assemble(&background(), &drawn, &[unit()], &[]).unwrap();
+        assert_ne!(a.hash, plain.hash);
+        let world = WorldModel::from_json(&a.world_ir.to_string()).unwrap();
+        assert_eq!(world.navigation.route_links[0].trajectory, Some(curve));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use probe_math::nurbs::Nurbs;
 use serde::{Deserialize, Serialize};
 
 use crate::types::{Polygon, Pose, ZoneTaxonomy};
@@ -324,6 +325,10 @@ pub struct RouteLink {
     /// How a robot drives this link. `None` is [`LinkDrive::default`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive: Option<LinkDrive>,
+    /// The link's shape when it is not the straight line between its nodes: a
+    /// curve that starts on `from` and ends on `to`. See ADR-096.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trajectory: Option<Nurbs>,
     /// Design-time switch (ADR-066, ADR-068): `false` = drawn but not in use;
     /// no traffic, connectivity checks see only enabled links. Absent on the wire means enabled; the live
     /// override layer (ADR-068) sits on top of this value, never inside it.
@@ -395,6 +400,11 @@ pub enum OrientationType {
 /// old link misses one side.
 pub const REVERSE_LINK_SUFFIX: &str = "~r";
 
+/// How far a curved link's end may lie from its node, metres: a curve starts
+/// on `from` and ends on `to`, and anything farther is a drawing that moved a
+/// node without its curve. See ADR-096.
+pub const TRAJECTORY_END_TOLERANCE_M: f64 = 0.001;
+
 /// The retired `direction` field, still carried by frozen world packs and
 /// older IR files (ADR-072). Read, never written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -418,13 +428,16 @@ struct WireRouteLink {
     cost: Option<f64>,
     #[serde(default)]
     drive: Option<LinkDrive>,
+    #[serde(default)]
+    trajectory: Option<Nurbs>,
     #[serde(default = "enabled_by_default")]
     enabled: bool,
 }
 
 impl WireRouteLink {
     /// The one-way links this entry meant: `Backward` turns around,
-    /// `Bidirectional` becomes two with the reverse named `{id}~r`.
+    /// `Bidirectional` becomes two with the reverse named `{id}~r`. A link that
+    /// turns around drives its curve the other way.
     fn unfold(self) -> Vec<RouteLink> {
         let Self {
             id,
@@ -434,23 +447,29 @@ impl WireRouteLink {
             speed_limit,
             cost,
             drive,
+            trajectory,
             enabled,
         } = self;
-        let link = |id: String, from: String, to: String| RouteLink {
+        let back = trajectory.as_ref().map(Nurbs::reversed);
+        let link = |id: String, from: String, to: String, trajectory: Option<Nurbs>| RouteLink {
             id,
             from,
             to,
             speed_limit,
             cost,
             drive,
+            trajectory,
             enabled,
         };
         match direction {
-            None | Some(LegacyDirection::Forward) => vec![link(id, from, to)],
-            Some(LegacyDirection::Backward) => vec![link(id, to, from)],
+            None | Some(LegacyDirection::Forward) => vec![link(id, from, to, trajectory)],
+            Some(LegacyDirection::Backward) => vec![link(id, to, from, back)],
             Some(LegacyDirection::Bidirectional) => {
                 let reverse = format!("{id}{REVERSE_LINK_SUFFIX}");
-                vec![link(id, from.clone(), to.clone()), link(reverse, to, from)]
+                vec![
+                    link(id, from.clone(), to.clone(), trajectory),
+                    link(reverse, to, from, back),
+                ]
             }
         }
     }
@@ -716,9 +735,41 @@ mod tests {
         assert_eq!(parsed.constraints, vec!["charging-only"]);
     }
 
+    /// An old two-way link with a curve unfolds into two links that drive the
+    /// same curve in opposite ways. See ADR-072 · ADR-096.
+    #[test]
+    fn an_old_two_way_curve_unfolds_into_one_curve_each_way() {
+        let curve = Nurbs::arc([0.0, 0.0], 0.4, [2.0, 0.0]).unwrap();
+        // JSON text reads a float back to within its last bit, not exactly.
+        let same = |a: Option<&Nurbs>, b: &Nurbs| {
+            let a = a.unwrap();
+            a.degree == b.degree
+                && a.knot_vector == b.knot_vector
+                && a.control_points
+                    .iter()
+                    .zip(&b.control_points)
+                    .all(|(p, q)| {
+                        (p.x - q.x).abs() < 1e-12
+                            && (p.y - q.y).abs() < 1e-12
+                            && (p.weight - q.weight).abs() < 1e-12
+                    })
+        };
+        let wire = serde_json::json!([{
+            "id": "L", "from": "A", "to": "B", "direction": "Bidirectional",
+            "trajectory": serde_json::to_value(&curve).unwrap(),
+        }]);
+        let text = wire.to_string();
+        let mut de = serde_json::Deserializer::from_str(&text);
+        let links = unfold_route_links(&mut de).unwrap();
+        assert_eq!(links.len(), 2);
+        assert!(same(links[0].trajectory.as_ref(), &curve));
+        assert!(same(links[1].trajectory.as_ref(), &curve.reversed()));
+    }
+
     #[test]
     fn route_link_serde_with_optionals() {
         let link = RouteLink {
+            trajectory: None,
             id: "L1".into(),
             from: "N1".into(),
             to: "N2".into(),

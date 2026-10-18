@@ -215,6 +215,7 @@ mod tests {
                 arrival_radius: None,
             }],
             route_links: vec![RouteLink {
+                trajectory: None,
                 enabled: true,
                 id: "L1".into(),
                 from: "N1".into(),

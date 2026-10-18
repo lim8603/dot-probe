@@ -150,6 +150,7 @@ mod tests {
 
     fn drive(kinematics: Kinematics, sides: &[i32]) -> AnnouncedDrive {
         AnnouncedDrive {
+            follows_curves: false,
             kinematics,
             transfer_sides_mrad: sides.to_vec(),
             depart_mrad: 87,
@@ -293,6 +294,7 @@ mod tests {
             arrival_radius: None,
         };
         let link = |id: &str, from: &str, to: &str, rule: Option<LinkDrive>| RouteLink {
+            trajectory: None,
             enabled: true,
             id: id.to_owned(),
             from: from.to_owned(),

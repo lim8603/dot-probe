@@ -80,6 +80,7 @@ fn node(id: &str, x: f64) -> RouteNode {
 /// Two nodes, A and B, one link between them.
 fn runtime() -> FleetRuntime {
     let link = |id: &str, from: &str, to: &str| RouteLink {
+        trajectory: None,
         enabled: true,
         id: id.to_owned(),
         from: from.to_owned(),

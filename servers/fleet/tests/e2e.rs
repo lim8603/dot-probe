@@ -66,6 +66,7 @@ fn node_at(id: &str, x: f64, y: f64) -> RouteNode {
 /// A two-way corridor = two one-way links (ADR-072).
 fn link(id: &str, from: &str, to: &str) -> [RouteLink; 2] {
     let one_way = |id: String, from: &str, to: &str| RouteLink {
+        trajectory: None,
         enabled: true,
         id,
         from: from.to_string(),

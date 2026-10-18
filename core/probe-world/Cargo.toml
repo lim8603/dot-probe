@@ -19,6 +19,7 @@ wasm = ["wasm-bindgen", "serde-wasm-bindgen", "js-sys", "getrandom", "uuid/js"]
 openapi = ["dep:utoipa"]
 
 [dependencies]
+probe-math = { path = "../probe-math" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

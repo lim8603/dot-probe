@@ -103,6 +103,23 @@ export interface OverlayLinkDrive {
   precise?: boolean;
 }
 
+/** One control point of a link's curve; a weight of 1 when absent. */
+export interface OverlayControlPoint {
+  x: number;
+  y: number;
+  weight?: number;
+}
+
+/**
+ * A link's curve (ADR-096): a clamped NURBS, the shape VDA5050 edges carry as their trajectory.
+ * It starts on the link's `from` node and ends on its `to` node; the server checks the rest.
+ */
+export interface OverlayTrajectory {
+  degree: number;
+  knot_vector: number[];
+  control_points: OverlayControlPoint[];
+}
+
 /**
  * probe-world `RouteLink`: one direction, from → to (ADR-072). Two-way traffic is a second,
  * reverse link.
@@ -116,6 +133,8 @@ export interface OverlayLink extends Switchable {
   /** Measured lane width (m). When absent the promotion gate measures from the background walls. */
   width?: number;
   drive?: OverlayLinkDrive;
+  /** Absent = the straight line between its nodes. */
+  trajectory?: OverlayTrajectory;
 }
 
 /**
@@ -397,6 +416,37 @@ function parseEnabled(raw: unknown): { enabled?: boolean } {
   return typeof raw === 'boolean' ? { enabled: raw } : {};
 }
 
+/**
+ * The keys of `item` its parser does not read, kept as they came: a save then returns what another
+ * writer put on the item (a generator, a newer console) instead of silently dropping it.
+ */
+function unreadKeys(item: Record<string, unknown>, read: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(item).filter(([key]) => !read.includes(key)));
+}
+
+const NODE_KEYS = ['id', 'label', 'position', 'constraints', 'service_point', 'arrival_radius', 'enabled'];
+
+/** `direction` is retired (ADR-072) and the server refuses it, so it is read here only to drop it. */
+const LINK_KEYS = ['id', 'from', 'to', 'speed_limit', 'cost', 'width', 'drive', 'trajectory', 'enabled', 'direction'];
+
+/** `offset` (from the equipment origin) is retired for `contact_offset` (ADR-094): read only to drop it. */
+const PORT_KEYS = [
+  'id',
+  'offset',
+  'label',
+  'node_id',
+  'level',
+  'direction',
+  'equip_id',
+  'equipment_port_id',
+  'comm_id',
+  'contact_offset',
+  'senses_payload',
+  'direct_comm',
+  'equipment_enabled',
+  'enabled',
+];
+
 function parseNode(raw: unknown): OverlayNode[] {
   if (!raw || typeof raw !== 'object') return [];
   const n = raw as Record<string, unknown>;
@@ -408,6 +458,7 @@ function parseNode(raw: unknown): OverlayNode[] {
     : [];
   return [
     {
+      ...unreadKeys(n, NODE_KEYS),
       id: n.id,
       ...parseLabel(n.label),
       position,
@@ -426,6 +477,7 @@ function parseLink(raw: unknown): OverlayLink[] {
   if (typeof l.from !== 'string' || !l.from || typeof l.to !== 'string' || !l.to) return [];
   return [
     {
+      ...unreadKeys(l, LINK_KEYS),
       id: l.id,
       from: l.from,
       to: l.to,
@@ -433,9 +485,28 @@ function parseLink(raw: unknown): OverlayLink[] {
       ...(typeof l.cost === 'number' ? { cost: l.cost } : {}),
       ...(typeof l.width === 'number' ? { width: l.width } : {}),
       ...parseDrive(l.drive),
+      ...parseTrajectory(l.trajectory),
       ...parseEnabled(l.enabled),
     },
   ];
+}
+
+const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** A link's curve when every field has the right type; nothing otherwise. */
+function parseTrajectory(raw: unknown): { trajectory?: OverlayTrajectory } {
+  if (!raw || typeof raw !== 'object') return {};
+  const t = raw as Record<string, unknown>;
+  if (!isNumber(t.degree) || !Array.isArray(t.knot_vector) || !Array.isArray(t.control_points)) return {};
+  if (!t.knot_vector.every(isNumber)) return {};
+  const points = t.control_points.flatMap((raw): OverlayControlPoint[] => {
+    if (!raw || typeof raw !== 'object') return [];
+    const p = raw as Record<string, unknown>;
+    if (!isNumber(p.x) || !isNumber(p.y)) return [];
+    return [{ x: p.x, y: p.y, ...(isNumber(p.weight) ? { weight: p.weight } : {}) }];
+  });
+  if (points.length !== t.control_points.length) return {};
+  return { trajectory: { degree: t.degree, knot_vector: t.knot_vector, control_points: points } };
 }
 
 /** A link's drive, keeping only the fields of the right type; nothing when none is left. */
@@ -467,6 +538,7 @@ function parsePort(raw: unknown): OverlayPort[] {
   // The contact node is optional (ADR-066): without one the port sits in the tray.
   return [
     {
+      ...unreadKeys(p, PORT_KEYS),
       id: p.id,
       ...parseLabel(p.label),
       ...(typeof p.node_id === 'string' && p.node_id ? { node_id: p.node_id } : {}),

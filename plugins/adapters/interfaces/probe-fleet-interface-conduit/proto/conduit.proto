@@ -287,6 +287,7 @@ message AnnouncedDrive {
   Kinematics kinematics = 1;
   repeated sint32 transfer_sides_mrad = 2;  // from its heading, counter-clockwise; empty = front
   uint32 depart_mrad = 3;                   // how far off a link's axis it holds its heading
+  bool follows_curves = 4;                  // drives a curved link along its curve; absent = no
 }
 
 // How a robot's wheels move it.
