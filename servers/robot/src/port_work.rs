@@ -1472,6 +1472,9 @@ impl DockingModel {
             kinematics,
             transfer_sides_mrad: self.sides.iter().map(|side| mrad(side.angle_rad)).collect(),
             depart_mrad: mrad(self.tuning.depart_rad).unsigned_abs(),
+            // The path follower drives every link along the line between its
+            // nodes, so it does not claim curves.
+            follows_curves: false,
         })
     }
 

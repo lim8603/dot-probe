@@ -109,6 +109,7 @@ fn node(id: &str, x: f64) -> RouteNode {
 
 fn link(id: &str, from: &str, to: &str) -> [RouteLink; 2] {
     let one_way = |id: String, from: &str, to: &str| RouteLink {
+        trajectory: None,
         enabled: true,
         id,
         from: from.to_string(),

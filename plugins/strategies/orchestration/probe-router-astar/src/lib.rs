@@ -83,6 +83,7 @@ mod tests {
 
     fn link(id: &str, from: &str, to: &str) -> RouteLink {
         RouteLink {
+            trajectory: None,
             enabled: true,
             id: id.to_owned(),
             from: from.to_owned(),

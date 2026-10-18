@@ -189,6 +189,7 @@ fn two_nodes(
         arrival_radius: None,
     };
     let link = |from: &str, to: &str, drive| LayoutLink {
+        trajectory: None,
         id: format!("{from}-{to}"),
         from: from.into(),
         to: to.into(),
@@ -410,6 +411,7 @@ fn the_announced_drive_is_what_the_robot_judges_a_dock_by() {
     assert_eq!(
         model.announced(),
         Some(AnnouncedDrive {
+            follows_curves: false,
             kinematics: Kinematics::Mecanum,
             transfer_sides_mrad: vec![3142, -1571],
             depart_mrad: 87,

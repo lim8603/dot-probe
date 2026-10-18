@@ -195,6 +195,42 @@ describe('parseOverlay', () => {
 });
 
 describe('serializeOverlay', () => {
+  it('a roundtrip keeps the keys of a node, link or port that the editor does not read', () => {
+    const original = {
+      nodes: [
+        { id: 'a', position: pose(0, 0), from_generator: { lane: 3 } },
+        { id: 'b', position: pose(2, 2) },
+      ],
+      links: [{ id: 'l', from: 'a', to: 'b', x_lane_pair: 'l~r', direction: 'Bidirectional' }],
+      ports: [{ id: 'p', node_id: 'b', workspace: 'cell-1' }],
+    };
+    const out = serializeOverlay(parseOverlay(original));
+    expect((out.nodes as Record<string, unknown>[])[0].from_generator).toEqual({ lane: 3 });
+    const link = (out.links as Record<string, unknown>[])[0];
+    expect(link.x_lane_pair).toBe('l~r');
+    // A retired key the server refuses is not sent back.
+    expect(link.direction).toBeUndefined();
+    expect((out.ports as Record<string, unknown>[])[0].workspace).toBe('cell-1');
+  });
+
+  it('a roundtrip keeps a curved link and drops a malformed curve (ADR-096)', () => {
+    const trajectory = {
+      degree: 2,
+      knot_vector: [0, 0, 0, 1, 1, 1],
+      control_points: [{ x: 0, y: 0 }, { x: 2, y: 0, weight: Math.SQRT1_2 }, { x: 2, y: 2 }],
+    };
+    const nodes = [
+      { id: 'a', position: pose(0, 0) },
+      { id: 'b', position: pose(2, 2) },
+    ];
+    const kept = serializeOverlay(parseOverlay({ nodes, links: [{ id: 'l', from: 'a', to: 'b', trajectory }] }));
+    expect((kept.links as Record<string, unknown>[])[0].trajectory).toEqual(trajectory);
+
+    const broken = { ...trajectory, control_points: [{ x: 0, y: 'north' }, { x: 2, y: 2 }] };
+    const dropped = serializeOverlay(parseOverlay({ nodes, links: [{ id: 'l', from: 'a', to: 'b', trajectory: broken }] }));
+    expect((dropped.links as Record<string, unknown>[])[0].trajectory).toBeUndefined();
+  });
+
   it('a roundtrip returns the preserved keys', () => {
     const original = {
       zones: [{ id: 'z1', name: '', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],

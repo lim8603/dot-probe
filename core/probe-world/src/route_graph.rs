@@ -455,6 +455,7 @@ mod tests {
 
     fn make_link(id: &str, from: &str, to: &str) -> RouteLink {
         RouteLink {
+            trajectory: None,
             enabled: true,
             id: id.to_owned(),
             from: from.to_owned(),
@@ -685,6 +686,7 @@ mod tests {
             make_link("L1", "A", "B"),
             make_link("L2", "B", "C"),
             RouteLink {
+                trajectory: None,
                 enabled: true,
                 id: "L3".to_owned(),
                 from: "A".to_owned(),

@@ -84,6 +84,7 @@ fn layout() -> (BundleNotice, Vec<u8>) {
         ]
     };
     let link = |from: &str, to: &str, orientation: f64| LayoutLink {
+        trajectory: None,
         id: format!("{from}-{to}"),
         from: from.into(),
         to: to.into(),
