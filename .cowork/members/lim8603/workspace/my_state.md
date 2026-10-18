@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-18 (#319) |
-| 참조 세션 로그 | session_2026-10-17_009.md (#319) · session_2026-10-17_007.md (#317) · session_2026-10-17_005.md (#315) |
+| 마지막 갱신일 | 2026-10-18 (#321) |
+| 참조 세션 로그 | session_2026-10-18_002.md (#321) · session_2026-10-17_009.md (#319) · session_2026-10-17_007.md (#317) |
 
 ---
 
@@ -22,8 +22,10 @@
 
 | Task ID | 제목 | 상태 | 다음 |
 |---------|------|------|------|
+| **TASK-226** | 곡선 링크 (ADR-096) | In Progress (#321) — S0 · S1a · S1b · S3(Pulse) Done | S1c-1 편집기(wasm 생성물 커밋) → S1c-2 · S1c-3 → S2 관제 · 게이트 → S4 드릴 |
+| **TASK-225** | 행위 점검 — 칸 22 | In Progress | **다음 첫 일 = S2 칸 22 계약**(Pulse 권고안 「권고대로」 #321) |
 | **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#317) — 사전조사 확인 · 계획 승인(`tasks/TASK-220_plan.md`) | **S0** 반입 · 데이터 층 · 사양 스키마 · ADR(생성기 = 저장소 Rust) · 볼트 R003 회신 대기(조사 중) · Master 현장 질문 하나씩 · B88 은 생성기 착수 때 함께 |
-| TASK-226 · 228 · 229 | 곡선 링크 · 구역 속성 · 포트 점유 · 모델별 접근 | Planned (#317) | 226 = 단계 2(S0 ADR) · 228 · 229 S3 · S4 = 50 대 시드 뒤 · 228 에 `rules_ref` 거취 · 정한 뜻 = restricted 허가된 일만 · safety 통과 금지(#319) |
+| TASK-228 · 229 · 230 | 구역 속성 · 포트 점유 · 모델별 접근 · 운반물 주행 프로파일 | Planned (#317 · #321) | 228 · 229 S3 · S4 = 50 대 시드 뒤 · 230 = TASK-226 S3 · TASK-201 S1 뒤(저크 · B127 함께) |
 | **TASK-222** | PIO 단계 타임아웃 알람 · 주행 실패 알람 (ADR-085 §#310) | In Progress (#317) — S8 Done(로봇 연결 merge `e51981d8`) | S7 · S5(번역) · S6 |
 | **TASK-224** | 충전 뒤 거취 옵션 · 충전기 점유 · 제자리 충전 (ADR-095) | In Progress (#317) — S1 – S4 · S6 · S7 Done | S5 드릴(Pulse 와) · 알려진 한계 = TASK-224 §4 |
 | **TASK-225** | 행위 점검: 기동과 충전 뒤 진출 전 (ADR-090 D9) | In Progress (#317) — S0 · S1 Done(merge `ab821cdb`) | **S2 관제 몫**(진행 표시 · 점검 중 배정 없음 · ADR-095 순서 · 칸 22 는 Pulse 와) |
@@ -40,7 +42,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#319)」 — **브리핑 첫머리에 📨 #319 둘째(`pulse/review-2026-10-17-004` merge 확인)를 Master 에게 말한다** → ① TASK-220 S0 ② Master 현장 질문 하나씩 ③ 볼트 R003 회신 반입 · 그 밖 TASK-225 S2 · TASK-224 S5 · TASK-222 S7 · S5 · S6 · TASK-226 S0. 사전조사(볼트)는 **동료의 인계**로 받는다(메모리 `inherit-not-audit`). 다음 마이그레이션 = 0106(`MIGRATION_COUNT` 와 한 쌍 · `servers/solution/src/lib.rs`). **merge 는 알아서**(Master #315) — `git merge` 로 시작하는 명령 한 줄 · **넘김이 오면 먼저 `git merge-base --is-ancestor` 로 이미 합쳤는지**(#319). 치환 스크립트 = Write 파일 · heredoc 금지(#319 에도 heredoc 으로 python 을 몇 번 돌렸다). 검사와 커밋은 `&&` 로만(파이프 금지 · 훅). Pulse 는 Solution 스위트 · 로컬 스택을 쓰지 않는다(#315 확인 · 마이그레이션 게이트에 묻지 않음).
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#321)」 — **브리핑 첫머리에 📨 #321 셋째(`pulse/curved-links` merge · Master 결정 · 칸 22 계약 순서)를 Master 에게 말한다**(Master 「pulse 에게 전할 말도 다음 브리핑 때 다시 알려줘」) → ① TASK-225 S2 칸 22 계약 ② TASK-226 S1c-1 ③ 볼트 R003 회신 뒤 TASK-220 S0. **merge 는 알아서** · 넘김이 오면 먼저 `git merge-base --is-ancestor`. 치환 = Write 스크립트 파일. 검사와 커밋은 `&&` 로만 · 파이프 금지(#321 에 훅이 한 번 막음). 백그라운드 게이트는 셸 `&` 가 아니라 `run_in_background` 로(#321 — 추적 안 됨).
 - 리뷰 = REQ-084 · 085 회신 대기 · 리뷰 2026-10-17 004 = #319 처리 끝(메인 + Pulse) · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ · #319 재발 → `git_guard.py` 가 커밋을 막는다). **도메인 원칙 P16(무언정지)** — 설계 · 리뷰에서 「의도되지 않은 멈춤 · 이상동작에 알람이 서는가」를 먼저 묻는다. **도크 규칙(ADR-094 #311)** — 도크에는 받기 · 놓기로만 · 진입 링크도 두 로봇 검사 · 충전 접점 위치는 로봇 몫(관제는 규격 · 링크만).
 - 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트의 Solution 스위트를 같은 Postgres 에 동시에 돌리지 않는다(연결 한도 100 · #315) · Docker 는 꺼져 있으면 AI 가 켠다 · 게이트 로그는 WSL 안 `~/gate-run.log` 에도 tee(Windows 쪽 리다이렉트 파일 앞부분이 지워진 적 있음 #296).
 
@@ -51,7 +53,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-18_002.md](session_logs/session_2026-10-18_002.md) (#321) — 리뷰 001 처리 · ADR-096 곡선 링크 · TASK-226 S1a · S1b · S3 merge · TASK-230 · B127 · REQ-086 · 087
 - [session_2026-10-17_009.md](session_logs/session_2026-10-17_009.md) (#319) — TASK-227 Done(S2 – S5 · 계획기가 꺼진 통로를 몰랐던 결함) · 리뷰 004 처리 · Pulse merge 셋 · REQ-084 · 085 · 요청 파일 가드
 - [session_2026-10-17_007.md](session_logs/session_2026-10-17_007.md) (#317) — 리뷰 003 고침 · Pulse merge 둘 · 볼트 사전조사 확인 · TASK-220 계획 · TASK-226 – 229 · 볼트 조사 R003 · TASK-227 S1 · REQ-082 · 083
-- [session_2026-10-17_005.md](session_logs/session_2026-10-17_005.md) (#315) — Pulse merge 넷 · TASK-222 S8 메인 · 리뷰 002 처리 · ADR-095 D5 · ADR-090 D9 · TASK-225 · REQ-079 · 080 · 081
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)

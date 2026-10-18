@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#321)** — S0 Done(ADR-096 Accepted) · 다음 = S1 |
+| 상태 | **In Progress (#321)** — S0 Done(ADR-096 Accepted) · S1a 핵 `751de1da` · S1b 계약 `90365336` · **S3 Done**(Pulse `96e1c745` · `afcb3798` · merge #321) · 다음 = 칸 22 계약(TASK-225 S2) 뒤 S1c-1 편집기 |
 | 담당 | Forge + Lux + Sage · 로봇 추종 = Pulse |
 | Milestone | MS-005 · MS-007 |
 | Intent | INT-002 · INT-004 |
