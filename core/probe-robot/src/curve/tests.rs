@@ -1,0 +1,117 @@
+use std::f64::consts::{FRAC_PI_2, PI};
+
+use super::*;
+
+/// A quarter circle of radius 2 from the origin heading +x, turning left to (2, 2).
+fn quarter() -> LegCurve {
+    LegCurve::new(Nurbs::arc([0.0, 0.0], 0.0, [2.0, 2.0]).unwrap()).unwrap()
+}
+
+#[test]
+fn a_point_on_the_curve_stands_on_it_at_its_arc_length() {
+    let curve = quarter();
+    assert!((curve.length() - PI).abs() < 1e-3, "{}", curve.length());
+    assert!(curve.start_heading().abs() < 1e-9);
+    assert!((curve.end_heading() - FRAC_PI_2).abs() < 1e-9);
+    // A third of the way round: 30° about the centre (0, 2).
+    let angle = PI / 6.0;
+    let (x, y) = (2.0 * angle.sin(), 2.0 - 2.0 * angle.cos());
+    let at = curve.locate(x, y, 0.0);
+    assert!((at.s - 2.0 * angle).abs() < 5e-3, "{at:?}");
+    assert!(at.offset.abs() < 5e-3, "{at:?}");
+    assert!((at.curvature - 0.5).abs() < 1e-6, "turns left: {at:?}");
+    assert!((at.uy.atan2(at.ux) - angle).abs() < 5e-3, "{at:?}");
+}
+
+#[test]
+fn a_point_inside_the_bend_lies_to_its_left() {
+    let curve = quarter();
+    let angle = PI / 4.0;
+    // 0.1 m toward the centre, and 0.1 m away from it.
+    let inside = curve.locate(1.9 * angle.sin(), 2.0 - 1.9 * angle.cos(), 0.0);
+    let outside = curve.locate(2.1 * angle.sin(), 2.0 - 2.1 * angle.cos(), 0.0);
+    assert!((inside.offset - 0.1).abs() < 5e-3, "{inside:?}");
+    assert!((outside.offset + 0.1).abs() < 5e-3, "{outside:?}");
+}
+
+#[test]
+fn past_either_end_the_curve_runs_on_straight() {
+    let curve = quarter();
+    let beyond = curve.locate(2.0, 2.5, curve.length());
+    assert!(
+        (beyond.s - (curve.length() + 0.5)).abs() < 5e-3,
+        "{beyond:?}"
+    );
+    assert!(beyond.offset.abs() < 5e-3, "{beyond:?}");
+    let short = curve.locate(-0.3, 0.0, 0.0);
+    assert!((short.s + 0.3).abs() < 5e-3, "{short:?}");
+}
+
+/// A curve that comes back by its start does not draw a robot near its end back
+/// onto the start.
+#[test]
+fn the_nearest_point_is_not_looked_for_far_behind_the_progress() {
+    // A semicircle of radius 0.3 from the origin: it ends 0.6 m to the left.
+    let curve = LegCurve::new(Nurbs::arc([0.0, 0.0], 0.0, [0.0, 0.6]).unwrap()).unwrap();
+    let length = curve.length();
+    // Beside the start, but the robot is almost done.
+    let at = curve.locate(-0.02, 0.05, length - 0.05);
+    assert!(
+        at.s > length / 2.0,
+        "kept to its later part: {at:?} of {length}"
+    );
+    let fresh = curve.locate(-0.02, 0.05, 0.0);
+    assert!(fresh.s < 0.1, "{fresh:?}");
+}
+
+#[test]
+fn every_piece_ahead_names_its_tightest_bend() {
+    let curve = quarter();
+    let bends: Vec<_> = curve.bends_from(1.0).collect();
+    assert!(!bends.is_empty());
+    assert!(
+        (bends[0].0 - 1.0).abs() < 1e-12,
+        "starts where asked: {bends:?}"
+    );
+    for (s, k) in &bends {
+        assert!(*s >= 1.0 && *s < PI, "{s}");
+        assert!((k - 0.5).abs() < 1e-6, "{k}");
+    }
+    let line = LegCurve::new(Nurbs::line([0.0, 0.0], [3.0, 0.0])).unwrap();
+    assert!(line.bends_from(0.0).all(|(_, k)| k == 0.0));
+}
+
+#[test]
+fn a_curve_goes_over_the_wire_as_its_nurbs() {
+    let curve = quarter();
+    let json = serde_json::to_value(&curve).unwrap();
+    assert_eq!(json, serde_json::to_value(curve.nurbs()).unwrap());
+    let back: LegCurve = serde_json::from_value(json).unwrap();
+    assert_eq!(back, curve);
+    assert!((back.length() - curve.length()).abs() < 1e-12);
+
+    let mut broken = serde_json::to_value(curve.nurbs()).unwrap();
+    broken["degree"] = serde_json::json!(7);
+    assert!(serde_json::from_value::<LegCurve>(broken).is_err());
+}
+
+#[test]
+fn the_heading_turned_and_the_end_curvatures_are_kept() {
+    let curve = quarter();
+    let length = curve.length();
+    assert!(curve.turned_at(0.0).abs() < 1e-9);
+    assert!((curve.turned_at(length / 2.0) - PI / 4.0).abs() < 5e-3);
+    assert!((curve.turned_at(length) - FRAC_PI_2).abs() < 1e-9);
+    assert!(
+        (curve.turned_at(length + 1.0) - FRAC_PI_2).abs() < 1e-9,
+        "held past the end"
+    );
+    assert!(curve.turned_at(-1.0).abs() < 1e-9, "and short of the start");
+    let (start, end) = curve.end_curvatures();
+    assert!((start - 0.5).abs() < 1e-9 && (end - 0.5).abs() < 1e-9);
+    assert!((curve.tightest() - 0.5).abs() < 1e-9);
+    // Turning right is negative.
+    let right = LegCurve::new(Nurbs::arc([0.0, 0.0], 0.0, [2.0, -2.0]).unwrap()).unwrap();
+    assert!((right.turned_at(right.length()) + FRAC_PI_2).abs() < 1e-9);
+    assert!((right.end_curvatures().0 + 0.5).abs() < 1e-9);
+}

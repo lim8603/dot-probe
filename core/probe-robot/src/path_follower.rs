@@ -1,3 +1,4 @@
+use crate::curve::LegCurve;
 use crate::kinematics;
 use crate::motion;
 use crate::types::{Attitude, DriveProfile, KinematicsModel, VelocityCommand, Waypoint};
@@ -18,6 +19,13 @@ use crate::types::{Attitude, DriveProfile, KinematicsModel, VelocityCommand, Way
 /// the line. A differential robot drives such a leg forward or backward; an
 /// omnidirectional one in any direction. Docking legs and the attitude a path
 /// network's links carry share this one mode. See ADR-089.
+///
+/// A leg along a curve ([`Waypoint::curve`]) is followed the same way with the
+/// curve in the line's place: the distance left is the arc length, the pull
+/// back is along the curve's normal, a tangent heading turns with the curve, and
+/// the turn rate is fed forward from the curvature. Its bends are driven no
+/// faster than the lateral acceleration allowed, and slowed into ahead like a
+/// slower leg. See ADR-096.
 ///
 /// Dynamic obstacle avoidance and local re-planning are the responsibility
 /// of `NavigationPort` implementations (e.g. MPPI under
@@ -67,6 +75,18 @@ pub struct PathFollower {
     fault: Option<PathFault>,
     /// The robot steers round an obstacle and back, off its legs by design.
     avoiding: bool,
+    /// How far along the current leg's curve the robot was last found (m), where
+    /// the nearest point is looked for next.
+    progress_s: f64,
+    /// What the motion envelope allows of the model's lateral acceleration this
+    /// cycle (m/s²).
+    lateral_cap: f64,
+    /// How fast the robot's turn rate may change this cycle (rad/s²); infinite
+    /// until set, turning into a bend where it begins.
+    turn_rate: f64,
+    /// The fastest the robot may turn this cycle beside [`Self::max_angular`]
+    /// (rad/s); infinite until set.
+    turn_speed: f64,
 }
 
 /// The model's settings for legs with an attitude rule, and how far the robot
@@ -111,6 +131,17 @@ pub struct LegTuning {
     pub line_gain: f64,
     /// How far the robot may stray from a leg; `None` until the fleet sets them.
     pub deviation: Option<LegDeviation>,
+    /// The lateral acceleration the model drives its curves at (m/s²): a bend of
+    /// curvature `k` is driven no faster than `√(a / k)`, narrower still where the
+    /// motion envelope says so. `None` for a model that drives no curve: a leg
+    /// along one is refused ([`LegFault::Curve`]). See ADR-096.
+    pub curve_lateral_accel: Option<f64>,
+    /// How far inside a bend the robot may run where its curvature changes at a
+    /// join (m). A robot cannot change its turn rate at once: it turns in ahead
+    /// of the join and out after it, over the length its angular acceleration
+    /// needs, and so runs inside the bend there. A join is entered no faster than
+    /// keeps that within this.
+    pub join_offset_m: f64,
 }
 
 /// How far a robot may stray from the leg it drives before it has left it. The
@@ -170,6 +201,8 @@ impl Default for LegTuning {
             arrive_offset_m: 0.005,
             line_gain: 1.0,
             deviation: None,
+            curve_lateral_accel: None,
+            join_offset_m: 0.01,
         }
     }
 }
@@ -201,6 +234,11 @@ pub enum LegFault {
     /// off than the model allows.
     #[error("the robot strayed from the leg")]
     Deviated,
+    /// A leg along a curve the robot cannot drive: a precise one, since no robot
+    /// stops to the millimetre on a bend, or any for a model that sets no lateral
+    /// limit to slow for its bends.
+    #[error("the robot cannot drive this curve")]
+    Curve,
 }
 
 /// How the robot slows down into a slower leg ahead. See
@@ -231,6 +269,16 @@ impl SlowDown {
         let reach = limit.mul_add(limit, 2.0 * self.decel * begins);
         (late.mul_add(late, reach).sqrt() - late).max(limit)
     }
+
+    /// How far the robot runs to a stop from `v` m/s, a period late: past it no
+    /// limit can hold the robot below `v`. Without a rate, never.
+    fn to_stop(self, v: f64) -> f64 {
+        if self.decel > 0.0 {
+            v.mul_add(self.period_s, v * v / (2.0 * self.decel))
+        } else {
+            f64::INFINITY
+        }
+    }
 }
 
 /// The straight line a leg with an attitude rule follows.
@@ -244,6 +292,10 @@ struct Line {
     end_y: f64,
     /// The heading the robot keeps.
     heading: f64,
+    /// How long the leg is (m).
+    length: f64,
+    /// The heading is the line's direction, as along a bend it turns with it.
+    follows: bool,
 }
 
 impl Line {
@@ -256,10 +308,114 @@ impl Line {
     fn offset(&self, x: f64, y: f64) -> f64 {
         self.ux * (y - self.end_y) - self.uy * (x - self.end_x)
     }
+}
 
-    /// Whether a robot holding the heading moves backward along the line.
+/// What a leg with an attitude rule follows: a straight line, or the curve its
+/// link is drawn as.
+#[derive(Debug, Clone, Copy)]
+enum Track<'a> {
+    Line(Line),
+    Curve { curve: &'a LegCurve, hold: Hold },
+}
+
+/// The heading a robot keeps along a curve.
+#[derive(Debug, Clone, Copy)]
+enum Hold {
+    /// The curve's tangent turned by this offset (rad): 0 forward, π backward.
+    Tangent(f64),
+    /// This one heading (rad), for a robot that moves any way it faces.
+    Fixed(f64),
+}
+
+impl Hold {
+    /// The heading kept where the curve runs along `tangent`.
+    fn along(self, tangent: f64) -> f64 {
+        match self {
+            Self::Tangent(offset) => kinematics::normalize_angle(tangent + offset),
+            Self::Fixed(heading) => heading,
+        }
+    }
+}
+
+/// A track as the robot finds it from where it stands.
+#[derive(Debug, Clone, Copy)]
+struct Frame {
+    /// Unit vector of the way along the track there.
+    ux: f64,
+    uy: f64,
+    /// The heading the robot keeps there.
+    heading: f64,
+    /// Distance left along the track (m); negative once past the end.
+    remaining: f64,
+    /// Distance from the track (m), positive to the left of the way along.
+    offset: f64,
+    /// How fast the kept heading turns per metre along (1/m): the curvature where
+    /// it follows the tangent, else 0.
+    turn_per_m: f64,
+    /// How far along the track from its start (m).
+    s: f64,
+    /// The kept heading follows the track's direction rather than one heading.
+    follows: bool,
+    /// The heading kept where the track starts.
+    start: f64,
+}
+
+impl Frame {
+    /// Whether a robot keeping the heading moves backward along the track.
     fn backward(&self) -> bool {
         self.ux * self.heading.cos() + self.uy * self.heading.sin() < 0.0
+    }
+}
+
+impl Track<'_> {
+    /// The heading kept where the track starts.
+    fn start_heading(&self) -> f64 {
+        match self {
+            Self::Line(line) => line.heading,
+            Self::Curve { curve, hold } => hold.along(curve.start_heading()),
+        }
+    }
+
+    /// The heading kept where the track ends.
+    fn end_heading(&self) -> f64 {
+        match self {
+            Self::Line(line) => line.heading,
+            Self::Curve { curve, hold } => hold.along(curve.end_heading()),
+        }
+    }
+
+    /// The track from `(x, y)`, the robot last found `from_s` along it.
+    fn frame(&self, x: f64, y: f64, from_s: f64) -> Frame {
+        match *self {
+            Self::Line(line) => Frame {
+                ux: line.ux,
+                uy: line.uy,
+                heading: line.heading,
+                remaining: line.remaining(x, y),
+                offset: line.offset(x, y),
+                turn_per_m: 0.0,
+                s: line.length - line.remaining(x, y),
+                follows: line.follows,
+                start: line.heading,
+            },
+            Self::Curve { curve, hold } => {
+                let on = curve.locate(x, y, from_s);
+                Frame {
+                    ux: on.ux,
+                    uy: on.uy,
+                    heading: hold.along(on.uy.atan2(on.ux)),
+                    remaining: curve.length() - on.s,
+                    offset: on.offset,
+                    turn_per_m: match hold {
+                        Hold::Tangent(_) => on.curvature,
+                        Hold::Fixed(_) => 0.0,
+                    },
+                    s: on.s,
+                    follows: matches!(hold, Hold::Tangent(_)),
+                    start: hold.along(curve.start_heading()),
+                }
+            }
+        }
     }
 }
 
@@ -285,6 +441,9 @@ pub const OFFSET_EPS: f64 = 1e-3;
 /// The least speed the steering toward a line is scaled by, for a model whose
 /// creep speed is zero (m/s).
 const MIN_PACE_MPS: f64 = 0.01;
+/// The share of the robot's fastest turn rate a bend may take, leaving the rest
+/// to close on the track.
+pub const TURN_HEADROOM: f64 = 0.8;
 
 impl PathFollower {
     #[must_use]
@@ -306,6 +465,10 @@ impl PathFollower {
             aligned: false,
             fault: None,
             avoiding: false,
+            progress_s: 0.0,
+            lateral_cap: f64::INFINITY,
+            turn_rate: f64::INFINITY,
+            turn_speed: f64::INFINITY,
         }
     }
 
@@ -373,6 +536,30 @@ impl PathFollower {
         self.slow_down.map(|s| s.decel)
     }
 
+    /// Narrows the lateral acceleration for this cycle to what the motion envelope
+    /// allows, m/s²; never widens the model's. A value that is no number or
+    /// negative reads as `0.0`: bends are not driven.
+    pub fn set_lateral_cap(&mut self, cap: f64) {
+        self.lateral_cap = if cap >= 0.0 { cap } else { 0.0 };
+    }
+
+    /// Sets how fast the robot's turn rate may change this cycle, rad/s²: the
+    /// robot turns into a bend ahead of where it begins, over the length that
+    /// takes, and enters it no faster than keeps it within
+    /// [`LegTuning::join_offset_m`]. A value that is no number or negative reads as
+    /// `0.0`: a bend is not entered.
+    pub fn set_turn_rate(&mut self, rate: f64) {
+        self.turn_rate = if rate >= 0.0 { rate } else { 0.0 };
+    }
+
+    /// Sets the fastest the robot may turn this cycle, rad/s, beside
+    /// [`Self::max_angular`]: a bend the robot turns round with it is driven at no
+    /// more than [`TURN_HEADROOM`] of it over the curvature. A value that is no
+    /// number or negative reads as `0.0`: such a bend is not driven.
+    pub fn set_turn_speed(&mut self, speed: f64) {
+        self.turn_speed = if speed >= 0.0 { speed } else { 0.0 };
+    }
+
     /// Clear all waypoints (task cancelled or completed).
     pub fn clear(&mut self) {
         self.waypoints.clear();
@@ -408,7 +595,9 @@ impl PathFollower {
     ///
     /// A leg's heading at its start is known when the leg before it has an
     /// attitude rule or a waypoint heading; a leg after one that ends with no
-    /// known heading is checked again when the robot reaches it.
+    /// known heading is checked again when the robot reaches it. A curve hands the
+    /// next leg the heading it ends with, so where two links join, the end
+    /// tangent of one meets the start tangent of the next.
     ///
     /// # Errors
     /// The first leg the robot cannot drive.
@@ -422,14 +611,15 @@ impl PathFollower {
         let mut from = (x, y);
         let mut heading = Some(theta);
         for (leg, wp) in waypoints.iter().enumerate() {
-            let line = self
-                .line(from, wp)
+            let track = self
+                .track(from, wp)
                 .map_err(|fault| PathFault { leg, fault })?;
-            match line {
-                Some(line) => {
+            match track {
+                Some(track) => {
                     if !wp.leg.turn_at_start
                         && heading.is_some_and(|h| {
-                            kinematics::delta_theta(h, line.heading).abs() > self.tuning.depart_rad
+                            kinematics::delta_theta(h, track.start_heading()).abs()
+                                > self.tuning.depart_rad
                         })
                     {
                         return Err(PathFault {
@@ -437,7 +627,7 @@ impl PathFollower {
                             fault: LegFault::NoTurn,
                         });
                     }
-                    heading = Some(line.heading);
+                    heading = Some(track.end_heading());
                 }
                 None => heading = wp.theta,
             }
@@ -473,9 +663,12 @@ impl PathFollower {
             return VelocityCommand::ZERO;
         }
         let origin = self.origin.unwrap_or((robot_x, robot_y));
-        match self.line(origin, wp) {
-            Ok(Some(line)) => self.leg_velocity(&line, wp, robot_x, robot_y, robot_theta),
-            Ok(None) => self.free_velocity(wp, robot_x, robot_y, robot_theta),
+        match self.track(origin, wp) {
+            Ok(Some(track)) => {
+                let frame = track.frame(robot_x, robot_y, self.progress_s);
+                self.leg_velocity(&frame, wp, origin, robot_theta)
+            }
+            Ok(None) => self.free_velocity(wp, origin, robot_x, robot_y, robot_theta),
             Err(_) => VelocityCommand::ZERO,
         }
     }
@@ -499,8 +692,8 @@ impl PathFollower {
             return false;
         }
         let origin = *self.origin.get_or_insert((robot_x, robot_y));
-        let line = match self.line(origin, wp) {
-            Ok(line) => line,
+        let track = match self.track(origin, wp) {
+            Ok(track) => track,
             Err(fault) => {
                 self.fault = Some(PathFault {
                     leg: self.current_index,
@@ -509,7 +702,11 @@ impl PathFollower {
                 return false;
             }
         };
-        let arrived = match line {
+        let frame = track.map(|t| t.frame(robot_x, robot_y, self.progress_s));
+        if let Some(frame) = frame {
+            self.progress_s = frame.s;
+        }
+        let arrived = match frame {
             None => {
                 wp.distance_to(robot_x, robot_y) < self.arrival(wp)
                     // If waypoint specifies heading, also check heading arrival.
@@ -518,9 +715,18 @@ impl PathFollower {
                             <= self.heading_threshold
                     })
             }
-            Some(line) => {
+            Some(frame) => {
                 if !self.aligned {
-                    let error = kinematics::delta_theta(robot_theta, line.heading).abs();
+                    // Short of the leg's start, as at a join the robot reaches within
+                    // its arrival distance, the path still turns toward the leg:
+                    // the robot is aligned if it heads the way the path does where
+                    // it stands.
+                    let behind = if frame.s < 0.0 && frame.follows {
+                        self.turned_along(origin, frame.s)
+                    } else {
+                        0.0
+                    };
+                    let error = kinematics::delta_theta(robot_theta, frame.heading + behind).abs();
                     if error <= self.tuning.align_rad
                         || (!wp.leg.turn_at_start && error <= self.tuning.depart_rad)
                     {
@@ -537,11 +743,8 @@ impl PathFollower {
                 } else {
                     self.arrival(wp)
                 };
-                let reached = self.aligned && line.remaining(robot_x, robot_y) <= done_within;
-                if reached
-                    && wp.leg.precise
-                    && !self.on_target(&line, robot_x, robot_y, robot_theta)
-                {
+                let reached = self.aligned && frame.remaining <= done_within;
+                if reached && wp.leg.precise && !self.on_target(&frame, robot_theta) {
                     self.fault = Some(PathFault {
                         leg: self.current_index,
                         fault: LegFault::Missed,
@@ -551,7 +754,16 @@ impl PathFollower {
                 reached
             }
         };
-        if !self.avoiding && self.strayed(origin, wp, line.as_ref(), robot_x, robot_y, robot_theta)
+        let curved = matches!(track, Some(Track::Curve { .. }));
+        if !self.avoiding
+            && self.strayed(
+                origin,
+                wp,
+                (frame.as_ref(), curved),
+                robot_x,
+                robot_y,
+                robot_theta,
+            )
         {
             self.fault = Some(PathFault {
                 leg: self.current_index,
@@ -564,17 +776,24 @@ impl PathFollower {
         }
         self.origin = Some((wp.x, wp.y));
         self.aligned = false;
+        self.progress_s = 0.0;
         self.current_index += 1;
+        // Take the next leg up on this cycle: whether the robot is aligned with it
+        // already, or past its end too. Left to the next cycle, this cycle's
+        // command would be the turn of a leg not yet aligned, a standstill at a
+        // join the robot drives through.
+        self.advance_if_arrived(robot_x, robot_y, robot_theta);
         true
     }
 
-    /// The heading the leg from `from` to `wp` holds, or `None` for a leg without
-    /// an attitude rule.
+    /// The heading the leg from `from` to `wp` starts with, or `None` for a leg
+    /// without an attitude rule.
     ///
     /// # Errors
     /// The leg is one this robot cannot drive.
     pub fn heading_of(&self, from: (f64, f64), wp: &Waypoint) -> Result<Option<f64>, LegFault> {
-        self.line(from, wp).map(|line| line.map(|l| l.heading))
+        self.track(from, wp)
+            .map(|track| track.map(|t| t.start_heading()))
     }
 
     /// Remaining waypoint count.
@@ -585,35 +804,324 @@ impl PathFollower {
 
     // ── Private ────────────────────────────────────────────────────
 
-    /// The fastest the robot may drive with `remaining` metres left of the leg to
-    /// `wp`, which gives way to the next `gives_way` short of its end: the
-    /// follower's top speed, the leg's limit, and every slower leg ahead, slowed
-    /// into at the robot's rate of slowing down over the way to where it begins.
+    /// How fast the robot may drive `here` metres along the leg from `from` to
+    /// `wp`, with `remaining` left of it, which gives way to the next `gives_way`
+    /// short of its end: the limit, and the distance to where it stops along the
+    /// path, whose value in m/s it comes down to as well (infinite where it does
+    /// not stop ahead). The limit is the follower's top speed, the leg's limit, the
+    /// bends of its curve, and every slower leg and bend ahead, slowed into at the
+    /// robot's rate of slowing down over the way to where it begins. A bend of
+    /// curvature `k` allows `√(a / k)` at the lateral acceleration `a` allowed.
+    /// They are kept apart because a precise approach's least speed may lift the
+    /// robot above the distance left, never above the limit.
     ///
     /// Every leg ahead counts, not the next alone: a short leg between does not
     /// leave room to slow from full speed into a slow one past it. The way to a leg
-    /// is measured along the waypoints, to where the leg before it gives way. One
-    /// pass over the legs left, without allocating.
-    fn top_speed(&self, wp: &Waypoint, remaining: f64, gives_way: f64) -> f64 {
+    /// is measured along the waypoints, and along a curve its arc length, to where
+    /// the leg before it gives way. A curve's pieces past the distance the robot
+    /// needs to stop from the speed found so far hold nothing back and are not
+    /// read. One pass, without allocating.
+    ///
+    /// The robot comes down to the distance left, in m/s, only toward a waypoint
+    /// where it must stop ([`Self::stops_after`]); through a smooth join it drives
+    /// on. Without a rate it cannot look ahead, and comes down toward every one.
+    fn top_speed(
+        &self,
+        (from, wp): ((f64, f64), &Waypoint),
+        remaining: f64,
+        here: f64,
+        gives_way: f64,
+    ) -> (f64, f64) {
         let own = wp
             .leg
             .speed_limit
             .map_or(self.max_linear, |limit| limit.min(self.max_linear));
+        let stops_here = self.stops_after(self.current_index, from);
+        let stop = if self.slow_down.is_none() || stops_here {
+            remaining.max(0.0)
+        } else {
+            f64::INFINITY
+        };
+        let lateral = self.lateral_accel();
+        let turn = TURN_HEADROOM * self.max_angular.min(self.turn_speed);
+        // A bend allows what its lateral acceleration does, and, where the robot
+        // turns round it rather than sliding with one heading, what its turn does.
+        let bend = |k: f64, turns: bool| match lateral {
+            Some(a) if k > 0.0 => {
+                let sliding = (a / k).sqrt();
+                if turns {
+                    sliding.min(turn / k)
+                } else {
+                    sliding
+                }
+            }
+            _ => f64::INFINITY,
+        };
+        let turns = |wp: &Waypoint| {
+            self.kinematics != KinematicsModel::Mecanum
+                || !matches!(wp.leg.attitude, Attitude::Fixed { .. })
+        };
         let Some(slow_down) = self.slow_down else {
-            return own;
+            // Without a rate, only the bend where the robot stands.
+            let now = wp
+                .curve
+                .as_ref()
+                .and_then(|c| c.bends_from(here).next())
+                .map_or(f64::INFINITY, |(_, k)| bend(k, turns(wp)));
+            return (own.min(now), stop);
         };
         let mut top = own;
+        let bends_of = |leg: &Waypoint, curve: &LegCurve, from: f64, begins: f64, top: &mut f64| {
+            for (s, k) in curve.bends_from(from) {
+                let at = begins + s - from;
+                if at >= slow_down.to_stop(*top) {
+                    break;
+                }
+                *top = top.min(slow_down.before(bend(k, turns(leg)), at));
+            }
+        };
+        if let Some(curve) = &wp.curve {
+            bends_of(wp, curve, here, 0.0, &mut top);
+        }
+        let current = self.current_index;
+        // Short of the leg's start the robot is still on the leg before, which it
+        // gave up within its arrival distance: the rest of that leg's bends hold.
+        if here < 0.0
+            && let Some(before) = current.checked_sub(1).and_then(|i| self.waypoints.get(i))
+            && let Some(curve) = &before.curve
+        {
+            bends_of(before, curve, curve.length() + here, 0.0, &mut top);
+        }
+        if current > 0 {
+            let (limit, half) = self.join_limit(current - 1);
+            if here < half {
+                top = top.min(slow_down.before(limit, -here - half));
+            }
+        }
         // To the end of the leg before `next`, and how short of it that leg gives way.
         let (mut along, mut short, mut end) = (remaining, gives_way, (wp.x, wp.y));
-        for next in self.waypoints.iter().skip(self.current_index + 1) {
+        if stops_here {
+            return (top, stop);
+        }
+        let (limit, half) = self.join_limit(current);
+        top = top.min(slow_down.before(limit, along - half));
+        for (index, next) in self
+            .waypoints
+            .iter()
+            .enumerate()
+            .skip(self.current_index + 1)
+        {
+            let begins = along - short;
             if let Some(limit) = next.leg.speed_limit {
-                top = top.min(slow_down.before(limit, along - short));
+                top = top.min(slow_down.before(limit, begins));
             }
-            along += (next.x - end.0).hypot(next.y - end.1);
+            along += match &next.curve {
+                Some(curve) => {
+                    bends_of(next, curve, 0.0, begins, &mut top);
+                    curve.length()
+                }
+                None => (next.x - end.0).hypot(next.y - end.1),
+            };
+            if self.stops_after(index, end) {
+                // Nothing past a stop holds the robot back now.
+                return (top, along);
+            }
+            let (limit, half) = self.join_limit(index);
+            top = top.min(slow_down.before(limit, along - half));
             short = self.gives_way(next);
             end = (next.x, next.y);
         }
-        top
+        (top, stop)
+    }
+
+    /// The fastest the robot may drive through the join at the end of leg
+    /// `index`, where the curvature steps by `Δk` into the next (m/s), and half the
+    /// length it holds over (m). Turning in over the length `L = v²·Δk / α` its
+    /// turn rate needs at `α`, centred on the join, it runs inside the bend by
+    /// `L²·Δk / 24`; kept within [`LegTuning::join_offset_m`] `e`,
+    /// `v ≤ (24·α²·e / Δk³)^¼`. It holds from `L / 2` before the join to `L / 2`
+    /// after: faster anywhere in between, the turn would have to change faster than
+    /// `α` allows. A join with no step, or a robot that turns at once, has none; one
+    /// that cannot turn at all passes no step.
+    fn join_limit(&self, index: usize) -> (f64, f64) {
+        let ends = |i: usize| {
+            self.waypoints
+                .get(i)
+                .and_then(|w| w.curve.as_ref())
+                .map_or((0.0, 0.0), LegCurve::end_curvatures)
+        };
+        if index + 1 >= self.waypoints.len() {
+            return (f64::INFINITY, 0.0);
+        }
+        let step = (ends(index + 1).0 - ends(index).1).abs();
+        let limit = self.join_speed(step);
+        let half = if limit.is_finite() && self.turn_rate > 0.0 {
+            limit * limit * step / (2.0 * self.turn_rate)
+        } else {
+            0.0
+        };
+        (limit, half)
+    }
+
+    /// The fastest the robot may pass a join where the curvature steps by `step`
+    /// (1/m). See [`Self::join_limit`].
+    fn join_speed(&self, step: f64) -> f64 {
+        let rate = self.turn_rate;
+        if step <= 0.0 || !rate.is_finite() {
+            return f64::INFINITY;
+        }
+        (24.0 * rate * rate * self.tuning.join_offset_m / (step * step * step))
+            .sqrt()
+            .sqrt()
+    }
+
+    /// How far the heading to keep leads the track's where the robot stands, and
+    /// the turn per metre to feed forward, `frame.s` metres along the leg from
+    /// `from` at `along` m/s: the path's heading and its turn, each averaged over
+    /// the length the robot's turn rate needs to take the tightest bend about it,
+    /// centred where it stands. Averaging a step in curvature over that length
+    /// makes it the ramp the robot can drive, so it turns in ahead of a bend and
+    /// out after it. The heading is the leg's start heading plus the path's turn,
+    /// so short of the leg's start it is still the leg before's. With no length to
+    /// average over, the path's heading where the robot stands; on a track whose
+    /// heading does not follow it, the track's own.
+    fn turning(&self, frame: &Frame, from: (f64, f64), along: f64) -> (f64, f64) {
+        const SAMPLES: u8 = 16;
+        if !frame.follows {
+            return (0.0, frame.turn_per_m);
+        }
+        let index = self.current_index;
+        let tightest = (index.saturating_sub(1)..=index + 2)
+            .filter_map(|i| self.waypoints.get(i)?.curve.as_ref())
+            .map(LegCurve::tightest)
+            .fold(0.0, f64::max);
+        let rate = self.turn_rate;
+        // At the speed the robot passes a join of that step, no faster: far from it
+        // at speed, the length it will turn over there is not the one now.
+        let along = along.min(self.join_speed(tightest));
+        let window = if rate.is_finite() && rate > 0.0 {
+            along * along * tightest / rate
+        } else {
+            0.0
+        };
+        let turned = |at: f64| self.turned_along(from, at);
+        if window <= MIN_LEG_M {
+            // The path's own heading where the robot stands, which short of the
+            // leg's start is still the leg before's.
+            let here = frame.start + turned(frame.s);
+            return (
+                kinematics::delta_theta(frame.heading, here),
+                frame.turn_per_m,
+            );
+        }
+        let start = frame.s - window / 2.0;
+        let mean = (0..SAMPLES)
+            .map(|i| turned((f64::from(i) + 0.5).mul_add(window / f64::from(SAMPLES), start)))
+            .sum::<f64>()
+            / f64::from(SAMPLES);
+        let per_m = (turned(start + window) - turned(start)) / window;
+        (
+            kinematics::delta_theta(frame.heading, frame.start + mean),
+            per_m,
+        )
+    }
+
+    /// How far the path's heading has turned `at` metres from where the current
+    /// leg starts, behind it when negative, against the heading there: the curves'
+    /// turns added up, a line adding none, and held past either end of the path.
+    /// The current leg starts at `from`; a first leg already driven has lost its
+    /// start and counts as having no length.
+    fn turned_along(&self, from: (f64, f64), at: f64) -> f64 {
+        let length = |i: usize| {
+            let wp = &self.waypoints[i];
+            if let Some(curve) = &wp.curve {
+                return curve.length();
+            }
+            let start = if i == self.current_index {
+                from
+            } else {
+                i.checked_sub(1)
+                    .map_or((wp.x, wp.y), |p| (self.waypoints[p].x, self.waypoints[p].y))
+            };
+            (wp.x - start.0).hypot(wp.y - start.1)
+        };
+        let turned = |i: usize, s: f64| {
+            self.waypoints[i]
+                .curve
+                .as_ref()
+                .map_or(0.0, |c| c.turned_at(s))
+        };
+        let count = self.waypoints.len();
+        let mut sum = 0.0;
+        if at >= 0.0 {
+            let mut start = 0.0;
+            for i in self.current_index..count {
+                let leg = length(i);
+                if at <= start + leg || i + 1 == count {
+                    return sum + turned(i, at - start);
+                }
+                sum += turned(i, leg);
+                start += leg;
+            }
+        } else {
+            let mut end = 0.0;
+            for i in (0..self.current_index.min(count)).rev() {
+                let leg = length(i);
+                if at >= end - leg {
+                    return sum - turned(i, leg) + turned(i, at - (end - leg));
+                }
+                sum -= turned(i, leg);
+                end -= leg;
+            }
+        }
+        sum
+    }
+
+    /// Whether the robot must stop at the waypoint `index`, the end of the path's
+    /// leg `index`: the path ends there, the leg is precise, a leg without a rule
+    /// names a heading to turn to there, the leg after cannot be found drivable,
+    /// or the two legs do not join smoothly. They join smoothly where the heading
+    /// one leg ends with is the one the next starts with, within the angle the
+    /// next leg is taken without a turn: [`LegTuning::align_rad`] for a leg that
+    /// turns at its start, [`LegTuning::depart_rad`] for one that may not or has
+    /// no rule. A leg without a rule runs along its chord. The leg starts at
+    /// `from`.
+    fn stops_after(&self, index: usize, from: (f64, f64)) -> bool {
+        let (Some(wp), Some(next)) = (self.waypoints.get(index), self.waypoints.get(index + 1))
+        else {
+            return true;
+        };
+        let chord = |a: (f64, f64), b: &Waypoint| {
+            let (dx, dy) = (b.x - a.0, b.y - a.1);
+            (dx.hypot(dy) >= MIN_LEG_M).then(|| dy.atan2(dx))
+        };
+        let (ends, starts, within) = match (self.track(from, wp), self.track((wp.x, wp.y), next)) {
+            (Ok(this), Ok(after)) => {
+                if wp.leg.precise || (this.is_none() && wp.theta.is_some()) {
+                    return true;
+                }
+                let within = if after.is_some() && next.leg.turn_at_start {
+                    self.tuning.align_rad
+                } else {
+                    self.tuning.depart_rad
+                };
+                (
+                    this.map_or_else(|| chord(from, wp), |t| Some(t.end_heading())),
+                    after.map_or_else(|| chord((wp.x, wp.y), next), |t| Some(t.start_heading())),
+                    within,
+                )
+            }
+            _ => return true,
+        };
+        !matches!((ends, starts), (Some(a), Some(b)) if kinematics::delta_theta(a, b).abs() <= within)
+    }
+
+    /// The lateral acceleration bends are driven at this cycle (m/s²): the model's,
+    /// narrowed by the envelope; `None` for a model that drives no curve.
+    fn lateral_accel(&self) -> Option<f64> {
+        self.tuning
+            .curve_lateral_accel
+            .map(|a| a.max(0.0).min(self.lateral_cap))
     }
 
     /// How near `wp` counts as reached at the end of a leg that is not precise.
@@ -637,21 +1145,26 @@ impl PathFollower {
         self.origin = None;
         self.aligned = false;
         self.fault = None;
+        self.progress_s = 0.0;
     }
 
-    /// The line the leg from `from` to `wp` follows, or `None` for a leg without
-    /// an attitude rule.
+    /// The track the leg from `from` to `wp` follows, or `None` for a straight
+    /// leg without an attitude rule.
     ///
     /// A differential robot can only travel along its heading, so its
     /// fixed-heading leg runs through the end along the heading: the robot is
     /// pulled onto that axis on the way and arrives on it with the heading. A
     /// tangent leg with no length has no direction and is reached where the
     /// robot stands.
-    fn line(&self, from: (f64, f64), wp: &Waypoint) -> Result<Option<Line>, LegFault> {
+    fn track<'a>(&self, from: (f64, f64), wp: &'a Waypoint) -> Result<Option<Track<'a>>, LegFault> {
+        if let Some(curve) = &wp.curve {
+            return self.curve_track(curve, wp).map(Some);
+        }
         let (dx, dy) = (wp.x - from.0, wp.y - from.1);
         let length = dx.hypot(dy);
         let direction = dy.atan2(dx);
         let omni = self.kinematics == KinematicsModel::Mecanum;
+        let follows = matches!(wp.leg.attitude, Attitude::Tangent { .. });
         let (ux, uy, heading) = match wp.leg.attitude {
             Attitude::Free => return Ok(None),
             Attitude::Tangent { offset } => {
@@ -688,26 +1201,55 @@ impl PathFollower {
                 }
             }
         };
-        Ok(Some(Line {
+        Ok(Some(Track::Line(Line {
             ux,
             uy,
             end_x: wp.x,
             end_y: wp.y,
             heading,
-        }))
+            length,
+            follows,
+        })))
+    }
+
+    /// The track of the leg to `wp` along `curve`, faced along without a rule. A
+    /// robot that travels only along its heading drives a curve forward or
+    /// backward, and cannot keep one heading round a bend.
+    fn curve_track<'a>(&self, curve: &'a LegCurve, wp: &Waypoint) -> Result<Track<'a>, LegFault> {
+        if wp.leg.precise || self.tuning.curve_lateral_accel.is_none() {
+            return Err(LegFault::Curve);
+        }
+        let omni = self.kinematics == KinematicsModel::Mecanum;
+        let hold = match wp.leg.attitude {
+            Attitude::Free => Hold::Tangent(0.0),
+            Attitude::Tangent { offset } => {
+                let offset = kinematics::normalize_angle(offset);
+                if !omni
+                    && offset.abs() > OFFSET_EPS
+                    && std::f64::consts::PI - offset.abs() > OFFSET_EPS
+                {
+                    return Err(LegFault::Kinematics);
+                }
+                Hold::Tangent(offset)
+            }
+            Attitude::Fixed { heading } if omni => Hold::Fixed(heading),
+            Attitude::Fixed { .. } => return Err(LegFault::Kinematics),
+        };
+        Ok(Track::Curve { curve, hold })
     }
 
     /// Whether a robot at `(x, y, theta)` has left the leg from `origin` to `wp`:
-    /// farther than [`LegDeviation::line_m`] from both the leg as drawn and
-    /// `line`, the line a leg with an attitude rule holds, or aligned on such a
-    /// leg and heading further off it than [`LegDeviation::heading_rad`]. A
-    /// differential robot starts a fixed-heading leg off its line and closes on it
-    /// on the way, between the two. Without limits it never has.
+    /// farther than [`LegDeviation::line_m`] from both the leg as drawn and the
+    /// track a leg with an attitude rule holds, seen as `frame`, or aligned on such
+    /// a leg and heading further off it than [`LegDeviation::heading_rad`]. A
+    /// `curved` leg is drawn as its curve, the track itself. A differential robot
+    /// starts a fixed-heading leg off its line and closes on it on the way, between
+    /// the two. Without limits it never has.
     fn strayed(
         &self,
         origin: (f64, f64),
         wp: &Waypoint,
-        line: Option<&Line>,
+        (frame, curved): (Option<&Frame>, bool),
         x: f64,
         y: f64,
         theta: f64,
@@ -715,46 +1257,53 @@ impl PathFollower {
         let Some(limit) = self.tuning.deviation else {
             return false;
         };
-        let drawn = segment_distance(origin, (wp.x, wp.y), (x, y));
-        let held = line.map_or(f64::INFINITY, |l| l.offset(x, y).abs());
-        let off_heading = line.is_some_and(|l| {
-            self.aligned && kinematics::delta_theta(theta, l.heading).abs() > limit.heading_rad
+        let held = frame.map_or(f64::INFINITY, |f| f.offset.abs());
+        let drawn = if curved {
+            held
+        } else {
+            segment_distance(origin, (wp.x, wp.y), (x, y))
+        };
+        let off_heading = frame.is_some_and(|f| {
+            self.aligned && kinematics::delta_theta(theta, f.heading).abs() > limit.heading_rad
         });
         drawn.min(held) > limit.line_m || off_heading
     }
 
-    /// Whether a robot at `(x, y, theta)` stands at `line`'s end with its heading,
-    /// within a precise leg's tolerance: on the line, not past the end, and
-    /// headed along it.
-    fn on_target(&self, line: &Line, x: f64, y: f64, theta: f64) -> bool {
-        line.offset(x, y).abs() <= self.tuning.arrive_offset_m
-            && -line.remaining(x, y) <= self.tuning.arrive_offset_m
-            && kinematics::delta_theta(theta, line.heading).abs() <= self.tuning.align_rad
+    /// Whether a robot headed `theta` stands at the end of the track seen as
+    /// `frame` with its heading, within a precise leg's tolerance: on the track,
+    /// not past the end, and headed along it.
+    fn on_target(&self, frame: &Frame, theta: f64) -> bool {
+        frame.offset.abs() <= self.tuning.arrive_offset_m
+            && -frame.remaining <= self.tuning.arrive_offset_m
+            && kinematics::delta_theta(theta, frame.heading).abs() <= self.tuning.align_rad
     }
 
-    /// Velocity along a leg with an attitude rule: a turn on the spot until
-    /// aligned, then the line held at the leg's speed.
+    /// Velocity along a leg with an attitude rule, its track seen as `frame`: a
+    /// turn on the spot until aligned, then the track held at the leg's speed,
+    /// turning with it as it bends.
     fn leg_velocity(
         &self,
-        line: &Line,
+        frame: &Frame,
         wp: &Waypoint,
-        x: f64,
-        y: f64,
+        from: (f64, f64),
         theta: f64,
     ) -> VelocityCommand {
         let leg = wp.leg;
-        let heading_error = kinematics::delta_theta(theta, line.heading);
+        let heading_error = kinematics::delta_theta(theta, frame.heading);
         let turn =
             |error: f64| (error * self.angular_gain).clamp(-self.max_angular, self.max_angular);
-        let remaining = line.remaining(x, y);
+        // The heading kept ahead of the track's and the turn fed forward, at
+        // `along` m/s: the turn the robot takes into and out of its bends.
+        let turning = |along: f64| self.turning(frame, from, along);
+        let remaining = frame.remaining;
         let raw = if !self.aligned {
             // advance_if_arrived ends the turn or faults a leg that allows none.
             VelocityCommand::new(0.0, turn(heading_error))
         } else if remaining <= 0.0 {
             VelocityCommand::ZERO
         } else {
-            let top = self.top_speed(wp, remaining, self.gives_way(wp));
-            let mut speed = remaining.min(top);
+            let (top, stop) = self.top_speed((from, wp), remaining, frame.s, self.gives_way(wp));
+            let mut speed = top.min(stop);
             if leg.precise && remaining <= self.tuning.approach_zone_m {
                 // The least speed that keeps the robot closing on the end is no
                 // licence to drive the leg faster than its limit.
@@ -763,25 +1312,29 @@ impl PathFollower {
                     .max(self.tuning.settle_mps)
                     .min(top);
             }
-            let offset = line.offset(x, y);
+            let offset = frame.offset;
             if self.kinematics == KinematicsModel::Mecanum {
-                // World velocity along the line plus a pull back onto it, turned
-                // into the robot frame. Together, not each, no faster than `top`.
+                // World velocity along the track plus a pull back onto it, turned
+                // into the robot frame. Together, not each, no faster than the limit.
                 let pull = -(self.tuning.line_gain * offset).clamp(-top, top);
                 let ground = speed.hypot(pull);
                 let scale = if ground > top { top / ground } else { 1.0 };
                 let (speed, pull) = (speed * scale, pull * scale);
-                let wx = speed * line.ux - pull * line.uy;
-                let wy = speed * line.uy + pull * line.ux;
+                let wx = speed * frame.ux - pull * frame.uy;
+                let wy = speed * frame.uy + pull * frame.ux;
                 let (sin_t, cos_t) = theta.sin_cos();
+                let (ahead, per_m) = turning(speed);
+                let correction = turn(kinematics::delta_theta(theta, frame.heading + ahead));
                 VelocityCommand::new_3axis(
                     wx * cos_t + wy * sin_t,
                     -wx * sin_t + wy * cos_t,
-                    turn(heading_error),
+                    speed
+                        .mul_add(per_m, correction)
+                        .clamp(-self.max_angular, self.max_angular),
                 )
             } else {
-                // Steer the way of travel (the heading, or its reverse) toward the line.
-                let backward = line.backward();
+                // Steer the way of travel (the heading, or its reverse) toward the track.
+                let backward = frame.backward();
                 let travel = if backward {
                     theta + std::f64::consts::PI
                 } else {
@@ -791,10 +1344,16 @@ impl PathFollower {
                 let steer = (self.tuning.line_gain * offset / pace)
                     .atan()
                     .clamp(-self.tuning.depart_rad, self.tuning.depart_rad);
-                let want = line.uy.atan2(line.ux) - steer;
+                let (ahead, per_m) = turning(speed);
+                let want = frame.uy.atan2(frame.ux) + ahead - steer;
                 let error = kinematics::delta_theta(travel, want);
                 let along = speed * (1.0 - error.abs() / std::f64::consts::PI).max(0.0);
-                VelocityCommand::new(if backward { -along } else { along }, turn(error))
+                VelocityCommand::new(
+                    if backward { -along } else { along },
+                    along
+                        .mul_add(per_m, turn(error))
+                        .clamp(-self.max_angular, self.max_angular),
+                )
             }
         };
         if let Some(ref profile) = self.arrival_profile {
@@ -808,6 +1367,7 @@ impl PathFollower {
     fn free_velocity(
         &self,
         wp: &Waypoint,
+        from: (f64, f64),
         robot_x: f64,
         robot_y: f64,
         robot_theta: f64,
@@ -820,11 +1380,12 @@ impl PathFollower {
             return VelocityCommand::ZERO;
         }
 
-        let top = self.top_speed(wp, distance, self.arrival(wp));
+        let (top, stop) = self.top_speed((from, wp), distance, 0.0, self.arrival(wp));
+        let top = top.min(stop);
         let raw = if self.kinematics == KinematicsModel::Mecanum {
             self.compute_mecanum_velocity(dx, dy, (distance, top), robot_theta, wp)
         } else {
-            self.compute_nonholonomic_velocity(dx, dy, (distance, top), robot_theta)
+            self.compute_nonholonomic_velocity(dx, dy, top, robot_theta)
         };
 
         // Apply arrival deceleration if a profile is configured.
@@ -851,7 +1412,7 @@ impl PathFollower {
         &self,
         dx: f64,
         dy: f64,
-        (distance, top): (f64, f64),
+        top: f64,
         robot_theta: f64,
     ) -> VelocityCommand {
         let desired_theta = dy.atan2(dx);
@@ -864,7 +1425,7 @@ impl PathFollower {
 
         // Reduce linear speed when turning sharply
         let turn_factor = 1.0 - (angle_error.abs() / std::f64::consts::PI).min(1.0);
-        let linear = (distance.min(top) * turn_factor).max(0.0);
+        let linear = (top * turn_factor).max(0.0);
 
         VelocityCommand::new(linear, angular)
     }
@@ -886,8 +1447,8 @@ impl PathFollower {
         let local_x = dx * cos_t + dy * sin_t; // forward component
         let local_y = -dx * sin_t + dy * cos_t; // lateral component
 
-        // Scale to the top speed, proportional to distance
-        let speed = distance.min(top);
+        // At the top speed, which comes down to the distance left toward a stop.
+        let speed = top;
         let scale = if distance > 1e-9 {
             speed / distance
         } else {

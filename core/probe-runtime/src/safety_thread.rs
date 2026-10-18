@@ -492,9 +492,9 @@ impl WorkFault {
     #[must_use]
     pub fn of_leg(fault: probe_robot::LegFault) -> Self {
         match fault {
-            probe_robot::LegFault::Kinematics | probe_robot::LegFault::NoTurn => {
-                Self::LegUndrivable
-            }
+            probe_robot::LegFault::Kinematics
+            | probe_robot::LegFault::NoTurn
+            | probe_robot::LegFault::Curve => Self::LegUndrivable,
             probe_robot::LegFault::Missed => Self::LegMissed,
             probe_robot::LegFault::Deviated => Self::LegDeviated,
         }
@@ -3447,6 +3447,10 @@ mod tests {
         );
         assert_eq!(
             WorkFault::of_leg(probe_robot::LegFault::NoTurn),
+            WorkFault::LegUndrivable
+        );
+        assert_eq!(
+            WorkFault::of_leg(probe_robot::LegFault::Curve),
             WorkFault::LegUndrivable
         );
         assert_eq!(

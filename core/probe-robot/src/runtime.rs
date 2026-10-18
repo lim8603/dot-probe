@@ -1029,6 +1029,12 @@ impl RobotRuntime {
                     // robot slow this tick, the pack's regen limit among it, a tick late.
                     self.path_follower
                         .set_slow_down(self.shaper.slowing_rate(envelope), dt);
+                    self.path_follower
+                        .set_lateral_cap(envelope.max_lateral_accel);
+                    self.path_follower
+                        .set_turn_rate(self.shaper.turning_rate(envelope));
+                    self.path_follower
+                        .set_turn_speed(self.shaper.turning_speed(envelope));
                     let cmd = self.path_follower.compute_velocity(
                         self.odometry.x(),
                         self.odometry.y(),
@@ -2006,6 +2012,106 @@ mod tests {
         assert!(x > 11.8, "reached the end: {x}");
         let (_, on, _) = into_a_slow_last_leg(path(), MotionEnvelope::UNRESTRICTED);
         assert!(on <= 0.2 + 1e-9, "unrestricted: {on}");
+    }
+
+    /// A straight leg, a quarter circle and a straight leg meeting along their
+    /// tangents are driven through without stopping: the bend at the speed its
+    /// curvature allows under the lateral acceleration in force, the model's or the
+    /// envelope's where narrower, and under the turn rate; each join, where the
+    /// curvature steps, turned into ahead of it so the robot stays within the join
+    /// offset of the drawn path the whole way.
+    #[test]
+    fn a_bend_is_driven_through_at_the_lateral_acceleration_allowed() {
+        use crate::types::{Attitude, Leg};
+        let along = Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: false,
+            ..Leg::FREE
+        };
+        let tuning = crate::path_follower::LegTuning {
+            curve_lateral_accel: Some(0.5),
+            ..crate::path_follower::LegTuning::default()
+        };
+        let narrow = MotionEnvelope::UNRESTRICTED.with_lateral_accel(0.2);
+        for radius in [2.0_f64, 0.5] {
+            for (envelope, lateral) in [(MotionEnvelope::UNRESTRICTED, 0.5_f64), (narrow, 0.2)] {
+                let case = format!("radius {radius}, {lateral} m/s²");
+                let arc =
+                    probe_math::nurbs::Nurbs::arc([2.0, 0.0], 0.0, [2.0 + radius, radius]).unwrap();
+                let path = vec![
+                    Waypoint::new(2.0, 0.0).with_leg(Leg {
+                        turn_at_start: true,
+                        ..along
+                    }),
+                    Waypoint::new(2.0 + radius, radius)
+                        .with_leg(along)
+                        .with_curve(crate::curve::LegCurve::new(arc).unwrap()),
+                    Waypoint::new(2.0 + radius, radius + 2.0).with_leg(along),
+                ];
+                let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+                    .with_position(0.0, 0.0, 0.0)
+                    .with_leg_tuning(tuning)
+                    .with_start_warning(crate::StartWarningConfig {
+                        warning_ms: 0,
+                        ..crate::StartWarningConfig::default()
+                    });
+                let mut rt = RobotRuntime::new(config);
+                rt.initialize().unwrap();
+                rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
+                    .unwrap();
+                let curvature = radius.recip();
+                // The lateral limit, and the share of the shaper's turn rate a bend
+                // may take.
+                let turn = crate::path_follower::TURN_HEADROOM
+                    * rt.shaper
+                        .turning_speed(envelope)
+                        .min(rt.path_follower.max_angular);
+                let bend_top = (lateral / curvature).sqrt().min(turn / curvature);
+                let (mut on_bend, mut worst, mut slowest) = (0, 0.0f64, f64::INFINITY);
+                for tick in 0..5_000 {
+                    rt.tick_into(20, envelope, &ActiveAlarms::NONE, |_| {});
+                    let v = rt.current_velocity().ground_speed();
+                    let (x, y) = (rt.x(), rt.y());
+                    // Off the drawn path: the line before the bend, the bend, the
+                    // line after it.
+                    let off = if x < 2.0 {
+                        y.abs()
+                    } else if y < radius {
+                        ((x - 2.0).hypot(y - radius) - radius).abs()
+                    } else {
+                        (x - 2.0 - radius).abs()
+                    };
+                    worst = worst.max(off);
+                    if x >= 2.0 && y <= radius {
+                        on_bend += 1;
+                        assert!(v <= bend_top + 1e-6, "{case}: {v} at ({x}, {y})");
+                    }
+                    if tick > 50 && (x - 2.0 - radius).hypot(y - radius - 2.0) > 1.0 {
+                        slowest = slowest.min(v);
+                    }
+                    if rt.run == RobotRunState::Idle {
+                        break;
+                    }
+                }
+                assert_eq!(rt.run, RobotRunState::Idle, "{case}: ended");
+                let end = (rt.x() - 2.0 - radius).hypot(rt.y() - radius - 2.0);
+                assert!(
+                    end < 0.2,
+                    "{case}: at the end, not ({}, {})",
+                    rt.x(),
+                    rt.y()
+                );
+                assert!(on_bend > 20, "{case}: drove the bend");
+                assert!(
+                    worst <= tuning.join_offset_m + 0.005,
+                    "{case}: off the path by {worst}"
+                );
+                assert!(
+                    slowest > 0.8 * bend_top.min(1.0),
+                    "{case}: never stopped on the way: {slowest}"
+                );
+            }
+        }
     }
 
     /// Drives `rt` for `ms` in 20 ms ticks under `safety`, returning its events.

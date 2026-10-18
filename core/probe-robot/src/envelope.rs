@@ -38,6 +38,11 @@ pub struct MotionEnvelope {
     pub max_regen_accel: f64,
     /// Proportional velocity cap. `1.0` = no reduction, `0.0` = full stop.
     pub velocity_factor: f64,
+    /// Maximum allowed **lateral** (centripetal) acceleration on a curve (m/s²):
+    /// a curve is driven no faster than `√(this / curvature)`. It narrows the
+    /// model's own curve limit, as a payload that must not be shaken would; it
+    /// never widens it. See ADR-096.
+    pub max_lateral_accel: f64,
 }
 
 impl MotionEnvelope {
@@ -50,6 +55,7 @@ impl MotionEnvelope {
         max_angular_accel: f64::INFINITY,
         max_regen_accel: f64::INFINITY,
         velocity_factor: 1.0,
+        max_lateral_accel: f64::INFINITY,
     };
 
     /// Full-stop sentinel — traction/velocity zeroed, but `max_regen_accel`
@@ -60,6 +66,7 @@ impl MotionEnvelope {
         max_angular_accel: 0.0,
         max_regen_accel: f64::INFINITY,
         velocity_factor: 0.0,
+        max_lateral_accel: f64::INFINITY,
     };
 
     /// Constructs an envelope with **unrestricted** regen (deceleration not
@@ -73,6 +80,7 @@ impl MotionEnvelope {
             max_angular_accel,
             max_regen_accel: f64::INFINITY,
             velocity_factor,
+            max_lateral_accel: f64::INFINITY,
         }
     }
 
@@ -91,7 +99,16 @@ impl MotionEnvelope {
             max_angular_accel,
             max_regen_accel,
             velocity_factor,
+            max_lateral_accel: f64::INFINITY,
         }
+    }
+
+    /// This envelope with curves driven at no more than `max_lateral_accel`
+    /// (m/s²) of lateral acceleration.
+    #[must_use]
+    pub const fn with_lateral_accel(mut self, max_lateral_accel: f64) -> Self {
+        self.max_lateral_accel = max_lateral_accel;
+        self
     }
 
     /// Pointwise minimum of two envelopes — narrower wins.
@@ -110,6 +127,7 @@ impl MotionEnvelope {
             max_angular_accel: safe_min(self.max_angular_accel, other.max_angular_accel),
             max_regen_accel: safe_min(self.max_regen_accel, other.max_regen_accel),
             velocity_factor: safe_min(self.velocity_factor, other.velocity_factor).min(1.0),
+            max_lateral_accel: safe_min(self.max_lateral_accel, other.max_lateral_accel),
         }
     }
 

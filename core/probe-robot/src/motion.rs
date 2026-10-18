@@ -87,6 +87,24 @@ impl VelocityShaper {
             .min(sanitize_accel_cap(envelope.max_regen_accel))
     }
 
+    /// The fastest the shaped turn rate may be under `envelope`, rad/s: the
+    /// profile's, scaled by the envelope's velocity factor.
+    #[must_use]
+    pub fn turning_speed(&self, envelope: MotionEnvelope) -> f64 {
+        self.profile.max_angular_speed * sanitize_velocity_factor(envelope.velocity_factor)
+    }
+
+    /// How fast the shaped turn rate may change either way under `envelope`,
+    /// rad/s²: the slower of the profile's angular acceleration, capped by the
+    /// envelope, and its angular deceleration. `0.0` when the envelope allows none.
+    #[must_use]
+    pub fn turning_rate(&self, envelope: MotionEnvelope) -> f64 {
+        self.profile
+            .angular_accel
+            .min(sanitize_accel_cap(envelope.max_angular_accel))
+            .min(self.profile.angular_decel)
+    }
+
     /// Override the profile (e.g. for custom tuning).
     pub fn set_profile(&mut self, profile: DriveProfile) {
         self.profile = profile;

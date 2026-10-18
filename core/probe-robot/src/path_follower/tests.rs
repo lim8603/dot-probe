@@ -1,4 +1,5 @@
 use super::*;
+use crate::curve::LegCurve;
 use crate::types::{DriveMethod, Leg};
 
 fn planner(model: KinematicsModel) -> PathFollower {
@@ -957,5 +958,257 @@ fn a_robot_steering_round_an_obstacle_has_not_strayed() {
     p.advance_if_arrived(2.5, 0.0, 0.0);
     assert_eq!(p.fault(), None, "back on the leg");
     p.advance_if_arrived(3.0, aside, 0.0);
+    assert_eq!(p.fault().map(|f| f.fault), Some(LegFault::Deviated));
+}
+
+// ── Curves ─────────────────────────────────────────────────────────
+
+/// A leg along the quarter circle of radius 2 from `(x, y)` heading `heading`,
+/// turning left, with `leg`'s rule.
+fn bend(x: f64, y: f64, heading: f64, leg: Leg) -> Waypoint {
+    let (s, c) = heading.sin_cos();
+    let end = (x + 2.0 * (c - s), y + 2.0 * (s + c));
+    let arc = probe_math::nurbs::Nurbs::arc([x, y], heading, [end.0, end.1]).unwrap();
+    Waypoint::new(end.0, end.1)
+        .with_leg(leg)
+        .with_curve(LegCurve::new(arc).unwrap())
+}
+
+fn tangent(turn_at_start: bool) -> Leg {
+    Leg {
+        attitude: Attitude::Tangent { offset: 0.0 },
+        turn_at_start,
+        ..Leg::FREE
+    }
+}
+
+/// A follower of `kinematics` that drives bends at 0.5 m/s² and looks ahead.
+fn curving(kinematics: KinematicsModel) -> PathFollower {
+    let mut p = PathFollower::new(kinematics, 1.5, 1.0);
+    p.set_leg_tuning(LegTuning {
+        curve_lateral_accel: Some(0.5),
+        ..LegTuning::default()
+    });
+    p.set_slow_down(1.2, 0.01);
+    p
+}
+
+/// Drives `p` from `pose` as [`drive`] does, keeping the leg each command was
+/// given on.
+fn drive_legs(
+    p: &mut PathFollower,
+    mut pose: RobotPose,
+    seconds: f64,
+) -> Vec<(usize, RobotPose, VelocityCommand)> {
+    let dt = 0.01;
+    let mut trace = Vec::new();
+    let mut t = 0.0;
+    while t < seconds {
+        p.advance_if_arrived(pose.0, pose.1, pose.2);
+        if p.is_complete() || p.fault().is_some() {
+            break;
+        }
+        let c = p.compute_velocity(pose.0, pose.1, pose.2);
+        trace.push((p.leg_index(), pose, c));
+        let (sin_t, cos_t) = pose.2.sin_cos();
+        pose = (
+            pose.0 + (c.linear * cos_t - c.lateral * sin_t) * dt,
+            pose.1 + (c.linear * sin_t + c.lateral * cos_t) * dt,
+            kinematics::normalize_angle(pose.2 + c.angular * dt),
+        );
+        t += dt;
+    }
+    trace.push((p.leg_index(), pose, VelocityCommand::ZERO));
+    trace
+}
+
+/// A straight leg, a bend and a straight leg meeting along their tangents are
+/// driven through without stopping: on the bend at the speed its curvature allows
+/// and on its line, at the joins without slowing down.
+#[test]
+fn a_differential_robot_drives_through_a_bend_without_stopping() {
+    let mut p = curving(KinematicsModel::Differential);
+    p.set_turn_rate(0.6);
+    p.set_turn_speed(0.8);
+    p.set_waypoints(vec![
+        Waypoint::new(2.0, 0.0).with_leg(tangent(true)),
+        bend(2.0, 0.0, 0.0, tangent(false)),
+        Waypoint::new(4.0, 4.0).with_leg(tangent(false)),
+    ]);
+    let trace = drive_legs(&mut p, (0.0, 0.0, 0.0), 30.0);
+    assert!(p.is_complete(), "{:?}", p.fault());
+    let (_, end, _) = *trace.last().unwrap();
+    assert!((end.0 - 4.0).hypot(end.1 - 4.0) < 0.2, "{end:?}");
+    assert!((end.2 - FRAC_PI_2).abs() < 0.05, "{end:?}");
+    // The bend allows the square root of 0.5 / 0.5 on a radius of 2. Its leg
+    // begins short of it, where the leg before gives way; the robot is down to the
+    // bend's speed by where the bend itself begins.
+    let on_bend: Vec<_> = trace
+        .iter()
+        .filter(|(leg, pose, _)| *leg == 1 && pose.0 >= 2.0 && pose.1 <= 2.0)
+        .collect();
+    assert!(on_bend.len() > 100);
+    for (_, pose, c) in &on_bend {
+        let radial = (pose.0 - 2.0).hypot(pose.1 - 2.0) - 2.0;
+        assert!(radial.abs() < 0.02, "on the bend: {pose:?}");
+        assert!(c.linear <= 1.0 + 1e-6, "within the bend's limit: {c:?}");
+        assert!(c.linear > 0.6, "never stopping on it: {c:?} at {pose:?}");
+    }
+    // From full speed on the leg before down to the bend's, and on through both
+    // joins until the last metre.
+    assert!(trace.iter().any(|(leg, _, c)| *leg == 0 && c.linear > 1.4));
+    let through = trace
+        .iter()
+        .skip(100)
+        .filter(|(_, pose, _)| (pose.0 - 4.0).hypot(pose.1 - 4.0) > 1.0);
+    for (leg, pose, c) in through {
+        assert!(c.linear > 0.6, "leg {leg} at {pose:?}: {c:?}");
+    }
+}
+
+/// An omnidirectional robot keeps one heading round a bend, sliding along it.
+#[test]
+fn a_mecanum_robot_keeps_one_heading_round_a_bend() {
+    let mut p = curving(KinematicsModel::Mecanum);
+    let fixed = Leg {
+        attitude: Attitude::Fixed { heading: 0.0 },
+        turn_at_start: false,
+        ..Leg::FREE
+    };
+    p.set_waypoints(vec![bend(0.0, 0.0, 0.0, fixed)]);
+    let trace = drive_legs(&mut p, (0.0, 0.0, 0.0), 30.0);
+    assert!(p.is_complete(), "{:?}", p.fault());
+    for (_, pose, c) in &trace {
+        assert!(pose.2.abs() < 0.02, "heading kept: {pose:?}");
+        let radial = pose.0.hypot(pose.1 - 2.0) - 2.0;
+        assert!(radial.abs() < 0.02, "on the bend: {pose:?}");
+        assert!(c.ground_speed() <= 1.0 + 1e-6, "{c:?}");
+    }
+    assert!(trace.iter().any(|(_, _, c)| c.lateral > 0.5), "slides");
+}
+
+/// A bend ahead is slowed into like a slower leg: from where the leg before gives
+/// way, at the robot's rate of slowing down.
+#[test]
+fn a_bend_ahead_is_slowed_into() {
+    let mut p = curving(KinematicsModel::Differential);
+    p.set_slow_down(1.2, 0.0);
+    p.set_waypoints(vec![
+        Waypoint::new(2.0, 0.0).with_leg(tangent(true)),
+        bend(2.0, 0.0, 0.0, tangent(false)),
+    ]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    // The bend allows 1 m/s and begins short of (2, 0) by the arrival distance.
+    let cap = |x: f64| 1.2f64.mul_add(2.0 * (2.0 - 0.15 - x), 1.0).sqrt();
+    for x in [1.4, 1.6, 1.8] {
+        let v = p.compute_velocity(x, 0.0, 0.0).linear;
+        assert!((v - cap(x)).abs() < 1e-6, "at {x}: {v} against {}", cap(x));
+    }
+    assert!((p.compute_velocity(0.5, 0.0, 0.0).linear - 1.5).abs() < 1e-9);
+}
+
+/// Through a join where two legs meet along one heading the robot drives on; at a
+/// corner, at the path's end or without a rate to look ahead by, it comes down
+/// toward the waypoint.
+#[test]
+fn the_robot_slows_toward_a_waypoint_only_where_it_must_stop() {
+    let straight = |turn_at_start| Waypoint::new(4.0, 0.0).with_leg(tangent(turn_at_start));
+    let corner = Waypoint::new(2.0, 2.0).with_leg(tangent(true));
+    let first = Waypoint::new(2.0, 0.0).with_leg(tangent(true));
+    let speed_at = |p: &mut PathFollower, path: Vec<Waypoint>| {
+        p.set_waypoints(path);
+        p.advance_if_arrived(0.0, 0.0, 0.0);
+        p.compute_velocity(1.8, 0.0, 0.0).linear
+    };
+    let mut p = curving(KinematicsModel::Differential);
+    let cases = [
+        (
+            vec![first.clone(), straight(false)],
+            1.5,
+            "through the join",
+        ),
+        (
+            vec![first.clone(), straight(true)],
+            1.5,
+            "a join within the alignment",
+        ),
+        (vec![first.clone(), corner], 0.2, "a corner"),
+        (vec![first.clone()], 0.2, "the end"),
+    ];
+    for (path, want, case) in cases {
+        let v = speed_at(&mut p, path);
+        assert!((v - want).abs() < 1e-9, "{case}: {v}");
+    }
+    let mut blind = PathFollower::new(KinematicsModel::Differential, 1.5, 1.0);
+    let v = speed_at(&mut blind, vec![first, straight(false)]);
+    assert!((v - 0.2).abs() < 1e-9, "no rate: {v}");
+}
+
+/// A robot that travels along its heading cannot keep one heading round a bend; no
+/// robot drives a precise curve, and a model without a lateral limit drives none.
+/// Where a bend's end tangent does not meet the next leg's start, a turn is
+/// needed.
+#[test]
+fn a_curve_a_robot_cannot_drive_is_refused() {
+    let fixed = Leg {
+        attitude: Attitude::Fixed { heading: 0.0 },
+        ..Leg::FREE
+    };
+    let refused = |p: &PathFollower, path: &[Waypoint]| {
+        p.check(path, 0.0, 0.0, 0.0).map_err(|f| (f.leg, f.fault))
+    };
+    let differential = curving(KinematicsModel::Differential);
+    assert_eq!(
+        refused(&differential, &[bend(0.0, 0.0, 0.0, fixed)]),
+        Err((0, LegFault::Kinematics))
+    );
+    let mecanum = curving(KinematicsModel::Mecanum);
+    assert_eq!(refused(&mecanum, &[bend(0.0, 0.0, 0.0, fixed)]), Ok(()));
+    let precise = Leg {
+        precise: true,
+        ..tangent(true)
+    };
+    assert_eq!(
+        refused(&differential, &[bend(0.0, 0.0, 0.0, precise)]),
+        Err((0, LegFault::Curve))
+    );
+    let flat = PathFollower::new(KinematicsModel::Differential, 1.5, 1.0);
+    assert_eq!(
+        refused(&flat, &[bend(0.0, 0.0, 0.0, tangent(true))]),
+        Err((0, LegFault::Curve))
+    );
+    // The bend ends heading +y; a leg on along +x without a turn cannot follow.
+    let then = |turn_at_start| Waypoint::new(4.0, 2.0).with_leg(tangent(turn_at_start));
+    let turning = [bend(0.0, 0.0, 0.0, tangent(true)), then(true)];
+    assert_eq!(refused(&differential, &turning), Ok(()));
+    let unturning = [bend(0.0, 0.0, 0.0, tangent(true)), then(false)];
+    assert_eq!(
+        refused(&differential, &unturning),
+        Err((1, LegFault::NoTurn))
+    );
+    // A curve without a rule is driven facing along it.
+    assert_eq!(
+        refused(&differential, &[bend(0.0, 0.0, 0.0, Leg::FREE)]),
+        Ok(())
+    );
+}
+
+/// The robot watches for straying from a bend as drawn, the curve itself.
+#[test]
+fn a_robot_off_a_bend_has_strayed() {
+    let mut p = curving(KinematicsModel::Differential);
+    p.set_leg_deviation(Some(WATCH));
+    p.set_waypoints(vec![bend(0.0, 0.0, 0.0, tangent(true))]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    // Halfway round, outside the bend by `off`, heading along it.
+    let at = |off: f64| {
+        let r = 2.0 + off;
+        (r * (PI / 4.0).sin(), 2.0 - r * (PI / 4.0).cos())
+    };
+    let (x, y) = at(0.3);
+    p.advance_if_arrived(x, y, PI / 4.0);
+    assert_eq!(p.fault(), None, "inside the limit");
+    let (x, y) = at(0.6);
+    p.advance_if_arrived(x, y, PI / 4.0);
     assert_eq!(p.fault().map(|f| f.fault), Some(LegFault::Deviated));
 }

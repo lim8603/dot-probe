@@ -612,6 +612,10 @@ pub struct Waypoint {
     /// precise leg ends on its precise stop instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrival_m: Option<f64>,
+    /// The curve the leg follows when its link is drawn as one, from the previous
+    /// waypoint to this one; `None` = a straight leg. See ADR-096.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve: Option<crate::curve::LegCurve>,
 }
 
 /// How the robot drives one leg of a path. See ADR-089.
@@ -619,7 +623,10 @@ pub struct Waypoint {
 /// A leg with an [`Attitude`] other than [`Attitude::Free`] is a straight line
 /// driven with the heading the rule gives: the robot turns only at the start of
 /// the leg, and only when [`Leg::turn_at_start`] allows it. A docking leg is one
-/// such leg with a fixed heading and [`Leg::precise`].
+/// such leg with a fixed heading and [`Leg::precise`]. A leg along a curve
+/// ([`Waypoint::curve`]) follows the curve instead of the line, its tangent
+/// taking the line's place in the rule; one without a rule is driven facing
+/// along it, and none is precise.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Leg {
@@ -701,6 +708,7 @@ impl Waypoint {
             theta: None,
             leg: Leg::FREE,
             arrival_m: None,
+            curve: None,
         }
     }
 
@@ -708,6 +716,13 @@ impl Waypoint {
     #[must_use]
     pub fn with_leg(mut self, leg: Leg) -> Self {
         self.leg = leg;
+        self
+    }
+
+    /// This waypoint reached along `curve`.
+    #[must_use]
+    pub fn with_curve(mut self, curve: crate::curve::LegCurve) -> Self {
+        self.curve = Some(curve);
         self
     }
 

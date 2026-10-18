@@ -71,6 +71,9 @@ pub enum ConfigError {
     /// with another.
     #[error("[precise_drive] {0}")]
     PreciseDrive(&'static str),
+    /// A `[curve_drive]` value is not a positive, finite number.
+    #[error("[curve_drive] {0} must be a positive number")]
+    CurveDrive(&'static str),
     /// The `[drive]` wheelbase is not a positive, finite number.
     #[error("[drive] wheelbase_m must be a positive number")]
     Wheelbase,
@@ -207,6 +210,9 @@ pub struct ModelConfig {
     /// or a value left out, takes the defaults.
     #[serde(default)]
     pub precise_drive: Option<PreciseDriveSection>,
+    /// How this model drives a link drawn as a curve. Absent, it drives none.
+    #[serde(default)]
+    pub curve_drive: Option<CurveDriveSection>,
     /// The drive's kinematics. Absent is a differential drive.
     #[serde(default)]
     pub drive: Option<DriveSection>,
@@ -499,6 +505,26 @@ pub struct PreciseDriveSection {
     pub stop_m: Option<f64>,
     pub arrive_offset_m: Option<f64>,
     pub line_gain: Option<f64>,
+}
+
+/// `[curve_drive]`: how the robot drives a link drawn as a curve. A model without
+/// it drives none, and a path along one is refused. See ADR-096.
+///
+/// ```toml
+/// [curve_drive]
+/// lateral_accel_mps2 = 0.5   # a bend of curvature k at no more than √(0.5 / k) m/s
+/// join_offset_m = 0.01       # how far inside a join the robot may run as it turns in
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CurveDriveSection {
+    /// The lateral acceleration the robot drives its bends at, empty (m/s²). A
+    /// payload's profile may narrow it, never widen it.
+    pub lateral_accel_mps2: f64,
+    /// How far inside a bend the robot may run where its curvature changes at a
+    /// join, as it turns in ahead of it (m). Absent takes the default.
+    #[serde(default)]
+    pub join_offset_m: Option<f64>,
 }
 
 /// `[docking]`: the model's own docking tolerance. A port's tolerance wins over it;
@@ -833,14 +859,37 @@ impl ModelConfig {
     }
 
     /// How this model drives a leg with a held heading: `[precise_drive]`, the
-    /// defaults standing in for any value left out.
+    /// defaults standing in for any value left out, and its curves from
+    /// `[curve_drive]`.
     ///
     /// # Errors
     /// [`ConfigError::PreciseDrive`] for a value that is not a positive, finite
     /// number, an alignment wider than the departure tolerance, or a settle speed
-    /// above the creep speed.
+    /// above the creep speed; [`ConfigError::CurveDrive`] for a `[curve_drive]`
+    /// value that is not a positive, finite number.
     pub fn leg_tuning(&self) -> Result<LegTuning, ConfigError> {
-        let defaults = LegTuning::default();
+        let positive = |value: f64, key: &'static str| {
+            if value.is_finite() && value > 0.0 {
+                Ok(value)
+            } else {
+                Err(ConfigError::CurveDrive(key))
+            }
+        };
+        let base = LegTuning::default();
+        let (curve_lateral_accel, join_offset_m) = match &self.curve_drive {
+            None => (None, base.join_offset_m),
+            Some(section) => (
+                Some(positive(section.lateral_accel_mps2, "lateral_accel_mps2")?),
+                section
+                    .join_offset_m
+                    .map_or(Ok(base.join_offset_m), |v| positive(v, "join_offset_m"))?,
+            ),
+        };
+        let defaults = LegTuning {
+            curve_lateral_accel,
+            join_offset_m,
+            ..base
+        };
         let Some(section) = &self.precise_drive else {
             return Ok(defaults);
         };
@@ -892,6 +941,8 @@ impl ModelConfig {
             )?,
             // The fleet sets them from the robot model in the Solution.
             deviation: None,
+            curve_lateral_accel,
+            join_offset_m,
         };
         if tuning.align_rad > tuning.depart_rad {
             return Err(ConfigError::PreciseDrive(
@@ -1784,6 +1835,42 @@ name = \"r\"
         assert!(
             parse("[robot]\nname = \"r\"\n[precise_drive]\nspeed = 1\n").is_err(),
             "an unknown key is refused"
+        );
+
+        assert_eq!(
+            model("[curve_drive]\nlateral_accel_mps2 = 0.4\n")
+                .unwrap()
+                .curve_lateral_accel,
+            Some(0.4),
+            "curves without [precise_drive]"
+        );
+        assert_eq!(
+            model("[precise_drive]\nstop_m = 0.003\n[curve_drive]\nlateral_accel_mps2 = 0.4\n")
+                .unwrap()
+                .curve_lateral_accel,
+            Some(0.4),
+            "and with it"
+        );
+        for bad in ["0", "-0.1", "nan", "inf"] {
+            assert!(
+                matches!(
+                    model(&format!("[curve_drive]\nlateral_accel_mps2 = {bad}\n")),
+                    Err(ConfigError::CurveDrive("lateral_accel_mps2"))
+                ),
+                "{bad}"
+            );
+        }
+        let joined = model("[curve_drive]\nlateral_accel_mps2 = 0.4\njoin_offset_m = 0.02\n");
+        assert!((joined.unwrap().join_offset_m - 0.02).abs() < 1e-12);
+        let unwritten = model("[curve_drive]\nlateral_accel_mps2 = 0.4\n").unwrap();
+        assert!((unwritten.join_offset_m - LegTuning::default().join_offset_m).abs() < 1e-12);
+        assert!(matches!(
+            model("[curve_drive]\nlateral_accel_mps2 = 0.4\njoin_offset_m = 0\n"),
+            Err(ConfigError::CurveDrive("join_offset_m"))
+        ));
+        assert!(
+            parse("[robot]\nname = \"r\"\n[curve_drive]\n").is_err(),
+            "the limit is written, not assumed"
         );
     }
 

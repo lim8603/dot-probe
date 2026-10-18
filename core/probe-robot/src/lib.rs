@@ -14,6 +14,7 @@
 pub mod admission;
 pub mod alarm;
 pub mod charge_progress;
+pub mod curve;
 pub mod envelope;
 pub mod error;
 pub mod field_set;
@@ -41,6 +42,7 @@ pub use alarm::{
     ActiveAlarms, AlarmCategory, AlarmCode, AlarmFilter, AlarmSpec, AlarmTable, Pause, StopMode,
 };
 pub use charge_progress::{ChargeProgressConfig, ChargeProgressFault, ChargeProgressMonitor};
+pub use curve::{LegCurve, OnCurve};
 pub use envelope::MotionEnvelope;
 pub use error::RobotError;
 pub use field_set::{
