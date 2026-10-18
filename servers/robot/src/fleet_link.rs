@@ -587,6 +587,7 @@ impl Link {
                     PathRefusal::LayoutMismatch
                     | PathRefusal::UnknownNode(_)
                     | PathRefusal::UnknownLink(..)
+                    | PathRefusal::BadCurve(..)
                     | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
                 })?;
         let undocks = self.undocking(layout.as_ref(), route, &mut path)?;

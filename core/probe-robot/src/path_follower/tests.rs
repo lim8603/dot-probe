@@ -443,6 +443,24 @@ fn a_precise_approach_stays_under_a_limit_below_its_least_speed() {
     assert!(v.ground_speed() > 0.0, "still closing: {v:?}");
 }
 
+/// The last millimetres of a precise approach go at its least speed, not at the
+/// distance left: closing on the end at that would take ever longer.
+#[test]
+fn a_precise_approach_ends_at_its_least_speed() {
+    let mut p = PathFollower::new(KinematicsModel::Differential, 1.0, 1.0);
+    p.set_slow_down(1.2, 0.02);
+    let leg = Leg {
+        attitude: Attitude::Tangent { offset: 0.0 },
+        precise: true,
+        ..Leg::FREE
+    };
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(leg)]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    let settle = LegTuning::default().settle_mps;
+    let v = p.compute_velocity(0.995, 0.0, 0.0).linear;
+    assert!((v - settle).abs() < 1e-9, "{v}");
+}
+
 /// An omnidirectional robot pulled back onto its leg drives no faster than the
 /// leg's limit along and across together.
 #[test]

@@ -41,6 +41,12 @@ localization_motion = "none"   # none | rotate_in_place
 # A simulated robot (ADR-011). "localization" simulates the pose itself: it is
 # always found and the localization algorithm below does not run. "sensor" would
 # run that algorithm on simulated sensors; no simulated scanner exists yet.
+# How the robot drives a link drawn as a curve (ADR-096). Without it the robot
+# drives none and does not say it follows curves, so the fleet plans round them.
+[curve_drive]
+lateral_accel_mps2 = 0.5   # a bend of curvature k at no more than √(0.5 / k) m/s
+# join_offset_m = 0.01     # how far inside a join the robot may run as it turns in
+
 [simulation]
 level = "localization"
 # Where the simulated robot starts, in the layout's frame (m, rad); the origin when

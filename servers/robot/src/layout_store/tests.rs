@@ -336,6 +336,46 @@ fn a_link_s_speed_limit_is_its_leg_s() {
     }
 }
 
+/// A link drawn as a curve gives its leg the curve, prepared for following; a
+/// straight link gives none, and a curve that is not a valid one refuses the path.
+#[test]
+fn a_link_drawn_as_a_curve_gives_its_leg_the_curve() {
+    let arc = probe_math::nurbs::Nurbs::arc([1.0, 0.0], 0.0, [3.0, 2.0]).unwrap();
+    let mut bc = link("B", "C", None);
+    bc.trajectory = Some(arc.clone());
+    let layout = bundle(
+        "f1",
+        vec![
+            node("A", 0.0, 0.0),
+            node("B", 1.0, 0.0),
+            node("C", 3.0, 2.0),
+        ],
+        vec![link("A", "B", None), bc.clone()],
+    );
+    let (store, id) = switched_on(&layout);
+    let path = store.path(Some(&id), &ids(&["A", "B", "C"])).unwrap();
+    assert!(path[1].curve.is_none(), "a straight link");
+    let curve = path[2].curve.as_ref().expect("the curve");
+    assert_eq!(curve.nurbs(), &arc);
+    assert!((curve.length() - std::f64::consts::PI).abs() < 1e-3);
+
+    bc.trajectory = Some(probe_math::nurbs::Nurbs { degree: 7, ..arc });
+    let broken = bundle(
+        "f1",
+        vec![
+            node("A", 0.0, 0.0),
+            node("B", 1.0, 0.0),
+            node("C", 3.0, 2.0),
+        ],
+        vec![link("A", "B", None), bc],
+    );
+    let (store, id) = switched_on(&broken);
+    assert!(matches!(
+        store.path(Some(&id), &ids(&["A", "B", "C"])),
+        Err(PathRefusal::BadCurve(from, to)) if from == "B" && to == "C"
+    ));
+}
+
 #[test]
 fn a_link_without_a_drive_is_free_unless_its_start_may_not_be_turned_on() {
     let mut start = node("A", 0.0, 0.0);

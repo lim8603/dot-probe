@@ -15,6 +15,7 @@
 //! which in a dock would turn the robot beside the equipment. See ADR-094.
 
 use probe_fleet_interface::equipment::dock_refusal::NO_DOCK_LINKS;
+use probe_robot::LegCurve;
 use probe_robot::types::{Attitude, Leg, Waypoint};
 use probe_world::{
     BUNDLE_KIND_LAYOUT, BundleRef, LayoutBundle, LayoutLink, LayoutNode, OrientationType,
@@ -51,6 +52,10 @@ pub enum PathRefusal {
     /// No link of the layout switched on runs between two nodes of the path.
     #[error("no link runs from `{0}` to `{1}` in the layout")]
     UnknownLink(String, String),
+    /// The link between two nodes of the path is drawn as a curve that is not a
+    /// valid one.
+    #[error("the link from `{0}` to `{1}` is drawn as no valid curve")]
+    BadCurve(String, String),
 }
 
 /// A dock as the layout draws it: the way in from the entry node to the contact
@@ -174,13 +179,13 @@ impl LayoutStore {
     /// on. A task without a path checks only the layout.
     ///
     /// The first waypoint is reached from wherever the robot stands; every later
-    /// one by the leg the link into it gives (`leg_of`), within its node's
-    /// arrival radius.
+    /// one by the leg the link into it gives (`leg_of`), along the curve it is
+    /// drawn as if it is one, within its node's arrival radius.
     ///
     /// # Errors
     /// [`PathRefusal`] for a path planned on another layout, or on none while
-    /// it has nodes, naming a node the layout does not have, or stepping between
-    /// two nodes no link joins.
+    /// it has nodes, naming a node the layout does not have, stepping between
+    /// two nodes no link joins, or along a link drawn as no valid curve.
     pub fn path(
         &self,
         layout: Option<&BundleRef>,
@@ -217,7 +222,14 @@ impl LayoutStore {
                 Some(from) => {
                     let link = link_between(bundle, &from.id, &to.id)
                         .ok_or_else(|| PathRefusal::UnknownLink(from.id.clone(), to.id.clone()))?;
-                    reached.with_leg(leg_of(link, from))
+                    let reached = reached.with_leg(leg_of(link, from));
+                    match curve_of(link) {
+                        None => reached,
+                        Some(Ok(curve)) => reached.with_curve(curve),
+                        Some(Err(())) => {
+                            return Err(PathRefusal::BadCurve(from.id.clone(), to.id.clone()));
+                        }
+                    }
                 }
             };
             waypoints.push(waypoint);
@@ -275,14 +287,27 @@ impl LayoutStore {
             .filter(|l| l.enabled)
             .ok_or(NO_DOCK_LINKS)?;
         let radius = |node: &LayoutNode| node.arrival_radius.unwrap_or(bundle.node_arrival_radius);
+        // A dock link drawn as a curve goes on with its curve, which the follower
+        // refuses, as a dock is driven straight to stop to the millimetre.
+        let along = |waypoint: Waypoint, link: &LayoutLink| match curve_of(link) {
+            None => Ok(waypoint),
+            Some(Ok(curve)) => Ok(waypoint.with_curve(curve)),
+            Some(Err(())) => Err(NO_DOCK_LINKS),
+        };
         Ok(Some(Dock {
             entry: (entry.x, entry.y),
-            into: Waypoint::new(inside.x, inside.y)
-                .with_leg(leg_of(way_in, entry))
-                .with_arrival(radius(inside)),
-            out: Waypoint::new(entry.x, entry.y)
-                .with_leg(leg_of(way_out, inside))
-                .with_arrival(radius(entry)),
+            into: along(
+                Waypoint::new(inside.x, inside.y)
+                    .with_leg(leg_of(way_in, entry))
+                    .with_arrival(radius(inside)),
+                way_in,
+            )?,
+            out: along(
+                Waypoint::new(entry.x, entry.y)
+                    .with_leg(leg_of(way_out, inside))
+                    .with_arrival(radius(entry)),
+                way_out,
+            )?,
         }))
     }
 
@@ -362,6 +387,14 @@ fn leg_of(link: &LayoutLink, from: &LayoutNode) -> Leg {
         speed_limit: link.speed_limit.filter(|v| v.is_finite() && *v > 0.0),
         ..leg
     }
+}
+
+/// The curve `link` is drawn as, prepared for following; `None` for a straight
+/// link, `Some(Err)` for a curve that is not a valid one.
+fn curve_of(link: &LayoutLink) -> Option<Result<LegCurve, ()>> {
+    link.trajectory
+        .clone()
+        .map(|nurbs| LegCurve::new(nurbs).map_err(|_| ()))
 }
 
 #[cfg(test)]

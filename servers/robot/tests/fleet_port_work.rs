@@ -335,6 +335,8 @@ struct Linked {
     states: mpsc::Receiver<RobotStateUpdated>,
     events: mpsc::Receiver<RobotTaskEvent>,
     capabilities: Vec<String>,
+    /// The robot said it follows curves.
+    follows_curves: bool,
     /// The agent's lower axis.
     peer: u16,
     /// The layout handed over, which every task names.
@@ -355,6 +357,17 @@ impl Linked {
     /// [`start`](Self::start), with a file standing where its data directory goes
     /// when `data_blocked`, so the robot cannot keep its data.
     fn start_with(name: &str, model: &str, data_blocked: bool) -> Self {
+        Self::start_on(name, model, data_blocked, layout())
+    }
+
+    /// [`start_with`](Self::start_with), handing over `handed` instead of
+    /// [`layout`].
+    fn start_on(
+        name: &str,
+        model: &str,
+        data_blocked: bool,
+        handed: (BundleNotice, Vec<u8>),
+    ) -> Self {
         let port = broker();
         let robot_id = Uuid::new_v4();
         let model_path =
@@ -401,7 +414,7 @@ impl Linked {
             .recv_timeout(Duration::from_secs(30))
             .expect("robot-serve's announcement");
         let boot = announced.boot_id;
-        let (notice, bytes) = layout();
+        let (notice, bytes) = handed;
         let files = serve_layout(bytes);
         let layout = LayoutRef {
             map: notice.map.clone(),
@@ -431,6 +444,7 @@ impl Linked {
             states,
             events,
             capabilities: announced.capabilities,
+            follows_curves: announced.drive.is_some_and(|d| d.follows_curves),
             peer,
             layout,
         };
@@ -785,6 +799,110 @@ fn a_robot_with_a_charge_contactor_charges_at_a_charger_until_its_battery_is_ful
     assert!(record.started_ms <= record.ended_ms, "{record:?}");
     // The charge contactor closed for it, counted under the bank's name.
     assert!(linked.part_counter("mc", "charge_closes") >= 1.0);
+}
+
+/// A layout of a straight link, a quarter circle of radius 1 m turning left and a
+/// straight link, joined along their tangents, from `N0` at the origin.
+fn curved_layout() -> (BundleNotice, Vec<u8>) {
+    let node = |id: &str, x: f64, y: f64| LayoutNode {
+        id: id.into(),
+        x,
+        y,
+        theta: 0.0,
+        z: None,
+        constraints: Vec::new(),
+        service_point: false,
+        enabled: true,
+        arrival_radius: None,
+    };
+    let link = |from: &str, to: &str, trajectory| LayoutLink {
+        id: format!("{from}-{to}"),
+        from: from.into(),
+        to: to.into(),
+        speed_limit: None,
+        cost: None,
+        drive: Some(LinkDrive {
+            orientation: 0.0,
+            ..LinkDrive::default()
+        }),
+        enabled: true,
+        trajectory,
+    };
+    let arc = probe_math::nurbs::Nurbs::arc([1.0, 0.0], 0.0, [2.0, 1.0]);
+    let bundle = LayoutBundle {
+        format: LAYOUT_FORMAT.into(),
+        map: "f1".into(),
+        frame: LAYOUT_FRAME.into(),
+        nodes: vec![
+            node("N0", 0.0, 0.0),
+            node("N2", 1.0, 0.0),
+            node("N3", 2.0, 1.0),
+            node("N4", 2.0, 2.5),
+        ],
+        links: vec![
+            link("N0", "N2", None),
+            link("N2", "N3", arc),
+            link("N3", "N4", None),
+        ],
+        node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
+    };
+    let bytes = bundle.to_bytes();
+    let id = bundle.identity();
+    (
+        BundleNotice {
+            kind: BUNDLE_KIND_LAYOUT.into(),
+            map: id.map,
+            hash: id.hash,
+            size: bytes.len() as u64,
+            url: String::new(),
+        },
+        bytes,
+    )
+}
+
+/// The robot says it follows curves, and drives a path along a link drawn as one
+/// to its end, round the bend rather than across it.
+#[test]
+fn a_robot_drives_a_path_along_a_curved_link() {
+    let mut linked = Linked::start_on("curve", &model(400, "normal"), false, curved_layout());
+    assert!(linked.follows_curves, "a model with [curve_drive] says so");
+    let route = ["N0", "N2", "N3", "N4"].map(String::from).to_vec();
+    let task = TaskSpec::new(Uuid::new_v4(), "navigate").with_route(route, linked.layout.clone());
+    let started = Instant::now();
+    let id = linked.work_on(&task);
+    // Every report from inside the bend's square lies on the bend, not on the chord
+    // a straight drive from N2 to N3 would take.
+    let mut on_bend = 0;
+    let done = loop {
+        assert!(
+            started.elapsed() < Duration::from_mins(1),
+            "the path did not end"
+        );
+        if let Ok(RobotTaskEvent::TaskFailed { task_id, error, .. }) = linked.events.try_recv() {
+            panic!("task {task_id} failed: {error}");
+        }
+        let state = linked.await_state("on the way", |_| true);
+        if (1.05..1.95).contains(&state.x) && (0.05..0.95).contains(&state.y) {
+            let off = (state.x - 1.0).hypot(state.y - 1.0) - 1.0;
+            assert!(
+                off.abs() < 0.03,
+                "off the bend at ({}, {})",
+                state.x,
+                state.y
+            );
+            on_bend += 1;
+        }
+        if state.completed_tasks.contains(&id) && state.executing_task.is_none() {
+            break state;
+        }
+    };
+    assert!(on_bend > 0, "reported from the bend");
+    assert!(
+        (done.x - 2.0).hypot(done.y - 2.5) < 0.2,
+        "at the end: ({}, {})",
+        done.x,
+        done.y
+    );
 }
 
 /// A charge the fleet keeps on the charger ends with the robot on it, not driven out.

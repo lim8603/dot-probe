@@ -20,6 +20,12 @@ main_contactor_reclose = "plc_auto" # plc_auto | manual_reset, with open_request
 localization_motion = "none"   # none | rotate_in_place
 # block_work_until_tested = false
 
+# How the robot drives a link drawn as a curve (ADR-096). Without it the robot
+# drives none and does not say it follows curves, so the fleet plans round them.
+[curve_drive]
+lateral_accel_mps2 = 0.5   # a bend of curvature k at no more than √(0.5 / k) m/s
+# join_offset_m = 0.01     # how far inside a join the robot may run as it turns in
+
 [simulation]
 level = "localization"
 

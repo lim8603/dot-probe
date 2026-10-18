@@ -407,6 +407,8 @@ fn the_announced_drive_is_what_the_robot_judges_a_dock_by() {
     };
     let mut tuned = model.clone();
     tuned.tuning.depart_rad = 0.0123;
+    let mut curving = model.clone();
+    curving.tuning.curve_lateral_accel = Some(0.5);
 
     assert_eq!(
         model.announced(),
@@ -418,6 +420,10 @@ fn the_announced_drive_is_what_the_robot_judges_a_dock_by() {
         })
     );
     assert_eq!(tuned.announced().unwrap().depart_mrad, 12);
+    assert!(
+        curving.announced().unwrap().follows_curves,
+        "a model with a lateral limit follows curves"
+    );
 }
 
 #[test]
