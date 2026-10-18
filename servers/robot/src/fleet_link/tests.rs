@@ -1309,6 +1309,38 @@ fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
     assert!(matches!(path, Some(ControlCommand::StartNavigation { .. })));
 }
 
+/// The leg a path leaving a dock starts with keeps the speed limit of the link
+/// out, made precise as an undocking drives it.
+#[test]
+fn a_path_leaving_a_dock_keeps_the_speed_limit_of_the_link_out() {
+    let drive = |orientation| LinkDrive {
+        orientation,
+        precise: true,
+        ..LinkDrive::default()
+    };
+    let mut bundle = two_nodes(
+        "f1",
+        2.0,
+        vec![
+            node_constraint::DOCK.to_owned(),
+            node_constraint::NO_ROTATION.to_owned(),
+        ],
+        Some(drive(0.0)),
+        Some(drive(std::f64::consts::PI)),
+    );
+    for link in &mut bundle.links {
+        link.speed_limit = Some(if link.from == "B" { 0.03 } else { 0.02 });
+    }
+    let on = published(&bundle);
+    let mut link = ready(&on);
+    let Dispatch::Take(job) = link.offer(&navigate(&task(1), "m1", &["B", "A"], &on.0)) else {
+        panic!("the move off the contact is taken");
+    };
+    assert!(job.undocks);
+    assert!(job.path[0].leg.precise);
+    assert_eq!(job.path[0].leg.speed_limit, Some(0.03));
+}
+
 /// A task's kind and its step's way go together: a pick takes, a drop hands over,
 /// a charge moves nothing; and a robot without a charge contactor charges nowhere.
 #[test]
