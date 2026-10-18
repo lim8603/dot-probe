@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#317)** — 등재 · 다음 = S0 ADR |
+| 상태 | **In Progress (#321)** — S0 Done(ADR-096 Accepted) · 다음 = S1 |
 | 담당 | Forge + Lux + Sage · 로봇 추종 = Pulse |
 | Milestone | MS-005 · MS-007 |
 | Intent | INT-002 · INT-004 |
