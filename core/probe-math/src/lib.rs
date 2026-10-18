@@ -7,6 +7,7 @@ pub mod coord;
 pub mod distance;
 pub mod epsilon;
 pub mod geometry;
+pub mod nurbs;
 pub mod odometry;
 pub mod transform;
 

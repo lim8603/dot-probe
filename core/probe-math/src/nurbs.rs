@@ -1,0 +1,737 @@
+//! The curve of a route link: a NURBS (non-uniform rational B-spline) in the
+//! plane, the shape a VDA5050 edge carries as its trajectory.
+//!
+//! One kernel for every reader of a link's shape — the fleet, the promotion
+//! gate, the robot and the console — so none of them judges a curve apart from
+//! the others. Evaluation works on fixed arrays and allocates nothing, so a
+//! real-time loop may call it; the samplers that return a [`Vec`] are for
+//! planning, not for a control tick. See ADR-096.
+//!
+//! Coordinates are metres in the world frame, headings radians from the +x
+//! axis, counter-clockwise positive. A curve is clamped: it starts at its first
+//! control point and ends at its last.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+/// Highest degree a link's curve may have. A quadratic draws an exact circular
+/// arc; a cubic draws a curve whose curvature starts and ends at zero.
+pub const MAX_DEGREE: usize = 3;
+
+/// Most control points a link's curve may have.
+pub const MAX_CONTROL_POINTS: usize = 16;
+
+/// How far a sampled polyline may stray from the curve unless the caller asks
+/// for another bound, in metres.
+pub const DEFAULT_POLYLINE_TOLERANCE_M: f64 = 0.005;
+
+/// Curvature samples per knot span when looking for the tightest bend.
+const CURVATURE_SAMPLES_PER_SPAN: usize = 64;
+
+/// Deepest a polyline split goes: 2^16 pieces per knot span is far past any
+/// tolerance a link needs and keeps a malformed curve from recursing forever.
+const MAX_SPLIT_DEPTH: u32 = 16;
+
+/// Pieces every knot span is split into at least, so a symmetric bend whose
+/// midpoint happens to lie on the chord is not taken for a straight line.
+const MIN_SPLIT_DEPTH: u32 = 2;
+
+/// Five-point Gauss–Legendre nodes and weights on [-1, 1].
+const GAUSS: [(f64, f64); 5] = [
+    (0.0, 0.568_888_888_888_888_9),
+    (-0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
+    (0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
+    (-0.906_179_845_938_664, 0.236_926_885_056_189_1),
+    (0.906_179_845_938_664, 0.236_926_885_056_189_1),
+];
+
+fn unit_weight() -> f64 {
+    1.0
+}
+
+/// One control point of a curve: where it pulls and how hard.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ControlPoint {
+    pub x: f64,
+    pub y: f64,
+    /// How strongly the point pulls the curve; 1 when absent. Positive.
+    #[serde(default = "unit_weight")]
+    pub weight: f64,
+}
+
+impl ControlPoint {
+    /// A control point of weight 1.
+    #[must_use]
+    pub const fn new(x: f64, y: f64) -> Self {
+        Self { x, y, weight: 1.0 }
+    }
+
+    const fn weighted(x: f64, y: f64, weight: f64) -> Self {
+        Self { x, y, weight }
+    }
+}
+
+/// A clamped NURBS curve in the plane — the shape of a curved link.
+///
+/// Field names follow VDA5050's trajectory (`degree`, `knotVector`,
+/// `controlPoints`) in this project's `snake_case`, so an adapter copies the
+/// fields across. [`validate`](Self::validate) states what a curve must be;
+/// every other method assumes a curve that passed it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Nurbs {
+    pub degree: usize,
+    pub knot_vector: Vec<f64>,
+    pub control_points: Vec<ControlPoint>,
+}
+
+/// Why a curve is not one a link may have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NurbsError {
+    /// The degree is outside 1 ..= [`MAX_DEGREE`].
+    Degree(usize),
+    /// Too few control points for the degree, or more than [`MAX_CONTROL_POINTS`].
+    ControlPointCount(usize),
+    /// The knot vector's length is not control points + degree + 1.
+    KnotCount { expected: usize, found: usize },
+    /// A knot, coordinate or weight is not a finite number.
+    NotFinite,
+    /// A weight is zero or negative.
+    Weight,
+    /// The knots go down somewhere.
+    KnotsDecrease,
+    /// The first or last `degree + 1` knots are not equal, so the curve would
+    /// not start and end on its end control points.
+    NotClamped,
+    /// The curve's parameter range is empty.
+    EmptyDomain,
+    /// An inner knot repeats more than `degree` times, which breaks the curve.
+    KnotTooRepeated,
+}
+
+impl fmt::Display for NurbsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Degree(d) => write!(f, "degree {d} is outside 1 ..= {MAX_DEGREE}"),
+            Self::ControlPointCount(n) => write!(
+                f,
+                "{n} control points: a curve takes degree + 1 to {MAX_CONTROL_POINTS}"
+            ),
+            Self::KnotCount { expected, found } => {
+                write!(f, "{found} knots where {expected} are needed")
+            }
+            Self::NotFinite => f.write_str("a knot, coordinate or weight is not finite"),
+            Self::Weight => f.write_str("a control point's weight is not positive"),
+            Self::KnotsDecrease => f.write_str("the knot vector decreases"),
+            Self::NotClamped => f.write_str(
+                "the knot vector is not clamped: the curve would not end on its end points",
+            ),
+            Self::EmptyDomain => f.write_str("the knot vector spans no range"),
+            Self::KnotTooRepeated => {
+                f.write_str("an inner knot repeats more often than the degree")
+            }
+        }
+    }
+}
+
+impl std::error::Error for NurbsError {}
+
+/// A point of a curve with what the curve does there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CurvePoint {
+    pub x: f64,
+    pub y: f64,
+    /// Direction of travel, radians.
+    pub heading: f64,
+    /// Signed curvature, 1/m: positive turns left.
+    pub curvature: f64,
+}
+
+/// One vertex of a sampled polyline.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sample {
+    /// Curve parameter of the vertex.
+    pub u: f64,
+    pub x: f64,
+    pub y: f64,
+    /// Arc length from the start of the curve, metres.
+    pub s: f64,
+}
+
+/// The point of a curve nearest a given point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Projection {
+    /// Curve parameter of the nearest point.
+    pub u: f64,
+    /// Arc length from the start of the curve to it, metres.
+    pub s: f64,
+    pub x: f64,
+    pub y: f64,
+    /// Direction of travel there, radians.
+    pub heading: f64,
+    /// Signed distance from the curve to the given point, metres: positive on
+    /// the left of the direction of travel.
+    pub offset: f64,
+}
+
+/// A point in homogeneous coordinates `(w·x, w·y, w)`.
+type Homogeneous = [f64; 3];
+
+const ZERO: Homogeneous = [0.0; 3];
+
+/// `n` as a float. Counts here stay below [`MAX_CONTROL_POINTS`] and sample
+/// counts in the thousands, far inside `f64`'s exact integers.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "counts here are small integers, exactly representable"
+)]
+const fn small(n: usize) -> f64 {
+    n as f64
+}
+
+impl Nurbs {
+    /// The straight line from `a` to `b`.
+    #[must_use]
+    pub fn line(a: [f64; 2], b: [f64; 2]) -> Self {
+        Self {
+            degree: 1,
+            knot_vector: vec![0.0, 0.0, 1.0, 1.0],
+            control_points: vec![ControlPoint::new(a[0], a[1]), ControlPoint::new(b[0], b[1])],
+        }
+    }
+
+    /// The circular arc that leaves `start` heading `start_heading` and ends at
+    /// `end`, exact: a quadratic with weighted middle points, split into pieces
+    /// of at most a quarter turn. A straight line when `end` lies straight ahead
+    /// (no circle is tangent there), and `None` when `end` lies straight behind
+    /// or on `start`.
+    #[must_use]
+    pub fn arc(start: [f64; 2], start_heading: f64, end: [f64; 2]) -> Option<Self> {
+        let (cx, cy) = (end[0] - start[0], end[1] - start[1]);
+        let chord = cx.hypot(cy);
+        if chord <= crate::LENGTH_EPSILON {
+            return None;
+        }
+        let (hs, hc) = start_heading.sin_cos();
+        // Signed angle from the heading to the chord; the arc sweeps twice it.
+        let lean = (hc * cy - hs * cx).atan2(hc * cx + hs * cy);
+        if lean.abs() <= crate::ANGLE_EPSILON {
+            return Some(Self::line(start, end));
+        }
+        if std::f64::consts::PI - lean.abs() <= crate::ANGLE_EPSILON {
+            return None;
+        }
+        let sweep = 2.0 * lean;
+        let radius = chord / (2.0 * lean.sin().abs());
+        let side = lean.signum();
+        let center = [start[0] - side * radius * hs, start[1] + side * radius * hc];
+        let from = (start[1] - center[1]).atan2(start[0] - center[0]);
+
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let pieces = (1..=4)
+            .find(|&n| sweep.abs() / small(n) <= quarter + crate::ANGLE_EPSILON)
+            .unwrap_or(4);
+        let step = sweep / small(pieces);
+        let half = (step.abs() / 2.0).cos();
+        let at = |angle: f64, reach: f64| {
+            [
+                center[0] + reach * angle.cos(),
+                center[1] + reach * angle.sin(),
+            ]
+        };
+
+        let mut control_points = vec![ControlPoint::new(start[0], start[1])];
+        let mut knot_vector = vec![0.0; 3];
+        for piece in 0..pieces {
+            let a0 = from + step * small(piece);
+            let middle = at(a0 + step / 2.0, radius / half);
+            control_points.push(ControlPoint::weighted(middle[0], middle[1], half));
+            let last = piece + 1 == pieces;
+            let tip = if last { end } else { at(a0 + step, radius) };
+            control_points.push(ControlPoint::new(tip[0], tip[1]));
+            let knot = small(piece + 1) / small(pieces);
+            if last {
+                knot_vector.extend([1.0; 3]);
+            } else {
+                knot_vector.extend([knot; 2]);
+            }
+        }
+        Some(Self {
+            degree: 2,
+            knot_vector,
+            control_points,
+        })
+    }
+
+    /// A cubic that leaves `start` heading `start_heading` and arrives at `end`
+    /// heading `end_heading`, with zero curvature at both ends, so it joins
+    /// straight links on either side without a jump in curvature.
+    ///
+    /// `reach_start` and `reach_end` (metres, positive) set how far the curve
+    /// keeps to each end's heading: the three control points at each end lie on
+    /// that end's heading, `reach` apart. Longer reaches make a gentler,
+    /// longer curve. This draws a lane change between parallel lanes and a
+    /// rounded corner between two straight links.
+    #[must_use]
+    pub fn blend(
+        start: [f64; 2],
+        start_heading: f64,
+        end: [f64; 2],
+        end_heading: f64,
+        reach_start: f64,
+        reach_end: f64,
+    ) -> Self {
+        let (ss, sc) = start_heading.sin_cos();
+        let (es, ec) = end_heading.sin_cos();
+        let out = |k: f64| {
+            ControlPoint::new(
+                start[0] + k * reach_start * sc,
+                start[1] + k * reach_start * ss,
+            )
+        };
+        let back =
+            |k: f64| ControlPoint::new(end[0] - k * reach_end * ec, end[1] - k * reach_end * es);
+        Self {
+            degree: 3,
+            knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0, 1.0, 1.0, 1.0],
+            control_points: vec![
+                out(0.0),
+                out(1.0),
+                out(2.0),
+                back(2.0),
+                back(1.0),
+                back(0.0),
+            ],
+        }
+    }
+
+    /// The same curve driven the other way.
+    #[must_use]
+    pub fn reversed(&self) -> Self {
+        let first = self.knot_vector.first().copied().unwrap_or(0.0);
+        let last = self.knot_vector.last().copied().unwrap_or(0.0);
+        Self {
+            degree: self.degree,
+            knot_vector: self
+                .knot_vector
+                .iter()
+                .rev()
+                .map(|k| first + last - k)
+                .collect(),
+            control_points: self.control_points.iter().rev().copied().collect(),
+        }
+    }
+
+    /// Checks the curve is one a link may have.
+    ///
+    /// # Errors
+    /// The first rule the curve breaks, as a [`NurbsError`].
+    #[expect(
+        clippy::float_cmp,
+        reason = "knots repeat by being written equal; a near-equal knot is a different knot"
+    )]
+    pub fn validate(&self) -> Result<(), NurbsError> {
+        let p = self.degree;
+        if !(1..=MAX_DEGREE).contains(&p) {
+            return Err(NurbsError::Degree(p));
+        }
+        let n = self.control_points.len();
+        if n < p + 1 || n > MAX_CONTROL_POINTS {
+            return Err(NurbsError::ControlPointCount(n));
+        }
+        let knots = &self.knot_vector;
+        if knots.len() != n + p + 1 {
+            return Err(NurbsError::KnotCount {
+                expected: n + p + 1,
+                found: knots.len(),
+            });
+        }
+        let finite = knots.iter().all(|k| k.is_finite())
+            && self
+                .control_points
+                .iter()
+                .all(|c| c.x.is_finite() && c.y.is_finite() && c.weight.is_finite());
+        if !finite {
+            return Err(NurbsError::NotFinite);
+        }
+        if self.control_points.iter().any(|c| c.weight <= 0.0) {
+            return Err(NurbsError::Weight);
+        }
+        if knots.windows(2).any(|w| w[1] < w[0]) {
+            return Err(NurbsError::KnotsDecrease);
+        }
+        let m = knots.len() - 1;
+        let clamped = knots[..=p].iter().all(|&k| k == knots[0])
+            && knots[m - p..].iter().all(|&k| k == knots[m]);
+        if !clamped {
+            return Err(NurbsError::NotClamped);
+        }
+        if knots[p] >= knots[m - p] {
+            return Err(NurbsError::EmptyDomain);
+        }
+        let inner = &knots[p + 1..m - p];
+        let mut run = 1;
+        for w in inner.windows(2) {
+            run = if w[1] == w[0] { run + 1 } else { 1 };
+            if run > p {
+                return Err(NurbsError::KnotTooRepeated);
+            }
+        }
+        Ok(())
+    }
+
+    /// The curve's parameter range.
+    #[must_use]
+    pub fn domain(&self) -> (f64, f64) {
+        let p = self.degree;
+        let m = self.knot_vector.len().saturating_sub(1);
+        (self.knot_vector[p], self.knot_vector[m - p])
+    }
+
+    /// Where the curve starts.
+    #[must_use]
+    pub fn start(&self) -> [f64; 2] {
+        let c = self.control_points[0];
+        [c.x, c.y]
+    }
+
+    /// Where the curve ends.
+    #[must_use]
+    pub fn end(&self) -> [f64; 2] {
+        let c = self.control_points[self.control_points.len() - 1];
+        [c.x, c.y]
+    }
+
+    /// The point at parameter `u`, clamped into the domain.
+    #[must_use]
+    pub fn point(&self, u: f64) -> [f64; 2] {
+        let [x, y, w] = self.homogeneous(0, u);
+        [x / w, y / w]
+    }
+
+    /// The point at parameter `u` with the heading and curvature there.
+    #[must_use]
+    pub fn at(&self, u: f64) -> CurvePoint {
+        let (c, d1, d2) = self.derivatives(u);
+        let speed2 = d1[0].mul_add(d1[0], d1[1] * d1[1]);
+        let curvature = if speed2 <= crate::SQUARED_LENGTH_EPSILON {
+            0.0
+        } else {
+            d1[0].mul_add(d2[1], -(d1[1] * d2[0])) / (speed2 * speed2.sqrt())
+        };
+        CurvePoint {
+            x: c[0],
+            y: c[1],
+            heading: d1[1].atan2(d1[0]),
+            curvature,
+        }
+    }
+
+    /// The heading the curve leaves its start with.
+    #[must_use]
+    pub fn start_heading(&self) -> f64 {
+        self.at(self.domain().0).heading
+    }
+
+    /// The heading the curve arrives at its end with.
+    #[must_use]
+    pub fn end_heading(&self) -> f64 {
+        self.at(self.domain().1).heading
+    }
+
+    /// The curve's length, metres.
+    #[must_use]
+    pub fn length(&self) -> f64 {
+        let (u0, u1) = self.domain();
+        self.length_between(u0, u1)
+    }
+
+    /// The arc length from parameter `a` to `b` (`a ≤ b`), metres.
+    #[must_use]
+    pub fn length_between(&self, a: f64, b: f64) -> f64 {
+        let mut total = 0.0;
+        for (lo, hi) in self.spans() {
+            let (lo, hi) = (lo.max(a), hi.min(b));
+            if hi <= lo {
+                continue;
+            }
+            // Four Gauss pieces a span: a quarter-turn arc comes out exact to
+            // well under a micrometre.
+            for piece in 0..4 {
+                let pa = lo + (hi - lo) * small(piece) / 4.0;
+                let pb = lo + (hi - lo) * small(piece + 1) / 4.0;
+                let (mid, half) = (f64::midpoint(pa, pb), (pb - pa) / 2.0);
+                for (node, weight) in GAUSS {
+                    let d1 = self.derivatives(half.mul_add(node, mid)).1;
+                    total += weight * half * d1[0].hypot(d1[1]);
+                }
+            }
+        }
+        total
+    }
+
+    /// The radius of the curve's tightest bend, metres — sampled densely along
+    /// every knot span; infinite for a straight curve.
+    #[must_use]
+    pub fn min_radius(&self) -> f64 {
+        let mut tightest: f64 = 0.0;
+        for (lo, hi) in self.spans() {
+            for i in 0..=CURVATURE_SAMPLES_PER_SPAN {
+                let u = lo + (hi - lo) * small(i) / small(CURVATURE_SAMPLES_PER_SPAN);
+                tightest = tightest.max(self.at(u).curvature.abs());
+            }
+        }
+        if tightest <= crate::ZERO_DENOMINATOR_EPSILON {
+            f64::INFINITY
+        } else {
+            1.0 / tightest
+        }
+    }
+
+    /// The curve as a polyline that strays from it by at most `tolerance`
+    /// metres, from start to end, with the arc length at each vertex.
+    #[must_use]
+    pub fn polyline(&self, tolerance: f64) -> Vec<Sample> {
+        let (u0, _) = self.domain();
+        let start = self.point(u0);
+        let mut out = vec![Sample {
+            u: u0,
+            x: start[0],
+            y: start[1],
+            s: 0.0,
+        }];
+        for (lo, hi) in self.spans() {
+            self.split(lo, hi, tolerance.max(crate::LENGTH_EPSILON), 0, &mut out);
+        }
+        out
+    }
+
+    /// Pushes the vertices after `lo` up to `hi`, halving until each piece lies
+    /// within `tolerance` of its chord.
+    fn split(&self, lo: f64, hi: f64, tolerance: f64, depth: u32, out: &mut Vec<Sample>) {
+        let a = self.point(lo);
+        let b = self.point(hi);
+        let mid = f64::midpoint(lo, hi);
+        let straight = [0.25, 0.5, 0.75].iter().all(|f| {
+            let p = self.point(lo + (hi - lo) * f);
+            crate::point_to_segment(p[0], p[1], a[0], a[1], b[0], b[1]) <= tolerance
+        });
+        if depth >= MAX_SPLIT_DEPTH || (depth >= MIN_SPLIT_DEPTH && straight) {
+            let s = out
+                .last()
+                .map_or(0.0, |prev| prev.s + self.length_between(prev.u, hi));
+            out.push(Sample {
+                u: hi,
+                x: b[0],
+                y: b[1],
+                s,
+            });
+            return;
+        }
+        self.split(lo, mid, tolerance, depth + 1, out);
+        self.split(mid, hi, tolerance, depth + 1, out);
+    }
+
+    /// The point of the curve nearest `(x, y)`: the nearest vertex piece of a
+    /// fine polyline, refined by Newton's method on the curve itself.
+    ///
+    /// Builds that polyline on every call, so it allocates: a control loop
+    /// keeps its own polyline and refines from there.
+    #[must_use]
+    pub fn project(&self, x: f64, y: f64) -> Projection {
+        let (u0, u1) = self.domain();
+        let line = self.polyline(DEFAULT_POLYLINE_TOLERANCE_M);
+        let mut best = (f64::INFINITY, u0);
+        for pair in line.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            let (dx, dy) = (to.x - from.x, to.y - from.y);
+            let len2 = dx.mul_add(dx, dy * dy);
+            let along = if len2 <= crate::SQUARED_LENGTH_EPSILON {
+                0.0
+            } else {
+                ((x - from.x).mul_add(dx, (y - from.y) * dy) / len2).clamp(0.0, 1.0)
+            };
+            let gap = along
+                .mul_add(dx, from.x - x)
+                .hypot(along.mul_add(dy, from.y - y));
+            if gap < best.0 {
+                best = (gap, (to.u - from.u).mul_add(along, from.u));
+            }
+        }
+        let mut u = best.1;
+        for _ in 0..8 {
+            let (point, d1, d2) = self.derivatives(u);
+            let (ex, ey) = (point[0] - x, point[1] - y);
+            let slope = ex.mul_add(d1[0], ey * d1[1]);
+            let bend = d1[0].mul_add(d1[0], d1[1] * d1[1]) + ex.mul_add(d2[0], ey * d2[1]);
+            if bend.abs() <= crate::ZERO_DENOMINATOR_EPSILON {
+                break;
+            }
+            let next = (u - slope / bend).clamp(u0, u1);
+            if (next - u).abs() <= crate::ZERO_DENOMINATOR_EPSILON {
+                u = next;
+                break;
+            }
+            u = next;
+        }
+        let here = self.at(u);
+        let (hs, hc) = here.heading.sin_cos();
+        let offset = hc.mul_add(y - here.y, -(hs * (x - here.x)));
+        Projection {
+            u,
+            s: self.length_between(u0, u),
+            x: here.x,
+            y: here.y,
+            heading: here.heading,
+            offset,
+        }
+    }
+
+    /// Whether the curve crosses itself, judged on its polyline at `tolerance`.
+    #[must_use]
+    pub fn crosses_itself(&self, tolerance: f64) -> bool {
+        let line = self.polyline(tolerance);
+        let segments: Vec<([f64; 2], [f64; 2])> = line
+            .windows(2)
+            .map(|w| ([w[0].x, w[0].y], [w[1].x, w[1].y]))
+            .collect();
+        // Neighbouring pieces share a vertex by construction; only pieces two or
+        // more apart may not meet.
+        segments.iter().enumerate().any(|(i, a)| {
+            segments
+                .get(i + 2..)
+                .unwrap_or(&[])
+                .iter()
+                .any(|b| segments_touch(a.0, a.1, b.0, b.1))
+        })
+    }
+
+    /// The knot spans the curve passes through, as parameter ranges.
+    fn spans(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        let (u0, u1) = self.domain();
+        self.knot_vector
+            .windows(2)
+            .map(|w| (w[0], w[1]))
+            .filter(move |&(a, b)| b > a && a >= u0 && b <= u1)
+    }
+
+    /// The point, first and second derivatives at `u`, in world coordinates.
+    fn derivatives(&self, u: f64) -> ([f64; 2], [f64; 2], [f64; 2]) {
+        // The quotient rule on C = A / w, with A the weighted point.
+        let [ax, ay, w] = self.homogeneous(0, u);
+        let first = self.homogeneous(1, u);
+        let second = self.homogeneous(2, u);
+        let c = [ax / w, ay / w];
+        let d1 = [
+            (first[0] - first[2] * c[0]) / w,
+            (first[1] - first[2] * c[1]) / w,
+        ];
+        let d2 = [
+            (second[0] - 2.0 * first[2] * d1[0] - second[2] * c[0]) / w,
+            (second[1] - 2.0 * first[2] * d1[1] - second[2] * c[1]) / w,
+        ];
+        (c, d1, d2)
+    }
+
+    /// The `order`-th derivative (0 ..= 2) of the homogeneous curve at `u`.
+    ///
+    /// Differentiates the control net instead of the basis: the derivative of a
+    /// degree-`p` B-spline is a degree-`p − 1` B-spline on the inner knots.
+    fn homogeneous(&self, order: usize, u: f64) -> Homogeneous {
+        let p = self.degree;
+        let n = self.control_points.len().min(MAX_CONTROL_POINTS);
+        if order > p {
+            return ZERO;
+        }
+        let mut net = [ZERO; MAX_CONTROL_POINTS];
+        for (slot, c) in net.iter_mut().zip(&self.control_points) {
+            *slot = [c.x * c.weight, c.y * c.weight, c.weight];
+        }
+        let knots = &self.knot_vector;
+        for step in 0..order {
+            let degree = p - step;
+            let count = n - step;
+            for i in 0..count - 1 {
+                let span = knots[i + degree + 1 + step] - knots[i + 1 + step];
+                net[i] = if span <= 0.0 {
+                    ZERO
+                } else {
+                    let k = small(degree) / span;
+                    [
+                        k * (net[i + 1][0] - net[i][0]),
+                        k * (net[i + 1][1] - net[i][1]),
+                        k * (net[i + 1][2] - net[i][2]),
+                    ]
+                };
+            }
+        }
+        let (u0, u1) = self.domain();
+        de_boor(
+            p - order,
+            &knots[order..knots.len() - order],
+            &net[..n - order],
+            u.clamp(u0, u1),
+        )
+    }
+}
+
+/// Whether segments `a1`–`a2` and `b1`–`b2` have a point in common.
+fn segments_touch(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2]) -> bool {
+    let side = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+        (a[0] - o[0]).mul_add(b[1] - o[1], -((a[1] - o[1]) * (b[0] - o[0])))
+    };
+    let within = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
+        r[0] >= p[0].min(q[0])
+            && r[0] <= p[0].max(q[0])
+            && r[1] >= p[1].min(q[1])
+            && r[1] <= p[1].max(q[1])
+    };
+    let eps = crate::LENGTH_EPSILON;
+    // Where each end of one segment lies against the line of the other.
+    let of_b = (side(a1, a2, b1), side(a1, a2, b2));
+    let of_a = (side(b1, b2, a1), side(b1, b2, a2));
+    let apart = |x: f64, y: f64| (x > eps && y < -eps) || (x < -eps && y > eps);
+    (apart(of_b.0, of_b.1) && apart(of_a.0, of_a.1))
+        || (of_b.0.abs() <= eps && within(a1, a2, b1))
+        || (of_b.1.abs() <= eps && within(a1, a2, b2))
+        || (of_a.0.abs() <= eps && within(b1, b2, a1))
+        || (of_a.1.abs() <= eps && within(b1, b2, a2))
+}
+
+/// The point at `u` of the B-spline of `degree` over `knots` with control
+/// points `ctrl` (homogeneous), by de Boor's algorithm.
+fn de_boor(degree: usize, knots: &[f64], ctrl: &[Homogeneous], param: f64) -> Homogeneous {
+    let count = ctrl.len();
+    if count == 0 {
+        return ZERO;
+    }
+    // The span holding `param`: knots[span] ≤ param < knots[span + 1], the last
+    // span for the domain's end.
+    let mut span = degree;
+    while span + 1 < count && param >= knots[span + 1] {
+        span += 1;
+    }
+    let mut work = [ZERO; MAX_DEGREE + 1];
+    for (j, slot) in work.iter_mut().enumerate().take(degree + 1) {
+        *slot = ctrl[j + span - degree];
+    }
+    for r in 1..=degree {
+        for j in (r..=degree).rev() {
+            let lo = knots[j + span - degree];
+            let hi = knots[j + 1 + span - r];
+            let alpha = if hi > lo {
+                (param - lo) / (hi - lo)
+            } else {
+                0.0
+            };
+            let before = work[j - 1];
+            for (value, earlier) in work[j].iter_mut().zip(before) {
+                *value = (1.0 - alpha).mul_add(earlier, alpha * *value);
+            }
+        }
+    }
+    work[degree]
+}
+
+#[cfg(test)]
+mod tests;
