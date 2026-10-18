@@ -1057,6 +1057,38 @@ fn through_a_drawn_dock_the_robot_drives_its_links_in_and_out() {
     assert_eq!(robot.pose, CONTACT, "back on the entry node");
 }
 
+/// A docking drives its links no faster than they allow: making a link's leg
+/// precise keeps its speed limit.
+#[test]
+fn a_docking_keeps_the_speed_limits_of_its_links() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    let limited = |waypoint: Waypoint, limit| {
+        let leg = Leg {
+            speed_limit: Some(limit),
+            ..waypoint.leg
+        };
+        waypoint.with_leg(leg)
+    };
+    let drawn = drawn_dock();
+    robot.dock = Dock {
+        into: limited(drawn.into, 0.02),
+        out: limited(drawn.out, 0.03),
+        ..drawn
+    };
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result, Ok(()));
+    let limits: Vec<_> = robot
+        .paths
+        .iter()
+        .map(|path| path.iter().map(|w| w.leg.speed_limit).collect::<Vec<_>>())
+        .collect();
+    assert_eq!(limits, [vec![Some(0.02)], vec![Some(0.03)]]);
+}
+
 #[test]
 fn a_failure_in_a_drawn_dock_backs_out_by_its_link_to_the_entry_node() {
     let [transfer, _, _] = seeded_bodies();

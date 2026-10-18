@@ -74,10 +74,17 @@ impl VelocityShaper {
         self.clamp_accel_to_profile();
     }
 
-    /// How fast the shaped velocity slows down, m/s².
+    /// How fast the shaped velocity slows down under `envelope`, m/s²: the
+    /// profile's rate, capped by the regenerative braking the envelope allows. `0.0`
+    /// when the envelope allows none, or names no valid cap.
+    ///
+    /// A profile with jerk reaches this rate only after a ramp, which a caller
+    /// predicting a braking distance from it does not count.
     #[must_use]
-    pub fn linear_decel(&self) -> f64 {
-        self.profile.linear_decel
+    pub fn slowing_rate(&self, envelope: MotionEnvelope) -> f64 {
+        self.profile
+            .linear_decel
+            .min(sanitize_accel_cap(envelope.max_regen_accel))
     }
 
     /// Override the profile (e.g. for custom tuning).
@@ -170,7 +177,6 @@ impl VelocityShaper {
 
         let lin_accel_cap = sanitize_accel_cap(envelope.max_linear_accel);
         let ang_accel_cap = sanitize_accel_cap(envelope.max_angular_accel);
-        let regen_cap = sanitize_accel_cap(envelope.max_regen_accel);
         let vel_factor = sanitize_velocity_factor(envelope.velocity_factor);
 
         let effective_linear_accel = self.profile.linear_accel.min(lin_accel_cap);
@@ -179,7 +185,7 @@ impl VelocityShaper {
         // pack's charge acceptance (CCL). `INFINITY` (UNRESTRICTED / FULL_STOP
         // / 3-arg `new`) leaves the profile decel unchanged; emergency stops
         // ride the mechanical brake, not this path (ADR-005).
-        let effective_linear_decel = self.profile.linear_decel.min(regen_cap);
+        let effective_linear_decel = self.slowing_rate(envelope);
 
         // Clamp stale internal accel to the new positive cap so the next
         // jerk-limited step cannot pick up from an acceleration that exceeds

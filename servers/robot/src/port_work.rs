@@ -1571,7 +1571,8 @@ fn at_contact(dock: &Dock, at: Pose, heading: f64, model: &DockingModel) -> bool
 /// `waypoint` as a docking drives it: precise whatever the link says, so the robot
 /// slows and stops to the millimetre beside the equipment and its safety fields
 /// know the stage, and forward along the link where the link draws no rule, since a
-/// leg without one turns toward its end and this one ends in the dock.
+/// leg without one turns toward its end and this one ends in the dock. The link's
+/// speed limit stays: the slow end of a precise leg does not stand for it.
 pub(crate) fn ruled(waypoint: &Waypoint) -> Waypoint {
     let attitude = match waypoint.leg.attitude {
         Attitude::Free => Attitude::Tangent { offset: 0.0 },
@@ -1580,7 +1581,6 @@ pub(crate) fn ruled(waypoint: &Waypoint) -> Waypoint {
     waypoint.clone().with_leg(Leg {
         attitude,
         precise: true,
-        speed_limit: None,
         ..waypoint.leg
     })
 }

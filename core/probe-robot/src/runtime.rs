@@ -307,8 +307,6 @@ impl RobotRuntime {
             PathFollower::new(config.kinematics, config.max_linear, config.max_angular);
         path_follower.set_leg_tuning(config.leg_tuning);
         let shaper = VelocityShaper::new(DriveMethod::Straight);
-        // A slower leg ahead is slowed into as fast as the shaper lets the robot slow.
-        path_follower.set_slow_down(shaper.linear_decel());
 
         let steering_servo = if config.kinematics == KinematicsModel::SingleSteer {
             Some(SteeringServo::new())
@@ -1027,7 +1025,10 @@ impl RobotRuntime {
                     self.halt();
                 } else {
                     starting = true;
-                    // Compute velocity towards next waypoint
+                    // A slower leg ahead is slowed into as fast as the shaper lets the
+                    // robot slow this tick, the pack's regen limit among it, a tick late.
+                    self.path_follower
+                        .set_slow_down(self.shaper.slowing_rate(envelope), dt);
                     let cmd = self.path_follower.compute_velocity(
                         self.odometry.x(),
                         self.odometry.y(),
@@ -1924,11 +1925,9 @@ mod tests {
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
     }
 
-    /// A leg its link limits is driven at the limit from where it begins: the robot
-    /// slows ahead of it at the rate its velocity shaper slows down, and drives the
-    /// leg before at speed.
-    #[test]
-    fn a_leg_with_a_speed_limit_is_driven_at_it_from_where_it_begins() {
+    /// Drives `path` under `envelope` to its end, its last leg limited to 0.2 m/s:
+    /// the fastest the robot went before that leg and on it, and where it ended.
+    fn into_a_slow_last_leg(path: Vec<Waypoint>, envelope: MotionEnvelope) -> (f64, f64, f64) {
         let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
             .with_position(0.0, 0.0, 0.0)
             .with_start_warning(crate::StartWarningConfig {
@@ -1937,34 +1936,14 @@ mod tests {
             });
         let mut rt = RobotRuntime::new(config);
         rt.initialize().unwrap();
-        assert_eq!(
-            rt.path_follower.slow_down(),
-            Some(rt.shaper.linear_decel()),
-            "slowed into at the shaper's rate"
-        );
-        let slow = crate::types::Leg {
-            speed_limit: Some(0.2),
-            ..crate::types::Leg::FREE
-        };
+        let slow_leg = path.len() - 1;
         let task = TaskSpec::new(Uuid::nil(), "navigate");
-        rt.start_navigation(
-            &task,
-            vec![
-                Waypoint::new(4.0, 0.0),
-                Waypoint::new(6.0, 0.0).with_leg(slow),
-            ],
-        )
-        .unwrap();
+        rt.start_navigation(&task, path).unwrap();
         let (mut before, mut on) = (0.0f64, 0.0f64);
-        for _ in 0..2_000 {
-            rt.tick_into(
-                20,
-                MotionEnvelope::UNRESTRICTED,
-                &ActiveAlarms::NONE,
-                |_| {},
-            );
-            let v = rt.current_velocity().linear.abs();
-            if rt.path_follower.leg_index() == 0 {
+        for _ in 0..5_000 {
+            rt.tick_into(20, envelope, &ActiveAlarms::NONE, |_| {});
+            let v = rt.current_velocity().ground_speed();
+            if rt.path_follower.leg_index() < slow_leg {
                 before = before.max(v);
             } else {
                 on = on.max(v);
@@ -1973,9 +1952,60 @@ mod tests {
                 break;
             }
         }
+        (before, on, rt.x())
+    }
+
+    fn slow(x: f64) -> Waypoint {
+        Waypoint::new(x, 0.0).with_leg(crate::types::Leg {
+            speed_limit: Some(0.2),
+            ..crate::types::Leg::FREE
+        })
+    }
+
+    /// A leg its link limits is driven at the limit from where it begins: the robot
+    /// slows ahead of it at the rate its velocity shaper slows down, and drives the
+    /// leg before at speed.
+    #[test]
+    fn a_leg_with_a_speed_limit_is_driven_at_it_from_where_it_begins() {
+        let (before, on, x) = into_a_slow_last_leg(
+            vec![Waypoint::new(4.0, 0.0), slow(6.0)],
+            MotionEnvelope::UNRESTRICTED,
+        );
         assert!(before > 0.8, "the leg before at speed: {before}");
         assert!(on <= 0.2 + 1e-9, "the limited leg: {on}");
-        assert!(rt.x() > 5.8, "reached the end: {}", rt.x());
+        assert!(x > 5.8, "reached the end: {x}");
+    }
+
+    /// A short leg between does not leave the robot too little room to slow into a
+    /// slow leg past it: it slows over both.
+    #[test]
+    fn a_slow_leg_past_a_short_one_is_driven_at_its_limit_from_where_it_begins() {
+        let reach = |x: f64| Waypoint {
+            arrival_m: Some(1.5),
+            ..Waypoint::new(x, 0.0)
+        };
+        let (before, on, x) = into_a_slow_last_leg(
+            vec![reach(10.0), reach(10.5), slow(20.0)],
+            MotionEnvelope::UNRESTRICTED,
+        );
+        assert!(before > 1.2, "the legs before at speed: {before}");
+        assert!(on <= 0.2 + 1e-9, "the limited leg: {on}");
+        assert!(x > 19.8, "reached the end: {x}");
+    }
+
+    /// The pack's regenerative braking limit slows the robot down more gently than
+    /// its profile: a slow leg ahead is slowed into from farther back, at the rate
+    /// the shaper slows down under it.
+    #[test]
+    fn a_slow_leg_ahead_is_slowed_into_at_the_rate_the_pack_allows() {
+        let regen = MotionEnvelope::new_with_regen(f64::INFINITY, f64::INFINITY, 1.0, 0.1);
+        let path = || vec![Waypoint::new(10.0, 0.0), slow(12.0)];
+        let (before, on, x) = into_a_slow_last_leg(path(), regen);
+        assert!(before > 0.8, "the leg before at speed: {before}");
+        assert!(on <= 0.2 + 1e-9, "the limited leg: {on}");
+        assert!(x > 11.8, "reached the end: {x}");
+        let (_, on, _) = into_a_slow_last_leg(path(), MotionEnvelope::UNRESTRICTED);
+        assert!(on <= 0.2 + 1e-9, "unrestricted: {on}");
     }
 
     /// Drives `rt` for `ms` in 20 ms ticks under `safety`, returning its events.

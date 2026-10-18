@@ -357,7 +357,7 @@ fn a_slower_leg_ahead_is_slowed_into() {
     );
 
     let decel = 0.1;
-    p.set_slow_down(decel);
+    p.set_slow_down(decel, 0.0);
     let cap = |x: f64| {
         let to_next = 10.0 - x - p.arrival_threshold;
         0.2f64.mul_add(0.2, 2.0 * decel * to_next).sqrt()
@@ -377,11 +377,88 @@ fn a_slower_leg_ahead_is_slowed_into() {
         p.compute_velocity(edge, 0.0, 0.0).linear <= 0.2 + 1e-9,
         "at the switch"
     );
-    p.set_slow_down(0.0);
+    for cannot in [0.0, -1.0, f64::NAN] {
+        p.set_slow_down(cannot, 0.0);
+        assert!(
+            (p.compute_velocity(0.0, 0.0, 0.0).linear - 0.2).abs() < 1e-9,
+            "{cannot}: a robot that cannot slow down holds the limit ahead already"
+        );
+    }
+}
+
+/// A slow leg past a short one is slowed into over both: the short leg between
+/// leaves no room to slow from full speed once it begins.
+#[test]
+fn a_slow_leg_past_a_short_one_is_slowed_into_over_both() {
+    let reach = |x: f64| Waypoint {
+        arrival_m: Some(1.5),
+        ..Waypoint::new(x, 0.0)
+    };
+    let slow = Leg {
+        speed_limit: Some(0.2),
+        ..Leg::FREE
+    };
+    let decel = 1.2;
+    let mut p = PathFollower::new(KinematicsModel::Differential, 1.5, 1.0);
+    p.set_waypoints(vec![
+        reach(10.0),
+        reach(10.5),
+        Waypoint::new(20.0, 0.0).with_leg(slow),
+    ]);
+    p.set_slow_down(decel, 0.0);
+    // The slow leg begins once the short one is within its arrival distance of
+    // its end: 10.5 - 1.5 = 9.0.
+    let cap = |x: f64| 0.2f64.mul_add(0.2, 2.0 * decel * (9.0 - x)).sqrt();
+    // Short of the first leg's own arrival distance, where the cap is under full speed.
+    for x in [8.2, 8.3, 8.45] {
+        let v = p.compute_velocity(x, 0.0, 0.0).linear;
+        assert!(
+            v < 1.5 && (v - cap(x)).abs() < 1e-9,
+            "at {x}: {v} against {}",
+            cap(x)
+        );
+    }
     assert!(
-        (p.compute_velocity(7.0, 0.0, 0.0).linear - 1.0).abs() < 1e-9,
-        "no rate again"
+        (p.compute_velocity(5.0, 0.0, 0.0).linear - 1.5).abs() < 1e-9,
+        "far yet"
     );
+}
+
+/// The least speed of a precise approach does not lift the robot above its leg's
+/// limit.
+#[test]
+fn a_precise_approach_stays_under_a_limit_below_its_least_speed() {
+    let mut p = PathFollower::new(KinematicsModel::Differential, 1.0, 1.0);
+    let leg = Leg {
+        attitude: Attitude::Tangent { offset: 0.0 },
+        precise: true,
+        speed_limit: Some(0.005),
+        ..Leg::FREE
+    };
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(leg)]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    let v = p.compute_velocity(0.9, 0.0, 0.0);
+    assert!(v.ground_speed() <= 0.005 + 1e-9, "{v:?}");
+    assert!(v.ground_speed() > 0.0, "still closing: {v:?}");
+}
+
+/// An omnidirectional robot pulled back onto its leg drives no faster than the
+/// leg's limit along and across together.
+#[test]
+fn a_mecanum_pull_onto_the_line_stays_within_the_limit() {
+    let leg = |speed_limit| Leg {
+        attitude: Attitude::Tangent { offset: 0.0 },
+        speed_limit,
+        ..Leg::FREE
+    };
+    for (limit, top) in [(Some(0.2), 0.2), (None, 1.0)] {
+        let mut p = PathFollower::new(KinematicsModel::Mecanum, 1.0, 1.0);
+        p.set_waypoints(vec![Waypoint::new(10.0, 0.0).with_leg(leg(limit))]);
+        p.advance_if_arrived(0.0, 0.0, 0.0);
+        let v = p.compute_velocity(1.0, 0.2, 0.0);
+        assert!(v.ground_speed() <= top + 1e-9, "{limit:?}: {v:?}");
+        assert!(v.lateral < 0.0, "{limit:?}: pulled back: {v:?}");
+    }
 }
 
 fn dock(heading: f64) -> Leg {

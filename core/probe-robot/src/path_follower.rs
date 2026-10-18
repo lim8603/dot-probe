@@ -52,10 +52,10 @@ pub struct PathFollower {
     /// Drive profile for arrival deceleration. When `Some`, the follower
     /// caps velocity using physics-based arrival deceleration.
     arrival_profile: Option<DriveProfile>,
-    /// How fast the robot slows down, m/s²: a leg slower than the one driven is
-    /// slowed into at this rate, so the robot is down to its limit as it begins.
-    /// `None` slows only once the slower leg has begun.
-    slow_down: Option<f64>,
+    /// How the robot slows down: a leg slower than the one driven is slowed into at
+    /// this rate, so the robot is down to its limit as it begins. `None` slows only
+    /// once the slower leg has begun.
+    slow_down: Option<SlowDown>,
     tuning: LegTuning,
     /// Where the current leg starts: the previous waypoint, or where the robot
     /// stood on the first cycle of the path. `None` until that cycle.
@@ -203,6 +203,36 @@ pub enum LegFault {
     Deviated,
 }
 
+/// How the robot slows down into a slower leg ahead. See
+/// [`PathFollower::set_slow_down`].
+#[derive(Debug, Clone, Copy)]
+struct SlowDown {
+    /// m/s², not negative.
+    decel: f64,
+    /// How often the robot's speed is set, s, not negative.
+    period_s: f64,
+}
+
+impl SlowDown {
+    /// The fastest the robot may drive `begins` metres before a leg limited to
+    /// `limit`, m/s: it holds `v` for a period, then slows at `decel`, so
+    /// `v·T + (v² − limit²) / 2a ≤ begins`, solved for `v`. Without the period, the
+    /// speed set from where the robot stood falls a little faster each period than
+    /// the shaper can follow, and the robot reaches the leg over its limit. At or
+    /// past the leg's start, the limit.
+    fn before(self, limit: f64, begins: f64) -> f64 {
+        if begins <= 0.0 {
+            return limit;
+        }
+        if !self.decel.is_finite() {
+            return f64::INFINITY;
+        }
+        let late = self.decel * self.period_s;
+        let reach = limit.mul_add(limit, 2.0 * self.decel * begins);
+        (late.mul_add(late, reach).sqrt() - late).max(limit)
+    }
+}
+
 /// The straight line a leg with an attitude rule follows.
 #[derive(Debug, Clone, Copy)]
 struct Line {
@@ -325,16 +355,22 @@ impl PathFollower {
     }
 
     /// Sets how fast the robot slows down, m/s², for a leg slower than the one it
-    /// drives to be slowed into ahead of it. A rate that is not positive slows
-    /// nothing ahead.
-    pub fn set_slow_down(&mut self, decel: f64) {
-        self.slow_down = (decel.is_finite() && decel > 0.0).then_some(decel);
+    /// drives to be slowed into ahead of it, and how often its speed is set, s: the
+    /// robot slows a period late at most, from a speed set where it stood. A robot
+    /// that cannot slow down, `0.0`, holds every slower leg ahead's limit already; a
+    /// value that is no number or negative reads as `0.0`, the cautious way.
+    pub fn set_slow_down(&mut self, decel: f64, period_s: f64) {
+        let valid = |value: f64| if value >= 0.0 { value } else { 0.0 };
+        self.slow_down = Some(SlowDown {
+            decel: valid(decel),
+            period_s: valid(period_s),
+        });
     }
 
     /// How fast the robot slows down into a slower leg ahead, m/s².
     #[must_use]
     pub fn slow_down(&self) -> Option<f64> {
-        self.slow_down
+        self.slow_down.map(|s| s.decel)
     }
 
     /// Clear all waypoints (task cancelled or completed).
@@ -549,28 +585,51 @@ impl PathFollower {
 
     // ── Private ────────────────────────────────────────────────────
 
-    /// The fastest the robot may drive `to_next` metres before the leg to `wp` gives
-    /// way to the next: the follower's top speed, the leg's limit, and the next
-    /// leg's, slowed into over that distance at the robot's rate of slowing down.
-    fn top_speed(&self, wp: &Waypoint, to_next: f64) -> f64 {
+    /// The fastest the robot may drive with `remaining` metres left of the leg to
+    /// `wp`, which gives way to the next `gives_way` short of its end: the
+    /// follower's top speed, the leg's limit, and every slower leg ahead, slowed
+    /// into at the robot's rate of slowing down over the way to where it begins.
+    ///
+    /// Every leg ahead counts, not the next alone: a short leg between does not
+    /// leave room to slow from full speed into a slow one past it. The way to a leg
+    /// is measured along the waypoints, to where the leg before it gives way. One
+    /// pass over the legs left, without allocating.
+    fn top_speed(&self, wp: &Waypoint, remaining: f64, gives_way: f64) -> f64 {
         let own = wp
             .leg
             .speed_limit
             .map_or(self.max_linear, |limit| limit.min(self.max_linear));
-        let ahead = self
-            .waypoints
-            .get(self.current_index + 1)
-            .and_then(|next| next.leg.speed_limit)
-            .zip(self.slow_down)
-            .map_or(f64::INFINITY, |(next, decel)| {
-                next.mul_add(next, 2.0 * decel * to_next.max(0.0)).sqrt()
-            });
-        own.min(ahead)
+        let Some(slow_down) = self.slow_down else {
+            return own;
+        };
+        let mut top = own;
+        // To the end of the leg before `next`, and how short of it that leg gives way.
+        let (mut along, mut short, mut end) = (remaining, gives_way, (wp.x, wp.y));
+        for next in self.waypoints.iter().skip(self.current_index + 1) {
+            if let Some(limit) = next.leg.speed_limit {
+                top = top.min(slow_down.before(limit, along - short));
+            }
+            along += (next.x - end.0).hypot(next.y - end.1);
+            short = self.gives_way(next);
+            end = (next.x, next.y);
+        }
+        top
     }
 
     /// How near `wp` counts as reached at the end of a leg that is not precise.
     fn arrival(&self, wp: &Waypoint) -> f64 {
         wp.arrival_m.unwrap_or(self.arrival_threshold)
+    }
+
+    /// How short of `wp` the leg to it gives way to the next: a precise leg with an
+    /// attitude rule within the stop distance, any other within its arrival
+    /// distance.
+    fn gives_way(&self, wp: &Waypoint) -> f64 {
+        if wp.leg.precise && wp.leg.attitude != Attitude::Free {
+            self.tuning.stop_m
+        } else {
+            self.arrival(wp)
+        }
     }
 
     fn reset_progress(&mut self) {
@@ -694,21 +753,24 @@ impl PathFollower {
         } else if remaining <= 0.0 {
             VelocityCommand::ZERO
         } else {
-            let done_within = if leg.precise {
-                self.tuning.stop_m
-            } else {
-                self.arrival(wp)
-            };
-            let top = self.top_speed(wp, remaining - done_within);
+            let top = self.top_speed(wp, remaining, self.gives_way(wp));
             let mut speed = remaining.min(top);
             if leg.precise && remaining <= self.tuning.approach_zone_m {
-                speed = speed.min(self.tuning.creep_mps).max(self.tuning.settle_mps);
+                // The least speed that keeps the robot closing on the end is no
+                // licence to drive the leg faster than its limit.
+                speed = speed
+                    .min(self.tuning.creep_mps)
+                    .max(self.tuning.settle_mps)
+                    .min(top);
             }
             let offset = line.offset(x, y);
             if self.kinematics == KinematicsModel::Mecanum {
                 // World velocity along the line plus a pull back onto it, turned
-                // into the robot frame.
+                // into the robot frame. Together, not each, no faster than `top`.
                 let pull = -(self.tuning.line_gain * offset).clamp(-top, top);
+                let ground = speed.hypot(pull);
+                let scale = if ground > top { top / ground } else { 1.0 };
+                let (speed, pull) = (speed * scale, pull * scale);
                 let wx = speed * line.ux - pull * line.uy;
                 let wy = speed * line.uy + pull * line.ux;
                 let (sin_t, cos_t) = theta.sin_cos();
@@ -758,7 +820,7 @@ impl PathFollower {
             return VelocityCommand::ZERO;
         }
 
-        let top = self.top_speed(wp, distance - self.arrival(wp));
+        let top = self.top_speed(wp, distance, self.arrival(wp));
         let raw = if self.kinematics == KinematicsModel::Mecanum {
             self.compute_mecanum_velocity(dx, dy, (distance, top), robot_theta, wp)
         } else {
