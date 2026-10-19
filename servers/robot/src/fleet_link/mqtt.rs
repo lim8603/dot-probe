@@ -35,6 +35,7 @@ use probe_fleet_interface_conduit::{
 };
 use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
+use probe_robot::self_check::SelfCheck;
 use probe_runtime::attachment_runtime::AttachmentEnds;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::PioHandle;
@@ -130,6 +131,8 @@ pub struct RobotFeed {
     pub motion: watch::Receiver<MotionSample>,
     pub duty: watch::Receiver<DutySample>,
     pub alarms: watch::Receiver<ActiveAlarms>,
+    /// The start-up check, which stands until a check after a charge starts.
+    pub self_check: watch::Receiver<SelfCheck>,
     /// The runtime's events, for a task's path ending.
     pub events: broadcast::Receiver<RuntimeEvent>,
     pub control: ControlSender,
@@ -171,6 +174,16 @@ impl RobotFeed {
             .map(|t| t.snapshot().loaded)
     }
 
+    /// What the robot checks of itself now: the check after the latest charge once
+    /// one has started, the start-up check before that. Each stands, finished, until
+    /// the next starts; a new process starts with its own start-up check. See ADR-090.
+    fn self_check(&self) -> SelfCheck {
+        self.port
+            .as_ref()
+            .and_then(|port| *port.after_charge.borrow())
+            .unwrap_or_else(|| *self.self_check.borrow())
+    }
+
     /// The alarms a state frame carries now: those standing, with those of `unsent`,
     /// the ones the safety loop raised since the last frame went out, gathered into
     /// it here, though they may be down again.
@@ -183,12 +196,16 @@ impl RobotFeed {
 
     /// The state frame for what holds now, carrying `alarms`.
     fn frame(&self, link: &Link, alarms: &ActiveAlarms) -> pb::RobotState {
+        let check = super::self_check::reported(&self.self_check(), |place| {
+            self.control.device_name(place)
+        });
         let seen = Observed {
             pose: self.motion.borrow().pose,
             duty: *self.duty.borrow(),
             alarms,
             load: self.load(),
             utc_offset_s: crate::boot::local_offset().local_minus_utc(),
+            self_check: Some(&check),
         };
         link.state(&seen, wall_ms())
     }
@@ -213,6 +230,8 @@ pub struct PortTools {
     /// What the model checks of its own behaviour at set times; `None` checks
     /// nothing.
     pub behavior_check: Option<probe_runtime::BehaviorCheckSection>,
+    /// The check after the latest charge; `None` before the first.
+    pub after_charge: watch::Sender<Option<SelfCheck>>,
 }
 
 impl std::fmt::Debug for PortTools {
@@ -719,6 +738,7 @@ impl Seat {
             alarms: Some((&self.feed.alarms, &port.alarm_table)),
             stays,
             checks_contactor: self.checks_contactor(port, step),
+            after_charge: Some(&port.after_charge),
         };
         match port_work::run(robot, step, dock, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.

@@ -87,6 +87,7 @@ impl AssembledRobot {
             motion: process.async_handle.motion_rx.clone(),
             duty: process.async_handle.duty_rx.clone(),
             alarms: process.async_handle.alarms_rx.clone(),
+            self_check: process.async_handle.self_check_rx.clone(),
             events: process.async_handle.subscribe_events(),
             control: process.async_handle.sender(),
             transfer: process
@@ -474,6 +475,7 @@ impl FleetStart {
                 alarm_table: table,
                 sensing,
                 behavior_check: config.behavior_check.clone(),
+                after_charge: tokio::sync::watch::Sender::new(None),
             }),
             dock_marker,
             counters,

@@ -15,6 +15,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 use probe_robot::alarm::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
+use probe_robot::self_check::{CheckOccasion, SelfCheck};
 
 use crate::control_thread::{ControlCommand, ControlLink, DutySample, MotionSample};
 use crate::safety_thread::SafetyInputs;
@@ -57,6 +58,8 @@ pub struct AsyncHandle {
     pub alarms_rx: watch::Receiver<ActiveAlarms>,
     /// Watch what the robot is doing: run and fault axes and the task it holds.
     pub duty_rx: watch::Receiver<DutySample>,
+    /// Watch the start-up check: running, or as it finished.
+    pub self_check_rx: watch::Receiver<SelfCheck>,
     /// What the control loop counts for the lifetime counters, for a sampler to read.
     pub tally: Arc<crate::tally::Tally>,
 }
@@ -118,6 +121,13 @@ pub struct ControlSender {
 }
 
 impl ControlSender {
+    /// The name of the device watched at `place`, as a start-up check's
+    /// [`DeviceSet`](probe_robot::DeviceSet) names it by its place.
+    #[must_use]
+    pub fn device_name(&self, place: usize) -> Option<&str> {
+        self.safety.watched_name(place)
+    }
+
     /// Says how short of memory the host runs: the grade of its `HOST_MEMORY_*` alarm,
     /// or `None`. The safety loop raises it on its next cycle.
     pub fn set_host_memory(&self, grade: Option<probe_robot::AlarmGrade>) {
@@ -214,6 +224,7 @@ pub struct AsyncBridge {
     async_motion_tx: watch::Sender<MotionSample>,
     async_alarms_tx: watch::Sender<ActiveAlarms>,
     async_duty_tx: watch::Sender<DutySample>,
+    async_check_tx: watch::Sender<SelfCheck>,
 }
 
 /// Spawn the async bridge.
@@ -233,6 +244,7 @@ pub fn spawn(
     let (async_motion_tx, async_motion_rx) = watch::channel(MotionSample::REST);
     let (async_alarms_tx, async_alarms_rx) = watch::channel(ActiveAlarms::NONE);
     let (async_duty_tx, async_duty_rx) = watch::channel(DutySample::START);
+    let (async_check_tx, async_check_rx) = watch::channel(SelfCheck::new(CheckOccasion::Boot));
     let tally = Arc::clone(&link.tally);
 
     let bridge = AsyncBridge {
@@ -244,6 +256,7 @@ pub fn spawn(
         async_motion_tx,
         async_alarms_tx,
         async_duty_tx,
+        async_check_tx,
     };
 
     tokio::spawn(bridge_task(bridge, shutdown));
@@ -255,6 +268,7 @@ pub fn spawn(
         motion_rx: async_motion_rx,
         alarms_rx: async_alarms_rx,
         duty_rx: async_duty_rx,
+        self_check_rx: async_check_rx,
         tally,
     }
 }
@@ -301,6 +315,13 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
                     bridge.async_duty_tx.send_if_modified(|held| {
                         let changed = held != duty;
                         *held = *duty;
+                        changed
+                    });
+                }
+                if let Some(check) = bridge.link.self_check.latest() {
+                    bridge.async_check_tx.send_if_modified(|held| {
+                        let changed = held != check;
+                        *held = *check;
                         changed
                     });
                 }

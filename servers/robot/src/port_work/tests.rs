@@ -159,6 +159,9 @@ struct SimRobot {
     contactor_checked_ms: u64,
     /// When a check after a charge failed, in ms.
     contactor_failed_ms: Option<u64>,
+    /// The check after the charge as the work showed it, every cycle it showed one,
+    /// with the cycle's time.
+    shown_checks: Vec<(u64, probe_robot::SelfCheck)>,
     /// How long after a failed check its alarm shows where the fleet link reads
     /// alarms, in ms; `None` never.
     failure_shows_after: Option<u64>,
@@ -277,6 +280,7 @@ impl SimRobot {
             contactor_checks: Vec::new(),
             contactor_checked_ms: 0,
             contactor_failed_ms: None,
+            shown_checks: Vec::new(),
             failure_shows_after: Some(2 * CYCLE_MS),
             held: false,
             stops_charge: None,
@@ -419,6 +423,9 @@ impl SimRobot {
                 self.charge_opened_at = Some(now);
             }
             self.charge_closed = commands.charger.close;
+            if let Some(check) = work.after_charge_check(now) {
+                self.shown_checks.push((now, check));
+            }
             if let Some(found) = commands.contactor_check {
                 self.contactor_checks.push(found);
                 self.contactor_checked_ms = now;

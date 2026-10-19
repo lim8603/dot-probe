@@ -83,6 +83,7 @@ use probe_handshake::{
 use probe_math::angle::delta_theta;
 use probe_robot::alarm::PioRun;
 use probe_robot::runtime::RuntimeEvent;
+use probe_robot::self_check::{CheckItem, CheckOccasion, CheckStep, SelfCheck, StepState};
 use probe_robot::types::{Attitude, KinematicsModel, Leg, Pose, TransferSide, Waypoint};
 use probe_robot::{
     ActiveAlarms, AlarmCode, AlarmTable, LegTuning, PathFollower, RobotFaultState, RobotModeState,
@@ -616,6 +617,36 @@ impl PortWork {
             self.executor.stay_on_the_charger();
         }
         Some(found)
+    }
+
+    /// The check after a charge at `now_ms`, from the cycle the charge asked its
+    /// contactor open; `None` before that, and for a charge that never closed it or a
+    /// run that does not check. It runs against [`CONTACTOR_CHECK_MS`], and once that
+    /// has passed with the contactor not seen open, against the time the bank has to
+    /// be found silent in. It is over once it has found what it finds. See ADR-090.
+    #[must_use]
+    pub fn after_charge_check(&self, now_ms: u64) -> Option<SelfCheck> {
+        let check = self.contactor_check.filter(|check| check.closed)?;
+        let opened_at = check.opened_at?;
+        let item = CheckItem::ChargeContactorOpen;
+        let step = match check.found {
+            None => {
+                let limit = check.unseen_at.map_or(CONTACTOR_CHECK_MS, |at| {
+                    at.saturating_sub(opened_at) + CONTACTOR_SILENT_MS
+                });
+                CheckStep::new(item, StepState::Running)
+                    .timed(now_ms.saturating_sub(opened_at), limit)
+            }
+            Some(ContactorCheck::Passed) => CheckStep::new(item, StepState::Passed),
+            Some(ContactorCheck::Failed) => CheckStep::new(item, StepState::Failed)
+                .raised(probe_robot::alarm::codes::CONTACTOR_AUX_FEEDBACK_MISMATCH),
+            Some(ContactorCheck::Unconfirmed) => CheckStep::new(item, StepState::Unconfirmed)
+                .raised(probe_robot::alarm::codes::CONTACTOR_OPEN_UNCONFIRMED),
+        };
+        let mut out = SelfCheck::new(CheckOccasion::AfterCharge);
+        out.push(step);
+        out.finished = check.found.is_some();
+        Some(out)
     }
 
     /// Who stopped the charge before the charger ended it, if anyone did.
@@ -1684,6 +1715,9 @@ pub struct Robot<'a> {
     /// The robot checks its charge contactor after the charge. See
     /// [`PortWork::check_contactor_after_charge`].
     pub checks_contactor: bool,
+    /// Where the check after the charge is shown, every cycle from its start: the
+    /// last one stands there once the handshake is over, until the next one starts.
+    pub after_charge: Option<&'a watch::Sender<Option<SelfCheck>>>,
 }
 
 /// How a handshake ended.
@@ -1721,6 +1755,7 @@ impl<'a> Robot<'a> {
             alarms: None,
             stays: false,
             checks_contactor: false,
+            after_charge: None,
         }
     }
 }
@@ -1931,6 +1966,15 @@ fn apply_lift(robot: &Robot<'_>, command: ForkCommand, work: &mut PortWork) {
     }
 }
 
+/// Shows the check after the charge on `shown`, once it has started.
+fn show_check(shown: Option<&watch::Sender<Option<SelfCheck>>>, work: &PortWork, now_ms: u64) {
+    if let Some(shown) = shown
+        && let Some(check) = work.after_charge_check(now_ms)
+    {
+        shown.send_replace(Some(check));
+    }
+}
+
 /// Asks `charge`, if the robot has one, for what `command` says.
 fn apply_charger(charge: Option<&ChargeContactor>, command: ChargerCommand) {
     if let Some(charge) = charge {
@@ -1998,7 +2042,9 @@ pub async fn run(
             work.stop_charge(ChargeStop::Fleet);
         }
         drain_paths(&mut robot.events, &mut completed, &mut dropped);
-        let commands = work.cycle(&sense(&mut robot, now_ms(), &completed, &dropped));
+        let now = now_ms();
+        let commands = work.cycle(&sense(&mut robot, now, &completed, &dropped));
+        show_check(robot.after_charge, &work, now);
         apply_charger(robot.charge.as_ref(), commands.charger);
         if let Some(pio) = robot.pio.as_mut() {
             pio.command(commands.pio);

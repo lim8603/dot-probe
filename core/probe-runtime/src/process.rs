@@ -572,6 +572,9 @@ impl RobotProcess {
         let mut feed = self.field_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("a protective-stop device is already attached".into())
         })?;
+        if capabilities.contains(ProtectiveStopCapability::SELF_TEST) {
+            inputs.fit_self_test();
+        }
         Ok(move |scanner: &mut D| {
             feed.publish(probe_robot::ProtectiveFieldStatus::read(scanner));
             if let Some(set) = inputs.requested_field_set() {
@@ -2431,6 +2434,20 @@ mod tests {
             process.async_handle.duty_rx.borrow().run,
             probe_robot::RobotRunState::Initializing
         );
+        let answers = |process: &RobotProcess| {
+            let check = *process.async_handle.self_check_rx.borrow();
+            (
+                check.finished,
+                *check
+                    .step(probe_robot::CheckItem::DevicesAnswer)
+                    .expect("a watched device"),
+            )
+        };
+        let (finished, step) = answers(&process);
+        assert!(!finished);
+        assert_eq!(step.state, probe_robot::StepState::Running);
+        assert_eq!(step.waiting_for, probe_robot::DeviceSet::NONE.with(0));
+        assert_eq!(step.limit_ms, Some(600), "the BMS's time");
 
         assert!(alarms_until(&process, |a| a.contains(codes::DEVICE_NO_ANSWER_AT_BOOT)).await);
         assert!(
@@ -2438,6 +2455,11 @@ mod tests {
                 && d.fault == probe_robot::RobotFaultState::Fault)
             .await
         );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let (finished, step) = answers(&process);
+        assert!(finished, "start-up is over, failed");
+        assert_eq!(step.state, probe_robot::StepState::Failed);
+        assert_eq!(step.code, Some(codes::DEVICE_NO_ANSWER_AT_BOOT));
 
         silent.store(false, std::sync::atomic::Ordering::Relaxed);
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;

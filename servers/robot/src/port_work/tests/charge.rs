@@ -604,3 +604,102 @@ fn a_charger_that_never_answers_a_robot_docked_at_it_leaves_the_robot_there() {
     assert!(robot.halted_in_dock, "stopped in the dock for a person");
     assert!(robot.legs.is_empty());
 }
+
+/// The states the check after the charge went through as the work showed it, each
+/// once, in order.
+fn shown_states(robot: &SimRobot) -> Vec<probe_robot::StepState> {
+    let mut states: Vec<_> = robot
+        .shown_checks
+        .iter()
+        .map(|(_, check)| check.steps()[0].state)
+        .collect();
+    states.dedup();
+    states
+}
+
+/// The check after a charge shows from the cycle the charge asks its contactor open,
+/// runs against the check's time, and stands, finished, once it has found what it
+/// finds.
+#[test]
+fn the_check_after_a_charge_shows_from_the_opening_until_it_finds() {
+    use probe_robot::{CheckItem, CheckOccasion, StepState};
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Agrees {
+        after_ms: CONTACTOR_CHECK_MS / 2,
+    };
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_contactor_after_charge();
+    });
+    assert_eq!(run.result, Ok(()));
+    let (first_ms, first) = robot.shown_checks[0];
+    assert_eq!(Some(first_ms), robot.charge_opened_at, "from the opening");
+    assert_eq!(first.occasion, CheckOccasion::AfterCharge);
+    assert!(!first.finished);
+    let opening = first.steps()[0];
+    assert_eq!(opening.item, CheckItem::ChargeContactorOpen);
+    assert_eq!(
+        (opening.elapsed_ms, opening.limit_ms),
+        (Some(0), u32::try_from(CONTACTOR_CHECK_MS).ok())
+    );
+    assert_eq!(
+        shown_states(&robot),
+        [StepState::Running, StepState::Passed]
+    );
+    let (_, last) = robot.shown_checks.last().copied().unwrap();
+    assert!(last.finished);
+    assert_eq!(last.steps()[0].code, None);
+}
+
+/// A contactor not seen open runs on past the check's time while the bank may still
+/// be found silent, and fails with its alarm named; one whose contact says nothing
+/// is unconfirmed with its warning named.
+#[test]
+fn the_check_after_a_charge_names_the_alarm_it_ends_on() {
+    use probe_robot::StepState;
+    use probe_robot::alarm::codes;
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Disagrees;
+    charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_contactor_after_charge();
+    });
+    assert_eq!(
+        shown_states(&robot),
+        [StepState::Running, StepState::Failed]
+    );
+    let longest = robot
+        .shown_checks
+        .iter()
+        .filter_map(|(_, check)| check.steps()[0].limit_ms)
+        .max();
+    assert_eq!(
+        longest,
+        u32::try_from(CONTACTOR_CHECK_MS + super::super::CONTACTOR_SILENT_MS).ok(),
+        "waits for the bank to be found silent"
+    );
+    let (_, last) = robot.shown_checks.last().copied().unwrap();
+    assert_eq!(
+        last.steps()[0].code,
+        Some(codes::CONTACTOR_AUX_FEEDBACK_MISMATCH)
+    );
+    assert!(last.finished);
+
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Silent;
+    charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_contactor_after_charge();
+    });
+    let (_, last) = robot.shown_checks.last().copied().unwrap();
+    assert_eq!(last.steps()[0].state, StepState::Unconfirmed);
+    assert_eq!(
+        last.steps()[0].code,
+        Some(codes::CONTACTOR_OPEN_UNCONFIRMED)
+    );
+}
+
+/// A robot that does not check its contactor after a charge shows no check.
+#[test]
+fn a_charge_without_the_check_shows_none() {
+    let (mut robot, step, link) = at_charger();
+    charge(&mut robot, &step, &link, |_, _, _| {});
+    assert!(robot.shown_checks.is_empty());
+}
