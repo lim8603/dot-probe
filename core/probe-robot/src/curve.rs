@@ -117,13 +117,17 @@ impl LegCurve {
         }
         let (u0, u1) = nurbs.domain();
         let end_curvatures = (nurbs.at(u0).curvature, nurbs.at(u1).curvature);
-        let prepared = Prepared {
+        Self::checked(Prepared {
             nurbs,
             samples,
             bends,
             turned,
             end_curvatures,
-        };
+        })
+    }
+
+    /// `prepared`, when every number it keeps is finite.
+    fn checked(prepared: Prepared) -> Result<Self, LegCurveError> {
         if !prepared.is_finite() {
             return Err(LegCurveError::NotComputable);
         }
@@ -270,8 +274,9 @@ impl LegCurve {
 pub enum LegCurveError {
     /// The curve is not a valid one.
     Invalid(NurbsError),
-    /// The curve is valid, but its knots span a range too wide or too narrow for
-    /// its points, headings or curvatures to come out as finite numbers.
+    /// The curve is valid, but its points, headings or curvatures do not come out
+    /// as finite numbers. The kernel's own checks on the knots are meant to keep
+    /// this from happening; this is the robot's line behind them.
     NotComputable,
 }
 
