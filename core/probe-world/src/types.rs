@@ -154,6 +154,26 @@ impl Polygon {
         }
         first
     }
+
+    /// How far along the path through `points` it first lies in the polygon, in
+    /// metres from the first point; `None` when it never does. Each piece is read
+    /// as [`entry_along`](Self::entry_along) reads a segment, so a curved link's
+    /// polyline enters where its curve does.
+    #[must_use]
+    pub fn entry_along_path(&self, points: &[[f64; 2]]) -> Option<f64> {
+        let mut before = 0.0;
+        for w in points.windows(2) {
+            let length = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            if let Some(t) = self.entry_along(w[0], w[1]) {
+                return Some(t.mul_add(length, before));
+            }
+            before += length;
+        }
+        match points {
+            [only] if self.contains_point(only[0], only[1]) => Some(0.0),
+            _ => None,
+        }
+    }
 }
 
 /// Proper intersection test for two line segments (a1-a2) and (b1-b2).
@@ -244,6 +264,18 @@ mod tests {
         let poly = Polygon::new(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
         assert!(poly.contains_point(0.5, 0.5));
         assert!(!poly.contains_point(2.0, 2.0));
+    }
+
+    /// A path enters where its first piece to meet the polygon does, in metres
+    /// along the whole path: here two pieces of 5 m miss it and the third enters
+    /// 1 m in; a path that never meets it, never.
+    #[test]
+    fn a_path_enters_where_its_first_piece_does() {
+        let square = Polygon::new(vec![[4.0, 1.0], [6.0, 1.0], [6.0, 3.0], [4.0, 3.0]]);
+        let path = [[0.0, 0.0], [3.0, 0.0], [3.0, 2.0], [7.0, 2.0]];
+        assert!((square.entry_along_path(&path).unwrap() - 6.0).abs() < 1e-12);
+        assert_eq!(square.entry_along_path(&[[0.0, 0.0], [9.0, 0.0]]), None);
+        assert_eq!(square.entry_along_path(&[[5.0, 2.0]]), Some(0.0));
     }
 
     /// A segment through a square enters it where it crosses the near edge; one

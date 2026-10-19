@@ -167,18 +167,11 @@ impl KeepOut {
                 let mut links = Vec::new();
                 let mut entering = Vec::new();
                 for l in graph.links() {
-                    let (Some(from), Some(to)) = (graph.get_node(&l.from), graph.get_node(&l.to))
-                    else {
+                    // Along the link's shape: a curve bows off its chord (ADR-096 D6).
+                    let Some(shape) = graph.shape(&l.from, &l.to) else {
                         continue;
                     };
-                    let lies_in = zone
-                        .polygon
-                        .entry_along(
-                            [from.position.x, from.position.y],
-                            [to.position.x, to.position.y],
-                        )
-                        .is_some();
-                    if lies_in {
+                    if zone.polygon.entry_along_path(&shape.points).is_some() {
                         links.push(l.id.clone());
                         if !nodes.contains(&l.from) {
                             entering.push(l.id.clone());
@@ -784,50 +777,70 @@ impl WorldContext {
     /// only where zone edges meet at the point it crosses, so it enters them
     /// together.
     ///
-    /// The way is walked as the robot drives it, straight from where it stands
-    /// to the node it drives to next and on from node to node, and a zone counts
-    /// where that line first meets it. A zone a link runs through stands in the
+    /// The way is walked as the robot drives it, from where it stands to the node
+    /// it drives to next and on from node to node, each link along its shape (a
+    /// curve where it is one, ADR-096 D6), and a zone counts where that line
+    /// first meets it. A zone a link runs through stands in the
     /// way though neither end of the link is in it. Every zone the robot already
     /// stands in is left out: one of them is not ahead, and asking for it would
     /// hide the zone that is.
     fn next_hop_zones(&self, route: &[String], x: f64, y: f64, current: &[&str]) -> Vec<String> {
-        let points: Vec<[f64; 2]> = route
+        let nodes: Vec<&RouteNode> = route
             .iter()
             .filter_map(|id| self.graph.get_node(id))
-            .map(|n| [n.position.x, n.position.y])
             .collect();
+        let point = |n: &RouteNode| [n.position.x, n.position.y];
         let here = [x, y];
-        let nearest = points
+        let leg = |i: usize| {
+            let (from, to) = (nodes.get(i)?, nodes.get(i + 1)?);
+            self.graph.shape(&from.id, &to.id)
+        };
+        let nearest = nodes
             .iter()
             .enumerate()
-            .min_by(|(_, a), (_, b)| distance(a, &here).total_cmp(&distance(b, &here)))
+            .min_by(|(_, a), (_, b)| {
+                distance(&point(a), &here).total_cmp(&distance(&point(b), &here))
+            })
             .map_or(0, |(i, _)| i);
         // Past the nearest node toward the one after it, the robot drives to that
-        // one; short of it, to the nearest.
-        let next = match points.get(nearest + 1) {
-            Some(after) if heads_past(points[nearest], *after, here) => nearest + 1,
+        // one; short of it, to the nearest. The way leaves the node along the
+        // link's first piece.
+        let next = match leg(nearest) {
+            Some(shape) if heads_past(shape.points[0], shape.points[1], here) => nearest + 1,
             _ => nearest,
         };
+        let Some(target) = nodes.get(next) else {
+            return Vec::new();
+        };
 
-        let mut from = here;
-        for to in points.get(next..).unwrap_or_default() {
-            let entries: Vec<(f64, &Zone)> = self
-                .zones
-                .iter()
-                .filter(|z| !current.contains(&z.id.as_str()))
-                .filter_map(|z| z.polygon.entry_along(from, *to).map(|t| (t, z)))
-                .collect();
-            if let Some(first) = entries.iter().map(|(t, _)| *t).min_by(f64::total_cmp) {
-                let length = distance(&from, to);
-                return entries
-                    .iter()
-                    .filter(|(t, _)| (t - first) * length <= SAME_ENTRY_M)
-                    .map(|(_, zone)| zone.id.clone())
-                    .collect();
-            }
-            from = *to;
+        // From here along what is left of the link the robot is on, else
+        // straight to the node it drives to; then link after link.
+        let mut way = vec![here];
+        match next.checked_sub(1).and_then(leg) {
+            Some(shape) => way.extend(shape.ahead_of(x, y).into_iter().skip(1)),
+            None => way.push(point(target)),
         }
-        Vec::new()
+        for i in next..nodes.len().saturating_sub(1) {
+            match leg(i) {
+                Some(shape) => way.extend(shape.points.iter().skip(1)),
+                None => way.push(point(nodes[i + 1])),
+            }
+        }
+
+        let entries: Vec<(f64, &Zone)> = self
+            .zones
+            .iter()
+            .filter(|z| !current.contains(&z.id.as_str()))
+            .filter_map(|z| z.polygon.entry_along_path(&way).map(|m| (m, z)))
+            .collect();
+        let Some(first) = entries.iter().map(|(m, _)| *m).min_by(f64::total_cmp) else {
+            return Vec::new();
+        };
+        entries
+            .iter()
+            .filter(|(m, _)| m - first <= SAME_ENTRY_M)
+            .map(|(_, zone)| zone.id.clone())
+            .collect()
     }
 }
 
@@ -7767,12 +7780,28 @@ impl FleetCore {
         // above are the fleet-side truth either way, so an empty point list is the
         // honest answer rather than a panic. Reaching this with
         // `self.world == None` needs a planner that routed without one.
+        //
+        // Each link is laid out along its shape, so a curved one is followed as a
+        // polyline rather than cut across (ADR-096 D6).
         let points: Vec<[f64; 2]> = self.world.as_ref().map_or_else(Vec::new, |world| {
-            plan.waypoints
-                .iter()
-                .filter_map(|id| world.graph.get_node(id))
-                .map(|n| [n.position.x, n.position.y])
-                .collect()
+            let graph = &world.graph;
+            let mut points: Vec<[f64; 2]> = plan
+                .waypoints
+                .first()
+                .and_then(|id| graph.get_node(id))
+                .map(|n| vec![[n.position.x, n.position.y]])
+                .unwrap_or_default();
+            for pair in plan.waypoints.windows(2) {
+                match graph.shape(&pair[0], &pair[1]) {
+                    Some(shape) => points.extend(shape.points.iter().skip(1)),
+                    None => points.extend(
+                        graph
+                            .get_node(&pair[1])
+                            .map(|n| [n.position.x, n.position.y]),
+                    ),
+                }
+            }
+            points
         });
         spec.route.clone_from(&plan.waypoints);
         // A robot refuses a route without the layout it was planned on. See ADR-087.
@@ -11087,6 +11116,94 @@ mod tests {
             serde_json::json!(["A", "M", "B"]),
             "a zone switched off loses its rules"
         );
+    }
+
+    /// A (0, 0) → B (20, 0) along a curve that bows down to about y = −6 between
+    /// them, beside a straight way round through D (10, 15): the curve's chord
+    /// runs along y = 0, its curve does not. See ADR-096 D6.
+    fn core_with_a_bowed_link(zones: Vec<Zone>) -> FleetCore {
+        let bow = probe_world::nurbs::Nurbs {
+            degree: 3,
+            knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            control_points: [[0.0, 0.0], [6.0, -8.0], [14.0, -8.0], [20.0, 0.0]]
+                .iter()
+                .map(|&[x, y]| probe_world::nurbs::ControlPoint::new(x, y))
+                .collect(),
+        };
+        let nodes = vec![
+            node("A", 0.0, 0.0),
+            node("B", 20.0, 0.0),
+            node("D", 10.0, 15.0),
+        ];
+        let links = [
+            RouteLink {
+                trajectory: Some(bow),
+                ..link("AB", "A", "B")
+            },
+            link("AD", "A", "D"),
+            link("DB", "D", "B"),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones)
+    }
+
+    /// A square of `tag` from (8, y0) to (12, y1).
+    fn zone_band(id: &str, tag: ZoneTaxonomy, y0: f64, y1: f64) -> Zone {
+        Zone {
+            polygon: Polygon::new(vec![[8.0, y0], [12.0, y0], [12.0, y1], [8.0, y1]]),
+            tags: vec![tag],
+            ..square_zone(id, 0.0, 0.0)
+        }
+    }
+
+    /// A zone a curved link bows into is kept out of though the chord misses it,
+    /// and one the chord crosses but the curve passes by is not; the stub is
+    /// handed the route along the curve. See ADR-096 D6.
+    #[test]
+    fn a_curved_link_is_judged_and_driven_along_its_curve() {
+        let below = zone_band("Z", ZoneTaxonomy::Restricted, -7.0, -4.0);
+        assert_eq!(
+            dispatched_route(&mut core_with_a_bowed_link(vec![below]), "B"),
+            serde_json::json!(["A", "D", "B"]),
+            "the curve runs through the zone"
+        );
+        let on_chord = zone_band("Z", ZoneTaxonomy::Restricted, -1.0, 1.0);
+        let mut core = core_with_a_bowed_link(vec![on_chord]);
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let decision = core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        let spec = &decision.dispatches[0].spec;
+        assert_eq!(
+            spec.parameters["route"],
+            serde_json::json!(["A", "B"]),
+            "only the chord crosses it"
+        );
+        let points: Vec<[f64; 2]> =
+            serde_json::from_value(spec.parameters["route_points"].clone()).unwrap();
+        assert!(points.len() > 2, "{points:?}");
+        assert_eq!(points.first(), Some(&[0.0, 0.0]));
+        assert_eq!(points.last(), Some(&[20.0, 0.0]));
+        assert!(
+            points.iter().any(|p| p[1] < -5.0),
+            "the points follow the bow"
+        );
+    }
+
+    /// A robot on a curved link meets the zone its curve runs into, not one its
+    /// chord would cross.
+    #[test]
+    fn the_zone_ahead_is_found_along_a_curved_link() {
+        let below = zone_band("BELOW", ZoneTaxonomy::Restricted, -7.0, -4.0);
+        let on_chord = zone_band("CHORD", ZoneTaxonomy::Restricted, -1.0, 1.0);
+        let core = core_with_a_bowed_link(vec![below, on_chord]);
+        let world = core.world.as_ref().expect("a world");
+        let route = ["A".to_owned(), "B".to_owned()];
+        assert_eq!(world.next_hop_zones(&route, 2.0, -3.0, &[]), ["BELOW"]);
     }
 
     #[test]

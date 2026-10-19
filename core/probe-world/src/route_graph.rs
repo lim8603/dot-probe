@@ -1,10 +1,82 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
+use probe_math::nurbs::DEFAULT_POLYLINE_TOLERANCE_M;
+
 use crate::entity::{RouteLink, RouteNode, node_constraint};
 use crate::error::WorldError;
 use crate::layer::DEFAULT_NODE_ARRIVAL_RADIUS_M;
 use crate::types::Pose;
+
+/// A link's shape as routing reads it: the line a robot drives from the link's
+/// `from` node to its `to` node, and how long it is. See ADR-096.
+///
+/// A curved link is its curve's polyline, within
+/// [`DEFAULT_POLYLINE_TOLERANCE_M`]; a straight one is its two nodes. A curve the
+/// kernel refuses is taken straight: the save and the promotion gate refuse it
+/// before it reaches a fleet, so this only keeps a hand-made world routable.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkShape {
+    /// From the `from` node to the `to` node; two points at least.
+    pub points: Vec<[f64; 2]>,
+    /// Metres along the link: the curve's arc length, else the straight distance.
+    pub length: f64,
+}
+
+impl LinkShape {
+    fn of(link: &RouteLink, from: &Pose, to: &Pose) -> Self {
+        if let Some(curve) = link.trajectory.as_ref().filter(|c| c.validate().is_ok()) {
+            return Self {
+                points: curve
+                    .polyline(DEFAULT_POLYLINE_TOLERANCE_M)
+                    .iter()
+                    .map(|s| [s.x, s.y])
+                    .collect(),
+                length: curve.length(),
+            };
+        }
+        Self {
+            points: vec![[from.x, from.y], [to.x, to.y]],
+            length: from.distance_to(to),
+        }
+    }
+
+    /// Distance from `(x, y)` to the nearest point of the link, metres.
+    #[must_use]
+    pub fn distance_to(&self, x: f64, y: f64) -> f64 {
+        self.points
+            .windows(2)
+            .map(|w| probe_math::point_to_segment(x, y, w[0][0], w[0][1], w[1][0], w[1][1]))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// The rest of the link from where `(x, y)` lies along it: that nearest point,
+    /// then every point after it to the `to` node. What a robot on the link has
+    /// still to drive.
+    #[must_use]
+    pub fn ahead_of(&self, x: f64, y: f64) -> Vec<[f64; 2]> {
+        let mut best = (f64::INFINITY, 0, [x, y]);
+        for (i, w) in self.points.windows(2).enumerate() {
+            let (start, end) = (w[0], w[1]);
+            let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
+            let len2 = dx.mul_add(dx, dy * dy);
+            let along = if len2 == 0.0 {
+                0.0
+            } else {
+                ((x - start[0]).mul_add(dx, (y - start[1]) * dy) / len2).clamp(0.0, 1.0)
+            };
+            let at = [along.mul_add(dx, start[0]), along.mul_add(dy, start[1])];
+            let gap = (at[0] - x).hypot(at[1] - y);
+            if gap < best.0 {
+                best = (gap, i, at);
+            }
+        }
+        let (_, piece, at) = best;
+        std::iter::once(at)
+            .chain(self.points.iter().skip(piece + 1).copied())
+            .collect()
+    }
+}
 
 /// Route graph with A* pathfinding.
 #[derive(Debug, Clone, Default)]
@@ -17,6 +89,9 @@ pub struct RouteGraph {
     links: Vec<RouteLink>,
     /// Adjacency list: node ID → list of (neighbor, cost, link).
     adjacency: HashMap<String, Vec<Neighbor>>,
+    /// Each link's shape by its `(from, to)` nodes: one link per pair (ADR-096
+    /// D4), so a route given as node ids finds the line between two of them.
+    shapes: HashMap<(String, String), LinkShape>,
     /// What the straight-line distance to the goal is scaled by to estimate the
     /// cost left: the smallest cost per metre of any link, at most 1.
     ///
@@ -95,16 +170,29 @@ impl RouteGraph {
             nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
 
         let mut adjacency: HashMap<String, Vec<Neighbor>> = HashMap::new();
+        let mut shapes = HashMap::new();
         let mut heuristic_scale: f64 = 1.0;
         for link in links {
+            let ends = (node_map.get(&link.from), node_map.get(&link.to));
+            let shape = match ends {
+                (Some(a), Some(b)) => Some(LinkShape::of(link, &a.position, &b.position)),
+                _ => None,
+            };
+            // A link's own cost, else how far a robot drives along it.
             let cost = link
                 .cost
-                .unwrap_or_else(|| Self::euclidean_cost(&node_map, &link.from, &link.to));
-            if let (Some(a), Some(b)) = (node_map.get(&link.from), node_map.get(&link.to)) {
+                .unwrap_or_else(|| shape.as_ref().map_or(1.0, |s| s.length));
+            // The estimate is a straight distance, so it is scaled by cost per
+            // straight metre: a curve is no shorter than its chord, and the
+            // estimate stays under the cost left.
+            if let (Some(a), Some(b)) = ends {
                 let length = a.position.distance_to(&b.position);
                 if length > 0.0 {
                     heuristic_scale = heuristic_scale.min((cost / length).max(0.0));
                 }
+            }
+            if let Some(shape) = shape {
+                shapes.insert((link.from.clone(), link.to.clone()), shape);
             }
 
             // One link, one direction (ADR-072).
@@ -122,6 +210,7 @@ impl RouteGraph {
             nodes: node_map,
             links: links.to_vec(),
             adjacency,
+            shapes,
             heuristic_scale,
             node_arrival_radius: None,
         }
@@ -183,6 +272,12 @@ impl RouteGraph {
     #[must_use]
     pub fn links(&self) -> &[RouteLink] {
         &self.links
+    }
+
+    /// The shape of the link from `from` to `to`, if the graph has one.
+    #[must_use]
+    pub fn shape(&self, from: &str, to: &str) -> Option<&LinkShape> {
+        self.shapes.get(&(from.to_owned(), to.to_owned()))
     }
 
     /// Every node, in no particular order.
@@ -358,8 +453,7 @@ impl RouteGraph {
     }
 
     /// Distance from `(x, y)` to the route network: the nearest node or point on
-    /// a link (links are straight between their nodes). `None` only when the
-    /// graph has no nodes.
+    /// a link, along its shape. `None` only when the graph has no nodes.
     #[must_use]
     pub fn distance_to_network(&self, x: f64, y: f64) -> Option<f64> {
         let to_nodes = self
@@ -367,18 +461,12 @@ impl RouteGraph {
             .values()
             .map(|n| (n.position.x - x).hypot(n.position.y - y))
             .min_by(f64::total_cmp)?;
-        let to_links = self.links.iter().filter_map(|link| {
-            let start = &self.nodes.get(&link.from)?.position;
-            let end = &self.nodes.get(&link.to)?.position;
-            let (dx, dy) = (end.x - start.x, end.y - start.y);
-            let len2 = dx.mul_add(dx, dy * dy);
-            if len2 == 0.0 {
-                return None;
-            }
-            let along = ((x - start.x).mul_add(dx, (y - start.y) * dy) / len2).clamp(0.0, 1.0);
-            Some((along.mul_add(dx, start.x) - x).hypot(along.mul_add(dy, start.y) - y))
-        });
-        Some(to_links.fold(to_nodes, f64::min))
+        Some(
+            self.shapes
+                .values()
+                .map(|shape| shape.distance_to(x, y))
+                .fold(to_nodes, f64::min),
+        )
     }
 
     /// Straight-line distance to the goal, scaled by
@@ -388,13 +476,6 @@ impl RouteGraph {
         self.nodes.get(node_id).map_or(0.0, |n| {
             n.position.distance_to(goal_pos) * self.heuristic_scale
         })
-    }
-
-    fn euclidean_cost(nodes: &HashMap<String, RouteNode>, from: &str, to: &str) -> f64 {
-        match (nodes.get(from), nodes.get(to)) {
-            (Some(a), Some(b)) => a.position.distance_to(&b.position),
-            _ => 1.0,
-        }
     }
 
     fn reconstruct_path(
@@ -469,6 +550,86 @@ mod tests {
     /// Two-way travel is two links (ADR-072).
     fn two_way(id: &str, a: &str, b: &str) -> [RouteLink; 2] {
         [make_link(id, a, b), make_link(&format!("{id}~r"), b, a)]
+    }
+
+    /// A quarter turn left of radius 10 from A (0, 0) heading +x to B (10, 10):
+    /// 15.71 m along, 14.14 m across.
+    fn quarter_link(id: &str) -> RouteLink {
+        RouteLink {
+            trajectory: Some(
+                probe_math::nurbs::Nurbs::arc([0.0, 0.0], 0.0, [10.0, 10.0]).expect("an arc"),
+            ),
+            ..make_link(id, "A", "B")
+        }
+    }
+
+    /// A curved link costs what a robot drives along it, not its chord: here the
+    /// quarter turn (15.71 m) loses to a straight way round through C (14.51 m)
+    /// that its chord (14.14 m) would beat. See ADR-096 D6.
+    #[test]
+    fn a_curved_link_costs_its_length_along_the_curve() {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![
+                make_node("A", 0.0, 0.0),
+                make_node("B", 10.0, 10.0),
+                make_node("C", 5.0, 5.0 - 1.25_f64.sqrt() * 2.0),
+            ],
+            &[
+                quarter_link("AB"),
+                make_link("AC", "A", "C"),
+                make_link("CB", "C", "B"),
+            ],
+        );
+        let shape = graph.shape("A", "B").expect("a shape");
+        assert!((shape.length - 5.0 * std::f64::consts::PI).abs() < 1e-6);
+        assert!(shape.points.len() > 2);
+        let path = graph.shortest_path("A", "B").expect("a path");
+        assert_eq!(path.node_ids, ["A", "C", "B"], "cost {}", path.total_cost);
+        assert!(path.total_cost < shape.length);
+    }
+
+    /// The network's distance follows a curved link, not its chord; a curve the
+    /// kernel refuses is read straight.
+    #[test]
+    fn distance_to_network_follows_a_curved_link() {
+        let nodes = || vec![make_node("A", 0.0, 0.0), make_node("B", 10.0, 10.0)];
+        let graph = RouteGraph::from_nodes_and_links(nodes(), &[quarter_link("AB")]);
+        // The arc's middle, centre (0, 10): (7.07, 2.93). The chord's middle (5, 5)
+        // lies 2.93 m inside it.
+        let middle = [
+            10.0 * std::f64::consts::FRAC_1_SQRT_2,
+            10.0 - 10.0 * std::f64::consts::FRAC_1_SQRT_2,
+        ];
+        let d = |x, y| graph.distance_to_network(x, y).unwrap();
+        assert!(d(middle[0], middle[1]) < 0.005);
+        assert!((d(5.0, 5.0) - (10.0 - 50.0_f64.sqrt())).abs() < 0.005);
+
+        let mut broken = quarter_link("AB");
+        if let Some(curve) = broken.trajectory.as_mut() {
+            curve.degree = 9;
+        }
+        let graph = RouteGraph::from_nodes_and_links(nodes(), &[broken]);
+        assert_eq!(
+            graph.shape("A", "B").unwrap().points,
+            [[0.0, 0.0], [10.0, 10.0]]
+        );
+        assert!(graph.distance_to_network(5.0, 5.0).unwrap() < 1e-9);
+    }
+
+    /// The rest of a link from a point beside it: the foot of that point on the
+    /// link, then the points after it.
+    #[test]
+    fn a_shape_gives_what_is_left_of_it_ahead_of_a_point() {
+        let shape = LinkShape {
+            points: vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0]],
+            length: 8.0,
+        };
+        assert_eq!(
+            shape.ahead_of(1.0, -1.0),
+            [[1.0, 0.0], [4.0, 0.0], [4.0, 4.0]]
+        );
+        assert_eq!(shape.ahead_of(5.0, 2.0), [[4.0, 2.0], [4.0, 4.0]]);
+        assert!((shape.distance_to(2.0, 3.0) - 2.0).abs() < 1e-12);
     }
 
     #[test]
