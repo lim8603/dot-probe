@@ -284,20 +284,28 @@ fn a_gentle_bend_keeps_its_polyline_pieces() {
 
 /// A curve that stops at a knot and leaves it another way turns a corner there
 /// that no curvature shows, each side being straight: refused, not driven
-/// through at full speed.
+/// through at full speed. The kernel refuses a corner of any size it can tell
+/// from a curve bending on through its stop; below that, the robot's own check
+/// on the headings still does.
 #[test]
 fn a_curve_that_turns_where_it_stops_is_refused() {
-    let kink = Nurbs {
+    let kink = |last: [f64; 2]| Nurbs {
         degree: 2,
         knot_vector: vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
         control_points: vec![
             ControlPoint::new(0.0, 0.0),
             ControlPoint::new(1.0, 0.0),
             ControlPoint::new(1.0, 0.0),
-            ControlPoint::new(2.0, 1.0),
+            ControlPoint::new(last[0], last[1]),
         ],
     };
-    assert_eq!(kink.validate(), Ok(()));
-    assert!(kink.max_curvature_between(0.0, 1.0) < 1e-9);
-    assert_eq!(LegCurve::new(kink).err(), Some(LegCurveError::Kink));
+    assert_eq!(
+        LegCurve::new(kink([2.0, 1.0])).err(),
+        Some(LegCurveError::Invalid(NurbsError::Corner))
+    );
+    // A corner of 5 mrad, under what the kernel tells apart.
+    let slight = kink([2.0, 0.005]);
+    assert_eq!(slight.validate(), Ok(()));
+    assert!(slight.max_curvature_between(0.0, 1.0) < 1e-9);
+    assert_eq!(LegCurve::new(slight).err(), Some(LegCurveError::Kink));
 }

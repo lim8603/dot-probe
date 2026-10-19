@@ -836,3 +836,22 @@ fn no_sampled_bend_is_tighter_than_the_one_found() {
         );
     }
 }
+
+/// A curve whose derivative falls to zero at a knot that is not repeated stops
+/// there; turning a corner at that stop is refused, going straight on is not.
+#[test]
+fn a_corner_where_the_curve_stops_at_a_knot_is_refused() {
+    let quadratic = |last: [f64; 2]| Nurbs {
+        degree: 2,
+        knot_vector: vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+        control_points: [[0.0, 0.0], [1.0, 0.0], [1.0, 0.0], last]
+            .map(|[x, y]| ControlPoint::new(x, y))
+            .to_vec(),
+    };
+    // A quarter-way turn (45°) and one past a right angle (135°).
+    for last in [[2.0, 1.0], [0.0, 1.0]] {
+        let corner = quadratic(last);
+        assert_eq!(corner.validate(), Err(NurbsError::Corner), "{last:?}");
+    }
+    assert_eq!(quadratic([2.0, 0.0]).validate(), Ok(()));
+}

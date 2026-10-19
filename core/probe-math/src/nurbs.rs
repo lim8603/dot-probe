@@ -582,16 +582,18 @@ impl Nurbs {
             }
             first += run;
         }
-        if self.turns_back() {
+        if self.turns_where_it_stops() {
             return Err(NurbsError::Corner);
         }
         Ok(())
     }
 
-    /// Whether the curve turns back the way it came inside a knot span: its
-    /// derivative falls to zero there and points the other way after, a cusp no
-    /// knot marks. A curve that only slows to a stop and goes on keeps its
-    /// heading and is a link like any other.
+    /// Whether the curve turns a corner where it stops: its derivative falls to
+    /// zero and points another way after, a cusp when it turns back, a corner
+    /// when it turns less, whether inside a knot span or at a knot that is not
+    /// repeated (the derivative is continuous there, so it stops to turn). A
+    /// curve that only slows to a stop and goes on keeps its heading and is a
+    /// link like any other.
     ///
     /// Exact, not sampled, since a cusp can hide between any samples: on a span
     /// the derivative points along `N = A'·w − A·w'` (`A` the weighted point,
@@ -599,12 +601,13 @@ impl Nurbs {
     /// Bernstein control vectors all lie in one open half-plane, `N` cannot
     /// vanish; elsewhere the stretch is halved until only tiny stretches that
     /// may hold a zero are left. Across each, the heading just before is
-    /// compared with the heading just after.
+    /// compared with the heading just after; a stretch at the end of a span
+    /// reads the next span's heading after it.
     ///
     /// That comparison sees one turn, so a stretch must be too short to drive
     /// to hold two: a curve left with one it may move [`HODOGRAPH_STILL_M`] or
-    /// more along counts as turning back, as nothing tells it does not.
-    fn turns_back(&self) -> bool {
+    /// more along counts as turning, as nothing tells it does not.
+    fn turns_where_it_stops(&self) -> bool {
         let (u0, u1) = self.domain();
         // The weight never falls below the least control weight, so `N / w²`,
         // the derivative, is never longer than `N` over that weight squared.
@@ -650,7 +653,10 @@ impl Nurbs {
                         .1
                 };
                 let (d0, d1) = (heading(before), heading(after));
-                if d0[0].mul_add(d1[0], d0[1] * d1[1]) < 0.0 {
+                let turn = d0[0]
+                    .mul_add(d1[1], -(d0[1] * d1[0]))
+                    .atan2(d0[0].mul_add(d1[0], d0[1] * d1[1]));
+                if turn.abs() > STOP_TURN_RAD {
                     return true;
                 }
             }
@@ -1216,6 +1222,12 @@ const HODOGRAPH_FLOOR: f64 = 1e-9;
 /// read, as a part of the span: far enough past a zero that rounding does not
 /// decide the heading, near enough that no other turn comes between.
 const HODOGRAPH_REACH: f64 = 1e-4;
+
+/// Most a curve may turn across a stop and still go on, in radians. The
+/// headings either side are read [`HODOGRAPH_REACH`] of a span apart, where a
+/// curve that stops and keeps bending smoothly has turned well under this; a
+/// corner turns all of its angle in no length at all.
+const STOP_TURN_RAD: f64 = 1e-2;
 
 /// Metres of travel under which a stretch that may hold a zero of the
 /// derivative is one point: a turn back inside it is shorter than any robot
