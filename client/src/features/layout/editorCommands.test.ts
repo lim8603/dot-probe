@@ -10,9 +10,11 @@ import {
   renameCommand,
   revertCommand,
   shortId,
+  withFollowingCurves,
   type EditorCommand,
 } from './editorCommands';
-import { EMPTY_OVERLAY, type OverlayDocument, type OverlayNode } from './overlayTypes';
+import { curvePoints } from './linkCurves';
+import { EMPTY_OVERLAY, type OverlayDocument, type OverlayNode, type OverlayTrajectory } from './overlayTypes';
 
 const pose = (x: number, y: number, theta = 0) => ({ x, y, theta });
 const node = (id: string, x = 0, y = 0): OverlayNode => ({
@@ -245,5 +247,63 @@ describe('shortId', () => {
   it('shortId keeps the first 8 characters of a UUID and readable ids as is', () => {
     expect(shortId('0f8e0c52-1d2b-4c1a-9b7a-3a5c2d1e0f00')).toBe('0f8e0c52');
     expect(shortId('P-WH-N-1F')).toBe('P-WH-N-1F');
+  });
+});
+
+describe('withFollowingCurves: a curved link follows the nodes it joins', () => {
+  /** A quarter turn left of radius 2 from (0, 0) heading +x to (2, 2): centre (0, 2). */
+  const quarter: OverlayTrajectory = {
+    degree: 2,
+    knot_vector: [0, 0, 0, 1, 1, 1],
+    control_points: [
+      { x: 0, y: 0, weight: 1 },
+      { x: 2, y: 0, weight: Math.SQRT1_2 },
+      { x: 2, y: 2, weight: 1 },
+    ],
+  };
+  const doc = docWith({
+    nodes: [node('a', 0, 0), node('b', 2, 2), node('c', 5, 0)],
+    links: [
+      { id: 'curve', from: 'a', to: 'b', trajectory: quarter },
+      { id: 'straight', from: 'b', to: 'c' },
+    ],
+  });
+  const moveNode = (id: string, x: number, y: number): EditorCommand => {
+    const at = doc.nodes.find((n) => n.id === id)!.position;
+    return { kind: 'move', collection: 'nodes', id, before: at, after: pose(x, y, at.theta) };
+  };
+  const curveOf = (d: OverlayDocument) => d.links.find((l) => l.id === 'curve')!.trajectory!;
+
+  it('keeps the shape on its new ends, and undo puts both back', () => {
+    const command = withFollowingCurves(doc, moveNode('b', -2, 2));
+    const moved = applyCommand(doc, command);
+    const points = curvePoints(curveOf(moved))!;
+    expect(points[0]).toEqual([0, 0]);
+    expect(points.at(-1)).toEqual([-2, 2]);
+    // The chord turned a quarter left at the same length: the centre (0, 2) turns to (-2, 0), the
+    // radius stays 2.
+    for (const [x, y] of points) expect(Math.hypot(x + 2, y)).toBeCloseTo(2, 6);
+    expect(revertCommand(moved, command)).toEqual(doc);
+  });
+
+  it('moves the whole curve along when both its nodes move together', () => {
+    const command = withFollowingCurves(doc, {
+      kind: 'batch',
+      commands: [moveNode('a', 10, 0), moveNode('b', 12, 2)],
+    });
+    const control = curveOf(applyCommand(doc, command)).control_points;
+    expect(control.map((c) => [c.x, c.y])).toEqual([
+      [10, 0],
+      [12, 0],
+      [12, 2],
+    ]);
+    expect(control[1].weight).toBeCloseTo(Math.SQRT1_2, 12);
+  });
+
+  it('leaves straight links and commands that move no node as they are', () => {
+    const command = moveNode('c', 6, 0);
+    expect(withFollowingCurves(doc, command)).toBe(command);
+    const rename: EditorCommand = { kind: 'rename', collection: 'links', from: 'curve', to: 'arc' };
+    expect(withFollowingCurves(doc, rename)).toBe(rename);
   });
 });

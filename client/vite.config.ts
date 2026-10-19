@@ -21,6 +21,7 @@ export default defineConfig({
   // Playwright E2E (`npm run e2e`) against the real app. See ADR-032.
   test: {
     environment: 'node',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
+    setupFiles: ['scripts/vitestWasm.ts'],
   },
 });

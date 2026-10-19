@@ -329,6 +329,54 @@ impl Nurbs {
         }
     }
 
+    /// The same shape moved, turned and scaled as one so that it starts at
+    /// `start` and ends at `end`: what a link's curve does when a node it joins
+    /// moves. Its bends keep their angles and the curve stays clear of itself;
+    /// its radii scale with the distance between the ends. The end points come
+    /// out exactly as given.
+    ///
+    /// `None` when the curve's own ends, or the new ones, are the same point: no
+    /// turn or scale then takes the one onto the other.
+    #[must_use]
+    pub fn with_ends(&self, start: [f64; 2], end: [f64; 2]) -> Option<Self> {
+        let (a, b) = (self.start(), self.end());
+        let (ox, oy) = (b[0] - a[0], b[1] - a[1]);
+        let (nx, ny) = (end[0] - start[0], end[1] - start[1]);
+        let old2 = ox.mul_add(ox, oy * oy);
+        if old2 <= crate::SQUARED_LENGTH_EPSILON
+            || nx.hypot(ny) <= crate::LENGTH_EPSILON
+            || ox.hypot(oy) <= crate::LENGTH_EPSILON
+        {
+            return None;
+        }
+        // The turn and scale as one complex factor: new chord / old chord.
+        let re = nx.mul_add(ox, ny * oy) / old2;
+        let im = ny.mul_add(ox, -(nx * oy)) / old2;
+        let last = self.control_points.len().saturating_sub(1);
+        let control_points = self
+            .control_points
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let (px, py) = (c.x - a[0], c.y - a[1]);
+                let [x, y] = match i {
+                    0 => start,
+                    i if i == last => end,
+                    _ => [
+                        start[0] + re.mul_add(px, -(im * py)),
+                        start[1] + im.mul_add(px, re * py),
+                    ],
+                };
+                ControlPoint { x, y, ..*c }
+            })
+            .collect();
+        Some(Self {
+            degree: self.degree,
+            knot_vector: self.knot_vector.clone(),
+            control_points,
+        })
+    }
+
     /// Checks the curve is one a link may have.
     ///
     /// # Errors

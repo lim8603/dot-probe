@@ -17,6 +17,7 @@ import {
   affectsGeometry,
   applyCommand,
   revertCommand,
+  withFollowingCurves,
 } from './editorCommands';
 import { EMPTY_OVERLAY, type OverlayDocument } from './overlayTypes';
 
@@ -48,14 +49,17 @@ const INITIAL: HistoryState = {
 function reduce(state: HistoryState, action: HistoryAction): HistoryState {
   switch (action.type) {
     case 'run': {
-      const past = [...state.past, action.command];
+      // A node move takes the curved links on it along; the extended command is what is recorded,
+      // so undo and redo move both.
+      const command = withFollowingCurves(state.doc, action.command);
+      const past = [...state.past, command];
       return {
-        doc: applyCommand(state.doc, action.command),
+        doc: applyCommand(state.doc, command),
         past: past.length > HISTORY_LIMIT ? past.slice(past.length - HISTORY_LIMIT) : past,
         future: [],
         dirty: true,
         renderKey:
-          affectsGeometry(action.command) && !action.canvasAlreadyUpdated
+          affectsGeometry(command) && !action.canvasAlreadyUpdated
             ? state.renderKey + 1
             : state.renderKey,
       };

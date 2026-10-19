@@ -58,6 +58,7 @@ import {
   portsOnNode,
 } from './editorCommands';
 import { contactCommand, ownerCommand } from './dockMarks';
+import { curveFactsOf } from './linkCurves';
 import { ALIGN_HOWS, type AlignHow, alignNodesCommand } from './nodeAlignment';
 import {
   ZONE_TAXONOMY,
@@ -68,6 +69,7 @@ import {
   type OverlayNode,
   type OverlayPort,
   type OverlayPose,
+  type OverlayTrajectory,
   type OverlayZone,
   type ZoneTaxonomy,
   isUnitPort,
@@ -704,6 +706,38 @@ export function NodeCard({
 
 /* ───────────────────────── Link ───────────────────────── */
 
+/**
+ * What the kernel measures of a curved link (ADR-096), read-only: its length and tightest radius,
+ * or, for a curve the kernel cannot read, the rule it breaks (the save refuses it for the same).
+ */
+function CurveRows({ trajectory }: { trajectory: OverlayTrajectory }) {
+  const { t } = useTranslation('solution');
+  const facts = curveFactsOf(trajectory);
+  if (!facts.ok) {
+    return (
+      <Row label={t('layoutEditor.properties.curve')} testId="link-curve-invalid">
+        <Tooltip title={facts.reason}>
+          <Typography variant="body2" noWrap color="error" sx={{ minWidth: 0 }}>
+            {t('layoutEditor.properties.curveInvalid', { reason: facts.reason })}
+          </Typography>
+        </Tooltip>
+      </Row>
+    );
+  }
+  return (
+    <>
+      <Row label={t('layoutEditor.properties.curveLength')} testId="link-curve-length">
+        <CardValue>{`${facts.length.toFixed(2)} m`}</CardValue>
+      </Row>
+      <Row label={t('layoutEditor.properties.curveMinRadius')} testId="link-curve-radius">
+        <CardValue>
+          {facts.minRadius === null ? t('layoutEditor.properties.curveStraight') : `${facts.minRadius.toFixed(2)} m`}
+        </CardValue>
+      </Row>
+    </>
+  );
+}
+
 export function LinkCard({
   links,
   doc,
@@ -839,6 +873,7 @@ export function LinkCard({
     >
       {endRow('from')}
       {endRow('to')}
+      {single?.trajectory && <CurveRows trajectory={single.trajectory} />}
       <Row label={t('layoutEditor.properties.speedLimit')}>
         <NumberField
           key={`${links.map((l) => l.id).join('|')}-speed`}

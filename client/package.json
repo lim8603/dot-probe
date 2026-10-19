@@ -16,7 +16,8 @@
     "preview": "vite preview",
     "e2e": "playwright test",
     "e2e:seed": "playwright test --project=seed",
-    "gen:api:fleet": "openapi-typescript ../servers/fleet/openapi.json -o src/api/generatedFleet.ts"
+    "gen:api:fleet": "openapi-typescript ../servers/fleet/openapi.json -o src/api/generatedFleet.ts",
+    "gen:wasm": "node scripts/gen-wasm.ts"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

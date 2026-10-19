@@ -361,6 +361,37 @@ fn curvature_does_not_depend_on_the_knot_range() {
     }
 }
 
+/// A curve whose node moves keeps its shape: a quarter arc of radius 2 whose
+/// end node moves out to double the chord, turned a quarter, is a quarter arc
+/// of radius 4 that still leaves its start along the turned heading.
+#[test]
+fn a_curve_follows_its_ends_as_one_shape() {
+    let arc = Nurbs::arc([0.0, 0.0], 0.0, [2.0, 2.0]).expect("an arc");
+    let moved = arc.with_ends([1.0, 1.0], [-3.0, 5.0]).expect("ends apart");
+    assert_eq!(moved.validate(), Ok(()));
+    assert_eq!(moved.start(), [1.0, 1.0]);
+    assert_eq!(moved.end(), [-3.0, 5.0]);
+    assert_eq!(moved.knot_vector, arc.knot_vector);
+    for (a, b) in arc.control_points.iter().zip(&moved.control_points) {
+        assert_eq!(a.weight, b.weight);
+    }
+    // Turned a quarter left and doubled: centre (1, 1) + 2 x (0, 2) turned = (-3, 1).
+    for u in params(&moved, 40) {
+        assert!(
+            on_circle(moved.point(u), [-3.0, 1.0], 4.0) < 1e-9,
+            "u = {u}"
+        );
+    }
+    assert!((moved.start_heading() - FRAC_PI_2).abs() < TOL);
+    assert!((moved.min_radius() - 4.0).abs() < 1e-6);
+
+    let only_moved = arc.with_ends([5.0, 0.0], [7.0, 2.0]).expect("ends apart");
+    for (a, b) in arc.control_points.iter().zip(&only_moved.control_points) {
+        assert!((b.x - a.x - 5.0).abs() < TOL && (b.y - a.y).abs() < TOL);
+    }
+    assert_eq!(arc.with_ends([1.0, 1.0], [1.0, 1.0]), None);
+}
+
 #[test]
 fn the_wire_names_follow_the_trajectory_and_weight_defaults_to_one() {
     let wire = serde_json::json!({

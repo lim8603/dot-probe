@@ -939,6 +939,90 @@ test('layout editor - one edit card frame: id edit, link ends, multi-node align'
 });
 
 /**
+ * A curved link (ADR-096) through the kernel the console loads as wasm: drawn along its curve, so a
+ * click on the curve picks it where the straight chord lies far off; measured on its card; and
+ * following a node moved by its position fields, so the save that checks its ends takes it.
+ *
+ * A quarter turn of radius 200 m from A (200, 100) heading +x to B (400, 300), centre (200, 300):
+ * the curve's middle (341.4, 158.6) lies 58.6 m from the chord's (300, 200).
+ */
+test('layout editor - a curved link draws along its curve, shows its length and follows a moved node', async ({
+  page,
+  request,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, 'curve');
+  const overlayRes = await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
+    ...auth,
+    data: {
+      data: {
+        nodes: [
+          { id: 'A', position: { x: 200, y: 100, theta: 0 } },
+          { id: 'B', position: { x: 400, y: 300, theta: 0 } },
+        ],
+        links: [
+          {
+            id: 'arc',
+            from: 'A',
+            to: 'B',
+            trajectory: {
+              degree: 2,
+              knot_vector: [0, 0, 0, 1, 1, 1],
+              control_points: [
+                { x: 200, y: 100 },
+                { x: 400, y: 100, weight: Math.SQRT1_2 },
+                { x: 400, y: 300 },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  });
+  expect(overlayRes.ok(), `overlay seed (${overlayRes.status()})`).toBeTruthy();
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  await selectTool(page, '선택', '위 오버레이 편집');
+
+  // On the curve: the link is picked and its card measures the curve.
+  const middle = await worldToScreen(page, [200 + 200 * Math.SQRT1_2, 300 - 200 * Math.SQRT1_2]);
+  await expect
+    .poll(async () => {
+      await page.mouse.click(...middle);
+      return page.getByTestId('link-card').isVisible();
+    })
+    .toBe(true);
+  const linkCard = page.getByTestId('link-card');
+  await expect(linkCard.getByTestId('link-curve-length')).toContainText('314.16 m');
+  await expect(linkCard.getByTestId('link-curve-radius')).toContainText('200.00 m');
+
+  // Move B up 50 m through its position field; the curve follows and the save takes it.
+  const atB = await worldToScreen(page, [400, 300]);
+  await waitForNodeHitTestable(page, atB);
+  // Two clicks close together read as a double click, which selects nothing.
+  await page.waitForTimeout(400);
+  await page.mouse.click(...atB);
+  await expect(page.getByText('선택: 노드 "B"')).toBeVisible();
+  const posY = page.getByTestId('node-pos-y');
+  await expect(posY).toBeVisible();
+  await posY.fill('350000');
+  await posY.press('Enter');
+
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+  const saved = await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth);
+  const doc = (await saved.json()) as {
+    data: { links: { trajectory: { control_points: { x: number; y: number }[] } }[] };
+  };
+  const points = doc.data.links[0].trajectory.control_points;
+  expect([points[0].x, points[0].y]).toEqual([200, 100]);
+  expect([points[2].x, points[2].y]).toEqual([400, 350]);
+});
+
+/**
  * RBAC read-only: entering the editor with the two roles lacking `solution:write`
  * (Operator, Manager) allows viewing but locks the whole editing surface. Manager has the
  * operate tier (start/stop) but no definition writes, so the editor must lock it like

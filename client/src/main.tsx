@@ -5,9 +5,16 @@ import { createRoot } from 'react-dom/client'
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import './i18n' // Must run before App renders.
 import App from './App.tsx'
+import { loadCurveKernel } from './features/layout/linkCurves'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+// The curve kernel loads before the first render so no screen draws a curved link straight first. A
+// failed load is logged and the app renders anyway: curves then draw straight (`linkCurves`).
+loadCurveKernel()
+  .catch((error: unknown) => console.error('curve kernel did not load', error))
+  .finally(() =>
+    createRoot(document.getElementById('root')!).render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    ),
+  )

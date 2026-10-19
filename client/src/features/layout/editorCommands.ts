@@ -17,6 +17,7 @@ import type {
   OverlayZone,
   Vertex,
 } from './overlayTypes';
+import { curveOnEnds } from './linkCurves';
 import { isUnitPort } from './overlayTypes';
 
 export interface OverlayCollections {
@@ -151,6 +152,39 @@ export function revertCommand(doc: OverlayDocument, command: EditorCommand): Ove
     case 'batch':
       return [...command.commands].reverse().reduce(revertCommand, doc);
   }
+}
+
+function movesNodes(command: EditorCommand): boolean {
+  if (command.kind === 'batch') return command.commands.some(movesNodes);
+  return command.kind === 'move' && command.collection === 'nodes';
+}
+
+/**
+ * `command` with the curved links it moves an end of following, in the same batch so undo takes
+ * them back together. A curve keeps its shape, turned and scaled onto its new ends by the kernel
+ * (ADR-096): without this a node move would leave the curve off its node and the save would refuse
+ * the layout. Every node move goes through here, from the canvas, the card or an alignment. A curve
+ * that cannot follow (its new ends are one point) is left as it was, and the save says so.
+ */
+export function withFollowingCurves(doc: OverlayDocument, command: EditorCommand): EditorCommand {
+  if (!movesNodes(command)) return command;
+  const after = applyCommand(doc, command);
+  const was = new Map(doc.nodes.map((n) => [n.id, n.position]));
+  const now = new Map(after.nodes.map((n) => [n.id, n.position]));
+  const moved = (id: string) => {
+    const a = was.get(id);
+    const b = now.get(id);
+    return !!a && !!b && (a.x !== b.x || a.y !== b.y);
+  };
+  const follow = after.links.flatMap((link): EditorCommand[] => {
+    if (!link.trajectory || !(moved(link.from) || moved(link.to))) return [];
+    const from = now.get(link.from);
+    const to = now.get(link.to);
+    const trajectory = from && to ? curveOnEnds(link.trajectory, from, to) : null;
+    if (!trajectory) return [];
+    return [{ kind: 'edit', collection: 'links', id: link.id, before: { trajectory: link.trajectory }, after: { trajectory } }];
+  });
+  return follow.length === 0 ? command : { kind: 'batch', commands: [command, ...follow] };
 }
 
 /**

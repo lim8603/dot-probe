@@ -57,6 +57,7 @@ import type {
 } from './overlayTypes';
 import { type EditorSelection, type SelectionKind, selectionHas } from './editorSelection';
 import { portEnabled } from './overlayTypes';
+import { curvePoints } from './linkCurves';
 import { linkDrawing } from './linkGeometry';
 import { fs } from '../../theme/tokens';
 
@@ -1568,19 +1569,14 @@ export default function LayoutCanvas({
     // Link: line plus direction arrowhead near the arrival end. One link = one direction (ADR-072);
     // with a reverse partner both lines shift to the right of their direction (`linkDrawing`). The
     // shifted line is also the hit line: OL hit detection uses the style geometry, so the two of a
-    // pair are picked separately.
+    // pair are picked separately. A curved link's feature already holds the curve's points.
     layers.links.setStyle((feature, resolution) => {
       const link = docRef.current.links.find((l) => l.id === feature.get('featureId'));
       if (!link) return undefined;
       const selected = isSelected('link', link.id);
       const geometry = feature.getGeometry() as LineString;
       const paired = docRef.current.links.some((l) => l.from === link.to && l.to === link.from);
-      const drawing = linkDrawing(
-        geometry.getFirstCoordinate() as [number, number],
-        geometry.getLastCoordinate() as [number, number],
-        paired,
-        resolution,
-      );
+      const drawing = linkDrawing(geometry.getCoordinates() as [number, number][], paired, resolution);
       const line = new LineString(drawing.line);
 
       // A disabled link only blocks traffic; both end nodes stay (ADR-068). No arrowhead: direction
@@ -1848,7 +1844,9 @@ export default function LayoutCanvas({
   }, [renderKey, extent]);
 
   // Link lines derive from node positions, so they are redrawn on every document change. This effect
-  // is what makes a dragged node's lines follow while `renderKey` stays the same.
+  // is what makes a dragged node's lines follow while `renderKey` stays the same. A curved link is
+  // drawn along its curve as the kernel evaluates it (ADR-096); one the kernel cannot read is drawn
+  // straight, and its card says why.
   useEffect(() => {
     const sources = sourcesRef.current;
     if (!sources) return;
@@ -1859,7 +1857,8 @@ export default function LayoutCanvas({
         const from = nodeAt.get(link.from);
         const to = nodeAt.get(link.to);
         if (!from || !to) return [];
-        const feature = new Feature(new LineString([[from.x, from.y], [to.x, to.y]]));
+        const curve = link.trajectory ? curvePoints(link.trajectory) : null;
+        const feature = new Feature(new LineString(curve ?? [[from.x, from.y], [to.x, to.y]]));
         feature.setId(link.id);
         feature.set('featureKind', 'link');
         feature.set('featureId', link.id);
