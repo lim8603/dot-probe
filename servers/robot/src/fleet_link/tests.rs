@@ -93,6 +93,7 @@ fn frame(link: &Link, duty: DutySample, alarms: &ActiveAlarms) -> pb::RobotState
             alarms,
             load: Some(true),
             utc_offset_s: 9 * 3600,
+            self_check: None,
         },
         WALL_MS,
     )
@@ -437,6 +438,7 @@ fn the_state_frame_reports_the_local_offset_in_use_when_it_is_sent() {
                 alarms: &ActiveAlarms::default(),
                 load: None,
                 utc_offset_s,
+                self_check: None,
             },
             WALL_MS,
         )

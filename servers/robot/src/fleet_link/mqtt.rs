@@ -177,10 +177,6 @@ impl RobotFeed {
     /// What the robot checks of itself now: the check after the latest charge once
     /// one has started, the start-up check before that. Each stands, finished, until
     /// the next starts; a new process starts with its own start-up check. See ADR-090.
-    #[expect(
-        dead_code,
-        reason = "the state frame carries it once the fleet contract has the field"
-    )]
     fn self_check(&self) -> SelfCheck {
         self.port
             .as_ref()
@@ -200,12 +196,16 @@ impl RobotFeed {
 
     /// The state frame for what holds now, carrying `alarms`.
     fn frame(&self, link: &Link, alarms: &ActiveAlarms) -> pb::RobotState {
+        let check = super::self_check::reported(&self.self_check(), |place| {
+            self.control.device_name(place)
+        });
         let seen = Observed {
             pose: self.motion.borrow().pose,
             duty: *self.duty.borrow(),
             alarms,
             load: self.load(),
             utc_offset_s: crate::boot::local_offset().local_minus_utc(),
+            self_check: Some(&check),
         };
         link.state(&seen, wall_ms())
     }

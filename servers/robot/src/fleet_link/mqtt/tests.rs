@@ -772,3 +772,33 @@ fn a_danger_refuses_work_from_the_frame_that_reports_it() {
     );
     runtime.block_on(process.shutdown()).unwrap();
 }
+
+/// The state frame carries the start-up check: running while the robot starts up,
+/// over once it has.
+#[test]
+fn the_state_frame_carries_the_start_up_check_until_and_after_start_up() {
+    use probe_fleet_interface::self_check::CheckOccasion;
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let process = robot_starting(&runtime, robot_id, None, port, Keeps::default());
+    let fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    let checking = |finished: bool| {
+        move |state: &RobotStateUpdated| {
+            state
+                .self_check
+                .as_ref()
+                .is_some_and(|c| c.occasion == CheckOccasion::Boot && c.finished == finished)
+        }
+    };
+    await_state(&states, "with the check running", checking(false));
+
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    await_state(&states, "with the check over", checking(true));
+}

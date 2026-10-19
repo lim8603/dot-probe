@@ -44,6 +44,7 @@
 //! still stops the robot at once. See ADR-085.
 
 pub mod mqtt;
+mod self_check;
 
 use probe_device::PioMedium;
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure, TransferDirection};
@@ -58,7 +59,7 @@ use probe_fleet_interface::{
 };
 use probe_fleet_interface_conduit::{
     CONTRACT_VERSION, announce_to_pb, equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb,
-    pb, sync_from_pb,
+    pb, self_check_to_pb, sync_from_pb,
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
@@ -108,6 +109,8 @@ pub struct Observed<'a> {
     /// The local offset from UTC now, in s, as the operating system's time zone
     /// gives it: it moves with daylight saving and with the time zone set.
     pub utc_offset_s: i32,
+    /// What the robot checks of itself, devices and alarms named.
+    pub self_check: Option<&'a probe_fleet_interface::self_check::SelfCheck>,
 }
 
 /// What the robot is to do to itself on the fleet's word.
@@ -358,8 +361,7 @@ impl Link {
                     .as_ref()
                     .map_or_else(String::new, RobotSettings::hash),
             ),
-            // TODO: report the start-up and after-charge checks as they run.
-            self_check: None,
+            self_check: seen.self_check.map(self_check_to_pb),
         }
     }
 

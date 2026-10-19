@@ -23,6 +23,7 @@ use probe_fleet_interface::equipment::{
     TransferPhase,
 };
 use probe_fleet_interface::handover::{BundleNotice, LayoutRef, LayoutSlot};
+use probe_fleet_interface::self_check::{CheckItem, CheckOccasion, CheckStepState};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use probe_fleet_interface::{
     CANCELLED, FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot, RobotStateUpdated,
@@ -919,6 +920,23 @@ fn a_charge_the_fleet_keeps_on_the_charger_ends_with_the_robot_on_it() {
     assert!(charged.x > 0.3, "on the charger: {}", charged.x);
 }
 
+/// The check after the charge as `state` shows it: its one step's state and code.
+fn after_charge(state: &RobotStateUpdated) -> (CheckStepState, Option<String>) {
+    let check = state
+        .self_check
+        .as_ref()
+        .expect("a frame carries the check");
+    assert_eq!(
+        (check.occasion, check.finished),
+        (CheckOccasion::AfterCharge, true)
+    );
+    let [step] = check.steps.as_slice() else {
+        panic!("one step: {:?}", check.steps);
+    };
+    assert_eq!(step.item, CheckItem::ChargeContactorOpen);
+    (step.state, step.code.clone())
+}
+
 /// A robot that checks its charge contactor after a charge drives out once it reads
 /// open, and raises nothing for it.
 #[test]
@@ -927,6 +945,11 @@ fn a_robot_checking_its_charge_contactor_drives_out_once_it_reads_open() {
     let charge = linked.work("charge", charge_step());
     let charged = linked.done(charge);
     assert!(charged.x.abs() < 0.05, "drove out: {}", charged.x);
+    assert_eq!(
+        after_charge(&charged),
+        (CheckStepState::Passed, None),
+        "the frame shows the check"
+    );
     assert!(
         !charged
             .alarms
@@ -951,6 +974,13 @@ fn a_charge_contactor_whose_aux_contact_hangs_keeps_the_robot_on_the_charger() {
     let charge = linked.work("charge", charge_step());
     let ended = linked.done(charge);
     assert!(has(&ended), "up with the charge's end: {:?}", ended.alarms);
+    assert_eq!(
+        after_charge(&ended),
+        (
+            CheckStepState::Failed,
+            Some("CONTACTOR_AUX_FEEDBACK_MISMATCH".to_owned())
+        )
+    );
     assert!(ended.x > 0.3, "on the charger: {}", ended.x);
     std::thread::sleep(Duration::from_secs(2));
     let later = linked.await_state("a moment later", |_| true);
