@@ -37,6 +37,11 @@ const MAX_SPLIT_DEPTH: u32 = 16;
 /// midpoint happens to lie on the chord is not taken for a straight line.
 const MIN_SPLIT_DEPTH: u32 = 2;
 
+/// Smallest part of the parameter range two distinct knots may lie apart. A
+/// closer pair is a repeated knot in all but name, and the derivatives across
+/// the span between them run out of range.
+const MIN_KNOT_GAP: f64 = 1e-9;
+
 /// Five-point Gauss–Legendre nodes and weights on [-1, 1].
 const GAUSS: [(f64, f64); 5] = [
     (0.0, 0.568_888_888_888_888_9),
@@ -106,6 +111,9 @@ pub enum NurbsError {
     NotClamped,
     /// The curve's parameter range is empty.
     EmptyDomain,
+    /// The parameter range is too wide or too narrow to compute with, or two
+    /// distinct knots lie closer than [`MIN_KNOT_GAP`] of it.
+    KnotSpacing,
     /// An inner knot repeats more than `degree` times, which breaks the curve.
     KnotTooRepeated,
     /// The curve turns a corner inside: a robot stops to turn there, and a
@@ -131,6 +139,9 @@ impl fmt::Display for NurbsError {
                 "the knot vector is not clamped: the curve would not end on its end points",
             ),
             Self::EmptyDomain => f.write_str("the knot vector spans no range"),
+            Self::KnotSpacing => f.write_str(
+                "the knots span too wide or too narrow a range, or two lie too close to tell apart",
+            ),
             Self::KnotTooRepeated => {
                 f.write_str("an inner knot repeats more often than the degree")
             }
@@ -428,6 +439,14 @@ impl Nurbs {
         if inner.iter().any(|&k| k <= knots[p] || k >= knots[m - p]) {
             return Err(NurbsError::NotClamped);
         }
+        let range = knots[m - p] - knots[p];
+        if !range.is_normal()
+            || knots[p..=m - p]
+                .windows(2)
+                .any(|w| w[1] > w[0] && (w[1] - w[0]) / range < MIN_KNOT_GAP)
+        {
+            return Err(NurbsError::KnotSpacing);
+        }
         // Each run of equal inner knots, from its first index.
         let mut first = p + 1;
         while first < m - p {
@@ -443,7 +462,33 @@ impl Nurbs {
             }
             first += run;
         }
+        if self.turns_back() {
+            return Err(NurbsError::Corner);
+        }
         Ok(())
+    }
+
+    /// Whether the curve turns back the way it came inside a knot span. Where
+    /// its derivative falls to zero it either keeps its heading or reverses it,
+    /// a cusp no knot marks. The polyline closes in on such a point, so the
+    /// directions at neighbouring vertices are compared: a quarter turn or more
+    /// between two vertices within [`DEFAULT_POLYLINE_TOLERANCE_M`] of their
+    /// chord is a cusp, or a bend of under two centimetres' radius, which no
+    /// robot drives without stopping either. A vertex where the curve stands
+    /// still has no direction and is passed over.
+    fn turns_back(&self) -> bool {
+        let mut before: Option<[f64; 2]> = None;
+        for vertex in self.polyline(DEFAULT_POLYLINE_TOLERANCE_M) {
+            let d1 = self.unit_derivatives(vertex.u).1;
+            if d1[0].hypot(d1[1]) <= crate::LENGTH_EPSILON {
+                continue;
+            }
+            if before.is_some_and(|b| b[0].mul_add(d1[0], b[1] * d1[1]) <= 0.0) {
+                return true;
+            }
+            before = Some(d1);
+        }
+        false
     }
 
     /// Whether the curve keeps its heading through control point `at`, which it
@@ -533,6 +578,8 @@ impl Nurbs {
     /// The arc length from parameter `a` to `b` (`a ≤ b`), metres.
     #[must_use]
     pub fn length_between(&self, a: f64, b: f64) -> f64 {
+        let (u0, u1) = self.domain();
+        let range = u1 - u0;
         let mut total = 0.0;
         for (lo, hi) in self.spans() {
             let (lo, hi) = (lo.max(a), hi.min(b));
@@ -546,8 +593,8 @@ impl Nurbs {
                 let pb = lo + (hi - lo) * small(piece + 1) / 4.0;
                 let (mid, half) = (f64::midpoint(pa, pb), (pb - pa) / 2.0);
                 for (node, weight) in GAUSS {
-                    let d1 = self.derivatives(half.mul_add(node, mid)).1;
-                    total += weight * half * d1[0].hypot(d1[1]);
+                    let d1 = self.unit_derivatives(half.mul_add(node, mid)).1;
+                    total += weight * (half / range) * d1[0].hypot(d1[1]);
                 }
             }
         }
@@ -701,24 +748,12 @@ impl Nurbs {
             .filter(move |&(a, b)| b > a && a >= u0 && b <= u1)
     }
 
-    /// [`derivatives`](Self::derivatives) taken along the parameter rescaled to
-    /// run 0 to 1 over the domain, so their size is the shape's, metres, and not
-    /// that of whatever range the knots span: a threshold on them then means
-    /// the same for every curve.
+    /// The point, first and second derivatives at `u`, in world coordinates,
+    /// taken along the parameter rescaled to run 0 to 1 over the domain. Their
+    /// size is then the shape's, metres, and not that of whatever range the
+    /// knots span: a threshold on them means the same for every curve, and no
+    /// range overflows them on the way.
     fn unit_derivatives(&self, u: f64) -> ([f64; 2], [f64; 2], [f64; 2]) {
-        let (u0, u1) = self.domain();
-        let range = u1 - u0;
-        let (c, d1, d2) = self.derivatives(u);
-        let range2 = range * range;
-        (
-            c,
-            [d1[0] * range, d1[1] * range],
-            [d2[0] * range2, d2[1] * range2],
-        )
-    }
-
-    /// The point, first and second derivatives at `u`, in world coordinates.
-    fn derivatives(&self, u: f64) -> ([f64; 2], [f64; 2], [f64; 2]) {
         // The quotient rule on C = A / w, with A the weighted point.
         let [ax, ay, w] = self.homogeneous(0, u);
         let first = self.homogeneous(1, u);
@@ -735,10 +770,13 @@ impl Nurbs {
         (c, d1, d2)
     }
 
-    /// The `order`-th derivative (0 ..= 2) of the homogeneous curve at `u`.
+    /// The `order`-th derivative (0 ..= 2) of the homogeneous curve at `u`,
+    /// along the parameter rescaled to run 0 to 1 over the domain.
     ///
     /// Differentiates the control net instead of the basis: the derivative of a
     /// degree-`p` B-spline is a degree-`p − 1` B-spline on the inner knots.
+    /// Each span is measured as its part of the range, so the net keeps the
+    /// shape's size whatever range the knots span.
     fn homogeneous(&self, order: usize, u: f64) -> Homogeneous {
         let p = self.degree;
         let n = self.control_points.len().min(MAX_CONTROL_POINTS);
@@ -750,11 +788,13 @@ impl Nurbs {
             *slot = [c.x * c.weight, c.y * c.weight, c.weight];
         }
         let knots = &self.knot_vector;
+        let (u0, u1) = self.domain();
+        let range = u1 - u0;
         for step in 0..order {
             let degree = p - step;
             let count = n - step;
             for i in 0..count - 1 {
-                let span = knots[i + degree + 1 + step] - knots[i + 1 + step];
+                let span = (knots[i + degree + 1 + step] - knots[i + 1 + step]) / range;
                 net[i] = if span <= 0.0 {
                     ZERO
                 } else {
@@ -767,7 +807,6 @@ impl Nurbs {
                 };
             }
         }
-        let (u0, u1) = self.domain();
         de_boor(
             p - order,
             &knots[order..knots.len() - order],

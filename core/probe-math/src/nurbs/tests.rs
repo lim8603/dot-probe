@@ -240,6 +240,63 @@ fn validation_names_what_is_wrong() {
     assert_eq!(repeated.validate(), Err(NurbsError::KnotTooRepeated));
 }
 
+/// Knots that are each finite may still span a range `f64` cannot measure, or
+/// lie so close that the span between them is a repeated knot in all but name.
+#[test]
+fn knots_too_far_apart_or_too_close_are_refused() {
+    let good = Nurbs::blend([0.0, 0.0], 0.0, [10.0, 3.0], 0.0, 2.0, 2.0);
+    let with = |knots: Vec<f64>| {
+        Nurbs {
+            knot_vector: knots,
+            ..good.clone()
+        }
+        .validate()
+    };
+    let (lo, hi) = (-1e308, 1e308);
+    assert_eq!(
+        with(vec![lo, lo, lo, lo, 0.0, 1.0, hi, hi, hi, hi]),
+        Err(NurbsError::KnotSpacing),
+        "a range past f64"
+    );
+    assert_eq!(
+        with(good.knot_vector.iter().map(|k| k * 1e-310).collect()),
+        Err(NurbsError::KnotSpacing),
+        "a subnormal range"
+    );
+    assert_eq!(
+        with(vec![
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.5,
+            0.5 + 1e-12,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+        ]),
+        Err(NurbsError::KnotSpacing),
+        "two knots a trillionth apart"
+    );
+    assert_eq!(
+        with(vec![
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.5,
+            0.5 + 1e-6,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+        ]),
+        Ok(()),
+        "two knots a millionth apart"
+    );
+}
+
 /// An end knot repeated past `degree + 1` passes the first and last
 /// `degree + 1` knots' check, yet the curve then starts at another control
 /// point than the first.
@@ -338,11 +395,53 @@ fn a_corner_inside_a_link_is_refused() {
     assert_eq!(long_arc.validate(), Ok(()));
 }
 
-/// Curvature is the shape's, whatever range the knots happen to span.
+/// A curve can turn back on itself where its derivative falls to zero inside a
+/// knot span, with no knot to mark the place: x = 3t², y = t³ comes in along
+/// -x and leaves along +x at the origin. It does not cross itself, so only the
+/// direction check sees it. A curve that only slows to a stop there and goes
+/// on the same way, x = t³, is a straight link.
+#[test]
+fn a_cusp_inside_a_span_is_refused() {
+    let single_span = |points: [(f64, f64); 4]| Nurbs {
+        degree: 3,
+        knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        control_points: points
+            .iter()
+            .map(|&(x, y)| ControlPoint::new(x, y))
+            .collect(),
+    };
+    let cusp = single_span([(3.0, -1.0), (-1.0, 1.0), (-1.0, -1.0), (3.0, 1.0)]);
+    assert!(!cusp.crosses_itself(DEFAULT_POLYLINE_TOLERANCE_M));
+    assert_eq!(cusp.validate(), Err(NurbsError::Corner));
+    let moved = cusp
+        .with_ends([5.0, 5.0], [9.0, 2.0])
+        .expect("distinct ends");
+    assert_eq!(moved.validate(), Err(NurbsError::Corner));
+
+    let pauses = single_span([(-1.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (1.0, 0.0)]);
+    assert!(pauses.at(0.5).curvature.abs() < TOL);
+    assert_eq!(pauses.validate(), Ok(()));
+}
+
+/// Curvature and length are the shape's, whatever range the knots happen to
+/// span, out to ranges whose square overflows or underflows `f64`.
 #[test]
 fn curvature_does_not_depend_on_the_knot_range() {
     let original = Nurbs::arc([0.0, 0.0], 0.0, [2.0, 2.0]).expect("an arc");
-    for scale in [1e-6, 1e6, 1e16] {
+    for scale in [1e-200, 1e-6, 1e6, 1e16, 1e200] {
+        let mut line = Nurbs::line([0.0, 0.0], [1.0, 0.0]);
+        for knot in &mut line.knot_vector {
+            *knot *= scale;
+        }
+        assert_eq!(line.validate(), Ok(()));
+        let middle = line.at(0.5 * scale);
+        assert!(
+            middle.curvature.abs() < TOL,
+            "line x{scale}: {}",
+            middle.curvature
+        );
+        assert!((line.length() - 1.0).abs() < TOL, "line x{scale}");
+
         let mut scaled = original.clone();
         for knot in &mut scaled.knot_vector {
             *knot *= scale;
@@ -355,6 +454,10 @@ fn curvature_does_not_depend_on_the_knot_range() {
             here.curvature
         );
         assert!((scaled.min_radius() - 2.0).abs() < 1e-6, "x{scale}");
+        assert!(
+            (scaled.length() - original.length()).abs() < TOL,
+            "x{scale}"
+        );
         let near = scaled.project(1.5, 0.5);
         let want = original.project(1.5, 0.5);
         assert!((near.x - want.x).hypot(near.y - want.y) < 1e-9, "x{scale}");

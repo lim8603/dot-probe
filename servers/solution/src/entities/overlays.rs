@@ -1430,7 +1430,7 @@ mod tests {
         assert_eq!(serialized, ZONE_TAXONOMY);
     }
 
-    /// Two nodes 2 m apart along +x and a link between them with `trajectory`.
+    /// Nodes at the origin and at (2, 2) and a link between them with `trajectory`.
     fn curved(trajectory: &serde_json::Value) -> serde_json::Value {
         serde_json::json!({
             "nodes": [
@@ -1443,7 +1443,8 @@ mod tests {
 
     /// A curve the kernel draws between the link's nodes is saved; one that is
     /// malformed, ends off its node, starts elsewhere than its first control
-    /// point, turns a corner or crosses itself is refused. See ADR-096.
+    /// point, turns a corner, turns back on itself inside one knot span or
+    /// crosses itself is refused. See ADR-096.
     #[test]
     fn a_curved_link_is_saved_only_on_its_nodes() {
         use probe_world::nurbs::{ControlPoint, Nurbs};
@@ -1483,8 +1484,21 @@ mod tests {
             vec![0.0, 0.0, 0.5, 1.0, 1.0],
             [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)],
         );
+        let cusp = Nurbs {
+            degree: 3,
+            knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            control_points: vec![
+                ControlPoint::new(3.0, -1.0),
+                ControlPoint::new(-1.0, 1.0),
+                ControlPoint::new(-1.0, -1.0),
+                ControlPoint::new(3.0, 1.0),
+            ],
+        }
+        .with_ends([0.0, 0.0], [2.0, 2.0])
+        .expect("distinct ends");
         let refused = [
             ("ends off its node", wire(&off)),
+            ("turns back inside a span", wire(&cusp)),
             ("drawn backwards", wire(&arc.reversed())),
             ("crosses itself", wire(&looped)),
             ("starts elsewhere", wire(&starts_elsewhere)),
