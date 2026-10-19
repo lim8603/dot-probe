@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#321)** — S0 Done(ADR-096 Accepted) · S1a 핵 `751de1da` · S1b 계약 `90365336` · **S3 Done**(Pulse `96e1c745` · `afcb3798` · merge #321) · 다음 = 칸 22 계약(TASK-225 S2) 뒤 S1c-1 편집기 |
+| 상태 | **In Progress (#321)** — S0 Done(ADR-096 Accepted) · S1a 핵 `751de1da` · S1b 계약 `90365336` · **S3 Done**(Pulse `96e1c745` · `afcb3798` · merge #321) · **S1c-1 Done #322**(콘솔 wasm 경로 · 곡선 그리기 · 노드 따라 옮기기 · 링크 카드 길이 · 반경 — §4) · 다음 = S1c-2 도구 → S1c-3 제어점 → S2 |
 | 담당 | Forge + Lux + Sage · 로봇 추종 = Pulse |
 | Milestone | MS-005 · MS-007 |
 | Intent | INT-002 · INT-004 |
@@ -28,3 +28,12 @@
 | S2 | 게이트 기하를 호로 — `links_not_crossing` · `turning_radius_fits` · `two_way_link_wide` · `parallel_links_spaced` · `links_avoid_walls` | 메인 | 망가뜨림 시험 |
 | S3 | 로봇 추종 — 호 구간을 멈추지 않고 · 구동별(차동 · 조향 · 메카넘) · 이탈 감시의 기준선이 호 | Pulse | 추종기 시험 · 실기 전 시뮬 |
 | S4 | 드릴 — 호가 있는 시드에서 이동 시간 비교(직각 대 호) | 메인 + Pulse | 개발 스택 |
+
+## 4. S1c-1 구현 기록 (#322)
+
+- **커널** — `Nurbs::with_ends`(곡선을 새 끝점으로 옮기는 닮음 변환 = 회전 · 균일 배율 · 이동 · 끝점 정확 · 가중치 · 매듭 그대로 · 끝이 한 점이면 `None`).
+- **wasm** — `probe-world` `wasm` 기능에 `curvePolyline` · `curveFacts` · `curveWithEnds`(ADR-096 D5 「TS 로 다시 쓰지 않는다」). 생성물 = `client/src/wasm/probe-world/`(`npm run gen:wasm` = `wasm-pack` · 커밋 · 378 KB · gzip 149 KB) · **원본 해시 시험** = `client/scripts/wasmSource.test.ts`(`probe-world` · `probe-math` 의 `Cargo.toml` + `src/**/*.rs`, 시험 파일 제외 · CRLF → LF) · vitest 준비 파일이 같은 모듈을 디스크에서 올린다. 앱 = 첫 렌더 전에 로딩(실패하면 로그 · 곡선은 직선으로).
+- **편집기** — 곡선 링크 = 커널 다각선(5 mm)으로 그림 · 짝 링크 비켜 그리기 · 화살촉도 곡선을 따름(`linkDrawing` 이 점 목록) · 히트 = 그린 선. **노드 이동 = 편집 기록 `run` 한 곳에서 `withFollowingCurves`**(캔버스 끌기 · 카드 좌표 · 정렬 모두 · 같은 묶음이라 되돌리기 함께). 링크 카드 = 곡선 길이 · 최소 반경 · 읽을 수 없으면 그 규칙.
+- 검증 = vitest 474(새 5) · e2e 「a curved link draws along its curve…」(반경 200 m 사분원 · 곡선 위 클릭으로 고름 · 314.16 m / 200.00 m · 노드 좌표 입력 → 저장 통과 · 서버 곡선 끝 = 새 노드) · 편집기 · 관제 지도 e2e 56 통과 · 운영 빌드 wasm 자산.
+- 남은 것 = S1c-2 그리기 도구(모서리 둥글리기 · S자 · 자유) · S1c-3 제어점 끌기 · S2 관제 · 승격 검사.
+

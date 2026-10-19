@@ -83,7 +83,8 @@
   (#321 정정: 첫 판의 「wasm 빌드가 이미 있다」는 CI 가 빌드만 할 뿐 콘솔이 불러 쓴 적이 없다는 사실을 놓쳤다 — 콘솔에 wasm 을 들이는
   길은 새로 선다.) **방식 = 생성물 커밋**(Master 「승인」): `npm run gen:wasm` 이 `wasm-pack` 으로 빌드해 `client/src/wasm/` 에 두고
   커밋한다 · 커밋본 일치 시험이 낡은 생성물을 잡는다(선례 = `openapi.json` · `generated.ts`) — 콘솔을 빌드 · 배포하는 곳에 Rust
-  툴체인이 들지 않고, vitest 도 커밋된 파일을 읽는다.
+  툴체인이 들지 않고, vitest 도 커밋된 파일을 읽는다. **구현 #322(TASK-226 S1c-1)**: `probe-world` `wasm` 기능 · `curvePolyline` ·
+  `curveFacts` · `curveWithEnds` · 원본 해시 = `client/scripts/wasmSource.ts`(두 크레이트의 `Cargo.toml` + 시험 아닌 `.rs` · CRLF 정규화).
 
 ### D6. 관제 — 비용 · 망 거리 · 구역은 다각선으로
 - 링크 기본 비용 = 곡선 길이(지금 = 현 길이). A* 휴리스틱(직선 거리)은 그대로 하한이다.
