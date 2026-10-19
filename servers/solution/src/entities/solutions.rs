@@ -1847,7 +1847,8 @@ async fn layout_checks(
 ) -> ApiResult<LayoutVerdict> {
     // A saved overlay whose geometry still passes structural validation: rules
     // tightened after it was written must not let it go live.
-    let overlay_ok = overlay_data.is_some_and(|data| super::overlays::validate(data).is_ok());
+    let overlay_fault = overlay_data.and_then(|data| super::overlays::validate(data).err());
+    let overlay_ok = overlay_data.is_some() && overlay_fault.is_none();
     // The route graph actually connects. Structural validation only proves each
     // link points at a node that exists; a layout can pass it and still strand a
     // robot in a corner nothing routes back out of. Checked here rather than at save
@@ -1907,10 +1908,14 @@ async fn layout_checks(
             ),
             None,
         ),
+        // The save's own words name the item and the rule, a curve's included.
         Some(_) if !overlay_ok => (
             CheckResult::failed(
                 gate_catalog::BACKGROUND_ASSEMBLES,
-                "오버레이가 구조 검증을 통과하지 못했습니다 — 편집기에서 다시 저장해 확인하십시오",
+                format!(
+                    "오버레이가 구조 검증을 통과하지 못했습니다: {} — 편집기에서 고쳐 다시 저장하십시오",
+                    overlay_fault.map_or_else(String::new, |fault| fault.to_string())
+                ),
             ),
             None,
         ),

@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use probe_world::nurbs::{DEFAULT_POLYLINE_TOLERANCE_M, Nurbs};
 use probe_world::{LinkDrive, OrientationType, node_constraint};
 use serde_json::Value;
 
@@ -286,6 +287,27 @@ pub(crate) struct Link<'a> {
     /// [`dock_defect`]). The geometry checks excuse such a link, so a `dock`
     /// mark alone on a node robots drive through must not count.
     pub touches_dock: bool,
+    /// The link's curve (ADR-096); `None` = straight. A curve the kernel refuses
+    /// never gets here: the overlay fails structural validation first and the
+    /// checks that read links are skipped.
+    pub curve: Option<Nurbs>,
+}
+
+impl Link<'_> {
+    /// The link as a robot drives it, from `a` (its `from` node) to `b` (its `to`
+    /// node): the two nodes, or its curve's polyline.
+    pub fn points(&self, a: [f64; 2], b: [f64; 2]) -> Vec<[f64; 2]> {
+        self.curve.as_ref().map_or_else(
+            || vec![a, b],
+            |curve| {
+                curve
+                    .polyline(DEFAULT_POLYLINE_TOLERANCE_M)
+                    .iter()
+                    .map(|s| [s.x, s.y])
+                    .collect()
+            },
+        )
+    }
 }
 
 impl<'a> Layout<'a> {
@@ -317,28 +339,7 @@ impl<'a> Layout<'a> {
                 Some((id, pos))
             })
             .collect();
-        let links = items(obj, "links")
-            .iter()
-            .filter(|l| is_enabled(l))
-            .filter_map(|l| {
-                let from = l.get("from").and_then(Value::as_str)?;
-                let to = l.get("to").and_then(Value::as_str)?;
-                if !nodes.contains_key(from) || !nodes.contains_key(to) {
-                    return None;
-                }
-                Some(Link {
-                    id: l.get("id").and_then(Value::as_str).unwrap_or("?"),
-                    from,
-                    to,
-                    speed_limit: l.get("speed_limit").and_then(Value::as_f64),
-                    width: l.get("width").and_then(Value::as_f64),
-                    drive: l
-                        .get("drive")
-                        .and_then(|d| serde_json::from_value(d.clone()).ok()),
-                    touches_dock: false,
-                })
-            })
-            .collect();
+        let links = links_of(obj, &nodes);
         let ports = items(obj, "ports")
             .iter()
             .filter(|p| port_enabled(p))
@@ -391,6 +392,39 @@ impl<'a> Layout<'a> {
         }
         layout
     }
+}
+
+/// The enabled links between enabled nodes.
+fn links_of<'a>(
+    obj: &'a serde_json::Map<String, Value>,
+    nodes: &HashMap<&str, Option<[f64; 2]>>,
+) -> Vec<Link<'a>> {
+    items(obj, "links")
+        .iter()
+        .filter(|l| is_enabled(l))
+        .filter_map(|l| {
+            let from = l.get("from").and_then(Value::as_str)?;
+            let to = l.get("to").and_then(Value::as_str)?;
+            if !nodes.contains_key(from) || !nodes.contains_key(to) {
+                return None;
+            }
+            Some(Link {
+                id: l.get("id").and_then(Value::as_str).unwrap_or("?"),
+                from,
+                to,
+                speed_limit: l.get("speed_limit").and_then(Value::as_f64),
+                width: l.get("width").and_then(Value::as_f64),
+                drive: l
+                    .get("drive")
+                    .and_then(|d| serde_json::from_value(d.clone()).ok()),
+                touches_dock: false,
+                curve: l
+                    .get("trajectory")
+                    .and_then(|t| serde_json::from_value::<Nurbs>(t.clone()).ok())
+                    .filter(|c| c.validate().is_ok()),
+            })
+        })
+        .collect()
 }
 
 /// `key` as a slice; a missing or non-array member reads as empty.
@@ -672,28 +706,60 @@ fn link_speed_positive(layout: &Layout<'_>) -> CheckResult {
     }
 }
 
-/// Two links whose segments cross or overlap without a node at the meeting
-/// point: robots on them meet where nothing routes them. Reverse pairs
-/// (`a→b` · `b→a`) share both nodes and are one lane, not a crossing.
+/// Two links that cross or overlap without a node at the meeting point: robots
+/// on them meet where nothing routes them. Reverse pairs (`a→b` · `b→a`) share
+/// both nodes and are one lane, not a crossing.
+///
+/// A link is read as it is driven, a curve along its polyline (ADR-096 D7).
+/// Where two links share a node, the pieces that touch that node may meet there
+/// and only an overlap along them counts; every other piece must stay clear.
 fn links_not_crossing(layout: &Layout<'_>) -> CheckResult {
-    let segments: Vec<(&Link<'_>, [f64; 2], [f64; 2])> = layout
+    struct Drawn<'a> {
+        link: &'a Link<'a>,
+        points: Vec<[f64; 2]>,
+        bounds: [f64; 4],
+    }
+    let drawn: Vec<Drawn<'_>> = layout
         .links
         .iter()
-        .filter_map(|l| {
-            let a = (*layout.nodes.get(l.from)?)?;
-            let b = (*layout.nodes.get(l.to)?)?;
-            Some((l, a, b))
+        .filter_map(|link| {
+            let a = (*layout.nodes.get(link.from)?)?;
+            let b = (*layout.nodes.get(link.to)?)?;
+            let points = link.points(a, b);
+            let bounds = bounds_of(&points);
+            Some(Drawn {
+                link,
+                points,
+                bounds,
+            })
         })
         .collect();
     let mut crossings = Vec::new();
-    for (i, (l1, a1, a2)) in segments.iter().enumerate() {
-        for (l2, b1, b2) in &segments[i + 1..] {
-            let shared = usize::from(l1.from == l2.from || l1.from == l2.to)
-                + usize::from(l1.to == l2.from || l1.to == l2.to);
-            if shared == 2 {
+    for (i, first) in drawn.iter().enumerate() {
+        for second in &drawn[i + 1..] {
+            let (l1, p1, box1) = (first.link, &first.points, &first.bounds);
+            let (l2, p2, box2) = (second.link, &second.points, &second.bounds);
+            let shared = [l1.from, l1.to]
+                .into_iter()
+                .filter(|n| *n == l2.from || *n == l2.to)
+                .collect::<Vec<_>>();
+            if shared.len() == 2 || !boxes_touch(box1, box2) {
                 continue;
             }
-            if segments_meet(*a1, *a2, *b1, *b2, shared == 1) {
+            // The piece of a link that ends at the shared node: its first when the
+            // link leaves the node, its last when it arrives there.
+            let at_shared = |link: &Link<'_>, count: usize, piece: usize| {
+                shared.first().is_some_and(|node| {
+                    (*node == link.from && piece == 0) || (*node == link.to && piece + 2 == count)
+                })
+            };
+            let meets = p1.windows(2).enumerate().any(|(i1, a)| {
+                p2.windows(2).enumerate().any(|(i2, b)| {
+                    let share = at_shared(l1, p1.len(), i1) && at_shared(l2, p2.len(), i2);
+                    segments_meet(a[0], a[1], b[0], b[1], share)
+                })
+            });
+            if meets {
                 crossings.push(format!("{} × {}", l1.id, l2.id));
             }
         }
@@ -710,6 +776,31 @@ fn links_not_crossing(layout: &Layout<'_>) -> CheckResult {
             ),
         )
     }
+}
+
+/// The box `[min x, min y, max x, max y]` around `points`.
+fn bounds_of(points: &[[f64; 2]]) -> [f64; 4] {
+    points.iter().fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |b, p| {
+            [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ]
+        },
+    )
+}
+
+/// Whether two boxes overlap or touch: links whose boxes are apart cannot meet.
+fn boxes_touch(a: &[f64; 4], b: &[f64; 4]) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
 
 fn cross(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -898,6 +989,10 @@ fn dock_defect(layout: &Layout<'_>, contact: &str) -> Option<String> {
     let precise = |l: &Link<'_>| l.drive.is_some_and(|d| d.precise);
     if !precise(entry) || !precise(back) {
         return Some("진입 · 반대 링크가 정밀 주행이 아님".to_owned());
+    }
+    // Docking aligns and drives precisely along a straight line. See ADR-096 D7.
+    if entry.curve.is_some() || back.curve.is_some() {
+        return Some("진입 · 반대 링크가 곡선 — 도크는 직선 링크로만 드나듦".to_owned());
     }
     let (Some(e), Some(c)) = (
         layout.nodes.get(entry.from).copied().flatten(),
@@ -1220,6 +1315,63 @@ mod tests {
         })
     }
 
+    /// A quarter turn left of radius 10 from (0, 0) heading +x to (10, 10), as
+    /// a link's `trajectory`: it passes (7.07, 2.93), its chord (5, 5).
+    fn quarter() -> Value {
+        serde_json::to_value(
+            probe_world::nurbs::Nurbs::arc([0.0, 0.0], 0.0, [10.0, 10.0]).expect("an arc"),
+        )
+        .unwrap()
+    }
+
+    /// Links cross where their curves do, not their chords: the quarter turn
+    /// crosses a link its chord misses and misses one its chord crosses. A link
+    /// leaving the curve's start node along the curve's own heading meets it
+    /// only there.
+    #[test]
+    fn links_cross_where_their_curves_do() {
+        let crossing = |c: [f64; 2], d: [f64; 2], from_start: bool| {
+            let mut links = vec![
+                json!({ "id": "arc", "from": "a", "to": "b", "trajectory": quarter() }),
+                link("cd", "c", "d"),
+            ];
+            if from_start {
+                links.push(link("ae", "a", "e"));
+            }
+            let overlay = json!({
+                "nodes": [node("a", 0.0, 0.0), node("b", 10.0, 10.0), node("c", c[0], c[1]),
+                          node("d", d[0], d[1]), node("e", 5.0, 0.0)],
+                "links": links,
+            });
+            links_not_crossing(&Layout::read(overlay.as_object().unwrap()))
+        };
+        let across_the_bow = crossing([6.0, 0.5], [6.0, 4.0], false);
+        assert_eq!(
+            across_the_bow.status,
+            CheckStatus::Failed,
+            "{across_the_bow:?}"
+        );
+        assert!(
+            across_the_bow
+                .detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("arc × cd")
+        );
+        let across_the_chord = crossing([2.0, 6.0], [5.5, 2.5], false);
+        assert_eq!(
+            across_the_chord.status,
+            CheckStatus::Passed,
+            "{across_the_chord:?}"
+        );
+        let along_its_start = crossing([20.0, 0.0], [20.0, 5.0], true);
+        assert_eq!(
+            along_its_start.status,
+            CheckStatus::Passed,
+            "{along_its_start:?}"
+        );
+    }
+
     /// A named way to draw a dock wrong.
     type Spoil = (&'static str, fn(&mut Value));
 
@@ -1234,7 +1386,11 @@ mod tests {
     fn a_port_of_an_equipment_stands_in_a_dock() {
         assert_eq!(dock_check(&docked()).status, CheckStatus::Passed);
 
-        let spoiled: [Spoil; 10] = [
+        let spoiled: [Spoil; 11] = [
+            ("곡선", |o| {
+                let arc = probe_world::nurbs::Nurbs::arc([5.0, 0.0], 0.5, [7.0, 0.0]).unwrap();
+                o["links"][2]["trajectory"] = serde_json::to_value(arc).unwrap();
+            }),
             ("인식 거리", |o| {
                 o["nodes"][2]["arrival_radius"] = json!(2.5);
             }),

@@ -125,7 +125,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
         .filter_map(|link| {
             let a = (*layout.nodes.get(link.from)?)?;
             let b = (*layout.nodes.get(link.to)?)?;
-            Some(Seg { link, a, b })
+            Some(Seg::new(link, a, b))
         })
         .collect();
     vec![
@@ -140,7 +140,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
 /// A link drawn through a wall is a route nobody can drive. See ADR-020.
 ///
 /// A wall the link merely touches at a node is not crossed: the test is a proper
-/// crossing of the two segments. Unknown walls (background unreadable) record
+/// crossing of a wall and a piece of the link, a curve along its polyline. Unknown walls (background unreadable) record
 /// `skipped`; a background with no structure layer has no walls to cross and
 /// passes.
 fn links_avoid_walls(segments: &[Seg<'_>], walls: Option<&[[[f64; 2]; 2]]>) -> CheckResult {
@@ -155,7 +155,7 @@ fn links_avoid_walls(segments: &[Seg<'_>], walls: Option<&[[[f64; 2]; 2]]>) -> C
         .filter_map(|s| {
             let hits = walls
                 .iter()
-                .filter(|[w1, w2]| crosses(s.a, s.b, *w1, *w2))
+                .filter(|[w1, w2]| s.pieces().any(|(p, q)| crosses(p, q, *w1, *w2)))
                 .count();
             (hits > 0).then(|| format!("{} (벽 {hits}곳)", s.link.id))
         })
@@ -186,22 +186,54 @@ fn crosses(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     d1 * d2 < 0.0 && d3 * d4 < 0.0
 }
 
-/// A drawn link with both node positions known.
+/// A drawn link with both node positions known, read as a robot drives it: a
+/// curve along its polyline, its length along the curve and its headings at the
+/// ends. A straight link is one piece from node to node. See ADR-096 D7.
 struct Seg<'a> {
     link: &'a Link<'a>,
-    a: [f64; 2],
-    b: [f64; 2],
+    /// From the `from` node to the `to` node.
+    points: Vec<[f64; 2]>,
+    /// Metres along the link.
+    length: f64,
 }
 
-impl Seg<'_> {
-    fn len(&self) -> f64 {
-        (self.b[0] - self.a[0]).hypot(self.b[1] - self.a[1])
+impl<'a> Seg<'a> {
+    fn new(link: &'a Link<'a>, a: [f64; 2], b: [f64; 2]) -> Self {
+        let length = link.curve.as_ref().map_or_else(
+            || (b[0] - a[0]).hypot(b[1] - a[1]),
+            probe_world::nurbs::Nurbs::length,
+        );
+        Self {
+            points: link.points(a, b),
+            link,
+            length,
+        }
     }
 
-    /// Unit direction a → b; `None` for a zero-length link.
-    fn dir(&self) -> Option<[f64; 2]> {
-        let len = self.len();
-        (len > 1e-9).then(|| [(self.b[0] - self.a[0]) / len, (self.b[1] - self.a[1]) / len])
+    fn len(&self) -> f64 {
+        self.length
+    }
+
+    /// The pieces of the link in order, each from one point to the next.
+    fn pieces(&self) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
+        self.points.windows(2).map(|w| (w[0], w[1]))
+    }
+
+    /// Unit direction the link leaves its `from` node with; `None` for a link of
+    /// no length.
+    fn start_dir(&self) -> Option<[f64; 2]> {
+        match &self.link.curve {
+            Some(curve) => Some(unit_of(curve.start_heading())),
+            None => self.pieces().next().and_then(|(p, q)| dir_of(p, q)),
+        }
+    }
+
+    /// Unit direction the link arrives at its `to` node with.
+    fn end_dir(&self) -> Option<[f64; 2]> {
+        match &self.link.curve {
+            Some(curve) => Some(unit_of(curve.end_heading())),
+            None => self.pieces().last().and_then(|(p, q)| dir_of(p, q)),
+        }
     }
 
     fn shares_node(&self, other: &Self) -> bool {
@@ -210,6 +242,30 @@ impl Seg<'_> {
             || self.link.to == other.link.from
             || self.link.to == other.link.to
     }
+}
+
+/// Unit direction `p` → `q`; `None` when they are one point.
+fn dir_of(p: [f64; 2], q: [f64; 2]) -> Option<[f64; 2]> {
+    let len = (q[0] - p[0]).hypot(q[1] - p[1]);
+    (len > 1e-9).then(|| [(q[0] - p[0]) / len, (q[1] - p[1]) / len])
+}
+
+/// Distance from `p` to the nearest point of the piece `a`–`b`.
+fn distance_to_piece(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let ab = sub(b, a);
+    let len2 = dot(ab, ab);
+    let t = if len2 == 0.0 {
+        0.0
+    } else {
+        (dot(sub(p, a), ab) / len2).clamp(0.0, 1.0)
+    };
+    let foot = [t.mul_add(ab[0], a[0]), t.mul_add(ab[1], a[1])];
+    (p[0] - foot[0]).hypot(p[1] - foot[1])
+}
+
+fn unit_of(heading: f64) -> [f64; 2] {
+    let (s, c) = heading.sin_cos();
+    [c, s]
 }
 
 fn dot(u: [f64; 2], v: [f64; 2]) -> f64 {
@@ -282,6 +338,10 @@ fn link_fits_two_robots(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> Check
 
 /// Two lanes side by side closer than the widest robot cannot be used at the
 /// same time: passing robots would meet. Links sharing a node are not lanes.
+///
+/// Read piece by piece, so two curves bending side by side are lanes where they
+/// run alongside each other; the gap reported is the narrowest. Two straight
+/// links are one piece each.
 fn parallel_links_spaced(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
     let Some((width, model)) = widest_width(robots) else {
         return CheckResult::skipped(cat::PARALLEL_LINKS_SPACED, NO_DIMENSIONS);
@@ -289,27 +349,19 @@ fn parallel_links_spaced(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> Chec
     let sin_limit = PARALLEL_DEG.to_radians().sin();
     let mut tight = Vec::new();
     for (i, first) in segments.iter().enumerate() {
-        let Some(u) = first.dir() else { continue };
         for second in &segments[i + 1..] {
             if first.shares_node(second) {
                 continue;
             }
-            let Some(v) = second.dir() else { continue };
-            if cross(u, v).abs() > sin_limit {
-                continue;
-            }
-            // Where the second lane runs alongside the first.
-            let t1 = dot(sub(second.a, first.a), u);
-            let t2 = dot(sub(second.b, first.a), u);
-            let overlap = t1.max(t2).min(first.len()) - t1.min(t2).max(0.0);
-            if overlap <= 1e-6 {
-                continue;
-            }
-            let gap = f64::midpoint(
-                cross(u, sub(second.a, first.a)).abs(),
-                cross(u, sub(second.b, first.a)).abs(),
-            );
-            if gap < width {
+            let gap = first
+                .pieces()
+                .flat_map(|p| {
+                    second
+                        .pieces()
+                        .filter_map(move |q| alongside(p, q, sin_limit))
+                })
+                .min_by(f64::total_cmp);
+            if let Some(gap) = gap.filter(|gap| *gap < width) {
                 tight.push(format!(
                     "{} ∥ {} ({gap:.2} m)",
                     first.link.id, second.link.id
@@ -331,6 +383,27 @@ fn parallel_links_spaced(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> Chec
     }
 }
 
+/// How far apart two pieces run where the second runs alongside the first: both
+/// within [`PARALLEL_DEG`] of each other and overlapping along the first. `None`
+/// when they are not side by side.
+fn alongside(
+    (a1, a2): ([f64; 2], [f64; 2]),
+    (b1, b2): ([f64; 2], [f64; 2]),
+    sin_limit: f64,
+) -> Option<f64> {
+    let u = dir_of(a1, a2)?;
+    let v = dir_of(b1, b2)?;
+    if cross(u, v).abs() > sin_limit {
+        return None;
+    }
+    let len = (a2[0] - a1[0]).hypot(a2[1] - a1[1]);
+    let t1 = dot(sub(b1, a1), u);
+    let t2 = dot(sub(b2, a1), u);
+    let overlap = t1.max(t2).min(len) - t1.min(t2).max(0.0);
+    (overlap > 1e-6)
+        .then(|| f64::midpoint(cross(u, sub(b1, a1)).abs(), cross(u, sub(b2, a1)).abs()))
+}
+
 /// A reverse pair (`a→b` · `b→a`) is a two-way lane and needs room for two of
 /// the widest robot to pass. The way into and out of a dock is not a lane: one
 /// robot works the dock at a time. See ADR-094.
@@ -339,6 +412,9 @@ fn parallel_links_spaced(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> Chec
 /// link, else the corridor the background's walls leave around the link, since
 /// nobody should type a width the server can derive. With neither the pair is
 /// unknown, and unknown is `skipped`.
+///
+/// The two links of a pair are one lane, so they must be one shape driven
+/// either way: a pair whose shapes differ fails (ADR-096 D7).
 fn two_way_link_wide(
     segments: &[Seg<'_>],
     robots: &[RobotEnvelope],
@@ -350,14 +426,19 @@ fn two_way_link_wide(
     let need = 2.0 * width;
     let mut narrow = Vec::new();
     let mut unknown = Vec::new();
+    let mut unlike = Vec::new();
     for (i, first) in segments.iter().enumerate() {
         for second in &segments[i + 1..] {
-            if !(first.link.from == second.link.to && first.link.to == second.link.from)
-                || first.link.touches_dock
-            {
+            if !(first.link.from == second.link.to && first.link.to == second.link.from) {
                 continue;
             }
             let pair = format!("{} ⇄ {}", first.link.id, second.link.id);
+            if !same_shape(first, second) {
+                unlike.push(pair.clone());
+            }
+            if first.link.touches_dock {
+                continue;
+            }
             let lane = first
                 .link
                 .width
@@ -370,7 +451,16 @@ fn two_way_link_wide(
             }
         }
     }
-    if !narrow.is_empty() {
+    if !unlike.is_empty() {
+        CheckResult::failed(
+            cat::TWO_WAY_LINK_WIDE,
+            format!(
+                "두 방향의 모양이 다른 양방향 링크 {}쌍: {} — 한 차선은 한 모양이어야 합니다. 한쪽을 지우고 반대 방향으로 다시 그리세요",
+                unlike.len(),
+                summarise(&unlike)
+            ),
+        )
+    } else if !narrow.is_empty() {
         CheckResult::failed(
             cat::TWO_WAY_LINK_WIDE,
             format!(
@@ -393,21 +483,45 @@ fn two_way_link_wide(
     }
 }
 
-/// The corridor the walls leave around a link: nearest wall on the left plus
-/// nearest on the right, among walls that run alongside the link (their
-/// projection overlaps it). A wall that crosses the link's line is not a side
-/// wall and does not count. Either side missing = unknown.
+/// Whether two links are one shape driven either way: every point of each lies
+/// within twice the polyline tolerance of the other. A straight link and a curve
+/// drawn straight are one shape; how either is written does not matter.
+fn same_shape(first: &Seg<'_>, second: &Seg<'_>) -> bool {
+    const TOLERANCE_M: f64 = 2.0 * probe_world::nurbs::DEFAULT_POLYLINE_TOLERANCE_M;
+    let near = |points: &[[f64; 2]], other: &Seg<'_>| {
+        points.iter().all(|p| {
+            other
+                .pieces()
+                .map(|(a, b)| distance_to_piece(*p, a, b))
+                .fold(f64::INFINITY, f64::min)
+                <= TOLERANCE_M
+        })
+    };
+    near(&first.points, second) && near(&second.points, first)
+}
+
+/// The corridor the walls leave around a link: on each piece, nearest wall on
+/// the left plus nearest on the right, among walls that run alongside that piece
+/// (their projection overlaps it); the narrowest piece measured. A wall that
+/// crosses a piece's line is not a side wall there. A piece missing either side
+/// is not measured; no piece measured = unknown.
 fn corridor_width(seg: &Seg<'_>, walls: &[[[f64; 2]; 2]]) -> Option<f64> {
-    let u = seg.dir()?;
-    let len = seg.len();
+    seg.pieces()
+        .filter_map(|piece| piece_corridor(piece, walls))
+        .min_by(f64::total_cmp)
+}
+
+fn piece_corridor((a, b): ([f64; 2], [f64; 2]), walls: &[[[f64; 2]; 2]]) -> Option<f64> {
+    let u = dir_of(a, b)?;
+    let len = (b[0] - a[0]).hypot(b[1] - a[1]);
     let mut left: Option<f64> = None;
     let mut right: Option<f64> = None;
     for [w1, w2] in walls {
-        let (s1, s2) = (dot(sub(*w1, seg.a), u), dot(sub(*w2, seg.a), u));
+        let (s1, s2) = (dot(sub(*w1, a), u), dot(sub(*w2, a), u));
         if s1.max(s2) < 0.0 || s1.min(s2) > len {
             continue;
         }
-        let (d1, d2) = (cross(u, sub(*w1, seg.a)), cross(u, sub(*w2, seg.a)));
+        let (d1, d2) = (cross(u, sub(*w1, a)), cross(u, sub(*w2, a)));
         if d1 * d2 < 0.0 {
             continue;
         }
@@ -422,8 +536,11 @@ fn corridor_width(seg: &Seg<'_>, walls: &[[[f64; 2]; 2]]) -> Option<f64> {
 }
 
 /// A steering robot needs `R · tan(θ/2)` of straight run on both sides of a
-/// bend of angle θ, and a link shorter than that cannot host the turn. Drives
-/// that turn in place have nothing to check; an undeclared drive is unknown.
+/// bend of angle θ, and a link shorter than that cannot host the turn. The bend
+/// at a node is between the headings the links arrive and leave with, so a curve
+/// that joins its neighbours smoothly makes none; and a curved link bending
+/// tighter than `R` cannot be driven at all (ADR-096 D7). Drives that turn in
+/// place have nothing to check; an undeclared drive is unknown.
 ///
 /// A bend into or out of a dock is left out: the entry link sets the heading a
 /// robot docks with, and whether a model can drive it is judged by its
@@ -492,7 +609,7 @@ fn turning_radius_fits(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckR
                 {
                     continue;
                 }
-                let (Some(u), Some(v)) = (arrive.dir(), leave.dir()) else {
+                let (Some(u), Some(v)) = (arrive.end_dir(), leave.start_dir()) else {
                     continue;
                 };
                 let theta = dot(u, v).clamp(-1.0, 1.0).acos();
@@ -513,6 +630,7 @@ fn turning_radius_fits(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckR
             }
         }
     }
+    tight.extend(curves_tighter_than(segments, radius));
     if tight.is_empty() {
         CheckResult::passed(cat::TURNING_RADIUS_FITS)
     } else {
@@ -520,12 +638,24 @@ fn turning_radius_fits(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckR
         CheckResult::failed(
             cat::TURNING_RADIUS_FITS,
             format!(
-                "「{model}」 회전 반경 {radius:.2} m 가 돌지 못하는 꺾임 {}곳: {} — 꺾임 앞뒤 링크를 늘리거나 예외로 두세요",
+                "「{model}」 회전 반경 {radius:.2} m 가 돌지 못하는 꺾임 · 곡선 {}곳: {} — 꺾임 앞뒤 링크를 늘리거나 곡선을 펴거나 예외로 두세요",
                 tight.len(),
                 summarise(&tight)
             ),
         )
     }
+}
+
+/// The curved links, docks apart, that bend tighter than `radius` somewhere.
+fn curves_tighter_than(segments: &[Seg<'_>], radius: f64) -> Vec<String> {
+    segments
+        .iter()
+        .filter(|s| !s.link.touches_dock)
+        .filter_map(|s| {
+            let bend = s.link.curve.as_ref()?.min_radius();
+            (bend < radius).then(|| format!("{} 곡선 최소 반경 {bend:.2} m", s.link.id))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -568,6 +698,158 @@ mod tests {
             length_m: Some(length),
             width_m: Some(width),
         }
+    }
+
+    /// A quarter turn left of radius 10 from (0, 0) heading +x to (10, 10), as
+    /// a link's `trajectory`: 15.71 m along, 14.14 m across, passing (7.07, 2.93).
+    fn quarter() -> Value {
+        serde_json::to_value(
+            probe_world::nurbs::Nurbs::arc([0.0, 0.0], 0.0, [10.0, 10.0]).expect("an arc"),
+        )
+        .unwrap()
+    }
+
+    /// `z → a`, then `a → b` along [`quarter`] when `curved`, else straight.
+    fn bend(curved: bool, z: [f64; 2]) -> Value {
+        let mut ab = link("ab", "a", "b");
+        if curved {
+            ab["trajectory"] = quarter();
+        }
+        json!({
+            "nodes": [node("z", z[0], z[1]), node("a", 0.0, 0.0), node("b", 10.0, 10.0)],
+            "links": [link("za", "z", "a"), ab]
+        })
+    }
+
+    /// The geometry checks read a curved link as it is driven: its length along
+    /// the curve, its pieces against walls, its headings at its nodes and its
+    /// tightest bend. Each case is one the chord would judge the other way.
+    /// See ADR-096 D7.
+    #[test]
+    fn a_curved_link_is_judged_along_its_curve() {
+        let status = |overlay: &Value, robots: &[RobotEnvelope], walls, key| {
+            find(&run(overlay, robots, walls), key).status
+        };
+        // Circumradius 7.5 m: two need 15 m, more than the chord, less than the curve.
+        let big = [robot("big", 10.6, 10.6, Some("differential"), None)];
+        for (curved, want) in [(true, CheckStatus::Passed), (false, CheckStatus::Failed)] {
+            let mut overlay = bend(curved, [-20.0, 0.0]);
+            overlay["links"][0] = json!({ "id": "za", "from": "z", "to": "a" });
+            assert_eq!(
+                status(&overlay, &big, None, cat::LINK_FITS_TWO_ROBOTS),
+                want,
+                "curved {curved}"
+            );
+        }
+        // A wall the curve runs through and the chord passes by.
+        let wall: &[[[f64; 2]; 2]] = &[[[5.0, 2.5], [9.0, 2.5]]];
+        let small = [robot("small", 0.5, 0.5, Some("differential"), None)];
+        for (curved, want) in [(true, CheckStatus::Failed), (false, CheckStatus::Passed)] {
+            assert_eq!(
+                status(
+                    &bend(curved, [-20.0, 0.0]),
+                    &small,
+                    Some(wall),
+                    cat::LINKS_AVOID_WALLS
+                ),
+                want,
+                "curved {curved}"
+            );
+        }
+        // Arriving along +x at `a` and leaving along the curve's own +x: no bend,
+        // though the chord leaves at 45° and the 2 m link in could not host it.
+        let steer = |radius| [robot("steer", 0.5, 0.5, Some("steering"), Some(radius))];
+        for (curved, want) in [(true, CheckStatus::Passed), (false, CheckStatus::Failed)] {
+            assert_eq!(
+                status(
+                    &bend(curved, [-2.0, 0.0]),
+                    &steer(8.0),
+                    None,
+                    cat::TURNING_RADIUS_FITS
+                ),
+                want,
+                "curved {curved}"
+            );
+        }
+        // A curve bending tighter than the model turns.
+        let tight = run(&bend(true, [-20.0, 0.0]), &steer(12.0), None);
+        let tight = find(&tight, cat::TURNING_RADIUS_FITS);
+        assert_eq!(tight.status, CheckStatus::Failed);
+        assert!(
+            tight
+                .detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("ab 곡선 최소 반경 10.00 m"),
+            "{tight:?}"
+        );
+    }
+
+    /// Curved lanes are side by side where they run alongside each other: a
+    /// straight lane under the start of the quarter turn, where the curve still
+    /// runs nearly along it, is too close, though the chord is at 45° to it.
+    #[test]
+    fn a_curve_runs_alongside_a_lane_where_it_bends_along_it() {
+        let lane = |curved: bool| {
+            let mut overlay = bend(curved, [-20.0, 0.0]);
+            overlay["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .extend([node("p", 1.0, -0.6), node("q", 4.0, -0.6)]);
+            overlay["links"]
+                .as_array_mut()
+                .unwrap()
+                .push(link("pq", "p", "q"));
+            overlay
+        };
+        let wide = [robot("wide", 1.0, 1.0, Some("differential"), None)];
+        let curved = run(&lane(true), &wide, None);
+        let spaced = find(&curved, cat::PARALLEL_LINKS_SPACED);
+        assert_eq!(spaced.status, CheckStatus::Failed, "{spaced:?}");
+        assert!(spaced.detail.as_deref().unwrap_or("").contains("ab ∥ pq"));
+        assert_eq!(
+            find(&run(&lane(false), &wide, None), cat::PARALLEL_LINKS_SPACED).status,
+            CheckStatus::Passed
+        );
+    }
+
+    /// The two links of a two-way lane are one shape driven either way: the
+    /// curve and its reverse pass, a curve and a straight link back fail.
+    #[test]
+    fn a_two_way_lane_is_one_shape() {
+        let pair = |back: Option<Value>| {
+            let mut ba = json!({ "id": "ba", "from": "b", "to": "a", "width": 9.0 });
+            if let Some(back) = back {
+                ba["trajectory"] = back;
+            }
+            json!({
+                "nodes": [node("a", 0.0, 0.0), node("b", 10.0, 10.0)],
+                "links": [{ "id": "ab", "from": "a", "to": "b", "width": 9.0, "trajectory": quarter() }, ba]
+            })
+        };
+        let reversed = serde_json::to_value(
+            probe_world::nurbs::Nurbs::arc([0.0, 0.0], 0.0, [10.0, 10.0])
+                .unwrap()
+                .reversed(),
+        )
+        .unwrap();
+        let small = [robot("small", 0.5, 0.5, Some("differential"), None)];
+        let same = run(&pair(Some(reversed)), &small, None);
+        assert_eq!(
+            find(&same, cat::TWO_WAY_LINK_WIDE).status,
+            CheckStatus::Passed
+        );
+        let unlike = run(&pair(None), &small, None);
+        let unlike = find(&unlike, cat::TWO_WAY_LINK_WIDE);
+        assert_eq!(unlike.status, CheckStatus::Failed);
+        assert!(
+            unlike
+                .detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("모양이 다른"),
+            "{unlike:?}"
+        );
     }
 
     /// A 1 m square loop.
