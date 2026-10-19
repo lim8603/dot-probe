@@ -579,6 +579,36 @@ impl RaisedSince {
     }
 }
 
+/// The alarms a loop has standing as of its last cycle, for a reader on another
+/// thread that must not wait for them to come round through other loops. Reading
+/// leaves them in place. Wait-free on both sides, no allocation.
+///
+/// The words are stored one by one, so a load may take some words from one cycle
+/// and the rest from the next; an alarm standing in both cycles is read either way.
+#[derive(Debug, Default)]
+pub struct LatestAlarms {
+    words: [std::sync::atomic::AtomicU64; WORDS],
+}
+
+impl LatestAlarms {
+    /// Replaces the set with `alarms`.
+    pub fn store(&self, alarms: &ActiveAlarms) {
+        for (word, raised) in self.words.iter().zip(alarms.words) {
+            word.store(raised, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// The set last stored.
+    #[must_use]
+    pub fn load(&self) -> ActiveAlarms {
+        ActiveAlarms {
+            words: std::array::from_fn(|i| {
+                self.words[i].load(std::sync::atomic::Ordering::Acquire)
+            }),
+        }
+    }
+}
+
 impl fmt::Debug for ActiveAlarms {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_set().entries(self.iter()).finish()
@@ -934,6 +964,30 @@ mod tests {
         );
         assert!(taken.contains(codes::EQUIPMENT_PAUSED));
         assert!(since.take().is_empty(), "taken once");
+    }
+
+    /// The latest set stays to be read again until the next store replaces it.
+    #[test]
+    fn the_latest_alarms_are_read_as_last_stored() {
+        let latest = LatestAlarms::default();
+        assert!(latest.load().is_empty());
+        let mut standing = ActiveAlarms::NONE;
+        standing.raise(codes::PIO_TIMEOUT_RECEIVE_03);
+        standing.raise(codes::SAFETY_SELF_TEST_NO_RESULT);
+        assert_ne!(
+            codes::PIO_TIMEOUT_RECEIVE_03.index() / 64,
+            codes::SAFETY_SELF_TEST_NO_RESULT.index() / 64,
+            "two words"
+        );
+        latest.store(&standing);
+        assert_eq!(latest.load(), standing);
+        assert_eq!(latest.load(), standing, "not taken by a read");
+        let mut fewer = ActiveAlarms::NONE;
+        fewer.raise(codes::SAFETY_SELF_TEST_NO_RESULT);
+        latest.store(&fewer);
+        assert_eq!(latest.load(), fewer, "replaced, not joined");
+        latest.store(&ActiveAlarms::NONE);
+        assert!(latest.load().is_empty());
     }
 
     #[test]

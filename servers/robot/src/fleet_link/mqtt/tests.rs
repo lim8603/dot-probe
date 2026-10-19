@@ -773,6 +773,75 @@ fn a_danger_refuses_work_from_the_frame_that_reports_it() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// A Danger the safety loop holds is in every frame, though the standing alarms
+/// reach the link through the control loop and the bridge only cycles later and
+/// the frame before took the raised ones already. Two frames in a row with no
+/// safety cycle between would otherwise carry it once: the second would tell the
+/// fleet it was down, and a dispatch judged on it would be taken.
+#[test]
+fn every_frame_carries_a_danger_the_safety_loop_holds() {
+    use probe_robot::alarm::{ActiveAlarms, codes};
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let process = {
+        let _inside = runtime.enter();
+        let mut config =
+            RobotProcessConfig::new(RobotRuntimeConfig::new(Uuid::new_v4(), Capabilities::new()));
+        // The bridge passes nothing on after its first poll, at start.
+        config.async_bridge.poll_interval_ms = 60_000;
+        RobotProcess::spawn(
+            config,
+            Box::new(StubLocalization::new(probe_robot::types::Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        )
+    };
+    let handle = &process.async_handle;
+    let feed = RobotFeed {
+        motion: handle.motion_rx.clone(),
+        duty: handle.duty_rx.clone(),
+        alarms: handle.alarms_rx.clone(),
+        self_check: handle.self_check_rx.clone(),
+        events: handle.subscribe_events(),
+        control: handle.sender(),
+        transfer: None,
+        senses_load: false,
+        port: None,
+        dock_marker: None,
+        counters: None,
+    };
+    let code = codes::HOST_MEMORY_DANGER;
+    // The bridge's task has run its first poll by then.
+    std::thread::sleep(Duration::from_millis(500));
+
+    handle
+        .sender()
+        .set_host_memory(Some(probe_robot::AlarmGrade::Danger));
+    // A frame going out with nothing left over from the one before.
+    let frame = || {
+        let mut unsent = ActiveAlarms::NONE;
+        feed.reported_alarms(&mut unsent)
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !frame().contains(code) {
+        assert!(
+            Instant::now() <= deadline,
+            "the safety loop never raised it"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for next in 0..3 {
+        // No safety cycle since the frame before: what it raised meanwhile is taken.
+        let _ = handle.sender().take_raised_since();
+        assert!(frame().contains(code), "frame {next}");
+    }
+    assert!(
+        !handle.alarms_rx.borrow().contains(code),
+        "the bridge has not passed it on"
+    );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 /// The state frame carries the start-up check: running while the robot starts up,
 /// over once it has.
 #[test]

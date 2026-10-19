@@ -928,7 +928,8 @@ fn tally_tick(
 /// Publishes the runtime's latest motion, alarms and duty. The alarms also go to
 /// `safety`'s raised-since set: the latest-value channel keeps only the last, and an
 /// alarm the control loop raised for one tick, such as a pose dropping in quality,
-/// is still reported to the fleet once.
+/// is still reported to the fleet once. They stand there as the control loop's
+/// too, which the fleet link reads ahead of the bridge.
 fn publish_state(
     ends: &mut LoopEnds,
     runtime: &RobotRuntime,
