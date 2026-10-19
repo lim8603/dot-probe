@@ -18,6 +18,25 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// back near itself must not draw it onto its later part.
 const BACKTRACK_M: f64 = 0.25;
 
+/// The most a bend of the table may turn as its tightest curvature reads it,
+/// curvature times length, radians. A robot crosses a bend no faster than its
+/// turn rate over that curvature allows, so it spends at most this over the
+/// turn rate on one: a narrow peak is held to the stretch it sits on instead
+/// of slowing the robot to a crawl over a whole polyline piece.
+const BEND_TURN_RAD: f64 = 0.5;
+
+/// How many times a polyline piece may be halved to bring its bends within
+/// [`BEND_TURN_RAD`]. A finite peak is narrowed well within this; a curve that
+/// still is not is refused rather than crawled along.
+const BEND_SPLIT_DEPTH: u32 = 48;
+
+/// What the heading may turn over a stretch beyond its curvature times its
+/// length, radians: the rounding of two headings read apart.
+const HEADING_SLACK_RAD: f64 = 1e-6;
+
+/// The share the kernel's tightest curvature may fall short of the true one.
+const CURVATURE_SLACK: f64 = 1e-2;
+
 /// A link's curve with what following it needs, shared and never changed once
 /// built. Serialised as its NURBS alone; read back, the rest is built again.
 #[derive(Clone)]
@@ -29,10 +48,10 @@ struct Prepared {
     /// The polyline, from the start to the end, within
     /// [`DEFAULT_POLYLINE_TOLERANCE_M`] of the curve.
     samples: Vec<Sample>,
-    /// The tightest unsigned curvature of each piece, 1/m: of its two ends and its
-    /// middle, so a bend between two vertices is not missed. One fewer than the
-    /// samples.
-    bends: Vec<f64>,
+    /// The curve from start to end in stretches, each with its tightest
+    /// curvature: the polyline's pieces, halved where a peak would otherwise
+    /// slow a whole piece.
+    bends: Vec<Bend>,
     /// How far the heading has turned from the start at each sample, radians,
     /// counter-clockwise positive and not wrapped.
     turned: Vec<f64>,
@@ -46,11 +65,92 @@ impl Prepared {
         self.samples
             .iter()
             .all(|p| [p.u, p.x, p.y, p.s].iter().all(|v| v.is_finite()))
-            && self.bends.iter().all(|k| k.is_finite())
+            && self
+                .bends
+                .iter()
+                .all(|b| [b.from, b.to, b.k].iter().all(|v| v.is_finite()))
             && self.turned.iter().all(|t| t.is_finite())
             && self.end_curvatures.0.is_finite()
             && self.end_curvatures.1.is_finite()
     }
+}
+
+/// A stretch of the curve and its tightest unsigned curvature.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bend {
+    /// Arc length where the stretch starts and ends, metres.
+    from: f64,
+    to: f64,
+    /// 1/m.
+    k: f64,
+}
+
+/// The bends of `nurbs` along its polyline `samples`.
+///
+/// Each piece's tightest curvature is the kernel's true one, not a sample's: a
+/// bend where the curve nearly stops peaks over a stretch far narrower than a
+/// piece. A piece whose curvature times length exceeds [`BEND_TURN_RAD`] is
+/// halved until its halves are within it.
+///
+/// A smooth curve's heading turns no more over a stretch than its tightest
+/// curvature times the stretch's length. One that turns more has a corner its
+/// curvature does not show, as where it stops at a knot and leaves it another
+/// way, each side straight; that is refused like an infinite curvature.
+///
+/// # Errors
+/// [`LegCurveError::Kink`] where the curvature is infinite, the heading turns
+/// more than the curvature allows, or a peak cannot be narrowed within
+/// [`BEND_SPLIT_DEPTH`] halvings.
+fn bends_along(nurbs: &Nurbs, samples: &[Sample]) -> Result<Vec<Bend>, LegCurveError> {
+    let mut bends = Vec::with_capacity(samples.len());
+    for pair in samples.windows(2) {
+        split_bend(
+            nurbs,
+            (pair[0].u, pair[1].u),
+            (pair[0].s, pair[1].s),
+            0,
+            &mut bends,
+        )?;
+    }
+    Ok(bends)
+}
+
+/// Pushes the bends from parameter `lo` to `hi`, which run from `from` to `to`
+/// metres along.
+fn split_bend(
+    nurbs: &Nurbs,
+    (lo, hi): (f64, f64),
+    (from, to): (f64, f64),
+    depth: u32,
+    out: &mut Vec<Bend>,
+) -> Result<(), LegCurveError> {
+    let (start, end) = (nurbs.at(lo), nurbs.at(hi));
+    // The ends as well, so a NaN there is kept: the kernel's maximum would pass
+    // over one.
+    let k = tightest_of([
+        start.curvature.abs(),
+        end.curvature.abs(),
+        nurbs.max_curvature_between(lo, hi),
+    ]);
+    if k == f64::INFINITY {
+        return Err(LegCurveError::Kink);
+    }
+    let length = to - from;
+    if k.is_nan() || k * length <= BEND_TURN_RAD {
+        let turn = crate::kinematics::delta_theta(start.heading, end.heading).abs();
+        if turn > k.mul_add(length, HEADING_SLACK_RAD) * (1.0 + CURVATURE_SLACK) {
+            return Err(LegCurveError::Kink);
+        }
+        out.push(Bend { from, to, k });
+        return Ok(());
+    }
+    let mid = f64::midpoint(lo, hi);
+    if depth >= BEND_SPLIT_DEPTH || mid <= lo || mid >= hi {
+        return Err(LegCurveError::Kink);
+    }
+    let half = (from + nurbs.length_between(lo, mid)).clamp(from, to);
+    split_bend(nurbs, (lo, mid), (from, half), depth + 1, out)?;
+    split_bend(nurbs, (mid, hi), (half, to), depth + 1, out)
 }
 
 /// The largest of `curvatures`, and NaN when any of them is: `f64::max` passes
@@ -89,23 +189,14 @@ impl LegCurve {
     /// otherwise be taken for a straight piece and set no speed limit on its bend.
     ///
     /// # Errors
-    /// [`LegCurveError::Invalid`] for a curve that is not a valid one, and
+    /// [`LegCurveError::Invalid`] for a curve that is not a valid one,
+    /// [`LegCurveError::Kink`] for one that turns where it stops, and
     /// [`LegCurveError::NotComputable`] for one whose points, headings or
     /// curvatures do not come out as finite numbers.
     pub fn new(nurbs: Nurbs) -> Result<Self, LegCurveError> {
         nurbs.validate()?;
         let samples = nurbs.polyline(DEFAULT_POLYLINE_TOLERANCE_M);
-        let bends = samples
-            .windows(2)
-            .map(|pair| {
-                let mid = f64::midpoint(pair[0].u, pair[1].u);
-                tightest_of(
-                    [pair[0].u, mid, pair[1].u]
-                        .iter()
-                        .map(|&u| nurbs.at(u).curvature.abs()),
-                )
-            })
-            .collect();
+        let bends = bends_along(&nurbs, &samples)?;
         let mut turned = Vec::with_capacity(samples.len());
         let mut heading = nurbs.at(samples[0].u).heading;
         let mut total = 0.0;
@@ -173,7 +264,7 @@ impl LegCurve {
     /// The tightest unsigned curvature anywhere on the curve, 1/m.
     #[must_use]
     pub fn tightest(&self) -> f64 {
-        self.0.bends.iter().copied().fold(0.0, f64::max)
+        self.0.bends.iter().map(|b| b.k).fold(0.0, f64::max)
     }
 
     /// How far the heading has turned from the start `s` metres along, radians,
@@ -257,15 +348,14 @@ impl LegCurve {
         }
     }
 
-    /// The pieces of the curve from `from_s` on: the arc length each starts at
-    /// and its tightest curvature, for the speed its bends allow.
+    /// The stretches of the curve from `from_s` on: the arc length each starts
+    /// at and its tightest curvature, for the speed its bends allow.
     pub fn bends_from(&self, from_s: f64) -> impl Iterator<Item = (f64, f64)> + '_ {
         self.0
-            .samples
-            .windows(2)
-            .zip(&self.0.bends)
-            .filter(move |(pair, _)| pair[1].s > from_s)
-            .map(move |(pair, &k)| (pair[0].s.max(from_s), k))
+            .bends
+            .iter()
+            .filter(move |b| b.to > from_s)
+            .map(move |b| (b.from.max(from_s), b.k))
     }
 }
 
@@ -274,6 +364,11 @@ impl LegCurve {
 pub enum LegCurveError {
     /// The curve is not a valid one.
     Invalid(NurbsError),
+    /// The curve turns where it stops: its curvature is infinite there, or
+    /// peaks so sharply that the bend cannot be held to a stretch short enough
+    /// to cross at the turn rate. A robot would stand there; the link wants a
+    /// node, where it turns on the spot as the layout allows.
+    Kink,
     /// The curve is valid, but its points, headings or curvatures do not come out
     /// as finite numbers. The kernel's own checks on the knots are meant to keep
     /// this from happening; this is the robot's line behind them.
@@ -290,6 +385,7 @@ impl std::fmt::Display for LegCurveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Invalid(error) => error.fmt(f),
+            Self::Kink => f.write_str("the curve turns where it stops"),
             Self::NotComputable => {
                 f.write_str("the curve's bends do not compute as finite numbers over its knots")
             }
