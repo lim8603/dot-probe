@@ -6,7 +6,7 @@
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-007 |
 | Intent | INT-005 |
-| 유래 | Master #140 확정(신규 등록 = Inactive · developer/administrator 가 활성화) · 시안 `design/Signup.dc.html`(2026-08-06, 「자가 등록을 연다」) · #212 재확인 「자가 등록을 열어두고, 관리자가 사용자 화면에서 활성시키자」 · `05_verification/master_walkthrough_checklist.md` §1.2 |
+| 유래 | Master #140 확정(신규 등록 = Inactive · developer/administrator 가 활성화) · 시안 `design/Signup.dc.html`(2026-08-06, 「자가 등록을 연다」) · #212 재확인 「자가 등록을 열어두고, 관리자가 사용자 화면에서 활성시키자」 · `05_verification/master_walkthrough_checklist.md` §1.2(#327 삭제 · git 이력) |
 
 ## 왜 지금 없나
 

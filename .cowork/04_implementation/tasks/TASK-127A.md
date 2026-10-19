@@ -11,7 +11,7 @@
 | 의존 | — |
 | 시작 시점 | 세션 #058 (착수 즉시) |
 | 참조 세션 | #057 (계획 수립) · **#058 (실행 + Done)** |
-| 산출물 | `.cowork/06_evolution/deferred_decisions_inventory.md` (신규, 6 entries: DD-001~006) |
+| 산출물 | `.cowork/06_evolution/deferred_decisions_inventory.md` (신규, 6 entries: DD-001~006) (#327 삭제 · git 이력) |
 
 ---
 

@@ -78,7 +78,7 @@
 
 | 항목 | 영향 | 처리 |
 |------|------|------|
-| 긴급 스프린트 TASK-127A | Done 유지 | 산출물 (`deferred_decisions_inventory.md`) 보존 — 룰북 확정 시 재참고 |
+| 긴급 스프린트 TASK-127A | Done 유지 | 산출물 (`deferred_decisions_inventory.md`(#327 삭제 · git 이력)) 보존 — 룰북 확정 시 재참고 |
 | 긴급 스프린트 TASK-127B | **Cancelled** | B0/B1/B4 부분 산출물 (decision_authority_matrix Rule 1+2, TASK-081D stale 정리, slot_common 메모리 갱신) 보존 — 룰북 결정 시 재흡수 |
 | 긴급 스프린트 TASK-127C, 127D | **Cancelled** | TASK-127C 의 device 크레이트 결정은 룰북 확정 후 본 TASK 산하로 재정의. TASK-127D (DeviceFactory) 도 동일 |
 | MS-005 (Fleet Server) | 진행 보류 | 룰북 확정 후 Actor Port 정의에 맞춰 재계획 |

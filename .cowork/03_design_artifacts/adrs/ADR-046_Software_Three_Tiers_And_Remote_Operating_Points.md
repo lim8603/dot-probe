@@ -156,7 +156,7 @@ TASK-064 범위이며 TASK-159 에서는 그리지 않는다.
 
 **정본 자리** — 이 그림은 **결정의 구조**라 여기 산다. **구현된 스키마**는 TASK-159 완료 시
 `data_model.md` §2.11 + §2 관계도에 반영한다(그 문서는 실제 마이그레이션을 적는다).
-**흐름 그림**(무엇이 무엇을 여는가)은 `master_walkthrough_checklist.md` §종속성 지도.
+**흐름 그림**(무엇이 무엇을 여는가)은 이 문서 끝 §부록 — 종속성 지도.
 
 **2. `SwInstance` 는 기록이 아니라 원격 운영 지점이다** (Master #141).
 인스턴스가 서 있다는 것은 *"그 호스트를 원격에서 쓸 수 있다"* 는 뜻이다. 화면에서 그 호스트에 다른 프로그램을 **설치·기동·정지·업데이트**한다. 대장은 그 능력의 부산물이지 목적이 아니다.
@@ -281,6 +281,104 @@ B34 가 도래하면 이 두 rung 이 그 표의 두 행이 된다. ⚠ B34 에 
 - `03_design_artifacts/adrs/ADR-030_Organization_Domain.md` — 조직은 순수 라벨 · 필터는 사용자가 건다(§95) · 벤더 카탈로그 제외
 - `03_design_artifacts/adrs/ADR-020_Layout_Solution_Bundle.md` — 솔루션 라이프사이클 · 승격 게이트
 - `03_design_artifacts/adrs/ADR-043_Simulation_Job_Domain.md` — 예약의 주인은 솔루션 · `SyncSimulation` push
-- `05_verification/master_walkthrough_checklist.md` §종속성 지도 — 이 결정의 **구조 그림**(#141)
+- 이 문서 §부록 — 종속성 지도 — 이 결정의 **구조 그림**(#141 · #327 에 워크스루 체크리스트에서 옮김)
 - `04_implementation/task_registry.md` — TASK-064 · 065 · 149 · 150(기존) · 신설분은 §실행 계획
 - 세션 로그 `session_2026-08-06_001.md` (#141)
+
+## 부록 — 종속성 지도 (#141)
+
+> 본문 「정본 자리」가 가리키는 **흐름 그림**(무엇이 무엇을 여는가)이다. 처음에는 `master_walkthrough_checklist.md`
+> §종속성 지도에 있었고, 그 체크리스트를 걷어낼 때(#327 · Master) 이 그림과 뼈대만 여기로 옮겼다(원문 = git 이력).
+> **그린 시점 = 2026-08-06 #141** — 실선 = 그때 돌던 것 · 점선 = 그때 결정 · 계획되고 아직 없던 것이다. 그 뒤 선 것
+> (agent · 3층 소프트웨어 · 승격 게이트 칸 등)은 각 ADR · TASK 가 정본이고, 이 그림은 결정의 구조로만 읽는다.
+
+```mermaid
+flowchart TD
+    L["로그인 · 부트스트랩<br/>admin · developer"] --> ORG["조직<br/>모든 것의 라벨"]
+
+    subgraph MD["기준정보"]
+        USR[사용자]
+        BG[배경]
+        RB["로봇 모델 → 인스턴스"]
+        EQ[설비]
+        PL[운반물]
+        WI[작업지시서]
+        JT[작업양식]
+        WI -. "PackRef 스텝일 때만<br/>FK 없는 소프트 참조" .-> JT
+    end
+
+    ORG --> USR
+    ORG --> BG
+    ORG --> RB
+    ORG --> EQ
+    ORG --> PL
+    ORG --> WI
+    ORG --> JT
+
+    subgraph SWV["기준정보 · 소프트웨어 — 세 영역"]
+        PKG["① 패키지 (SwPackage)<br/>계열 = 모델<br/>agent · 주문 시뮬 · 로봇 시뮬<br/>· 관제 · 로봇 주행"]
+        REL["② 릴리즈 (SwRelease)<br/>버전 · hash · 서명"]
+        INS["③ 인스턴스 (SwInstance)<br/>어느 조직 · 어느 호스트에<br/>어떤 모델/버전이 도는가"]
+        PKG --> REL
+        REL -. "설치 ❷" .-> INS
+    end
+
+    AGB["probe-agent 브로드캐스트<br/>호스트가 스스로 알린다"] -. "❷" .-> INS
+    ORG -. "❷ 조직은 인스턴스가 직접 든다" .-> INS
+
+    BG --> LAY["레이아웃 편집<br/>노드 · 링크 · 존 · 경로"]
+    LAY --> WP["월드팩 발행 (해시)"]
+
+    ORG --> SOL["솔루션 생성<br/>조직 하나로 후보를 좁힌다"]
+    WP --> SOL
+    RB --> SOL
+    EQ --> SOL
+    WI -. "❶ 참조 0건" .-> SOL
+    JT -. "❶ 참조 0건" .-> SOL
+    INS -. "❷ 결속" .-> SOL
+
+    SOL --> DET["솔루션 상세<br/>레이아웃 재편집 · 로봇 배정 · 정책"]
+    DET -.-> LAY
+
+    SOL --> VO["가상 주문<br/>인스턴스 선택 → 설비 콤보로<br/>어디→어디 → 주문 스케줄"]
+    DET --> VR["가상 로봇<br/>솔루션에 배정된 로봇 인스턴스들"]
+    SOL --> VE["가상 환경<br/>설비 사용 불가 · 링크 차단"]
+
+    VO --> ST["Start = 「돌아라」<br/>Running(Simulation)"]
+    VR --> ST
+    VE --> ST
+
+    ST --> OSIM["order-sim 발행"]
+    OSIM --> IN{{"주문 인테이크<br/>❸ 출처는 어댑터가 선언"}}
+    MES["MES · WMS 어댑터"] -. "❸" .-> IN
+    IN --> MIS["주문 → 임무"] --> ROB["로봇이 움직인다"]
+    ROB --> FLEET["관제 모니터링"]
+
+    ROB -. "❹ 시뮬 결과가 칸을 채운다" .-> GT["승격 게이트 5칸"]
+    SOL --> GT
+    GT -->|"administrator 전용"| LIVE["lifecycle=live → Start<br/>Running(Live)"]
+    LIVE --> ROB
+
+    style SOL fill:#6a1b9a,color:#fff
+    style INS fill:#4527a0,color:#fff
+    style ST fill:#00695c,color:#fff
+    style LIVE fill:#2e7d32,color:#fff
+    style FLEET fill:#1565c0,color:#fff
+    style IN fill:#e65100,color:#fff
+```
+
+**이 지도의 뼈대 (#141 Master 확정)**
+
+1. **소프트웨어는 세 영역이다** — 패키지(모델) · 릴리즈(버전) · 인스턴스(설치본).
+   앞 둘은 **벤더 카탈로그라 조직이 없고**, 인스턴스는 **어느 조직에 깔렸는가**를 든다.
+   그래서 *"어느 조직에서 어떤 모델·버전이 돌고 있는가"* 가 조회 하나로 답이 된다.
+2. **`probe-agent` 도 패키지 하나다.** 기준정보에서 **브로드캐스트로 찾아** 세우고,
+   그 뒤로는 agent 를 통해 주문 시뮬·로봇 시뮬·관제·로봇 주행을 **설치·관리**한다.
+   **그 agent 인스턴스만은 사람이 손으로 심는다**(Master #141) — 그것이 원격의 진입점이고,
+   심어지기 전에는 원격이 존재하지 않으므로 그 한 번은 반드시 물리적이다.
+3. **조직이 인스턴스에 붙는 것은 여기까지다.** 그 다음부터 조직은 **필터**다 —
+   솔루션을 만들 때 조직 하나만 고르면 배경·로봇·설비·운반물·작업지시서·작업양식·
+   인스턴스가 전부 후보로 좁혀져 온다.
+4. **시뮬레이션 준비는 Start 앞에서 끝난다** — 가상 주문(주문 스케줄) · 가상 로봇
+   (배정된 로봇의 속성) · 가상 환경(세계 고장). 그 다음에 Start 를 누른다.
+5. **시뮬을 돌려 승격 정보를 만들고**, 그것으로 승격 게이트를 탄다.

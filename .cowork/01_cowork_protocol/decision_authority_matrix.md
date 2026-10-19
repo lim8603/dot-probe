@@ -148,7 +148,7 @@ AI와 Human이 협업할 때, 모든 결정에 동일한 수준의 검증이 필
 **deferred 상태로 미실행된 결정은 새 결정의 precedent (선례) 로 인용 금지.**
 
 - **Precedent 자격**: **실행 완료된 결정만** precedent 로 인용 가능. "결정만 되고 실행 미뤄진" 상태는 precedent 가 아님.
-- **deferred 결정의 위치**: 처리 우선순위와 트리거 조건이 명시된 인벤토리 (`deferred_decisions_inventory.md`) 또는 ADR 본문에 명시적 deferred 박스로 보존.
+- **deferred 결정의 위치**: 처리 우선순위와 트리거 조건이 명시된 `project_state.md` §이월 백로그 표 또는 ADR 본문에 명시적 deferred 박스로 보존.
 - **새 결정 시 검증 절차** (AI):
   1. 인용하려는 선례가 **실행 완료** 상태인지 우선 확인 (코드/문서 실태 점검).
   2. 상태가 deferred 또는 미실행이면 **선례로 사용하지 말고**, 결정 자체를 다시 펼쳐 검토.

@@ -6,7 +6,7 @@
 | 담당 | Forge + Lux + Sage |
 | Milestone | 횡단(MS-005 · MS-007 · MS-008) |
 | Intent | — |
-| 유래 | Master #211 「전체 소스코드 주석 정리」 · #213 목표 · 규칙 지시 · `06_evolution/code_comment_growth_2026-08-11.md`(29,545줄 회고) |
+| 유래 | Master #211 「전체 소스코드 주석 정리」 · #213 목표 · 규칙 지시 · `06_evolution/code_comment_growth_2026-08-11.md`(29,545줄 회고)(#327 삭제 · git 이력) |
 
 ## 목표 (Master #213)
 
