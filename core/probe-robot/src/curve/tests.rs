@@ -1,5 +1,7 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use probe_math::nurbs::ControlPoint;
+
 use super::*;
 
 /// A quarter circle of radius 2 from the origin heading +x, turning left to (2, 2).
@@ -145,7 +147,7 @@ fn a_curve_over_an_extreme_knot_range_keeps_its_true_bends() {
 #[test]
 fn a_curve_its_bends_cannot_be_computed_for_is_refused() {
     let mut poisoned = (*quarter().0).clone();
-    poisoned.bends[0] = f64::NAN;
+    poisoned.bends[0].k = f64::NAN;
     assert_eq!(
         LegCurve::checked(poisoned).err(),
         Some(LegCurveError::NotComputable)
@@ -171,13 +173,14 @@ fn a_bend_that_cannot_be_computed_is_not_passed_over() {
 fn every_number_kept_is_checked_to_be_finite() {
     let prepared = (*quarter().0).clone();
     assert!(prepared.is_finite());
-    let poisons: [fn(&mut Prepared); 9] = [
+    let poisons: [fn(&mut Prepared); 10] = [
         |p| p.samples[1].u = f64::NAN,
         |p| p.samples[1].x = f64::NAN,
         |p| p.samples[1].y = f64::INFINITY,
         |p| p.samples[1].s = f64::NAN,
-        |p| p.bends[0] = f64::NAN,
-        |p| *p.bends.last_mut().unwrap() = f64::INFINITY,
+        |p| p.bends[0].k = f64::NAN,
+        |p| p.bends[0].from = f64::NAN,
+        |p| p.bends.last_mut().unwrap().to = f64::INFINITY,
         |p| p.turned[1] = f64::NAN,
         |p| p.end_curvatures.0 = f64::NAN,
         |p| p.end_curvatures.1 = f64::NAN,
@@ -197,4 +200,104 @@ fn an_invalid_curve_is_refused_for_what_is_wrong_with_it() {
         LegCurve::new(nurbs),
         Err(LegCurveError::Invalid(NurbsError::Degree(7)))
     ));
+}
+
+/// A cubic of height `h` whose derivative nearly vanishes at `t0`, by `e·h`,
+/// where it turns: a hairpin whose curvature peaks at `3 / (e²·h)` over a
+/// stretch far narrower than a polyline piece.
+fn hairpin(t0: f64, e: f64, h: f64) -> Nurbs {
+    // Bernstein coefficients of `a·t² + b·t + c`: c, c + b/2, a + b + c.
+    let bernstein = |a: f64, b: f64, c: f64| [c, b.mul_add(0.5, c), a + b + c];
+    let dx = bernstein(3.0 * h, -6.0 * h * t0, (3.0 * h * t0).mul_add(t0, e * h));
+    let dy = bernstein(0.0, -3.0 * h, 3.0 * h * t0);
+    let mut points = vec![ControlPoint::new(0.0, 0.0)];
+    for i in 0..3 {
+        let last = points[i];
+        points.push(ControlPoint::new(
+            last.x + dx[i] / 3.0,
+            last.y + dy[i] / 3.0,
+        ));
+    }
+    Nurbs {
+        degree: 3,
+        knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        control_points: points,
+    }
+}
+
+/// The bends cover the curve end to end, one after another.
+fn assert_contiguous(curve: &LegCurve) {
+    let bends = &curve.0.bends;
+    assert!(bends[0].from.abs() < 1e-12, "{:?}", bends[0]);
+    for pair in bends.windows(2) {
+        assert!((pair[1].from - pair[0].to).abs() < 1e-12, "{pair:?}");
+    }
+    let end = bends.last().unwrap().to;
+    assert!(
+        (end - curve.length()).abs() < 1e-9,
+        "{end} against {}",
+        curve.length()
+    );
+}
+
+/// A hairpin's peak is read at its true curvature, wherever it falls between
+/// the polyline's vertices, and slows the robot only over a stretch it crosses
+/// at its turn rate in bounded time.
+#[test]
+fn a_narrow_peak_is_read_true_and_held_to_its_stretch() {
+    for (t0, e, h) in [
+        (0.37, 0.01, 0.3),
+        (0.618, 0.01, 0.3),
+        (0.4321, 0.01, 0.3),
+        (0.4321, 0.0001, 3.0),
+    ] {
+        let curve = LegCurve::new(hairpin(t0, e, h)).unwrap();
+        let peak = 3.0 / (e * e * h);
+        let found = curve.tightest();
+        assert!(
+            (found - peak).abs() <= peak * 1e-3,
+            "t0 = {t0}, e = {e}, h = {h}: {found} against {peak}"
+        );
+        assert_contiguous(&curve);
+        for bend in &curve.0.bends {
+            assert!(bend.k * (bend.to - bend.from) <= BEND_TURN_RAD, "{bend:?}");
+        }
+        // At a turn rate of 1 rad/s the crossing takes this many seconds: a few
+        // times the heading's turn whatever the peak, not the peak over a whole
+        // piece.
+        let seconds: f64 = curve.0.bends.iter().map(|b| b.k * (b.to - b.from)).sum();
+        let turned = curve.turned_at(curve.length()).abs();
+        assert!(
+            seconds < 4.0 * turned,
+            "t0 = {t0}, e = {e}, h = {h}: {seconds} against a turn of {turned}"
+        );
+    }
+}
+
+/// A gentle curve is not cut finer than its polyline.
+#[test]
+fn a_gentle_bend_keeps_its_polyline_pieces() {
+    let curve = quarter();
+    assert_eq!(curve.0.bends.len(), curve.0.samples.len() - 1);
+    assert_contiguous(&curve);
+}
+
+/// A curve that stops at a knot and leaves it another way turns a corner there
+/// that no curvature shows, each side being straight: refused, not driven
+/// through at full speed.
+#[test]
+fn a_curve_that_turns_where_it_stops_is_refused() {
+    let kink = Nurbs {
+        degree: 2,
+        knot_vector: vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+        control_points: vec![
+            ControlPoint::new(0.0, 0.0),
+            ControlPoint::new(1.0, 0.0),
+            ControlPoint::new(1.0, 0.0),
+            ControlPoint::new(2.0, 1.0),
+        ],
+    };
+    assert_eq!(kink.validate(), Ok(()));
+    assert!(kink.max_curvature_between(0.0, 1.0) < 1e-9);
+    assert_eq!(LegCurve::new(kink).err(), Some(LegCurveError::Kink));
 }
