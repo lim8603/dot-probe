@@ -1738,6 +1738,13 @@ impl SelfTestCheck {
         }
     }
 
+    /// Whether the steps after the self test may start acting, as of the last
+    /// [`judge`](Self::judge): the device has passed it, or does not test itself;
+    /// never after a failure, nor past its time, when it can no longer pass.
+    fn lets_later_steps_start(&self, inputs: &SafetyInputs) -> bool {
+        !self.failed && (self.passed || inputs.self_test.get().is_none())
+    }
+
     /// The test as a step of start-up at `now_ms`; `None` on a device that does not
     /// test itself. It waits for the device's first answer, then runs against the
     /// device's time.
@@ -1774,7 +1781,13 @@ const MAIN_OPEN_TEST_MS: u64 = 2_000;
 /// recloses by hand, closes it again. A person is never made to reset twice. One that
 /// stays conducting past [`MAIN_OPEN_TEST_MS`] is welded: start-up fails, until
 /// restarted, with `CONTACTOR_WELD_DETECTED`. A bank that falls silent meanwhile is
-/// not taken for welded: its own code stands and the time starts again. See ADR-090.
+/// not taken for welded: its own code stands and the time starts again.
+///
+/// The cut is asked for only once the protective-stop device has checked itself
+/// ([`SelfTestCheck`]). Finding the contactor open asks nothing and is noted at
+/// once. Waiting for the other devices' first answers would not do: one powered
+/// through the main contactor may answer only once it has been cut and closed again.
+/// See ADR-090.
 #[derive(Debug, Default)]
 struct MainOpenCheck {
     step: MainOpenStep,
@@ -1795,12 +1808,12 @@ enum MainOpenStep {
 
 impl MainOpenCheck {
     /// The start-up verdict once the main contactor is judged too. `main` is what the
-    /// bank last reported of it.
+    /// bank last reported of it; `may_cut`, whether the cut may be asked for yet.
     fn judge(
         &mut self,
         before: BootVerdict,
         inputs: &SafetyInputs,
-        main: Option<ContactorState>,
+        (main, may_cut): (Option<ContactorState>, bool),
         now_ms: u64,
         raw: &mut ActiveAlarms,
     ) -> BootVerdict {
@@ -1822,7 +1835,7 @@ impl MainOpenCheck {
                 inputs.ask_boot_cut(false);
                 MainOpenStep::Seen
             }
-            MainOpenStep::Waiting if conducting => {
+            MainOpenStep::Waiting if conducting && may_cut => {
                 inputs.ask_boot_cut(true);
                 MainOpenStep::Asking { since: now_ms }
             }
@@ -2329,7 +2342,10 @@ impl DeviceWatch {
             }
         });
         let verdict = self.self_test.judge(verdict, inputs, fields, now_ms, raw);
-        let opened = self.main_open.judge(verdict, inputs, main, now_ms, raw);
+        let may_cut = self.self_test.lets_later_steps_start(inputs);
+        let opened = self
+            .main_open
+            .judge(verdict, inputs, (main, may_cut), now_ms, raw);
         let held = self.brake_hold.judge(opened, inputs);
         (
             self.release_test.judge(held, inputs, fields, now_ms, raw),
@@ -3073,6 +3089,63 @@ mod tests {
         assert_ne!(inputs.main_cut_wanted(), Some(true));
     }
 
+    /// A main contactor found closed is asked open only once the protective-stop
+    /// device has passed its self test, and never after it failed it or ran out of
+    /// time: the steps after the self test run once the device has checked itself.
+    #[test]
+    fn a_main_contactor_found_closed_is_asked_open_only_after_the_self_test_passed() {
+        let testing = || {
+            let inputs = testing_the_main_contactor();
+            let answered = FirstReport::default();
+            answered.mark();
+            assert!(inputs.fit_self_test(5_000, answered));
+            (inputs, DeviceWatch::new())
+        };
+        let closed = |watch: &mut DeviceWatch, inputs: &SafetyInputs, now_ms, test| {
+            let mut raw = ActiveAlarms::NONE;
+            let main = Some(ContactorState::Closed);
+            watch
+                .check(inputs, now_ms, (main, report(test)), &mut raw)
+                .0
+        };
+
+        let (inputs, mut watch) = testing();
+        assert_eq!(
+            closed(&mut watch, &inputs, 0, SelfTest::NotReported),
+            BootVerdict::Pending
+        );
+        assert_ne!(inputs.main_cut_wanted(), Some(true), "not while it tests");
+        assert_eq!(watch.main_open.step, MainOpenStep::Waiting);
+        closed(&mut watch, &inputs, 100, SelfTest::Passed);
+        assert_eq!(inputs.main_cut_wanted(), Some(true), "once it passed");
+
+        let (inputs, mut watch) = testing();
+        assert_eq!(
+            closed(&mut watch, &inputs, 0, SelfTest::Failed),
+            BootVerdict::Failed
+        );
+        assert_ne!(inputs.main_cut_wanted(), Some(true), "failed");
+
+        let (inputs, mut watch) = testing();
+        closed(&mut watch, &inputs, 0, SelfTest::NotReported);
+        assert_eq!(
+            closed(&mut watch, &inputs, 6_000, SelfTest::NotReported),
+            BootVerdict::Failed
+        );
+        assert_ne!(inputs.main_cut_wanted(), Some(true), "out of time");
+        assert_eq!(watch.main_open.step, MainOpenStep::Waiting);
+
+        // A device that does not declare a self test fails start-up all the same
+        // when it reports a failed one.
+        let inputs = testing_the_main_contactor();
+        let mut watch = DeviceWatch::new();
+        assert_eq!(
+            closed(&mut watch, &inputs, 0, SelfTest::Failed),
+            BootVerdict::Failed
+        );
+        assert_ne!(inputs.main_cut_wanted(), Some(true), "failed undeclared");
+    }
+
     #[test]
     fn a_main_contactor_that_stays_closed_is_welded_for_good() {
         let inputs = testing_the_main_contactor();
@@ -3137,7 +3210,8 @@ mod tests {
         let inputs = testing_the_main_contactor();
         let mut check = MainOpenCheck::default();
         let mut quiet = ActiveAlarms::NONE;
-        let closed = Some(ContactorState::Closed);
+        // No self test to wait for: the cut may be asked for at once.
+        let closed = (Some(ContactorState::Closed), true);
         check.judge(BootVerdict::Passed, &inputs, closed, 0, &mut quiet);
         let mut lost = ActiveAlarms::NONE;
         lost.raise(codes::CONTACTOR_CONTROLLER_COMM_LOSS);
