@@ -9,6 +9,7 @@ pub mod adapter;
 pub mod equipment;
 pub mod error;
 pub mod handover;
+pub mod self_check;
 pub mod state;
 pub mod types;
 
@@ -25,6 +26,7 @@ pub use handover::{
     LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED, PATH_REFUSED, ReclaimAction,
     ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope, alarm_refusal,
 };
+pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
     AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
     RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent,

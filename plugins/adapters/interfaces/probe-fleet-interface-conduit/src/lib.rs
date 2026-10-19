@@ -65,8 +65,10 @@ pub use handover::{
 };
 mod port_work;
 use port_work::{Outcome, PortWork};
+mod self_check;
 /// How the MQTT stand-in robot's simulated equipment behaves at a port.
 pub use probe_handshake::Scenario as EquipmentScenario;
+pub use self_check::{self_check_from_pb, self_check_to_pb};
 
 pub mod test_port;
 
@@ -320,6 +322,7 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     if let Some(localized) = msg.localized {
         state.localized = localized;
     }
+    state.self_check = msg.self_check.as_ref().map(self_check_from_pb);
     state.handover = report_from_pb(msg);
     state
 }
@@ -2461,6 +2464,29 @@ mod tracer {
             .run_state,
             RobotRunState::Initializing
         );
+    }
+
+    /// The robot's self check reaches the fleet as it was sent; a robot that
+    /// does not say has none.
+    #[test]
+    fn the_robots_self_check_reaches_the_fleet() {
+        let check = pb::SelfCheck {
+            occasion: pb::CheckOccasion::AfterCharge.into(),
+            finished: false,
+            steps: vec![pb::CheckStep {
+                item: pb::CheckItem::ChargeContactorOpen.into(),
+                state: pb::CheckStepState::Running.into(),
+                elapsed_ms: Some(300),
+                limit_ms: Some(1_000),
+                ..Default::default()
+            }],
+        };
+        let said = from_pb_state(&pb::RobotState {
+            self_check: Some(check.clone()),
+            ..Default::default()
+        });
+        assert_eq!(said.self_check, Some(self_check_from_pb(&check)));
+        assert_eq!(from_pb_state(&pb::RobotState::default()).self_check, None);
     }
 
     /// A robot that takes the connection and then answers nothing.

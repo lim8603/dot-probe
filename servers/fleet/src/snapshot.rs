@@ -2,7 +2,7 @@
 
 use probe_fleet_interface::{
     BUSY, EMERGENCY_STOP, EmergencyStopRelease, FAULT, INITIALIZING, NO_HANDOVER, NOT_AUTOMATIC,
-    ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
+    ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated, SelfCheck,
     alarm_refusal,
 };
 use serde::{Deserialize, Serialize};
@@ -130,6 +130,11 @@ pub struct RobotSnapshot {
     /// every fold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<bool>,
+    /// What the robot checks of itself as its latest report gives it, replaced
+    /// on every fold. Shown, never judged: nothing here reads it to keep work
+    /// away. See ADR-090.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_check: Option<SelfCheck>,
     /// The robot's side of the handover: its announcement and the handover
     /// fields of its latest frame. See ADR-088.
     #[serde(default)]
@@ -175,6 +180,7 @@ impl RobotSnapshot {
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
             load: None,
+            self_check: None,
             handover: HandoverInput::default(),
         }
     }
@@ -237,6 +243,7 @@ impl RobotSnapshot {
         self.reported_executing = state.executing_task;
         self.reported_completed.clone_from(&state.completed_tasks);
         self.load = state.load;
+        self.self_check.clone_from(&state.self_check);
         // The robot's current alarm set, mirrored verbatim like `reported_completed`:
         // it is the robot's latest assertion of what is active, and the fleet
         // reconciles it against its `AlarmManager` each tick. An empty list means "no

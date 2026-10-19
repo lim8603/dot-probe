@@ -24,6 +24,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use probe_event::ProbeEvent;
+use probe_fleet_interface::SelfCheck;
 
 use crate::snapshot::RobotSnapshot;
 
@@ -162,6 +163,67 @@ pub struct RobotLive {
     /// here but by the fleet, which raises `robot_payload_mismatch` only for a
     /// robot with no work under way.
     pub load: Option<bool>,
+    /// What the robot checks of itself and how far it has got: the check
+    /// running, or the last one finished. `None` from a robot that does not say
+    /// and on rewind frames recorded before this field existed.
+    ///
+    /// For the screen only. A robot under check takes no work because it is
+    /// still starting up or still holds its charge task, and a failed step's
+    /// grade is its alarm's, so the console reads those, not this. See ADR-090.
+    pub self_check: Option<SelfCheckLive>,
+}
+
+/// A robot's self check as the console shows it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct SelfCheckLive {
+    /// When the robot runs it (`CheckOccasion` discriminant name: `Boot`,
+    /// `AfterCharge`, or `Unknown` for a value this build does not know).
+    pub occasion: String,
+    /// `false` while it runs.
+    pub finished: bool,
+    /// In the order the robot runs them; a step the robot's model does not run
+    /// is not listed.
+    pub steps: Vec<CheckStepLive>,
+}
+
+/// One step of a robot's self check.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct CheckStepLive {
+    /// What it checks (`CheckItem` discriminant name; `Unknown` for a value this
+    /// build does not know).
+    pub item: String,
+    /// How far it has got (`CheckStepState` discriminant name: `Waiting`,
+    /// `Running`, `Passed`, `Unconfirmed`, `Failed`, or `Unknown`).
+    pub state: String,
+    /// The alarm code the step raised, when it failed or was not confirmed.
+    pub code: Option<String>,
+    /// The devices not answered yet, by their names in the robot's model.
+    pub waiting_for: Vec<String>,
+    /// How long the running step has run, ms.
+    pub elapsed_ms: Option<u32>,
+    /// How long the running step waits before it ends unanswered, ms.
+    pub limit_ms: Option<u32>,
+}
+
+impl SelfCheckLive {
+    fn from_check(check: &SelfCheck) -> Self {
+        Self {
+            occasion: format!("{:?}", check.occasion),
+            finished: check.finished,
+            steps: check
+                .steps
+                .iter()
+                .map(|step| CheckStepLive {
+                    item: format!("{:?}", step.item),
+                    state: format!("{:?}", step.state),
+                    code: step.code.clone(),
+                    waiting_for: step.waiting_for.clone(),
+                    elapsed_ms: step.elapsed_ms,
+                    limit_ms: step.limit_ms,
+                })
+                .collect(),
+        }
+    }
 }
 
 impl RobotLive {
@@ -200,6 +262,7 @@ impl RobotLive {
             route: Vec::new(),
             payload_aboard: None,
             load: snapshot.load,
+            self_check: snapshot.self_check.as_ref().map(SelfCheckLive::from_check),
         }
     }
 
@@ -1229,6 +1292,52 @@ mod tests {
 
         let reported = snapshot(RobotRunState::Idle, 0.9);
         assert!(RobotLive::from_snapshot(&reported, None, false).localized);
+    }
+
+    /// The robot's self check reaches the frame by name, and a later report
+    /// without one takes it away rather than leaving the old one standing.
+    #[test]
+    fn the_self_check_reaches_the_wire_and_follows_the_robot() {
+        use probe_fleet_interface::{CheckItem, CheckOccasion, CheckStep, CheckStepState};
+
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut state =
+            RobotStateUpdated::new(snap.robot_id, 1.0, 2.0, 0.5, RobotRunState::Working);
+        state.self_check = Some(SelfCheck {
+            occasion: CheckOccasion::AfterCharge,
+            finished: false,
+            steps: vec![CheckStep {
+                item: CheckItem::ChargeContactorOpen,
+                state: CheckStepState::Unconfirmed,
+                code: Some("CONTACTOR_OPEN_UNCONFIRMED".into()),
+                waiting_for: Vec::new(),
+                elapsed_ms: None,
+                limit_ms: None,
+            }],
+        });
+        snap.apply_state(&state);
+        assert_eq!(
+            RobotLive::from_snapshot(&snap, None, false).self_check,
+            Some(SelfCheckLive {
+                occasion: "AfterCharge".into(),
+                finished: false,
+                steps: vec![CheckStepLive {
+                    item: "ChargeContactorOpen".into(),
+                    state: "Unconfirmed".into(),
+                    code: Some("CONTACTOR_OPEN_UNCONFIRMED".into()),
+                    waiting_for: Vec::new(),
+                    elapsed_ms: None,
+                    limit_ms: None,
+                }],
+            })
+        );
+
+        state.self_check = None;
+        snap.apply_state(&state);
+        assert_eq!(
+            RobotLive::from_snapshot(&snap, None, false).self_check,
+            None
+        );
     }
 
     #[test]

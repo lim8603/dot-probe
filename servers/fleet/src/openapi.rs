@@ -470,6 +470,8 @@ fn estop_release_doc() {}
     components(schemas(
         wire::FleetUpdate,
         wire::RobotLive,
+        wire::SelfCheckLive,
+        wire::CheckStepLive,
         wire::RobotStatus,
         wire::FleetEvent,
         wire::EventCategory,
@@ -524,6 +526,8 @@ mod tests {
         for name in [
             "FleetUpdate",
             "RobotLive",
+            "SelfCheckLive",
+            "CheckStepLive",
             "RobotStatus",
             "FleetEvent",
             "EventCategory",

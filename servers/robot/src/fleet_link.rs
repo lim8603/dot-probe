@@ -358,6 +358,8 @@ impl Link {
                     .as_ref()
                     .map_or_else(String::new, RobotSettings::hash),
             ),
+            // TODO: report the start-up and after-charge checks as they run.
+            self_check: None,
         }
     }
 

@@ -993,6 +993,57 @@
           }
         }
       },
+      "CheckStepLive": {
+        "type": "object",
+        "description": "One step of a robot's self check.",
+        "required": [
+          "item",
+          "state",
+          "waiting_for"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The alarm code the step raised, when it failed or was not confirmed."
+          },
+          "elapsed_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long the running step has run, ms.",
+            "minimum": 0
+          },
+          "item": {
+            "type": "string",
+            "description": "What it checks (`CheckItem` discriminant name; `Unknown` for a value this\nbuild does not know)."
+          },
+          "limit_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long the running step waits before it ends unanswered, ms.",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "description": "How far it has got (`CheckStepState` discriminant name: `Waiting`,\n`Running`, `Passed`, `Unconfirmed`, `Failed`, or `Unknown`)."
+          },
+          "waiting_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The devices not answered yet, by their names in the robot's model."
+          }
+        }
+      },
       "CommsSettings": {
         "type": "object",
         "description": "`GET /config/comms` response (also what a successful `PUT` echoes): how long\na robot may stay silent before it reads as offline, with the accepted range.",
@@ -1937,6 +1988,17 @@
             ],
             "description": "What the robot is doing (`RobotRunState` discriminant name).\n\n# Why the run-state, pause and fault axes are optional\n\nLive frames always carry them. `Option` is for the **other** reader: Live\nRewind replays MCAP segments recorded before these fields existed, and the\nretention window is 24 hours, so the console reads frames both with and\nwithout them. Declaring them required would make the generated client type\nassert a string that is `undefined` at runtime — the screen must be able to\nsay *\"this recording did not know\"*."
           },
+          "self_check": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SelfCheckLive",
+                "description": "What the robot checks of itself and how far it has got: the check\nrunning, or the last one finished. `None` from a robot that does not say\nand on rewind frames recorded before this field existed.\n\nFor the screen only. A robot under check takes no work because it is\nstill starting up or still holds its charge task, and a failed step's\ngrade is its alarm's, so the console reads those, not this. See ADR-090."
+              }
+            ]
+          },
           "serial_number": {
             "type": [
               "string",
@@ -1993,6 +2055,32 @@
           "Fault",
           "Offline"
         ]
+      },
+      "SelfCheckLive": {
+        "type": "object",
+        "description": "A robot's self check as the console shows it.",
+        "required": [
+          "occasion",
+          "finished",
+          "steps"
+        ],
+        "properties": {
+          "finished": {
+            "type": "boolean",
+            "description": "`false` while it runs."
+          },
+          "occasion": {
+            "type": "string",
+            "description": "When the robot runs it (`CheckOccasion` discriminant name: `Boot`,\n`AfterCharge`, or `Unknown` for a value this build does not know)."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckStepLive"
+            },
+            "description": "In the order the robot runs them; a step the robot's model does not run\nis not listed."
+          }
+        }
       },
       "SettleHeldMission": {
         "type": "object",

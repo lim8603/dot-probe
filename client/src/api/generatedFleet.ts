@@ -503,6 +503,33 @@ export interface components {
              */
             status: string;
         };
+        /** @description One step of a robot's self check. */
+        CheckStepLive: {
+            /** @description The alarm code the step raised, when it failed or was not confirmed. */
+            code?: string | null;
+            /**
+             * Format: int32
+             * @description How long the running step has run, ms.
+             */
+            elapsed_ms?: number | null;
+            /**
+             * @description What it checks (`CheckItem` discriminant name; `Unknown` for a value this
+             *     build does not know).
+             */
+            item: string;
+            /**
+             * Format: int32
+             * @description How long the running step waits before it ends unanswered, ms.
+             */
+            limit_ms?: number | null;
+            /**
+             * @description How far it has got (`CheckStepState` discriminant name: `Waiting`,
+             *     `Running`, `Passed`, `Unconfirmed`, `Failed`, or `Unknown`).
+             */
+            state: string;
+            /** @description The devices not answered yet, by their names in the robot's model. */
+            waiting_for: string[];
+        };
         /**
          * @description `GET /config/comms` response (also what a successful `PUT` echoes): how long
          *     a robot may stay silent before it reads as offline, with the accepted range.
@@ -1136,6 +1163,7 @@ export interface components {
              *     say *"this recording did not know"*.
              */
             run_state?: string | null;
+            self_check?: null | components["schemas"]["SelfCheckLive"];
             /**
              * @description Master-data join key (`robot_instances.serial_number`), when the fleet
              *     knows it. `None` for robots registered without one — the console then
@@ -1190,6 +1218,21 @@ export interface components {
          * @enum {string}
          */
         RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline";
+        /** @description A robot's self check as the console shows it. */
+        SelfCheckLive: {
+            /** @description `false` while it runs. */
+            finished: boolean;
+            /**
+             * @description When the robot runs it (`CheckOccasion` discriminant name: `Boot`,
+             *     `AfterCharge`, or `Unknown` for a value this build does not know).
+             */
+            occasion: string;
+            /**
+             * @description In the order the robot runs them; a step the robot's model does not run
+             *     is not listed.
+             */
+            steps: components["schemas"]["CheckStepLive"][];
+        };
         /** @description `POST /missions/{id}/settle` body: how a person found the payload. */
         SettleHeldMission: {
             /**

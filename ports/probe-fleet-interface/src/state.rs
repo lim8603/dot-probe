@@ -341,6 +341,10 @@ pub struct RobotStateUpdated {
     /// Fleet learns whether a failed transfer left the payload on the robot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<bool>,
+    /// What the robot checks of itself and how far it has got: shown, never
+    /// judged. `None` on a robot that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_check: Option<crate::self_check::SelfCheck>,
     /// Optional extra fields (vendor-specific telemetry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Value>,
@@ -389,6 +393,7 @@ impl RobotStateUpdated {
             completed_tasks: Vec::new(),
             alarms: Vec::new(),
             load: None,
+            self_check: None,
             extra: None,
             handover: crate::handover::HandoverReport::default(),
         }
