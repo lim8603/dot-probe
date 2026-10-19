@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-19 (#322) |
-| 참조 세션 로그 | session_2026-10-19_001.md (#322) · session_2026-10-18_002.md (#321) · session_2026-10-17_009.md (#319) |
+| 마지막 갱신일 | 2026-10-19 (#325) |
+| 참조 세션 로그 | session_2026-10-19_004.md (#325) · session_2026-10-19_001.md (#322) · session_2026-10-18_002.md (#321) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 상태 | 다음 |
 |---------|------|------|------|
-| **TASK-226** | 곡선 링크 (ADR-096) | In Progress (#322) — S0 · S1a · S1b · **S1c-1** · S3(Pulse) Done | S1c-2 그리기 도구 → S1c-3 제어점 → S2 관제 · 게이트 → S4 드릴 |
+| **TASK-226** | 곡선 링크 (ADR-096) | In Progress (#325) — S0 · S1a · S1b · S1c(1 · 2 · 3) · **S2**(관제 · 승격 검사) · S3(Pulse) Done | **S4 드릴**(Pulse 와 · 직각 대 곡선 이동 시간 · 시드는 편집기에서 그린다) · 곡선 최소 반경을 「그 링크를 달릴 모델」로 = 링크별 배정 모델 판정이 생길 때 |
 | **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#317) — 사전조사 확인 · 계획 승인(`tasks/TASK-220_plan.md`) | **S0** 반입 · 데이터 층 · 사양 스키마 · ADR(생성기 = 저장소 Rust) · 볼트 R003 회신 대기(조사 중) · Master 현장 질문 하나씩 · B88 은 생성기 착수 때 함께 |
 | TASK-228 · 229 · 230 | 구역 속성 · 포트 점유 · 모델별 접근 · 운반물 주행 프로파일 | Planned (#317 · #321) | 228 · 229 S3 · S4 = 50 대 시드 뒤 · 230 = TASK-226 S3 · TASK-201 S1 뒤(저크 · B127 함께) |
 | **TASK-222** | PIO 단계 타임아웃 알람 · 주행 실패 알람 (ADR-085 §#310) | In Progress (#317) — S8 Done(로봇 연결 merge `e51981d8`) | S7 · S5(번역) · S6 |
@@ -41,8 +41,8 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#322)」 — **브리핑 첫머리에 📨 #322 셋째(Pulse merge 둘 · 장치 계약 검토 · REQ-089 · 불안정 시험 · S1c-1)를 Master 에게 말한다**(Master 「넘겨줄말도 다음 세션 브리핑때 다시해줘」) → ① TASK-226 S1c-2 그리기 도구 ② TASK-225 S2 콘솔 ③ 볼트 R003 뒤 TASK-220 S0. **merge 는 알아서** · 넘김이 오면 먼저 `git merge-base --is-ancestor`. 치환 = Write 스크립트 파일. 검사와 커밋은 `&&` 로만. 백그라운드 게이트는 `run_in_background` 로. **새 파일 Write 가 「created」가 아니면 멈춘다**(#322 Pulse 로그를 덮음 → 전역 CLAUDE.md). 디자인 큰 시안 = `read_file limit/offset` 구간 + `design_import.py unwrap <구간…> <제자리> --size N`. wasm 커널 고치면 `npm run gen:wasm`.
-- 리뷰 = REQ-084 · 085 · 088 · 089 회신 대기 · 리뷰 2026-10-19 001 = #322 처리 끝(메인 + Pulse) · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ · #319 재발 → `git_guard.py` 가 커밋을 막는다). **도메인 원칙 P16(무언정지)** — 설계 · 리뷰에서 「의도되지 않은 멈춤 · 이상동작에 알람이 서는가」를 먼저 묻는다. **도크 규칙(ADR-094 #311)** — 도크에는 받기 · 놓기로만 · 진입 링크도 두 로봇 검사 · 충전 접점 위치는 로봇 몫(관제는 규격 · 링크만).
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#325)」 → ① TASK-226 S4 드릴(Pulse 와) 또는 TASK-225 S2 콘솔(디자인 회신 40 반입됨) ② 볼트 R003 회신이 오면 TASK-220 S0. 📨 Pulse 칸 = Pulse 가 직접 읽는다(#325 — merge 끝 · 브랜치 지워도 됨 · REQ-091 · S2 로 로봇 계약 변화 없음).
+- 리뷰 = REQ-084 · 085 · 091(Pulse 코드 여섯) · 092(S2 · 리뷰 004 고침) 회신 대기 · 보고서 2026-10-19 002 · 003 · 004 = #325 처리 끝 · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ · `git_guard.py` 가 막는다). **커널 cusp 판정은 이제 정확 판정**(미분 다항식 Bernstein · 무작위 시험 `a_cusp_is_found_wherever_it_falls`) — 검사를 고치면 그 시험의 반복 수를 잠시 100 만으로 올려 돌려 본다.
 - 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트의 Solution 스위트를 같은 Postgres 에 동시에 돌리지 않는다(연결 한도 100 · #315) · Docker 는 꺼져 있으면 AI 가 켠다 · 게이트 로그는 WSL 안 `~/gate-run.log` 에도 tee(Windows 쪽 리다이렉트 파일 앞부분이 지워진 적 있음 #296).
 
 ## 이월 항목 (개인)
@@ -52,7 +52,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-19_004.md](session_logs/session_2026-10-19_004.md) (#325) — 리뷰 002 · 003 · 004 메인 몫 · TASK-226 S1c-2 · S1c-3 · S2(관제 · 승격 검사) · Pulse merge · REQ-090 – 092
 - [session_2026-10-19_001.md](session_logs/session_2026-10-19_001.md) (#322) — 칸 22 계약 · 관제 · Pulse merge 셋 · 리뷰 001 처리 · 자체 시험 시한 결정 · 디자인 회신 40 반입 · TASK-226 S1c-1 · REQ-088 · 089
 - [session_2026-10-18_002.md](session_logs/session_2026-10-18_002.md) (#321) — 리뷰 001 처리 · ADR-096 곡선 링크 · TASK-226 S1a · S1b · S3 merge · TASK-230 · B127 · REQ-086 · 087
-- [session_2026-10-17_009.md](session_logs/session_2026-10-17_009.md) (#319) — TASK-227 Done(S2 – S5 · 계획기가 꺼진 통로를 몰랐던 결함) · 리뷰 004 처리 · Pulse merge 셋 · REQ-084 · 085 · 요청 파일 가드
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
