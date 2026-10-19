@@ -6,7 +6,15 @@
  * The module loads once as the app starts (`loadCurveKernel`). Before it has, or if it failed, every
  * call here answers as for a curve it cannot read, and the editor draws the link straight.
  */
-import initKernel, { curveFacts, curvePolyline, curveWithEnds } from '../../wasm/probe-world/probe_world.js';
+import initKernel, {
+  curveFacts,
+  curveHeadings,
+  curveJoining,
+  curvePolyline,
+  curveReversed,
+  curveRoundedCorner,
+  curveWithEnds,
+} from '../../wasm/probe-world/probe_world.js';
 import type { OverlayTrajectory } from './overlayTypes';
 
 /** How far the drawn line may stray from the curve, metres: under a pixel at any working zoom. */
@@ -55,6 +63,65 @@ export function curveOnEnds(
 ): OverlayTrajectory | null {
   try {
     return (curveWithEnds(trajectory, from.x, from.y, to.x, to.y) as OverlayTrajectory | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The headings a curve leaves its start and arrives at its end with, radians; `null` when it is not one a link may have. */
+export function curveHeadingsOf(trajectory: OverlayTrajectory): { start: number; end: number } | null {
+  try {
+    return curveHeadings(trajectory) as { start: number; end: number };
+  } catch {
+    return null;
+  }
+}
+
+/** The same curve driven the other way, the shape of a link's reverse twin; `null` when the kernel is not loaded. */
+export function reversedCurve(trajectory: OverlayTrajectory): OverlayTrajectory | null {
+  try {
+    return curveReversed(trajectory) as OverlayTrajectory;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The curve from `from`, leaving with `startHeading`, to `to`, arriving with `endHeading` (radians),
+ * straight at both ends: a lane change between parallel lanes. `null` when the kernel is not loaded.
+ */
+export function joiningCurve(
+  from: { x: number; y: number },
+  startHeading: number,
+  to: { x: number; y: number },
+  endHeading: number,
+): OverlayTrajectory | null {
+  try {
+    return curveJoining(from.x, from.y, startHeading, to.x, to.y, endHeading) as OverlayTrajectory;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The curve that rounds off a corner where a link arriving with `headingIn` turns onto one leaving with
+ * `headingOut` (radians), bending no tighter than `radius`, its curvature growing from zero over
+ * `transition` metres at each end (0 = an exact arc); with how far from the corner it meets each link,
+ * metres. `null` when the links do not turn or turn back, or the kernel is not loaded.
+ */
+export function roundedCorner(
+  corner: { x: number; y: number },
+  headingIn: number,
+  headingOut: number,
+  radius: number,
+  transition: number,
+): { trajectory: OverlayTrajectory; setback: number } | null {
+  try {
+    return (
+      (curveRoundedCorner(corner.x, corner.y, headingIn, headingOut, radius, transition) as
+        | { trajectory: OverlayTrajectory; setback: number }
+        | undefined) ?? null
+    );
   } catch {
     return null;
   }

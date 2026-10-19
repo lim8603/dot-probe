@@ -1894,6 +1894,31 @@
       "protocolDefault": "默认值",
       "protocolClose": "关闭"
     },
+    "curveTools": {
+      "roundCorner": "倒圆角",
+      "corner": "转角",
+      "radius": "半径",
+      "transition": "缓和长度",
+      "transitionHint": "两端曲率从 0 逐渐增大的长度。为 0 时为圆弧。",
+      "removeCorner": "删除转角节点",
+      "removeCornerKept": "其他链接或端口在使用此节点，保留",
+      "setback": "切点距离",
+      "apply": "倒圆",
+      "shape": "形状",
+      "join": "S形",
+      "joinHint": "将链接改为两端沿相连车道方向的曲线",
+      "straighten": "直线",
+      "reason": {
+        "kernel": "未能加载曲线计算模块",
+        "noLane": "端点节点没有可作为车道的其他链接",
+        "lanesDiffer": "端点节点的链接方向不一，无法确定车道",
+        "notACorner": "只有两条链接经过此节点相连时才能倒圆",
+        "curvedLink": "转角处的链接已是曲线",
+        "doesNotTurn": "两条链接没有转弯",
+        "radius": "半径必须大于 0",
+        "tooLong": "链接太短：曲线需要距转角 {{setback}} m"
+      }
+    },
     "taxonomy": {
       "work": "作业区",
       "route": "通行区",

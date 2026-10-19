@@ -1219,6 +1219,8 @@ export default function LayoutEditorView() {
               idTaken={(candidate) => isIdTaken(doc, 'nodes', candidate)}
               onDelete={handleDelete}
               onSelectPort={(portId) => select({ kind: 'port', id: portId })}
+              nodeName={nodeName}
+              onSelectLink={(linkId) => select({ kind: 'link', id: linkId })}
             />
           )}
           {selectedLinks.length > 0 && (

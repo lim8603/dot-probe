@@ -192,6 +192,16 @@ pub struct Projection {
     pub offset: f64,
 }
 
+/// A corner rounded off between two straight links, from
+/// [`Nurbs::rounded_corner`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoundedCorner {
+    pub curve: Nurbs,
+    /// How far back from the corner along the incoming link the curve starts,
+    /// and on along the outgoing link it ends, metres: the two are equal.
+    pub setback: f64,
+}
+
 /// A point in homogeneous coordinates `(w·x, w·y, w)`.
 type Homogeneous = [f64; 3];
 
@@ -321,6 +331,88 @@ impl Nurbs {
                 back(0.0),
             ],
         }
+    }
+
+    /// The cubic that joins `start`, heading `start_heading`, to `end`, heading
+    /// `end_heading`: a [`blend`](Self::blend) whose reach at both ends is a
+    /// quarter of the distance between them, so its control points spread
+    /// evenly when the ends face the same way. This is a lane change between
+    /// parallel lanes, and a smooth join between any two headings.
+    #[must_use]
+    pub fn joining(start: [f64; 2], start_heading: f64, end: [f64; 2], end_heading: f64) -> Self {
+        let reach = (end[0] - start[0]).hypot(end[1] - start[1]) / 4.0;
+        Self::blend(start, start_heading, end, end_heading, reach, reach)
+    }
+
+    /// The curve that rounds off the corner at `corner`, where a straight link
+    /// arriving with `heading_in` turns onto one leaving with `heading_out`,
+    /// with how far back from the corner it meets each of them.
+    ///
+    /// Its tightest radius is `radius`. With `transition` zero it is an exact
+    /// circular arc, whose curvature jumps where it meets the straight links.
+    /// Otherwise its curvature grows from zero to `1 / radius` over
+    /// `transition` metres at each end before the arc, so a robot's turn rate
+    /// builds up instead of jumping: each transition is one cubic that matches
+    /// a clothoid's ends, heading and curvature. A transition turns at most an
+    /// eighth of a circle, past which one cubic strays from the clothoid and
+    /// bends tighter than `radius`; a longer one is shortened to that, and to
+    /// half the turn, the arc taking the rest.
+    ///
+    /// `None` when the links go straight on or turn back on themselves, or
+    /// `radius` is not positive.
+    #[must_use]
+    pub fn rounded_corner(
+        corner: [f64; 2],
+        heading_in: f64,
+        heading_out: f64,
+        radius: f64,
+        transition: f64,
+    ) -> Option<RoundedCorner> {
+        use std::f64::consts::{FRAC_PI_4, PI};
+
+        let turn = crate::normalize_angle(heading_out - heading_in);
+        let sweep = turn.abs();
+        if !(radius.is_finite() && radius > crate::LENGTH_EPSILON && transition.is_finite())
+            || sweep <= crate::ANGLE_EPSILON
+            || PI - sweep <= crate::ANGLE_EPSILON
+        {
+            return None;
+        }
+        // A transition over `s` metres turns s / (2 · radius).
+        let spiral = transition
+            .max(0.0)
+            .min(radius * sweep)
+            .min(2.0 * radius * FRAC_PI_4);
+        // Built turning left from the origin along +x, then placed.
+        let (local, setback) = if spiral <= crate::LENGTH_EPSILON {
+            let setback = radius * (sweep / 2.0).tan();
+            let end = [setback * (1.0 + sweep.cos()), setback * sweep.sin()];
+            (Self::arc([0.0, 0.0], 0.0, end)?, setback)
+        } else {
+            transition_arc_transition(radius, sweep, spiral)?
+        };
+        let side = turn.signum();
+        let (hs, hc) = heading_in.sin_cos();
+        let origin = [corner[0] - setback * hc, corner[1] - setback * hs];
+        let control_points = local
+            .control_points
+            .iter()
+            .map(|c| {
+                let y = side * c.y;
+                ControlPoint {
+                    x: origin[0] + hc.mul_add(c.x, -(hs * y)),
+                    y: origin[1] + hs.mul_add(c.x, hc * y),
+                    weight: c.weight,
+                }
+            })
+            .collect();
+        Some(RoundedCorner {
+            curve: Self {
+                control_points,
+                ..local
+            },
+            setback,
+        })
     }
 
     /// The same curve driven the other way.
@@ -814,6 +906,129 @@ impl Nurbs {
             u.clamp(u0, u1),
         )
     }
+}
+
+/// A left turn of `sweep` radians from the origin along +x as one cubic NURBS:
+/// a transition of `spiral` metres from straight to `1 / radius`, the arc of
+/// `radius` between, and the same transition mirrored back to straight; with
+/// the distance from the origin to the corner its two straight ends meet at.
+///
+/// Pieces meet on a knot repeated three times, so each is a Bézier piece of
+/// its own; they share tangent and curvature where they meet. `None` should a
+/// transition cubic fold back on itself.
+fn transition_arc_transition(radius: f64, sweep: f64, spiral: f64) -> Option<(Nurbs, f64)> {
+    let phi = spiral / (2.0 * radius);
+    let tip = clothoid_end(radius, spiral);
+    let (sp, cp) = phi.sin_cos();
+    // The first three control points lie on +x, so the cubic starts straight;
+    // the last two lie along the clothoid's end heading. The second one's
+    // place then sets the curvature at the end to 1 / radius.
+    let reach = tip[1] / sp;
+    let third = reach.mul_add(-cp, tip[0]);
+    let second = third - 3.0 * reach * reach / (2.0 * radius * sp);
+    if !(second > 0.0 && second < third) {
+        return None;
+    }
+    let entry = [[0.0, 0.0], [second, 0.0], [third, 0.0], tip];
+    let center = [radius.mul_add(-sp, tip[0]), radius.mul_add(cp, tip[1])];
+    let turn_about = |p: [f64; 2], angle: f64| {
+        let (s, c) = angle.sin_cos();
+        let (dx, dy) = (p[0] - center[0], p[1] - center[1]);
+        [
+            center[0] + c.mul_add(dx, -(s * dy)),
+            center[1] + s.mul_add(dx, c * dy),
+        ]
+    };
+    let arc_sweep = sweep - 2.0 * phi;
+    let leave = turn_about(tip, arc_sweep);
+    // The turn is symmetric about the line from the arc's centre through the
+    // arc's middle; the corner lies on it, where it crosses +x.
+    let middle = turn_about(tip, arc_sweep / 2.0);
+    let (ax, ay) = (
+        (middle[0] - center[0]) / radius,
+        (middle[1] - center[1]) / radius,
+    );
+    let mirror = |p: [f64; 2]| {
+        let (dx, dy) = (p[0] - center[0], p[1] - center[1]);
+        let along = 2.0 * dx.mul_add(ax, dy * ay);
+        [
+            center[0] + along.mul_add(ax, -dx),
+            center[1] + along.mul_add(ay, -dy),
+        ]
+    };
+    let setback = center[0] - center[1] * ax / ay;
+    let exit = [leave, mirror(entry[2]), mirror(entry[1]), mirror(entry[0])];
+
+    let plain = |p: [f64; 2]| ControlPoint::new(p[0], p[1]);
+    let mut pieces = vec![(entry.map(plain), spiral)];
+    if arc_sweep > 2.0 * crate::ANGLE_EPSILON {
+        let arc = Nurbs::arc(tip, phi, leave).filter(|arc| arc.degree == 2)?;
+        let count = (arc.control_points.len() - 1) / 2;
+        for piece in arc.control_points.windows(3).step_by(2) {
+            // The quadratic raised to a cubic: the same curve, weights and all.
+            let (q0, q1, q2) = (piece[0], piece[1], piece[2]);
+            let pull = 2.0 * q1.weight;
+            let k = 1.0 + pull;
+            let near = ControlPoint::weighted(
+                pull.mul_add(q1.x, q0.x) / k,
+                pull.mul_add(q1.y, q0.y) / k,
+                k / 3.0,
+            );
+            let far = ControlPoint::weighted(
+                pull.mul_add(q1.x, q2.x) / k,
+                pull.mul_add(q1.y, q2.y) / k,
+                k / 3.0,
+            );
+            pieces.push(([q0, near, far, q2], radius * arc_sweep / small(count)));
+        }
+    }
+    pieces.push((exit.map(plain), spiral));
+
+    // Knots by arc length, so the parameter runs about evenly along the curve.
+    let total: f64 = pieces.iter().map(|piece| piece.1).sum();
+    let mut control_points = vec![pieces[0].0[0]];
+    let mut knot_vector = vec![0.0; 4];
+    let mut along = 0.0;
+    for (i, (points, length)) in pieces.iter().enumerate() {
+        control_points.extend_from_slice(&points[1..]);
+        along += length;
+        let knot = if i + 1 == pieces.len() {
+            1.0
+        } else {
+            along / total
+        };
+        knot_vector.extend([knot; 3]);
+    }
+    knot_vector.push(1.0);
+    Some((
+        Nurbs {
+            degree: 3,
+            knot_vector,
+            control_points,
+        },
+        setback,
+    ))
+}
+
+/// Where a clothoid ends that leaves the origin along +x turning left, its
+/// curvature growing evenly from zero to `1 / radius` over `length` metres:
+/// its heading at `s` is `s² / (2 · radius · length)`. Sixteen Gauss pieces
+/// put the end well within a micrometre for any turn under half a circle.
+fn clothoid_end(radius: f64, length: f64) -> [f64; 2] {
+    const PIECES: usize = 16;
+    let mut end = [0.0, 0.0];
+    for piece in 0..PIECES {
+        let a = length * small(piece) / small(PIECES);
+        let b = length * small(piece + 1) / small(PIECES);
+        let (mid, half) = (f64::midpoint(a, b), (b - a) / 2.0);
+        for (node, weight) in GAUSS {
+            let s = half.mul_add(node, mid);
+            let (sin, cos) = (s * s / (2.0 * radius * length)).sin_cos();
+            end[0] += weight * half * cos;
+            end[1] += weight * half * sin;
+        }
+    }
+    end
 }
 
 /// Whether segments `a1`–`a2` and `b1`–`b2` have a point in common.

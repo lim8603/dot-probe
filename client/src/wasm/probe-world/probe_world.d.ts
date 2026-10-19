@@ -81,11 +81,39 @@ export class WasmWorldPack {
 export function curveFacts(trajectory: any): any;
 
 /**
+ * The headings a link's curve leaves its start and arrives at its end with,
+ * `{ start, end }` in radians. Throws the rule the curve breaks when it is
+ * not one a link may have.
+ */
+export function curveHeadings(trajectory: any): any;
+
+/**
+ * The curve that joins `from`, heading `start_heading`, to `to`, heading
+ * `end_heading`, straight at both ends: a lane change between parallel lanes.
+ */
+export function curveJoining(from_x: number, from_y: number, start_heading: number, to_x: number, to_y: number, end_heading: number): any;
+
+/**
  * A link's curve as a polyline that strays from it by at most `tolerance_m`,
  * flat `[x0, y0, x1, y1, …]` in metres from start to end. Throws the rule the
  * curve breaks when it is not one a link may have.
  */
 export function curvePolyline(trajectory: any, tolerance_m: number): Float64Array;
+
+/**
+ * The same curve driven the other way: the shape of a link's reverse twin.
+ */
+export function curveReversed(trajectory: any): any;
+
+/**
+ * A corner rounded off: the curve from where a link arriving at `corner`
+ * heading `heading_in` is set back, to where the link leaving it heading
+ * `heading_out` is, bending no tighter than `radius`, with `transition`
+ * metres at each end over which its curvature grows from zero (0 = an exact
+ * arc). `{ trajectory, setback }`, the setback in metres from the corner along
+ * each link; `undefined` when the links do not turn or turn back.
+ */
+export function curveRoundedCorner(corner_x: number, corner_y: number, heading_in: number, heading_out: number, radius: number, transition: number): any;
 
 /**
  * The curve moved, turned and scaled as one onto new ends: what a link's
@@ -102,7 +130,11 @@ export interface InitOutput {
     readonly __wbg_wasmworldmodel_free: (a: number, b: number) => void;
     readonly __wbg_wasmworldpack_free: (a: number, b: number) => void;
     readonly curveFacts: (a: any) => [number, number, number];
+    readonly curveHeadings: (a: any) => [number, number, number];
+    readonly curveJoining: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly curvePolyline: (a: any, b: number) => [number, number, number, number];
+    readonly curveReversed: (a: any) => [number, number, number];
+    readonly curveRoundedCorner: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly curveWithEnds: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly wasmworldmodel_equipmentById: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmworldmodel_equipmentsByType: (a: number, b: number, c: number) => [number, number, number];

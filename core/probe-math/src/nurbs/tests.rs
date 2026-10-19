@@ -509,3 +509,99 @@ fn the_wire_names_follow_the_trajectory_and_weight_defaults_to_one() {
     assert!(back.get("knot_vector").is_some());
     assert!(back.get("control_points").is_some());
 }
+
+/// A rounded corner leaves the incoming link where it is set back from the
+/// corner and arrives on the outgoing one as far on, along both links'
+/// headings, and bends no tighter than the radius asked for, turning either
+/// way. With a transition it starts and ends straight; without one it is the
+/// exact arc, a transition longer than the turn allows included.
+#[test]
+fn a_rounded_corner_keeps_to_its_links_and_its_radius() {
+    let corner = [10.0, 5.0];
+    let heading_in = 0.3;
+    for degrees in [10.0_f64, 60.0, 90.0, 135.0, 178.0] {
+        for side in [1.0_f64, -1.0] {
+            let heading_out = side.mul_add(degrees.to_radians(), heading_in);
+            let arc =
+                Nurbs::rounded_corner(corner, heading_in, heading_out, 2.0, 0.0).expect("a corner");
+            for transition in [0.0, 1.0, 50.0] {
+                let label = format!("{degrees} deg, side {side}, transition {transition}");
+                let rounded =
+                    Nurbs::rounded_corner(corner, heading_in, heading_out, 2.0, transition)
+                        .expect("a corner");
+                let curve = &rounded.curve;
+                let d = rounded.setback;
+                assert_eq!(curve.validate(), Ok(()), "{label}");
+                assert!(
+                    !curve.crosses_itself(DEFAULT_POLYLINE_TOLERANCE_M),
+                    "{label}"
+                );
+                assert!(
+                    d >= arc.setback - TOL,
+                    "{label}: a transition sets the curve back"
+                );
+                let (hs, hc) = heading_in.sin_cos();
+                let (os, oc) = heading_out.sin_cos();
+                let start = curve.start();
+                let end = curve.end();
+                assert!(
+                    (start[0] - (corner[0] - d * hc)).hypot(start[1] - (corner[1] - d * hs)) < TOL,
+                    "{label}"
+                );
+                assert!(
+                    (end[0] - (corner[0] + d * oc)).hypot(end[1] - (corner[1] + d * os)) < TOL,
+                    "{label}"
+                );
+                assert!(
+                    crate::delta_theta(curve.start_heading(), heading_in).abs() < TOL,
+                    "{label}"
+                );
+                assert!(
+                    crate::delta_theta(curve.end_heading(), heading_out).abs() < TOL,
+                    "{label}"
+                );
+                assert!(
+                    (curve.min_radius() - 2.0).abs() < 1e-3,
+                    "{label}: {}",
+                    curve.min_radius()
+                );
+                let (u0, u1) = curve.domain();
+                let end_bend = if transition > 0.0 { 0.0 } else { side * 0.5 };
+                for u in [u0, u1] {
+                    assert!((curve.at(u).curvature - end_bend).abs() < 1e-9, "{label}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_corner_that_does_not_turn_is_not_rounded() {
+    assert!(
+        Nurbs::rounded_corner([0.0, 0.0], 0.0, 0.0, 2.0, 0.0).is_none(),
+        "straight on"
+    );
+    assert!(
+        Nurbs::rounded_corner([0.0, 0.0], 0.0, PI, 2.0, 0.0).is_none(),
+        "back the way it came"
+    );
+    assert!(
+        Nurbs::rounded_corner([0.0, 0.0], 0.0, FRAC_PI_2, 0.0, 0.0).is_none(),
+        "no radius"
+    );
+}
+
+/// A join between parallel lanes is an S: it leaves and arrives straight along
+/// the lanes, bending one way and then the other.
+#[test]
+fn a_join_between_parallel_lanes_is_an_s_bend() {
+    let s = Nurbs::joining([0.0, 0.0], 0.0, [8.0, 2.0], 0.0);
+    assert_eq!(s.validate(), Ok(()));
+    let (u0, u1) = s.domain();
+    for u in [u0, u1] {
+        let here = s.at(u);
+        assert!(here.heading.abs() < TOL && here.curvature.abs() < TOL);
+    }
+    assert!(s.at(0.25).curvature > 0.0 && s.at(0.75).curvature < 0.0);
+    assert!(s.min_radius().is_finite());
+}

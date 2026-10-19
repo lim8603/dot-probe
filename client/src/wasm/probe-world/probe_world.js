@@ -247,6 +247,40 @@ export function curveFacts(trajectory) {
 }
 
 /**
+ * The headings a link's curve leaves its start and arrives at its end with,
+ * `{ start, end }` in radians. Throws the rule the curve breaks when it is
+ * not one a link may have.
+ * @param {any} trajectory
+ * @returns {any}
+ */
+export function curveHeadings(trajectory) {
+    const ret = wasm.curveHeadings(trajectory);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * The curve that joins `from`, heading `start_heading`, to `to`, heading
+ * `end_heading`, straight at both ends: a lane change between parallel lanes.
+ * @param {number} from_x
+ * @param {number} from_y
+ * @param {number} start_heading
+ * @param {number} to_x
+ * @param {number} to_y
+ * @param {number} end_heading
+ * @returns {any}
+ */
+export function curveJoining(from_x, from_y, start_heading, to_x, to_y, end_heading) {
+    const ret = wasm.curveJoining(from_x, from_y, start_heading, to_x, to_y, end_heading);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * A link's curve as a polyline that strays from it by at most `tolerance_m`,
  * flat `[x0, y0, x1, y1, …]` in metres from start to end. Throws the rule the
  * curve breaks when it is not one a link may have.
@@ -262,6 +296,42 @@ export function curvePolyline(trajectory, tolerance_m) {
     var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
     wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
     return v1;
+}
+
+/**
+ * The same curve driven the other way: the shape of a link's reverse twin.
+ * @param {any} trajectory
+ * @returns {any}
+ */
+export function curveReversed(trajectory) {
+    const ret = wasm.curveReversed(trajectory);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * A corner rounded off: the curve from where a link arriving at `corner`
+ * heading `heading_in` is set back, to where the link leaving it heading
+ * `heading_out` is, bending no tighter than `radius`, with `transition`
+ * metres at each end over which its curvature grows from zero (0 = an exact
+ * arc). `{ trajectory, setback }`, the setback in metres from the corner along
+ * each link; `undefined` when the links do not turn or turn back.
+ * @param {number} corner_x
+ * @param {number} corner_y
+ * @param {number} heading_in
+ * @param {number} heading_out
+ * @param {number} radius
+ * @param {number} transition
+ * @returns {any}
+ */
+export function curveRoundedCorner(corner_x, corner_y, heading_in, heading_out, radius, transition) {
+    const ret = wasm.curveRoundedCorner(corner_x, corner_y, heading_in, heading_out, radius, transition);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
