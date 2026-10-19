@@ -826,10 +826,11 @@ impl PathFollower {
     /// where it must stop ([`Self::stops_after`]); through a smooth join it drives
     /// on. Without a rate it cannot look ahead, and comes down toward every one.
     ///
-    /// A stop does not end the look ahead at once: the robot takes the next leg
-    /// within the stop's arrival distance, still moving at about that many m/s, so
-    /// the next leg's limit and bends hold where it begins. Legs past that one hold
-    /// nothing back: the robot stands to turn onto it first.
+    /// A stop, at the end of this leg or ahead, does not end the look ahead at once:
+    /// the robot takes the next leg within the stop's arrival distance, still moving
+    /// at about that many m/s, so the next leg's limit and bends hold where it
+    /// begins. Legs past that one hold nothing back: the robot stands to turn onto
+    /// it first.
     fn top_speed(
         &self,
         (from, wp): ((f64, f64), &Waypoint),
@@ -905,6 +906,9 @@ impl PathFollower {
         }
         // To the end of the leg before `next`, and how short of it that leg gives way.
         let (mut along, mut short, mut end) = (remaining, gives_way, (wp.x, wp.y));
+        // The distance to the first stop, once found: the leg after it is the last
+        // read.
+        let mut stopped = stops_here.then_some(stop);
         if !stops_here {
             let (limit, half) = self.join_limit(current);
             top = top.min(slow_down.before(limit, along - half));
@@ -929,19 +933,19 @@ impl PathFollower {
             // The robot takes the leg after a stop within the stop's arrival
             // distance, still moving: that leg's limit and bends hold where it
             // begins. Past it the robot has stood to turn, and looks ahead afresh.
-            if stops_here {
+            if let Some(stop) = stopped {
                 return (top, stop);
             }
             if self.stops_after(index, end) {
-                // Nothing past a stop holds the robot back now.
-                return (top, along);
+                stopped = Some(along);
+            } else {
+                let (limit, half) = self.join_limit(index);
+                top = top.min(slow_down.before(limit, along - half));
             }
-            let (limit, half) = self.join_limit(index);
-            top = top.min(slow_down.before(limit, along - half));
             short = self.gives_way(next);
             end = (next.x, next.y);
         }
-        (top, stop)
+        (top, stopped.unwrap_or(stop))
     }
 
     /// The fastest the robot may drive through the join at the end of leg
