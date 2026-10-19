@@ -23,6 +23,7 @@ const BACKTRACK_M: f64 = 0.25;
 #[derive(Clone)]
 pub struct LegCurve(Arc<Prepared>);
 
+#[derive(Clone)]
 struct Prepared {
     nurbs: Nurbs,
     /// The polyline, from the start to the end, within
@@ -37,6 +38,31 @@ struct Prepared {
     turned: Vec<f64>,
     /// The signed curvature at the start and at the end, 1/m.
     end_curvatures: (f64, f64),
+}
+
+impl Prepared {
+    /// Whether every number kept is a finite one.
+    fn is_finite(&self) -> bool {
+        self.samples
+            .iter()
+            .all(|p| [p.u, p.x, p.y, p.s].iter().all(|v| v.is_finite()))
+            && self.bends.iter().all(|k| k.is_finite())
+            && self.turned.iter().all(|t| t.is_finite())
+            && self.end_curvatures.0.is_finite()
+            && self.end_curvatures.1.is_finite()
+    }
+}
+
+/// The largest of `curvatures`, and NaN when any of them is: `f64::max` passes
+/// over a NaN, which would hide a bend that could not be computed.
+fn tightest_of(curvatures: impl IntoIterator<Item = f64>) -> f64 {
+    curvatures.into_iter().fold(0.0, |tightest, k| {
+        if tightest.is_nan() || k.is_nan() {
+            f64::NAN
+        } else {
+            tightest.max(k)
+        }
+    })
 }
 
 /// Where a point stands against a curve: at the nearest point of its polyline.
@@ -59,19 +85,25 @@ pub struct OnCurve {
 impl LegCurve {
     /// Prepares `nurbs` for following.
     ///
+    /// Every number kept is checked to be finite: a curvature that is not would
+    /// otherwise be taken for a straight piece and set no speed limit on its bend.
+    ///
     /// # Errors
-    /// The curve is not a valid one.
-    pub fn new(nurbs: Nurbs) -> Result<Self, NurbsError> {
+    /// [`LegCurveError::Invalid`] for a curve that is not a valid one, and
+    /// [`LegCurveError::NotComputable`] for one whose points, headings or
+    /// curvatures do not come out as finite numbers.
+    pub fn new(nurbs: Nurbs) -> Result<Self, LegCurveError> {
         nurbs.validate()?;
         let samples = nurbs.polyline(DEFAULT_POLYLINE_TOLERANCE_M);
         let bends = samples
             .windows(2)
             .map(|pair| {
                 let mid = f64::midpoint(pair[0].u, pair[1].u);
-                [pair[0].u, mid, pair[1].u]
-                    .iter()
-                    .map(|&u| nurbs.at(u).curvature.abs())
-                    .fold(0.0, f64::max)
+                tightest_of(
+                    [pair[0].u, mid, pair[1].u]
+                        .iter()
+                        .map(|&u| nurbs.at(u).curvature.abs()),
+                )
             })
             .collect();
         let mut turned = Vec::with_capacity(samples.len());
@@ -85,13 +117,17 @@ impl LegCurve {
         }
         let (u0, u1) = nurbs.domain();
         let end_curvatures = (nurbs.at(u0).curvature, nurbs.at(u1).curvature);
-        Ok(Self(Arc::new(Prepared {
+        let prepared = Prepared {
             nurbs,
             samples,
             bends,
             turned,
             end_curvatures,
-        })))
+        };
+        if !prepared.is_finite() {
+            return Err(LegCurveError::NotComputable);
+        }
+        Ok(Self(Arc::new(prepared)))
     }
 
     /// The curve as drawn.
@@ -228,6 +264,35 @@ impl LegCurve {
             .map(move |(pair, &k)| (pair[0].s.max(from_s), k))
     }
 }
+
+/// Why a link's curve is not one a robot follows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LegCurveError {
+    /// The curve is not a valid one.
+    Invalid(NurbsError),
+    /// The curve is valid, but its knots span a range too wide or too narrow for
+    /// its points, headings or curvatures to come out as finite numbers.
+    NotComputable,
+}
+
+impl From<NurbsError> for LegCurveError {
+    fn from(error: NurbsError) -> Self {
+        Self::Invalid(error)
+    }
+}
+
+impl std::fmt::Display for LegCurveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(error) => error.fmt(f),
+            Self::NotComputable => {
+                f.write_str("the curve's bends do not compute as finite numbers over its knots")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LegCurveError {}
 
 impl std::fmt::Debug for LegCurve {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

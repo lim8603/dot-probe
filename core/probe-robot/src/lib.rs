@@ -43,7 +43,7 @@ pub use alarm::{
     ActiveAlarms, AlarmCategory, AlarmCode, AlarmFilter, AlarmSpec, AlarmTable, Pause, StopMode,
 };
 pub use charge_progress::{ChargeProgressConfig, ChargeProgressFault, ChargeProgressMonitor};
-pub use curve::{LegCurve, OnCurve};
+pub use curve::{LegCurve, LegCurveError, OnCurve};
 pub use envelope::MotionEnvelope;
 pub use error::RobotError;
 pub use field_set::{
