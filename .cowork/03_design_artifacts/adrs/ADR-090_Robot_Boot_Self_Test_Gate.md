@@ -170,6 +170,7 @@ stateDiagram-v2
 
 ### D8. 관제 · 콘솔 (메인)
 - `RobotState` 선택 칸 **22** = 자가 검증 진행 하위 메시지(단계 · 통과 · 건너뜀 · 실패 코드) · 섞인 버전 = 칸 없음은 「모름」. 번호는 ADR-091 `counters_revision = 21` 과 함께 배정한다(#288 대조 · **#315: 21 · 22 를 conduit.proto 에 `reserved` 로 막고 `robot_settings_hash` 는 23** · ADR-088 D1). D9 행위 점검의 진행도 같은 칸이 싣는다(점검 종류 · 시점 = 기동 / 충전 뒤).
+- **칸 22 모양(#322 · Pulse #320 권고안 · Master 「권고대로」)**: `SelfCheck{occasion(BOOT · AFTER_CHARGE), finished, steps[]}` · `CheckStep{item, state(WAITING · RUNNING · PASSED · UNCONFIRMED · FAILED), code, waiting_for, elapsed_ms, limit_ms}` · `CheckItem` 7(장치 첫 응답 · 안전 장치 자체 시험 · 주 컨택터 열림 · 브레이크 체결 · 해제 · 재체결 · 첫 위치 · 충전 컨택터 열림 — S3 의 엔코더 · 스티어는 구현 때 값을 더한다). **표시 전용** — 배정을 막는 것은 실행 축(`Initializing`)과 로봇이 미루는 충전 작업 끝 보고이고, 단계 실패의 등급 · 해제는 알람 집합이 정본이다(`code` 는 포인터). 끝난 점검은 다음 점검이 시작될 때까지 남는다 · 모델이 하지 않는 단계는 목록에 없다 · 모르는 값 = 「알 수 없음」 · 경과 · 한도는 길이(로봇 단조 시계)이지 시각이 아니다. 구현 = 포트 `probe_fleet_interface::self_check` · conduit `self_check_{to,from}_pb` · 관제 스냅샷 · wire `RobotLive.self_check`(`SelfCheckLive`) · 관제 시험(충전 뒤 점검 중 배정 · 대기 노드 없음 — 관제가 묶어 둔 충전 작업으로 잡는다). 로봇 쪽 채우기 = Pulse · 콘솔 표시 = 디자인 요청.
 - 새 코드 = `SAFETY_SELF_TEST_FAILED` · Am.10 경고(「브레이크 재체결 확인되지 않음」 등) · 설정 오류 — 콘솔 번역 · 디자인 요청.
 
 ### D9. 행위 점검 = 정해진 때 · 로봇이 스스로 (#316 Master 「권고대로」 · TASK-225)
