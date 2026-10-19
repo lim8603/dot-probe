@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#317)** — S0 · **S1 Done**(Pulse `fc992b47` · merge `ab821cdb`) · **S2 ◐ 계약 · 관제 Done(#322)** · 다음 = Pulse 로봇 쪽 채우기 · 콘솔(디자인 요청 40 회신 뒤) |
+| 상태 | **In Progress (#317)** — S0 · **S1 Done**(Pulse `fc992b47` · merge `ab821cdb`) · **S2 ◐ 계약 · 관제 · 로봇 쪽 Done(#322 · Pulse #323 merge `b1951970`)** · 남음 = 콘솔(디자인 요청 40 회신 뒤) |
 | 담당 | Forge + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 · MS-010 |
 | Intent | INT-003 |
@@ -20,7 +20,7 @@
 |---|---|---|---|
 | S0 | ADR-090 D9 개정 · 등재 | 메인 | ✅ #316 |
 | S1 | 컨택터 행위 점검 — 충전 완료 뒤(충전 컨택터 「열림 명령 → 보조 접점 열림」) · 모델 옵션(하는 모델 / 안 하는 모델 · 「N 번째 충전마다」 기본 = 충전마다) · 실패 = 카탈로그 알람 · 할 수 없었다 = Am.10 경고 | Pulse | ✅ #317 merge `ab821cdb` — 실패 = `CONTACTOR_AUX_FEEDBACK_MISMATCH` + 충전기 위에 남음 · 충전 작업 = 완료 보고 · 미확인 = 새 코드 `CONTACTOR_OPEN_UNCONFIRMED`(다음 합격이 풂) · `[behavior_check]` 선택 절 · 시험 19 · 변이 10 잡힘 · RT PC 1,813 · 정본 = ADR-090 D9 구현 기록 |
-| S2 | 관제 — 점검 진행 표시(`RobotState` 칸 22 · ADR-090 D8 — 자가 검증 진행과 같은 칸) · 점검 중 배정 없음 · ADR-095 충전 뒤 거취를 점검 뒤로 · 콘솔 표시 | 메인 (칸 정의는 Pulse 와) | ◐ #322 — 칸 22 `SelfCheck`(Pulse #320 권고안 · Master 「권고대로」) · 포트 `self_check` · conduit 변환 · 관제 스냅샷 · wire `RobotLive.self_check` · OpenAPI · 콘솔 생성 타입 · 관제 시험 `a_robot_checking_itself_after_a_charge_takes_nothing_until_the_charge_ends`(새 관제 판단 없음 — 묶인 충전 작업이 잡는다) · ADR-090 D8 모양 기록. **남음** = 로봇 쪽 채우기(Pulse · `fleet_link.rs` TODO) · 콘솔 표시(디자인 요청 40) |
+| S2 | 관제 — 점검 진행 표시(`RobotState` 칸 22 · ADR-090 D8 — 자가 검증 진행과 같은 칸) · 점검 중 배정 없음 · ADR-095 충전 뒤 거취를 점검 뒤로 · 콘솔 표시 | 메인 (칸 정의는 Pulse 와) | ◐ #322 — 칸 22 `SelfCheck`(Pulse #320 권고안 · Master 「권고대로」) · 포트 `self_check` · conduit 변환 · 관제 스냅샷 · wire `RobotLive.self_check` · OpenAPI · 콘솔 생성 타입 · 관제 시험 `a_robot_checking_itself_after_a_charge_takes_nothing_until_the_charge_ends`(새 관제 판단 없음 — 묶인 충전 작업이 잡는다) · ADR-090 D8 모양 기록. **로봇 쪽 ✅** Pulse #323 `a54507fc` · `189bdf90`(merge `b1951970` — 안전 루프 다섯 · 제어 루프 첫 위치 · 포트 작업 충전 뒤 · ADR-090 D8 구현 기록). **남음** = 콘솔 표시(디자인 요청 40) · 자체 시험 보고를 기동이 기다릴지 = #322 결정 → TASK-206 S4b(ADR-090 D4 개정) |
 | S3 | 엔코더 누적 오차 대조(충전기 위 = 위치를 아는 자리) · 스티어 방향 · 오차(언도킹 직선 링크를 저속으로 지나며 명령 대 측정) | Pulse | 구동기 포트(TASK-195 P7 · B96) 뒤 |
 | S4 | 드릴 — 개발 스택에서 충전 → 점검 → 대기 노드 / 점검 실패 알람 | 메인 + Pulse | 개발 스택 드릴 |
 
