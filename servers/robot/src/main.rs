@@ -273,7 +273,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?;
     match peer {
-        Some(peer) => serve_counted(robot, peer).await,
+        // On the heap: the fleet link's future is large, and is awaited once.
+        Some(peer) => Box::pin(serve_counted(robot, peer)).await,
         None => demo_run(robot.process).await,
     }
 }

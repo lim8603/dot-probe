@@ -318,6 +318,7 @@ fn tuned_robot_starting(
             motion: handle.motion_rx.clone(),
             duty: handle.duty_rx.clone(),
             alarms: handle.alarms_rx.clone(),
+            self_check: handle.self_check_rx.clone(),
             events: handle.subscribe_events(),
             control: handle.sender(),
             transfer: None,

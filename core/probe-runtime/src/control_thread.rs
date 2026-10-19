@@ -16,6 +16,7 @@ use probe_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
 use probe_robot::MotionEnvelope;
 use probe_robot::alarm::ActiveAlarms;
 use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
+use probe_robot::self_check::{CheckItem, CheckOccasion, CheckStep, SelfCheck, StepState};
 use probe_robot::types::{Pose, Waypoint};
 use probe_robot::{RobotFaultState, RobotModeState, RobotRunState};
 use uuid::Uuid;
@@ -208,6 +209,8 @@ pub struct ControlLink {
     /// made good on the next read.
     pub alarms: WatchReceiver<ActiveAlarms>,
     pub duty: WatchReceiver<DutySample>,
+    /// The start-up check: running, or as it finished.
+    pub self_check: WatchReceiver<SelfCheck>,
     /// What the loop counts for the lifetime counters.
     pub tally: std::sync::Arc<crate::tally::Tally>,
     retired: rtrb::Consumer<Vec<Waypoint>>,
@@ -227,6 +230,7 @@ pub(crate) struct LoopEnds {
     pub(crate) motion: WatchSender<MotionSample>,
     pub(crate) alarms: WatchSender<ActiveAlarms>,
     pub(crate) duty: WatchSender<DutySample>,
+    pub(crate) self_check: WatchSender<SelfCheck>,
     pub(crate) tally: std::sync::Arc<crate::tally::Tally>,
     pub(crate) retire: rtrb::Producer<Vec<Waypoint>>,
 }
@@ -238,6 +242,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
     let (motion_tx, motion_rx) = watch_channel();
     let (alarms_tx, alarms_rx) = watch_channel();
     let (duty_tx, duty_rx) = watch_channel();
+    let (check_tx, check_rx) = watch_channel();
     let (retire_tx, retire_rx) = rtrb::RingBuffer::new(RETIRE_QUEUE_CAPACITY);
     let tally = std::sync::Arc::new(crate::tally::Tally::default());
     (
@@ -247,6 +252,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
             motion: motion_rx,
             alarms: alarms_rx,
             duty: duty_rx,
+            self_check: check_rx,
             tally: std::sync::Arc::clone(&tally),
             retired: retire_rx,
         },
@@ -256,6 +262,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
             motion: motion_tx,
             alarms: alarms_tx,
             duty: duty_tx,
+            self_check: check_tx,
             tally,
             retire: retire_tx,
         },
@@ -606,6 +613,7 @@ fn control_loop(
     let mut pose = PoseWatch::default();
     // Once `Initialize` asked: the time start-up has waited for the first pose.
     let mut awaiting_start: Option<u64> = None;
+    let mut check = StartUpCheck::new(&safety_inputs);
     while !shutdown.is_triggered() {
         let started = timer.begin();
         // Use actual elapsed time for physics accuracy.
@@ -692,6 +700,8 @@ fn control_loop(
                 pose_timeout_ms,
                 delta_ms,
             );
+            let first_pose = (pose.found(), awaiting_start);
+            check.publish(&mut ends, &runtime, first_pose, pose_timeout_ms);
             safety_alarms.set(
                 probe_robot::alarm::codes::LOCALIZATION_INIT_TIMEOUT,
                 init_overdue,
@@ -744,6 +754,70 @@ fn start_up_over(pose_ok: bool, boot: BootVerdict) -> bool {
         BootVerdict::Passed => pose_ok,
         BootVerdict::Pending => false,
     }
+}
+
+/// The control loop's part in the start-up check: it reads the safety loop's steps and
+/// publishes the check whole.
+struct StartUpCheck {
+    /// `None` when another reader holds the safety loop's steps: the check shows the
+    /// loop's own then.
+    steps: Option<crate::exchange::Subscriber<SelfCheck>>,
+    over: bool,
+}
+
+impl StartUpCheck {
+    fn new(safety_inputs: &crate::safety_thread::SafetyInputs) -> Self {
+        let steps = safety_inputs.boot_check_reader();
+        if steps.is_none() {
+            tracing::warn!("ControlThread: the start-up check's steps are read elsewhere");
+        }
+        Self { steps, over: false }
+    }
+
+    /// Publishes the check as this tick leaves it. It is over once the runtime has
+    /// left start-up, not once the verdict reads over: before every device is attached
+    /// the verdict reads passed on none of them.
+    fn publish(
+        &mut self,
+        ends: &mut LoopEnds,
+        runtime: &RobotRuntime,
+        first_pose: (bool, Option<u64>),
+        timeout_ms: Option<u64>,
+    ) {
+        self.over |= runtime.run_state() != RobotRunState::Initializing;
+        let checked = self.steps.as_mut().map_or(
+            SelfCheck::new(CheckOccasion::Boot),
+            crate::exchange::Subscriber::read,
+        );
+        let check = start_up_check(checked, first_pose, timeout_ms, self.over);
+        ends.self_check.send_latest(check);
+    }
+}
+
+/// The start-up check: the safety loop's steps in `checked`, the search for the first
+/// pose after them when the runtime waits for one, and over once start-up is.
+///
+/// `waited` = how long start-up has waited for the pose since `Initialize` asked, which
+/// the step runs against `timeout_ms` with. Past it the step still runs: the robot goes
+/// on searching, and `LOCALIZATION_INIT_TIMEOUT` says it is overdue. A start-up that
+/// failed is over without the pose, its step left as it was.
+fn start_up_check(
+    mut checked: SelfCheck,
+    (found, waited): (bool, Option<u64>),
+    timeout_ms: Option<u64>,
+    over: bool,
+) -> SelfCheck {
+    if let Some(limit) = timeout_ms {
+        let item = CheckItem::FirstPose;
+        checked.push(if found {
+            CheckStep::new(item, StepState::Passed)
+        } else {
+            let step = CheckStep::new(item, StepState::Running);
+            waited.map_or(step, |waited| step.timed(waited, limit))
+        });
+    }
+    checked.finished = over;
+    checked
 }
 
 /// Leaves start-up once it is over, if `Initialize` is waiting for it. Returns whether
@@ -2033,6 +2107,14 @@ mod tests {
             "still starting up, not faulted"
         );
         assert!(!duty.localized, "no pose found yet");
+        let check = latest_check(&mut robot);
+        assert!(!check.finished);
+        let pose = *check.step(CheckItem::FirstPose).unwrap();
+        assert_eq!(pose.state, StepState::Running, "searching past its time");
+        assert!(
+            pose.elapsed_ms > pose.limit_ms && pose.limit_ms == Some(200),
+            "{pose:?}"
+        );
 
         quality.store(TRACKING, Ordering::Relaxed);
         assert!(eventually(|| {
@@ -2041,6 +2123,12 @@ mod tests {
         assert!(eventually(|| !overdue(&mut robot)));
         let duty = latest_duty(&mut robot);
         assert!(duty.localized);
+        let check = latest_check(&mut robot);
+        assert!(check.finished, "over with start-up");
+        assert_eq!(
+            check.step(CheckItem::FirstPose).map(|step| step.state),
+            Some(StepState::Passed)
+        );
         assert!(
             duty.battery.is_some_and(|b| b > 0.9 && b <= 1.0),
             "the simulated battery, barely drained: {:?}",
@@ -2058,6 +2146,58 @@ mod tests {
             .latest()
             .copied()
             .unwrap_or(DutySample::START)
+    }
+
+    fn latest_check(handle: &mut ControlThreadHandle) -> SelfCheck {
+        link(handle)
+            .self_check
+            .latest()
+            .copied()
+            .expect("the loop publishes the start-up check every tick")
+    }
+
+    /// The first pose follows the safety loop's steps on a runtime that waits for one,
+    /// and the check is over with start-up.
+    #[test]
+    fn the_start_up_check_adds_the_first_pose_and_is_over_with_start_up() {
+        let mut checked = SelfCheck::new(CheckOccasion::Boot);
+        checked.push(CheckStep::new(CheckItem::DevicesAnswer, StepState::Passed));
+
+        let check = start_up_check(checked, (false, None), None, true);
+        assert!(
+            check.step(CheckItem::FirstPose).is_none(),
+            "a runtime that does not wait for a pose"
+        );
+        assert!(check.finished);
+
+        let check = start_up_check(checked, (false, None), Some(30_000), false);
+        assert_eq!(
+            *check.step(CheckItem::FirstPose).unwrap(),
+            CheckStep::new(CheckItem::FirstPose, StepState::Running),
+            "searching before Initialize asked: no time yet"
+        );
+        assert!(!check.finished);
+
+        let check = start_up_check(checked, (false, Some(1_000)), Some(30_000), false);
+        let pose = *check.step(CheckItem::FirstPose).unwrap();
+        assert_eq!(
+            (pose.elapsed_ms, pose.limit_ms),
+            (Some(1_000), Some(30_000))
+        );
+
+        let check = start_up_check(checked, (true, None), Some(30_000), true);
+        let items: Vec<_> = check
+            .steps()
+            .iter()
+            .map(|step| (step.item, step.state))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                (CheckItem::DevicesAnswer, StepState::Passed),
+                (CheckItem::FirstPose, StepState::Passed),
+            ]
+        );
     }
 
     /// A lost pose pauses the robot on its path with the alarm up; once the pose is

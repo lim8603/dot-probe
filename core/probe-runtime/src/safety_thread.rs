@@ -41,6 +41,9 @@ use probe_robot::RobotModeState;
 use probe_robot::alarm::codes;
 use probe_robot::alarm::{PIO_STAGES, PioRun};
 use probe_robot::safety::SafetyMonitor;
+use probe_robot::self_check::{
+    CheckItem, CheckOccasion, CheckStep, DeviceSet, SelfCheck, StepState,
+};
 use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
 use probe_robot::{
     ActiveAlarms, AlarmCode, AlarmFilter, AlarmGrade, AlarmTable, ChargeProgressConfig,
@@ -181,6 +184,12 @@ pub struct SafetyInputs {
     /// after this, so a contactor not fitted by now is one the robot does not have.
     /// See [`close_assembly`](Self::close_assembly).
     assembled: std::sync::atomic::AtomicBool,
+    /// The protective-stop device attached runs a self test of its own and reports it.
+    self_test_fitted: std::sync::atomic::AtomicBool,
+    /// The steps of the start-up check the safety loop judges, as it last judged them:
+    /// published by the safety loop every cycle, read by the control loop, which adds
+    /// its own and says when the check is over.
+    boot_check: crate::exchange::BroadcastHandle<SelfCheck>,
     /// The start-up check's verdict as the safety loop last made it, with how many
     /// watched devices that check looked at, encoded by [`encode_boot`]. A device
     /// registered after the check makes it stale, so a verdict on fewer devices never
@@ -394,6 +403,9 @@ fn decode_host_memory(byte: u8) -> Option<AlarmGrade> {
 /// How many devices the safety thread can watch for silence.
 pub const MAX_WATCHED_DEVICES: usize = 8;
 
+// A start-up check names the devices it waits for by their place among the watched.
+const _: () = assert!(MAX_WATCHED_DEVICES <= 8, "a DeviceSet holds eight places");
+
 /// A device the safety thread watches: when its heartbeat stops for `stale_ms`, the
 /// values it published are no longer the device's and `code` is raised.
 ///
@@ -578,6 +590,8 @@ pub struct SafetyFeeds {
     battery: Option<crate::exchange::BroadcastWriter<BatteryStatus>>,
     contactor: Option<crate::exchange::BroadcastWriter<ContactorBankStatus>>,
     fields: Option<crate::exchange::BroadcastWriter<ProtectiveFieldStatus>>,
+    /// The safety loop's, taken as it is spawned.
+    boot_check: Option<crate::exchange::BroadcastWriter<SelfCheck>>,
 }
 
 /// The battery end of [`SafetyFeeds`], held by a BMS device thread.
@@ -610,11 +624,13 @@ impl ContactorFeed {
     }
 }
 
-/// The safety loop's own read slots.
+/// The safety loop's own ends: its read slots, and the writer of the start-up check's
+/// steps.
 pub(crate) struct SafetyReaders {
     battery: crate::exchange::Subscriber<BatteryStatus>,
     contactor: crate::exchange::Subscriber<ContactorBankStatus>,
     fields: crate::exchange::Subscriber<ProtectiveFieldStatus>,
+    boot_check: crate::exchange::BroadcastWriter<SelfCheck>,
 }
 
 /// Reader slots each input keeps beside its peek slot: the safety loop's.
@@ -632,6 +648,8 @@ impl SafetyInputs {
             crate::exchange::broadcast(battery_status_from_scalar(initial_battery), INPUT_READERS);
         let contactor = crate::exchange::broadcast(ContactorBankStatus::UNKNOWN, INPUT_READERS);
         let fields = crate::exchange::broadcast(ProtectiveFieldStatus::UNKNOWN, INPUT_READERS);
+        // One reader: the control loop.
+        let boot_check = crate::exchange::broadcast(SelfCheck::new(CheckOccasion::Boot), 1);
         (
             Self {
                 battery: battery.handle(),
@@ -663,6 +681,8 @@ impl SafetyInputs {
                 main_open_tested: std::sync::atomic::AtomicBool::new(false),
                 boot_cut: std::sync::atomic::AtomicBool::new(false),
                 assembled: std::sync::atomic::AtomicBool::new(false),
+                self_test_fitted: std::sync::atomic::AtomicBool::new(false),
+                boot_check: boot_check.handle(),
                 boot: std::sync::atomic::AtomicU16::new(encode_boot(BootVerdict::Pending, 0)),
                 brake_release: std::sync::atomic::AtomicBool::new(false),
                 brakes_released: std::sync::atomic::AtomicBool::new(false),
@@ -693,6 +713,7 @@ impl SafetyInputs {
                 battery: Some(battery),
                 contactor: Some(contactor),
                 fields: Some(fields),
+                boot_check: Some(boot_check),
             },
         )
     }
@@ -714,13 +735,41 @@ impl SafetyInputs {
         device.is_none()
     }
 
-    /// The safety loop's read slots, or `None` if they are already taken.
-    pub(crate) fn readers(&self) -> Option<SafetyReaders> {
+    /// The safety loop's ends, writing the start-up check through `boot_check`, or
+    /// `None` if its read slots are already taken.
+    pub(crate) fn readers(
+        &self,
+        boot_check: crate::exchange::BroadcastWriter<SelfCheck>,
+    ) -> Option<SafetyReaders> {
         Some(SafetyReaders {
             battery: self.battery.subscribe()?,
             contactor: self.contactor.subscribe()?,
             fields: self.fields.subscribe()?,
+            boot_check,
         })
+    }
+
+    /// The control loop's read slot for the start-up check's steps, or `None` if it is
+    /// already taken.
+    pub(crate) fn boot_check_reader(&self) -> Option<crate::exchange::Subscriber<SelfCheck>> {
+        self.boot_check.subscribe()
+    }
+
+    /// Marks the protective-stop device attached as one that reports its own self test:
+    /// start-up shows the test as a step of its check.
+    pub(crate) fn fit_self_test(&self) {
+        self.self_test_fitted
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The name of the device watched at `place`, the place a start-up check's
+    /// [`DeviceSet`] names it by; `None` for a place nothing is watched at.
+    #[must_use]
+    pub fn watched_name(&self, place: usize) -> Option<&str> {
+        self.watched
+            .get(place)
+            .and_then(std::sync::OnceLock::get)
+            .map(|device| device.name.as_str())
     }
 
     /// Read the latest protective-stop device report once.
@@ -1671,6 +1720,28 @@ impl MainOpenCheck {
             },
         }
     }
+
+    /// The check as a step of start-up at `now_ms`; `None` on a model that does not
+    /// ask for it. Before the bank's first report of the contactor it waits, and while
+    /// the cut is asked for it runs against [`MAIN_OPEN_TEST_MS`].
+    fn step(&self, inputs: &SafetyInputs, now_ms: u64) -> Option<CheckStep> {
+        if !inputs
+            .main_open_tested
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return None;
+        }
+        let item = CheckItem::MainContactorOpen;
+        Some(match self.step {
+            MainOpenStep::Waiting => CheckStep::new(item, StepState::Waiting),
+            MainOpenStep::Asking { since } => CheckStep::new(item, StepState::Running)
+                .timed(now_ms.saturating_sub(since), MAIN_OPEN_TEST_MS),
+            MainOpenStep::Seen => CheckStep::new(item, StepState::Passed),
+            MainOpenStep::Welded => {
+                CheckStep::new(item, StepState::Failed).raised(codes::CONTACTOR_WELD_DETECTED)
+            }
+        })
+    }
 }
 
 /// The safety loop's memory of the brake's start-up check, for a model that asks
@@ -1702,6 +1773,25 @@ impl BrakeHoldCheck {
             BootVerdict::Passed if !self.held => BootVerdict::Pending,
             verdict => verdict,
         }
+    }
+
+    /// The check as a step of start-up; `None` on a model that does not ask for it.
+    /// It runs against no time of its own: the brake's engage timeout is the device's.
+    fn step(&self, inputs: &SafetyInputs) -> Option<CheckStep> {
+        if !inputs
+            .brake_hold_checked
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return None;
+        }
+        let item = CheckItem::BrakeHold;
+        Some(if self.failed {
+            CheckStep::new(item, StepState::Failed).raised(codes::BRAKE_ENGAGE_TIMEOUT)
+        } else if self.held {
+            CheckStep::new(item, StepState::Passed)
+        } else {
+            CheckStep::new(item, StepState::Running)
+        })
     }
 }
 
@@ -1890,6 +1980,36 @@ impl ReleaseTest {
             _ => before,
         }
     }
+
+    /// The test as a step of start-up at `now_ms`; `None` on a model that does not run
+    /// it. It waits for the checks that move nothing, runs against
+    /// [`RELEASE_TEST_READ_MS`] while it waits for its conditions and against
+    /// [`RELEASE_TEST_STEP_MS`] for each move. Unconfirmed turns passed once a later
+    /// release and engage are seen, as its alarm clears then.
+    fn step(&self, inputs: &SafetyInputs, now_ms: u64) -> Option<CheckStep> {
+        inputs.release_test.get()?;
+        let item = CheckItem::BrakeReleaseTest;
+        let running = |since: u64, limit| {
+            CheckStep::new(item, StepState::Running).timed(now_ms.saturating_sub(since), limit)
+        };
+        Some(match self.step {
+            ReleaseStep::Waiting { read_since: None } => CheckStep::new(item, StepState::Waiting),
+            ReleaseStep::Waiting {
+                read_since: Some(since),
+            } => running(since, RELEASE_TEST_READ_MS),
+            ReleaseStep::Releasing { since } | ReleaseStep::Engaging { since, .. } => {
+                running(since, RELEASE_TEST_STEP_MS)
+            }
+            ReleaseStep::Done(ReleaseOutcome::Passed) => CheckStep::new(item, StepState::Passed),
+            ReleaseStep::Done(ReleaseOutcome::Unconfirmed { .. }) => {
+                CheckStep::new(item, StepState::Unconfirmed)
+                    .raised(codes::BRAKE_REENGAGE_UNCONFIRMED)
+            }
+            ReleaseStep::Done(ReleaseOutcome::Failed) => {
+                CheckStep::new(item, StepState::Failed).raised(codes::BRAKE_ENGAGE_TIMEOUT)
+            }
+        })
+    }
 }
 
 /// Logs, once, how the brake release test ended and why, for the person who looks.
@@ -1961,6 +2081,9 @@ struct DeviceWatch {
     main_open: MainOpenCheck,
     brake_hold: BrakeHoldCheck,
     release_test: ReleaseTest,
+    /// The first answers as a step of start-up, as the last check found them; `None`
+    /// while nothing is watched.
+    answers: Option<CheckStep>,
 }
 
 impl DeviceWatch {
@@ -1973,6 +2096,7 @@ impl DeviceWatch {
             main_open: MainOpenCheck::default(),
             brake_hold: BrakeHoldCheck::default(),
             release_test: ReleaseTest::default(),
+            answers: None,
         }
     }
 
@@ -2004,6 +2128,11 @@ impl DeviceWatch {
                 .load(std::sync::atomic::Ordering::Acquire);
         let mut verdict = BootVerdict::Passed;
         let mut covered = 0;
+        let mut unanswered = DeviceSet::NONE;
+        let mut missing = DeviceSet::NONE;
+        // Of the devices waited for with their power up, the one nearest its time:
+        // how long it has waited and its time.
+        let mut nearest: Option<(u64, u64)> = None;
         for (i, slot) in inputs.watched.iter().enumerate() {
             let Some(device) = slot.get() else { continue };
             covered += 1;
@@ -2030,6 +2159,15 @@ impl DeviceWatch {
                 }
                 let overdue = self.power_up[i]
                     .is_some_and(|up| now_ms.saturating_sub(up) > device.first_answer_ms);
+                unanswered = unanswered.with(i);
+                if let Some(up) = self.power_up[i] {
+                    let waited = now_ms.saturating_sub(up);
+                    let left = |(waited, limit): (u64, u64)| limit.saturating_sub(waited);
+                    let this = (waited, device.first_answer_ms);
+                    if nearest.is_none_or(|other| left(this) < left(other)) {
+                        nearest = Some(this);
+                    }
+                }
                 if overdue && !self.no_answer[i] {
                     // Permitted: once per device, for the person who looks.
                     permit_alloc(|| {
@@ -2048,8 +2186,22 @@ impl DeviceWatch {
             if self.no_answer[i] {
                 raw.raise(codes::DEVICE_NO_ANSWER_AT_BOOT);
                 verdict = BootVerdict::Failed;
+                missing = missing.with(i);
             }
         }
+        let item = CheckItem::DevicesAnswer;
+        self.answers = (covered > 0).then(|| {
+            if !missing.is_empty() {
+                CheckStep::new(item, StepState::Failed)
+                    .raised(codes::DEVICE_NO_ANSWER_AT_BOOT)
+                    .waiting_for(missing)
+            } else if unanswered.is_empty() {
+                CheckStep::new(item, StepState::Passed)
+            } else {
+                let step = CheckStep::new(item, StepState::Running).waiting_for(unanswered);
+                nearest.map_or(step, |(waited, limit)| step.timed(waited, limit))
+            }
+        });
         self.self_test_failed |= fields.self_test == SelfTest::Failed;
         if self.self_test_failed {
             raw.raise(codes::SAFETY_SELF_TEST_FAILED);
@@ -2061,6 +2213,46 @@ impl DeviceWatch {
             self.release_test.judge(held, inputs, fields, now_ms, raw),
             covered,
         )
+    }
+
+    /// The start-up check's steps as the last [`check`](Self::check) at `now_ms` left
+    /// them, in the order they run, with those the model does not run left out. The
+    /// check stays running here: the control loop adds the first pose and says when
+    /// start-up is over.
+    ///
+    /// The self test runs on the device as it powers up and start-up does not wait
+    /// for its report: a device that reports none by then leaves the step running.
+    fn self_check(
+        &self,
+        inputs: &SafetyInputs,
+        fields: ProtectiveFieldStatus,
+        now_ms: u64,
+    ) -> SelfCheck {
+        let mut check = SelfCheck::new(CheckOccasion::Boot);
+        let self_test = inputs
+            .self_test_fitted
+            .load(std::sync::atomic::Ordering::Acquire)
+            .then(|| {
+                let item = CheckItem::SafetySelfTest;
+                if self.self_test_failed {
+                    CheckStep::new(item, StepState::Failed).raised(codes::SAFETY_SELF_TEST_FAILED)
+                } else if fields.self_test == SelfTest::Passed {
+                    CheckStep::new(item, StepState::Passed)
+                } else {
+                    CheckStep::new(item, StepState::Running)
+                }
+            });
+        let steps = [
+            self.answers,
+            self_test,
+            self.main_open.step(inputs, now_ms),
+            self.brake_hold.step(inputs),
+            self.release_test.step(inputs, now_ms),
+        ];
+        for step in steps.into_iter().flatten() {
+            check.push(step);
+        }
+        check
     }
 }
 
@@ -2121,6 +2313,20 @@ impl SafetyReaders {
 
     fn field_status(&mut self) -> ProtectiveFieldStatus {
         self.fields.read()
+    }
+
+    /// Records the start-up check's verdict on `covered` devices in `inputs`, and
+    /// publishes its steps as `devices` left them at `now_ms`.
+    fn record_boot(
+        &mut self,
+        inputs: &SafetyInputs,
+        devices: &DeviceWatch,
+        (verdict, covered): (BootVerdict, usize),
+        (fields, now_ms): (ProtectiveFieldStatus, u64),
+    ) {
+        inputs.record_boot(verdict, covered);
+        self.boot_check
+            .publish(devices.self_check(inputs, fields, now_ms));
     }
 }
 
@@ -2280,10 +2486,14 @@ impl SafetyThreadHandle {
 pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThreadHandle {
     let heartbeat = Heartbeat::new();
     let (publisher, health) = crate::thread::health_channel();
-    let (inputs, feeds) = SafetyInputs::new(1.0);
+    let (inputs, mut feeds) = SafetyInputs::new(1.0);
     let inputs = std::sync::Arc::new(inputs);
+    let boot_check = feeds
+        .boot_check
+        .take()
+        .expect("fresh safety feeds hold the start-up check's writer");
     let readers = inputs
-        .readers()
+        .readers(boot_check)
         .expect("fresh safety inputs have the loop's read slots");
 
     let hb = heartbeat.clone();
@@ -2462,7 +2672,7 @@ fn safety_loop(
             // After the health that carries a failure's alarm: a control tick that
             // reads the start-up failed reads its Critical too, and never shows the
             // robot idle and unfaulted in between.
-            inputs.record_boot(boot, covered);
+            readers.record_boot(inputs, &devices, (boot, covered), (fields, now_ms));
         });
 
         heartbeat.beat();
@@ -4089,5 +4299,324 @@ mod tests {
         );
         assert!(!inputs.set_software_switch(SwitchPosition::Automatic));
         assert_eq!(inputs.operating_mode(), RobotModeState::Maintenance);
+    }
+
+    /// The start-up check's steps as one check at `now_ms` leaves them.
+    fn steps_at(
+        watch: &mut DeviceWatch,
+        inputs: &SafetyInputs,
+        now_ms: u64,
+        (main, fields): (Option<ContactorState>, ProtectiveFieldStatus),
+    ) -> SelfCheck {
+        let mut raw = ActiveAlarms::NONE;
+        watch.check(inputs, now_ms, (main, fields), &mut raw);
+        watch.self_check(inputs, fields, now_ms)
+    }
+
+    fn step_of(check: SelfCheck, item: CheckItem) -> CheckStep {
+        *check.step(item).expect("the check has the step")
+    }
+
+    fn device(name: &str, heartbeat: &Heartbeat, first_answer_ms: u64) -> WatchedDevice {
+        WatchedDevice {
+            name: name.into(),
+            code: codes::INDICATOR_COMM_LOSS,
+            heartbeat: heartbeat.clone(),
+            stale_ms: 1_000,
+            first_answer_ms,
+            rail: PowerRail::Control,
+            first_report: None,
+        }
+    }
+
+    const NOTHING: (Option<ContactorState>, ProtectiveFieldStatus) =
+        (None, ProtectiveFieldStatus::UNKNOWN);
+
+    #[test]
+    fn the_first_answers_name_the_devices_waited_for_and_run_against_the_nearest_time() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let (scanner, bms) = (Heartbeat::new(), Heartbeat::new());
+        assert!(inputs.watch_device(device("scanner", &scanner, 10_000)));
+        assert!(inputs.watch_device(device("bms", &bms, 5_000)));
+        let mut watch = DeviceWatch::new();
+        let answers = |watch: &mut DeviceWatch, now| {
+            step_of(
+                steps_at(watch, &inputs, now, NOTHING),
+                CheckItem::DevicesAnswer,
+            )
+        };
+
+        let step = answers(&mut watch, 0);
+        assert_eq!(step.state, StepState::Running);
+        assert_eq!(step.waiting_for, DeviceSet::NONE.with(0).with(1));
+        assert_eq!(
+            (step.elapsed_ms, step.limit_ms),
+            (Some(0), Some(5_000)),
+            "the BMS is nearest its time"
+        );
+
+        bms.beat();
+        let step = answers(&mut watch, 4_000);
+        assert_eq!(
+            step.waiting_for,
+            DeviceSet::NONE.with(0),
+            "the BMS answered"
+        );
+        assert_eq!(
+            (step.elapsed_ms, step.limit_ms),
+            (Some(4_000), Some(10_000))
+        );
+        assert_eq!(inputs.watched_name(0), Some("scanner"));
+        assert_eq!(inputs.watched_name(2), None);
+
+        let step = answers(&mut watch, 10_001);
+        assert_eq!(step.state, StepState::Failed);
+        assert_eq!(step.code, Some(codes::DEVICE_NO_ANSWER_AT_BOOT));
+        assert_eq!(
+            step.waiting_for,
+            DeviceSet::NONE.with(0),
+            "the device that never answered"
+        );
+
+        scanner.beat();
+        assert_eq!(
+            answers(&mut watch, 11_000).state,
+            StepState::Failed,
+            "a late answer does not clear it"
+        );
+
+        let (inputs, scanner) = watched(PowerRail::Control, 5_000);
+        let mut watch = DeviceWatch::new();
+        scanner.beat();
+        assert_eq!(
+            step_of(
+                steps_at(&mut watch, &inputs, 0, NOTHING),
+                CheckItem::DevicesAnswer
+            ),
+            CheckStep::new(CheckItem::DevicesAnswer, StepState::Passed)
+        );
+    }
+
+    #[test]
+    fn a_device_waiting_for_its_power_is_waited_for_without_a_time_until_its_power_is_up() {
+        let (inputs, _heartbeat) = watched(PowerRail::MainContactor, 5_000);
+        let mut watch = DeviceWatch::new();
+        let step = step_of(
+            steps_at(&mut watch, &inputs, 1_000, NOTHING),
+            CheckItem::DevicesAnswer,
+        );
+        assert_eq!(step.state, StepState::Running);
+        assert_eq!(step.waiting_for, DeviceSet::NONE.with(0));
+        assert_eq!((step.elapsed_ms, step.limit_ms), (None, None));
+
+        let closed = (Some(ContactorState::Closed), ProtectiveFieldStatus::UNKNOWN);
+        steps_at(&mut watch, &inputs, 3_000, closed);
+        let step = step_of(
+            steps_at(&mut watch, &inputs, 4_000, closed),
+            CheckItem::DevicesAnswer,
+        );
+        assert_eq!((step.elapsed_ms, step.limit_ms), (Some(1_000), Some(5_000)));
+    }
+
+    #[test]
+    fn start_up_lists_only_the_steps_the_model_runs_in_the_order_it_runs_them() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let mut watch = DeviceWatch::new();
+        assert!(
+            steps_at(&mut watch, &inputs, 0, NOTHING).steps().is_empty(),
+            "nothing watched, nothing tested"
+        );
+
+        let (inputs, fields) = release_scene(|inputs, _, _| {
+            inputs.check_brake_hold();
+            inputs.fit_self_test();
+            inputs.fit_contactor();
+            inputs.note_main_contactor(true);
+            inputs.test_main_open();
+        });
+        let heartbeat = Heartbeat::new();
+        assert!(inputs.watch_device(device("indicator", &heartbeat, 60_000)));
+        let mut watch = DeviceWatch::new();
+        let check = steps_at(&mut watch, &inputs, 0, (None, fields));
+        let items: Vec<_> = check.steps().iter().map(|step| step.item).collect();
+        assert_eq!(
+            items,
+            [
+                CheckItem::DevicesAnswer,
+                CheckItem::SafetySelfTest,
+                CheckItem::MainContactorOpen,
+                CheckItem::BrakeHold,
+                CheckItem::BrakeReleaseTest,
+            ]
+        );
+        assert!(
+            !check.finished,
+            "the control loop says when start-up is over"
+        );
+    }
+
+    #[test]
+    fn the_main_contactor_step_waits_for_a_report_and_runs_while_the_cut_is_asked() {
+        let at = |state| (Some(state), ProtectiveFieldStatus::UNKNOWN);
+        let inputs = testing_the_main_contactor();
+        let main = |watch: &mut DeviceWatch, now, seen| {
+            step_of(
+                steps_at(watch, &inputs, now, seen),
+                CheckItem::MainContactorOpen,
+            )
+        };
+        let mut watch = DeviceWatch::new();
+        assert_eq!(main(&mut watch, 0, NOTHING).state, StepState::Waiting);
+        let step = main(&mut watch, 100, at(ContactorState::Closed));
+        assert_eq!(step.state, StepState::Running);
+        assert_eq!((step.elapsed_ms, step.limit_ms), (Some(0), Some(2_000)));
+        let step = main(&mut watch, 600, at(ContactorState::Opening));
+        assert_eq!(step.elapsed_ms, Some(500));
+        assert_eq!(
+            main(&mut watch, 700, at(ContactorState::Open)),
+            CheckStep::new(CheckItem::MainContactorOpen, StepState::Passed)
+        );
+
+        let mut watch = DeviceWatch::new();
+        main(&mut watch, 0, at(ContactorState::Closed));
+        let step = main(
+            &mut watch,
+            MAIN_OPEN_TEST_MS + 1,
+            at(ContactorState::Closed),
+        );
+        assert_eq!(step.state, StepState::Failed);
+        assert_eq!(step.code, Some(codes::CONTACTOR_WELD_DETECTED));
+    }
+
+    #[test]
+    fn the_self_test_step_runs_until_the_device_reports_and_a_failure_stands() {
+        let (inputs, heartbeat) = watched(PowerRail::Control, 5_000);
+        heartbeat.beat();
+        let report = |self_test| {
+            (
+                None,
+                ProtectiveFieldStatus {
+                    self_test,
+                    ..ProtectiveFieldStatus::UNKNOWN
+                },
+            )
+        };
+        let mut watch = DeviceWatch::new();
+        assert!(
+            steps_at(&mut watch, &inputs, 0, report(SelfTest::Passed))
+                .step(CheckItem::SafetySelfTest)
+                .is_none(),
+            "a device that does not test itself has no step"
+        );
+        inputs.fit_self_test();
+        let self_test = |watch: &mut DeviceWatch, result| {
+            step_of(
+                steps_at(watch, &inputs, 0, report(result)),
+                CheckItem::SafetySelfTest,
+            )
+        };
+        assert_eq!(
+            self_test(&mut watch, SelfTest::NotReported).state,
+            StepState::Running
+        );
+        assert_eq!(
+            self_test(&mut watch, SelfTest::Passed).state,
+            StepState::Passed
+        );
+        let step = self_test(&mut watch, SelfTest::Failed);
+        assert_eq!(step.state, StepState::Failed);
+        assert_eq!(step.code, Some(codes::SAFETY_SELF_TEST_FAILED));
+        assert_eq!(
+            self_test(&mut watch, SelfTest::Passed).state,
+            StepState::Failed,
+            "a later pass does not clear it"
+        );
+    }
+
+    #[test]
+    fn the_brake_hold_step_runs_until_the_switches_report_the_brakes_held() {
+        let hold = |inputs: &SafetyInputs| {
+            let mut watch = DeviceWatch::new();
+            step_of(
+                steps_at(&mut watch, inputs, 0, NOTHING),
+                CheckItem::BrakeHold,
+            )
+        };
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        inputs.fit_brake();
+        inputs.check_brake_hold();
+        assert_eq!(hold(&inputs).state, StepState::Running);
+        inputs.store_brake_held(true);
+        assert_eq!(hold(&inputs).state, StepState::Passed);
+
+        inputs.store_brake_held(false);
+        inputs.store_brake_fault(BrakeFault::EngageTimeout);
+        let step = hold(&inputs);
+        assert_eq!(step.state, StepState::Failed);
+        assert_eq!(step.code, Some(codes::BRAKE_ENGAGE_TIMEOUT));
+    }
+
+    #[test]
+    fn the_release_test_step_waits_runs_each_move_against_its_time_and_passes() {
+        let (inputs, fields) = release_scene(|_, _, _| {});
+        let mut test = ReleaseTest::default();
+        let mut at = |verdict, now| {
+            let mut raw = ActiveAlarms::NONE;
+            test.judge(verdict, &inputs, fields, now, &mut raw);
+            test.step(&inputs, now).expect("the model runs the test")
+        };
+        assert_eq!(at(BootVerdict::Pending, 0).state, StepState::Waiting);
+        let step = at(BootVerdict::Passed, 10);
+        assert_eq!(step.state, StepState::Running, "releasing");
+        assert_eq!((step.elapsed_ms, step.limit_ms), (Some(0), Some(5_000)));
+        release(&inputs);
+        at(BootVerdict::Passed, 20);
+        inputs.store_brakes_released(false);
+        let step = at(BootVerdict::Passed, 120);
+        assert_eq!(step.state, StepState::Running, "engaging");
+        assert_eq!(step.elapsed_ms, Some(100));
+        inputs.store_brake_held(true);
+        assert_eq!(
+            at(BootVerdict::Passed, 130),
+            CheckStep::new(CheckItem::BrakeReleaseTest, StepState::Passed)
+        );
+    }
+
+    #[test]
+    fn the_release_test_step_waits_for_its_conditions_and_an_unconfirmed_one_passes_once_seen() {
+        let (inputs, fields) = release_scene(|inputs, _, _| {
+            inputs.store_imu_tilt(Some(3.0_f64.to_radians()));
+        });
+        let mut test = ReleaseTest::default();
+        let mut at = |now| {
+            let mut raw = ActiveAlarms::NONE;
+            test.judge(BootVerdict::Passed, &inputs, fields, now, &mut raw);
+            test.step(&inputs, now).expect("the model runs the test")
+        };
+        at(0);
+        let step = at(1_000);
+        assert_eq!(
+            step.state,
+            StepState::Running,
+            "waits for the robot to stand level"
+        );
+        assert_eq!((step.elapsed_ms, step.limit_ms), (Some(1_000), Some(5_000)));
+        let step = at(RELEASE_TEST_READ_MS + 1);
+        assert_eq!(step.state, StepState::Unconfirmed);
+        assert_eq!(step.code, Some(codes::BRAKE_REENGAGE_UNCONFIRMED));
+
+        release(&inputs);
+        at(RELEASE_TEST_READ_MS + 10);
+        inputs.store_brakes_released(false);
+        inputs.store_brake_held(true);
+        assert_eq!(at(RELEASE_TEST_READ_MS + 20).state, StepState::Passed);
+    }
+
+    #[test]
+    fn a_model_without_a_test_has_no_step_for_it() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        assert!(ReleaseTest::default().step(&inputs, 0).is_none());
+        assert!(MainOpenCheck::default().step(&inputs, 0).is_none());
+        assert!(BrakeHoldCheck::default().step(&inputs).is_none());
     }
 }
