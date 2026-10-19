@@ -12163,6 +12163,55 @@ mod tests {
         );
     }
 
+    /// A robot checks itself after a charge before it reports the charge's end.
+    /// Until that end arrives the fleet gives it no work and sends it to no wait
+    /// node, with nothing of its own to judge: the charge task is still the
+    /// robot's. Once the end arrives the robot takes the work. See ADR-090.
+    #[test]
+    fn a_robot_checking_itself_after_a_charge_takes_nothing_until_the_charge_ends() {
+        let mut core = wait_core();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.2, vec![])]);
+        assert_eq!(d.dispatches[0].spec.task_type, "charge");
+        let charge = d.dispatches[0].task_uuid;
+        core.confirm_dispatch(charge, robot);
+
+        // Charged: the fleet stops the charge, and the robot, still on the
+        // charge task while it checks, holds back the end.
+        let checking = RobotInput {
+            reported_executing: Some(charge),
+            ..charge_input(robot, 20.0, 0.0, false, 0.95, vec![])
+        };
+        let d = core.begin_tick(std::slice::from_ref(&checking));
+        assert!(sent_to(
+            &d,
+            robot,
+            &Interrupt::CancelTask { task_id: charge }
+        ));
+
+        let (mission, _) = nav_mission_to("A");
+        core.submit_mission(mission).unwrap();
+        for _ in 0..3 {
+            let d = core.begin_tick(std::slice::from_ref(&checking));
+            assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+        }
+
+        let ended = RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: charge,
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.95, vec![ended])]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(d.dispatches[0].robot_id, robot);
+        assert_eq!(
+            d.dispatches[0].spec.target.as_ref().map(TaskBinding::place),
+            Some("A")
+        );
+    }
+
     /// A robot on its way to a wait node is called back when work comes that no
     /// free robot takes: the move is cancelled, and once the robot has let it go
     /// the work goes to it. With no work the move runs on. See ADR-095.

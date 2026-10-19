@@ -282,6 +282,9 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         alarms: vec![],
         extra: None,
         load: None,
+        // VDA5050 has no self-check progress; a robot that does not say is shown
+        // as not saying.
+        self_check: None,
         handover: probe_fleet_interface::HandoverReport::default(),
     }
 }

@@ -237,12 +237,67 @@ message RobotState {
   // What the robot is doing (ADR-079 Amendment 8). UNSPECIFIED: not reported, and
   // the fleet reads a robot on a task as navigating and any other as idle.
   RunState run_state = 20;
-  // 21 and 22 are reserved: the lifetime counters' revision (ADR-091) and the
-  // start-up self test's progress (ADR-090).
-  reserved 21, 22;
+  // 21 is reserved for the lifetime counters' revision (ADR-091).
+  reserved 21;
+  // What the robot checks of itself and how far it has got: the check running,
+  // or the last one finished, until the next one starts. Shown, never judged:
+  // the run state and a held-back task end keep work away, and the alarm set
+  // carries what a failed step means. Absent on a robot that does not say.
+  // See ADR-090.
+  SelfCheck self_check = 22;
   // RobotSettings hash of the settings the robot holds (see RobotSettings);
   // empty when it holds none from a fleet, absent on a robot that does not say.
   optional string robot_settings_hash = 23;
+}
+
+// One check a robot runs on itself: at start-up, or after a charge before it
+// leaves the charger.
+message SelfCheck {
+  CheckOccasion occasion = 1;
+  bool finished = 2;             // false while it runs
+  // In the order the robot runs them. A step its model does not run is not
+  // listed, so a missing step is never a skipped one.
+  repeated CheckStep steps = 3;
+}
+
+enum CheckOccasion {
+  CHECK_OCCASION_UNSPECIFIED = 0;
+  CHECK_OCCASION_BOOT = 1;
+  CHECK_OCCASION_AFTER_CHARGE = 2;
+}
+
+message CheckStep {
+  CheckItem item = 1;
+  CheckStepState state = 2;
+  // FAILED or UNCONFIRMED: the alarm code the step raised. Empty otherwise.
+  string code = 3;
+  // DEVICES_ANSWER: the devices not answered yet, by their names in the model.
+  repeated string waiting_for = 4;
+  // RUNNING: how long the step has run and how long it waits before it ends
+  // unanswered, ms. Lengths on the robot's clock, not instants.
+  optional uint32 elapsed_ms = 5;
+  optional uint32 limit_ms = 6;
+}
+
+// A reader that meets a value it does not know shows it as an unknown step.
+enum CheckItem {
+  CHECK_ITEM_UNSPECIFIED = 0;
+  CHECK_ITEM_DEVICES_ANSWER = 1;         // every fitted device's first answer
+  CHECK_ITEM_SAFETY_SELF_TEST = 2;       // the protective-stop device's own test
+  CHECK_ITEM_MAIN_CONTACTOR_OPEN = 3;
+  CHECK_ITEM_BRAKE_HOLD = 4;
+  CHECK_ITEM_BRAKE_RELEASE_TEST = 5;     // released, then engaged again
+  CHECK_ITEM_FIRST_POSE = 6;
+  CHECK_ITEM_CHARGE_CONTACTOR_OPEN = 7;  // after a charge
+}
+
+enum CheckStepState {
+  CHECK_STEP_STATE_UNSPECIFIED = 0;
+  CHECK_STEP_STATE_WAITING = 1;          // not started: waits for the steps before it
+  CHECK_STEP_STATE_RUNNING = 2;
+  CHECK_STEP_STATE_PASSED = 3;
+  CHECK_STEP_STATE_UNCONFIRMED = 4;      // could not be done, or its answer not seen
+  CHECK_STEP_STATE_FAILED = 5;
 }
 
 // The robot's run axis. A robot still starting up (looking for its first pose)
