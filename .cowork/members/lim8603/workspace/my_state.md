@@ -42,7 +42,7 @@
 ## 다음 시작점
 
 - 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#325)」 → ① TASK-226 S4 드릴(Pulse 와) 또는 TASK-225 S2 콘솔(디자인 회신 40 반입됨) ② 볼트 R003 회신이 오면 TASK-220 S0. 📨 Pulse 칸 = Pulse 가 직접 읽는다(#325 — merge 끝 · 브랜치 지워도 됨 · REQ-091 · S2 로 로봇 계약 변화 없음).
-- 리뷰 = REQ-084 · 085 · 091(Pulse 코드 여섯) · 092(S2 · 리뷰 004 고침) 회신 대기 · 보고서 2026-10-19 002 · 003 · 004 = #325 처리 끝 · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ · `git_guard.py` 가 막는다). **커널 cusp 판정은 이제 정확 판정**(미분 다항식 Bernstein · 무작위 시험 `a_cusp_is_found_wherever_it_falls`) — 검사를 고치면 그 시험의 반복 수를 잠시 100 만으로 올려 돌려 본다.
+- 리뷰 = REQ-093 회신 대기 · 보고서 2026-10-19 005(REQ-091 · 092) = #327 처리 끝 · 대기 목록은 요청 ↔ 보고서 머리 「요청」 칸으로 맞춰 본다 · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ · `git_guard.py` 가 막는다). **커널 cusp 판정은 이제 정확 판정**(미분 다항식 Bernstein · 무작위 시험 `a_cusp_is_found_wherever_it_falls`) — 검사를 고치면 그 시험의 반복 수를 잠시 100 만으로 올려 돌려 본다.
 - 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트의 Solution 스위트를 같은 Postgres 에 동시에 돌리지 않는다(연결 한도 100 · #315) · Docker 는 꺼져 있으면 AI 가 켠다 · 게이트 로그는 WSL 안 `~/gate-run.log` 에도 tee(Windows 쪽 리다이렉트 파일 앞부분이 지워진 적 있음 #296).
 
 ## 이월 항목 (개인)
