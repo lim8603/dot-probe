@@ -1,8 +1,11 @@
 """Bring Claude Design canvas files into design/ byte-exact.
 
-  unwrap <saved-mcp-result.txt> <dest> [--size N]
+  unwrap <saved-mcp-result.txt>... <dest> [--size N]
       A `mcp__claude_design__read_file` result that was too large for the context is saved
       to disk by the harness. Drop the wrapper and undo the three-character escaping.
+      A file past the 256 KiB read cap comes as several `offset`/`limit` reads: pass them
+      in order and they are joined, provided their line ranges run on from line 1 to the
+      file's last line without a gap.
 
   strip <file>... [--size N]
       A file fetched from a short-lived /serve/ URL carries three injected lines right after
@@ -20,17 +23,33 @@ def expect(size: int | None, data: bytes, name: str) -> None:
         sys.exit(f"{name}: {len(data)} bytes, canvas says {size} - nothing written")
 
 
-def unwrap(src: Path, dest: Path, size: int | None) -> None:
-    text = src.read_bytes().decode("utf-8")
-    head = re.search(r"<untrusted-project-content [^>]*>\n", text)
-    tail = text.rfind("\n</untrusted-project-content>")
-    if not head or tail < 0:
-        sys.exit(f"{src}: wrapper not found")
-    if "lines=" in head.group(0) or "truncated" in head.group(0):
-        sys.exit(f"{src}: partial read - {head.group(0).strip()}")
-    body = text[head.end():tail]
+def unwrap(sources: list[Path], dest: Path, size: int | None) -> None:
+    bodies = []
+    # The next line a partial read must start at, and the file's line count.
+    next_line, total = 1, None
+    for src in sources:
+        text = src.read_bytes().decode("utf-8")
+        head = re.search(r"<untrusted-project-content [^>]*>\n", text)
+        tail = text.rfind("\n</untrusted-project-content>")
+        if not head or tail < 0:
+            sys.exit(f"{src}: wrapper not found")
+        if "truncated" in head.group(0):
+            sys.exit(f"{src}: a line cut short - {head.group(0).strip()}")
+        window = re.search(r'lines="(\d+)-(\d+)" total_lines="(\d+)"', head.group(0))
+        if window:
+            first, last, lines = (int(g) for g in window.groups())
+            if first != next_line or total not in (None, lines):
+                sys.exit(f"{src}: lines {first}-{last} do not follow on from line {next_line}")
+            next_line, total = last + 1, lines
+        elif len(sources) > 1:
+            sys.exit(f"{src}: a whole read cannot be joined to others")
+        bodies.append(text[head.end():tail])
+    if total is not None and next_line != total + 1:
+        sys.exit(f"reads end at line {next_line - 1} of {total} - partial read")
+    # Each window ends with its last line's newline, so the bodies join as they are.
+    body = "".join(bodies)
     if re.search(r"&(?!lt;|gt;|amp;)", body):
-        sys.exit(f"{src}: raw '&' in an escaped body")
+        sys.exit(f"{dest.name}: raw '&' in an escaped body")
     # `&amp;` last - the original may itself contain `&lt;` spelled as `&amp;lt;`
     data = body.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").encode("utf-8")
     expect(size, data, dest.name)
@@ -64,8 +83,8 @@ def main() -> None:
         at = args.index("--size")
         size = int(args[at + 1])
         del args[at:at + 2]
-    if len(args) == 3 and args[0] == "unwrap":
-        unwrap(Path(args[1]), Path(args[2]), size)
+    if len(args) >= 3 and args[0] == "unwrap":
+        unwrap([Path(a) for a in args[1:-1]], Path(args[-1]), size)
     elif len(args) >= 2 and args[0] == "strip":
         for name in args[1:]:
             strip(Path(name), size)
