@@ -185,6 +185,84 @@ pub fn curve_with_ends(
     }
 }
 
+/// The headings a link's curve leaves its start and arrives at its end with,
+/// `{ start, end }` in radians. Throws the rule the curve breaks when it is
+/// not one a link may have.
+#[wasm_bindgen(js_name = "curveHeadings")]
+pub fn curve_headings(trajectory: JsValue) -> Result<JsValue, JsError> {
+    let curve = checked_curve(trajectory)?;
+    serde_wasm_bindgen::to_value(&CurveHeadings {
+        start: curve.start_heading(),
+        end: curve.end_heading(),
+    })
+    .map_err(|e| JsError::new(&e.to_string()))
+}
+
+#[derive(serde::Serialize)]
+struct CurveHeadings {
+    start: f64,
+    end: f64,
+}
+
+/// The same curve driven the other way: the shape of a link's reverse twin.
+#[wasm_bindgen(js_name = "curveReversed")]
+pub fn curve_reversed(trajectory: JsValue) -> Result<JsValue, JsError> {
+    let curve = curve_from(trajectory)?;
+    serde_wasm_bindgen::to_value(&curve.reversed()).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// The curve that joins `from`, heading `start_heading`, to `to`, heading
+/// `end_heading`, straight at both ends: a lane change between parallel lanes.
+#[wasm_bindgen(js_name = "curveJoining")]
+pub fn curve_joining(
+    from_x: f64,
+    from_y: f64,
+    start_heading: f64,
+    to_x: f64,
+    to_y: f64,
+    end_heading: f64,
+) -> Result<JsValue, JsError> {
+    let curve = Nurbs::joining([from_x, from_y], start_heading, [to_x, to_y], end_heading);
+    serde_wasm_bindgen::to_value(&curve).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// A corner rounded off: the curve from where a link arriving at `corner`
+/// heading `heading_in` is set back, to where the link leaving it heading
+/// `heading_out` is, bending no tighter than `radius`, with `transition`
+/// metres at each end over which its curvature grows from zero (0 = an exact
+/// arc). `{ trajectory, setback }`, the setback in metres from the corner along
+/// each link; `undefined` when the links do not turn or turn back.
+#[wasm_bindgen(js_name = "curveRoundedCorner")]
+pub fn curve_rounded_corner(
+    corner_x: f64,
+    corner_y: f64,
+    heading_in: f64,
+    heading_out: f64,
+    radius: f64,
+    transition: f64,
+) -> Result<JsValue, JsError> {
+    let Some(rounded) = Nurbs::rounded_corner(
+        [corner_x, corner_y],
+        heading_in,
+        heading_out,
+        radius,
+        transition,
+    ) else {
+        return Ok(JsValue::UNDEFINED);
+    };
+    serde_wasm_bindgen::to_value(&RoundedCornerOut {
+        trajectory: rounded.curve,
+        setback: rounded.setback,
+    })
+    .map_err(|e| JsError::new(&e.to_string()))
+}
+
+#[derive(serde::Serialize)]
+struct RoundedCornerOut {
+    trajectory: Nurbs,
+    setback: f64,
+}
+
 /// JS-facing wrapper around [`WorldPack`].
 #[wasm_bindgen]
 pub struct WasmWorldPack {

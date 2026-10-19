@@ -1894,6 +1894,31 @@
       "protocolDefault": "Default",
       "protocolClose": "Close"
     },
+    "curveTools": {
+      "roundCorner": "Round corner",
+      "corner": "Corner",
+      "radius": "Radius",
+      "transition": "Transition",
+      "transitionHint": "Length at each end over which the curvature grows from zero. 0 draws an arc.",
+      "removeCorner": "Delete corner node",
+      "removeCornerKept": "Kept: another link or a port uses this node",
+      "setback": "Tangent distance",
+      "apply": "Round",
+      "shape": "Shape",
+      "join": "S-bend",
+      "joinHint": "Curves the link to leave and arrive along the lanes at its ends",
+      "straighten": "Straight",
+      "reason": {
+        "kernel": "The curve module did not load",
+        "noLane": "No other link meets an end node to give its lane",
+        "lanesDiffer": "Links at an end node run several ways, so its lane is unclear",
+        "notACorner": "Only a node two links run through can be rounded",
+        "curvedLink": "A link at the corner is already curved",
+        "doesNotTurn": "The two links do not turn",
+        "radius": "The radius must be greater than 0",
+        "tooLong": "The links are too short: the curve needs {{setback}} m from the corner"
+      }
+    },
     "taxonomy": {
       "work": "Work",
       "route": "Route",

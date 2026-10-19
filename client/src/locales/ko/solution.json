@@ -1894,6 +1894,31 @@
       "protocolDefault": "기본값",
       "protocolClose": "닫기"
     },
+    "curveTools": {
+      "roundCorner": "모서리 둥글리기",
+      "corner": "꺾임",
+      "radius": "반경",
+      "transition": "완화 길이",
+      "transitionHint": "양 끝에서 곡률이 0 부터 서서히 커지는 길이입니다. 0 이면 원호입니다.",
+      "removeCorner": "꺾이던 노드 지우기",
+      "removeCornerKept": "다른 링크나 포트가 쓰는 노드라 남깁니다",
+      "setback": "접점 거리",
+      "apply": "둥글리기",
+      "shape": "모양",
+      "join": "S자",
+      "joinHint": "양 끝을 이어진 차선 방향에 맞춘 곡선으로 바꿉니다",
+      "straighten": "직선",
+      "reason": {
+        "kernel": "곡선 계산 모듈을 불러오지 못했습니다",
+        "noLane": "끝 노드에 차선이 될 다른 링크가 없습니다",
+        "lanesDiffer": "끝 노드의 링크 방향이 여럿이라 차선을 정할 수 없습니다",
+        "notACorner": "두 링크가 이 노드를 지나 이어질 때만 둥글릴 수 있습니다",
+        "curvedLink": "꺾임의 링크가 이미 곡선입니다",
+        "doesNotTurn": "두 링크가 꺾이지 않습니다",
+        "radius": "반경은 0 보다 커야 합니다",
+        "tooLong": "링크가 짧습니다 — 꺾임에서 {{setback}} m 가 필요합니다"
+      }
+    },
     "taxonomy": {
       "work": "작업 영역",
       "route": "통행 영역",

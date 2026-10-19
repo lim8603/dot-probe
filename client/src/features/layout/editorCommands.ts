@@ -154,32 +154,34 @@ export function revertCommand(doc: OverlayDocument, command: EditorCommand): Ove
   }
 }
 
-function movesNodes(command: EditorCommand): boolean {
-  if (command.kind === 'batch') return command.commands.some(movesNodes);
-  return command.kind === 'move' && command.collection === 'nodes';
+/** Whether `command` can change where a link's ends are: a node moved, or a link's end re-pointed. */
+function movesLinkEnds(command: EditorCommand): boolean {
+  if (command.kind === 'batch') return command.commands.some(movesLinkEnds);
+  if (command.kind === 'move') return command.collection === 'nodes';
+  return command.kind === 'edit' && command.collection === 'links' && ('from' in command.after || 'to' in command.after);
 }
 
 /**
- * `command` with the curved links it moves an end of following, in the same batch so undo takes
- * them back together. A curve keeps its shape, turned and scaled onto its new ends by the kernel
- * (ADR-096): without this a node move would leave the curve off its node and the save would refuse
- * the layout. Every node move goes through here, from the canvas, the card or an alignment. A curve
- * that cannot follow (its new ends are one point) is left as it was, and the save says so.
+ * `command` with every curved link whose ends it moves following them, in the same batch so undo
+ * takes them back together: a node the link joins moved, or the link was re-pointed to another
+ * node. A curve keeps its shape, turned and scaled onto its new ends by the kernel (ADR-096):
+ * without this the curve would stay on its old ends and the save would refuse the layout. Every
+ * edit goes through here, from the canvas, the cards or an alignment. A curve the command itself
+ * sets is left as set, and one that cannot follow (its new ends are one point) is left as it was,
+ * for the save to say so.
  */
 export function withFollowingCurves(doc: OverlayDocument, command: EditorCommand): EditorCommand {
-  if (!movesNodes(command)) return command;
+  if (!movesLinkEnds(command)) return command;
   const after = applyCommand(doc, command);
   const was = new Map(doc.nodes.map((n) => [n.id, n.position]));
   const now = new Map(after.nodes.map((n) => [n.id, n.position]));
-  const moved = (id: string) => {
-    const a = was.get(id);
-    const b = now.get(id);
-    return !!a && !!b && (a.x !== b.x || a.y !== b.y);
-  };
+  const samePlace = (a: OverlayPose | undefined, b: OverlayPose | undefined) => !!a && !!b && a.x === b.x && a.y === b.y;
   const follow = after.links.flatMap((link): EditorCommand[] => {
-    if (!link.trajectory || !(moved(link.from) || moved(link.to))) return [];
+    const before = doc.links.find((l) => l.id === link.id);
+    if (!link.trajectory || !before || before.trajectory !== link.trajectory) return [];
     const from = now.get(link.from);
     const to = now.get(link.to);
+    if (samePlace(was.get(before.from), from) && samePlace(was.get(before.to), to)) return [];
     const trajectory = from && to ? curveOnEnds(link.trajectory, from, to) : null;
     if (!trajectory) return [];
     return [{ kind: 'edit', collection: 'links', id: link.id, before: { trajectory: link.trajectory }, after: { trajectory } }];

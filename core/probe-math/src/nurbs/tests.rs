@@ -240,6 +240,63 @@ fn validation_names_what_is_wrong() {
     assert_eq!(repeated.validate(), Err(NurbsError::KnotTooRepeated));
 }
 
+/// Knots that are each finite may still span a range `f64` cannot measure, or
+/// lie so close that the span between them is a repeated knot in all but name.
+#[test]
+fn knots_too_far_apart_or_too_close_are_refused() {
+    let good = Nurbs::blend([0.0, 0.0], 0.0, [10.0, 3.0], 0.0, 2.0, 2.0);
+    let with = |knots: Vec<f64>| {
+        Nurbs {
+            knot_vector: knots,
+            ..good.clone()
+        }
+        .validate()
+    };
+    let (lo, hi) = (-1e308, 1e308);
+    assert_eq!(
+        with(vec![lo, lo, lo, lo, 0.0, 1.0, hi, hi, hi, hi]),
+        Err(NurbsError::KnotSpacing),
+        "a range past f64"
+    );
+    assert_eq!(
+        with(good.knot_vector.iter().map(|k| k * 1e-310).collect()),
+        Err(NurbsError::KnotSpacing),
+        "a subnormal range"
+    );
+    assert_eq!(
+        with(vec![
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.5,
+            0.5 + 1e-12,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+        ]),
+        Err(NurbsError::KnotSpacing),
+        "two knots a trillionth apart"
+    );
+    assert_eq!(
+        with(vec![
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.5,
+            0.5 + 1e-6,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+        ]),
+        Ok(()),
+        "two knots a millionth apart"
+    );
+}
+
 /// An end knot repeated past `degree + 1` passes the first and last
 /// `degree + 1` knots' check, yet the curve then starts at another control
 /// point than the first.
@@ -338,11 +395,53 @@ fn a_corner_inside_a_link_is_refused() {
     assert_eq!(long_arc.validate(), Ok(()));
 }
 
-/// Curvature is the shape's, whatever range the knots happen to span.
+/// A curve can turn back on itself where its derivative falls to zero inside a
+/// knot span, with no knot to mark the place: x = 3t², y = t³ comes in along
+/// -x and leaves along +x at the origin. It does not cross itself, so only the
+/// direction check sees it. A curve that only slows to a stop there and goes
+/// on the same way, x = t³, is a straight link.
+#[test]
+fn a_cusp_inside_a_span_is_refused() {
+    let single_span = |points: [(f64, f64); 4]| Nurbs {
+        degree: 3,
+        knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        control_points: points
+            .iter()
+            .map(|&(x, y)| ControlPoint::new(x, y))
+            .collect(),
+    };
+    let cusp = single_span([(3.0, -1.0), (-1.0, 1.0), (-1.0, -1.0), (3.0, 1.0)]);
+    assert!(!cusp.crosses_itself(DEFAULT_POLYLINE_TOLERANCE_M));
+    assert_eq!(cusp.validate(), Err(NurbsError::Corner));
+    let moved = cusp
+        .with_ends([5.0, 5.0], [9.0, 2.0])
+        .expect("distinct ends");
+    assert_eq!(moved.validate(), Err(NurbsError::Corner));
+
+    let pauses = single_span([(-1.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (1.0, 0.0)]);
+    assert!(pauses.at(0.5).curvature.abs() < TOL);
+    assert_eq!(pauses.validate(), Ok(()));
+}
+
+/// Curvature and length are the shape's, whatever range the knots happen to
+/// span, out to ranges whose square overflows or underflows `f64`.
 #[test]
 fn curvature_does_not_depend_on_the_knot_range() {
     let original = Nurbs::arc([0.0, 0.0], 0.0, [2.0, 2.0]).expect("an arc");
-    for scale in [1e-6, 1e6, 1e16] {
+    for scale in [1e-200, 1e-6, 1e6, 1e16, 1e200] {
+        let mut line = Nurbs::line([0.0, 0.0], [1.0, 0.0]);
+        for knot in &mut line.knot_vector {
+            *knot *= scale;
+        }
+        assert_eq!(line.validate(), Ok(()));
+        let middle = line.at(0.5 * scale);
+        assert!(
+            middle.curvature.abs() < TOL,
+            "line x{scale}: {}",
+            middle.curvature
+        );
+        assert!((line.length() - 1.0).abs() < TOL, "line x{scale}");
+
         let mut scaled = original.clone();
         for knot in &mut scaled.knot_vector {
             *knot *= scale;
@@ -355,6 +454,10 @@ fn curvature_does_not_depend_on_the_knot_range() {
             here.curvature
         );
         assert!((scaled.min_radius() - 2.0).abs() < 1e-6, "x{scale}");
+        assert!(
+            (scaled.length() - original.length()).abs() < TOL,
+            "x{scale}"
+        );
         let near = scaled.project(1.5, 0.5);
         let want = original.project(1.5, 0.5);
         assert!((near.x - want.x).hypot(near.y - want.y) < 1e-9, "x{scale}");
@@ -405,4 +508,100 @@ fn the_wire_names_follow_the_trajectory_and_weight_defaults_to_one() {
     let back = serde_json::to_value(&curve).expect("serialised");
     assert!(back.get("knot_vector").is_some());
     assert!(back.get("control_points").is_some());
+}
+
+/// A rounded corner leaves the incoming link where it is set back from the
+/// corner and arrives on the outgoing one as far on, along both links'
+/// headings, and bends no tighter than the radius asked for, turning either
+/// way. With a transition it starts and ends straight; without one it is the
+/// exact arc, a transition longer than the turn allows included.
+#[test]
+fn a_rounded_corner_keeps_to_its_links_and_its_radius() {
+    let corner = [10.0, 5.0];
+    let heading_in = 0.3;
+    for degrees in [10.0_f64, 60.0, 90.0, 135.0, 178.0] {
+        for side in [1.0_f64, -1.0] {
+            let heading_out = side.mul_add(degrees.to_radians(), heading_in);
+            let arc =
+                Nurbs::rounded_corner(corner, heading_in, heading_out, 2.0, 0.0).expect("a corner");
+            for transition in [0.0, 1.0, 50.0] {
+                let label = format!("{degrees} deg, side {side}, transition {transition}");
+                let rounded =
+                    Nurbs::rounded_corner(corner, heading_in, heading_out, 2.0, transition)
+                        .expect("a corner");
+                let curve = &rounded.curve;
+                let d = rounded.setback;
+                assert_eq!(curve.validate(), Ok(()), "{label}");
+                assert!(
+                    !curve.crosses_itself(DEFAULT_POLYLINE_TOLERANCE_M),
+                    "{label}"
+                );
+                assert!(
+                    d >= arc.setback - TOL,
+                    "{label}: a transition sets the curve back"
+                );
+                let (hs, hc) = heading_in.sin_cos();
+                let (os, oc) = heading_out.sin_cos();
+                let start = curve.start();
+                let end = curve.end();
+                assert!(
+                    (start[0] - (corner[0] - d * hc)).hypot(start[1] - (corner[1] - d * hs)) < TOL,
+                    "{label}"
+                );
+                assert!(
+                    (end[0] - (corner[0] + d * oc)).hypot(end[1] - (corner[1] + d * os)) < TOL,
+                    "{label}"
+                );
+                assert!(
+                    crate::delta_theta(curve.start_heading(), heading_in).abs() < TOL,
+                    "{label}"
+                );
+                assert!(
+                    crate::delta_theta(curve.end_heading(), heading_out).abs() < TOL,
+                    "{label}"
+                );
+                assert!(
+                    (curve.min_radius() - 2.0).abs() < 1e-3,
+                    "{label}: {}",
+                    curve.min_radius()
+                );
+                let (u0, u1) = curve.domain();
+                let end_bend = if transition > 0.0 { 0.0 } else { side * 0.5 };
+                for u in [u0, u1] {
+                    assert!((curve.at(u).curvature - end_bend).abs() < 1e-9, "{label}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_corner_that_does_not_turn_is_not_rounded() {
+    assert!(
+        Nurbs::rounded_corner([0.0, 0.0], 0.0, 0.0, 2.0, 0.0).is_none(),
+        "straight on"
+    );
+    assert!(
+        Nurbs::rounded_corner([0.0, 0.0], 0.0, PI, 2.0, 0.0).is_none(),
+        "back the way it came"
+    );
+    assert!(
+        Nurbs::rounded_corner([0.0, 0.0], 0.0, FRAC_PI_2, 0.0, 0.0).is_none(),
+        "no radius"
+    );
+}
+
+/// A join between parallel lanes is an S: it leaves and arrives straight along
+/// the lanes, bending one way and then the other.
+#[test]
+fn a_join_between_parallel_lanes_is_an_s_bend() {
+    let s = Nurbs::joining([0.0, 0.0], 0.0, [8.0, 2.0], 0.0);
+    assert_eq!(s.validate(), Ok(()));
+    let (u0, u1) = s.domain();
+    for u in [u0, u1] {
+        let here = s.at(u);
+        assert!(here.heading.abs() < TOL && here.curvature.abs() < TOL);
+    }
+    assert!(s.at(0.25).curvature > 0.0 && s.at(0.75).curvature < 0.0);
+    assert!(s.min_radius().is_finite());
 }

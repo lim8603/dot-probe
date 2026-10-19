@@ -58,7 +58,9 @@ import {
   portsOnNode,
 } from './editorCommands';
 import { contactCommand, ownerCommand } from './dockMarks';
+import { cornerPairs, joinCommand, straightenCommand } from './curveTools';
 import { curveFactsOf } from './linkCurves';
+import RoundCornerDialog from './RoundCornerDialog';
 import { ALIGN_HOWS, type AlignHow, alignNodesCommand } from './nodeAlignment';
 import {
   ZONE_TAXONOMY,
@@ -459,6 +461,8 @@ export function NodeCard({
   idTaken,
   onDelete,
   onSelectPort,
+  nodeName,
+  onSelectLink,
 }: {
   nodes: OverlayNode[];
   doc: OverlayDocument;
@@ -468,9 +472,14 @@ export function NodeCard({
   idTaken: (candidate: string) => boolean;
   onDelete: () => void;
   onSelectPort: (portId: string) => void;
+  nodeName: (id: string) => string;
+  /** Selects a link, as the curve a rounding has just drawn. */
+  onSelectLink: (linkId: string) => void;
 }) {
   const { t } = useTranslation('solution');
   const single = nodes.length === 1 ? nodes[0] : null;
+  const [rounding, setRounding] = useState(false);
+  const corners = single ? cornerPairs(doc, single.id) : [];
   const enabled = commonValue(nodes.map((n) => n.enabled !== false));
   const servicePoint = commonValue(nodes.map((n) => n.service_point === true));
   const setServicePoint = (next: boolean) => {
@@ -674,6 +683,36 @@ export function NodeCard({
         disabled={readOnly}
         onChange={(next) => run(enabledCommands('nodes', nodes, next))}
       />
+      {single && (
+        <Tooltip title={corners.length === 0 ? t('layoutEditor.curveTools.reason.notACorner') : ''}>
+          <span>
+            <Button
+              fullWidth
+              variant="outlined"
+              color="inherit"
+              disabled={readOnly || corners.length === 0}
+              onClick={() => setRounding(true)}
+              data-testid="node-round-corner"
+            >
+              {t('layoutEditor.curveTools.roundCorner')}
+            </Button>
+          </span>
+        </Tooltip>
+      )}
+      {single && rounding && (
+        <RoundCornerDialog
+          open
+          doc={doc}
+          nodeId={single.id}
+          nodeName={nodeName}
+          onClose={() => setRounding(false)}
+          onApply={(command, link) => {
+            setRounding(false);
+            run(command);
+            onSelectLink(link);
+          }}
+        />
+      )}
       {/*
        * Selecting a node lists the ports stacked on it by level: the map shows only the count, this
        * says which level.
@@ -735,6 +774,50 @@ function CurveRows({ trajectory }: { trajectory: OverlayTrajectory }) {
         </CardValue>
       </Row>
     </>
+  );
+}
+
+/**
+ * A link's shape tools: an S that leaves and arrives along the lanes at its ends, and, for a curved
+ * link, straight again. Each changes the link's reverse twin with it.
+ */
+function ShapeRow({ link, doc, readOnly, run }: { link: OverlayLink; doc: OverlayDocument; readOnly: boolean; run: Run }) {
+  const { t } = useTranslation('solution');
+  const join = joinCommand(doc, link.id);
+  return (
+    <Row label={t('layoutEditor.curveTools.shape')} testId="link-shape">
+      <Stack direction="row" spacing={0.5}>
+        <Tooltip title={join.ok ? t('layoutEditor.curveTools.joinHint') : t(`layoutEditor.curveTools.reason.${join.reason}`)}>
+          <span>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={readOnly || !join.ok}
+              onClick={() => join.ok && run(join.command)}
+              data-testid="link-join"
+            >
+              {t('layoutEditor.curveTools.join')}
+            </Button>
+          </span>
+        </Tooltip>
+        {link.trajectory && (
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={readOnly}
+            onClick={() => {
+              const straight = straightenCommand(doc, link.id);
+              if (straight.ok) run(straight.command);
+            }}
+            data-testid="link-straighten"
+          >
+            {t('layoutEditor.curveTools.straighten')}
+          </Button>
+        )}
+      </Stack>
+    </Row>
   );
 }
 
@@ -874,6 +957,7 @@ export function LinkCard({
       {endRow('from')}
       {endRow('to')}
       {single?.trajectory && <CurveRows trajectory={single.trajectory} />}
+      {single && <ShapeRow link={single} doc={doc} readOnly={readOnly} run={run} />}
       <Row label={t('layoutEditor.properties.speedLimit')}>
         <NumberField
           key={`${links.map((l) => l.id).join('|')}-speed`}
