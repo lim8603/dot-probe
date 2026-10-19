@@ -26,8 +26,22 @@ pub const MAX_CONTROL_POINTS: usize = 16;
 /// for another bound, in metres.
 pub const DEFAULT_POLYLINE_TOLERANCE_M: f64 = 0.005;
 
-/// Curvature samples per knot span when looking for the tightest bend.
-const CURVATURE_SAMPLES_PER_SPAN: usize = 64;
+/// How far above the largest curvature met a stretch's bound may stay and the
+/// stretch be done with: the tightest bend is found to a thousandth.
+const CURVATURE_TOLERANCE: f64 = 1e-3;
+
+/// A curvature bound below this, 1/m (a radius of a million kilometres), is a
+/// straight stretch's rounding.
+const CURVATURE_NEGLIGIBLE: f64 = 1e-9;
+
+/// Halvings of a span before a stretch's bound stands as its curvature, as in
+/// [`HODOGRAPH_DEPTH`].
+const CURVATURE_DEPTH: u32 = 24;
+
+/// Most stretches of one span halved while looking for the tightest bend; past
+/// it the remaining ones count with their bounds. A smooth span needs a few
+/// dozen.
+const CURVATURE_BUDGET: u32 = 4096;
 
 /// Deepest a polyline split goes: 2^16 pieces per knot span is far past any
 /// tolerance a link needs and keeps a malformed curve from recursing forever.
@@ -586,11 +600,24 @@ impl Nurbs {
     /// vanish; elsewhere the stretch is halved until only tiny stretches that
     /// may hold a zero are left. Across each, the heading just before is
     /// compared with the heading just after.
+    ///
+    /// That comparison sees one turn, so a stretch must be too short to drive
+    /// to hold two: a curve left with one it may move [`HODOGRAPH_STILL_M`] or
+    /// more along counts as turning back, as nothing tells it does not.
     fn turns_back(&self) -> bool {
         let (u0, u1) = self.domain();
+        // The weight never falls below the least control weight, so `N / w²`,
+        // the derivative, is never longer than `N` over that weight squared.
+        let lightest = self
+            .control_points
+            .iter()
+            .map(|c| c.weight)
+            .fold(f64::INFINITY, f64::min);
         for (lo, hi) in self.spans() {
             let control = self.hodograph(lo, hi);
             let scale = control.iter().map(|c| c[0].hypot(c[1])).fold(0.0, f64::max);
+            // Metres the curve can move per unit of `N` along a span parameter.
+            let reach = (hi - lo) / (u1 - u0) / (lightest * lightest);
             let mut stretches = Vec::new();
             let mut budget = HODOGRAPH_BUDGET;
             may_vanish(
@@ -602,7 +629,13 @@ impl Nurbs {
                 &mut stretches,
             );
             let stretches = merged(stretches);
-            for (k, &(a, b)) in stretches.iter().enumerate() {
+            if stretches
+                .iter()
+                .any(|&(_, _, travel)| travel * reach >= HODOGRAPH_STILL_M)
+            {
+                return true;
+            }
+            for (k, &(a, b, _)) in stretches.iter().enumerate() {
                 // Just outside the stretch, short of the next one in this span.
                 let before = match k.checked_sub(1) {
                     Some(prev) => (a - HODOGRAPH_REACH).max(f64::midpoint(stretches[prev].1, a)),
@@ -644,6 +677,22 @@ impl Nurbs {
             })
             .collect();
         bernstein_through(&samples)
+    }
+
+    /// The weight on the span `lo..hi`, as its Bernstein control values over
+    /// that span: a polynomial of the curve's degree, positive throughout.
+    fn weights(&self, lo: f64, hi: f64) -> Vec<[f64; 1]> {
+        let count = self.degree + 1;
+        let samples: Vec<(f64, [f64; 2])> = (0..count)
+            .map(|k| {
+                let s = (small(k) + 0.5) / small(count);
+                (s, [self.homogeneous(0, (hi - lo).mul_add(s, lo))[2], 0.0])
+            })
+            .collect();
+        bernstein_through(&samples)
+            .into_iter()
+            .map(|[w, _]| [w])
+            .collect()
     }
 
     /// Whether the curve keeps its heading through control point `at`, which it
@@ -757,22 +806,66 @@ impl Nurbs {
         total
     }
 
-    /// The radius of the curve's tightest bend, metres — sampled densely along
-    /// every knot span; infinite for a straight curve.
+    /// The radius of the curve's tightest bend, metres; infinite for a straight
+    /// curve. See [`max_curvature_between`](Self::max_curvature_between).
     #[must_use]
     pub fn min_radius(&self) -> f64 {
-        let mut tightest: f64 = 0.0;
-        for (lo, hi) in self.spans() {
-            for i in 0..=CURVATURE_SAMPLES_PER_SPAN {
-                let u = (hi - lo).mul_add(small(i) / small(CURVATURE_SAMPLES_PER_SPAN), lo);
-                tightest = tightest.max(self.at(u).curvature.abs());
-            }
-        }
+        let (u0, u1) = self.domain();
+        let tightest = self.max_curvature_between(u0, u1);
         if tightest <= crate::ZERO_DENOMINATOR_EPSILON {
             f64::INFINITY
         } else {
             1.0 / tightest
         }
+    }
+
+    /// The largest curvature between parameters `a` and `b` (`a ≤ b`), 1/m: the
+    /// true one to a thousandth, or more where a stretch that may hold a zero of
+    /// the derivative cannot be narrowed further; infinite where the derivative
+    /// vanishes while the heading turns.
+    ///
+    /// Not sampled: a bend where the curve nearly stops can be far tighter than
+    /// any sample shows, its curvature peaking over a stretch the samples step
+    /// over. On a span the curvature is `w²·|N × N'| / |N|³`, with `N` the
+    /// derivative's direction ([`hodograph`](Self::hodograph)) and `w` the
+    /// weight, all polynomials; their Bernstein control values bound it from
+    /// above on any stretch. Stretches whose bound could still beat the largest
+    /// curvature met are halved until none can.
+    #[must_use]
+    pub fn max_curvature_between(&self, a: f64, b: f64) -> f64 {
+        let (u0, u1) = self.domain();
+        let range = u1 - u0;
+        let mut best: f64 = 0.0;
+        for (lo, hi) in self.spans() {
+            let (lo, hi) = (lo.max(a), hi.min(b));
+            if hi <= lo {
+                continue;
+            }
+            let at = |t: f64| self.at((hi - lo).mul_add(t, lo)).curvature.abs();
+            best = best.max(at(0.0)).max(at(1.0));
+            let mut pending = vec![(0.0, 1.0, self.hodograph(lo, hi), self.weights(lo, hi), 0)];
+            let mut budget = CURVATURE_BUDGET;
+            while let Some((t0, t1, n, w, depth)) = pending.pop() {
+                // Unit parameter per stretch parameter, the derivatives' scale.
+                let scale = (t1 - t0) * ((hi - lo) / range);
+                let bound = curvature_bound(&n, &w, scale);
+                if bound <= (best * (1.0 + CURVATURE_TOLERANCE)).max(CURVATURE_NEGLIGIBLE) {
+                    continue;
+                }
+                if depth >= CURVATURE_DEPTH || budget == 0 {
+                    best = best.max(bound);
+                    continue;
+                }
+                budget -= 1;
+                let middle = f64::midpoint(t0, t1);
+                best = best.max(at(middle));
+                let (n_left, n_right) = halves(&n);
+                let (w_left, w_right) = halves(&w);
+                pending.push((t0, middle, n_left, w_left, depth + 1));
+                pending.push((middle, t1, n_right, w_right, depth + 1));
+            }
+        }
+        best
     }
 
     /// The curve as a polyline that strays from it by at most `tolerance`
@@ -1124,22 +1217,34 @@ const HODOGRAPH_FLOOR: f64 = 1e-9;
 /// decide the heading, near enough that no other turn comes between.
 const HODOGRAPH_REACH: f64 = 1e-4;
 
+/// Metres of travel under which a stretch that may hold a zero of the
+/// derivative is one point: a turn back inside it is shorter than any robot
+/// drives. A stretch that may travel further may hide two turns, which the
+/// headings either side cancel; its vectors are near zero only beside far
+/// longer ones on the same span, a range of speeds no drawn curve has.
+const HODOGRAPH_STILL_M: f64 = 1e-3;
+
 /// Pushes onto `out` the stretches of `range` where the polynomial with
-/// Bernstein control vectors `control` may vanish.
+/// Bernstein control vectors `control` may vanish, each with its travel: its
+/// width times its longest control vector, more than the polynomial's
+/// integral over it can reach.
+///
+/// Halving does not narrow a stretch whose vectors are all within `floor` of
+/// zero, as they have no direction to clear it by; it stands as it is.
 fn may_vanish(
     control: &[[f64; 2]],
     range: (f64, f64),
     floor: f64,
     depth: u32,
     budget: &mut u32,
-    out: &mut Vec<(f64, f64)>,
+    out: &mut Vec<(f64, f64, f64)>,
 ) {
     if in_open_half_plane(control, floor) {
         return;
     }
-    let all_zero = control.iter().all(|c| c[0].hypot(c[1]) <= floor);
-    if all_zero || depth >= HODOGRAPH_DEPTH || *budget == 0 {
-        out.push(range);
+    let longest = control.iter().map(|c| c[0].hypot(c[1])).fold(0.0, f64::max);
+    if longest <= floor || depth >= HODOGRAPH_DEPTH || *budget == 0 {
+        out.push((range.0, range.1, (range.1 - range.0) * longest));
         return;
     }
     *budget -= 1;
@@ -1171,7 +1276,7 @@ fn in_open_half_plane(vectors: &[[f64; 2]], floor: f64) -> bool {
 }
 
 /// The two halves of a Bernstein polynomial, by de Casteljau at the middle.
-fn halves(control: &[[f64; 2]]) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
+fn halves<const D: usize>(control: &[[f64; D]]) -> (Vec<[f64; D]>, Vec<[f64; D]>) {
     let mut work = control.to_vec();
     let mut left = Vec::with_capacity(work.len());
     let mut right = Vec::with_capacity(work.len());
@@ -1180,26 +1285,107 @@ fn halves(control: &[[f64; 2]]) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
         right.push(last);
         work = work
             .windows(2)
-            .map(|w| {
-                [
-                    f64::midpoint(w[0][0], w[1][0]),
-                    f64::midpoint(w[0][1], w[1][1]),
-                ]
-            })
+            .map(|w| std::array::from_fn(|i| f64::midpoint(w[0][i], w[1][i])))
             .collect();
     }
     right.reverse();
     (left, right)
 }
 
-/// Stretches in order, those that touch joined.
-fn merged(mut stretches: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+/// Below this part of the square of a stretch's longest control vector, the
+/// cross of the derivative's direction with its own derivative is rounding:
+/// the stretch is straight.
+const CROSS_ROUNDING: f64 = 1e-12;
+
+/// An upper bound on the curvature `w²·|N × N'| / |N|³` over a stretch, from
+/// the Bernstein control values of `N` and `w` there; `scale` is the unit
+/// parameter per stretch parameter, the one `N'` is taken along. Zero where
+/// the stretch is straight; infinite where `N` may vanish while it bends.
+fn curvature_bound(n: &[[f64; 2]], w: &[[f64; 1]], scale: f64) -> f64 {
+    let cross = cross_with_derivative(n)
+        .iter()
+        .fold(0.0, |most: f64, c| most.max(c.abs()));
+    let longest = n
+        .iter()
+        .fold(0.0, |most: f64, c| most.max(c[0].hypot(c[1])));
+    if cross <= longest * longest * CROSS_ROUNDING {
+        return 0.0;
+    }
+    let shortest = least_length(n);
+    if shortest <= 0.0 {
+        return f64::INFINITY;
+    }
+    let heaviest = w.iter().fold(0.0, |most: f64, c| most.max(c[0]));
+    let bound = heaviest * heaviest * cross / (scale * shortest.powi(3));
+    // An overflow on the way is no bound at all.
+    if bound.is_nan() { f64::INFINITY } else { bound }
+}
+
+/// A lower bound on the length of a polynomial's values over its stretch: no
+/// value reaches less far along the direction of the control vectors' sum
+/// than the least of them does. Zero where that does not keep them off the
+/// origin.
+fn least_length(control: &[[f64; 2]]) -> f64 {
+    let sum = control
+        .iter()
+        .fold([0.0, 0.0], |s, c| [s[0] + c[0], s[1] + c[1]]);
+    let size = sum[0].hypot(sum[1]);
+    if size.is_nan() || size <= 0.0 {
+        return 0.0;
+    }
+    let toward = [sum[0] / size, sum[1] / size];
+    control
+        .iter()
+        .map(|c| c[0].mul_add(toward[0], c[1] * toward[1]))
+        .fold(f64::INFINITY, f64::min)
+        .max(0.0)
+}
+
+/// The Bernstein control values of `f × f'` over `f`'s stretch, `f'` taken
+/// along the stretch's parameter: the product of two Bernstein polynomials.
+fn cross_with_derivative(f: &[[f64; 2]]) -> Vec<f64> {
+    let m = f.len().saturating_sub(1);
+    if m == 0 {
+        return vec![0.0];
+    }
+    let derivative: Vec<[f64; 2]> = f
+        .windows(2)
+        .map(|w| {
+            [
+                small(m) * (w[1][0] - w[0][0]),
+                small(m) * (w[1][1] - w[0][1]),
+            ]
+        })
+        .collect();
+    let n = m - 1;
+    let mut out = vec![0.0; m + n + 1];
+    for (i, a) in f.iter().enumerate() {
+        for (j, b) in derivative.iter().enumerate() {
+            out[i + j] += choose(m, i) * choose(n, j) * a[0].mul_add(b[1], -(a[1] * b[0]));
+        }
+    }
+    for (k, value) in out.iter_mut().enumerate() {
+        *value /= choose(m + n, k);
+    }
+    out
+}
+
+/// The binomial coefficient `n` over `k`, for the small degrees here.
+fn choose(n: usize, k: usize) -> f64 {
+    (0..k).fold(1.0, |c, j| c * small(n - j) / small(j + 1))
+}
+
+/// Stretches in order, those that touch joined with their travels added.
+fn merged(mut stretches: Vec<(f64, f64, f64)>) -> Vec<(f64, f64, f64)> {
     stretches.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut out: Vec<(f64, f64)> = Vec::with_capacity(stretches.len());
-    for (a, b) in stretches {
+    let mut out: Vec<(f64, f64, f64)> = Vec::with_capacity(stretches.len());
+    for (a, b, travel) in stretches {
         match out.last_mut() {
-            Some(last) if a <= last.1 => last.1 = last.1.max(b),
-            _ => out.push((a, b)),
+            Some(last) if a <= last.1 => {
+                last.1 = last.1.max(b);
+                last.2 += travel;
+            }
+            _ => out.push((a, b, travel)),
         }
     }
     out

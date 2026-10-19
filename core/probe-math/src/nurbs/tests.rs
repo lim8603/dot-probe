@@ -695,3 +695,144 @@ fn a_cusp_is_found_wherever_it_falls() {
         assert_ne!(random.validate(), Err(NurbsError::Corner), "{random:?}");
     }
 }
+
+/// A cubic whose derivative is `D(t) = (3h·(t − t0)² + e·h, −3h·(t − t0))`: a
+/// hairpin that nearly stops at `t0` and turns there, its curvature peaking at
+/// `3 / (e²·h)` over a stretch far narrower than any sampling step.
+fn hairpin(t0: f64, e: f64, h: f64) -> Nurbs {
+    // Bernstein coefficients of `a·t² + b·t + c`: c, c + b/2, a + b + c.
+    let bernstein = |a: f64, b: f64, c: f64| [c, b.mul_add(0.5, c), a + b + c];
+    let dx = bernstein(3.0 * h, -6.0 * h * t0, (3.0 * h * t0).mul_add(t0, e * h));
+    let dy = bernstein(0.0, -3.0 * h, 3.0 * h * t0);
+    let mut points = vec![ControlPoint::new(0.0, 0.0)];
+    for i in 0..3 {
+        let last = points[i];
+        points.push(ControlPoint::new(
+            last.x + dx[i] / 3.0,
+            last.y + dy[i] / 3.0,
+        ));
+    }
+    Nurbs {
+        degree: 3,
+        knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        control_points: points,
+    }
+}
+
+/// The tightest bend is found where it is, not where a sample lands: a
+/// hairpin's curvature peak, however narrow, to a thousandth.
+#[test]
+fn the_tightest_bend_is_found_however_narrow() {
+    for (t0, e, h) in [
+        (0.37, 0.01, 0.3),
+        (0.618, 0.01, 0.3),
+        (0.4321, 0.01, 0.3),
+        (0.4321, 0.0001, 3.0),
+    ] {
+        let curve = hairpin(t0, e, h);
+        assert_eq!(curve.validate(), Ok(()), "t0 = {t0}, e = {e}");
+        let peak = 3.0 / (e * e * h);
+        let found = curve.max_curvature_between(0.0, 1.0);
+        assert!(
+            (found - peak).abs() <= peak * 1e-3,
+            "t0 = {t0}, e = {e}, h = {h}: {found} against {peak}"
+        );
+        assert!((curve.min_radius() - 1.0 / found).abs() <= 1e-12 / found);
+        // Away from the peak only the gentle part counts.
+        let before = curve.max_curvature_between(0.0, t0 - 0.2);
+        assert!(before < peak * 1e-3, "{before}");
+    }
+}
+
+/// An arc's curvature is its radius's inverse wherever the stretch asked for.
+#[test]
+fn an_arcs_tightest_bend_is_its_radius_on_any_stretch() {
+    let arc = Nurbs::arc([0.0, 0.0], 0.0, [2.0, 2.0]).expect("an arc");
+    let (u0, u1) = arc.domain();
+    for (a, b) in [
+        (u0, u1),
+        (u0, f64::midpoint(u0, u1)),
+        (0.3_f64.mul_add(u1 - u0, u0), u1),
+    ] {
+        let found = arc.max_curvature_between(a, b);
+        assert!((found - 0.5).abs() < 1e-6, "{a}..{b}: {found}");
+    }
+    let line = Nurbs::bendable_line([1.0, 2.0], [7.0, 10.0]);
+    assert!(line.max_curvature_between(0.0, 1.0) < 1e-12);
+    assert!(line.min_radius().is_infinite());
+}
+
+/// Two zeros of the derivative so close that their stretch looks like one
+/// point beside the rest of the span still hide a turn back of 125 mm: a
+/// stretch the curve may travel along is never taken for a point.
+#[test]
+fn a_turn_back_between_two_close_stops_is_refused() {
+    // `x' = 3K·(u − a)·(u − b)` with K = 2^58, a = 2^-20, b = 2^-19.
+    let curve = Nurbs {
+        degree: 3,
+        knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        control_points: [
+            0.0,
+            524_288.0,
+            -412_315_811_840.0,
+            288_229_139_202_703_360.0,
+        ]
+        .map(|x| ControlPoint::new(x, 0.0))
+        .to_vec(),
+    };
+    let (a, b) = (2.0_f64.powi(-20), 2.0_f64.powi(-19));
+    assert!((curve.point(a)[0] - 0.625).abs() < 1e-6);
+    assert!((curve.point(b)[0] - 0.5).abs() < 1e-6);
+    assert!(!curve.crosses_itself(DEFAULT_POLYLINE_TOLERANCE_M));
+    assert_eq!(curve.validate(), Err(NurbsError::Corner));
+}
+
+/// The bound never cuts off a bend: on random rational cubics, and on random
+/// hairpins, nothing dense samples meet is tighter than what is found, and a
+/// hairpin's peak is found to a thousandth.
+#[test]
+fn no_sampled_bend_is_tighter_than_the_one_found() {
+    let mut seed: u64 = 0x0b0e_7d1e;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        small(usize::try_from(seed >> 40).unwrap_or(0)) / small(1 << 24)
+    };
+    for _ in 0..300 {
+        let mut curve = hairpin(0.5, 1.0, 1.0);
+        curve.control_points = (0..4)
+            .map(|_| {
+                ControlPoint::weighted(
+                    next().mul_add(20.0, -10.0),
+                    next().mul_add(20.0, -10.0),
+                    next().mul_add(4.8, 0.2),
+                )
+            })
+            .collect();
+        if curve.validate().is_err() {
+            continue;
+        }
+        let found = curve.max_curvature_between(0.0, 1.0);
+        let sampled = (0..=4000)
+            .map(|i| curve.at(small(i) / 4000.0).curvature.abs())
+            .fold(0.0, f64::max);
+        assert!(
+            found >= sampled * (1.0 - 1e-3),
+            "{curve:?}: {found} below {sampled}"
+        );
+
+        let (t0, e, h) = (
+            next().mul_add(0.8, 0.1),
+            10f64.powf(next().mul_add(-3.0, -1.0)),
+            next().mul_add(3.0, 0.1),
+        );
+        let pin = hairpin(t0, e, h);
+        let peak = 3.0 / (e * e * h);
+        let found = pin.max_curvature_between(0.0, 1.0);
+        assert!(
+            (found - peak).abs() <= peak * 1e-3,
+            "t0 = {t0}, e = {e}, h = {h}: {found}"
+        );
+    }
+}
