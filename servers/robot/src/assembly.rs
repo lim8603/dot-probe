@@ -600,6 +600,72 @@ stuck_released = {stuck}
         }
     }
 
+    /// A protective-stop device that answers but reports no self-test result holds the
+    /// start, showing the step running against its time, and faults it once the time
+    /// is out: the step failed with its own code, not the first answer's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_scanner_without_a_self_test_result_faults_the_start_once_its_time_is_out() {
+        use probe_robot::alarm::codes::{DEVICE_NO_ANSWER_AT_BOOT, SAFETY_SELF_TEST_NO_RESULT};
+        use probe_robot::{CheckItem, RobotFaultState, RobotRunState, StepState};
+        let config = ModelConfig::from_toml_str(
+            &include_str!("../models/virtual_safety_fields.toml").replace(
+                "# self_test_fails = false",
+                "self_test_silent = true\nself_test_s = 2",
+            ),
+        )
+        .unwrap();
+        let robot = assemble(&config, spec()).await.unwrap();
+        robot
+            .process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        let mut check = robot.process.async_handle.self_check_rx.clone();
+        let running = tokio::time::timeout(
+            Duration::from_secs(10),
+            check.wait_for(|c| {
+                c.step(CheckItem::SafetySelfTest)
+                    .is_some_and(|s| s.state == StepState::Running)
+            }),
+        )
+        .await
+        .expect("the self test runs")
+        .unwrap()
+        .step(CheckItem::SafetySelfTest)
+        .copied()
+        .unwrap();
+        assert_eq!(running.limit_ms, Some(2_000));
+        assert_eq!(
+            robot.process.async_handle.duty_rx.borrow().run,
+            RobotRunState::Initializing,
+            "held while it runs"
+        );
+
+        let mut duty = robot.process.async_handle.duty_rx.clone();
+        let over = tokio::time::timeout(
+            Duration::from_secs(20),
+            duty.wait_for(|d| d.run == RobotRunState::Idle),
+        )
+        .await
+        .expect("start-up over")
+        .unwrap()
+        .fault;
+        assert_ne!(over, RobotFaultState::None);
+        let alarms = *robot.process.async_handle.alarms_rx.borrow();
+        assert!(alarms.contains(SAFETY_SELF_TEST_NO_RESULT), "{alarms:?}");
+        assert!(!alarms.contains(DEVICE_NO_ANSWER_AT_BOOT), "it answered");
+        let step = tokio::time::timeout(Duration::from_secs(5), check.wait_for(|c| c.finished))
+            .await
+            .expect("the check is over")
+            .unwrap()
+            .step(CheckItem::SafetySelfTest)
+            .copied()
+            .unwrap();
+        assert_eq!(step.state, StepState::Failed);
+        assert_eq!(step.code, Some(SAFETY_SELF_TEST_NO_RESULT));
+        robot.process.shutdown().await.unwrap();
+    }
+
     /// The safety-fields model tests its main contactor: the virtual bank starts closed,
     /// is asked open, opens and closes again once the request is withdrawn, and the
     /// robot starts. A welded one faults the start.

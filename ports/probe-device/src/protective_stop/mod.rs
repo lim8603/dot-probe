@@ -14,7 +14,7 @@ pub mod port;
 pub mod stub;
 pub mod types;
 
-pub use port::ProtectiveStopPort;
+pub use port::{DEFAULT_SELF_TEST_DEADLINE, ProtectiveStopPort};
 pub use stub::{StubProtectiveStop, StubProtectiveStopNone};
 pub use types::{ProtectiveStopCapability, SafetyZone, SelfTest};
 

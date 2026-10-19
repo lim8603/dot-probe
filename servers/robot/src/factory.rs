@@ -406,6 +406,15 @@ pub fn attach_devices(
             }
             _ => roles.push(attach_device(process, device, task(50), &circuit)?),
         }
+        // Read only where a protective-stop device is attached: anywhere else it
+        // would be dropped without a word.
+        if boot.self_test.is_some() && roles.last() != Some(&DeviceRole::ProtectiveStop) {
+            return Err(FactoryError::InvalidParam {
+                device: device.id.clone(),
+                key: "self_test_s",
+                expected: "a protective-stop device",
+            });
+        }
     }
     if !on_main_contactor.is_empty() && !roles.contains(&DeviceRole::Contactor) {
         tracing::warn!(
@@ -692,16 +701,8 @@ fn attach_device(
             Ok(DeviceRole::Contactor)
         }
         "virtual_safety_scanner" => {
-            let speed_monitoring = bool_param(section, "speed_monitoring", false)?;
-            let mut scanner = probe_device_safety_scanner_virtual::VirtualSafetyScanner::new(
-                section.id.clone(),
-                speed_monitoring,
-            );
-            if bool_param(section, "self_test_fails", false)? {
-                scanner = scanner.failing_self_test();
-            }
             process
-                .attach_safety_scanner(scanner, task)
+                .attach_safety_scanner(virtual_scanner(section)?, task)
                 .map_err(refused)?;
             Ok(DeviceRole::ProtectiveStop)
         }
@@ -777,8 +778,6 @@ fn attach_device(
     })
 }
 
-/// Reads a boolean param, `default` when absent. Unlike [`float_param`] a value of
-/// another type is an error: these params decide what a safety device declares.
 #[cfg(feature = "virtual")]
 /// The virtual contactor bank `section` describes, closing the charge circuit of
 /// `circuit`.
@@ -804,6 +803,36 @@ fn virtual_contactor(
     Ok(bank)
 }
 
+/// The virtual safety scanner `section` describes: its self test passes, fails with
+/// `self_test_fails`, or reports nothing with `self_test_silent`, not both.
+#[cfg(feature = "virtual")]
+fn virtual_scanner(
+    section: &DeviceSection,
+) -> Result<probe_device_safety_scanner_virtual::VirtualSafetyScanner, FactoryError> {
+    let mut scanner = probe_device_safety_scanner_virtual::VirtualSafetyScanner::new(
+        section.id.clone(),
+        bool_param(section, "speed_monitoring", false)?,
+    );
+    let fails = bool_param(section, "self_test_fails", false)?;
+    let silent = bool_param(section, "self_test_silent", false)?;
+    if fails && silent {
+        return Err(FactoryError::InvalidParam {
+            device: section.id.clone(),
+            key: "self_test_silent",
+            expected: "false where self_test_fails is true",
+        });
+    }
+    if fails {
+        scanner = scanner.failing_self_test();
+    }
+    if silent {
+        scanner = scanner.silent_self_test();
+    }
+    Ok(scanner)
+}
+
+/// Reads a boolean param, `default` when absent. Unlike [`float_param`] a value of
+/// another type is an error: these params decide what a safety device declares.
 #[cfg(feature = "virtual")]
 fn bool_param(
     section: &DeviceSection,
@@ -845,14 +874,20 @@ fn ratio_param(
 }
 
 /// How a device starts up, as the model sets it: `first_answer_s` (1 to 600) over its
-/// driver's own time, and `power`, `"control"` (the default) or `"main_contactor"`.
+/// driver's own time, `power`, `"control"` (the default) or `"main_contactor"`, and, on
+/// a protective-stop device, `self_test_s` (1 to 600) over its driver's time for its
+/// self test's result.
 fn device_boot(section: &DeviceSection) -> Result<DeviceBoot, FactoryError> {
-    let first_answer = match section.params.get("first_answer_s") {
-        None => None,
-        Some(_) => Some(std::time::Duration::from_secs(
-            u64::try_from(int_param(section, "first_answer_s", 0, 1..=600)?).unwrap_or(600),
-        )),
+    let seconds = |key: &'static str| -> Result<_, FactoryError> {
+        Ok(match section.params.get(key) {
+            None => None,
+            Some(_) => Some(std::time::Duration::from_secs(
+                u64::try_from(int_param(section, key, 0, 1..=600)?).unwrap_or(600),
+            )),
+        })
     };
+    let first_answer = seconds("first_answer_s")?;
+    let self_test = seconds("self_test_s")?;
     let rail = match section.params.get("power") {
         None => PowerRail::Control,
         Some(value) => match value.as_str() {
@@ -867,7 +902,11 @@ fn device_boot(section: &DeviceSection) -> Result<DeviceBoot, FactoryError> {
             }
         },
     };
-    Ok(DeviceBoot { first_answer, rail })
+    Ok(DeviceBoot {
+        first_answer,
+        rail,
+        self_test,
+    })
 }
 
 /// A device's reconnection policy: the defaults, with `request_retries` (0 to 10) from
@@ -1628,6 +1667,43 @@ type = \"virtual_system_panel\"
         ));
     }
 
+    /// A self-test time is the protective-stop device's: on any other device it would
+    /// do nothing, and is refused. A virtual scanner fails its self test or reports no
+    /// result, not both.
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_self_test_time_and_a_silent_self_test_are_a_scanner_s() {
+        let attach = |devices: &str| {
+            let cfg = model(devices, None);
+            let mut process = spawn(&cfg);
+            attach_devices(&mut process, &cfg).map(|fitted| fitted.roles)
+        };
+        assert_eq!(
+            attach(&format!(
+                "{SCANNER}self_test_s = 30\nself_test_silent = true\n"
+            ))
+            .unwrap(),
+            vec![DeviceRole::ProtectiveStop]
+        );
+        assert!(matches!(
+            attach(&format!("{BRAKE}self_test_s = 30\n")).unwrap_err(),
+            FactoryError::InvalidParam {
+                key: "self_test_s",
+                ..
+            }
+        ));
+        assert!(matches!(
+            attach(&format!(
+                "{SCANNER}self_test_fails = true\nself_test_silent = true\n"
+            ))
+            .unwrap_err(),
+            FactoryError::InvalidParam {
+                key: "self_test_silent",
+                ..
+            }
+        ));
+    }
+
     #[cfg(feature = "virtual")]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_virtual_imu_is_fitted_once() {
@@ -1668,8 +1744,29 @@ power = \"main_contactor\"
             DeviceBoot {
                 first_answer: Some(std::time::Duration::from_secs(90)),
                 rail: PowerRail::MainContactor,
+                self_test: None,
             }
         );
+        assert_eq!(
+            boot(&format!(
+                "{SCANNER}self_test_s = 30
+"
+            ))
+            .unwrap()
+            .self_test,
+            Some(std::time::Duration::from_secs(30))
+        );
+        assert!(matches!(
+            boot(&format!(
+                "{SCANNER}self_test_s = 601
+"
+            ))
+            .unwrap_err(),
+            FactoryError::InvalidParam {
+                key: "self_test_s",
+                ..
+            }
+        ));
         assert!(matches!(
             boot(&format!(
                 "{BRAKE}first_answer_s = 0

@@ -184,8 +184,9 @@ pub struct SafetyInputs {
     /// after this, so a contactor not fitted by now is one the robot does not have.
     /// See [`close_assembly`](Self::close_assembly).
     assembled: std::sync::atomic::AtomicBool,
-    /// The protective-stop device attached runs a self test of its own and reports it.
-    self_test_fitted: std::sync::atomic::AtomicBool,
+    /// The protective-stop device attached tests itself: how long its result may take
+    /// and when it first answered.
+    self_test: std::sync::OnceLock<SelfTestWatch>,
     /// The steps of the start-up check the safety loop judges, as it last judged them:
     /// published by the safety loop every cycle, read by the control loop, which adds
     /// its own and says when the check is over.
@@ -444,6 +445,15 @@ impl FirstReport {
     }
 }
 
+/// How the safety loop times a protective-stop device's self test.
+#[derive(Debug, Clone)]
+pub(crate) struct SelfTestWatch {
+    /// How long the result may take after the device's first answer, in ms.
+    limit_ms: u64,
+    /// The device's first frame is published.
+    answered: FirstReport,
+}
+
 /// One of the stores the robot keeps on its own disk. See
 /// [`SafetyInputs::set_data_store_failed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -681,7 +691,7 @@ impl SafetyInputs {
                 main_open_tested: std::sync::atomic::AtomicBool::new(false),
                 boot_cut: std::sync::atomic::AtomicBool::new(false),
                 assembled: std::sync::atomic::AtomicBool::new(false),
-                self_test_fitted: std::sync::atomic::AtomicBool::new(false),
+                self_test: std::sync::OnceLock::new(),
                 boot_check: boot_check.handle(),
                 boot: std::sync::atomic::AtomicU16::new(encode_boot(BootVerdict::Pending, 0)),
                 brake_release: std::sync::atomic::AtomicBool::new(false),
@@ -755,11 +765,14 @@ impl SafetyInputs {
         self.boot_check.subscribe()
     }
 
-    /// Marks the protective-stop device attached as one that reports its own self test:
-    /// start-up shows the test as a step of its check.
-    pub(crate) fn fit_self_test(&self) {
-        self.self_test_fitted
-            .store(true, std::sync::atomic::Ordering::Release);
+    /// Marks the protective-stop device attached as one that tests itself: start-up
+    /// waits for the result `limit_ms` from the device's first answer, which
+    /// `answered` marks, and shows the test as a step of its check. `false` when one
+    /// is already marked.
+    pub(crate) fn fit_self_test(&self, limit_ms: u64, answered: FirstReport) -> bool {
+        self.self_test
+            .set(SelfTestWatch { limit_ms, answered })
+            .is_ok()
     }
 
     /// The name of the device watched at `place`, the place a start-up check's
@@ -1629,6 +1642,93 @@ impl SafetyInputs {
     }
 }
 
+/// The safety loop's memory of the protective-stop device's self test.
+///
+/// A report of failure fails start-up for good, from any device. On a device that
+/// tests itself, start-up also waits for its result, from its first answer for the
+/// time it was given; past that time it fails for good with
+/// `SAFETY_SELF_TEST_NO_RESULT`, and a later pass does not clear it. Before the
+/// device's first answer nothing is timed: the first answers have their own time.
+/// See ADR-090.
+#[derive(Debug, Default)]
+struct SelfTestCheck {
+    /// Never cleared: a device that found itself unfit is not trusted on a later pass.
+    failed: bool,
+    passed: bool,
+    /// When the device first answered, in ms.
+    since: Option<u64>,
+    /// Never cleared, as `failed`.
+    overdue: bool,
+}
+
+impl SelfTestCheck {
+    /// The start-up verdict once the self test is judged too, raising what it leaves
+    /// standing into `raw`.
+    fn judge(
+        &mut self,
+        before: BootVerdict,
+        inputs: &SafetyInputs,
+        fields: ProtectiveFieldStatus,
+        now_ms: u64,
+        raw: &mut ActiveAlarms,
+    ) -> BootVerdict {
+        self.failed |= fields.self_test == SelfTest::Failed;
+        if self.failed {
+            raw.raise(codes::SAFETY_SELF_TEST_FAILED);
+            return BootVerdict::Failed;
+        }
+        let Some(test) = inputs.self_test.get() else {
+            return before;
+        };
+        if !self.passed && !self.overdue {
+            self.passed = fields.self_test == SelfTest::Passed;
+            if self.since.is_none() && test.answered.seen() {
+                self.since = Some(now_ms);
+            }
+            self.overdue = !self.passed
+                && self
+                    .since
+                    .is_some_and(|at| now_ms.saturating_sub(at) > test.limit_ms);
+            if self.overdue {
+                // Permitted: once per start, for the person who looks.
+                permit_alloc(|| {
+                    tracing::error!(
+                        "SafetyThread: the protective-stop device reported no self-test result within {} ms of its first answer",
+                        test.limit_ms
+                    );
+                });
+            }
+        }
+        if self.overdue {
+            raw.raise(codes::SAFETY_SELF_TEST_NO_RESULT);
+            BootVerdict::Failed
+        } else if self.passed || before != BootVerdict::Passed {
+            before
+        } else {
+            BootVerdict::Pending
+        }
+    }
+
+    /// The test as a step of start-up at `now_ms`; `None` on a device that does not
+    /// test itself. It waits for the device's first answer, then runs against the
+    /// device's time.
+    fn step(&self, inputs: &SafetyInputs, now_ms: u64) -> Option<CheckStep> {
+        let test = inputs.self_test.get()?;
+        let item = CheckItem::SafetySelfTest;
+        Some(if self.failed {
+            CheckStep::new(item, StepState::Failed).raised(codes::SAFETY_SELF_TEST_FAILED)
+        } else if self.overdue {
+            CheckStep::new(item, StepState::Failed).raised(codes::SAFETY_SELF_TEST_NO_RESULT)
+        } else if self.passed {
+            CheckStep::new(item, StepState::Passed)
+        } else if let Some(at) = self.since {
+            CheckStep::new(item, StepState::Running).timed(now_ms.saturating_sub(at), test.limit_ms)
+        } else {
+            CheckStep::new(item, StepState::Waiting)
+        })
+    }
+}
+
 /// How long the main contactor has to open once the start-up check asks for its
 /// cut, in ms: a contactor drops out in tens of ms and the PLC answers within its
 /// cycle.
@@ -2075,9 +2175,7 @@ struct DeviceWatch {
     /// Never cleared: only a new process checks the device again. Raising it again
     /// every cycle keeps the fault standing through a reset.
     no_answer: [bool; MAX_WATCHED_DEVICES],
-    /// The protective-stop device reported its self test failed. Never cleared, as
-    /// `no_answer`: a device that found itself unfit is not trusted on a later pass.
-    self_test_failed: bool,
+    self_test: SelfTestCheck,
     main_open: MainOpenCheck,
     brake_hold: BrakeHoldCheck,
     release_test: ReleaseTest,
@@ -2092,7 +2190,7 @@ impl DeviceWatch {
             seen: [(u64::MAX, 0); MAX_WATCHED_DEVICES],
             power_up: [None; MAX_WATCHED_DEVICES],
             no_answer: [false; MAX_WATCHED_DEVICES],
-            self_test_failed: false,
+            self_test: SelfTestCheck::default(),
             main_open: MainOpenCheck::default(),
             brake_hold: BrakeHoldCheck::default(),
             release_test: ReleaseTest::default(),
@@ -2102,10 +2200,9 @@ impl DeviceWatch {
 
     /// Raises the code of every watched device whose heartbeat has not moved for its
     /// stale time since it first answered, [`codes::DEVICE_NO_ANSWER_AT_BOOT`] for
-    /// one that never answered in its first-answer time, and
-    /// [`codes::SAFETY_SELF_TEST_FAILED`] once the protective-stop device reports its
-    /// self test failed; returns the start-up verdict on them, on the main contactor
-    /// ([`MainOpenCheck`]), on the brake's hold ([`BrakeHoldCheck`]) and on the brake
+    /// one that never answered in its first-answer time; returns the start-up verdict
+    /// on them, on the protective-stop device's self test ([`SelfTestCheck`]), on the
+    /// main contactor ([`MainOpenCheck`]), on the brake's hold ([`BrakeHoldCheck`]) and on the brake
     /// release test ([`ReleaseTest`]), with how many devices it looked at. `main` is
     /// what the contactor bank last reported of the main contactor.
     ///
@@ -2202,11 +2299,7 @@ impl DeviceWatch {
                 nearest.map_or(step, |(waited, limit)| step.timed(waited, limit))
             }
         });
-        self.self_test_failed |= fields.self_test == SelfTest::Failed;
-        if self.self_test_failed {
-            raw.raise(codes::SAFETY_SELF_TEST_FAILED);
-            verdict = BootVerdict::Failed;
-        }
+        let verdict = self.self_test.judge(verdict, inputs, fields, now_ms, raw);
         let opened = self.main_open.judge(verdict, inputs, main, now_ms, raw);
         let held = self.brake_hold.judge(opened, inputs);
         (
@@ -2219,32 +2312,11 @@ impl DeviceWatch {
     /// them, in the order they run, with those the model does not run left out. The
     /// check stays running here: the control loop adds the first pose and says when
     /// start-up is over.
-    ///
-    /// The self test runs on the device as it powers up and start-up does not wait
-    /// for its report: a device that reports none by then leaves the step running.
-    fn self_check(
-        &self,
-        inputs: &SafetyInputs,
-        fields: ProtectiveFieldStatus,
-        now_ms: u64,
-    ) -> SelfCheck {
+    fn self_check(&self, inputs: &SafetyInputs, now_ms: u64) -> SelfCheck {
         let mut check = SelfCheck::new(CheckOccasion::Boot);
-        let self_test = inputs
-            .self_test_fitted
-            .load(std::sync::atomic::Ordering::Acquire)
-            .then(|| {
-                let item = CheckItem::SafetySelfTest;
-                if self.self_test_failed {
-                    CheckStep::new(item, StepState::Failed).raised(codes::SAFETY_SELF_TEST_FAILED)
-                } else if fields.self_test == SelfTest::Passed {
-                    CheckStep::new(item, StepState::Passed)
-                } else {
-                    CheckStep::new(item, StepState::Running)
-                }
-            });
         let steps = [
             self.answers,
-            self_test,
+            self.self_test.step(inputs, now_ms),
             self.main_open.step(inputs, now_ms),
             self.brake_hold.step(inputs),
             self.release_test.step(inputs, now_ms),
@@ -2322,11 +2394,10 @@ impl SafetyReaders {
         inputs: &SafetyInputs,
         devices: &DeviceWatch,
         (verdict, covered): (BootVerdict, usize),
-        (fields, now_ms): (ProtectiveFieldStatus, u64),
+        now_ms: u64,
     ) {
         inputs.record_boot(verdict, covered);
-        self.boot_check
-            .publish(devices.self_check(inputs, fields, now_ms));
+        self.boot_check.publish(devices.self_check(inputs, now_ms));
     }
 }
 
@@ -2672,7 +2743,7 @@ fn safety_loop(
             // After the health that carries a failure's alarm: a control tick that
             // reads the start-up failed reads its Critical too, and never shows the
             // robot idle and unfaulted in between.
-            readers.record_boot(inputs, &devices, (boot, covered), (fields, now_ms));
+            readers.record_boot(inputs, &devices, (boot, covered), now_ms);
         });
 
         heartbeat.beat();
@@ -4310,7 +4381,7 @@ mod tests {
     ) -> SelfCheck {
         let mut raw = ActiveAlarms::NONE;
         watch.check(inputs, now_ms, (main, fields), &mut raw);
-        watch.self_check(inputs, fields, now_ms)
+        watch.self_check(inputs, now_ms)
     }
 
     fn step_of(check: SelfCheck, item: CheckItem) -> CheckStep {
@@ -4429,7 +4500,7 @@ mod tests {
 
         let (inputs, fields) = release_scene(|inputs, _, _| {
             inputs.check_brake_hold();
-            inputs.fit_self_test();
+            assert!(inputs.fit_self_test(60_000, FirstReport::default()));
             inputs.fit_contactor();
             inputs.note_main_contactor(true);
             inputs.test_main_open();
@@ -4488,49 +4559,125 @@ mod tests {
         assert_eq!(step.code, Some(codes::CONTACTOR_WELD_DETECTED));
     }
 
+    /// A device that tests itself, answered: `report` is its self test as one field frame.
+    fn testing_itself(limit_ms: u64) -> (SafetyInputs, FirstReport) {
+        let (inputs, heartbeat) = watched(PowerRail::Control, 60_000);
+        heartbeat.beat();
+        let answered = FirstReport::default();
+        assert!(inputs.fit_self_test(limit_ms, answered.clone()));
+        assert!(
+            !inputs.fit_self_test(limit_ms, FirstReport::default()),
+            "one protective-stop device"
+        );
+        (inputs, answered)
+    }
+
+    fn report(self_test: SelfTest) -> ProtectiveFieldStatus {
+        ProtectiveFieldStatus {
+            self_test,
+            ..ProtectiveFieldStatus::UNKNOWN
+        }
+    }
+
+    /// Start-up waits for the result of a device that tests itself: not timed before
+    /// the device's first answer, then against its time, and it passes once the
+    /// device reports a pass.
     #[test]
-    fn the_self_test_step_runs_until_the_device_reports_and_a_failure_stands() {
+    fn a_device_that_tests_itself_holds_start_up_until_its_result() {
+        let (inputs, answered) = testing_itself(5_000);
+        let mut watch = DeviceWatch::new();
+        let mut at = |now, result| {
+            let seen = look_at(&mut watch, &inputs, now, report(result));
+            (
+                seen,
+                step_of(watch.self_check(&inputs, now), CheckItem::SafetySelfTest),
+            )
+        };
+
+        let ((verdict, raw), step) = at(0, SelfTest::NotReported);
+        assert_eq!(verdict, BootVerdict::Pending, "waits for the result");
+        assert!(raw.is_empty(), "{raw:?}");
+        assert_eq!(step.state, StepState::Waiting, "before the first answer");
+
+        answered.mark();
+        at(100, SelfTest::NotReported);
+        let ((verdict, _), step) = at(3_100, SelfTest::NotReported);
+        assert_eq!(verdict, BootVerdict::Pending);
+        assert_eq!(step.state, StepState::Running);
+        assert_eq!((step.elapsed_ms, step.limit_ms), (Some(3_000), Some(5_000)));
+
+        let ((verdict, raw), step) = at(4_000, SelfTest::Passed);
+        assert_eq!(verdict, BootVerdict::Passed);
+        assert!(!raw.contains(codes::SAFETY_SELF_TEST_NO_RESULT));
+        assert_eq!(step.state, StepState::Passed);
+        assert_eq!(
+            at(4_100, SelfTest::NotReported).0.0,
+            BootVerdict::Passed,
+            "a pass stands"
+        );
+    }
+
+    /// No result within the device's time fails start-up for good with its own code;
+    /// a later pass does not clear it.
+    #[test]
+    fn a_self_test_without_a_result_in_its_time_fails_start_up_for_good() {
+        let (inputs, answered) = testing_itself(5_000);
+        answered.mark();
+        let mut watch = DeviceWatch::new();
+        look_at(&mut watch, &inputs, 0, report(SelfTest::NotReported));
+        let (verdict, _) = look_at(&mut watch, &inputs, 5_000, report(SelfTest::NotReported));
+        assert_eq!(verdict, BootVerdict::Pending, "within its time");
+
+        let (verdict, raw) = look_at(&mut watch, &inputs, 5_001, report(SelfTest::NotReported));
+        assert_eq!(verdict, BootVerdict::Failed);
+        assert!(raw.contains(codes::SAFETY_SELF_TEST_NO_RESULT));
+        assert!(!raw.contains(codes::DEVICE_NO_ANSWER_AT_BOOT), "it answers");
+        let step = step_of(watch.self_check(&inputs, 5_001), CheckItem::SafetySelfTest);
+        assert_eq!(step.state, StepState::Failed);
+        assert_eq!(step.code, Some(codes::SAFETY_SELF_TEST_NO_RESULT));
+
+        let (verdict, raw) = look_at(&mut watch, &inputs, 6_000, report(SelfTest::Passed));
+        assert_eq!(
+            verdict,
+            BootVerdict::Failed,
+            "a late pass does not clear it"
+        );
+        assert!(raw.contains(codes::SAFETY_SELF_TEST_NO_RESULT));
+    }
+
+    /// A report of failure fails start-up for good, from a device that tests itself
+    /// or not, and its step names it; a device that does not test itself has no step
+    /// and holds nothing.
+    #[test]
+    fn a_failed_self_test_shows_and_stands_and_a_device_without_one_has_no_step() {
         let (inputs, heartbeat) = watched(PowerRail::Control, 5_000);
         heartbeat.beat();
-        let report = |self_test| {
-            (
-                None,
-                ProtectiveFieldStatus {
-                    self_test,
-                    ..ProtectiveFieldStatus::UNKNOWN
-                },
-            )
-        };
         let mut watch = DeviceWatch::new();
+        assert_eq!(
+            look_at(&mut watch, &inputs, 0, report(SelfTest::NotReported)).0,
+            BootVerdict::Passed,
+            "a device that does not test itself holds nothing"
+        );
         assert!(
-            steps_at(&mut watch, &inputs, 0, report(SelfTest::Passed))
+            watch
+                .self_check(&inputs, 0)
                 .step(CheckItem::SafetySelfTest)
-                .is_none(),
-            "a device that does not test itself has no step"
+                .is_none()
         );
-        inputs.fit_self_test();
-        let self_test = |watch: &mut DeviceWatch, result| {
-            step_of(
-                steps_at(watch, &inputs, 0, report(result)),
-                CheckItem::SafetySelfTest,
-            )
-        };
+
+        let (inputs, _answered) = testing_itself(5_000);
+        let mut watch = DeviceWatch::new();
+        look_at(&mut watch, &inputs, 0, report(SelfTest::Failed));
+        let (verdict, raw) = look_at(&mut watch, &inputs, 100, report(SelfTest::Passed));
         assert_eq!(
-            self_test(&mut watch, SelfTest::NotReported).state,
-            StepState::Running
-        );
-        assert_eq!(
-            self_test(&mut watch, SelfTest::Passed).state,
-            StepState::Passed
-        );
-        let step = self_test(&mut watch, SelfTest::Failed);
-        assert_eq!(step.state, StepState::Failed);
-        assert_eq!(step.code, Some(codes::SAFETY_SELF_TEST_FAILED));
-        assert_eq!(
-            self_test(&mut watch, SelfTest::Passed).state,
-            StepState::Failed,
+            verdict,
+            BootVerdict::Failed,
             "a later pass does not clear it"
         );
+        assert!(raw.contains(codes::SAFETY_SELF_TEST_FAILED));
+        let step = step_of(watch.self_check(&inputs, 100), CheckItem::SafetySelfTest);
+        assert_eq!(step.state, StepState::Failed);
+        assert_eq!(step.code, Some(codes::SAFETY_SELF_TEST_FAILED));
     }
 
     #[test]
