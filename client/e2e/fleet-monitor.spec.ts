@@ -993,6 +993,141 @@ test('monitor - a laden robot without a sensor is marked, and confirming the sam
   await expect(section).toHaveCount(0);
 });
 
+/** A boot check waiting on two devices' first answer, with two steps still ahead. */
+const BOOT_CHECK_RUNNING = {
+  occasion: 'Boot',
+  finished: false,
+  steps: [
+    { item: 'DevicesAnswer', state: 'Running', waiting_for: ['front-lidar', 'drive-2'], elapsed_ms: 4200, limit_ms: 10000 },
+    { item: 'SafetySelfTest', state: 'Waiting', waiting_for: [] },
+    { item: 'FirstPose', state: 'Waiting', waiting_for: [] },
+  ],
+};
+
+test('monitor - a robot checking itself is marked in the roster, and its popup says what it waits for and until when', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(
+    page,
+    frame({ robots: [{ ...READY_ROBOT, ...INSIDE_SITE, self_check: BOOT_CHECK_RUNNING }, FAULT_ROBOT] }),
+  );
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  await page.locator('[data-chip="robot"]').click();
+  const row = page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number });
+  await expect(row.locator('[data-roster-self-check]')).toHaveText(ko.selfCheck.chip);
+  // A robot that sends no check carries no chip.
+  const other = page.getByRole('option').filter({ hasText: FAULT_ROBOT.serial_number });
+  await expect(other.locator('[data-roster-self-check]')).toHaveCount(0);
+  await row.click();
+
+  const section = page.locator('[data-popup-self-check="running"]');
+  await expect(section).toContainText(ko.selfCheck.running);
+  await expect(section.locator('[data-self-check-occasion]')).toHaveText(ko.selfCheck.occasion.Boot);
+  // Only the started step has a line; the two ahead fold into a count.
+  await expect(section.locator('[data-self-check-step]')).toHaveCount(1);
+  const step = section.locator('[data-self-check-step="DevicesAnswer"]');
+  await expect(step).toContainText(ko.selfCheck.item.DevicesAnswer);
+  await expect(step).toContainText(ko.selfCheck.state.Running);
+  await expect(step).toContainText(
+    ko.selfCheck.awaitingReply.replace('{{elapsed}}', '4.2 s').replace('{{limit}}', '10 s'),
+  );
+  await expect(step).toContainText(ko.selfCheck.noReply.replace('{{devices}}', 'front-lidar · drive-2'));
+  await expect(section).toContainText(ko.selfCheck.moreWaiting.replace('{{count}}', '2'));
+});
+
+test('monitor - a finished check keeps an unconfirmed step open with its alarm, folds when all passed, and says when there is none', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const unconfirmed = {
+    occasion: 'AfterCharge',
+    finished: true,
+    steps: [
+      { item: 'ChargeContactorOpen', state: 'Unconfirmed', code: 'CONTACTOR_OPEN_UNCONFIRMED', waiting_for: [] },
+    ],
+  };
+  const passed = {
+    occasion: 'Boot',
+    finished: true,
+    steps: [
+      { item: 'DevicesAnswer', state: 'Passed', waiting_for: [] },
+      { item: 'FirstPose', state: 'Passed', waiting_for: [] },
+    ],
+  };
+  const silent = {
+    ...READY_ROBOT,
+    robot_id: '33333333-3333-3333-3333-333333333333',
+    serial_number: 'E2E-AMR-003',
+    x: 6,
+    y: 3,
+  };
+  await mockFleetSocket(
+    page,
+    frame({
+      robots: [
+        { ...READY_ROBOT, ...INSIDE_SITE, self_check: unconfirmed },
+        { ...FAULT_ROBOT, ...BELOW_MIDDLE, self_check: passed },
+        silent,
+      ],
+      alarms: [
+        {
+          code: 'CONTACTOR_OPEN_UNCONFIRMED',
+          grade: 'Warning',
+          message: 'Charge contactor not confirmed open',
+          raised_at_ms: 4100,
+          recovery: 'Auto',
+          source: READY_ROBOT.robot_id,
+          params: {},
+        },
+      ],
+    }),
+  );
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  await page.locator('[data-chip="robot"]').click();
+  const row = page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number });
+  // A finished check is the popup's to show, not the roster's.
+  await expect(row.locator('[data-roster-self-check]')).toHaveCount(0);
+  await row.click();
+
+  const last = page.locator('[data-popup-self-check="last"]');
+  await expect(last).toContainText(ko.selfCheck.last);
+  await expect(last.locator('[data-self-check-occasion]')).toHaveText(ko.selfCheck.occasion.AfterCharge);
+  const step = last.locator('[data-self-check-step="ChargeContactorOpen"]');
+  await expect(step).toContainText(ko.selfCheck.state.Unconfirmed);
+  const alarm = step.locator('[data-self-check-alarm="CONTACTOR_OPEN_UNCONFIRMED"]');
+  await expect(alarm).toContainText('Charge contactor not confirmed open');
+  await expect(alarm).toContainText('CONTACTOR_OPEN_UNCONFIRMED');
+
+  // The step's alarm leads to the alarm lane's standing list.
+  await alarm.click();
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  const active = opsPanel.getByRole('list', { name: ko.stats.active });
+  await expect(active.getByRole('listitem')).toHaveCount(1);
+  await expect(active).toContainText('Charge contactor not confirmed open');
+
+  // All passed folds behind its header and opens on a press.
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: FAULT_ROBOT.serial_number }).click();
+  const folded = page.locator('[data-popup-self-check="allPassed"]');
+  await expect(folded).toContainText(ko.selfCheck.allPassed);
+  await expect(folded.locator('[data-self-check-step]')).toHaveCount(0);
+  await folded.getByRole('button').click();
+  await expect(folded.locator('[data-self-check-step]')).toHaveCount(2);
+
+  // A robot that sends no check says so rather than hiding the section.
+  await page.getByRole('option').filter({ hasText: silent.serial_number }).click();
+  await expect(page.locator('[data-popup-self-check="unknown"]')).toContainText(ko.selfCheck.unknown);
+});
+
 test('monitor view - with a live solution the map canvas stays inside its own slot', async ({
   page,
   request,

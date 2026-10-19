@@ -261,6 +261,43 @@
     "failed": "未能确认 — {{reason}}",
     "pinRequired": "以放下开始的作业模板 — 必须指定机器人"
   },
+  "selfCheck": {
+    "title": "自检",
+    "occasion": {
+      "Boot": "启动",
+      "AfterCharge": "充电后",
+      "Unknown": "时机未知"
+    },
+    "unknown": "未知",
+    "running": "进行中",
+    "last": "上次自检",
+    "allPassed": "上次 · 全部通过",
+    "item": {
+      "DevicesAnswer": "设备首次响应",
+      "SafetySelfTest": "安全装置自检",
+      "MainContactorOpen": "主接触器断开",
+      "BrakeHold": "制动器接合",
+      "BrakeReleaseTest": "制动器释放 · 再接合",
+      "FirstPose": "首次定位",
+      "ChargeContactorOpen": "充电接触器断开",
+      "Unknown": "检查项目(未知)"
+    },
+    "state": {
+      "Waiting": "等待",
+      "Running": "进行",
+      "Passed": "通过",
+      "Unconfirmed": "未确认",
+      "Failed": "失败",
+      "Unknown": "未知"
+    },
+    "awaitingReply": "等待响应 {{elapsed}} / {{limit}}",
+    "checking": "等待确认 {{elapsed}} / {{limit}}",
+    "noReply": "无响应: {{devices}}",
+    "moreWaiting": "之后还有 {{count}} 步等待",
+    "showAlarm": "在报警页查看",
+    "chip": "自检中",
+    "chipTip": "自检进行中 — 在机器人弹窗中查看步骤"
+  },
   "world": {
     "reserved": "世界替换等待",
     "waiting": "等待中",

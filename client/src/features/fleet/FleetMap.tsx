@@ -71,12 +71,16 @@ export interface FleetMapProps {
   selectedRobotId: string | null;
   /** Full state of the selected robot; the popup also shows battery and connection. */
   selectedRobot: Robot | null;
-  /** Highest-grade active alarm on the selected robot; the popup's reason line. */
-  /** The held mission locking the selected robot, if any (TASK-169). */
+  /** The held mission locking the selected robot, if any. */
   selectedRobotHeld?: HeldMission | null;
   /** Opens the held list in the operations panel. */
   onOpenHeld?: () => void;
+  /** Highest-grade active alarm on the selected robot; the popup's reason line. */
   selectedRobotAlarm?: AlarmLive | null;
+  /** Standing alarms, where the popup's self-check steps find the alarms they raised. */
+  alarms?: readonly AlarmLive[];
+  /** Opens the alarm lane's active list. */
+  onOpenAlarms?: () => void;
   /** The selected robot's payload memory and sensor (ADR-035); see `RobotPopup`. */
   selectedRobotPayload?: RobotPayload | null;
   onSettlePayload?: (aboard: boolean) => Promise<PayloadSettleResult>;
@@ -136,6 +140,9 @@ interface SearchHit {
 
 /** Width of the search menu, the same as the display options menu. */
 const SEARCH_WIDTH = 238;
+
+/** One empty list for an absent prop, so the popup's props keep their identity between renders. */
+const NO_ALARMS: readonly AlarmLive[] = [];
 
 // Port count badges hide robot labels in monitoring, so they start off and are enabled in display options.
 const DEFAULT_VISIBLE: Record<FleetLayerKey, boolean> = {
@@ -218,6 +225,8 @@ export default function FleetMap({
   selectedRobotId,
   selectedRobot,
   selectedRobotAlarm = null,
+  alarms = NO_ALARMS,
+  onOpenAlarms,
   selectedRobotHeld = null,
   onOpenHeld,
   selectedRobotPayload = null,
@@ -748,6 +757,8 @@ export default function FleetMap({
               zoneLabel={zoneLabel}
               poseKnown={selectedMarker !== null}
               alarm={selectedRobotAlarm}
+              alarms={alarms}
+              onOpenAlarms={onOpenAlarms}
               held={selectedRobotHeld}
               onOpenHeld={onOpenHeld}
               payload={selectedRobotPayload}

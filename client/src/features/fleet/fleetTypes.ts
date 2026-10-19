@@ -49,6 +49,15 @@ export type OrderLive = components['schemas']['OrderLive'];
 /** Live state of one robot (server contract). */
 export type RobotLive = components['schemas']['RobotLive'];
 
+/**
+ * A robot's self check at boot or after a charge. A finished check stays until the next one
+ * starts; a robot that sends none has none. See ADR-090.
+ */
+export type SelfCheckLive = components['schemas']['SelfCheckLive'];
+
+/** One step of a self check, in the order the robot runs them. */
+export type CheckStepLive = components['schemas']['CheckStepLive'];
+
 /** Zone occupancy and reservations; a zone absent from the frame is empty. */
 export type ZoneLive = components['schemas']['ZoneLive'];
 
@@ -182,6 +191,8 @@ export interface Robot {
   payloadAboard?: boolean;
   /** The robot's own load sensor; `null` = it reports none, so the fleet runs on its memory alone. */
   load?: boolean | null;
+  /** The robot's latest self check; `null` = it sends none (an older robot, a recorded frame). */
+  selfCheck?: SelfCheckLive | null;
   /** Id of the task being executed. */
   currentTask: string | null;
   /**

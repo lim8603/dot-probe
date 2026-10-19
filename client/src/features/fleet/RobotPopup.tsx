@@ -19,10 +19,13 @@ import type { HeldMission } from './heldApi';
 import OverrideSwitch from './OverrideSwitch';
 import PayloadSettleDialog from './PayloadSettleDialog';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
+import SelfCheckSection from './SelfCheckSection';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark } from './robotStatus';
 import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
 import { alarmSentence } from './alarmText';
+
+const NO_ALARMS: readonly AlarmLive[] = [];
 
 export interface RobotPopupProps {
   robot: Robot;
@@ -38,6 +41,10 @@ export interface RobotPopupProps {
   poseKnown?: boolean;
   /** The robot's highest-grade active alarm; when present, a reason line is shown. */
   alarm?: AlarmLive | null;
+  /** Standing alarms, where a self-check step finds the alarm it raised. */
+  alarms?: readonly AlarmLive[];
+  /** Opens the alarm lane's active list from a self-check step's alarm. */
+  onOpenAlarms?: () => void;
   /** The held mission locking this robot (TASK-169); a row leads to it. */
   held?: HeldMission | null;
   onOpenHeld?: () => void;
@@ -97,6 +104,8 @@ export default function RobotPopup({
   zoneLabel,
   poseKnown = true,
   alarm = null,
+  alarms = NO_ALARMS,
+  onOpenAlarms,
   held = null,
   onOpenHeld,
   onClose,
@@ -304,6 +313,14 @@ export default function RobotPopup({
             onConfirm={onSettlePayload ? setSettling : undefined}
           />
         )}
+        <SelfCheckSection
+          // A fold opened on one robot does not carry over to the next one picked.
+          key={robot.robotId}
+          check={robot.selfCheck}
+          robotId={robot.robotId}
+          alarms={alarms}
+          onOpenAlarms={onOpenAlarms}
+        />
         {/* Locked by a held mission: the robot takes no other work until a person acts on it there. */}
         {held && (
           <Tooltip title={onOpenHeld ? t('held.view') : ''}>

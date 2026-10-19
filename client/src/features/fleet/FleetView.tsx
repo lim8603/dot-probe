@@ -264,6 +264,7 @@ export default function FleetView() {
       // The recorded memory is shown as it was; settling it is a live act.
       payloadAboard: r.payload_aboard ?? undefined,
       load: r.load ?? null,
+      selfCheck: r.self_check ?? null,
       currentTask: r.current_task ?? null,
       route: Array.isArray(r.route) ? r.route : [],
       trail: r.robot_id === selectedRobotId ? rewindTrail : [],
@@ -822,6 +823,12 @@ export default function FleetView() {
     dispatch(feedFilterChanged('order'));
     if (opsPanelCollapsed) dispatch(opsPanelCollapseToggled());
   }, [dispatch, opsPanelCollapsed]);
+  // A self-check step's alarm opens the alarm lane on its standing alarms.
+  const openActiveAlarms = useCallback(() => {
+    dispatch(feedFilterChanged('alarm'));
+    dispatch(statusFilterToggled('active'));
+    if (opsPanelCollapsed) dispatch(opsPanelCollapseToggled());
+  }, [dispatch, opsPanelCollapsed]);
   // The fleet server itself is stopping (not a solution): it refuses new orders, so the console says so
   // before anyone meets the 503.
   const fleetStopping = Boolean(live) && !frame && connectionStatus === 'connected' && runPhase === 'stopping';
@@ -1040,6 +1047,8 @@ export default function FleetView() {
             selectedRobotId={selectedRobotId}
             selectedRobot={selectedRobot}
             selectedRobotAlarm={selectedRobotAlarm}
+            alarms={displayAlarms}
+            onOpenAlarms={openActiveAlarms}
             selectedRobotHeld={selectedRobot ? (heldByRobot.get(selectedRobot.robotId) ?? null) : null}
             onOpenHeld={openHeld}
             selectedRobotPayload={selectedRobotPayload}

@@ -24,6 +24,7 @@ import {
   Inventory2 as PackageIcon,
   ListAlt as OrderIcon,
   MoreHoriz as MoreIcon,
+  Schedule as ClockIcon,
   SmartToy as RobotIcon,
   Warning as WarningIcon,
 } from '../../components/icons';
@@ -52,6 +53,8 @@ import { HeldList } from './HeldMissions';
 import type { HeldMission, SettleOutcome } from './heldApi';
 import PayloadChip from './PayloadChip';
 import { payloadMark, robotPayload } from './payloadMemory';
+import RosterChip from './RosterChip';
+import { isSelfChecking } from './selfCheck';
 
 /** Chip order: all, orders, missions, robots, alarms. */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
@@ -1139,6 +1142,18 @@ function RobotRoster({
                 </Typography>
                 {mark && <ModeTag mark={mark} color={markColor} />}
                 {payload && <PayloadChip mark={payload} />}
+                {/*
+                 * The first place someone asking "why does it take no work" looks. Whether it takes
+                 * work is still the status chip's and the alarms' to say.
+                 */}
+                {isSelfChecking(robot) && (
+                  <RosterChip
+                    icon={ClockIcon}
+                    label={t('selfCheck.chip')}
+                    title={t('selfCheck.chipTip')}
+                    data-roster-self-check=""
+                  />
+                )}
                 {held && (
                   <Tooltip title={t('held.view')}>
                     <Box

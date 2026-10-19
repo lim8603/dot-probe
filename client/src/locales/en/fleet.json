@@ -261,6 +261,43 @@
     "failed": "Could not confirm — {{reason}}",
     "pinRequired": "Starts with a drop — a robot must be pinned"
   },
+  "selfCheck": {
+    "title": "Self-check",
+    "occasion": {
+      "Boot": "Boot",
+      "AfterCharge": "After charge",
+      "Unknown": "Occasion unknown"
+    },
+    "unknown": "Unknown",
+    "running": "Running",
+    "last": "Last check",
+    "allPassed": "Last · all passed",
+    "item": {
+      "DevicesAnswer": "Devices first response",
+      "SafetySelfTest": "Safety self-test",
+      "MainContactorOpen": "Main contactor open",
+      "BrakeHold": "Brake engage",
+      "BrakeReleaseTest": "Brake release · re-engage",
+      "FirstPose": "First localization",
+      "ChargeContactorOpen": "Charge contactor open",
+      "Unknown": "Check item (unknown)"
+    },
+    "state": {
+      "Waiting": "Waiting",
+      "Running": "Running",
+      "Passed": "Passed",
+      "Unconfirmed": "Unverified",
+      "Failed": "Failed",
+      "Unknown": "Unknown"
+    },
+    "awaitingReply": "Awaiting reply {{elapsed}} / {{limit}}",
+    "checking": "Checking {{elapsed}} / {{limit}}",
+    "noReply": "No reply: {{devices}}",
+    "moreWaiting": "{{count}} more waiting",
+    "showAlarm": "Show in alarms",
+    "chip": "Self-check",
+    "chipTip": "Self-check running — see the robot popup"
+  },
   "world": {
     "reserved": "World swap pending",
     "waiting": "Waiting on",
