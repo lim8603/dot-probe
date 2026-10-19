@@ -184,12 +184,14 @@ impl RobotFeed {
             .unwrap_or_else(|| *self.self_check.borrow())
     }
 
-    /// The alarms a state frame carries now: those standing, with those of `unsent`,
-    /// the ones the safety loop raised since the last frame went out, gathered into
-    /// it here, though they may be down again.
+    /// The alarms a state frame carries now: those standing, as the bridge passed
+    /// them on and as the loops hold them since, with those of `unsent`, the ones the
+    /// loops raised since the last frame went out, gathered into it here, though they
+    /// may be down again.
     fn reported_alarms(&self, unsent: &mut ActiveAlarms) -> ActiveAlarms {
         unsent.union(&self.control.take_raised_since());
         let mut alarms = *self.alarms.borrow();
+        alarms.union(&self.control.standing_now());
         alarms.union(unsent);
         alarms
     }

@@ -2036,6 +2036,33 @@ mod tests {
         assert!(on <= 0.01 + 1e-9, "the limited leg: {on}");
     }
 
+    /// As [`a_slow_leg_after_a_turn_is_entered_at_its_limit`], with the turn a leg
+    /// ahead past a smooth join and both nodes taken 1.5 m short: the slow leg is
+    /// read from the turn ahead, before the short leg to it is the current one.
+    #[test]
+    fn a_slow_leg_after_a_turn_ahead_is_entered_at_its_limit() {
+        let tangent = |limit| crate::types::Leg {
+            attitude: crate::types::Attitude::Tangent { offset: 0.0 },
+            turn_at_start: true,
+            speed_limit: limit,
+            ..crate::types::Leg::FREE
+        };
+        let reach = |x| Waypoint {
+            arrival_m: Some(1.5),
+            ..Waypoint::new(x, 0.0).with_leg(tangent(None))
+        };
+        let (before, on, _) = into_a_slow_last_leg(
+            vec![
+                reach(10.0),
+                reach(10.5),
+                Waypoint::new(10.5, 2.0).with_leg(tangent(Some(0.01))),
+            ],
+            MotionEnvelope::UNRESTRICTED,
+        );
+        assert!(before > 0.8, "the legs before at speed: {before}");
+        assert!(on <= 0.01 + 1e-9, "the limited leg: {on}");
+    }
+
     /// A straight leg, a quarter circle and a straight leg meeting along their
     /// tangents are driven through without stopping: the bend at the speed its
     /// curvature allows under the lateral acceleration in force, the model's or the

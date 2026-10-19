@@ -2504,6 +2504,9 @@ mod tests {
         let names: Vec<&str> = stats.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["SafetyThread", "ControlThread", "bms"]);
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        // A live thread's tick can land between the counters a summary reads one
+        // by one, so they are compared once every thread has stopped.
+        process.shutdown().await.unwrap();
         for (name, ticks) in &stats {
             let s = ticks.summary();
             assert!(s.ticks > 3, "{name}: {s:?}");
@@ -2512,7 +2515,6 @@ mod tests {
             assert!(s.response.samples + 1 >= s.ticks, "{name}: {s:?}");
             assert!(s.wake.samples > 0, "{name}: {s:?}");
         }
-        process.shutdown().await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

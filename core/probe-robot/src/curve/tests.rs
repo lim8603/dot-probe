@@ -115,3 +115,86 @@ fn the_heading_turned_and_the_end_curvatures_are_kept() {
     assert!((right.turned_at(right.length()) + FRAC_PI_2).abs() < 1e-9);
     assert!((right.end_curvatures().0 + 0.5).abs() < 1e-9);
 }
+
+/// `nurbs` with every knot multiplied by `scale`: the same curve in the world.
+fn rescaled(mut nurbs: Nurbs, scale: f64) -> Nurbs {
+    for knot in &mut nurbs.knot_vector {
+        *knot *= scale;
+    }
+    nurbs
+}
+
+/// A curve whose knots span an extreme range is either followed with its true
+/// bends or refused, never followed as straight.
+#[test]
+fn a_curve_over_an_extreme_knot_range_keeps_its_true_bends() {
+    let arc = Nurbs::arc([0.0, 0.0], 0.0, [2.0, 2.0]).unwrap();
+    for scale in [1e200, 1e-200] {
+        if let Ok(curve) = LegCurve::new(rescaled(arc.clone(), scale)) {
+            assert!((curve.tightest() - 0.5).abs() < 1e-6, "{scale}: {curve:?}");
+            let (start, end) = curve.end_curvatures();
+            assert!((start - 0.5).abs() < 1e-6 && (end - 0.5).abs() < 1e-6);
+        }
+    }
+    if let Ok(curve) = LegCurve::new(rescaled(Nurbs::line([0.0, 0.0], [1.0, 0.0]), 1e200)) {
+        assert!(curve.tightest() == 0.0, "{curve:?}");
+    }
+}
+
+/// A prepared curve with a number that is not finite is refused for it.
+#[test]
+fn a_curve_its_bends_cannot_be_computed_for_is_refused() {
+    let mut poisoned = (*quarter().0).clone();
+    poisoned.bends[0] = f64::NAN;
+    assert_eq!(
+        LegCurve::checked(poisoned).err(),
+        Some(LegCurveError::NotComputable)
+    );
+    assert!(LegCurve::checked((*quarter().0).clone()).is_ok());
+}
+
+#[test]
+fn a_bend_that_cannot_be_computed_is_not_passed_over() {
+    assert!((tightest_of([0.1, 0.3, 0.2]) - 0.3).abs() < 1e-12);
+    for poisoned in [
+        [f64::NAN, 0.3, 0.2],
+        [0.1, f64::NAN, 0.2],
+        [0.1, 0.3, f64::NAN],
+    ] {
+        assert!(tightest_of(poisoned).is_nan(), "{poisoned:?}");
+    }
+    assert!(tightest_of([0.1, f64::INFINITY]).is_infinite());
+}
+
+/// Any number kept that is not finite makes the prepared curve one not to follow.
+#[test]
+fn every_number_kept_is_checked_to_be_finite() {
+    let prepared = (*quarter().0).clone();
+    assert!(prepared.is_finite());
+    let poisons: [fn(&mut Prepared); 9] = [
+        |p| p.samples[1].u = f64::NAN,
+        |p| p.samples[1].x = f64::NAN,
+        |p| p.samples[1].y = f64::INFINITY,
+        |p| p.samples[1].s = f64::NAN,
+        |p| p.bends[0] = f64::NAN,
+        |p| *p.bends.last_mut().unwrap() = f64::INFINITY,
+        |p| p.turned[1] = f64::NAN,
+        |p| p.end_curvatures.0 = f64::NAN,
+        |p| p.end_curvatures.1 = f64::NAN,
+    ];
+    for (which, poison) in poisons.iter().enumerate() {
+        let mut poisoned = prepared.clone();
+        poison(&mut poisoned);
+        assert!(!poisoned.is_finite(), "poison {which}");
+    }
+}
+
+#[test]
+fn an_invalid_curve_is_refused_for_what_is_wrong_with_it() {
+    let mut nurbs = Nurbs::line([0.0, 0.0], [1.0, 0.0]);
+    nurbs.degree = 7;
+    assert!(matches!(
+        LegCurve::new(nurbs),
+        Err(LegCurveError::Invalid(NurbsError::Degree(7)))
+    ));
+}

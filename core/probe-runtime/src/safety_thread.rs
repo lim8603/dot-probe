@@ -231,6 +231,14 @@ pub struct SafetyInputs {
     /// loop runs faster than the control loop and the state frames sample, so an
     /// alarm that stood a cycle would otherwise never reach the fleet.
     raised_since: probe_robot::alarm::RaisedSince,
+    /// The alarms the safety loop has standing as of its last cycle, for the fleet
+    /// link. The standing alarms it otherwise reads come round through the control
+    /// loop and the bridge cycles later; meanwhile a state frame after the one that
+    /// took an alarm from [`Self::raised_since`] would carry none of it.
+    safety_standing: probe_robot::alarm::LatestAlarms,
+    /// The alarms the control loop has standing as of its last tick, its own among
+    /// them, for the same reason.
+    control_standing: probe_robot::alarm::LatestAlarms,
     /// For each [`WorkFault`], the number its latest report took among all work
     /// fault reports, 0 before any: its alarm stands until a reset covers it.
     work_faults: [std::sync::atomic::AtomicU64; WorkFault::ALL.len()],
@@ -707,6 +715,8 @@ impl SafetyInputs {
                 equipment_paused: std::sync::atomic::AtomicBool::new(false),
                 contactor_open_unconfirmed: std::sync::atomic::AtomicBool::new(false),
                 raised_since: probe_robot::alarm::RaisedSince::default(),
+                safety_standing: probe_robot::alarm::LatestAlarms::default(),
+                control_standing: probe_robot::alarm::LatestAlarms::default(),
                 work_faults: Default::default(),
                 entry_reports: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
                 stage_settled_through: std::sync::atomic::AtomicU64::new(0),
@@ -1306,9 +1316,28 @@ impl SafetyInputs {
 
     /// Adds the alarms the control loop has standing, its own raised after the
     /// safety snapshot among them, to those [`take_raised_since`](Self::take_raised_since)
-    /// gives. Wait-free.
+    /// gives, and keeps them as its standing ones for [`Self::standing_now`].
+    /// Wait-free.
     pub(crate) fn note_raised(&self, alarms: &ActiveAlarms) {
         self.raised_since.add(alarms);
+        self.control_standing.store(alarms);
+    }
+
+    /// Keeps the alarms the safety loop let through this cycle, among those raised
+    /// since the last take and as its standing ones. Wait-free.
+    fn note_safety_alarms(&self, alarms: &ActiveAlarms) {
+        self.raised_since.add(alarms);
+        self.safety_standing.store(alarms);
+    }
+
+    /// The alarms the safety loop and the control loop have standing as of their
+    /// last cycles, read without taking them: a state frame carries them however
+    /// many frames go out before the standing alarms come round through the bridge.
+    /// Wait-free.
+    pub fn standing_now(&self) -> ActiveAlarms {
+        let mut alarms = self.safety_standing.load();
+        alarms.union(&self.control_standing.load());
+        alarms
     }
 
     /// Reports `fault`: its alarm stands until a person resets after the report,
@@ -1709,6 +1738,13 @@ impl SelfTestCheck {
         }
     }
 
+    /// Whether the steps after the self test may start acting, as of the last
+    /// [`judge`](Self::judge): the device has passed it, or does not test itself;
+    /// never after a failure, nor past its time, when it can no longer pass.
+    fn lets_later_steps_start(&self, inputs: &SafetyInputs) -> bool {
+        !self.failed && (self.passed || inputs.self_test.get().is_none())
+    }
+
     /// The test as a step of start-up at `now_ms`; `None` on a device that does not
     /// test itself. It waits for the device's first answer, then runs against the
     /// device's time.
@@ -1745,7 +1781,13 @@ const MAIN_OPEN_TEST_MS: u64 = 2_000;
 /// recloses by hand, closes it again. A person is never made to reset twice. One that
 /// stays conducting past [`MAIN_OPEN_TEST_MS`] is welded: start-up fails, until
 /// restarted, with `CONTACTOR_WELD_DETECTED`. A bank that falls silent meanwhile is
-/// not taken for welded: its own code stands and the time starts again. See ADR-090.
+/// not taken for welded: its own code stands and the time starts again.
+///
+/// The cut is asked for only once the protective-stop device has checked itself
+/// ([`SelfTestCheck`]). Finding the contactor open asks nothing and is noted at
+/// once. Waiting for the other devices' first answers would not do: one powered
+/// through the main contactor may answer only once it has been cut and closed again.
+/// See ADR-090.
 #[derive(Debug, Default)]
 struct MainOpenCheck {
     step: MainOpenStep,
@@ -1766,12 +1808,12 @@ enum MainOpenStep {
 
 impl MainOpenCheck {
     /// The start-up verdict once the main contactor is judged too. `main` is what the
-    /// bank last reported of it.
+    /// bank last reported of it; `may_cut`, whether the cut may be asked for yet.
     fn judge(
         &mut self,
         before: BootVerdict,
         inputs: &SafetyInputs,
-        main: Option<ContactorState>,
+        (main, may_cut): (Option<ContactorState>, bool),
         now_ms: u64,
         raw: &mut ActiveAlarms,
     ) -> BootVerdict {
@@ -1793,7 +1835,7 @@ impl MainOpenCheck {
                 inputs.ask_boot_cut(false);
                 MainOpenStep::Seen
             }
-            MainOpenStep::Waiting if conducting => {
+            MainOpenStep::Waiting if conducting && may_cut => {
                 inputs.ask_boot_cut(true);
                 MainOpenStep::Asking { since: now_ms }
             }
@@ -2300,7 +2342,10 @@ impl DeviceWatch {
             }
         });
         let verdict = self.self_test.judge(verdict, inputs, fields, now_ms, raw);
-        let opened = self.main_open.judge(verdict, inputs, main, now_ms, raw);
+        let may_cut = self.self_test.lets_later_steps_start(inputs);
+        let opened = self
+            .main_open
+            .judge(verdict, inputs, (main, may_cut), now_ms, raw);
         let held = self.brake_hold.judge(opened, inputs);
         (
             self.release_test.judge(held, inputs, fields, now_ms, raw),
@@ -2706,7 +2751,7 @@ fn safety_loop(
             inputs.raise_host_memory(&mut raw);
             inputs.raise_data_store(&mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
-            inputs.raised_since.add(&alarms);
+            inputs.note_safety_alarms(&alarms);
             let final_alarm = config.alarm_table.worst(&alarms);
             inputs.decide_full_stop(
                 brake_binding::engage_demanded(final_alarm, estop),
@@ -3044,6 +3089,63 @@ mod tests {
         assert_ne!(inputs.main_cut_wanted(), Some(true));
     }
 
+    /// A main contactor found closed is asked open only once the protective-stop
+    /// device has passed its self test, and never after it failed it or ran out of
+    /// time: the steps after the self test run once the device has checked itself.
+    #[test]
+    fn a_main_contactor_found_closed_is_asked_open_only_after_the_self_test_passed() {
+        let testing = || {
+            let inputs = testing_the_main_contactor();
+            let answered = FirstReport::default();
+            answered.mark();
+            assert!(inputs.fit_self_test(5_000, answered));
+            (inputs, DeviceWatch::new())
+        };
+        let closed = |watch: &mut DeviceWatch, inputs: &SafetyInputs, now_ms, test| {
+            let mut raw = ActiveAlarms::NONE;
+            let main = Some(ContactorState::Closed);
+            watch
+                .check(inputs, now_ms, (main, report(test)), &mut raw)
+                .0
+        };
+
+        let (inputs, mut watch) = testing();
+        assert_eq!(
+            closed(&mut watch, &inputs, 0, SelfTest::NotReported),
+            BootVerdict::Pending
+        );
+        assert_ne!(inputs.main_cut_wanted(), Some(true), "not while it tests");
+        assert_eq!(watch.main_open.step, MainOpenStep::Waiting);
+        closed(&mut watch, &inputs, 100, SelfTest::Passed);
+        assert_eq!(inputs.main_cut_wanted(), Some(true), "once it passed");
+
+        let (inputs, mut watch) = testing();
+        assert_eq!(
+            closed(&mut watch, &inputs, 0, SelfTest::Failed),
+            BootVerdict::Failed
+        );
+        assert_ne!(inputs.main_cut_wanted(), Some(true), "failed");
+
+        let (inputs, mut watch) = testing();
+        closed(&mut watch, &inputs, 0, SelfTest::NotReported);
+        assert_eq!(
+            closed(&mut watch, &inputs, 6_000, SelfTest::NotReported),
+            BootVerdict::Failed
+        );
+        assert_ne!(inputs.main_cut_wanted(), Some(true), "out of time");
+        assert_eq!(watch.main_open.step, MainOpenStep::Waiting);
+
+        // A device that does not declare a self test fails start-up all the same
+        // when it reports a failed one.
+        let inputs = testing_the_main_contactor();
+        let mut watch = DeviceWatch::new();
+        assert_eq!(
+            closed(&mut watch, &inputs, 0, SelfTest::Failed),
+            BootVerdict::Failed
+        );
+        assert_ne!(inputs.main_cut_wanted(), Some(true), "failed undeclared");
+    }
+
     #[test]
     fn a_main_contactor_that_stays_closed_is_welded_for_good() {
         let inputs = testing_the_main_contactor();
@@ -3108,7 +3210,8 @@ mod tests {
         let inputs = testing_the_main_contactor();
         let mut check = MainOpenCheck::default();
         let mut quiet = ActiveAlarms::NONE;
-        let closed = Some(ContactorState::Closed);
+        // No self test to wait for: the cut may be asked for at once.
+        let closed = (Some(ContactorState::Closed), true);
         check.judge(BootVerdict::Passed, &inputs, closed, 0, &mut quiet);
         let mut lost = ActiveAlarms::NONE;
         lost.raise(codes::CONTACTOR_CONTROLLER_COMM_LOSS);
@@ -4261,6 +4364,41 @@ mod tests {
             !inputs.run_permitted(),
             "the loop leaves the brake held when it stops"
         );
+    }
+
+    /// The safety loop keeps what it has standing to be read as often as a reader
+    /// likes, apart from what it raised since the last take; the control loop's own
+    /// stand beside them.
+    #[test]
+    fn each_loops_standing_alarms_are_read_again_until_they_are_down() {
+        let shutdown = ShutdownSignal::new();
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+        let inputs = &handle.inputs;
+        let until = |what: &str, wanted: &dyn Fn(&ActiveAlarms) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !wanted(&inputs.standing_now()) {
+                assert!(std::time::Instant::now() < deadline, "{what}");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        let danger = codes::HOST_MEMORY_DANGER;
+
+        inputs.set_host_memory(Some(AlarmGrade::Danger));
+        until("raised", &|a| a.contains(danger));
+        let _ = inputs.take_raised_since();
+        assert!(inputs.standing_now().contains(danger), "not taken");
+        inputs.set_host_memory(None);
+        until("down with the loop", &|a| !a.contains(danger));
+
+        let mut own = ActiveAlarms::NONE;
+        own.raise(codes::LOCALIZATION_LOST);
+        inputs.note_raised(&own);
+        assert!(inputs.standing_now().contains(codes::LOCALIZATION_LOST));
+        inputs.note_raised(&ActiveAlarms::NONE);
+        assert!(!inputs.standing_now().contains(codes::LOCALIZATION_LOST));
+
+        shutdown.trigger();
+        handle.join().unwrap();
     }
 
     #[test]

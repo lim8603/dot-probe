@@ -178,6 +178,14 @@ impl ControlSender {
         self.safety.take_raised_since()
     }
 
+    /// The alarms the safety loop and the control loop have standing as of their
+    /// last cycles, ahead of the standing alarms the bridge passes on. Reading leaves
+    /// them in place.
+    #[must_use]
+    pub fn standing_now(&self) -> probe_robot::alarm::ActiveAlarms {
+        self.safety.standing_now()
+    }
+
     /// Settles the entry-node alarms reported so far: the handshake ended off the
     /// dock with its PIO lines dropped.
     pub fn settle_at_entry_node(&self) {

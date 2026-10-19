@@ -1230,3 +1230,57 @@ fn a_robot_off_a_bend_has_strayed() {
     p.advance_if_arrived(x, y, PI / 4.0);
     assert_eq!(p.fault().map(|f| f.fault), Some(LegFault::Deviated));
 }
+
+/// A slow leg past a node ahead the robot turns at is slowed into from where the
+/// robot will take it, within that node's arrival distance, while the node is still
+/// a leg ahead: the leg between is too short to slow down on once it is the current
+/// one.
+#[test]
+fn a_slow_leg_past_a_turn_ahead_is_slowed_into_before_the_turn_is_the_next_stop() {
+    let reach = |x, arrival| Waypoint {
+        arrival_m: Some(arrival),
+        ..Waypoint::new(x, 0.0).with_leg(tangent(true))
+    };
+    let last = Waypoint::new(10.5, 2.0).with_leg(Leg {
+        speed_limit: Some(0.01),
+        ..tangent(true)
+    });
+    // From x = 8.49 the slow leg begins 0.51 m on, where the robot takes it within
+    // the turn's arrival distance, whatever the join's before it; one tick late at
+    // 1.2 m/s².
+    let late = 1.2_f64 * 0.02;
+    let cap = 2.0f64
+        .mul_add(1.2 * 0.51, late.mul_add(late, 0.01 * 0.01))
+        .sqrt()
+        - late;
+    for join in [1.5, 0.3] {
+        let mut p = curving(KinematicsModel::Differential);
+        p.set_slow_down(1.2, 0.02);
+        p.set_waypoints(vec![reach(10.0, join), reach(10.5, 1.5), last.clone()]);
+        p.advance_if_arrived(0.0, 0.0, 0.0);
+        let at = p.compute_velocity(8.49, 0.0, 0.0).linear;
+        assert!(at <= cap + 1e-9, "join {join}: {at} against {cap}");
+        assert!(
+            at > 1.0,
+            "join {join}: no slower than the slow leg asks: {at}"
+        );
+    }
+}
+
+/// The end of the path a short leg ahead is slowed into before that leg is the
+/// current one.
+#[test]
+fn the_end_of_the_path_a_short_leg_ahead_is_slowed_into() {
+    let mut p = curving(KinematicsModel::Differential);
+    p.set_slow_down(1.2, 0.02);
+    p.set_waypoints(vec![
+        Waypoint {
+            arrival_m: Some(0.1),
+            ..Waypoint::new(10.0, 0.0).with_leg(tangent(true))
+        },
+        Waypoint::new(10.2, 0.0).with_leg(tangent(true)),
+    ]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    let at = p.compute_velocity(9.8, 0.0, 0.0).linear;
+    assert!(at <= 0.4 + 1e-9, "0.4 m from the end: {at}");
+}
