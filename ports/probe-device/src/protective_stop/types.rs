@@ -199,8 +199,11 @@ impl Sub for ProtectiveStopCapability {
 /// controller or scanner found about itself. See ADR-090.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SelfTest {
-    /// The device reports no result: it does not test itself, or has not finished.
-    /// Nothing can confirm it, so it raises no warning either.
+    /// The device reports no result. From a device without
+    /// [`SELF_TEST`](ProtectiveStopCapability::SELF_TEST) it means it does not test
+    /// itself, which nothing can confirm, so it raises no warning. From one with it,
+    /// it means not yet: start-up waits for the result until the device's
+    /// [`self_test_deadline`](super::ProtectiveStopPort::self_test_deadline).
     #[default]
     NotReported,
     Passed,
