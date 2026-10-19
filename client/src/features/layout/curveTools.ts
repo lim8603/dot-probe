@@ -27,7 +27,9 @@ export type CurveToolReason =
   /** The radius is not a positive number. */
   | 'radius'
   /** The curve needs more of a link than the link has. */
-  | 'tooLong';
+  | 'tooLong'
+  /** The two links at the corner drive differently, so the curve between them has no one way to. */
+  | 'drivesDiffer';
 
 export type CurveToolResult =
   | {
@@ -214,9 +216,40 @@ export function cornerRemovable(doc: OverlayDocument, input: Pick<RoundCornerInp
 }
 
 /**
+ * What a new link standing in for part of `a` and `b` takes from them, the stricter where they
+ * differ: the lower speed limit, the narrower measured width, switched off when either is. Their
+ * drive (attitude, turning, precision) passes over only when they share it; `null` when they do not,
+ * since neither is the curve's.
+ */
+function inherited(a: OverlayLink, b: OverlayLink): Partial<OverlayLink> | null {
+  const sameDrive = JSON.stringify(a.drive ?? {}) === JSON.stringify(b.drive ?? {});
+  if (!sameDrive) return null;
+  const stricter = (x: number | undefined, y: number | undefined) =>
+    x === undefined ? y : y === undefined ? x : Math.min(x, y);
+  return {
+    speed_limit: stricter(a.speed_limit, b.speed_limit),
+    width: stricter(a.width, b.width),
+    drive: a.drive,
+    enabled: a.enabled === false || b.enabled === false ? false : undefined,
+  };
+}
+
+/**
+ * `link`'s limits and drive, for a new link that carries on a piece of it. Not its cost: a cost set
+ * by hand is for the whole link, and a piece of it costs its own length.
+ */
+function settingsOf(link: OverlayLink): Partial<OverlayLink> {
+  return { speed_limit: link.speed_limit, width: link.width, drive: link.drive, enabled: link.enabled };
+}
+
+/**
  * Rounds off the corner at `input.node`: a tangent node on each link where the curve meets it, the
  * links cut back to those nodes, and a curved link between them, both ways where the links run both
- * ways. The corner node is deleted when asked and nothing else uses it.
+ * ways. The curve keeps the stricter of the two links' limits (`inherited`).
+ *
+ * The corner node is deleted when asked and nothing else uses it. When it stays, a short link from
+ * each tangent node to it and back carries on what was left of the cut links, so the other links and
+ * the ports there are still reached.
  */
 export function roundCornerCommand(doc: OverlayDocument, input: RoundCornerInput): CurveToolResult & { setback?: number } {
   const corner = positionOf(doc, input.node);
@@ -239,6 +272,10 @@ export function roundCornerCommand(doc: OverlayDocument, input: RoundCornerInput
   }
   const back = backward ? reversedCurve(trajectory) : null;
   if (backward && !back) return { ok: false, reason: 'kernel' };
+  const forwardSettings = forward ? inherited(forward[0], forward[1]) : {};
+  const backwardSettings = backward ? inherited(backward[0], backward[1]) : {};
+  if (!forwardSettings || !backwardSettings) return { ok: false, reason: 'drivesDiffer' };
+  const removing = input.removeCorner && cornerRemovable(doc, input);
 
   const commands: EditorCommand[] = [];
   let working = doc;
@@ -258,22 +295,29 @@ export function roundCornerCommand(doc: OverlayDocument, input: RoundCornerInput
   const reroute = (link: OverlayLink, end: 'from' | 'to', to: string) =>
     run({ kind: 'edit', collection: 'links', id: link.id, before: linkEndPatch(end, link[end]), after: linkEndPatch(end, to) });
   const curved: string[] = [];
-  const addCurve = (from: string, to: string, shape: OverlayTrajectory) => {
+  const add = (from: string, to: string, settings: Partial<OverlayLink>, shape?: OverlayTrajectory) => {
     const id = nextItemId(working, 'links');
-    run({ kind: 'add', collection: 'links', item: { id, from, to, trajectory: shape } });
-    curved.push(id);
+    run({ kind: 'add', collection: 'links', item: { ...settings, id, from, to, trajectory: shape } });
+    return id;
   };
-  if (forward) {
-    reroute(forward[0], 'to', entry.id);
-    reroute(forward[1], 'from', exit.id);
-    addCurve(entry.id, exit.id, trajectory);
+  // A cut link, and the short piece of it left to the corner node when that stays.
+  const cut = (link: OverlayLink, end: 'from' | 'to', tangentId: string) => {
+    reroute(link, end, tangentId);
+    if (removing) return;
+    if (end === 'to') add(tangentId, input.node, settingsOf(link));
+    else add(input.node, tangentId, settingsOf(link));
+  };
+  if (forward && forwardSettings) {
+    cut(forward[0], 'to', entry.id);
+    cut(forward[1], 'from', exit.id);
+    curved.push(add(entry.id, exit.id, forwardSettings, trajectory));
   }
-  if (backward && back) {
-    reroute(backward[0], 'to', exit.id);
-    reroute(backward[1], 'from', entry.id);
-    addCurve(exit.id, entry.id, back);
+  if (backward && back && backwardSettings) {
+    cut(backward[0], 'to', exit.id);
+    cut(backward[1], 'from', entry.id);
+    curved.push(add(exit.id, entry.id, backwardSettings, back));
   }
-  if (input.removeCorner && cornerRemovable(doc, input)) {
+  if (removing) {
     const node = working.nodes.find((n) => n.id === input.node);
     if (node) run(deleteNodeCommand(working, node));
   }

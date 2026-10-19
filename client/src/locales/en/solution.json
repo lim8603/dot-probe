@@ -1918,7 +1918,8 @@
         "curvedLink": "A link at the corner is already curved",
         "doesNotTurn": "The two links do not turn",
         "radius": "The radius must be greater than 0",
-        "tooLong": "The links are too short: the curve needs {{setback}} m from the corner"
+        "tooLong": "The links are too short: the curve needs {{setback}} m from the corner",
+        "drivesDiffer": "The two links drive differently (attitude, turning, precision), so the curve has no one way to drive"
       }
     },
     "taxonomy": {

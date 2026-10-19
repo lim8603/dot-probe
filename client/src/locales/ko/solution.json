@@ -1918,7 +1918,8 @@
         "curvedLink": "꺾임의 링크가 이미 곡선입니다",
         "doesNotTurn": "두 링크가 꺾이지 않습니다",
         "radius": "반경은 0 보다 커야 합니다",
-        "tooLong": "링크가 짧습니다 — 꺾임에서 {{setback}} m 가 필요합니다"
+        "tooLong": "링크가 짧습니다 — 꺾임에서 {{setback}} m 가 필요합니다",
+        "drivesDiffer": "두 링크의 주행 방식(자세 · 회전 · 정밀)이 달라 곡선에 줄 방식을 정할 수 없습니다"
       }
     },
     "taxonomy": {

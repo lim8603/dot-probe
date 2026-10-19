@@ -574,27 +574,76 @@ impl Nurbs {
         Ok(())
     }
 
-    /// Whether the curve turns back the way it came inside a knot span. Where
-    /// its derivative falls to zero it either keeps its heading or reverses it,
-    /// a cusp no knot marks. The polyline closes in on such a point, so the
-    /// directions at neighbouring vertices are compared: a quarter turn or more
-    /// between two vertices within [`DEFAULT_POLYLINE_TOLERANCE_M`] of their
-    /// chord is a cusp, or a bend of under two centimetres' radius, which no
-    /// robot drives without stopping either. A vertex where the curve stands
-    /// still has no direction and is passed over.
+    /// Whether the curve turns back the way it came inside a knot span: its
+    /// derivative falls to zero there and points the other way after, a cusp no
+    /// knot marks. A curve that only slows to a stop and goes on keeps its
+    /// heading and is a link like any other.
+    ///
+    /// Exact, not sampled, since a cusp can hide between any samples: on a span
+    /// the derivative points along `N = A'·w − A·w'` (`A` the weighted point,
+    /// `w` the weight), a polynomial ([`hodograph`](Self::hodograph)). Where its
+    /// Bernstein control vectors all lie in one open half-plane, `N` cannot
+    /// vanish; elsewhere the stretch is halved until only tiny stretches that
+    /// may hold a zero are left. Across each, the heading just before is
+    /// compared with the heading just after.
     fn turns_back(&self) -> bool {
-        let mut before: Option<[f64; 2]> = None;
-        for vertex in self.polyline(DEFAULT_POLYLINE_TOLERANCE_M) {
-            let d1 = self.unit_derivatives(vertex.u).1;
-            if d1[0].hypot(d1[1]) <= crate::LENGTH_EPSILON {
-                continue;
+        let (u0, u1) = self.domain();
+        for (lo, hi) in self.spans() {
+            let control = self.hodograph(lo, hi);
+            let scale = control.iter().map(|c| c[0].hypot(c[1])).fold(0.0, f64::max);
+            let mut stretches = Vec::new();
+            let mut budget = HODOGRAPH_BUDGET;
+            may_vanish(
+                &control,
+                (0.0, 1.0),
+                scale * HODOGRAPH_FLOOR,
+                0,
+                &mut budget,
+                &mut stretches,
+            );
+            let stretches = merged(stretches);
+            for (k, &(a, b)) in stretches.iter().enumerate() {
+                // Just outside the stretch, short of the next one in this span.
+                let before = match k.checked_sub(1) {
+                    Some(prev) => (a - HODOGRAPH_REACH).max(f64::midpoint(stretches[prev].1, a)),
+                    None => a - HODOGRAPH_REACH,
+                };
+                let after = match stretches.get(k + 1) {
+                    Some(next) => (b + HODOGRAPH_REACH).min(f64::midpoint(b, next.0)),
+                    None => b + HODOGRAPH_REACH,
+                };
+                let heading = |s: f64| {
+                    self.unit_derivatives((hi - lo).mul_add(s, lo).clamp(u0, u1))
+                        .1
+                };
+                let (d0, d1) = (heading(before), heading(after));
+                if d0[0].mul_add(d1[0], d0[1] * d1[1]) < 0.0 {
+                    return true;
+                }
             }
-            if before.is_some_and(|b| b[0].mul_add(d1[0], b[1] * d1[1]) <= 0.0) {
-                return true;
-            }
-            before = Some(d1);
         }
         false
+    }
+
+    /// The direction of the derivative on the span `lo..hi`, as the Bernstein
+    /// control vectors over that span of `N = A'·w − A·w'`: it points where the
+    /// curve's derivative points, the weight being positive.
+    ///
+    /// `N` is a polynomial of degree under `2 · degree` on a span, so its values
+    /// at `2 · degree` points fix it. They are taken inside the span: at a knot
+    /// the curve's derivative belongs to the next span.
+    fn hodograph(&self, lo: f64, hi: f64) -> Vec<[f64; 2]> {
+        let count = 2 * self.degree;
+        let samples: Vec<(f64, [f64; 2])> = (0..count)
+            .map(|k| {
+                let s = (small(k) + 0.5) / small(count);
+                let u = (hi - lo).mul_add(s, lo);
+                let [ax, ay, w] = self.homogeneous(0, u);
+                let [dx, dy, dw] = self.homogeneous(1, u);
+                (s, [dx.mul_add(w, -(ax * dw)), dy.mul_add(w, -(ay * dw))])
+            })
+            .collect();
+        bernstein_through(&samples)
     }
 
     /// Whether the curve keeps its heading through control point `at`, which it
@@ -695,8 +744,9 @@ impl Nurbs {
             // Four Gauss pieces a span: a quarter-turn arc comes out exact to
             // well under a micrometre.
             for piece in 0..4 {
-                let pa = lo + (hi - lo) * small(piece) / 4.0;
-                let pb = lo + (hi - lo) * small(piece + 1) / 4.0;
+                // The fraction first: the span times 4 may not fit an f64.
+                let pa = (hi - lo).mul_add(small(piece) / 4.0, lo);
+                let pb = (hi - lo).mul_add(small(piece + 1) / 4.0, lo);
                 let (mid, half) = (f64::midpoint(pa, pb), (pb - pa) / 2.0);
                 for (node, weight) in GAUSS {
                     let d1 = self.unit_derivatives(half.mul_add(node, mid)).1;
@@ -714,7 +764,7 @@ impl Nurbs {
         let mut tightest: f64 = 0.0;
         for (lo, hi) in self.spans() {
             for i in 0..=CURVATURE_SAMPLES_PER_SPAN {
-                let u = lo + (hi - lo) * small(i) / small(CURVATURE_SAMPLES_PER_SPAN);
+                let u = (hi - lo).mul_add(small(i) / small(CURVATURE_SAMPLES_PER_SPAN), lo);
                 tightest = tightest.max(self.at(u).curvature.abs());
             }
         }
@@ -1043,6 +1093,175 @@ fn clothoid_end(radius: f64, length: f64) -> [f64; 2] {
         }
     }
     end
+}
+
+/// Halvings of a span's parameter before a stretch is left as one that may
+/// hold a zero of the derivative: 2⁻²⁴ of the span, far below any length a
+/// robot drives, and shallow enough that what keeps a zero inside the control
+/// vectors' hull (a part growing with the stretch's square) stays clear of
+/// rounding.
+const HODOGRAPH_DEPTH: u32 = 24;
+
+/// How much more than half a turn the gap in the control vectors' directions
+/// must be for a stretch to be cleared, in radians. Near a zero the vectors lie
+/// along one line both ways, so the gap is half a turn give or take the
+/// stretch's width; this keeps such a stretch, whichever way rounding tips it.
+const HODOGRAPH_MARGIN_RAD: f64 = 1e-5;
+
+/// Most stretches of one span examined; past it the remaining ones are judged
+/// as they stand. A derivative with a few zeros needs a few hundred.
+const HODOGRAPH_BUDGET: u32 = 4096;
+
+/// Below this part of a span's largest control vector, a control vector counts
+/// as zero and has no direction. Rounding moves a vector by about 1e-15 of that
+/// largest one, so any longer vector's direction is off by under 1e-6 rad, well
+/// inside [`HODOGRAPH_MARGIN_RAD`]; a shorter one, next to a zero, keeps its
+/// stretch for the headings either side to judge.
+const HODOGRAPH_FLOOR: f64 = 1e-9;
+
+/// How far outside a stretch that may hold a zero the headings either side are
+/// read, as a part of the span: far enough past a zero that rounding does not
+/// decide the heading, near enough that no other turn comes between.
+const HODOGRAPH_REACH: f64 = 1e-4;
+
+/// Pushes onto `out` the stretches of `range` where the polynomial with
+/// Bernstein control vectors `control` may vanish.
+fn may_vanish(
+    control: &[[f64; 2]],
+    range: (f64, f64),
+    floor: f64,
+    depth: u32,
+    budget: &mut u32,
+    out: &mut Vec<(f64, f64)>,
+) {
+    if in_open_half_plane(control, floor) {
+        return;
+    }
+    let all_zero = control.iter().all(|c| c[0].hypot(c[1]) <= floor);
+    if all_zero || depth >= HODOGRAPH_DEPTH || *budget == 0 {
+        out.push(range);
+        return;
+    }
+    *budget -= 1;
+    let (left, right) = halves(control);
+    let middle = f64::midpoint(range.0, range.1);
+    may_vanish(&left, (range.0, middle), floor, depth + 1, budget, out);
+    may_vanish(&right, (middle, range.1), floor, depth + 1, budget, out);
+}
+
+/// Whether every vector lies clearly on one side of some line through the
+/// origin: their directions leave a gap of more than half a turn by
+/// [`HODOGRAPH_MARGIN_RAD`]. A vector within `floor` of zero has no direction
+/// and fails it.
+fn in_open_half_plane(vectors: &[[f64; 2]], floor: f64) -> bool {
+    let mut angles = Vec::with_capacity(vectors.len());
+    for v in vectors {
+        if v[0].hypot(v[1]) <= floor {
+            return false;
+        }
+        angles.push(v[1].atan2(v[0]));
+    }
+    angles.sort_by(f64::total_cmp);
+    let (Some(first), Some(last)) = (angles.first(), angles.last()) else {
+        return false;
+    };
+    let wrap = first + std::f64::consts::TAU - last;
+    let widest = angles.windows(2).map(|w| w[1] - w[0]).fold(wrap, f64::max);
+    widest > std::f64::consts::PI + HODOGRAPH_MARGIN_RAD
+}
+
+/// The two halves of a Bernstein polynomial, by de Casteljau at the middle.
+fn halves(control: &[[f64; 2]]) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
+    let mut work = control.to_vec();
+    let mut left = Vec::with_capacity(work.len());
+    let mut right = Vec::with_capacity(work.len());
+    while let (Some(first), Some(last)) = (work.first().copied(), work.last().copied()) {
+        left.push(first);
+        right.push(last);
+        work = work
+            .windows(2)
+            .map(|w| {
+                [
+                    f64::midpoint(w[0][0], w[1][0]),
+                    f64::midpoint(w[0][1], w[1][1]),
+                ]
+            })
+            .collect();
+    }
+    right.reverse();
+    (left, right)
+}
+
+/// Stretches in order, those that touch joined.
+fn merged(mut stretches: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    stretches.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = Vec::with_capacity(stretches.len());
+    for (a, b) in stretches {
+        match out.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+/// The Bernstein control vectors over 0..1 of the polynomial through
+/// `samples` (parameter, value), of degree one less than their count: the
+/// square system solved by elimination with partial pivoting.
+fn bernstein_through(samples: &[(f64, [f64; 2])]) -> Vec<[f64; 2]> {
+    let n = samples.len();
+    let degree = n.saturating_sub(1);
+    let choose = |k: usize| (0..k).fold(1.0, |c, j| c * small(degree - j) / small(j + 1));
+    let mut rows: Vec<Vec<f64>> = samples
+        .iter()
+        .map(|&(s, value)| {
+            let mut row: Vec<f64> = (0..n)
+                .map(|i| choose(i) * s.powi(exponent(i)) * (1.0 - s).powi(exponent(degree - i)))
+                .collect();
+            row.extend(value);
+            row
+        })
+        .collect();
+    for col in 0..n {
+        let pivot = (col..n)
+            .max_by(|&a, &b| rows[a][col].abs().total_cmp(&rows[b][col].abs()))
+            .unwrap_or(col);
+        rows.swap(col, pivot);
+        let head = rows[col][col];
+        if head == 0.0 {
+            continue;
+        }
+        let pivot_row = rows[col].clone();
+        for (row, values) in rows.iter_mut().enumerate() {
+            if row != col {
+                let factor = values[col] / head;
+                for (value, pivot) in values[col..].iter_mut().zip(&pivot_row[col..]) {
+                    *value = factor.mul_add(-pivot, *value);
+                }
+            }
+        }
+    }
+    rows.iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let head = row[i];
+            if head == 0.0 {
+                [0.0, 0.0]
+            } else {
+                [row[n] / head, row[n + 1] / head]
+            }
+        })
+        .collect()
+}
+
+/// `n` as a power's exponent. Bernstein degrees here are below 2 · [`MAX_DEGREE`].
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "degrees here are single digits"
+)]
+const fn exponent(n: usize) -> i32 {
+    n as i32
 }
 
 /// Whether segments `a1`–`a2` and `b1`–`b2` have a point in common.

@@ -1918,7 +1918,8 @@
         "curvedLink": "转角处的链接已是曲线",
         "doesNotTurn": "两条链接没有转弯",
         "radius": "半径必须大于 0",
-        "tooLong": "链接太短：曲线需要距转角 {{setback}} m"
+        "tooLong": "链接太短：曲线需要距转角 {{setback}} m",
+        "drivesDiffer": "两条链接的行驶方式（姿态 · 旋转 · 精密）不同，无法确定曲线的行驶方式"
       }
     },
     "taxonomy": {

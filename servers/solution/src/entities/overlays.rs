@@ -1496,9 +1496,23 @@ mod tests {
         }
         .with_ends([0.0, 0.0], [2.0, 2.0])
         .expect("distinct ends");
+        // Back 50 mm along its own chord and on again (review 2026-10-19 004 R1).
+        let retraced = Nurbs {
+            degree: 3,
+            knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            control_points: vec![
+                ControlPoint::new(0.0, 0.0),
+                ControlPoint::new(2.0, -0.0002),
+                ControlPoint::new(-11.0, 0.0006),
+                ControlPoint::new(61.0, 0.0024),
+            ],
+        }
+        .with_ends([0.0, 0.0], [2.0, 2.0])
+        .expect("distinct ends");
         let refused = [
             ("ends off its node", wire(&off)),
             ("turns back inside a span", wire(&cusp)),
+            ("goes back along its chord", wire(&retraced)),
             ("drawn backwards", wire(&arc.reversed())),
             ("crosses itself", wire(&looped)),
             ("starts elsewhere", wire(&starts_elsewhere)),

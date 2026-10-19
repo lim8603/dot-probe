@@ -418,6 +418,13 @@ fn a_cusp_inside_a_span_is_refused() {
         .expect("distinct ends");
     assert_eq!(moved.validate(), Err(NurbsError::Corner));
 
+    // Back 50 mm along its own chord and on again, closer to the chord than
+    // any polyline tolerance: x = 100u³ − 45u² + 6u turns at u = 0.1 and 0.2.
+    let along_the_chord =
+        single_span([(0.0, 0.0), (2.0, -0.0002), (-11.0, 0.0006), (61.0, 0.0024)]);
+    assert!(!along_the_chord.crosses_itself(DEFAULT_POLYLINE_TOLERANCE_M));
+    assert_eq!(along_the_chord.validate(), Err(NurbsError::Corner));
+
     let pauses = single_span([(-1.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (1.0, 0.0)]);
     assert!(pauses.at(0.5).curvature.abs() < TOL);
     assert_eq!(pauses.validate(), Ok(()));
@@ -428,7 +435,7 @@ fn a_cusp_inside_a_span_is_refused() {
 #[test]
 fn curvature_does_not_depend_on_the_knot_range() {
     let original = Nurbs::arc([0.0, 0.0], 0.0, [2.0, 2.0]).expect("an arc");
-    for scale in [1e-200, 1e-6, 1e6, 1e16, 1e200] {
+    for scale in [1e-200, 1e-6, 1e6, 1e16, 1e200, 1e308] {
         let mut line = Nurbs::line([0.0, 0.0], [1.0, 0.0]);
         for knot in &mut line.knot_vector {
             *knot *= scale;
@@ -618,4 +625,73 @@ fn a_bendable_line_is_straight_until_bent() {
     line.control_points[1].x += 2.0;
     assert_eq!(line.validate(), Ok(()));
     assert!(line.min_radius().is_finite());
+}
+
+/// A cusp is found wherever it falls, not only where a sample lands: cubics
+/// whose derivative is `(u − r)·(p·u + q)` in each coordinate stop at `r` and
+/// leave the way they came, for a thousand random `r`, `p` and `q`; with the
+/// factor squared they stop and go on the same way, and are links.
+#[test]
+fn a_cusp_is_found_wherever_it_falls() {
+    let mut seed: u64 = 0x5eed_cafe;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        // The top 53 bits as a fraction in [0, 1).
+        small(usize::try_from(seed >> 11).expect("53 bits fit")) / small(1 << 53)
+    };
+    // The cubic through 0 whose derivative is `slope` on each axis, as Bezier
+    // control points: a power series turned into Bernstein form.
+    let cubic = |slope: [[f64; 3]; 2]| {
+        let coefficients = slope.map(|[c2, c1, c0]| [0.0, c0, c1 / 2.0, c2 / 3.0]);
+        let point = |k: usize| {
+            let [x, y] = coefficients.map(|[a0, a1, a2, a3]| match k {
+                0 => a0,
+                1 => a0 + a1 / 3.0,
+                2 => a0 + 2.0 * a1 / 3.0 + a2 / 3.0,
+                _ => a0 + a1 + a2 + a3,
+            });
+            ControlPoint::new(x, y)
+        };
+        Nurbs {
+            degree: 3,
+            knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            control_points: (0..4).map(point).collect(),
+        }
+    };
+    for _ in 0..1000 {
+        let r = next().mul_add(0.96, 0.02);
+        let mut factor = || {
+            let (p, q) = (next().mul_add(20.0, -10.0), next().mul_add(20.0, -10.0));
+            // (u − r)(p·u + q) = p·u² + (q − r·p)·u − r·q
+            [p, r.mul_add(-p, q), -r * q]
+        };
+        let (fx, fy) = (factor(), factor());
+        let curve = cubic([fx, fy]);
+        let stops_there = |f: [f64; 3]| (f[0] * r).mul_add(r, f[1].mul_add(r, f[2])).abs();
+        // `p·r + q` = `f[1] + 2r·f[0]` clear of zero on some axis: the derivative
+        // changes sign at `r` rather than stopping twice there.
+        let past = |f: [f64; 3]| (2.0 * r).mul_add(f[0], f[1]).abs();
+        let leaves = past(fx) > 1e-3 || past(fy) > 1e-3;
+        assert!(stops_there(fx) < 1e-9 && stops_there(fy) < 1e-9);
+        if leaves {
+            assert_eq!(curve.validate(), Err(NurbsError::Corner), "r = {r}");
+        }
+        // (u − r)² · (a, b): a stop with the heading kept.
+        let (a, b) = (next().mul_add(20.0, -10.0), next().mul_add(20.0, -10.0));
+        let pause = cubic([[a, -2.0 * a * r, a * r * r], [b, -2.0 * b * r, b * r * r]]);
+        assert_eq!(pause.validate(), Ok(()), "r = {r}");
+        // A rational cubic of random points and weights has no cusp but by chance.
+        let mut point = || {
+            ControlPoint::weighted(
+                next().mul_add(20.0, -10.0),
+                next().mul_add(20.0, -10.0),
+                next().mul_add(4.8, 0.2),
+            )
+        };
+        let mut random = cubic([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+        random.control_points = (0..4).map(|_| point()).collect();
+        assert_ne!(random.validate(), Err(NurbsError::Corner), "{random:?}");
+    }
 }

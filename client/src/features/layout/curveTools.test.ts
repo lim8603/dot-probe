@@ -39,6 +39,23 @@ const rounding = (overrides: Partial<RoundCornerInput> = {}): RoundCornerInput =
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 
+/** Whether links lead from `from` to `to`. */
+function reaches(doc: OverlayDocument, from: string, to: string): boolean {
+  const seen = new Set([from]);
+  const queue = [from];
+  while (queue.length > 0) {
+    const here = queue.shift()!;
+    if (here === to) return true;
+    for (const l of doc.links) {
+      if (l.from === here && !seen.has(l.to)) {
+        seen.add(l.to);
+        queue.push(l.to);
+      }
+    }
+  }
+  return false;
+}
+
 describe('rounding a corner', () => {
   it('cuts both links back to tangent nodes and joins them with the arc, as one undo step', () => {
     const doc = corner(false);
@@ -89,16 +106,70 @@ describe('rounding a corner', () => {
     expect(after.nodes.some((n) => n.id === 'N-002')).toBe(false);
   });
 
-  it('keeps the corner node while another link still runs through it', () => {
-    const doc = corner(false, [link('L-009', 'N-002', 'N-001')]);
-    const input = rounding({ before: 'N-001', after: 'N-003' });
-    expect(cornerRemovable(doc, input)).toBe(false);
-    const result = roundCornerCommand(doc, input);
+  it('keeps the corner node, still reached, while a branch or a port uses it', () => {
+    const branch = corner(false, [link('L-009', 'N-002', 'D')]);
+    branch.nodes.push(node('D', 20, 0));
+    const withPort: OverlayDocument = { ...corner(false), ports: [{ id: 'P-001', node_id: 'N-002', level: 1 }] };
+    for (const [doc, target] of [
+      [branch, 'D'],
+      [withPort, 'N-002'],
+    ] as const) {
+      expect(cornerRemovable(doc, rounding())).toBe(false);
+      expect(reaches(doc, 'N-001', target)).toBe(true);
+      const result = roundCornerCommand(doc, rounding());
+      if (!result.ok) throw new Error(result.reason);
+      const after = applyCommand(doc, result.command);
+      expect(after.nodes.some((n) => n.id === 'N-002')).toBe(true);
+      expect(reaches(after, 'N-001', target)).toBe(true);
+      expect(reaches(after, 'N-002', 'N-003')).toBe(true);
+      expect(revertCommand(after, result.command)).toEqual(doc);
+    }
+  });
+
+  it('keeps the corner node reached when asked to, though nothing else uses it', () => {
+    const doc = corner(true);
+    const result = roundCornerCommand(doc, rounding({ removeCorner: false }));
     if (!result.ok) throw new Error(result.reason);
-    // L-009 runs back from the corner but not back from N-003, so it is not the way back and stays.
     const after = applyCommand(doc, result.command);
-    expect(after.nodes.some((n) => n.id === 'N-002')).toBe(true);
-    expect(after.links.find((l) => l.id === 'L-009')).toMatchObject({ from: 'N-002', to: 'N-001' });
+    for (const [from, to] of [
+      ['N-001', 'N-002'],
+      ['N-002', 'N-003'],
+      ['N-003', 'N-002'],
+      ['N-002', 'N-001'],
+    ]) {
+      expect(reaches(after, from, to), `${from} → ${to}`).toBe(true);
+    }
+  });
+
+  it('gives the curve the stricter limits of the links it stands between, each way', () => {
+    const doc = corner(true);
+    const limits: Record<string, Partial<OverlayLink>> = {
+      'L-001': { speed_limit: 0.2, width: 3 },
+      'L-002': { speed_limit: 0.5, width: 2.5 },
+      'L-003': { speed_limit: 0.8 },
+      'L-004': { speed_limit: 0.3, enabled: false },
+    };
+    doc.links = doc.links.map((l) => ({ ...l, ...limits[l.id] }));
+    const result = roundCornerCommand(doc, rounding());
+    if (!result.ok) throw new Error(result.reason);
+    const after = applyCommand(doc, result.command);
+    const curves = after.links.filter((l) => l.trajectory);
+    expect(curves[0]).toMatchObject({ speed_limit: 0.2, width: 2.5 });
+    expect(curves[0].enabled).toBeUndefined();
+    expect(curves[1]).toMatchObject({ speed_limit: 0.3, enabled: false });
+    expect(curves[1].width).toBeUndefined();
+    expect(revertCommand(after, result.command)).toEqual(doc);
+  });
+
+  it('refuses a corner whose two links drive differently', () => {
+    const doc = corner(false);
+    doc.links[0] = { ...doc.links[0], drive: { orientation: Math.PI, orientation_type: 'tangential' } };
+    expect(roundCornerCommand(doc, rounding())).toMatchObject({ ok: false, reason: 'drivesDiffer' });
+    doc.links[1] = { ...doc.links[1], drive: { orientation: Math.PI, orientation_type: 'tangential' } };
+    const same = roundCornerCommand(doc, rounding());
+    if (!same.ok) throw new Error(same.reason);
+    const curve = applyCommand(doc, same.command).links.find((l) => l.id === same.select);
+    expect(curve?.drive).toEqual({ orientation: Math.PI, orientation_type: 'tangential' });
   });
 
   it('says why it cannot round', () => {
