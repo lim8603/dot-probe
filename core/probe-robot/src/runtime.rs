@@ -2014,6 +2014,28 @@ mod tests {
         assert!(on <= 0.2 + 1e-9, "unrestricted: {on}");
     }
 
+    /// A slow leg after a node the robot turns at is slowed into as well: the robot
+    /// takes the next leg once it is within the node's arrival radius, still moving,
+    /// so the stop it means to make there does not bound how fast it enters the leg.
+    #[test]
+    fn a_slow_leg_after_a_turn_is_entered_at_its_limit() {
+        let tangent = |limit| crate::types::Leg {
+            attitude: crate::types::Attitude::Tangent { offset: 0.0 },
+            turn_at_start: true,
+            speed_limit: limit,
+            ..crate::types::Leg::FREE
+        };
+        let (before, on, _) = into_a_slow_last_leg(
+            vec![
+                Waypoint::new(10.0, 0.0).with_leg(tangent(None)),
+                Waypoint::new(10.0, 2.0).with_leg(tangent(Some(0.01))),
+            ],
+            MotionEnvelope::UNRESTRICTED,
+        );
+        assert!(before > 0.8, "the leg before at speed: {before}");
+        assert!(on <= 0.01 + 1e-9, "the limited leg: {on}");
+    }
+
     /// A straight leg, a quarter circle and a straight leg meeting along their
     /// tangents are driven through without stopping: the bend at the speed its
     /// curvature allows under the lateral acceleration in force, the model's or the

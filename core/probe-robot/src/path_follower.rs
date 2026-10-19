@@ -825,6 +825,11 @@ impl PathFollower {
     /// The robot comes down to the distance left, in m/s, only toward a waypoint
     /// where it must stop ([`Self::stops_after`]); through a smooth join it drives
     /// on. Without a rate it cannot look ahead, and comes down toward every one.
+    ///
+    /// A stop does not end the look ahead at once: the robot takes the next leg
+    /// within the stop's arrival distance, still moving at about that many m/s, so
+    /// the next leg's limit and bends hold where it begins. Legs past that one hold
+    /// nothing back: the robot stands to turn onto it first.
     fn top_speed(
         &self,
         (from, wp): ((f64, f64), &Waypoint),
@@ -900,11 +905,10 @@ impl PathFollower {
         }
         // To the end of the leg before `next`, and how short of it that leg gives way.
         let (mut along, mut short, mut end) = (remaining, gives_way, (wp.x, wp.y));
-        if stops_here {
-            return (top, stop);
+        if !stops_here {
+            let (limit, half) = self.join_limit(current);
+            top = top.min(slow_down.before(limit, along - half));
         }
-        let (limit, half) = self.join_limit(current);
-        top = top.min(slow_down.before(limit, along - half));
         for (index, next) in self
             .waypoints
             .iter()
@@ -922,6 +926,12 @@ impl PathFollower {
                 }
                 None => (next.x - end.0).hypot(next.y - end.1),
             };
+            // The robot takes the leg after a stop within the stop's arrival
+            // distance, still moving: that leg's limit and bends hold where it
+            // begins. Past it the robot has stood to turn, and looks ahead afresh.
+            if stops_here {
+                return (top, stop);
+            }
             if self.stops_after(index, end) {
                 // Nothing past a stop holds the robot back now.
                 return (top, along);
