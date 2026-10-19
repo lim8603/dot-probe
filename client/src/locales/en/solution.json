@@ -1907,6 +1907,8 @@
       "shape": "Shape",
       "join": "S-bend",
       "joinHint": "Curves the link to leave and arrive along the lanes at its ends",
+      "free": "Free curve",
+      "freeHint": "Bend it by dragging its control points on the map",
       "straighten": "Straight",
       "reason": {
         "kernel": "The curve module did not load",

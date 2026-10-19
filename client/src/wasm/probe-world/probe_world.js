@@ -232,6 +232,23 @@ export class WasmWorldPack {
 if (Symbol.dispose) WasmWorldPack.prototype[Symbol.dispose] = WasmWorldPack.prototype.free;
 
 /**
+ * The straight line from `from` to `to` as a cubic whose two inner control
+ * points can be moved: a straight link made ready to bend freely.
+ * @param {number} from_x
+ * @param {number} from_y
+ * @param {number} to_x
+ * @param {number} to_y
+ * @returns {any}
+ */
+export function curveBendableLine(from_x, from_y, to_x, to_y) {
+    const ret = wasm.curveBendableLine(from_x, from_y, to_x, to_y);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * A link's curve length and tightest radius, `{ length, minRadius }` in
  * metres, `minRadius` null where it does not bend. Throws the rule the curve
  * breaks when it is not one a link may have.

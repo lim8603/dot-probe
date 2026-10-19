@@ -3,6 +3,7 @@
 export const memory: WebAssembly.Memory;
 export const __wbg_wasmworldmodel_free: (a: number, b: number) => void;
 export const __wbg_wasmworldpack_free: (a: number, b: number) => void;
+export const curveBendableLine: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const curveFacts: (a: any) => [number, number, number];
 export const curveHeadings: (a: any) => [number, number, number];
 export const curveJoining: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];

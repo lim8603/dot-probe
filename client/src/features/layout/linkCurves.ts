@@ -7,6 +7,7 @@
  * call here answers as for a curve it cannot read, and the editor draws the link straight.
  */
 import initKernel, {
+  curveBendableLine,
   curveFacts,
   curveHeadings,
   curveJoining,
@@ -122,6 +123,15 @@ export function roundedCorner(
         | { trajectory: OverlayTrajectory; setback: number }
         | undefined) ?? null
     );
+  } catch {
+    return null;
+  }
+}
+
+/** The straight line from `from` to `to` as a cubic whose inner control points can be dragged; `null` when the kernel is not loaded. */
+export function bendableLine(from: { x: number; y: number }, to: { x: number; y: number }): OverlayTrajectory | null {
+  try {
+    return curveBendableLine(from.x, from.y, to.x, to.y) as OverlayTrajectory;
   } catch {
     return null;
   }

@@ -58,7 +58,7 @@ import {
   portsOnNode,
 } from './editorCommands';
 import { contactCommand, ownerCommand } from './dockMarks';
-import { cornerPairs, joinCommand, straightenCommand } from './curveTools';
+import { cornerPairs, freeCurveCommand, joinCommand, straightenCommand } from './curveTools';
 import { curveFactsOf } from './linkCurves';
 import RoundCornerDialog from './RoundCornerDialog';
 import { ALIGN_HOWS, type AlignHow, alignNodesCommand } from './nodeAlignment';
@@ -778,8 +778,9 @@ function CurveRows({ trajectory }: { trajectory: OverlayTrajectory }) {
 }
 
 /**
- * A link's shape tools: an S that leaves and arrives along the lanes at its ends, and, for a curved
- * link, straight again. Each changes the link's reverse twin with it.
+ * A link's shape tools: an S that leaves and arrives along the lanes at its ends; for a straight link,
+ * a free curve bent by dragging its control points on the map; for a curved one, straight again. Each
+ * changes the link's reverse twin with it.
  */
 function ShapeRow({ link, doc, readOnly, run }: { link: OverlayLink; doc: OverlayDocument; readOnly: boolean; run: Run }) {
   const { t } = useTranslation('solution');
@@ -801,6 +802,25 @@ function ShapeRow({ link, doc, readOnly, run }: { link: OverlayLink; doc: Overla
             </Button>
           </span>
         </Tooltip>
+        {!link.trajectory && (
+          <Tooltip title={t('layoutEditor.curveTools.freeHint')}>
+            <span>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={readOnly}
+                onClick={() => {
+                  const free = freeCurveCommand(doc, link.id);
+                  if (free.ok) run(free.command);
+                }}
+                data-testid="link-free"
+              >
+                {t('layoutEditor.curveTools.free')}
+              </Button>
+            </span>
+          </Tooltip>
+        )}
         {link.trajectory && (
           <Button
             size="small"

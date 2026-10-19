@@ -211,6 +211,19 @@ pub fn curve_reversed(trajectory: JsValue) -> Result<JsValue, JsError> {
     serde_wasm_bindgen::to_value(&curve.reversed()).map_err(|e| JsError::new(&e.to_string()))
 }
 
+/// The straight line from `from` to `to` as a cubic whose two inner control
+/// points can be moved: a straight link made ready to bend freely.
+#[wasm_bindgen(js_name = "curveBendableLine")]
+pub fn curve_bendable_line(
+    from_x: f64,
+    from_y: f64,
+    to_x: f64,
+    to_y: f64,
+) -> Result<JsValue, JsError> {
+    let curve = Nurbs::bendable_line([from_x, from_y], [to_x, to_y]);
+    serde_wasm_bindgen::to_value(&curve).map_err(|e| JsError::new(&e.to_string()))
+}
+
 /// The curve that joins `from`, heading `start_heading`, to `to`, heading
 /// `end_heading`, straight at both ends: a lane change between parallel lanes.
 #[wasm_bindgen(js_name = "curveJoining")]

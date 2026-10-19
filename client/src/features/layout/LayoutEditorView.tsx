@@ -65,12 +65,14 @@ import {
   type OverlayLink,
   type OverlayNode,
   type OverlayPose,
+  type OverlayTrajectory,
   type OverlayZone,
   type Vertex,
 } from './overlayTypes';
 import { portsOf, stageTimeouts } from '../../components/master/equipmentPortList';
 import { applyUnitPortChanges, type UnitPortChange, unitPortChanges } from './unitPortWrites';
 import { type CellArray, parseCellArray } from '../../components/master/cellArray';
+import { shapeCommand } from './curveTools';
 import { useEditorHistory } from './useEditorHistory';
 import { useEquipmentTypeNames } from './useEquipmentTypes';
 import { useProtocolCatalog } from '../master/useProtocols';
@@ -400,6 +402,17 @@ export default function LayoutEditorView() {
       setTool('select');
     },
     [history, t, select],
+  );
+
+  // A curved link bent by a control point on the map; its reverse twin takes the same shape.
+  const handleReshapeCurve = useCallback(
+    (linkId: string, trajectory: OverlayTrajectory) => {
+      const link = history.doc.links.find((l) => l.id === linkId);
+      if (!link) return;
+      const result = shapeCommand(history.doc, link, trajectory);
+      if (result.ok) history.run(result.command);
+    },
+    [history],
   );
 
   const handleReshapeZone = useCallback(
@@ -922,6 +935,7 @@ export default function LayoutEditorView() {
               onSelect={select}
               onDrawZone={handleDrawZone}
               onReshapeZone={handleReshapeZone}
+              onReshapeCurve={handleReshapeCurve}
               onPlace={handlePlace}
               onMove={handleMove}
               onLink={handleLink}

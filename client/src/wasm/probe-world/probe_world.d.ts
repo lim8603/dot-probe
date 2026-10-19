@@ -74,6 +74,12 @@ export class WasmWorldPack {
 }
 
 /**
+ * The straight line from `from` to `to` as a cubic whose two inner control
+ * points can be moved: a straight link made ready to bend freely.
+ */
+export function curveBendableLine(from_x: number, from_y: number, to_x: number, to_y: number): any;
+
+/**
  * A link's curve length and tightest radius, `{ length, minRadius }` in
  * metres, `minRadius` null where it does not bend. Throws the rule the curve
  * breaks when it is not one a link may have.
@@ -129,6 +135,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_wasmworldmodel_free: (a: number, b: number) => void;
     readonly __wbg_wasmworldpack_free: (a: number, b: number) => void;
+    readonly curveBendableLine: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly curveFacts: (a: any) => [number, number, number];
     readonly curveHeadings: (a: any) => [number, number, number];
     readonly curveJoining: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];

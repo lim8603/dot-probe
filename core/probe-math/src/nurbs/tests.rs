@@ -605,3 +605,17 @@ fn a_join_between_parallel_lanes_is_an_s_bend() {
     assert!(s.at(0.25).curvature > 0.0 && s.at(0.75).curvature < 0.0);
     assert!(s.min_radius().is_finite());
 }
+
+/// A bendable line is the straight link it replaces, until a control point moves.
+#[test]
+fn a_bendable_line_is_straight_until_bent() {
+    let mut line = Nurbs::bendable_line([1.0, 2.0], [7.0, 10.0]);
+    assert_eq!(line.validate(), Ok(()));
+    assert_eq!(line.start(), [1.0, 2.0]);
+    assert_eq!(line.end(), [7.0, 10.0]);
+    assert!(line.min_radius().is_infinite());
+    assert!((line.length() - 10.0).abs() < TOL);
+    line.control_points[1].x += 2.0;
+    assert_eq!(line.validate(), Ok(()));
+    assert!(line.min_radius().is_finite());
+}

@@ -1907,6 +1907,8 @@
       "shape": "形状",
       "join": "S形",
       "joinHint": "将链接改为两端沿相连车道方向的曲线",
+      "free": "自由曲线",
+      "freeHint": "在地图上拖动控制点使其弯曲",
       "straighten": "直线",
       "reason": {
         "kernel": "未能加载曲线计算模块",

@@ -333,6 +333,20 @@ impl Nurbs {
         }
     }
 
+    /// The straight line from `a` to `b` as a cubic, its two inner control
+    /// points at the thirds: a straight link made ready to be bent by moving
+    /// them.
+    #[must_use]
+    pub fn bendable_line(a: [f64; 2], b: [f64; 2]) -> Self {
+        let at =
+            |k: f64| ControlPoint::new(k.mul_add(b[0] - a[0], a[0]), k.mul_add(b[1] - a[1], a[1]));
+        Self {
+            degree: 3,
+            knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            control_points: vec![at(0.0), at(1.0 / 3.0), at(2.0 / 3.0), at(1.0)],
+        }
+    }
+
     /// The cubic that joins `start`, heading `start_heading`, to `end`, heading
     /// `end_heading`: a [`blend`](Self::blend) whose reach at both ends is a
     /// quarter of the distance between them, so its control points spread

@@ -7,7 +7,7 @@
  * link's reverse twin (ADR-072: two-way is two links) takes the same shape driven the other way.
  */
 import { applyCommand, deleteNodeCommand, type EditorCommand, linkEndPatch, nextItemId } from './editorCommands';
-import { curveHeadingsOf, joiningCurve, reversedCurve, roundedCorner } from './linkCurves';
+import { bendableLine, curveHeadingsOf, joiningCurve, reversedCurve, roundedCorner } from './linkCurves';
 import type { OverlayDocument, OverlayLink, OverlayNode, OverlayTrajectory } from './overlayTypes';
 
 /** Why a tool cannot be used, the key under `layoutEditor.curveTools.reason`. */
@@ -99,7 +99,7 @@ function forwardAlong(line: number, chord: number): number {
 }
 
 /** Gives `link` the shape `trajectory`, and its twin the same shape the other way. */
-function shapeCommand(doc: OverlayDocument, link: OverlayLink, trajectory: OverlayTrajectory | undefined): CurveToolResult {
+export function shapeCommand(doc: OverlayDocument, link: OverlayLink, trajectory: OverlayTrajectory | undefined): CurveToolResult {
   const commands: EditorCommand[] = [
     { kind: 'edit', collection: 'links', id: link.id, before: { trajectory: link.trajectory }, after: { trajectory } },
   ];
@@ -133,6 +133,20 @@ export function joinCommand(doc: OverlayDocument, linkId: string): CurveToolResu
   if (startLane === 'differ' || endLane === 'differ') return { ok: false, reason: 'lanesDiffer' };
   const chord = Math.atan2(to.y - from.y, to.x - from.x);
   const trajectory = joiningCurve(from, forwardAlong(startLane, chord), to, forwardAlong(endLane, chord));
+  if (!trajectory) return { ok: false, reason: 'kernel' };
+  return shapeCommand(doc, link, trajectory);
+}
+
+/**
+ * Makes the straight link `linkId` a curve that is still straight, its inner control points ready to
+ * be dragged on the map: a free curve.
+ */
+export function freeCurveCommand(doc: OverlayDocument, linkId: string): CurveToolResult {
+  const link = doc.links.find((l) => l.id === linkId);
+  const from = link && positionOf(doc, link.from);
+  const to = link && positionOf(doc, link.to);
+  if (!link || !from || !to) return { ok: false, reason: 'noLane' };
+  const trajectory = bendableLine(from, to);
   if (!trajectory) return { ok: false, reason: 'kernel' };
   return shapeCommand(doc, link, trajectory);
 }

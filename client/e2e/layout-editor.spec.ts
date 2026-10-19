@@ -1101,6 +1101,71 @@ test('layout editor - a curved link re-pointed to another node follows it, by co
 });
 
 /**
+ * A free curve (ADR-096 D2): a straight two-way link made a curve from its card, then bent by
+ * dragging a control point on the map. The card measures the bend, the reverse link takes the same
+ * shape the other way, and the save takes both. A (150, 300) → B (350, 300); the first inner control
+ * point goes from (216.7, 300) to (216.7, 360). Move lock stays on: bending a selected curve is a
+ * shape edit, like moving a zone's vertex.
+ */
+test('layout editor - a free curve is bent by dragging a control point, both ways', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, 'curve-free');
+  const at = (id: string, x: number, y: number) => ({ id, position: { x, y, theta: 0 } });
+  const overlayRes = await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
+    ...auth,
+    data: {
+      data: {
+        nodes: [at('A', 150, 300), at('B', 350, 300), at('C', 250, 450)],
+        links: [
+          { id: 'AB', from: 'A', to: 'B' },
+          { id: 'BA', from: 'B', to: 'A' },
+        ],
+      },
+    },
+  });
+  expect(overlayRes.ok(), `overlay seed (${overlayRes.status()})`).toBeTruthy();
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  await selectTool(page, '선택', '위 오버레이 편집');
+
+  // The two lanes are drawn 5 px either side of the centre line; the click lands on the lower one, A → B.
+  const onLink = await worldToScreen(page, [300, 300]);
+  await expect
+    .poll(async () => {
+      await page.mouse.click(onLink[0], onLink[1] + 5);
+      return page.getByText('선택: 링크 "A → B"').isVisible();
+    })
+    .toBe(true);
+  const linkCard = page.getByTestId('link-card');
+  await linkCard.getByTestId('link-free').click();
+  await expect(linkCard.getByTestId('link-curve-radius')).toContainText('굽지 않음');
+
+  const handle = await worldToScreen(page, [150 + 200 / 3, 300]);
+  const target = await worldToScreen(page, [150 + 200 / 3, 360]);
+  await page.waitForTimeout(400);
+  await page.mouse.move(...handle);
+  await page.mouse.down();
+  await page.mouse.move(target[0], target[1], { steps: 12 });
+  await page.mouse.up();
+  await expect(linkCard.getByTestId('link-curve-radius')).not.toContainText('굽지 않음');
+  await expect(page.getByText('선택: 링크 "A → B"')).toBeVisible();
+
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+  const saved = await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth);
+  const doc = (await saved.json()) as {
+    data: { links: { id: string; trajectory?: { control_points: { x: number; y: number }[] } }[] };
+  };
+  const there = doc.data.links.find((l) => l.id === 'AB')!.trajectory!.control_points;
+  const back = doc.data.links.find((l) => l.id === 'BA')!.trajectory!.control_points;
+  expect(there[1].y).toBeGreaterThan(350);
+  expect(back.map((c) => [c.x, c.y])).toEqual([...there].reverse().map((c) => [c.x, c.y]));
+});
+
+/**
  * The curve tools on a real layout (ADR-096): a two-way right-angle corner at C rounded with a
  * radius and a transition, and a lane change Q → R curved into an S along the lanes at its ends.
  * The save takes both, so the kernel the editor drew with agrees with the server's check.

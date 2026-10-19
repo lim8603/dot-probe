@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { cornerRemovable, joinCommand, roundCornerCommand, straightenCommand, type RoundCornerInput } from './curveTools';
+import {
+  cornerRemovable,
+  freeCurveCommand,
+  joinCommand,
+  roundCornerCommand,
+  straightenCommand,
+  type RoundCornerInput,
+} from './curveTools';
 import { applyCommand, revertCommand } from './editorCommands';
 import { curveFactsOf, curveHeadingsOf } from './linkCurves';
 import { EMPTY_OVERLAY, type OverlayDocument, type OverlayLink, type OverlayNode } from './overlayTypes';
@@ -168,5 +175,34 @@ describe('joining a link to its lanes', () => {
     const after = applyCommand(curved, straight.command);
     expect(after.links.find((l) => l.id === 'qr')?.trajectory).toBeUndefined();
     expect(after.links.find((l) => l.id === 'rq')?.trajectory).toBeUndefined();
+  });
+});
+
+describe('a free curve', () => {
+  it('starts as the straight link it replaces, its twin with it, ready to be bent', () => {
+    const doc = docWith({
+      nodes: [node('a', 0, 0), node('b', 9, 0)],
+      links: [link('ab', 'a', 'b'), link('ba', 'b', 'a')],
+    });
+    const result = freeCurveCommand(doc, 'ab');
+    if (!result.ok) throw new Error(result.reason);
+    const after = applyCommand(doc, result.command);
+    const curve = after.links.find((l) => l.id === 'ab')!.trajectory!;
+    expect(curve.control_points.map((c) => [c.x, c.y])).toEqual([
+      [0, 0],
+      [3, 0],
+      [6, 0],
+      [9, 0],
+    ]);
+    const facts = curveFactsOf(curve);
+    expect(facts.ok && facts.minRadius === null && near(facts.length, 9)).toBe(true);
+    const twin = after.links.find((l) => l.id === 'ba')!.trajectory!;
+    expect(twin.control_points.map((c) => [c.x, c.y])).toEqual([
+      [9, 0],
+      [6, 0],
+      [3, 0],
+      [0, 0],
+    ]);
+    expect(revertCommand(after, result.command)).toEqual(doc);
   });
 });

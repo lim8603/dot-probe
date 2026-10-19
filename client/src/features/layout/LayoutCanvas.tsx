@@ -57,7 +57,8 @@ import type {
 } from './overlayTypes';
 import { type EditorSelection, type SelectionKind, selectionHas } from './editorSelection';
 import { portEnabled } from './overlayTypes';
-import { curvePoints } from './linkCurves';
+import { curveFactsOf, curvePoints } from './linkCurves';
+import type { OverlayTrajectory } from './overlayTypes';
 import { linkDrawing } from './linkGeometry';
 import { fs } from '../../theme/tokens';
 
@@ -303,6 +304,8 @@ export interface LayoutCanvasProps {
   onSelect?: (selection: EditorSelection | null, options: { additive: boolean }) => void;
   onDrawZone?: (polygon: Vertex[]) => void;
   onReshapeZone?: (id: string, polygon: Vertex[]) => void;
+  /** A control point of the selected curved link was dragged: the link's curve with it moved. */
+  onReshapeCurve?: (linkId: string, trajectory: OverlayTrajectory) => void;
   onPlace?: (kind: PlaceKind, pose: OverlayPose) => void;
   onMove?: (kind: PlaceKind, id: string, pose: OverlayPose) => void;
   onLink?: (from: string, to: string) => void;
@@ -537,6 +540,9 @@ function payloadBadgeSrc(
   return src;
 }
 
+/** `featureKind` of a curve control point handle: not a selectable item. */
+const CURVE_HANDLE = 'curve-handle';
+
 export default function LayoutCanvas({
   doc,
   selection,
@@ -565,6 +571,7 @@ export default function LayoutCanvas({
   onSelect,
   onDrawZone,
   onReshapeZone,
+  onReshapeCurve,
   onPlace,
   onMove,
   onLink,
@@ -592,6 +599,10 @@ export default function LayoutCanvas({
     robots: VectorSource;
     route: VectorSource;
     handles: VectorSource;
+    /** The selected curved link's control polygon; apart from the handles so `Modify` drags only points. */
+    curvePolygon: VectorSource;
+    /** The selected curved link's inner control points, dragged to bend it. */
+    curveHandles: VectorSource;
     measure: VectorSource;
   } | null>(null);
   const layersRef = useRef<Record<OverlayLayerKey, VectorLayer<VectorSource>> | null>(null);
@@ -599,6 +610,9 @@ export default function LayoutCanvas({
   const placeholderLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
   const robotLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
   const handlesLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  /** Records the dragged curve on release; set where the handles are made. */
+  const curveReleaseRef = useRef<(() => void) | null>(null);
+  const curveLayersRef = useRef<{ polygon: VectorLayer<VectorSource>; handles: VectorLayer<VectorSource> } | null>(null);
   const overviewTileLayerRef = useRef<TileLayer<TileImage> | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const popupOverlayRef = useRef<Overlay | null>(null);
@@ -635,7 +649,7 @@ export default function LayoutCanvas({
   const minimapLabelsRef = useRef(minimapLabels);
   // Set while the map is built; relabels the minimap button when the locale changes.
   const syncMinimapButtonRef = useRef<(() => void) | null>(null);
-  const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onPlace, onMove, onLink, onAddPort, onMeasure, onPointerMove, onResolutionChange, onViewReady });
+  const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onReshapeCurve, onPlace, onMove, onLink, onAddPort, onMeasure, onPointerMove, onResolutionChange, onViewReady });
   useEffect(() => {
     docRef.current = doc;
     selectedRef.current = selection;
@@ -648,6 +662,7 @@ export default function LayoutCanvas({
       onPickPoint,
       onDrawZone,
       onReshapeZone,
+      onReshapeCurve,
       onPlace,
       onMove,
       onLink,
@@ -669,6 +684,7 @@ export default function LayoutCanvas({
     onPickPoint,
     onDrawZone,
     onReshapeZone,
+    onReshapeCurve,
     onPlace,
     onMove,
     onLink,
@@ -694,6 +710,8 @@ export default function LayoutCanvas({
       robots: new VectorSource(),
       route: new VectorSource(),
       handles: new VectorSource(),
+      curvePolygon: new VectorSource(),
+      curveHandles: new VectorSource(),
       measure: new VectorSource(),
     };
     sourcesRef.current = sources;
@@ -761,6 +779,11 @@ export default function LayoutCanvas({
 
     const handlesLayer = new VectorLayer({ source: sources.handles });
     handlesLayerRef.current = handlesLayer;
+    const curveLayers = {
+      polygon: new VectorLayer({ source: sources.curvePolygon }),
+      handles: new VectorLayer({ source: sources.curveHandles }),
+    };
+    curveLayersRef.current = curveLayers;
     const map = new OlMap({
       target: container,
       controls: [minimap],
@@ -775,6 +798,8 @@ export default function LayoutCanvas({
         routeLayer,
         robotLayer,
         handlesLayer,
+        curveLayers.polygon,
+        curveLayers.handles,
         new VectorLayer({ source: sources.measure }),
       ],
       view: new View({
@@ -940,6 +965,13 @@ export default function LayoutCanvas({
         handlersRef.current.onSelectRobot?.(robotHit);
         return;
       }
+      const onHandle = map.forEachFeatureAtPixel(
+        event.pixel,
+        (feature) => (feature.get('featureKind') === CURVE_HANDLE ? true : undefined),
+        { hitTolerance: 5 },
+      );
+      // A click on a curve's control point (often off the curve) keeps the link selected.
+      if (onHandle) return;
       const hit = map.forEachFeatureAtPixel(
         event.pixel,
         (feature) => {
@@ -1895,6 +1927,88 @@ export default function LayoutCanvas({
     );
   }, [doc.zones, selection, renderKey, extent, theme.palette.background.paper, theme.palette.primary.main]);
 
+  // Control points of the selected curved link (ADR-096 D2: a free curve is bent by its control
+  // points). The end points sit on the nodes and move with them, so only the inner ones get a handle.
+  // While one is dragged the link is redrawn through the kernel and the handle reads the curve's
+  // length and tightest radius, or why the kernel refuses it; the release records one edit.
+  useEffect(() => {
+    const sources = sourcesRef.current;
+    const layers = curveLayersRef.current;
+    if (!sources || !layers) return undefined;
+    sources.curvePolygon.clear();
+    sources.curveHandles.clear();
+    const link =
+      selection?.kind === 'link' && !selection.ids ? doc.links.find((l) => l.id === selection.id) : undefined;
+    const trajectory = link?.trajectory;
+    if (!link || !trajectory) return undefined;
+    const points = trajectory.control_points.map((c): [number, number] => [c.x, c.y]);
+    const polygon = new Feature(new LineString(points));
+    sources.curvePolygon.addFeature(polygon);
+    const handles = points.slice(1, -1).map((point, i) => {
+      const handle = new Feature(new Point(point));
+      handle.set('featureKind', CURVE_HANDLE);
+      handle.set('controlIndex', i + 1);
+      return handle;
+    });
+    sources.curveHandles.addFeatures(handles);
+
+    const muted = theme.palette.text.secondary;
+    layers.polygon.setStyle(new Style({ stroke: new Stroke({ color: muted, width: 1, lineDash: [4, 4] }) }));
+    const handleImage = new CircleStyle({
+      radius: 5,
+      fill: new Fill({ color: theme.palette.background.paper }),
+      stroke: new Stroke({ color: theme.palette.primary.main, width: 1.5 }),
+    });
+    layers.handles.setStyle((feature) => {
+      const facts = feature.get('facts') as string | undefined;
+      return new Style({
+        image: handleImage,
+        text: facts
+          ? new Text({
+              text: facts,
+              font: SMALL_LABEL_FONT,
+              offsetY: -16,
+              fill: new Fill({ color: theme.palette.text.primary }),
+              backgroundFill: new Fill({ color: alpha(theme.palette.background.paper, 0.9) }),
+              padding: [2, 4, 2, 4],
+            })
+          : undefined,
+      });
+    });
+
+    const reshaped = (): OverlayTrajectory => ({
+      ...trajectory,
+      control_points: trajectory.control_points.map((c, i) => {
+        const handle = handles[i - 1];
+        if (!handle) return c;
+        const [x, y] = (handle.getGeometry() as Point).getCoordinates();
+        return { ...c, x, y };
+      }),
+    });
+    const onDrag = (event: { feature?: Feature }) => {
+      const moved = event.feature;
+      if (!moved || moved.get('featureKind') !== CURVE_HANDLE) return;
+      const next = reshaped();
+      polygon.setGeometry(new LineString(next.control_points.map((c) => [c.x, c.y])));
+      const drawn = curvePoints(next);
+      if (drawn) sources.links.getFeatureById(link.id)?.setGeometry(new LineString(drawn));
+      const facts = curveFactsOf(next);
+      const label = facts.ok
+        ? `${facts.length.toFixed(2)} m · R ${facts.minRadius === null ? '∞' : `${facts.minRadius.toFixed(2)} m`}`
+        : `✕ ${facts.reason}`;
+      // Set silently and repaint through the layer: a change on the feature itself fires
+      // `changefeature` again, and this handler with it, without end.
+      moved.set('facts', label, true);
+      layers.handles.changed();
+    };
+    sources.curveHandles.on('changefeature', onDrag);
+    curveReleaseRef.current = () => handlersRef.current.onReshapeCurve?.(link.id, reshaped());
+    return () => {
+      sources.curveHandles.un('changefeature', onDrag);
+      curveReleaseRef.current = null;
+    };
+  }, [doc.links, doc.nodes, selection, extent, theme]);
+
   // Leaving a tool clears the pending link and the measurement.
   useEffect(() => {
     if (tool !== 'link') setPendingLink(null);
@@ -1967,6 +2081,13 @@ export default function LayoutCanvas({
           });
         });
         interactions.push(modifyZones);
+
+        // Curve control points, like zone vertices, are shape edits of a selected item, so move lock
+        // (which guards placed items against a stray drag) leaves them free. A release records the
+        // reshaped curve, wired where the handles are made.
+        const curveModify = new Modify({ source: sources.curveHandles });
+        curveModify.on('modifyend', () => curveReleaseRef.current?.());
+        interactions.push(curveModify);
 
         // Point moves for nodes and equipment keep theta and change only the position (ports are placed
         // by their contact node, so they are not here). With move lock on, nothing is attached.
