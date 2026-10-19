@@ -435,13 +435,20 @@ catalog! {
     /// A protective-stop device (a safety scanner, or the safety controller in front
     /// of several) reports its own self test failed: the robot cannot trust it to
     /// stop it. A later pass does not clear it, nor does a reset; a restart reads the
-    /// device again. A device that reports no result raises nothing. See ADR-090.
+    /// device again. One that reports no result in its time raises
+    /// `SAFETY_SELF_TEST_NO_RESULT` instead. See ADR-090.
     SAFETY_SELF_TEST_FAILED = Critical, SafetySensor;
     /// The check after a charge could not see the charge contactor open: its
     /// auxiliary contact said nothing within the check's time, or the contactor bank
     /// fell silent. Nothing is known to be wrong, and work goes on. It clears once a later check sees the contactor
     /// open. See ADR-090.
     CONTACTOR_OPEN_UNCONFIRMED = Warning, Power;
+    /// A protective-stop device that tests itself answers but reported no result
+    /// within its self-test time after its first answer: the robot cannot tell the
+    /// device will stop it. Its communication works, so the wiring is not to blame. A
+    /// late pass does not clear it, nor does a reset; a restart runs the start-up
+    /// check again. See ADR-090.
+    SAFETY_SELF_TEST_NO_RESULT = Critical, SafetySensor;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

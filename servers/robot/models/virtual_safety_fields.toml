@@ -36,13 +36,16 @@ type = "stub"
 type = "stub"
 
 # The protective-stop device: E-Stop, fields and field sets. Its fields stay clear. It
-# reports its self test passed; self_test_fails = true makes it report it failed, and the
-# start faults on it.
+# reports its self test passed; self_test_fails = true makes it report it failed, and
+# self_test_silent = true makes it report no result: the start faults on either, the
+# second once self_test_s (1 to 600, 60 unless set) has passed since its first answer.
 [[devices]]
 id = "scanner_front"
 type = "virtual_safety_scanner"
 # speed_monitoring = true    # for speed_guard = "safety_controller"
 # self_test_fails = false
+# self_test_silent = false
+# self_test_s = 60
 
 # The operating switch: automatic | manual | maintenance.
 [[devices]]

@@ -81,7 +81,7 @@ pub use position_feedback::{
 };
 pub use power_state::{PowerStateCapability, PowerStatePort, StubPowerState, StubPowerStateNone};
 pub use protective_stop::{
-    ProtectiveStopCapability, ProtectiveStopPort, SafetyZone, StubProtectiveStop,
-    StubProtectiveStopNone,
+    DEFAULT_SELF_TEST_DEADLINE, ProtectiveStopCapability, ProtectiveStopPort, SafetyZone,
+    StubProtectiveStop, StubProtectiveStopNone,
 };
 pub use system_panel::{StubSystemPanel, SystemPanelPort};

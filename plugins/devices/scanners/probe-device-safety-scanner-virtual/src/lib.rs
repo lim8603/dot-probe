@@ -8,7 +8,8 @@
 //! selection and speed limits end to end. See ADR-079.
 //!
 //! It tests itself as it connects and reports the result, passed unless built with
-//! [`VirtualSafetyScanner::failing_self_test`], so a virtual robot goes through the
+//! [`VirtualSafetyScanner::failing_self_test`] or, never reporting one,
+//! [`VirtualSafetyScanner::silent_self_test`], so a virtual robot goes through the
 //! start-up check a real one does. See ADR-090.
 
 use probe_device::protective_stop::{
@@ -58,6 +59,14 @@ impl VirtualSafetyScanner {
     #[must_use]
     pub fn failing_self_test(mut self) -> Self {
         self.finds = SelfTest::Failed;
+        self
+    }
+
+    /// A scanner that answers but never reports its self test's result, as a device
+    /// whose test hangs does.
+    #[must_use]
+    pub fn silent_self_test(mut self) -> Self {
+        self.finds = SelfTest::NotReported;
         self
     }
 }
@@ -212,6 +221,9 @@ mod tests {
         );
         assert_eq!(s.self_test(), SelfTest::NotReported);
         assert_eq!(connected_scanner().self_test(), SelfTest::Passed);
+        let mut silent = VirtualSafetyScanner::new("scan-v", false).silent_self_test();
+        silent.connect(Duration::from_millis(1)).unwrap();
+        assert_eq!(silent.self_test(), SelfTest::NotReported, "never a result");
         let mut failing = VirtualSafetyScanner::new("scan-v", false).failing_self_test();
         failing.connect(Duration::from_millis(1)).unwrap();
         assert_eq!(failing.self_test(), SelfTest::Failed);

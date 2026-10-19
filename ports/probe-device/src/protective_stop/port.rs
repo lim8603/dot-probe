@@ -16,8 +16,15 @@
 //! `ProximitySensorHardware`) that add diagnostic detail (raw distances,
 //! dual-circuit status) for maintenance UIs; they are not defined yet.
 
+use std::time::Duration;
+
 use super::types::{ProtectiveStopCapability, SafetyZone, SelfTest};
 use crate::device_info::DeviceInfo;
+
+/// How long a protective-stop device that tests itself may take to report the
+/// result after its first answer, when its driver declares nothing else. Start-up
+/// waits for the result; past it the robot faults until restarted. See ADR-090.
+pub const DEFAULT_SELF_TEST_DEADLINE: Duration = Duration::from_mins(1);
 
 /// Layer 1 behavioral port for protective stop sources.
 ///
@@ -106,5 +113,13 @@ pub trait ProtectiveStopPort: DeviceInfo {
     /// [`SelfTest::NotReported`].
     fn self_test(&self) -> SelfTest {
         SelfTest::NotReported
+    }
+
+    /// How long a device with [`SELF_TEST`](ProtectiveStopCapability::SELF_TEST) may
+    /// take to report its self test's result, from its first answer: until then its
+    /// [`SelfTest::NotReported`] means not yet, not never. A driver declares its
+    /// device's own time; the model can set another.
+    fn self_test_deadline(&self) -> Duration {
+        DEFAULT_SELF_TEST_DEADLINE
     }
 }

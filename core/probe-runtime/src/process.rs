@@ -154,6 +154,9 @@ pub const DEVICE_STALE_MS: u32 = 1_000;
 pub struct DeviceBoot {
     pub first_answer: Option<std::time::Duration>,
     pub rail: PowerRail,
+    /// How long a protective-stop device that tests itself may take to report the
+    /// result after its first answer, when the model sets one over its driver's.
+    pub self_test: Option<std::time::Duration>,
 }
 
 /// A running robot process — owns all threads and the async bridge.
@@ -522,7 +525,12 @@ impl RobotProcess {
     where
         D: Connectable + ProtectiveStopPort + Send + 'static,
     {
-        let publish = self.scanner_publisher(driver.capabilities())?;
+        let deadline = self
+            .device_boot
+            .get(&config.device_id)
+            .and_then(|boot| boot.self_test)
+            .unwrap_or_else(|| driver.self_test_deadline());
+        let publish = self.scanner_publisher(driver.capabilities(), deadline)?;
         self.attach_device(driver, config, publish, codes::SAFETY_SCANNER_COMM_LOSS)
     }
 
@@ -541,7 +549,7 @@ impl RobotProcess {
     where
         S: BusSlave + ProtectiveStopPort + Send + 'static,
     {
-        let publish = self.scanner_publisher(slave.capabilities())?;
+        let publish = self.scanner_publisher(slave.capabilities(), slave.self_test_deadline())?;
         Ok(SlaveBinding::new(
             index,
             codes::SAFETY_SCANNER_COMM_LOSS,
@@ -553,6 +561,7 @@ impl RobotProcess {
     fn scanner_publisher<D: ProtectiveStopPort>(
         &mut self,
         capabilities: ProtectiveStopCapability,
+        self_test_deadline: std::time::Duration,
     ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
         if self.field_speed_guard == Some(probe_robot::SpeedGuard::SafetyController)
             && !capabilities.contains(ProtectiveStopCapability::SPEED_MONITORING)
@@ -572,11 +581,14 @@ impl RobotProcess {
         let mut feed = self.field_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("a protective-stop device is already attached".into())
         })?;
+        let answered = FirstReport::default();
         if capabilities.contains(ProtectiveStopCapability::SELF_TEST) {
-            inputs.fit_self_test();
+            let limit_ms = u64::try_from(self_test_deadline.as_millis()).unwrap_or(u64::MAX);
+            inputs.fit_self_test(limit_ms, answered.clone());
         }
         Ok(move |scanner: &mut D| {
             feed.publish(probe_robot::ProtectiveFieldStatus::read(scanner));
+            answered.mark();
             if let Some(set) = inputs.requested_field_set() {
                 scanner.select_field_set(set);
             }
@@ -2371,6 +2383,7 @@ mod tests {
             DeviceBoot {
                 first_answer: Some(std::time::Duration::from_millis(600)),
                 rail: PowerRail::Control,
+                self_test: None,
             },
         );
         process.attach_bms(bms, bms_task()).unwrap();
@@ -2413,6 +2426,7 @@ mod tests {
             DeviceBoot {
                 first_answer: Some(std::time::Duration::from_millis(600)),
                 rail: PowerRail::Control,
+                self_test: None,
             },
         );
         process.attach_bms(bms, bms_task()).unwrap();
