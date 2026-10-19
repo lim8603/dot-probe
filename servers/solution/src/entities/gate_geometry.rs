@@ -139,10 +139,10 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
 
 /// A link drawn through a wall is a route nobody can drive. See ADR-020.
 ///
-/// A wall the link merely touches at a node is not crossed: the test is a proper
-/// crossing of a wall and a piece of the link, a curve along its polyline. Unknown walls (background unreadable) record
-/// `skipped`; a background with no structure layer has no walls to cross and
-/// passes.
+/// A wall the link merely touches at a node is not crossed; the link, a curve
+/// along its polyline, crosses it as [`polyline_crosses`] tells. Unknown walls
+/// (background unreadable) record `skipped`; a background with no structure
+/// layer has no walls to cross and passes.
 fn links_avoid_walls(segments: &[Seg<'_>], walls: Option<&[[[f64; 2]; 2]]>) -> CheckResult {
     let Some(walls) = walls else {
         return CheckResult::skipped(
@@ -155,7 +155,7 @@ fn links_avoid_walls(segments: &[Seg<'_>], walls: Option<&[[[f64; 2]; 2]]>) -> C
         .filter_map(|s| {
             let hits = walls
                 .iter()
-                .filter(|[w1, w2]| s.pieces().any(|(p, q)| crosses(p, q, *w1, *w2)))
+                .filter(|[w1, w2]| polyline_crosses(&s.points, *w1, *w2))
                 .count();
             (hits > 0).then(|| format!("{} (벽 {hits}곳)", s.link.id))
         })
@@ -172,6 +172,43 @@ fn links_avoid_walls(segments: &[Seg<'_>], walls: Option<&[[[f64; 2]; 2]]>) -> C
             ),
         )
     }
+}
+
+/// Whether a link's polyline crosses the wall `c`–`d`.
+///
+/// A piece may cross it properly. Or the line may meet the wall at inner
+/// vertices, one or a run of them: there each piece only touches the wall, the
+/// one before ending on it and the one after starting from it, and neither
+/// piece crosses. The line crosses there when it leaves on the other side from
+/// the one it came from, and meets the wall between its ends. Only the link's
+/// own ends, its nodes, may touch a wall uncrossed.
+fn polyline_crosses(points: &[[f64; 2]], c: [f64; 2], d: [f64; 2]) -> bool {
+    if points.windows(2).any(|w| crosses(w[0], w[1], c, d)) {
+        return true;
+    }
+    let wall = sub(d, c);
+    let side = |p: [f64; 2]| cross(wall, sub(p, c));
+    let between = |p: [f64; 2]| {
+        let along = dot(sub(p, c), wall);
+        along > 0.0 && along < dot(wall, wall)
+    };
+    let last = points.len().saturating_sub(1);
+    let mut k = 1;
+    while k < last {
+        if side(points[k]) != 0.0 {
+            k += 1;
+            continue;
+        }
+        let run = k;
+        while k < last && side(points[k]) == 0.0 {
+            k += 1;
+        }
+        let (before, after) = (side(points[run - 1]), side(points[k]));
+        if before * after < 0.0 && points[run..k].iter().any(|&p| between(p)) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Proper crossing of `ab` and `cd`: each segment's endpoints lie strictly on
@@ -1195,5 +1232,46 @@ mod tests {
         assert!(d.contains("ab (벽 1곳)"), "{d}");
         assert!(!d.contains("bc"), "{d}");
         assert!(!d.contains("cd"), "{d}");
+    }
+
+    /// A wall through one of a curve's inner polyline vertices is crossed as
+    /// the straight link of the same shape crosses it; a wall touching only the
+    /// link's node, or ending on an inner vertex, is not.
+    #[test]
+    fn a_wall_through_an_inner_vertex_of_a_curve_is_crossed() {
+        let robots = [robot("small", 0.5, 0.5, Some("differential"), None)];
+        let status = |curved: bool, walls: &[[[f64; 2]; 2]]| {
+            let mut overlay = json!({
+                "nodes": [node("a", 0.0, 0.0), node("b", 10.0, 0.0)],
+                "links": [link("ab", "a", "b")],
+            });
+            if curved {
+                // Its polyline's vertices are x = 0, 2.5, 5, 7.5 and 10.
+                overlay["links"][0]["trajectory"] =
+                    serde_json::to_value(probe_world::nurbs::Nurbs::line([0.0, 0.0], [10.0, 0.0]))
+                        .expect("a curve");
+            }
+            find(&run(&overlay, &robots, Some(walls)), cat::LINKS_AVOID_WALLS).status
+        };
+        for curved in [false, true] {
+            let through = [[[5.0, -1.0], [5.0, 1.0]]];
+            assert_eq!(
+                status(curved, &through),
+                CheckStatus::Failed,
+                "curved {curved}"
+            );
+            let at_node = [[[0.0, -1.0], [0.0, 1.0]]];
+            assert_eq!(
+                status(curved, &at_node),
+                CheckStatus::Passed,
+                "curved {curved}"
+            );
+            let ending_on_it = [[[5.0, 0.0], [5.0, 1.0]]];
+            assert_eq!(
+                status(curved, &ending_on_it),
+                CheckStatus::Passed,
+                "curved {curved}"
+            );
+        }
     }
 }

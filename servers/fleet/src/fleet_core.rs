@@ -14,6 +14,7 @@
 //! - [`FleetRuntime`](crate::runtime::FleetRuntime) — asynchronous, one tokio
 //!   actor per robot feeding the core over channels.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use probe_alarm::{
@@ -39,8 +40,8 @@ use probe_orchestration::{
     ZoneRequest,
 };
 use probe_world::{
-    BundleRef, Equipment, LayoutBundle, PathResult, PinnedProtocol, Port, ProtocolExecutor,
-    RouteGraph, RouteNode, WorldError, Zone, ZoneTaxonomy, node_constraint,
+    BundleRef, Equipment, LayoutBundle, LinkShape, PathResult, PinnedProtocol, Port,
+    ProtocolExecutor, RouteGraph, RouteNode, WorldError, Zone, ZoneTaxonomy, node_constraint,
 };
 
 use crate::overrides::{OverrideKind, Overrides};
@@ -777,13 +778,16 @@ impl WorldContext {
     /// only where zone edges meet at the point it crosses, so it enters them
     /// together.
     ///
-    /// The way is walked as the robot drives it, from where it stands to the node
-    /// it drives to next and on from node to node, each link along its shape (a
+    /// The way is walked as the robot drives it: from where it stands along the
+    /// rest of the link it is on, then link after link, each along its shape (a
     /// curve where it is one, ADR-096 D6), and a zone counts where that line
-    /// first meets it. A zone a link runs through stands in the
-    /// way though neither end of the link is in it. Every zone the robot already
-    /// stands in is left out: one of them is not ahead, and asking for it would
-    /// hide the zone that is.
+    /// first meets it. The link it is on is the one whose line passes nearest
+    /// it, not the one leaving its nearest node: a curve can bend back behind
+    /// the heading it leaves its node with, and its robot then stands nearer
+    /// that node and behind it while far along the link. A zone a link runs
+    /// through stands in the way though neither end of the link is in it.
+    /// Every zone the robot already stands in is left out: one of them is not
+    /// ahead, and asking for it would hide the zone that is.
     fn next_hop_zones(&self, route: &[String], x: f64, y: f64, current: &[&str]) -> Vec<String> {
         let nodes: Vec<&RouteNode> = route
             .iter()
@@ -791,39 +795,45 @@ impl WorldContext {
             .collect();
         let point = |n: &RouteNode| [n.position.x, n.position.y];
         let here = [x, y];
+        // A pair of route nodes the graph holds no link for is driven straight.
         let leg = |i: usize| {
             let (from, to) = (nodes.get(i)?, nodes.get(i + 1)?);
-            self.graph.shape(&from.id, &to.id)
+            Some(self.graph.shape(&from.id, &to.id).map_or_else(
+                || {
+                    Cow::Owned(LinkShape {
+                        points: vec![point(from), point(to)],
+                        length: distance(&point(from), &point(to)),
+                    })
+                },
+                Cow::Borrowed,
+            ))
         };
-        let nearest = nodes
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| {
-                distance(&point(a), &here).total_cmp(&distance(&point(b), &here))
-            })
-            .map_or(0, |(i, _)| i);
-        // Past the nearest node toward the one after it, the robot drives to that
-        // one; short of it, to the nearest. The way leaves the node along the
-        // link's first piece.
-        let next = match leg(nearest) {
-            Some(shape) if heads_past(shape.points[0], shape.points[1], here) => nearest + 1,
-            _ => nearest,
-        };
-        let Some(target) = nodes.get(next) else {
-            return Vec::new();
-        };
+        let legs = nodes.len().saturating_sub(1);
+        // Where two lines pass as near, the earlier: a robot on a node ends one
+        // link and starts the next.
+        let on = (0..legs)
+            .filter_map(|i| Some((i, leg(i)?.distance_to(x, y))))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i);
 
-        // From here along what is left of the link the robot is on, else
-        // straight to the node it drives to; then link after link.
         let mut way = vec![here];
-        match next.checked_sub(1).and_then(leg) {
-            Some(shape) => way.extend(shape.ahead_of(x, y).into_iter().skip(1)),
-            None => way.push(point(target)),
-        }
-        for i in next..nodes.len().saturating_sub(1) {
-            match leg(i) {
-                Some(shape) => way.extend(shape.points.iter().skip(1)),
-                None => way.push(point(nodes[i + 1])),
+        let next = match on.and_then(|i| Some((i, leg(i)?))) {
+            Some((i, shape)) => {
+                way.extend(shape.ahead_of(x, y).into_iter().skip(1));
+                i + 1
+            }
+            // A route of one node: the robot drives to it.
+            None => match nodes.first() {
+                Some(node) => {
+                    way.push(point(node));
+                    0
+                }
+                None => return Vec::new(),
+            },
+        };
+        for i in next..legs {
+            if let Some(shape) = leg(i) {
+                way.extend(shape.points.iter().skip(1));
             }
         }
 
@@ -850,14 +860,6 @@ const SAME_ENTRY_M: f64 = 1e-6;
 
 fn distance(a: &[f64; 2], b: &[f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
-}
-
-/// Whether `here` lies beyond `from` on the way to `to`: its projection on the
-/// segment falls after `from`.
-fn heads_past(from: [f64; 2], to: [f64; 2], here: [f64; 2]) -> bool {
-    let d = [to[0] - from[0], to[1] - from[1]];
-    let h = [here[0] - from[0], here[1] - from[1]];
-    h[0].mul_add(d[0], h[1] * d[1]) > 0.0
 }
 
 /// One zone's live occupancy and reservation, as [`FleetCore::zone_states`]
@@ -11204,6 +11206,58 @@ mod tests {
         let world = core.world.as_ref().expect("a world");
         let route = ["A".to_owned(), "B".to_owned()];
         assert_eq!(world.next_hop_zones(&route, 2.0, -3.0, &[]), ["BELOW"]);
+    }
+
+    /// A curve that bends back behind the heading it leaves its node with keeps
+    /// its robot nearer that node and behind it while far along the link: the
+    /// zone ahead is still the one ahead on the curve, not one already passed.
+    #[test]
+    fn the_zone_ahead_holds_where_a_curve_bends_back_behind_its_start() {
+        // x = 9u − 48u² + 39u³, y = 9u² + u³: y rises throughout.
+        let curve = probe_world::nurbs::Nurbs {
+            degree: 3,
+            knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            control_points: [[0.0, 0.0], [3.0, 0.0], [-10.0, 3.0], [0.0, 10.0]]
+                .iter()
+                .map(|&[x, y]| probe_world::nurbs::ControlPoint::new(x, y))
+                .collect(),
+        };
+        assert_eq!(curve.validate(), Ok(()));
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("A", 0.0, 0.0), node("B", 0.0, 10.0)],
+            &[RouteLink {
+                trajectory: Some(curve.clone()),
+                ..link("AB", "A", "B")
+            }],
+        );
+        let rectangle = |id: &str, x0: f64, x1: f64, y0: f64, y1: f64| Zone {
+            polygon: Polygon::new(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]),
+            ..square_zone(id, x0, x1)
+        };
+        let core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(
+            graph,
+            vec![
+                rectangle("BEHIND", 0.2, 0.6, 0.02, 0.3),
+                rectangle("AHEAD", -4.1, -3.4, 4.3, 4.9),
+            ],
+        );
+        let world = core.world.as_ref().expect("a world");
+        let route = ["A".to_owned(), "B".to_owned()];
+        // From the middle of the link to just short of the zone ahead, the robot
+        // stands nearer A than B and behind the link's first piece.
+        for step in 0..=15 {
+            let at = curve.point(0.01_f64.mul_add(f64::from(step), 0.5));
+            assert_eq!(
+                world.next_hop_zones(&route, at[0], at[1], &[]),
+                ["AHEAD"],
+                "at {at:?}"
+            );
+        }
     }
 
     #[test]
