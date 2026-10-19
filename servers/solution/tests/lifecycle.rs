@@ -1844,6 +1844,99 @@ async fn promote_refuses_a_driving_model_without_deviation_limits() {
     teardown_seed(&fx.pool, &hash).await;
 }
 
+/// A curved link tighter than the assigned model's curve radius floor blocks
+/// the promotion and names the model; a model left at the 50 mm default passes
+/// the same gentle curve. The floor is read from the model row.
+#[tokio::test]
+async fn promote_refuses_a_curve_tighter_than_the_models_floor() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let hash = seed_world_pack(&fx.pool).await;
+    let roster = common::seed_roster(&fx.pool).await;
+    let model_id = Uuid::parse_str(roster[0]["model_id"].as_str().unwrap()).unwrap();
+    let (model_name, floor): (String, i32) =
+        sqlx::query_as("SELECT name, curve_radius_floor_mm FROM robot_models WHERE id = $1")
+            .bind(model_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        floor, 50,
+        "a model has the default floor unless one is entered"
+    );
+
+    // A shallow arc both ways between two nodes 10 m apart: its radius is tens
+    // of metres.
+    let arc = probe_world::nurbs::Nurbs::arc([0.0, 0.0], 0.1, [10.0, 0.0]).expect("an arc");
+    let radius = arc.min_radius();
+    assert!(radius > 20.0 && radius < 100.0, "{radius}");
+    let mut overlay = common::promotable_overlay();
+    overlay["nodes"] = json!([
+        { "id": "N1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 } },
+        { "id": "N2", "position": { "x": 10.0, "y": 0.0, "theta": 0.0 } },
+    ]);
+    overlay["links"] = json!([
+        { "id": "L12", "from": "N1", "to": "N2", "trajectory": arc },
+        { "id": "L21", "from": "N2", "to": "N1", "trajectory": arc.reversed() },
+    ]);
+
+    let id = create_solution_on(&fx, &hash, "curve-floor").await;
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}"),
+        Some(json!({ "name": "curve-floor", "robot_assignments": roster })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/overlay"),
+        Some(json!({ "data": overlay })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    common::ensure_live_fleet(&fx.pool, &id).await;
+    let promote_path = format!("/api/v1/solutions/{id}/promote");
+    let promote = || send(&fx.app, "POST", &promote_path, Some(json!({})));
+
+    // A floor of 100 m is above the arc's radius.
+    sqlx::query("UPDATE robot_models SET curve_radius_floor_mm = 100000 WHERE id = $1")
+        .bind(model_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (_, refused) = promote().await;
+    assert_eq!(refused["promoted"], false, "{refused}");
+    let verdict = check(&refused["gate"], "curves_above_radius_floor");
+    assert_eq!(verdict["status"], "failed", "{verdict}");
+    assert_eq!(verdict["severity"], "blocking");
+    let detail = verdict["detail"].as_str().unwrap();
+    assert!(detail.contains(&format!("「{model_name}」")), "{verdict}");
+    assert!(
+        detail.contains("L12") && detail.contains("L21"),
+        "{verdict}"
+    );
+
+    sqlx::query("UPDATE robot_models SET curve_radius_floor_mm = 50 WHERE id = $1")
+        .bind(model_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (_, promoted) = promote().await;
+    assert_eq!(promoted["promoted"], true, "{promoted}");
+    assert_eq!(
+        check(&promoted["gate"], "curves_above_radius_floor")["status"],
+        "passed"
+    );
+
+    sql_cleanup(&fx.pool, &[&id]).await;
+    teardown_seed(&fx.pool, &hash).await;
+}
+
 /// Waiving a route defect still yields a world pack: assembly does not wait on
 /// the route check, so the live solution has something to run.
 #[tokio::test]

@@ -508,6 +508,8 @@
       "batteryCycleValue": "运行 {{runtime}} 分 · 充电 {{charge}} 分",
       "deviation": "行驶偏离阈值",
       "deviationValue": "离线 {{distance}} mm · 航向 {{heading}}°",
+      "curveFloor": "曲线最小半径",
+      "curveFloorValue": "{{mm}} mm",
       "drive": "驱动方式",
       "slots": "载货位",
       "noSlots": "无载货位 — 该型号不承载物料",
@@ -544,6 +546,7 @@
       "chargeTimeMin": "充电时间 (分)",
       "pathDeviationMm": "路径偏离距离 (mm)",
       "headingDeviationDeg": "航向误差 (°)",
+      "curveRadiusFloorMm": "曲线最小半径 (mm)",
       "slots": "载货位"
     },
     "validation": {
@@ -1245,6 +1248,7 @@
       "parallel_links_spaced": "平行链路间距",
       "two_way_link_wide": "双向链路宽度",
       "turning_radius_fits": "转弯半径",
+      "curves_above_radius_floor": "曲线最小半径",
       "links_avoid_walls": "无穿墙链路",
       "rf_port_has_protocol": "RF 端口协议",
       "signal_less_port_evidence": "无信号移载的依据",
@@ -1321,6 +1325,9 @@
       },
       "turning_radius_fits": {
         "pass": "所有转弯分配的机器人都能通过"
+      },
+      "curves_above_radius_floor": {
+        "pass": "所有曲线都比分配机器人型号的曲线最小半径平缓"
       },
       "links_avoid_walls": {
         "pass": "没有链路穿过墙体"

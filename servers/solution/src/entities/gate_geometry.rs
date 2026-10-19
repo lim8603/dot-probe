@@ -25,6 +25,9 @@ pub(crate) struct RobotEnvelope {
     pub drive: Option<String>,
     /// Minimum turning radius — meaningful for `steering` drives only.
     pub turning_radius_m: Option<f64>,
+    /// Tightest radius a curved link may bend to for this model, whatever its
+    /// drive; always set.
+    pub curve_radius_floor_m: f64,
     /// `robot_kind`: a forklift carries in front, everything else on board.
     pub kind: String,
     /// `payload_slots` grid: cells across (`cols`) and along (`rows`) the body.
@@ -133,8 +136,42 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
         parallel_links_spaced(&segments, inputs.robots),
         two_way_link_wide(&segments, inputs.robots, inputs.walls),
         turning_radius_fits(&segments, inputs.robots),
+        curves_above_radius_floor(&segments, inputs.robots),
         links_avoid_walls(&segments, inputs.walls),
     ]
+}
+
+/// A curved link that bends tighter than an assigned model can follow anywhere
+/// along it cannot be driven by that model: a hairpin where the curve nearly
+/// stops and turns. See ADR-096.
+///
+/// The floor is the largest among the assigned models, whatever they drive: a
+/// robot turning in place follows a sharp corner at a node, not a curve that
+/// turns within millimetres. Every model has one, so the check always runs.
+/// The tightest radius is the kernel's true one, not a sampled one. A dock's
+/// links are drawn straight and judged by `dock_shape`.
+fn curves_above_radius_floor(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
+    let Some((floor, model)) = robots
+        .iter()
+        .map(|r| (r.curve_radius_floor_m, r.name.as_str()))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+    else {
+        return CheckResult::passed(cat::CURVES_ABOVE_RADIUS_FLOOR);
+    };
+    let mut tight = curves_tighter_than(segments, floor);
+    if tight.is_empty() {
+        return CheckResult::passed(cat::CURVES_ABOVE_RADIUS_FLOOR);
+    }
+    tight.sort();
+    CheckResult::failed(
+        cat::CURVES_ABOVE_RADIUS_FLOOR,
+        format!(
+            "「{model}」 곡선 하한 반경 {:.0} mm 보다 급하게 굽는 곡선 {}곳: {} — 굽는 자리에 노드를 두어 링크를 나누거나 곡선을 펴세요",
+            floor * 1000.0,
+            tight.len(),
+            summarise(&tight)
+        ),
+    )
 }
 
 /// A link drawn through a wall is a route nobody can drive. See ADR-020.
@@ -722,6 +759,7 @@ mod tests {
             depth_m: Some(d),
             drive: drive.map(str::to_owned),
             turning_radius_m: radius,
+            curve_radius_floor_m: 0.05,
             kind: "amr".to_owned(),
             slot_rows: 1,
             slot_cols: 1,
@@ -1019,6 +1057,7 @@ mod tests {
             depth_m: None,
             drive: None,
             turning_radius_m: None,
+            curve_radius_floor_m: 0.05,
             kind: "amr".to_owned(),
             slot_rows: 0,
             slot_cols: 0,
@@ -1232,6 +1271,45 @@ mod tests {
         assert!(d.contains("ab (벽 1곳)"), "{d}");
         assert!(!d.contains("bc"), "{d}");
         assert!(!d.contains("cd"), "{d}");
+    }
+
+    /// A curve tighter than the largest floor among the assigned models fails,
+    /// whatever they drive; under every floor it passes.
+    #[test]
+    fn a_curve_tighter_than_the_largest_floor_fails() {
+        // A quarter turn of radius 30 mm.
+        let mut overlay = json!({
+            "nodes": [node("a", 0.0, 0.0), node("b", 0.03, 0.03)],
+            "links": [link("ab", "a", "b")],
+        });
+        overlay["links"][0]["trajectory"] = serde_json::to_value(
+            probe_world::nurbs::Nurbs::arc([0.0, 0.0], 0.0, [0.03, 0.03]).expect("an arc"),
+        )
+        .expect("a curve");
+        let with_floor = |name: &str, floor: f64| RobotEnvelope {
+            curve_radius_floor_m: floor,
+            ..robot(name, 0.02, 0.02, Some("differential"), None)
+        };
+        let check = |robots: &[RobotEnvelope]| {
+            find(
+                &run(&overlay, robots, Some(&[])),
+                cat::CURVES_ABOVE_RADIUS_FLOOR,
+            )
+            .clone()
+        };
+
+        let fine = [with_floor("fine", 0.02)];
+        assert_eq!(check(&fine).status, CheckStatus::Passed);
+        let mixed = [with_floor("fine", 0.02), with_floor("coarse", 0.05)];
+        let failed = check(&mixed);
+        assert_eq!(failed.status, CheckStatus::Failed);
+        let detail = failed.detail.as_deref().unwrap_or("");
+        assert!(
+            detail.contains("「coarse」") && detail.contains("50 mm"),
+            "{detail}"
+        );
+        assert!(detail.contains("ab 곡선 최소 반경 0.03 m"), "{detail}");
+        assert_eq!(check(&[]).status, CheckStatus::Passed);
     }
 
     /// A wall through one of a curve's inner polyline vertices is crossed as

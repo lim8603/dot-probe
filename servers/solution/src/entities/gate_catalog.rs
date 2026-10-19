@@ -77,6 +77,7 @@ pub const LINK_FITS_TWO_ROBOTS: &str = "link_fits_two_robots";
 pub const PARALLEL_LINKS_SPACED: &str = "parallel_links_spaced";
 pub const TWO_WAY_LINK_WIDE: &str = "two_way_link_wide";
 pub const TURNING_RADIUS_FITS: &str = "turning_radius_fits";
+pub const CURVES_ABOVE_RADIUS_FLOOR: &str = "curves_above_radius_floor";
 pub const LINKS_AVOID_WALLS: &str = "links_avoid_walls";
 pub const RF_PORT_HAS_PROTOCOL: &str = "rf_port_has_protocol";
 pub const SIGNAL_LESS_PORT_EVIDENCE: &str = "signal_less_port_evidence";
@@ -171,6 +172,11 @@ pub const CATALOG: &[CheckSpec] = &[
     ),
     spec_of(
         TURNING_RADIUS_FITS,
+        GateGroup::Geometry,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        CURVES_ABOVE_RADIUS_FLOOR,
         GateGroup::Geometry,
         GateSeverity::Blocking,
     ),

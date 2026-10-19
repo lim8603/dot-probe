@@ -2107,7 +2107,7 @@ async fn field_checks(
 
 /// `(id, name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind,
 /// payload_slots, runtime_min, charge_time_min, path_deviation_mm,
-/// heading_deviation_deg)` of one robot model.
+/// heading_deviation_deg, curve_radius_floor_mm)` of one robot model.
 type EnvelopeRow = (
     Uuid,
     String,
@@ -2121,6 +2121,7 @@ type EnvelopeRow = (
     Option<i32>,
     Option<i32>,
     Option<i32>,
+    i32,
 );
 
 /// `(name, handling, length_mm, width_mm)` of one payload type.
@@ -2202,7 +2203,8 @@ async fn assigned_envelopes(
     }
     let rows: Vec<EnvelopeRow> = sqlx::query_as(
         "SELECT id, name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind, payload_slots,
-                runtime_min, charge_time_min, path_deviation_mm, heading_deviation_deg
+                runtime_min, charge_time_min, path_deviation_mm, heading_deviation_deg,
+                curve_radius_floor_mm
          FROM robot_models WHERE id = ANY($1) ORDER BY name",
     )
     .bind(&ids)
@@ -2233,7 +2235,21 @@ async fn assigned_envelopes(
     let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
     let mut envelopes = Vec::with_capacity(rows.len());
     let mut models = Vec::with_capacity(rows.len());
-    for (id, name, width, depth, drive, radius, kind, slots, runtime, charge, line, heading) in rows
+    for (
+        id,
+        name,
+        width,
+        depth,
+        drive,
+        radius,
+        kind,
+        slots,
+        runtime,
+        charge,
+        line,
+        heading,
+        floor,
+    ) in rows
     {
         // A stored slot array always deserializes (the write validated it);
         // a row older than the column reads as no slots.
@@ -2244,6 +2260,7 @@ async fn assigned_envelopes(
             depth_m: metres(depth),
             drive,
             turning_radius_m: metres(radius),
+            curve_radius_floor_m: f64::from(floor) / 1000.0,
             kind: kind.clone(),
             slot_rows: slots.rows,
             slot_cols: slots.cols,

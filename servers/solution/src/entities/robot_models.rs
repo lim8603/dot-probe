@@ -177,6 +177,10 @@ pub struct RobotModel {
     /// Largest heading error on a leg that holds a heading, degrees (1 to 180).
     /// `None` = not entered.
     pub heading_deviation_deg: Option<i32>,
+    /// Tightest radius a curved link may bend to for this model, mm. The
+    /// promotion gate's `curves_above_radius_floor` refuses a curve tighter than
+    /// the largest floor among the assigned models. Always set: 50 unless entered.
+    pub curve_radius_floor_mm: i32,
     /// One of [`ROBOT_KINDS`].
     pub robot_kind: String,
     /// Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds.
@@ -245,6 +249,9 @@ pub struct UpsertRobotModel {
     /// Degrees, 1 to 180.
     #[serde(default)]
     pub heading_deviation_deg: Option<i32>,
+    /// mm, positive; omitted = 50.
+    #[serde(default = "default_curve_radius_floor")]
+    pub curve_radius_floor_mm: i32,
     /// Defaults to `amr`, the most common kind.
     #[serde(default = "default_kind")]
     pub robot_kind: String,
@@ -266,6 +273,11 @@ pub struct UpsertRobotModel {
 
 fn default_kind() -> String {
     "amr".to_owned()
+}
+
+/// A curve tighter than 5 cm is a hairpin no robot follows.
+const fn default_curve_radius_floor() -> i32 {
+    50
 }
 
 fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
@@ -305,6 +317,7 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
         ("runtime_min", body.runtime_min),
         ("charge_time_min", body.charge_time_min),
         ("path_deviation_mm", body.path_deviation_mm),
+        ("curve_radius_floor_mm", Some(body.curve_radius_floor_mm)),
     ] {
         if value.is_some_and(|v| v <= 0) {
             return Err(ApiError::Validation(format!("{name} must be positive")));
@@ -437,9 +450,9 @@ async fn create(
              kinematics_model, localization_strategy, width_mm, depth_mm, height_mm,
              max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm,
              drive, multi_load, serial_prefix, turning_radius_mm, runtime_min, charge_time_min,
-             path_deviation_mm, heading_deviation_deg)
+             path_deviation_mm, heading_deviation_deg, curve_radius_floor_mm)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-                 $20, $21, $22, $23, $24)
+                 $20, $21, $22, $23, $24, $25)
          RETURNING id",
     )
     .bind(&body.name)
@@ -466,6 +479,7 @@ async fn create(
     .bind(body.charge_time_min)
     .bind(body.path_deviation_mm)
     .bind(body.heading_deviation_deg)
+    .bind(body.curve_radius_floor_mm)
     .fetch_one(&state.pool)
     .await?;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -489,7 +503,7 @@ async fn update(
             battery = $14, comm = $15, robot_kind = $16, payload_slots = $17,
             reach_mm = $18, drive = $19, multi_load = $20, serial_prefix = $21,
             turning_radius_mm = $22, runtime_min = $23, charge_time_min = $24,
-            path_deviation_mm = $25, heading_deviation_deg = $26,
+            path_deviation_mm = $25, heading_deviation_deg = $26, curve_radius_floor_mm = $27,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING id",
@@ -520,6 +534,7 @@ async fn update(
     .bind(body.charge_time_min)
     .bind(body.path_deviation_mm)
     .bind(body.heading_deviation_deg)
+    .bind(body.curve_radius_floor_mm)
     .fetch_optional(&state.pool)
     .await?;
     if updated.is_none() {

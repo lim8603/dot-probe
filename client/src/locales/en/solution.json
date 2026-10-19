@@ -508,6 +508,8 @@
       "batteryCycleValue": "{{runtime}} min running · {{charge}} min charging",
       "deviation": "Path deviation limits",
       "deviationValue": "{{distance}} mm off the line · {{heading}}° heading",
+      "curveFloor": "Curve radius floor",
+      "curveFloorValue": "{{mm}} mm",
       "drive": "Drive",
       "slots": "Payload slots",
       "noSlots": "No payload slots — this model carries nothing",
@@ -544,6 +546,7 @@
       "chargeTimeMin": "Charge time (min)",
       "pathDeviationMm": "Path deviation (mm)",
       "headingDeviationDeg": "Heading error (°)",
+      "curveRadiusFloorMm": "Curve radius floor (mm)",
       "slots": "Payload slots"
     },
     "validation": {
@@ -1245,6 +1248,7 @@
       "parallel_links_spaced": "Parallel link spacing",
       "two_way_link_wide": "Two-way link width",
       "turning_radius_fits": "Turning radius",
+      "curves_above_radius_floor": "Curve radius floor",
       "links_avoid_walls": "No links through walls",
       "rf_port_has_protocol": "RF port protocol",
       "signal_less_port_evidence": "Signal-less transfer evidence",
@@ -1321,6 +1325,9 @@
       },
       "turning_radius_fits": {
         "pass": "Every bend can be turned by the assigned robots"
+      },
+      "curves_above_radius_floor": {
+        "pass": "Every curve is gentler than the assigned models' curve radius floor"
       },
       "links_avoid_walls": {
         "pass": "No link crosses a wall"

@@ -508,6 +508,8 @@
       "batteryCycleValue": "가동 {{runtime}}분 · 충전 {{charge}}분",
       "deviation": "주행 이탈 문턱",
       "deviationValue": "선까지 {{distance}} mm · 헤딩 {{heading}}°",
+      "curveFloor": "곡선 하한 반경",
+      "curveFloorValue": "{{mm}} mm",
       "drive": "구동 방식",
       "slots": "적재 자리",
       "noSlots": "적재 자리 없음 — 운반물을 싣지 않는 모델입니다",
@@ -544,6 +546,7 @@
       "chargeTimeMin": "충전 시간 (분)",
       "pathDeviationMm": "경로 이탈 거리 (mm)",
       "headingDeviationDeg": "헤딩 오차 (°)",
+      "curveRadiusFloorMm": "곡선 하한 반경 (mm)",
       "slots": "적재 자리"
     },
     "validation": {
@@ -1245,6 +1248,7 @@
       "parallel_links_spaced": "나란한 링크 간격",
       "two_way_link_wide": "양방향 링크 폭",
       "turning_radius_fits": "회전 반경",
+      "curves_above_radius_floor": "곡선 하한 반경",
       "links_avoid_walls": "벽 통과 링크 없음",
       "rf_port_has_protocol": "RF 포트 규약",
       "signal_less_port_evidence": "신호 없는 이재의 근거",
@@ -1321,6 +1325,9 @@
       },
       "turning_radius_fits": {
         "pass": "모든 꺾임을 배정 로봇이 돌 수 있습니다"
+      },
+      "curves_above_radius_floor": {
+        "pass": "모든 곡선이 배정 로봇 모델의 곡선 하한 반경보다 완만합니다"
       },
       "links_avoid_walls": {
         "pass": "벽을 가로지르는 링크가 없습니다"

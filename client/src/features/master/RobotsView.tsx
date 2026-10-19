@@ -88,6 +88,11 @@ interface ModelFormValues {
    */
   path_deviation_mm: string;
   heading_deviation_deg: string;
+  /**
+   * Tightest radius a curved link may bend to for the model (mm); driving kinds only. The promotion gate
+   * `curves_above_radius_floor` refuses a curve tighter than the largest floor among the assigned models.
+   */
+  curve_radius_floor_mm: string;
   comm: string;
   /** Serial prefix for this model; empty falls back to the global setting. */
   serial_prefix: string;
@@ -95,6 +100,9 @@ interface ModelFormValues {
   /** Capability parameters as raw JSON, an advanced field until a schema exists. Last field of the edit form. */
   capabilityParamsJson: string;
 }
+
+/** The floor a model has unless one is entered, as the server stores it. */
+const DEFAULT_CURVE_RADIUS_FLOOR_MM = 50;
 
 const EMPTY_FORM: ModelFormValues = {
   name: '',
@@ -114,6 +122,7 @@ const EMPTY_FORM: ModelFormValues = {
   charge_time_min: '',
   path_deviation_mm: '',
   heading_deviation_deg: '',
+  curve_radius_floor_mm: String(DEFAULT_CURVE_RADIUS_FLOOR_MM),
   comm: '',
   serial_prefix: '',
   payload_slots: EMPTY_CELL_ARRAY,
@@ -190,6 +199,7 @@ export default function RobotsView() {
           (v) => v === '' || Number(v) <= 180,
           t('robots.validation.headingRange'),
         ),
+        curve_radius_floor_mm: positiveInt,
         max_payload_kg: z
           .string()
           .trim()
@@ -268,6 +278,7 @@ export default function RobotsView() {
         charge_time_min: str(data?.charge_time_min),
         path_deviation_mm: str(data?.path_deviation_mm),
         heading_deviation_deg: str(data?.heading_deviation_deg),
+        curve_radius_floor_mm: str(data?.curve_radius_floor_mm ?? DEFAULT_CURVE_RADIUS_FLOOR_MM),
         comm: data?.comm ?? '',
         serial_prefix: data?.serial_prefix ?? '',
         payload_slots: parseCellArray(data?.payload_slots),
@@ -363,6 +374,8 @@ export default function RobotsView() {
       // A fixed robot does not drive; switching to a fixed kind drops the limits.
       path_deviation_mm: fixed ? null : optionalInt(values.path_deviation_mm),
       heading_deviation_deg: fixed ? null : optionalInt(values.heading_deviation_deg),
+      // Left empty, the server stores its default.
+      curve_radius_floor_mm: (fixed ? null : optionalInt(values.curve_radius_floor_mm)) ?? undefined,
       comm: values.comm.trim() || null,
       serial_prefix: values.serial_prefix.trim() || null,
       // Multi-load off means one slot, sent as a 1x1x1 cell array.
@@ -686,6 +699,19 @@ export default function RobotsView() {
                 />
               )}
             />
+            <Controller
+              name="curve_radius_floor_mm"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <TextField
+                  {...field}
+                  {...withUnit(t('robots.form.curveRadiusFloorMm'), { htmlInput: { inputMode: 'numeric' } })}
+                  fullWidth
+                  error={!!fieldState.error}
+                  helperText={fieldState.error?.message}
+                />
+              )}
+            />
           </Box>
         )}
         <Controller
@@ -859,6 +885,10 @@ export default function RobotsView() {
                                 distance: selectedModel.path_deviation_mm ?? '–',
                                 heading: selectedModel.heading_deviation_deg ?? '–',
                               }),
+                      },
+                      {
+                        label: t('robots.detail.curveFloor'),
+                        value: t('robots.detail.curveFloorValue', { mm: selectedModel.curve_radius_floor_mm }),
                       },
                     ]),
                 { label: t('robots.detail.comm'), value: selectedModel.comm },

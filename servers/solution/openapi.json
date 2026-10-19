@@ -3311,6 +3311,7 @@
           "name",
           "capabilities",
           "capability_params",
+          "curve_radius_floor_mm",
           "robot_kind",
           "multi_load",
           "payload_slots",
@@ -3346,6 +3347,11 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "curve_radius_floor_mm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tightest radius a curved link may bend to for this model, mm. The\npromotion gate's `curves_above_radius_floor` refuses a curve tighter than\nthe largest floor among the assigned models. Always set: 50 unless entered."
           },
           "depth_mm": {
             "type": [
@@ -6019,6 +6025,11 @@
               "string",
               "null"
             ]
+          },
+          "curve_radius_floor_mm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "mm, positive; omitted = 50."
           },
           "depth_mm": {
             "type": [

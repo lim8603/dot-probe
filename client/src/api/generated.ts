@@ -1707,6 +1707,13 @@ export interface components {
             created_at: string;
             /**
              * Format: int32
+             * @description Tightest radius a curved link may bend to for this model, mm. The
+             *     promotion gate's `curves_above_radius_floor` refuses a curve tighter than
+             *     the largest floor among the assigned models. Always set: 50 unless entered.
+             */
+            curve_radius_floor_mm: number;
+            /**
+             * Format: int32
              * @description Depth of the physical envelope, mm.
              */
             depth_mm?: number | null;
@@ -3031,6 +3038,11 @@ export interface components {
             /** Format: int32 */
             charge_time_min?: number | null;
             comm?: string | null;
+            /**
+             * Format: int32
+             * @description mm, positive; omitted = 50.
+             */
+            curve_radius_floor_mm?: number;
             /** Format: int32 */
             depth_mm?: number | null;
             /**

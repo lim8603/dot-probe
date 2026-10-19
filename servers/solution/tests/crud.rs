@@ -50,8 +50,9 @@ async fn robot_models_full_lifecycle() {
     let id = created["id"].as_str().expect("id").to_owned();
     assert_eq!(created["name"], "test-amr");
     assert_eq!(created["capabilities"], json!(["navigation", "docking"]));
-    // capability_params defaulted to {}.
+    // capability_params defaulted to {}, the curve radius floor to 50 mm.
     assert_eq!(created["capability_params"], json!({}));
+    assert_eq!(created["curve_radius_floor_mm"], 50);
 
     // Get.
     let (status, got) = send(&app, "GET", &format!("/api/v1/robot-models/{id}"), None).await;
@@ -73,6 +74,21 @@ async fn robot_models_full_lifecycle() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(updated["name"], "test-amr-v2");
     assert_eq!(updated["capabilities"], json!(["navigation"]));
+
+    // A floor is set as sent, and only a positive one.
+    for (floor, expected) in [(120, StatusCode::OK), (0, StatusCode::UNPROCESSABLE_ENTITY)] {
+        let (status, body) = send(
+            &app,
+            "PUT",
+            &format!("/api/v1/robot-models/{id}"),
+            Some(json!({ "name": "test-amr-v2", "curve_radius_floor_mm": floor })),
+        )
+        .await;
+        assert_eq!(status, expected, "floor {floor}: {body}");
+        if status == StatusCode::OK {
+            assert_eq!(body["curve_radius_floor_mm"], floor);
+        }
+    }
 
     // List contains it (paged envelope). Sort newest-first so the just-created
     // row is on page 0 even when a shared test DB has leftovers.
