@@ -240,6 +240,127 @@ fn validation_names_what_is_wrong() {
     assert_eq!(repeated.validate(), Err(NurbsError::KnotTooRepeated));
 }
 
+/// An end knot repeated past `degree + 1` passes the first and last
+/// `degree + 1` knots' check, yet the curve then starts at another control
+/// point than the first.
+#[test]
+fn an_end_knot_repeated_past_the_degree_is_refused() {
+    let points = vec![
+        ControlPoint::new(0.0, 0.0),
+        ControlPoint::new(0.0, 1.0),
+        ControlPoint::new(1.0, 1.0),
+    ];
+    let curve = |knot_vector: Vec<f64>| Nurbs {
+        degree: 1,
+        knot_vector,
+        control_points: points.clone(),
+    };
+    assert_eq!(
+        curve(vec![0.0, 0.0, 0.0, 1.0, 1.0]).validate(),
+        Err(NurbsError::NotClamped)
+    );
+    assert_eq!(
+        curve(vec![0.0, 0.0, 1.0, 1.0, 1.0]).validate(),
+        Err(NurbsError::NotClamped)
+    );
+}
+
+/// Every curve a link may have is driven from its first control point to its
+/// last, which is what the save checks against the link's nodes.
+#[test]
+fn an_accepted_curve_starts_and_ends_on_its_end_points() {
+    let curves = [
+        Nurbs::line([0.0, 0.0], [3.0, 4.0]),
+        Nurbs::arc([0.0, 0.0], 0.0, [2.0, 2.0]).expect("an arc"),
+        Nurbs::arc([0.0, 0.0], 0.0, [-2.0, 2.0]).expect("an arc"),
+        Nurbs::blend([0.0, 0.0], 0.0, [10.0, 3.0], 0.0, 2.0, 2.0),
+    ];
+    for curve in curves {
+        assert_eq!(curve.validate(), Ok(()));
+        let (u0, u1) = curve.domain();
+        let (start, end) = (curve.point(u0), curve.point(u1));
+        let (want_start, want_end) = (curve.start(), curve.end());
+        assert!((start[0] - want_start[0]).hypot(start[1] - want_start[1]) < TOL);
+        assert!((end[0] - want_end[0]).hypot(end[1] - want_end[1]) < TOL);
+    }
+}
+
+/// An inner knot repeated `degree` times lets the curve turn a corner there.
+/// A link is refused one: a corner is where a robot stops to turn, and that
+/// is a node. Where the curve goes straight on through such a knot, as a long
+/// arc does between its quarter turns, it is a link like any other.
+#[test]
+fn a_corner_inside_a_link_is_refused() {
+    let points = |xy: &[(f64, f64)]| {
+        xy.iter()
+            .map(|&(x, y)| ControlPoint::new(x, y))
+            .collect::<Vec<_>>()
+    };
+    let l_shape = Nurbs {
+        degree: 1,
+        knot_vector: vec![0.0, 0.0, 0.5, 1.0, 1.0],
+        control_points: points(&[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)]),
+    };
+    assert_eq!(l_shape.validate(), Err(NurbsError::Corner));
+    let back_on_itself = Nurbs {
+        control_points: points(&[(0.0, 0.0), (2.0, 0.0), (1.0, 0.0)]),
+        ..l_shape.clone()
+    };
+    assert_eq!(back_on_itself.validate(), Err(NurbsError::Corner));
+    let straight_on = Nurbs {
+        control_points: points(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)]),
+        ..l_shape
+    };
+    assert_eq!(straight_on.validate(), Ok(()));
+
+    let quadratic = Nurbs {
+        degree: 2,
+        knot_vector: vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+        control_points: points(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 1.0), (2.0, 2.0)]),
+    };
+    assert_eq!(quadratic.validate(), Err(NurbsError::Corner));
+    let cubic = Nurbs {
+        degree: 3,
+        knot_vector: vec![0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0],
+        control_points: points(&[
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (2.0, 0.0),
+            (3.0, 0.0),
+            (3.0, 1.0),
+            (3.0, 2.0),
+            (3.0, 3.0),
+        ]),
+    };
+    assert_eq!(cubic.validate(), Err(NurbsError::Corner));
+
+    let long_arc = Nurbs::arc([0.0, 0.0], 0.0, [-2.0, 2.0]).expect("an arc");
+    assert_eq!(long_arc.validate(), Ok(()));
+}
+
+/// Curvature is the shape's, whatever range the knots happen to span.
+#[test]
+fn curvature_does_not_depend_on_the_knot_range() {
+    let original = Nurbs::arc([0.0, 0.0], 0.0, [2.0, 2.0]).expect("an arc");
+    for scale in [1e-6, 1e6, 1e16] {
+        let mut scaled = original.clone();
+        for knot in &mut scaled.knot_vector {
+            *knot *= scale;
+        }
+        assert_eq!(scaled.validate(), Ok(()));
+        let here = scaled.at(0.5 * scale);
+        assert!(
+            (here.curvature - 0.5).abs() < 1e-9,
+            "x{scale}: {}",
+            here.curvature
+        );
+        assert!((scaled.min_radius() - 2.0).abs() < 1e-6, "x{scale}");
+        let near = scaled.project(1.5, 0.5);
+        let want = original.project(1.5, 0.5);
+        assert!((near.x - want.x).hypot(near.y - want.y) < 1e-9, "x{scale}");
+    }
+}
+
 #[test]
 fn the_wire_names_follow_the_trajectory_and_weight_defaults_to_one() {
     let wire = serde_json::json!({

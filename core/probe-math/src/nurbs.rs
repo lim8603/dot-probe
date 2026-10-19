@@ -100,13 +100,17 @@ pub enum NurbsError {
     Weight,
     /// The knots go down somewhere.
     KnotsDecrease,
-    /// The first or last `degree + 1` knots are not equal, so the curve would
-    /// not start and end on its end control points.
+    /// The first or last `degree + 1` knots are not equal, or another knot equals
+    /// an end one, so the curve would not start and end on its end control
+    /// points.
     NotClamped,
     /// The curve's parameter range is empty.
     EmptyDomain,
     /// An inner knot repeats more than `degree` times, which breaks the curve.
     KnotTooRepeated,
+    /// The curve turns a corner inside: a robot stops to turn there, and a
+    /// place a robot stops is a node, not a point along a link.
+    Corner,
 }
 
 impl fmt::Display for NurbsError {
@@ -129,6 +133,9 @@ impl fmt::Display for NurbsError {
             Self::EmptyDomain => f.write_str("the knot vector spans no range"),
             Self::KnotTooRepeated => {
                 f.write_str("an inner knot repeats more often than the degree")
+            }
+            Self::Corner => {
+                f.write_str("the curve turns a corner inside the link: split it at a node there")
             }
         }
     }
@@ -370,14 +377,43 @@ impl Nurbs {
             return Err(NurbsError::EmptyDomain);
         }
         let inner = &knots[p + 1..m - p];
-        let mut run = 1;
-        for w in inner.windows(2) {
-            run = if w[1] == w[0] { run + 1 } else { 1 };
+        if inner.iter().any(|&k| k <= knots[p] || k >= knots[m - p]) {
+            return Err(NurbsError::NotClamped);
+        }
+        // Each run of equal inner knots, from its first index.
+        let mut first = p + 1;
+        while first < m - p {
+            let run = knots[first..m - p]
+                .iter()
+                .take_while(|&&k| k == knots[first])
+                .count();
             if run > p {
                 return Err(NurbsError::KnotTooRepeated);
             }
+            if run == p && !self.goes_straight_on(first - 1) {
+                return Err(NurbsError::Corner);
+            }
+            first += run;
         }
         Ok(())
+    }
+
+    /// Whether the curve keeps its heading through control point `at`, which it
+    /// passes through where an inner knot repeats `degree` times: the control
+    /// polygon's sides either side of it, which the curve leaves and arrives
+    /// along there, point the same way.
+    fn goes_straight_on(&self, at: usize) -> bool {
+        let c = &self.control_points;
+        let (before, here, after) = (c[at - 1], c[at], c[at + 1]);
+        let (ax, ay) = (here.x - before.x, here.y - before.y);
+        let (bx, by) = (after.x - here.x, after.y - here.y);
+        let (a, b) = (ax.hypot(ay), bx.hypot(by));
+        if a <= crate::LENGTH_EPSILON || b <= crate::LENGTH_EPSILON {
+            return false;
+        }
+        let cross = ax.mul_add(by, -(ay * bx)) / (a * b);
+        let dot = ax.mul_add(bx, ay * by);
+        dot > 0.0 && cross.abs() <= crate::ANGLE_EPSILON
     }
 
     /// The curve's parameter range.
@@ -412,7 +448,7 @@ impl Nurbs {
     /// The point at parameter `u` with the heading and curvature there.
     #[must_use]
     pub fn at(&self, u: f64) -> CurvePoint {
-        let (c, d1, d2) = self.derivatives(u);
+        let (c, d1, d2) = self.unit_derivatives(u);
         let speed2 = d1[0].mul_add(d1[0], d1[1] * d1[1]);
         let curvature = if speed2 <= crate::SQUARED_LENGTH_EPSILON {
             0.0
@@ -559,16 +595,18 @@ impl Nurbs {
             }
         }
         let mut u = best.1;
+        let range = u1 - u0;
         for _ in 0..8 {
-            let (point, d1, d2) = self.derivatives(u);
+            let (point, d1, d2) = self.unit_derivatives(u);
             let (ex, ey) = (point[0] - x, point[1] - y);
             let slope = ex.mul_add(d1[0], ey * d1[1]);
             let bend = d1[0].mul_add(d1[0], d1[1] * d1[1]) + ex.mul_add(d2[0], ey * d2[1]);
             if bend.abs() <= crate::ZERO_DENOMINATOR_EPSILON {
                 break;
             }
-            let next = (u - slope / bend).clamp(u0, u1);
-            if (next - u).abs() <= crate::ZERO_DENOMINATOR_EPSILON {
+            let step = slope / bend;
+            let next = step.mul_add(-range, u).clamp(u0, u1);
+            if step.abs() <= crate::ZERO_DENOMINATOR_EPSILON {
                 u = next;
                 break;
             }
@@ -613,6 +651,22 @@ impl Nurbs {
             .windows(2)
             .map(|w| (w[0], w[1]))
             .filter(move |&(a, b)| b > a && a >= u0 && b <= u1)
+    }
+
+    /// [`derivatives`](Self::derivatives) taken along the parameter rescaled to
+    /// run 0 to 1 over the domain, so their size is the shape's, metres, and not
+    /// that of whatever range the knots span: a threshold on them then means
+    /// the same for every curve.
+    fn unit_derivatives(&self, u: f64) -> ([f64; 2], [f64; 2], [f64; 2]) {
+        let (u0, u1) = self.domain();
+        let range = u1 - u0;
+        let (c, d1, d2) = self.derivatives(u);
+        let range2 = range * range;
+        (
+            c,
+            [d1[0] * range, d1[1] * range],
+            [d2[0] * range2, d2[1] * range2],
+        )
     }
 
     /// The point, first and second derivatives at `u`, in world coordinates.

@@ -1442,7 +1442,8 @@ mod tests {
     }
 
     /// A curve the kernel draws between the link's nodes is saved; one that is
-    /// malformed, ends off its node or crosses itself is refused. See ADR-096.
+    /// malformed, ends off its node, starts elsewhere than its first control
+    /// point, turns a corner or crosses itself is refused. See ADR-096.
     #[test]
     fn a_curved_link_is_saved_only_on_its_nodes() {
         use probe_world::nurbs::{ControlPoint, Nurbs};
@@ -1465,10 +1466,29 @@ mod tests {
                 ControlPoint::new(2.0, 2.0),
             ],
         };
+        let polyline = |knot_vector: Vec<f64>, points: [(f64, f64); 3]| Nurbs {
+            degree: 1,
+            knot_vector,
+            control_points: points
+                .iter()
+                .map(|&(x, y)| ControlPoint::new(x, y))
+                .collect(),
+        };
+        // Its end control points lie on the nodes, but the curve starts at (0, 2).
+        let starts_elsewhere = polyline(
+            vec![0.0, 0.0, 0.0, 1.0, 1.0],
+            [(0.0, 0.0), (0.0, 2.0), (2.0, 2.0)],
+        );
+        let cornered = polyline(
+            vec![0.0, 0.0, 0.5, 1.0, 1.0],
+            [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)],
+        );
         let refused = [
             ("ends off its node", wire(&off)),
             ("drawn backwards", wire(&arc.reversed())),
             ("crosses itself", wire(&looped)),
+            ("starts elsewhere", wire(&starts_elsewhere)),
+            ("turns a corner", wire(&cornered)),
             ("not a curve", serde_json::json!({ "degree": 2 })),
             (
                 "degree out of range",
