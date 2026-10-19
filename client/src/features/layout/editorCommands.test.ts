@@ -5,6 +5,7 @@ import {
   deleteItemsCommand,
   deleteNodeCommand,
   isIdTaken,
+  linkEndPatch,
   nextItemId,
   nextPortLevel,
   renameCommand,
@@ -298,6 +299,31 @@ describe('withFollowingCurves: a curved link follows the nodes it joins', () => 
       [12, 2],
     ]);
     expect(control[1].weight).toBeCloseTo(Math.SQRT1_2, 12);
+  });
+
+  it('follows a link re-pointed to another node, at either end, and undo puts both back', () => {
+    const repoint = (end: 'from' | 'to', from: string, to: string): EditorCommand => ({
+      kind: 'edit',
+      collection: 'links',
+      id: 'curve',
+      before: linkEndPatch(end, from),
+      after: linkEndPatch(end, to),
+    });
+    for (const [command, start, end] of [
+      [withFollowingCurves(doc, repoint('to', 'b', 'c')), [0, 0], [5, 0]],
+      [withFollowingCurves(doc, repoint('from', 'a', 'c')), [5, 0], [2, 2]],
+    ] as const) {
+      const after = applyCommand(doc, command);
+      const points = curvePoints(curveOf(after))!;
+      expect(points[0]).toEqual(start);
+      expect(points.at(-1)).toEqual(end);
+      expect(revertCommand(after, command)).toEqual(doc);
+    }
+  });
+
+  it('leaves a curve on a renamed node as it is: its ends stay where they were', () => {
+    const command = renameCommand(doc, 'nodes', 'b', 'bee');
+    expect(withFollowingCurves(doc, command)).toBe(command);
   });
 
   it('leaves straight links and commands that move no node as they are', () => {

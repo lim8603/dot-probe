@@ -1023,6 +1023,84 @@ test('layout editor - a curved link draws along its curve, shows its length and 
 });
 
 /**
+ * A curved link re-pointed to another node keeps its shape on its new ends, through the card's end
+ * combo and through picking the node on the map, so the save that checks its ends takes it.
+ * The quarter turn A (200, 100) → B (400, 300) goes to C (500, 300), then starts from D (250, 250).
+ */
+test('layout editor - a curved link re-pointed to another node follows it, by combo and by map pick', async ({
+  page,
+  request,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, 'curve-repoint');
+  const at = (id: string, x: number, y: number) => ({ id, position: { x, y, theta: 0 } });
+  const overlayRes = await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
+    ...auth,
+    data: {
+      data: {
+        nodes: [at('A', 200, 100), at('B', 400, 300), at('C', 500, 300), at('D', 250, 250)],
+        links: [
+          {
+            id: 'arc',
+            from: 'A',
+            to: 'B',
+            trajectory: {
+              degree: 2,
+              knot_vector: [0, 0, 0, 1, 1, 1],
+              control_points: [
+                { x: 200, y: 100 },
+                { x: 400, y: 100, weight: Math.SQRT1_2 },
+                { x: 400, y: 300 },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  });
+  expect(overlayRes.ok(), `overlay seed (${overlayRes.status()})`).toBeTruthy();
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  await selectTool(page, '선택', '위 오버레이 편집');
+
+  const middle = await worldToScreen(page, [200 + 200 * Math.SQRT1_2, 300 - 200 * Math.SQRT1_2]);
+  await expect
+    .poll(async () => {
+      await page.mouse.click(...middle);
+      return page.getByTestId('link-card').isVisible();
+    })
+    .toBe(true);
+  const linkCard = page.getByTestId('link-card');
+  await linkCard.getByRole('combobox', { name: '도착 노드' }).click();
+  await page.getByRole('option', { name: 'C', exact: true }).click();
+  await expect(linkCard.getByTestId('link-curve-invalid')).toHaveCount(0);
+
+  const atD = await worldToScreen(page, [250, 250]);
+  await waitForNodeHitTestable(page, atD);
+  await linkCard.getByTestId('link-pick-from').click();
+  await expect(linkCard.getByTestId('link-pick-from')).toHaveAttribute('aria-pressed', 'true');
+  // Two clicks close together read as a double click, which selects nothing.
+  await page.waitForTimeout(400);
+  await page.mouse.click(...atD);
+  await expect(linkCard.getByRole('combobox', { name: '시작 노드' })).toHaveText('D');
+
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+  const saved = await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth);
+  const doc = (await saved.json()) as {
+    data: { links: { from: string; to: string; trajectory: { control_points: { x: number; y: number }[] } }[] };
+  };
+  const arc = doc.data.links[0];
+  expect([arc.from, arc.to]).toEqual(['D', 'C']);
+  const points = arc.trajectory.control_points;
+  expect([points[0].x, points[0].y]).toEqual([250, 250]);
+  expect([points.at(-1)!.x, points.at(-1)!.y]).toEqual([500, 300]);
+});
+
+/**
  * The curve tools on a real layout (ADR-096): a two-way right-angle corner at C rounded with a
  * radius and a transition, and a lane change Q → R curved into an S along the lanes at its ends.
  * The save takes both, so the kernel the editor drew with agrees with the server's check.
