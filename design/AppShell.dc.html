@@ -408,6 +408,47 @@
                           <button style="{{ popupPayloadBtn }}" onClick="{{ onConfirmEmpty }}" title="{{ ttPayloadBtn }}">{{ txConfirmEmpty }}</button>
                         </div>
                       </div>
+                      <div style="{{ popupPayloadBox }}">
+                        <div style="{{ scHead }}" onClick="{{ scToggle }}">
+                          <span style="{{ popupIconMute }}">{{ scIcon }}</span>
+                          <span style="{{ popupPayloadTitle }}">{{ txSelfCheck }}</span>
+                          <sc-if value="{{ scHas }}" hint-placeholder-val="{{ true }}">
+                            <span style="{{ ladenChip }}">{{ scTriggerText }}</span>
+                          </sc-if>
+                          <span style="{{ scStateText }}">{{ scState }}</span>
+                          <sc-if value="{{ scCanFold }}" hint-placeholder-val="{{ false }}">
+                            <span style="{{ scChev }}">{{ scChevEl }}</span>
+                          </sc-if>
+                        </div>
+                        <sc-if value="{{ scShowList }}" hint-placeholder-val="{{ true }}">
+                          <div style="{{ scList }}">
+                            <sc-for list="{{ scSteps }}" as="st" hint-placeholder-count="3">
+                              <div style="{{ scStep }}">
+                                <div style="{{ scStepTop }}">
+                                  <span style="{{ st._glyphStyle }}">{{ st._glyph }}</span>
+                                  <span style="{{ st._nameStyle }}">{{ st.name }}</span>
+                                  <span style="{{ st._stStyle }}">{{ st.stLabel }}</span>
+                                </div>
+                                <sc-if value="{{ st.hasWait }}" hint-placeholder-val="{{ false }}">
+                                  <span style="{{ scWait }}">{{ st.waitText }}</span>
+                                </sc-if>
+                                <sc-if value="{{ st.hasPending }}" hint-placeholder-val="{{ false }}">
+                                  <span style="{{ scWait }}">{{ st.pendingText }}</span>
+                                </sc-if>
+                                <sc-if value="{{ st.hasAlarm }}" hint-placeholder-val="{{ false }}">
+                                  <div style="{{ scAlarm }}" onClick="{{ st._onAlarm }}" title="{{ ttScAlarm }}">
+                                    <span style="{{ st._alarmMsgStyle }}">{{ st.alarmMsg }}</span>
+                                    <span style="{{ scAlarmCode }}">{{ st.alarm }}</span>
+                                  </div>
+                                </sc-if>
+                              </div>
+                            </sc-for>
+                            <sc-if value="{{ scHasWaiting }}" hint-placeholder-val="{{ false }}">
+                              <div style="{{ scWaitingRow }}"><span style="{{ scWaitDot }}"></span>{{ scWaitingText }}</div>
+                            </sc-if>
+                          </div>
+                        </sc-if>
+                      </div>
                       <sc-if value="{{ selRobotHeld }}" hint-placeholder-val="{{ false }}">
                         <div style="{{ popupHeldRow }}" onClick="{{ openHeldFromPopup }}" title="{{ ttHeldOpen }}">
                           <span style="{{ popupHeldIcon }}">{{ heldIconEl }}</span>
@@ -649,6 +690,9 @@
                             </sc-if>
                             <sc-if value="{{ r.payloadMismatch }}" hint-placeholder-val="{{ false }}">
                               <span style="{{ payloadMisChip }}">{{ warnIconSm }}{{ txPayloadMismatchLong }}</span>
+                            </sc-if>
+                            <sc-if value="{{ r.checking }}" hint-placeholder-val="{{ false }}">
+                              <span style="{{ ladenChip }}" title="{{ ttChecking }}">{{ clockIconSm }}{{ txChecking }}</span>
                             </sc-if>
                           </span>
                           <span style="{{ robotRowSub }}">
@@ -1449,6 +1493,25 @@ class Component extends DCLogic {
       "R-021": { mem: true, sensor: null }, "R-022": { mem: false, sensor: false }, "R-030": { mem: true, sensor: false },
       "R-033": { mem: true, sensor: true }, "R-041": { mem: false, sensor: false },
     };
+    // 자가 점검(요청 40 · RobotLive.self_check) — 칸 없음 = 모름. 단계는 로봇이 보낸 순서 그대로
+    this.SELF_CHECK = {
+      "R-030": { trigger: "boot", done: false, steps: [
+        { item: "device_first_response", st: "running", ms: 4200, limitMs: 10000, pending: ["전방 라이다", "구동기 2"] },
+        { item: "safety_self_test", st: "waiting" }, { item: "main_contactor_open", st: "waiting" },
+        { item: "brake_engage", st: "waiting" }, { item: "brake_release_reengage", st: "waiting" }, { item: "first_localization", st: "waiting" } ] },
+      "R-018": { trigger: "after_charge", done: false, steps: [ { item: "charge_contactor_open", st: "running", ms: 1300, limitMs: 3000 } ] },
+      "R-041": { trigger: "after_charge", done: true, steps: [ { item: "charge_contactor_open", st: "unverified", alarm: "robot_selfcheck_charge_contactor_unverified", grade: "Warning",
+        msg: "충전 컨택터가 열렸는지 확인하지 못했습니다", msgEn: "Could not verify the charge contactor opened" } ] },
+      "R-033": { trigger: "boot", done: true, steps: [
+        { item: "device_first_response", st: "passed" }, { item: "safety_self_test", st: "failed", alarm: "robot_selfcheck_safety_failed", grade: "Danger",
+          msg: "안전 장치 자체 시험에 실패했습니다", msgEn: "Safety device self-test failed" },
+        { item: "main_contactor_open", st: "waiting" } ] },
+      "R-015": { trigger: "after_charge", done: true, steps: [ { item: "charge_contactor_open", st: "passed" } ] },
+      "R-022": { trigger: "boot", done: true, steps: [
+        { item: "device_first_response", st: "passed" }, { item: "safety_self_test", st: "passed" }, { item: "main_contactor_open", st: "passed" },
+        { item: "brake_engage", st: "passed" }, { item: "brake_release_reengage", st: "passed" }, { item: "first_localization", st: "passed" } ] },
+      "R-014": { trigger: "unknown", done: true, steps: [ { item: "device_first_response", st: "passed" }, { item: "unknown", st: "unknown" } ] },
+    };
     // ---- SW 업데이트 주문 (TASK-064 ④-d) ----
     // 릴리즈는 계열 → 버전 2단으로 고르고, 서버로는 release_id 하나가 간다.
     this.SW_LINES = [
@@ -1784,6 +1847,8 @@ class Component extends DCLogic {
       case "play": return svg([p("M7 4.6 19 12 7 19.4z", "a")]);
       case "pause": return svg([rc(7, 4.5, 3.4, 15, 1.2, "a"), rc(13.6, 4.5, 3.4, 15, 1.2, "b")]);
       case "live": return svg([c(12, 12, 2.6, "a"), p("M7.8 7.8a6 6 0 0 0 0 8.4", "b"), p("M16.2 16.2a6 6 0 0 0 0-8.4", "c"), p("M5 5a10 10 0 0 0 0 14", "d"), p("M19 19a10 10 0 0 0 0-14", "e")]);
+      case "clock": return svg([c(12, 12, 9, "a"), p("M12 7v5l3 2", "b")]);
+      case "help": return svg([c(12, 12, 9, "a"), p("M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4", "b"), p("M12 17h.01", "c")]);
       case "rewind": return svg([p("M11 19 2 12l9-7z", "a"), p("M21 19l-9-7 9-7z", "b")]);
       default: return svg([c(12, 12, 9, "a")]);
     }
@@ -2109,7 +2174,12 @@ class Component extends DCLogic {
         msg: "짐을 든 채라 충전하러 가지 않습니다 · 배터리 " + r.battery + "%", msgEn: "Laden — not going to charge · battery " + r.battery + "%" });
       return acc;
     }, []);
-    const activeAlarms = this.ALARMS_ACTIVE.slice(0, wantAlarms).concat(payloadAlarms)
+    const checkAlarms = robotsFrame.reduce((acc, r) => {
+      const sc = this.SELF_CHECK[r.id];
+      (sc ? sc.steps : []).forEach(st => { if (st.alarm) acc.push({ id: "sc-" + r.id + st.item, robot: r.id, grade: st.grade, recovery: "None", code: st.alarm, min: 2, msg: st.msg, msgEn: st.msgEn }); });
+      return acc;
+    }, []);
+    const activeAlarms = this.ALARMS_ACTIVE.slice(0, wantAlarms).concat(payloadAlarms, checkAlarms)
       .sort((a, b) => (this.GRADE_RANK[b.grade] - this.GRADE_RANK[a.grade]) || (b.min - a.min));
     // ===== 예외 대기 주문(TASK-169) — GET /orders/held. 코드값 → 낱말은 로케일이 정한다
     const HELD_SEED = [
@@ -2181,6 +2251,7 @@ class Component extends DCLogic {
         held: !!heldByRobot[r.id],
         laden: !heldByRobot[r.id] && payloadOf(r.id).mem && !payloadOf(r.id).mismatch,
         payloadMismatch: !!payloadOf(r.id).mismatch,
+        checking: !!(this.SELF_CHECK[r.id] && !this.SELF_CHECK[r.id].done),
         _onHeld: (e) => { e.stopPropagation(); openHeld(); },
         _dotStyle: "width:8px; height:8px; border-radius:50%; flex:none; background:" + statusColor(r.status) + ";",
         _statusChipStyle: statusChipDot(r.status),
@@ -3312,6 +3383,70 @@ class Component extends DCLogic {
       popupNote: "font-size:10.5px; font-weight:600; line-height:1.5; color:" + t.textFaint + "; text-wrap:pretty;",
       unavailChip: "display:inline-flex; align-items:center; height:17px; padding:0 6px; border-radius:4px; font-size:10px; font-weight:700; white-space:nowrap; flex:none; background:transparent; border:1px dashed rgba(255,255,255,.6); color:#fff;",
 
+      // ---- 자가 점검 (요청 40) — 등급 · 색은 그 단계가 세운 알람이 정한다 ----
+      txChecking: T("점검 중", "Self-check"),
+      ttChecking: T("자가 점검 진행 중 — 로봇 팝업에서 단계를 봅니다", "Self-check running — see the robot popup"),
+      clockIconSm: this.iconEl("clock", 10),
+      txSelfCheck: T("자가 점검", "Self-check"),
+      ttScAlarm: T("알람 탭에서 보기", "Show in alarms"),
+      ...(() => {
+        const sc = selRobot ? this.SELF_CHECK[selRobot.id] : null;
+        const ITEM = { device_first_response: T("장치 첫 응답", "Devices first response"), safety_self_test: T("안전 장치 자체 시험", "Safety self-test"),
+          main_contactor_open: T("주 컨택터 열림", "Main contactor open"), brake_engage: T("브레이크 체결", "Brake engage"),
+          brake_release_reengage: T("브레이크 해제 · 재체결", "Brake release · re-engage"), first_localization: T("첫 위치", "First localization"),
+          charge_contactor_open: T("충전 컨택터 열림", "Charge contactor open") };
+        const ST = { waiting: T("대기", "Waiting"), running: T("진행", "Running"), passed: T("합격", "Passed"), unverified: T("확인 안 됨", "Unverified"), failed: T("실패", "Failed"), unknown: T("알 수 없음", "Unknown") };
+        const GL = { running: "clock", passed: "check", unverified: "alert-triangle", failed: "x-circle", unknown: "help" };
+        const TRIG = { boot: T("기동", "Boot"), after_charge: T("충전 뒤", "After charge") };
+        const sec = (ms) => (Math.round(ms / 100) / 10) + " s";
+        const allSteps = sc ? sc.steps : [];
+        const steps = allSteps.filter(x => x.st !== "waiting");
+        const waitN = allSteps.length - steps.length;
+        const bad = steps.some(x => x.st === "failed" || x.st === "unverified");
+        const allPass = !!sc && sc.done && !bad && steps.every(x => x.st === "passed");
+        const open = s.scOpen === (selRobot && selRobot.id);
+        const showList = !!sc && (!allPass || open);
+        const ink = (x) => x.alarm ? gradeInk(x.grade) : x.st === "waiting" ? t.textFaint : t.textMute;
+        return {
+          scHas: !!sc,
+          scIcon: this.iconEl("verified", 14),
+          scTriggerText: sc ? (TRIG[sc.trigger] || T("시점 알 수 없음", "Trigger unknown")) : "",
+          scState: !sc ? T("모름", "Unknown") : !sc.done ? T("진행 중", "Running") : allPass ? T("마지막 · 모두 합격", "Last · all passed") : T("마지막 점검", "Last check"),
+          scStateText: "font-size:11px; font-weight:700; white-space:nowrap; color:" + (sc ? t.text : t.textFaint) + ";",
+          scCanFold: allPass,
+          scChevEl: this.iconEl(open ? "chevron-down" : "chevron-right", 13),
+          scChev: "display:flex; color:" + t.textMute + ";",
+          scHead: "display:flex; align-items:center; gap:6px;" + (allPass ? " cursor:pointer;" : ""),
+          scToggle: () => { if (allPass) this.setState({ scOpen: open ? null : selRobot.id }); },
+          scShowList: showList,
+          scHasWaiting: waitN > 0,
+          scWaitingText: T("그 뒤 대기 " + waitN + "단계", waitN + " more waiting"),
+          scWaitingRow: "display:flex; align-items:center; gap:6px; font-size:11px; font-weight:600; color:" + t.textMute + ";",
+          scWaitDot: "flex:none; box-sizing:border-box; width:10px; height:10px; margin:0 1px; border-radius:50%; border:1.5px solid " + t.textFaint + ";",
+          scList: "display:flex; flex-direction:column; gap:5px;",
+          scStep: "display:flex; flex-direction:column; gap:2px;",
+          scStepTop: "display:flex; align-items:center; gap:6px;",
+          scWait: "padding-left:18px; font-size:11px; font-weight:600; color:" + t.text + "; font-variant-numeric:tabular-nums; text-wrap:pretty;",
+          scAlarm: "margin-left:18px; display:flex; flex-direction:column; gap:1px; cursor:pointer;",
+          scAlarmCode: "font-family:ui-monospace, 'SF Mono', Menlo, Consolas, 'Cascadia Mono', monospace; font-size:10.5px; color:" + t.textMute + ";",
+          scSteps: steps.map((x, i) => ({
+            name: ITEM[x.item] || T("점검 항목(알 수 없음)", "Check item (unknown)"),
+            stLabel: ST[x.st] || ST.unknown,
+            _glyph: GL[x.st] ? this.iconEl(GL[x.st], 12) : null,
+            _glyphStyle: "flex:none; width:12px; height:12px; display:flex; align-items:center; justify-content:center; color:" + ink(x) + ";" + (x.st === "waiting" ? " box-sizing:border-box; border:1.5px solid " + t.textFaint + "; border-radius:50%; width:10px; height:10px; margin:0 1px;" : ""),
+            _nameStyle: "flex:1; min-width:0; font-size:11.5px; font-weight:" + (x.st === "running" ? 700 : 600) + "; color:" + (x.st === "waiting" ? t.textMute : t.text) + ";",
+            _stStyle: "flex:none; font-size:11px; font-weight:700; white-space:nowrap; color:" + ink(x) + ";",
+            hasWait: x.st === "running" && x.limitMs > 0,
+            waitText: x.st === "running" ? (x.pending ? T("응답 대기 ", "Awaiting reply ") : T("확인 대기 ", "Checking ")) + sec(x.ms) + " / " + sec(x.limitMs) : "",
+            hasPending: !!(x.pending && x.pending.length),
+            pendingText: x.pending ? T("응답 없음: ", "No reply: ") + x.pending.join(" · ") : "",
+            hasAlarm: !!x.alarm, alarm: x.alarm || "",
+            alarmMsg: x.alarm ? T(x.msg, x.msgEn) : "",
+            _alarmMsgStyle: "font-size:11px; font-weight:600; line-height:1.4; color:" + (x.alarm ? gradeInk(x.grade) : t.text) + "; text-wrap:pretty;",
+            _onAlarm: () => this.setState({ feedFilter: "alarm", statusFilter: "active" }),
+          })),
+        };
+      })(),
       // 로봇 팝업 — 정보(로봇 보고 · 읽기)와 사용(사람 결정 · 썰기)는 다른 자리다
       selRobotOff: !!(selRobot && isEnOff("robot", selRobot.id)),
       selRobotUseLabel: selRobot && isEnOff("robot", selRobot.id) ? T("사용 안 함", "Disabled") : T("사용", "Enabled"),
@@ -3440,7 +3575,7 @@ class Component extends DCLogic {
       selHasDest: !!route,
       selDestText: route ? tx(route.destText) : "",
       popupRouteIcon: this.iconEl("route", 15),
-      robotPopup: "position:absolute; z-index:19; left:" + popupLeft + "%; top:" + popupTop + "%; width:" + (en ? 232 : 210) + "px; border-radius:10px; overflow:hidden; box-shadow:0 10px 28px rgba(0,0,0,.3); border:1px solid " + t.border + "; background:" + t.shell + ";",
+      robotPopup: "position:absolute; z-index:19; left:" + popupLeft + "%; top:" + popupTop + "%; width:" + (en ? 232 : 210) + "px; max-height:calc(" + (100 - popupTop) + "% - 8px); display:flex; flex-direction:column; border-radius:10px; overflow:hidden; box-shadow:0 10px 28px rgba(0,0,0,.3); border:1px solid " + t.border + "; background:" + t.shell + ";",
       popupHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; background:" + (dark ? "#242424" : "#22262b") + "; color:#fff; font-size:13px; font-weight:700;",
       popupHeadRight: "display:flex; align-items:center; gap:8px;",
       // 로봇 팝업 머리 = 두 줄(마스터) — 이름 + 닫기 / 상태 · 모드 · 가용 칩
@@ -3449,7 +3584,7 @@ class Component extends DCLogic {
       robotPopupId: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:700;",
       robotPopupChips: "display:flex; align-items:center; gap:6px; flex-wrap:wrap;",
       popupCloseBtn: "display:flex; align-items:center; justify-content:center; width:18px; height:18px; color:rgba(255,255,255,.7); cursor:pointer;",
-      popupBody: "display:flex; flex-direction:column; gap:9px; padding:12px;",
+      popupBody: "display:flex; flex-direction:column; gap:9px; padding:12px; flex:1 1 auto; min-height:0; overflow-y:auto;",
       popupRow: "display:flex; align-items:center; gap:8px;",
       popupRowLabel: "font-size:12px; color:" + t.textMute + "; flex:none; width:" + (en ? "52px" : "36px") + ";",
       popupRowValue: "font-size:12px; font-weight:600; color:" + t.text + "; flex:none; font-variant-numeric:tabular-nums;",
