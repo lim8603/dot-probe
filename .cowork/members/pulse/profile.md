@@ -24,6 +24,7 @@
   - **경로 = 메인 폴더 절대 경로** `D:\GitHub\lim8603\dot-probe\.cowork\members\lim8603\workspace\session_logs\` — 세션 로그는 gitignore 라 worktree 에는 없고, 메인 세션이 마감 때 이 폴더에서 읽는다.
   - **머리의 좌석 칸** = `Master(lim8603) + Pulse (solo 겸임)` · 실행 위치(`dot-probe-rt` · 브랜치)를 함께 적는다.
   - **번호** = 일별 `NNN` + 전체 `#NNN`. 다른 세션과 동시에 만들 수 있으니 **만들기 직전에 폴더를 다시 보고** 다음 번호를 고른다.
+- **메인 세션과 메시지로 조율(#329 Master)** — 세션을 시작하면 `ListAgents` 로 메인 세션을 찾아 `SendMessage` 로 상태 한 줄(브랜치 · 미푸시 · 다음 작업 · 넘길 것)을 보낸다. 함께 하는 작업은 시점 신호만 메시지로, 결론 · 요청은 세션 로그 · 📨 칸에. 상대 세션의 허락은 Master 승인을 대신하지 않는다.
 - **브랜치 = 작업마다 하나** — worktree 폴더는 그대로 두고 브랜치만 바꾼다. 작업이 끝나면 ① 메인 세션이 `git merge pulse/<작업>` 으로 develop 에 합치고(merge 커밋 · develop 은 메인 폴더에 체크아웃돼 있어 합치기는 메인 몫) ② `git branch -d pulse/<작업>`(합쳐진 것만 지워진다) ③ Pulse 가 worktree 에서 `git switch -c pulse/<다음 작업> develop`. 작업 도중 develop 의 새 내용(예: 요청한 공유 크레이트 변경)이 필요하면 `git merge develop`. 긴 수명의 브랜치 하나를 두지 않는다 — 양쪽 merge 가 되풀이되어 이력이 얽힌다.
 - **합치기**: `pulse/*` 브랜치에 새 커밋으로만(amend · rebase 금지) · develop 반영은 merge 커밋 · RT PC 동기화 = [`rt_target_pc_guide.md`](../../04_implementation/rt_target_pc_guide.md) §7-1 의 별도 브랜치 방식 — `git push rtpc pulse/<x>` → PC 에서 `git checkout --detach pulse/<x>` · 끝나면 `git checkout develop`(PC 에서 파일을 고치지 않는다).
 - **리뷰(Sage)** — 리뷰 클론은 요청과 코드를 develop 에서만 읽는다(`review.py sync` = `main/develop`). 그래서 Pulse 코드는 merge 뒤에 리뷰된다.
