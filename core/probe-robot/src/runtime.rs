@@ -897,6 +897,19 @@ impl RobotRuntime {
         self.drain_events_into(emit);
     }
 
+    /// Tells the path follower what the shaper allows this tick under `envelope`,
+    /// `dt` s long, and how fast the robot moves as it begins. A slower leg ahead
+    /// is slowed into as fast as the shaper lets the robot slow this tick, the
+    /// pack's regen limit among it, a tick late.
+    fn brief_follower(&mut self, envelope: MotionEnvelope, dt: f64) {
+        let follower = &mut self.path_follower;
+        follower.set_slow_down(self.shaper.slowing_rate(envelope), dt);
+        follower.set_lateral_cap(envelope.max_lateral_accel);
+        follower.set_turn_rate(self.shaper.turning_rate(envelope));
+        follower.set_turn_speed(self.shaper.turning_speed(envelope));
+        follower.set_speed_now(self.current_velocity.ground_speed());
+    }
+
     /// Zero speed at once, the shaper included: a ramp that kept its speed would resume
     /// from it, and the robot would jump from standstill to its last speed.
     fn halt(&mut self) {
@@ -1025,16 +1038,7 @@ impl RobotRuntime {
                     self.halt();
                 } else {
                     starting = true;
-                    // A slower leg ahead is slowed into as fast as the shaper lets the
-                    // robot slow this tick, the pack's regen limit among it, a tick late.
-                    self.path_follower
-                        .set_slow_down(self.shaper.slowing_rate(envelope), dt);
-                    self.path_follower
-                        .set_lateral_cap(envelope.max_lateral_accel);
-                    self.path_follower
-                        .set_turn_rate(self.shaper.turning_rate(envelope));
-                    self.path_follower
-                        .set_turn_speed(self.shaper.turning_speed(envelope));
+                    self.brief_follower(envelope, dt);
                     let cmd = self.path_follower.compute_velocity(
                         self.odometry.x(),
                         self.odometry.y(),
@@ -2159,6 +2163,108 @@ mod tests {
                     slowest > 0.8 * bend_top.min(1.0),
                     "{case}: never stopped on the way: {slowest}"
                 );
+            }
+        }
+    }
+
+    /// Drives a robot that slows down at `decel` and whose turn rate changes at
+    /// `turn_rate` from 10 m short of a quarter circle of `radius`, round it and
+    /// 6 m on, at a lateral acceleration of 0.5 m/s²: how far off the drawn path
+    /// it ran at worst (m), and the fastest its turn changed with its speed round
+    /// the bend, `k·|v̇|` (rad/s²).
+    fn round_a_bend_from_speed(radius: f64, decel: f64, turn_rate: f64) -> (f64, f64) {
+        use crate::types::{Attitude, DriveMethod, DriveProfile, Leg};
+        let along = Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: false,
+            ..Leg::FREE
+        };
+        let tuning = crate::path_follower::LegTuning {
+            curve_lateral_accel: Some(0.5),
+            ..crate::path_follower::LegTuning::default()
+        };
+        let arc = probe_math::nurbs::Nurbs::arc([2.0, 0.0], 0.0, [2.0 + radius, radius]).unwrap();
+        let path = vec![
+            Waypoint::new(2.0, 0.0).with_leg(Leg {
+                turn_at_start: true,
+                ..along
+            }),
+            Waypoint::new(2.0 + radius, radius)
+                .with_leg(along)
+                .with_curve(crate::curve::LegCurve::new(arc).unwrap()),
+            Waypoint::new(2.0 + radius, radius + 6.0).with_leg(along),
+        ];
+        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+            .with_position(-8.0, 0.0, 0.0)
+            .with_leg_tuning(tuning)
+            .with_start_warning(crate::StartWarningConfig {
+                warning_ms: 0,
+                ..crate::StartWarningConfig::default()
+            });
+        let mut rt = RobotRuntime::new(config);
+        let mut profile = DriveProfile::for_method(DriveMethod::Straight);
+        profile.linear_decel = decel;
+        profile.angular_accel = turn_rate;
+        profile.angular_decel = turn_rate;
+        rt.shaper.set_profile(profile);
+        rt.initialize().unwrap();
+        rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
+            .unwrap();
+        let (mut worst, mut steepest) = (0.0f64, 0.0f64);
+        let mut speed = 0.0;
+        for _ in 0..10_000 {
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |_| {},
+            );
+            let (x, y) = (rt.x(), rt.y());
+            let on_bend = x >= 2.0 && y < radius;
+            let off = if x < 2.0 {
+                y.abs()
+            } else if on_bend {
+                ((x - 2.0).hypot(y - radius) - radius).abs()
+            } else {
+                (x - 2.0 - radius).abs()
+            };
+            worst = worst.max(off);
+            let now = rt.current_velocity().ground_speed();
+            if on_bend {
+                steepest = steepest.max((now - speed).abs() / 0.02 / radius);
+            }
+            speed = now;
+            if rt.run == RobotRunState::Idle {
+                break;
+            }
+        }
+        assert_eq!(rt.run, RobotRunState::Idle, "radius {radius}: ended");
+        (worst, steepest)
+    }
+
+    /// A robot that comes up to a bend at speed slows into it, turns round it and
+    /// out of it within the join offset of the drawn path, whatever its radius,
+    /// how fast the robot slows down and how fast its turn rate may change. Round
+    /// the bend its turn `ω = v·k` changes by `k·v̇` as its speed does, so its speed
+    /// changes there no faster than its turn can follow: slowed into a join or
+    /// the bend's own limit at the rate the bend allows, from as far back as that
+    /// takes, and sped up from it no faster. A robot slowing at its full rate
+    /// round a bend, or entering a join faster than it may, would fall behind on
+    /// its turn and run off the path by several times the offset.
+    #[test]
+    fn a_bend_come_up_to_at_speed_is_driven_within_the_join_offset() {
+        let offset = crate::path_follower::LegTuning::default().join_offset_m;
+        for radius in [0.5_f64, 1.0, 2.0, 3.0] {
+            for decel in [0.5_f64, 1.2, 3.0] {
+                for turn_rate in [0.2_f64, 0.6, 1.5] {
+                    let case = format!("radius {radius}, slowing {decel}, turning {turn_rate}");
+                    let (worst, steepest) = round_a_bend_from_speed(radius, decel, turn_rate);
+                    assert!(worst <= offset, "{case}: off the path by {worst}");
+                    assert!(
+                        steepest <= turn_rate + 1e-6,
+                        "{case}: the turn changed with the speed at {steepest}"
+                    );
+                }
             }
         }
     }

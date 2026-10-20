@@ -87,6 +87,8 @@ pub struct PathFollower {
     /// The fastest the robot may turn this cycle beside [`Self::max_angular`]
     /// (rad/s); infinite until set.
     turn_speed: f64,
+    /// How fast the robot moves as this cycle begins (m/s); infinite until set.
+    speed_now: f64,
 }
 
 /// The model's settings for legs with an attitude rule, and how far the robot
@@ -252,32 +254,64 @@ struct SlowDown {
 }
 
 impl SlowDown {
-    /// The fastest the robot may drive `begins` metres before a leg limited to
-    /// `limit`, m/s: it holds `v` for a period, then slows at `decel`, so
-    /// `v·T + (v² − limit²) / 2a ≤ begins`, solved for `v`. Without the period, the
-    /// speed set from where the robot stood falls a little faster each period than
-    /// the shaper can follow, and the robot reaches the leg over its limit. At or
-    /// past the leg's start, the limit.
-    fn before(self, limit: f64, begins: f64) -> f64 {
-        if begins <= 0.0 {
+    /// The fastest the robot may drive toward a point limited to `limit`, m/s,
+    /// where `room` is the room it has to slow down in on the way there: the rate
+    /// each stretch allows times its length, summed, m²/s² ([`Room`]). It holds `v`
+    /// for a period at `rate_here`, the rate where it stands, then slows, so
+    /// `v·T·r + (v² − limit²) / 2 ≤ room`, solved for `v`; at one rate `a` all the
+    /// way, `v·T + (v² − limit²) / 2a ≤ d`. Without the period, the speed set from
+    /// where the robot stood falls a little faster each period than the shaper can
+    /// follow, and the robot reaches the point over its limit. With no room, at or
+    /// past the point, the limit.
+    fn within(self, limit: f64, room: f64, rate_here: f64) -> f64 {
+        if room <= 0.0 {
             return limit;
         }
-        if !self.decel.is_finite() {
+        if !self.decel.is_finite() || !room.is_finite() {
             return f64::INFINITY;
         }
-        let late = self.decel * self.period_s;
-        let reach = limit.mul_add(limit, 2.0 * self.decel * begins);
+        let late = rate_here * self.period_s;
+        let reach = limit.mul_add(limit, 2.0 * room);
         (late.mul_add(late, reach).sqrt() - late).max(limit)
     }
+}
 
-    /// How far the robot runs to a stop from `v` m/s, a period late: past it no
-    /// limit can hold the robot below `v`. Without a rate, never.
-    fn to_stop(self, v: f64) -> f64 {
-        if self.decel > 0.0 {
-            v.mul_add(self.period_s, v * v / (2.0 * self.decel))
-        } else {
-            f64::INFINITY
-        }
+/// The room the robot has to slow down in along the way ahead, laid down as the
+/// look ahead reads it: the rate of slowing down each stretch allows times its
+/// length, summed, m²/s². Slowing at a rate that changes along the way, the speed
+/// squared falls by twice the room crossed, whatever the speed.
+#[derive(Debug, Clone, Copy, Default)]
+struct Room {
+    /// The room from where the robot stands to where the way read so far ends.
+    room: f64,
+    /// Whether a point read lay past the reach of the speed found so far: none
+    /// further holds anything back, and the rest of the way is not read.
+    past: bool,
+}
+
+impl Room {
+    /// Reads the way on by `length` metres, slowed down along at `rate`.
+    fn over(&mut self, length: f64, rate: f64) {
+        self.room = rate.mul_add(length.max(0.0), self.room);
+    }
+}
+
+/// The turn that closes a heading `error`, rad/s, when the turn rate may change
+/// no faster than `rate`, rad/s²: `gain` times the error near it, and farther
+/// out `√(2·rate·(|e| − rate / 2·gain²))`, the turn the robot can still brake from to
+/// arrive without swinging past, the two meeting at `|e| = rate / gain²`. A turn
+/// proportional to a large error at a low rate is reached late and stopped late:
+/// the heading swings past, and back, again and again. Without a finite rate,
+/// the proportional turn.
+fn closing_turn(error: f64, gain: f64, rate: f64) -> f64 {
+    if !(rate.is_finite() && rate > 0.0 && gain > 0.0) {
+        return error * gain;
+    }
+    let linear = rate / (gain * gain);
+    if error.abs() <= linear {
+        error * gain
+    } else {
+        error.signum() * (2.0 * rate * (error.abs() - linear / 2.0)).sqrt()
     }
 }
 
@@ -469,6 +503,7 @@ impl PathFollower {
             lateral_cap: f64::INFINITY,
             turn_rate: f64::INFINITY,
             turn_speed: f64::INFINITY,
+            speed_now: f64::INFINITY,
         }
     }
 
@@ -550,6 +585,14 @@ impl PathFollower {
     /// `0.0`: a bend is not entered.
     pub fn set_turn_rate(&mut self, rate: f64) {
         self.turn_rate = if rate >= 0.0 { rate } else { 0.0 };
+    }
+
+    /// Sets how fast the robot moves as this cycle begins, m/s, the speed the
+    /// shaper last gave it: round a bend it speeds up from there no faster than
+    /// its turn can follow. A value that is no number or negative reads as `0.0`,
+    /// the cautious way.
+    pub fn set_speed_now(&mut self, speed: f64) {
+        self.speed_now = if speed >= 0.0 { speed } else { 0.0 };
     }
 
     /// Sets the fastest the robot may turn this cycle, rad/s, beside
@@ -808,10 +851,12 @@ impl PathFollower {
     /// `wp`, with `remaining` left of it, which gives way to the next `gives_way`
     /// short of its end: the limit, and the distance to where it stops along the
     /// path, whose value in m/s it comes down to as well (infinite where it does
-    /// not stop ahead). The limit is the follower's top speed, the leg's limit, the
-    /// bends of its curve, and every slower leg and bend ahead, slowed into at the
-    /// robot's rate of slowing down over the way to where it begins. A bend of
-    /// curvature `k` allows `√(a / k)` at the lateral acceleration `a` allowed.
+    /// not stop ahead), and no faster than it can stop there. The limit is the
+    /// follower's top speed, the leg's limit, the bends of its curve, and every
+    /// slower leg and bend ahead, slowed into over the way to where it begins at
+    /// the rate each stretch of it allows ([`Self::rate_on`]): round a bend, no
+    /// faster than the turn can follow. A bend of curvature `k` allows `√(a / k)`
+    /// at the lateral acceleration `a` allowed.
     /// They are kept apart because a precise approach's least speed may lift the
     /// robot above the distance left, never above the limit.
     ///
@@ -831,6 +876,10 @@ impl PathFollower {
     /// at about that many m/s, so the next leg's limit and bends hold where it
     /// begins. Legs past that one hold nothing back: the robot stands to turn onto
     /// it first.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass along the way ahead: every stretch, join and stop it reads holds against the room laid down before it"
+    )]
     fn top_speed(
         &self,
         (from, wp): ((f64, f64), &Waypoint),
@@ -863,72 +912,164 @@ impl PathFollower {
             }
             _ => f64::INFINITY,
         };
-        let turns = |wp: &Waypoint| {
-            self.kinematics != KinematicsModel::Mecanum
-                || !matches!(wp.leg.attitude, Attitude::Fixed { .. })
-        };
         let Some(slow_down) = self.slow_down else {
             // Without a rate, only the bend where the robot stands.
             let now = wp
                 .curve
                 .as_ref()
                 .and_then(|c| c.bends_from(here).next())
-                .map_or(f64::INFINITY, |(_, k)| bend(k, turns(wp)));
+                .map_or(f64::INFINITY, |(_, k)| bend(k, self.turns_round(wp)));
             return (own.min(now), stop);
         };
+        let decel = slow_down.decel;
+        let rate_here = wp
+            .curve
+            .as_ref()
+            .and_then(|c| c.stretches_from(here.max(0.0)).next())
+            .map_or(decel, |(_, _, k)| {
+                self.rate_on(decel, k, self.turns_round(wp))
+            });
+        let within = |limit: f64, room: f64| slow_down.within(limit, room, rate_here);
+        // The room in the last `back` metres of `leg`, and past its start at the
+        // rate on a line.
+        let tail = |leg: &Waypoint, back: f64| match &leg.curve {
+            Some(curve) => {
+                let turns = self.turns_round(leg);
+                let length = curve.length();
+                curve
+                    .stretches_from((length - back).max(0.0))
+                    .map(|(s, to, k)| self.rate_on(decel, k, turns) * (to - s))
+                    .sum::<f64>()
+                    + decel * (back - length).max(0.0)
+            }
+            None => decel * back,
+        };
         let mut top = own;
-        let bends_of = |leg: &Waypoint, curve: &LegCurve, from: f64, begins: f64, top: &mut f64| {
-            for (s, k) in curve.bends_from(from) {
-                let at = begins + s - from;
-                if at >= slow_down.to_stop(*top) {
-                    break;
+        let mut way = Room::default();
+        // Lays down a curve's stretches from `from` on, holding the speed to each
+        // bend's where the robot takes it, `early` of room before the way read so
+        // far ends, and the first's where it turns into it, `entry` before. Once
+        // one lies past the reach of the speed found so far, nothing further holds
+        // anything back and the way is read no farther.
+        let stretches_of = |leg: &Waypoint,
+                            curve: &LegCurve,
+                            (from, early, entry): (f64, f64, f64),
+                            top: &mut f64,
+                            way: &mut Room| {
+            if way.past {
+                return;
+            }
+            let turns = self.turns_round(leg);
+            for (i, (s, to, k)) in curve.stretches_from(from).enumerate() {
+                let back = if i == 0 { early.max(entry) } else { early };
+                let room = (way.room - back).max(0.0);
+                if within(0.0, room) >= *top {
+                    way.past = true;
+                    return;
                 }
-                *top = top.min(slow_down.before(bend(k, turns(leg)), at));
+                *top = top.min(within(bend(k, turns), room));
+                way.over(to - s, self.rate_on(decel, k, turns));
             }
         };
-        if let Some(curve) = &wp.curve {
-            bends_of(wp, curve, here, 0.0, &mut top);
-        }
+        // Holds the speed to `limit` where the way read so far ends, less `back`
+        // of room: nothing once the way lies past the robot's reach.
+        let hold = |limit: f64, back: f64, top: &mut f64, way: &Room| {
+            if !way.past {
+                *top = top.min(within(limit, (way.room - back).max(0.0)));
+            }
+        };
+        // Comes down to a stop where the way read so far ends, as far as the robot
+        // can slow down at all: one that cannot keeps to the distance left alone.
+        let stop_at = |distance: f64, way: &Room| {
+            let mut down = distance;
+            if decel > 0.0 {
+                hold(0.0, 0.0, &mut down, way);
+            }
+            down
+        };
         let current = self.current_index;
+        let before = current.checked_sub(1).and_then(|i| self.waypoints.get(i));
         // Short of the leg's start the robot is still on the leg before, which it
         // gave up within its arrival distance: the rest of that leg's bends hold.
-        if here < 0.0
-            && let Some(before) = current.checked_sub(1).and_then(|i| self.waypoints.get(i))
-            && let Some(curve) = &before.curve
-        {
-            bends_of(before, curve, curve.length() + here, 0.0, &mut top);
+        if here < 0.0 {
+            match before.and_then(|b| Some((b, b.curve.as_ref()?))) {
+                Some((before, curve)) => {
+                    stretches_of(
+                        before,
+                        curve,
+                        (curve.length() + here, 0.0, 0.0),
+                        &mut top,
+                        &mut way,
+                    );
+                }
+                None => way.over(-here, decel),
+            }
         }
-        if current > 0 {
+        // The room back from the join behind or just ahead to where the robot
+        // turns in on it: none once the robot is past it.
+        let mut turning_in = 0.0;
+        if let Some(before) = before {
             let (limit, half) = self.join_limit(current - 1);
             if here < half {
-                top = top.min(slow_down.before(limit, -here - half));
+                // The join lies where the way read so far ends, or behind the robot.
+                let back = if here < 0.0 {
+                    tail(before, half)
+                } else {
+                    f64::INFINITY
+                };
+                hold(limit, back, &mut top, &way);
+                turning_in = back;
             }
+        }
+        // The leg from where the robot stands, or from its start short of it, its
+        // bends from where the robot turns into them.
+        match &wp.curve {
+            Some(curve) => {
+                stretches_of(
+                    wp,
+                    curve,
+                    (here.max(0.0), 0.0, turning_in),
+                    &mut top,
+                    &mut way,
+                );
+            }
+            None => way.over((remaining - (-here).max(0.0)).max(0.0), decel),
         }
         // To the end of the leg before `next`, and how short of it that leg gives way.
         let (mut along, mut short, mut end) = (remaining, gives_way, (wp.x, wp.y));
         // The distance to the first stop, once found: the leg after it is the last
         // read.
-        let mut stopped = stops_here.then_some(stop);
-        if !stops_here {
+        let mut stopped = None;
+        if stops_here {
+            stopped = Some(stop_at(stop, &way));
+        } else {
             let (limit, half) = self.join_limit(current);
-            top = top.min(slow_down.before(limit, along - half));
+            hold(limit, tail(wp, half), &mut top, &way);
         }
+        let mut last = wp;
         for (index, next) in self
             .waypoints
             .iter()
             .enumerate()
             .skip(self.current_index + 1)
         {
-            let begins = along - short;
+            // The robot takes the next leg `short` before the last one ends, and
+            // its bends from where it turns into them, if farther back: slowing
+            // there, its turn would fall behind the one it turns in on.
+            let early = tail(last, short);
             if let Some(limit) = next.leg.speed_limit {
-                top = top.min(slow_down.before(limit, begins));
+                hold(limit, early, &mut top, &way);
             }
-            along += match &next.curve {
-                Some(curve) => {
-                    bends_of(next, curve, 0.0, begins, &mut top);
-                    curve.length()
+            along += if let Some(curve) = &next.curve {
+                let turning_in = tail(last, short.max(self.join_limit(index - 1).1));
+                stretches_of(next, curve, (0.0, early, turning_in), &mut top, &mut way);
+                curve.length()
+            } else {
+                let length = (next.x - end.0).hypot(next.y - end.1);
+                if !way.past {
+                    way.over(length, decel);
                 }
-                None => (next.x - end.0).hypot(next.y - end.1),
+                length
             };
             // The robot takes the leg after a stop within the stop's arrival
             // distance, still moving: that leg's limit and bends hold where it
@@ -937,15 +1078,92 @@ impl PathFollower {
                 return (top, stop);
             }
             if self.stops_after(index, end) {
-                stopped = Some(along);
+                stopped = Some(stop_at(along, &way));
             } else {
                 let (limit, half) = self.join_limit(index);
-                top = top.min(slow_down.before(limit, along - half));
+                hold(limit, tail(next, half), &mut top, &way);
             }
             short = self.gives_way(next);
             end = (next.x, next.y);
+            last = next;
         }
         (top, stopped.unwrap_or(stop))
+    }
+
+    /// Whether the robot turns round a bend of `leg` as it drives it, its heading
+    /// following the curve, rather than sliding along it with one heading.
+    fn turns_round(&self, leg: &Waypoint) -> bool {
+        self.kinematics != KinematicsModel::Mecanum
+            || !matches!(leg.leg.attitude, Attitude::Fixed { .. })
+    }
+
+    /// How fast the robot's turn rate may change driving a bend, rad/s²: the share
+    /// of it a bend may take, the rest left to close on the track. Turning in at
+    /// the whole of it, every correction on the way would be cut short, and the
+    /// turn fall behind.
+    fn bend_turn_rate(&self) -> f64 {
+        TURN_HEADROOM * self.turn_rate
+    }
+
+    /// How fast the robot may change its speed, m/s², on a stretch whose tightest
+    /// curvature is `k`, at `rate` on a line. Round a bend its turn `ω = v·k`
+    /// changes by `k·v̇` with its speed, which the turn rate must follow:
+    /// `v̇ ≤ α / k` at the bend's share of it ([`Self::bend_turn_rate`]).
+    fn rate_on(&self, rate: f64, k: f64, turns: bool) -> f64 {
+        if turns && k > 0.0 {
+            rate.min(self.bend_turn_rate() / k)
+        } else {
+            rate
+        }
+    }
+
+    /// The speeds the robot may change to over the next period, `here` metres
+    /// along `wp`, the least and the most, m/s: on a bend it turns round, the
+    /// speed it has now less or plus what its turn can follow ([`Self::rate_on`])
+    /// over the bends it reaches in that period, the leg before's still where it
+    /// has not yet left it. Off a curve, or before its speed and period are set,
+    /// no bounds: slowing down into a bend is the look ahead's
+    /// ([`Self::top_speed`]).
+    fn turn_follows(&self, wp: &Waypoint, here: f64) -> (f64, f64) {
+        let free = (0.0, f64::INFINITY);
+        let Some(slow_down) = self.slow_down else {
+            return free;
+        };
+        if !self.speed_now.is_finite() {
+            return free;
+        }
+        let reach = self.speed_now * slow_down.period_s;
+        let tightest = |leg: &Waypoint, from: f64, to: f64| {
+            leg.curve.as_ref().map_or(0.0, |curve| {
+                curve
+                    .stretches_from(from)
+                    .take_while(|&(s, _, _)| s <= to)
+                    .map(|(_, _, k)| k)
+                    .fold(0.0, f64::max)
+            })
+        };
+        let mut rate = self.rate_on(
+            f64::INFINITY,
+            tightest(wp, here.max(0.0), here + reach),
+            self.turns_round(wp),
+        );
+        if here < 0.0
+            && let Some(before) = self
+                .current_index
+                .checked_sub(1)
+                .and_then(|i| self.waypoints.get(i))
+            && let Some(curve) = &before.curve
+        {
+            let from = curve.length() + here;
+            let k = tightest(before, from, from + reach);
+            rate = rate.min(self.rate_on(f64::INFINITY, k, self.turns_round(before)));
+        }
+        if rate.is_finite() {
+            let step = rate * slow_down.period_s;
+            ((self.speed_now - step).max(0.0), self.speed_now + step)
+        } else {
+            free
+        }
     }
 
     /// The fastest the robot may drive through the join at the end of leg
@@ -953,7 +1171,8 @@ impl PathFollower {
     /// length it holds over (m). Turning in over the length `L = v²·Δk / α` its
     /// turn rate needs at `α`, centred on the join, it runs inside the bend by
     /// `L²·Δk / 24`; kept within [`LegTuning::join_offset_m`] `e`,
-    /// `v ≤ (24·α²·e / Δk³)^¼`. It holds from `L / 2` before the join to `L / 2`
+    /// `v ≤ (24·α²·e / Δk³)^¼`, `α` the bend's share of the turn rate
+    /// ([`Self::bend_turn_rate`]). It holds from `L / 2` before the join to `L / 2`
     /// after: faster anywhere in between, the turn would have to change faster than
     /// `α` allows. A join with no step, or a robot that turns at once, has none; one
     /// that cannot turn at all passes no step.
@@ -969,8 +1188,9 @@ impl PathFollower {
         }
         let step = (ends(index + 1).0 - ends(index).1).abs();
         let limit = self.join_speed(step);
-        let half = if limit.is_finite() && self.turn_rate > 0.0 {
-            limit * limit * step / (2.0 * self.turn_rate)
+        let rate = self.bend_turn_rate();
+        let half = if limit.is_finite() && rate > 0.0 {
+            limit * limit * step / (2.0 * rate)
         } else {
             0.0
         };
@@ -980,7 +1200,7 @@ impl PathFollower {
     /// The fastest the robot may pass a join where the curvature steps by `step`
     /// (1/m). See [`Self::join_limit`].
     fn join_speed(&self, step: f64) -> f64 {
-        let rate = self.turn_rate;
+        let rate = self.bend_turn_rate();
         if step <= 0.0 || !rate.is_finite() {
             return f64::INFINITY;
         }
@@ -1009,7 +1229,7 @@ impl PathFollower {
             .filter_map(|i| self.waypoints.get(i)?.curve.as_ref())
             .map(LegCurve::tightest)
             .fold(0.0, f64::max);
-        let rate = self.turn_rate;
+        let rate = self.bend_turn_rate();
         // At the speed the robot passes a join of that step, no faster: far from it
         // at speed, the length it will turn over there is not the one now.
         let along = along.min(self.join_speed(tightest));
@@ -1306,6 +1526,16 @@ impl PathFollower {
         let heading_error = kinematics::delta_theta(theta, frame.heading);
         let turn =
             |error: f64| (error * self.angular_gain).clamp(-self.max_angular, self.max_angular);
+        // Driving, a heading error is closed within the share of the turn rate a
+        // bend leaves.
+        let correct = |error: f64| {
+            closing_turn(
+                error,
+                self.angular_gain,
+                self.turn_rate - self.bend_turn_rate(),
+            )
+            .clamp(-self.max_angular, self.max_angular)
+        };
         // The heading kept ahead of the track's and the turn fed forward, at
         // `along` m/s: the turn the robot takes into and out of its bends.
         let turning = |along: f64| self.turning(frame, from, along);
@@ -1327,9 +1557,14 @@ impl PathFollower {
                     .min(top);
             }
             let offset = frame.offset;
+            // What the turn can follow bounds the speed last: the way up always,
+            // the way down only as far as the heading's own slowing goes. No
+            // slowing the look ahead or a precise approach asks is lifted back.
+            let (least, most) = self.turn_follows(wp, frame.s);
             if self.kinematics == KinematicsModel::Mecanum {
                 // World velocity along the track plus a pull back onto it, turned
                 // into the robot frame. Together, not each, no faster than the limit.
+                let speed = speed.min(most);
                 let pull = -(self.tuning.line_gain * offset).clamp(-top, top);
                 let ground = speed.hypot(pull);
                 let scale = if ground > top { top / ground } else { 1.0 };
@@ -1338,7 +1573,7 @@ impl PathFollower {
                 let wy = speed * frame.uy + pull * frame.ux;
                 let (sin_t, cos_t) = theta.sin_cos();
                 let (ahead, per_m) = turning(speed);
-                let correction = turn(kinematics::delta_theta(theta, frame.heading + ahead));
+                let correction = correct(kinematics::delta_theta(theta, frame.heading + ahead));
                 VelocityCommand::new_3axis(
                     wx * cos_t + wy * sin_t,
                     -wx * sin_t + wy * cos_t,
@@ -1361,11 +1596,12 @@ impl PathFollower {
                 let (ahead, per_m) = turning(speed);
                 let want = frame.uy.atan2(frame.ux) + ahead - steer;
                 let error = kinematics::delta_theta(travel, want);
-                let along = speed * (1.0 - error.abs() / std::f64::consts::PI).max(0.0);
+                let heading = speed * (1.0 - error.abs() / std::f64::consts::PI).max(0.0);
+                let along = heading.max(speed.min(least)).min(most);
                 VelocityCommand::new(
                     if backward { -along } else { along },
                     along
-                        .mul_add(per_m, turn(error))
+                        .mul_add(per_m, correct(error))
                         .clamp(-self.max_angular, self.max_angular),
                 )
             }

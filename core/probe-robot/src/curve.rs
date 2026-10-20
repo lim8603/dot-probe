@@ -357,6 +357,17 @@ impl LegCurve {
             .filter(move |b| b.to > from_s)
             .map(move |b| (b.from.max(from_s), b.k))
     }
+
+    /// The stretches of the curve from `from_s` on, each as where it starts and
+    /// ends, metres along, and its tightest curvature: what slowing down across
+    /// them allows. Contiguous, the first cut at `from_s`.
+    pub fn stretches_from(&self, from_s: f64) -> impl Iterator<Item = (f64, f64, f64)> + '_ {
+        self.0
+            .bends
+            .iter()
+            .filter(move |b| b.to > from_s)
+            .map(move |b| (b.from.max(from_s), b.to, b.k))
+    }
 }
 
 /// Why a link's curve is not one a robot follows.
