@@ -314,6 +314,10 @@ impl RobotRuntime {
         let mut path_follower =
             PathFollower::new(config.kinematics, config.max_linear, config.max_angular);
         path_follower.set_leg_tuning(config.leg_tuning);
+        // The one drive whose saturation keeps the turn rather than the path.
+        if config.kinematics == KinematicsModel::Differential {
+            path_follower.set_wheel_lever(config.wheelbase / 2.0);
+        }
         let shaper = VelocityShaper::new(DriveMethod::Straight);
 
         let steering_servo = if config.kinematics == KinematicsModel::SingleSteer {
@@ -2270,10 +2274,17 @@ mod tests {
 
     /// Drives a robot that slows down at `decel` and whose turn rate changes at
     /// `turn_rate` from 10 m short of a quarter circle of `radius`, round it and
-    /// 6 m on, at a lateral acceleration of 0.5 m/s²: how far off the drawn path
-    /// it ran at worst (m), and the fastest its turn changed with its speed round
-    /// the bend, `k·|v̇|` (rad/s²).
-    fn round_a_bend_from_speed(radius: f64, decel: f64, turn_rate: f64) -> (f64, f64) {
+    /// 6 m on, at a lateral acceleration of `lateral` m/s² and turning at most
+    /// `top_turn` rad/s: how far off the drawn path it ran at worst (m), and the
+    /// fastest its turn changed with its speed round the bend, `k·|v̇|`
+    /// (rad/s²).
+    fn round_a_bend_from_speed(
+        radius: f64,
+        lateral: f64,
+        decel: f64,
+        turn_rate: f64,
+        top_turn: f64,
+    ) -> (f64, f64) {
         use crate::types::{Attitude, DriveMethod, DriveProfile, Leg};
         let along = Leg {
             attitude: Attitude::Tangent { offset: 0.0 },
@@ -2281,7 +2292,7 @@ mod tests {
             ..Leg::FREE
         };
         let tuning = crate::path_follower::LegTuning {
-            curve_lateral_accel: Some(0.5),
+            curve_lateral_accel: Some(lateral),
             ..crate::path_follower::LegTuning::default()
         };
         let arc = probe_math::nurbs::Nurbs::arc([2.0, 0.0], 0.0, [2.0 + radius, radius]).unwrap();
@@ -2297,6 +2308,7 @@ mod tests {
         ];
         let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
             .with_position(-8.0, 0.0, 0.0)
+            .with_velocity_limits(1.5, top_turn)
             .with_leg_tuning(tuning)
             .with_start_warning(crate::StartWarningConfig {
                 warning_ms: 0,
@@ -2307,6 +2319,7 @@ mod tests {
         profile.linear_decel = decel;
         profile.angular_accel = turn_rate;
         profile.angular_decel = turn_rate;
+        profile.max_angular_speed = top_turn;
         rt.shaper.set_profile(profile);
         rt.initialize().unwrap();
         rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
@@ -2345,7 +2358,10 @@ mod tests {
 
     /// A robot that comes up to a bend at speed slows into it, turns round it and
     /// out of it within the join offset of the drawn path, whatever its radius,
-    /// how fast the robot slows down and how fast its turn rate may change. Round
+    /// how fast the robot slows down, how fast its turn rate may change and how
+    /// fast it may turn, and on a bend fast enough to take a differential drive's
+    /// outer wheel to its top speed too: a bend driven faster than that wheel
+    /// allows is turned tighter than drawn, the drive keeping its turn. Round
     /// the bend its turn `ω = v·k` changes by `k·v̇` as its speed does, so its speed
     /// changes there no faster than its turn can follow: slowed into a join or
     /// the bend's own limit at the rate the bend allows, from as far back as that
@@ -2356,15 +2372,23 @@ mod tests {
     fn a_bend_come_up_to_at_speed_is_driven_within_the_join_offset() {
         let offset = crate::path_follower::LegTuning::default().join_offset_m;
         for radius in [0.5_f64, 1.0, 2.0, 3.0] {
-            for decel in [0.5_f64, 1.2, 3.0] {
-                for turn_rate in [0.2_f64, 0.6, 1.5] {
-                    let case = format!("radius {radius}, slowing {decel}, turning {turn_rate}");
-                    let (worst, steepest) = round_a_bend_from_speed(radius, decel, turn_rate);
-                    assert!(worst <= offset, "{case}: off the path by {worst}");
-                    assert!(
-                        steepest <= turn_rate + 1e-6,
-                        "{case}: the turn changed with the speed at {steepest}"
-                    );
+            for lateral in [0.5_f64, 2.0] {
+                for decel in [0.5_f64, 1.2, 3.0] {
+                    for turn_rate in [0.2_f64, 0.6, 1.5] {
+                        for top_turn in [0.8_f64, 3.0] {
+                            let case = format!(
+                                "radius {radius}, lateral {lateral}, slowing {decel}, turning {turn_rate} up to {top_turn}"
+                            );
+                            let (worst, steepest) = round_a_bend_from_speed(
+                                radius, lateral, decel, turn_rate, top_turn,
+                            );
+                            assert!(worst <= offset, "{case}: off the path by {worst}");
+                            assert!(
+                                steepest <= turn_rate + 1e-6,
+                                "{case}: the turn changed with the speed at {steepest}"
+                            );
+                        }
+                    }
                 }
             }
         }

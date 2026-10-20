@@ -89,6 +89,9 @@ pub struct PathFollower {
     turn_speed: f64,
     /// How fast the robot moves as this cycle begins (m/s); infinite until set.
     speed_now: f64,
+    /// How much faster than the robot's centre its outer wheel runs per rad/s of
+    /// turn (m); see [`Self::set_wheel_lever`].
+    wheel_lever: f64,
 }
 
 /// The model's settings for legs with an attitude rule, and how far the robot
@@ -504,6 +507,7 @@ impl PathFollower {
             turn_rate: f64::INFINITY,
             turn_speed: f64::INFINITY,
             speed_now: f64::INFINITY,
+            wheel_lever: 0.0,
         }
     }
 
@@ -601,6 +605,19 @@ impl PathFollower {
     /// number or negative reads as `0.0`: such a bend is not driven.
     pub fn set_turn_speed(&mut self, speed: f64) {
         self.turn_speed = if speed >= 0.0 { speed } else { 0.0 };
+    }
+
+    /// Sets how much faster than the robot's centre its outer wheel runs per rad/s
+    /// of turn, m: half the wheelbase on a differential drive. Its wheels top out
+    /// at [`Self::max_linear`], and a drive saturated there keeps its turn and gives
+    /// up speed, so a bend driven faster than its outer wheel allows is turned
+    /// tighter than it is drawn. A bend the robot turns round is then driven no
+    /// faster than keeps that wheel within its top speed, with
+    /// [`TURN_HEADROOM`] of the turn left for steering back onto the line. `0.0`,
+    /// the default, for a drive whose saturation keeps its path; a value that is
+    /// no number or negative reads as `0.0`.
+    pub fn set_wheel_lever(&mut self, lever: f64) {
+        self.wheel_lever = if lever >= 0.0 { lever } else { 0.0 };
     }
 
     /// Clear all waypoints (task cancelled or completed).
@@ -900,12 +917,16 @@ impl PathFollower {
         let lateral = self.lateral_accel();
         let turn = TURN_HEADROOM * self.max_angular.min(self.turn_speed);
         // A bend allows what its lateral acceleration does, and, where the robot
-        // turns round it rather than sliding with one heading, what its turn does.
+        // turns round it rather than sliding with one heading, what its turn does
+        // and what its outer wheel does.
+        let lever = self.wheel_lever / TURN_HEADROOM;
         let bend = |k: f64, turns: bool| match lateral {
             Some(a) if k > 0.0 => {
                 let sliding = (a / k).sqrt();
                 if turns {
-                    sliding.min(turn / k)
+                    sliding
+                        .min(turn / k)
+                        .min(self.max_linear / k.mul_add(lever, 1.0))
                 } else {
                     sliding
                 }
