@@ -63,6 +63,7 @@ use probe_fleet_interface_conduit::{
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
+use probe_robot::corners::CornerRefusal;
 use probe_robot::types::{Pose, RobotVelocity, Waypoint};
 use probe_robot::{
     ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState, RobotRunState,
@@ -96,6 +97,10 @@ pub struct Identity {
     pub senses_load: bool,
     /// Which ports it can drive into, and how.
     pub docking: DockingModel,
+    /// The tightest radius it turns at when it cannot turn on the spot; its
+    /// paths' corners are rounded off to it. `None` for a robot that turns on
+    /// the spot. See [`probe_robot::corners`].
+    pub corner_radius: Option<f64>,
 }
 
 /// What the robot senses for one state frame.
@@ -188,6 +193,10 @@ pub struct Job {
     /// The path starts on a dock's contact node: its first leg is the link out,
     /// driven as an undocking is. See ADR-095.
     pub undocks: bool,
+    /// For each waypoint of the path, the index in the task's route of the node it
+    /// stands for: one on out of a dock, and the node after a corner for the end
+    /// of its rounding.
+    pub route_of: Vec<u32>,
 }
 
 /// The robot's answer to a dispatch.
@@ -227,8 +236,9 @@ struct RouteProgress {
     run: Run,
     /// The id the runtime knows the take's path by.
     path_id: Uuid,
-    /// The route index of the path's first waypoint.
-    first: u32,
+    /// The route index of the node each waypoint of the path stands for
+    /// ([`Job::route_of`]).
+    route_of: Vec<u32>,
     /// The route index past the path's last waypoint.
     path_end: u32,
     /// The route's length.
@@ -251,8 +261,7 @@ impl RouteProgress {
         let driving = path
             .filter(|&(id, _)| id == self.path_id)
             .map_or(0, |(_, leg)| {
-                self.first
-                    .saturating_add(u32::try_from(leg).unwrap_or(u32::MAX))
+                self.route_of.get(leg).copied().unwrap_or(self.path_end)
             });
         driving.max(self.reached).min(self.nodes)
     }
@@ -584,14 +593,13 @@ impl Link {
                 self.attempt = msg.attempt;
                 self.takes += 1;
                 job.run.number = self.takes;
-                let index = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
                 let first = u32::from(job.undocks);
                 self.progress = Some(RouteProgress {
                     run: job.run,
                     path_id: job.path_id,
-                    first,
-                    path_end: first.saturating_add(index(job.path.len())),
-                    nodes: index(msg.route.len()),
+                    route_of: job.route_of.clone(),
+                    path_end: job.route_of.last().map_or(first, |&last| last + 1),
+                    nodes: u32::try_from(msg.route.len()).unwrap_or(u32::MAX),
                     reached: first,
                     docked: std::sync::Arc::default(),
                 });
@@ -666,6 +674,7 @@ impl Link {
                     | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
                 })?;
         let undocks = self.undocking(layout.as_ref(), route, &mut path)?;
+        let (path, route_of) = self.rounded(route, undocks, path)?;
         let dock = match &equipment {
             Some(step) => Some(self.dock(layout.as_ref(), step)?),
             None => None,
@@ -683,7 +692,46 @@ impl Link {
             leaves: route.first().filter(|_| route.len() > 1).cloned(),
             stays: msg.stay_docked && msg.task_type == "charge",
             undocks,
+            route_of,
         })
+    }
+
+    /// `path` along `route` as this robot drives it, with the route index of the
+    /// node each of its waypoints stands for ([`Job::route_of`]): its corners
+    /// rounded off for a robot that cannot turn on the spot, refused with the node
+    /// of one too tight. One out of a dock starts past the route's first node.
+    fn rounded(
+        &self,
+        route: &[String],
+        undocks: bool,
+        path: Vec<Waypoint>,
+    ) -> Result<(Vec<Waypoint>, Vec<u32>), String> {
+        let first = usize::from(undocks);
+        let (path, origin) = match self.identity.corner_radius {
+            None => {
+                let origin = (0..path.len()).collect();
+                (path, origin)
+            }
+            Some(radius) => {
+                let rounded =
+                    probe_robot::corners::round_corners(&path, radius).map_err(|refusal| {
+                        match refusal {
+                            CornerRefusal::TooTight(i) | CornerRefusal::CurveTooTight(i) => {
+                                format!(
+                                    "route: {refusal}, at node `{}`",
+                                    route.get(first + i).map_or("?", String::as_str)
+                                )
+                            }
+                        }
+                    })?;
+                (rounded.waypoints, rounded.origin)
+            }
+        };
+        let route_of = origin
+            .into_iter()
+            .map(|i: usize| u32::try_from(first + i).unwrap_or(u32::MAX))
+            .collect();
+        Ok((path, route_of))
     }
 
     /// Whether a path along `route` leaves a dock: it starts on a contact node and

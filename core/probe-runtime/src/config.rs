@@ -77,6 +77,16 @@ pub enum ConfigError {
     /// The `[drive]` wheelbase is not a positive, finite number.
     #[error("[drive] wheelbase_m must be a positive number")]
     Wheelbase,
+    /// The `[drive]` steering limit is not a number from 1 to 180 degrees.
+    #[error("[drive] max_steer_deg must be from 1 to 180")]
+    SteerAngle,
+    /// A single-steer drive that cannot turn on the spot names no
+    /// `[curve_drive]`: it rounds its path's corners off, and drives no curve
+    /// without it.
+    #[error(
+        "[curve_drive] is needed: a SingleSteer wheel steering under 90° rounds its path's corners off"
+    )]
+    CornersNeedCurves,
     /// A `[[transfer_sides]]` entry (0-based) has an angle that is not a number or
     /// a reach that is negative or not a number.
     #[error("[[transfer_sides]] entry {0}: angle_rad must be a number")]
@@ -402,12 +412,17 @@ pub struct SystemPanelSection {
 /// [drive]
 /// kinematics = "Mecanum"   # Differential | Mecanum | SingleSteer | DoubleSteer
 /// wheelbase_m = 0.6        # default 0.5
+/// max_steer_deg = 90       # SingleSteer only: how far the wheel steers, default 45
 /// ```
+///
+/// A single-steer wheel that steers to 90° or more turns the robot on the spot
+/// about its fixed axle; one that steers less rounds its path's corners off.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DriveSection {
     pub kinematics: KinematicsModel,
     pub wheelbase_m: Option<f64>,
+    pub max_steer_deg: Option<f64>,
 }
 
 /// `[[transfer_sides]]`: one face a transfer device works through, and
@@ -841,6 +856,28 @@ impl ModelConfig {
         }
     }
 
+    /// How far a single-steer wheel steers either way, rad: `[drive]
+    /// max_steer_deg`, or 45° when left out.
+    ///
+    /// # Errors
+    /// [`ConfigError::SteerAngle`] for a limit that is not from 1 to 180 degrees,
+    /// [`ConfigError::CornersNeedCurves`] for a single-steer drive steering under
+    /// 90° with no `[curve_drive]`.
+    pub fn max_steer_angle(&self) -> Result<f64, ConfigError> {
+        let angle = match self.drive.as_ref().and_then(|d| d.max_steer_deg) {
+            None => probe_robot::motor::DEFAULT_MAX_STEER_RAD,
+            Some(deg) if (1.0..=180.0).contains(&deg) => deg.to_radians(),
+            Some(_) => return Err(ConfigError::SteerAngle),
+        };
+        let (model, wheelbase) = self.kinematics()?;
+        if self.curve_drive.is_none()
+            && probe_robot::kinematics::corner_radius(model, wheelbase, angle, 0.0).is_some()
+        {
+            return Err(ConfigError::CornersNeedCurves);
+        }
+        Ok(angle)
+    }
+
     /// The faces the robot's transfer devices work through: `[[transfer_sides]]`,
     /// in order.
     ///
@@ -1174,6 +1211,8 @@ fn default_control_mode() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::FRAC_PI_2;
+
     use super::*;
 
     /// A model with nothing to test at start-up.
@@ -1735,6 +1774,54 @@ name = \"r\"
                 "refused: {bad}"
             );
         }
+    }
+
+    /// A single-steer wheel's limit comes from the model, 45° when left out; one
+    /// that steers under 90° rounds its corners off and so must drive curves.
+    #[test]
+    fn the_steering_limit_comes_from_the_model_and_rounding_needs_curves() {
+        let model = |section: &str| {
+            parse(&format!(
+                "[robot]
+name = \"r\"
+{section}"
+            ))
+            .unwrap()
+        };
+        let curves = "[curve_drive]
+lateral_accel_mps2 = 0.5
+";
+        assert!(
+            (model("").max_steer_angle().unwrap() - probe_robot::motor::DEFAULT_MAX_STEER_RAD)
+                .abs()
+                < 1e-12,
+            "a differential drive has nothing to round"
+        );
+        let steer = |deg: &str, extra: &str| {
+            model(&format!(
+                "[drive]
+kinematics = \"SingleSteer\"
+wheelbase_m = 1.2
+{deg}
+{extra}"
+            ))
+            .max_steer_angle()
+        };
+        assert!((steer("max_steer_deg = 90", "").unwrap() - FRAC_PI_2).abs() < 1e-12);
+        assert!((steer("max_steer_deg = 60", curves).unwrap() - 60_f64.to_radians()).abs() < 1e-12);
+        assert!(matches!(steer("", ""), Err(ConfigError::CornersNeedCurves)));
+        assert!(matches!(
+            steer("max_steer_deg = 60", ""),
+            Err(ConfigError::CornersNeedCurves)
+        ));
+        assert!(matches!(
+            steer("max_steer_deg = 0", curves),
+            Err(ConfigError::SteerAngle)
+        ));
+        assert!(matches!(
+            steer("max_steer_deg = 200", curves),
+            Err(ConfigError::SteerAngle)
+        ));
     }
 
     #[test]

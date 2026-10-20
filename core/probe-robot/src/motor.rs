@@ -223,7 +223,14 @@ pub struct MotorController {
     pub max_angular: f64,
     /// `SingleSteer` eccentric offset (meters). 0.0 for ideal bicycle model.
     pub eccentric_offset: f64,
+    /// Farthest the `SingleSteer` wheel steers either way (rad): the model's
+    /// mechanical limit. At `π/2` or more the robot turns on the spot about its
+    /// fixed axle.
+    pub max_steer_angle: f64,
 }
+
+/// The steering limit of a single-steer model that names none, rad.
+pub const DEFAULT_MAX_STEER_RAD: f64 = std::f64::consts::FRAC_PI_4;
 
 impl MotorController {
     #[must_use]
@@ -234,6 +241,7 @@ impl MotorController {
             max_linear: 1.5,
             max_angular: 1.0,
             eccentric_offset: 0.0,
+            max_steer_angle: DEFAULT_MAX_STEER_RAD,
         }
     }
 
@@ -295,42 +303,57 @@ impl MotorController {
         let v = cmd.linear;
         let omega = cmd.angular;
         let e = self.eccentric_offset;
+        let limit = self.max_steer_angle.max(0.0);
 
-        let steering_angle = if v.abs() > 1e-9 {
-            if e.abs() < 1e-9 {
-                // Ideal bicycle: δ = atan(ω·L/v)
-                (omega * self.wheelbase / v).atan()
-            } else {
-                // With eccentric offset: solve ω = v·sin(δ)/(L + e·cos(δ))
-                // Rearrange: ω·L + ω·e·cos(δ) = v·sin(δ)
-                //            v·sin(δ) - ω·e·cos(δ) = ω·L
-                // This is A·sin(δ) + B·cos(δ) = C form:
-                //   A = v,  B = -ω·e,  C = ω·L
-                // Solution: δ = atan2(C, √(A²+B²-C²)) + atan2(B, A)
-                //   (when A²+B²≥C²)
-                let a = v;
-                let b = -omega * e;
-                let c = omega * self.wheelbase;
-                let r_sq = a * a + b * b;
-                let disc = r_sq - c * c;
-                if disc >= 0.0 {
-                    let phi = b.atan2(a);
-                    let psi = c.atan2(disc.sqrt());
-                    psi - phi
-                } else {
-                    // No exact solution — clamp to max steering
-                    omega.signum() * self.max_steer_angle()
-                }
+        // A turn on the spot: the wheel across the robot, about the fixed axle's
+        // centre, where it steers that far; nothing where it does not.
+        if v.abs() <= 1e-9 {
+            if omega.abs() > 1e-9 && limit >= std::f64::consts::FRAC_PI_2 - 1e-9 {
+                return WheelVelocities::SingleSteer {
+                    steering_angle: std::f64::consts::FRAC_PI_2.copysign(omega),
+                    drive_speed: omega.abs() * self.wheelbase,
+                };
             }
+            return WheelVelocities::SingleSteer {
+                steering_angle: 0.0,
+                drive_speed: 0.0,
+            };
+        }
+
+        let steering_angle = if e.abs() < 1e-9 {
+            // Ideal bicycle: δ = atan(ω·L/v)
+            (omega * self.wheelbase / v).atan()
         } else {
-            0.0
-        };
+            // With eccentric offset: solve ω = v·sin(δ)/(L + e·cos(δ))
+            // Rearrange: ω·L + ω·e·cos(δ) = v·sin(δ)
+            //            v·sin(δ) - ω·e·cos(δ) = ω·L
+            // This is A·sin(δ) + B·cos(δ) = C form:
+            //   A = v,  B = -ω·e,  C = ω·L
+            // Solution: δ = atan2(C, √(A²+B²-C²)) + atan2(B, A)
+            //   (when A²+B²≥C²)
+            let a = v;
+            let b = -omega * e;
+            let c = omega * self.wheelbase;
+            let r_sq = a * a + b * b;
+            let disc = r_sq - c * c;
+            if disc >= 0.0 {
+                let phi = b.atan2(a);
+                let psi = c.atan2(disc.sqrt());
+                psi - phi
+            } else {
+                // No exact solution — clamp to max steering
+                omega.signum() * limit
+            }
+        }
+        // Past the model's limit the wheel stops at it, and the robot turns no
+        // tighter than it can.
+        .clamp(-limit, limit);
 
         // With eccentric offset, the drive speed accounts for the
         // additional path length: v_drive = vx / cos(δ) approximately,
         // but for the actual wheel, we use the geometric relationship.
-        // cos(δ) ≈ 0 means δ ≈ ±90°, which is physically unreachable for
-        // single-steer (max ~45°). Fallback to 0 as a safe default.
+        // cos(δ) ≈ 0 means δ ≈ ±90°, where the wheel turns the robot on the spot
+        // and drives it nowhere: handled above. Fallback to 0 as a safe default.
         let drive_speed = if steering_angle.cos().abs() > 1e-9 {
             v / steering_angle.cos() + omega * e * steering_angle.sin() / steering_angle.cos()
         } else {
@@ -341,16 +364,6 @@ impl MotorController {
             steering_angle,
             drive_speed,
         }
-    }
-
-    /// Maximum steering angle for `SingleSteer`.
-    ///
-    /// Currently a fixed 45°. The `&self` receiver is preserved so future
-    /// per-robot mechanical limits (from robot configuration) can be
-    /// introduced without touching the call sites.
-    #[allow(clippy::unused_self)]
-    fn max_steer_angle(&self) -> f64 {
-        45.0_f64.to_radians()
     }
 
     /// Double-steer (quad): ICC-based inverse kinematics for all 6 drive modes.
@@ -414,6 +427,8 @@ impl MotorController {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+
     use super::*;
 
     // ── Differential ────────────────────────────────────────────────
@@ -872,6 +887,45 @@ mod tests {
             }
             _ => panic!("expected SingleSteer variant"),
         }
+    }
+
+    /// A single-steer wheel never steers past the model's limit: a turn on the
+    /// spot is the wheel across about the fixed axle where it steers that far,
+    /// and nothing where it does not; a tighter turn than it allows is held to it.
+    #[test]
+    fn a_single_steer_wheel_keeps_to_its_limit_and_turns_on_the_spot_across() {
+        let mut motor = MotorController::new(KinematicsModel::SingleSteer, 1.0);
+        let fk = crate::kinematics::SingleSteerFK::ideal(1.0);
+        let spot = VelocityCommand::new(0.0, 0.5);
+        let still = motor.compute(&spot);
+        assert_eq!(
+            still,
+            WheelVelocities::SingleSteer {
+                steering_angle: 0.0,
+                drive_speed: 0.0
+            },
+            "at 45° the robot cannot turn on the spot"
+        );
+        let WheelVelocities::SingleSteer { steering_angle, .. } =
+            motor.compute(&VelocityCommand::new(0.1, 1.0))
+        else {
+            panic!("single steer");
+        };
+        assert!(
+            (steering_angle - FRAC_PI_4).abs() < 1e-12,
+            "{steering_angle}"
+        );
+
+        motor.max_steer_angle = FRAC_PI_2;
+        let across = motor.compute(&spot);
+        let moved = crate::kinematics::ForwardKinematics::forward(&fk, &across);
+        assert!(moved.vx.abs() < 1e-9, "{moved:?}");
+        assert!((moved.omega - 0.5).abs() < 1e-9, "{moved:?}");
+        let back = crate::kinematics::ForwardKinematics::forward(
+            &fk,
+            &motor.compute(&VelocityCommand::new(0.0, -0.5)),
+        );
+        assert!((back.omega + 0.5).abs() < 1e-9, "{back:?}");
     }
 
     #[test]

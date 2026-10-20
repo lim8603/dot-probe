@@ -44,6 +44,7 @@ fn link_with(capabilities: &[&str]) -> Link {
             charges: true,
             senses_load: true,
             docking: crate::port_work::DockingModel::default(),
+            corner_radius: None,
         },
         boot(),
         AlarmTable::catalog(),
@@ -1407,6 +1408,67 @@ fn the_state_frame_names_the_route_node_driven_to_next_and_the_speed_measured() 
             omega: 0.2
         })
     );
+}
+
+/// A robot that cannot turn on the spot takes a route with its corners rounded
+/// off, each waypoint naming the route's node it stands for, so the state frame
+/// names the node after a corner once the robot is on its rounding; a corner too
+/// tight to round is refused with its node.
+#[test]
+fn a_robot_that_cannot_turn_on_the_spot_rounds_its_routes_corners() {
+    let corner = |bx: f64| {
+        let mut bundle = two_nodes("f1", bx, Vec::new(), None, None);
+        let mut c = bundle.nodes[1].clone();
+        c.id = "C".into();
+        c.y = 3.0;
+        bundle.nodes.push(c);
+        let mut b_to_c = bundle.links[0].clone();
+        b_to_c.id = "B-C".into();
+        b_to_c.from = "B".into();
+        b_to_c.to = "C".into();
+        bundle.links.push(b_to_c);
+        published(&bundle)
+    };
+    let steering = |on: &(BundleNotice, Vec<u8>)| {
+        let mut link = ready(on);
+        link.identity.corner_radius = Some(1.0);
+        link
+    };
+
+    let on = corner(3.0);
+    let mut link = steering(&on);
+    let Dispatch::Take(job) = link.offer(&navigate(&task(1), "m1", &["A", "B", "C"], &on.0)) else {
+        panic!("the route is taken");
+    };
+    assert_eq!(job.path.len(), 4, "the corner's start and its rounding");
+    assert!(job.path[2].curve.is_some());
+    assert_eq!(job.route_of, [0, 1, 2, 2]);
+    let next = |link: &Link, path| {
+        frame(link, DutySample { path, ..duty() }, &ActiveAlarms::NONE).route_next
+    };
+    assert_eq!(
+        next(&link, Some((job.path_id, 1))),
+        Some(1),
+        "to the corner"
+    );
+    assert_eq!(
+        next(&link, Some((job.path_id, 2))),
+        Some(2),
+        "on its rounding"
+    );
+    assert_eq!(next(&link, Some((job.path_id, 4))), Some(3), "at the end");
+
+    let tight = corner(0.5);
+    let mut link = steering(&tight);
+    match link.offer(&navigate(&task(2), "m1", &["A", "B", "C"], &tight.0)) {
+        Dispatch::Refuse(reason) => {
+            assert!(
+                reason.contains("too tight") && reason.contains("`B`"),
+                "{reason}"
+            );
+        }
+        other => panic!("expected the tight corner refused, got {other:?}"),
+    }
 }
 
 /// The leg a path leaving a dock starts with keeps the speed limit of the link

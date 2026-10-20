@@ -231,8 +231,9 @@ pub fn spawn_robot(
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);
     let (kinematics, wheelbase) = config.kinematics()?;
-    let mut robot_config =
-        RobotRuntimeConfig::new(robot_id, caps).with_kinematics(kinematics, wheelbase);
+    let mut robot_config = RobotRuntimeConfig::new(robot_id, caps)
+        .with_kinematics(kinematics, wheelbase)
+        .with_max_steer_angle(config.max_steer_angle()?);
     if let Some(start) = config.simulation.and_then(|s| s.start) {
         robot_config = robot_config.with_position(start.x, start.y, start.theta);
     }
@@ -447,6 +448,14 @@ impl FleetStart {
     ) -> Self {
         let table = alarm_table.clone();
         let senses_load = config.attachment.as_ref().is_some_and(factory::senses_load);
+        // The drive's values parsed already when the robot was spawned on them.
+        let corner_radius = config
+            .kinematics()
+            .ok()
+            .zip(config.max_steer_angle().ok())
+            .and_then(|((model, wheelbase), steer)| {
+                probe_robot::kinematics::corner_radius(model, wheelbase, steer, 0.0)
+            });
         Self {
             link: Link::new(
                 Identity {
@@ -461,6 +470,7 @@ impl FleetStart {
                     charges: charge.is_some(),
                     senses_load,
                     docking: docking.clone(),
+                    corner_radius,
                 },
                 boot,
                 alarm_table,

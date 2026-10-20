@@ -289,6 +289,7 @@ fn tuned_robot_starting(
             charges: false,
             senses_load: true,
             docking: crate::port_work::DockingModel::default(),
+            corner_radius: None,
         },
         boot,
         AlarmTable::catalog(),
