@@ -128,9 +128,24 @@ pub struct WorldContext {
     /// so every plan request names these.
     closed_nodes: Vec<String>,
     closed_links: Vec<String>,
+    /// Derived: the usable links drawn as curves, by id and sorted. A robot
+    /// that does not drive a curve along it is planned around them. See ADR-096.
+    curved_links: Vec<String>,
     /// Derived: the zones in force no route crosses, with the nodes and links
     /// of the graph above they cover.
     keep_outs: Vec<KeepOut>,
+}
+
+/// Whether `input`'s robot said it drives a curved link along its curve. One
+/// that did not say, an older robot among them, is taken not to: driven
+/// straight, a curve would cut across whatever lies inside it. See ADR-096.
+fn follows_curves(input: &RobotInput) -> bool {
+    input
+        .handover
+        .announce
+        .as_ref()
+        .and_then(|announce| announce.drive.as_ref())
+        .is_some_and(|drive| drive.follows_curves)
 }
 
 /// A zone in force that routes keep out of, and what of the usable graph it
@@ -373,6 +388,14 @@ impl WorldContext {
             .collect();
         closed_links.sort();
         closed_links.dedup();
+        let mut curved_links: Vec<String> = graph
+            .links()
+            .iter()
+            .filter(|l| l.trajectory.is_some())
+            .map(|l| l.id.clone())
+            .collect();
+        curved_links.sort();
+        curved_links.dedup();
         let keep_outs = KeepOut::of(&graph, &zones);
         Self {
             design,
@@ -382,6 +405,7 @@ impl WorldContext {
             ports,
             closed_nodes,
             closed_links,
+            curved_links,
             keep_outs,
         }
     }
@@ -390,10 +414,19 @@ impl WorldContext {
     /// by id and sorted: those switched off, and those of every zone it keeps
     /// out of — a `safety` zone unless the route starts in it, a `restricted`
     /// one unless it starts or ends in it. A route that starts in a safety zone
-    /// may still not take a way into it, so once out it stays out.
-    fn closed_for(&self, origin: &str, destination: &str) -> (Vec<String>, Vec<String>) {
+    /// may still not take a way into it, so once out it stays out. A robot that
+    /// does not drive curves along them may not take a curved link either.
+    fn closed_for(
+        &self,
+        origin: &str,
+        destination: &str,
+        follows_curves: bool,
+    ) -> (Vec<String>, Vec<String>) {
         let mut nodes = self.closed_nodes.clone();
         let mut links = self.closed_links.clone();
+        if !follows_curves {
+            links.extend(self.curved_links.iter().cloned());
+        }
         for keep in &self.keep_outs {
             let starts_in = keep.nodes.contains(origin);
             if starts_in && keep.safety {
@@ -411,12 +444,27 @@ impl WorldContext {
     }
 
     /// The route from `origin` to `destination` on the usable graph, keeping
-    /// out of the zones it may not cross, as a dispatch is planned.
+    /// out of the zones it may not cross, as a dispatch is planned for a robot
+    /// that drives curves along them. Whether some robot can get there at all.
     ///
     /// # Errors
     /// As [`RouteGraph::shortest_path_avoiding`].
     pub fn route(&self, origin: &str, destination: &str) -> Result<PathResult, WorldError> {
-        let (nodes, links) = self.closed_for(origin, destination);
+        self.route_for(origin, destination, true)
+    }
+
+    /// [`Self::route`] for a robot that does, or does not, drive curves along
+    /// them.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    pub fn route_for(
+        &self,
+        origin: &str,
+        destination: &str,
+        follows_curves: bool,
+    ) -> Result<PathResult, WorldError> {
+        let (nodes, links) = self.closed_for(origin, destination, follows_curves);
         self.graph
             .shortest_path_avoiding(origin, destination, &nodes, &links)
     }
@@ -424,9 +472,10 @@ impl WorldContext {
     /// The service point nearest `from` by route, where a robot may sit out a
     /// software update: one a move may end on, outside any dock and any zone
     /// routes keep out of, since the robot stays there for the whole update.
-    /// Ties break on node id, so every run picks the same.
+    /// Ties break on node id, so every run picks the same. The route is the
+    /// one a robot that does, or does not, drive curves along them can take.
     #[must_use]
-    pub fn nearest_service_point(&self, from: &str) -> Option<&str> {
+    pub fn nearest_service_point(&self, from: &str, follows_curves: bool) -> Option<&str> {
         self.graph
             .nodes()
             .filter(|n| n.service_point && n.ends_moves())
@@ -435,7 +484,7 @@ impl WorldContext {
                 let cost = if n.id == from {
                     0.0
                 } else {
-                    self.route(from, &n.id).ok()?.total_cost
+                    self.route_for(from, &n.id, follows_curves).ok()?.total_cost
                 };
                 Some((cost, n.id.as_str()))
             })
@@ -469,8 +518,9 @@ impl WorldContext {
         robot_id: Uuid,
         origin: String,
         destination: String,
+        follows_curves: bool,
     ) -> PlanRequest {
-        let (closed_nodes, closed_links) = self.closed_for(&origin, &destination);
+        let (closed_nodes, closed_links) = self.closed_for(&origin, &destination, follows_curves);
         PlanRequest {
             task_id,
             robot_id,
@@ -3707,7 +3757,7 @@ impl FleetCore {
                     .nearest_node_id(input.position.0, input.position.1)
                     .ok_or(RejectionReason::NoServicePoint)?;
                 let park = world
-                    .nearest_service_point(from)
+                    .nearest_service_point(from, follows_curves(input))
                     .ok_or(RejectionReason::NoServicePoint)?
                     .to_owned();
                 Ok((robot_id, serial.clone(), park))
@@ -5017,7 +5067,10 @@ impl FleetCore {
                 let route = if n.id == start.id {
                     0.0
                 } else {
-                    world.route(&start.id, &n.id).ok()?.total_cost
+                    world
+                        .route_for(&start.id, &n.id, follows_curves(input))
+                        .ok()?
+                        .total_cost
                 };
                 Some((lead + route, n.id.clone()))
             })
@@ -5154,7 +5207,10 @@ impl FleetCore {
                 let cost = if n.id == start.id {
                     0.0
                 } else {
-                    world.route(&start.id, &n.id).ok()?.total_cost
+                    world
+                        .route_for(&start.id, &n.id, follows_curves(input))
+                        .ok()?
+                        .total_cost
                 };
                 Some((cost, n.id.clone()))
             })
@@ -7151,7 +7207,13 @@ impl FleetCore {
             .filter(|_| input.localized)
             .and_then(|w| {
                 let origin = w.nearest_node_id(input.position.0, input.position.1)?;
-                Some(w.plan_request(task_id, input.robot_id, origin.to_owned(), target))
+                Some(w.plan_request(
+                    task_id,
+                    input.robot_id,
+                    origin.to_owned(),
+                    target,
+                    follows_curves(input),
+                ))
             })
             .ok_or_else(|| {
                 PlanError::UnknownNode(format!("where robot {} stands", input.robot_id))
@@ -7762,7 +7824,15 @@ impl FleetCore {
             };
             world
                 .nearest_node_id(input.position.0, input.position.1)
-                .map(|origin| world.plan_request(spec.task_id, robot_id, origin.to_owned(), target))
+                .map(|origin| {
+                    world.plan_request(
+                        spec.task_id,
+                        robot_id,
+                        origin.to_owned(),
+                        target,
+                        follows_curves(input),
+                    )
+                })
         };
         let Some(req) = req else {
             return (spec, None);
@@ -11076,11 +11146,32 @@ mod tests {
         (x, y): (f64, f64),
         target: &str,
     ) -> serde_json::Value {
+        dispatched_route_of(core, input(Uuid::new_v4(), x, y, true), target)
+    }
+
+    fn dispatched_route_of(
+        core: &mut FleetCore,
+        robot: RobotInput,
+        target: &str,
+    ) -> serde_json::Value {
         let (mission, _) = nav_mission_to(target);
         core.submit_mission(mission).unwrap();
-        let decision = core.begin_tick(&[input(Uuid::new_v4(), x, y, true)]);
+        let decision = core.begin_tick(&[robot]);
         assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
         decision.dispatches[0].spec.parameters["route"].clone()
+    }
+
+    /// `robot` handed over, saying how it drives and whether it follows curves.
+    fn announcing_drive(robot: RobotInput, follows_curves: bool) -> RobotInput {
+        use probe_fleet_interface::{AnnouncedDrive, CONTRACT_VERSION, Kinematics};
+        let mut robot = handed_over(robot, CONTRACT_VERSION, &[]);
+        robot.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
+            kinematics: Kinematics::Differential,
+            transfer_sides_mrad: Vec::new(),
+            depart_mrad: 87,
+            follows_curves,
+        });
+        robot
     }
 
     /// A zone tagged `tag` around M of [`core_with_detour`], the short way.
@@ -11168,9 +11259,10 @@ mod tests {
     /// handed the route along the curve. See ADR-096 D6.
     #[test]
     fn a_curved_link_is_judged_and_driven_along_its_curve() {
+        let curving = || announcing_drive(input(Uuid::new_v4(), 0.0, 0.0, true), true);
         let below = zone_band("Z", ZoneTaxonomy::Restricted, -7.0, -4.0);
         assert_eq!(
-            dispatched_route(&mut core_with_a_bowed_link(vec![below]), "B"),
+            dispatched_route_of(&mut core_with_a_bowed_link(vec![below]), curving(), "B"),
             serde_json::json!(["A", "D", "B"]),
             "the curve runs through the zone"
         );
@@ -11178,7 +11270,7 @@ mod tests {
         let mut core = core_with_a_bowed_link(vec![on_chord]);
         let (mission, _) = nav_mission_to("B");
         core.submit_mission(mission).unwrap();
-        let decision = core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        let decision = core.begin_tick(&[curving()]);
         let spec = &decision.dispatches[0].spec;
         assert_eq!(
             spec.parameters["route"],
@@ -11194,6 +11286,47 @@ mod tests {
             points.iter().any(|p| p[1] < -5.0),
             "the points follow the bow"
         );
+    }
+
+    /// A robot that does not say it follows curves, or says it does not, is
+    /// planned the way round a curved link; one that says it does takes the
+    /// curve. Choosing where to send it goes by the way it can take. See ADR-096.
+    #[test]
+    fn a_robot_that_follows_no_curve_is_planned_around_one() {
+        let robot = || input(Uuid::new_v4(), 0.0, 0.0, true);
+        let around = serde_json::json!(["A", "D", "B"]);
+        assert_eq!(
+            dispatched_route_of(&mut core_with_a_bowed_link(vec![]), robot(), "B"),
+            around,
+            "it says nothing"
+        );
+        assert_eq!(
+            dispatched_route_of(
+                &mut core_with_a_bowed_link(vec![]),
+                announcing_drive(robot(), false),
+                "B"
+            ),
+            around,
+            "it says it does not"
+        );
+        assert_eq!(
+            dispatched_route_of(
+                &mut core_with_a_bowed_link(vec![]),
+                announcing_drive(robot(), true),
+                "B"
+            ),
+            serde_json::json!(["A", "B"]),
+            "it follows curves"
+        );
+        let core = core_with_a_bowed_link(vec![]);
+        let world = core.world.as_ref().expect("a world");
+        let cost = |follows_curves| {
+            world
+                .route_for("A", "B", follows_curves)
+                .unwrap()
+                .total_cost
+        };
+        assert!(cost(false) > cost(true), "{} {}", cost(false), cost(true));
     }
 
     /// A robot on a curved link meets the zone its curve runs into, not one its
@@ -11330,7 +11463,7 @@ mod tests {
                 vec![zone_around_m(tag)],
             );
             let world = core.world.as_ref().unwrap();
-            assert_eq!(world.nearest_service_point("A"), Some("D"), "{tag:?}");
+            assert_eq!(world.nearest_service_point("A", true), Some("D"), "{tag:?}");
         }
         let open = core_with_detour(|nodes| {
             nodes
@@ -11339,7 +11472,10 @@ mod tests {
                 .for_each(|n| n.service_point = true);
         });
         assert_eq!(
-            open.world.as_ref().unwrap().nearest_service_point("A"),
+            open.world
+                .as_ref()
+                .unwrap()
+                .nearest_service_point("A", true),
             Some("M")
         );
     }

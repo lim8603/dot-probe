@@ -24,6 +24,21 @@
 #     (300 mm) and pl-5-A1-L2 (1300 mm). Only a fork works it, so it is the first
 #     robot's when the stack runs with -Fork, and no conveyor robot is sent there.
 #
+#   - with -CurveDrill, four corners off a hub CH (19, 20) both start nodes reach,
+#     each 10 m east from its start CkA, a 90 degree turn at CkC and 10 m on to CkB,
+#     both ways (ADR-096): C1 square, C2 C3 C4 rounded off at 1, 2 and 3 m. A
+#     rounding is the editor's, the kernel's exact arc between tangent nodes CkT1
+#     and CkT2. C3 and C4 keep the corner node, so the square way through it stays
+#     beside the curve for a robot that follows no curve. C2 cannot: its tangent
+#     nodes stand 1 m from the corner, short of the 1.08 m two robots need on a
+#     link's ends, so the gate would refuse the links to it.
+#
+#     corner | start CkA | corner CkC | end CkB  | radius | square way kept
+#     C1     | (24, 19)  | (34, 19)   | (34, 9)  | square | -
+#     C2     | (24, 21)  | (34, 21)   | (34, 31) | 1 m    | no
+#     C3     | (22, 17)  | (32, 17)   | (32, 7)  | 2 m    | yes
+#     C4     | (22, 23)  | (32, 23)   | (32, 33) | 3 m    | yes
+#
 #   - solution dev-robot-cells on that background with that install and those
 #     robots, promoted to live. It takes the fleet install over from the live
 #     solution on the same background, which it stops first.
@@ -40,6 +55,7 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw
+#   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -CurveDrill
 #
 # Starting the solution hands the fleet its world (the ports and their protocol
 # bodies) and its roster (the robots with their PIO modules). A robot server takes
@@ -56,6 +72,7 @@ param(
     [string]$Password = "developer",
     [switch]$Plaintext,                       # the stack runs with -Plaintext (fleet gRPC over http)
     [switch]$Redraw,                          # promote this seed's layout over a live dev-robot-cells
+    [switch]$CurveDrill,                      # add the four corners the curve drill times (below)
     [ValidateSet("RF", "IR")] [string]$Medium = "RF"
 )
 
@@ -85,6 +102,15 @@ $cells = @(
 # the contact node at the demo world's rack heights.
 $rack = @{ node = "N8"; x = 14; y = 31.5; from = "N1"; placement = "pl-5"; unit = "$name-rack"
            offsets = [ordered]@{ "A1" = @{ x = 400; y = 0; z = 300 }; "A1-L2" = @{ x = 400; y = 0; z = 1300 } } }
+# The curve drill's corners (-CurveDrill): where each starts, which way it turns
+# (1 = north, -1 = south), the radius it is rounded off at (0 = square) and
+# whether a rounded one keeps its corner node.
+$curveCorners = @(
+    @{ id = "C1"; a = @(24, 19); turn = -1; radius = 0; keep = $true },
+    @{ id = "C2"; a = @(24, 21); turn = 1; radius = 1; keep = $false },
+    @{ id = "C3"; a = @(22, 17); turn = -1; radius = 2; keep = $true },
+    @{ id = "C4"; a = @(22, 23); turn = 1; radius = 3; keep = $true }
+)
 
 function Info($m) { Write-Host "[seed] $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "[seed] $m" -ForegroundColor Green }
@@ -388,6 +414,51 @@ if ($sol.lifecycle -ne "live") {
         $ports += @{ id = "$($rack.placement)-$id"; equip_id = $rack.placement; equipment_port_id = $id; node_id = $rack.node }
     }
     $equipments += @{ id = $rack.placement; equipment_id = $units[$rack.placement].id; pose = @{ x = $rack.x; y = $rack.y + 0.8; theta = 0 } }
+    if ($CurveDrill) {
+        $both = { param($a, $b) @{ id = "L-$a-$b"; from = $a; to = $b }; @{ id = "L-$b-$a"; from = $b; to = $a } }
+        $nodes += @{ id = "CH"; position = @{ x = 19; y = 20; theta = 0 } }
+        $links += & $both "N1" "CH"
+        $links += & $both "N3" "CH"
+        $rounded = @()
+        foreach ($c in $curveCorners) {
+            $k = $c.id; $ax = $c.a[0]; $ay = $c.a[1]; $cx = $ax + 10; $by = $ay + 10 * $c.turn
+            $out = $c.turn * [Math]::PI / 2
+            $nodes += @(
+                @{ id = "${k}A"; position = @{ x = $ax; y = $ay; theta = 0 } },
+                @{ id = "${k}B"; position = @{ x = $cx; y = $by; theta = $out } }
+            )
+            if ($c.keep) { $nodes += @{ id = "${k}C"; position = @{ x = $cx; y = $ay; theta = 0 } } }
+            $links += & $both "CH" "${k}A"
+            if ($c.radius -eq 0) {
+                $links += & $both "${k}A" "${k}C"
+                $links += & $both "${k}C" "${k}B"
+            } else {
+                $rounded += @{ id = $k; x = $cx; y = $ay; heading_in = 0; heading_out = $out; radius = $c.radius; transition = 0; keep = $c.keep }
+            }
+        }
+        if ($rounded.Count) {
+            $text = (ConvertTo-Json -InputObject @($rounded) -Depth 5 -Compress) | node (Join-Path $PSScriptRoot "drills\curve_corners.mjs")
+            if ($LASTEXITCODE -ne 0) { Die "the curve kernel did not round the corners" }
+            # Windows PowerShell hands a JSON array on as one object; indexing it reaches each curve.
+            $curves = $text | ConvertFrom-Json
+            for ($i = 0; $i -lt $rounded.Count; $i++) {
+                $c = $rounded[$i]; $k = $c.id; $s = $curves[$i].setback
+                # The editor's tangent nodes: where the curve meets each link, facing along it.
+                $nodes += @(
+                    @{ id = "${k}T1"; position = @{ x = $c.x - $s; y = $c.y; theta = 0 } },
+                    @{ id = "${k}T2"; position = @{ x = $c.x; y = $c.y + $s * [Math]::Sign($c.heading_out); theta = $c.heading_out } }
+                )
+                $links += & $both "${k}A" "${k}T1"
+                $links += & $both "${k}T2" "${k}B"
+                if ($c.keep) {
+                    $links += & $both "${k}T1" "${k}C"
+                    $links += & $both "${k}C" "${k}T2"
+                }
+                $links += @{ id = "L-${k}T1-${k}T2"; from = "${k}T1"; to = "${k}T2"; trajectory = $curves[$i].trajectory }
+                $links += @{ id = "L-${k}T2-${k}T1"; from = "${k}T2"; to = "${k}T1"; trajectory = $curves[$i].reversed }
+            }
+        }
+    }
     Api PUT "/solutions/$($sol.id)/overlay" @{ data = @{
         zones = @(@{ id = "z1"; name = "work-area"; taxonomy = "work"; polygon = @(@(6, 6), @(22, 6), @(22, 34), @(6, 34)) })
         nodes = $nodes
