@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#317)** — **S8 Done**(메인 `7abbb5c5` · `8a6e7ec9` #315 · 리뷰 003 고침 `c796ac87` #317 · Pulse 연결 `9edd3f01` merge `e51981d8` #317) · 남음 = 메인 S5 · S7 · 함께 S6 · 〔#313 판〕 메인 S1 · S5a Done · Pulse S2 · S3 Done(merge #311) · S3b · S3c · S3d · S4 (가) Done(merge `88d93337` #313) · S4 (나) 로봇 쪽 Done(merge `51aaaafd` #313) · 남음 = 메인 S5 · S7 · S8(#314 신설) · 함께 S6 |
+| 상태 | **In Progress (#317)** — **S8 Done**(메인 `7abbb5c5` · `8a6e7ec9` #315 · 리뷰 003 고침 `c796ac87` #317 · Pulse 연결 `9edd3f01` merge `e51981d8` #317) · 남음 = 메인 S5 · S7 · **S9 주행 정지 감시(#328 신설)** · 함께 S6 · 〔#313 판〕 메인 S1 · S5a Done · Pulse S2 · S3 Done(merge #311) · S3b · S3c · S3d · S4 (가) Done(merge `88d93337` #313) · S4 (나) 로봇 쪽 Done(merge `51aaaafd` #313) · 남음 = 메인 S5 · S7 · S8(#314 신설) · 함께 S6 |
 | 담당 | Forge + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 · MS-006 |
 | Intent | INT-002 · INT-006 |
@@ -32,6 +32,7 @@ PIO 단계가 시한을 넘으면 그 단계의 알람이 서고, 주행이 실�
 | S5 | 콘솔 번역 — 새 코드 54 개(`45a32629` 52 · `9b466b6b` `PAYLOAD_ABSENT_AT_PORT` · `54a593b5` `EQUIPMENT_PAUSED`) · B20 묶음과 함께(콘솔은 아직 로봇 알람 코드를 번역하지 않는다) | 메인 | vitest · 로캘 셋 |
 | S7 | 포트마다 pause 상한 덮어쓰기 `direct_comm.pause_limit_s` — 월드 칸 · Solution 검증 · 편집기 · conduit → 로봇(없으면 기본 300 s = 로봇 상수 `PAUSE_LIMIT_MS`) | 메인 계약 → Pulse 소비(로봇 TODO 자리 = S3c) | 왕복 시험 · 편집기 |
 | S6 | 드릴 — 가상 설비로 단계 시한을 일으켜 알람 · 해제 · 보고를 끝에서 끝까지 | 메인 + Pulse | 개발 스택 드릴 |
+| S9 | **주행 정지 감시**(#328 · ADR-085 §#328 · Master 「승인 · 기본 30 초 · 관제 설정에서 수정」) — 이동 작업을 쥔 로봇의 자세가 문턱 동안 진행하지 않으면 관제 알람 `robot_drive_stalled`(Warning) · 진행하거나 작업이 끝나면 해제 · 교통 대기 · `paused` · 고장 · 작업 거절 로봇 알람 동안은 제외 · 문턱 = 관제 설정(기본 30 s · 10 – 600 s · 관제 DB) | 메인 | 관제 시험(서기 · 해제 · 제외 넷 · 설정 반영) · 설정 REST · 콘솔 칸 · 로캘 셋 · 드릴 = TASK-226 S4 스택에서 재현되면 그 자리 |
 
 ## 3. 정해진 것 (ADR-085 §#310)
 
