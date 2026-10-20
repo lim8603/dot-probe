@@ -837,6 +837,89 @@ fn no_sampled_bend_is_tighter_than_the_one_found() {
     }
 }
 
+/// A bend whose derivative strays from a line by far less than its own size
+/// is a bend all the same: `x' = (u − r)² + e`, `y' = d` dips to a 30 mm
+/// radius though its derivative's cross is under a millionth of a millionth
+/// of its square.
+#[test]
+fn a_bend_far_smaller_than_its_curve_is_found() {
+    let (r, e, d) = (0.375_f64, 2.0_f64.powi(-20), 2.0_f64.powi(-44));
+    let a = r.mul_add(r, e);
+    let curve = Nurbs {
+        degree: 3,
+        knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        control_points: [
+            [0.0, 0.0],
+            [a / 3.0, d / 3.0],
+            [2.0_f64.mul_add(a, -r) / 3.0, 2.0 * d / 3.0],
+            [a - r + 1.0 / 3.0, d],
+        ]
+        .map(|[x, y]| ControlPoint::new(x, y))
+        .to_vec(),
+    };
+    assert_eq!(curve.validate(), Ok(()));
+    let met = curve.at(r + (e / 5.0).sqrt()).curvature.abs();
+    assert!(met > 33.0, "{met}");
+    assert!(curve.max_curvature_between(0.0, 1.0) >= met * (1.0 - 1e-3));
+    assert!(curve.min_radius() < 0.05);
+}
+
+/// Scaling every weight alike leaves the shape as it is, and its tightest bend
+/// with it, however small the weights.
+#[test]
+fn the_tightest_bend_does_not_change_with_the_weights_scale() {
+    let pin = hairpin(0.37, 0.01, 0.3);
+    let peak = pin.max_curvature_between(0.0, 1.0);
+    for scale in [1e-90, 1e-30, 1e30] {
+        let mut light = pin.clone();
+        for c in &mut light.control_points {
+            c.weight *= scale;
+        }
+        assert_eq!(light.validate(), Ok(()), "x{scale}");
+        let found = light.max_curvature_between(0.0, 1.0);
+        assert!(
+            (found - peak).abs() <= peak * 1e-9,
+            "x{scale}: {found} against {peak}"
+        );
+        assert!(
+            (light.min_radius() - pin.min_radius()).abs() <= 1e-12,
+            "x{scale}"
+        );
+    }
+}
+
+/// A straight curve that stops and goes on the same way bends nowhere, whichever
+/// way it is drawn and wherever it stops: at an end, as where a control point
+/// is repeated, or on its way.
+#[test]
+fn a_straight_curve_that_stops_bends_nowhere() {
+    for k in 0..8 {
+        let angle = small(k) * std::f64::consts::FRAC_PI_4;
+        let (dx, dy) = (angle.cos(), angle.sin());
+        let at = |s: f64| ControlPoint::new(s.mul_add(dx, 5.0), s.mul_add(dy, -3.0));
+        let starts_still = Nurbs {
+            degree: 2,
+            knot_vector: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            control_points: vec![at(0.0), at(0.0), at(1.0)],
+        };
+        let ends_still = Nurbs {
+            degree: 2,
+            knot_vector: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            control_points: vec![at(0.0), at(1.0), at(1.0)],
+        };
+        // `s(u) = u³/3 − 0.3u² + 0.09u`, whose derivative `(u − 0.3)²` stops
+        // at 0.3, where no halving lands.
+        let pauses = Nurbs {
+            degree: 3,
+            knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            control_points: vec![at(0.0), at(0.03), at(-0.04), at(0.37 / 3.0)],
+        };
+        for curve in [starts_still, ends_still, pauses] {
+            assert!(curve.min_radius().is_infinite(), "{k}: {curve:?}");
+        }
+    }
+}
+
 /// A curve whose derivative falls to zero at a knot that is not repeated stops
 /// there; turning a corner at that stop is refused, going straight on is not.
 #[test]

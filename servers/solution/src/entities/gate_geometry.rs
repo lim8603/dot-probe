@@ -217,17 +217,21 @@ fn links_avoid_walls(segments: &[Seg<'_>], walls: Option<&[[[f64; 2]; 2]]>) -> C
 /// vertices, one or a run of them: there each piece only touches the wall, the
 /// one before ending on it and the one after starting from it, and neither
 /// piece crosses. The line crosses there when it leaves on the other side from
-/// the one it came from, and meets the wall between its ends. Only the link's
-/// own ends, its nodes, may touch a wall uncrossed.
+/// the one it came from, and its run along the wall's line meets the wall
+/// between the wall's ends: at a vertex, or over a piece that runs past the
+/// whole wall. Only the link's own ends, its nodes, may touch a wall uncrossed.
 fn polyline_crosses(points: &[[f64; 2]], c: [f64; 2], d: [f64; 2]) -> bool {
     if points.windows(2).any(|w| crosses(w[0], w[1], c, d)) {
         return true;
     }
     let wall = sub(d, c);
     let side = |p: [f64; 2]| cross(wall, sub(p, c));
-    let between = |p: [f64; 2]| {
-        let along = dot(sub(p, c), wall);
-        along > 0.0 && along < dot(wall, wall)
+    // The run's reach along the wall, against the wall's own `0..|wall|²`.
+    let meets = |run: &[[f64; 2]]| {
+        let along = run.iter().map(|&p| dot(sub(p, c), wall));
+        let low = along.clone().fold(f64::INFINITY, f64::min);
+        let high = along.fold(f64::NEG_INFINITY, f64::max);
+        low < dot(wall, wall) && high > 0.0
     };
     let last = points.len().saturating_sub(1);
     let mut k = 1;
@@ -241,7 +245,7 @@ fn polyline_crosses(points: &[[f64; 2]], c: [f64; 2], d: [f64; 2]) -> bool {
             k += 1;
         }
         let (before, after) = (side(points[run - 1]), side(points[k]));
-        if before * after < 0.0 && points[run..k].iter().any(|&p| between(p)) {
+        if before * after < 0.0 && meets(&points[run..k]) {
             return true;
         }
     }
@@ -1351,5 +1355,97 @@ mod tests {
                 "curved {curved}"
             );
         }
+    }
+
+    /// A line that runs along a wall's line past the whole wall and leaves on
+    /// the other side crosses it, though no vertex lies on the wall; running up
+    /// to a wall's end only and turning back does not.
+    #[test]
+    fn a_curve_running_along_a_whole_wall_and_out_the_other_side_crosses_it() {
+        let wall = ([0.0, 0.2], [0.0, 0.8]);
+        let along = [[-1.0, -3.0], [0.0, -2.0], [0.0, 2.0], [1.0, 3.0]];
+        assert!(polyline_crosses(&along, wall.0, wall.1));
+        let short_of_it = [[-1.0, -3.0], [0.0, -2.0], [0.0, 0.2], [1.0, 3.0]];
+        assert!(!polyline_crosses(&short_of_it, wall.0, wall.1));
+        let back_the_same_side = [[-1.0, -3.0], [0.0, -2.0], [0.0, 2.0], [-1.0, 3.0]];
+        assert!(!polyline_crosses(&back_the_same_side, wall.0, wall.1));
+
+        // Three Bezier pieces meeting with vertical tangents, the middle one
+        // straight along x = 0 from y = −2 to 2: its samples fall at whole y.
+        let curve = probe_world::nurbs::Nurbs {
+            degree: 3,
+            knot_vector: vec![
+                0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0,
+            ],
+            control_points: [
+                [-1.0, -4.0],
+                [-1.0, -3.0],
+                [0.0, -3.0],
+                [0.0, -2.0],
+                [0.0, -2.0 / 3.0],
+                [0.0, 2.0 / 3.0],
+                [0.0, 2.0],
+                [0.0, 3.0],
+                [1.0, 3.0],
+                [1.0, 4.0],
+            ]
+            .map(|[x, y]| probe_world::nurbs::ControlPoint::new(x, y))
+            .to_vec(),
+        };
+        assert_eq!(curve.validate(), Ok(()));
+        let mut overlay = json!({
+            "nodes": [node("a", -1.0, -4.0), node("b", 1.0, 4.0)],
+            "links": [link("ab", "a", "b")],
+        });
+        overlay["links"][0]["trajectory"] = serde_json::to_value(curve).expect("a curve");
+        let robots = [robot("small", 0.5, 0.5, Some("differential"), None)];
+        let walls = [[wall.0, wall.1]];
+        assert_eq!(
+            find(
+                &run(&overlay, &robots, Some(&walls)),
+                cat::LINKS_AVOID_WALLS
+            )
+            .status,
+            CheckStatus::Failed
+        );
+    }
+
+    /// A bend of 30 mm radius fails a 50 mm floor however little it strays
+    /// from a line: here by under a ten-thousandth of a nanometre.
+    #[test]
+    fn a_bend_far_smaller_than_its_curve_fails_the_floor() {
+        let (r, e, d) = (0.375_f64, 2.0_f64.powi(-20), 2.0_f64.powi(-44));
+        let a = r.mul_add(r, e);
+        let end = [a - r + 1.0 / 3.0, d];
+        let curve = probe_world::nurbs::Nurbs {
+            degree: 3,
+            knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            control_points: [
+                [0.0, 0.0],
+                [a / 3.0, d / 3.0],
+                [2.0_f64.mul_add(a, -r) / 3.0, 2.0 * d / 3.0],
+                end,
+            ]
+            .map(|[x, y]| probe_world::nurbs::ControlPoint::new(x, y))
+            .to_vec(),
+        };
+        assert_eq!(curve.validate(), Ok(()));
+        let mut overlay = json!({
+            "nodes": [node("a", 0.0, 0.0), node("b", end[0], end[1])],
+            "links": [link("ab", "a", "b")],
+        });
+        overlay["links"][0]["trajectory"] = serde_json::to_value(curve).expect("a curve");
+        let robots = [RobotEnvelope {
+            curve_radius_floor_m: 0.05,
+            ..robot("r", 0.02, 0.02, Some("differential"), None)
+        }];
+        assert_eq!(
+            find(
+                &run(&overlay, &robots, Some(&[])),
+                cat::CURVES_ABOVE_RADIUS_FLOOR
+            )
+            .status,
+            CheckStatus::Failed
+        );
     }
 }

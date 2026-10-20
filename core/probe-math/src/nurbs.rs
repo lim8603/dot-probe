@@ -836,15 +836,17 @@ impl Nurbs {
     /// derivative's direction ([`hodograph`](Self::hodograph)) and `w` the
     /// weight, all polynomials; their Bernstein control values bound it from
     /// above on any stretch. Stretches whose bound could still beat the largest
-    /// curvature met are halved until none can.
+    /// curvature met are halved until none can. A straight span bends nowhere,
+    /// though it may stop on the way; a span that is not straight and stops
+    /// bends without limit there.
     #[must_use]
     pub fn max_curvature_between(&self, a: f64, b: f64) -> f64 {
         let (u0, u1) = self.domain();
         let range = u1 - u0;
         let mut best: f64 = 0.0;
-        for (lo, hi) in self.spans() {
+        for (j, lo, hi) in self.indexed_spans() {
             let (lo, hi) = (lo.max(a), hi.min(b));
-            if hi <= lo {
+            if hi <= lo || self.straight_span(j) {
                 continue;
             }
             let at = |t: f64| self.at((hi - lo).mul_add(t, lo)).curvature.abs();
@@ -996,11 +998,49 @@ impl Nurbs {
 
     /// The knot spans the curve passes through, as parameter ranges.
     fn spans(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.indexed_spans().map(|(_, lo, hi)| (lo, hi))
+    }
+
+    /// [`spans`](Self::spans), each with the index of the knot it starts at.
+    fn indexed_spans(&self) -> impl Iterator<Item = (usize, f64, f64)> + '_ {
         let (u0, u1) = self.domain();
         self.knot_vector
             .windows(2)
-            .map(|w| (w[0], w[1]))
-            .filter(move |&(a, b)| b > a && a >= u0 && b <= u1)
+            .enumerate()
+            .map(|(j, w)| (j, w[0], w[1]))
+            .filter(move |&(_, a, b)| b > a && a >= u0 && b <= u1)
+    }
+
+    /// Whether the knot span starting at knot `j` is straight: the control
+    /// points that shape it, `j − degree` to `j`, lie on one line to the
+    /// rounding of their coordinates. The weights being positive, the span stays
+    /// among those points, so on that line, whether it slows, stops or goes on.
+    fn straight_span(&self, j: usize) -> bool {
+        let points = self
+            .control_points
+            .get(j.saturating_sub(self.degree)..=j)
+            .unwrap_or(&[]);
+        let Some(first) = points.first() else {
+            return false;
+        };
+        let size = points
+            .iter()
+            .fold(0.0, |most: f64, c| most.max(c.x.abs()).max(c.y.abs()));
+        let rounding = size * LINE_ROUNDING;
+        let away = |c: &ControlPoint| [c.x - first.x, c.y - first.y];
+        let far = points
+            .iter()
+            .map(away)
+            .max_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])))
+            .unwrap_or([0.0, 0.0]);
+        let reach = far[0].hypot(far[1]);
+        if reach <= rounding {
+            return true;
+        }
+        points
+            .iter()
+            .map(away)
+            .all(|v| v[0].mul_add(far[1], -(v[1] * far[0])).abs() <= rounding * reach)
     }
 
     /// The point, first and second derivatives at `u`, in world coordinates,
@@ -1304,31 +1344,38 @@ fn halves<const D: usize>(control: &[[f64; D]]) -> (Vec<[f64; D]>, Vec<[f64; D]>
     (left, right)
 }
 
-/// Below this part of the square of a stretch's longest control vector, the
-/// cross of the derivative's direction with its own derivative is rounding:
-/// the stretch is straight.
-const CROSS_ROUNDING: f64 = 1e-12;
+/// Within this part of the largest coordinate, control points lie on one line:
+/// a few dozen roundings of a coordinate, and a hundred-thousandth of the
+/// smallest bend of a curve drawn on purpose.
+const LINE_ROUNDING: f64 = 1e-14;
 
 /// An upper bound on the curvature `w²·|N × N'| / |N|³` over a stretch, from
 /// the Bernstein control values of `N` and `w` there; `scale` is the unit
-/// parameter per stretch parameter, the one `N'` is taken along. Zero where
-/// the stretch is straight; infinite where `N` may vanish while it bends.
+/// parameter per stretch parameter, the one `N'` is taken along. Infinite
+/// where `N` may vanish.
 fn curvature_bound(n: &[[f64; 2]], w: &[[f64; 1]], scale: f64) -> f64 {
-    let cross = cross_with_derivative(n)
-        .iter()
-        .fold(0.0, |most: f64, c| most.max(c.abs()));
     let longest = n
         .iter()
         .fold(0.0, |most: f64, c| most.max(c[0].hypot(c[1])));
-    if cross <= longest * longest * CROSS_ROUNDING {
+    if longest.is_nan() {
+        return f64::INFINITY;
+    }
+    if longest <= 0.0 {
         return 0.0;
     }
-    let shortest = least_length(n);
+    // The bound does not change as `N` scales, so it is taken on `N` over its
+    // longest vector: neither the cross nor the cube underflows where small
+    // weights make `N` tiny.
+    let n: Vec<[f64; 2]> = n.iter().map(|c| [c[0] / longest, c[1] / longest]).collect();
+    let cross = cross_with_derivative(&n)
+        .iter()
+        .fold(0.0, |most: f64, c| most.max(c.abs()));
+    let shortest = least_length(&n);
     if shortest <= 0.0 {
         return f64::INFINITY;
     }
     let heaviest = w.iter().fold(0.0, |most: f64, c| most.max(c[0]));
-    let bound = heaviest * heaviest * cross / (scale * shortest.powi(3));
+    let bound = (heaviest / longest) * heaviest * cross / (scale * shortest.powi(3));
     // An overflow on the way is no bound at all.
     if bound.is_nan() { f64::INFINITY } else { bound }
 }
