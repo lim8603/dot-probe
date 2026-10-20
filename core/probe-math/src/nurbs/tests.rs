@@ -430,6 +430,47 @@ fn a_cusp_inside_a_span_is_refused() {
     assert_eq!(pauses.validate(), Ok(()));
 }
 
+/// Where the derivative vanishes the heading is the curve's own, the way it
+/// leaves or arrives, not the direction of a zero vector: a straight line that
+/// stops at an end or on its way reads its own heading there whichever way it
+/// is drawn, also where the second derivative vanishes too, and on a rational
+/// curve.
+#[test]
+fn a_curve_that_stops_reads_the_heading_it_goes_on_with() {
+    // Parts of the way along each control point lies, and its weight.
+    let stops: [&[(f64, f64)]; 6] = [
+        &[(0.0, 1.0), (0.0, 1.0), (1.0, 1.0)],
+        &[(0.0, 1.0), (1.0, 1.0), (1.0, 1.0)],
+        &[(0.0, 1.0), (0.0, 3.0), (1.0, 1.0)],
+        &[(0.0, 1.0), (0.0, 1.0), (0.0, 1.0), (1.0, 1.0)],
+        &[(0.0, 1.0), (1.0, 1.0), (1.0, 1.0), (1.0, 1.0)],
+        &[(0.0, 1.0), (1.0, 1.0), (0.0, 1.0), (1.0, 1.0)],
+    ];
+    for along in stops {
+        let degree = along.len() - 1;
+        for k in 0..8 {
+            let heading = f64::from(k) * FRAC_PI_4;
+            let (uy, ux) = heading.sin_cos();
+            let line = Nurbs {
+                degree,
+                knot_vector: [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat(),
+                control_points: along
+                    .iter()
+                    .map(|&(t, w)| ControlPoint::weighted(5.0 + t * ux, -3.0 + t * uy, w))
+                    .collect(),
+            };
+            assert_eq!(line.validate(), Ok(()), "{along:?} at {heading}");
+            for u in [0.0, 0.5, 1.0] {
+                let turned = crate::normalize_angle(line.at(u).heading - heading);
+                assert!(
+                    turned.abs() < TOL,
+                    "{along:?} at {heading}, u = {u}: {turned}"
+                );
+            }
+        }
+    }
+}
+
 /// Curvature and length are the shape's, whatever range the knots happen to
 /// span, out to ranges whose square overflows or underflows `f64`.
 #[test]

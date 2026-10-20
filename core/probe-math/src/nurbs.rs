@@ -648,14 +648,10 @@ impl Nurbs {
                     Some(next) => (b + HODOGRAPH_REACH).min(f64::midpoint(b, next.0)),
                     None => b + HODOGRAPH_REACH,
                 };
-                let heading = |s: f64| {
-                    self.unit_derivatives((hi - lo).mul_add(s, lo).clamp(u0, u1))
-                        .1
-                };
-                let (d0, d1) = (heading(before), heading(after));
-                let turn = d0[0]
-                    .mul_add(d1[1], -(d0[1] * d1[0]))
-                    .atan2(d0[0].mul_add(d1[0], d0[1] * d1[1]));
+                // A stretch at an end of the domain reads the end itself there,
+                // where nothing comes before or after to turn from.
+                let heading = |s: f64| self.at((hi - lo).mul_add(s, lo).clamp(u0, u1)).heading;
+                let turn = crate::normalize_angle(heading(after) - heading(before));
                 if turn.abs() > STOP_TURN_RAD {
                     return true;
                 }
@@ -749,21 +745,57 @@ impl Nurbs {
     }
 
     /// The point at parameter `u` with the heading and curvature there.
+    ///
+    /// Where the derivative vanishes it points nowhere, so the heading there is
+    /// the one the curve leaves `u` with, or arrives with at the end of the
+    /// domain. A curve that only slows to a stop keeps its heading through it,
+    /// so either side reads the same; a corner too slight for
+    /// [`validate`](Self::validate) to refuse reads the heading after it, as
+    /// at a knot the derivative is the next span's.
     #[must_use]
     pub fn at(&self, u: f64) -> CurvePoint {
         let (c, d1, d2) = self.unit_derivatives(u);
         let speed2 = d1[0].mul_add(d1[0], d1[1] * d1[1]);
-        let curvature = if speed2 <= crate::SQUARED_LENGTH_EPSILON {
-            0.0
+        let (heading, curvature) = if speed2 <= crate::SQUARED_LENGTH_EPSILON {
+            (self.heading_from_stop(u, d2), 0.0)
         } else {
-            d1[0].mul_add(d2[1], -(d1[1] * d2[0])) / (speed2 * speed2.sqrt())
+            (
+                d1[1].atan2(d1[0]),
+                d1[0].mul_add(d2[1], -(d1[1] * d2[0])) / (speed2 * speed2.sqrt()),
+            )
         };
         CurvePoint {
             x: c[0],
             y: c[1],
-            heading: d1[1].atan2(d1[0]),
+            heading,
             curvature,
         }
+    }
+
+    /// The heading the curve leaves `u` with, where its derivative vanishes, or
+    /// arrives with at the end of the domain; `d2` is the second derivative
+    /// there.
+    ///
+    /// Just past such a zero the derivative points along the second
+    /// derivative, and just before it back along it. Where that vanishes too,
+    /// the derivative is read [`HODOGRAPH_REACH`] of the span off instead,
+    /// near enough that the curve has not turned on the way.
+    fn heading_from_stop(&self, u: f64, d2: [f64; 2]) -> f64 {
+        let (u0, u1) = self.domain();
+        let u = u.clamp(u0, u1);
+        let arriving = u >= u1;
+        let direction = if d2[0].mul_add(d2[0], d2[1] * d2[1]) > crate::SQUARED_LENGTH_EPSILON {
+            if arriving { [-d2[0], -d2[1]] } else { d2 }
+        } else {
+            let (lo, hi) = self
+                .spans()
+                .find(|&(lo, hi)| if arriving { hi >= u } else { lo <= u && u < hi })
+                .unwrap_or((u0, u1));
+            let reach = HODOGRAPH_REACH * (hi - lo);
+            self.unit_derivatives(if arriving { u - reach } else { u + reach })
+                .1
+        };
+        direction[1].atan2(direction[0])
     }
 
     /// The heading the curve leaves its start with.
