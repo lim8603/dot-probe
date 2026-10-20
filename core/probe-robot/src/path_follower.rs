@@ -94,6 +94,9 @@ pub struct PathFollower {
     wheel_lever: f64,
     /// The robot can turn on the spot; see [`Self::set_pivots`].
     pivots: bool,
+    /// How fast the robot's velocity may change along either axis this cycle
+    /// (m/s²); see [`Self::set_slide_rate`]. Infinite until set.
+    slide_rate: f64,
 }
 
 /// The model's settings for legs with an attitude rule, and how far the robot
@@ -511,6 +514,7 @@ impl PathFollower {
             speed_now: f64::INFINITY,
             wheel_lever: 0.0,
             pivots: true,
+            slide_rate: f64::INFINITY,
         }
     }
 
@@ -631,6 +635,16 @@ impl PathFollower {
         let toward = (wp.y - y).atan2(wp.x - x);
         wp.distance_to(x, y) < self.arrival(wp)
             || kinematics::delta_theta(theta, toward).abs() <= self.tuning.depart_rad
+    }
+
+    /// Sets how fast the robot's velocity may change along either axis this cycle,
+    /// m/s². A robot that slides round a bend holding one heading turns its
+    /// velocity by `v²·k` with no turn of its own, so it drives the bend no faster
+    /// than [`TURN_HEADROOM`] of this allows, whatever lateral acceleration the
+    /// model drives its curves at. A value that is no number or negative reads
+    /// as `0.0`.
+    pub fn set_slide_rate(&mut self, rate: f64) {
+        self.slide_rate = if rate >= 0.0 { rate } else { 0.0 };
     }
 
     /// Sets whether the robot can turn on the spot, as all can but a single-steer
@@ -967,11 +981,12 @@ impl PathFollower {
         // curvature does: by `k'·v²` at a steady speed.
         let lever = self.wheel_lever / TURN_HEADROOM;
         let turn_change = TURN_HEADROOM * self.turn_rate;
+        let slide = TURN_HEADROOM * self.slide_rate;
         let bend = |stretch: Stretch, turns: bool| match lateral {
             Some(a) if stretch.k > 0.0 => {
                 let k = stretch.k;
-                let sliding = (a / k).sqrt();
                 if turns {
+                    let sliding = (a / k).sqrt();
                     let rising = if stretch.rise > 0.0 {
                         (turn_change / stretch.rise).sqrt()
                     } else {
@@ -982,7 +997,7 @@ impl PathFollower {
                         .min(self.max_linear / k.mul_add(lever, 1.0))
                         .min(rising)
                 } else {
-                    sliding
+                    (a.min(slide) / k).sqrt()
                 }
             }
             _ => f64::INFINITY,
