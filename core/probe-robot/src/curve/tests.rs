@@ -309,3 +309,42 @@ fn a_curve_that_turns_where_it_stops_is_refused() {
     assert!(slight.max_curvature_between(0.0, 1.0) < 1e-9);
     assert_eq!(LegCurve::new(slight).err(), Some(LegCurveError::Kink));
 }
+
+/// A straight curve that only slows to a stop, at an end or inside, keeps its
+/// heading there: it is taken whichever way and wherever it is drawn, leaving
+/// and arriving along it, not refused as a corner along some axes.
+#[test]
+fn a_straight_curve_that_stops_on_its_way_is_taken_any_way_round() {
+    let straight = |degree: usize, along: &[f64], heading: f64| {
+        let (uy, ux) = heading.sin_cos();
+        Nurbs {
+            degree,
+            knot_vector: [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat(),
+            control_points: along
+                .iter()
+                .map(|&t| ControlPoint::new(t.mul_add(ux, 31.5), t.mul_add(uy, -12.25)))
+                .collect(),
+        }
+    };
+    // Stopped at the start, at the end, and halfway along without turning.
+    let stops: [(usize, &[f64]); 3] = [
+        (2, &[0.0, 0.0, 1.0]),
+        (2, &[0.0, 1.0, 1.0]),
+        (3, &[0.0, 1.0, 0.0, 1.0]),
+    ];
+    for (degree, along) in stops {
+        for k in 0..8 {
+            let heading = f64::from(k) * PI / 4.0;
+            let nurbs = straight(degree, along, heading);
+            assert_eq!(nurbs.validate(), Ok(()), "{along:?} at {heading}");
+            let curve =
+                LegCurve::new(nurbs).unwrap_or_else(|e| panic!("{along:?} at {heading}: {e:?}"));
+            for end in [curve.start_heading(), curve.end_heading()] {
+                assert!(
+                    crate::kinematics::delta_theta(end, heading).abs() < 1e-9,
+                    "{along:?} at {heading}: {end}"
+                );
+            }
+        }
+    }
+}
