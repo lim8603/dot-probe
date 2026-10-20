@@ -5175,6 +5175,16 @@ impl FleetCore {
     /// move is there to clear the charger. Another robot is being sent to a node
     /// when its route, of whatever work, ends there.
     fn free_wait_node(&self, input: &RobotInput, inputs: &[RobotInput]) -> Option<String> {
+        self.free_wait_node_where(input, inputs, |_, _| true)
+    }
+
+    /// [`Self::free_wait_node`] among the wait nodes `allowed` lets through.
+    fn free_wait_node_where(
+        &self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        allowed: impl Fn(&WorldContext, &RouteNode) -> bool,
+    ) -> Option<String> {
         let world = self.world.as_ref()?;
         let (x, y) = input.position;
         let start = world.graph.nearest_node(x, y)?;
@@ -5189,7 +5199,7 @@ impl FleetCore {
         world
             .wait_nodes()
             .into_iter()
-            .filter(|n| !chargers.contains(&n.id))
+            .filter(|n| !chargers.contains(&n.id) && allowed(world, n))
             .filter(|n| {
                 !inputs.iter().any(|other| {
                     other.robot_id != input.robot_id
@@ -7343,6 +7353,7 @@ impl FleetCore {
             }
         }
         let granted = self.arbitrate_bundles(&occupancy, &asked);
+        let mut held = Vec::new();
         // Fail-closed floor: motion needs no grant — only a Pause stops a
         // robot — so a robot goes only when every zone it asked for was
         // granted. A Wait, a Deny, an unknown verdict or no answer at all
@@ -7358,6 +7369,7 @@ impl FleetCore {
                         interrupt: Interrupt::Pause,
                     });
                 }
+                held.push((robot_id, zones));
                 continue;
             }
             // Record each grant once per new zone entry: the robot asks for the
@@ -7381,7 +7393,72 @@ impl FleetCore {
                 });
             }
         }
+        self.push_idle_blockers(inputs, &occupancy, &held);
         interrupts
+    }
+
+    /// Moves each idle robot standing in a zone a held robot waits for to the
+    /// nearest free wait node that clears the way: outside every zone the held
+    /// robot asked for and off its route. An idle robot only stands, so the
+    /// held one would otherwise wait for good. The move is an ordinary wait
+    /// move, judged by traffic like any other, so an idle robot in its way is
+    /// moved in turn and a row of them clears one after another; one already
+    /// on its way is not moved again, and a node another robot is sent to is
+    /// never picked, so the row ends. With no such node the robot stays and
+    /// the held one waits. See ADR-097.
+    ///
+    /// None is moved while a swap is reserved, the fleet stops or a hand-over
+    /// is awaited, as with the wait move after a charge.
+    fn push_idle_blockers(
+        &mut self,
+        inputs: &[RobotInput],
+        occupancy: &[ZoneOccupancy],
+        held: &[(Uuid, Vec<String>)],
+    ) {
+        if held.is_empty()
+            || self.reserved_world.is_some()
+            || self.stopping
+            || self.awaiting_handover
+        {
+            return;
+        }
+        for (waiting, zones) in held {
+            let mut blockers: Vec<Uuid> = occupancy
+                .iter()
+                .filter(|o| o.robot_id != *waiting && zones.contains(&o.zone_id))
+                .map(|o| o.robot_id)
+                .collect();
+            blockers.sort_unstable();
+            blockers.dedup();
+            let route: Vec<String> = self.routes.get(waiting).cloned().unwrap_or_default();
+            for blocker in blockers {
+                let busy = self.busy_robots();
+                let Some(input) = inputs.iter().find(|i| i.robot_id == blocker) else {
+                    continue;
+                };
+                if !Self::park_candidate(input, &busy) {
+                    continue;
+                }
+                let Some(node) = self.free_wait_node_where(input, inputs, |world, n| {
+                    !route.contains(&n.id)
+                        && !world.zones.iter().any(|z| {
+                            zones.contains(&z.id)
+                                && z.polygon.contains_point(n.position.x, n.position.y)
+                        })
+                }) else {
+                    continue;
+                };
+                tracing::info!(robot = %blocker, waiting = %waiting, node = %node, "moving an idle robot out of the way");
+                self.wait_moves.insert(
+                    blocker,
+                    ParkMove {
+                        task: Uuid::new_v4(),
+                        node,
+                        accepted: false,
+                    },
+                );
+            }
+        }
     }
 
     /// Judges the zones each robot asks for as one bundle, so that no robot
@@ -11587,6 +11664,130 @@ mod tests {
         assert_eq!(d2.interrupts[0].robot_id, r2);
         assert!(matches!(d2.interrupts[0].interrupt, Interrupt::Pause));
         assert!(event_names(&core).contains(&"ZoneEntryGranted"));
+    }
+
+    /// The line world with a branch up from `M`: wait nodes `W1` (10, 10) inside
+    /// zone `ZW`, and `W2` (10, 20) and `W3` (20, 10) past it.
+    fn push_core() -> FleetCore {
+        let (graph, mut zones) = line_world();
+        let mut nodes: Vec<RouteNode> = graph.nodes().cloned().collect();
+        for (id, x, y) in [("W1", 10.0, 10.0), ("W2", 10.0, 20.0), ("W3", 20.0, 10.0)] {
+            nodes.push(RouteNode {
+                service_point: true,
+                ..node(id, x, y)
+            });
+        }
+        let mut links = graph.links().to_vec();
+        links.extend(
+            [
+                two_way("MW1", "M", "W1"),
+                two_way("W1W2", "W1", "W2"),
+                two_way("W1W3", "W1", "W3"),
+            ]
+            .concat(),
+        );
+        zones.push(Zone {
+            polygon: Polygon::new(vec![[8.0, 8.0], [12.0, 8.0], [12.0, 12.0], [8.0, 12.0]]),
+            ..square_zone("ZW", 0.0, 0.0)
+        });
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones)
+    }
+
+    /// A robot on its way from `A` to `to`, dispatched before any other robot
+    /// was there. Returns the core and the robot.
+    fn on_its_way(mut core: FleetCore, to: &str) -> (FleetCore, Uuid) {
+        let (mission, _) = nav_mission_to(to);
+        core.submit_mission(mission).unwrap();
+        let going = Uuid::new_v4();
+        let d = core.begin_tick(&[input(going, 0.0, 0.0, true)]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        core.confirm_dispatch(d.dispatches[0].task_uuid, going);
+        (core, going)
+    }
+
+    /// Where `decision` sends `robot`, if anywhere.
+    fn moves_sent(decision: &TickDecision, robot: Uuid) -> Vec<String> {
+        decision
+            .dispatches
+            .iter()
+            .filter(|d| d.robot_id == robot)
+            .filter_map(|d| d.spec.target.as_ref().map(|t| t.place().to_owned()))
+            .collect()
+    }
+
+    /// An idle robot standing in the zone a robot on its way waits for is moved
+    /// to the nearest free wait node clear of that zone; the robot on its way
+    /// waits meanwhile. See ADR-097.
+    #[test]
+    fn an_idle_robot_in_the_way_is_moved_to_a_wait_node() {
+        let (mut core, going) = on_its_way(push_core(), "B");
+        let idle = Uuid::new_v4();
+        let d = core.begin_tick(&[input(going, 0.0, 0.0, false), input(idle, 10.0, 0.0, true)]);
+        assert!(
+            d.interrupts
+                .iter()
+                .any(|i| i.robot_id == going && matches!(i.interrupt, Interrupt::Pause)),
+            "{:?}",
+            d.interrupts
+        );
+        assert_eq!(moves_sent(&d, idle), ["W1"]);
+        assert_eq!(moves_sent(&d, going), Vec::<String>::new());
+    }
+
+    /// An idle robot in the way of the one moved aside is moved in turn, to a
+    /// wait node off that one's way, and the one already moving is not moved
+    /// again: a row of idle robots clears one after another.
+    #[test]
+    fn idle_robots_in_a_row_are_moved_one_after_another() {
+        let (mut core, going) = on_its_way(push_core(), "B");
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let d = core.begin_tick(&[
+            input(going, 0.0, 0.0, false),
+            input(first, 10.0, 0.0, true),
+            input(second, 10.0, 10.0, true),
+        ]);
+        assert_eq!(moves_sent(&d, first), ["W2"], "W1 is taken by the second");
+        let move_aside = d.dispatches.iter().find(|d| d.robot_id == first).unwrap();
+        core.confirm_dispatch(move_aside.task_uuid, first);
+
+        let d = core.begin_tick(&[
+            input(going, 0.0, 0.0, false),
+            input(first, 10.0, 0.0, false),
+            input(second, 10.0, 10.0, true),
+        ]);
+        assert_eq!(moves_sent(&d, second), ["W3"], "off the first's way to W2");
+        assert_eq!(moves_sent(&d, first), Vec::<String>::new());
+    }
+
+    /// A wait node on the way the waiting robot has still to go is passed over:
+    /// the idle robot parked there would block it further on.
+    #[test]
+    fn an_idle_robot_is_not_moved_onto_the_waiting_robots_way() {
+        let (mut core, going) = on_its_way(push_core(), "W2");
+        let idle = Uuid::new_v4();
+        let d = core.begin_tick(&[input(going, 0.0, 0.0, false), input(idle, 10.0, 0.0, true)]);
+        assert_eq!(moves_sent(&d, idle), ["W3"], "W1 lies on the way to W2");
+    }
+
+    /// With no wait node to go to, the idle robot stays and the robot on its way
+    /// waits.
+    #[test]
+    fn an_idle_robot_with_no_wait_node_to_go_to_stays() {
+        let (mut core, going) = on_its_way(core_with_world(), "B");
+        let idle = Uuid::new_v4();
+        let d = core.begin_tick(&[input(going, 0.0, 0.0, false), input(idle, 10.0, 0.0, true)]);
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+        assert!(
+            d.interrupts
+                .iter()
+                .any(|i| i.robot_id == going && matches!(i.interrupt, Interrupt::Pause))
+        );
     }
 
     /// Two robots routed into ZM from opposite ends, after the tick that held the
