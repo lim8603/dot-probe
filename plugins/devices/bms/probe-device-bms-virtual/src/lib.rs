@@ -37,13 +37,25 @@ pub trait ChargeSupply: Send + Sync + std::fmt::Debug {
     fn full(&mut self);
 }
 
+/// How hard the robot works its pack this cycle, beside what it always draws.
+pub trait Load: Send + Sync + std::fmt::Debug {
+    /// The share of its full draw it draws now, `[0, 1]`.
+    fn share(&mut self) -> f32;
+}
+
 /// Behavioural virtual battery / power source.
 #[derive(Debug)]
 pub struct VirtualBattery {
     id: String,
     soc: f32,
-    /// State-of-charge consumed per [`read`](DeviceDriver::read) cycle.
+    /// State-of-charge consumed per [`read`](DeviceDriver::read) cycle, at full
+    /// draw where a [`Load`] says how hard the robot works.
     drain_per_cycle: f32,
+    /// State-of-charge consumed per read cycle standing, with a [`Load`].
+    idle_drain_per_cycle: f32,
+    /// Says how hard the robot works each read; without one, every read drains
+    /// [`Self::drain_per_cycle`].
+    load: Option<Box<dyn Load>>,
     /// State-of-charge gained per read cycle while charging.
     charge_per_cycle: f32,
     /// Decides `charging` on every read when present.
@@ -66,6 +78,8 @@ impl VirtualBattery {
             id: id.into(),
             soc: initial_soc.clamp(0.0, 1.0),
             drain_per_cycle: drain_per_cycle.max(0.0),
+            idle_drain_per_cycle: drain_per_cycle.max(0.0),
+            load: None,
             charge_per_cycle: drain_per_cycle.max(0.0),
             supply: None,
             min_operate_soc: 0.10,
@@ -80,6 +94,16 @@ impl VirtualBattery {
     #[must_use]
     pub fn with_charge_rate(mut self, charge_per_cycle: f32) -> Self {
         self.charge_per_cycle = charge_per_cycle.max(0.0);
+        self
+    }
+
+    /// Drains as hard as `load` says the robot works: `idle_drain_per_cycle` each
+    /// read standing, rising to the full drain with its share, so a robot left
+    /// standing keeps its charge far longer than one driving.
+    #[must_use]
+    pub fn with_load(mut self, load: Box<dyn Load>, idle_drain_per_cycle: f32) -> Self {
+        self.load = Some(load);
+        self.idle_drain_per_cycle = idle_drain_per_cycle.clamp(0.0, self.drain_per_cycle);
         self
     }
 
@@ -178,7 +202,12 @@ impl DeviceDriver for VirtualBattery {
         if self.charging {
             self.soc = (self.soc + self.charge_per_cycle).min(1.0);
         } else {
-            self.soc = (self.soc - self.drain_per_cycle).max(0.0);
+            let drain = match self.load.as_mut() {
+                None => self.drain_per_cycle,
+                Some(load) => (self.drain_per_cycle - self.idle_drain_per_cycle)
+                    .mul_add(load.share().clamp(0.0, 1.0), self.idle_drain_per_cycle),
+            };
+            self.soc = (self.soc - drain).max(0.0);
         }
         self.publish_frame();
         Ok(())
@@ -253,6 +282,31 @@ mod tests {
         assert!((b.soc() - 0.40).abs() < 1e-6);
         b.read().unwrap();
         assert!((b.soc() - 0.30).abs() < 1e-6);
+    }
+
+    /// A battery told how hard the robot works drains its idle share standing and
+    /// its full drain flat out, in proportion between.
+    #[test]
+    fn drains_as_hard_as_the_robot_works() {
+        #[derive(Debug)]
+        struct Fixed(std::sync::Arc<std::sync::Mutex<f32>>);
+        impl Load for Fixed {
+            fn share(&mut self) -> f32 {
+                *self.0.lock().unwrap()
+            }
+        }
+        let share = std::sync::Arc::new(std::sync::Mutex::new(0.0));
+        let mut b = VirtualBattery::new("bat", 0.50, 0.10)
+            .with_load(Box::new(Fixed(std::sync::Arc::clone(&share))), 0.01);
+        b.connect(Duration::from_millis(1)).unwrap();
+        b.read().unwrap();
+        assert!((b.soc() - 0.49).abs() < 1e-6, "standing: {}", b.soc());
+        *share.lock().unwrap() = 1.0;
+        b.read().unwrap();
+        assert!((b.soc() - 0.39).abs() < 1e-6, "flat out: {}", b.soc());
+        *share.lock().unwrap() = 0.5;
+        b.read().unwrap();
+        assert!((b.soc() - 0.335).abs() < 1e-6, "half: {}", b.soc());
     }
 
     #[test]

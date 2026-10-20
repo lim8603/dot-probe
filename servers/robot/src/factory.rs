@@ -658,6 +658,45 @@ pub fn lifts(section: &AttachmentSection) -> bool {
     section.kind == "virtual_lift"
 }
 
+/// The share of its full draw a virtual battery drains standing, when its model
+/// names none: a computer, scanners and controllers drawing about 2 A against
+/// the 20 A or so of a robot driving flat out on a 48 V pack (assumed values, to
+/// be measured on a real one).
+#[cfg(feature = "virtual")]
+const IDLE_SHARE: f64 = 0.1;
+
+/// The speed at which a virtual battery drains its full draw, m/s, when its model
+/// names none: the development robots' top speed.
+#[cfg(feature = "virtual")]
+const FULL_DRAW_MPS: f64 = 1.5;
+
+/// The metres of travel a turn on the spot draws as much as, per radian: half a
+/// development robot's wheelbase, its wheels' path round its centre.
+#[cfg(feature = "virtual")]
+const TURN_DRAW_M: f64 = 0.25;
+
+/// How hard a simulated robot works its virtual battery: the speed its odometry
+/// measured over the last tick, turning included, over the speed it draws its
+/// full current at. The motion it reads is the runtime's latest; a virtual
+/// device's alone, a real pack reporting its own current.
+#[cfg(feature = "virtual")]
+#[derive(Debug)]
+struct DrivingLoad {
+    motion: tokio::sync::watch::Receiver<probe_runtime::control_thread::MotionSample>,
+    full_mps: f64,
+}
+
+#[cfg(feature = "virtual")]
+impl probe_device_bms_virtual::Load for DrivingLoad {
+    fn share(&mut self) -> f32 {
+        let v = self.motion.borrow().velocity;
+        let travel = v.omega.abs().mul_add(TURN_DRAW_M, v.vx.hypot(v.vy));
+        #[allow(clippy::cast_possible_truncation, reason = "a share in [0, 1]")]
+        let share = (travel / self.full_mps).min(1.0) as f32;
+        share
+    }
+}
+
 /// Assembles the device `section` names and runs it in `process`, attached to the
 /// safety thread its port feeds. A virtual battery charges, and a virtual
 /// contactor bank's charge contactor connects it, through `circuit`.
@@ -682,6 +721,8 @@ fn attach_device(
             let soc = ratio_param(section, "initial_soc", 0.9)?;
             let drain = ratio_param(section, "drain_per_cycle", 0.000_01)?;
             let charge = ratio_param(section, "charge_per_cycle", drain)?;
+            let idle = ratio_param(section, "idle_drain_per_cycle", drain * IDLE_SHARE)?;
+            let full_mps = positive_param(section, "full_draw_mps", FULL_DRAW_MPS)?;
             #[allow(clippy::cast_possible_truncation)]
             // RATIONALE: SOC / drain / charge are [0, 1] ratios; the f64→f32
             // narrowing for the VirtualBattery API loses no meaningful precision.
@@ -691,7 +732,14 @@ fn attach_device(
                 drain as f32,
             )
             .with_charge_rate(charge as f32)
-            .with_supply(Box::new(circuit.supply()));
+            .with_supply(Box::new(circuit.supply()))
+            .with_load(
+                Box::new(DrivingLoad {
+                    motion: process.async_handle.motion_rx.clone(),
+                    full_mps,
+                }),
+                idle as f32,
+            );
             process.attach_bms(battery, task).map_err(refused)?;
             Ok(DeviceRole::Bms)
         }
@@ -870,6 +918,30 @@ fn ratio_param(
             device: section.id.clone(),
             key,
             expected: "a number from 0 to 1",
+        })
+}
+
+/// Reads a positive number param, `default` when absent.
+#[cfg(feature = "virtual")]
+fn positive_param(
+    section: &DeviceSection,
+    key: &'static str,
+    default: f64,
+) -> Result<f64, FactoryError> {
+    let Some(value) = section.params.get(key) else {
+        return Ok(default);
+    };
+    #[allow(clippy::cast_precision_loss)]
+    // RATIONALE: a whole-number speed is small, which f64 holds exactly.
+    let number = value
+        .as_float()
+        .or_else(|| value.as_integer().map(|n| n as f64));
+    number
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .ok_or_else(|| FactoryError::InvalidParam {
+            device: section.id.clone(),
+            key,
+            expected: "a positive number",
         })
 }
 
@@ -1407,6 +1479,33 @@ situations = ["forward"]
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         assert!(peak <= 0.8 + 1e-9, "never above the set's speed: {peak}");
+    }
+
+    /// A virtual battery's load is the speed the robot's odometry measured, a
+    /// turn on the spot counted as travel, over the speed it draws its full
+    /// current at; a robot standing draws none of it.
+    #[cfg(feature = "virtual")]
+    #[test]
+    fn a_virtual_batterys_load_is_the_speed_the_robot_measures() {
+        use probe_device_bms_virtual::Load;
+        use probe_robot::types::RobotVelocity;
+        use probe_runtime::control_thread::MotionSample;
+        let (tx, motion) = tokio::sync::watch::channel(MotionSample::REST);
+        let mut load = DrivingLoad {
+            motion,
+            full_mps: 1.5,
+        };
+        let at = |vx: f64, omega: f64| MotionSample {
+            velocity: RobotVelocity { vx, vy: 0.0, omega },
+            ..MotionSample::REST
+        };
+        assert!(load.share().abs() < 1e-9, "standing");
+        tx.send_replace(at(0.75, 0.0));
+        assert!((load.share() - 0.5).abs() < 1e-6);
+        tx.send_replace(at(0.0, -3.0));
+        assert!((load.share() - 0.5).abs() < 1e-6, "turning on the spot");
+        tx.send_replace(at(3.0, 0.0));
+        assert!((load.share() - 1.0).abs() < 1e-6, "no more than full");
     }
 
     #[cfg(feature = "virtual")]
