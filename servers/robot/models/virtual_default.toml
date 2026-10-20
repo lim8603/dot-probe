@@ -72,6 +72,12 @@ id = "battery_main"
 type = "virtual_battery"
 initial_soc = 0.85
 drain_per_cycle = 0.00001
+# Drains drain_per_cycle each read at full draw, driving at full_draw_mps,
+# and idle_drain_per_cycle standing; in proportion to the speed between.
+# Assumed: about 2 A standing (computer, scanners, controllers) against
+# 20 A driving flat out on a 48 V pack.
+idle_drain_per_cycle = 0.000001
+full_draw_mps = 1.5
 # Any device: a garbled or late answer is asked again this many times (0 to 10)
 # within the cycle before the link is dropped and made again.
 # request_retries = 3
