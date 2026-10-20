@@ -348,3 +348,20 @@ fn a_straight_curve_that_stops_on_its_way_is_taken_any_way_round() {
         }
     }
 }
+
+/// Where the curvature grows steadily, as over a rounded corner's transition,
+/// each stretch says how fast: the growth over the transition's length. A
+/// circle's curvature does not change.
+#[test]
+fn each_stretch_says_how_fast_its_curvature_changes() {
+    let rounded = Nurbs::rounded_corner([4.0, 0.0], 0.0, FRAC_PI_2, 1.0, 0.5).unwrap();
+    let curve = LegCurve::new(rounded.curve).unwrap();
+    let steepest = curve
+        .stretches_from(0.0)
+        .map(|st| st.rise)
+        .fold(0.0, f64::max);
+    // From straight to 1/m over half a metre: about 2 /m², a cubic standing in for
+    // the clothoid.
+    assert!((1.5..3.0).contains(&steepest), "{steepest}");
+    assert!(quarter().stretches_from(0.0).all(|st| st.rise < 1e-6));
+}

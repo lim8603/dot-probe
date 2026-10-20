@@ -36,6 +36,28 @@ pub trait ForwardKinematics: std::fmt::Debug {
 
 // ── Factory ────────────────────────────────────────────────────────────
 
+/// The tightest radius a robot of `model` turns at about its reference point when
+/// it cannot turn on the spot: a single-steer one whose wheel steers short of
+/// across, to `max_steer` (rad), its wheel `offset` (m) beside its steering axis;
+/// `None` for any other.
+///
+/// From the bicycle model, `R = (L·cos δ + e·cos 2δ) / sin δ` at the steering
+/// limit `δ`.
+#[must_use]
+pub fn corner_radius(
+    model: KinematicsModel,
+    wheelbase: f64,
+    max_steer: f64,
+    offset: f64,
+) -> Option<f64> {
+    if model != KinematicsModel::SingleSteer || max_steer >= std::f64::consts::FRAC_PI_2 - 1e-9 {
+        return None;
+    }
+    let limit = max_steer.max(1e-3);
+    let (sin, cos) = limit.sin_cos();
+    Some(wheelbase.mul_add(cos, offset * (2.0 * limit).cos()) / sin)
+}
+
 /// Create the appropriate FK implementation for a kinematics model.
 ///
 /// `wheelbase` must be positive. Uses default parameters (symmetric
@@ -204,8 +226,8 @@ pub struct SingleSteerFK {
     /// Set to 0.0 for ideal bicycle model.
     pub eccentric_offset: f64,
     /// Maximum steering angle (radians). Default: 45° ≈ 0.785 rad.
-    /// FK ignores this field; the IK in `MotorController` clamps with its own
-    /// fixed 45° limit.
+    /// FK ignores this field: the IK in `MotorController` clamps with the
+    /// model's limit, `MotorController::max_steer_angle`.
     pub max_steer_angle: f64,
 }
 

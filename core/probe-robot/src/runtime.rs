@@ -37,6 +37,9 @@ pub struct RobotRuntimeConfig {
     pub max_angular: f64,
     /// `SingleSteer` eccentric offset in meters. 0.0 for ideal bicycle model.
     pub eccentric_offset: f64,
+    /// How far the `SingleSteer` wheel steers either way (rad); see
+    /// [`Self::corner_radius`].
+    pub max_steer_angle: f64,
     pub initial_x: f64,
     pub initial_y: f64,
     pub initial_theta: f64,
@@ -65,6 +68,7 @@ impl RobotRuntimeConfig {
             max_linear: 1.5,
             max_angular: 1.0,
             eccentric_offset: 0.0,
+            max_steer_angle: crate::motor::DEFAULT_MAX_STEER_RAD,
             initial_x: 0.0,
             initial_y: 0.0,
             initial_theta: 0.0,
@@ -103,6 +107,26 @@ impl RobotRuntimeConfig {
     pub fn with_eccentric_offset(mut self, offset: f64) -> Self {
         self.eccentric_offset = offset;
         self
+    }
+
+    /// Sets how far the `SingleSteer` wheel steers either way (rad).
+    #[must_use]
+    pub fn with_max_steer_angle(mut self, angle: f64) -> Self {
+        self.max_steer_angle = angle;
+        self
+    }
+
+    /// The tightest radius this robot turns at when it cannot turn on the spot
+    /// ([`kinematics::corner_radius`]); `None` for one that can. Its path's
+    /// corners are rounded off to it.
+    #[must_use]
+    pub fn corner_radius(&self) -> Option<f64> {
+        kinematics::corner_radius(
+            self.kinematics,
+            self.wheelbase,
+            self.max_steer_angle,
+            self.eccentric_offset,
+        )
     }
 
     /// Sets the model's alarm table.
@@ -311,6 +335,7 @@ impl RobotRuntime {
         motor.max_linear = config.max_linear;
         motor.max_angular = config.max_angular;
         motor.eccentric_offset = config.eccentric_offset;
+        motor.max_steer_angle = config.max_steer_angle;
         let mut path_follower =
             PathFollower::new(config.kinematics, config.max_linear, config.max_angular);
         path_follower.set_leg_tuning(config.leg_tuning);
@@ -318,13 +343,14 @@ impl RobotRuntime {
         if config.kinematics == KinematicsModel::Differential {
             path_follower.set_wheel_lever(config.wheelbase / 2.0);
         }
+        path_follower.set_pivots(config.corner_radius().is_none());
         let shaper = VelocityShaper::new(DriveMethod::Straight);
 
-        let steering_servo = if config.kinematics == KinematicsModel::SingleSteer {
-            Some(SteeringServo::new())
-        } else {
-            None
-        };
+        let steering_servo = (config.kinematics == KinematicsModel::SingleSteer).then(|| {
+            let mut servo = SteeringServo::new();
+            servo.max_angle = config.max_steer_angle;
+            servo
+        });
 
         Self {
             robot_id: config.robot_id,
@@ -1452,6 +1478,110 @@ mod tests {
         }
         assert!(completed, "navigation should complete");
         assert_eq!(rt.run_state(), RobotRunState::Idle);
+    }
+
+    /// The polyline `path` draws from `start`: its straight legs, and its curves
+    /// sampled every few centimetres.
+    fn drawn(start: (f64, f64), path: &[Waypoint]) -> Vec<(f64, f64)> {
+        let mut points = vec![start];
+        for wp in path {
+            if let Some(curve) = &wp.curve {
+                let (u0, u1) = curve.nurbs().domain();
+                points.extend((1..=200).map(|i| {
+                    let [x, y] = curve.nurbs().point(u0 + (u1 - u0) * f64::from(i) / 200.0);
+                    (x, y)
+                }));
+            } else {
+                points.push((wp.x, wp.y));
+            }
+        }
+        points
+    }
+
+    /// How far `(x, y)` lies off `line`.
+    fn off(line: &[(f64, f64)], x: f64, y: f64) -> f64 {
+        line.windows(2)
+            .map(|w| probe_math::point_to_segment(x, y, w[0].0, w[0].1, w[1].0, w[1].1))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// Drives a single-steer robot whose wheel steers to `max_steer` along `path`
+    /// from the origin: whether it ended, how far off the drawn path it ran at
+    /// worst, and the longest it stood still, ms.
+    fn steer_along(max_steer: f64, path: Vec<Waypoint>) -> (bool, f64, u64) {
+        let line = drawn((0.0, 0.0), &path);
+        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+            .with_kinematics(KinematicsModel::SingleSteer, 1.0)
+            .with_max_steer_angle(max_steer)
+            .with_leg_tuning(LegTuning {
+                curve_lateral_accel: Some(0.5),
+                ..LegTuning::default()
+            })
+            .with_start_warning(StartWarningConfig {
+                warning_ms: 0,
+                ..StartWarningConfig::default()
+            });
+        let mut rt = RobotRuntime::new(config);
+        rt.initialize().unwrap();
+        rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
+            .unwrap();
+        let (mut worst, mut still, mut longest) = (0.0f64, 0u64, 0u64);
+        let mut last = (rt.x(), rt.y(), rt.theta());
+        for _ in 0..3_000 {
+            rt.tick(20);
+            let now = (rt.x(), rt.y(), rt.theta());
+            worst = worst.max(off(&line, now.0, now.1));
+            if (now.0 - last.0).hypot(now.1 - last.1) + (now.2 - last.2).abs() < 1e-9 {
+                still += 20;
+                longest = longest.max(still);
+            } else {
+                still = 0;
+            }
+            last = now;
+            if rt.run_state() == RobotRunState::Idle {
+                return (true, worst, longest);
+            }
+        }
+        (false, worst, longest)
+    }
+
+    /// A single-steer robot whose wheel steers short of across cannot turn on the
+    /// spot: a corner left square is refused before it moves, not driven to and
+    /// stood at, and one rounded off at its corner radius is driven round on the
+    /// rounding. One whose wheel steers across turns on the spot about its fixed
+    /// axle.
+    #[test]
+    fn a_single_steer_robot_rounds_a_corner_it_cannot_turn_on_the_spot() {
+        let square = vec![Waypoint::new(3.0, 0.0), Waypoint::new(3.0, 3.0)];
+        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+            .with_kinematics(KinematicsModel::SingleSteer, 1.0);
+        let radius = config.corner_radius().expect("a wheel steering 45°");
+        assert!((radius - 1.0).abs() < 1e-9, "{radius}");
+        let mut rt = RobotRuntime::new(config);
+        rt.initialize().unwrap();
+        assert!(
+            matches!(
+                rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), square.clone()),
+                Err(RobotError::PathNotDrivable(PathFault {
+                    fault: crate::path_follower::LegFault::NoTurn,
+                    ..
+                }))
+            ),
+            "the square corner"
+        );
+
+        let mut from_start = vec![Waypoint::new(0.0, 0.0)];
+        from_start.extend(square.iter().cloned());
+        let rounded = crate::corners::round_corners(&from_start, radius).unwrap();
+        let (ended, worst, longest) = steer_along(FRAC_PI_2 / 2.0, rounded.waypoints);
+        assert!(ended, "driven round");
+        assert!(longest < 1_000, "never standing still: {longest} ms");
+        assert!(worst < 0.02, "on the rounding: {worst}");
+
+        let (ended, worst, longest) = steer_along(FRAC_PI_2, square);
+        assert!(ended, "turned on the spot");
+        assert!(longest < 1_000, "{longest} ms");
+        assert!(worst < 0.2, "{worst}");
     }
 
     /// The robot says which waypoint of its path it drives to: past one it stands

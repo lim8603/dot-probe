@@ -68,14 +68,15 @@ impl Prepared {
             && self
                 .bends
                 .iter()
-                .all(|b| [b.from, b.to, b.k].iter().all(|v| v.is_finite()))
+                .all(|b| [b.from, b.to, b.k, b.rise].iter().all(|v| v.is_finite()))
             && self.turned.iter().all(|t| t.is_finite())
             && self.end_curvatures.0.is_finite()
             && self.end_curvatures.1.is_finite()
     }
 }
 
-/// A stretch of the curve and its tightest unsigned curvature.
+/// A stretch of the curve, its tightest unsigned curvature and how fast its
+/// curvature changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Bend {
     /// Arc length where the stretch starts and ends, metres.
@@ -83,6 +84,11 @@ struct Bend {
     to: f64,
     /// 1/m.
     k: f64,
+    /// How fast the curvature changes along the stretch at most, 1/m²: from the
+    /// tightest curvatures of the stretches either side, over the shorter of the
+    /// two lengths, where a robot's turn rate must change as fast at its speed
+    /// squared. Not across the curve's ends, whose joins the follower slows into.
+    rise: f64,
 }
 
 /// The bends of `nurbs` along its polyline `samples`.
@@ -141,7 +147,12 @@ fn split_bend(
         if turn > k.mul_add(length, HEADING_SLACK_RAD) * (1.0 + CURVATURE_SLACK) {
             return Err(LegCurveError::Kink);
         }
-        out.push(Bend { from, to, k });
+        out.push(Bend {
+            from,
+            to,
+            k,
+            rise: 0.0,
+        });
         return Ok(());
     }
     let mid = f64::midpoint(lo, hi);
@@ -151,6 +162,29 @@ fn split_bend(
     let half = (from + nurbs.length_between(lo, mid)).clamp(from, to);
     split_bend(nurbs, (lo, mid), (from, half), depth + 1, out)?;
     split_bend(nurbs, (mid, hi), (half, to), depth + 1, out)
+}
+
+/// Sets each bend's [`Bend::rise`] from its neighbours: on a curvature that grows
+/// or falls steadily, the tightest curvature of a stretch is at one of its ends,
+/// so two stretches' differ by the change across the one between their peaks.
+fn rises(bends: &mut [Bend]) {
+    let between = |a: &Bend, b: &Bend| {
+        let length = (a.to - a.from).min(b.to - b.from);
+        if length > 0.0 {
+            (b.k - a.k).abs() / length
+        } else {
+            0.0
+        }
+    };
+    for i in 0..bends.len() {
+        let before = i
+            .checked_sub(1)
+            .map_or(0.0, |j| between(&bends[j], &bends[i]));
+        let after = bends
+            .get(i + 1)
+            .map_or(0.0, |next| between(&bends[i], next));
+        bends[i].rise = tightest_of([before, after]);
+    }
 }
 
 /// The largest of `curvatures`, and NaN when any of them is: `f64::max` passes
@@ -196,7 +230,8 @@ impl LegCurve {
     pub fn new(nurbs: Nurbs) -> Result<Self, LegCurveError> {
         nurbs.validate()?;
         let samples = nurbs.polyline(DEFAULT_POLYLINE_TOLERANCE_M);
-        let bends = bends_along(&nurbs, &samples)?;
+        let mut bends = bends_along(&nurbs, &samples)?;
+        rises(&mut bends);
         let mut turned = Vec::with_capacity(samples.len());
         let mut heading = nurbs.at(samples[0].u).heading;
         let mut total = 0.0;
@@ -359,15 +394,33 @@ impl LegCurve {
     }
 
     /// The stretches of the curve from `from_s` on, each as where it starts and
-    /// ends, metres along, and its tightest curvature: what slowing down across
-    /// them allows. Contiguous, the first cut at `from_s`.
-    pub fn stretches_from(&self, from_s: f64) -> impl Iterator<Item = (f64, f64, f64)> + '_ {
+    /// ends, metres along, its tightest curvature and how fast its curvature
+    /// changes at most (1/m²): what slowing down across them allows. Contiguous,
+    /// the first cut at `from_s`.
+    pub fn stretches_from(&self, from_s: f64) -> impl Iterator<Item = Stretch> + '_ {
         self.0
             .bends
             .iter()
             .filter(move |b| b.to > from_s)
-            .map(move |b| (b.from.max(from_s), b.to, b.k))
+            .map(move |b| Stretch {
+                from: b.from.max(from_s),
+                to: b.to,
+                k: b.k,
+                rise: b.rise,
+            })
     }
+}
+
+/// A stretch of a curve as the follower reads it ([`LegCurve::stretches_from`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stretch {
+    /// Arc length where it starts and ends, metres.
+    pub from: f64,
+    pub to: f64,
+    /// Its tightest unsigned curvature, 1/m.
+    pub k: f64,
+    /// How fast its curvature changes at most, 1/m².
+    pub rise: f64,
 }
 
 /// Why a link's curve is not one a robot follows.

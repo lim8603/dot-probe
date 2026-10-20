@@ -1,4 +1,4 @@
-use crate::curve::LegCurve;
+use crate::curve::{LegCurve, Stretch};
 use crate::kinematics;
 use crate::motion;
 use crate::types::{Attitude, DriveProfile, KinematicsModel, VelocityCommand, Waypoint};
@@ -92,6 +92,8 @@ pub struct PathFollower {
     /// How much faster than the robot's centre its outer wheel runs per rad/s of
     /// turn (m); see [`Self::set_wheel_lever`].
     wheel_lever: f64,
+    /// The robot can turn on the spot; see [`Self::set_pivots`].
+    pivots: bool,
 }
 
 /// The model's settings for legs with an attitude rule, and how far the robot
@@ -508,6 +510,7 @@ impl PathFollower {
             turn_speed: f64::INFINITY,
             speed_now: f64::INFINITY,
             wheel_lever: 0.0,
+            pivots: true,
         }
     }
 
@@ -620,6 +623,26 @@ impl PathFollower {
         self.wheel_lever = if lever >= 0.0 { lever } else { 0.0 };
     }
 
+    /// Whether a free leg to `wp` may start from `(x, y, theta)` without a turn on
+    /// the spot: the robot heads for `wp` within [`LegTuning::depart_rad`], or has
+    /// reached it already. One that cannot turn on the spot goes only where it
+    /// already heads.
+    fn heads_for(&self, wp: &Waypoint, x: f64, y: f64, theta: f64) -> bool {
+        let toward = (wp.y - y).atan2(wp.x - x);
+        wp.distance_to(x, y) < self.arrival(wp)
+            || kinematics::delta_theta(theta, toward).abs() <= self.tuning.depart_rad
+    }
+
+    /// Sets whether the robot can turn on the spot, as all can but a single-steer
+    /// one whose wheel steers short of across. One that cannot leaves no leg
+    /// turned away from it by more than [`LegTuning::depart_rad`]: the leg
+    /// fails with [`LegFault::NoTurn`] where it would be turned toward on the
+    /// spot, a command its wheels would answer by standing still. Its corners are
+    /// rounded off where its path is built.
+    pub fn set_pivots(&mut self, pivots: bool) {
+        self.pivots = pivots;
+    }
+
     /// Clear all waypoints (task cancelled or completed).
     pub fn clear(&mut self) {
         self.waypoints.clear();
@@ -657,7 +680,9 @@ impl PathFollower {
     /// attitude rule or a waypoint heading; a leg after one that ends with no
     /// known heading is checked again when the robot reaches it. A curve hands the
     /// next leg the heading it ends with, so where two links join, the end
-    /// tangent of one meets the start tangent of the next.
+    /// tangent of one meets the start tangent of the next. A robot that cannot
+    /// turn on the spot ([`Self::set_pivots`]) turns at no leg's start, and
+    /// arrives on a free leg heading the way it ran.
     ///
     /// # Errors
     /// The first leg the robot cannot drive.
@@ -670,17 +695,16 @@ impl PathFollower {
     ) -> Result<(), PathFault> {
         let mut from = (x, y);
         let mut heading = Some(theta);
+        let turned_from =
+            |h: f64, to: f64| kinematics::delta_theta(h, to).abs() > self.tuning.depart_rad;
         for (leg, wp) in waypoints.iter().enumerate() {
             let track = self
                 .track(from, wp)
                 .map_err(|fault| PathFault { leg, fault })?;
             match track {
                 Some(track) => {
-                    if !wp.leg.turn_at_start
-                        && heading.is_some_and(|h| {
-                            kinematics::delta_theta(h, track.start_heading()).abs()
-                                > self.tuning.depart_rad
-                        })
+                    if !(wp.leg.turn_at_start && self.pivots)
+                        && heading.is_some_and(|h| turned_from(h, track.start_heading()))
                     {
                         return Err(PathFault {
                             leg,
@@ -689,7 +713,18 @@ impl PathFollower {
                     }
                     heading = Some(track.end_heading());
                 }
-                None => heading = wp.theta,
+                None if self.pivots => heading = wp.theta,
+                None => {
+                    let along = (wp.y - from.1).atan2(wp.x - from.0);
+                    let far = (wp.x - from.0).hypot(wp.y - from.1) >= self.arrival(wp);
+                    if far && heading.is_some_and(|h| turned_from(h, along)) {
+                        return Err(PathFault {
+                            leg,
+                            fault: LegFault::NoTurn,
+                        });
+                    }
+                    heading = if far { Some(along) } else { heading };
+                }
             }
             from = (wp.x, wp.y);
         }
@@ -766,6 +801,16 @@ impl PathFollower {
         if let Some(frame) = frame {
             self.progress_s = frame.s;
         }
+        if frame.is_none() && !self.aligned {
+            self.aligned = self.pivots || self.heads_for(wp, robot_x, robot_y, robot_theta);
+            if !self.aligned {
+                self.fault = Some(PathFault {
+                    leg: self.current_index,
+                    fault: LegFault::NoTurn,
+                });
+                return false;
+            }
+        }
         let arrived = match frame {
             None => {
                 wp.distance_to(robot_x, robot_y) < self.arrival(wp)
@@ -787,11 +832,11 @@ impl PathFollower {
                         0.0
                     };
                     let error = kinematics::delta_theta(robot_theta, frame.heading + behind).abs();
-                    if error <= self.tuning.align_rad
-                        || (!wp.leg.turn_at_start && error <= self.tuning.depart_rad)
+                    let turns = wp.leg.turn_at_start && self.pivots;
+                    if error <= self.tuning.align_rad || (!turns && error <= self.tuning.depart_rad)
                     {
                         self.aligned = true;
-                    } else if !wp.leg.turn_at_start {
+                    } else if !turns {
                         self.fault = Some(PathFault {
                             leg: self.current_index,
                             fault: LegFault::NoTurn,
@@ -917,16 +962,25 @@ impl PathFollower {
         let lateral = self.lateral_accel();
         let turn = TURN_HEADROOM * self.max_angular.min(self.turn_speed);
         // A bend allows what its lateral acceleration does, and, where the robot
-        // turns round it rather than sliding with one heading, what its turn does
-        // and what its outer wheel does.
+        // turns round it rather than sliding with one heading, what its turn does,
+        // what its outer wheel does and how fast its turn may change where the
+        // curvature does: by `k'·v²` at a steady speed.
         let lever = self.wheel_lever / TURN_HEADROOM;
-        let bend = |k: f64, turns: bool| match lateral {
-            Some(a) if k > 0.0 => {
+        let turn_change = TURN_HEADROOM * self.turn_rate;
+        let bend = |stretch: Stretch, turns: bool| match lateral {
+            Some(a) if stretch.k > 0.0 => {
+                let k = stretch.k;
                 let sliding = (a / k).sqrt();
                 if turns {
+                    let rising = if stretch.rise > 0.0 {
+                        (turn_change / stretch.rise).sqrt()
+                    } else {
+                        f64::INFINITY
+                    };
                     sliding
                         .min(turn / k)
                         .min(self.max_linear / k.mul_add(lever, 1.0))
+                        .min(rising)
                 } else {
                     sliding
                 }
@@ -938,8 +992,8 @@ impl PathFollower {
             let now = wp
                 .curve
                 .as_ref()
-                .and_then(|c| c.bends_from(here).next())
-                .map_or(f64::INFINITY, |(_, k)| bend(k, self.turns_round(wp)));
+                .and_then(|c| c.stretches_from(here.max(0.0)).next())
+                .map_or(f64::INFINITY, |stretch| bend(stretch, self.turns_round(wp)));
             return (own.min(now), stop);
         };
         let decel = slow_down.decel;
@@ -947,8 +1001,8 @@ impl PathFollower {
             .curve
             .as_ref()
             .and_then(|c| c.stretches_from(here.max(0.0)).next())
-            .map_or(decel, |(_, _, k)| {
-                self.rate_on(decel, k, self.turns_round(wp))
+            .map_or(decel, |stretch| {
+                self.rate_on(decel, stretch.k, self.turns_round(wp))
             });
         let within = |limit: f64, room: f64| slow_down.within(limit, room, rate_here);
         // The room in the last `back` metres of `leg`, and past its start at the
@@ -959,7 +1013,7 @@ impl PathFollower {
                 let length = curve.length();
                 curve
                     .stretches_from((length - back).max(0.0))
-                    .map(|(s, to, k)| self.rate_on(decel, k, turns) * (to - s))
+                    .map(|st| self.rate_on(decel, st.k, turns) * (st.to - st.from))
                     .sum::<f64>()
                     + decel * (back - length).max(0.0)
             }
@@ -981,15 +1035,18 @@ impl PathFollower {
                 return;
             }
             let turns = self.turns_round(leg);
-            for (i, (s, to, k)) in curve.stretches_from(from).enumerate() {
+            for (i, stretch) in curve.stretches_from(from).enumerate() {
                 let back = if i == 0 { early.max(entry) } else { early };
                 let room = (way.room - back).max(0.0);
                 if within(0.0, room) >= *top {
                     way.past = true;
                     return;
                 }
-                *top = top.min(within(bend(k, turns), room));
-                way.over(to - s, self.rate_on(decel, k, turns));
+                *top = top.min(within(bend(stretch, turns), room));
+                way.over(
+                    stretch.to - stretch.from,
+                    self.rate_on(decel, stretch.k, turns),
+                );
             }
         };
         // Holds the speed to `limit` where the way read so far ends, less `back`
@@ -1158,8 +1215,8 @@ impl PathFollower {
             leg.curve.as_ref().map_or(0.0, |curve| {
                 curve
                     .stretches_from(from)
-                    .take_while(|&(s, _, _)| s <= to)
-                    .map(|(_, _, k)| k)
+                    .take_while(|st| st.from <= to)
+                    .map(|st| st.k)
                     .fold(0.0, f64::max)
             })
         };
