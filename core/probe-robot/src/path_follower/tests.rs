@@ -1284,3 +1284,137 @@ fn the_end_of_the_path_a_short_leg_ahead_is_slowed_into() {
     let at = p.compute_velocity(9.8, 0.0, 0.0).linear;
     assert!(at <= 0.4 + 1e-9, "0.4 m from the end: {at}");
 }
+
+/// A follower on the quarter circle of radius 2 after a line from the origin,
+/// standing on it `before` radians short of its end, headed `off` from its
+/// tangent, its turn rate changing at `turn_rate`.
+fn on_the_bend(turn_rate: f64, before: f64, off: f64) -> (PathFollower, (f64, f64, f64)) {
+    let mut p = curving(KinematicsModel::Differential);
+    p.set_turn_rate(turn_rate);
+    p.set_turn_speed(0.8);
+    p.set_waypoints(vec![
+        Waypoint::new(2.0, 0.0).with_leg(tangent(true)),
+        bend(2.0, 0.0, 0.0, tangent(false)),
+        Waypoint::new(4.0, 6.0).with_leg(tangent(false)),
+    ]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    p.advance_if_arrived(2.0, 0.0, 0.0);
+    // Round the centre (2, 2) from below it, counter-clockwise.
+    let angle = -before;
+    let pose = (
+        2.0f64.mul_add(angle.cos(), 2.0),
+        2.0f64.mul_add(angle.sin(), 2.0),
+        angle + FRAC_PI_2 + off,
+    );
+    (p, pose)
+}
+
+/// Round a bend the robot's turn `ω = v·k` changes by `k·v̇` with its speed, so
+/// the speed changes there no faster than the share of the turn rate a bend
+/// takes allows: up from the speed it has, and down for its heading's own
+/// slowing. Off the bend it speeds up as the shaper lets it.
+#[test]
+fn round_a_bend_the_speed_changes_no_faster_than_the_turn_follows() {
+    let (mut p, (x, y, theta)) = on_the_bend(0.6, std::f64::consts::FRAC_PI_4, 0.0);
+    // 0.8 of 0.6 rad/s² over a curvature of 0.5, for a period of 10 ms.
+    let step = 0.8 * 0.6 / 0.5 * 0.01;
+    p.set_speed_now(0.3);
+    let up = p.compute_velocity(x, y, theta).linear;
+    assert!((up - (0.3 + step)).abs() < 1e-9, "up from 0.3: {up}");
+
+    let (mut p, (x, y, theta)) = on_the_bend(0.6, std::f64::consts::FRAC_PI_4, 0.2);
+    // Headed 0.2 rad off, the heading's own slowing asks for about 0.94 m/s.
+    p.set_speed_now(0.99);
+    let down = p.compute_velocity(x, y, theta).linear;
+    assert!(
+        (down - (0.99 - step)).abs() < 1e-9,
+        "down from 0.99 headed off: {down}"
+    );
+
+    let mut p = curving(KinematicsModel::Differential);
+    p.set_turn_rate(0.6);
+    p.set_waypoints(vec![Waypoint::new(5.0, 0.0).with_leg(tangent(true))]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    p.set_speed_now(0.3);
+    let line = p.compute_velocity(0.0, 0.0, 0.0).linear;
+    assert!(line > 1.0, "a line: {line}");
+}
+
+/// A join ahead on a bend is slowed into at the rate the bend allows, slower than
+/// on a line: the turn would fall behind slowing at the line's.
+#[test]
+fn a_join_ahead_on_a_bend_is_slowed_into_at_the_bends_rate() {
+    let (p, (x, y, theta)) = on_the_bend(0.2, 20f64.to_radians(), 0.0);
+    // The join's limit and half its turn at 0.8 of 0.2 rad/s² for a step of 0.5.
+    let rate = 0.8 * 0.2;
+    let limit = (24.0 * rate * rate * 0.01 / 0.125_f64).powf(0.25);
+    let half = limit * limit * 0.5 / (2.0 * rate);
+    let room = |slowing: f64| slowing * (2.0 * 20f64.to_radians() - half);
+    let cap = |slowing: f64| {
+        let late = slowing * 0.01;
+        (late
+            .mul_add(late, limit.mul_add(limit, 2.0 * room(slowing)))
+            .sqrt()
+            - late)
+            .max(limit)
+    };
+    let v = p.compute_velocity(x, y, theta).linear;
+    assert!(
+        v <= cap(rate / 0.5) + 1e-3,
+        "{v} against {}",
+        cap(rate / 0.5)
+    );
+    assert!(
+        v < 0.9 * cap(1.2),
+        "{v} slowed into at the line's {}",
+        cap(1.2)
+    );
+}
+
+/// A heading error is closed by a turn proportional to it near it, and farther
+/// out by one the robot can still brake from at the rate allowed and not swing
+/// past: `ω² / 2a` stays within the error. The two meet without a step.
+#[test]
+fn a_heading_error_is_closed_without_swinging_past() {
+    let (gain, rate) = (2.0, 0.12);
+    let edge = rate / (gain * gain);
+    assert!((closing_turn(edge / 2.0, gain, rate) - gain * edge / 2.0).abs() < 1e-12);
+    let (below, above) = (
+        closing_turn(edge - 1e-9, gain, rate),
+        closing_turn(edge + 1e-9, gain, rate),
+    );
+    assert!((above - below).abs() < 1e-6, "{below} | {above}");
+    for error in [0.05, 0.3, 1.0, 3.0] {
+        let turn = closing_turn(error, gain, rate);
+        assert!(turn * turn / (2.0 * rate) <= error, "{error}: {turn}");
+        assert!(turn < gain * error, "{error}: below the proportional turn");
+        assert!((closing_turn(-error, gain, rate) + turn).abs() < 1e-12);
+    }
+    assert!((closing_turn(1.0, gain, f64::INFINITY) - gain).abs() < 1e-12);
+}
+
+/// A leg without a rule after a bend holds the join's limit only as far as the
+/// robot turns out of it, not all the way to its end: past that it drives on at
+/// the leg's own speed.
+#[test]
+fn a_leg_without_a_rule_after_a_bend_holds_the_join_only_while_turning_out() {
+    let mut p = curving(KinematicsModel::Differential);
+    p.set_turn_rate(0.6);
+    p.set_turn_speed(0.8);
+    p.set_waypoints(vec![
+        Waypoint::new(2.0, 0.0).with_leg(tangent(true)),
+        bend(2.0, 0.0, 0.0, tangent(false)),
+        Waypoint::new(4.0, 12.0),
+    ]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    p.advance_if_arrived(2.0, 0.0, 0.0);
+    p.advance_if_arrived(4.0, 2.0, FRAC_PI_2);
+    assert_eq!(p.remaining(), 1, "on the leg without a rule");
+    // The join's limit: 0.8 of 0.6 rad/s² for a step of 0.5.
+    let rate = 0.8 * 0.6;
+    let limit = (24.0 * rate * rate * 0.01 / 0.125_f64).powf(0.25);
+    let near = p.compute_velocity(4.0, 2.1, FRAC_PI_2).linear;
+    assert!(near <= limit + 1e-9, "turning out: {near} against {limit}");
+    let on = p.compute_velocity(4.0, 5.0, FRAC_PI_2).linear;
+    assert!(on > 1.4, "3 m on: {on}");
+}
