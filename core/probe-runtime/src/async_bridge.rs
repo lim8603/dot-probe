@@ -494,6 +494,7 @@ mod tests {
         ends.motion.send_latest(MotionSample {
             pose: Pose::new(3.0, 4.0, 1.0),
             speed: 0.5,
+            ..MotionSample::REST
         });
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 

@@ -17,7 +17,7 @@ use probe_robot::MotionEnvelope;
 use probe_robot::alarm::ActiveAlarms;
 use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 use probe_robot::self_check::{CheckItem, CheckOccasion, CheckStep, SelfCheck, StepState};
-use probe_robot::types::{Pose, Waypoint};
+use probe_robot::types::{Pose, RobotVelocity, Waypoint};
 use probe_robot::{RobotFaultState, RobotModeState, RobotRunState};
 use uuid::Uuid;
 
@@ -145,6 +145,9 @@ pub struct MotionSample {
     pub pose: Pose,
     /// Speed the runtime commands (m/s).
     pub speed: f64,
+    /// How fast the robot moved over the last tick as its odometry measured it,
+    /// in its own frame.
+    pub velocity: RobotVelocity,
 }
 
 /// What the robot is doing, published every control tick next to [`MotionSample`]. The
@@ -169,6 +172,11 @@ pub struct DutySample {
     /// The battery's state of charge, in `[0.0, 1.0]`; `None` before the first
     /// tick, when nothing has been read.
     pub battery: Option<f32>,
+    /// The task whose path the runtime holds and the index of the waypoint it
+    /// drives to next, kept once the path is driven
+    /// ([`RobotRuntime::path_progress`]): next to the task, so the two are read
+    /// from the same tick.
+    pub path: Option<(Uuid, usize)>,
 }
 
 impl DutySample {
@@ -182,6 +190,7 @@ impl DutySample {
         mode: RobotModeState::Unknown,
         localized: false,
         battery: None,
+        path: None,
     };
 }
 
@@ -190,6 +199,7 @@ impl MotionSample {
     pub const REST: Self = Self {
         pose: Pose::ORIGIN,
         speed: 0.0,
+        velocity: RobotVelocity::ZERO,
     };
 }
 
@@ -940,6 +950,7 @@ fn publish_state(
     ends.motion.send_latest(MotionSample {
         pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
         speed: runtime.current_velocity().speed(),
+        velocity: runtime.measured_velocity(),
     });
     ends.alarms.send_latest(*runtime.active_alarms());
     ends.duty.send_latest(DutySample {
@@ -951,6 +962,7 @@ fn publish_state(
         mode: runtime.mode(),
         localized,
         battery: Some(battery),
+        path: runtime.path_progress(),
     });
 }
 

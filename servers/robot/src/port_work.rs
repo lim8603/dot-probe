@@ -884,6 +884,13 @@ impl PortWork {
         self.on_dock
     }
 
+    /// The robot stands docked: the docking drive is done, or it was docked
+    /// already, and no drive out has begun.
+    #[must_use]
+    pub fn docked(&self) -> bool {
+        self.docked
+    }
+
     /// The drive in progress could not be handed to the runtime.
     pub fn drive_refused(&mut self) {
         if let Some(drive) = &mut self.drive {
@@ -1718,6 +1725,9 @@ pub struct Robot<'a> {
     /// Where the check after the charge is shown, every cycle from its start: the
     /// last one stands there once the handshake is over, until the next one starts.
     pub after_charge: Option<&'a watch::Sender<Option<SelfCheck>>>,
+    /// Set once the robot stands docked on the contact node, for the fleet to read
+    /// how far along its route it has got.
+    pub docked: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// How a handshake ended.
@@ -1756,6 +1766,7 @@ impl<'a> Robot<'a> {
             stays: false,
             checks_contactor: false,
             after_charge: None,
+            docked: None,
         }
     }
 }
@@ -1966,6 +1977,16 @@ fn apply_lift(robot: &Robot<'_>, command: ForkCommand, work: &mut PortWork) {
     }
 }
 
+/// Sets `docked` once `work` stands docked; it is never cleared, as the robot
+/// has reached its route's last node however it drives out after.
+fn mark_docked(docked: Option<&std::sync::atomic::AtomicBool>, work: &PortWork) {
+    if let Some(docked) = docked
+        && work.docked()
+    {
+        docked.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Shows the check after the charge on `shown`, once it has started.
 fn show_check(shown: Option<&watch::Sender<Option<SelfCheck>>>, work: &PortWork, now_ms: u64) {
     if let Some(shown) = shown
@@ -2045,6 +2066,7 @@ pub async fn run(
         let now = now_ms();
         let commands = work.cycle(&sense(&mut robot, now, &completed, &dropped));
         show_check(robot.after_charge, &work, now);
+        mark_docked(robot.docked.as_deref(), &work);
         apply_charger(robot.charge.as_ref(), commands.charger);
         if let Some(pio) = robot.pio.as_mut() {
             pio.command(commands.pio);

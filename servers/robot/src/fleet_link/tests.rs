@@ -8,7 +8,7 @@ use probe_fleet_interface::{
 use probe_fleet_interface_conduit::{CONTRACT_VERSION, equipment_from_pb, equipment_to_pb, pb};
 use probe_robot::WorkStage;
 use probe_robot::alarm::codes;
-use probe_robot::types::Pose;
+use probe_robot::types::{Pose, RobotVelocity};
 use probe_robot::{ActiveAlarms, AlarmTable, RobotFaultState, RobotModeState, RobotRunState};
 use probe_runtime::control_thread::ControlCommand;
 use probe_runtime::control_thread::DutySample;
@@ -89,6 +89,7 @@ fn frame(link: &Link, duty: DutySample, alarms: &ActiveAlarms) -> pb::RobotState
     link.state(
         &Observed {
             pose: Pose::new(1.0, 2.0, 0.5),
+            velocity: RobotVelocity::ZERO,
             duty,
             alarms,
             load: Some(true),
@@ -434,6 +435,7 @@ fn the_state_frame_reports_the_local_offset_in_use_when_it_is_sent() {
         link.state(
             &Observed {
                 pose: Pose::new(0.0, 0.0, 0.0),
+                velocity: RobotVelocity::ZERO,
                 duty: duty(),
                 alarms: &ActiveAlarms::default(),
                 load: None,
@@ -1317,6 +1319,94 @@ fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
     let [stage, path] = super::mqtt::path_commands(&job);
     assert!(stage.is_none(), "no stage: {stage:?}");
     assert!(matches!(path, Some(ControlCommand::StartNavigation { .. })));
+}
+
+/// The state frame names the node of the route the robot drives to next: the
+/// runtime's waypoint on the take's own path, one node on for a path leaving the
+/// contact node the robot stands on, the path's end once it is driven, the
+/// route's last node once the handshake has docked on it, and none once the task
+/// ends. It carries the speed the robot measures.
+#[test]
+fn the_state_frame_names_the_route_node_driven_to_next_and_the_speed_measured() {
+    let on = docked("f1");
+    let mut link = ready(&on);
+    let next = |link: &Link, path| {
+        frame(link, DutySample { path, ..duty() }, &ActiveAlarms::NONE).route_next
+    };
+    assert_eq!(next(&link, None), None, "no task");
+
+    let Dispatch::Take(job) = link.offer(&navigate(&task(1), "m1", &["A", "B"], &on.0)) else {
+        panic!("the move is taken");
+    };
+    assert_eq!(next(&link, None), Some(0), "before the path starts");
+    assert_eq!(next(&link, Some((job.path_id, 1))), Some(1));
+    assert_eq!(
+        next(&link, Some((Uuid::new_v4(), 2))),
+        Some(0),
+        "a path the runtime holds for another take"
+    );
+    assert_eq!(next(&link, Some((job.path_id, 2))), Some(2), "at the end");
+    link.path_driven(job.run);
+    assert_eq!(
+        next(&link, None),
+        Some(2),
+        "driven, the runtime on to another"
+    );
+    assert!(link.completed(job.run));
+    assert_eq!(next(&link, Some((job.path_id, 2))), None, "the task ended");
+
+    let Dispatch::Take(out) = link.offer(&navigate(&task(2), "m1", &["B", "A"], &on.0)) else {
+        panic!("the move off the contact is taken");
+    };
+    assert!(out.undocks);
+    assert_eq!(next(&link, None), Some(1), "standing on the first node");
+    assert_eq!(next(&link, Some((out.path_id, 1))), Some(2));
+    assert!(link.completed(out.run));
+
+    // The handshake's docking drives in to the route's last node.
+    let charging = take(&mut link, &charge(&task(3), &on.0));
+    let path_id = link
+        .progress
+        .as_ref()
+        .map(|p| p.path_id)
+        .expect("the take's progress");
+    assert_eq!(
+        next(&link, Some((path_id, 1))),
+        Some(1),
+        "at the entry node"
+    );
+    link.path_driven(charging);
+    assert!(link.begin_handshake(charging));
+    let docked = link.docked(charging).expect("on the take");
+    assert_eq!(next(&link, None), Some(1), "driving in");
+    docked.store(true, std::sync::atomic::Ordering::Release);
+    assert_eq!(next(&link, None), Some(2), "docked");
+
+    let moving = RobotVelocity {
+        vx: 0.4,
+        vy: -0.1,
+        omega: 0.2,
+    };
+    let state = link.state(
+        &Observed {
+            pose: Pose::new(0.0, 0.0, 0.0),
+            velocity: moving,
+            duty: duty(),
+            alarms: &ActiveAlarms::NONE,
+            load: None,
+            utc_offset_s: 0,
+            self_check: None,
+        },
+        WALL_MS,
+    );
+    assert_eq!(
+        state.velocity,
+        Some(pb::Velocity {
+            vx: 0.4,
+            vy: -0.1,
+            omega: 0.2
+        })
+    );
 }
 
 /// The leg a path leaving a dock starts with keeps the speed limit of the link

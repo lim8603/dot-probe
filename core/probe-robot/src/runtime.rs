@@ -17,7 +17,8 @@ use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::start_warning::{StartWarning, StartWarningConfig};
 use crate::state::{RobotFaultState, RobotModeState, RobotRunState};
 use crate::types::{
-    AlarmGrade, DriveMethod, KinematicsModel, VelocityCommand, Waypoint, WheelVelocities,
+    AlarmGrade, DriveMethod, KinematicsModel, RobotVelocity, VelocityCommand, Waypoint,
+    WheelVelocities,
 };
 
 /// Configuration for creating a [`RobotRuntime`].
@@ -241,7 +242,14 @@ pub struct RobotRuntime {
     pub(crate) safety: SafetyMonitor,
     pub(crate) battery: f64,
     pub(crate) current_velocity: VelocityCommand,
+    /// What the odometry moved the robot at over the last tick, in its own frame:
+    /// the wheels' speeds after the steering servo and saturation, zero on a tick
+    /// that moved no wheel.
+    measured_velocity: RobotVelocity,
     pub(crate) current_task_id: Option<Uuid>,
+    /// The task whose path the follower holds: kept once the path is driven, so
+    /// its end stays readable until the next path starts.
+    path_task_id: Option<Uuid>,
     pub(crate) pending_events: Vec<RuntimeEvent>,
     /// A person's alarm reset waits for the first safety cycle sampled after it.
     pub(crate) reset: ResetPhase,
@@ -328,7 +336,9 @@ impl RobotRuntime {
             safety: SafetyMonitor::new(),
             battery: 1.0,
             current_velocity: VelocityCommand::ZERO,
+            measured_velocity: RobotVelocity::ZERO,
             current_task_id: None,
+            path_task_id: None,
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
             reset: ResetPhase::Settled,
             alarm_table: config.alarm_table,
@@ -375,6 +385,20 @@ impl RobotRuntime {
     #[must_use]
     pub fn current_task(&self) -> Option<Uuid> {
         self.current_task_id
+    }
+
+    /// How far along its path the robot has got: the task the path was started
+    /// for, and the index of the waypoint the robot drives to next, from 0 toward
+    /// the first to the path's length once it has reached the last. A driven path
+    /// keeps its end until the next starts, through the task's end; `None` while
+    /// the robot holds no path, a cancelled or stopped one included.
+    #[must_use]
+    pub fn path_progress(&self) -> Option<(Uuid, usize)> {
+        let follower = &self.path_follower;
+        let held = follower.leg_index() + follower.remaining() > 0;
+        self.path_task_id
+            .filter(|_| held)
+            .map(|task| (task, follower.leg_index()))
     }
 
     /// Whether a pausing alarm holds the robot still, counting its resume hold.
@@ -609,6 +633,14 @@ impl RobotRuntime {
         &self.current_velocity
     }
 
+    /// How fast the robot moved over the last tick as its odometry measured it, in
+    /// its own frame: not the velocity commanded, which a stop, the steering servo
+    /// or saturation may not have let the wheels reach.
+    #[must_use]
+    pub const fn measured_velocity(&self) -> RobotVelocity {
+        self.measured_velocity
+    }
+
     #[must_use]
     pub fn capabilities(&self) -> &Capabilities {
         &self.capabilities
@@ -700,6 +732,7 @@ impl RobotRuntime {
         self.shaper.stop();
         let previous = self.path_follower.replace_waypoints(waypoints);
         self.current_task_id = Some(task_id);
+        self.path_task_id = Some(task_id);
         (self.transition(RobotRunState::Navigating), previous)
     }
 
@@ -957,6 +990,8 @@ impl RobotRuntime {
     }
 
     fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope, safety_alarms: &ActiveAlarms) {
+        // A tick that ends before the wheels move moves the robot not at all.
+        self.measured_velocity = RobotVelocity::ZERO;
         // The velocity of the tick that just ran held for `delta_ms`.
         self.start_warning
             .observe(self.current_velocity.is_stopped(), delta_ms);
@@ -1134,6 +1169,7 @@ impl RobotRuntime {
             .odometry
             .compensate_saturation(&wheel_vel, self.motor.max_linear);
         self.odometry.update_from_wheels(&wheel_vel, delta_ms);
+        self.measured_velocity = self.odometry.velocity_of(&wheel_vel);
 
         // Battery drain: base idle drain plus load-proportional drain.
         // Lossless cast: `delta_ms` is a per-tick budget (realistically <= 10^4 ms).
@@ -1412,6 +1448,71 @@ mod tests {
         }
         assert!(completed, "navigation should complete");
         assert_eq!(rt.run_state(), RobotRunState::Idle);
+    }
+
+    /// The robot says which waypoint of its path it drives to: past one it stands
+    /// within the arrival radius of at once, through a hold, to the path's length,
+    /// which it keeps once the path is driven until the next starts; a cancelled
+    /// path is none.
+    #[test]
+    fn the_path_progress_is_the_waypoint_driven_to_and_stays_at_the_end() {
+        let mut rt = make_runtime();
+        assert_eq!(rt.path_progress(), None);
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        let here = Waypoint::new(rt.x(), rt.y());
+        rt.start_navigation(&task, vec![here, Waypoint::new(0.5, 0.0)])
+            .unwrap();
+        assert_eq!(rt.path_progress(), Some((task.task_id, 0)));
+        rt.tick(100);
+        assert_eq!(rt.path_progress(), Some((task.task_id, 1)));
+        rt.set_held(true);
+        rt.tick(100);
+        assert_eq!(rt.path_progress(), Some((task.task_id, 1)), "held");
+        rt.set_held(false);
+        for _ in 0..50 {
+            rt.tick(100);
+            if rt.current_task().is_none() {
+                break;
+            }
+        }
+        assert_eq!(rt.current_task(), None);
+        assert_eq!(rt.path_progress(), Some((task.task_id, 2)));
+
+        let next = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&next, vec![Waypoint::new(5.0, 0.0)])
+            .unwrap();
+        assert_eq!(rt.path_progress(), Some((next.task_id, 0)));
+        rt.cancel_task();
+        assert_eq!(rt.path_progress(), None);
+    }
+
+    /// The velocity reported is what the odometry moved the robot at: the step it
+    /// took along its heading while it drives, and none once an emergency stop
+    /// holds it.
+    #[test]
+    fn the_measured_velocity_is_what_the_odometry_moved_at() {
+        let mut rt = make_runtime();
+        assert_eq!(rt.measured_velocity(), RobotVelocity::ZERO);
+        rt.start_navigation(
+            &TaskSpec::new(Uuid::new_v4(), "navigate"),
+            vec![Waypoint::new(10.0, 0.0)],
+        )
+        .unwrap();
+        for _ in 0..5 {
+            rt.tick(100);
+        }
+        let before = rt.x();
+        rt.tick(100);
+        let moved = rt.measured_velocity();
+        assert!(moved.vx > 0.1, "{moved:?}");
+        assert!(
+            ((rt.x() - before) / 0.1 - moved.vx).abs() < 1e-6,
+            "{moved:?}"
+        );
+
+        rt.emergency_stop();
+        rt.tick(100);
+        assert_eq!(rt.measured_velocity(), RobotVelocity::ZERO);
     }
 
     #[test]

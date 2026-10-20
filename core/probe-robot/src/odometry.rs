@@ -1,5 +1,5 @@
 use crate::kinematics::{self, ForwardKinematics};
-use crate::types::{KinematicsModel, Pose, WheelVelocities};
+use crate::types::{KinematicsModel, Pose, RobotVelocity, WheelVelocities};
 
 /// Wheel-odometry pose integrator.
 ///
@@ -78,6 +78,13 @@ impl OdometryEngine {
         }
         let dt = delta_ms as f64 / 1000.0;
         self.pose = self.fk.integrate_odometry(&self.pose, wheels, dt);
+    }
+
+    /// The robot-frame velocity `wheels` drive the robot at, as
+    /// [`update_from_wheels`](Self::update_from_wheels) integrates them.
+    #[must_use]
+    pub fn velocity_of(&self, wheels: &WheelVelocities) -> RobotVelocity {
+        self.fk.forward(wheels)
     }
 
     /// Reset position (e.g. after re-localization).
