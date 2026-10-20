@@ -972,4 +972,23 @@ after_charge = [\"contactor\"]
         );
         assert_eq!(rear.sides, plain.sides, "its transfer sides as they were");
     }
+
+    /// The development stack's curve robot is the plain one that also drives
+    /// curves: the same faces, and a lateral acceleration where the other has none.
+    #[test]
+    fn the_dev_curve_robot_is_the_dev_robot_with_curves() {
+        let plain =
+            ModelConfig::from_toml_str(include_str!("../../../deploy/robot-sim/dev-amr.toml"))
+                .unwrap();
+        let curve = ModelConfig::from_toml_str(include_str!(
+            "../../../deploy/robot-sim/dev-amr-curve.toml"
+        ))
+        .unwrap();
+        assert_eq!(plain.leg_tuning().unwrap().curve_lateral_accel, None);
+        assert_eq!(curve.leg_tuning().unwrap().curve_lateral_accel, Some(0.5));
+        assert_eq!(
+            docking_model(&curve).unwrap().sides,
+            docking_model(&plain).unwrap().sides
+        );
+    }
 }
