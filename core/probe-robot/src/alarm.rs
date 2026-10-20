@@ -218,10 +218,14 @@ catalog! {
     /// The charge contactor conducts: no motion while coupled to a charger.
     INTERLOCK_CHARGE_CONTACTOR_CONDUCTING = Emergency, Power;
     /// The contactor bank or a protective-stop device reports its wired E-Stop input asserted.
+    /// Standing at Emergency, the fleet reads it by this name as the robot's emergency
+    /// stop and stops every robot (ADR-054).
     INTERLOCK_ESTOP_INPUT = Emergency, SafetySensor;
     /// The battery is in a charge-state transient that does not permit motion.
     INTERLOCK_BATTERY_STATE = Emergency, Power;
-    /// A software E-Stop was requested and not yet cleared.
+    /// A software E-Stop was requested and not yet cleared. Standing at Emergency, the
+    /// fleet reads it by this name as the robot's emergency stop and stops every robot
+    /// (ADR-054).
     ESTOP_REQUESTED = Emergency, SafetySensor;
     /// The runtime latched an emergency stop (an E-Stop or an Emergency alarm) and waits
     /// for a person's reset.
