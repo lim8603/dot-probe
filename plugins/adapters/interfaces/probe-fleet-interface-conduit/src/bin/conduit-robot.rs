@@ -75,7 +75,7 @@ fn executing_from_env() -> Result<Option<(Uuid, Uuid, Vec<Uuid>)>, BoxErr> {
 }
 
 /// Optional standing alarm (ADR-054) from `CONDUIT_ROBOT_ALARM`, formatted
-/// `code|grade|message|recovery` (e.g. `estop_activated|Emergency|E-stop|Manual`).
+/// `code|grade|message|recovery` (e.g. `INTERLOCK_ESTOP_INPUT|Emergency|E-stop|Manual`).
 /// Missing parts default to grade `Warning` and recovery `None`; unknown values are
 /// normalized when the fleet-side adapter decodes the alarm. Unset or empty = no
 /// alarm.

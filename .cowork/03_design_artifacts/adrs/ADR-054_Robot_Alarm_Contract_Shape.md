@@ -9,7 +9,7 @@
 유도), 첫 실발행자는 **conduit 로봇**. `AlarmManager`(`core/probe-alarm`)가 로봇 보고를 재조정한다.
 
 ## 상태
-**Accepted (#167)** — Master 결정(AskUserQuestion): 전선=둘 다 · 상세=등급+복구성격 · 발행자=conduit.
+**Accepted (#167 · #330 D5 정정 = 요청된 비상정지만 `EmergencyStop`)** — Master 결정(AskUserQuestion): 전선=둘 다 · 상세=등급+복구성격 · 발행자=conduit.
 
 ## 날짜
 2026-08-23
@@ -54,6 +54,8 @@ None}`(SafetyZone 에서 유도: Hardware→Manual·Software→Auto)를 든다. 
 VDA5050 매퍼는 2등급(WARNING/FATAL)뿐이라 등급/복구성격을 다 못 실음 → 그 어댑터는 근사만(§7 층 분리).
 
 **D5 — `RobotFaultState` 는 그대로 1비트 판정 요약.** 불변식: `fault == Fault ⟺ 활성 알람 ≥ 1`(§4-C 선례).
+
+- **#330 정정(Master 「로봇 한 대 배터리 없다고 전부 세울 게 아니잖아」)**: conduit 어댑터는 `Emergency` 등급이면 무엇이든 `EmergencyStop` 으로 읽어, 배터리 소진 · BMS · 경로 이탈 같은 그 로봇만의 정지가 관제 Fast Path(ADR-015 §1)의 **전체 비상정지 · 걸쇠**를 걸었다(드릴에서 가상 배터리 3 % 로 두 로봇이 섬). 이제 `EmergencyStop` = **요청된 비상정지만** — 배선된 비상정지 입력 `INTERLOCK_ESTOP_INPUT` · 소프트웨어 요청 `ESTOP_REQUESTED`(VDA5050 `activeEmergencyStop` 과 같은 뜻 · VDA5050 어댑터는 이미 그랬다). 그 밖의 `Emergency` · `Critical` = `Fault`(그 로봇만 · 작업 실패 사유 `TaskFailed`). 구현 = conduit `from_pb_state`.
 
 ---
 

@@ -275,6 +275,12 @@ pub fn target_from_pb(target: &pb::TaskTarget) -> Option<TaskBinding> {
 /// nothing to reconcile. The run state is the robot's own; a robot that does not
 /// report one reads as `Navigating` with an executing task, otherwise `Idle`.
 fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
+    // The robot alarm codes that are an emergency stop on the fault axis: the
+    // wired E-Stop input and a software E-Stop request. Every other alarm that
+    // stops a robot (a flat battery, a BMS trip, a path deviation) stops that
+    // robot only; read as an emergency stop, it would stop the whole fleet. See
+    // ADR-015.
+    const EMERGENCY_STOP_CODES: [&str; 2] = ["INTERLOCK_ESTOP_INPUT", "ESTOP_REQUESTED"];
     let robot_id = Uuid::parse_str(&msg.robot_id).unwrap_or_default();
     let mut state = RobotStateUpdated::new(robot_id, msg.x, msg.y, msg.theta, RobotRunState::Idle);
     state.executing_task = Uuid::parse_str(&msg.executing_task).ok();
@@ -291,21 +297,25 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     state.alarms = msg.alarms.iter().map(alarm_from_pb).collect();
     // Derive the one-bit fault summary from the robot's own alarm report: an alarm
     // that stops the robot sets it, so a robot that reports an E-stop cannot read as
-    // "Ready" downstream. An Emergency is an emergency stop (released at the
-    // vehicle, or remotely when the recovery is automatic), a Critical a fault.
-    // Below a stop the robot still runs, slowed or paused: it is not faulted, and
-    // whether it takes work is each alarm's own word (ADR-079 Amendment 8).
-    if let Some(estop) = state
-        .alarms
-        .iter()
-        .find(|a| a.grade == AlarmGrade::Emergency)
-    {
+    // "Ready" downstream. An emergency stop is one asked for (released at the
+    // vehicle, or remotely when the recovery is automatic), as VDA5050
+    // `activeEmergencyStop`; any other Emergency or a Critical is a fault of that
+    // robot. Below a stop the robot still runs, slowed or paused: it is not
+    // faulted, and whether it takes work is each alarm's own word (ADR-079
+    // Amendment 8).
+    if let Some(estop) = state.alarms.iter().find(|a| {
+        a.grade == AlarmGrade::Emergency && EMERGENCY_STOP_CODES.contains(&a.code.as_str())
+    }) {
         state.fault = RobotFaultState::EmergencyStop;
         state.estop_release = Some(match estop.recovery {
             AlarmRecovery::Auto => EmergencyStopRelease::Remote,
             _ => EmergencyStopRelease::Manual,
         });
-    } else if state.alarms.iter().any(|a| a.grade == AlarmGrade::Critical) {
+    } else if state
+        .alarms
+        .iter()
+        .any(|a| a.grade >= AlarmGrade::Emergency)
+    {
         state.fault = RobotFaultState::Fault;
     }
     if let Some(run) = run_state_from_pb(msg.run_state) {
@@ -394,7 +404,7 @@ const INTERRUPT_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 const HANDOVER_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The alarm code a conduit robot latches on an emergency stop from the fleet.
-const ESTOP_ALARM: &str = "estop_activated";
+const ESTOP_ALARM: &str = "ESTOP_REQUESTED";
 
 /// The alarm a stand-in robot reports while stopped by the fleet: Emergency grade,
 /// released at the vehicle (the port has no remote release).
@@ -1730,7 +1740,7 @@ impl Live {
 ///
 /// It never moves. A Pause shows as `paused` in its report, a cancel or an
 /// emergency stop as the task it drops (and, for the stop, a latched
-/// `estop_activated` alarm). Not a production robot — a loopback stand-in.
+/// `ESTOP_REQUESTED` alarm). Not a production robot — a loopback stand-in.
 ///
 /// A task that carries a protocol at an equipment port is the exception: the robot
 /// runs its own handshake executor for it against simulated equipment, a simulated
@@ -2405,13 +2415,14 @@ mod tracer {
     use std::time::{Duration, Instant};
 
     /// Only an alarm that stops the robot faults it: below a stop the robot still
-    /// runs, slowed or paused.
+    /// runs, slowed or paused. An emergency stop is one asked for, by the wired
+    /// input or a software request; a flat battery stops that robot only.
     #[test]
     fn only_an_alarm_that_stops_the_robot_faults_it() {
-        let with = |grade: &str| {
+        let with = |code: &str, grade: &str| {
             from_pb_state(&pb::RobotState {
                 alarms: vec![pb::Alarm {
-                    code: "c".into(),
+                    code: code.into(),
                     grade: grade.into(),
                     message: String::new(),
                     recovery: "Manual".into(),
@@ -2422,10 +2433,24 @@ mod tracer {
             .fault
         };
         for grade in ["Caution", "Warning", "Danger"] {
-            assert_eq!(with(grade), RobotFaultState::None, "{grade}");
+            assert_eq!(with("c", grade), RobotFaultState::None, "{grade}");
         }
-        assert_eq!(with("Critical"), RobotFaultState::Fault);
-        assert_eq!(with("Emergency"), RobotFaultState::EmergencyStop);
+        assert_eq!(with("c", "Critical"), RobotFaultState::Fault);
+        for stop in ["INTERLOCK_ESTOP_INPUT", "ESTOP_REQUESTED"] {
+            assert_eq!(
+                with(stop, "Emergency"),
+                RobotFaultState::EmergencyStop,
+                "{stop}"
+            );
+        }
+        for other in [
+            "BATTERY_SOC_EMERGENCY",
+            "BMS_PACK_UNDERVOLTAGE",
+            "PATH_DEVIATION",
+            "STOP_LATCHED",
+        ] {
+            assert_eq!(with(other, "Emergency"), RobotFaultState::Fault, "{other}");
+        }
     }
 
     /// The robot's run state and its word on which alarms keep work away reach the
@@ -3267,7 +3292,7 @@ mod mqtt_tracer {
         boot.block_on(async {
             MqttConduitRobot::new(robot_id)
                 .with_alarms(vec![pb::Alarm {
-                    code: "estop_activated".to_owned(),
+                    code: "INTERLOCK_ESTOP_INPUT".to_owned(),
                     grade: "Emergency".to_owned(),
                     message: "emergency stop latched on the vehicle".to_owned(),
                     recovery: "Manual".to_owned(),
@@ -3304,7 +3329,7 @@ mod mqtt_tracer {
         };
         let alarm = state.alarms.first().unwrap();
         assert_eq!(
-            alarm.code, "estop_activated",
+            alarm.code, "INTERLOCK_ESTOP_INPUT",
             "the alarm code survived the hop"
         );
         assert_eq!(

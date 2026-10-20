@@ -233,7 +233,7 @@ async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_stops_with_the
     let stopped = Uuid::new_v4();
     attach(&mut rt, &hub, port, stopped, |r| {
         r.at_pose(20.0, 0.0, 0.0).with_alarms(vec![pb::Alarm {
-            code: "estop_activated".to_owned(),
+            code: "INTERLOCK_ESTOP_INPUT".to_owned(),
             grade: "Emergency".to_owned(),
             message: "pressed on the vehicle".to_owned(),
             recovery: "Manual".to_owned(),

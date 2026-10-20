@@ -97,7 +97,7 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
     let addr = boot.block_on(async {
         let server = ConduitRobotServer::new(robot_id);
         server.report_alarms(vec![pb::Alarm {
-            code: "estop_activated".into(),
+            code: "INTERLOCK_ESTOP_INPUT".into(),
             grade: "Emergency".into(),
             message: "emergency stop pressed on the vehicle".into(),
             recovery: "Manual".into(),
@@ -114,7 +114,7 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
     let report = recv_matching(&states, "the alarm", |s| !s.alarms.is_empty());
     assert_eq!(report.alarms.len(), 1);
     let a = &report.alarms[0];
-    assert_eq!(a.code, "estop_activated");
+    assert_eq!(a.code, "INTERLOCK_ESTOP_INPUT");
     assert_eq!(a.grade, probe_fleet_interface::AlarmGrade::Emergency);
     assert_eq!(
         a.recovery,
@@ -130,7 +130,7 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
         fleet.event_log().events().iter().any(|e| matches!(
             e,
             ProbeEvent::AlarmRaised { alarm_code, grade, source, .. }
-                if alarm_code == "estop_activated" && grade == "Emergency" && *source == robot_id.to_string()
+                if alarm_code == "INTERLOCK_ESTOP_INPUT" && grade == "Emergency" && *source == robot_id.to_string()
         )),
         "the fleet published AlarmRaised for the robot's alarm"
     );
@@ -151,7 +151,7 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
         fleet.event_log().events().iter().any(|e| matches!(
             e,
             ProbeEvent::AlarmCleared { alarm_code, source, .. }
-                if alarm_code == "estop_activated" && *source == robot_id.to_string()
+                if alarm_code == "INTERLOCK_ESTOP_INPUT" && *source == robot_id.to_string()
         )),
         "an empty report clears the alarm"
     );
