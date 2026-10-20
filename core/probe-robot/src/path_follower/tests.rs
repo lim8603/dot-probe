@@ -1392,3 +1392,29 @@ fn a_heading_error_is_closed_without_swinging_past() {
     }
     assert!((closing_turn(1.0, gain, f64::INFINITY) - gain).abs() < 1e-12);
 }
+
+/// A leg without a rule after a bend holds the join's limit only as far as the
+/// robot turns out of it, not all the way to its end: past that it drives on at
+/// the leg's own speed.
+#[test]
+fn a_leg_without_a_rule_after_a_bend_holds_the_join_only_while_turning_out() {
+    let mut p = curving(KinematicsModel::Differential);
+    p.set_turn_rate(0.6);
+    p.set_turn_speed(0.8);
+    p.set_waypoints(vec![
+        Waypoint::new(2.0, 0.0).with_leg(tangent(true)),
+        bend(2.0, 0.0, 0.0, tangent(false)),
+        Waypoint::new(4.0, 12.0),
+    ]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    p.advance_if_arrived(2.0, 0.0, 0.0);
+    p.advance_if_arrived(4.0, 2.0, FRAC_PI_2);
+    assert_eq!(p.remaining(), 1, "on the leg without a rule");
+    // The join's limit: 0.8 of 0.6 rad/s² for a step of 0.5.
+    let rate = 0.8 * 0.6;
+    let limit = (24.0 * rate * rate * 0.01 / 0.125_f64).powf(0.25);
+    let near = p.compute_velocity(4.0, 2.1, FRAC_PI_2).linear;
+    assert!(near <= limit + 1e-9, "turning out: {near} against {limit}");
+    let on = p.compute_velocity(4.0, 5.0, FRAC_PI_2).linear;
+    assert!(on > 1.4, "3 m on: {on}");
+}

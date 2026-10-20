@@ -1630,7 +1630,16 @@ impl PathFollower {
             return VelocityCommand::ZERO;
         }
 
-        let (top, stop) = self.top_speed((from, wp), distance, 0.0, self.arrival(wp));
+        // How far along the leg's line the robot stands: past a join behind it, the
+        // join's limit holds only as far as the robot turns out of it.
+        let (lx, ly) = (wp.x - from.0, wp.y - from.1);
+        let length = lx.hypot(ly);
+        let here = if length > MIN_LEG_M {
+            (robot_x - from.0).mul_add(lx, (robot_y - from.1) * ly) / length
+        } else {
+            0.0
+        };
+        let (top, stop) = self.top_speed((from, wp), distance, here, self.arrival(wp));
         let top = top.min(stop);
         let raw = if self.kinematics == KinematicsModel::Mecanum {
             self.compute_mecanum_velocity(dx, dy, (distance, top), robot_theta, wp)
