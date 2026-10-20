@@ -6,9 +6,9 @@
 //! clears it, and the fleet emits `AlarmCleared`.
 
 use probe_alarm::AlarmGrade;
-use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::state::AlarmRecovery;
 use probe_fleet_interface::types::Capabilities;
+use probe_fleet_interface::{FleetInterfacePort, RobotRunState};
 use probe_fleet_interface_conduit::pb;
 use probe_fleet_interface_conduit::{ConduitAdapter, ConduitRobotServer};
 use probe_fleet_server::fleet_core::{FleetCore, RobotInput};
@@ -57,6 +57,8 @@ fn input_with_alarms(
         reported_task: None,
         reported_executing: None,
         route_next: None,
+        theta: 0.0,
+        run_state: RobotRunState::Idle,
         reported_mission: None,
         reported_completed: Vec::new(),
         reported_alarms: alarms,

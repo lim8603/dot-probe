@@ -564,6 +564,9 @@ pub struct FleetRuntime {
     /// How long a held software update may wait for an outcome, which the REST
     /// surface writes and every tick applies.
     sw_update: Arc<crate::sw_update_config::SwUpdateConfig>,
+    /// How long a robot holding a move may make no progress, which the REST
+    /// surface writes and every tick applies.
+    drive_stall: Arc<crate::drive_stall_config::DriveStallConfig>,
     /// The bundles robots fetch, which every tick keeps and the bundle listener
     /// serves.
     bundles: Arc<BundleShelf>,
@@ -911,6 +914,7 @@ impl FleetRuntime {
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
             comms: Arc::new(CommsConfig::default()),
             sw_update: Arc::default(),
+            drive_stall: Arc::default(),
             bundles: Arc::default(),
             dispatch_held: false,
             commit_wait: CommitWait::Open,
@@ -2122,6 +2126,12 @@ impl FleetRuntime {
         Arc::clone(&self.sw_update)
     }
 
+    /// The live drive-stall limit every tick applies; the REST surface writes it.
+    #[must_use]
+    pub fn drive_stall_config(&self) -> Arc<crate::drive_stall_config::DriveStallConfig> {
+        Arc::clone(&self.drive_stall)
+    }
+
     /// The bundles robots fetch, kept by every tick; the bundle listener serves
     /// them and names its base URL here.
     #[must_use]
@@ -2399,6 +2409,8 @@ impl FleetRuntime {
                         .snapshot
                         .route_next
                         .and_then(|n| usize::try_from(n).ok()),
+                    theta: report.snapshot.theta,
+                    run_state: report.snapshot.run_state,
                     reported_mission: report.snapshot.reported_mission,
                     reported_completed: report.snapshot.reported_completed.clone(),
                     reported_alarms: report.snapshot.reported_alarms.clone(),
@@ -2487,6 +2499,8 @@ impl FleetRuntime {
         self.watch_boot();
         self.core
             .set_sw_update_timeout_ms(self.sw_update.timeout_ms());
+        self.core
+            .set_drive_stall_timeout_ms(self.drive_stall.timeout_ms());
         let decision = self.core.begin_tick(&inputs);
         self.settle_world_swap();
         for robot in &decision.resumed {
@@ -2810,7 +2824,7 @@ async fn fast_path_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_fleet_interface::{Capabilities, FleetInterfacePort, capability};
+    use probe_fleet_interface::{Capabilities, FleetInterfacePort, RobotRunState, capability};
 
     fn ready(serial: &str, ticket: Uuid) -> FleetSignal {
         FleetSignal::UpdateReady(UpdateReadySignal {
@@ -3088,6 +3102,8 @@ mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            theta: 0.0,
+            run_state: RobotRunState::Idle,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
@@ -3175,6 +3191,8 @@ mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            theta: 0.0,
+            run_state: RobotRunState::Idle,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),

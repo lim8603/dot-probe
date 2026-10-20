@@ -28,7 +28,8 @@ use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure, Transfe
 use probe_fleet_interface::{
     AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId,
     ContactOffset, EquipmentStep, Interrupt, ReclaimAction, ReclaimVerdict, ReportedAlarm,
-    RobotFaultState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection, capability,
+    RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection,
+    capability,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
@@ -966,6 +967,17 @@ enum RouteProgress {
     Unsaid { approaching: bool },
 }
 
+/// Where a robot holding a move last made progress, and since when (sim ms).
+/// A new route's task starts the count again.
+#[derive(Debug, Clone, Copy)]
+struct DriveWatch {
+    task: Option<Uuid>,
+    x: f64,
+    y: f64,
+    theta: f64,
+    since_ms: u64,
+}
+
 /// Whose a robot's route is and where the robot stood when given it, beside
 /// the route itself.
 #[derive(Debug, Clone, Copy)]
@@ -1218,6 +1230,22 @@ pub const SW_UPDATE_OVERDUE_CODE: &str = "sw_update_overdue";
 /// [`SW_UPDATE_OVERDUE_CODE`] stands, unless the site sets another.
 pub const DEFAULT_SW_UPDATE_TIMEOUT_MS: u64 =
     crate::sw_update_config::DEFAULT_TIMEOUT_MINS * 60 * 1000;
+
+/// Alarm code standing on a robot that holds a move and has made no progress
+/// for the drive-stall limit: a stop nothing else names. See ADR-085.
+pub const DRIVE_STALLED_CODE: &str = "robot_drive_stalled";
+
+/// How long a robot holding a move may make no progress before
+/// [`DRIVE_STALLED_CODE`] stands, unless the site sets another.
+pub const DEFAULT_DRIVE_STALL_TIMEOUT_MS: u64 = crate::drive_stall_config::DEFAULT_TIMEOUT_S * 1000;
+
+/// Metres a robot's position must change to count as progress: past the jitter
+/// of a robot's localization standing still.
+const STALL_MOVE_M: f64 = 0.02;
+
+/// Radians a robot's heading must change to count as progress, two degrees:
+/// turning on the spot is driving too.
+const STALL_TURN_RAD: f64 = 2.0 * std::f64::consts::PI / 180.0;
 
 /// How often (sim ms) the readiness of a held update with no outcome is signalled
 /// again. Solution takes a repeat for an update it already has as the same one.
@@ -1516,6 +1544,11 @@ pub struct RobotInput {
     /// the robot says it has got: the index of the route node it drives to next.
     /// `None` when it does not say. See ADR-051.
     pub route_next: Option<usize>,
+    /// The robot's latest heading (rad): turning on the spot is progress too.
+    pub theta: f64,
+    /// What the robot reports it is doing. One working at a place stands
+    /// still by design, and its own step limits watch it.
+    pub run_state: RobotRunState,
     /// The mission the robot **reports** it is executing
     /// (`RobotStateUpdated::executing_mission`). See ADR-051.
     ///
@@ -1941,6 +1974,14 @@ pub struct FleetCore {
     /// How long (sim ms) a held update may go without an outcome before
     /// [`SW_UPDATE_OVERDUE_CODE`] stands.
     sw_update_timeout_ms: u64,
+    /// Where each watched robot last made progress, and since when.
+    drive_watch: HashMap<Uuid, DriveWatch>,
+    /// The robots traffic holds this tick, each with the zones it waits for
+    /// and the robots standing in them.
+    traffic_waits: HashMap<Uuid, Vec<(String, Vec<Uuid>)>>,
+    /// How long (sim ms) a robot holding a move may make no progress before
+    /// [`DRIVE_STALLED_CODE`] stands.
+    drive_stall_timeout_ms: u64,
     /// Drives held back last tick for want of a route, so each is logged once
     /// when it starts waiting.
     unroutable: HashSet<Uuid>,
@@ -2173,6 +2214,9 @@ impl FleetCore {
             signaled_holds: HashSet::new(),
             sw_updates: BTreeMap::new(),
             sw_update_timeout_ms: DEFAULT_SW_UPDATE_TIMEOUT_MS,
+            drive_watch: HashMap::new(),
+            traffic_waits: HashMap::new(),
+            drive_stall_timeout_ms: DEFAULT_DRIVE_STALL_TIMEOUT_MS,
             unroutable: HashSet::new(),
             unworkable: HashSet::new(),
             unworkable_chargers: BTreeSet::new(),
@@ -7341,7 +7385,158 @@ impl FleetCore {
         let mut interrupts = self.gate_traffic(inputs);
         let again = self.reassert_holds(inputs, &interrupts);
         interrupts.extend(again);
+        self.watch_drive_stalls(inputs);
         interrupts
+    }
+
+    /// How long (sim ms) a robot holding a move may make no progress before
+    /// [`DRIVE_STALLED_CODE`] stands.
+    pub fn set_drive_stall_timeout_ms(&mut self, timeout_ms: u64) {
+        self.drive_stall_timeout_ms = timeout_ms;
+    }
+
+    /// Raise [`DRIVE_STALLED_CODE`] on each robot that holds a move and has made
+    /// no progress for the limit, and lower it once the robot moves again or
+    /// stops being watched. See ADR-085.
+    ///
+    /// Watched = the fleet holds a route for the robot. Left out while the robot
+    /// works at a place (it stands there by design, and its own step limits
+    /// watch the handshake), is faulted or raises an alarm that refuses work
+    /// (that alarm already names the stop), or is silent (the comms alarm
+    /// does). Progress = its position moves by more than [`STALL_MOVE_M`] or its
+    /// heading by more than [`STALL_TURN_RAD`].
+    ///
+    /// A wait traffic holds the robot in counts: nothing ends it but another
+    /// robot leaving, so the alarm names the zones it waits for and the robots
+    /// standing in them, for the operator to clear.
+    fn watch_drive_stalls(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        let names: HashMap<Uuid, String> = inputs
+            .iter()
+            .map(|i| {
+                let name = i
+                    .serial_number
+                    .clone()
+                    .unwrap_or_else(|| i.robot_id.to_string());
+                (i.robot_id, name)
+            })
+            .collect();
+        let mut stalled = Vec::new();
+        let mut lower = Vec::new();
+        for input in inputs {
+            let robot = input.robot_id;
+            let watched = self.routes.contains_key(&robot)
+                && input.run_state != RobotRunState::Working
+                && !input.silent
+                && input.reported_fault == RobotFaultState::None
+                && !input
+                    .reported_alarms
+                    .iter()
+                    .any(ReportedAlarm::refuses_work);
+            if !watched {
+                self.drive_watch.remove(&robot);
+                lower.push(robot);
+                continue;
+            }
+            let (x, y) = input.position;
+            let here = DriveWatch {
+                task: self.route_heads.get(&robot).map(|head| head.task),
+                x,
+                y,
+                theta: input.theta,
+                since_ms: now_ms,
+            };
+            let watch = self.drive_watch.entry(robot).or_insert(here);
+            let turn = input.theta - watch.theta;
+            let turned = turn.sin().atan2(turn.cos()).abs();
+            if watch.task != here.task
+                || (x - watch.x).hypot(y - watch.y) > STALL_MOVE_M
+                || turned > STALL_TURN_RAD
+            {
+                *watch = here;
+                lower.push(robot);
+            } else if now_ms.saturating_sub(watch.since_ms) >= self.drive_stall_timeout_ms {
+                stalled.push(robot);
+            } else {
+                lower.push(robot);
+            }
+        }
+        let gone: Vec<Uuid> = self
+            .drive_watch
+            .keys()
+            .filter(|robot| !names.contains_key(robot))
+            .copied()
+            .collect();
+        for robot in gone {
+            self.drive_watch.remove(&robot);
+            lower.push(robot);
+        }
+
+        let code = AlarmCode::new(DRIVE_STALLED_CODE);
+        for robot in lower {
+            if let Some(t) = self.alarms.clear(&code, &robot.to_string(), now_ms) {
+                self.emit_alarm_transition(t);
+            }
+        }
+        for robot in stalled {
+            let alarm = self.drive_stall_alarm(robot, &names, now_ms);
+            if let Some(t) = self.alarms.raise(alarm) {
+                self.emit_alarm_transition(t);
+            }
+        }
+    }
+
+    /// The [`DRIVE_STALLED_CODE`] alarm for `robot`, naming what traffic holds
+    /// it for when it does: the zones it waits for and the robots, by `names`,
+    /// standing in them.
+    fn drive_stall_alarm(&self, robot: Uuid, names: &HashMap<Uuid, String>, now_ms: u64) -> Alarm {
+        let limit_s = (self.drive_stall_timeout_ms / 1000).to_string();
+        let name = |id: &Uuid| names.get(id).cloned().unwrap_or_else(|| id.to_string());
+        let (message, params) = match self.traffic_waits.get(&robot) {
+            Some(waits) => {
+                let zones: Vec<&str> = waits.iter().map(|(zone, _)| zone.as_str()).collect();
+                let mut holders: Vec<String> = waits
+                    .iter()
+                    .flat_map(|(_, held)| held.iter().map(name))
+                    .collect();
+                holders.dedup();
+                // No robot stands there: one granted entry has yet to cross.
+                let (variant, message) = if holders.is_empty() {
+                    (
+                        "traffic_reserved",
+                        "the robot holds a move but has not moved past the drive-stall limit: traffic holds it for zones another robot was let into and has not entered — check that robot",
+                    )
+                } else {
+                    (
+                        "traffic",
+                        "the robot holds a move but has not moved past the drive-stall limit: traffic holds it for zones others stand in — move those robots or the work that keeps them there",
+                    )
+                };
+                (
+                    message,
+                    alarm_params([
+                        ("limit_s", limit_s),
+                        ("variant", variant.to_owned()),
+                        ("zones", zones.join(", ")),
+                        ("holders", holders.join(", ")),
+                    ]),
+                )
+            }
+            None => (
+                "the robot holds a move but has not moved past the drive-stall limit — check what stops it on site and in its alarms",
+                alarm_params([("limit_s", limit_s)]),
+            ),
+        };
+        Alarm::new(
+            DRIVE_STALLED_CODE,
+            AlarmGrade::Warning,
+            message,
+            robot.to_string(),
+            now_ms,
+        )
+        .with_params(params)
+        .with_recovery(AlarmRecovery::Auto)
+        .with_origin(AlarmOrigin::Control)
     }
 
     /// Send the hold again to a robot whose report disagrees with it (ADR-088
@@ -7398,6 +7593,7 @@ impl FleetCore {
     }
 
     fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        self.traffic_waits.clear();
         let progress: HashMap<Uuid, RouteProgress> = inputs
             .iter()
             .filter_map(|input| Some((input.robot_id, self.route_progress(input)?)))
@@ -7497,8 +7693,30 @@ impl FleetCore {
                 });
             }
         }
+        self.record_traffic_waits(&occupancy, &held);
         self.push_idle_blockers(inputs, &occupancy, &held);
         interrupts
+    }
+
+    /// Keep, for each robot traffic holds this tick, the zones it waits for and
+    /// the robots standing in each, for the stall alarm to name.
+    fn record_traffic_waits(&mut self, occupancy: &[ZoneOccupancy], held: &[(Uuid, Vec<String>)]) {
+        for (robot, zones) in held {
+            let waits = zones
+                .iter()
+                .map(|zone| {
+                    let mut holders: Vec<Uuid> = occupancy
+                        .iter()
+                        .filter(|o| o.zone_id == *zone && o.robot_id != *robot)
+                        .map(|o| o.robot_id)
+                        .collect();
+                    holders.sort_unstable();
+                    holders.dedup();
+                    (zone.clone(), holders)
+                })
+                .collect();
+            self.traffic_waits.insert(*robot, waits);
+        }
     }
 
     /// Moves each idle robot standing in a zone a held robot waits for to the
@@ -10833,6 +11051,8 @@ mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            theta: 0.0,
+            run_state: RobotRunState::Idle,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
@@ -12510,6 +12730,8 @@ mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            theta: 0.0,
+            run_state: RobotRunState::Idle,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
@@ -21603,6 +21825,200 @@ mod tests {
             !paused(&mut core, at(0.5, 0.0, None, task)),
             "seen past A stays past A"
         );
+    }
+
+    /// A core holding route A → B for `robot` on a task, with a drive-stall
+    /// limit of one second and zone Z over x 4 – 6.
+    fn stall_core() -> (FleetCore, Uuid) {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
+            &[link("AB", "A", "B")],
+        );
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![square_zone("Z", 4.0, 6.0)]);
+        core.set_drive_stall_timeout_ms(1_000);
+        let robot = Uuid::new_v4();
+        core.take_route(
+            robot,
+            Uuid::new_v4(),
+            vec!["A".into(), "B".into()],
+            (0.0, 0.0),
+        );
+        (core, robot)
+    }
+
+    /// Runs `n` ticks of traffic with `inputs`, the sim clock moving one tick
+    /// each.
+    fn stall_ticks(core: &mut FleetCore, inputs: &[RobotInput], n: usize) {
+        for _ in 0..n {
+            core.clock.tick().expect("a tick");
+            core.traffic(inputs);
+        }
+    }
+
+    /// Ticks in the one-second limit of [`stall_core`].
+    fn ticks_in_limit() -> usize {
+        usize::try_from(1_000 / DEFAULT_TICK_DT_MS).expect("a small count")
+    }
+
+    /// A robot holding a move that stands past the limit raises the stall alarm,
+    /// and lowers it once it moves. Jitter is no progress; a turn on the spot is.
+    #[test]
+    fn a_robot_holding_a_move_that_stands_past_the_limit_is_alarmed() {
+        let (mut core, robot) = stall_core();
+        let limit = ticks_in_limit();
+        let standing = input(robot, 1.0, 0.0, false);
+
+        stall_ticks(&mut core, std::slice::from_ref(&standing), limit - 1);
+        assert!(
+            !alarm_on(&core, DRIVE_STALLED_CODE, robot),
+            "inside the limit"
+        );
+        stall_ticks(&mut core, std::slice::from_ref(&standing), 2);
+        assert!(alarm_on(&core, DRIVE_STALLED_CODE, robot), "past the limit");
+        let alarm = core
+            .active_alarms()
+            .find(|a| a.code.as_str() == DRIVE_STALLED_CODE)
+            .expect("the alarm");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        assert_eq!(alarm.params.get("limit_s").map(String::as_str), Some("1"));
+        assert!(!alarm.params.contains_key("variant"), "{:?}", alarm.params);
+
+        let jitter = input(robot, 1.01, 0.0, false);
+        stall_ticks(&mut core, std::slice::from_ref(&jitter), 1);
+        assert!(
+            alarm_on(&core, DRIVE_STALLED_CODE, robot),
+            "a centimetre is jitter"
+        );
+        let moved = input(robot, 1.05, 0.0, false);
+        stall_ticks(&mut core, std::slice::from_ref(&moved), 1);
+        assert!(!alarm_on(&core, DRIVE_STALLED_CODE, robot), "it moved");
+
+        stall_ticks(&mut core, std::slice::from_ref(&moved), limit + 1);
+        assert!(alarm_on(&core, DRIVE_STALLED_CODE, robot), "stands again");
+        let turned = RobotInput {
+            theta: 0.05,
+            ..moved
+        };
+        stall_ticks(&mut core, &[turned], 1);
+        assert!(
+            !alarm_on(&core, DRIVE_STALLED_CODE, robot),
+            "turning is driving"
+        );
+    }
+
+    /// No stall is counted while the robot works at a place, is faulted, raises
+    /// an alarm that refuses work or is silent; once that ends, the count starts
+    /// afresh. A route that ends lowers the alarm.
+    #[test]
+    fn a_stop_something_else_names_is_not_counted() {
+        let limit = ticks_in_limit();
+        let refusing = ReportedAlarm {
+            code: "brake_fault".to_owned(),
+            grade: WireAlarmGrade::Critical,
+            message: String::new(),
+            recovery: WireAlarmRecovery::Manual,
+            blocks_work: Some(true),
+        };
+        let excluded: [fn(RobotInput, &ReportedAlarm) -> RobotInput; 4] = [
+            |i, _| RobotInput {
+                run_state: RobotRunState::Working,
+                ..i
+            },
+            |i, _| RobotInput {
+                reported_fault: RobotFaultState::Fault,
+                ..i
+            },
+            |i, alarm| RobotInput {
+                reported_alarms: vec![alarm.clone()],
+                ..i
+            },
+            |i, _| RobotInput { silent: true, ..i },
+        ];
+        for (k, exclude) in excluded.into_iter().enumerate() {
+            let (mut core, robot) = stall_core();
+            let standing = input(robot, 1.0, 0.0, false);
+            let held = exclude(standing.clone(), &refusing);
+            stall_ticks(&mut core, &[held], limit * 3);
+            assert!(!alarm_on(&core, DRIVE_STALLED_CODE, robot), "case {k}");
+            stall_ticks(&mut core, std::slice::from_ref(&standing), limit - 1);
+            assert!(
+                !alarm_on(&core, DRIVE_STALLED_CODE, robot),
+                "case {k} counts afresh"
+            );
+        }
+
+        let (mut core, robot) = stall_core();
+        let standing = input(robot, 1.0, 0.0, false);
+        stall_ticks(&mut core, std::slice::from_ref(&standing), limit + 1);
+        assert!(alarm_on(&core, DRIVE_STALLED_CODE, robot));
+        core.clear_route(robot);
+        stall_ticks(&mut core, std::slice::from_ref(&standing), 1);
+        assert!(
+            !alarm_on(&core, DRIVE_STALLED_CODE, robot),
+            "the move ended"
+        );
+    }
+
+    /// A wait traffic holds a robot in is counted, and the alarm names the zone
+    /// it waits for and the robot standing in it.
+    #[test]
+    fn a_robot_traffic_holds_past_the_limit_is_alarmed_with_what_holds_it() {
+        let (mut core, robot) = stall_core();
+        let holder = Uuid::new_v4();
+        let inputs = [
+            input(robot, 3.0, 0.0, false),
+            with_serial(input(holder, 5.0, 0.0, true), "AMR-2"),
+        ];
+        stall_ticks(&mut core, &inputs, ticks_in_limit() + 1);
+        assert!(core.paused.contains(&robot), "traffic holds it");
+        let alarm = core
+            .active_alarms()
+            .find(|a| a.code.as_str() == DRIVE_STALLED_CODE)
+            .expect("the alarm");
+        assert_eq!(alarm.source, robot.to_string());
+        assert_eq!(
+            alarm.params.get("variant").map(String::as_str),
+            Some("traffic")
+        );
+        assert_eq!(alarm.params.get("zones").map(String::as_str), Some("Z"));
+        assert_eq!(
+            alarm.params.get("holders").map(String::as_str),
+            Some("AMR-2")
+        );
+    }
+
+    /// The limit set is the one judged by, and a new task starts the count
+    /// again.
+    #[test]
+    fn the_stall_limit_set_is_judged_by_and_a_new_task_counts_afresh() {
+        let (mut core, robot) = stall_core();
+        let limit = ticks_in_limit();
+        core.set_drive_stall_timeout_ms(2_000);
+        let standing = input(robot, 1.0, 0.0, false);
+        stall_ticks(&mut core, std::slice::from_ref(&standing), limit + 1);
+        assert!(
+            !alarm_on(&core, DRIVE_STALLED_CODE, robot),
+            "under two seconds"
+        );
+        stall_ticks(&mut core, std::slice::from_ref(&standing), limit);
+        assert!(
+            alarm_on(&core, DRIVE_STALLED_CODE, robot),
+            "past two seconds"
+        );
+
+        core.take_route(
+            robot,
+            Uuid::new_v4(),
+            vec!["A".into(), "B".into()],
+            (1.0, 0.0),
+        );
+        stall_ticks(&mut core, std::slice::from_ref(&standing), 1);
+        assert!(!alarm_on(&core, DRIVE_STALLED_CODE, robot), "a new task");
     }
 
     /// Where zones overlap, a robot standing in both holds both: another robot

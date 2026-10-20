@@ -111,6 +111,7 @@ const PERMISSION_LABEL_KEYS = {
   'fleet:configRetention': 'users.permissions.fleet_configRetention',
   'fleet:configComms': 'users.permissions.fleet_configComms',
   'fleet:configSwUpdate': 'users.permissions.fleet_configSwUpdate',
+  'fleet:configDriveStall': 'users.permissions.fleet_configDriveStall',
   'fleet:withdrawWorld': 'users.permissions.fleet_withdrawWorld',
   'solution:confirmStop': 'users.permissions.solution_confirmStop',
   'robot:read': 'users.permissions.robot_read',

@@ -1,4 +1,4 @@
-import type { CommsSettings, CommsUpdate, FleetEvent, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineSummary, TimelineThroughput } from './fleetTypes';
+import type { CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettingsUpdate, FleetEvent, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineSummary, TimelineThroughput } from './fleetTypes';
 
 /**
  * Operations panel day history, the server source of the critical/warning/info counts and the
@@ -229,6 +229,48 @@ export async function putSwUpdate(
     throw new Error(`sw-update:${response.status}`);
   }
   return (await response.json()) as SwUpdateSettings;
+}
+
+/**
+ * `GET /config/drive-stall`: how long a robot holding a move may make no progress before the fleet
+ * raises an alarm, with the accepted range. Any signed-in role reads it.
+ *
+ * @throws With the status code on failure (`drive-stall:401`); a refused connection has none.
+ */
+export async function getDriveStall(base: string, token: string): Promise<DriveStallSettings> {
+  const response = await fetch(`${base}/config/drive-stall`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(`drive-stall:${response.status}`);
+  }
+  return (await response.json()) as DriveStallSettings;
+}
+
+/**
+ * `PUT /config/drive-stall`: saves the limit (Administrator and above). The fleet saves it to its
+ * database first, then judges by it from the next tick. Returns the updated settings.
+ *
+ * @throws With the status code on failure (403 = not permitted, 400 = out of range,
+ *   503 = the fleet database is not reached).
+ */
+export async function putDriveStall(
+  base: string,
+  token: string,
+  body: DriveStallSettingsUpdate,
+): Promise<DriveStallSettings> {
+  const response = await fetch(`${base}/config/drive-stall`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`drive-stall:${response.status}`);
+  }
+  return (await response.json()) as DriveStallSettings;
 }
 
 /** Today's alarm counts folded into critical, warning and info, as the chips show them. */

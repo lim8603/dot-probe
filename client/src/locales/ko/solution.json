@@ -453,6 +453,7 @@
       "fleet_configRetention": "관제 보존 설정",
       "fleet_configComms": "관제 통신 끊김 판정 설정",
       "fleet_configSwUpdate": "관제 SW 업데이트 결과 시한 설정",
+      "fleet_configDriveStall": "관제 주행 정지 감시 시간 설정",
       "fleet_withdrawWorld": "월드 교체 예약 철회",
       "solution_confirmStop": "정지 확정(관제 확인 없이)",
       "settings_write": "전역 설정 변경",

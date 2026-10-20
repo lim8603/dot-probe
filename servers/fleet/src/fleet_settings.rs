@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard, watch};
 
 use crate::comms_config::CommsConfig;
+use crate::drive_stall_config::DriveStallConfig;
 use crate::ledger::{Intake, Ledger};
 use crate::retention_config::RetentionConfig;
 use crate::sw_update_config::SwUpdateConfig;
@@ -23,6 +24,9 @@ pub const COMMS: &str = "comms";
 
 /// Key of the software-update time limit.
 pub const SW_UPDATE: &str = "sw_update";
+
+/// Key of the drive-stall limit.
+pub const DRIVE_STALL: &str = "drive_stall";
 
 /// Key of the two recording retention windows.
 pub const RETENTION: &str = "retention";
@@ -52,6 +56,13 @@ pub struct StoredComms {
 pub struct StoredSwUpdate {
     /// Minutes a held update may go without an outcome before its alarm.
     pub timeout_mins: u64,
+}
+
+/// The drive-stall limit as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDriveStall {
+    /// Seconds a robot holding a move may make no progress before its alarm.
+    pub timeout_s: u64,
 }
 
 /// The retention windows as stored.
@@ -141,6 +152,7 @@ pub fn spawn_restore(
     intake: &Intake,
     comms: Arc<CommsConfig>,
     sw_update: Arc<SwUpdateConfig>,
+    drive_stall: Arc<DriveStallConfig>,
     retention: Option<Arc<RetentionConfig>>,
 ) {
     let mut reached = match intake {
@@ -166,6 +178,7 @@ pub fn spawn_restore(
             },
         };
         restore_sw_update(&ledger, &sw_update).await;
+        restore_drive_stall(&ledger, &drive_stall).await;
         while !restore(&ledger, &comms, retention.as_deref()).await {
             tokio::time::sleep(RESTORE_RETRY).await;
         }
@@ -186,6 +199,24 @@ pub async fn restore_sw_update(ledger: &Ledger, sw_update: &SwUpdateConfig) {
         Err(e) => tracing::warn!(
             "fleet settings: software-update time limit unread ({e}); judging by {} min",
             sw_update.timeout_mins()
+        ),
+    }
+}
+
+/// Applies the saved drive-stall limit. One that cannot be read leaves the run
+/// on the value it has: the limit only decides when an alarm stands.
+pub async fn restore_drive_stall(ledger: &Ledger, drive_stall: &DriveStallConfig) {
+    let _writes = write_lock().await;
+    match load::<StoredDriveStall>(ledger, DRIVE_STALL).await {
+        Ok(Some(saved)) => {
+            if let Err(e) = drive_stall.apply_s(saved.timeout_s) {
+                tracing::warn!("fleet settings: saved drive-stall limit refused ({e})");
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(
+            "fleet settings: drive-stall limit unread ({e}); judging by {} s",
+            drive_stall.timeout_s()
         ),
     }
 }

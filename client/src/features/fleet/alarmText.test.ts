@@ -61,6 +61,24 @@ describe('alarmSentence', () => {
     );
   });
 
+  it('words a drive stall by what keeps the robot standing', () => {
+    const stalled = { limit_s: '30', zones: 'Z-1', holders: 'R-2' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const plain = alarmSentence(tOf(lng), 'robot_drive_stalled', stalled, 'x');
+      const traffic = alarmSentence(tOf(lng), 'robot_drive_stalled', { ...stalled, variant: 'traffic' }, 'x');
+      const reserved = alarmSentence(tOf(lng), 'robot_drive_stalled', { ...stalled, variant: 'traffic_reserved' }, 'x');
+      expect(plain).toContain('30');
+      expect(traffic).toContain('Z-1');
+      expect(traffic).toContain('R-2');
+      expect(reserved).toContain('Z-1');
+      expect(reserved).not.toContain('R-2');
+      expect(new Set([plain, traffic, reserved]).size).toBe(3);
+    }
+    expect(alarmSentence(tOf('ko'), 'robot_drive_stalled', { ...stalled, variant: 'traffic' }, 'x')).toContain(
+      '구역 Z-1',
+    );
+  });
+
   it('shows a robot’s own alarm as written', () => {
     expect(alarmSentence(tOf('ko'), 'motor_overheat', {}, 'Motor 2 over 90 C')).toBe('Motor 2 over 90 C');
   });

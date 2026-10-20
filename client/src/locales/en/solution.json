@@ -453,6 +453,7 @@
       "fleet_configRetention": "Fleet retention settings",
       "fleet_configComms": "Fleet offline threshold",
       "fleet_configSwUpdate": "Fleet software-update time limit",
+      "fleet_configDriveStall": "Fleet drive stall limit",
       "fleet_withdrawWorld": "Withdraw a world swap",
       "solution_confirmStop": "Confirm a stop without the fleet",
       "settings_write": "Change global settings",

@@ -1,5 +1,5 @@
 //! The settings an administrator changes while the fleet runs (`/config/comms`,
-//! `/config/sw-update`, the retention windows): saved to the fleet database before they apply, and
+//! `/config/sw-update`, `/config/drive-stall`, the retention windows): saved to the fleet database before they apply, and
 //! applied again by the next run, which is what lets a pair's standby take over
 //! with them.
 //!
@@ -17,7 +17,10 @@ use std::time::Duration;
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use probe_fleet_server::comms_config::CommsConfig;
-use probe_fleet_server::fleet_settings::{self, StoredComms, StoredRetention, StoredSwUpdate};
+use probe_fleet_server::drive_stall_config::DriveStallConfig;
+use probe_fleet_server::fleet_settings::{
+    self, StoredComms, StoredDriveStall, StoredRetention, StoredSwUpdate,
+};
 use probe_fleet_server::ledger::{Intake, Ledger};
 use probe_fleet_server::retention_config::RetentionConfig;
 use probe_fleet_server::serve::{ReplaySources, RunInfo, ws_router};
@@ -244,6 +247,57 @@ async fn the_update_time_limit_reads_for_anyone_and_changes_for_an_administrator
     assert_eq!(sw_update.timeout_mins(), 30);
 }
 
+/// Anyone signed in reads the drive-stall limit and its range; only an
+/// administrator changes it, and only within the range.
+#[tokio::test]
+async fn the_drive_stall_limit_reads_for_anyone_and_changes_for_an_administrator() {
+    let drive_stall = Arc::new(DriveStallConfig::default());
+    let port = serve_run(
+        Intake::Volatile,
+        RunInfo {
+            drive_stall: Arc::clone(&drive_stall),
+            ..RunInfo::default()
+        },
+    )
+    .await;
+    let at = |method, json, role: Option<&str>| {
+        let bearer = role.map(token);
+        async move { request_at(port, "/config/drive-stall", method, json, bearer.as_deref()).await }
+    };
+
+    assert_eq!(at("GET", "", None).await.0, 401);
+    let (status, body) = at("GET", "", Some("Operator")).await;
+    assert_eq!(status, 200);
+    assert!(body.contains("\"timeout_s\":30"), "{body}");
+    assert!(body.contains("\"min_timeout_s\":10"), "{body}");
+    assert!(body.contains("\"max_timeout_s\":600"), "{body}");
+    assert!(body.contains("\"default_timeout_s\":30"), "{body}");
+
+    assert_eq!(
+        at("PUT", r#"{"timeout_s":60}"#, Some("Manager")).await.0,
+        403
+    );
+    assert_eq!(
+        at("PUT", r#"{"timeout_s":9}"#, Some("Administrator"))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        at("PUT", r#"{"timeout_s":601}"#, Some("Administrator"))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(drive_stall.timeout_s(), 30, "refusals change nothing");
+
+    let (status, body) = at("PUT", r#"{"timeout_s":60}"#, Some("Administrator")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"timeout_s\":60"), "{body}");
+    assert_eq!(drive_stall.timeout_s(), 60);
+    assert_eq!(drive_stall.timeout_ms(), 60_000);
+}
+
 /// A fleet whose database is configured but not reached cannot keep the value,
 /// so it does not take it.
 #[tokio::test]
@@ -266,6 +320,10 @@ async fn an_unreached_database_refuses_the_change() {
 /// it. Retention never saved is written from the host's value, and a saved one
 /// wins over the host's.
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "every setting shares the one table this test empties first; split, one test would wipe another's row"
+)]
 async fn a_saved_change_is_applied_by_the_next_run() {
     let Some(url) = database_url() else {
         return;
@@ -327,6 +385,37 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         next_sw_update.timeout_mins(),
         45,
         "the next run waits by the saved limit"
+    );
+
+    let drive_stall = Arc::new(DriveStallConfig::default());
+    let port = serve_run(
+        Intake::Ledger(ledger.clone()),
+        RunInfo {
+            drive_stall,
+            ..RunInfo::default()
+        },
+    )
+    .await;
+    let (status, _) = request_at(
+        port,
+        "/config/drive-stall",
+        "PUT",
+        r#"{"timeout_s":90}"#,
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let saved: Option<StoredDriveStall> =
+        fleet_settings::load(&ledger, fleet_settings::DRIVE_STALL)
+            .await
+            .unwrap();
+    assert_eq!(saved, Some(StoredDriveStall { timeout_s: 90 }));
+    let next_drive_stall = DriveStallConfig::default();
+    fleet_settings::restore_drive_stall(&ledger, &next_drive_stall).await;
+    assert_eq!(
+        next_drive_stall.timeout_s(),
+        90,
+        "the next run judges a stalled robot by the saved limit"
     );
 
     let dir = std::env::temp_dir().join(format!("probe-fleet-settings-{}", Uuid::new_v4()));

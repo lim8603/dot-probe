@@ -4,6 +4,7 @@ import { alpha, useTheme } from '@mui/material/styles';
 import {
   Add as AddIcon,
   History as HistoryIcon,
+  HourglassEmpty as HourglassEmptyIcon,
   Info as InfoIcon,
   Lock as LockIcon,
   Remove as RemoveIcon,
@@ -16,7 +17,16 @@ import { useTranslation } from 'react-i18next';
 
 import { currentAuthToken } from '../../api/client';
 import { usePermission } from '../auth/usePermission';
-import { getComms, getRetention, getSwUpdate, putComms, putRetention, putSwUpdate } from './fleetOpsHistory';
+import {
+  getComms,
+  getDriveStall,
+  getRetention,
+  getSwUpdate,
+  putComms,
+  putDriveStall,
+  putRetention,
+  putSwUpdate,
+} from './fleetOpsHistory';
 import { fs } from '../../theme/tokens';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { unitAdornment } from '../../components/master/withUnit';
@@ -29,7 +39,7 @@ const STEP_SX = { width: 34, height: 34, border: 1, borderColor: 'divider', bord
 const DEFAULT_DAYS = 30;
 const DEFAULT_HOURS = 24;
 
-type FieldKey = 'hist' | 'rec' | 'offline' | 'swUpdate';
+type FieldKey = 'hist' | 'rec' | 'offline' | 'swUpdate' | 'driveStall';
 
 export interface FleetSettingsProps {
   open: boolean;
@@ -85,6 +95,8 @@ interface Field {
  *   then raises `robot_comms_lost` and keeps the robot's work waiting for it.
  * - How long a robot held for a software update may wait for an outcome (default 20 minutes). The
  *   fleet then raises `sw_update_overdue`; the robot keeps waiting for a person.
+ * - How long a robot holding a move may make no progress (default 30 seconds). The fleet then
+ *   raises `robot_drive_stalled`; it clears by itself once the robot moves again.
  *
  * Administrators and above save; lower roles see the values locked. The header names the live
  * solution whose fleet is being changed.
@@ -96,7 +108,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const canEditRetention = usePermission('fleet:configRetention');
   const canEditComms = usePermission('fleet:configComms');
   const canEditSwUpdate = usePermission('fleet:configSwUpdate');
-  const canEditAny = canEditRetention || canEditComms || canEditSwUpdate;
+  const canEditDriveStall = usePermission('fleet:configDriveStall');
+  const canEditAny = canEditRetention || canEditComms || canEditSwUpdate || canEditDriveStall;
 
   const [loading, setLoading] = useState(true);
   /** No connection to the fleet: nothing can be shown. */
@@ -116,6 +129,11 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const [swUpdateRange, setSwUpdateRange] = useState({ min: 5, max: 240, def: 20 });
   /** The fleet does not serve the update limit (an older fleet): its field is left out. */
   const [swUpdateOff, setSwUpdateOff] = useState(false);
+  const [driveStall, setDriveStall] = useState('30');
+  const [appliedDriveStall, setAppliedDriveStall] = useState(30);
+  const [driveStallRange, setDriveStallRange] = useState({ min: 10, max: 600, def: 30 });
+  /** The fleet does not serve the drive-stall limit (an older fleet): its field is left out. */
+  const [driveStallOff, setDriveStallOff] = useState(false);
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<'' | 'ok' | 'fail'>('');
   const [stamp, setStamp] = useState('');
@@ -136,7 +154,12 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     setUnreachable(false);
     setRetentionOff(false);
     let alive = true;
-    void Promise.allSettled([getRetention(base, token), getComms(base, token), getSwUpdate(base, token)]).then(([retention, comms, update]) => {
+    void Promise.allSettled([
+      getRetention(base, token),
+      getComms(base, token),
+      getSwUpdate(base, token),
+      getDriveStall(base, token),
+    ]).then(([retention, comms, update, stall]) => {
       if (!alive) return;
       if (comms.status === 'rejected') {
         setUnreachable(true);
@@ -157,6 +180,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         setSwUpdate(String(u.timeout_mins));
         setAppliedSwUpdate(u.timeout_mins);
         setSwUpdateRange({ min: u.min_timeout_mins, max: u.max_timeout_mins, def: u.default_timeout_mins });
+      }
+      setDriveStallOff(stall.status === 'rejected');
+      if (stall.status === 'fulfilled') {
+        const d = stall.value;
+        setDriveStall(String(d.timeout_s));
+        setAppliedDriveStall(d.timeout_s);
+        setDriveStallRange({ min: d.min_timeout_s, max: d.max_timeout_s, def: d.default_timeout_s });
       }
       if (retention.status === 'fulfilled') {
         const s = retention.value;
@@ -183,19 +213,22 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const recBad = !retentionOff && bad(rec, 1);
   const offlineBad = bad(offline, offlineRange.min, offlineRange.max);
   const swUpdateBad = !swUpdateOff && bad(swUpdate, swUpdateRange.min, swUpdateRange.max);
-  const anyBad = histBad || recBad || offlineBad || swUpdateBad;
+  const driveStallBad = !driveStallOff && bad(driveStall, driveStallRange.min, driveStallRange.max);
+  const anyBad = histBad || recBad || offlineBad || swUpdateBad || driveStallBad;
   const retentionDirty = !retentionOff && (num(hist) !== appliedDays || num(rec) !== appliedHours);
   const commsDirty = num(offline) !== appliedOffline;
   const swUpdateDirty = !swUpdateOff && num(swUpdate) !== appliedSwUpdate;
+  const driveStallDirty = !driveStallOff && num(driveStall) !== appliedDriveStall;
   const dirtyCount =
     (!retentionOff && num(hist) !== appliedDays ? 1 : 0) +
     (!retentionOff && num(rec) !== appliedHours ? 1 : 0) +
     (commsDirty ? 1 : 0) +
-    (swUpdateDirty ? 1 : 0);
+    (swUpdateDirty ? 1 : 0) +
+    (driveStallDirty ? 1 : 0);
   const dirty = dirtyCount > 0;
 
   const setters: Record<FieldKey, (update: (cur: string) => string) => void> = useMemo(
-    () => ({ hist: setHist, rec: setRec, offline: setOffline, swUpdate: setSwUpdate }),
+    () => ({ hist: setHist, rec: setRec, offline: setOffline, swUpdate: setSwUpdate, driveStall: setDriveStall }),
     [],
   );
 
@@ -239,6 +272,11 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         setAppliedSwUpdate(updated.timeout_mins);
         setSwUpdate(String(updated.timeout_mins));
       }
+      if (driveStallDirty && canEditDriveStall) {
+        const updated = await putDriveStall(base, token, { timeout_s: num(driveStall) });
+        setAppliedDriveStall(updated.timeout_s);
+        setDriveStall(String(updated.timeout_s));
+      }
       const now = new Date();
       const two = (n: number) => String(n).padStart(2, '0');
       setStamp(`${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`);
@@ -248,7 +286,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     } finally {
       setSaving(false);
     }
-  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, anyBad, dirty, base, retentionDirty, commsDirty, swUpdateDirty, hist, rec, offline, swUpdate]);
+  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, canEditDriveStall, anyBad, dirty, base, retentionDirty, commsDirty, swUpdateDirty, driveStallDirty, hist, rec, offline, swUpdate, driveStall]);
 
   const retentionFields: Field[] = useMemo(
     () => [
@@ -330,6 +368,28 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     min: swUpdateRange.min,
     max: swUpdateRange.max,
     canEdit: canEditSwUpdate,
+  };
+
+  const driveStallField: Field = {
+    key: 'driveStall',
+    Icon: HourglassEmptyIcon,
+    color: theme.palette.error.main,
+    label: t('fleetSettings.driveStall.label'),
+    axis: t('fleetSettings.driveStall.axis'),
+    note: t('fleetSettings.driveStall.note'),
+    unit: t('fleetSettings.unit.seconds'),
+    value: driveStall,
+    err: driveStallBad,
+    meta: t('fleetSettings.driveStall.meta', {
+      applied: appliedDriveStall,
+      default: driveStallRange.def,
+      min: driveStallRange.min,
+      max: driveStallRange.max,
+    }),
+    invalid: t('fleetSettings.driveStall.invalid', { min: driveStallRange.min, max: driveStallRange.max }),
+    min: driveStallRange.min,
+    max: driveStallRange.max,
+    canEdit: canEditDriveStall,
   };
 
   const card = (f: Field) => (
@@ -458,6 +518,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
 
           {card(commsField)}
           {!swUpdateOff && card(swUpdateField)}
+          {!driveStallOff && card(driveStallField)}
         </>
       )}
     </FormDialogFrame>

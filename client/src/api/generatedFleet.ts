@@ -28,6 +28,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/config/drive-stall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /config/drive-stall` — how long a robot holding a move may make no
+         *     progress before the fleet raises an alarm, with the accepted range. Any
+         *     access token reads.
+         */
+        get: operations["config_drive_stall_get_doc"];
+        /**
+         * `PUT /config/drive-stall` — set the drive-stall limit. Administrator and
+         *     above only; saved to the fleet database first, then applied on the next
+         *     tick.
+         */
+        put: operations["config_drive_stall_put_doc"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/retention": {
         parameters: {
             query?: never;
@@ -563,6 +589,41 @@ export interface components {
              * @description New offline threshold in seconds, within the range the `GET` reports.
              */
             offline_after_secs: number;
+        };
+        /**
+         * @description `GET /config/drive-stall` response (also what a successful `PUT` echoes): how
+         *     long a robot holding a move may make no progress before the fleet raises an
+         *     alarm, with the accepted range.
+         */
+        DriveStallSettings: {
+            /**
+             * Format: int64
+             * @description The value a fleet runs with when none was saved, in seconds.
+             */
+            default_timeout_s: number;
+            /**
+             * Format: int64
+             * @description Longest accepted value, in seconds.
+             */
+            max_timeout_s: number;
+            /**
+             * Format: int64
+             * @description Shortest accepted value, in seconds.
+             */
+            min_timeout_s: number;
+            /**
+             * Format: int64
+             * @description Seconds a robot holding a move may make no progress.
+             */
+            timeout_s: number;
+        };
+        /** @description `PUT /config/drive-stall` request body. */
+        DriveStallSettingsUpdate: {
+            /**
+             * Format: int64
+             * @description New limit in seconds, within the range the `GET` reports.
+             */
+            timeout_s: number;
         };
         /**
          * @description Which timeline lane an event belongs to — the console's filter chips
@@ -1528,6 +1589,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommsSettings"];
+                };
+            };
+            /** @description A value outside the range, or a malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authenticated but below Administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not saved; nothing changed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet database is configured but not reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    config_drive_stall_get_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The drive-stall limit and its range, in seconds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveStallSettings"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    config_drive_stall_put_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DriveStallSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated settings (same shape as the GET). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveStallSettings"];
                 };
             };
             /** @description A value outside the range, or a malformed body */

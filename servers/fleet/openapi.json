@@ -74,6 +74,70 @@
         }
       }
     },
+    "/config/drive-stall": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /config/drive-stall` — how long a robot holding a move may make no\nprogress before the fleet raises an alarm, with the accepted range. Any\naccess token reads.",
+        "operationId": "config_drive_stall_get_doc",
+        "responses": {
+          "200": {
+            "description": "The drive-stall limit and its range, in seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriveStallSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "summary": "`PUT /config/drive-stall` — set the drive-stall limit. Administrator and\nabove only; saved to the fleet database first, then applied on the next\ntick.",
+        "operationId": "config_drive_stall_put_doc",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriveStallSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated settings (same shape as the GET).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriveStallSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value outside the range, or a malformed body"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "403": {
+            "description": "Authenticated but below Administrator"
+          },
+          "500": {
+            "description": "Not saved; nothing changed"
+          },
+          "503": {
+            "description": "The fleet database is configured but not reached"
+          }
+        }
+      }
+    },
     "/config/retention": {
       "get": {
         "tags": [],
@@ -1091,6 +1155,57 @@
             "type": "integer",
             "format": "int64",
             "description": "New offline threshold in seconds, within the range the `GET` reports.",
+            "minimum": 0
+          }
+        }
+      },
+      "DriveStallSettings": {
+        "type": "object",
+        "description": "`GET /config/drive-stall` response (also what a successful `PUT` echoes): how\nlong a robot holding a move may make no progress before the fleet raises an\nalarm, with the accepted range.",
+        "required": [
+          "timeout_s",
+          "min_timeout_s",
+          "max_timeout_s",
+          "default_timeout_s"
+        ],
+        "properties": {
+          "default_timeout_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The value a fleet runs with when none was saved, in seconds.",
+            "minimum": 0
+          },
+          "max_timeout_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Longest accepted value, in seconds.",
+            "minimum": 0
+          },
+          "min_timeout_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Shortest accepted value, in seconds.",
+            "minimum": 0
+          },
+          "timeout_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds a robot holding a move may make no progress.",
+            "minimum": 0
+          }
+        }
+      },
+      "DriveStallSettingsUpdate": {
+        "type": "object",
+        "description": "`PUT /config/drive-stall` request body.",
+        "required": [
+          "timeout_s"
+        ],
+        "properties": {
+          "timeout_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "New limit in seconds, within the range the `GET` reports.",
             "minimum": 0
           }
         }

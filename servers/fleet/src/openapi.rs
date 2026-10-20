@@ -212,6 +212,39 @@ fn config_sw_update_get_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn config_sw_update_put_doc() {}
 
+/// `GET /config/drive-stall` — how long a robot holding a move may make no
+/// progress before the fleet raises an alarm, with the accepted range. Any
+/// access token reads.
+#[utoipa::path(
+    get,
+    path = "/config/drive-stall",
+    responses(
+        (status = 200, description = "The drive-stall limit and its range, in seconds.", body = wire::DriveStallSettings),
+        (status = 401, description = "Missing, invalid, or non-access bearer token")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_drive_stall_get_doc() {}
+
+/// `PUT /config/drive-stall` — set the drive-stall limit. Administrator and
+/// above only; saved to the fleet database first, then applied on the next
+/// tick.
+#[utoipa::path(
+    put,
+    path = "/config/drive-stall",
+    request_body = wire::DriveStallSettingsUpdate,
+    responses(
+        (status = 200, description = "Updated settings (same shape as the GET).", body = wire::DriveStallSettings),
+        (status = 400, description = "A value outside the range, or a malformed body"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 403, description = "Authenticated but below Administrator"),
+        (status = 500, description = "Not saved; nothing changed"),
+        (status = 503, description = "The fleet database is configured but not reached")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_drive_stall_put_doc() {}
+
 /// `PUT /config/comms` — set the offline threshold. Administrator and above
 /// only; saved to the fleet database first, then applied on the next poll.
 #[utoipa::path(
@@ -454,6 +487,8 @@ fn estop_release_doc() {}
         config_comms_put_doc,
         config_sw_update_get_doc,
         config_sw_update_put_doc,
+        config_drive_stall_get_doc,
+        config_drive_stall_put_doc,
         world_get_doc,
         world_withdraw_doc,
         held_missions_doc,
@@ -494,6 +529,8 @@ fn estop_release_doc() {}
         wire::CommsUpdate,
         wire::SwUpdateSettings,
         wire::SwUpdateSettingsUpdate,
+        wire::DriveStallSettings,
+        wire::DriveStallSettingsUpdate,
         wire::WorldSwapStatus,
         wire::PayloadPlaceWire,
         wire::HeldMission,
@@ -550,6 +587,8 @@ mod tests {
             "CommsUpdate",
             "SwUpdateSettings",
             "SwUpdateSettingsUpdate",
+            "DriveStallSettings",
+            "DriveStallSettingsUpdate",
             "WorldSwapStatus",
             "PayloadPlaceWire",
             "HeldMission",

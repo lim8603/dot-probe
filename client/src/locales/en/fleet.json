@@ -137,7 +137,10 @@
       "fleet_dispatch_refused": "A robot keeps refusing work sent to it — the work waits and its order stays open; check the reason the robot gives (still starting up, not on automatic, an emergency stop or an alarm that keeps work away, its handover, its layout or what it can run) or end the order",
       "fleet_route_unavailable": "A robot's drive has no route to its target and waits — check nodes and links switched off since the order was taken; it clears once a route is found",
       "sw_update_failed": "The robot's software update failed and it stays at its service point — install again or cancel the update in Software, update history",
-      "sw_update_overdue": "The robot has waited at its service point past the update time limit with no word from Solution — check Software, update history and the host agent"
+      "sw_update_overdue": "The robot has waited at its service point past the update time limit with no word from Solution — check Software, update history and the host agent",
+      "robot_drive_stalled": "The robot holds a move but has not moved for over {{limit_s}} s — check on site and in its alarms what stops it. Clears by itself once it moves again or the work ends",
+      "robot_drive_stalled_traffic": "The robot has stood for over {{limit_s}} s waiting for zone {{zones}}, where {{holders}} stands — move that robot or the work that keeps it there. Clears by itself once the robot moves again",
+      "robot_drive_stalled_traffic_reserved": "The robot has stood for over {{limit_s}} s waiting for zone {{zones}}, which another robot was let into and has not entered — check that robot. Clears by itself once the robot moves again"
     },
     "subject": {
       "fleet": "Fleet",
@@ -655,6 +658,13 @@
       "axis": "Software update",
       "note": "A robot held at its service point for a software update raises an alarm when no outcome comes within this time. It keeps waiting there for a person",
       "meta": "Applied {{applied}} min · default {{default}} min · {{min}}–{{max}} min",
+      "invalid": "Must be a whole number from {{min}} to {{max}}."
+    },
+    "driveStall": {
+      "label": "Drive stall limit",
+      "axis": "Drive stall",
+      "note": "Raises an alarm when a robot holding a move has not moved for this long, traffic waits included. Not counted while it works at a place, or while a fault or an alarm that refuses work stands",
+      "meta": "Applied {{applied}} s · default {{default}} s · {{min}}–{{max}} s",
       "invalid": "Must be a whole number from {{min}} to {{max}}."
     },
     "unit": {

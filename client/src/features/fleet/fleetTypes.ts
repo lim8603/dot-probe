@@ -110,6 +110,13 @@ export type CommsUpdate = components['schemas']['CommsUpdate'];
 export type SwUpdateSettings = components['schemas']['SwUpdateSettings'];
 /** `PUT /config/sw-update` request body: the new limit in minutes. */
 export type SwUpdateSettingsUpdate = components['schemas']['SwUpdateSettingsUpdate'];
+/**
+ * How long a robot holding a move may make no progress before the fleet raises an alarm, with the
+ * accepted range. The `GET /config/drive-stall` response; `PUT` returns the same shape.
+ */
+export type DriveStallSettings = components['schemas']['DriveStallSettings'];
+/** `PUT /config/drive-stall` request body: the new limit in seconds. */
+export type DriveStallSettingsUpdate = components['schemas']['DriveStallSettingsUpdate'];
 
 /**
  * Robot entity of the fleet slice.

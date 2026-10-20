@@ -1188,6 +1188,28 @@ pub struct SwUpdateSettingsUpdate {
     pub timeout_mins: u64,
 }
 
+/// `GET /config/drive-stall` response (also what a successful `PUT` echoes): how
+/// long a robot holding a move may make no progress before the fleet raises an
+/// alarm, with the accepted range.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct DriveStallSettings {
+    /// Seconds a robot holding a move may make no progress.
+    pub timeout_s: u64,
+    /// Shortest accepted value, in seconds.
+    pub min_timeout_s: u64,
+    /// Longest accepted value, in seconds.
+    pub max_timeout_s: u64,
+    /// The value a fleet runs with when none was saved, in seconds.
+    pub default_timeout_s: u64,
+}
+
+/// `PUT /config/drive-stall` request body.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+pub struct DriveStallSettingsUpdate {
+    /// New limit in seconds, within the range the `GET` reports.
+    pub timeout_s: u64,
+}
+
 /// Where a fleet run stands in its boot sequence. Before the
 /// handover no order is taken; the process is not listening while it loads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ToSchema)]

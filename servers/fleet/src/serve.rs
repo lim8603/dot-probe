@@ -389,6 +389,8 @@ pub struct FleetServerHandle {
     /// The run's software-update time limit, which the REST surface reads and
     /// writes.
     pub sw_update: Arc<crate::sw_update_config::SwUpdateConfig>,
+    /// The run's drive-stall limit, which the REST surface reads and writes.
+    pub drive_stall: Arc<crate::drive_stall_config::DriveStallConfig>,
     /// The run's emergency stop latch, which the REST surface releases.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
 }
@@ -460,6 +462,7 @@ pub fn spawn_fleet_loop(
     let (status_tx, status) = watch::channel(runtime.run_state());
     let comms = runtime.comms();
     let sw_update = runtime.sw_update_config();
+    let drive_stall = runtime.drive_stall_config();
     let estop_latch = runtime.estop_latch();
     let publish_status = move |runtime: &FleetRuntime| {
         status_tx.send_if_modified(|current| {
@@ -691,6 +694,7 @@ pub fn spawn_fleet_loop(
         status,
         comms,
         sw_update,
+        drive_stall,
         estop_latch,
     }
 }
@@ -3203,6 +3207,8 @@ pub struct RunInfo {
     pub comms: Arc<crate::comms_config::CommsConfig>,
     /// The run's software-update time limit: `/config/sw-update`.
     pub sw_update: Arc<crate::sw_update_config::SwUpdateConfig>,
+    /// The run's drive-stall limit: `/config/drive-stall`.
+    pub drive_stall: Arc<crate::drive_stall_config::DriveStallConfig>,
     /// The run's emergency stop latch: `/estop/release`.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
 }
@@ -3216,6 +3222,7 @@ impl Default for RunInfo {
             epoch: Uuid::nil(),
             comms: Arc::default(),
             sw_update: Arc::default(),
+            drive_stall: Arc::default(),
             estop_latch: Arc::default(),
         }
     }
@@ -3236,6 +3243,7 @@ impl Default for RunInfo {
 /// have no live tail. Responses are compression-negotiated (gzip/zstd):
 /// repeated full-frame JSON shrinks ~20:1, the transport-side twin of the
 /// recorder's chunk compression.
+#[allow(clippy::too_many_lines)] // RATIONALE: the route table is one linear builder
 pub fn ws_router(
     updates: broadcast::Sender<FleetUpdate>,
     auth: Arc<WsAuth>,
@@ -3287,6 +3295,12 @@ pub fn ws_router(
             "/config/sw-update",
             get(config_sw_update_get_handler)
                 .put(config_sw_update_put_handler)
+                .options(retention_preflight),
+        )
+        .route(
+            "/config/drive-stall",
+            get(config_drive_stall_get_handler)
+                .put(config_drive_stall_put_handler)
                 .options(retention_preflight),
         )
         .route(
@@ -4870,6 +4884,104 @@ async fn config_sw_update_put_handler(
     with_cors(axum::Json(sw_update_settings_body(&state.run.sw_update)).into_response())
 }
 
+/// The `/config/drive-stall` body for the limit the run judges by now.
+fn drive_stall_settings_body(
+    config: &crate::drive_stall_config::DriveStallConfig,
+) -> crate::wire::DriveStallSettings {
+    use crate::drive_stall_config::{DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S, MIN_TIMEOUT_S};
+    crate::wire::DriveStallSettings {
+        timeout_s: config.timeout_s(),
+        min_timeout_s: MIN_TIMEOUT_S,
+        max_timeout_s: MAX_TIMEOUT_S,
+        default_timeout_s: DEFAULT_TIMEOUT_S,
+    }
+}
+
+/// Serve `GET /config/drive-stall` — the drive-stall limit and its range.
+/// Any access token reads.
+async fn config_drive_stall_get_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/config/drive-stall request refused: {e}");
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    with_cors(axum::Json(drive_stall_settings_body(&state.run.drive_stall)).into_response())
+}
+
+/// Serve `PUT /config/drive-stall` — set the drive-stall limit.
+/// Administrator and above only; saved before it applies, as
+/// `PUT /config/comms`.
+async fn config_drive_stall_put_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+    body: Result<
+        axum::Json<crate::wire::DriveStallSettingsUpdate>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => {
+            tracing::warn!("/config/drive-stall write refused: {e}");
+            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        }
+    };
+    if !crate::ws_auth::role_at_least_administrator(&claims.role) {
+        return with_cors(
+            (
+                StatusCode::FORBIDDEN,
+                "changing the drive-stall limit requires Administrator",
+            )
+                .into_response(),
+        );
+    }
+    let axum::Json(update) = match body {
+        Ok(body) => body,
+        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+    };
+    if let Err(e) = crate::drive_stall_config::check_s(update.timeout_s) {
+        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+    }
+    let ledger = match state.intake.current() {
+        crate::ledger::Intake::Ledger(ledger) => Some(ledger),
+        crate::ledger::Intake::Volatile => None,
+        crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
+            return with_cors(
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the fleet database is not reached; the setting could not be kept",
+                )
+                    .into_response(),
+            );
+        }
+    };
+    let _writes = crate::fleet_settings::write_lock().await;
+    if let Some(ledger) = ledger {
+        let stored = crate::fleet_settings::StoredDriveStall {
+            timeout_s: update.timeout_s,
+        };
+        if let Err(e) =
+            crate::fleet_settings::save(&ledger, crate::fleet_settings::DRIVE_STALL, &stored).await
+        {
+            tracing::error!("/config/drive-stall could not persist: {e}");
+            return with_cors(
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "the drive-stall limit could not be saved; nothing changed",
+                )
+                    .into_response(),
+            );
+        }
+    }
+    // Checked above, so this cannot refuse.
+    let _ = state.run.drive_stall.apply_s(update.timeout_s);
+    with_cors(axum::Json(drive_stall_settings_body(&state.run.drive_stall)).into_response())
+}
+
 /// Bearer-check a `/config/retention` request and hand back the live config, or
 /// the finished refusal (401 no token, 503 recording/config disabled). Reads
 /// take any access token — the same rule as `/timeline`.
@@ -5325,6 +5437,7 @@ pub async fn serve(
             epoch: orders.epoch,
             comms: Arc::clone(&handle.comms),
             sw_update: Arc::clone(&handle.sw_update),
+            drive_stall: Arc::clone(&handle.drive_stall),
             estop_latch: Arc::clone(&handle.estop_latch),
         },
     );

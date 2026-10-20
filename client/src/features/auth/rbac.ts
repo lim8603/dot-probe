@@ -76,6 +76,12 @@ export type Permission =
    */
   | 'fleet:configSwUpdate'
   /**
+   * Changing how long a robot holding a move may make no progress before the fleet raises an
+   * alarm. Administrator and above, matching the fleet server's `role_at_least_administrator`.
+   * Every role reads it.
+   */
+  | 'fleet:configDriveStall'
+  /**
    * Withdrawing a world swap the fleet has reserved, so it keeps the current world. Administrator
    * and above, matching the fleet server's `role_at_least_administrator`. Everyone sees what the swap
    * waits on. See ADR-039 Amendment 4.
@@ -129,6 +135,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'fleet:configRetention': 'administrator',
   'fleet:configComms': 'administrator',
   'fleet:configSwUpdate': 'administrator',
+  'fleet:configDriveStall': 'administrator',
   'fleet:withdrawWorld': 'administrator',
   'solution:confirmStop': 'administrator',
   'solution:sw:install': 'administrator',
