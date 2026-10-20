@@ -681,6 +681,26 @@ fn a_robot_with_a_pio_module_picks_a_payload_up_and_drops_it_off() {
     assert_eq!(dropped.load, Some(false), "the payload is handed over");
 }
 
+/// A route that ends in a dock is reported node by node into it: the entry node
+/// once the path there is driven, and the contact node once the handshake's
+/// docking has driven in.
+#[test]
+fn a_route_into_a_dock_is_reported_up_to_its_contact_node() {
+    let [transfer, _, _] = seeded_bodies();
+    let mut linked = Linked::start("route-dock", &model(1_000, "normal"));
+    let route = ["N0", "N1"].map(String::from).to_vec();
+    let task = TaskSpec::new(Uuid::new_v4(), "pick")
+        .with_equipment(step(transfer, TransferDirection::Receive))
+        .with_route(route, linked.layout.clone());
+    let pick = linked.work_on(&task);
+    let docked = linked.await_state("docked on the contact node", |s| {
+        s.executing_task == Some(pick) && s.route_next == Some(2)
+    });
+    assert!(docked.x > 0.3, "in the dock: {}", docked.x);
+    let picked = linked.done(pick);
+    assert_eq!(picked.load, Some(true), "the pick went through");
+}
+
 #[test]
 fn a_cancel_while_the_robot_is_in_a_handshake_is_refused_and_the_handshake_ends() {
     let [transfer, _, _] = seeded_bodies();
@@ -874,6 +894,10 @@ fn a_robot_drives_a_path_along_a_curved_link() {
     // Every report from inside the bend's square lies on the bend, not on the chord
     // a straight drive from N2 to N3 would take.
     let mut on_bend = 0;
+    // How far along the route each report on the task says the robot has got, and
+    // the fastest it says it moved.
+    let mut along = Vec::new();
+    let mut fastest: f64 = 0.0;
     let done = loop {
         assert!(
             started.elapsed() < Duration::from_mins(1),
@@ -883,6 +907,12 @@ fn a_robot_drives_a_path_along_a_curved_link() {
             panic!("task {task_id} failed: {error}");
         }
         let state = linked.await_state("on the way", |_| true);
+        if state.executing_task == Some(id) {
+            if along.last() != Some(&state.route_next) {
+                along.push(state.route_next);
+            }
+            fastest = fastest.max(state.velocity);
+        }
         if (1.05..1.95).contains(&state.x) && (0.05..0.95).contains(&state.y) {
             let off = (state.x - 1.0).hypot(state.y - 1.0) - 1.0;
             assert!(
@@ -898,6 +928,19 @@ fn a_robot_drives_a_path_along_a_curved_link() {
         }
     };
     assert!(on_bend > 0, "reported from the bend");
+    // N0 is where the robot stands: past it on the first tick, so at most a report
+    // sent before that tick names it.
+    assert!(
+        matches!(along.as_slice(), [Some(0), Some(1), ..] | [Some(1), ..]),
+        "past the node it stands on: {along:?}"
+    );
+    assert!(
+        along.windows(2).all(|w| w[0] < w[1]) && along.contains(&Some(3)),
+        "node by node: {along:?}"
+    );
+    assert!(fastest > 0.1, "the speed it measured: {fastest}");
+    assert_eq!(done.route_next, None, "no task, no route");
+    assert!(done.velocity.abs() < 1e-9, "at rest: {}", done.velocity);
     assert!(
         (done.x - 2.0).hypot(done.y - 2.5) < 0.2,
         "at the end: ({}, {})",

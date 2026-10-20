@@ -201,8 +201,10 @@ impl RobotFeed {
         let check = super::self_check::reported(&self.self_check(), |place| {
             self.control.device_name(place)
         });
+        let motion = *self.motion.borrow();
         let seen = Observed {
-            pose: self.motion.borrow().pose,
+            pose: motion.pose,
+            velocity: motion.velocity,
             duty: *self.duty.borrow(),
             alarms,
             load: self.load(),
@@ -603,6 +605,7 @@ impl Seat {
             .await
             {
                 Ok(Driven::Completed { marker_writes }) => {
+                    self.link().path_driven(run);
                     if let (Some(marker), Some(writes)) = (marker, marker_writes) {
                         port_work::unmark_left(
                             marker,
@@ -672,15 +675,24 @@ impl Seat {
         // Waits out a handshake an emergency stop left running; the task can
         // still be cancelled meanwhile.
         let mut pio = port.pio.lock().await;
-        let charge_stop = {
+        let (charge_stop, docked) = {
             let mut link = self.link();
             if !link.begin_handshake(run) {
                 return Ok(());
             }
-            step.direction.is_none().then(|| link.charge_stop())
+            (
+                step.direction.is_none().then(|| link.charge_stop()),
+                link.docked(run),
+            )
         };
         let ended = self
-            .handshake(port, pio.as_mut(), (step, dock), charge_stop, stays)
+            .handshake(
+                port,
+                pio.as_mut(),
+                (step, dock),
+                (charge_stop, docked),
+                stays,
+            )
             .await;
         self.link().end_handshake(run);
         if let Some(book) = &self.feed.counters {
@@ -719,7 +731,10 @@ impl Seat {
         port: &PortTools,
         pio: Option<&mut PioHandle>,
         (step, dock): (&EquipmentStep, &Dock),
-        charge_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+        (charge_stop, docked): (
+            Option<Arc<std::sync::atomic::AtomicBool>>,
+            Option<Arc<std::sync::atomic::AtomicBool>>,
+        ),
         stays: bool,
     ) -> Result<(), Ending> {
         if let Some(set_up) = &port.set_up {
@@ -741,6 +756,7 @@ impl Seat {
             stays,
             checks_contactor: self.checks_contactor(port, step),
             after_charge: Some(&port.after_charge),
+            docked,
         };
         match port_work::run(robot, step, dock, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.

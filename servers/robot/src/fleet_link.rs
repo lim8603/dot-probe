@@ -63,7 +63,7 @@ use probe_fleet_interface_conduit::{
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
-use probe_robot::types::{Pose, Waypoint};
+use probe_robot::types::{Pose, RobotVelocity, Waypoint};
 use probe_robot::{
     ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState, RobotRunState,
 };
@@ -102,6 +102,8 @@ pub struct Identity {
 #[derive(Debug, Clone, Copy)]
 pub struct Observed<'a> {
     pub pose: Pose,
+    /// How fast the robot moves as its odometry measures it, in its own frame.
+    pub velocity: RobotVelocity,
     pub duty: DutySample,
     pub alarms: &'a ActiveAlarms,
     /// The robot's own load sensor, or `None` when it has none.
@@ -211,6 +213,51 @@ fn refusal_reason(refusal: Refusal) -> String {
     }
 }
 
+/// How far along the route of the take it is on the robot has got, for the state
+/// frame's `route_next`.
+///
+/// The route's nodes are the path's waypoints, one for one, but for a path that
+/// leaves a dock, which starts past its first node (the contact node the robot
+/// stands on), and one that stops short of a dock, whose last node the handshake's
+/// docking drives in to. The runtime says which waypoint of the path it drives to;
+/// past the path, the link marks the path driven and the handshake marks the
+/// robot docked.
+#[derive(Debug)]
+struct RouteProgress {
+    run: Run,
+    /// The id the runtime knows the take's path by.
+    path_id: Uuid,
+    /// The route index of the path's first waypoint.
+    first: u32,
+    /// The route index past the path's last waypoint.
+    path_end: u32,
+    /// The route's length.
+    nodes: u32,
+    /// The route index the robot has reached that the runtime may no longer say:
+    /// the path's start until it is driven, its end once it is.
+    reached: u32,
+    /// Set by the handshake once the robot stands docked on the route's last
+    /// node.
+    docked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl RouteProgress {
+    /// The route index of the node the robot drives to next, with the runtime's
+    /// path progress `path` ([`DutySample::path`]).
+    fn next(&self, path: Option<(Uuid, usize)>) -> u32 {
+        if self.docked.load(std::sync::atomic::Ordering::Acquire) {
+            return self.nodes;
+        }
+        let driving = path
+            .filter(|&(id, _)| id == self.path_id)
+            .map_or(0, |(_, leg)| {
+                self.first
+                    .saturating_add(u32::try_from(leg).unwrap_or(u32::MAX))
+            });
+        driving.max(self.reached).min(self.nodes)
+    }
+}
+
 /// The robot's live execution frontier (ADR-051): the task and mission it is on
 /// and the tasks of that mission it finished. Empty strings when idle, as the
 /// wire carries them.
@@ -273,6 +320,8 @@ pub struct Link {
     /// What the robot's load sensor read when work was last offered; `None` on a
     /// robot without one. See [`sense_load`](Self::sense_load).
     load: Option<bool>,
+    /// How far along the route of the last take the robot has got.
+    progress: Option<RouteProgress>,
 }
 
 impl Link {
@@ -297,6 +346,7 @@ impl Link {
             handshake: None,
             charge_stop: None,
             load: None,
+            progress: None,
         }
     }
 
@@ -362,8 +412,16 @@ impl Link {
                     .map_or_else(String::new, RobotSettings::hash),
             ),
             self_check: seen.self_check.map(self_check_to_pb),
-            route_next: None,
-            velocity: None,
+            route_next: self
+                .progress
+                .as_ref()
+                .filter(|p| p.nodes > 0 && self.on(p.run))
+                .map(|p| p.next(seen.duty.path)),
+            velocity: Some(pb::Velocity {
+                vx: seen.velocity.vx,
+                vy: seen.velocity.vy,
+                omega: seen.velocity.omega,
+            }),
         }
     }
 
@@ -526,6 +584,17 @@ impl Link {
                 self.attempt = msg.attempt;
                 self.takes += 1;
                 job.run.number = self.takes;
+                let index = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+                let first = u32::from(job.undocks);
+                self.progress = Some(RouteProgress {
+                    run: job.run,
+                    path_id: job.path_id,
+                    first,
+                    path_end: first.saturating_add(index(job.path.len())),
+                    nodes: index(msg.route.len()),
+                    reached: first,
+                    docked: std::sync::Arc::default(),
+                });
                 Dispatch::Take(Box::new(job))
             }
             Err(reason) => Dispatch::Refuse(reason),
@@ -798,6 +867,24 @@ impl Link {
     #[must_use]
     pub fn latest(&self, run: Run) -> bool {
         run.number == self.takes
+    }
+
+    /// Take `run` has driven its path to the end: the robot stands at the node
+    /// past it, or at the entry node of the dock the route ends in.
+    pub fn path_driven(&mut self, run: Run) {
+        if let Some(progress) = self.progress.as_mut().filter(|p| p.run == run) {
+            progress.reached = progress.path_end;
+        }
+    }
+
+    /// What the handshake of take `run` sets once the robot stands docked on the
+    /// route's last node; `None` when the robot is no longer on that take.
+    #[must_use]
+    pub fn docked(&self, run: Run) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        self.progress
+            .as_ref()
+            .filter(|p| p.run == run && self.on(run))
+            .map(|p| std::sync::Arc::clone(&p.docked))
     }
 
     /// The handshake of take `run` begins. Returns `false`, beginning none, when
