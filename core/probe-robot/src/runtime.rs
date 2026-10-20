@@ -970,6 +970,7 @@ impl RobotRuntime {
         follower.set_lateral_cap(envelope.max_lateral_accel);
         follower.set_turn_rate(self.shaper.turning_rate(envelope));
         follower.set_turn_speed(self.shaper.turning_speed(envelope));
+        follower.set_slide_rate(self.shaper.sliding_rate(envelope));
         follower.set_speed_now(self.current_velocity.ground_speed());
     }
 
@@ -2405,21 +2406,31 @@ mod tests {
     /// Drives a robot that slows down at `decel` and whose turn rate changes at
     /// `turn_rate` from 10 m short of a quarter circle of `radius`, round it and
     /// 6 m on, at a lateral acceleration of `lateral` m/s² and turning at most
-    /// `top_turn` rad/s: how far off the drawn path it ran at worst (m), and the
+    /// `top_turn` rad/s, turning round it or, a mecanum robot, `sliding` round it
+    /// with one heading: how far off the drawn path it ran at worst (m), and the
     /// fastest its turn changed with its speed round the bend, `k·|v̇|`
     /// (rad/s²).
     fn round_a_bend_from_speed(
         radius: f64,
         lateral: f64,
-        decel: f64,
-        turn_rate: f64,
+        (decel, turn_rate): (f64, f64),
         top_turn: f64,
+        sliding: bool,
     ) -> (f64, f64) {
         use crate::types::{Attitude, DriveMethod, DriveProfile, Leg};
         let along = Leg {
-            attitude: Attitude::Tangent { offset: 0.0 },
+            attitude: if sliding {
+                Attitude::Fixed { heading: 0.0 }
+            } else {
+                Attitude::Tangent { offset: 0.0 }
+            },
             turn_at_start: false,
             ..Leg::FREE
+        };
+        let kinematics = if sliding {
+            KinematicsModel::Mecanum
+        } else {
+            KinematicsModel::Differential
         };
         let tuning = crate::path_follower::LegTuning {
             curve_lateral_accel: Some(lateral),
@@ -2437,6 +2448,7 @@ mod tests {
             Waypoint::new(2.0 + radius, radius + 6.0).with_leg(along),
         ];
         let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+            .with_kinematics(kinematics, 0.5)
             .with_position(-8.0, 0.0, 0.0)
             .with_velocity_limits(1.5, top_turn)
             .with_leg_tuning(tuning)
@@ -2510,7 +2522,11 @@ mod tests {
                                 "radius {radius}, lateral {lateral}, slowing {decel}, turning {turn_rate} up to {top_turn}"
                             );
                             let (worst, steepest) = round_a_bend_from_speed(
-                                radius, lateral, decel, turn_rate, top_turn,
+                                radius,
+                                lateral,
+                                (decel, turn_rate),
+                                top_turn,
+                                false,
                             );
                             assert!(worst <= offset, "{case}: off the path by {worst}");
                             assert!(
@@ -2519,6 +2535,27 @@ mod tests {
                             );
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// A robot that slides round a bend with one heading turns its velocity with
+    /// no turn of its own, by `v²·k`, which its drive's acceleration bounds: it
+    /// drives the bend no faster than that allows, whatever lateral acceleration
+    /// the model drives its curves at, and keeps to the join offset of the path.
+    /// Out of a bend as tight as 0.5 m it runs a fraction over it, closing on the
+    /// line after the join no faster than its pull does.
+    #[test]
+    fn a_robot_sliding_round_a_bend_keeps_to_what_its_drive_can_turn_its_velocity_by() {
+        let offset = crate::path_follower::LegTuning::default().join_offset_m;
+        for radius in [1.0_f64, 2.0, 3.0] {
+            for lateral in [0.5_f64, 2.0] {
+                for decel in [0.5_f64, 1.2, 3.0] {
+                    let case = format!("radius {radius}, lateral {lateral}, slowing {decel}");
+                    let (worst, _) =
+                        round_a_bend_from_speed(radius, lateral, (decel, 1.5), 3.0, true);
+                    assert!(worst <= offset, "{case}: off the path by {worst}");
                 }
             }
         }

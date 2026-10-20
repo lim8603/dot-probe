@@ -87,6 +87,18 @@ impl VelocityShaper {
             .min(sanitize_accel_cap(envelope.max_regen_accel))
     }
 
+    /// How fast the shaped velocity may change along either axis under
+    /// `envelope`, m/s²: the slower of speeding up, capped by the envelope, and
+    /// slowing down. A robot that slides round a bend with one heading turns its
+    /// velocity at no more than this.
+    #[must_use]
+    pub fn sliding_rate(&self, envelope: MotionEnvelope) -> f64 {
+        self.profile
+            .linear_accel
+            .min(sanitize_accel_cap(envelope.max_linear_accel))
+            .min(self.slowing_rate(envelope))
+    }
+
     /// The fastest the shaped turn rate may be under `envelope`, rad/s: the
     /// profile's, scaled by the envelope's velocity factor.
     #[must_use]
