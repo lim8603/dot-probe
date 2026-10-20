@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-20 (#328) |
-| 참조 세션 로그 | session_2026-10-20_001.md (#328) · session_2026-10-19_006.md (#327) · session_2026-10-19_004.md (#325) |
+| 마지막 갱신일 | 2026-10-20 (#330) |
+| 참조 세션 로그 | session_2026-10-20_003.md (#330) · session_2026-10-20_001.md (#328) · session_2026-10-19_006.md (#327) |
 
 ---
 
@@ -25,7 +25,7 @@
 | TASK-226 | 곡선 링크 (ADR-096) | **Done (#328)** — S4 드릴(곡선 대 직각 r2 −17 % · r3 −21 % · TASK-226.md §8) | — (곡선 최소 반경을 「그 링크를 달릴 모델」로 = ADR-096 D7 알려진 한계) |
 | **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#317) — 사전조사 확인 · 계획 승인(`tasks/TASK-220_plan.md`) | **S0** 반입 · 데이터 층 · 사양 스키마 · ADR(생성기 = 저장소 Rust) · 볼트 R003 회신 대기(조사 중) · Master 현장 질문 하나씩 · B88 은 생성기 착수 때 함께 |
 | TASK-228 · 229 · 230 | 구역 속성 · 포트 점유 · 모델별 접근 · 운반물 주행 프로파일 | Planned (#317 · #321) | 228 · 229 S3 · S4 = 50 대 시드 뒤 · 230 = TASK-226 S3 · TASK-201 S1 뒤(저크 · B127 함께) |
-| **TASK-222** | PIO 단계 타임아웃 알람 · 주행 실패 알람 (ADR-085 §#310 · §#328) | In Progress (#328) — S8 Done · **S9 주행 정지 감시 신설**(Master 「30 초 · 관제 설정」) | **S9 구현**(관제 판정 · 설정 REST · 콘솔 · 로캘) · S7 · S5(번역) · S6 |
+| TASK-222 | PIO 단계 타임아웃 알람 · 주행 실패 알람 (ADR-085 §#310 · §#328) | In Progress — S8 · **S9 Done #330**(주행 정지 감시 `6eda0348` · 실제 스택 확인) | S5 번역 · S7 · S6 드릴(Pulse 와) |
 | **TASK-224** | 충전 뒤 거취 옵션 · 충전기 점유 · 제자리 충전 (ADR-095) | In Progress (#317) — S1 – S4 · S6 · S7 Done | S5 드릴(Pulse 와) · 알려진 한계 = TASK-224 §4 |
 | **TASK-225** | 행위 점검: 기동과 충전 뒤 진출 전 (ADR-090 D9) | In Progress (#327) — S0 · S1 · **S2 Done**(콘솔 `7fccf764`) | S3 = 구동기 포트 뒤(Pulse) · S4 드릴 |
 | TASK-209 | 알람 해제 조건 정비 (ADR-079 Am.10) | In Progress (#293) — S1 – S5 Done | S6(해제 증거 칸 · 만료 · 분류 칸 — Pulse 와 함께) = 순서의 빈자리 |
@@ -41,8 +41,8 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#328)」 → ⓪ 시작하면 `ListAgents` 로 Pulse 세션(`dot-probe-rt-*`)에 상태 한 줄 ① 마감 게이트 확인 → Windows 서버 게이트(스택을 내리고) → 푸시 ② TASK-222 S9 주행 정지 감시 ③ push 드릴 ④ REQ(#328 · Pulse 렌즈 여섯). 📨 Pulse 칸 = Pulse 가 직접 읽는다(#328 마감). 다음 마이그레이션 = 0107. 개발 스택 · Pulse robot-serve 두 대 켜 둠.
-- 리뷰 = REQ-093 회신 대기 · 보고서 2026-10-19 005(REQ-091 · 092) = #327 처리 끝 · 대기 목록은 요청 ↔ 보고서 머리 「요청」 칸으로 맞춰 본다 · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ · `git_guard.py` 가 막는다). **커널 cusp 판정은 이제 정확 판정**(미분 다항식 Bernstein · 무작위 시험 `a_cusp_is_found_wherever_it_falls`) — 검사를 고치면 그 시험의 반복 수를 잠시 100 만으로 올려 돌려 본다.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#330)」 → ⓪ 시작하면 `ListAgents` 로 Pulse 세션에 상태 한 줄 ① push 드릴(대기 노드 시드 · 같은 판에서 B134 R1 실제 확인) ② REQ(#328 · #330 변경분) ③ TASK-230 S0 ④ 볼트 R003 회신 → TASK-220 S0 ⑤ B133 설계는 TASK-220 S1 에 단일 조향 기종을 넣기 전.
+- 리뷰 = 보고서 2026-10-20 001(REQ-093) = #330 처리 끝 · 다음 REQ = #328 · #330 변경분 · 보고서 2026-10-19 005(REQ-091 · 092) = #327 처리 끝 · 대기 목록은 요청 ↔ 보고서 머리 「요청」 칸으로 맞춰 본다 · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ · `git_guard.py` 가 막는다). **커널 cusp 판정은 이제 정확 판정**(미분 다항식 Bernstein · 무작위 시험 `a_cusp_is_found_wherever_it_falls`) — 검사를 고치면 그 시험의 반복 수를 잠시 100 만으로 올려 돌려 본다.
 - 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트의 Solution 스위트를 같은 Postgres 에 동시에 돌리지 않는다(연결 한도 100 · #315) · Docker 는 꺼져 있으면 AI 가 켠다 · 게이트 로그는 WSL 안 `~/gate-run.log` 에도 tee(Windows 쪽 리다이렉트 파일 앞부분이 지워진 적 있음 #296).
 
 ## 이월 항목 (개인)
@@ -52,7 +52,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-20_003.md](session_logs/session_2026-10-20_003.md) (#330) — 리뷰 001 R1 – R4(R1 = conduit `route_next` · ADR-051 Am.4) · TASK-222 S9 주행 정지 감시(실제 스택 확인) · 비상정지 범위 정정(ADR-054 D5) · Pulse 일곱 merge · 드릴 스택 = 메인 관리
 - [session_2026-10-20_001.md](session_logs/session_2026-10-20_001.md) (#328) — TASK-226 S4 드릴(Pulse 와 세션 메시지) · D9 관제 몫 · 곡선 시드 · 무언정지 = 관제 교통 대기 · 주행 정지 감시 결정 · push(ADR-097) · Pulse merge 둘
 - [session_2026-10-19_006.md](session_logs/session_2026-10-19_006.md) (#327) — REQ 대기 정정 · TASK-225 S2 콘솔 · 커널 참 최대 곡률 · 정지 모서리 · 곡선 하한 반경 · 리뷰 005 · Pulse merge · REQ-093 · `.cowork` 파일 13 삭제
-- [session_2026-10-19_004.md](session_logs/session_2026-10-19_004.md) (#325) — 리뷰 002 · 003 · 004 메인 몫 · TASK-226 S1c-2 · S1c-3 · S2(관제 · 승격 검사) · Pulse merge · REQ-090 – 092
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
