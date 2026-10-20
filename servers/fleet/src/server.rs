@@ -204,6 +204,7 @@ impl FleetServer {
                     task_events,
                     reported_task: snapshot.current_task,
                     reported_executing: snapshot.reported_executing,
+                    route_next: snapshot.route_next.and_then(|n| usize::try_from(n).ok()),
                     reported_mission: snapshot.reported_mission,
                     reported_completed: snapshot.reported_completed.clone(),
                     reported_alarms: snapshot.reported_alarms.clone(),

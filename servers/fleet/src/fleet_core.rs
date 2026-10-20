@@ -828,17 +828,30 @@ impl WorldContext {
     /// only where zone edges meet at the point it crosses, so it enters them
     /// together.
     ///
-    /// The way is walked as the robot drives it: from where it stands along the
-    /// rest of the link it is on, then link after link, each along its shape (a
+    /// The way is walked as the robot drives it, each link along its shape (a
     /// curve where it is one, ADR-096 D6), and a zone counts where that line
-    /// first meets it. The link it is on is the one whose line passes nearest
-    /// it, not the one leaving its nearest node: a curve can bend back behind
-    /// the heading it leaves its node with, and its robot then stands nearer
-    /// that node and behind it while far along the link. A zone a link runs
-    /// through stands in the way though neither end of the link is in it.
-    /// Every zone the robot already stands in is left out: one of them is not
+    /// first meets it. A robot drives to the route's first node first, straight
+    /// from wherever it stands, then link after link; once past it, from where
+    /// it stands along the rest of its link. Which of the two it is doing only
+    /// the robot knows (`progress`). Where it does not say and has not been
+    /// seen past the first node, the zones of both ways are asked for: asking
+    /// for one too many holds it back, missing the one ahead lets it on.
+    ///
+    /// Judged from its position alone, the link a robot is on is the one whose
+    /// line passes nearest it, not the one leaving its nearest node: a curve can
+    /// bend back behind the heading it leaves its node with, and its robot then
+    /// stands nearer that node and behind it while far along the link. A zone a
+    /// link runs through stands in the way though neither end of the link is in
+    /// it. Every zone the robot already stands in is left out: one of them is not
     /// ahead, and asking for it would hide the zone that is.
-    fn next_hop_zones(&self, route: &[String], x: f64, y: f64, current: &[&str]) -> Vec<String> {
+    fn next_hop_zones(
+        &self,
+        route: &[String],
+        x: f64,
+        y: f64,
+        current: &[&str],
+        progress: RouteProgress,
+    ) -> Vec<String> {
         let nodes: Vec<&RouteNode> = route
             .iter()
             .filter_map(|id| self.graph.get_node(id))
@@ -859,39 +872,75 @@ impl WorldContext {
             ))
         };
         let legs = nodes.len().saturating_sub(1);
-        // Where two lines pass as near, the earlier: a robot on a node ends one
-        // link and starts the next.
-        let on = (0..legs)
-            .filter_map(|i| Some((i, leg(i)?.distance_to(x, y))))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i);
-
-        let mut way = vec![here];
-        let next = match on.and_then(|i| Some((i, leg(i)?))) {
-            Some((i, shape)) => {
-                way.extend(shape.ahead_of(x, y).into_iter().skip(1));
-                i + 1
-            }
-            // A route of one node: the robot drives to it.
-            None => match nodes.first() {
-                Some(node) => {
-                    way.push(point(node));
-                    0
+        let links_from = |first: usize, way: &mut Vec<[f64; 2]>| {
+            for i in first..legs {
+                if let Some(shape) = leg(i) {
+                    way.extend(shape.points.iter().skip(1));
                 }
-                None => return Vec::new(),
-            },
+            }
         };
-        for i in next..legs {
+        let approach = || {
+            let mut way = vec![here];
+            way.extend(nodes.first().copied().map(point));
+            links_from(0, &mut way);
+            way
+        };
+        let along = |i: usize| {
+            let mut way = vec![here];
             if let Some(shape) = leg(i) {
-                way.extend(shape.points.iter().skip(1));
+                way.extend(shape.ahead_of(x, y).into_iter().skip(1));
+            }
+            links_from(i + 1, &mut way);
+            way
+        };
+        // Where two lines pass as near, the earlier: a robot on a node ends one
+        // link and starts the next. None for a route of one node.
+        let nearest = || {
+            (0..legs)
+                .filter_map(|i| Some((i, leg(i)?.distance_to(x, y))))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i)
+        };
+        let by_position = || nearest().map_or_else(&approach, &along);
+
+        // An index counts only where every route node is known to the graph.
+        let ways = match progress {
+            RouteProgress::Next(0) if nodes.len() == route.len() => vec![approach()],
+            RouteProgress::Next(k) if nodes.len() == route.len() => {
+                if k < nodes.len() {
+                    vec![along(k - 1)]
+                } else {
+                    Vec::new()
+                }
+            }
+            RouteProgress::Unsaid { approaching: true } => {
+                let mut ways = vec![approach()];
+                ways.extend(nearest().map(&along));
+                ways
+            }
+            RouteProgress::Next(_) | RouteProgress::Unsaid { approaching: false } => {
+                vec![by_position()]
+            }
+        };
+        let mut ahead: Vec<String> = Vec::new();
+        for way in &ways {
+            for zone in self.first_entered(way, current) {
+                if !ahead.contains(&zone) {
+                    ahead.push(zone);
+                }
             }
         }
+        ahead
+    }
 
+    /// The zones `way` enters first, leaving out those in `current`: usually
+    /// one, more where zone edges meet at the point it crosses.
+    fn first_entered(&self, way: &[[f64; 2]], current: &[&str]) -> Vec<String> {
         let entries: Vec<(f64, &Zone)> = self
             .zones
             .iter()
             .filter(|z| !current.contains(&z.id.as_str()))
-            .filter_map(|z| z.polygon.entry_along_path(&way).map(|m| (m, z)))
+            .filter_map(|z| z.polygon.entry_along_path(way).map(|m| (m, z)))
             .collect();
         let Some(first) = entries.iter().map(|(m, _)| *m).min_by(f64::total_cmp) else {
             return Vec::new();
@@ -903,6 +952,41 @@ impl WorldContext {
             .collect()
     }
 }
+
+/// How far along its route the fleet knows a robot to be, for reading the
+/// zones ahead of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RouteProgress {
+    /// The robot says it drives to the route node at this index next: 0 while it
+    /// heads for the first, the route's length once it has reached the last.
+    Next(usize),
+    /// The robot does not say. `approaching`: it may still be driving to the
+    /// route's first node, which its position cannot tell from driving the
+    /// first link.
+    Unsaid { approaching: bool },
+}
+
+/// Whose a robot's route is and where the robot stood when given it, beside
+/// the route itself.
+#[derive(Debug, Clone, Copy)]
+struct RouteHead {
+    /// The task the route was planned for: a robot's word on how far it has got
+    /// counts only for that task, not for one it reports a frame late.
+    task: Uuid,
+    /// Where the robot stood when given the route. A robot that does not say how
+    /// far it has got drives from here straight to the route's first node.
+    from: [f64; 2],
+    /// Whether the robot has been seen past the route's first node: at it, or
+    /// off the straight way to it by more than [`APPROACH_SLACK_M`]. Once seen, it
+    /// stays so for the route.
+    past_first: bool,
+}
+
+/// How far off the straight way to a route's first node a robot that does not
+/// say how far it has got may stand and still be driving to that node, in
+/// metres: a robot heading for a point keeps within a few centimetres of the
+/// line to it, so a quarter of a metre off it, it has left that node behind.
+const APPROACH_SLACK_M: f64 = 0.25;
 
 /// How close two zone entries along a robot's way are taken as one crossing,
 /// in metres: edges drawn to meet, apart only by rounding.
@@ -1428,6 +1512,10 @@ pub struct RobotInput {
     /// robot's task and is not cleared by a report of "nothing", so it cannot
     /// tell a robot that came back without its work. See ADR-088.
     pub reported_executing: Option<Uuid>,
+    /// How far along the route of [`reported_executing`](Self::reported_executing)
+    /// the robot says it has got: the index of the route node it drives to next.
+    /// `None` when it does not say. See ADR-051.
+    pub route_next: Option<usize>,
     /// The mission the robot **reports** it is executing
     /// (`RobotStateUpdated::executing_mission`). See ADR-051.
     ///
@@ -1786,6 +1874,9 @@ pub struct FleetCore {
     /// Planned route (node ids) per robot with an in-flight task; drives per-hop
     /// traffic and is cleared when the task resolves.
     routes: HashMap<Uuid, Vec<String>>,
+    /// Whose each route in [`Self::routes`] is and where its robot stood when
+    /// given it: set, replaced and dropped with the route.
+    route_heads: HashMap<Uuid, RouteHead>,
     /// Robots currently paused by traffic gating (so we only Pause/Resume on edges).
     paused: HashSet<Uuid>,
     /// Since when (sim ms) each robot has reported holding still otherwise than
@@ -2062,6 +2153,7 @@ impl FleetCore {
             overrides: crate::overrides::Overrides::default(),
             overrides_generation: 0,
             routes: HashMap::new(),
+            route_heads: HashMap::new(),
             paused: HashSet::new(),
             released: BTreeSet::new(),
             hold_mismatch_since: HashMap::new(),
@@ -2798,6 +2890,7 @@ impl FleetCore {
         self.planner = planner;
         // Routes name nodes of the old graph.
         self.routes.clear();
+        self.route_heads.clear();
     }
 
     /// Reserve `parts` to replace the current world once nothing runs on it
@@ -7161,14 +7254,18 @@ impl FleetCore {
             };
             match route {
                 Ok(route) => {
-                    let (x, y) = input.position;
-                    let zone_ahead = self.world.as_ref().is_some_and(|world| {
-                        !world
-                            .next_hop_zones(&route, x, y, &world.zones_of(x, y))
-                            .is_empty()
-                    });
                     tracing::info!(robot = %robot_id, task = %task_uuid, "route taken back for a robot driving restored work");
-                    self.routes.insert(robot_id, route);
+                    self.take_route(robot_id, task_uuid, route, input.position);
+                    let (x, y) = input.position;
+                    let progress = self.route_progress(input);
+                    let zone_ahead = match (self.world.as_ref(), self.routes.get(&robot_id)) {
+                        (Some(world), Some(route)) => progress.is_some_and(|progress| {
+                            !world
+                                .next_hop_zones(route, x, y, &world.zones_of(x, y), progress)
+                                .is_empty()
+                        }),
+                        _ => false,
+                    };
                     if input.paused {
                         if zone_ahead {
                             self.paused.insert(robot_id);
@@ -7301,6 +7398,10 @@ impl FleetCore {
     }
 
     fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let progress: HashMap<Uuid, RouteProgress> = inputs
+            .iter()
+            .filter_map(|input| Some((input.robot_id, self.route_progress(input)?)))
+            .collect();
         // Phase 1 — build occupancy + per-hop requests (immutable world borrow).
         // The guard and the borrow are the same statement, so there is no gap
         // between "we checked" and "we took it" for an edit to slip into.
@@ -7318,8 +7419,11 @@ impl FleetCore {
                     zone_id: (*zone_id).to_string(),
                     robot_id: input.robot_id,
                 }));
-                if let Some(route) = self.routes.get(&input.robot_id) {
-                    let ahead = world.next_hop_zones(route, x, y, &current);
+                if let (Some(route), Some(&progress)) = (
+                    self.routes.get(&input.robot_id),
+                    progress.get(&input.robot_id),
+                ) {
+                    let ahead = world.next_hop_zones(route, x, y, &current, progress);
                     if ahead.is_empty() {
                         clear_ahead.push(input.robot_id);
                     }
@@ -7902,16 +8006,17 @@ impl FleetCore {
             world
                 .nearest_node_id(input.position.0, input.position.1)
                 .map(|origin| {
-                    world.plan_request(
+                    let req = world.plan_request(
                         spec.task_id,
                         robot_id,
                         origin.to_owned(),
                         target,
                         follows_curves(input),
-                    )
+                    );
+                    (req, input.position)
                 })
         };
-        let Some(req) = req else {
+        let Some((req, from)) = req else {
             return (spec, None);
         };
 
@@ -7919,7 +8024,7 @@ impl FleetCore {
             Ok(plan) => plan,
             Err(why) => return (spec, Some(why)),
         };
-        self.routes.insert(robot_id, plan.waypoints.clone());
+        self.take_route(robot_id, spec.task_id, plan.waypoints.clone(), from);
         // The node-id chain is the fleet-side truth (per-hop gating, the
         // fanout); the coordinate chain rides along for adapters that can follow
         // waypoints (the stub sim) — ids alone are useless to a robot that has no
@@ -9972,9 +10077,63 @@ impl FleetCore {
         self.clear_route(robot_id);
     }
 
+    /// Store `route` as the one `robot_id` drives for `task`, given to it where
+    /// it stands at `from`.
+    fn take_route(&mut self, robot_id: Uuid, task: Uuid, route: Vec<String>, from: (f64, f64)) {
+        self.routes.insert(robot_id, route);
+        self.route_heads.insert(
+            robot_id,
+            RouteHead {
+                task,
+                from: [from.0, from.1],
+                past_first: false,
+            },
+        );
+    }
+
+    /// How far along its route `input`'s robot is, as far as the fleet can
+    /// tell; `None` for a robot with no route.
+    ///
+    /// The robot's word counts where it gives it for the route's own task.
+    /// Otherwise its position shows it past the route's first node once it
+    /// stands at that node or off the straight way there, and that is kept for
+    /// the route. A route stored without its start, as no planned one is, is
+    /// read from the position alone.
+    fn route_progress(&mut self, input: &RobotInput) -> Option<RouteProgress> {
+        let route = self.routes.get(&input.robot_id)?;
+        let Some(head) = self.route_heads.get_mut(&input.robot_id) else {
+            return Some(RouteProgress::Unsaid { approaching: false });
+        };
+        if let Some(next) = input.route_next
+            && input.reported_executing == Some(head.task)
+        {
+            return Some(RouteProgress::Next(next));
+        }
+        if !head.past_first {
+            let (x, y) = input.position;
+            let world = self.world.as_ref();
+            let first = route.first().and_then(|id| world?.graph.get_node(id));
+            head.past_first = match (world, first) {
+                (Some(world), Some(node)) => {
+                    let to = [node.position.x, node.position.y];
+                    let straight = LinkShape {
+                        points: vec![head.from, to],
+                        length: distance(&head.from, &to),
+                    };
+                    world.reached(&node.id, x, y) || straight.distance_to(x, y) > APPROACH_SLACK_M
+                }
+                _ => true,
+            };
+        }
+        Some(RouteProgress::Unsaid {
+            approaching: !head.past_first,
+        })
+    }
+
     /// Drop a robot's stored route and traffic-gating state when its task resolves.
     fn clear_route(&mut self, robot_id: Uuid) {
         self.routes.remove(&robot_id);
+        self.route_heads.remove(&robot_id);
         if self.paused.remove(&robot_id) {
             self.released.insert(robot_id);
         }
@@ -10673,6 +10832,7 @@ mod tests {
             task_events: Vec::new(),
             reported_task: None,
             reported_executing: None,
+            route_next: None,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
@@ -11415,7 +11575,16 @@ mod tests {
         let core = core_with_a_bowed_link(vec![below, on_chord]);
         let world = core.world.as_ref().expect("a world");
         let route = ["A".to_owned(), "B".to_owned()];
-        assert_eq!(world.next_hop_zones(&route, 2.0, -3.0, &[]), ["BELOW"]);
+        assert_eq!(
+            world.next_hop_zones(
+                &route,
+                2.0,
+                -3.0,
+                &[],
+                RouteProgress::Unsaid { approaching: false }
+            ),
+            ["BELOW"]
+        );
     }
 
     /// A curve that bends back behind the heading it leaves its node with keeps
@@ -11463,7 +11632,13 @@ mod tests {
         for step in 0..=15 {
             let at = curve.point(0.01_f64.mul_add(f64::from(step), 0.5));
             assert_eq!(
-                world.next_hop_zones(&route, at[0], at[1], &[]),
+                world.next_hop_zones(
+                    &route,
+                    at[0],
+                    at[1],
+                    &[],
+                    RouteProgress::Unsaid { approaching: false }
+                ),
                 ["AHEAD"],
                 "at {at:?}"
             );
@@ -12334,6 +12509,7 @@ mod tests {
             task_events: events,
             reported_task: None,
             reported_executing: None,
+            route_next: None,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
@@ -21330,6 +21506,103 @@ mod tests {
             input(holder, 1.5, 0.0, false),
         ]);
         assert!(!paused(&verdicts), "a zone it has driven past");
+    }
+
+    /// A robot drives to its route's first node first, from wherever it stands:
+    /// the zone around that node is asked for on the way there, whether the
+    /// robot says it heads for that node or does not say and has not been seen
+    /// past it. Past the node, by its word or by its position, the zone is
+    /// behind it.
+    #[test]
+    fn the_zone_around_the_first_node_is_asked_for_on_the_way_to_it() {
+        let mut a = node("A", 0.0, 0.0);
+        a.arrival_radius = Some(0.05);
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![a, node("B", 10.0, 0.0)],
+            &[link("AB", "A", "B")],
+        );
+        let around_a = Zone {
+            polygon: Polygon::new(vec![[-0.2, -0.2], [0.2, -0.2], [0.2, 0.2], [-0.2, 0.2]]),
+            ..square_zone("Z", -0.2, 0.2)
+        };
+        let core_on = || {
+            FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(graph.clone())),
+                Box::new(BasicTrafficManager::new()),
+            )
+            .with_world(graph.clone(), vec![around_a.clone()])
+        };
+        let route = vec!["A".to_owned(), "B".to_owned()];
+        let (robot, holder, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let at = |x: f64, y: f64, next: Option<usize>, executing: Uuid| RobotInput {
+            route_next: next,
+            reported_executing: Some(executing),
+            ..input(robot, x, y, false)
+        };
+        let paused = |core: &mut FleetCore, robot_at: RobotInput| {
+            core.gate_traffic(&[robot_at, input(holder, 0.0, 0.0, false)])
+                .iter()
+                .any(|v| v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause))
+        };
+
+        {
+            let core = core_on();
+            let world = core.world.as_ref().expect("a world");
+            for y in [0.6, 0.21] {
+                for progress in [
+                    RouteProgress::Next(0),
+                    RouteProgress::Unsaid { approaching: true },
+                ] {
+                    assert_eq!(
+                        world.next_hop_zones(&route, 0.0, y, &[], progress),
+                        ["Z"],
+                        "{y} {progress:?}"
+                    );
+                }
+            }
+        }
+
+        // It says it heads for A.
+        let mut core = core_on();
+        core.take_route(robot, task, route.clone(), (0.0, 0.6));
+        assert!(
+            paused(&mut core, at(0.0, 0.6, Some(0), task)),
+            "says it heads for A"
+        );
+        // It says it is past A, on its way to B.
+        let mut core = core_on();
+        core.take_route(robot, task, route.clone(), (0.0, 0.6));
+        assert!(
+            !paused(&mut core, at(1.0, 0.0, Some(1), task)),
+            "says it is past A"
+        );
+        // Its word on another task does not count; not seen past A, it may be
+        // heading there.
+        let mut core = core_on();
+        core.take_route(robot, task, route.clone(), (0.0, 0.6));
+        assert!(
+            paused(&mut core, at(0.0, 0.21, Some(1), Uuid::new_v4())),
+            "a late frame"
+        );
+        // It does not say: on the straight way to A, it is taken to head there.
+        let mut core = core_on();
+        core.take_route(robot, task, route.clone(), (0.0, 0.6));
+        assert!(
+            paused(&mut core, at(0.0, 0.21, None, task)),
+            "unsaid, on the way to A"
+        );
+        // Off that way by more than the slack, it has left A behind for good.
+        let mut core = core_on();
+        core.take_route(robot, task, route.clone(), (0.0, 0.6));
+        assert!(
+            !paused(&mut core, at(1.0, 0.0, None, task)),
+            "unsaid, past A"
+        );
+        assert!(
+            !paused(&mut core, at(0.5, 0.0, None, task)),
+            "seen past A stays past A"
+        );
     }
 
     /// Where zones overlap, a robot standing in both holds both: another robot

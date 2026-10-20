@@ -325,6 +325,16 @@ pub struct RobotStateUpdated {
     /// it; a VDA5050 robot cannot, and the fleet then leans on `FleetPersist`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub completed_tasks: Vec<Uuid>,
+    /// How far along the route of [`executing_task`](Self::executing_task) the
+    /// robot has got: the index in that route of the node it drives to next, 0
+    /// while it heads for the first, the route's length once it has reached the
+    /// last (ADR-051). `None` on a robot that does not say.
+    ///
+    /// Only the robot knows whether it has reached a node: it drives to the
+    /// route's first node from wherever it stands, and the fleet's position
+    /// reports cannot tell a robot short of that node from one past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_next: Option<u32>,
     /// The robot's **current** active-alarm set (ADR-054): the detail behind
     /// [`fault`](Self::fault).
     ///
@@ -391,6 +401,7 @@ impl RobotStateUpdated {
             executing_task: None,
             executing_mission: None,
             completed_tasks: Vec::new(),
+            route_next: None,
             alarms: Vec::new(),
             load: None,
             self_check: None,

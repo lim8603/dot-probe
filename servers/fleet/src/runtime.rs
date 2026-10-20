@@ -2395,6 +2395,10 @@ impl FleetRuntime {
                     task_events: Vec::new(),
                     reported_task: report.snapshot.current_task,
                     reported_executing: report.snapshot.reported_executing,
+                    route_next: report
+                        .snapshot
+                        .route_next
+                        .and_then(|n| usize::try_from(n).ok()),
                     reported_mission: report.snapshot.reported_mission,
                     reported_completed: report.snapshot.reported_completed.clone(),
                     reported_alarms: report.snapshot.reported_alarms.clone(),
@@ -3083,6 +3087,7 @@ mod tests {
             task_events: Vec::new(),
             reported_task: None,
             reported_executing: None,
+            route_next: None,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
@@ -3169,6 +3174,7 @@ mod tests {
             task_events: Vec::new(),
             reported_task: None,
             reported_executing: None,
+            route_next: None,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),

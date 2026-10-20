@@ -284,6 +284,10 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
         .iter()
         .filter_map(|s| Uuid::parse_str(s).ok())
         .collect();
+    state.route_next = msg.route_next;
+    if let Some(v) = &msg.velocity {
+        state.velocity = v.vx.hypot(v.vy);
+    }
     state.alarms = msg.alarms.iter().map(alarm_from_pb).collect();
     // Derive the one-bit fault summary from the robot's own alarm report: an alarm
     // that stops the robot sets it, so a robot that reports an E-stop cannot read as
@@ -2487,6 +2491,25 @@ mod tracer {
         });
         assert_eq!(said.self_check, Some(self_check_from_pb(&check)));
         assert_eq!(from_pb_state(&pb::RobotState::default()).self_check, None);
+    }
+
+    /// How far along its route a robot is and how fast it moves reach the
+    /// fleet as it says them, its speed across its own frame; a robot that does
+    /// not say how far it has got is not read as at its route's start.
+    #[test]
+    fn the_robots_route_progress_and_speed_reach_the_fleet() {
+        let said = from_pb_state(&pb::RobotState {
+            route_next: Some(2),
+            velocity: Some(pb::Velocity {
+                vx: 0.3,
+                vy: 0.4,
+                omega: 1.0,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(said.route_next, Some(2));
+        assert!((said.velocity - 0.5).abs() < 1e-12, "{}", said.velocity);
+        assert_eq!(from_pb_state(&pb::RobotState::default()).route_next, None);
     }
 
     /// A robot that takes the connection and then answers nothing.

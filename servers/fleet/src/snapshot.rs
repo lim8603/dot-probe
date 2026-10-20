@@ -121,6 +121,11 @@ pub struct RobotSnapshot {
     /// [`current_task`](Self::current_task); after a fleet restart this is how the
     /// fleet catches up on tasks finished while it was down. See ADR-051.
     pub reported_completed: Vec<Uuid>,
+    /// How far along the route of [`reported_executing`](Self::reported_executing)
+    /// the robot says it has got, replaced on every fold: the index of the node
+    /// it drives to next. `None` when it does not say. See ADR-051.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_next: Option<u32>,
     /// The robot's **current** active-alarm set, the detail behind
     /// [`fault`](Self::fault). Mirrored verbatim from the report each fold; the
     /// fleet reconciles it into its `AlarmManager` in `begin_tick`. See ADR-054.
@@ -178,6 +183,7 @@ impl RobotSnapshot {
             reported_mission: None,
             reported_executing: None,
             reported_completed: Vec::new(),
+            route_next: None,
             reported_alarms: Vec::new(),
             load: None,
             self_check: None,
@@ -242,6 +248,7 @@ impl RobotSnapshot {
         self.reported_mission = state.executing_mission;
         self.reported_executing = state.executing_task;
         self.reported_completed.clone_from(&state.completed_tasks);
+        self.route_next = state.route_next;
         self.load = state.load;
         self.self_check.clone_from(&state.self_check);
         // The robot's current alarm set, mirrored verbatim like `reported_completed`:

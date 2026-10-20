@@ -274,6 +274,10 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         // `recovery_policy_for` returns `FleetPersist` for it).
         executing_mission: None,
         completed_tasks: vec![],
+        // The order this mapper sends names the destination only, not the fleet's
+        // route, so `lastNodeSequenceId` counts nothing the fleet's route does:
+        // the fleet reads such a robot's way from its position.
+        route_next: None,
         // No graded alarm list from VDA5050 (ADR-054 D4): the protocol carries only
         // two error levels (WARNING/FATAL) and no recovery kind, so it cannot express
         // the grade + `AlarmRecovery` the alarm axis needs. The one bit it does carry
