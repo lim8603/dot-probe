@@ -248,6 +248,23 @@ message RobotState {
   // RobotSettings hash of the settings the robot holds (see RobotSettings);
   // empty when it holds none from a fleet, absent on a robot that does not say.
   optional string robot_settings_hash = 23;
+  // How far along the executing task's route the robot has got: the index in
+  // that DispatchRequest's `route` of the node it drives to next. 0 while it
+  // heads for the first node, which it drives to first from wherever it stands;
+  // the route's length once it has reached the last. Only the robot knows
+  // whether it has reached a node, so the fleet reads what lies ahead from
+  // here (ADR-051). Absent on a robot that does not say, or with no route.
+  optional uint32 route_next = 24;
+  // How fast the robot moves, as it measures it, not as it was told: in its own
+  // frame, as VDA5050 `velocity`. Absent on a robot that does not say.
+  Velocity velocity = 25;
+}
+
+// A robot's measured motion in its own frame.
+message Velocity {
+  double vx = 1;     // forward, m/s
+  double vy = 2;     // to its left, m/s
+  double omega = 3;  // counter-clockwise, rad/s
 }
 
 // One check a robot runs on itself: at start-up, or after a charge before it

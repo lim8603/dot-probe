@@ -362,6 +362,8 @@ impl Link {
                     .map_or_else(String::new, RobotSettings::hash),
             ),
             self_check: seen.self_check.map(self_check_to_pb),
+            route_next: None,
+            velocity: None,
         }
     }
 
