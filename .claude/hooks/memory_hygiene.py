@@ -72,8 +72,15 @@ def main():
     if now and now - last >= MAX_SESSIONS_SINCE_CLEANUP:
         issues.append(f"{now - last} sessions since the last cleanup (#{last})")
     if issues:
+        # Long index lines are trimmed without asking; any other threshold waits for the owner's call.
+        # Every cleanup drops the least needed memory first.
+        lead = (
+            "묻지 않고 정리한 뒤 알린다"
+            if issues == [f"{len(long_lines)} index lines > {MAX_INDEX_LINE_BYTES} B"]
+            else "브리핑에 한 줄로 알리고 Master 가 정하면 정리한다(긴 줄은 묻지 않고)"
+        )
         line = (
-            "[memory hygiene] 메모리 정리 점검 기준을 넘었다 - 브리핑에 한 줄로 알리고 Master 가 정하면 정리한다: "
+            f"[memory hygiene] 메모리 정리 점검 기준을 넘었다 - {lead} · 가장 불필요한 메모리부터: "
             + " · ".join(issues)
             + f" (정리 뒤 {state_path} 의 last_cleanup_session 을 그 세션 번호로)\n"
         )
