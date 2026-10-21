@@ -334,7 +334,9 @@ fn run_scenario() -> ScenarioRun {
     // low-SoC robots are sent to their docks.
     h1.state(r1, 0.0, 0.0, 1.0);
     h2.state(r2, 20.0, 0.0, 0.2);
-    h3.state(r3, 0.0, 1.0, 0.2);
+    // Beside r1 at A, within the node's arrival radius: a robot a metre off both
+    // node and link could set off for nowhere without crossing open ground.
+    h3.state(r3, 0.0, 0.1, 0.2);
     server
         .submit_mission(nav_mission("B", 20.0, 0.0))
         .expect("submit");

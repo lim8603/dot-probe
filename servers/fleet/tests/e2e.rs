@@ -292,7 +292,7 @@ async fn async_mission_and_charge_run_together() {
     // Robot 2: 20% SoC, no mission → fleet-managed charge at the dock.
     let charge_id = register_sim(
         &mut rt,
-        sim_cfg(8, 0.0, 1.0, 8.0)
+        sim_cfg(8, 0.0, 0.1, 8.0)
             .with_initial_battery(0.2)
             .with_charge_rate(0.005),
     );
@@ -320,7 +320,7 @@ async fn async_two_robots_contend_a_zone_and_both_complete() {
     // routes cross ZM, so the traffic gate has to order them; neither shares a
     // destination zone, so both must complete with no deadlock.
     register_sim(&mut rt, sim_cfg(11, 0.0, 0.0, 8.0));
-    register_sim(&mut rt, sim_cfg(12, 0.0, 1.0, 8.0));
+    register_sim(&mut rt, sim_cfg(12, 0.0, 0.1, 8.0));
     rt.submit_mission(nav_mission("B", 20.0, 0.0)).expect("m1");
     rt.submit_mission(nav_mission("D", 10.0, 8.0)).expect("m2");
 

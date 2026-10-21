@@ -527,21 +527,22 @@ impl WorldContext {
         }
     }
 
-    /// Of [`Self::exits`], the node a route to `destination` is cheapest from,
-    /// counting the metres to it, and the start of the link the robot reaches
-    /// it along when it stands on one. Ties break on node id.
+    /// Of [`Self::exits`], the node a route to `destination`, a node or a port,
+    /// is cheapest from, counting the metres to it, and the start of the link
+    /// the robot reaches it along when it stands on one. Ties break on node id.
     fn start_toward(
         &self,
         input: &RobotInput,
         destination: &str,
     ) -> Option<(String, Option<String>)> {
+        let goal = self.ports.node_of(destination);
         self.exits(input)
             .into_iter()
             .filter_map(|(node, lead, from)| {
-                let cost = if node == destination {
+                let cost = if node == goal {
                     0.0
                 } else {
-                    self.route_for(&node, destination, follows_curves(input))
+                    self.route_for(&node, goal, follows_curves(input))
                         .ok()?
                         .total_cost
                 };
@@ -22332,6 +22333,25 @@ mod tests {
                 "facing {theta}: {route:?}"
             );
         }
+    }
+
+    /// A start toward a port is chosen by the way to the node the port stands at,
+    /// from a node the robot stands at or from along the link it stands on.
+    #[test]
+    fn a_start_toward_a_port_is_chosen_by_the_way_to_its_node() {
+        let core = core_with_ports(&[labelled_port("P-B", "dock B")]);
+        let world = core.world.as_ref().expect("a world");
+        let robot = Uuid::new_v4();
+        assert_eq!(
+            world.start_toward(&input(robot, 0.0, 0.0, true), "P-B"),
+            Some(("A".to_owned(), None)),
+            "at a node"
+        );
+        assert_eq!(
+            world.start_toward(&input(robot, 4.0, 0.0, true), "P-B"),
+            Some(("M".to_owned(), Some("A".to_owned()))),
+            "on the link A-M, facing M"
+        );
     }
 
     /// A link counts as stood on within the network's node arrival radius, as the
