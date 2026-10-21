@@ -280,6 +280,9 @@ pub struct RobotRuntime {
     pub(crate) pause: SafetyPause,
     pub(crate) battery_from_device: bool,
     pub(crate) fields: Option<FieldSetSelector>,
+    /// Whether the battery's regeneration limit held the last tick's drive down to the
+    /// creep band.
+    speed_held_by_regen: bool,
     /// The stage of work at equipment the handshake last reported.
     work_stage: Option<WorkStage>,
     /// Who holds the robot still on its path.
@@ -370,6 +373,7 @@ impl RobotRuntime {
             pause: SafetyPause::default(),
             battery_from_device: config.battery_from_device,
             fields: config.field_sets.map(FieldSetSelector::new),
+            speed_held_by_regen: false,
             work_stage: None,
             holds: Holds::default(),
             field_report: (None, 0),
@@ -573,14 +577,28 @@ impl RobotRuntime {
     }
 
     /// Advances the field-set selection toward `target` and returns the ground speed
-    /// the confirmed set allows, m/s (unbounded without field sets).
-    fn step_fields(&mut self, target: &VelocityCommand, delta_ms: u64) -> f64 {
+    /// the confirmed set allows while the robot slows as `envelope` lets it, m/s
+    /// (unbounded without field sets).
+    fn step_fields(
+        &mut self,
+        target: &VelocityCommand,
+        envelope: MotionEnvelope,
+        delta_ms: u64,
+    ) -> f64 {
         let speed = self.current_velocity.ground_speed();
         let (confirmed, warnings) = self.field_report;
         let stage = self.field_stage();
-        self.fields.as_mut().map_or(f64::INFINITY, |f| {
-            f.step(target, stage, speed, confirmed, warnings, delta_ms)
-        })
+        let slowing = self.shaper.slowing_rate(envelope);
+        let regen_binds = slowing < self.shaper.slowing_rate(MotionEnvelope::UNRESTRICTED);
+        let moving = target.ground_speed() > 0.0;
+        let Some(fields) = self.fields.as_mut() else {
+            self.speed_held_by_regen = false;
+            return f64::INFINITY;
+        };
+        fields.set_slowing(slowing);
+        let allowed = fields.step(target, stage, speed, confirmed, warnings, delta_ms);
+        self.speed_held_by_regen = moving && regen_binds && fields.held_to_creep();
+        allowed
     }
 
     /// Sets the stage of work at equipment the handshake is in, for choosing the
@@ -1039,6 +1057,9 @@ impl RobotRuntime {
                 active.raise(codes::SAFETY_FIELD_OVERSPEED);
             }
         }
+        if self.speed_held_by_regen {
+            active.raise(codes::SPEED_HELD_BY_BATTERY_REGEN);
+        }
         self.safety.check_alarms(
             &self.battery_status(),
             &ContactorBankStatus::UNKNOWN,
@@ -1112,7 +1133,7 @@ impl RobotRuntime {
                     );
                     // ISO 3691-4: apply proportional factor + absolute cap, then the
                     // speed the confirmed field set was drawn for.
-                    let field_cap = self.step_fields(&cmd, delta_ms);
+                    let field_cap = self.step_fields(&cmd, envelope, delta_ms);
                     fields_stepped = true;
                     let target = cap_ground_speed(&safety_limit.apply(&cmd), field_cap);
                     driving = true;
@@ -1126,7 +1147,7 @@ impl RobotRuntime {
             }
         }
         if !fields_stepped {
-            self.step_fields(&VelocityCommand::ZERO, delta_ms);
+            self.step_fields(&VelocityCommand::ZERO, envelope, delta_ms);
         }
         if !starting {
             self.start_warning.stand();
@@ -3758,8 +3779,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_sized_model_slows_each_warning_field_to_its_own_step() {
+    /// A model whose forward set of 1 m/s is drawn with four warning fields.
+    fn sized_field_sets() -> FieldSetConfig {
         use crate::field_set::{FieldSet, FieldSetSpec, Situation};
         use crate::field_sizing::FieldSizing;
         let sizing = FieldSizing {
@@ -3779,7 +3800,7 @@ mod tests {
             situations: situations.to_vec(),
             protective_m: Some(protective_m),
         };
-        let sets = FieldSetConfig::new(
+        FieldSetConfig::new(
             &[
                 spec(0, 0.0, 0.2, &[Situation::Standing, Situation::Reverse]),
                 spec(1, 1.0, 1.0, &[Situation::Forward, Situation::Rotate]),
@@ -3790,7 +3811,12 @@ mod tests {
         )
         .unwrap()
         .sized(&sizing)
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn a_sized_model_slows_each_warning_field_to_its_own_step() {
+        let sets = sized_field_sets();
         let plan = sets.plan(1).unwrap().clone();
         assert_eq!(plan.warnings(), 4);
 
@@ -3818,6 +3844,69 @@ mod tests {
         assert!(outer > 0.7);
         let nearest = peak_with(1);
         assert!((nearest - 0.3).abs() < 1e-6, "creep: {nearest}");
+    }
+
+    #[test]
+    fn a_robot_that_slows_gently_is_held_to_what_its_warning_fields_still_slow_it_from() {
+        let sets = sized_field_sets();
+        let plan = sets.plan(1).unwrap().clone();
+        let mut rt = RobotRuntime::new(make_config().with_field_sets(sets));
+        rt.initialize().unwrap();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+            .unwrap();
+        let regen =
+            |decel| MotionEnvelope::new_with_regen(f64::INFINITY, f64::INFINITY, 1.0, decel);
+        let run = |rt: &mut RobotRuntime, envelope: MotionEnvelope, ticks: u32| {
+            let (mut peak, mut held) = (0.0_f64, false);
+            for _ in 0..ticks {
+                rt.set_field_report(rt.requested_field_set(), 0);
+                rt.tick_into(20, envelope, &ActiveAlarms::NONE, |_| {});
+                peak = peak.max(rt.current_velocity().ground_speed());
+                held |= rt
+                    .active_alarms()
+                    .contains(codes::SPEED_HELD_BY_BATTERY_REGEN);
+            }
+            (peak, held, rt.current_velocity().ground_speed())
+        };
+
+        // Gentler than the 0.5 m/s² the fields were drawn for: below the set's 1 m/s,
+        // still above the creep speed, and no alarm.
+        let (peak, held, _) = run(&mut rt, regen(0.2), 300);
+        assert!(peak < plan.speeds[4] - 0.05, "{peak}");
+        assert!(peak > plan.speeds[1] + 0.05, "{peak}");
+        assert!(!held);
+
+        // Hardly any: down in the nearest field's creep band, and the alarm says why.
+        let (_, held, now) = run(&mut rt, regen(0.02), 1500);
+        assert!(now <= plan.speeds[1], "{now}");
+        assert!(now > 0.3, "it moves on: {now}");
+        assert!(held);
+        assert_eq!(rt.run_state(), RobotRunState::Navigating);
+
+        // Once the battery takes back enough again the set's own speed, and the alarm goes.
+        let (peak, _, now) = run(&mut rt, MotionEnvelope::UNRESTRICTED, 300);
+        assert!((peak - plan.speeds[4]).abs() < 1e-6, "{peak}");
+        assert!(now > 0.9);
+        assert!(
+            !rt.active_alarms()
+                .contains(codes::SPEED_HELD_BY_BATTERY_REGEN)
+        );
+    }
+
+    #[test]
+    fn a_standing_robot_raises_no_alarm_for_its_regeneration_limit() {
+        let mut rt = RobotRuntime::new(make_config().with_field_sets(sized_field_sets()));
+        rt.initialize().unwrap();
+        let none = MotionEnvelope::new_with_regen(f64::INFINITY, f64::INFINITY, 1.0, 0.0);
+        for _ in 0..50 {
+            rt.set_field_report(rt.requested_field_set(), 0);
+            rt.tick_into(20, none, &ActiveAlarms::NONE, |_| {});
+        }
+        assert!(
+            !rt.active_alarms()
+                .contains(codes::SPEED_HELD_BY_BATTERY_REGEN)
+        );
     }
 
     // ── Legs with an attitude rule ─────────────────────────────

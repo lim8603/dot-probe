@@ -203,6 +203,48 @@ impl FieldSizing {
             + (from * from - to * to) / (2.0 * self.normal_decel)
             + self.obstacle_speed * (self.warning_reaction_s + slowing)
     }
+
+    /// The fastest a robot may enter a band `band_m` wide and still slow to `to` within
+    /// it at `decel` (m/s²): the root of the warning band's width at that deceleration
+    /// instead of the normal one, `u·T + (u² − s²)/(2a) + v_o·(T + (u − s)/a) = w`. It
+    /// is `to` itself when the robot cannot slow at all.
+    #[must_use]
+    pub fn entry_speed(&self, to: f64, band_m: f64, decel: f64) -> f64 {
+        if !(decel.is_finite() && decel > 0.0) {
+            return to;
+        }
+        let b = self.warning_reaction_s + self.obstacle_speed / decel;
+        let c = band_m
+            + to * to / (2.0 * decel)
+            + self.obstacle_speed * (to / decel - self.warning_reaction_s);
+        if c <= 0.0 {
+            return to;
+        }
+        // The positive root in a form that keeps its digits as `decel` shrinks.
+        let entry = 2.0 * c / (b + b.mul_add(b, 2.0 * c / decel).sqrt());
+        entry.max(to)
+    }
+
+    /// The speed rung `rung` of `plan` allows when the robot slows at `decel` rather
+    /// than at its normal deceleration: rung 0 is the creep speed, and each rung above is
+    /// as fast as its band still slows the robot to the rung below, never faster than
+    /// the plan's own. Inside warning field `i` the robot drives at most rung `i - 1`, and
+    /// rung `n` caps the set's top speed. At the normal deceleration or above it is the
+    /// plan's speed. See ADR-099.
+    #[must_use]
+    pub fn speed_at(&self, plan: &WarningPlan, rung: usize, decel: f64) -> f64 {
+        let rung = rung.min(plan.warnings());
+        if decel >= self.normal_decel {
+            return plan.speeds[rung];
+        }
+        let mut speed = plan.speeds[0];
+        let mut inner = plan.protective_m;
+        for (i, &outer) in plan.bounds_m.iter().enumerate().take(rung) {
+            speed = plan.speeds[i + 1].min(self.entry_speed(speed, outer - inner, decel));
+            inner = outer;
+        }
+        speed
+    }
 }
 
 #[cfg(test)]
@@ -338,5 +380,75 @@ mod tests {
         };
         assert_eq!(bad.validate(), Err(SizingError::TooManyWarnings));
         assert_eq!(sizing().validate(), Ok(()));
+    }
+
+    #[test]
+    fn the_entry_speed_undoes_the_band_at_the_normal_deceleration() {
+        for obstacle_speed in [0.0, 1.6] {
+            let s = FieldSizing {
+                obstacle_speed,
+                ..sizing()
+            };
+            for (from, to) in [(1.5, 1.2), (0.8, 0.3), (2.0, 0.3)] {
+                let band = s.band(from, to);
+                let entry = s.entry_speed(to, band, s.normal_decel);
+                assert!((entry - from).abs() < 1e-9, "{from} -> {to}: {entry}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_lower_deceleration_lowers_every_rung_until_each_band_still_slows_the_robot() {
+        for obstacle_speed in [0.0, 1.6] {
+            let s = FieldSizing {
+                obstacle_speed,
+                max_reach_m: 30.0,
+                ..sizing()
+            };
+            let plan = s.warning_plan(1.5, s.protective_length(1.5) + 0.5);
+            let n = plan.warnings();
+            assert!(n >= 1, "{obstacle_speed}");
+            for decel in [0.4, 0.25, 0.1] {
+                let slow = FieldSizing {
+                    normal_decel: decel,
+                    ..s
+                };
+                let mut inner = plan.protective_m;
+                for rung in 1..=n {
+                    let (from, to) = (
+                        s.speed_at(&plan, rung, decel),
+                        s.speed_at(&plan, rung - 1, decel),
+                    );
+                    let width = plan.bounds_m[rung - 1] - inner;
+                    assert!(
+                        slow.band(from, to) <= width + 1e-9,
+                        "rung {rung} at {decel}: {from} -> {to} needs {} of {width}",
+                        slow.band(from, to)
+                    );
+                    assert!(from <= plan.speeds[rung] + 1e-12);
+                    inner = plan.bounds_m[rung - 1];
+                }
+                assert!(
+                    s.speed_at(&plan, n, decel) < plan.speeds[n] - 1e-3,
+                    "{decel}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_deceleration_leaves_the_creep_speed_and_the_normal_one_the_plan() {
+        let s = sizing();
+        let plan = exact_plan(&s, 1.5);
+        let n = plan.warnings();
+        for rung in 0..=n {
+            assert!((s.speed_at(&plan, rung, 0.0) - s.creep_speed).abs() < 1e-12);
+            assert!((s.speed_at(&plan, rung, s.normal_decel) - plan.speeds[rung]).abs() < 1e-12);
+            assert!((s.speed_at(&plan, rung, 2.0) - plan.speeds[rung]).abs() < 1e-12);
+        }
+        // Without warning fields the protective field alone stops the robot: no cap.
+        let bare = s.warning_plan(0.3, s.protective_length(0.3));
+        assert_eq!(bare.warnings(), 0);
+        assert!((s.speed_at(&bare, 0, 0.1) - 0.3).abs() < 1e-12);
     }
 }
