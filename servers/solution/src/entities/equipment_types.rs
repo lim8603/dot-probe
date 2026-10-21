@@ -113,7 +113,15 @@ fn validate(body: &UpsertEquipmentType) -> ApiResult<()> {
             "spec must be a JSON object".to_owned(),
         ));
     }
-    super::validate_cell_array(&body.ports, "ports")?;
+    let ports = super::validate_cell_array(&body.ports, "ports")?;
+    // Only robot slots name payloads; a port gets the field once something judges
+    // a port against a payload. See ADR-086 D1.
+    if let Some(cell) = ports.cells.iter().find(|c| !c.payload_ids.is_empty()) {
+        return Err(ApiError::Validation(format!(
+            "ports: cell '{}' names payloads — only a robot slot does",
+            cell.id
+        )));
+    }
     for (name, value) in [
         ("width_mm", body.width_mm),
         ("depth_mm", body.depth_mm),

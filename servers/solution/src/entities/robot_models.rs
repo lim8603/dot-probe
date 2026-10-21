@@ -351,6 +351,40 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
     Ok(())
 }
 
+/// Refuses slots naming a payload that does not exist. The slot array is stored as
+/// JSON, so no foreign key keeps the ids honest; a deleted payload still named by a
+/// slot is the payload delete's concern. See ADR-086 D1.
+async fn slot_payloads_exist(pool: &sqlx::PgPool, slots: &Value) -> ApiResult<()> {
+    let slots = validate_cell_array(slots, "payload_slots")?;
+    let mut named: Vec<Uuid> = slots
+        .cells
+        .iter()
+        .flat_map(|cell| cell.payload_ids.iter().copied())
+        .collect();
+    named.sort_unstable();
+    named.dedup();
+    if named.is_empty() {
+        return Ok(());
+    }
+    let found: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM payloads WHERE id = ANY($1)")
+        .bind(&named)
+        .fetch_all(pool)
+        .await?;
+    let missing: Vec<String> = named
+        .iter()
+        .filter(|id| !found.contains(id))
+        .map(Uuid::to_string)
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(format!(
+            "payload_slots name payloads that do not exist: {}",
+            missing.join(", ")
+        )))
+    }
+}
+
 /// Trim free text; blank becomes `NULL` so the suggestion list stays clean.
 fn tidy(value: Option<&str>) -> Option<String> {
     value
@@ -444,6 +478,7 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<RobotModel>)> {
     super::capabilities::validate(&body.capabilities, Subject::Robot)?;
     validate(&body)?;
+    slot_payloads_exist(&state.pool, &body.payload_slots).await?;
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO robot_models
             (name, manufacturer_id, robot_type, capabilities, capability_params,
@@ -495,6 +530,7 @@ async fn update(
     let expected = expected_updated_at(&headers)?;
     super::capabilities::validate(&body.capabilities, Subject::Robot)?;
     validate(&body)?;
+    slot_payloads_exist(&state.pool, &body.payload_slots).await?;
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE robot_models SET
             name = $2, manufacturer_id = $3, robot_type = $4, capabilities = $5,

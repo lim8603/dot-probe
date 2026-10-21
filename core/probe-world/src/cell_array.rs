@@ -89,6 +89,12 @@ pub struct Cell {
     /// written before this field read as not sensing.
     #[serde(default, skip_serializing_if = "is_false")]
     pub senses_payload: bool,
+    /// Payload types a robot slot takes, by payload id. Empty = any payload, which
+    /// is what every slot written before this field meant. Robot slots only: an
+    /// equipment type's ports refuse a value until a port has a consumer for it.
+    /// See ADR-086.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payload_ids: Vec<uuid::Uuid>,
 }
 
 const fn enabled_by_default() -> bool {
@@ -155,6 +161,7 @@ impl CellArray {
                             direction: None,
                             contact_offset: None,
                             senses_payload: false,
+                            payload_ids: Vec::new(),
                         });
                     }
                 }
@@ -364,6 +371,7 @@ mod tests {
             direction: None,
             contact_offset: None,
             senses_payload: false,
+            payload_ids: Vec::new(),
         });
         assert_eq!(
             grid.validate(),
@@ -373,6 +381,22 @@ mod tests {
         // Rows written before `enabled` existed carry no such key.
         let old: Cell = serde_json::from_str(r#"{"id":"A1","row":0,"col":0,"level":0}"#).unwrap();
         assert!(old.enabled);
+    }
+
+    #[test]
+    fn a_slot_names_the_payloads_it_takes_and_an_empty_list_stays_out_of_the_json() {
+        let mut grid = CellArray::from_dims(1, 1, 1);
+        let before = serde_json::to_string(&grid).unwrap();
+        assert!(!before.contains("payload_ids"), "{before}");
+
+        let payload = uuid::Uuid::new_v4();
+        grid.cells[0].payload_ids = vec![payload];
+        let json = serde_json::to_string(&grid).unwrap();
+        let back: CellArray = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.cells[0].payload_ids, [payload]);
+
+        let old: Cell = serde_json::from_str(r#"{"id":"A1","row":0,"col":0,"level":0}"#).unwrap();
+        assert!(old.payload_ids.is_empty());
     }
 
     #[test]
