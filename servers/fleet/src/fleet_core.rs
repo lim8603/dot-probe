@@ -154,6 +154,18 @@ fn follows_curves(input: &RobotInput) -> bool {
         .is_some_and(|drive| drive.follows_curves)
 }
 
+/// Whether `input`'s robot said it sets off along a link from where it stands
+/// on it, at the link's drive and without turning. One that says nothing drives
+/// straight for its route's first node, facing it.
+fn joins_links(input: &RobotInput) -> bool {
+    input
+        .handover
+        .announce
+        .as_ref()
+        .and_then(|announce| announce.drive.as_ref())
+        .is_some_and(|drive| drive.joins_links)
+}
+
 /// A zone in force that routes keep out of, and what of the usable graph it
 /// covers: the nodes inside it and the links that lie in it.
 ///
@@ -482,10 +494,19 @@ impl WorldContext {
     /// `on_link` metres. Empty where it can set off for none: turning mid-link
     /// is not done, so such a robot waits for a person.
     ///
-    /// A robot drives the first leg of its route straight at the first node,
-    /// facing it, so only a straight link driven facing forward is one it can
-    /// leave mid-way.
+    /// A robot that does not join links ([`joins_links`]) drives the first leg
+    /// of its route straight at the first node, facing it, so only a straight
+    /// link driven facing forward is one it can leave mid-way.
     fn starts(&self, input: &RobotInput, on_link: f64) -> Vec<(String, f64)> {
+        self.exits(input, on_link)
+            .into_iter()
+            .map(|(node, lead, _)| (node, lead))
+            .collect()
+    }
+
+    /// [`Self::starts`], each with the start node of the link the robot leaves
+    /// by it; `None` for the node it has reached.
+    fn exits(&self, input: &RobotInput, on_link: f64) -> Vec<(String, f64, Option<String>)> {
         let (x, y) = input.position;
         match self.graph.departure(
             x,
@@ -493,20 +514,29 @@ impl WorldContext {
             input.theta,
             on_link,
             ON_LINK_HEADING_TOLERANCE_RAD,
-            false,
+            joins_links(input),
         ) {
-            Some(Departure::AtNode(node)) => vec![(node, 0.0)],
-            Some(Departure::OnLink(ends)) => ends,
+            Some(Departure::AtNode(node)) => vec![(node, 0.0, None)],
+            Some(Departure::OnLink(exits)) => exits
+                .into_iter()
+                .map(|exit| (exit.to, exit.left, Some(exit.from)))
+                .collect(),
             None => Vec::new(),
         }
     }
 
-    /// Of [`Self::starts`], the node a route to `destination` is cheapest from,
-    /// counting the metres to it. Ties break on node id.
-    fn start_toward(&self, input: &RobotInput, on_link: f64, destination: &str) -> Option<String> {
-        self.starts(input, on_link)
+    /// Of [`Self::exits`], the node a route to `destination` is cheapest from,
+    /// counting the metres to it, and the start of the link the robot reaches
+    /// it along when it stands on one. Ties break on node id.
+    fn start_toward(
+        &self,
+        input: &RobotInput,
+        on_link: f64,
+        destination: &str,
+    ) -> Option<(String, Option<String>)> {
+        self.exits(input, on_link)
             .into_iter()
-            .filter_map(|(node, lead)| {
+            .filter_map(|(node, lead, from)| {
                 let cost = if node == destination {
                     0.0
                 } else {
@@ -514,10 +544,10 @@ impl WorldContext {
                         .ok()?
                         .total_cost
                 };
-                Some((lead + cost, node))
+                Some((lead + cost, node, from))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
-            .map(|(_, node)| node)
+            .map(|(_, node, from)| (node, from))
     }
 
     /// The service point nearest `from` by route, where a robot may sit out a
@@ -7506,7 +7536,8 @@ impl FleetCore {
             .as_ref()
             .filter(|_| input.localized)
             .and_then(|w| {
-                let origin = w.start_toward(input, self.off_graph_tolerance(input), &target)?;
+                let (origin, _) =
+                    w.start_toward(input, self.off_graph_tolerance(input), &target)?;
                 Some(w.plan_request(
                     task_id,
                     input.robot_id,
@@ -8370,7 +8401,8 @@ impl FleetCore {
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
                 return (spec, None);
             };
-            let Some(origin) = world.start_toward(input, self.off_graph_tolerance(input), &target)
+            let Some((origin, link_from)) =
+                world.start_toward(input, self.off_graph_tolerance(input), &target)
             else {
                 // Standing where it can set off for no node without turning: the
                 // stranded alarm names it; no route is better than one that turns.
@@ -8381,6 +8413,9 @@ impl FleetCore {
                     ))),
                 );
             };
+            // A robot that joins links is told the link it stands on: the route
+            // starts at that link's start node, already behind it.
+            let joined = link_from.filter(|_| joins_links(input));
             let req = world.plan_request(
                 spec.task_id,
                 robot_id,
@@ -8388,17 +8423,26 @@ impl FleetCore {
                 target,
                 follows_curves(input),
             );
-            Some((req, input.position))
+            Some((req, input.position, joined))
         };
-        let Some((req, from)) = req else {
+        let Some((req, from, joined)) = req else {
             return (spec, None);
         };
 
-        let plan = match self.planner.plan(&req) {
+        let mut plan = match self.planner.plan(&req) {
             Ok(plan) => plan,
             Err(why) => return (spec, Some(why)),
         };
+        spec.starts_on_link = joined.is_some();
+        if let Some(behind) = joined {
+            plan.waypoints.insert(0, behind);
+        }
         self.take_route(robot_id, spec.task_id, plan.waypoints.clone(), from);
+        if spec.starts_on_link
+            && let Some(head) = self.route_heads.get_mut(&robot_id)
+        {
+            head.past_first = true;
+        }
         // The node-id chain is the fleet-side truth (per-hop gating, the
         // fanout); the coordinate chain rides along for adapters that can follow
         // waypoints (the stub sim) — ids alone are useless to a robot that has no
@@ -22291,6 +22335,59 @@ mod tests {
                 !route.contains(&"C".to_owned()),
                 "facing {theta}: {route:?}"
             );
+        }
+    }
+
+    /// A robot that joins links sets off along the link it stands on and is told
+    /// so: its route starts at that link's start node, behind it. Here the way
+    /// back to A along a link driven backwards is the cheaper, so it backs there
+    /// without turning. A robot that does not join links drives straight for its
+    /// first node, facing it, so it is never sent back along a link driven
+    /// backwards from mid-way: it goes on to B.
+    #[test]
+    fn a_robot_that_joins_links_is_routed_from_the_link_it_stands_on() {
+        use probe_world::LinkDrive;
+        let mut backing = link("BA", "B", "A");
+        backing.drive = Some(LinkDrive {
+            orientation: std::f64::consts::PI,
+            ..LinkDrive::default()
+        });
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
+            &[link("AB", "A", "B"), backing],
+        );
+        for (joins, route, starts_on_link) in
+            [(true, vec!["B", "A"], true), (false, vec!["B", "A"], false)]
+        {
+            let mut core = FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(graph.clone())),
+                Box::new(BasicTrafficManager::new()),
+            )
+            .with_world(graph.clone(), Vec::new());
+            let (mission, task) = nav_mission_to("A");
+            core.submit_mission(mission).unwrap();
+            let robot = Uuid::new_v4();
+            let mut on_link = announcing_drive(input(robot, 3.0, 0.0, true), false);
+            if let Some(drive) = on_link
+                .handover
+                .announce
+                .as_mut()
+                .and_then(|a| a.drive.as_mut())
+            {
+                drive.joins_links = joins;
+            }
+            let decision = core.begin_tick(&[on_link]);
+            let [dispatch] = decision.dispatches.as_slice() else {
+                panic!("joins {joins}: {decision:?}");
+            };
+            assert_eq!(dispatch.spec.route, route, "joins {joins}");
+            assert_eq!(
+                dispatch.spec.starts_on_link, starts_on_link,
+                "joins {joins}"
+            );
+            core.confirm_dispatch(task, robot);
+            core.finish_tick();
         }
     }
 

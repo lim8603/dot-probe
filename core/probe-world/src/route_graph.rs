@@ -138,10 +138,21 @@ struct Spot {
 pub enum Departure {
     /// It has reached this node: routes start from it.
     AtNode(String),
-    /// It stands on links, off any node: the far ends it can drive to along a
-    /// link it stands on without turning, each with the metres left to it. Empty
-    /// when none lets it go the way it faces, or it stands on no link.
-    OnLink(Vec<(String, f64)>),
+    /// It stands on links, off any node: the links it can drive on to their far
+    /// end without turning. Empty when none lets it go the way it faces, or it
+    /// stands on no link.
+    OnLink(Vec<LinkExit>),
+}
+
+/// A link a robot standing on it can leave by its far end ([`Departure::OnLink`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkExit {
+    /// The link's start node, behind the robot.
+    pub from: String,
+    /// The link's far end, where the robot leaves it.
+    pub to: String,
+    /// Metres along the link from where the robot stands to `to`.
+    pub left: f64,
 }
 
 /// Route graph with A* pathfinding.
@@ -569,35 +580,39 @@ impl RouteGraph {
         if (nearest.position.x - x).hypot(nearest.position.y - y) <= radius {
             return Some(Departure::AtNode(nearest.id.clone()));
         }
-        let mut ends: Vec<(String, f64)> = self
-            .links
-            .iter()
-            .filter(|link| link.enabled)
-            .filter(|link| {
-                follows_from_mid_link
-                    || (link.trajectory.is_none()
-                        && link.drive.is_none_or(|d| {
-                            d.orientation_type == OrientationType::Tangential
-                                && d.orientation.abs() <= heading_tolerance
-                        }))
-            })
-            .filter_map(|link| {
-                let spot = self
-                    .shapes
-                    .get(&(link.from.clone(), link.to.clone()))?
-                    .locate(x, y);
-                let drive = link.drive.unwrap_or_default();
-                let facing = match drive.orientation_type {
-                    OrientationType::Tangential => spot.heading + drive.orientation,
-                    OrientationType::Global => drive.orientation,
-                };
-                let off = theta - facing;
-                (spot.gap <= on_link && off.sin().atan2(off.cos()).abs() <= heading_tolerance)
-                    .then(|| (link.to.clone(), spot.left))
-            })
-            .collect();
-        ends.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        ends.dedup_by(|later, first| later.0 == first.0);
+        let mut ends: Vec<LinkExit> =
+            self.links
+                .iter()
+                .filter(|link| link.enabled)
+                .filter(|link| {
+                    follows_from_mid_link
+                        || (link.trajectory.is_none()
+                            && link.drive.is_none_or(|d| {
+                                d.orientation_type == OrientationType::Tangential
+                                    && d.orientation.abs() <= heading_tolerance
+                            }))
+                })
+                .filter_map(|link| {
+                    let spot = self
+                        .shapes
+                        .get(&(link.from.clone(), link.to.clone()))?
+                        .locate(x, y);
+                    let drive = link.drive.unwrap_or_default();
+                    let facing = match drive.orientation_type {
+                        OrientationType::Tangential => spot.heading + drive.orientation,
+                        OrientationType::Global => drive.orientation,
+                    };
+                    let off = theta - facing;
+                    (spot.gap <= on_link && off.sin().atan2(off.cos()).abs() <= heading_tolerance)
+                        .then(|| LinkExit {
+                            from: link.from.clone(),
+                            to: link.to.clone(),
+                            left: spot.left,
+                        })
+                })
+                .collect();
+        ends.sort_by(|a, b| a.to.cmp(&b.to).then(a.left.total_cmp(&b.left)));
+        ends.dedup_by(|later, first| later.to == first.to);
         Some(Departure::OnLink(ends))
     }
 
@@ -1118,7 +1133,7 @@ mod tests {
         let ends = |g: &RouteGraph, x: f64, theta: f64| match g
             .departure(x, 0.05, theta, 0.5, tol, true)
         {
-            Some(Departure::OnLink(ends)) => ends.into_iter().map(|(n, _)| n).collect::<Vec<_>>(),
+            Some(Departure::OnLink(ends)) => ends.into_iter().map(|e| e.to).collect::<Vec<_>>(),
             other => panic!("{other:?}"),
         };
 
@@ -1130,8 +1145,8 @@ mod tests {
         match one_way.departure(4.0, 0.05, 0.0, 0.5, tol, true) {
             Some(Departure::OnLink(ends)) => {
                 assert_eq!(ends.len(), 1);
-                assert_eq!(ends[0].0, "B");
-                assert!((ends[0].1 - 6.0).abs() < 1e-9, "{ends:?}");
+                assert_eq!((ends[0].from.as_str(), ends[0].to.as_str()), ("A", "B"));
+                assert!((ends[0].left - 6.0).abs() < 1e-9, "{ends:?}");
             }
             other => panic!("{other:?}"),
         }
@@ -1175,7 +1190,7 @@ mod tests {
                     1,
                     "a robot that only drives straight at a node, facing it: {ends:?}"
                 );
-                assert_eq!(ends[0].0, "B");
+                assert_eq!(ends[0].to, "B");
             }
             other => panic!("{other:?}"),
         }
@@ -1200,9 +1215,9 @@ mod tests {
         match graph.departure(x, y, half, 0.2, 2.0_f64.to_radians(), true) {
             Some(Departure::OnLink(ends)) => {
                 assert_eq!(ends.len(), 1, "{ends:?}");
-                assert_eq!(ends[0].0, "B");
+                assert_eq!(ends[0].to, "B");
                 let quarter = 10.0 * std::f64::consts::FRAC_PI_2;
-                assert!((ends[0].1 - quarter / 2.0).abs() < 0.05, "{ends:?}");
+                assert!((ends[0].left - quarter / 2.0).abs() < 0.05, "{ends:?}");
             }
             other => panic!("{other:?}"),
         }
