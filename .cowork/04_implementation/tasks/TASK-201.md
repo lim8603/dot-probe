@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#261)** — ADR-086 Accepted · 구현은 다음 세션(Master #261 「이번 세션은 ADR · 설계까지, 구현은 다음 세션」) |
+| 상태 | **In Progress (#334) — S1 Done**(`94d9c7af` — 마이그레이션 0107 이름 유일 · 겹침이면 이름을 대며 멈춤 · `Cell.payload_ids` · 슬롯 = 있는 운반물만 422 · 타입 포트 값 422 · 시험 `tests/payload_reference.rs`) · 다음 = S2(TASK-230 S2 와 같은 계약 변경 한 번 · ADR-099 D9) |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-008 · MS-007 |
 | Intent | INT-002 · INT-006 |
