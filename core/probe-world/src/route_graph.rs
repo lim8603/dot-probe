@@ -551,7 +551,9 @@ impl RouteGraph {
     ///
     /// At a node it has reached, as a robot judges its own arrival, it sets off
     /// from that node. Anywhere else it stands on links: it may go on to the far
-    /// end of an enabled link it stands on, at most `on_link` metres off it,
+    /// end of an enabled link it stands on, no farther off it than that far
+    /// node's arrival radius (`on_link` for a node without its own) — the robot
+    /// judges the join by the radius of the waypoint it drives to — and
     /// whose drive faces the way the robot does, within `heading_tolerance`
     /// radians. A link drawn the other way between the same nodes counts the
     /// same, so a robot goes back only along a link drawn for it and with the
@@ -603,7 +605,12 @@ impl RouteGraph {
                         OrientationType::Global => drive.orientation,
                     };
                     let off = theta - facing;
-                    (spot.gap <= on_link && off.sin().atan2(off.cos()).abs() <= heading_tolerance)
+                    let reach = self
+                        .nodes
+                        .get(&link.to)
+                        .and_then(|n| n.arrival_radius)
+                        .unwrap_or(on_link);
+                    (spot.gap <= reach && off.sin().atan2(off.cos()).abs() <= heading_tolerance)
                         .then(|| LinkExit {
                             from: link.from.clone(),
                             to: link.to.clone(),

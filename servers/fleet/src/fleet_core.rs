@@ -176,6 +176,8 @@ fn joins_links(input: &RobotInput) -> bool {
 #[derive(Debug, Clone)]
 struct KeepOut {
     safety: bool,
+    /// The zone's outline, for the part of a link a robot drives from mid-way.
+    area: probe_world::Polygon,
     nodes: HashSet<String>,
     /// Every link that lies in the zone somewhere along it, from inside or not.
     links: Vec<String>,
@@ -214,6 +216,7 @@ impl KeepOut {
                 }
                 Some(Self {
                     safety,
+                    area: zone.polygon.clone(),
                     nodes,
                     links,
                     entering,
@@ -221,6 +224,20 @@ impl KeepOut {
             })
             .collect()
     }
+}
+
+/// Where a robot standing mid-link is to go, for the zones the rest of the link
+/// may take it into ([`WorldContext::exits`]).
+#[derive(Debug, Clone, Copy)]
+enum Bound<'a> {
+    /// To this node: a restricted zone holding it lets the robot in.
+    To(&'a str),
+    /// To a node outside every zone routes keep out of: no restricted zone lets
+    /// it in.
+    Outside,
+    /// Anywhere, when the question is whether it can set off at all: a
+    /// restricted zone is no bar, as some move's work may lie in it.
+    Anywhere,
 }
 
 /// A port has the robot run a protocol the world carries no body for.
@@ -490,25 +507,35 @@ impl WorldContext {
     /// The nodes `input`'s robot can set off for from where it stands, each
     /// with the metres it drives to reach it: the node it has reached, else the
     /// far ends of the links it stands on that it can drive without turning
-    /// ([`RouteGraph::departure`]). A link counts as stood on within the
-    /// network's node arrival radius, as the robot itself judges it: one farther
-    /// off would have to cross open ground to reach it. Empty where it can set
-    /// off for none: turning mid-link is not done, so such a robot waits for a
+    /// ([`RouteGraph::departure`]). A link counts as stood on within its far
+    /// node's arrival radius, as the robot itself judges it: one farther off
+    /// would have to cross open ground to reach it. Empty where it can set off
+    /// for none: turning mid-link is not done, so such a robot waits for a
     /// person.
     ///
     /// A robot that does not join links ([`joins_links`]) drives the first leg
     /// of its route straight at the first node, facing it, so only a straight
     /// link driven facing forward is one it can leave mid-way.
+    ///
+    /// For a move to a node outside every zone routes keep out of, such as a
+    /// wait node or a service point ([`Bound::Outside`]).
     fn starts(&self, input: &RobotInput) -> Vec<(String, f64)> {
-        self.exits(input)
+        self.exits(input, Bound::Outside)
             .into_iter()
             .map(|(node, lead, _)| (node, lead))
             .collect()
     }
 
-    /// [`Self::starts`], each with the start node of the link the robot leaves
-    /// by it; `None` for the node it has reached.
-    fn exits(&self, input: &RobotInput) -> Vec<(String, f64, Option<String>)> {
+    /// Whether `input`'s robot can set off for some node at all: a restricted
+    /// zone ahead is no bar, since a move whose work lies in it may go in.
+    fn can_set_off(&self, input: &RobotInput) -> bool {
+        !self.exits(input, Bound::Anywhere).is_empty()
+    }
+
+    /// [`Self::starts`] for a move `bound` where it says, each with the start
+    /// node of the link the robot leaves by it; `None` for the node it has
+    /// reached.
+    fn exits(&self, input: &RobotInput, bound: Bound<'_>) -> Vec<(String, f64, Option<String>)> {
         let (x, y) = input.position;
         match self.graph.departure(
             x,
@@ -521,10 +548,56 @@ impl WorldContext {
             Some(Departure::AtNode(node)) => vec![(node, 0.0, None)],
             Some(Departure::OnLink(exits)) => exits
                 .into_iter()
+                .filter(|exit| self.may_drive_on(input, &exit.from, &exit.to, bound))
                 .map(|exit| (exit.to, exit.left, Some(exit.from)))
                 .collect(),
             None => Vec::new(),
         }
+    }
+
+    /// Whether `input`'s robot, standing on the link `from` → `to`, may drive
+    /// on to `to`: that stretch is the first of its route, so it obeys what a
+    /// route on the link would. Not a curve a robot that does not follow curves
+    /// is given ([`Self::closed_for`]), and into no zone a route keeps out of:
+    /// a safety zone, or a restricted one `bound` does not let it into. A zone
+    /// the robot stands in it may drive out of, and one behind it on the link is
+    /// not in its way: only the stretch ahead counts.
+    fn may_drive_on(&self, input: &RobotInput, from: &str, to: &str, bound: Bound<'_>) -> bool {
+        let Some(link) = self
+            .graph
+            .links()
+            .iter()
+            .find(|l| l.from == from && l.to == to)
+        else {
+            return false;
+        };
+        if link.trajectory.is_some() && !follows_curves(input) {
+            return false;
+        }
+        let (x, y) = input.position;
+        // A robot that joins links follows the rest of the link; one that does
+        // not drives straight at the node.
+        let ahead = if joins_links(input) {
+            match self.graph.shape(from, to) {
+                Some(shape) => shape.ahead_of(x, y),
+                None => return false,
+            }
+        } else {
+            match self.graph.get_node(to) {
+                Some(node) => vec![[x, y], [node.position.x, node.position.y]],
+                None => return false,
+            }
+        };
+        self.keep_outs.iter().all(|keep| {
+            let admitted = keep.area.contains_point(x, y)
+                || (!keep.safety
+                    && match bound {
+                        Bound::To(goal) => keep.nodes.contains(goal),
+                        Bound::Outside => false,
+                        Bound::Anywhere => true,
+                    });
+            admitted || keep.area.entry_along_path(&ahead).is_none()
+        })
     }
 
     /// Of [`Self::exits`], the node a route to `destination`, a node or a port,
@@ -536,7 +609,7 @@ impl WorldContext {
         destination: &str,
     ) -> Option<(String, Option<String>)> {
         let goal = self.ports.node_of(destination);
-        self.exits(input)
+        self.exits(input, Bound::To(goal))
             .into_iter()
             .filter_map(|(node, lead, from)| {
                 let cost = if node == goal {
@@ -5555,7 +5628,7 @@ impl FleetCore {
                     && !self.off_graph.contains(&input.robot_id)
                     && !self.routes.contains_key(&input.robot_id);
                 let nearest = self.world.as_ref().filter(|_| judged).and_then(|world| {
-                    world.starts(input).is_empty().then(|| {
+                    (!world.can_set_off(input)).then(|| {
                         let (x, y) = input.position;
                         world
                             .graph
@@ -22469,6 +22542,132 @@ mod tests {
             );
             core.confirm_dispatch(task, robot);
             core.finish_tick();
+        }
+    }
+
+    /// `robot` as it says whether it joins links and follows curves.
+    fn with_drive_said(robot: RobotInput, joins: bool, follows_curves: bool) -> RobotInput {
+        let mut robot = announcing_drive(robot, follows_curves);
+        if let Some(drive) = robot
+            .handover
+            .announce
+            .as_mut()
+            .and_then(|a| a.drive.as_mut())
+        {
+            drive.joins_links = joins;
+        }
+        robot
+    }
+
+    /// Whether a robot at `at`, facing along A → B, is sent to B past `zone`.
+    fn sent_to_b_past(zone: &Zone, at: (f64, f64), joins: bool) -> bool {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
+            &[link("AB", "A", "B")],
+        );
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![zone.clone()]);
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = with_drive_said(input(Uuid::new_v4(), at.0, at.1, true), joins, false);
+        !core.begin_tick(&[robot]).dispatches.is_empty()
+    }
+
+    /// The rest of the link a robot sets off along is part of its route: a
+    /// safety zone ahead on it keeps the robot back as it keeps a route off the
+    /// link, whether the robot joins links or drives straight for the node. A
+    /// zone already behind it, or one it stands in and drives out of, does not.
+    #[test]
+    fn the_rest_of_the_link_a_robot_sets_off_along_keeps_out_of_a_safety_zone() {
+        let safety = |x0: f64, x1: f64| Zone {
+            polygon: Polygon::new(vec![[x0, -1.0], [x1, -1.0], [x1, 1.0], [x0, 1.0]]),
+            tags: vec![ZoneTaxonomy::Safety],
+            ..square_zone("S", 0.0, 0.0)
+        };
+        for joins in [false, true] {
+            assert!(
+                !sent_to_b_past(&safety(6.0, 7.0), (4.0, 0.0), joins),
+                "ahead, joins {joins}"
+            );
+            assert!(
+                sent_to_b_past(&safety(1.0, 2.0), (4.0, 0.0), joins),
+                "behind, joins {joins}"
+            );
+            assert!(
+                sent_to_b_past(&safety(3.0, 5.0), (4.0, 0.0), joins),
+                "standing in it, joins {joins}"
+            );
+        }
+    }
+
+    /// A restricted zone ahead on the link keeps a robot back unless the move's
+    /// work lies inside it, as for a route.
+    #[test]
+    fn the_rest_of_the_link_enters_a_restricted_zone_only_for_work_inside() {
+        let restricted = |x1: f64| Zone {
+            polygon: Polygon::new(vec![[6.0, -1.0], [x1, -1.0], [x1, 1.0], [6.0, 1.0]]),
+            tags: vec![ZoneTaxonomy::Restricted],
+            ..square_zone("R", 0.0, 0.0)
+        };
+        for joins in [false, true] {
+            assert!(
+                !sent_to_b_past(&restricted(7.0), (4.0, 0.0), joins),
+                "passing through, joins {joins}"
+            );
+            assert!(
+                sent_to_b_past(&restricted(11.0), (4.0, 0.0), joins),
+                "B inside, joins {joins}"
+            );
+        }
+    }
+
+    /// A robot that does not follow curves is not sent on along the curve it
+    /// stands on, as a route is planned around a curved link for it; one that
+    /// follows curves is.
+    #[test]
+    fn a_robot_that_follows_no_curves_is_not_sent_on_along_a_curve() {
+        for follows_curves in [false, true] {
+            let mut core = core_with_a_bowed_link(Vec::new());
+            let (mission, _) = nav_mission_to("B");
+            core.submit_mission(mission).unwrap();
+            let robot = with_drive_said(
+                input(Uuid::new_v4(), 10.0, -6.0, true),
+                true,
+                follows_curves,
+            );
+            let decision = core.begin_tick(&[robot]);
+            let along_the_curve = decision
+                .dispatches
+                .iter()
+                .any(|d| d.spec.route == ["A", "B"] && d.spec.starts_on_link);
+            assert_eq!(along_the_curve, follows_curves, "{decision:?}");
+        }
+    }
+
+    /// A link counts as stood on within the arrival radius of its far node, the
+    /// one the robot's first waypoint ends at and judges the join by; the
+    /// network's radius stands in for a node without its own.
+    #[test]
+    fn a_link_is_stood_on_within_its_far_nodes_arrival_radius() {
+        for (radius, aside, on) in [(0.05, 0.1, false), (0.4, 0.3, true), (0.4, 0.1, true)] {
+            let mut b = node("B", 10.0, 0.0);
+            b.arrival_radius = Some(radius);
+            let graph = RouteGraph::from_nodes_and_links(
+                vec![node("A", 0.0, 0.0), b],
+                &[link("AB", "A", "B")],
+            )
+            .with_node_arrival_radius(Some(0.2));
+            let world = WorldContext::new(graph, Vec::new());
+            let robot = with_drive_said(input(Uuid::new_v4(), 5.0, aside, true), true, false);
+            assert_eq!(
+                !world.starts(&robot).is_empty(),
+                on,
+                "radius {radius}, {aside} m aside"
+            );
         }
     }
 
