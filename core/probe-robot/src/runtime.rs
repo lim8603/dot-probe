@@ -3,12 +3,13 @@ use uuid::Uuid;
 
 use crate::admission;
 use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, StopMode, WARNING_FIELDS, codes};
+use crate::drive::{VirtualDrive, WheelDrive};
 use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
 use crate::field_set::{FieldSetConfig, FieldSetSelector, WorkStage, cap_ground_speed};
 use crate::kinematics;
 use crate::motion::VelocityShaper;
-use crate::motor::{MotorController, SteeringServo};
+use crate::motor::{MotorController, SteeringReadiness};
 use crate::odometry::OdometryEngine;
 use crate::path_follower::{LegDeviation, LegTuning, PathFault, PathFollower};
 use crate::pause::SafetyPause;
@@ -121,12 +122,7 @@ impl RobotRuntimeConfig {
     /// corners are rounded off to it.
     #[must_use]
     pub fn corner_radius(&self) -> Option<f64> {
-        kinematics::corner_radius(
-            self.kinematics,
-            self.wheelbase,
-            self.max_steer_angle,
-            self.eccentric_offset,
-        )
+        kinematics::corner_radius(self.kinematics, self.wheelbase, self.max_steer_angle)
     }
 
     /// Sets the model's alarm table.
@@ -262,13 +258,14 @@ pub struct RobotRuntime {
     pub(crate) path_follower: PathFollower,
     pub(crate) motor: MotorController,
     pub(crate) shaper: VelocityShaper,
-    pub(crate) steering_servo: Option<SteeringServo>,
+    /// The wheel drives; the odometry moves by their feedback.
+    pub(crate) drive: Box<dyn WheelDrive>,
+    pub(crate) steering_readiness: SteeringReadiness,
     pub(crate) safety: SafetyMonitor,
     pub(crate) battery: f64,
     pub(crate) current_velocity: VelocityCommand,
     /// What the odometry moved the robot at over the last tick, in its own frame:
-    /// the wheels' speeds after the steering servo and saturation, zero on a tick
-    /// that moved no wheel.
+    /// what the wheel drives' feedback read, zero on a tick that moved no wheel.
     measured_velocity: RobotVelocity,
     pub(crate) current_task_id: Option<Uuid>,
     /// The task whose path the follower holds: kept once the path is driven, so
@@ -346,11 +343,7 @@ impl RobotRuntime {
         path_follower.set_pivots(config.corner_radius().is_none());
         let shaper = VelocityShaper::new(DriveMethod::Straight);
 
-        let steering_servo = (config.kinematics == KinematicsModel::SingleSteer).then(|| {
-            let mut servo = SteeringServo::new();
-            servo.max_angle = config.max_steer_angle;
-            servo
-        });
+        let drive = Box::new(VirtualDrive::new(config.kinematics, config.max_steer_angle));
 
         Self {
             robot_id: config.robot_id,
@@ -362,7 +355,8 @@ impl RobotRuntime {
             path_follower,
             motor,
             shaper,
-            steering_servo,
+            drive,
+            steering_readiness: SteeringReadiness::default(),
             safety: SafetyMonitor::new(),
             battery: 1.0,
             current_velocity: VelocityCommand::ZERO,
@@ -664,11 +658,17 @@ impl RobotRuntime {
     }
 
     /// How fast the robot moved over the last tick as its odometry measured it, in
-    /// its own frame: not the velocity commanded, which a stop, the steering servo
-    /// or saturation may not have let the wheels reach.
+    /// its own frame: not the velocity commanded, which a stop, the steering servo,
+    /// saturation or the drives themselves may not have let the wheels reach.
     #[must_use]
     pub const fn measured_velocity(&self) -> RobotVelocity {
         self.measured_velocity
+    }
+
+    /// Replaces the wheel drives the runtime commands and reads back; a new
+    /// runtime drives a [`VirtualDrive`].
+    pub fn set_drive(&mut self, drive: Box<dyn WheelDrive>) {
+        self.drive = drive;
     }
 
     #[must_use]
@@ -1176,31 +1176,32 @@ impl RobotRuntime {
         true
     }
 
-    /// Runs this tick's velocity through the drive: inverse kinematics, the steering
-    /// servo, saturation and exact odometry, then drains the battery for it.
+    /// Runs this tick's velocity through the drive: inverse kinematics, the
+    /// steering readiness, saturation, then the wheel drives; moves the odometry by
+    /// what the drives' feedback reads, and drains the battery for it.
     fn move_wheels(&mut self, delta_ms: u64, dt: f64) {
-        // Inverse kinematics → steering servo → saturation → exact odometry
-        let mut wheel_vel = self.motor.compute(&self.current_velocity);
+        let mut target = self.motor.compute(&self.current_velocity);
 
-        // Apply steering servo PID + readiness deceleration (SingleSteer only).
-        // Readiness is evaluated BEFORE servo.update(): this uses the previous
-        // tick's servo position, matching real hardware feedback latency (1-tick).
-        if let Some(servo) = &mut self.steering_servo
+        // A wheel still steering toward its angle slows the drive. It is measured
+        // on the angle the feedback last read, a tick old, as on real drives.
+        if let WheelVelocities::SingleSteer {
+            steering_angle,
+            ref mut drive_speed,
+        } = target
             && let WheelVelocities::SingleSteer {
-                steering_angle,
-                ref mut drive_speed,
-            } = wheel_vel
+                steering_angle: reached,
+                ..
+            } = self.drive.feedback()
         {
-            let readiness = servo.readiness_factor(steering_angle);
-            servo.update(steering_angle, dt);
-            *drive_speed *= readiness;
+            *drive_speed *= self.steering_readiness.factor(steering_angle - reached);
         }
 
-        let wheel_vel = self
+        let target = self
             .odometry
-            .compensate_saturation(&wheel_vel, self.motor.max_linear);
-        self.odometry.update_from_wheels(&wheel_vel, delta_ms);
-        self.measured_velocity = self.odometry.velocity_of(&wheel_vel);
+            .compensate_saturation(&target, self.motor.max_linear);
+        let feedback = self.drive.drive(&target, dt);
+        self.odometry.update_from_wheels(&feedback, delta_ms);
+        self.measured_velocity = self.odometry.velocity_of(&feedback);
 
         // Battery drain: base idle drain plus load-proportional drain.
         // Lossless cast: `delta_ms` is a per-tick budget (realistically <= 10^4 ms).
@@ -3474,5 +3475,59 @@ mod tests {
         let a = run();
         let b = run();
         assert_eq!(a, b, "same input must produce identical trajectories");
+    }
+
+    /// A single-steer robot whose wheel is still steering moves along the angle the
+    /// wheel has reached, not the one asked for: one tick into a 20° turn from
+    /// straight, it turns at the servo's few degrees.
+    #[test]
+    fn a_robot_whose_wheel_is_still_steering_moves_along_the_angle_it_reached() {
+        use crate::kinematics::{ForwardKinematics, SingleSteerFK};
+
+        let mut rt =
+            RobotRuntime::new(make_config().with_kinematics(KinematicsModel::SingleSteer, 1.0));
+        rt.initialize().unwrap();
+        rt.current_velocity = VelocityCommand::new(1.0, 20.0_f64.to_radians().tan());
+        rt.move_wheels(20, 0.02);
+
+        let WheelVelocities::SingleSteer {
+            steering_angle: reached,
+            drive_speed,
+        } = rt.drive.feedback()
+        else {
+            panic!("single steer");
+        };
+        assert!(reached > 0.0 && reached < 3.0_f64.to_radians(), "{reached}");
+        let moved = SingleSteerFK::ideal(1.0).forward(&WheelVelocities::SingleSteer {
+            steering_angle: reached,
+            drive_speed,
+        });
+        assert!(
+            (rt.measured_velocity.omega - moved.omega).abs() < 1e-12,
+            "{:?} vs {moved:?}",
+            rt.measured_velocity
+        );
+        assert!(
+            (rt.theta() - moved.omega * 0.02).abs() < 1e-12,
+            "{}",
+            rt.theta()
+        );
+    }
+
+    /// The odometry moves by what the drives deliver: a drive that delivers half
+    /// its target speed moves the robot half as far as it was asked.
+    #[test]
+    fn the_odometry_moves_by_what_the_drives_deliver() {
+        let mut rt = make_runtime();
+        rt.set_drive(Box::new(crate::drive::LaggingDrive::new(
+            KinematicsModel::Differential,
+            0.0,
+            0.0,
+            0.5,
+        )));
+        rt.current_velocity = VelocityCommand::new(1.0, 0.0);
+        rt.move_wheels(1000, 1.0);
+        assert!((rt.x() - 0.5).abs() < 1e-12, "{}", rt.x());
+        assert!((rt.measured_velocity.vx - 0.5).abs() < 1e-12);
     }
 }

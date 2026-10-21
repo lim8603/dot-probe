@@ -38,24 +38,18 @@ pub trait ForwardKinematics: std::fmt::Debug {
 
 /// The tightest radius a robot of `model` turns at about its reference point when
 /// it cannot turn on the spot: a single-steer one whose wheel steers short of
-/// across, to `max_steer` (rad), its wheel `offset` (m) beside its steering axis;
-/// `None` for any other.
+/// across, to `max_steer` (rad); `None` for any other.
 ///
-/// From the bicycle model, `R = (L·cos δ + e·cos 2δ) / sin δ` at the steering
-/// limit `δ`.
+/// From the bicycle model, `R = L / tan δ` at the steering limit `δ`. The wheel's
+/// eccentric offset does not enter: it lies along the wheel's axle, so the line
+/// through the contact point square to the wheel is the one through the steering
+/// axis, and the turning centre stays where the steering axis puts it.
 #[must_use]
-pub fn corner_radius(
-    model: KinematicsModel,
-    wheelbase: f64,
-    max_steer: f64,
-    offset: f64,
-) -> Option<f64> {
+pub fn corner_radius(model: KinematicsModel, wheelbase: f64, max_steer: f64) -> Option<f64> {
     if model != KinematicsModel::SingleSteer || max_steer >= std::f64::consts::FRAC_PI_2 - 1e-9 {
         return None;
     }
-    let limit = max_steer.max(1e-3);
-    let (sin, cos) = limit.sin_cos();
-    Some(wheelbase.mul_add(cos, offset * (2.0 * limit).cos()) / sin)
+    Some(wheelbase / max_steer.max(1e-3).tan())
 }
 
 /// Create the appropriate FK implementation for a kinematics model.
@@ -198,9 +192,9 @@ impl ForwardKinematics for DifferentialFK {
 /// Forward kinematics for single-steer (bicycle model) drive with
 /// eccentric offset compensation.
 ///
-/// ## Eccentric offset
+/// ## Geometry
 /// ```text
-///        steering axis
+///        steering axis (L, 0)
 ///             |
 ///    offset → ●───● contact point
 ///             |
@@ -208,22 +202,31 @@ impl ForwardKinematics for DifferentialFK {
 ///             |
 ///             | wheelbase (L)
 ///             |
-///   ────────────────────── rear axle
+///   ────────────────────── rear axle: the reference point (0, 0)
 /// ```
 ///
-/// In real vehicles, the steering pivot and the tire contact point are
-/// not co-located. The `eccentric_offset` (meters) is the lateral
-/// distance between them. This shifts the effective turning radius
-/// and must be compensated in both FK and IK.
+/// On a real drive unit the tire contact point sits beside the steering axis,
+/// `e` along the wheel's own axle, and swings round the axis with the wheel.
+/// Steered by `δ`, the contact point is at `P = (L + e·sin δ, −e·cos δ)` in the
+/// robot frame (x forward, y left). The wheel rolls without slip, so the
+/// body's velocity at `P`, `(vx + ω·e·cos δ, ω·(L + e·sin δ))`, is the drive
+/// speed `s` along the wheel's heading:
+///
+/// - `s·sin δ = ω·(L + e·sin δ)`
+/// - `s·cos δ = vx + ω·e·cos δ`
+///
+/// The IK in [`MotorController`](crate::motor::MotorController) solves the same
+/// two equations the other way. The offset changes the drive speed for a turn,
+/// not the turning centre ([`corner_radius`]).
 ///
 /// When `eccentric_offset == 0`, this reduces to the standard bicycle model.
 #[derive(Debug)]
 pub struct SingleSteerFK {
     /// Distance between front and rear axles (meters).
     pub wheelbase: f64,
-    /// Lateral distance between steering axis and tire contact point (meters).
-    /// Positive = contact point is to the right of the steering axis.
-    /// Set to 0.0 for ideal bicycle model.
+    /// Distance from the steering axis to the tire contact point along the
+    /// wheel's axle (meters). Positive = contact point to the right of the
+    /// steering axis with the wheel straight. 0.0 for the ideal bicycle model.
     pub eccentric_offset: f64,
     /// Maximum steering angle (radians). Default: 45° ≈ 0.785 rad.
     /// FK ignores this field: the IK in `MotorController` clamps with the
@@ -260,33 +263,19 @@ impl ForwardKinematics for SingleSteerFK {
             drive_speed,
         } = *wheels
         {
-            // With eccentric offset e, the effective turning geometry changes.
-            // The contact point traces a circle at distance e from the steering axis.
-            //
-            // Effective front-wheel velocity decomposition:
-            //   vx_wheel = drive_speed · cos(δ)
-            //   vy_wheel = drive_speed · sin(δ)
-            //
-            // The eccentric offset shifts the effective lateral velocity:
-            //   vy_effective = drive_speed · sin(δ) + ω · e
-            //
-            // From the bicycle constraint (rear axle is fixed):
-            //   ω = drive_speed · sin(δ) / (L + e · cos(δ))
-            //   vx = drive_speed · cos(δ) - ω · e · sin(δ)
-
-            let sin_d = steering_angle.sin();
-            let cos_d = steering_angle.cos();
+            let (sin_d, cos_d) = steering_angle.sin_cos();
             let e = self.eccentric_offset;
 
-            let denominator = self.wheelbase + e * cos_d;
+            // The contact point's distance ahead of the rear axle.
+            let reach = e.mul_add(sin_d, self.wheelbase);
 
-            let omega = if denominator.abs() > LENGTH_EPSILON {
-                drive_speed * sin_d / denominator
+            let omega = if reach.abs() > LENGTH_EPSILON {
+                drive_speed * sin_d / reach
             } else {
                 0.0
             };
 
-            let vx = drive_speed * cos_d - omega * e * sin_d;
+            let vx = cos_d * omega.mul_add(-e, drive_speed);
 
             RobotVelocity::new(vx, 0.0, omega)
         } else {

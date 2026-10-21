@@ -18,6 +18,24 @@ pub struct SteeringReadiness {
     pub slow_deg: f64,
 }
 
+impl SteeringReadiness {
+    /// The share of the drive speed a wheel `error` (rad) short of its target
+    /// angle may drive at.
+    #[must_use]
+    pub fn factor(&self, error: f64) -> f64 {
+        let error_deg = error.abs().to_degrees();
+        if error_deg > self.stop_deg {
+            0.0
+        } else if error_deg > self.creep_deg {
+            0.3
+        } else if error_deg > self.slow_deg {
+            0.6
+        } else {
+            1.0
+        }
+    }
+}
+
 impl Default for SteeringReadiness {
     fn default() -> Self {
         Self {
@@ -120,17 +138,7 @@ impl SteeringServo {
     pub fn readiness_factor(&self, target_angle: f64) -> f64 {
         // Clamp target to mechanical limits — match update() behavior.
         let safe_target = target_angle.clamp(-self.max_angle, self.max_angle);
-        let error_deg = (safe_target - self.current_angle).abs().to_degrees();
-        let r = &self.readiness;
-        if error_deg > r.stop_deg {
-            0.0
-        } else if error_deg > r.creep_deg {
-            0.3
-        } else if error_deg > r.slow_deg {
-            0.6
-        } else {
-            1.0
-        }
+        self.readiness.factor(safe_target - self.current_angle)
     }
 
     /// Smooth (linearly interpolated) steering readiness factor.
@@ -287,31 +295,27 @@ impl MotorController {
 
     /// Single-steer (bicycle model) with eccentric offset compensation.
     ///
-    /// With offset `e`, the IK inverts:
-    ///   `ω = v · sin(δ) / (L + e · cos(δ))`
-    /// to find `δ` given `(v, ω)`.
+    /// Solves the rolling equations of [`SingleSteerFK`](crate::kinematics::SingleSteerFK)
+    /// for the wheel. With `u = s − ω·e` they read `u·sin δ = ω·L` and
+    /// `u·cos δ = vx`, so `δ = atan(ω·L / vx)`, `u = vx / cos δ` and
+    /// `s = u + ω·e`. Driving backwards keeps the wheel within ±90° and turns
+    /// its speed negative.
     ///
-    /// For `e == 0`, simplifies to `δ = atan(ω·L/v)`.
-    //
-    // RATIONALE: bicycle-model + eccentric-offset IK uses the conventional
-    //            single-letter symbols from the closed-form derivation
-    //            (`v`, `e`, `a`, `b`, `c` in the `A·sin + B·cos = C` form).
-    //            Renaming to descriptive identifiers would obscure the
-    //            algebra documented in the comments above.
-    #[allow(clippy::many_single_char_names)]
+    /// Past the model's steering limit the wheel stops at it and keeps the
+    /// linear speed: the robot turns no tighter than it can.
     fn compute_single_steer(&self, cmd: &VelocityCommand) -> WheelVelocities {
-        let v = cmd.linear;
+        let vx = cmd.linear;
         let omega = cmd.angular;
-        let e = self.eccentric_offset;
+        let offset = self.eccentric_offset;
         let limit = self.max_steer_angle.max(0.0);
 
         // A turn on the spot: the wheel across the robot, about the fixed axle's
         // centre, where it steers that far; nothing where it does not.
-        if v.abs() <= 1e-9 {
+        if vx.abs() <= 1e-9 {
             if omega.abs() > 1e-9 && limit >= std::f64::consts::FRAC_PI_2 - 1e-9 {
                 return WheelVelocities::SingleSteer {
                     steering_angle: std::f64::consts::FRAC_PI_2.copysign(omega),
-                    drive_speed: omega.abs() * self.wheelbase,
+                    drive_speed: omega.abs().mul_add(self.wheelbase, omega * offset),
                 };
             }
             return WheelVelocities::SingleSteer {
@@ -320,49 +324,16 @@ impl MotorController {
             };
         }
 
-        let steering_angle = if e.abs() < 1e-9 {
-            // Ideal bicycle: δ = atan(ω·L/v)
-            (omega * self.wheelbase / v).atan()
-        } else {
-            // With eccentric offset: solve ω = v·sin(δ)/(L + e·cos(δ))
-            // Rearrange: ω·L + ω·e·cos(δ) = v·sin(δ)
-            //            v·sin(δ) - ω·e·cos(δ) = ω·L
-            // This is A·sin(δ) + B·cos(δ) = C form:
-            //   A = v,  B = -ω·e,  C = ω·L
-            // Solution: δ = atan2(C, √(A²+B²-C²)) + atan2(B, A)
-            //   (when A²+B²≥C²)
-            let a = v;
-            let b = -omega * e;
-            let c = omega * self.wheelbase;
-            let r_sq = a * a + b * b;
-            let disc = r_sq - c * c;
-            if disc >= 0.0 {
-                let phi = b.atan2(a);
-                let psi = c.atan2(disc.sqrt());
-                psi - phi
-            } else {
-                // No exact solution — clamp to max steering
-                omega.signum() * limit
-            }
-        }
-        // Past the model's limit the wheel stops at it, and the robot turns no
-        // tighter than it can.
-        .clamp(-limit, limit);
-
-        // With eccentric offset, the drive speed accounts for the
-        // additional path length: v_drive = vx / cos(δ) approximately,
-        // but for the actual wheel, we use the geometric relationship.
-        // cos(δ) ≈ 0 means δ ≈ ±90°, where the wheel turns the robot on the spot
-        // and drives it nowhere: handled above. Fallback to 0 as a safe default.
-        let drive_speed = if steering_angle.cos().abs() > 1e-9 {
-            v / steering_angle.cos() + omega * e * steering_angle.sin() / steering_angle.cos()
-        } else {
-            0.0
-        };
+        let steering_angle = (omega * self.wheelbase / vx).atan().clamp(-limit, limit);
+        let (sin_d, cos_d) = steering_angle.sin_cos();
+        // `u` along the wheel's heading; the turn it gives, which is the asked one
+        // unless the wheel stopped at its limit.
+        let along = vx / cos_d;
+        let turn = along * sin_d / self.wheelbase;
 
         WheelVelocities::SingleSteer {
             steering_angle,
-            drive_speed,
+            drive_speed: turn.mul_add(offset, along),
         }
     }
 
@@ -832,33 +803,80 @@ mod tests {
 
     // ── Eccentric offset IK roundtrip tests ─────────────
 
+    /// With an eccentric offset the wheel the IK gives rolls without slip, and the
+    /// FK reads the asked motion back from it, driving forwards or backwards,
+    /// turning either way, the contact point on either side of the steering axis.
+    ///
+    /// The rolling check does not go through the FK: it takes the body's velocity
+    /// at the contact point straight from the geometry, so an IK and an FK that
+    /// agreed on the same wrong geometry would still fail it.
     #[test]
-    fn eccentric_offset_ik_roundtrip() {
-        // Verify IK → FK roundtrip for single-steer with eccentric offset.
+    fn an_eccentric_wheel_rolls_without_slip_and_reads_back_the_asked_motion() {
         use crate::kinematics::{ForwardKinematics, SingleSteerFK};
 
-        let e = 0.1; // 10cm eccentric offset
-        let wheelbase = 1.2;
-        let mut motor = MotorController::new(KinematicsModel::SingleSteer, wheelbase);
-        motor.eccentric_offset = e;
-        let fk = SingleSteerFK::with_offset(wheelbase, e);
+        let wheelbase = 1.0;
+        for offset in [0.0, 0.1, -0.1, 0.25] {
+            let mut motor = MotorController::new(KinematicsModel::SingleSteer, wheelbase);
+            motor.eccentric_offset = offset;
+            let fk = SingleSteerFK::with_offset(wheelbase, offset);
+            for (vx, omega) in [
+                (1.0, 0.5),
+                (1.0, -0.5),
+                (-1.0, 0.5),
+                (-1.0, -0.5),
+                (0.5, 0.2),
+                (0.3, 0.0),
+            ] {
+                let wheels = motor.compute(&VelocityCommand::new(vx, omega));
+                let WheelVelocities::SingleSteer {
+                    steering_angle,
+                    drive_speed,
+                } = wheels
+                else {
+                    panic!("single steer");
+                };
+                assert!(
+                    steering_angle.abs() <= FRAC_PI_4 + 1e-12,
+                    "{steering_angle}"
+                );
 
-        // Test case: v=1.0 m/s, omega=0.3 rad/s
-        let cmd = VelocityCommand::new(1.0, 0.3);
-        let wheels = motor.compute(&cmd);
+                let (sin_d, cos_d) = steering_angle.sin_cos();
+                let contact = (offset.mul_add(sin_d, wheelbase), -offset * cos_d);
+                let at_contact = (vx - omega * contact.1, omega * contact.0);
+                let case = format!("e={offset} cmd=({vx}, {omega}) wheels={wheels:?}");
+                assert!(
+                    (at_contact.0 - drive_speed * cos_d).abs() < 1e-12
+                        && (at_contact.1 - drive_speed * sin_d).abs() < 1e-12,
+                    "the wheel slips: {case} contact velocity {at_contact:?}"
+                );
 
-        // FK should recover approximately the same velocity.
-        let recovered = fk.forward(&wheels);
-        assert!(
-            (recovered.vx - 1.0).abs() < 0.05,
-            "vx roundtrip: expected ~1.0, got {}",
-            recovered.vx,
-        );
-        assert!(
-            (recovered.omega - 0.3).abs() < 0.05,
-            "omega roundtrip: expected ~0.3, got {}",
-            recovered.omega,
-        );
+                let back = fk.forward(&wheels);
+                assert!((back.vx - vx).abs() < 1e-12, "{case} -> {back:?}");
+                assert!((back.omega - omega).abs() < 1e-12, "{case} -> {back:?}");
+            }
+        }
+    }
+
+    /// A wheel with an eccentric offset that steers across turns the robot on the
+    /// spot at the asked rate either way.
+    #[test]
+    fn an_eccentric_wheel_across_turns_on_the_spot_at_the_asked_rate() {
+        use crate::kinematics::{ForwardKinematics, SingleSteerFK};
+
+        for offset in [0.1, -0.1] {
+            let mut motor = MotorController::new(KinematicsModel::SingleSteer, 1.0);
+            motor.eccentric_offset = offset;
+            motor.max_steer_angle = FRAC_PI_2;
+            let fk = SingleSteerFK::with_offset(1.0, offset);
+            for omega in [0.5, -0.5] {
+                let turned = fk.forward(&motor.compute(&VelocityCommand::new(0.0, omega)));
+                assert!(turned.vx.abs() < 1e-12, "e={offset} {turned:?}");
+                assert!(
+                    (turned.omega - omega).abs() < 1e-12,
+                    "e={offset} {turned:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -928,27 +946,30 @@ mod tests {
         assert!((back.omega + 0.5).abs() < 1e-9, "{back:?}");
     }
 
+    /// A turn tighter than an eccentric wheel steers to stops at the limit and keeps
+    /// the linear speed, turning at the corner radius.
     #[test]
-    fn eccentric_offset_ik_disc_negative_fallback() {
-        // Extreme omega/v ratio — discriminant may go negative.
-        let e = 0.2;
+    fn a_tight_turn_with_an_eccentric_wheel_stops_at_the_limit_and_keeps_the_speed() {
+        use crate::kinematics::{ForwardKinematics, SingleSteerFK};
+
         let wheelbase = 0.8;
         let mut motor = MotorController::new(KinematicsModel::SingleSteer, wheelbase);
-        motor.eccentric_offset = e;
-
-        // Very tight turn: large omega, small v → may exceed geometric limit.
-        let cmd = VelocityCommand::new(0.3, 5.0);
-        let wheels = motor.compute(&cmd);
-        match wheels {
-            WheelVelocities::SingleSteer { steering_angle, .. } => {
-                // Should clamp to max_steer_angle, not produce NaN.
-                assert!(!steering_angle.is_nan(), "steering_angle must not be NaN");
-                assert!(
-                    steering_angle.abs() <= std::f64::consts::FRAC_PI_2 + 1e-6,
-                    "steering_angle should be clamped, got {steering_angle}",
-                );
-            }
-            _ => panic!("expected SingleSteer variant"),
-        }
+        motor.eccentric_offset = 0.2;
+        motor.max_steer_angle = 0.35;
+        motor.max_angular = 10.0;
+        let wheels = motor.compute(&VelocityCommand::new(0.3, 5.0));
+        let WheelVelocities::SingleSteer { steering_angle, .. } = wheels else {
+            panic!("single steer");
+        };
+        assert!((steering_angle - 0.35).abs() < 1e-12, "{steering_angle}");
+        let moved = SingleSteerFK::with_offset(wheelbase, 0.2).forward(&wheels);
+        let radius =
+            crate::kinematics::corner_radius(KinematicsModel::SingleSteer, wheelbase, 0.35)
+                .unwrap();
+        assert!((moved.vx - 0.3).abs() < 1e-12, "{moved:?}");
+        assert!(
+            (moved.vx / moved.omega - radius).abs() < 1e-9,
+            "{moved:?} R={radius}"
+        );
     }
 }

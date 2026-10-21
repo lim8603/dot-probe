@@ -14,7 +14,7 @@ use crate::types::{Attitude, DriveProfile, KinematicsModel, VelocityCommand, Way
 /// it can strafe laterally instead of always turning first.
 ///
 /// A leg with an [`Attitude`] is followed as a straight line with the heading
-/// the rule gives ([`Leg`]): the robot turns on the spot only at the start of the
+/// the rule gives ([`Leg`](crate::types::Leg)): the robot turns on the spot only at the start of the
 /// leg, then holds the heading while a distance-error term pulls it back onto
 /// the line. A differential robot drives such a leg forward or backward; an
 /// omnidirectional one in any direction. Docking legs and the attitude a path
