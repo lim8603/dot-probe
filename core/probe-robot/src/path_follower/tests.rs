@@ -277,7 +277,7 @@ type RobotPose = (f64, f64, f64);
 /// the path completes, faults, or `seconds` run out. Returns every pose with the
 /// command given there.
 fn drive(p: &mut PathFollower, pose: RobotPose, seconds: f64) -> Vec<(RobotPose, VelocityCommand)> {
-    drive_through(p, pose, seconds, Plant::IDEAL)
+    drive_through(p, pose, seconds, Plant::IDEAL, 0.01)
         .trace
         .into_iter()
         .map(|(_, pose, c)| (pose, c))
@@ -285,12 +285,14 @@ fn drive(p: &mut PathFollower, pose: RobotPose, seconds: f64) -> Vec<(RobotPose,
 }
 
 /// How a drive in these tests turns its wheels for the body velocity it is
-/// commanded, and how far over the ground that moves the robot. `lag_s` is a
-/// first-order lag on each axis of the command; `slip` the share of what the
-/// wheels turn that moves the robot, along, across and turning. Both are
+/// commanded, and how far over the ground that moves the robot. Each command
+/// reaches the wheels `late_ticks` commands after it was given; `lag_s` is a
+/// first-order lag on each axis of it there; `slip` the share of what the
+/// wheels turn that moves the robot, along, across and turning. All are
 /// synthetic: no drive's measurements stand behind them.
 #[derive(Clone, Copy, Debug)]
 struct Plant {
+    late_ticks: usize,
     lag_s: Option<f64>,
     slip: Option<(f64, f64, f64)>,
 }
@@ -298,9 +300,18 @@ struct Plant {
 impl Plant {
     /// Each command turned at once and in full, as the follower assumes.
     const IDEAL: Self = Self {
+        late_ticks: 0,
         lag_s: None,
         slip: None,
     };
+
+    const fn of(late_ticks: usize, lag_s: Option<f64>, slips: bool) -> Self {
+        Self {
+            late_ticks,
+            lag_s,
+            slip: if slips { Some(SLIP) } else { None },
+        }
+    }
 
     /// The wheels' velocity `dt` after they turned at `wheels` under `command`.
     fn turn(self, wheels: VelocityCommand, command: VelocityCommand, dt: f64) -> VelocityCommand {
@@ -335,12 +346,19 @@ struct Run {
     rest: RobotPose,
 }
 
-/// Drives `p` from `pose` through `plant` as [`drive`] does, then lets the wheels
-/// run down with no command.
-fn drive_through(p: &mut PathFollower, mut pose: RobotPose, seconds: f64, plant: Plant) -> Run {
-    let dt = 0.01;
+/// Drives `p` from `pose` through `plant` as [`drive`] does, its commands every
+/// `dt` (s), then lets the wheels run down with no command.
+fn drive_through(
+    p: &mut PathFollower,
+    mut pose: RobotPose,
+    seconds: f64,
+    plant: Plant,
+    dt: f64,
+) -> Run {
     let mut trace = Vec::new();
     let mut wheels = VelocityCommand::ZERO;
+    let mut on_the_way =
+        std::collections::VecDeque::from(vec![VelocityCommand::ZERO; plant.late_ticks]);
     let mut t = 0.0;
     while t < seconds {
         p.advance_if_arrived(pose.0, pose.1, pose.2);
@@ -349,16 +367,21 @@ fn drive_through(p: &mut PathFollower, mut pose: RobotPose, seconds: f64, plant:
         }
         let c = p.compute_velocity(pose.0, pose.1, pose.2);
         trace.push((p.leg_index(), pose, c));
-        wheels = plant.turn(wheels, c, dt);
+        on_the_way.push_back(c);
+        let due = on_the_way.pop_front().unwrap_or(c);
+        wheels = plant.turn(wheels, due, dt);
         pose = moved(pose, plant.ground(wheels), dt);
         t += dt;
     }
     trace.push((p.leg_index(), pose, VelocityCommand::ZERO));
+    let still = |v: &VelocityCommand| v.ground_speed() < 1e-6 && v.angular.abs() < 1e-6;
     for _ in 0..500 {
-        if wheels.ground_speed() < 1e-6 && wheels.angular.abs() < 1e-6 {
+        if still(&wheels) && on_the_way.iter().all(still) {
             break;
         }
-        wheels = plant.turn(wheels, VelocityCommand::ZERO, dt);
+        on_the_way.push_back(VelocityCommand::ZERO);
+        let due = on_the_way.pop_front().unwrap_or(VelocityCommand::ZERO);
+        wheels = plant.turn(wheels, due, dt);
         pose = moved(pose, plant.ground(wheels), dt);
     }
     Run { trace, rest: pose }
@@ -1089,7 +1112,7 @@ fn drive_legs(
     pose: RobotPose,
     seconds: f64,
 ) -> Vec<(usize, RobotPose, VelocityCommand)> {
-    drive_through(p, pose, seconds, Plant::IDEAL).trace
+    drive_through(p, pose, seconds, Plant::IDEAL, 0.01).trace
 }
 
 /// A straight leg, a bend and a straight leg meeting along their tangents are
@@ -1489,46 +1512,24 @@ fn end_of(p: &PathFollower) -> End {
     }
 }
 
-/// The plants the follower's numbers are measured under. The lags and slips
-/// are synthetic: no drive's measurements stand behind them.
-const PLANTS: [(&str, Plant); 6] = [
-    ("ideal", Plant::IDEAL),
-    (
-        "lag 40 ms",
-        Plant {
-            lag_s: Some(0.04),
-            slip: None,
-        },
-    ),
-    (
-        "lag 100 ms",
-        Plant {
-            lag_s: Some(0.1),
-            slip: None,
-        },
-    ),
-    (
-        "slip",
-        Plant {
-            lag_s: None,
-            slip: Some(SLIP),
-        },
-    ),
-    (
-        "lag 40 + slip",
-        Plant {
-            lag_s: Some(0.04),
-            slip: Some(SLIP),
-        },
-    ),
-    (
-        "lag 100 + slip",
-        Plant {
-            lag_s: Some(0.1),
-            slip: Some(SLIP),
-        },
-    ),
-];
+/// The control periods the numbers are measured at, ms: a real-time Linux
+/// robot, the least a Windows one keeps, the usual, a slow model.
+const PERIODS: [u32; 4] = [5, 10, 20, 40];
+
+/// The plants the follower's numbers are measured under at a control period of
+/// `period` (s): one late is a command reaching the wheels a period after it
+/// was given, one lagging a first-order lag of a period. The delays, lags and
+/// slips are synthetic: no drive's measurements stand behind them.
+const fn plants(period: f64) -> [(&'static str, Plant); 6] {
+    [
+        ("ideal", Plant::IDEAL),
+        ("slip", Plant::of(0, None, true)),
+        ("a period late", Plant::of(1, None, false)),
+        ("a period late + slip", Plant::of(1, None, true)),
+        ("lag of a period", Plant::of(0, Some(period), false)),
+        ("lag of a period + slip", Plant::of(0, Some(period), true)),
+    ]
+}
 
 /// The ground moves 0.97 of what the wheels drive it along and across, and turns
 /// 0.95 of what they turn it.
@@ -1546,14 +1547,14 @@ fn cell(value: f64, limit: f64, scale: f64, end: End) -> String {
 }
 
 /// The precise legs and lines the follower's own tests drive, driven through
-/// `plant`: rows in the order of [`FOLLOWER_ROWS`].
-fn follower_cells(plant: Plant) -> Vec<String> {
+/// `plant` every `dt` (s): rows in the order of [`FOLLOWER_ROWS`].
+fn follower_cells(plant: Plant, dt: f64) -> Vec<String> {
     let deg = 1.0_f64.to_radians();
     let mut cells = Vec::new();
 
     let mut p = planner(KinematicsModel::Differential);
     p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(dock(0.0))]);
-    let run = drive_through(&mut p, (0.0, 0.02, 3.0 * deg), 60.0, plant);
+    let run = drive_through(&mut p, (0.0, 0.02, 3.0 * deg), 60.0, plant, dt);
     let end = end_of(&p);
     let (x, y, theta) = run.trace.last().unwrap().1;
     cells.push(cell((x - 1.0).abs().max(y.abs()), 0.003, 1e3, end));
@@ -1563,7 +1564,7 @@ fn follower_cells(plant: Plant) -> Vec<String> {
 
     let mut p = planner(KinematicsModel::Differential);
     p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(dock(0.0))]);
-    let run = drive_through(&mut p, (0.0, 0.04, 0.0), 60.0, plant);
+    let run = drive_through(&mut p, (0.0, 0.04, 0.0), 60.0, plant, dt);
     let end = end_of(&p);
     let swing = run
         .trace
@@ -1581,7 +1582,7 @@ fn follower_cells(plant: Plant) -> Vec<String> {
 
     let mut p = planner(KinematicsModel::Differential);
     p.set_waypoints(vec![Waypoint::new(0.0, 0.0).with_leg(undock(0.0))]);
-    let run = drive_through(&mut p, (1.0, 0.0, 0.2 * deg), 60.0, plant);
+    let run = drive_through(&mut p, (1.0, 0.0, 0.2 * deg), 60.0, plant, dt);
     let end = end_of(&p);
     let (x, y, _) = run.trace.last().unwrap().1;
     cells.push(cell(x.abs().max(y.abs()), 0.003, 1e3, end));
@@ -1590,7 +1591,7 @@ fn follower_cells(plant: Plant) -> Vec<String> {
 
     let mut p = planner(KinematicsModel::Mecanum);
     p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(dock(FRAC_PI_2))]);
-    let run = drive_through(&mut p, (0.0, 0.01, FRAC_PI_2), 60.0, plant);
+    let run = drive_through(&mut p, (0.0, 0.01, FRAC_PI_2), 60.0, plant, dt);
     let end = end_of(&p);
     let (x, y, _) = run.trace.last().unwrap().1;
     cells.push(cell((x - 1.0).abs().max(y.abs()), 0.003, 1e3, end));
@@ -1603,12 +1604,13 @@ fn follower_cells(plant: Plant) -> Vec<String> {
     let (x, y, _) = run.rest;
     cells.push(cell((x - 1.0).abs().max(y.abs()), 0.005, 1e3, end));
 
-    cells.extend(line_and_bend_cells(plant));
+    cells.extend(line_and_bend_cells(plant, dt));
     cells
 }
 
-/// The rows of [`FOLLOWER_ROWS`] from the long leg on, driven through `plant`.
-fn line_and_bend_cells(plant: Plant) -> Vec<String> {
+/// The rows of [`FOLLOWER_ROWS`] from the long leg on, driven through `plant`
+/// every `dt`.
+fn line_and_bend_cells(plant: Plant, dt: f64) -> Vec<String> {
     let deg = 1.0_f64.to_radians();
     let mut cells = Vec::new();
 
@@ -1620,7 +1622,7 @@ fn line_and_bend_cells(plant: Plant) -> Vec<String> {
         speed_limit: None,
     };
     p.set_waypoints(vec![Waypoint::new(6.0, 0.0).with_leg(held)]);
-    let run = drive_through(&mut p, (0.0, 0.3, 0.0), 60.0, plant);
+    let run = drive_through(&mut p, (0.0, 0.3, 0.0), 60.0, plant, dt);
     let end = end_of(&p);
     let past = run
         .trace
@@ -1632,6 +1634,7 @@ fn line_and_bend_cells(plant: Plant) -> Vec<String> {
     cells.push(cell(y.abs(), 0.005, 1e3, end));
 
     let mut p = curving(KinematicsModel::Differential);
+    p.set_slow_down(1.2, dt);
     p.set_turn_rate(0.6);
     p.set_turn_speed(0.8);
     p.set_waypoints(vec![
@@ -1639,7 +1642,7 @@ fn line_and_bend_cells(plant: Plant) -> Vec<String> {
         bend(2.0, 0.0, 0.0, tangent(false)),
         Waypoint::new(4.0, 4.0).with_leg(tangent(false)),
     ]);
-    let run = drive_through(&mut p, (0.0, 0.0, 0.0), 30.0, plant);
+    let run = drive_through(&mut p, (0.0, 0.0, 0.0), 30.0, plant, dt);
     let off = run
         .trace
         .iter()
@@ -1649,13 +1652,14 @@ fn line_and_bend_cells(plant: Plant) -> Vec<String> {
     cells.push(cell(off, 0.02, 1e3, end_of(&p)));
 
     let mut p = curving(KinematicsModel::Mecanum);
+    p.set_slow_down(1.2, dt);
     let fixed = Leg {
         attitude: Attitude::Fixed { heading: 0.0 },
         turn_at_start: false,
         ..Leg::FREE
     };
     p.set_waypoints(vec![bend(0.0, 0.0, 0.0, fixed)]);
-    let run = drive_through(&mut p, (0.0, 0.0, 0.0), 30.0, plant);
+    let run = drive_through(&mut p, (0.0, 0.0, 0.0), 30.0, plant, dt);
     let end = end_of(&p);
     let off = run
         .trace
@@ -1690,24 +1694,33 @@ const FOLLOWER_ROWS: [(&str, &str); 15] = [
     ("bend r 2, mecanum follower: heading", "<= 1.15 deg"),
 ];
 
-/// Measures the numbers the follower's own tests hold it to under each of
-/// [`PLANTS`] and prints them as a table, one row a number, one column a plant:
-/// whether a number holds on a drive that lags its commands or slips. The
-/// follower drives each command straight into the plant, without the runtime's
-/// shaper. Run with
+/// Measures the numbers the follower's own tests hold it to at each of
+/// [`PERIODS`] under each of [`plants`] and prints them as a table, one row a
+/// number on a plant, one column a period: whether a number holds on a drive
+/// that is late, lags or slips, and how that changes with the control period.
+/// The follower drives each command straight into the plant, without the
+/// runtime's shaper. Run with
 /// `cargo test -p probe-robot --release plant_table -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement printed as a table, not a check"]
 fn plant_table() {
-    let columns: Vec<_> = PLANTS
+    let columns: Vec<Vec<Vec<String>>> = PERIODS
         .iter()
-        .map(|(_, plant)| follower_cells(*plant))
+        .map(|&ms| {
+            let dt = f64::from(ms) / 1000.0;
+            plants(dt)
+                .iter()
+                .map(|(_, plant)| follower_cells(*plant, dt))
+                .collect()
+        })
         .collect();
-    let names: Vec<_> = PLANTS.iter().map(|(name, _)| *name).collect();
-    println!("| number | held to | {} |", names.join(" | "));
-    println!("|---|---|{}", "---|".repeat(names.len()));
+    let periods: Vec<_> = PERIODS.iter().map(|ms| format!("{ms} ms")).collect();
+    println!("| number | held to | plant | {} |", periods.join(" | "));
+    println!("|---|---|---|{}", "---|".repeat(periods.len()));
     for (row, (label, limit)) in FOLLOWER_ROWS.iter().enumerate() {
-        let cells: Vec<_> = columns.iter().map(|c| c[row].as_str()).collect();
-        println!("| {label} | {limit} | {} |", cells.join(" | "));
+        for (at, (name, _)) in plants(0.0).iter().enumerate() {
+            let cells: Vec<_> = columns.iter().map(|p| p[at][row].as_str()).collect();
+            println!("| {label} | {limit} | {name} | {} |", cells.join(" | "));
+        }
     }
 }

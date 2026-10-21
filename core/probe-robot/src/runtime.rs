@@ -2419,7 +2419,7 @@ mod tests {
         sliding: bool,
     ) -> (f64, f64) {
         let (worst, steepest, end) =
-            round_a_bend_through(radius, lateral, rates, top_turn, sliding, None);
+            round_a_bend_through(radius, lateral, rates, top_turn, sliding, None, 20);
         assert_eq!(end, PathEnd::Done, "radius {radius}: ended");
         (worst, steepest)
     }
@@ -2432,18 +2432,18 @@ mod tests {
         Unfinished,
     }
 
-    /// [`round_a_bend_from_speed`] on wheels that lag and deliver short as
-    /// `lagging` (τ s, ratio) says, [`LaggingDrive`](crate::drive::LaggingDrive),
-    /// or on the virtual drive without it. The robot is followed until its wheels
-    /// stand, past the path's end too, and how the path ended is returned instead
-    /// of checked.
+    /// [`round_a_bend_from_speed`] on the wheels `lagging` builds, or on the
+    /// virtual drive without it, ticking every `period_ms`. The robot is followed
+    /// until its wheels stand, past the path's end too, and how the path ended is
+    /// returned instead of checked.
     fn round_a_bend_through(
         radius: f64,
         lateral: f64,
         (decel, turn_rate): (f64, f64),
         top_turn: f64,
         sliding: bool,
-        lagging: Option<(f64, f64)>,
+        lagging: Option<TestDrive>,
+        period_ms: u32,
     ) -> (f64, f64, PathEnd) {
         use crate::types::{Attitude, DriveMethod, DriveProfile, Leg};
         let along = Leg {
@@ -2491,13 +2491,8 @@ mod tests {
         profile.angular_decel = turn_rate;
         profile.max_angular_speed = top_turn;
         rt.shaper.set_profile(profile);
-        if let Some((tau, ratio)) = lagging {
-            rt.set_drive(Box::new(crate::drive::LaggingDrive::new(
-                kinematics,
-                crate::motor::DEFAULT_MAX_STEER_RAD,
-                tau,
-                ratio,
-            )));
+        if let Some(drive) = lagging {
+            rt.set_drive(drive.build(kinematics));
         }
         rt.initialize().unwrap();
         rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
@@ -2505,9 +2500,10 @@ mod tests {
         let (mut worst, mut steepest) = (0.0f64, 0.0f64);
         let mut speed = 0.0;
         let mut end = PathEnd::Unfinished;
-        for _ in 0..10_000 {
+        let dt = f64::from(period_ms) / 1000.0;
+        for _ in 0..200_000 / period_ms {
             rt.tick_into(
-                20,
+                u64::from(period_ms),
                 MotionEnvelope::UNRESTRICTED,
                 &ActiveAlarms::NONE,
                 |e| match e {
@@ -2528,7 +2524,7 @@ mod tests {
             worst = worst.max(off);
             let now = rt.current_velocity().ground_speed();
             if on_bend {
-                steepest = steepest.max((now - speed).abs() / 0.02 / radius);
+                steepest = steepest.max((now - speed).abs() / dt / radius);
             }
             speed = now;
             if rt.run == RobotRunState::Idle && rt.measured_velocity().speed() < 1e-6 {
@@ -2601,27 +2597,101 @@ mod tests {
         }
     }
 
-    /// The wheel drives the runtime's tested numbers are measured on: the
-    /// virtual drive, then [`LaggingDrive`](crate::drive::LaggingDrive) lagging by
-    /// τ (s) and delivering a ratio of it. The values are synthetic: no drive's
-    /// measurements stand behind them.
-    const LAGGING: [(&str, Option<(f64, f64)>); 6] = [
-        ("virtual", None),
-        ("lag 40 ms", Some((0.04, 1.0))),
-        ("lag 100 ms", Some((0.1, 1.0))),
-        ("ratio 0.97", Some((0.0, 0.97))),
-        ("lag 40 + 0.97", Some((0.04, 0.97))),
-        ("lag 100 + 0.97", Some((0.1, 0.97))),
-    ];
+    /// A drive the runtime's tested numbers are measured on: wheel speeds that
+    /// lag their targets by `tau` (s) and deliver `ratio` of them, as
+    /// [`LaggingDrive`](crate::drive::LaggingDrive) does, each target reaching
+    /// the wheels a tick `late` if so.
+    #[derive(Clone, Copy, Debug)]
+    struct TestDrive {
+        tau: f64,
+        ratio: f64,
+        late: bool,
+    }
+
+    impl TestDrive {
+        const fn lag(tau: f64, ratio: f64) -> Self {
+            Self {
+                tau,
+                ratio,
+                late: false,
+            }
+        }
+
+        const fn late(ratio: f64) -> Self {
+            Self {
+                tau: 0.0,
+                ratio,
+                late: true,
+            }
+        }
+
+        fn build(self, model: KinematicsModel) -> Box<dyn WheelDrive> {
+            let drive = crate::drive::LaggingDrive::new(
+                model,
+                crate::motor::DEFAULT_MAX_STEER_RAD,
+                self.tau,
+                self.ratio,
+            );
+            if self.late {
+                Box::new(OneTickLate {
+                    pending: crate::drive::standing(model),
+                    drive,
+                })
+            } else {
+                Box::new(drive)
+            }
+        }
+    }
+
+    /// A drive whose targets reach its wheels a tick after they were given, as
+    /// over a bus that carries each in the next cycle.
+    #[derive(Debug)]
+    struct OneTickLate {
+        drive: crate::drive::LaggingDrive,
+        pending: WheelVelocities,
+    }
+
+    impl WheelDrive for OneTickLate {
+        fn drive(&mut self, target: &WheelVelocities, dt: f64) -> WheelVelocities {
+            let due = std::mem::replace(&mut self.pending, *target);
+            self.drive.drive(&due, dt)
+        }
+
+        fn feedback(&self) -> WheelVelocities {
+            self.drive.feedback()
+        }
+    }
+
+    /// The control periods the runtime's numbers are measured at, ms: a
+    /// real-time Linux robot, the least a Windows one keeps, the usual, a slow
+    /// model.
+    const PERIODS: [u32; 4] = [5, 10, 20, 40];
+
+    /// The drives the runtime's tested numbers are measured on at a control
+    /// period of `period` (s), the virtual drive first: one late is a target
+    /// reaching the wheels a period after it was given, one lagging a first-order
+    /// lag of a period. The ratio is synthetic: no drive's measurements stand
+    /// behind it.
+    const fn drives(period: f64) -> [(&'static str, Option<TestDrive>); 6] {
+        [
+            ("virtual", None),
+            ("ratio 0.97", Some(TestDrive::lag(0.0, 0.97))),
+            ("a period late", Some(TestDrive::late(1.0))),
+            ("a period late + 0.97", Some(TestDrive::late(0.97))),
+            ("lag of a period", Some(TestDrive::lag(period, 1.0))),
+            ("lag of a period + 0.97", Some(TestDrive::lag(period, 0.97))),
+        ]
+    }
 
     /// The bend of [`a_bend_is_driven_through_at_the_lateral_acceleration_allowed`]
-    /// of `radius` under `envelope`, on `lagging` wheels as
-    /// [`round_a_bend_through`] takes them: how far off the path the robot ran at
-    /// worst until its wheels stood (m), and how the path ended.
+    /// of `radius` under `envelope`, on the wheels `lagging` builds, ticking
+    /// every `period_ms`: how far off the path the robot ran at worst until its
+    /// wheels stood (m), and how the path ended.
     fn a_bend_at_lateral_through(
         radius: f64,
         envelope: MotionEnvelope,
-        lagging: Option<(f64, f64)>,
+        lagging: Option<TestDrive>,
+        period_ms: u32,
     ) -> (f64, PathEnd) {
         use crate::types::{Attitude, Leg};
         let along = Leg {
@@ -2650,25 +2720,25 @@ mod tests {
                 ..crate::StartWarningConfig::default()
             });
         let mut rt = RobotRuntime::new(config);
-        if let Some((tau, ratio)) = lagging {
-            rt.set_drive(Box::new(crate::drive::LaggingDrive::new(
-                KinematicsModel::Differential,
-                crate::motor::DEFAULT_MAX_STEER_RAD,
-                tau,
-                ratio,
-            )));
+        if let Some(drive) = lagging {
+            rt.set_drive(drive.build(KinematicsModel::Differential));
         }
         rt.initialize().unwrap();
         rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
             .unwrap();
         let mut worst = 0.0f64;
         let mut end = PathEnd::Unfinished;
-        for _ in 0..5_000 {
-            rt.tick_into(20, envelope, &ActiveAlarms::NONE, |e| match e {
-                RuntimeEvent::NavigationCompleted { .. } => end = PathEnd::Done,
-                RuntimeEvent::NavigationFailed { .. } => end = PathEnd::Failed,
-                _ => {}
-            });
+        for _ in 0..100_000 / period_ms {
+            rt.tick_into(
+                u64::from(period_ms),
+                envelope,
+                &ActiveAlarms::NONE,
+                |e| match e {
+                    RuntimeEvent::NavigationCompleted { .. } => end = PathEnd::Done,
+                    RuntimeEvent::NavigationFailed { .. } => end = PathEnd::Failed,
+                    _ => {}
+                },
+            );
             let (x, y) = (rt.x(), rt.y());
             let off = if x < 2.0 {
                 y.abs()
@@ -2685,27 +2755,24 @@ mod tests {
         (worst, end)
     }
 
-    /// [`into_a_slow_last_leg`] on `lagging` wheels as [`round_a_bend_through`]
-    /// takes them: the fastest the robot moved on the last leg by its odometry
-    /// (m/s), and how the path ended.
+    /// [`into_a_slow_last_leg`] on the wheels `lagging` builds, ticking every
+    /// `period_ms`, from `behind` (m) short of the origin: the fastest the robot
+    /// moved on the last leg by its odometry (m/s), and how the path ended.
     fn into_a_slow_last_leg_through(
         path: Vec<Waypoint>,
-        lagging: Option<(f64, f64)>,
+        lagging: Option<TestDrive>,
+        period_ms: u32,
+        behind: f64,
     ) -> (f64, PathEnd) {
-        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new()).with_start_warning(
-            crate::StartWarningConfig {
+        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+            .with_position(-behind, 0.0, 0.0)
+            .with_start_warning(crate::StartWarningConfig {
                 warning_ms: 0,
                 ..crate::StartWarningConfig::default()
-            },
-        );
+            });
         let mut rt = RobotRuntime::new(config);
-        if let Some((tau, ratio)) = lagging {
-            rt.set_drive(Box::new(crate::drive::LaggingDrive::new(
-                KinematicsModel::Differential,
-                crate::motor::DEFAULT_MAX_STEER_RAD,
-                tau,
-                ratio,
-            )));
+        if let Some(drive) = lagging {
+            rt.set_drive(drive.build(KinematicsModel::Differential));
         }
         rt.initialize().unwrap();
         let slow_leg = path.len() - 1;
@@ -2713,9 +2780,9 @@ mod tests {
             .unwrap();
         let mut on = 0.0f64;
         let mut end = PathEnd::Unfinished;
-        for _ in 0..5_000 {
+        for _ in 0..100_000 / period_ms {
             rt.tick_into(
-                20,
+                u64::from(period_ms),
                 MotionEnvelope::UNRESTRICTED,
                 &ActiveAlarms::NONE,
                 |e| match e {
@@ -2751,14 +2818,17 @@ mod tests {
         format!("{:.2} ({over}/{} over{failed})", worst * 1e3, runs.len())
     }
 
-    /// The bend rows of [`lagging_drive_table`] on `lagging` wheels.
-    fn bend_cells(lagging: Option<(f64, f64)>) -> Vec<String> {
+    /// The bend rows of [`lagging_drive_table`] on `lagging` wheels every
+    /// `period_ms`.
+    fn bend_cells(lagging: Option<TestDrive>, period_ms: u32) -> Vec<String> {
         let offset = crate::path_follower::LegTuning::default().join_offset_m;
         let narrow = MotionEnvelope::UNRESTRICTED.with_lateral_accel(0.2);
         let mut runs = Vec::new();
         for radius in [2.0, 0.5] {
             for envelope in [MotionEnvelope::UNRESTRICTED, narrow] {
-                runs.push(a_bend_at_lateral_through(radius, envelope, lagging));
+                runs.push(a_bend_at_lateral_through(
+                    radius, envelope, lagging, period_ms,
+                ));
             }
         }
         let mut cells = vec![worst_of(&runs, offset + 0.005)];
@@ -2779,6 +2849,7 @@ mod tests {
                                 top_turn,
                                 false,
                                 lagging,
+                                period_ms,
                             );
                             runs.push((worst, end));
                             steep += usize::from(steepest > turn_rate + 1e-6);
@@ -2817,8 +2888,15 @@ mod tests {
         for radius in [1.0, 2.0, 3.0] {
             for lateral in [0.5, 2.0] {
                 for decel in [0.5, 1.2, 3.0] {
-                    let (worst, _, end) =
-                        round_a_bend_through(radius, lateral, (decel, 1.5), 3.0, true, lagging);
+                    let (worst, _, end) = round_a_bend_through(
+                        radius,
+                        lateral,
+                        (decel, 1.5),
+                        3.0,
+                        true,
+                        lagging,
+                        period_ms,
+                    );
                     runs.push((worst, end));
                 }
             }
@@ -2827,8 +2905,9 @@ mod tests {
         cells
     }
 
-    /// The slow-leg rows of [`lagging_drive_table`] on `lagging` wheels.
-    fn slow_leg_cells(lagging: Option<(f64, f64)>) -> Vec<String> {
+    /// The slow-leg rows of [`lagging_drive_table`] on `lagging` wheels every
+    /// `period_ms`.
+    fn slow_leg_cells(lagging: Option<TestDrive>, period_ms: u32) -> Vec<String> {
         let tangent = |limit| crate::types::Leg {
             attitude: crate::types::Attitude::Tangent { offset: 0.0 },
             turn_at_start: true,
@@ -2867,22 +2946,35 @@ mod tests {
         ];
         legs.into_iter()
             .map(|(path, limit)| {
-                // A leg at 0.01 m/s outlasts the drive; only a failure counts.
-                let (on, end) = into_a_slow_last_leg_through(path, lagging);
-                let mark = match end {
-                    PathEnd::Failed => "Failed".to_owned(),
-                    _ if on <= limit + 1e-9 => "ok".to_owned(),
-                    _ => format!("OVER +{:.3}", on - limit),
+                // Where the leg begins between two ticks moves what the robot
+                // carries into it: started a fraction of a tick's travel apart,
+                // the fastest and slowest of the four. A leg at 0.01 m/s outlasts
+                // the drive; only a failure counts.
+                let (mut most, mut least, mut failed) = (0.0f64, f64::INFINITY, false);
+                for behind in [0.0, 0.004, 0.008, 0.012] {
+                    let (on, end) =
+                        into_a_slow_last_leg_through(path.clone(), lagging, period_ms, behind);
+                    most = most.max(on);
+                    least = least.min(on);
+                    failed |= end == PathEnd::Failed;
+                }
+                let mark = if failed {
+                    "Failed".to_owned()
+                } else if most <= limit + 1e-9 {
+                    "ok".to_owned()
+                } else {
+                    format!("OVER +{:.3}", most - limit)
                 };
-                format!("{on:.3} {mark}")
+                format!("{most:.3} {mark} (least {least:.3})")
             })
             .collect()
     }
 
-    /// Measures the runtime's tested bend and slow-leg numbers on each of
-    /// [`LAGGING`] and prints them as a table, one row a number, one column a
-    /// drive: whether a number holds on wheels that lag their targets or deliver
-    /// short of them. Run with
+    /// Measures the runtime's tested bend and slow-leg numbers at each of
+    /// [`PERIODS`] on each of [`drives`] and prints them as a table, one row a
+    /// number on a drive, one column a period: whether a number holds on wheels
+    /// that are late, lag their targets or deliver short of them, and how that
+    /// changes with the control period. Run with
     /// `cargo test -p probe-robot --release --lib lagging_drive_table -- --ignored --nocapture`.
     #[test]
     #[ignore = "a measurement printed as a table, not a check"]
@@ -2913,20 +3005,27 @@ mod tests {
                 "<= 0.01 m/s",
             ),
         ];
-        let columns: Vec<_> = LAGGING
+        let columns: Vec<Vec<Vec<String>>> = PERIODS
             .iter()
-            .map(|(_, lagging)| {
-                let mut cells = bend_cells(*lagging);
-                cells.extend(slow_leg_cells(*lagging));
-                cells
+            .map(|&ms| {
+                drives(f64::from(ms) / 1000.0)
+                    .iter()
+                    .map(|(_, lagging)| {
+                        let mut cells = bend_cells(*lagging, ms);
+                        cells.extend(slow_leg_cells(*lagging, ms));
+                        cells
+                    })
+                    .collect()
             })
             .collect();
-        let names: Vec<_> = LAGGING.iter().map(|(name, _)| *name).collect();
-        println!("| number | held to | {} |", names.join(" | "));
-        println!("|---|---|{}", "---|".repeat(names.len()));
+        let periods: Vec<_> = PERIODS.iter().map(|ms| format!("{ms} ms")).collect();
+        println!("| number | held to | drive | {} |", periods.join(" | "));
+        println!("|---|---|---|{}", "---|".repeat(periods.len()));
         for (row, (label, limit)) in rows.iter().enumerate() {
-            let cells: Vec<_> = columns.iter().map(|c| c[row].as_str()).collect();
-            println!("| {label} | {limit} | {} |", cells.join(" | "));
+            for (at, (name, _)) in drives(0.0).iter().enumerate() {
+                let cells: Vec<_> = columns.iter().map(|p| p[at][row].as_str()).collect();
+                println!("| {label} | {limit} | {name} | {} |", cells.join(" | "));
+            }
         }
     }
 
