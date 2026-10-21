@@ -39,6 +39,10 @@
 #     C3     | (22, 17)  | (32, 17)   | (32, 7)  | 2 m    | yes
 #     C4     | (22, 23)  | (32, 23)   | (32, 33) | 3 m    | yes
 #
+#     With them comes a wait node W1 (3, 20) off cell 2's start node, outside the
+#     work area and off every corner's way: a robot standing idle in the work area
+#     that another robot waits on is pushed there, out of the zone it held (ADR-097).
+#
 #   - solution dev-robot-cells on that background with that install and those
 #     robots, promoted to live. It takes the fleet install over from the live
 #     solution on the same background, which it stops first.
@@ -419,6 +423,8 @@ if ($sol.lifecycle -ne "live") {
         $nodes += @{ id = "CH"; position = @{ x = 19; y = 20; theta = 0 } }
         $links += & $both "N1" "CH"
         $links += & $both "N3" "CH"
+        $nodes += @{ id = "W1"; position = @{ x = 3; y = 20; theta = 0 }; service_point = $true }
+        $links += & $both "N3" "W1"
         $rounded = @()
         foreach ($c in $curveCorners) {
             $k = $c.id; $ax = $c.a[0]; $ay = $c.a[1]; $cx = $ax + 10; $by = $ay + 10 * $c.turn

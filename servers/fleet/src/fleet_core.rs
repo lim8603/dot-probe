@@ -8726,7 +8726,10 @@ impl FleetCore {
         let mut changed = false;
 
         // Tasks the robot finished during the outage: advance the frontier. One
-        // pinned to another robot is not this robot's to finish.
+        // pinned to another robot is not this robot's to finish. A finished task's
+        // route goes with it, as on a `TaskCompleted` event: a robot reporting
+        // over the state stream sends no such event. A held mission's late ending
+        // needs none: holding the mission let go of the route already.
         for &task_uuid in completed {
             if self.take_late_ending(robot_id, task_uuid, None) {
                 changed = true;
@@ -8744,6 +8747,7 @@ impl FleetCore {
             {
                 task.reconcile_state(TaskState::Completed);
                 self.task_robot.remove(&task_uuid);
+                self.end_route(robot_id, task_uuid);
                 changed = true;
             }
         }
@@ -22019,6 +22023,57 @@ mod tests {
         );
         stall_ticks(&mut core, std::slice::from_ref(&standing), 1);
         assert!(!alarm_on(&core, DRIVE_STALLED_CODE, robot), "a new task");
+    }
+
+    /// A robot that finishes its task lets go of the task's route, whether it
+    /// says so by a `TaskCompleted` event or, as a robot on the state stream
+    /// does, by listing the task among those it completed: it then stands with no
+    /// move held, and the drive-stall watch leaves it be.
+    #[test]
+    fn a_finished_task_lets_go_of_its_route_however_the_robot_reports_it() {
+        for by_state in [true, false] {
+            let mut core = core_with_world();
+            core.set_drive_stall_timeout_ms(1_000);
+            let (mission, task) = nav_mission_to("B");
+            core.submit_mission(mission).unwrap();
+            let robot = Uuid::new_v4();
+            let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+            assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+            core.confirm_dispatch(task, robot);
+            core.finish_tick();
+            assert!(core.route_of(robot).is_some(), "routed while driving");
+
+            let mut done = input(robot, 20.0, 0.0, true);
+            if by_state {
+                done.reported_completed = vec![task];
+            } else {
+                done.task_events = vec![RobotTaskEvent::TaskCompleted {
+                    robot_id: robot,
+                    task_id: task,
+                }];
+            }
+            core.begin_tick(std::slice::from_ref(&done));
+            core.finish_tick();
+            assert_eq!(
+                core.find_task_mut(task).map(|t| t.state()),
+                Some(TaskState::Completed),
+                "by state {by_state}"
+            );
+            assert_eq!(core.route_of(robot), None, "by state {by_state}");
+
+            let idle = RobotInput {
+                task_events: Vec::new(),
+                ..done
+            };
+            for _ in 0..20 {
+                core.begin_tick(std::slice::from_ref(&idle));
+                core.finish_tick();
+            }
+            assert!(
+                !alarm_on(&core, DRIVE_STALLED_CODE, robot),
+                "an idle robot is no stalled drive, by state {by_state}"
+            );
+        }
     }
 
     /// Where zones overlap, a robot standing in both holds both: another robot

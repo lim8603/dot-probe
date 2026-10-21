@@ -18,7 +18,8 @@ const kernel = new URL('../../client/src/wasm/probe-world/', import.meta.url);
 const { initSync, curveRoundedCorner, curveReversed } = await import(new URL('probe_world.js', kernel).href);
 initSync({ module: readFileSync(fileURLToPath(new URL('probe_world_bg.wasm', kernel))) });
 
-const corners = JSON.parse(readFileSync(0, 'utf8'));
+// A PowerShell pipe may lead the text with byte order marks, one per encoder it went through.
+const corners = JSON.parse(readFileSync(0, 'utf8').replace(/^﻿+/, ''));
 const out = corners.map((c) => {
   const rounded = curveRoundedCorner(c.x, c.y, c.heading_in, c.heading_out, c.radius, c.transition);
   if (!rounded) throw new Error(`the corner at (${c.x}, ${c.y}) does not turn`);
