@@ -14,6 +14,14 @@ describe('alarmSentence', () => {
     expect(alarmSentence(tOf('en'), 'off_graph', offGraph, 'server text')).toContain('3.2 m off the route network');
   });
 
+  it('words a robot stranded on a link, naming the node nearest it, in every language', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const text = alarmSentence(tOf(lng), 'robot_stranded_on_link', { nearest: 'N-C3' }, 'server text');
+      expect(text).toContain('N-C3');
+      expect(text).not.toBe('server text');
+    }
+  });
+
   it('picks the worded variant a value names', () => {
     expect(
       alarmSentence(tOf('ko'), 'order_payload_held', { order: 'W-1', variant: 'restart_suspect' }, 'x'),

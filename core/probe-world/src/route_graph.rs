@@ -3,7 +3,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use probe_math::nurbs::DEFAULT_POLYLINE_TOLERANCE_M;
 
-use crate::entity::{RouteLink, RouteNode, node_constraint};
+use crate::entity::{OrientationType, RouteLink, RouteNode, node_constraint};
 use crate::error::WorldError;
 use crate::layer::DEFAULT_NODE_ARRIVAL_RADIUS_M;
 use crate::types::Pose;
@@ -76,6 +76,72 @@ impl LinkShape {
             .chain(self.points.iter().skip(piece + 1).copied())
             .collect()
     }
+
+    /// Where `(x, y)` lies against the link: how far off it, which way the link
+    /// runs at the nearest point, and how much of it is left to the `to` node.
+    fn locate(&self, x: f64, y: f64) -> Spot {
+        let mut best = Spot {
+            gap: f64::INFINITY,
+            heading: 0.0,
+            left: self.length,
+        };
+        let walked: f64 = self
+            .points
+            .windows(2)
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum();
+        let mut before = 0.0;
+        for w in self.points.windows(2) {
+            let (start, end) = (w[0], w[1]);
+            let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
+            let piece = dx.hypot(dy);
+            let along = if piece == 0.0 {
+                0.0
+            } else {
+                ((x - start[0]).mul_add(dx, (y - start[1]) * dy) / (piece * piece)).clamp(0.0, 1.0)
+            };
+            let gap = (along.mul_add(dx, start[0]) - x).hypot(along.mul_add(dy, start[1]) - y);
+            if gap < best.gap && piece > 0.0 {
+                let travelled = along.mul_add(piece, before);
+                best = Spot {
+                    gap,
+                    heading: dy.atan2(dx),
+                    // The polyline is within tolerance of the curve, so its share
+                    // left is the curve's.
+                    left: if walked > 0.0 {
+                        self.length * (walked - travelled) / walked
+                    } else {
+                        0.0
+                    },
+                };
+            }
+            before += piece;
+        }
+        best
+    }
+}
+
+/// Where a point lies against a link ([`LinkShape::locate`]).
+#[derive(Debug, Clone, Copy)]
+struct Spot {
+    /// Metres off the link.
+    gap: f64,
+    /// Radians: the way the link runs at the nearest point, `from` to `to`.
+    heading: f64,
+    /// Metres along the link from the nearest point to the `to` node.
+    left: f64,
+}
+
+/// Where a robot may set off along the network from where it stands
+/// ([`RouteGraph::departure`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Departure {
+    /// It has reached this node: routes start from it.
+    AtNode(String),
+    /// It stands on links, off any node: the far ends it can drive to along a
+    /// link it stands on without turning, each with the metres left to it. Empty
+    /// when none lets it go the way it faces, or it stands on no link.
+    OnLink(Vec<(String, f64)>),
 }
 
 /// Route graph with A* pathfinding.
@@ -467,6 +533,72 @@ impl RouteGraph {
                 .map(|shape| shape.distance_to(x, y))
                 .fold(to_nodes, f64::min),
         )
+    }
+
+    /// Where a robot standing at `(x, y)` facing `theta` may set off along the
+    /// network without turning on the spot.
+    ///
+    /// At a node it has reached, as a robot judges its own arrival, it sets off
+    /// from that node. Anywhere else it stands on links: it may go on to the far
+    /// end of an enabled link it stands on, at most `on_link` metres off it,
+    /// whose drive faces the way the robot does, within `heading_tolerance`
+    /// radians. A link drawn the other way between the same nodes counts the
+    /// same, so a robot goes back only along a link drawn for it and with the
+    /// heading that link drives at. Turning mid-link is more dangerous than
+    /// either, so a robot neither way allows has nowhere to go and stays put.
+    ///
+    /// A robot that cannot follow a link from where it stands on it
+    /// (`follows_from_mid_link` false) drives straight for the first node of
+    /// its route, facing it: for such a robot only a straight link driven facing
+    /// forward counts, since a curve would be cut across and a link driven any
+    /// other way would turn it. `None` only when the graph has no nodes.
+    #[must_use]
+    pub fn departure(
+        &self,
+        x: f64,
+        y: f64,
+        theta: f64,
+        on_link: f64,
+        heading_tolerance: f64,
+        follows_from_mid_link: bool,
+    ) -> Option<Departure> {
+        let nearest = self.nearest_node(x, y)?;
+        let radius = nearest
+            .arrival_radius
+            .unwrap_or_else(|| self.node_arrival_radius());
+        if (nearest.position.x - x).hypot(nearest.position.y - y) <= radius {
+            return Some(Departure::AtNode(nearest.id.clone()));
+        }
+        let mut ends: Vec<(String, f64)> = self
+            .links
+            .iter()
+            .filter(|link| link.enabled)
+            .filter(|link| {
+                follows_from_mid_link
+                    || (link.trajectory.is_none()
+                        && link.drive.is_none_or(|d| {
+                            d.orientation_type == OrientationType::Tangential
+                                && d.orientation.abs() <= heading_tolerance
+                        }))
+            })
+            .filter_map(|link| {
+                let spot = self
+                    .shapes
+                    .get(&(link.from.clone(), link.to.clone()))?
+                    .locate(x, y);
+                let drive = link.drive.unwrap_or_default();
+                let facing = match drive.orientation_type {
+                    OrientationType::Tangential => spot.heading + drive.orientation,
+                    OrientationType::Global => drive.orientation,
+                };
+                let off = theta - facing;
+                (spot.gap <= on_link && off.sin().atan2(off.cos()).abs() <= heading_tolerance)
+                    .then(|| (link.to.clone(), spot.left))
+            })
+            .collect();
+        ends.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        ends.dedup_by(|later, first| later.0 == first.0);
+        Some(Departure::OnLink(ends))
     }
 
     /// Straight-line distance to the goal, scaled by
@@ -969,5 +1101,115 @@ mod tests {
 
         let both = RouteGraph::from_nodes_and_links(nodes, &two_way("L1", "A", "B"));
         assert_eq!(both.shortest_path("B", "A").unwrap().link_ids, vec!["L1~r"]);
+    }
+
+    /// A robot sets off from a node it has reached; on a link, only on to the far
+    /// end of a link whose drive faces its way — back only along a link drawn the
+    /// other way, at that link's heading — and nowhere when no link it stands on
+    /// lets it go without turning. A switched-off link offers no way.
+    #[test]
+    fn a_robot_sets_off_along_a_link_it_stands_on_only_the_way_it_faces() {
+        use crate::entity::LinkDrive;
+        use std::f64::consts::PI;
+
+        let tol = 5.0_f64.to_radians();
+        let nodes = || vec![make_node("A", 0.0, 0.0), make_node("B", 10.0, 0.0)];
+        let one_way = RouteGraph::from_nodes_and_links(nodes(), &[make_link("AB", "A", "B")]);
+        let ends = |g: &RouteGraph, x: f64, theta: f64| match g
+            .departure(x, 0.05, theta, 0.5, tol, true)
+        {
+            Some(Departure::OnLink(ends)) => ends.into_iter().map(|(n, _)| n).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+
+        assert_eq!(
+            one_way.departure(0.02, 0.0, PI / 2.0, 0.5, tol, true),
+            Some(Departure::AtNode("A".into())),
+            "at a node, whichever way it faces"
+        );
+        match one_way.departure(4.0, 0.05, 0.0, 0.5, tol, true) {
+            Some(Departure::OnLink(ends)) => {
+                assert_eq!(ends.len(), 1);
+                assert_eq!(ends[0].0, "B");
+                assert!((ends[0].1 - 6.0).abs() < 1e-9, "{ends:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            ends(&one_way, 4.0, PI).is_empty(),
+            "facing back on a one-way link"
+        );
+        assert!(
+            ends(&one_way, 4.0, 0.3).is_empty(),
+            "facing well off the link"
+        );
+        assert!(
+            matches!(one_way.departure(4.0, 2.0, 0.0, 0.5, tol, true), Some(Departure::OnLink(e)) if e.is_empty()),
+            "off every link"
+        );
+
+        let two = RouteGraph::from_nodes_and_links(nodes(), &two_way("L", "A", "B"));
+        assert_eq!(ends(&two, 4.0, 0.0), vec!["B"]);
+        assert_eq!(
+            ends(&two, 4.0, PI),
+            vec!["A"],
+            "facing the way the other link drives"
+        );
+
+        let mut backing = make_link("BA", "B", "A");
+        backing.drive = Some(LinkDrive {
+            orientation: PI,
+            ..LinkDrive::default()
+        });
+        let backs =
+            RouteGraph::from_nodes_and_links(nodes(), &[make_link("AB", "A", "B"), backing]);
+        assert_eq!(
+            ends(&backs, 4.0, 0.0),
+            vec!["A", "B"],
+            "on, or back along a link driven backwards"
+        );
+        match backs.departure(4.0, 0.05, 0.0, 0.5, tol, false) {
+            Some(Departure::OnLink(ends)) => {
+                assert_eq!(
+                    ends.len(),
+                    1,
+                    "a robot that only drives straight at a node, facing it: {ends:?}"
+                );
+                assert_eq!(ends[0].0, "B");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        let mut off = make_link("AB", "A", "B");
+        off.enabled = false;
+        let switched_off = RouteGraph::from_nodes_and_links(nodes(), &[off]);
+        assert!(ends(&switched_off, 4.0, 0.0).is_empty());
+    }
+
+    /// On a curved link the way it runs is the curve's, and what is left is
+    /// measured along the curve.
+    #[test]
+    fn a_robot_on_a_curve_sets_off_along_the_curve() {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![make_node("A", 0.0, 0.0), make_node("B", 10.0, 10.0)],
+            &[quarter_link("AB")],
+        );
+        let half = std::f64::consts::FRAC_PI_4;
+        // Halfway round the quarter of radius 10 about (0, 10).
+        let (x, y) = (10.0 * half.sin(), 10.0 - 10.0 * half.cos());
+        match graph.departure(x, y, half, 0.2, 2.0_f64.to_radians(), true) {
+            Some(Departure::OnLink(ends)) => {
+                assert_eq!(ends.len(), 1, "{ends:?}");
+                assert_eq!(ends[0].0, "B");
+                let quarter = 10.0 * std::f64::consts::FRAC_PI_2;
+                assert!((ends[0].1 - quarter / 2.0).abs() < 0.05, "{ends:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            graph.departure(x, y, half, 0.2, 2.0_f64.to_radians(), false),
+            Some(Departure::OnLink(Vec::new())),
+            "a robot that would cut the curve across"
+        );
     }
 }

@@ -41,7 +41,7 @@ use probe_orchestration::{
     ZoneRequest,
 };
 use probe_world::{
-    BundleRef, Equipment, LayoutBundle, LinkShape, PathResult, PinnedProtocol, Port,
+    BundleRef, Departure, Equipment, LayoutBundle, LinkShape, PathResult, PinnedProtocol, Port,
     ProtocolExecutor, RouteGraph, RouteNode, WorldError, Zone, ZoneTaxonomy, node_constraint,
 };
 
@@ -92,6 +92,11 @@ pub const DEFAULT_OFF_GRAPH_TOLERANCE_M: f64 = 1.0;
 
 /// A robot is off the graph beyond this many times its longer side.
 pub const DEFAULT_OFF_GRAPH_SIZE_FACTOR: f64 = 1.5;
+
+/// How far (rad) a robot standing on a link may face from the way the link
+/// drives and still set off along it without turning: the follower's own
+/// default before it turns on the spot.
+const ON_LINK_HEADING_TOLERANCE_RAD: f64 = 5.0 * std::f64::consts::PI / 180.0;
 
 /// How far (route length, m) an idle robot is moved before a reserved swap to a
 /// node that stands on the new route network. See [`FleetCore::set_park_limit_m`].
@@ -468,6 +473,51 @@ impl WorldContext {
         let (nodes, links) = self.closed_for(origin, destination, follows_curves);
         self.graph
             .shortest_path_avoiding(origin, destination, &nodes, &links)
+    }
+
+    /// The nodes `input`'s robot can set off for from where it stands, each
+    /// with the metres it drives to reach it: the node it has reached, else the
+    /// far ends of the links it stands on that it can drive without turning
+    /// ([`RouteGraph::departure`]), a link counting as stood on within
+    /// `on_link` metres. Empty where it can set off for none: turning mid-link
+    /// is not done, so such a robot waits for a person.
+    ///
+    /// A robot drives the first leg of its route straight at the first node,
+    /// facing it, so only a straight link driven facing forward is one it can
+    /// leave mid-way.
+    fn starts(&self, input: &RobotInput, on_link: f64) -> Vec<(String, f64)> {
+        let (x, y) = input.position;
+        match self.graph.departure(
+            x,
+            y,
+            input.theta,
+            on_link,
+            ON_LINK_HEADING_TOLERANCE_RAD,
+            false,
+        ) {
+            Some(Departure::AtNode(node)) => vec![(node, 0.0)],
+            Some(Departure::OnLink(ends)) => ends,
+            None => Vec::new(),
+        }
+    }
+
+    /// Of [`Self::starts`], the node a route to `destination` is cheapest from,
+    /// counting the metres to it. Ties break on node id.
+    fn start_toward(&self, input: &RobotInput, on_link: f64, destination: &str) -> Option<String> {
+        self.starts(input, on_link)
+            .into_iter()
+            .filter_map(|(node, lead)| {
+                let cost = if node == destination {
+                    0.0
+                } else {
+                    self.route_for(&node, destination, follows_curves(input))
+                        .ok()?
+                        .total_cost
+                };
+                Some((lead + cost, node))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+            .map(|(_, node)| node)
     }
 
     /// The service point nearest `from` by route, where a robot may sit out a
@@ -1119,6 +1169,14 @@ const HANDSHAKE_STOP_FALLBACK_MS: u64 = 15 * 60_000;
 /// position is back within the tolerance (the robot is the authority on where
 /// it is). A `Warning`: the robot is sound, only unusable to the fleet.
 const OFF_GRAPH_CODE: &str = "off_graph";
+
+/// A robot standing on a link, off any node, that can set off for no node
+/// without turning on the spot: no link it stands on drives the way it faces.
+/// Turning mid-link is more dangerous than backing, so the fleet plans it no
+/// route and holds it out of assignment until a person moves it to a node or
+/// turns it; it clears on its own then. A `Warning`: the robot is sound, only
+/// unusable to the fleet. Judged on a robot the fleet holds no route for.
+const STRANDED_ON_LINK_CODE: &str = "robot_stranded_on_link";
 
 /// A robot that reported before has been quiet past the offline threshold. The
 /// fleet judges it from report age, since a robot that cannot reach us cannot
@@ -1858,6 +1916,9 @@ pub struct FleetCore {
     claim_window_ms: u64,
     /// Robots standing off the route network this tick, held out of assignment.
     off_graph: HashSet<Uuid>,
+    /// Robots standing on a link they can leave by no way without turning this
+    /// tick, held out of assignment. See [`STRANDED_ON_LINK_CODE`].
+    stranded: HashSet<Uuid>,
     /// See [`set_off_graph_tolerance`](Self::set_off_graph_tolerance).
     off_graph_default_m: f64,
     /// See [`set_off_graph_tolerance`](Self::set_off_graph_tolerance).
@@ -2176,6 +2237,7 @@ impl FleetCore {
             reclaim_failed: HashSet::new(),
             claim_window_ms: DEFAULT_CLAIM_WINDOW_MS,
             off_graph: HashSet::new(),
+            stranded: HashSet::new(),
             off_graph_default_m: DEFAULT_OFF_GRAPH_TOLERANCE_M,
             off_graph_factor: DEFAULT_OFF_GRAPH_SIZE_FACTOR,
             park_moves: HashMap::new(),
@@ -3877,6 +3939,7 @@ impl FleetCore {
     /// a target intake can stand somewhere. `UnknownRobot` if a serial names no
     /// connected robot; `NoServicePoint` if a target cannot reach one.
     fn resolve_sw_update_targets(
+        &self,
         world: &WorldContext,
         robots: &[String],
         inputs: &[RobotInput],
@@ -3890,13 +3953,26 @@ impl FleetCore {
                     .iter()
                     .find(|i| i.robot_id == robot_id)
                     .ok_or(RejectionReason::UnknownRobot)?;
-                let from = world
-                    .nearest_node_id(input.position.0, input.position.1)
-                    .ok_or(RejectionReason::NoServicePoint)?;
+                // From each node it can set off for, the service point nearest that
+                // node; the one nearest the robot by route wins.
                 let park = world
-                    .nearest_service_point(from, follows_curves(input))
-                    .ok_or(RejectionReason::NoServicePoint)?
-                    .to_owned();
+                    .starts(input, self.off_graph_tolerance(input))
+                    .into_iter()
+                    .filter_map(|(from, lead)| {
+                        let park = world.nearest_service_point(&from, follows_curves(input))?;
+                        let route = if park == from {
+                            0.0
+                        } else {
+                            world
+                                .route_for(&from, park, follows_curves(input))
+                                .ok()?
+                                .total_cost
+                        };
+                        Some((lead + route, park.to_owned()))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+                    .map(|(_, park)| park)
+                    .ok_or(RejectionReason::NoServicePoint)?;
                 Ok((robot_id, serial.clone(), park))
             })
             .collect()
@@ -3968,7 +4044,7 @@ impl FleetCore {
         let resolved = self
             .world
             .as_ref()
-            .map(|world| Self::resolve_sw_update_targets(world, robots, inputs));
+            .map(|world| self.resolve_sw_update_targets(world, robots, inputs));
         let Some(resolved) = resolved else {
             return self.fail_intake(
                 Self::order_from_host(source, order),
@@ -4162,7 +4238,7 @@ impl FleetCore {
                 // in the fleet (`UnknownRobot`) or no service point is reachable from it
                 // (`NoServicePoint`), the order does not start. The same resolver as intake
                 // uses builds the missions, so the verdict and the build cannot disagree.
-                Self::resolve_sw_update_targets(world, robots, inputs)?;
+                self.resolve_sw_update_targets(world, robots, inputs)?;
             }
             // A transport with steps and a job template were judged on their steps above.
             _ => {}
@@ -5190,8 +5266,7 @@ impl FleetCore {
         if next.distance_to_network(x, y)? <= tolerance {
             return None;
         }
-        let start = current.nearest_node(x, y)?;
-        let lead = (start.position.x - x).hypot(start.position.y - y);
+        let starts = world.starts(input, tolerance);
         current
             .nodes()
             .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
@@ -5201,15 +5276,21 @@ impl FleetCore {
                     .is_some_and(|d| d <= tolerance)
             })
             .filter_map(|n| {
-                let route = if n.id == start.id {
-                    0.0
-                } else {
-                    world
-                        .route_for(&start.id, &n.id, follows_curves(input))
-                        .ok()?
-                        .total_cost
-                };
-                Some((lead + route, n.id.clone()))
+                let length = starts
+                    .iter()
+                    .filter_map(|(start, lead)| {
+                        let route = if *start == n.id {
+                            0.0
+                        } else {
+                            world
+                                .route_for(start, &n.id, follows_curves(input))
+                                .ok()?
+                                .total_cost
+                        };
+                        Some(lead + route)
+                    })
+                    .min_by(f64::total_cmp)?;
+                Some((length, n.id.clone()))
             })
             .filter(|(length, _)| *length <= self.park_limit_m)
             .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
@@ -5323,8 +5404,10 @@ impl FleetCore {
         allowed: impl Fn(&WorldContext, &RouteNode) -> bool,
     ) -> Option<String> {
         let world = self.world.as_ref()?;
-        let (x, y) = input.position;
-        let start = world.graph.nearest_node(x, y)?;
+        let starts = world.starts(input, self.off_graph_tolerance(input));
+        if starts.is_empty() {
+            return None;
+        }
         let chargers: Vec<String> = self
             .chargers
             .iter()
@@ -5351,14 +5434,20 @@ impl FleetCore {
                     .any(|(robot, route)| *robot != input.robot_id && route.last() == Some(&n.id))
             })
             .filter_map(|n| {
-                let cost = if n.id == start.id {
-                    0.0
-                } else {
-                    world
-                        .route_for(&start.id, &n.id, follows_curves(input))
-                        .ok()?
-                        .total_cost
-                };
+                let cost = starts
+                    .iter()
+                    .filter_map(|(start, lead)| {
+                        let route = if *start == n.id {
+                            0.0
+                        } else {
+                            world
+                                .route_for(start, &n.id, follows_curves(input))
+                                .ok()?
+                                .total_cost
+                        };
+                        Some(lead + route)
+                    })
+                    .min_by(f64::total_cmp)?;
                 Some((cost, n.id.clone()))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
@@ -5413,6 +5502,64 @@ impl FleetCore {
                 .with_recovery(AlarmRecovery::Auto)
                 .with_origin(AlarmOrigin::Control)
                 .with_params(params);
+            if let Some(t) = self.alarms.raise(alarm) {
+                self.emit_alarm_transition(t);
+            }
+        }
+    }
+
+    /// Raise or clear [`STRANDED_ON_LINK_CODE`] on each localized robot, on the
+    /// network, that the fleet holds no route for and that is not working at a
+    /// place: stranded where [`WorldContext::starts`] finds no node it can set off
+    /// for. A robot with a route is driving it, or held on it by traffic, and is
+    /// not judged; nor is one off the graph, which its own alarm names.
+    fn detect_stranded(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        let code = AlarmCode::new(STRANDED_ON_LINK_CODE);
+        let verdicts: Vec<(Uuid, Option<String>)> = inputs
+            .iter()
+            .map(|input| {
+                let judged = input.localized
+                    && input.run_state != RobotRunState::Working
+                    && !self.off_graph.contains(&input.robot_id)
+                    && !self.routes.contains_key(&input.robot_id);
+                let nearest = self.world.as_ref().filter(|_| judged).and_then(|world| {
+                    world
+                        .starts(input, self.off_graph_tolerance(input))
+                        .is_empty()
+                        .then(|| {
+                            let (x, y) = input.position;
+                            world
+                                .graph
+                                .nearest_node(x, y)
+                                .map_or_else(|| "-".to_owned(), |n| n.id.clone())
+                        })
+                });
+                (input.robot_id, nearest)
+            })
+            .collect();
+        self.stranded.clear();
+        for (robot, nearest) in verdicts {
+            let source = robot.to_string();
+            let Some(nearest) = nearest else {
+                if let Some(t) = self.alarms.clear(&code, &source, now_ms) {
+                    self.emit_alarm_transition(t);
+                }
+                continue;
+            };
+            self.stranded.insert(robot);
+            let alarm = Alarm::new(
+                STRANDED_ON_LINK_CODE,
+                AlarmGrade::Warning,
+                format!(
+                    "the robot stands on a link, off any node, facing no way a link it stands on drives (nearest node {nearest}) — it does not turn mid-link; turn it or move it to a node"
+                ),
+                &source,
+                now_ms,
+            )
+            .with_recovery(AlarmRecovery::Auto)
+            .with_origin(AlarmOrigin::Control)
+            .with_params(alarm_params([("nearest", nearest)]));
             if let Some(t) = self.alarms.raise(alarm) {
                 self.emit_alarm_transition(t);
             }
@@ -5934,6 +6081,7 @@ impl FleetCore {
         // run on, and so does the off-graph check.
         self.try_swap_world(inputs);
         self.detect_off_graph(inputs);
+        self.detect_stranded(inputs);
         self.detect_comms_lost(inputs);
         self.signal_readiness(inputs);
 
@@ -6608,6 +6756,7 @@ impl FleetCore {
                 || input.tripped
                 || !input.available
                 || self.off_graph.contains(&input.robot_id)
+                || self.stranded.contains(&input.robot_id)
                 || self.park_moves.contains_key(&input.robot_id)
                 || self.wait_moves.contains_key(&input.robot_id)
                 // A non-finite SoC reading (NaN/inf from a malformed driver) is
@@ -7357,11 +7506,11 @@ impl FleetCore {
             .as_ref()
             .filter(|_| input.localized)
             .and_then(|w| {
-                let origin = w.nearest_node_id(input.position.0, input.position.1)?;
+                let origin = w.start_toward(input, self.off_graph_tolerance(input), &target)?;
                 Some(w.plan_request(
                     task_id,
                     input.robot_id,
-                    origin.to_owned(),
+                    origin,
                     target,
                     follows_curves(input),
                 ))
@@ -8221,18 +8370,25 @@ impl FleetCore {
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
                 return (spec, None);
             };
-            world
-                .nearest_node_id(input.position.0, input.position.1)
-                .map(|origin| {
-                    let req = world.plan_request(
-                        spec.task_id,
-                        robot_id,
-                        origin.to_owned(),
-                        target,
-                        follows_curves(input),
-                    );
-                    (req, input.position)
-                })
+            let Some(origin) = world.start_toward(input, self.off_graph_tolerance(input), &target)
+            else {
+                // Standing where it can set off for no node without turning: the
+                // stranded alarm names it; no route is better than one that turns.
+                return (
+                    spec,
+                    Some(PlanError::UnknownNode(format!(
+                        "where robot {robot_id} stands, it can set off for no node without turning"
+                    ))),
+                );
+            };
+            let req = world.plan_request(
+                spec.task_id,
+                robot_id,
+                origin,
+                target,
+                follows_curves(input),
+            );
+            Some((req, input.position))
         };
         let Some((req, from)) = req else {
             return (spec, None);
@@ -10376,6 +10532,7 @@ impl FleetCore {
     /// cannot recall an order already published.
     fn robot_in_service(&self, input: &RobotInput) -> bool {
         !self.off_graph.contains(&input.robot_id)
+            && !self.stranded.contains(&input.robot_id)
             && input
                 .serial_number
                 .as_deref()
@@ -22074,6 +22231,107 @@ mod tests {
                 "an idle robot is no stalled drive, by state {by_state}"
             );
         }
+    }
+
+    /// A world of a two-way link A (0, 0) – B (10, 0), a node C (4, 2) beside it
+    /// that both ends reach, and a goal G (20, 0) past B.
+    fn beside_the_link() -> FleetCore {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![
+                node("A", 0.0, 0.0),
+                node("B", 10.0, 0.0),
+                node("C", 4.0, 2.0),
+                node("G", 20.0, 0.0),
+            ],
+            &[
+                two_way("AB", "A", "B"),
+                two_way("AC", "A", "C"),
+                two_way("CB", "C", "B"),
+                two_way("BG", "B", "G"),
+            ]
+            .concat(),
+        );
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new())
+    }
+
+    /// A robot standing on a link sets off along it, for the end it faces, not
+    /// for the node nearest it in a straight line: that one would take it across
+    /// ground no link covers. Facing back along a two-way link it sets off for
+    /// the other end.
+    #[test]
+    fn a_robot_on_a_link_sets_off_for_the_end_it_faces_not_the_nearest_node() {
+        for (theta, first) in [(0.0, "B"), (std::f64::consts::PI, "A")] {
+            let mut core = beside_the_link();
+            let (mission, task) = nav_mission_to("G");
+            core.submit_mission(mission).unwrap();
+            let robot = Uuid::new_v4();
+            let on_link = RobotInput {
+                theta,
+                ..input(robot, 5.0, 0.05, true)
+            };
+            let decision = core.begin_tick(&[on_link]);
+            assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+            core.confirm_dispatch(task, robot);
+            core.finish_tick();
+            let route = core.route_of(robot).expect("routed").to_vec();
+            assert_eq!(
+                route.first().map(String::as_str),
+                Some(first),
+                "facing {theta}: {route:?}"
+            );
+            assert!(
+                !route.contains(&"C".to_owned()),
+                "facing {theta}: {route:?}"
+            );
+        }
+    }
+
+    /// A robot facing back on a one-way link can leave it by no way without
+    /// turning: it is given no work and stands under an alarm, until it stands at
+    /// a node, where it may turn and set off.
+    #[test]
+    fn a_robot_that_cannot_leave_its_link_without_turning_waits_under_an_alarm() {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
+            &[link("AB", "A", "B")],
+        );
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new());
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let facing_back = RobotInput {
+            theta: std::f64::consts::PI,
+            ..input(robot, 5.0, 0.0, true)
+        };
+
+        let decision = core.begin_tick(std::slice::from_ref(&facing_back));
+        core.finish_tick();
+        assert!(decision.dispatches.is_empty(), "{decision:?}");
+        assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+
+        let at_a = RobotInput {
+            position: (0.0, 0.0),
+            ..facing_back
+        };
+        let decision = core.begin_tick(&[at_a]);
+        assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+        assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+        assert_eq!(
+            core.route_of(robot),
+            Some(&["A".to_owned(), "B".to_owned()][..])
+        );
     }
 
     /// Where zones overlap, a robot standing in both holds both: another robot
