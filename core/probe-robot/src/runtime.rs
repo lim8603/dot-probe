@@ -2414,10 +2414,37 @@ mod tests {
     fn round_a_bend_from_speed(
         radius: f64,
         lateral: f64,
-        (decel, turn_rate): (f64, f64),
+        rates: (f64, f64),
         top_turn: f64,
         sliding: bool,
     ) -> (f64, f64) {
+        let (worst, steepest, end) =
+            round_a_bend_through(radius, lateral, rates, top_turn, sliding, None);
+        assert_eq!(end, PathEnd::Done, "radius {radius}: ended");
+        (worst, steepest)
+    }
+
+    /// How a path a test drove ended.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum PathEnd {
+        Done,
+        Failed,
+        Unfinished,
+    }
+
+    /// [`round_a_bend_from_speed`] on wheels that lag and deliver short as
+    /// `lagging` (τ s, ratio) says, [`LaggingDrive`](crate::drive::LaggingDrive),
+    /// or on the virtual drive without it. The robot is followed until its wheels
+    /// stand, past the path's end too, and how the path ended is returned instead
+    /// of checked.
+    fn round_a_bend_through(
+        radius: f64,
+        lateral: f64,
+        (decel, turn_rate): (f64, f64),
+        top_turn: f64,
+        sliding: bool,
+        lagging: Option<(f64, f64)>,
+    ) -> (f64, f64, PathEnd) {
         use crate::types::{Attitude, DriveMethod, DriveProfile, Leg};
         let along = Leg {
             attitude: if sliding {
@@ -2464,17 +2491,30 @@ mod tests {
         profile.angular_decel = turn_rate;
         profile.max_angular_speed = top_turn;
         rt.shaper.set_profile(profile);
+        if let Some((tau, ratio)) = lagging {
+            rt.set_drive(Box::new(crate::drive::LaggingDrive::new(
+                kinematics,
+                crate::motor::DEFAULT_MAX_STEER_RAD,
+                tau,
+                ratio,
+            )));
+        }
         rt.initialize().unwrap();
         rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
             .unwrap();
         let (mut worst, mut steepest) = (0.0f64, 0.0f64);
         let mut speed = 0.0;
+        let mut end = PathEnd::Unfinished;
         for _ in 0..10_000 {
             rt.tick_into(
                 20,
                 MotionEnvelope::UNRESTRICTED,
                 &ActiveAlarms::NONE,
-                |_| {},
+                |e| match e {
+                    RuntimeEvent::NavigationCompleted { .. } => end = PathEnd::Done,
+                    RuntimeEvent::NavigationFailed { .. } => end = PathEnd::Failed,
+                    _ => {}
+                },
             );
             let (x, y) = (rt.x(), rt.y());
             let on_bend = x >= 2.0 && y < radius;
@@ -2491,12 +2531,11 @@ mod tests {
                 steepest = steepest.max((now - speed).abs() / 0.02 / radius);
             }
             speed = now;
-            if rt.run == RobotRunState::Idle {
+            if rt.run == RobotRunState::Idle && rt.measured_velocity().speed() < 1e-6 {
                 break;
             }
         }
-        assert_eq!(rt.run, RobotRunState::Idle, "radius {radius}: ended");
-        (worst, steepest)
+        (worst, steepest, end)
     }
 
     /// A robot that comes up to a bend at speed slows into it, turns round it and
@@ -2559,6 +2598,335 @@ mod tests {
                     assert!(worst <= offset, "{case}: off the path by {worst}");
                 }
             }
+        }
+    }
+
+    /// The wheel drives the runtime's tested numbers are measured on: the
+    /// virtual drive, then [`LaggingDrive`](crate::drive::LaggingDrive) lagging by
+    /// τ (s) and delivering a ratio of it. The values are synthetic: no drive's
+    /// measurements stand behind them.
+    const LAGGING: [(&str, Option<(f64, f64)>); 6] = [
+        ("virtual", None),
+        ("lag 40 ms", Some((0.04, 1.0))),
+        ("lag 100 ms", Some((0.1, 1.0))),
+        ("ratio 0.97", Some((0.0, 0.97))),
+        ("lag 40 + 0.97", Some((0.04, 0.97))),
+        ("lag 100 + 0.97", Some((0.1, 0.97))),
+    ];
+
+    /// The bend of [`a_bend_is_driven_through_at_the_lateral_acceleration_allowed`]
+    /// of `radius` under `envelope`, on `lagging` wheels as
+    /// [`round_a_bend_through`] takes them: how far off the path the robot ran at
+    /// worst until its wheels stood (m), and how the path ended.
+    fn a_bend_at_lateral_through(
+        radius: f64,
+        envelope: MotionEnvelope,
+        lagging: Option<(f64, f64)>,
+    ) -> (f64, PathEnd) {
+        use crate::types::{Attitude, Leg};
+        let along = Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: false,
+            ..Leg::FREE
+        };
+        let arc = probe_math::nurbs::Nurbs::arc([2.0, 0.0], 0.0, [2.0 + radius, radius]).unwrap();
+        let path = vec![
+            Waypoint::new(2.0, 0.0).with_leg(Leg {
+                turn_at_start: true,
+                ..along
+            }),
+            Waypoint::new(2.0 + radius, radius)
+                .with_leg(along)
+                .with_curve(crate::curve::LegCurve::new(arc).unwrap()),
+            Waypoint::new(2.0 + radius, radius + 2.0).with_leg(along),
+        ];
+        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+            .with_leg_tuning(crate::path_follower::LegTuning {
+                curve_lateral_accel: Some(0.5),
+                ..crate::path_follower::LegTuning::default()
+            })
+            .with_start_warning(crate::StartWarningConfig {
+                warning_ms: 0,
+                ..crate::StartWarningConfig::default()
+            });
+        let mut rt = RobotRuntime::new(config);
+        if let Some((tau, ratio)) = lagging {
+            rt.set_drive(Box::new(crate::drive::LaggingDrive::new(
+                KinematicsModel::Differential,
+                crate::motor::DEFAULT_MAX_STEER_RAD,
+                tau,
+                ratio,
+            )));
+        }
+        rt.initialize().unwrap();
+        rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
+            .unwrap();
+        let mut worst = 0.0f64;
+        let mut end = PathEnd::Unfinished;
+        for _ in 0..5_000 {
+            rt.tick_into(20, envelope, &ActiveAlarms::NONE, |e| match e {
+                RuntimeEvent::NavigationCompleted { .. } => end = PathEnd::Done,
+                RuntimeEvent::NavigationFailed { .. } => end = PathEnd::Failed,
+                _ => {}
+            });
+            let (x, y) = (rt.x(), rt.y());
+            let off = if x < 2.0 {
+                y.abs()
+            } else if y < radius {
+                ((x - 2.0).hypot(y - radius) - radius).abs()
+            } else {
+                (x - 2.0 - radius).abs()
+            };
+            worst = worst.max(off);
+            if rt.run == RobotRunState::Idle && rt.measured_velocity().speed() < 1e-6 {
+                break;
+            }
+        }
+        (worst, end)
+    }
+
+    /// [`into_a_slow_last_leg`] on `lagging` wheels as [`round_a_bend_through`]
+    /// takes them: the fastest the robot moved on the last leg by its odometry
+    /// (m/s), and how the path ended.
+    fn into_a_slow_last_leg_through(
+        path: Vec<Waypoint>,
+        lagging: Option<(f64, f64)>,
+    ) -> (f64, PathEnd) {
+        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new()).with_start_warning(
+            crate::StartWarningConfig {
+                warning_ms: 0,
+                ..crate::StartWarningConfig::default()
+            },
+        );
+        let mut rt = RobotRuntime::new(config);
+        if let Some((tau, ratio)) = lagging {
+            rt.set_drive(Box::new(crate::drive::LaggingDrive::new(
+                KinematicsModel::Differential,
+                crate::motor::DEFAULT_MAX_STEER_RAD,
+                tau,
+                ratio,
+            )));
+        }
+        rt.initialize().unwrap();
+        let slow_leg = path.len() - 1;
+        rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
+            .unwrap();
+        let mut on = 0.0f64;
+        let mut end = PathEnd::Unfinished;
+        for _ in 0..5_000 {
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |e| match e {
+                    RuntimeEvent::NavigationCompleted { .. } => end = PathEnd::Done,
+                    RuntimeEvent::NavigationFailed { .. } => end = PathEnd::Failed,
+                    _ => {}
+                },
+            );
+            if rt.run == RobotRunState::Navigating && rt.path_follower.leg_index() >= slow_leg {
+                on = on.max(rt.measured_velocity().speed());
+            }
+            if rt.run == RobotRunState::Idle {
+                break;
+            }
+        }
+        (on, end)
+    }
+
+    /// The worst of `runs` (m) in mm against `limit` (m), with how many went over
+    /// it or did not end.
+    fn worst_of(runs: &[(f64, PathEnd)], limit: f64) -> String {
+        let worst = runs.iter().map(|(w, _)| *w).fold(0.0, f64::max);
+        let over = runs
+            .iter()
+            .filter(|(w, end)| *w > limit || *end != PathEnd::Done)
+            .count();
+        let failed = runs.iter().filter(|(_, end)| *end != PathEnd::Done).count();
+        let failed = if failed == 0 {
+            String::new()
+        } else {
+            format!(" · {failed} not done")
+        };
+        format!("{:.2} ({over}/{} over{failed})", worst * 1e3, runs.len())
+    }
+
+    /// The bend rows of [`lagging_drive_table`] on `lagging` wheels.
+    fn bend_cells(lagging: Option<(f64, f64)>) -> Vec<String> {
+        let offset = crate::path_follower::LegTuning::default().join_offset_m;
+        let narrow = MotionEnvelope::UNRESTRICTED.with_lateral_accel(0.2);
+        let mut runs = Vec::new();
+        for radius in [2.0, 0.5] {
+            for envelope in [MotionEnvelope::UNRESTRICTED, narrow] {
+                runs.push(a_bend_at_lateral_through(radius, envelope, lagging));
+            }
+        }
+        let mut cells = vec![worst_of(&runs, offset + 0.005)];
+
+        // How many runs went over, by each value of radius, lateral acceleration,
+        // slowing, turn rate and top turn in turn.
+        let mut over_by = [[0usize; 4]; 5];
+        let (mut runs, mut steep) = (Vec::new(), 0);
+        for (ri, radius) in [0.5, 1.0, 2.0, 3.0].into_iter().enumerate() {
+            for (li, lateral) in [0.5, 2.0].into_iter().enumerate() {
+                for (di, decel) in [0.5, 1.2, 3.0].into_iter().enumerate() {
+                    for (ti, turn_rate) in [0.2, 0.6, 1.5].into_iter().enumerate() {
+                        for (si, top_turn) in [0.8, 3.0].into_iter().enumerate() {
+                            let (worst, steepest, end) = round_a_bend_through(
+                                radius,
+                                lateral,
+                                (decel, turn_rate),
+                                top_turn,
+                                false,
+                                lagging,
+                            );
+                            runs.push((worst, end));
+                            steep += usize::from(steepest > turn_rate + 1e-6);
+                            if worst > offset || end != PathEnd::Done {
+                                for (axis, at) in [ri, li, di, ti, si].into_iter().enumerate() {
+                                    over_by[axis][at] += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cells.push(worst_of(&runs, offset));
+        cells.push(format!("{steep}/{} over", runs.len()));
+        let [radii, laterals, slowings, rates, tops] = over_by;
+        cells.push(format!(
+            "r {}/{}/{}/{} · lat {}/{} · slow {}/{}/{} · rate {}/{}/{} · top {}/{}",
+            radii[0],
+            radii[1],
+            radii[2],
+            radii[3],
+            laterals[0],
+            laterals[1],
+            slowings[0],
+            slowings[1],
+            slowings[2],
+            rates[0],
+            rates[1],
+            rates[2],
+            tops[0],
+            tops[1]
+        ));
+
+        let mut runs = Vec::new();
+        for radius in [1.0, 2.0, 3.0] {
+            for lateral in [0.5, 2.0] {
+                for decel in [0.5, 1.2, 3.0] {
+                    let (worst, _, end) =
+                        round_a_bend_through(radius, lateral, (decel, 1.5), 3.0, true, lagging);
+                    runs.push((worst, end));
+                }
+            }
+        }
+        cells.push(worst_of(&runs, offset));
+        cells
+    }
+
+    /// The slow-leg rows of [`lagging_drive_table`] on `lagging` wheels.
+    fn slow_leg_cells(lagging: Option<(f64, f64)>) -> Vec<String> {
+        let tangent = |limit| crate::types::Leg {
+            attitude: crate::types::Attitude::Tangent { offset: 0.0 },
+            turn_at_start: true,
+            speed_limit: limit,
+            ..crate::types::Leg::FREE
+        };
+        let reach = |x, leg| Waypoint {
+            arrival_m: Some(1.5),
+            ..Waypoint::new(x, 0.0).with_leg(leg)
+        };
+        let legs = [
+            (vec![Waypoint::new(4.0, 0.0), slow(6.0)], 0.2),
+            (
+                vec![
+                    reach(10.0, crate::types::Leg::FREE),
+                    reach(10.5, crate::types::Leg::FREE),
+                    slow(20.0),
+                ],
+                0.2,
+            ),
+            (
+                vec![
+                    Waypoint::new(10.0, 0.0).with_leg(tangent(None)),
+                    Waypoint::new(10.0, 2.0).with_leg(tangent(Some(0.01))),
+                ],
+                0.01,
+            ),
+            (
+                vec![
+                    reach(10.0, tangent(None)),
+                    reach(10.5, tangent(None)),
+                    Waypoint::new(10.5, 2.0).with_leg(tangent(Some(0.01))),
+                ],
+                0.01,
+            ),
+        ];
+        legs.into_iter()
+            .map(|(path, limit)| {
+                // A leg at 0.01 m/s outlasts the drive; only a failure counts.
+                let (on, end) = into_a_slow_last_leg_through(path, lagging);
+                let mark = match end {
+                    PathEnd::Failed => "Failed".to_owned(),
+                    _ if on <= limit + 1e-9 => "ok".to_owned(),
+                    _ => format!("OVER +{:.3}", on - limit),
+                };
+                format!("{on:.3} {mark}")
+            })
+            .collect()
+    }
+
+    /// Measures the runtime's tested bend and slow-leg numbers on each of
+    /// [`LAGGING`] and prints them as a table, one row a number, one column a
+    /// drive: whether a number holds on wheels that lag their targets or deliver
+    /// short of them. Run with
+    /// `cargo test -p probe-robot --release --lib lagging_drive_table -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement printed as a table, not a check"]
+    fn lagging_drive_table() {
+        let rows = [
+            (
+                "bend r 2 / 0.5 at lateral 0.5 / 0.2 (4): off the path",
+                "<= 15 mm",
+            ),
+            (
+                "bend from speed, differential (144): off the path",
+                "<= 10 mm",
+            ),
+            ("bend from speed: turn change over the turn rate", "0"),
+            (
+                "bend from speed: over by r 0.5/1/2/3 · lateral 0.5/2 · slowing 0.5/1.2/3 · turn rate 0.2/0.6/1.5 · top turn 0.8/3",
+                "",
+            ),
+            (
+                "bend from speed, mecanum sliding (18): off the path",
+                "<= 10 mm",
+            ),
+            ("slow leg 0.2 after a line: speed on it", "<= 0.2 m/s"),
+            ("slow leg 0.2 past a short leg: speed on it", "<= 0.2 m/s"),
+            ("slow leg 0.01 after a turn: speed on it", "<= 0.01 m/s"),
+            (
+                "slow leg 0.01 past a turn ahead: speed on it",
+                "<= 0.01 m/s",
+            ),
+        ];
+        let columns: Vec<_> = LAGGING
+            .iter()
+            .map(|(_, lagging)| {
+                let mut cells = bend_cells(*lagging);
+                cells.extend(slow_leg_cells(*lagging));
+                cells
+            })
+            .collect();
+        let names: Vec<_> = LAGGING.iter().map(|(name, _)| *name).collect();
+        println!("| number | held to | {} |", names.join(" | "));
+        println!("|---|---|{}", "---|".repeat(names.len()));
+        for (row, (label, limit)) in rows.iter().enumerate() {
+            let cells: Vec<_> = columns.iter().map(|c| c[row].as_str()).collect();
+            println!("| {label} | {limit} | {} |", cells.join(" | "));
         }
     }
 
