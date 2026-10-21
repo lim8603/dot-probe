@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#321)** — 이월 B26(모션 프로파일 3-b · 성질 태그) 승격 · 다음 = S0 ADR |
+| 상태 | **In Progress (#334) — S0 Done**(ADR-099 Accepted · 조각 = ADR-099 §구현 분해) · 다음 = S1(TASK-201 S1 과 함께) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 Pulse |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-003 |

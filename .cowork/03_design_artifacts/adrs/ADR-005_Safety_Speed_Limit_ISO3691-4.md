@@ -218,6 +218,7 @@ Motor → FK → Localization
 - **Emergency/Critical short-circuit**: `RobotRuntime::tick_with_envelope` 의 Emergency/Critical 분기는 envelope 을 읽기 전에 early-return. 빠른 정지 경로는 BMS 상태와 무관히 보장.
 - **jerk limit**: `VelocityShaper` 의 jerk-limited S-curve 연속성은 motor/load mechanical 특성이라 envelope 와 독립.
 - **decel cap**: `profile.linear_decel` / `angular_decel` 유지 — 브레이크는 BMS 출력과 무관하게 항상 가능해야 안전. 회생 제동 CCL 제약은 현재 단일 accel 필드 스키마로 표현 불가 (TASK-104 후속에서 `max_regen_accel` 분리 필드 고려).
+- **→ ADR-099(#334)가 아래 승격 기준 ①로 갈음**: 운반물 · 총중량이 envelope 의 원천이 되어 **정상 감속과 진행 저크를 짐이 좁힌다**(위 표의 「감속 영향 없음」 · 「jerk 무관」을 갈음). Emergency/Critical · 비상정지 경로가 짐 · 배터리와 무관한 것은 그대로다. 정상 감속이 경고 필드 기준보다 낮으면 최고 속도를 낮춘다(ADR-099 D7).
 
 ### 관련 산출물
 
