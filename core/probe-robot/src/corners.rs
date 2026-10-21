@@ -49,8 +49,10 @@ pub enum CornerRefusal {
 /// such leg: at the widest radius its legs leave room for, from
 /// `radius / TURN_HEADROOM` with a transition into it, so the robot keeps
 /// steering left to bring itself back onto the line, down to `radius` as an
-/// exact arc. A corner at the first waypoint is not rounded: the robot drives to
-/// it from wherever it stands, and a turn there is the follower's to refuse.
+/// exact arc. A corner at the first waypoint is rounded only when the waypoint
+/// names where its leg starts ([`Waypoint::from`]), as for a robot standing on
+/// the link to it: otherwise the robot drives to it from wherever it stands, and
+/// a turn there is the follower's to refuse.
 ///
 /// # Errors
 /// [`CornerRefusal`] for a corner its legs leave too little room to round, or a
@@ -70,15 +72,15 @@ pub fn round_corners(path: &[Waypoint], radius: f64) -> Result<Rounded, CornerRe
     // How much of the leg into the next corner the corner before it took, m.
     let mut taken = 0.0;
     for (i, wp) in path.iter().enumerate() {
-        if turn_at(path, i).is_none() {
+        let (Some(_), Some(before)) = (turn_at(path, i), leg_start(path, i)) else {
             waypoints.push(wp.clone());
             origin.push(i);
             taken = 0.0;
             continue;
-        }
-        let (before, next) = (&path[i - 1], &path[i + 1]);
-        let (into, into_m) = direction(before, wp);
-        let (out, out_m) = direction(wp, next);
+        };
+        let next = &path[i + 1];
+        let (into, into_m) = direction(before, (wp.x, wp.y));
+        let (out, out_m) = direction((wp.x, wp.y), (next.x, next.y));
         // The corner at the leg out's end keeps the least it needs of it.
         let ahead = turn_at(path, i + 1).map_or(0.0, |t| radius * (t.abs() / 2.0).tan());
         let room = (into_m - taken).min(out_m - ahead);
@@ -113,14 +115,28 @@ pub fn round_corners(path: &[Waypoint], radius: f64) -> Result<Rounded, CornerRe
 }
 
 /// The turn at `path[i]` where it is a corner to round off: between two straight
-/// legs, past the first waypoint, by more than [`STRAIGHT_ON_RAD`].
+/// legs, at a waypoint whose leg in starts at a known point
+/// ([`leg_start`]), by more than [`STRAIGHT_ON_RAD`].
 fn turn_at(path: &[Waypoint], i: usize) -> Option<f64> {
-    let (before, wp, next) = (path.get(i.checked_sub(1)?)?, path.get(i)?, path.get(i + 1)?);
+    let (before, wp, next) = (leg_start(path, i)?, path.get(i)?, path.get(i + 1)?);
     if !straight(wp) || !straight(next) {
         return None;
     }
-    let turn = crate::kinematics::delta_theta(direction(before, wp).0, direction(wp, next).0);
+    let turn = crate::kinematics::delta_theta(
+        direction(before, (wp.x, wp.y)).0,
+        direction((wp.x, wp.y), (next.x, next.y)).0,
+    );
     (turn.abs() > STRAIGHT_ON_RAD).then_some(turn)
+}
+
+/// Where the leg to `path[i]` starts: the waypoint before it, or for the first
+/// the start it names. `None` for a first leg that starts wherever the robot
+/// stands.
+fn leg_start(path: &[Waypoint], i: usize) -> Option<(f64, f64)> {
+    match i.checked_sub(1) {
+        Some(before) => path.get(before).map(|wp| (wp.x, wp.y)),
+        None => path.first()?.from,
+    }
 }
 
 /// Whether the leg to `wp` is a straight one the robot may round off at its end.
@@ -129,8 +145,8 @@ fn straight(wp: &Waypoint) -> bool {
 }
 
 /// The heading from `a` to `b` and how far apart they are.
-fn direction(a: &Waypoint, b: &Waypoint) -> (f64, f64) {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
+fn direction(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     (dy.atan2(dx), dx.hypot(dy))
 }
 

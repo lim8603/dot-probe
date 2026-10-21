@@ -34,6 +34,30 @@ fn a_square_corner_is_rounded_off_at_the_wider_radius() {
     assert!(last.curve.is_none() && (last.x, last.y) == (4.0, 4.0));
 }
 
+/// A corner at a path's first waypoint is rounded off where the waypoint names
+/// where its leg starts, as for a robot standing on the link to it, the start
+/// kept on the leg in; without one it is left to the follower.
+#[test]
+fn a_corner_at_the_first_waypoint_is_rounded_off_when_its_leg_starts_at_a_known_point() {
+    let mut joined = path(&[(4.0, 0.0), (4.0, 4.0)]);
+    joined[0] = joined[0].clone().with_from(1.0, 0.0);
+    let rounded = round_corners(&joined, 1.0).unwrap();
+    assert_eq!(rounded.origin, [0, 1, 1]);
+    let [start, end, _] = rounded.waypoints.as_slice() else {
+        panic!("{:?}", rounded.waypoints);
+    };
+    assert_eq!(
+        start.from,
+        Some((1.0, 0.0)),
+        "the leg in starts where it did"
+    );
+    assert!(start.y.abs() < 1e-9 && start.x < 4.0, "{start:?}");
+    assert!(end.curve.is_some(), "the rounding");
+
+    let unjoined = round_corners(&path(&[(4.0, 0.0), (4.0, 4.0)]), 1.0).unwrap();
+    assert_eq!(unjoined.origin, [0, 1], "left to the follower");
+}
+
 /// Where the legs leave no room for the wider radius, the corner is rounded at
 /// the robot's own as an exact arc; where they leave none for that, it is
 /// refused.

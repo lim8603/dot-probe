@@ -64,7 +64,7 @@ use probe_fleet_interface_conduit::{
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
 use probe_robot::corners::CornerRefusal;
-use probe_robot::types::{Pose, RobotVelocity, Waypoint};
+use probe_robot::types::{Attitude, Leg, Pose, RobotVelocity, Waypoint};
 use probe_robot::{
     ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState, RobotRunState,
 };
@@ -193,9 +193,13 @@ pub struct Job {
     /// The path starts on a dock's contact node: its first leg is the link out,
     /// driven as an undocking is. See ADR-095.
     pub undocks: bool,
+    /// The path starts on its route's first link, the robot standing on it: its
+    /// first leg is that link, driven on from where the robot stands and turning
+    /// nowhere on it.
+    pub joins: bool,
     /// For each waypoint of the path, the index in the task's route of the node it
-    /// stands for: one on out of a dock, and the node after a corner for the end
-    /// of its rounding.
+    /// stands for: one on out of a dock or along the link the robot stands on, and
+    /// the node after a corner for the end of its rounding.
     pub route_of: Vec<u32>,
 }
 
@@ -593,7 +597,7 @@ impl Link {
                 self.attempt = msg.attempt;
                 self.takes += 1;
                 job.run.number = self.takes;
-                let first = u32::from(job.undocks);
+                let first = u32::from(job.undocks || job.joins);
                 self.progress = Some(RouteProgress {
                     run: job.run,
                     path_id: job.path_id,
@@ -674,7 +678,9 @@ impl Link {
                     | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
                 })?;
         let undocks = self.undocking(layout.as_ref(), route, &mut path)?;
-        let (path, route_of) = self.rounded(route, undocks, path)?;
+        let joins =
+            msg.starts_on_link && self.joining(layout.as_ref(), route, undocks, &mut path)?;
+        let (path, route_of) = self.rounded(route, undocks || joins, path)?;
         let dock = match &equipment {
             Some(step) => Some(self.dock(layout.as_ref(), step)?),
             None => None,
@@ -692,6 +698,7 @@ impl Link {
             leaves: route.first().filter(|_| route.len() > 1).cloned(),
             stays: msg.stay_docked && msg.task_type == "charge",
             undocks,
+            joins,
             route_of,
         })
     }
@@ -759,6 +766,36 @@ impl Link {
         path.remove(0);
         path[0] = crate::port_work::ruled(&path[0]);
         Ok(true)
+    }
+
+    /// The path along `route` started on its first link, as a dispatch that says
+    /// the robot stands on it, between its two nodes, starts it: the first node
+    /// is dropped, unless an undocking dropped it already, and the leg to the
+    /// second is that link driven on from where the robot stands. Returns whether
+    /// it dropped the first node. The follower refuses the path if the robot does
+    /// not stand on the link, or would have to turn on it. See ADR-094.
+    ///
+    /// # Errors
+    /// For a route with no first link, or a first node the layout lacks.
+    fn joining(
+        &self,
+        layout: Option<&BundleRef>,
+        route: &[String],
+        undocks: bool,
+        path: &mut Vec<Waypoint>,
+    ) -> Result<bool, String> {
+        let [first, _, ..] = route else {
+            return Err("starts_on_link: the route has no first link".to_owned());
+        };
+        let start = self
+            .layouts
+            .node(layout, first)
+            .ok_or_else(|| LAYOUT_MISMATCH.to_owned())?;
+        if !undocks {
+            path.remove(0);
+        }
+        path[0] = joined(&path[0], start);
+        Ok(!undocks)
     }
 
     /// The route of `msg` as the robot drives it: short of its last node when the
@@ -1099,6 +1136,25 @@ impl Orders {
         }
         self.settings = Some(settings);
     }
+}
+
+/// `waypoint` as the end of the link a robot stands on, the link starting at
+/// `from`: driven on along the link as drawn, forward along it where it draws no
+/// rule, since a leg without one turns toward its end, and turning nowhere on
+/// it, as a turn off a node is more dangerous than driving on or back.
+fn joined(waypoint: &Waypoint, from: (f64, f64)) -> Waypoint {
+    let attitude = match waypoint.leg.attitude {
+        Attitude::Free => Attitude::Tangent { offset: 0.0 },
+        drawn => drawn,
+    };
+    waypoint
+        .clone()
+        .with_leg(Leg {
+            attitude,
+            turn_at_start: false,
+            ..waypoint.leg
+        })
+        .with_from(from.0, from.1)
 }
 
 /// The deviation limits the fleet sets, in the path follower's units: mm to m,

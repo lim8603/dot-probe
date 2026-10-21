@@ -1494,6 +1494,140 @@ fn a_leg_without_a_rule_after_a_bend_holds_the_join_only_while_turning_out() {
     assert!(on > 1.4, "3 m on: {on}");
 }
 
+// ── A path started on the link the robot stands on ────────────────────────
+
+/// The leg to `(x, y)` along the link from `from` that a robot stands on, with
+/// `attitude`, as the robot server builds it: turning nowhere on it.
+fn on_link(x: f64, y: f64, from: (f64, f64), attitude: Attitude) -> Waypoint {
+    Waypoint::new(x, y)
+        .with_leg(Leg {
+            attitude,
+            turn_at_start: false,
+            ..Leg::FREE
+        })
+        .with_from(from.0, from.1)
+}
+
+/// A robot standing on a link drives on along it from where it stands: it never
+/// turns on the spot, and closes on the link as drawn, not on the line from where
+/// it stands to the link's end, which a leg without a start would follow.
+#[test]
+fn a_robot_standing_on_a_link_drives_on_along_it_without_turning() {
+    let joined = on_link(4.0, 0.0, (0.0, 0.0), Attitude::Tangent { offset: 0.0 });
+    let start = (1.0, 0.1, 0.0);
+    let mut p = planner(KinematicsModel::Differential);
+    assert_eq!(
+        p.check(std::slice::from_ref(&joined), start.0, start.1, start.2),
+        Ok(())
+    );
+    p.set_waypoints(vec![joined.clone()]);
+    let trace = drive(&mut p, start, 30.0);
+    assert!(p.is_complete(), "{:?}", p.fault());
+    for ((x, y, _), c) in &trace {
+        assert!(
+            c.linear > 0.0 || c.is_stopped(),
+            "turned on the spot at ({x}, {y}): {c:?}"
+        );
+        assert!(*y >= -0.005, "swung across the link: {y} at {x}");
+    }
+    let (_, on, _) = last(&trace);
+    assert!(on.abs() <= 0.01, "on the link at the end: {on}");
+
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint {
+        from: None,
+        ..joined
+    }]);
+    let (_, off, _) = last(&drive(&mut p, start, 30.0));
+    assert!(
+        on.abs() < off.abs(),
+        "closer than from where it stood: {on} against {off}"
+    );
+}
+
+/// A robot standing halfway round a bend, headed along it, drives on round it
+/// from there: its heading is judged against the bend where it stands, not where
+/// the bend begins.
+#[test]
+fn a_robot_standing_on_a_bend_drives_on_round_it_from_where_it_stands() {
+    let quarter = bend(0.0, 0.0, 0.0, tangent(false)).with_from(0.0, 0.0);
+    let half = PI / 4.0;
+    let start = (2.0 * half.sin(), 2.0 - 2.0 * half.cos(), half);
+    let mut p = curving(KinematicsModel::Differential);
+    assert_eq!(
+        p.check(std::slice::from_ref(&quarter), start.0, start.1, start.2),
+        Ok(())
+    );
+    p.set_waypoints(vec![quarter]);
+    let trace = drive_legs(&mut p, start, 30.0);
+    assert!(p.is_complete(), "{:?}", p.fault());
+    for (_, (x, y, _), c) in &trace {
+        let radial = x.hypot(y - 2.0) - 2.0;
+        assert!(radial.abs() < 0.02, "on the bend: ({x}, {y})");
+        assert!(
+            c.linear > 0.0 || c.is_stopped(),
+            "turned on the spot: {c:?}"
+        );
+    }
+}
+
+/// A robot standing on a link drawn to be driven backward backs on along it, the
+/// way it faces, without turning.
+#[test]
+fn a_robot_standing_on_a_backward_link_backs_on_along_it() {
+    let path = vec![on_link(
+        4.0,
+        0.0,
+        (0.0, 0.0),
+        Attitude::Tangent { offset: PI },
+    )];
+    let start = (1.5, 0.0, PI);
+    let mut p = planner(KinematicsModel::Differential);
+    assert_eq!(p.check(&path, start.0, start.1, start.2), Ok(()));
+    p.set_waypoints(path);
+    let trace = drive(&mut p, start, 30.0);
+    assert!(p.is_complete(), "{:?}", p.fault());
+    for ((x, _, theta), c) in &trace {
+        assert!(c.linear <= 0.0, "backward only: {c:?} at {x}");
+        assert!(
+            kinematics::delta_theta(*theta, PI).abs() <= 1.0_f64.to_radians(),
+            "kept facing back: {theta} at {x}"
+        );
+    }
+}
+
+/// A robot on a link but turned away from how the link is driven, or not on the
+/// link at all, is refused the path before it moves: it would have to turn on the
+/// link, or cross open ground to it.
+#[test]
+fn a_path_from_a_link_the_robot_is_turned_from_or_off_is_refused() {
+    let path = [on_link(
+        4.0,
+        0.0,
+        (0.0, 0.0),
+        Attitude::Tangent { offset: 0.0 },
+    )];
+    let p = planner(KinematicsModel::Differential);
+    let refused = |x, y, theta| p.check(&path, x, y, theta).map_err(|f| (f.leg, f.fault));
+    assert_eq!(refused(1.5, 0.05, 0.03), Ok(()));
+    assert_eq!(refused(1.5, 0.0, 0.2), Err((0, LegFault::NoTurn)), "turned");
+    assert_eq!(
+        refused(1.5, 0.0, PI),
+        Err((0, LegFault::NoTurn)),
+        "facing back"
+    );
+    assert_eq!(
+        refused(1.5, 0.5, 0.0),
+        Err((0, LegFault::Deviated)),
+        "beside it"
+    );
+    assert_eq!(
+        refused(-0.5, 0.0, 0.0),
+        Err((0, LegFault::Deviated)),
+        "short of it"
+    );
+}
+
 // ── Drives that do not do exactly what they are told ──────────────────────
 
 /// How a drive ended.

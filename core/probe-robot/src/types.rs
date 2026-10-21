@@ -603,8 +603,8 @@ pub struct Waypoint {
     /// rule takes its heading from the rule instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theta: Option<f64>,
-    /// How the robot drives the leg from the previous waypoint (or from where it
-    /// stands, for the first) to this one.
+    /// How the robot drives the leg from the previous waypoint (or, for the
+    /// first, from [`Self::from`] or where it stands) to this one.
     #[serde(default, skip_serializing_if = "Leg::is_free")]
     pub leg: Leg,
     /// Metres within which the robot counts as having reached this waypoint at the
@@ -616,6 +616,13 @@ pub struct Waypoint {
     /// waypoint to this one; `None` = a straight leg. See ADR-096.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curve: Option<crate::curve::LegCurve>,
+    /// Where the leg starts when this is a path's first waypoint: the start of
+    /// the link the robot stands on, so it drives on along the link as drawn,
+    /// not from where it stands straight to this waypoint, and must be on it.
+    /// `None` = the first leg starts where the robot stands. A later leg starts
+    /// at the waypoint before it, whatever this says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<(f64, f64)>,
 }
 
 /// How the robot drives one leg of a path. See ADR-089.
@@ -709,6 +716,7 @@ impl Waypoint {
             leg: Leg::FREE,
             arrival_m: None,
             curve: None,
+            from: None,
         }
     }
 
@@ -730,6 +738,13 @@ impl Waypoint {
     #[must_use]
     pub fn with_arrival(mut self, metres: f64) -> Self {
         self.arrival_m = Some(metres);
+        self
+    }
+
+    /// This waypoint, as a path's first, reached along the leg from `(x, y)`.
+    #[must_use]
+    pub fn with_from(mut self, x: f64, y: f64) -> Self {
+        self.from = Some((x, y));
         self
     }
 
