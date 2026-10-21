@@ -276,13 +276,71 @@ type RobotPose = (f64, f64, f64);
 /// Drives `p` from `pose` by integrating its commands exactly every 10 ms, until
 /// the path completes, faults, or `seconds` run out. Returns every pose with the
 /// command given there.
-fn drive(
-    p: &mut PathFollower,
-    mut pose: RobotPose,
-    seconds: f64,
-) -> Vec<(RobotPose, VelocityCommand)> {
+fn drive(p: &mut PathFollower, pose: RobotPose, seconds: f64) -> Vec<(RobotPose, VelocityCommand)> {
+    drive_through(p, pose, seconds, Plant::IDEAL)
+        .trace
+        .into_iter()
+        .map(|(_, pose, c)| (pose, c))
+        .collect()
+}
+
+/// How a drive in these tests turns its wheels for the body velocity it is
+/// commanded, and how far over the ground that moves the robot. `lag_s` is a
+/// first-order lag on each axis of the command; `slip` the share of what the
+/// wheels turn that moves the robot, along, across and turning. Both are
+/// synthetic: no drive's measurements stand behind them.
+#[derive(Clone, Copy, Debug)]
+struct Plant {
+    lag_s: Option<f64>,
+    slip: Option<(f64, f64, f64)>,
+}
+
+impl Plant {
+    /// Each command turned at once and in full, as the follower assumes.
+    const IDEAL: Self = Self {
+        lag_s: None,
+        slip: None,
+    };
+
+    /// The wheels' velocity `dt` after they turned at `wheels` under `command`.
+    fn turn(self, wheels: VelocityCommand, command: VelocityCommand, dt: f64) -> VelocityCommand {
+        let Some(lag) = self.lag_s else {
+            return command;
+        };
+        let k = 1.0 - (-dt / lag).exp();
+        VelocityCommand::new_3axis(
+            k.mul_add(command.linear - wheels.linear, wheels.linear),
+            k.mul_add(command.lateral - wheels.lateral, wheels.lateral),
+            k.mul_add(command.angular - wheels.angular, wheels.angular),
+        )
+    }
+
+    /// The robot's velocity over the ground, its wheels turning at `wheels`.
+    fn ground(self, wheels: VelocityCommand) -> VelocityCommand {
+        let Some((along, across, turning)) = self.slip else {
+            return wheels;
+        };
+        VelocityCommand::new_3axis(
+            wheels.linear * along,
+            wheels.lateral * across,
+            wheels.angular * turning,
+        )
+    }
+}
+
+/// What driving a follower left: each command with the leg and pose it was given
+/// at, and where the robot came to rest once the commands ended.
+struct Run {
+    trace: Vec<(usize, RobotPose, VelocityCommand)>,
+    rest: RobotPose,
+}
+
+/// Drives `p` from `pose` through `plant` as [`drive`] does, then lets the wheels
+/// run down with no command.
+fn drive_through(p: &mut PathFollower, mut pose: RobotPose, seconds: f64, plant: Plant) -> Run {
     let dt = 0.01;
     let mut trace = Vec::new();
+    let mut wheels = VelocityCommand::ZERO;
     let mut t = 0.0;
     while t < seconds {
         p.advance_if_arrived(pose.0, pose.1, pose.2);
@@ -290,17 +348,30 @@ fn drive(
             break;
         }
         let c = p.compute_velocity(pose.0, pose.1, pose.2);
-        trace.push((pose, c));
-        let (sin_t, cos_t) = pose.2.sin_cos();
-        pose = (
-            pose.0 + (c.linear * cos_t - c.lateral * sin_t) * dt,
-            pose.1 + (c.linear * sin_t + c.lateral * cos_t) * dt,
-            kinematics::normalize_angle(pose.2 + c.angular * dt),
-        );
+        trace.push((p.leg_index(), pose, c));
+        wheels = plant.turn(wheels, c, dt);
+        pose = moved(pose, plant.ground(wheels), dt);
         t += dt;
     }
-    trace.push((pose, VelocityCommand::ZERO));
-    trace
+    trace.push((p.leg_index(), pose, VelocityCommand::ZERO));
+    for _ in 0..500 {
+        if wheels.ground_speed() < 1e-6 && wheels.angular.abs() < 1e-6 {
+            break;
+        }
+        wheels = plant.turn(wheels, VelocityCommand::ZERO, dt);
+        pose = moved(pose, plant.ground(wheels), dt);
+    }
+    Run { trace, rest: pose }
+}
+
+/// `pose` moved for `dt` at `v`, one Euler step.
+fn moved(pose: RobotPose, v: VelocityCommand, dt: f64) -> RobotPose {
+    let (sin_t, cos_t) = pose.2.sin_cos();
+    (
+        pose.0 + (v.linear * cos_t - v.lateral * sin_t) * dt,
+        pose.1 + (v.linear * sin_t + v.lateral * cos_t) * dt,
+        kinematics::normalize_angle(pose.2 + v.angular * dt),
+    )
 }
 
 fn last(trace: &[(RobotPose, VelocityCommand)]) -> RobotPose {
@@ -1015,29 +1086,10 @@ fn curving(kinematics: KinematicsModel) -> PathFollower {
 /// given on.
 fn drive_legs(
     p: &mut PathFollower,
-    mut pose: RobotPose,
+    pose: RobotPose,
     seconds: f64,
 ) -> Vec<(usize, RobotPose, VelocityCommand)> {
-    let dt = 0.01;
-    let mut trace = Vec::new();
-    let mut t = 0.0;
-    while t < seconds {
-        p.advance_if_arrived(pose.0, pose.1, pose.2);
-        if p.is_complete() || p.fault().is_some() {
-            break;
-        }
-        let c = p.compute_velocity(pose.0, pose.1, pose.2);
-        trace.push((p.leg_index(), pose, c));
-        let (sin_t, cos_t) = pose.2.sin_cos();
-        pose = (
-            pose.0 + (c.linear * cos_t - c.lateral * sin_t) * dt,
-            pose.1 + (c.linear * sin_t + c.lateral * cos_t) * dt,
-            kinematics::normalize_angle(pose.2 + c.angular * dt),
-        );
-        t += dt;
-    }
-    trace.push((p.leg_index(), pose, VelocityCommand::ZERO));
-    trace
+    drive_through(p, pose, seconds, Plant::IDEAL).trace
 }
 
 /// A straight leg, a bend and a straight leg meeting along their tangents are
@@ -1417,4 +1469,245 @@ fn a_leg_without_a_rule_after_a_bend_holds_the_join_only_while_turning_out() {
     assert!(near <= limit + 1e-9, "turning out: {near} against {limit}");
     let on = p.compute_velocity(4.0, 5.0, FRAC_PI_2).linear;
     assert!(on > 1.4, "3 m on: {on}");
+}
+
+// ── Drives that do not do exactly what they are told ──────────────────────
+
+/// How a drive ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    Done,
+    Fault(LegFault),
+    Timeout,
+}
+
+fn end_of(p: &PathFollower) -> End {
+    match p.fault() {
+        Some(f) => End::Fault(f.fault),
+        None if p.is_complete() => End::Done,
+        None => End::Timeout,
+    }
+}
+
+/// The plants the follower's numbers are measured under. The lags and slips
+/// are synthetic: no drive's measurements stand behind them.
+const PLANTS: [(&str, Plant); 6] = [
+    ("ideal", Plant::IDEAL),
+    (
+        "lag 40 ms",
+        Plant {
+            lag_s: Some(0.04),
+            slip: None,
+        },
+    ),
+    (
+        "lag 100 ms",
+        Plant {
+            lag_s: Some(0.1),
+            slip: None,
+        },
+    ),
+    (
+        "slip",
+        Plant {
+            lag_s: None,
+            slip: Some(SLIP),
+        },
+    ),
+    (
+        "lag 40 + slip",
+        Plant {
+            lag_s: Some(0.04),
+            slip: Some(SLIP),
+        },
+    ),
+    (
+        "lag 100 + slip",
+        Plant {
+            lag_s: Some(0.1),
+            slip: Some(SLIP),
+        },
+    ),
+];
+
+/// The ground moves 0.97 of what the wheels drive it along and across, and turns
+/// 0.95 of what they turn it.
+const SLIP: (f64, f64, f64) = (0.97, 0.97, 0.95);
+
+/// `value` scaled by `scale` for the table, marked against `limit` (unscaled)
+/// and how the drive ended.
+fn cell(value: f64, limit: f64, scale: f64, end: End) -> String {
+    let mark = match end {
+        End::Done if value <= limit => "ok".to_owned(),
+        End::Done => "OVER".to_owned(),
+        other => format!("{other:?}"),
+    };
+    format!("{:.2} {mark}", value * scale)
+}
+
+/// The precise legs and lines the follower's own tests drive, driven through
+/// `plant`: rows in the order of [`FOLLOWER_ROWS`].
+fn follower_cells(plant: Plant) -> Vec<String> {
+    let deg = 1.0_f64.to_radians();
+    let mut cells = Vec::new();
+
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(dock(0.0))]);
+    let run = drive_through(&mut p, (0.0, 0.02, 3.0 * deg), 60.0, plant);
+    let end = end_of(&p);
+    let (x, y, theta) = run.trace.last().unwrap().1;
+    cells.push(cell((x - 1.0).abs().max(y.abs()), 0.003, 1e3, end));
+    let (x, y, _) = run.rest;
+    cells.push(cell((x - 1.0).abs().max(y.abs()), 0.005, 1e3, end));
+    cells.push(cell(theta.abs(), 0.5 * deg, 1.0 / deg, end));
+
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(dock(0.0))]);
+    let run = drive_through(&mut p, (0.0, 0.04, 0.0), 60.0, plant);
+    let end = end_of(&p);
+    let swing = run
+        .trace
+        .iter()
+        .map(|(_, (_, _, t), _)| t.abs())
+        .fold(0.0, f64::max);
+    cells.push(cell(
+        swing,
+        LegTuning::default().depart_rad * 1.1,
+        1.0 / deg,
+        end,
+    ));
+    let (x, y, _) = run.trace.last().unwrap().1;
+    cells.push(cell((x - 1.0).abs().max(y.abs()), 0.003, 1e3, end));
+
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(0.0, 0.0).with_leg(undock(0.0))]);
+    let run = drive_through(&mut p, (1.0, 0.0, 0.2 * deg), 60.0, plant);
+    let end = end_of(&p);
+    let (x, y, _) = run.trace.last().unwrap().1;
+    cells.push(cell(x.abs().max(y.abs()), 0.003, 1e3, end));
+    let (x, y, _) = run.rest;
+    cells.push(cell(x.abs().max(y.abs()), 0.005, 1e3, end));
+
+    let mut p = planner(KinematicsModel::Mecanum);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(dock(FRAC_PI_2))]);
+    let run = drive_through(&mut p, (0.0, 0.01, FRAC_PI_2), 60.0, plant);
+    let end = end_of(&p);
+    let (x, y, _) = run.trace.last().unwrap().1;
+    cells.push(cell((x - 1.0).abs().max(y.abs()), 0.003, 1e3, end));
+    let swing = run
+        .trace
+        .iter()
+        .map(|(_, (_, _, t), _)| kinematics::delta_theta(*t, FRAC_PI_2).abs())
+        .fold(0.0, f64::max);
+    cells.push(cell(swing, 0.5 * deg, 1.0 / deg, end));
+    let (x, y, _) = run.rest;
+    cells.push(cell((x - 1.0).abs().max(y.abs()), 0.005, 1e3, end));
+
+    cells.extend(line_and_bend_cells(plant));
+    cells
+}
+
+/// The rows of [`FOLLOWER_ROWS`] from the long leg on, driven through `plant`.
+fn line_and_bend_cells(plant: Plant) -> Vec<String> {
+    let deg = 1.0_f64.to_radians();
+    let mut cells = Vec::new();
+
+    let mut p = planner(KinematicsModel::Differential);
+    let held = Leg {
+        attitude: Attitude::Fixed { heading: 0.0 },
+        turn_at_start: true,
+        precise: false,
+        speed_limit: None,
+    };
+    p.set_waypoints(vec![Waypoint::new(6.0, 0.0).with_leg(held)]);
+    let run = drive_through(&mut p, (0.0, 0.3, 0.0), 60.0, plant);
+    let end = end_of(&p);
+    let past = run
+        .trace
+        .iter()
+        .map(|(_, (_, y, _), _)| -y)
+        .fold(0.0, f64::max);
+    cells.push(cell(past, 0.03, 1e3, end));
+    let (_, y, _) = run.trace.last().unwrap().1;
+    cells.push(cell(y.abs(), 0.005, 1e3, end));
+
+    let mut p = curving(KinematicsModel::Differential);
+    p.set_turn_rate(0.6);
+    p.set_turn_speed(0.8);
+    p.set_waypoints(vec![
+        Waypoint::new(2.0, 0.0).with_leg(tangent(true)),
+        bend(2.0, 0.0, 0.0, tangent(false)),
+        Waypoint::new(4.0, 4.0).with_leg(tangent(false)),
+    ]);
+    let run = drive_through(&mut p, (0.0, 0.0, 0.0), 30.0, plant);
+    let off = run
+        .trace
+        .iter()
+        .filter(|(leg, pose, _)| *leg == 1 && pose.0 >= 2.0 && pose.1 <= 2.0)
+        .map(|(_, pose, _)| ((pose.0 - 2.0).hypot(pose.1 - 2.0) - 2.0).abs())
+        .fold(0.0, f64::max);
+    cells.push(cell(off, 0.02, 1e3, end_of(&p)));
+
+    let mut p = curving(KinematicsModel::Mecanum);
+    let fixed = Leg {
+        attitude: Attitude::Fixed { heading: 0.0 },
+        turn_at_start: false,
+        ..Leg::FREE
+    };
+    p.set_waypoints(vec![bend(0.0, 0.0, 0.0, fixed)]);
+    let run = drive_through(&mut p, (0.0, 0.0, 0.0), 30.0, plant);
+    let end = end_of(&p);
+    let off = run
+        .trace
+        .iter()
+        .map(|(_, pose, _)| (pose.0.hypot(pose.1 - 2.0) - 2.0).abs())
+        .fold(0.0, f64::max);
+    cells.push(cell(off, 0.02, 1e3, end));
+    let turned = run
+        .trace
+        .iter()
+        .map(|(_, pose, _)| pose.2.abs())
+        .fold(0.0, f64::max);
+    cells.push(cell(turned, 0.02, 1.0 / deg, end));
+    cells
+}
+
+const FOLLOWER_ROWS: [(&str, &str); 15] = [
+    ("dock, differential: end at completion", "<= 3 mm"),
+    ("dock, differential: at rest", "<= 5 mm"),
+    ("dock, differential: heading at completion", "<= 0.5 deg"),
+    ("dock closing on its line: heading swing", "<= 5.5 deg"),
+    ("dock closing on its line: end at completion", "<= 3 mm"),
+    ("undock backward: end at completion", "<= 3 mm"),
+    ("undock backward: at rest", "<= 5 mm"),
+    ("mecanum side dock: end at completion", "<= 3 mm"),
+    ("mecanum side dock: heading swing", "<= 0.5 deg"),
+    ("mecanum side dock: at rest", "<= 5 mm"),
+    ("long leg: swung past its line", "<= 30 mm"),
+    ("long leg: off its line at the end", "<= 5 mm"),
+    ("bend r 2, differential follower: off the bend", "<= 20 mm"),
+    ("bend r 2, mecanum follower: off the bend", "<= 20 mm"),
+    ("bend r 2, mecanum follower: heading", "<= 1.15 deg"),
+];
+
+/// Measures the numbers the follower's own tests hold it to under each of
+/// [`PLANTS`] and prints them as a table, one row a number, one column a plant:
+/// whether a number holds on a drive that lags its commands or slips. The
+/// follower drives each command straight into the plant, without the runtime's
+/// shaper. Run with
+/// `cargo test -p probe-robot --release plant_table -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement printed as a table, not a check"]
+fn plant_table() {
+    let columns: Vec<_> = PLANTS
+        .iter()
+        .map(|(_, plant)| follower_cells(*plant))
+        .collect();
+    let names: Vec<_> = PLANTS.iter().map(|(name, _)| *name).collect();
+    println!("| number | held to | {} |", names.join(" | "));
+    println!("|---|---|{}", "---|".repeat(names.len()));
+    for (row, (label, limit)) in FOLLOWER_ROWS.iter().enumerate() {
+        let cells: Vec<_> = columns.iter().map(|c| c[row].as_str()).collect();
+        println!("| {label} | {limit} | {} |", cells.join(" | "));
+    }
 }
