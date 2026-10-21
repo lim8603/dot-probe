@@ -238,6 +238,7 @@ impl Task {
             route: Vec::new(),
             layout: None,
             stay_docked: false,
+            starts_on_link: false,
         }
     }
 

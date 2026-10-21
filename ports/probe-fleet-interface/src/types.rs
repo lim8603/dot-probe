@@ -429,6 +429,13 @@ pub struct TaskSpec {
     /// leaves by the back link with its next move. See ADR-095.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stay_docked: bool,
+    /// The robot stands on the route's first link, from its first node to its
+    /// second, between the two: it drives on along that link from where it
+    /// stands, as the link is driven, and turns nowhere on it. Sent only to a
+    /// robot that announces [`AnnouncedDrive::joins_links`](crate::handover::AnnouncedDrive::joins_links).
+    /// `false` = the robot starts from the route's first node.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starts_on_link: bool,
 }
 
 impl TaskSpec {
@@ -449,6 +456,7 @@ impl TaskSpec {
             route: Vec::new(),
             layout: None,
             stay_docked: false,
+            starts_on_link: false,
         }
     }
 

@@ -417,6 +417,7 @@ fn the_announced_drive_is_what_the_robot_judges_a_dock_by() {
         model.announced(),
         Some(AnnouncedDrive {
             follows_curves: false,
+            joins_links: false,
             kinematics: Kinematics::Mecanum,
             transfer_sides_mrad: vec![3142, -1571],
             depart_mrad: 87,
