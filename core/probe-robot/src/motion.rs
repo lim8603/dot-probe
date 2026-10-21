@@ -78,13 +78,24 @@ impl VelocityShaper {
     /// profile's rate, capped by the regenerative braking the envelope allows. `0.0`
     /// when the envelope allows none, or names no valid cap.
     ///
-    /// A profile with jerk reaches this rate only after a ramp, which a caller
-    /// predicting a braking distance from it does not count.
+    /// A profile with jerk reaches this rate only after a ramp: a caller predicting a
+    /// braking distance from it counts [`Self::slowing_jerk`] too.
     #[must_use]
     pub fn slowing_rate(&self, envelope: MotionEnvelope) -> f64 {
         self.profile
             .linear_decel
             .min(sanitize_accel_cap(envelope.max_regen_accel))
+    }
+
+    /// How fast the shaped deceleration builds up and dies away, m/s³: the profile's
+    /// linear jerk, infinite for a trapezoidal profile.
+    #[must_use]
+    pub fn slowing_jerk(&self) -> f64 {
+        if self.profile.linear_jerk > 0.0 {
+            self.profile.linear_jerk
+        } else {
+            f64::INFINITY
+        }
     }
 
     /// How fast the shaped velocity may change along either axis under

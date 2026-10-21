@@ -64,6 +64,8 @@ pub struct PathFollower {
     /// this rate, so the robot is down to its limit as it begins. `None` slows only
     /// once the slower leg has begun.
     slow_down: Option<SlowDown>,
+    /// How fast the deceleration builds up, m/s³; infinite when it comes at once.
+    slow_jerk: f64,
     tuning: LegTuning,
     /// Where the current leg starts: the previous waypoint, or where the robot
     /// stood on the first cycle of the path. `None` until that cycle.
@@ -259,6 +261,9 @@ struct SlowDown {
     decel: f64,
     /// How often the robot's speed is set, s, not negative.
     period_s: f64,
+    /// How fast the deceleration itself builds up and dies away, m/s³; infinite when
+    /// it comes at once.
+    jerk: f64,
 }
 
 impl SlowDown {
@@ -271,6 +276,13 @@ impl SlowDown {
     /// where the robot stood falls a little faster each period than the shaper can
     /// follow, and the robot reaches the point over its limit. With no room, at or
     /// past the point, the limit.
+    ///
+    /// With a jerk `j` the deceleration builds up to `a` and dies away again on the
+    /// way down, which takes `(v + limit)·a / 2j` more than slowing at `a` all along;
+    /// a slowdown too short to reach `a` takes less, so this is never short. That
+    /// is counted at `rate_here` as well: `v·T·r + (v + limit)·r² / 2j + (v² −
+    /// limit²) / 2 ≤ room`. Uncounted, a robot with a gentle jerk reaches a bend or a
+    /// stop well over its limit. See ADR-099.
     fn within(self, limit: f64, room: f64, rate_here: f64) -> f64 {
         if room <= 0.0 {
             return limit;
@@ -278,9 +290,14 @@ impl SlowDown {
         if !self.decel.is_finite() || !room.is_finite() {
             return f64::INFINITY;
         }
-        let late = rate_here * self.period_s;
-        let reach = limit.mul_add(limit, 2.0 * room);
-        (late.mul_add(late, reach).sqrt() - late).max(limit)
+        let ramp = if self.jerk.is_finite() && self.jerk > 0.0 {
+            rate_here * rate_here / (2.0 * self.jerk)
+        } else {
+            0.0
+        };
+        let late = rate_here.mul_add(self.period_s, ramp);
+        let reach = limit.mul_add(limit - 2.0 * ramp, 2.0 * room);
+        (late.mul_add(late, reach).max(0.0).sqrt() - late).max(limit)
     }
 }
 
@@ -502,6 +519,7 @@ impl PathFollower {
             gentle_heading_gain: 0.5,
             arrival_profile: None,
             slow_down: None,
+            slow_jerk: f64::INFINITY,
             tuning: LegTuning::default(),
             origin: None,
             aligned: false,
@@ -573,7 +591,18 @@ impl PathFollower {
         self.slow_down = Some(SlowDown {
             decel: valid(decel),
             period_s: valid(period_s),
+            jerk: self.slow_jerk,
         });
+    }
+
+    /// Sets how fast the robot's deceleration builds up and dies away, m/s³, for
+    /// every slowdown ahead to be begun early enough for it; infinite, or a value that
+    /// is no number or not above zero, when the deceleration comes at once.
+    pub fn set_slow_down_jerk(&mut self, jerk: f64) {
+        self.slow_jerk = if jerk > 0.0 { jerk } else { f64::INFINITY };
+        if let Some(slow_down) = &mut self.slow_down {
+            slow_down.jerk = self.slow_jerk;
+        }
     }
 
     /// How fast the robot slows down into a slower leg ahead, m/s².
