@@ -7469,7 +7469,7 @@ impl FleetCore {
                 continue;
             };
             let route = if recorded.is_empty() {
-                self.plan_from(input, task_uuid, target)
+                self.plan_from(input, task_uuid, &target)
             } else {
                 Ok(recorded)
             };
@@ -7521,25 +7521,27 @@ impl FleetCore {
             .and_then(|t| Some((t.target()?.to_owned(), t.route().to_vec())))
     }
 
-    /// A route from the node nearest where `input` stands to `target`. A robot
-    /// that is not localized stands nowhere to route from.
+    /// A route from where `input` stands ([`WorldContext::start_toward`]) to
+    /// `target`, a node or a port: to a port, the route ends at the node it
+    /// stands at, the robot driving the rest of the work itself. A robot that is
+    /// not localized stands nowhere to route from.
     fn plan_from(
         &mut self,
         input: &RobotInput,
         task_id: Uuid,
-        target: String,
+        target: &str,
     ) -> Result<Vec<String>, PlanError> {
         let req = self
             .world
             .as_ref()
             .filter(|_| input.localized)
             .and_then(|w| {
-                let (origin, _) = w.start_toward(input, &target)?;
+                let (origin, _) = w.start_toward(input, target)?;
                 Some(w.plan_request(
                     task_id,
                     input.robot_id,
                     origin,
-                    target,
+                    w.ports.node_of(target).to_owned(),
                     follows_curves(input),
                 ))
             })
@@ -22277,6 +22279,47 @@ mod tests {
         }
     }
 
+    /// A robot on the state stream keeps listing a task it finished; by the time
+    /// that is taken, the fleet may already have given it the next task and its
+    /// route. The ending lets go of the finished task's route only, never of the
+    /// next one's.
+    #[test]
+    fn a_finished_task_reported_late_leaves_the_next_tasks_route() {
+        let mut core = core_with_world();
+        let first = Task::new("navigate")
+            .with_capability(capability::NAVIGATION)
+            .with_target("M");
+        let first_id = first.id();
+        let next = Task::new("navigate")
+            .with_capability(capability::NAVIGATION)
+            .with_target("B")
+            .with_dependency(first_id);
+        let next_id = next.id().as_uuid();
+        let dag = TaskDag::new(vec![first, next]).unwrap();
+        core.submit_mission(Mission::new(MissionSpec::new("m"), dag))
+            .unwrap();
+        let robot = Uuid::new_v4();
+
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        core.confirm_dispatch(first_id.as_uuid(), robot);
+        core.finish_tick();
+
+        let mut at_m = input(robot, 10.0, 0.0, true);
+        at_m.reported_completed = vec![first_id.as_uuid()];
+        for _ in 0..3 {
+            let decision = core.begin_tick(std::slice::from_ref(&at_m));
+            if decision.dispatches.iter().any(|d| d.task_uuid == next_id) {
+                core.confirm_dispatch(next_id, robot);
+            }
+            core.finish_tick();
+        }
+        assert_eq!(
+            core.route_of(robot),
+            Some(&["M".to_owned(), "B".to_owned()][..]),
+            "the next task's route stands"
+        );
+    }
+
     /// A world of a two-way link A (0, 0) – B (10, 0), a node C (4, 2) beside it
     /// that both ends reach, and a goal G (20, 0) past B.
     fn beside_the_link() -> FleetCore {
@@ -22336,12 +22379,19 @@ mod tests {
     }
 
     /// A start toward a port is chosen by the way to the node the port stands at,
-    /// from a node the robot stands at or from along the link it stands on.
+    /// from a node the robot stands at or from along the link it stands on; a
+    /// route taken back for work at a port, such as a pick the robot drives into
+    /// its dock itself, ends at that node.
     #[test]
     fn a_start_toward_a_port_is_chosen_by_the_way_to_its_node() {
-        let core = core_with_ports(&[labelled_port("P-B", "dock B")]);
-        let world = core.world.as_ref().expect("a world");
+        let mut core = core_with_ports(&[labelled_port("P-B", "dock B")]);
         let robot = Uuid::new_v4();
+        assert_eq!(
+            core.plan_from(&input(robot, 0.0, 0.0, true), Uuid::new_v4(), "P-B"),
+            Ok(vec!["A".to_owned(), "M".to_owned(), "B".to_owned()]),
+            "a route taken back to a port"
+        );
+        let world = core.world.as_ref().expect("a world");
         assert_eq!(
             world.start_toward(&input(robot, 0.0, 0.0, true), "P-B"),
             Some(("A".to_owned(), None)),
