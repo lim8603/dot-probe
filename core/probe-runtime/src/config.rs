@@ -871,7 +871,7 @@ impl ModelConfig {
         };
         let (model, wheelbase) = self.kinematics()?;
         if self.curve_drive.is_none()
-            && probe_robot::kinematics::corner_radius(model, wheelbase, angle, 0.0).is_some()
+            && probe_robot::kinematics::corner_radius(model, wheelbase, angle).is_some()
         {
             return Err(ConfigError::CornersNeedCurves);
         }

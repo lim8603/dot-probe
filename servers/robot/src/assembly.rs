@@ -454,7 +454,7 @@ impl FleetStart {
             .ok()
             .zip(config.max_steer_angle().ok())
             .and_then(|((model, wheelbase), steer)| {
-                probe_robot::kinematics::corner_radius(model, wheelbase, steer, 0.0)
+                probe_robot::kinematics::corner_radius(model, wheelbase, steer)
             });
         Self {
             link: Link::new(
