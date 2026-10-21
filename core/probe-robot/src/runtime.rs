@@ -984,6 +984,7 @@ impl RobotRuntime {
     /// pack's regen limit among it, a tick late.
     fn brief_follower(&mut self, envelope: MotionEnvelope, dt: f64) {
         let follower = &mut self.path_follower;
+        follower.set_slow_down_jerk(self.shaper.slowing_jerk());
         follower.set_slow_down(self.shaper.slowing_rate(envelope), dt);
         follower.set_lateral_cap(envelope.max_lateral_accel);
         follower.set_turn_rate(self.shaper.turning_rate(envelope));
@@ -3132,6 +3133,160 @@ mod tests {
                     worst * 1e3,
                     steered.to_degrees()
                 );
+            }
+        }
+    }
+
+    /// How a differential robot drove a line, a quarter circle and a line under a
+    /// jerk-limited profile: how far off the path it ran (m), its fastest speed on
+    /// the bend against the speed its lateral limit allows there, its largest lateral
+    /// acceleration on the bend against that limit, how fast it was going as the path
+    /// ended (m/s), and how the path ended.
+    struct JerkRun {
+        off: f64,
+        over: f64,
+        lateral: f64,
+        arrival: f64,
+        end: PathEnd,
+    }
+
+    /// Drives the bend of [`round_a_bend_through`] at a model lateral acceleration of
+    /// 0.5 m/s² narrowed to `lateral` by the envelope, slowing at `decel` (m/s²) with
+    /// `jerk` (m/s³, `0.0` = none), ticking every `period_ms`.
+    fn jerk_round_a_bend(
+        radius: f64,
+        lateral: f64,
+        (decel, jerk): (f64, f64),
+        period_ms: u32,
+    ) -> JerkRun {
+        use crate::types::{Attitude, DriveMethod, DriveProfile, Leg};
+        let along = Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: false,
+            ..Leg::FREE
+        };
+        let tuning = crate::path_follower::LegTuning {
+            curve_lateral_accel: Some(0.5),
+            ..crate::path_follower::LegTuning::default()
+        };
+        let arc = probe_math::nurbs::Nurbs::arc([2.0, 0.0], 0.0, [2.0 + radius, radius]).unwrap();
+        let path = vec![
+            Waypoint::new(2.0, 0.0).with_leg(Leg {
+                turn_at_start: true,
+                ..along
+            }),
+            Waypoint::new(2.0 + radius, radius)
+                .with_leg(along)
+                .with_curve(crate::curve::LegCurve::new(arc).unwrap()),
+            Waypoint::new(2.0 + radius, radius + 6.0).with_leg(along),
+        ];
+        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+            .with_kinematics(KinematicsModel::Differential, 0.5)
+            .with_position(-8.0, 0.0, 0.0)
+            .with_velocity_limits(1.5, 3.0)
+            .with_leg_tuning(tuning)
+            .with_start_warning(crate::StartWarningConfig {
+                warning_ms: 0,
+                ..crate::StartWarningConfig::default()
+            });
+        let mut rt = RobotRuntime::new(config);
+        let mut profile = DriveProfile::for_method(DriveMethod::Straight);
+        profile.linear_decel = decel;
+        profile.linear_accel = profile.linear_accel.min(decel);
+        profile.angular_accel = 1.5;
+        profile.angular_decel = 1.5;
+        profile.max_angular_speed = 3.0;
+        profile.linear_jerk = jerk;
+        rt.shaper.set_profile(profile);
+        rt.initialize().unwrap();
+        rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
+            .unwrap();
+        let envelope = MotionEnvelope::UNRESTRICTED.with_lateral_accel(lateral);
+        let allowed = lateral.min(0.5);
+        let bend_speed = (allowed * radius).sqrt();
+        let mut run = JerkRun {
+            off: 0.0,
+            over: 0.0,
+            lateral: 0.0,
+            arrival: 0.0,
+            end: PathEnd::Unfinished,
+        };
+        for _ in 0..200_000 / period_ms {
+            let before = rt.current_velocity().ground_speed();
+            rt.tick_into(
+                u64::from(period_ms),
+                envelope,
+                &ActiveAlarms::NONE,
+                |e| match e {
+                    RuntimeEvent::NavigationCompleted { .. } => run.end = PathEnd::Done,
+                    RuntimeEvent::NavigationFailed { .. } => run.end = PathEnd::Failed,
+                    _ => {}
+                },
+            );
+            let (x, y) = (rt.x(), rt.y());
+            let on_bend = x >= 2.0 && y < radius;
+            let off = if x < 2.0 {
+                y.abs()
+            } else if on_bend {
+                ((x - 2.0).hypot(y - radius) - radius).abs()
+            } else {
+                (x - 2.0 - radius).abs()
+            };
+            run.off = run.off.max(off);
+            let v = rt.current_velocity();
+            if on_bend {
+                run.over = run.over.max(v.ground_speed() / bend_speed);
+                run.lateral = run.lateral.max((v.linear * v.angular).abs() / allowed);
+            }
+            if run.end != PathEnd::Unfinished {
+                run.arrival = before;
+                break;
+            }
+        }
+        run
+    }
+
+    #[test]
+    fn a_gentle_jerk_still_enters_a_bend_no_faster_than_its_lateral_limit_allows() {
+        for (lateral, period_ms) in [(0.5, 20), (0.2, 20), (0.2, 40)] {
+            let run = jerk_round_a_bend(1.0, lateral, (1.2, 0.5), period_ms);
+            assert_eq!(run.end, PathEnd::Done, "{lateral} at {period_ms} ms");
+            assert!(
+                run.over <= 1.01,
+                "{lateral} at {period_ms} ms: {}",
+                run.over
+            );
+            assert!(run.off < 0.025, "{lateral} at {period_ms} ms: {}", run.off);
+        }
+    }
+
+    /// Measures how a jerk-limited profile slows into a bend and a stop, against the
+    /// same profile without jerk, every period of [`PERIODS`]. Run with
+    /// `cargo test -p probe-robot --release --lib jerk_table -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement printed as a table, not a check"]
+    fn jerk_table() {
+        println!(
+            "| P, ms | radius | lateral | slowing | jerk | off the path, mm | bend speed / allowed | lateral / allowed | arriving, m/s | end |"
+        );
+        println!("|---|---|---|---|---|---|---|---|---|---|");
+        for period_ms in PERIODS {
+            for radius in [1.0, 2.0] {
+                for lateral in [0.5, 0.2] {
+                    for decel in [1.2, 0.5, 0.3] {
+                        for jerk in [0.0, 5.0, 2.0, 1.0, 0.5] {
+                            let run = jerk_round_a_bend(radius, lateral, (decel, jerk), period_ms);
+                            println!(
+                                "| {period_ms} | {radius} | {lateral} | {decel} | {jerk} | {:.2} | {:.3} | {:.3} | {:.2} | {:?} |",
+                                run.off * 1e3,
+                                run.over,
+                                run.lateral,
+                                run.arrival,
+                                run.end
+                            );
+                        }
+                    }
+                }
             }
         }
     }
