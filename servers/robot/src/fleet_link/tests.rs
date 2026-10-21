@@ -417,7 +417,7 @@ fn the_announced_drive_is_what_the_robot_judges_a_dock_by() {
         model.announced(),
         Some(AnnouncedDrive {
             follows_curves: false,
-            joins_links: false,
+            joins_links: true,
             kinematics: Kinematics::Mecanum,
             transfer_sides_mrad: vec![3142, -1571],
             depart_mrad: 87,
@@ -1321,6 +1321,48 @@ fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
     let [stage, path] = super::mqtt::path_commands(&job);
     assert!(stage.is_none(), "no stage: {stage:?}");
     assert!(matches!(path, Some(ControlCommand::StartNavigation { .. })));
+}
+
+/// A dispatch that says the robot stands on its route's first link starts the
+/// path on that link: the first node is dropped, and the leg to the second
+/// starts where the link does, turns nowhere and is driven forward where the
+/// link draws no rule. The state frame names the second node next from the
+/// start. A route with no first link is refused.
+#[test]
+fn a_path_started_on_a_link_drives_on_along_it_from_where_the_robot_stands() {
+    let on = layout("f1", 4.0);
+    let mut link = ready(&on);
+    let joining = pb::DispatchRequest {
+        starts_on_link: true,
+        ..navigate(&task(1), "m1", &["A", "B"], &on.0)
+    };
+    let Dispatch::Take(job) = link.offer(&joining) else {
+        panic!("the move along the link is taken");
+    };
+    assert!(job.joins && !job.undocks);
+    let [leg] = job.path.as_slice() else {
+        panic!("{:?}", job.path);
+    };
+    assert_eq!((leg.x, leg.y, leg.from), (4.0, 0.0, Some((0.0, 0.0))));
+    assert!(!leg.leg.turn_at_start, "no turn on the link");
+    assert_eq!(
+        leg.leg.attitude,
+        probe_robot::types::Attitude::Tangent { offset: 0.0 },
+        "forward where the link draws no rule"
+    );
+    assert_eq!(job.route_of, [1]);
+    let next = frame(&link, duty(), &ActiveAlarms::NONE).route_next;
+    assert_eq!(next, Some(1), "past the first node from the start");
+
+    let mut link = ready(&on);
+    let nowhere = pb::DispatchRequest {
+        starts_on_link: true,
+        ..navigate(&task(2), "m1", &["B"], &on.0)
+    };
+    let Dispatch::Refuse(reason) = link.offer(&nowhere) else {
+        panic!("a route with no first link is refused");
+    };
+    assert!(reason.starts_with("starts_on_link"), "{reason}");
 }
 
 /// The state frame names the node of the route the robot drives to next: the

@@ -3029,6 +3029,92 @@ mod tests {
         }
     }
 
+    /// Drives a single-steer robot, wheels 1 m apart and steering 45° either way,
+    /// round the quarter circle of `radius` from (2, 0) and 2 m on, `backward`
+    /// with its back to the way it goes or facing it, curves at a lateral
+    /// acceleration of 0.5 m/s²: how far off the drawn path it ran at worst (m),
+    /// the most its wheel steered (rad), and how the path ended.
+    fn single_steer_round_a_bend(radius: f64, backward: bool) -> (f64, f64, PathEnd) {
+        use crate::types::{Attitude, Leg};
+        let offset = if backward { std::f64::consts::PI } else { 0.0 };
+        let along = Leg {
+            attitude: Attitude::Tangent { offset },
+            turn_at_start: false,
+            ..Leg::FREE
+        };
+        let arc = probe_math::nurbs::Nurbs::arc([2.0, 0.0], 0.0, [2.0 + radius, radius]).unwrap();
+        let path = vec![
+            Waypoint::new(2.0 + radius, radius)
+                .with_leg(along)
+                .with_curve(crate::curve::LegCurve::new(arc).unwrap()),
+            Waypoint::new(2.0 + radius, radius + 2.0).with_leg(along),
+        ];
+        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+            .with_kinematics(KinematicsModel::SingleSteer, 1.0)
+            .with_position(2.0, 0.0, offset)
+            .with_leg_tuning(crate::path_follower::LegTuning {
+                curve_lateral_accel: Some(0.5),
+                ..crate::path_follower::LegTuning::default()
+            })
+            .with_start_warning(crate::StartWarningConfig {
+                warning_ms: 0,
+                ..crate::StartWarningConfig::default()
+            });
+        let mut rt = RobotRuntime::new(config);
+        rt.initialize().unwrap();
+        rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
+            .unwrap();
+        let (mut worst, mut steered) = (0.0f64, 0.0f64);
+        let mut end = PathEnd::Unfinished;
+        for _ in 0..10_000 {
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |e| match e {
+                    RuntimeEvent::NavigationCompleted { .. } => end = PathEnd::Done,
+                    RuntimeEvent::NavigationFailed { .. } => end = PathEnd::Failed,
+                    _ => {}
+                },
+            );
+            let (x, y) = (rt.x(), rt.y());
+            let off = if y < radius {
+                ((x - 2.0).hypot(y - radius) - radius).abs()
+            } else {
+                (x - 2.0 - radius).abs()
+            };
+            worst = worst.max(off);
+            if let WheelVelocities::SingleSteer { steering_angle, .. } = rt.drive.feedback() {
+                steered = steered.max(steering_angle.abs());
+            }
+            if rt.run == RobotRunState::Idle && rt.measured_velocity().speed() < 1e-6 {
+                break;
+            }
+        }
+        (worst, steered, end)
+    }
+
+    /// Measures a single-steer robot round a bend backward against forward: how
+    /// far off the drawn path it runs and how far its wheel steers. Run with
+    /// `cargo test -p probe-robot --release --lib single_steer_backward_table -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement printed as a table, not a check"]
+    fn single_steer_backward_table() {
+        println!("| radius | way | off the path, mm | steered, deg | end |");
+        println!("|---|---|---|---|---|");
+        for radius in [1.5, 2.0, 3.0] {
+            for backward in [false, true] {
+                let (worst, steered, end) = single_steer_round_a_bend(radius, backward);
+                println!(
+                    "| {radius} | {} | {:.2} | {:.1} | {end:?} |",
+                    if backward { "backward" } else { "forward" },
+                    worst * 1e3,
+                    steered.to_degrees()
+                );
+            }
+        }
+    }
+
     /// Drives `rt` for `ms` in 20 ms ticks under `safety`, returning its events.
     fn drive(rt: &mut RobotRuntime, safety: &ActiveAlarms, ms: u64) -> Vec<RuntimeEvent> {
         let mut events = Vec::new();

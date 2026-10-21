@@ -698,8 +698,15 @@ impl PathFollower {
     /// turn on the spot ([`Self::set_pivots`]) turns at no leg's start, and
     /// arrives on a free leg heading the way it ran.
     ///
+    /// The first leg starts where the robot stands unless its waypoint names a
+    /// start ([`Waypoint::from`]): then the robot stands on that leg, within the
+    /// waypoint's arrival distance of it and no farther back than that from its
+    /// start, and its heading is judged against the leg where it stands, which
+    /// on a curve is the curve's tangent there.
+    ///
     /// # Errors
-    /// The first leg the robot cannot drive.
+    /// The first leg the robot cannot drive; [`LegFault::Deviated`] for a first
+    /// leg with a start the robot does not stand on.
     pub fn check(
         &self,
         waypoints: &[Waypoint],
@@ -707,7 +714,7 @@ impl PathFollower {
         y: f64,
         theta: f64,
     ) -> Result<(), PathFault> {
-        let mut from = (x, y);
+        let mut from = waypoints.first().and_then(|wp| wp.from).unwrap_or((x, y));
         let mut heading = Some(theta);
         let turned_from =
             |h: f64, to: f64| kinematics::delta_theta(h, to).abs() > self.tuning.depart_rad;
@@ -717,8 +724,21 @@ impl PathFollower {
                 .map_err(|fault| PathFault { leg, fault })?;
             match track {
                 Some(track) => {
+                    let start = if leg == 0 {
+                        let here = track.frame(x, y, 0.0);
+                        let within = self.arrival(wp);
+                        if wp.from.is_some() && (here.offset.abs() > within || here.s < -within) {
+                            return Err(PathFault {
+                                leg,
+                                fault: LegFault::Deviated,
+                            });
+                        }
+                        here.heading
+                    } else {
+                        track.start_heading()
+                    };
                     if !(wp.leg.turn_at_start && self.pivots)
-                        && heading.is_some_and(|h| turned_from(h, track.start_heading()))
+                        && heading.is_some_and(|h| turned_from(h, start))
                     {
                         return Err(PathFault {
                             leg,
@@ -771,7 +791,9 @@ impl PathFollower {
         if self.fault.is_some() {
             return VelocityCommand::ZERO;
         }
-        let origin = self.origin.unwrap_or((robot_x, robot_y));
+        let origin = self
+            .origin
+            .unwrap_or_else(|| self.first_start(wp, robot_x, robot_y));
         match self.track(origin, wp) {
             Ok(Some(track)) => {
                 let frame = track.frame(robot_x, robot_y, self.progress_s);
@@ -793,6 +815,10 @@ impl PathFollower {
     /// [`Self::fault`].
     ///
     /// Returns `true` if advanced (or all waypoints are done).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one judgement of the leg in force: its start, alignment, end, precision and straying read off the same frame"
+    )]
     pub fn advance_if_arrived(&mut self, robot_x: f64, robot_y: f64, robot_theta: f64) -> bool {
         let Some(wp) = self.waypoints.get(self.current_index) else {
             return true;
@@ -800,7 +826,9 @@ impl PathFollower {
         if self.fault.is_some() {
             return false;
         }
-        let origin = *self.origin.get_or_insert((robot_x, robot_y));
+        let origin = *self
+            .origin
+            .get_or_insert(self.first_start(wp, robot_x, robot_y));
         let track = match self.track(origin, wp) {
             Ok(track) => track,
             Err(fault) => {
@@ -903,6 +931,15 @@ impl PathFollower {
         // join the robot drives through.
         self.advance_if_arrived(robot_x, robot_y, robot_theta);
         true
+    }
+
+    /// Where the current leg to `wp` starts before a cycle has set it: the start
+    /// the path's first waypoint names, else where the robot stands.
+    fn first_start(&self, wp: &Waypoint, robot_x: f64, robot_y: f64) -> (f64, f64) {
+        match wp.from {
+            Some(from) if self.current_index == 0 => from,
+            _ => (robot_x, robot_y),
+        }
     }
 
     /// The heading the leg from `from` to `wp` starts with, or `None` for a leg
