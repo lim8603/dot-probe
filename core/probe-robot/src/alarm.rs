@@ -453,6 +453,13 @@ catalog! {
     /// late pass does not clear it, nor does a reset; a restart runs the start-up
     /// check again. See ADR-090.
     SAFETY_SELF_TEST_NO_RESULT = Critical, SafetySensor;
+    /// The battery takes back too little current for the robot to slow down as gently
+    /// as its warning fields were drawn for, and the speed those fields still slow it
+    /// from has fallen into the nearest field's creep band while it drives: it moves on,
+    /// too slowly to work. It clears once the battery takes back enough again. A drive code, not a
+    /// power one: a full pack takes back least, and a power code would end its charge.
+    /// See ADR-099.
+    SPEED_HELD_BY_BATTERY_REGEN = Warning, Drive;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
