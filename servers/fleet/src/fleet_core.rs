@@ -490,15 +490,17 @@ impl WorldContext {
     /// The nodes `input`'s robot can set off for from where it stands, each
     /// with the metres it drives to reach it: the node it has reached, else the
     /// far ends of the links it stands on that it can drive without turning
-    /// ([`RouteGraph::departure`]), a link counting as stood on within
-    /// `on_link` metres. Empty where it can set off for none: turning mid-link
-    /// is not done, so such a robot waits for a person.
+    /// ([`RouteGraph::departure`]). A link counts as stood on within the
+    /// network's node arrival radius, as the robot itself judges it: one farther
+    /// off would have to cross open ground to reach it. Empty where it can set
+    /// off for none: turning mid-link is not done, so such a robot waits for a
+    /// person.
     ///
     /// A robot that does not join links ([`joins_links`]) drives the first leg
     /// of its route straight at the first node, facing it, so only a straight
     /// link driven facing forward is one it can leave mid-way.
-    fn starts(&self, input: &RobotInput, on_link: f64) -> Vec<(String, f64)> {
-        self.exits(input, on_link)
+    fn starts(&self, input: &RobotInput) -> Vec<(String, f64)> {
+        self.exits(input)
             .into_iter()
             .map(|(node, lead, _)| (node, lead))
             .collect()
@@ -506,13 +508,13 @@ impl WorldContext {
 
     /// [`Self::starts`], each with the start node of the link the robot leaves
     /// by it; `None` for the node it has reached.
-    fn exits(&self, input: &RobotInput, on_link: f64) -> Vec<(String, f64, Option<String>)> {
+    fn exits(&self, input: &RobotInput) -> Vec<(String, f64, Option<String>)> {
         let (x, y) = input.position;
         match self.graph.departure(
             x,
             y,
             input.theta,
-            on_link,
+            self.graph.node_arrival_radius(),
             ON_LINK_HEADING_TOLERANCE_RAD,
             joins_links(input),
         ) {
@@ -531,10 +533,9 @@ impl WorldContext {
     fn start_toward(
         &self,
         input: &RobotInput,
-        on_link: f64,
         destination: &str,
     ) -> Option<(String, Option<String>)> {
-        self.exits(input, on_link)
+        self.exits(input)
             .into_iter()
             .filter_map(|(node, lead, from)| {
                 let cost = if node == destination {
@@ -3969,7 +3970,6 @@ impl FleetCore {
     /// a target intake can stand somewhere. `UnknownRobot` if a serial names no
     /// connected robot; `NoServicePoint` if a target cannot reach one.
     fn resolve_sw_update_targets(
-        &self,
         world: &WorldContext,
         robots: &[String],
         inputs: &[RobotInput],
@@ -3986,7 +3986,7 @@ impl FleetCore {
                 // From each node it can set off for, the service point nearest that
                 // node; the one nearest the robot by route wins.
                 let park = world
-                    .starts(input, self.off_graph_tolerance(input))
+                    .starts(input)
                     .into_iter()
                     .filter_map(|(from, lead)| {
                         let park = world.nearest_service_point(&from, follows_curves(input))?;
@@ -4074,7 +4074,7 @@ impl FleetCore {
         let resolved = self
             .world
             .as_ref()
-            .map(|world| self.resolve_sw_update_targets(world, robots, inputs));
+            .map(|world| Self::resolve_sw_update_targets(world, robots, inputs));
         let Some(resolved) = resolved else {
             return self.fail_intake(
                 Self::order_from_host(source, order),
@@ -4268,7 +4268,7 @@ impl FleetCore {
                 // in the fleet (`UnknownRobot`) or no service point is reachable from it
                 // (`NoServicePoint`), the order does not start. The same resolver as intake
                 // uses builds the missions, so the verdict and the build cannot disagree.
-                self.resolve_sw_update_targets(world, robots, inputs)?;
+                Self::resolve_sw_update_targets(world, robots, inputs)?;
             }
             // A transport with steps and a job template were judged on their steps above.
             _ => {}
@@ -5296,7 +5296,7 @@ impl FleetCore {
         if next.distance_to_network(x, y)? <= tolerance {
             return None;
         }
-        let starts = world.starts(input, tolerance);
+        let starts = world.starts(input);
         current
             .nodes()
             .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
@@ -5434,7 +5434,7 @@ impl FleetCore {
         allowed: impl Fn(&WorldContext, &RouteNode) -> bool,
     ) -> Option<String> {
         let world = self.world.as_ref()?;
-        let starts = world.starts(input, self.off_graph_tolerance(input));
+        let starts = world.starts(input);
         if starts.is_empty() {
             return None;
         }
@@ -5554,16 +5554,13 @@ impl FleetCore {
                     && !self.off_graph.contains(&input.robot_id)
                     && !self.routes.contains_key(&input.robot_id);
                 let nearest = self.world.as_ref().filter(|_| judged).and_then(|world| {
-                    world
-                        .starts(input, self.off_graph_tolerance(input))
-                        .is_empty()
-                        .then(|| {
-                            let (x, y) = input.position;
-                            world
-                                .graph
-                                .nearest_node(x, y)
-                                .map_or_else(|| "-".to_owned(), |n| n.id.clone())
-                        })
+                    world.starts(input).is_empty().then(|| {
+                        let (x, y) = input.position;
+                        world
+                            .graph
+                            .nearest_node(x, y)
+                            .map_or_else(|| "-".to_owned(), |n| n.id.clone())
+                    })
                 });
                 (input.robot_id, nearest)
             })
@@ -7536,8 +7533,7 @@ impl FleetCore {
             .as_ref()
             .filter(|_| input.localized)
             .and_then(|w| {
-                let (origin, _) =
-                    w.start_toward(input, self.off_graph_tolerance(input), &target)?;
+                let (origin, _) = w.start_toward(input, &target)?;
                 Some(w.plan_request(
                     task_id,
                     input.robot_id,
@@ -8401,9 +8397,7 @@ impl FleetCore {
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
                 return (spec, None);
             };
-            let Some((origin, link_from)) =
-                world.start_toward(input, self.off_graph_tolerance(input), &target)
-            else {
+            let Some((origin, link_from)) = world.start_toward(input, &target) else {
                 // Standing where it can set off for no node without turning: the
                 // stranded alarm names it; no route is better than one that turns.
                 return (
@@ -11554,7 +11548,9 @@ mod tests {
         assert_eq!(alarm.origin, AlarmOrigin::Control);
         assert_eq!(alarm.grade, AlarmGrade::Warning);
 
-        let decision = core.begin_tick(&[input(robot, 5.0, 0.5, true)]);
+        // Back on the link itself: half a metre beside it is on the graph, but a
+        // robot there would cross open ground to join the link.
+        let decision = core.begin_tick(&[input(robot, 5.0, 0.05, true)]);
         assert!(off_graph_alarm(&core, robot).is_none(), "back on the graph");
         assert_eq!(decision.dispatches.len(), 1, "the waiting work goes out");
     }
@@ -22336,6 +22332,21 @@ mod tests {
                 "facing {theta}: {route:?}"
             );
         }
+    }
+
+    /// A link counts as stood on within the network's node arrival radius, as the
+    /// robot judges it: half a metre beside the link, facing along it, a robot
+    /// would have to cross open ground to join it, so it waits under the alarm.
+    #[test]
+    fn a_robot_beside_a_link_beyond_the_arrival_radius_is_not_on_it() {
+        let mut core = beside_the_link();
+        let (mission, _) = nav_mission_to("G");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let decision = core.begin_tick(&[input(robot, 5.0, -0.5, true)]);
+        core.finish_tick();
+        assert!(decision.dispatches.is_empty(), "{decision:?}");
+        assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
     }
 
     /// A robot that joins links sets off along the link it stands on and is told
