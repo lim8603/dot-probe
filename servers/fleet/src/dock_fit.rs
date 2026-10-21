@@ -151,6 +151,7 @@ mod tests {
     fn drive(kinematics: Kinematics, sides: &[i32]) -> AnnouncedDrive {
         AnnouncedDrive {
             follows_curves: false,
+            joins_links: false,
             kinematics,
             transfer_sides_mrad: sides.to_vec(),
             depart_mrad: 87,

@@ -132,8 +132,9 @@ pub struct RobotAnnounce {
     pub drive: Option<AnnouncedDrive>,
 }
 
-/// What a robot model brings to driving into a dock, the same facts the robot
-/// judges a dock by when it takes the work. See ADR-094.
+/// What a robot model brings to driving: the facts the fleet plans its routes
+/// and docks by, the same the robot judges them by when it takes the work. See
+/// ADR-094.
 ///
 /// Angles are whole milliradians: the announcement is compared for change, and
 /// a float would leave it without `Eq`.
@@ -152,6 +153,12 @@ pub struct AnnouncedDrive {
     /// would cut across whatever lies inside it. See ADR-096.
     #[serde(default)]
     pub follows_curves: bool,
+    /// Whether it starts a route on a link it stands on, between the link's two
+    /// nodes, driving on along the link from where it stands and turning nowhere
+    /// on it ([`TaskSpec::starts_on_link`](crate::types::TaskSpec::starts_on_link)).
+    /// One that does not, or does not say, is sent routes that start from a node.
+    #[serde(default)]
+    pub joins_links: bool,
 }
 
 /// How a robot's wheels move it. Only a mecanum robot travels any way while

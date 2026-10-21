@@ -1512,6 +1512,7 @@ impl DockingModel {
             depart_mrad: mrad(self.tuning.depart_rad).unsigned_abs(),
             // A model drives the curves it sets a lateral limit for.
             follows_curves: self.tuning.curve_lateral_accel.is_some(),
+            joins_links: false,
         })
     }
 

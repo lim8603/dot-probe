@@ -169,6 +169,7 @@ pub fn announce_to_pb(announce: &RobotAnnounce) -> pb::RobotAnnounce {
             transfer_sides_mrad: drive.transfer_sides_mrad.clone(),
             depart_mrad: drive.depart_mrad,
             follows_curves: drive.follows_curves,
+            joins_links: drive.joins_links,
         }),
     }
 }
@@ -188,6 +189,7 @@ fn drive_from_pb(drive: &pb::AnnouncedDrive) -> Option<AnnouncedDrive> {
         transfer_sides_mrad: drive.transfer_sides_mrad.clone(),
         depart_mrad: drive.depart_mrad,
         follows_curves: drive.follows_curves,
+        joins_links: drive.joins_links,
     })
 }
 
@@ -431,6 +433,7 @@ mod tests {
                 transfer_sides_mrad: vec![0, -3142],
                 depart_mrad: 87,
                 follows_curves: true,
+                joins_links: true,
             }),
             ..announce
         };
@@ -460,6 +463,7 @@ mod tests {
             transfer_sides_mrad: Vec::new(),
             depart_mrad: 87,
             follows_curves: false,
+            joins_links: false,
         });
         assert_eq!(announce_from_pb(&msg).and_then(|a| a.drive), None);
         msg.drive.as_mut().expect("set").kinematics = 99;

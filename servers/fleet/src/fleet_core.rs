@@ -11631,6 +11631,7 @@ mod tests {
             transfer_sides_mrad: Vec::new(),
             depart_mrad: 87,
             follows_curves,
+            joins_links: false,
         });
         robot
     }
@@ -21189,6 +21190,7 @@ mod tests {
             );
             input.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
                 follows_curves: false,
+                joins_links: false,
                 kinematics,
                 transfer_sides_mrad: sides.to_vec(),
                 depart_mrad: 87,
@@ -21264,6 +21266,7 @@ mod tests {
         );
         robot.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
             follows_curves: false,
+            joins_links: false,
             kinematics: Kinematics::Differential,
             transfer_sides_mrad: sides.to_vec(),
             depart_mrad: 87,

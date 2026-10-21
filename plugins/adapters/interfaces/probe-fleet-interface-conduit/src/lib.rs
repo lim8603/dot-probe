@@ -235,6 +235,7 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
         route: task.route.clone(),
         layout: task.layout.as_ref().map(layout_to_pb),
         stay_docked: task.stay_docked,
+        starts_on_link: task.starts_on_link,
     }
 }
 
@@ -2719,6 +2720,14 @@ mod tracer {
         assert!(!to_pb_dispatch(&task).stay_docked);
         task.stay_docked = true;
         assert!(to_pb_dispatch(&task).stay_docked);
+    }
+
+    #[test]
+    fn starting_on_a_link_rides_the_dispatch() {
+        let mut task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        assert!(!to_pb_dispatch(&task).starts_on_link);
+        task.starts_on_link = true;
+        assert!(to_pb_dispatch(&task).starts_on_link);
     }
 
     /// The dispatch carries the full mission fidelity a flat VDA5050 Order drops
