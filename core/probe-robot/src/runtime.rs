@@ -1073,6 +1073,7 @@ impl RobotRuntime {
         follower.set_turn_rate(self.shaper.turning_rate(envelope));
         follower.set_turn_speed(self.shaper.turning_speed(envelope));
         follower.set_slide_rate(self.shaper.sliding_rate(envelope));
+        follower.set_slide_turn(self.payload.turn_cap(self.current_velocity.ground_speed()));
         follower.set_speed_now(self.current_velocity.ground_speed());
     }
 
@@ -4469,6 +4470,24 @@ mod tests {
         assert_eq!(end, PathEnd::Done);
         assert!(held <= limit * 1.1, "held to {held}");
         assert!(off < 0.02, "off the path by {off}");
+    }
+
+    /// A robot sliding round a bend with one heading turns its way of travel into
+    /// and out of the bend ahead, by what a payload's lateral jerk allows, rather
+    /// than its heading: it keeps to its path within the join's offset and jerks
+    /// its load across the way far less than without.
+    ///
+    /// Its shaper ramps the velocity's parts each on its own, not its turn, so a
+    /// correction toward the path still steps the push across the way: the jerk
+    /// is lowered, not held to the payload's.
+    #[test]
+    fn a_payloads_lateral_jerk_turns_a_sliding_robots_way_ahead() {
+        let (free, _, end) = lateral_jerk_round_a_bend(2.0, None, 20, true);
+        assert_eq!(end, PathEnd::Done);
+        let (held, off, end) = lateral_jerk_round_a_bend(2.0, Some(0.1), 20, true);
+        assert_eq!(end, PathEnd::Done);
+        assert!(held < 0.25 * free, "{held} against {free}");
+        assert!(off < 0.015, "off the path by {off}");
     }
 
     /// Measures how a payload's lateral jerk holds a bend, against the bend without
