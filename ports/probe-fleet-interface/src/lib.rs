@@ -21,10 +21,11 @@ pub use equipment::{
 pub use error::AdapterError;
 pub use handover::{
     ACCEPTED_CONTRACTS, ALARM_REFUSAL_PREFIX, AnnouncedDrive, BUSY, BundleNotice, CANCELLED,
-    CHARGE_STOPPED, CONTRACT_VERSION, DeviationLimits, EMERGENCY_STOP, FAULT, HANDSHAKE,
-    HandoverReport, INITIALIZING, InitCurrent, InitRobot, Kinematics, LAYOUT_MISMATCH, LayoutRef,
-    LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED, PATH_REFUSED, ReclaimAction,
-    ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope, alarm_refusal,
+    CHARGE_STOPPED, CONTRACT_VERSION, DeviationLimits, DriveSettings, EMERGENCY_STOP, FAULT,
+    HANDSHAKE, HandoverReport, INITIALIZING, InitCurrent, InitRobot, Kinematics, LAYOUT_MISMATCH,
+    LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
+    ReclaimAction, ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope,
+    alarm_refusal,
 };
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{

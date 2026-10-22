@@ -1942,6 +1942,7 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
             path_mm,
             heading_mrad,
         }),
+        drive: None,
     };
     let settings_sync = |settings: &RobotSettings, generation| pb::SyncRobot {
         hash: settings.hash(),
@@ -2014,7 +2015,7 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
     );
     assert_eq!(link.settings(), Some(&limits(300, 349)));
 
-    let unset = RobotSettings { deviation: None };
+    let unset = RobotSettings::default();
     let orders = link.take_sync(&settings_sync(&unset, 4)).expect("applied");
     assert_eq!(orders.settings, Some(unset));
     assert!(

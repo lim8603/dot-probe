@@ -2977,6 +2977,7 @@ dependencies = [
 name = "probe-fleet-interface"
 version = "0.1.0"
 dependencies = [
+ "probe-motion",
  "probe-world",
  "serde",
  "serde_json",
@@ -2993,6 +2994,7 @@ dependencies = [
  "probe-fleet-interface",
  "probe-fleet-interface-conduit",
  "probe-handshake",
+ "probe-motion",
  "probe-tls",
  "probe-world",
  "prost",
@@ -3049,6 +3051,7 @@ dependencies = [
  "probe-fleet-interface-conduit",
  "probe-fleet-interface-stub",
  "probe-host-interface",
+ "probe-motion",
  "probe-orchestration",
  "probe-proto",
  "probe-router-astar",

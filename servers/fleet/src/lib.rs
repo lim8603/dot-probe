@@ -27,6 +27,7 @@ pub mod bundle_files;
 pub mod bundle_shelf;
 pub mod comms_config;
 pub mod dock_fit;
+pub mod drive_settings;
 pub mod drive_stall_config;
 pub mod error;
 pub mod estop_latch;

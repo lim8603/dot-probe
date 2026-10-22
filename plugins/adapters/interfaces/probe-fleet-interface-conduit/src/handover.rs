@@ -3,11 +3,12 @@
 //! ADR-088.
 
 use probe_fleet_interface::handover::{
-    AnnouncedDrive, BundleNotice, DeviationLimits, HandoverReport, InitRobot, Kinematics,
-    LayoutRef, LayoutSlot, ReclaimAction, ReclaimVerdict, RobotAnnounce, RobotSettings, SyncRobot,
-    SyncScope,
+    AnnouncedDrive, BundleNotice, DeviationLimits, DriveSettings, HandoverReport, InitRobot,
+    Kinematics, LayoutRef, LayoutSlot, ReclaimAction, ReclaimVerdict, RobotAnnounce, RobotSettings,
+    SyncRobot, SyncScope,
 };
 use probe_fleet_interface::state::{RobotModeState, RobotRunState};
+use probe_motion::drive_limits as motion;
 use uuid::Uuid;
 
 use crate::pb;
@@ -71,13 +72,26 @@ pub fn settings_to_pb(settings: &RobotSettings) -> pb::RobotSettings {
             path_mm: d.path_mm,
             heading_mrad: d.heading_mrad,
         }),
+        drive: settings.drive.as_deref().map(drive_settings_to_pb),
     }
 }
 
 /// Limits with a zero read as not set: a robot does not watch against a zero.
-#[must_use]
-pub fn settings_from_pb(settings: &pb::RobotSettings) -> RobotSettings {
-    RobotSettings {
+///
+/// # Errors
+/// Drive settings the motion kernel refuses: a robot does not take a part of
+/// its settings and drive by the rest.
+pub fn settings_from_pb(settings: &pb::RobotSettings) -> Result<RobotSettings, String> {
+    let drive = settings
+        .drive
+        .as_ref()
+        .map(|d| Box::new(drive_settings_from_pb(d)));
+    if let Some(drive) = &drive {
+        drive
+            .check()
+            .map_err(|e| format!("robot_settings.drive: {e}"))?;
+    }
+    Ok(RobotSettings {
         deviation: settings
             .deviation
             .filter(|d| d.path_mm > 0 && d.heading_mrad > 0)
@@ -85,6 +99,125 @@ pub fn settings_from_pb(settings: &pb::RobotSettings) -> RobotSettings {
                 path_mm: d.path_mm,
                 heading_mrad: d.heading_mrad,
             }),
+        drive,
+    })
+}
+
+fn drive_settings_to_pb(drive: &DriveSettings) -> pb::DriveSettings {
+    pb::DriveSettings {
+        tuned: Some(axes_to_pb(&drive.tuned)),
+        body_mass_kg: drive.body_mass_kg,
+        max_payload_kg: drive.max_payload_kg,
+        loads: drive
+            .loads
+            .iter()
+            .map(|load| pb::PayloadLimits {
+                payload: load.payload.clone(),
+                weight_kg: load.weight_kg,
+                pair: Some(declared_to_pb(&load.pair)),
+                pinned: Some(declared_to_pb(&load.pinned)),
+                tags: load
+                    .tags
+                    .iter()
+                    .map(|tag| pb::PayloadTag {
+                        name: tag.name.clone(),
+                        declared: Some(declared_to_pb(&tag.declared)),
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+fn drive_settings_from_pb(drive: &pb::DriveSettings) -> DriveSettings {
+    DriveSettings {
+        tuned: drive.tuned.as_ref().map(axes_from_pb).unwrap_or_default(),
+        body_mass_kg: drive.body_mass_kg,
+        max_payload_kg: drive.max_payload_kg,
+        loads: drive
+            .loads
+            .iter()
+            .map(|load| motion::LoadLimits {
+                payload: load.payload.clone(),
+                weight_kg: load.weight_kg,
+                pair: load.pair.as_ref().map(declared_from_pb).unwrap_or_default(),
+                pinned: load
+                    .pinned
+                    .as_ref()
+                    .map(declared_from_pb)
+                    .unwrap_or_default(),
+                tags: load
+                    .tags
+                    .iter()
+                    .map(|tag| motion::Tag {
+                        name: tag.name.clone(),
+                        declared: tag
+                            .declared
+                            .as_ref()
+                            .map(declared_from_pb)
+                            .unwrap_or_default(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+fn axes_to_pb(axes: &motion::Axes<Option<f64>>) -> pb::DriveAxes {
+    pb::DriveAxes {
+        speed_mps: axes.speed_mps,
+        accel_mps2: axes.accel_mps2,
+        decel_mps2: axes.decel_mps2,
+        angular_accel_radps2: axes.angular_accel_radps2,
+        lateral_accel_mps2: axes.lateral_accel_mps2,
+        jerk_mps3: axes.jerk_mps3,
+        lateral_jerk_mps3: axes.lateral_jerk_mps3,
+    }
+}
+
+fn axes_from_pb(axes: &pb::DriveAxes) -> motion::Axes<Option<f64>> {
+    motion::Axes {
+        speed_mps: axes.speed_mps,
+        accel_mps2: axes.accel_mps2,
+        decel_mps2: axes.decel_mps2,
+        angular_accel_radps2: axes.angular_accel_radps2,
+        lateral_accel_mps2: axes.lateral_accel_mps2,
+        jerk_mps3: axes.jerk_mps3,
+        lateral_jerk_mps3: axes.lateral_jerk_mps3,
+    }
+}
+
+fn declared_to_pb(declared: &motion::Declared) -> pb::DeclaredLimits {
+    pb::DeclaredLimits {
+        limits: Some(axes_to_pb(&declared.limits)),
+        bands: declared
+            .bands
+            .iter()
+            .map(|b| pb::VibrationBand {
+                low_mps: b.low_mps,
+                high_mps: b.high_mps,
+                min_accel_mps2: b.min_accel_mps2,
+            })
+            .collect(),
+    }
+}
+
+fn declared_from_pb(declared: &pb::DeclaredLimits) -> motion::Declared {
+    motion::Declared {
+        limits: declared
+            .limits
+            .as_ref()
+            .map(axes_from_pb)
+            .unwrap_or_default(),
+        bands: declared
+            .bands
+            .iter()
+            .map(|b| motion::VibrationBand {
+                low_mps: b.low_mps,
+                high_mps: b.high_mps,
+                min_accel_mps2: b.min_accel_mps2,
+            })
+            .collect(),
     }
 }
 
@@ -280,7 +413,11 @@ pub fn init_from_pb(msg: &pb::InitRobot) -> Result<InitRobot, String> {
         fleet_clock_ms: msg.fleet_clock_ms,
         not_ready: msg.not_ready.clone(),
         layout_generation: msg.layout_generation,
-        robot_settings: msg.robot_settings.as_ref().map(settings_from_pb),
+        robot_settings: msg
+            .robot_settings
+            .as_ref()
+            .map(settings_from_pb)
+            .transpose()?,
         robot_settings_generation: msg.robot_settings_generation,
     })
 }
@@ -317,7 +454,7 @@ pub fn sync_from_pb(msg: &pb::SyncRobot) -> Result<SyncRobot, String> {
             next: layout.next.as_ref().map(notice_from_pb),
         },
         Some(pb::sync_robot::Scope::RobotSettings(settings)) => SyncScope::RobotSettings {
-            settings: settings_from_pb(settings),
+            settings: settings_from_pb(settings)?,
         },
         None => return Err("sync.scope: no scope this robot knows".to_owned()),
     };
@@ -369,6 +506,7 @@ mod tests {
                     path_mm: 500,
                     heading_mrad: 785,
                 }),
+                drive: Some(Box::new(drive())),
             }),
             robot_settings_generation: 2,
         };
@@ -401,6 +539,7 @@ mod tests {
                         path_mm: 300,
                         heading_mrad: 175,
                     }),
+                    drive: None,
                 },
             },
             ..sync
@@ -531,7 +670,72 @@ mod tests {
                 path_mm: 0,
                 heading_mrad: 785,
             }),
+            drive: None,
         };
-        assert_eq!(settings_from_pb(&zero), RobotSettings::default());
+        assert_eq!(settings_from_pb(&zero), Ok(RobotSettings::default()));
+    }
+
+    /// Drive settings in every field: axes, masses, and a load with a pair
+    /// override, pinned numbers, a band and a tag.
+    fn drive() -> DriveSettings {
+        let some = |speed_mps| motion::Axes {
+            speed_mps: Some(speed_mps),
+            ..motion::Axes::default()
+        };
+        DriveSettings {
+            tuned: motion::Axes {
+                accel_mps2: Some(0.8),
+                lateral_jerk_mps3: Some(2.0),
+                ..some(1.5)
+            },
+            body_mass_kg: Some(120.0),
+            max_payload_kg: Some(300.0),
+            loads: vec![motion::LoadLimits {
+                payload: "glass jig".into(),
+                weight_kg: Some(40.0),
+                pair: motion::Declared {
+                    limits: some(0.9),
+                    bands: Vec::new(),
+                },
+                pinned: motion::Declared {
+                    limits: some(1.0),
+                    bands: vec![motion::VibrationBand {
+                        low_mps: 0.35,
+                        high_mps: 0.5,
+                        min_accel_mps2: 0.4,
+                    }],
+                },
+                tags: vec![motion::Tag {
+                    name: "fragile".into(),
+                    declared: motion::Declared {
+                        limits: some(0.7),
+                        bands: Vec::new(),
+                    },
+                }],
+            }],
+        }
+    }
+
+    /// A robot does not take drive settings the kernel refuses, nor the rest
+    /// of a handover or sync that carries them.
+    #[test]
+    fn drive_settings_the_kernel_refuses_are_not_taken() {
+        let mut bad = drive();
+        bad.loads[0].pinned.bands[0].low_mps = 0.6;
+        let settings = RobotSettings {
+            deviation: None,
+            drive: Some(Box::new(bad)),
+        };
+        let refused = settings_from_pb(&settings_to_pb(&settings)).unwrap_err();
+        assert!(refused.starts_with("robot_settings.drive:"), "{refused}");
+
+        let sync = SyncRobot {
+            robot_id: Uuid::new_v4(),
+            hash: "h".into(),
+            scope: SyncScope::RobotSettings { settings },
+            fleet_epoch: "epoch-1".into(),
+            generation: 1,
+        };
+        assert!(sync_from_pb(&sync_to_pb(&sync)).is_err());
     }
 }

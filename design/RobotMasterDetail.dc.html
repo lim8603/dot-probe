@@ -172,6 +172,14 @@
         </div>
       </sc-if>
 
+      <sc-if value="{{ D.drives }}" hint-placeholder-val="{{ true }}">
+        <div style="{{ D.tabBar }}">
+          <button style="{{ D.tabInstStyle }}" onClick="{{ D.toInst }}">개체 <span style="{{ D.tabCount }}">{{ selInstCount }}</span></button>
+          <button style="{{ D.tabDriveStyle }}" onClick="{{ D.toDrive }}">주행 · 차체</button>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ D.showInst }}" hint-placeholder-val="{{ true }}">
       <div style="{{ subHead }}">
         <div style="display:flex; align-items:center; gap:8px;">
           <span style="{{ subHeadTitle }}">로봇 개체</span>
@@ -232,9 +240,173 @@
           <button style="{{ pagerBtnInstNext }}" onClick="{{ nextInstPage }}">›</button>
         </div>
       </div>
+      </sc-if>
+
+      <!-- 주행 · 차체(요청 41) — 주행하지 않는 종류(고정)는 탭이 없다 -->
+      <sc-if value="{{ D.showDrive }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ D.body }}">
+          <div style="{{ D.sec }}">
+            <div style="{{ D.secHead }}">주행 프로파일</div>
+            <sc-if value="{{ D.hasAxes }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ D.axisGrid }}">
+                <sc-for list="{{ D.axes }}" as="a" hint-placeholder-count="7">
+                  <div style="min-width:0;">
+                    <div style="{{ D.key }}">{{ a.label }}</div>
+                    <sc-if value="{{ notEditing }}" hint-placeholder-val="{{ true }}">
+                      <div style="{{ D.val }}">{{ a.value }} <span style="{{ D.unitInline }}">{{ a.unit }}</span></div>
+                    </sc-if>
+                    <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+                      <div style="display:flex; align-items:stretch;">
+                        <input style="{{ D.numInput }}" value="{{ a.value }}" onChange="{{ a._onChange }}"></input>
+                        <span style="{{ D.unitTag }}">{{ a.unit }}</span>
+                      </div>
+                    </sc-if>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ D.hasBlank }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ D.none }}">{{ D.blankText }}</div>
+            </sc-if>
+          </div>
+
+          <div style="{{ D.sec }}">
+            <div style="{{ D.secHead }}">차체</div>
+            <div style="{{ D.axisGrid }}">
+              <sc-for list="{{ D.body4 }}" as="f" hint-placeholder-count="4">
+                <div style="min-width:0;">
+                  <div style="{{ D.key }}">{{ f.label }}</div>
+                  <sc-if value="{{ notEditing }}" hint-placeholder-val="{{ true }}">
+                    <div style="{{ f._valStyle }}">{{ f.text }}</div>
+                  </sc-if>
+                  <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+                    <div style="display:flex; align-items:stretch;">
+                      <input style="{{ D.numInput }}" value="{{ f.value }}" onChange="{{ f._onChange }}"></input>
+                      <span style="{{ D.unitTag }}">{{ f.unit }}</span>
+                    </div>
+                  </sc-if>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+
+          <div style="{{ D.sec }}">
+            <div style="{{ D.secHeadRow }}">
+              <span style="{{ D.secHead }}">운반물별 덮어쓰기</span>
+              <sc-if value="{{ D.canAddPair }}" hint-placeholder-val="{{ false }}">
+                <button style="{{ D.smallBtn }}" onClick="{{ D.addPair }}">+ 덮어쓰기</button>
+              </sc-if>
+            </div>
+            <sc-if value="{{ D.hasPairs }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ D.pairTable }}">
+                <div style="{{ D.pairHead }}">
+                  <div style="{{ headCell }}">운반물</div>
+                  <div style="{{ headCell }}">덮은 축</div>
+                  <div style="{{ headCellRight }}">대역</div>
+                  <div style="{{ headCellRight }}">액션</div>
+                </div>
+                <sc-for list="{{ D.pairs }}" as="pr" hint-placeholder-count="1">
+                  <div style="{{ D.pairRow }}">
+                    <div style="{{ D.pairName }}">{{ pr.payload }}</div>
+                    <div style="{{ D.pairAxes }}">{{ pr.axesText }}</div>
+                    <div style="{{ D.numCell }}">{{ pr.bandCount }}</div>
+                    <div style="display:flex; gap:4px; justify-content:flex-end;">
+                      <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+                        <button style="{{ iconBtn }}" title="덮어쓰기 편집" onClick="{{ pr._edit }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></button>
+                        <button style="{{ D.delBtn }}" title="덮어쓰기를 지웁니다" onClick="{{ pr._del }}">{{ trashIconEl }}</button>
+                      </sc-if>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ D.noPairs }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ D.none }}">없음</div>
+            </sc-if>
+          </div>
+
+          <div style="{{ D.secLast }}">
+            <div style="{{ D.secHeadRow }}">
+              <span style="{{ D.secHead }}">축별 한계</span>
+              <div style="{{ D.pickWrap }}">
+                <select style="{{ attrSelect }}" value="{{ D.pick }}" onChange="{{ D.onPick }}">
+                  <sc-for list="{{ D.pickOptions }}" as="o" hint-placeholder-count="3">
+                    <option value="{{ o.value }}">{{ o.label }}</option>
+                  </sc-for>
+                </select>
+                <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+              </div>
+            </div>
+            <div style="{{ D.limTable }}">
+              <div style="{{ D.limHead }}">
+                <div style="{{ headCell }}">축</div>
+                <div style="{{ headCellRight }}">한계</div>
+                <div style="{{ headCell }}">출처</div>
+              </div>
+              <sc-for list="{{ D.limits }}" as="l" hint-placeholder-count="7">
+                <div style="{{ D.limRow }}">
+                  <div style="{{ D.limAxis }}">{{ l.label }}</div>
+                  <div style="{{ l._valStyle }}">{{ l.value }} <span style="{{ D.unitInline }}">{{ l.unit }}</span></div>
+                  <div><span style="{{ l._srcStyle }}">{{ l.source }}</span></div>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </div>
+      </sc-if>
     </sc-if>
   </div>
 </div>
+
+<sc-if value="{{ D.pairOpen }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ dlgScrim }}" onClick="{{ D.closePair }}">
+    <div style="{{ D.pairDlg }}" onClick="{{ stopClick }}">
+      <div style="{{ D.dlgHead }}">운반물별 덮어쓰기</div>
+      <div style="{{ D.dlgBody }}">
+        <div style="display:flex; flex-direction:column; gap:6px;">
+          <div style="{{ D.key }}">운반물 <span style="{{ D.req }}">*</span></div>
+          <div style="position:relative;">
+            <select style="{{ attrSelect }}" value="{{ D.dlgPayload }}" onChange="{{ D.onDlgPayload }}">
+              <sc-for list="{{ D.dlgPayloadOptions }}" as="o" hint-placeholder-count="4">
+                <option value="{{ o.value }}">{{ o.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+          </div>
+        </div>
+        <div style="{{ D.axisGrid }}">
+          <sc-for list="{{ D.dlgAxes }}" as="a" hint-placeholder-count="7">
+            <div style="min-width:0;">
+              <div style="{{ D.key }}">{{ a.label }}</div>
+              <div style="display:flex; align-items:stretch;">
+                <input style="{{ D.numInput }}" value="{{ a.value }}" onChange="{{ a._onChange }}"></input>
+                <span style="{{ D.unitTag }}">{{ a.unit }}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <div style="{{ D.secHeadRow }}">
+            <span style="{{ D.key }}">떨림 대역</span>
+            <button style="{{ D.smallBtn }}" onClick="{{ D.dlgAddBand }}">+ 대역</button>
+          </div>
+          <sc-for list="{{ D.dlgBands }}" as="b" hint-placeholder-count="1">
+            <div style="{{ D.dlgBandRow }}">
+              <input style="{{ D.cellInput }}" value="{{ b.lo }}" placeholder="아래 m/s" onChange="{{ b._lo }}"></input>
+              <input style="{{ D.cellInput }}" value="{{ b.hi }}" placeholder="위 m/s" onChange="{{ b._hi }}"></input>
+              <input style="{{ D.cellInput }}" value="{{ b.acc }}" placeholder="최소 가속 m/s²" onChange="{{ b._acc }}"></input>
+              <button style="{{ D.delBtn }}" title="이 대역을 지웁니다" onClick="{{ b._del }}">{{ trashIconEl }}</button>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+      <div style="{{ dlgFoot }}">
+        <button style="{{ dlgCancelBtn }}" onClick="{{ D.closePair }}">취소</button>
+        <button style="{{ D.dlgSaveBtn }}" onClick="{{ D.savePair }}">저장</button>
+      </div>
+    </div>
+  </div>
+</sc-if>
 
 <sc-if value="{{ showInstDialog }}" hint-placeholder-val="{{ false }}">
   <div style="{{ dlgScrim }}" onClick="{{ closeInstDialog }}">
@@ -507,7 +679,7 @@
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1240,&quot;height&quot;:760},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;표시&quot;},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1240,&quot;height&quot;:760},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;표시&quot;},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;driveTab&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -542,6 +714,156 @@ class Component extends DCLogic {
       batteryPick: "LiFePO₄ 48V", commsPick: "Wi-Fi 6",
       newBattery: "", newComms: "",
       swapOpen: false, swapInst: null, swapPick: null,
+      tab: props.driveTab ? "drive" : "inst",
+      drive: {
+        m2: {
+          profile: { vmax: "1.5", acc: "0.8", dec: "1.0", racc: "1.2", lat: "0.6", jerk: "1.5", ljerk: "1.2" },
+          body: { mass: "180", width: "560", deck: "320", cog: "" },
+          pairs: [{ payload: "팔레트 (유로)", fixed: { vmax: "0.9", lat: "0.3" }, bands: [] }],
+        },
+      },
+      driveDraft: null, limitPayload: "보냉 박스", pairDlg: null,
+    };
+  }
+
+  AXES = [["vmax", "최고 속도", "m/s"], ["acc", "가속", "m/s²"], ["dec", "정상 감속", "m/s²"], ["racc", "회전 가속", "rad/s²"], ["lat", "횡가속", "m/s²"], ["jerk", "진행 저크", "m/s³"], ["ljerk", "옆 저크", "m/s³"]];
+  BODY = [["mass", "차체 중량", "kg"], ["width", "지지 폭", "mm"], ["deck", "적재면 높이", "mm"], ["cog", "차체 무게 중심 높이", "mm"]];
+  // 검수용 표본 — 운반물 · 태그 값은 그 화면 것
+  TAGS = { "개방 용기": { vmax: "0.8", acc: "0.3", dec: "0.4", lat: "0.25", jerk: "0.6" }, "유리 지그": { vmax: "1.0", acc: "0.4", jerk: "0.5", ljerk: "0.5" }, "고적재 랙": { lat: "0.3", racc: "0.6" } };
+  PAYLOADS = {
+    "보냉 박스": { w: 12, tags: ["개방 용기"], fixed: {} },
+    "소형 토트": { w: 3, tags: [], fixed: {} },
+    "팔레트 (유로)": { w: 300, tags: ["고적재 랙"], fixed: { vmax: "1.2" } },
+    "표준 박스 (대)": { w: 15, tags: [], fixed: {} },
+    "표준 박스 (소)": { w: 5, tags: [], fixed: {} },
+  };
+
+  // 커널(wasm `driveLimits`)이 내는 { value, source } 의 자리표시 — 화면은 계산하지 않고 결과만 나른다
+  kernelStub(profile, pay, pair) {
+    return this.AXES.map(([k, label, unit]) => {
+      const c = [];
+      if (profile[k]) c.push({ v: parseFloat(profile[k]), src: "현장 튜닝" });
+      if (pair && pair.fixed[k]) c.push({ v: parseFloat(pair.fixed[k]), src: "쌍" });
+      else if (pay.fixed[k]) c.push({ v: parseFloat(pay.fixed[k]), src: "고정" });
+      else pay.tags.forEach(n => { const p = this.TAGS[n] || {}; if (p[k]) c.push({ v: parseFloat(p[k]), src: "태그 · " + n }); });
+      if ((k === "acc" || k === "dec") && pay.w >= 100 && profile[k]) c.push({ v: parseFloat(profile[k]) * 0.6, src: "총중량" });
+      if (!c.length) return { label, unit: "", value: "—", source: "출처 없음" };
+      const m = c.reduce((a, b) => b.v < a.v ? b : a);
+      return { label, unit, value: String(Math.round(m.v * 100) / 100), source: m.src };
+    });
+  }
+
+  driveVals(t, s, sel) {
+    const num = (v) => String(v || "").replace(/[^0-9.]/g, "");
+    const empty = { profile: {}, body: {}, pairs: [] };
+    const drives = !!(sel && this.familyOf(sel.kind) !== "고정");
+    const saved = sel ? (s.drive[sel.id] || empty) : empty;
+    const cur = s.editing && s.driveDraft ? s.driveDraft : saved;
+    const setDraft = (fn) => this.setState(p => {
+      const base = p.driveDraft || (sel ? (p.drive[sel.id] || empty) : empty);
+      return { driveDraft: fn(JSON.parse(JSON.stringify(base))) };
+    });
+    const isDrive = drives && s.tab === "drive";
+    const tab = (on) => "display:inline-flex; align-items:center; gap:6px; height:40px; padding:0 4px; margin-bottom:-1px; background:transparent; border:none; border-bottom:2px solid " + (on ? t.primary : "transparent") + "; color:" + (on ? t.primary : t.textMute) + "; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer;";
+    const val = "font-size:14px; font-weight:600; color:" + t.text + "; font-variant-numeric:tabular-nums;";
+    const none = "font-size:12.5px; font-weight:600; color:" + t.textFaint + ";";
+    const sec = "display:flex; flex-direction:column; gap:10px; padding:16px 20px; border-bottom:1px solid " + t.borderSoft + ";";
+    const axes = this.AXES.filter(([k]) => s.editing || cur.profile[k]).map(([k, label, unit]) => ({
+      label, unit, value: cur.profile[k] || "",
+      _onChange: (e) => { const v = num(e.target.value); setDraft(d => { if (v) d.profile[k] = v; else delete d.profile[k]; return d; }); },
+    }));
+    const blank = this.AXES.filter(([k]) => !cur.profile[k]).map(a => a[1]);
+    const body4 = this.BODY.map(([k, label, unit]) => ({
+      label, unit, value: cur.body[k] || "",
+      text: cur.body[k] ? cur.body[k] + " " + unit : "비움",
+      _valStyle: cur.body[k] ? val : none,
+      _onChange: (e) => { const v = num(e.target.value); setDraft(d => { d.body[k] = v; return d; }); },
+    }));
+    const axisName = (k) => (this.AXES.find(a => a[0] === k) || [])[1];
+    const pairs = cur.pairs.map((pr, i) => ({
+      payload: pr.payload,
+      axesText: Object.keys(pr.fixed).length ? Object.keys(pr.fixed).map(k => axisName(k) + " " + pr.fixed[k]).join(" · ") : "—",
+      bandCount: pr.bands.length ? pr.bands.length + "개" : "—",
+      _edit: () => this.setState({ pairDlg: { idx: i, payload: pr.payload, fixed: Object.assign({}, pr.fixed), bands: pr.bands.map(b => Object.assign({}, b)) } }),
+      _del: () => setDraft(d => { d.pairs.splice(i, 1); return d; }),
+    }));
+    const pd = s.pairDlg;
+    const setPd = (fn) => this.setState(p => ({ pairDlg: fn(JSON.parse(JSON.stringify(p.pairDlg))) }));
+    const taken = cur.pairs.filter((x, i) => !pd || i !== pd.idx).map(x => x.payload);
+    const pdOk = !!(pd && pd.payload);
+    const pairOf = cur.pairs.find(x => x.payload === s.limitPayload) || null;
+    const limits = this.kernelStub(cur.profile, this.PAYLOADS[s.limitPayload], pairOf).map(l => {
+      const fromLoad = l.source !== "현장 튜닝" && l.source !== "출처 없음";
+      return Object.assign(l, {
+        _valStyle: "font-size:13.5px; text-align:right; font-variant-numeric:tabular-nums; font-weight:" + (fromLoad ? 700 : 500) + "; color:" + t.text + ";",
+        _srcStyle: "display:inline-flex; align-items:center; height:22px; padding:0 8px; border-radius:4px; font-size:12px; font-weight:600; white-space:nowrap; border:1px solid " + (fromLoad ? t.primary : t.border) + "; color:" + (fromLoad ? t.primary : t.textMute) + "; background:" + (fromLoad ? t.rowSel : "transparent") + ";",
+      });
+    });
+    return {
+      drives: drives, showInst: !isDrive, showDrive: isDrive,
+      tabBar: "display:flex; align-items:center; gap:20px; padding:0 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      tabInstStyle: tab(!isDrive), tabDriveStyle: tab(isDrive),
+      tabCount: "display:inline-flex; align-items:center; height:18px; padding:0 6px; border-radius:9px; font-size:11px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      toInst: () => this.setState({ tab: "inst" }), toDrive: () => this.setState({ tab: "drive" }),
+      body: "flex:1; min-height:0; overflow-y:auto;",
+      sec: sec, secLast: sec + " border-bottom:none;",
+      secHead: "font-size:13px; font-weight:700; color:" + t.text + ";",
+      secHeadRow: "display:flex; align-items:center; justify-content:space-between; gap:12px;",
+      key: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:6px;",
+      val: val, none: none, req: "color:" + t.errInk + ";",
+      unitInline: "font-size:11.5px; font-weight:600; color:" + t.textMute + ";",
+      numInput: "width:100%; min-width:0; box-sizing:border-box; height:32px; padding:0 9px; border:1px solid " + t.border + "; border-right:none; border-radius:4px 0 0 4px; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; text-align:right; font-variant-numeric:tabular-nums;",
+      unitTag: "flex:none; display:flex; align-items:center; padding:0 8px; border:1px solid " + t.border + "; border-radius:0 4px 4px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700; white-space:nowrap;",
+      axisGrid: "display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:14px 20px;",
+      axes: axes, hasAxes: axes.length > 0,
+      hasBlank: !s.editing && blank.length > 0, blankText: blank.length === 7 ? "없음" : "비움 · " + blank.join(" · "),
+      body4: body4,
+      canAddPair: !!s.editing, addPair: () => this.setState({ pairDlg: { idx: null, payload: "", fixed: {}, bands: [] } }),
+      pairs: pairs, hasPairs: pairs.length > 0, noPairs: pairs.length === 0,
+      smallBtn: "white-space:nowrap; border-radius:4px; font:inherit; font-size:12px; font-weight:600; padding:4px 10px; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + t.border + "; cursor:pointer;",
+      pairTable: "border:1px solid " + t.border + "; border-radius:6px; overflow:hidden;",
+      pairHead: "display:grid; grid-template-columns:minmax(0,0.9fr) minmax(0,1.6fr) 56px 68px; gap:12px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      pairRow: "display:grid; grid-template-columns:minmax(0,0.9fr) minmax(0,1.6fr) 56px 68px; gap:12px; align-items:center; min-height:44px; padding:6px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+      pairName: "font-size:13px; font-weight:600; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      pairAxes: "font-size:12.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      numCell: "font-size:13px; text-align:right; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      cellInput: "width:100%; min-width:0; box-sizing:border-box; height:30px; padding:0 8px; border:1px solid " + t.border + "; border-radius:4px; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; text-align:right; font-variant-numeric:tabular-nums;",
+      delBtn: "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid rgba(211,47,47,.45); background:transparent; color:" + t.errInk + "; cursor:pointer;",
+      pickWrap: "position:relative; width:200px; flex:none;",
+      pick: s.limitPayload, onPick: (e) => this.setState({ limitPayload: e.target.value }),
+      pickOptions: Object.keys(this.PAYLOADS).map(n => ({ value: n, label: n })),
+      limTable: "border:1px solid " + t.border + "; border-radius:6px; overflow:hidden; max-width:560px;",
+      limHead: "display:grid; grid-template-columns:minmax(0,1fr) 110px minmax(0,1.2fr); gap:12px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      limRow: "display:grid; grid-template-columns:minmax(0,1fr) 110px minmax(0,1.2fr); gap:12px; align-items:center; padding:6px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+      limAxis: "font-size:13px; font-weight:600; color:" + t.text + ";",
+      limits: limits,
+      pairOpen: !!pd, closePair: () => this.setState({ pairDlg: null }),
+      pairDlg: "width:560px; max-width:100%; max-height:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:auto;",
+      dlgHead: "padding:18px 20px 12px; font-size:16px; font-weight:600; color:" + t.text + ";",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:16px;",
+      dlgPayload: pd ? pd.payload : "",
+      dlgPayloadOptions: [{ value: "", label: "고르기…" }].concat(Object.keys(this.PAYLOADS).filter(n => taken.indexOf(n) < 0).map(n => ({ value: n, label: n }))),
+      onDlgPayload: (e) => { const v = e.target.value; setPd(d => { d.payload = v; return d; }); },
+      dlgAxes: this.AXES.map(([k, label, unit]) => ({
+        label, unit, value: pd ? (pd.fixed[k] || "") : "",
+        _onChange: (e) => { const v = num(e.target.value); setPd(d => { if (v) d.fixed[k] = v; else delete d.fixed[k]; return d; }); },
+      })),
+      dlgBands: (pd ? pd.bands : []).map((b, i) => ({
+        lo: b.lo, hi: b.hi, acc: b.acc,
+        _lo: (e) => { const v = num(e.target.value); setPd(d => { d.bands[i].lo = v; return d; }); },
+        _hi: (e) => { const v = num(e.target.value); setPd(d => { d.bands[i].hi = v; return d; }); },
+        _acc: (e) => { const v = num(e.target.value); setPd(d => { d.bands[i].acc = v; return d; }); },
+        _del: () => setPd(d => { d.bands.splice(i, 1); return d; }),
+      })),
+      dlgBandRow: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)) 28px; gap:8px; align-items:center;",
+      dlgAddBand: () => setPd(d => { d.bands.push({ lo: "", hi: "", acc: "" }); return d; }),
+      dlgSaveBtn: "border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; background:" + (pdOk ? t.primary : t.chipBg) + "; color:" + (pdOk ? t.onPrimary : t.textFaint) + "; cursor:" + (pdOk ? "pointer" : "default") + ";",
+      savePair: () => {
+        if (!pdOk) return;
+        const item = { payload: pd.payload, fixed: pd.fixed, bands: pd.bands };
+        setDraft(d => { if (pd.idx === null) d.pairs.push(item); else d.pairs[pd.idx] = item; return d; });
+        this.setState({ pairDlg: null });
+      },
     };
   }
 
@@ -881,8 +1203,10 @@ class Component extends DCLogic {
     const instHasNext = sel && (s.instPage + 1) * PAGE < selInstCount;
 
     const arrow = (active) => "font-size:10px; color:" + (active ? t.primary : "transparent") + ";";
+    const D = this.driveVals(t, s, sel);
 
     return {
+      D: D,
       cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:560px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
       pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
       hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
@@ -1097,10 +1421,11 @@ class Component extends DCLogic {
       attrs: attrCells,
       editing: editing,
       notEditing: !editing,
-      startEdit: () => this.setState({ editing: true, edits: {} }),
-      cancelEdit: () => this.setState({ editing: false, edits: {} }),
+      startEdit: () => this.setState({ editing: true, edits: {}, driveDraft: null }),
+      cancelEdit: () => this.setState({ editing: false, edits: {}, driveDraft: null }),
       saveEdit: () => {
         const e = s.edits || {};
+        if (sel && s.driveDraft) this.setState(p => ({ drive: Object.assign({}, p.drive, { [sel.id]: p.driveDraft }), driveDraft: null }));
         if (sel && e.maker !== undefined) this.setState(p => ({ makerOverride: { ...p.makerOverride, [sel.id]: e.maker } }));
         if (sel && e.cells) this.setState(p => ({ cellsOverride: { ...(p.cellsOverride || {}), [sel.id]: e.cells } }));
         this.setState({ editing: false });
