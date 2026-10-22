@@ -245,6 +245,7 @@ pub fn spawn_robot(
         .with_leg_tuning(leg_tuning)
         .with_control_interval(config.robot.control_interval_ms)
         .with_alarm_table(alarm_table.clone())
+        .with_brakes_without_regen(config.brakes_without_regen())
         .with_initial_pose(InitialPose::Wait {
             timeout: config
                 .algorithms

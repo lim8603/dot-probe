@@ -105,6 +105,15 @@ impl RobotProcessConfig {
         self
     }
 
+    /// Whether the model's drive slows the robot without feeding the pack, so its
+    /// charge-current limit bounds no slowing down. Set after
+    /// [`with_safety`](Self::with_safety), which replaces it. See ADR-099.
+    #[must_use]
+    pub fn with_brakes_without_regen(mut self, brakes: bool) -> Self {
+        self.safety.power_envelope.brakes_without_regen = brakes;
+        self
+    }
+
     #[must_use]
     pub fn with_supervisor(mut self, config: SupervisorConfig) -> Self {
         self.supervisor = config;
@@ -1532,6 +1541,20 @@ mod tests {
             check_interval_ms: 50,
             max_stall_count: 10,
         })
+    }
+
+    #[test]
+    fn a_drive_that_brakes_without_regen_reaches_the_safety_threads_envelope() {
+        let config = test_process_config()
+            .with_safety(SafetyThreadConfig::default())
+            .with_brakes_without_regen(true);
+        assert!(config.safety.power_envelope.brakes_without_regen);
+        assert!(
+            !test_process_config()
+                .safety
+                .power_envelope
+                .brakes_without_regen
+        );
     }
 
     #[tokio::test]
