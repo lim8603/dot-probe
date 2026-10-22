@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
-use common::{router, send};
+use common::{fixture, router, send};
 
 async fn create(app: &axum::Router, path: &str, body: Value) -> Value {
     let (status, created) = send(app, "POST", path, Some(body)).await;
@@ -266,4 +266,170 @@ async fn a_robot_model_overrides_limits_for_one_payload() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, rows) = send(&app, "GET", &list, None).await;
     assert_eq!(rows, json!([]));
+}
+
+/// What a fleet is handed to drive by: the payloads the solution declares,
+/// each tag's presets written out, and each robot model's tuning, body, deck
+/// and pair overrides, payloads named by name.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn a_fleet_is_handed_the_declared_payloads_and_each_models_drive_facts() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let tag = create(
+        app,
+        "/api/v1/payload-tags",
+        json!({
+            "name": common::name("sloshing"),
+            "drive_limits": { "limits": { "speed_mps": 0.6 } },
+            "friction": 0.4
+        }),
+    )
+    .await;
+    let declared_name = common::name("drum");
+    let declared = create(
+        app,
+        "/api/v1/payloads",
+        json!({
+            "name": declared_name,
+            "weight_kg": 80.0,
+            "drive_limits": {
+                "limits": { "accel_mps2": 0.5 },
+                "bands": [{ "low_mps": 0.3, "high_mps": 0.45, "min_accel_mps2": 0.4 }]
+            },
+            "tag_ids": [tag["id"]]
+        }),
+    )
+    .await;
+    let other = create(
+        app,
+        "/api/v1/payloads",
+        json!({ "name": common::name("not-declared") }),
+    )
+    .await;
+    let model = create(
+        app,
+        "/api/v1/robot-models",
+        json!({
+            "name": common::name("drive-fleet-amr"),
+            "drive_profile": { "speed_mps": 1.4 },
+            "body_mass_kg": 150.0,
+            "max_payload_kg": 300.0,
+            "multi_load": true,
+            "payload_slots": {
+                "rows": 1, "cols": 2, "levels": 1,
+                "cells": [
+                    { "id": "A1", "row": 0, "col": 0, "level": 0, "payload_ids": [declared["id"]] },
+                    { "id": "A2", "row": 0, "col": 1, "level": 0, "enabled": false }
+                ]
+            }
+        }),
+    )
+    .await;
+    let pair = format!(
+        "/api/v1/robot-models/{}/payload-limits/{}",
+        id(&model),
+        id(&declared)
+    );
+    let (status, row) = send(
+        app,
+        "PUT",
+        &pair,
+        Some(json!({ "drive_limits": { "limits": { "speed_mps": 0.9 } } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{row}");
+    let instance = create(
+        app,
+        "/api/v1/robot-instances",
+        json!({ "model_id": model["id"], "serial_number": common::name("drive-fleet-r") }),
+    )
+    .await;
+
+    let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
+        .bind(common::name("drive-fleet-map"))
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    let solution: Uuid = sqlx::query_scalar(
+        "INSERT INTO solutions (name, map_id, payload_ids, robot_assignments)
+         VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(common::name("drive-fleet-sol"))
+    .bind(map_id)
+    .bind(json!([declared["id"]]))
+    .bind(json!([{ "model_id": model["id"], "instances": [instance["id"]] }]))
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+
+    // The catalog holds the declared payload only, its tag written out.
+    let catalog = probe_solution_server::fleet_drive::payload_catalog(&fx.pool, solution)
+        .await
+        .unwrap();
+    assert_eq!(catalog.payloads.len(), 1, "{catalog:?}");
+    let drum = &catalog.payloads[0];
+    assert_eq!(drum.name, declared_name);
+    assert_eq!(drum.weight_kg, Some(80.0));
+    let pinned = drum.pinned.as_ref().unwrap();
+    assert_eq!(pinned.limits.unwrap().accel_mps2, Some(0.5));
+    assert_eq!(pinned.limits.unwrap().speed_mps, None);
+    assert!((pinned.bands[0].min_accel_mps2 - 0.4).abs() < f64::EPSILON);
+    assert_eq!(drum.tags.len(), 1);
+    assert_eq!(drum.tags[0].name, tag["name"].as_str().unwrap());
+    assert_eq!(drum.tags[0].friction, Some(0.4));
+    assert_eq!(
+        drum.tags[0]
+            .declared
+            .as_ref()
+            .unwrap()
+            .limits
+            .unwrap()
+            .speed_mps,
+        Some(0.6)
+    );
+
+    // The robot carries its model's drive facts; the deck and the pair name
+    // payloads by name, an undeclared one as much as a declared one.
+    let roster = probe_solution_server::fleet_client::own_roster(&fx.pool, solution)
+        .await
+        .unwrap()
+        .expect("a roster");
+    let robot = &roster[0];
+    assert_eq!(robot.max_payload_kg, Some(300.0));
+    let drive = robot.drive.unwrap();
+    assert_eq!(drive.tuned.unwrap().speed_mps, Some(1.4));
+    assert_eq!(drive.body_mass_kg, Some(150.0));
+    assert_eq!(robot.slots.len(), 2);
+    assert_eq!(
+        robot.slots[0].payloads,
+        std::slice::from_ref(&declared_name)
+    );
+    assert!(robot.slots[0].enabled);
+    assert!(!robot.slots[1].enabled);
+    assert_eq!(robot.pair_limits.len(), 1);
+    assert_eq!(robot.pair_limits[0].payload, declared_name);
+
+    // A pair for a payload the solution does not declare still goes: declaring
+    // it later needs no roster to follow.
+    let (status, _) = send(
+        app,
+        "PUT",
+        &format!(
+            "/api/v1/robot-models/{}/payload-limits/{}",
+            id(&model),
+            id(&other)
+        ),
+        Some(json!({ "drive_limits": { "limits": { "speed_mps": 0.7 } } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let roster = probe_solution_server::fleet_client::own_roster(&fx.pool, solution)
+        .await
+        .unwrap()
+        .expect("a roster");
+    assert_eq!(roster[0].pair_limits.len(), 2);
 }

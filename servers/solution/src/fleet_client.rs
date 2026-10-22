@@ -44,6 +44,7 @@ const FLEET_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Debug, sqlx::FromRow)]
 struct RobotRow {
     id: Uuid,
+    model_id: Uuid,
     serial_number: String,
     manufacturer: Option<String>,
     model_capabilities: Value,
@@ -104,10 +105,11 @@ fn assigned_instances(assignments: &Value) -> Vec<Uuid> {
 /// Content hash of a roster — what lets the fleet answer "same as before" and
 /// makes re-sending free (ADR-039).
 ///
-/// Covers the serial, the capability ids, the footprint and the deviation limits, in a fixed
-/// order. Position must not
-/// matter: two rosters that declare the same thing have to hash the same, or
-/// the no-op never fires and every save re-applies.
+/// Covers the serial, the capability ids, the footprint, the deviation limits
+/// and the drive facts, in a fixed order. Position must not matter: two rosters
+/// that declare the same thing have to hash the same, or the no-op never fires
+/// and every save re-applies. The drive facts come in query order (slots as the
+/// deck lists them, pair overrides by payload name), so their text is stable.
 fn roster_hash(configs: &[RobotConfig]) -> String {
     let mut lines: Vec<String> = configs
         .iter()
@@ -115,13 +117,17 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
             let mut caps: Vec<&str> = c.capabilities.iter().map(String::as_str).collect();
             caps.sort_unstable();
             format!(
-                "{}\u{1f}{}\u{1f}{}x{}\u{1f}{}/{}",
+                "{}\u{1f}{}\u{1f}{}x{}\u{1f}{}/{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}",
                 c.serial_number,
                 caps.join("\u{1e}"),
                 c.width_mm,
                 c.depth_mm,
                 c.path_deviation_mm,
-                c.heading_deviation_deg
+                c.heading_deviation_deg,
+                c.max_payload_kg,
+                c.slots,
+                c.drive,
+                c.pair_limits
             )
         })
         .collect();
@@ -164,7 +170,7 @@ pub async fn own_roster(
         // The manufacturer is the **organization's name** (ADR-030): the reference is
         // a uuid, so a rename does not break it, and the string sent in the VDA5050
         // header follows the current name.
-        "SELECT i.id, i.serial_number, mo.name AS manufacturer,
+        "SELECT i.id, i.model_id, i.serial_number, mo.name AS manufacturer,
                 m.capabilities AS model_capabilities, i.capabilities_override,
                 m.width_mm, m.depth_mm, m.path_deviation_mm, m.heading_deviation_deg
          FROM robot_instances i
@@ -191,18 +197,39 @@ pub async fn own_roster(
         }
     }
 
+    let mut models: Vec<Uuid> = rows.iter().map(|row| row.model_id).collect();
+    models.sort_unstable();
+    models.dedup();
+    let mut drives = crate::fleet_drive::model_drives(pool, &models).await?;
+
     Ok(Some(
         rows.iter()
-            .map(|row| RobotConfig {
-                robot_id: row.id.to_string(),
-                serial_number: row.serial_number.clone(),
-                manufacturer: row.manufacturer.clone().unwrap_or_default(),
-                capabilities: row.declared_capabilities(),
-                capability_params: std::collections::HashMap::new(),
-                width_mm: footprint_mm(row.width_mm),
-                depth_mm: footprint_mm(row.depth_mm),
-                path_deviation_mm: footprint_mm(row.path_deviation_mm),
-                heading_deviation_deg: footprint_mm(row.heading_deviation_deg),
+            .map(|row| {
+                // Robots of one model share its facts; each config gets a copy.
+                let drive = drives.get_mut(&row.model_id).map_or_else(
+                    crate::fleet_drive::ModelDrive::default,
+                    |d| crate::fleet_drive::ModelDrive {
+                        max_payload_kg: d.max_payload_kg,
+                        slots: d.slots.clone(),
+                        drive: d.drive,
+                        pair_limits: d.pair_limits.clone(),
+                    },
+                );
+                RobotConfig {
+                    robot_id: row.id.to_string(),
+                    serial_number: row.serial_number.clone(),
+                    manufacturer: row.manufacturer.clone().unwrap_or_default(),
+                    capabilities: row.declared_capabilities(),
+                    capability_params: std::collections::HashMap::new(),
+                    width_mm: footprint_mm(row.width_mm),
+                    depth_mm: footprint_mm(row.depth_mm),
+                    path_deviation_mm: footprint_mm(row.path_deviation_mm),
+                    heading_deviation_deg: footprint_mm(row.heading_deviation_deg),
+                    max_payload_kg: drive.max_payload_kg,
+                    slots: drive.slots,
+                    drive: drive.drive,
+                    pair_limits: drive.pair_limits,
+                }
             })
             .collect(),
     ))
@@ -652,8 +679,10 @@ async fn commission_in_turn(pool: &PgPool, solution_id: Uuid) -> Result<Option<u
     let declared = robot_configs.len();
     // Job templates travel in the same handoff as the roster — no new direction.
     let job_templates = job_template_configs(pool, solution_id).await?;
-    // Payload deadlines travel in the same handoff too.
+    // Payload deadlines travel in the same handoff too, and the declared
+    // payloads the robots drive by beside them.
     let payloads = payload_deadline_configs(pool).await?;
+    let payload_catalog = crate::fleet_drive::payload_catalog(pool, solution_id).await?;
     // The live override layer travels in the same handoff (ADR-068). Bundling it
     // here is **restart recovery**: after the fleet restarts, equipment under
     // repair must still come up as under repair. Its generation is read first,
@@ -692,6 +721,7 @@ async fn commission_in_turn(pool: &PgPool, solution_id: Uuid) -> Result<Option<u
         payloads,
         overrides,
         overrides_generation: u64::try_from(overrides_generation).unwrap_or(0),
+        payload_catalog: Some(payload_catalog),
     };
     fits_the_fleet(&request, probe_proto::fleet::MAX_MESSAGE_BYTES)?;
     // A session first (ADR-084): the start, and every sync after it, work in
@@ -762,7 +792,7 @@ fn fits_the_fleet(request: &InitFleetRequest, limit: usize) -> Result<(), String
     let sum = |lens: &mut dyn Iterator<Item = usize>| lens.sum::<usize>();
     Err(format!(
         "InitFleet is {total} bytes, over the fleet's {limit}-byte limit: world {}, live \
-         layer {}, job templates {}, roster {}",
+         layer {}, job templates {}, roster {}, payloads {}",
         request.world_pack.len(),
         sum(&mut request.overrides.iter().map(prost::Message::encoded_len)),
         sum(&mut request
@@ -773,6 +803,10 @@ fn fits_the_fleet(request: &InitFleetRequest, limit: usize) -> Result<(), String
             .robot_configs
             .iter()
             .map(prost::Message::encoded_len)),
+        request
+            .payload_catalog
+            .as_ref()
+            .map_or(0, prost::Message::encoded_len),
     ))
 }
 
@@ -1206,17 +1240,20 @@ pub enum Scope {
     /// The job templates the solution runs: a draft's declared heads, a live
     /// solution's pinned versions.
     JobTemplates,
-    /// `payloads.max_exposure_secs`.
-    PayloadDeadlines,
+    /// The payload types: their deadlines (`payloads.max_exposure_secs`, every
+    /// type) and the catalog the robots drive by (the solution's declared
+    /// types, their tags written out).
+    Payloads,
 }
 
 /// Push one scope of this solution's master data to its running fleet.
 ///
-/// Job templates (the solution's own) and payload deadlines (site-wide) are
-/// sent whole like the live layer: the fleet compares and answers
-/// `applied = false` when nothing moved — a live solution's pinned templates
-/// never move on a save. An order it already admitted keeps what it was
-/// admitted with.
+/// Job templates (the solution's own) and payloads are sent whole like the live
+/// layer: the fleet compares and answers `applied = false` when nothing moved —
+/// a live solution's pinned templates never move on a save. An order it already
+/// admitted keeps what it was admitted with. Payloads go as two snapshots, the
+/// deadlines then the catalog, because a fleet that predates the catalog still
+/// reads its deadlines from the first.
 ///
 /// `Ok(None)` when no fleet is configured, or the solution's start has not
 /// finished (the start carries the set).
@@ -1228,29 +1265,42 @@ pub async fn sync_scope(
     solution_id: Uuid,
     scope: Scope,
 ) -> Result<Option<SyncOutcome>, String> {
-    let snapshot = match scope {
+    let snapshots = match scope {
         Scope::Robots => return sync_robots(pool, solution_id).await,
-        Scope::JobTemplates => Snapshot::JobTemplates(JobTemplateSet {
+        Scope::JobTemplates => vec![Snapshot::JobTemplates(JobTemplateSet {
             templates: job_template_configs(pool, solution_id).await?,
-        }),
-        Scope::PayloadDeadlines => Snapshot::Payloads(PayloadDeadlineSet {
-            payloads: payload_deadline_configs(pool).await?,
-        }),
+        })],
+        Scope::Payloads => vec![
+            Snapshot::Payloads(PayloadDeadlineSet {
+                payloads: payload_deadline_configs(pool).await?,
+            }),
+            Snapshot::PayloadCatalog(crate::fleet_drive::payload_catalog(pool, solution_id).await?),
+        ],
     };
     let SyncTarget::Ready { endpoint, session } = sync_target(pool, solution_id).await? else {
         return Ok(None);
     };
-    sync_call(
-        pool,
-        &endpoint,
-        solution_id,
-        session,
-        String::new(),
-        snapshot,
-    )
-    .await
-    .map(Some)
-    .map_err(|(_, e)| e)
+    let mut outcome: Option<SyncOutcome> = None;
+    for snapshot in snapshots {
+        let sent = sync_call(
+            pool,
+            &endpoint,
+            solution_id,
+            session,
+            String::new(),
+            snapshot,
+        )
+        .await
+        .map_err(|(_, e)| e)?;
+        outcome = Some(match outcome {
+            Some(before) => SyncOutcome {
+                applied: before.applied || sent.applied,
+                ..before
+            },
+            None => sent,
+        });
+    }
+    Ok(outcome)
 }
 
 /// One `SyncFleet` call in `session`, that also says whether the fleet was out
@@ -1480,6 +1530,7 @@ mod tests {
             payloads: Vec::new(),
             overrides: Vec::new(),
             overrides_generation: 0,
+            payload_catalog: None,
         }
     }
 
@@ -1497,6 +1548,7 @@ mod tests {
     fn row(model: Value, over: Option<Value>) -> RobotRow {
         RobotRow {
             id: Uuid::new_v4(),
+            model_id: Uuid::new_v4(),
             serial_number: "SIM-01".into(),
             manufacturer: None,
             model_capabilities: model,
@@ -1640,6 +1692,7 @@ mod tests {
             depth_mm: 0,
             path_deviation_mm: 0,
             heading_deviation_deg: 0,
+            ..RobotConfig::default()
         }
     }
 

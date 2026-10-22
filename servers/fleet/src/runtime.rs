@@ -609,6 +609,9 @@ pub struct FleetRuntime {
     /// **its own** — otherwise one solution's empty roster recalls another's
     /// robots, which is precisely what the recall must not do.
     rosters: HashMap<String, OwnedRoster>,
+    /// The payload types each owner declares, beside its roster. An owner whose
+    /// Solution sends none has no entry, and its robots are handed no payloads.
+    catalogs: HashMap<String, crate::drive_settings::Catalog>,
     /// Where update-ready signals go on their way to Solution.
     /// Fire-and-forget and optional: a fleet with no Solution wired simply drops
     /// them, and a send never blocks the tick (the direction is a report, not a
@@ -809,6 +812,8 @@ struct OwnedRoster {
     /// Serial → the model's path deviation limits, for the robots whose model
     /// has them.
     deviations: HashMap<String, probe_fleet_interface::DeviationLimits>,
+    /// Serial → the model's drive facts, for every robot declared.
+    drives: HashMap<String, crate::drive_settings::ModelDrive>,
 }
 
 /// One robot's commissioned identity, as `InitFleet` delivers it (ADR-038).
@@ -826,6 +831,9 @@ pub struct RobotDeclaration {
     /// The model's path deviation limits, handed to the robot as its settings;
     /// `None` when not entered.
     pub deviation: Option<probe_fleet_interface::DeviationLimits>,
+    /// The model's drive facts. Joined with the payloads the owner declares,
+    /// they are the robot's drive settings. See ADR-099.
+    pub drive: crate::drive_settings::ModelDrive,
 }
 
 /// A declared channel with no registered robot behind it yet. The
@@ -925,6 +933,7 @@ impl FleetRuntime {
             settings_generation: 0,
             settings_syncs: SettingsTracker::default(),
             rosters: HashMap::new(),
+            catalogs: HashMap::new(),
             signal_tx: None,
             stop: None,
             serving: None,
@@ -1071,6 +1080,8 @@ impl FleetRuntime {
         let mut next_sizes: HashMap<String, f64> = HashMap::new();
         let mut next_deviations: HashMap<String, probe_fleet_interface::DeviationLimits> =
             HashMap::new();
+        let mut next_drives: HashMap<String, crate::drive_settings::ModelDrive> =
+            HashMap::with_capacity(roster.len());
         let mut unsized_serials: Vec<String> = Vec::new();
         let mut outcome = RosterOutcome {
             applied: true,
@@ -1096,6 +1107,7 @@ impl FleetRuntime {
             if let Some(limits) = declaration.deviation {
                 next_deviations.insert(declaration.serial_number.clone(), limits);
             }
+            next_drives.insert(declaration.serial_number.clone(), declaration.drive);
             next.insert(declaration.serial_number, capabilities);
         }
         outcome.removed = previous
@@ -1107,6 +1119,7 @@ impl FleetRuntime {
         previous.ids = next_ids;
         previous.sizes = next_sizes;
         previous.deviations = next_deviations;
+        previous.drives = next_drives;
         previous.hash = hash.map(str::to_owned);
         if !unsized_serials.is_empty() {
             unsized_serials.sort_unstable();
@@ -1152,18 +1165,25 @@ impl FleetRuntime {
         outcome
     }
 
-    /// Rebuilds the settings each declared robot is handed from the rosters, and
-    /// raises the scope's generation when any robot's settings changed.
+    /// Rebuilds the settings each declared robot is handed from the rosters and
+    /// the payloads their owners declare, and raises the scope's generation
+    /// when any robot's settings changed.
     fn rebuild_settings(&mut self) {
         let settings: HashMap<String, probe_fleet_interface::RobotSettings> = self
             .rosters
-            .values()
-            .flat_map(|r| {
-                r.declarations.keys().map(|serial| {
+            .iter()
+            .flat_map(|(owner, r)| {
+                let catalog = self.catalogs.get(owner);
+                r.declarations.keys().map(move |serial| {
                     let deviation = r.deviations.get(serial).copied();
+                    let drive = r
+                        .drives
+                        .get(serial)
+                        .and_then(|model| crate::drive_settings::settings_for(model, catalog))
+                        .map(Box::new);
                     (
                         serial.clone(),
-                        probe_fleet_interface::RobotSettings { deviation },
+                        probe_fleet_interface::RobotSettings { deviation, drive },
                     )
                 })
             })
@@ -1301,6 +1321,22 @@ impl FleetRuntime {
     /// `SetTemplates` handler calls this. Returns whether the set changed.
     pub fn set_templates(&mut self, templates: crate::template::TemplateRegistry) -> bool {
         self.core.set_templates(templates)
+    }
+
+    /// Install the payload types `owner` declares — the tick task's
+    /// `SetPayloadCatalog` handler calls this. Returns whether they changed.
+    /// Every robot of that owner's roster is handed them in its settings.
+    pub fn set_payload_catalog(
+        &mut self,
+        owner: &str,
+        catalog: crate::drive_settings::Catalog,
+    ) -> bool {
+        if self.catalogs.get(owner) == Some(&catalog) {
+            return false;
+        }
+        self.catalogs.insert(owner.to_owned(), catalog);
+        self.rebuild_settings();
+        true
     }
 
     /// Install the payload exposure deadlines in place — the tick task's
@@ -3149,6 +3185,7 @@ mod tests {
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
+                drive: crate::drive_settings::ModelDrive::default(),
             }],
             None,
         );
@@ -3260,6 +3297,7 @@ mod tests {
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
+                drive: crate::drive_settings::ModelDrive::default(),
             }]
         };
         rt.apply_robot_roster("sol-a", declare("SIM-A"), None);
@@ -3315,6 +3353,7 @@ mod tests {
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
+                drive: crate::drive_settings::ModelDrive::default(),
             }]
         };
         let session = || {
@@ -3369,6 +3408,7 @@ mod tests {
             capabilities,
             longer_side_m: None,
             deviation: None,
+            drive: crate::drive_settings::ModelDrive::default(),
         }]
     }
 
@@ -3495,6 +3535,7 @@ mod tests {
                 capabilities: nav_caps(),
                 longer_side_m: side,
                 deviation: None,
+                drive: crate::drive_settings::ModelDrive::default(),
             }]
         };
 
@@ -3522,6 +3563,7 @@ mod tests {
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
+                drive: crate::drive_settings::ModelDrive::default(),
             }],
             None,
         );
@@ -3557,6 +3599,7 @@ mod tests {
                 capabilities: declared_caps,
                 longer_side_m: None,
                 deviation: None,
+                drive: crate::drive_settings::ModelDrive::default(),
             }],
             None,
         );
@@ -3592,6 +3635,7 @@ mod tests {
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
+                drive: crate::drive_settings::ModelDrive::default(),
             }]
         };
 
@@ -3622,6 +3666,7 @@ mod tests {
                 capabilities: Capabilities::new(),
                 longer_side_m: None,
                 deviation: None,
+                drive: crate::drive_settings::ModelDrive::default(),
             }]
         };
         assert!(
@@ -3655,6 +3700,7 @@ mod tests {
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
+                drive: crate::drive_settings::ModelDrive::default(),
             }]
         };
 
@@ -3695,6 +3741,7 @@ mod tests {
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
+                drive: crate::drive_settings::ModelDrive::default(),
             }]
         };
 
@@ -4899,6 +4946,7 @@ mod tests {
                 path_mm,
                 heading_mrad,
             }),
+            drive: None,
         };
         let declare = |settings: &RobotSettings| {
             vec![RobotDeclaration {
@@ -4907,6 +4955,7 @@ mod tests {
                 capabilities: nav_caps(),
                 longer_side_m: None,
                 deviation: settings.deviation,
+                drive: crate::drive_settings::ModelDrive::default(),
             }]
         };
         let inits = Arc::new(Mutex::new(Vec::new()));
@@ -4975,6 +5024,134 @@ mod tests {
         runtime.shutdown().await;
     }
 
+    /// A robot is handed the payloads its owner declares, with its model's
+    /// drive facts; a catalog change reaches it as one settings update, an
+    /// unchanged catalog as none, and another owner's catalog not at all.
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn a_robot_is_handed_the_payloads_its_owner_declares_and_their_changes() {
+        use crate::drive_settings::{Catalog, CatalogPayload, ModelDrive};
+        use probe_fleet_interface::{HandoverReport, RobotSettings, SyncScope};
+        use probe_motion::drive_limits::{Axes, Declared};
+
+        let speed = |mps| Declared {
+            limits: Axes {
+                speed_mps: Some(mps),
+                ..Axes::default()
+            },
+            bands: Vec::new(),
+        };
+        let catalog = |mps| {
+            Catalog::from([(
+                "tote".to_owned(),
+                CatalogPayload {
+                    weight_kg: Some(20.0),
+                    pinned: speed(mps),
+                    tags: Vec::new(),
+                },
+            )])
+        };
+        let model = ModelDrive {
+            tuned: Axes {
+                speed_mps: Some(1.4),
+                ..Axes::default()
+            },
+            body_mass_kg: Some(150.0),
+            ..ModelDrive::default()
+        };
+        let expected = |mps| RobotSettings {
+            deviation: None,
+            drive: crate::drive_settings::settings_for(&model, Some(&catalog(mps))).map(Box::new),
+        };
+        let inits = Arc::new(Mutex::new(Vec::new()));
+        let syncs = Arc::new(Mutex::new(Vec::new()));
+        let robot = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.apply_robot_roster(
+            "sol-1",
+            vec![RobotDeclaration {
+                serial_number: "SIM-08".to_owned(),
+                robot_id: None,
+                capabilities: nav_caps(),
+                longer_side_m: None,
+                deviation: None,
+                drive: model.clone(),
+            }],
+            None,
+        );
+        assert!(runtime.set_payload_catalog("sol-1", catalog(1.0)));
+        let inner = AnnouncingPort::new(robot, Arc::clone(&inits));
+        let state = inner.senders.0.clone();
+        runtime.register_robot(
+            RobotSession::new(Box::new(SettingsPort {
+                inner,
+                syncs: Arc::clone(&syncs),
+            }))
+            .with_serial_number("SIM-08"),
+        );
+        let report = |held: &RobotSettings| {
+            let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            frame.handover = HandoverReport {
+                boot_id: Some("boot-1".to_owned()),
+                handover_boot_id: Some("boot-1".to_owned()),
+                robot_settings_hash: Some(held.hash()),
+                ..HandoverReport::default()
+            };
+            state.send(frame).unwrap();
+        };
+
+        ticks(&mut runtime).await;
+        let init = inits.lock().unwrap().first().cloned().expect("handed over");
+        let held = init.robot_settings.expect("settings");
+        assert_eq!(held, expected(1.0));
+        let loads = &held.drive.as_ref().expect("drive settings").loads;
+        assert_eq!(loads.len(), 1);
+        assert_eq!(loads[0].payload, "tote");
+        let first = init.robot_settings_generation;
+
+        report(&expected(1.0));
+        ticks(&mut runtime).await;
+        assert!(syncs.lock().unwrap().is_empty(), "the robot holds them");
+
+        assert!(
+            runtime.set_payload_catalog("sol-2", catalog(0.5)),
+            "another owner's catalog is its own"
+        );
+        ticks(&mut runtime).await;
+        assert!(
+            syncs.lock().unwrap().is_empty(),
+            "another owner's catalog does not reach this robot"
+        );
+
+        assert!(runtime.set_payload_catalog("sol-1", catalog(0.8)));
+        ticks(&mut runtime).await;
+        let sent = syncs.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0].scope,
+            SyncScope::RobotSettings {
+                settings: expected(0.8)
+            }
+        );
+        assert!(sent[0].generation > first);
+
+        report(&expected(0.8));
+        assert!(
+            !runtime.set_payload_catalog("sol-1", catalog(0.8)),
+            "the same catalog changes nothing"
+        );
+        ticks(&mut runtime).await;
+        assert_eq!(syncs.lock().unwrap().len(), 1);
+
+        runtime.shutdown().await;
+    }
+
     /// Settings the robot does not report taking are sent again and stand an
     /// alarm until it does; a robot its roster drops is sent settings that set
     /// nothing, and once it reports holding those it is left like a robot never
@@ -4988,6 +5165,7 @@ mod tests {
                 path_mm,
                 heading_mrad,
             }),
+            drive: None,
         };
         let declare = |settings: &RobotSettings| {
             vec![RobotDeclaration {
@@ -4996,6 +5174,7 @@ mod tests {
                 capabilities: nav_caps(),
                 longer_side_m: None,
                 deviation: settings.deviation,
+                drive: crate::drive_settings::ModelDrive::default(),
             }]
         };
         let inits = Arc::new(Mutex::new(Vec::new()));

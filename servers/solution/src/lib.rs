@@ -24,6 +24,7 @@ pub mod enrollment;
 pub mod entities;
 pub mod error;
 pub mod fleet_client;
+pub mod fleet_drive;
 pub mod fleet_handover;
 pub mod fleet_pair_databases;
 pub mod fleet_rejoin;

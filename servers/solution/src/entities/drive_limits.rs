@@ -142,6 +142,9 @@ async fn upsert(
     .fetch_optional(&state.pool)
     .await?
     .ok_or(ApiError::PreconditionFailed)?;
+    // The override travels with its model's robots in the roster.
+    crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)
+        .await;
     Ok(json_with_etag(row.updated_at, row))
 }
 
@@ -172,5 +175,7 @@ async fn delete(
     .bind(payload_id)
     .execute(&state.pool)
     .await?;
+    crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }

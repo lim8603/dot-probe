@@ -132,6 +132,17 @@ pub enum ServerCommand {
         /// Whether the set changed.
         reply: oneshot::Sender<bool>,
     },
+    /// Install the payload types one owner declares, which its robots drive by.
+    /// Lands from `InitFleet` alongside the roster and from `SyncFleet`; a
+    /// whole-snapshot swap.
+    SetPayloadCatalog {
+        /// The solution the catalog belongs to, as its roster does.
+        owner: String,
+        /// The whole catalog, not a delta.
+        catalog: crate::drive_settings::Catalog,
+        /// Whether it changed.
+        reply: oneshot::Sender<bool>,
+    },
     /// Install the per-payload-type exposure deadlines. Lands from `InitFleet`
     /// alongside the roster and templates and from `SyncFleet`; a whole-snapshot swap.
     SetPayloadDeadlines {
@@ -1163,6 +1174,22 @@ fn note_fleet_event(
 }
 
 /// Install a live layer the tick task was handed, in send order.
+fn apply_payloads_command(runtime: &mut FleetRuntime, command: ServerCommand) {
+    match command {
+        ServerCommand::SetPayloadDeadlines { deadlines, reply } => {
+            let _ = reply.send(runtime.set_payload_deadlines(deadlines));
+        }
+        ServerCommand::SetPayloadCatalog {
+            owner,
+            catalog,
+            reply,
+        } => {
+            let _ = reply.send(runtime.set_payload_catalog(&owner, catalog));
+        }
+        _ => {}
+    }
+}
+
 fn apply_overrides_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     if let ServerCommand::SetOverrides {
         overrides,
@@ -1259,9 +1286,8 @@ async fn apply_command(
         ServerCommand::SetTemplates { templates, reply } => {
             let _ = reply.send(runtime.set_templates(templates));
         }
-        ServerCommand::SetPayloadDeadlines { deadlines, reply } => {
-            let _ = reply.send(runtime.set_payload_deadlines(deadlines));
-        }
+        command @ (ServerCommand::SetPayloadDeadlines { .. }
+        | ServerCommand::SetPayloadCatalog { .. }) => apply_payloads_command(runtime, command),
         command @ ServerCommand::SetOverrides { .. } => apply_overrides_command(runtime, command),
         ServerCommand::Restore { snapshot, reply } => {
             runtime.restore(*snapshot);
@@ -2493,6 +2519,22 @@ impl FleetGrpc {
         }))
     }
 
+    /// Deliver the payload types `owner` declares to the tick task — the same
+    /// one-path discipline [`sync_templates`](Self::sync_templates) follows.
+    async fn sync_payload_catalog(
+        &self,
+        scope: Option<&SessionScope>,
+        owner: String,
+        catalog: crate::drive_settings::Catalog,
+    ) -> Result<bool, Status> {
+        self.call(scope, |reply| ServerCommand::SetPayloadCatalog {
+            owner,
+            catalog,
+            reply,
+        })
+        .await
+    }
+
     /// Deliver the payload exposure deadlines to the tick task — the same
     /// one-path discipline [`sync_templates`](Self::sync_templates) follows.
     async fn sync_payload_deadlines(
@@ -2606,6 +2648,7 @@ fn roster_from_configs(
         }
         // 0 = not entered; the longer side sets the off-graph tolerance.
         let longer_mm = config.width_mm.max(config.depth_mm);
+        let drive = model_drive(&config)?;
         roster.push(crate::runtime::RobotDeclaration {
             serial_number: config.serial_number,
             // An id that is not a UUID addresses nothing; the robot stays declared.
@@ -2613,9 +2656,116 @@ fn roster_from_configs(
             capabilities,
             longer_side_m: (longer_mm > 0).then(|| f64::from(longer_mm) / 1000.0),
             deviation: deviation_limits(config.path_deviation_mm, config.heading_deviation_deg),
+            drive,
         });
     }
     Ok(roster)
+}
+
+/// A model's drive facts off the wire. Refused as the robot would refuse them,
+/// naming the robot: a roster is checked whole before any of it applies.
+fn model_drive(config: &RobotConfig) -> Result<crate::drive_settings::ModelDrive, Status> {
+    let profile = config.drive.as_ref();
+    let drive = crate::drive_settings::ModelDrive {
+        tuned: profile
+            .and_then(|p| p.tuned.as_ref())
+            .map(axes_from_wire)
+            .unwrap_or_default(),
+        body_mass_kg: profile.and_then(|p| p.body_mass_kg),
+        max_payload_kg: config.max_payload_kg,
+        accepts: crate::drive_settings::accepted(
+            config
+                .slots
+                .iter()
+                .map(|slot| (slot.enabled, slot.payloads.as_slice())),
+        ),
+        pairs: config
+            .pair_limits
+            .iter()
+            .map(|pair| {
+                (
+                    pair.payload.clone(),
+                    declared_from_wire(pair.declared.as_ref()),
+                )
+            })
+            .collect(),
+    };
+    drive
+        .check()
+        .map_err(|e| Status::invalid_argument(format!("robot {}: {e}", config.serial_number)))?;
+    Ok(drive)
+}
+
+/// The declared payload types off the wire, by name. Refused as a robot would
+/// refuse them.
+fn catalog_from_wire(
+    catalog: probe_proto::fleet::PayloadCatalog,
+) -> Result<crate::drive_settings::Catalog, Status> {
+    let mut out = crate::drive_settings::Catalog::new();
+    for payload in catalog.payloads {
+        if payload.name.is_empty() {
+            return Err(Status::invalid_argument(
+                "payload name is required — it is the join key",
+            ));
+        }
+        out.insert(
+            payload.name,
+            crate::drive_settings::CatalogPayload {
+                weight_kg: payload.weight_kg,
+                pinned: declared_from_wire(payload.pinned.as_ref()),
+                tags: payload
+                    .tags
+                    .into_iter()
+                    .map(|tag| probe_motion::drive_limits::Tag {
+                        declared: declared_from_wire(tag.declared.as_ref()),
+                        name: tag.name,
+                    })
+                    .collect(),
+            },
+        );
+    }
+    crate::drive_settings::check_catalog(&out)
+        .map_err(|e| Status::invalid_argument(e.to_string()))?;
+    Ok(out)
+}
+
+fn axes_from_wire(
+    axes: &probe_proto::fleet::DriveAxes,
+) -> probe_motion::drive_limits::Axes<Option<f64>> {
+    probe_motion::drive_limits::Axes {
+        speed_mps: axes.speed_mps,
+        accel_mps2: axes.accel_mps2,
+        decel_mps2: axes.decel_mps2,
+        angular_accel_radps2: axes.angular_accel_radps2,
+        lateral_accel_mps2: axes.lateral_accel_mps2,
+        jerk_mps3: axes.jerk_mps3,
+        lateral_jerk_mps3: axes.lateral_jerk_mps3,
+    }
+}
+
+/// Absent = this place declares nothing.
+fn declared_from_wire(
+    declared: Option<&probe_proto::fleet::DriveDeclared>,
+) -> probe_motion::drive_limits::Declared {
+    let Some(declared) = declared else {
+        return probe_motion::drive_limits::Declared::default();
+    };
+    probe_motion::drive_limits::Declared {
+        limits: declared
+            .limits
+            .as_ref()
+            .map(axes_from_wire)
+            .unwrap_or_default(),
+        bands: declared
+            .bands
+            .iter()
+            .map(|b| probe_motion::drive_limits::VibrationBand {
+                low_mps: b.low_mps,
+                high_mps: b.high_mps,
+                min_accel_mps2: b.min_accel_mps2,
+            })
+            .collect(),
+    }
 }
 
 /// A model's deviation limits as the robot takes them: the heading turned from
@@ -2889,6 +3039,9 @@ impl FleetService for FleetGrpc {
         // Payload deadlines come through the same handover.
         let payload_deadlines = payloads_from_configs(req.payloads)?;
         let payload_count = payload_deadlines.len();
+        // The declared payloads the robots drive by come through it too; a
+        // Solution that predates them sends none.
+        let payload_catalog = req.payload_catalog.map(catalog_from_wire).transpose()?;
         // The live layer comes through the same handover (ADR-068), and this is the
         // restart restore: the fleet may be a fresh process that remembers nothing,
         // and equipment under repair at that moment must come back still under repair.
@@ -2926,6 +3079,10 @@ impl FleetService for FleetGrpc {
         self.sync_templates(scope, templates).await?;
         self.sync_payload_deadlines(scope, payload_deadlines)
             .await?;
+        if let Some(catalog) = payload_catalog {
+            self.sync_payload_catalog(scope, req.solution_id.clone(), catalog)
+                .await?;
+        }
         // The session's first layer is installed whatever came before; a later
         // InitFleet of the same session is ordered by generation (ADR-084 D4).
         self.sync_overrides(scope, overrides, req.overrides_generation, true)
@@ -3067,6 +3224,15 @@ impl FleetService for FleetGrpc {
                 let held = deadlines.len();
                 let changed = self.sync_payload_deadlines(scope, deadlines).await?;
                 tracing::info!(fleet = %req.fleet_id, held, changed, "SyncFleet payload deadlines");
+                Ok(Response::new(set_applied(changed)))
+            }
+            ProtoSnapshot::PayloadCatalog(catalog) => {
+                let catalog = catalog_from_wire(catalog)?;
+                let held = catalog.len();
+                let changed = self
+                    .sync_payload_catalog(scope, req.fleet_id.clone(), catalog)
+                    .await?;
+                tracing::info!(fleet = %req.fleet_id, held, changed, "SyncFleet payload catalog");
                 Ok(Response::new(set_applied(changed)))
             }
         }
@@ -5951,6 +6117,116 @@ mod tests {
     use super::*;
     use probe_proto::fleet::RobotRoster;
 
+    fn speed(mps: f64) -> probe_proto::fleet::DriveDeclared {
+        probe_proto::fleet::DriveDeclared {
+            limits: Some(probe_proto::fleet::DriveAxes {
+                speed_mps: Some(mps),
+                ..Default::default()
+            }),
+            bands: Vec::new(),
+        }
+    }
+
+    /// A model's drive facts read off the wire as sent: its tuning, its deck's
+    /// accepted payloads and its pair overrides by name. One the kernel would
+    /// refuse is refused with the robot named, and a Solution that sends none
+    /// gives a model with no facts.
+    #[test]
+    fn a_models_drive_facts_read_off_the_wire() {
+        let config = RobotConfig {
+            serial_number: "SIM-09".to_owned(),
+            max_payload_kg: Some(300.0),
+            slots: vec![probe_proto::fleet::PayloadSlot {
+                id: "A1".to_owned(),
+                enabled: true,
+                payloads: vec!["tote".to_owned()],
+            }],
+            drive: Some(probe_proto::fleet::DriveProfile {
+                tuned: speed(1.4).limits,
+                body_mass_kg: Some(150.0),
+                ..Default::default()
+            }),
+            pair_limits: vec![probe_proto::fleet::PayloadPairLimits {
+                payload: "tote".to_owned(),
+                declared: Some(speed(0.9)),
+            }],
+            ..RobotConfig::default()
+        };
+        let drive = model_drive(&config).expect("read");
+        assert_eq!(drive.tuned.speed_mps, Some(1.4));
+        assert_eq!(drive.body_mass_kg, Some(150.0));
+        assert_eq!(drive.max_payload_kg, Some(300.0));
+        assert_eq!(
+            drive.accepts,
+            Some(std::collections::BTreeSet::from(["tote".to_owned()]))
+        );
+        assert_eq!(drive.pairs["tote"].limits.speed_mps, Some(0.9));
+
+        let bad = RobotConfig {
+            pair_limits: vec![probe_proto::fleet::PayloadPairLimits {
+                payload: "tote".to_owned(),
+                declared: Some(speed(0.0)),
+            }],
+            ..config
+        };
+        let refused = model_drive(&bad).expect_err("refused").message().to_owned();
+        assert!(
+            refused.contains("SIM-09") && refused.contains("tote"),
+            "{refused}"
+        );
+
+        assert_eq!(
+            model_drive(&RobotConfig::default()).expect("read"),
+            crate::drive_settings::ModelDrive::default()
+        );
+    }
+
+    /// The declared payloads read off the wire by name, tags written out; a
+    /// nameless one or a number the kernel would refuse refuses the catalog.
+    #[test]
+    fn a_payload_catalog_reads_off_the_wire() {
+        let tote = || probe_proto::fleet::PayloadConfig {
+            name: "tote".to_owned(),
+            weight_kg: Some(20.0),
+            pinned: Some(speed(1.0)),
+            tags: vec![probe_proto::fleet::PayloadTagPreset {
+                name: "fragile".to_owned(),
+                declared: Some(speed(0.6)),
+                friction: None,
+            }],
+            ..Default::default()
+        };
+        let catalog = catalog_from_wire(probe_proto::fleet::PayloadCatalog {
+            payloads: vec![tote()],
+        })
+        .expect("read");
+        let read = &catalog["tote"];
+        assert_eq!(read.weight_kg, Some(20.0));
+        assert_eq!(read.pinned.limits.speed_mps, Some(1.0));
+        assert_eq!(read.tags[0].name, "fragile");
+        assert_eq!(read.tags[0].declared.limits.speed_mps, Some(0.6));
+
+        let nameless = probe_proto::fleet::PayloadConfig {
+            name: String::new(),
+            ..tote()
+        };
+        assert!(
+            catalog_from_wire(probe_proto::fleet::PayloadCatalog {
+                payloads: vec![nameless],
+            })
+            .is_err()
+        );
+        let weightless = probe_proto::fleet::PayloadConfig {
+            weight_kg: Some(-5.0),
+            ..tote()
+        };
+        let refused = catalog_from_wire(probe_proto::fleet::PayloadCatalog {
+            payloads: vec![weightless],
+        })
+        .expect_err("refused");
+        assert!(refused.message().contains("tote"), "{}", refused.message());
+    }
+
     /// A failed mission's event keeps the English line for old readers and carries the name's
     /// code, values and cause for the console.
     #[test]
@@ -6250,6 +6526,7 @@ mod tests {
                         depth_mm: 0,
                         path_deviation_mm: 0,
                         heading_deviation_deg: 0,
+                        ..RobotConfig::default()
                     }],
                 })),
             )))
@@ -6302,6 +6579,7 @@ mod tests {
             robot_configs: Vec::new(),
             job_templates: Vec::new(),
             payloads: Vec::new(),
+            payload_catalog: None,
             overrides: rows
                 .into_iter()
                 .map(
@@ -6552,6 +6830,7 @@ mod tests {
                     depth_mm: 0,
                     path_deviation_mm: 0,
                     heading_deviation_deg: 0,
+                    ..RobotConfig::default()
                 }],
             })),
         }
@@ -7090,6 +7369,7 @@ mod tests {
                     depth_mm: 0,
                     path_deviation_mm: 0,
                     heading_deviation_deg: 0,
+                    ..RobotConfig::default()
                 }],
             })),
         )
@@ -7290,6 +7570,7 @@ mod tests {
                         depth_mm: 0,
                         path_deviation_mm: 0,
                         heading_deviation_deg: 0,
+                        ..RobotConfig::default()
                     }],
                 })),
             ))

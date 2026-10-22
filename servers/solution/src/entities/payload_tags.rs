@@ -155,6 +155,14 @@ async fn update(
     if updated.is_none() {
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
+    // Presets apply live: the payloads carrying the tag change with it. A tag
+    // is created carrying nothing and deleted only once nothing carries it, so
+    // only an edit reaches a fleet.
+    crate::fleet_client::resync_running_solutions(
+        &state.pool,
+        crate::fleet_client::Scope::Payloads,
+    )
+    .await;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
 }

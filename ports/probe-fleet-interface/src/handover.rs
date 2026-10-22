@@ -4,6 +4,7 @@
 
 use std::ops::RangeInclusive;
 
+use probe_motion::drive_limits as motion;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -193,6 +194,10 @@ pub struct DeviationLimits {
 pub struct RobotSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deviation: Option<DeviationLimits>,
+    /// Boxed: every handover and sync carries the settings, and most robots'
+    /// drive settings are far larger than the rest of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive: Option<Box<DriveSettings>>,
 }
 
 impl RobotSettings {
@@ -203,7 +208,8 @@ impl RobotSettings {
     ///
     /// Settings that set nothing hash empty, as holding none does, so a robot
     /// never handed any and one told that a withdrawn roster's settings are
-    /// gone report the same.
+    /// gone report the same. Without drive settings the text is what it was
+    /// before they existed, so a robot that has none keeps its hash.
     #[must_use]
     pub fn hash(&self) -> String {
         if *self == Self::default() {
@@ -213,8 +219,59 @@ impl RobotSettings {
             || "-".to_owned(),
             |d| format!("{}/{}", d.path_mm, d.heading_mrad),
         );
-        let digest = Sha256::digest(format!("deviation={deviation}\n").as_bytes());
+        let mut text = format!("deviation={deviation}\n");
+        if let Some(drive) = &self.drive {
+            // Field order is fixed by the type and `loads` is sorted by name,
+            // so equal settings write equal text.
+            let json = serde_json::to_string(drive).unwrap_or_default();
+            text.push_str("drive=");
+            text.push_str(&json);
+            text.push('\n');
+        }
+        let digest = Sha256::digest(text.as_bytes());
         format!("{digest:x}")
+    }
+}
+
+/// What a robot drives by from its model's master data, and every payload it
+/// may carry: the inputs the motion kernel works its drive limits out from.
+/// The hardware ceiling is the robot's own and never travels. See ADR-099.
+///
+/// `Eq` holds because a fleet hands over only settings [`DriveSettings::check`]
+/// accepts and a robot takes no others: every number is finite.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DriveSettings {
+    /// The site's tuning of the model's empty profile.
+    pub tuned: motion::Axes<Option<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_mass_kg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_payload_kg: Option<f64>,
+    /// Every payload the robot may carry, sorted by name: the declared payloads
+    /// its slots accept. A task's load is looked up here by name; one not
+    /// listed is carried as unidentified.
+    #[serde(default)]
+    pub loads: Vec<motion::LoadLimits>,
+}
+
+impl Eq for DriveSettings {}
+
+impl DriveSettings {
+    /// Refuses settings the kernel would refuse to drive by.
+    ///
+    /// # Errors
+    /// The first number that is not a limit, mass or band, named where it sits.
+    pub fn check(&self) -> Result<(), motion::DriveLimitsError> {
+        motion::drive_limits(
+            &motion::RobotModelLimits {
+                hardware: motion::Axes::default(),
+                tuned: self.tuned,
+                body_mass_kg: self.body_mass_kg,
+                max_payload_kg: self.max_payload_kg,
+            },
+            &motion::Carried::Unidentified(self.loads.clone()),
+        )
+        .map(|_| ())
     }
 }
 
@@ -471,6 +528,7 @@ mod tests {
                 path_mm,
                 heading_mrad,
             }),
+            drive: None,
         };
         assert_eq!(limits(500, 785).hash(), limits(500, 785).hash());
         assert_ne!(limits(500, 785).hash(), limits(501, 785).hash());
@@ -478,6 +536,64 @@ mod tests {
         assert_ne!(limits(500, 785).hash(), RobotSettings::default().hash());
         assert_eq!(limits(500, 785).hash().len(), 64);
         assert_eq!(RobotSettings::default().hash(), "");
+    }
+
+    fn drive(speed_mps: f64) -> DriveSettings {
+        DriveSettings {
+            tuned: motion::Axes {
+                speed_mps: Some(speed_mps),
+                ..motion::Axes::default()
+            },
+            body_mass_kg: Some(120.0),
+            max_payload_kg: Some(300.0),
+            loads: vec![motion::LoadLimits {
+                payload: "tote".to_owned(),
+                weight_kg: Some(20.0),
+                ..motion::LoadLimits::default()
+            }],
+        }
+    }
+
+    /// A robot without drive settings keeps the hash it had before they
+    /// existed, so a fleet that gains them re-sends only to robots it now sets
+    /// them on. Drive settings change the hash with any value in them.
+    #[test]
+    fn drive_settings_join_the_hash_only_when_set() {
+        let deviation = Some(DeviationLimits {
+            path_mm: 500,
+            heading_mrad: 785,
+        });
+        let without = RobotSettings {
+            deviation,
+            drive: None,
+        };
+        let earlier = format!("{:x}", Sha256::digest(b"deviation=500/785\n"));
+        assert_eq!(without.hash(), earlier);
+
+        let with = |speed| RobotSettings {
+            deviation,
+            drive: Some(Box::new(drive(speed))),
+        };
+        assert_ne!(with(1.2).hash(), earlier);
+        assert_eq!(with(1.2).hash(), with(1.2).hash());
+        assert_ne!(with(1.2).hash(), with(1.3).hash());
+        let only_drive = RobotSettings {
+            deviation: None,
+            drive: Some(Box::new(drive(1.2))),
+        };
+        assert_eq!(only_drive.hash().len(), 64);
+    }
+
+    /// The kernel's own check decides: a number it would refuse to drive by is
+    /// refused here, named where it sits.
+    #[test]
+    fn drive_settings_are_checked_by_the_kernel() {
+        assert_eq!(drive(1.2).check(), Ok(()));
+        assert!(drive(f64::NAN).check().is_err());
+        let mut heavy = drive(1.2);
+        heavy.loads[0].weight_kg = Some(-1.0);
+        let refused = heavy.check().unwrap_err().to_string();
+        assert!(refused.contains("tote"), "{refused}");
     }
 }
 

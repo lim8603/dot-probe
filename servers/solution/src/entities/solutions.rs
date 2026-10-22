@@ -1238,7 +1238,7 @@ async fn sync_fleet(
     let mut others_applied = false;
     for scope in [
         crate::fleet_client::Scope::JobTemplates,
-        crate::fleet_client::Scope::PayloadDeadlines,
+        crate::fleet_client::Scope::Payloads,
     ] {
         if let Some(o) = crate::fleet_client::sync_scope(&state.pool, id, scope)
             .await

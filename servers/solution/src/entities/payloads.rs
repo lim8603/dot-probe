@@ -314,7 +314,7 @@ async fn create(
     tx.commit().await?;
     crate::fleet_client::resync_running_solutions(
         &state.pool,
-        crate::fleet_client::Scope::PayloadDeadlines,
+        crate::fleet_client::Scope::Payloads,
     )
     .await;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -365,9 +365,13 @@ async fn update(
     tx.commit().await?;
     crate::fleet_client::resync_running_solutions(
         &state.pool,
-        crate::fleet_client::Scope::PayloadDeadlines,
+        crate::fleet_client::Scope::Payloads,
     )
     .await;
+    // Robot models' slots and pair overrides name the payload; a rename moves
+    // them.
+    crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)
+        .await;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
 }
@@ -411,8 +415,11 @@ async fn delete(
     }
     crate::fleet_client::resync_running_solutions(
         &state.pool,
-        crate::fleet_client::Scope::PayloadDeadlines,
+        crate::fleet_client::Scope::Payloads,
     )
     .await;
+    // Its pair overrides went with it, and slots no longer accept it.
+    crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }

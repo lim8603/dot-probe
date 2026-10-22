@@ -171,6 +171,91 @@ message InitFleetRequest {
   // session's first hand-over installs the layer whatever came before, and the
   // count with it.
   uint64 overrides_generation = 11;
+  // The payload types this solution declares, delivered in the same hand-over.
+  // Absent = a Solution that does not send them: the fleet hands its robots no
+  // payloads to drive by. `payloads = 9` still carries the deadlines.
+  PayloadCatalog payload_catalog = 12;
+}
+
+// Every payload type a solution declares, whole (ADR-086 · ADR-099). Empty = it
+// declares none.
+message PayloadCatalog {
+  repeated PayloadConfig payloads = 1;
+}
+
+// One declared payload type, by the name orders carry it under.
+message PayloadConfig {
+  string name = 1;
+  optional double weight_kg = 2;          // absent = not recorded
+  optional double volume_m3 = 3;
+  optional uint32 length_mm = 4;
+  optional uint32 width_mm = 5;
+  optional uint32 height_mm = 6;
+  string handling = 7;                    // handling code (ADR-074); empty = none recorded
+  optional uint32 max_exposure_secs = 8;  // absent = no limit
+  optional uint32 cog_height_mm = 9;      // above its base; absent = half its height
+  // Limits and bands a person pinned on the payload; they stand above its tags.
+  DriveDeclared pinned = 10;
+  repeated PayloadTagPreset tags = 11;
+}
+
+// A site-made payload tag with its presets, which apply live to every payload
+// carrying it.
+message PayloadTagPreset {
+  string name = 1;
+  DriveDeclared declared = 2;
+  optional double friction = 3;  // static friction between the load and the deck
+}
+
+// One value per motion axis (ADR-099); an absent axis says nothing about it.
+message DriveAxes {
+  optional double speed_mps = 1;
+  optional double accel_mps2 = 2;
+  optional double decel_mps2 = 3;            // normal deceleration; no load bounds a stop
+  optional double angular_accel_radps2 = 4;
+  optional double lateral_accel_mps2 = 5;
+  optional double jerk_mps3 = 6;             // along the path
+  optional double lateral_jerk_mps3 = 7;
+}
+
+// A speed range a payload shakes in when held there: a robot does not cruise
+// inside it and crosses it at no less than min_accel_mps2.
+message VibrationBand {
+  double low_mps = 1;
+  double high_mps = 2;
+  double min_accel_mps2 = 3;
+}
+
+// Limits and vibration bands declared at one place.
+message DriveDeclared {
+  DriveAxes limits = 1;
+  repeated VibrationBand bands = 2;
+}
+
+// A robot model's tuned empty profile and the body facts its gross mass and
+// tipping are worked out from.
+message DriveProfile {
+  DriveAxes tuned = 1;                     // the site's tuning; absent axis = the hardware's
+  optional double body_mass_kg = 2;        // without a load
+  optional uint32 support_width_mm = 3;    // between the outermost supporting wheels
+  optional uint32 deck_height_mm = 4;      // of the surface a load sits on
+  optional uint32 body_cog_height_mm = 5;  // of the empty body's centre of gravity
+}
+
+// One slot of a robot model's payload deck and the payloads it accepts, by name.
+// No names = the slot accepts any declared payload.
+message PayloadSlot {
+  string id = 1;
+  bool enabled = 2;
+  repeated string payloads = 3;
+}
+
+// A robot model's own limits for one payload, by the payload's name. They stand
+// above the payload's pinned numbers and tags, and replace gross-mass scaling
+// on the axes they set.
+message PayloadPairLimits {
+  string payload = 1;
+  DriveDeclared declared = 2;
 }
 
 // One row of the live layer (ADR-068). `enabled` has two layers: the design value
@@ -213,6 +298,13 @@ message RobotConfig {
   // them to the robot, which stops with PATH_DEVIATION beyond them.
   uint32 path_deviation_mm = 8;
   uint32 heading_deviation_deg = 9;
+  // The robot model's rated payload; absent = not entered.
+  optional double max_payload_kg = 10;
+  // The model's payload deck. Empty = the model names no slots.
+  repeated PayloadSlot slots = 11;
+  // Absent = a Solution that does not send it.
+  DriveProfile drive = 12;
+  repeated PayloadPairLimits pair_limits = 13;
 }
 
 // One job template: its id and ordered steps. A step `target` may hold a `{slot}`
@@ -290,10 +382,10 @@ message SyncFleetRequest {
   // One request replaces exactly one scope, whole. A scope enum beside a free payload
   // would let "robots scope carrying a world" be expressible.
   //
-  // The other scopes of ADR-039 (world, equipments, policy) are added when the fleet
-  // has a consumer for them: today it reads the world from `WORLD_IR_PATH` and nothing
-  // reads `policy_json`. Declaring them first would put messages nobody fills into the
-  // contract.
+  // The other scopes of ADR-039 (world, equipments, policy) are added when a running
+  // fleet must take them without a restart: today the world and the site policy
+  // arrive only with `InitFleet`. Declaring them first would put messages nobody
+  // fills into the contract.
   oneof snapshot {
     RobotRoster robots = 5;
     // Sits beside the master-data scopes but comes from a different source: what the
@@ -304,6 +396,7 @@ message SyncFleetRequest {
     // restart. Orders already admitted keep what they were admitted with.
     JobTemplateSet job_templates = 7;
     PayloadDeadlineSet payloads = 8;
+    PayloadCatalog payload_catalog = 9;
   }
 }
 

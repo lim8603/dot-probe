@@ -411,6 +411,61 @@ message InitRobot {
 // hash of what it holds in RobotState.robot_settings_hash.
 message RobotSettings {
   DeviationLimits deviation = 1;
+  DriveSettings drive = 2;
+}
+
+// What a robot model drives by and every payload the robot may carry: the
+// inputs it works its drive limits out from (ADR-099). Its hardware ceiling is
+// its own and never travels. Absent = the fleet sets none: the robot drives by
+// its own profile and counts any load as unidentified.
+message DriveSettings {
+  DriveAxes tuned = 1;                // the site's tuning of the empty profile
+  optional double body_mass_kg = 2;   // the body without a load
+  optional double max_payload_kg = 3;
+  // Every payload the robot may carry, sorted by name. A task's load is looked
+  // up here by name; one not listed is carried as unidentified.
+  repeated PayloadLimits loads = 4;
+}
+
+// One value per motion axis; an absent axis says nothing about it.
+message DriveAxes {
+  optional double speed_mps = 1;
+  optional double accel_mps2 = 2;
+  optional double decel_mps2 = 3;            // normal deceleration; no load bounds a stop
+  optional double angular_accel_radps2 = 4;
+  optional double lateral_accel_mps2 = 5;
+  optional double jerk_mps3 = 6;             // along the path
+  optional double lateral_jerk_mps3 = 7;
+}
+
+// A speed range a payload shakes in when held there: the robot does not cruise
+// inside it and crosses it at no less than min_accel_mps2.
+message VibrationBand {
+  double low_mps = 1;
+  double high_mps = 2;
+  double min_accel_mps2 = 3;
+}
+
+// Limits and vibration bands declared at one place.
+message DeclaredLimits {
+  DriveAxes limits = 1;
+  repeated VibrationBand bands = 2;
+}
+
+// A payload as the robot's model carries it. Per axis the first found wins:
+// pair, then pinned, then the lowest of the tags.
+message PayloadLimits {
+  string payload = 1;              // the name a task gives its load by
+  optional double weight_kg = 2;   // absent = weighs as the rated payload
+  DeclaredLimits pair = 3;         // the robot model's own numbers for this load
+  DeclaredLimits pinned = 4;       // numbers a person pinned on the payload
+  repeated PayloadTag tags = 5;
+}
+
+// A site-made payload tag with its presets.
+message PayloadTag {
+  string name = 1;
+  DeclaredLimits declared = 2;
 }
 
 // How far a driving robot may stray from the leg it drives before it stops with
