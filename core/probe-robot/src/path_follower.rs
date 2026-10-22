@@ -872,7 +872,10 @@ impl PathFollower {
             .unwrap_or_else(|| self.first_start(wp, robot_x, robot_y));
         match self.track(origin, wp) {
             Ok(Some(track)) => {
-                let frame = track.frame(robot_x, robot_y, self.progress_s);
+                let mut frame = track.frame(robot_x, robot_y, self.progress_s);
+                if self.kinematics == KinematicsModel::Mecanum {
+                    frame.offset = self.path_offset(&frame, robot_x, robot_y);
+                }
                 self.leg_velocity(&frame, wp, origin, robot_theta)
             }
             Ok(None) => self.free_velocity(wp, origin, robot_x, robot_y, robot_theta),
@@ -1571,6 +1574,42 @@ impl PathFollower {
             .map(|a| a.max(0.0).min(self.lateral_cap))
     }
 
+    /// How far `(x, y)` stands from the path as drawn, m, positive to the left of
+    /// the way along, found against the current leg's track in `frame`. Short of
+    /// the leg's start, where the robot took it within the leg before's arrival
+    /// distance, the path there is still that leg: the current leg's line drawn
+    /// back is not, where the leg before bends into it, and a robot closing on
+    /// that line would cut the bend, by `d² / 2r` given up `d` before the end of
+    /// one of radius `r`. So where the leg before runs on into this one along a
+    /// curve, the distance is the curve's. At a stop the robot stood to turn onto
+    /// this leg, and closes on its line.
+    ///
+    /// For a robot that moves any way it faces, which slides along the way given
+    /// it. One that travels along its heading steers by a heading that already
+    /// turns in ahead of each bend over the length its turn needs, and closes on
+    /// the line drawn back as it does.
+    fn path_offset(&self, frame: &Frame, x: f64, y: f64) -> f64 {
+        self.bending_in(frame).map_or(frame.offset, |curve| {
+            curve
+                .locate(x, y, (curve.length() + frame.s).max(0.0))
+                .offset
+        })
+    }
+
+    /// The curve of the leg before, where the robot stands short of the current
+    /// leg's start, in `frame`, on the way that curve runs on into it: the path
+    /// there. `None` on the leg itself, after a stop, or behind a straight leg.
+    fn bending_in(&self, frame: &Frame) -> Option<&LegCurve> {
+        if frame.s >= 0.0 {
+            return None;
+        }
+        let index = self.current_index.checked_sub(1)?;
+        let before = &self.waypoints[index];
+        let curve = before.curve.as_ref()?;
+        // The leg before's start only matters to a straight leg, which this is not.
+        (!self.stops_after(index, (before.x, before.y))).then_some(curve)
+    }
+
     /// How near `wp` counts as reached at the end of a leg that is not precise.
     fn arrival(&self, wp: &Waypoint) -> f64 {
         wp.arrival_m.unwrap_or(self.arrival_threshold)
@@ -1782,8 +1821,19 @@ impl PathFollower {
                 let ground = speed.hypot(pull);
                 let scale = if ground > top { top / ground } else { 1.0 };
                 let (speed, pull) = (speed * scale, pull * scale);
-                let wx = speed * frame.ux - pull * frame.uy;
-                let wy = speed * frame.uy + pull * frame.ux;
+                // Short of the leg's start, the way along is the bend's that runs
+                // into it, turned from the leg's own as far as the path still turns.
+                let (ux, uy) = if self.bending_in(frame).is_some() {
+                    let (sin, cos) = self.turned_along(from, frame.s).sin_cos();
+                    (
+                        frame.ux.mul_add(cos, -(frame.uy * sin)),
+                        frame.ux.mul_add(sin, frame.uy * cos),
+                    )
+                } else {
+                    (frame.ux, frame.uy)
+                };
+                let wx = speed * ux - pull * uy;
+                let wy = speed * uy + pull * ux;
                 let (sin_t, cos_t) = theta.sin_cos();
                 let (ahead, per_m) = turning(speed);
                 let correction = correct(kinematics::delta_theta(theta, frame.heading + ahead));
