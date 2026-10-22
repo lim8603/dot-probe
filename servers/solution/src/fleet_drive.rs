@@ -118,6 +118,7 @@ struct ModelRow {
     support_width_mm: Option<i32>,
     deck_height_mm: Option<i32>,
     body_cog_height_mm: Option<i32>,
+    stability_margin: Option<f64>,
 }
 
 /// The drive facts of robot models `models`, by model id. Slots and pair
@@ -133,7 +134,7 @@ pub async fn model_drives(
 ) -> Result<HashMap<Uuid, ModelDrive>, String> {
     let rows: Vec<ModelRow> = sqlx::query_as(
         "SELECT id, max_payload_kg, payload_slots, drive_profile, body_mass_kg,
-                support_width_mm, deck_height_mm, body_cog_height_mm
+                support_width_mm, deck_height_mm, body_cog_height_mm, stability_margin
            FROM robot_models
           WHERE id = ANY($1)",
     )
@@ -174,6 +175,7 @@ pub async fn model_drives(
                     support_width_mm: millimetres(row.support_width_mm),
                     deck_height_mm: millimetres(row.deck_height_mm),
                     body_cog_height_mm: millimetres(row.body_cog_height_mm),
+                    stability_margin: row.stability_margin,
                 }),
                 pair_limits: Vec::new(),
             },

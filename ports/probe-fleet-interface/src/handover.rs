@@ -247,6 +247,18 @@ pub struct DriveSettings {
     pub body_mass_kg: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_payload_kg: Option<f64>,
+    /// What tipping is worked out from: the track, the deck's height and the
+    /// empty body's centre of gravity, mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_width_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_height_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_cog_height_mm: Option<f64>,
+    /// Share of the theoretical tipping and sliding limits to drive by; `None`
+    /// = the kernel's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stability_margin: Option<f64>,
     /// Every payload the robot may carry, sorted by name: the declared payloads
     /// its slots accept. A task's load is looked up here by name; one not
     /// listed is carried as unidentified.
@@ -257,18 +269,33 @@ pub struct DriveSettings {
 impl Eq for DriveSettings {}
 
 impl DriveSettings {
+    /// The model as the kernel takes it, under the robot's own `hardware`
+    /// ceiling.
+    #[must_use]
+    pub const fn robot_model(
+        &self,
+        hardware: motion::Axes<Option<f64>>,
+    ) -> motion::RobotModelLimits {
+        motion::RobotModelLimits {
+            hardware,
+            tuned: self.tuned,
+            body_mass_kg: self.body_mass_kg,
+            max_payload_kg: self.max_payload_kg,
+            support_width_mm: self.support_width_mm,
+            deck_height_mm: self.deck_height_mm,
+            body_cog_height_mm: self.body_cog_height_mm,
+            stability_margin: self.stability_margin,
+        }
+    }
+
     /// Refuses settings the kernel would refuse to drive by.
     ///
     /// # Errors
-    /// The first number that is not a limit, mass or band, named where it sits.
+    /// The first number that is not a limit, mass, length, margin, friction or
+    /// band, named where it sits.
     pub fn check(&self) -> Result<(), motion::DriveLimitsError> {
         motion::drive_limits(
-            &motion::RobotModelLimits {
-                hardware: motion::Axes::default(),
-                tuned: self.tuned,
-                body_mass_kg: self.body_mass_kg,
-                max_payload_kg: self.max_payload_kg,
-            },
+            &self.robot_model(motion::Axes::default()),
             &motion::Carried::Unidentified(self.loads.clone()),
         )
         .map(|_| ())
@@ -551,6 +578,7 @@ mod tests {
                 weight_kg: Some(20.0),
                 ..motion::LoadLimits::default()
             }],
+            ..DriveSettings::default()
         }
     }
 

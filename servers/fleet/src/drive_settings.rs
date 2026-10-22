@@ -14,6 +14,12 @@ pub struct ModelDrive {
     pub tuned: Axes<Option<f64>>,
     pub body_mass_kg: Option<f64>,
     pub max_payload_kg: Option<f64>,
+    /// What tipping is worked out from, mm.
+    pub support_width_mm: Option<f64>,
+    pub deck_height_mm: Option<f64>,
+    pub body_cog_height_mm: Option<f64>,
+    /// Share of the theoretical tipping and sliding limits to drive by.
+    pub stability_margin: Option<f64>,
     /// The payload names the model's deck accepts; `None` = any declared one.
     pub accepts: Option<BTreeSet<String>>,
     /// The model's own limits for a payload, by the payload's name.
@@ -24,12 +30,10 @@ impl ModelDrive {
     /// Refuses facts the kernel would refuse to drive by.
     ///
     /// # Errors
-    /// The first number that is not a limit, mass or band, named where it sits.
+    /// The first number that is not a limit, mass, length, margin or band, named
+    /// where it sits.
     pub fn check(&self) -> Result<(), DriveLimitsError> {
         DriveSettings {
-            tuned: self.tuned,
-            body_mass_kg: self.body_mass_kg,
-            max_payload_kg: self.max_payload_kg,
             loads: self
                 .pairs
                 .iter()
@@ -39,8 +43,23 @@ impl ModelDrive {
                     ..LoadLimits::default()
                 })
                 .collect(),
+            ..self.settings()
         }
         .check()
+    }
+
+    /// The model's own part of a robot's drive settings, with no loads.
+    fn settings(&self) -> DriveSettings {
+        DriveSettings {
+            tuned: self.tuned,
+            body_mass_kg: self.body_mass_kg,
+            max_payload_kg: self.max_payload_kg,
+            support_width_mm: self.support_width_mm,
+            deck_height_mm: self.deck_height_mm,
+            body_cog_height_mm: self.body_cog_height_mm,
+            stability_margin: self.stability_margin,
+            loads: Vec::new(),
+        }
     }
 }
 
@@ -70,6 +89,11 @@ pub fn accepted<'a>(
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CatalogPayload {
     pub weight_kg: Option<f64>,
+    /// Outer size and centre of gravity above its base, mm.
+    pub length_mm: Option<f64>,
+    pub width_mm: Option<f64>,
+    pub height_mm: Option<f64>,
+    pub cog_height_mm: Option<f64>,
     pub pinned: Declared,
     pub tags: Vec<Tag>,
 }
@@ -96,12 +120,10 @@ pub fn check_catalog(catalog: &Catalog) -> Result<(), DriveLimitsError> {
 #[must_use]
 pub fn settings_for(model: &ModelDrive, catalog: Option<&Catalog>) -> Option<DriveSettings> {
     let settings = DriveSettings {
-        tuned: model.tuned,
-        body_mass_kg: model.body_mass_kg,
-        max_payload_kg: model.max_payload_kg,
         loads: catalog.map_or_else(Vec::new, |catalog| {
             loads(catalog, model.accepts.as_ref(), &model.pairs)
         }),
+        ..model.settings()
     };
     (settings != DriveSettings::default()).then_some(settings)
 }
@@ -120,6 +142,10 @@ fn loads(
             pair: pairs.get(name).cloned().unwrap_or_default(),
             pinned: payload.pinned.clone(),
             tags: payload.tags.clone(),
+            length_mm: payload.length_mm,
+            width_mm: payload.width_mm,
+            height_mm: payload.height_mm,
+            cog_height_mm: payload.cog_height_mm,
         })
         .collect()
 }
@@ -145,18 +171,19 @@ mod tests {
             CatalogPayload {
                 weight_kg: Some(20.0),
                 pinned: speed(1.0),
-                tags: Vec::new(),
+                ..CatalogPayload::default()
             },
         );
         catalog.insert(
             "drum".into(),
             CatalogPayload {
-                weight_kg: None,
-                pinned: Declared::default(),
+                height_mm: Some(900.0),
                 tags: vec![Tag {
                     name: "liquid".into(),
                     declared: speed(0.6),
+                    friction: Some(0.2),
                 }],
+                ..CatalogPayload::default()
             },
         );
         catalog
@@ -190,6 +217,8 @@ mod tests {
     fn a_robot_gets_the_declared_payloads_its_deck_accepts() {
         let model = ModelDrive {
             body_mass_kg: Some(120.0),
+            support_width_mm: Some(500.0),
+            stability_margin: Some(0.6),
             pairs: HashMap::from([
                 ("tote".to_owned(), speed(0.9)),
                 ("crate".to_owned(), speed(0.5)),
@@ -203,6 +232,10 @@ mod tests {
         assert_eq!(settings.loads[1].pinned, speed(1.0));
         assert_eq!(settings.loads[0].pair, Declared::default());
         assert_eq!(settings.loads[0].tags[0].name, "liquid");
+        assert_eq!(settings.loads[0].tags[0].friction, Some(0.2));
+        assert_eq!(settings.loads[0].height_mm, Some(900.0));
+        assert_eq!(settings.support_width_mm, Some(500.0));
+        assert_eq!(settings.stability_margin, Some(0.6));
         assert_eq!(settings.check(), Ok(()));
 
         let only_totes = ModelDrive {

@@ -420,6 +420,7 @@ mod tests {
                 limits: Axes::from_fn(|axis| (axis == Axis::Accel).then_some(0.1)),
                 bands: vec![],
             },
+            friction: None,
         });
         let both = carried_limits(&robot, &Carried::Loads(vec![glass])).unwrap();
         let axis = |limits: &DriveLimits, axis: Axis| limits.axes.get(axis).clone().unwrap();

@@ -5047,7 +5047,7 @@ mod tests {
                 CatalogPayload {
                     weight_kg: Some(20.0),
                     pinned: speed(mps),
-                    tags: Vec::new(),
+                    ..CatalogPayload::default()
                 },
             )])
         };

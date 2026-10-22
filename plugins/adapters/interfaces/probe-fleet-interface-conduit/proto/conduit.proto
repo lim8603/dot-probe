@@ -425,6 +425,14 @@ message DriveSettings {
   // Every payload the robot may carry, sorted by name. A task's load is looked
   // up here by name; one not listed is carried as unidentified.
   repeated PayloadLimits loads = 4;
+  // What tipping is worked out from, mm: the track between the outermost
+  // supporting wheels, the deck's height, the empty body's centre of gravity.
+  optional double support_width_mm = 5;
+  optional double deck_height_mm = 6;
+  optional double body_cog_height_mm = 7;
+  // Share of the theoretical tipping and sliding limits to drive by, above zero
+  // and at most 1; absent = the robot's default.
+  optional double stability_margin = 8;
 }
 
 // One value per motion axis; an absent axis says nothing about it.
@@ -460,12 +468,18 @@ message PayloadLimits {
   DeclaredLimits pair = 3;         // the robot model's own numbers for this load
   DeclaredLimits pinned = 4;       // numbers a person pinned on the payload
   repeated PayloadTag tags = 5;
+  // Outer size, mm: its own tipping and its farthest corner's reach.
+  optional double length_mm = 6;
+  optional double width_mm = 7;
+  optional double height_mm = 8;
+  optional double cog_height_mm = 9;  // above its base; absent = half its height
 }
 
 // A site-made payload tag with its presets.
 message PayloadTag {
   string name = 1;
   DeclaredLimits declared = 2;
+  optional double friction = 3;  // static friction with the deck; the lowest of a load's tags applies
 }
 
 // How far a driving robot may stray from the leg it drives before it stops with

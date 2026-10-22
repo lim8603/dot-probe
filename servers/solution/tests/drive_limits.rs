@@ -317,6 +317,10 @@ async fn a_fleet_is_handed_the_declared_payloads_and_each_models_drive_facts() {
             "name": common::name("drive-fleet-amr"),
             "drive_profile": { "speed_mps": 1.4 },
             "body_mass_kg": 150.0,
+            "support_width_mm": 520,
+            "deck_height_mm": 310,
+            "body_cog_height_mm": 240,
+            "stability_margin": 0.6,
             "max_payload_kg": 300.0,
             "multi_load": true,
             "payload_slots": {
@@ -403,6 +407,15 @@ async fn a_fleet_is_handed_the_declared_payloads_and_each_models_drive_facts() {
     let drive = robot.drive.unwrap();
     assert_eq!(drive.tuned.unwrap().speed_mps, Some(1.4));
     assert_eq!(drive.body_mass_kg, Some(150.0));
+    assert_eq!(
+        (
+            drive.support_width_mm,
+            drive.deck_height_mm,
+            drive.body_cog_height_mm
+        ),
+        (Some(520), Some(310), Some(240))
+    );
+    assert_eq!(drive.stability_margin, Some(0.6));
     assert_eq!(robot.slots.len(), 2);
     assert_eq!(
         robot.slots[0].payloads,
@@ -432,4 +445,42 @@ async fn a_fleet_is_handed_the_declared_payloads_and_each_models_drive_facts() {
         .unwrap()
         .expect("a roster");
     assert_eq!(roster[0].pair_limits.len(), 2);
+}
+
+/// A robot model's stability margin is a share in (0, 1]; none leaves the
+/// kernel's default.
+#[tokio::test]
+async fn a_stability_margin_is_a_share_up_to_one() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let model = create(
+        &app,
+        "/api/v1/robot-models",
+        json!({ "name": common::name("margin-amr") }),
+    )
+    .await;
+    assert_eq!(
+        model["stability_margin"],
+        Value::Null,
+        "the kernel's default"
+    );
+    for margin in [0.0, 1.2, -0.5] {
+        let (status, err) = send(
+            &app,
+            "POST",
+            "/api/v1/robot-models",
+            Some(json!({ "name": common::name("margin-bad"), "stability_margin": margin })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{margin}: {err}");
+    }
+    let whole = create(
+        &app,
+        "/api/v1/robot-models",
+        json!({ "name": common::name("margin-one"), "stability_margin": 1.0 }),
+    )
+    .await;
+    assert_eq!(whole["stability_margin"], 1.0);
 }

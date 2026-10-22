@@ -1873,6 +1873,12 @@ export interface components {
              */
             solution_count: number;
             /**
+             * Format: double
+             * @description Share of the theoretical tipping and sliding limits to drive by, in
+             *     (0, 1]; `None` = the motion kernel's default. See ADR-099.
+             */
+            stability_margin?: number | null;
+            /**
              * Format: int32
              * @description Track between the outermost supporting wheels, mm.
              */
@@ -3199,6 +3205,11 @@ export interface components {
             runtime_min?: number | null;
             /** @description Model-level serial prefix; omitted, `null` or blank = the setting applies. */
             serial_prefix?: string | null;
+            /**
+             * Format: double
+             * @description In (0, 1]; omitted = the motion kernel's default.
+             */
+            stability_margin?: number | null;
             /**
              * Format: int32
              * @description mm, positive.

@@ -195,6 +195,9 @@ pub struct RobotModel {
     pub deck_height_mm: Option<i32>,
     /// Height of the empty body's centre of gravity, mm.
     pub body_cog_height_mm: Option<i32>,
+    /// Share of the theoretical tipping and sliding limits to drive by, in
+    /// (0, 1]; `None` = the motion kernel's default. See ADR-099.
+    pub stability_margin: Option<f64>,
     /// One of [`ROBOT_KINDS`].
     pub robot_kind: String,
     /// Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds.
@@ -282,6 +285,9 @@ pub struct UpsertRobotModel {
     /// mm, positive.
     #[serde(default)]
     pub body_cog_height_mm: Option<i32>,
+    /// In (0, 1]; omitted = the motion kernel's default.
+    #[serde(default)]
+    pub stability_margin: Option<f64>,
     /// Defaults to `amr`, the most common kind.
     #[serde(default = "default_kind")]
     pub robot_kind: String,
@@ -393,6 +399,14 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
         if value.is_some_and(|v| v <= 0) {
             return Err(ApiError::Validation(format!("{name} must be positive")));
         }
+    }
+    if body
+        .stability_margin
+        .is_some_and(|k| !(k > 0.0 && k <= 1.0))
+    {
+        return Err(ApiError::Validation(
+            "stability_margin must be above zero and at most 1".to_owned(),
+        ));
     }
     if body.deck_height_mm.is_some_and(|v| v < 0) {
         return Err(ApiError::Validation(
@@ -538,9 +552,10 @@ async fn create(
              max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm,
              drive, multi_load, serial_prefix, turning_radius_mm, runtime_min, charge_time_min,
              path_deviation_mm, heading_deviation_deg, curve_radius_floor_mm,
-             drive_profile, body_mass_kg, support_width_mm, deck_height_mm, body_cog_height_mm)
+             drive_profile, body_mass_kg, support_width_mm, deck_height_mm, body_cog_height_mm,
+             stability_margin)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-                 $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
+                 $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
          RETURNING id",
     )
     .bind(&body.name)
@@ -573,6 +588,7 @@ async fn create(
     .bind(body.support_width_mm)
     .bind(body.deck_height_mm)
     .bind(body.body_cog_height_mm)
+    .bind(body.stability_margin)
     .fetch_one(&state.pool)
     .await?;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -600,7 +616,7 @@ async fn update(
             turning_radius_mm = $22, runtime_min = $23, charge_time_min = $24,
             path_deviation_mm = $25, heading_deviation_deg = $26, curve_radius_floor_mm = $27,
             drive_profile = $28, body_mass_kg = $29, support_width_mm = $30,
-            deck_height_mm = $31, body_cog_height_mm = $32,
+            deck_height_mm = $31, body_cog_height_mm = $32, stability_margin = $33,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING id",
@@ -637,6 +653,7 @@ async fn update(
     .bind(body.support_width_mm)
     .bind(body.deck_height_mm)
     .bind(body.body_cog_height_mm)
+    .bind(body.stability_margin)
     .fetch_optional(&state.pool)
     .await?;
     if updated.is_none() {

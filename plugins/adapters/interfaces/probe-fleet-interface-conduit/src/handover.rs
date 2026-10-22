@@ -108,12 +108,20 @@ fn drive_settings_to_pb(drive: &DriveSettings) -> pb::DriveSettings {
         tuned: Some(axes_to_pb(&drive.tuned)),
         body_mass_kg: drive.body_mass_kg,
         max_payload_kg: drive.max_payload_kg,
+        support_width_mm: drive.support_width_mm,
+        deck_height_mm: drive.deck_height_mm,
+        body_cog_height_mm: drive.body_cog_height_mm,
+        stability_margin: drive.stability_margin,
         loads: drive
             .loads
             .iter()
             .map(|load| pb::PayloadLimits {
                 payload: load.payload.clone(),
                 weight_kg: load.weight_kg,
+                length_mm: load.length_mm,
+                width_mm: load.width_mm,
+                height_mm: load.height_mm,
+                cog_height_mm: load.cog_height_mm,
                 pair: Some(declared_to_pb(&load.pair)),
                 pinned: Some(declared_to_pb(&load.pinned)),
                 tags: load
@@ -122,6 +130,7 @@ fn drive_settings_to_pb(drive: &DriveSettings) -> pb::DriveSettings {
                     .map(|tag| pb::PayloadTag {
                         name: tag.name.clone(),
                         declared: Some(declared_to_pb(&tag.declared)),
+                        friction: tag.friction,
                     })
                     .collect(),
             })
@@ -134,12 +143,20 @@ fn drive_settings_from_pb(drive: &pb::DriveSettings) -> DriveSettings {
         tuned: drive.tuned.as_ref().map(axes_from_pb).unwrap_or_default(),
         body_mass_kg: drive.body_mass_kg,
         max_payload_kg: drive.max_payload_kg,
+        support_width_mm: drive.support_width_mm,
+        deck_height_mm: drive.deck_height_mm,
+        body_cog_height_mm: drive.body_cog_height_mm,
+        stability_margin: drive.stability_margin,
         loads: drive
             .loads
             .iter()
             .map(|load| motion::LoadLimits {
                 payload: load.payload.clone(),
                 weight_kg: load.weight_kg,
+                length_mm: load.length_mm,
+                width_mm: load.width_mm,
+                height_mm: load.height_mm,
+                cog_height_mm: load.cog_height_mm,
                 pair: load.pair.as_ref().map(declared_from_pb).unwrap_or_default(),
                 pinned: load
                     .pinned
@@ -156,6 +173,7 @@ fn drive_settings_from_pb(drive: &pb::DriveSettings) -> DriveSettings {
                             .as_ref()
                             .map(declared_from_pb)
                             .unwrap_or_default(),
+                        friction: tag.friction,
                     })
                     .collect(),
             })
@@ -675,8 +693,9 @@ mod tests {
         assert_eq!(settings_from_pb(&zero), Ok(RobotSettings::default()));
     }
 
-    /// Drive settings in every field: axes, masses, and a load with a pair
-    /// override, pinned numbers, a band and a tag.
+    /// Drive settings in every field: axes, masses, the body's geometry and
+    /// margin, and a sized load with a pair override, pinned numbers, a band
+    /// and a tag with its friction.
     fn drive() -> DriveSettings {
         let some = |speed_mps| motion::Axes {
             speed_mps: Some(speed_mps),
@@ -711,8 +730,17 @@ mod tests {
                         limits: some(0.7),
                         bands: Vec::new(),
                     },
+                    friction: Some(0.3),
                 }],
+                length_mm: Some(1200.0),
+                width_mm: Some(800.0),
+                height_mm: Some(900.0),
+                cog_height_mm: Some(400.0),
             }],
+            support_width_mm: Some(520.0),
+            deck_height_mm: Some(310.0),
+            body_cog_height_mm: Some(240.0),
+            stability_margin: Some(0.5),
         }
     }
 

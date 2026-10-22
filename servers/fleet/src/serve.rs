@@ -2673,6 +2673,10 @@ fn model_drive(config: &RobotConfig) -> Result<crate::drive_settings::ModelDrive
             .unwrap_or_default(),
         body_mass_kg: profile.and_then(|p| p.body_mass_kg),
         max_payload_kg: config.max_payload_kg,
+        support_width_mm: profile.and_then(|p| p.support_width_mm).map(f64::from),
+        deck_height_mm: profile.and_then(|p| p.deck_height_mm).map(f64::from),
+        body_cog_height_mm: profile.and_then(|p| p.body_cog_height_mm).map(f64::from),
+        stability_margin: profile.and_then(|p| p.stability_margin),
         accepts: crate::drive_settings::accepted(
             config
                 .slots
@@ -2712,6 +2716,10 @@ fn catalog_from_wire(
             payload.name,
             crate::drive_settings::CatalogPayload {
                 weight_kg: payload.weight_kg,
+                length_mm: payload.length_mm.map(f64::from),
+                width_mm: payload.width_mm.map(f64::from),
+                height_mm: payload.height_mm.map(f64::from),
+                cog_height_mm: payload.cog_height_mm.map(f64::from),
                 pinned: declared_from_wire(payload.pinned.as_ref()),
                 tags: payload
                     .tags
@@ -2719,6 +2727,7 @@ fn catalog_from_wire(
                     .map(|tag| probe_motion::drive_limits::Tag {
                         declared: declared_from_wire(tag.declared.as_ref()),
                         name: tag.name,
+                        friction: tag.friction,
                     })
                     .collect(),
             },
@@ -6144,7 +6153,10 @@ mod tests {
             drive: Some(probe_proto::fleet::DriveProfile {
                 tuned: speed(1.4).limits,
                 body_mass_kg: Some(150.0),
-                ..Default::default()
+                support_width_mm: Some(520),
+                deck_height_mm: Some(310),
+                body_cog_height_mm: Some(240),
+                stability_margin: Some(0.6),
             }),
             pair_limits: vec![probe_proto::fleet::PayloadPairLimits {
                 payload: "tote".to_owned(),
@@ -6156,6 +6168,15 @@ mod tests {
         assert_eq!(drive.tuned.speed_mps, Some(1.4));
         assert_eq!(drive.body_mass_kg, Some(150.0));
         assert_eq!(drive.max_payload_kg, Some(300.0));
+        assert_eq!(
+            (
+                drive.support_width_mm,
+                drive.deck_height_mm,
+                drive.body_cog_height_mm,
+                drive.stability_margin
+            ),
+            (Some(520.0), Some(310.0), Some(240.0), Some(0.6))
+        );
         assert_eq!(
             drive.accepts,
             Some(std::collections::BTreeSet::from(["tote".to_owned()]))
@@ -6188,11 +6209,14 @@ mod tests {
         let tote = || probe_proto::fleet::PayloadConfig {
             name: "tote".to_owned(),
             weight_kg: Some(20.0),
+            length_mm: Some(600),
+            width_mm: Some(400),
+            height_mm: Some(300),
             pinned: Some(speed(1.0)),
             tags: vec![probe_proto::fleet::PayloadTagPreset {
                 name: "fragile".to_owned(),
                 declared: Some(speed(0.6)),
-                friction: None,
+                friction: Some(0.3),
             }],
             ..Default::default()
         };
@@ -6205,6 +6229,16 @@ mod tests {
         assert_eq!(read.pinned.limits.speed_mps, Some(1.0));
         assert_eq!(read.tags[0].name, "fragile");
         assert_eq!(read.tags[0].declared.limits.speed_mps, Some(0.6));
+        assert_eq!(read.tags[0].friction, Some(0.3));
+        assert_eq!(
+            (
+                read.length_mm,
+                read.width_mm,
+                read.height_mm,
+                read.cog_height_mm
+            ),
+            (Some(600.0), Some(400.0), Some(300.0), None)
+        );
 
         let nameless = probe_proto::fleet::PayloadConfig {
             name: String::new(),

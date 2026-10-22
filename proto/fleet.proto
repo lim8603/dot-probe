@@ -240,6 +240,9 @@ message DriveProfile {
   optional uint32 support_width_mm = 3;    // between the outermost supporting wheels
   optional uint32 deck_height_mm = 4;      // of the surface a load sits on
   optional uint32 body_cog_height_mm = 5;  // of the empty body's centre of gravity
+  // Share of the theoretical tipping and sliding limits to drive by, above zero
+  // and at most 1; absent = the default.
+  optional double stability_margin = 6;
 }
 
 // One slot of a robot model's payload deck and the payloads it accepts, by name.

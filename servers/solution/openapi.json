@@ -3612,6 +3612,14 @@
             "format": "int64",
             "description": "Solutions whose roster (`robot_assignments`) names this model. The roster is\nJSON with no FK, so this count is the only thing standing between a delete and a\ndangling roster."
           },
+          "stability_margin": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Share of the theoretical tipping and sliding limits to drive by, in\n(0, 1]; `None` = the motion kernel's default. See ADR-099."
+          },
           "support_width_mm": {
             "type": [
               "integer",
@@ -6354,6 +6362,14 @@
               "null"
             ],
             "description": "Model-level serial prefix; omitted, `null` or blank = the setting applies."
+          },
+          "stability_margin": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "In (0, 1]; omitted = the motion kernel's default."
           },
           "support_width_mm": {
             "type": [

@@ -426,6 +426,7 @@ export default function RobotsView() {
           support_width_mm: data.support_width_mm,
           deck_height_mm: data.deck_height_mm,
           body_cog_height_mm: data.body_cog_height_mm,
+          stability_margin: data.stability_margin,
         },
         etag,
       );

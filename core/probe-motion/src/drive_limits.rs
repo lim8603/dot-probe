@@ -7,8 +7,10 @@
 //!
 //! What a payload declares for an axis is, first found wins: the (robot model ×
 //! payload) pair override, then a number a person pinned on the payload, then
-//! the lowest of its tags' presets. Tags are site master data, not a closed
-//! vocabulary; each one's presets apply live to every payload carrying it.
+//! the lowest of its tags' presets and of what physics allows it — tipping the
+//! robot over with it, tipping it over on the deck, sliding it off. Tags are
+//! site master data, not a closed vocabulary; each one's presets apply live to
+//! every payload carrying it.
 //!
 //! Each limit names the source that set it, so a screen and the robot show the
 //! same number for the same reason. The robot and the console run this one
@@ -17,6 +19,16 @@
 //! See ADR-099.
 
 use serde::{Deserialize, Serialize};
+
+/// Standard gravity, m/s².
+const G_MPS2: f64 = 9.806_65;
+
+/// The share of a theoretical tipping or sliding limit a robot model drives by
+/// when its master data names none. Half: a load's centre of gravity is often
+/// only taken as half its height, the largest error the margin has to cover,
+/// and half still leaves an ordinary load's limit far above how hard a robot
+/// turns — only a tall load is slowed by it. See ADR-099.
+pub const DEFAULT_STABILITY_MARGIN: f64 = 0.5;
 
 /// A motion axis a load can limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +123,18 @@ impl<T> Axes<T> {
             Axis::LateralJerk => &self.lateral_jerk_mps3,
         }
     }
+
+    pub const fn get_mut(&mut self, axis: Axis) -> &mut T {
+        match axis {
+            Axis::Speed => &mut self.speed_mps,
+            Axis::Accel => &mut self.accel_mps2,
+            Axis::Decel => &mut self.decel_mps2,
+            Axis::AngularAccel => &mut self.angular_accel_radps2,
+            Axis::LateralAccel => &mut self.lateral_accel_mps2,
+            Axis::Jerk => &mut self.jerk_mps3,
+            Axis::LateralJerk => &mut self.lateral_jerk_mps3,
+        }
+    }
 }
 
 /// A speed range a payload shakes in when held there. The robot does not
@@ -167,6 +191,10 @@ impl Declared {
 pub struct Tag {
     pub name: String,
     pub declared: Declared,
+    /// Static friction between a load carrying the tag and the deck: what
+    /// sliding is worked out from. The lowest of a load's tags applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub friction: Option<f64>,
 }
 
 /// A payload type as one robot model carries it.
@@ -184,6 +212,18 @@ pub struct LoadLimits {
     pub pair: Declared,
     pub pinned: Declared,
     pub tags: Vec<Tag>,
+    /// Outer size, mm. The load's own tipping and the reach of its farthest
+    /// corner are worked out from them; `None` = not recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub length_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height_mm: Option<f64>,
+    /// Centre of gravity above the load's base, mm; `None` = half its height,
+    /// an evenly filled load.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cog_height_mm: Option<f64>,
 }
 
 /// What a robot model brings.
@@ -198,6 +238,18 @@ pub struct RobotModelLimits {
     /// out and is left out.
     pub body_mass_kg: Option<f64>,
     pub max_payload_kg: Option<f64>,
+    /// Track between the outermost supporting wheels, mm: how wide a base the
+    /// robot and its load stand on sideways.
+    pub support_width_mm: Option<f64>,
+    /// Height of the surface a load sits on, mm.
+    pub deck_height_mm: Option<f64>,
+    /// Height of the empty body's centre of gravity, mm.
+    pub body_cog_height_mm: Option<f64>,
+    /// Share of the theoretical tipping and sliding limits to drive by, above
+    /// zero and at most one; `None` = [`DEFAULT_STABILITY_MARGIN`]. It covers
+    /// floor bumps and slope, a centre of gravity taken as half a load's
+    /// height, and the peak a path's tracking adds to the planned value.
+    pub stability_margin: Option<f64>,
 }
 
 /// What the robot carries.
@@ -221,9 +273,33 @@ pub enum Source {
     Hardware,
     SiteTuning,
     GrossMass,
-    Pair { payload: String },
-    Pinned { payload: String },
-    Tag { payload: String, tag: String },
+    Pair {
+        payload: String,
+    },
+    Pinned {
+        payload: String,
+    },
+    Tag {
+        payload: String,
+        tag: String,
+    },
+    /// What physics allows the load, already within the model's margin.
+    Calculated {
+        payload: String,
+        rule: Rule,
+    },
+}
+
+/// The physical rule a calculated limit comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rule {
+    /// The robot tipping over sideways with its load.
+    VehicleTipping,
+    /// The load tipping over on the deck.
+    LoadTipping,
+    /// The load sliding on the deck.
+    Sliding,
 }
 
 /// One axis's limit and what set it.
@@ -262,6 +338,12 @@ pub enum DriveLimitsError {
     Limit { at: String, value: f64 },
     #[error("{at}: {value} kg is not a mass; it must be finite and not negative")]
     Mass { at: String, value: f64 },
+    #[error("{at}: {value} mm is not a length; it must be finite and above zero")]
+    Length { at: String, value: f64 },
+    #[error("{at}: {value} is not a margin; it must be above zero and at most 1")]
+    Margin { at: String, value: f64 },
+    #[error("{at}: {value} is not a friction coefficient; it must be finite and above zero")]
+    Friction { at: String, value: f64 },
     #[error(
         "{at}: {low_mps}–{high_mps} m/s crossed at {min_accel_mps2} m/s² is not a vibration band; \
          it needs 0 ≤ low < high and a crossing acceleration above zero"
@@ -301,12 +383,14 @@ pub fn drive_limits(
         _ => None,
     };
 
+    let calculated = calculated(robot, loads, identified);
     let axes = Axes::from_fn(|axis| {
         let hardware = *robot.hardware.get(axis);
         let tuned = *robot.tuned.get(axis);
         let from_load = loads
             .iter()
-            .filter_map(|load| load_limit(load, axis))
+            .zip(&calculated)
+            .filter_map(|(load, calculated)| load_limit(load, axis, calculated.get(axis).clone()))
             .reduce(|a, b| if b.value < a.value { b } else { a });
         let pair_set = from_load
             .as_ref()
@@ -378,8 +462,8 @@ fn load_mass(robot: &RobotModelLimits, loads: &[LoadLimits], identified: bool) -
 }
 
 /// What one load declares for `axis`: the pair override, else the pinned
-/// number, else the lowest tag preset.
-fn load_limit(load: &LoadLimits, axis: Axis) -> Option<Limit> {
+/// number, else the lowest of its tag presets and `calculated`.
+fn load_limit(load: &LoadLimits, axis: Axis, calculated: Option<Limit>) -> Option<Limit> {
     if let Some(value) = *load.pair.limits.get(axis) {
         return Some(Limit {
             value,
@@ -407,7 +491,164 @@ fn load_limit(load: &LoadLimits, axis: Axis) -> Option<Limit> {
                 },
             })
         })
+        .chain(calculated)
         .reduce(|a, b| if b.value < a.value { b } else { a })
+}
+
+/// A horizontal acceleration a physical rule allows a load.
+#[derive(Debug, Clone)]
+struct Bound {
+    accel_mps2: f64,
+    rule: Rule,
+    payload: String,
+}
+
+/// What physics allows each load, per axis, already within the model's margin.
+///
+/// The load's own tipping and sliding bound acceleration, braking and lateral
+/// acceleration; tipping the robot over bounds lateral acceleration. Each also
+/// bounds angular acceleration so the load's farthest corner keeps to it, the
+/// load taken as sitting at the middle of the deck. Identified loads tip the
+/// robot together; an unidentified load's candidates are each judged as the one
+/// aboard.
+fn calculated(
+    robot: &RobotModelLimits,
+    loads: &[LoadLimits],
+    identified: bool,
+) -> Vec<Axes<Option<Limit>>> {
+    let margin = robot.stability_margin.unwrap_or(DEFAULT_STABILITY_MARGIN);
+    let together = if identified {
+        vehicle_tipping(robot, loads, margin, true)
+    } else {
+        None
+    };
+    loads
+        .iter()
+        .map(|load| {
+            let vehicle = if identified {
+                together.clone()
+            } else {
+                vehicle_tipping(robot, std::slice::from_ref(load), margin, false)
+            };
+            let corner_m = load
+                .length_mm
+                .zip(load.width_mm)
+                .map(|(length, width)| length.hypot(width) / 2.0 / 1000.0);
+            let mut axes = Axes::<Option<Limit>>::default();
+            let mut keep = |axis: Axis, value: f64, bound: &Bound| {
+                let slot = axes.get_mut(axis);
+                if slot.as_ref().is_none_or(|held| value < held.value) {
+                    *slot = Some(Limit {
+                        value,
+                        source: Source::Calculated {
+                            payload: bound.payload.clone(),
+                            rule: bound.rule,
+                        },
+                    });
+                }
+            };
+            for bound in [load_tipping(load, margin), sliding(load, margin)]
+                .into_iter()
+                .flatten()
+            {
+                for axis in [Axis::Accel, Axis::Decel, Axis::LateralAccel] {
+                    keep(axis, bound.accel_mps2, &bound);
+                }
+                if let Some(corner_m) = corner_m {
+                    keep(Axis::AngularAccel, bound.accel_mps2 / corner_m, &bound);
+                }
+            }
+            if let Some(bound) = vehicle {
+                keep(Axis::LateralAccel, bound.accel_mps2, &bound);
+                if let Some(corner_m) = corner_m {
+                    keep(Axis::AngularAccel, bound.accel_mps2 / corner_m, &bound);
+                }
+            }
+            axes
+        })
+        .collect()
+}
+
+/// A load's centre of gravity above its base, mm.
+fn load_cog_mm(load: &LoadLimits) -> Option<f64> {
+    load.cog_height_mm.or(load.height_mm.map(|h| h / 2.0))
+}
+
+/// The lateral acceleration the robot takes `loads` round at before it tips
+/// over sideways: `g × (support width / 2) ÷ combined centre of gravity height ×
+/// margin`.
+///
+/// `weighed` combines the centres of gravity by mass when every mass is known.
+/// Otherwise the higher of the body's and the highest load's is taken: assuming
+/// a heavier load is not always the safe side, since a load sitting lower than
+/// the body lowers the combined height the heavier it is. `None` when the model
+/// or a load lacks a height this needs.
+fn vehicle_tipping(
+    robot: &RobotModelLimits,
+    loads: &[LoadLimits],
+    margin: f64,
+    weighed: bool,
+) -> Option<Bound> {
+    let width = robot.support_width_mm?;
+    let deck = robot.deck_height_mm?;
+    let body = robot.body_cog_height_mm?;
+    let heights: Vec<f64> = loads
+        .iter()
+        .map(|load| load_cog_mm(load).map(|h| deck + h))
+        .collect::<Option<_>>()?;
+    let (top, highest) = heights
+        .iter()
+        .copied()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let weights: Option<Vec<f64>> = loads.iter().map(|l| l.weight_kg).collect();
+    let combined = match (weighed, robot.body_mass_kg, weights) {
+        (true, Some(body_mass), Some(weights)) => {
+            let total: f64 = body_mass + weights.iter().sum::<f64>();
+            let moment: f64 = body_mass * body
+                + weights
+                    .iter()
+                    .zip(&heights)
+                    .map(|(m, h)| m * h)
+                    .sum::<f64>();
+            moment / total
+        }
+        _ => body.max(highest),
+    };
+    Some(Bound {
+        accel_mps2: G_MPS2 * (width / 2.0) / combined * margin,
+        rule: Rule::VehicleTipping,
+        payload: loads[top].payload.clone(),
+    })
+}
+
+/// The acceleration a load takes before it tips over on the deck:
+/// `g × (base / 2) ÷ its centre of gravity height × margin`, its base the
+/// narrower of its length and width — which way it sits on the deck is not
+/// known.
+fn load_tipping(load: &LoadLimits, margin: f64) -> Option<Bound> {
+    let base = load.length_mm?.min(load.width_mm?);
+    let cog = load_cog_mm(load)?;
+    Some(Bound {
+        accel_mps2: G_MPS2 * (base / 2.0) / cog * margin,
+        rule: Rule::LoadTipping,
+        payload: load.payload.clone(),
+    })
+}
+
+/// The acceleration a load takes before it slides on the deck: `μ × g ×
+/// margin`, μ the lowest friction its tags give.
+fn sliding(load: &LoadLimits, margin: f64) -> Option<Bound> {
+    let friction = load
+        .tags
+        .iter()
+        .filter_map(|tag| tag.friction)
+        .reduce(f64::min)?;
+    Some(Bound {
+        accel_mps2: friction * G_MPS2 * margin,
+        rule: Rule::Sliding,
+        payload: load.payload.clone(),
+    })
 }
 
 /// One load's bands, by the same precedence as its limits: the pair's, else the
@@ -445,6 +686,24 @@ fn merge_bands(mut bands: Vec<VibrationBand>) -> Vec<VibrationBand> {
 fn check_robot(robot: &RobotModelLimits) -> Result<(), DriveLimitsError> {
     check_limits(&robot.hardware, "robot hardware")?;
     check_limits(&robot.tuned, "robot tuning")?;
+    check_length(robot.support_width_mm, "robot support_width_mm")?;
+    check_length(robot.body_cog_height_mm, "robot body_cog_height_mm")?;
+    if let Some(value) = robot.deck_height_mm
+        && !(value.is_finite() && value >= 0.0)
+    {
+        return Err(DriveLimitsError::Length {
+            at: "robot deck_height_mm".into(),
+            value,
+        });
+    }
+    if let Some(value) = robot.stability_margin
+        && !(value > 0.0 && value <= 1.0)
+    {
+        return Err(DriveLimitsError::Margin {
+            at: "robot stability_margin".into(),
+            value,
+        });
+    }
     if let Some(value) = robot.body_mass_kg
         && !(value.is_finite() && value > 0.0)
     {
@@ -459,12 +718,35 @@ fn check_robot(robot: &RobotModelLimits) -> Result<(), DriveLimitsError> {
 fn check_load(load: &LoadLimits) -> Result<(), DriveLimitsError> {
     let at = format!("payload '{}'", load.payload);
     check_mass(load.weight_kg, &format!("{at} weight_kg"))?;
+    check_length(load.length_mm, &format!("{at} length_mm"))?;
+    check_length(load.width_mm, &format!("{at} width_mm"))?;
+    check_length(load.height_mm, &format!("{at} height_mm"))?;
+    check_length(load.cog_height_mm, &format!("{at} cog_height_mm"))?;
     load.pair.check(&format!("{at} pair"))?;
     load.pinned.check(&format!("{at} pinned"))?;
     for tag in &load.tags {
-        tag.declared.check(&format!("{at} tag '{}'", tag.name))?;
+        let at = format!("{at} tag '{}'", tag.name);
+        tag.declared.check(&at)?;
+        if let Some(value) = tag.friction
+            && !(value.is_finite() && value > 0.0)
+        {
+            return Err(DriveLimitsError::Friction {
+                at: format!("{at} friction"),
+                value,
+            });
+        }
     }
     Ok(())
+}
+
+fn check_length(value: Option<f64>, at: &str) -> Result<(), DriveLimitsError> {
+    match value {
+        Some(value) if !(value.is_finite() && value > 0.0) => Err(DriveLimitsError::Length {
+            at: at.into(),
+            value,
+        }),
+        _ => Ok(()),
+    }
 }
 
 fn check_mass(value: Option<f64>, at: &str) -> Result<(), DriveLimitsError> {
@@ -523,6 +805,7 @@ mod tests {
             }),
             body_mass_kg: Some(100.0),
             max_payload_kg: Some(200.0),
+            ..RobotModelLimits::default()
         }
     }
 
@@ -541,6 +824,7 @@ mod tests {
                 limits,
                 bands: vec![],
             },
+            friction: None,
         }
     }
 
@@ -751,6 +1035,7 @@ mod tests {
                 limits: Axes::default(),
                 bands: vec![band(0.4, 0.6, 0.3)],
             },
+            friction: None,
         }];
         // Pinned bands replace the tag's for this load.
         a.pinned.bands = vec![band(0.2, 0.3, 0.5)];
@@ -761,6 +1046,7 @@ mod tests {
                 limits: Axes::default(),
                 bands: vec![band(0.25, 0.35, 0.2), band(0.8, 0.9, 0.1)],
             },
+            friction: None,
         }];
         let limits = drive_limits(&robot(), &Carried::Loads(vec![a, b])).unwrap();
         assert_eq!(
@@ -862,5 +1148,227 @@ mod tests {
         }
         let nested = r#"{ "payload": "tote", "pinned": { "limit": { "speed_mps": 0.5 } } }"#;
         assert!(serde_json::from_str::<LoadLimits>(nested).is_err());
+    }
+
+    /// A robot standing on a 500 mm track, its deck at 300 mm and its body's
+    /// centre of gravity at 250 mm.
+    fn standing() -> RobotModelLimits {
+        RobotModelLimits {
+            support_width_mm: Some(500.0),
+            deck_height_mm: Some(300.0),
+            body_cog_height_mm: Some(250.0),
+            ..robot()
+        }
+    }
+
+    fn sized(name: &str, weight_kg: Option<f64>, size_mm: (f64, f64, f64)) -> LoadLimits {
+        LoadLimits {
+            length_mm: Some(size_mm.0),
+            width_mm: Some(size_mm.1),
+            height_mm: Some(size_mm.2),
+            ..load(name, weight_kg)
+        }
+    }
+
+    fn calculated(payload: &str, rule: Rule) -> Source {
+        Source::Calculated {
+            payload: payload.into(),
+            rule,
+        }
+    }
+
+    /// A wide tall load does not tip by itself but raises the robot's centre
+    /// of gravity: the robot's own tipping bounds lateral acceleration, and the
+    /// farthest corner bounds angular acceleration by the same rule.
+    #[test]
+    fn a_tall_load_tips_the_robot_over_sideways_first() {
+        // 1 m square, 1.2 m tall, 50 kg: its centre at 300 + 600 = 900 mm,
+        // combined with the 100 kg body at 250 mm = 70 000 / 150 mm.
+        let rack = sized("rack", Some(50.0), (1000.0, 1000.0, 1200.0));
+        let limits = drive_limits(&standing(), &Carried::Loads(vec![rack])).unwrap();
+        let combined = (100.0 * 250.0 + 50.0 * 900.0) / 150.0;
+        let tip = G_MPS2 * 250.0 / combined * DEFAULT_STABILITY_MARGIN;
+        let (lateral, source) = limit(&limits, Axis::LateralAccel);
+        assert!(close(lateral, tip), "{lateral} vs {tip}");
+        assert_eq!(source, calculated("rack", Rule::VehicleTipping));
+        // Angular acceleration: the force axis scaled by gross mass is lower
+        // here than the corner's 2.63 / 0.707.
+        assert_eq!(limit(&limits, Axis::AngularAccel).1, Source::GrossMass);
+    }
+
+    /// A narrow tall load tips over on the deck before anything else; its own
+    /// tipping bounds acceleration, braking and lateral acceleration alike,
+    /// within the model's margin.
+    #[test]
+    fn a_narrow_tall_load_tips_over_on_the_deck() {
+        let mut r = standing();
+        r.body_mass_kg = None;
+        r.hardware.angular_accel_radps2 = Some(5.0);
+        // 100 mm base, centre of gravity taken as half of 1 m.
+        let bottle = sized("bottle", Some(10.0), (300.0, 100.0, 1000.0));
+        let limits = drive_limits(&r, &Carried::Loads(vec![bottle.clone()])).unwrap();
+        let tip = G_MPS2 * 50.0 / 500.0 * DEFAULT_STABILITY_MARGIN;
+        for axis in [Axis::Accel, Axis::Decel, Axis::LateralAccel] {
+            let (value, source) = limit(&limits, axis);
+            assert!(close(value, tip), "{axis:?}: {value}");
+            assert_eq!(source, calculated("bottle", Rule::LoadTipping));
+        }
+        let corner = 300.0_f64.hypot(100.0) / 2.0 / 1000.0;
+        let (angular, source) = limit(&limits, Axis::AngularAccel);
+        assert!(close(angular, tip / corner));
+        assert_eq!(source, calculated("bottle", Rule::LoadTipping));
+
+        // The margin is the model's: a whole one drives to the theory.
+        r.stability_margin = Some(1.0);
+        let limits = drive_limits(&r, &Carried::Loads(vec![bottle])).unwrap();
+        assert!(close(limit(&limits, Axis::Decel).0, tip * 2.0));
+    }
+
+    /// A known centre of gravity replaces half the height.
+    #[test]
+    fn a_known_centre_of_gravity_replaces_half_the_height() {
+        let mut r = standing();
+        r.body_mass_kg = None;
+        let mut bottle = sized("bottle", Some(10.0), (300.0, 100.0, 1000.0));
+        bottle.cog_height_mm = Some(250.0);
+        let limits = drive_limits(&r, &Carried::Loads(vec![bottle])).unwrap();
+        let tip = G_MPS2 * 50.0 / 250.0 * DEFAULT_STABILITY_MARGIN;
+        assert!(close(limit(&limits, Axis::Decel).0, tip));
+    }
+
+    /// Sliding takes the lowest friction among the load's tags, within the
+    /// margin; a load whose tags give none does not slide by this rule.
+    #[test]
+    fn a_load_slides_at_its_lowest_tag_friction() {
+        let mut r = robot();
+        r.body_mass_kg = None;
+        let mut tray = load("tray", Some(5.0));
+        tray.tags = vec![tag("loose", Axes::default()), tag("wet", Axes::default())];
+        let none = drive_limits(&r, &Carried::Loads(vec![tray.clone()])).unwrap();
+        assert!(none.axes.lateral_accel_mps2.is_none());
+
+        tray.tags[0].friction = Some(0.3);
+        tray.tags[1].friction = Some(0.1);
+        let limits = drive_limits(&r, &Carried::Loads(vec![tray])).unwrap();
+        let slide = 0.1 * G_MPS2 * DEFAULT_STABILITY_MARGIN;
+        for axis in [Axis::Accel, Axis::Decel, Axis::LateralAccel] {
+            let (value, source) = limit(&limits, axis);
+            assert!(close(value, slide), "{axis:?}: {value}");
+            assert_eq!(source, calculated("tray", Rule::Sliding));
+        }
+        assert!(
+            limits.axes.angular_accel_radps2.as_ref().unwrap().source == Source::Hardware,
+            "no size, no corner to bound"
+        );
+    }
+
+    /// A number a person pinned, or the model's own pair number, stands above
+    /// the calculation: a clamped jig does not tip by itself.
+    #[test]
+    fn a_pinned_number_stands_above_the_calculation() {
+        let mut r = standing();
+        r.body_mass_kg = None;
+        let mut jig = sized("jig", Some(10.0), (300.0, 100.0, 1000.0));
+        jig.pinned.limits = only(Axis::Decel, 1.4);
+        let limits = drive_limits(&r, &Carried::Loads(vec![jig])).unwrap();
+        assert_eq!(
+            limit(&limits, Axis::Decel),
+            (
+                1.4,
+                Source::Pinned {
+                    payload: "jig".into()
+                }
+            )
+        );
+        assert_eq!(
+            limit(&limits, Axis::Accel).1,
+            calculated("jig", Rule::LoadTipping),
+            "an axis the pin leaves open keeps the calculation"
+        );
+    }
+
+    /// Without every mass the combined height is the higher of the body's and
+    /// the load's: a heavier guess is not the safe side when the load sits
+    /// lower than the body.
+    #[test]
+    fn without_masses_the_higher_centre_of_gravity_is_taken() {
+        let rack = sized("rack", None, (1000.0, 1000.0, 1200.0));
+        let limits = drive_limits(&standing(), &Carried::Loads(vec![rack])).unwrap();
+        let tip = G_MPS2 * 250.0 / 900.0 * DEFAULT_STABILITY_MARGIN;
+        assert!(close(limit(&limits, Axis::LateralAccel).0, tip));
+
+        // A low flat load under a high body: the body's height stands.
+        let mut high = standing();
+        high.body_cog_height_mm = Some(800.0);
+        let plate = sized("plate", None, (1000.0, 1000.0, 20.0));
+        let limits = drive_limits(&high, &Carried::Loads(vec![plate])).unwrap();
+        let tip = G_MPS2 * 250.0 / 800.0 * DEFAULT_STABILITY_MARGIN;
+        assert!(close(limit(&limits, Axis::LateralAccel).0, tip));
+    }
+
+    /// Each candidate of an unidentified load is judged as the one aboard, and
+    /// the strictest stands.
+    #[test]
+    fn an_unidentified_load_takes_its_tallest_candidate() {
+        let low = sized("low", Some(20.0), (1000.0, 1000.0, 200.0));
+        let tall = sized("tall", Some(20.0), (1000.0, 1000.0, 1600.0));
+        let limits = drive_limits(&standing(), &Carried::Unidentified(vec![low, tall])).unwrap();
+        let tip = G_MPS2 * 250.0 / (300.0 + 800.0) * DEFAULT_STABILITY_MARGIN;
+        let (lateral, source) = limit(&limits, Axis::LateralAccel);
+        assert!(close(lateral, tip));
+        assert_eq!(source, calculated("tall", Rule::VehicleTipping));
+    }
+
+    /// Without a size nothing tips by calculation; without the model's heights
+    /// the robot's own tipping is not worked out.
+    #[test]
+    fn what_is_not_recorded_is_not_calculated() {
+        let limits =
+            drive_limits(&standing(), &Carried::Loads(vec![load("box", Some(5.0))])).unwrap();
+        assert!(limits.axes.lateral_accel_mps2.is_none());
+
+        let rack = sized("rack", Some(50.0), (1000.0, 1000.0, 1200.0));
+        let limits = drive_limits(&robot(), &Carried::Loads(vec![rack])).unwrap();
+        assert_eq!(
+            limit(&limits, Axis::LateralAccel).1,
+            calculated("rack", Rule::LoadTipping),
+            "the load's own tipping needs only its size"
+        );
+    }
+
+    #[test]
+    fn a_margin_length_or_friction_out_of_bounds_is_refused() {
+        for margin in [0.0, 1.5, f64::NAN] {
+            let mut r = standing();
+            r.stability_margin = Some(margin);
+            assert!(matches!(
+                drive_limits(&r, &Carried::Empty),
+                Err(DriveLimitsError::Margin { .. })
+            ));
+        }
+        let mut r = standing();
+        r.deck_height_mm = Some(0.0);
+        assert!(
+            drive_limits(&r, &Carried::Empty).is_ok(),
+            "a deck at the floor"
+        );
+        r.support_width_mm = Some(0.0);
+        assert!(matches!(
+            drive_limits(&r, &Carried::Empty),
+            Err(DriveLimitsError::Length { .. })
+        ));
+
+        let mut tray = sized("tray", Some(1.0), (100.0, 100.0, -1.0));
+        let refused = drive_limits(&robot(), &Carried::Loads(vec![tray.clone()])).unwrap_err();
+        assert!(refused.to_string().contains("tray"), "{refused}");
+        tray.height_mm = Some(10.0);
+        tray.tags = vec![Tag {
+            friction: Some(0.0),
+            ..tag("wet", Axes::default())
+        }];
+        assert!(matches!(
+            drive_limits(&robot(), &Carried::Loads(vec![tray])),
+            Err(DriveLimitsError::Friction { .. })
+        ));
     }
 }
