@@ -210,6 +210,10 @@ pub struct RobotProcess {
     /// The real-time threads by name, whose heartbeats record their ticks.
     real_time: Vec<(String, crate::thread::Heartbeat)>,
     pub async_handle: AsyncHandle,
+    /// Works out what the robot drives by for what it carries, from its hardware
+    /// as the runtime starts with it, for a fleet link to feed and hand on as
+    /// [`ControlCommand::SetDriveLimits`](crate::ControlCommand). See ADR-099.
+    pub drive: probe_robot::payload_limits::DriveComposer,
 }
 
 impl RobotProcess {
@@ -236,6 +240,7 @@ impl RobotProcess {
         perception: Box<dyn PerceptionPort>,
     ) -> Self {
         let shutdown = ShutdownSignal::new();
+        let drive = probe_robot::payload_limits::DriveComposer::new(config.robot.hardware_limits());
 
         // 0. Device manager (shares shutdown signal; devices added post-spawn)
         let device_manager = DeviceManager::with_shutdown(shutdown.clone());
@@ -325,6 +330,7 @@ impl RobotProcess {
             imu_feed: Some(imu_feed),
             field_speed_guard,
             async_handle,
+            drive,
         }
     }
 

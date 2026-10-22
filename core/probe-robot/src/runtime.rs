@@ -61,7 +61,40 @@ pub struct RobotRuntimeConfig {
     pub leg_tuning: LegTuning,
 }
 
+/// What a robot can do at all, as the motion kernel's hardware axes: its top speed
+/// `max_linear` (m/s), its drive profile's rates and jerk, and the lateral
+/// acceleration its leg tuning drives curves at. Lateral jerk it leaves to a
+/// payload.
+#[must_use]
+pub fn hardware_limits(
+    max_linear: f64,
+    profile: &crate::types::DriveProfile,
+    tuning: &LegTuning,
+) -> Axes<Option<f64>> {
+    let positive = |value: f64| (value.is_finite() && value > 0.0).then_some(value);
+    Axes::from_fn(|axis| match axis {
+        Axis::Speed => positive(max_linear),
+        Axis::Accel => positive(profile.linear_accel),
+        Axis::Decel => positive(profile.linear_decel),
+        Axis::AngularAccel => positive(profile.angular_accel),
+        Axis::LateralAccel => tuning.curve_lateral_accel.and_then(positive),
+        Axis::Jerk => positive(profile.linear_jerk),
+        Axis::LateralJerk => None,
+    })
+}
+
 impl RobotRuntimeConfig {
+    /// What a robot of this config can do at all, as its runtime reports it before
+    /// anything changes its drive profile. See [`hardware_limits`].
+    #[must_use]
+    pub fn hardware_limits(&self) -> Axes<Option<f64>> {
+        hardware_limits(
+            self.max_linear,
+            &crate::types::DriveProfile::for_method(DriveMethod::Straight),
+            &self.leg_tuning,
+        )
+    }
+
     #[must_use]
     pub fn new(robot_id: Uuid, capabilities: Capabilities) -> Self {
         Self {
@@ -666,26 +699,15 @@ impl RobotRuntime {
         self.payload.applied()
     }
 
-    /// What this robot can do at all, as the motion kernel's hardware axes: its top
-    /// speed, its drive profile's rates and jerk, and the lateral acceleration it
-    /// drives its curves at. Lateral jerk it leaves to a payload.
+    /// What this robot can do at all, as the motion kernel's hardware axes. See
+    /// [`hardware_limits`].
     #[must_use]
     pub fn hardware_limits(&self) -> Axes<Option<f64>> {
-        let profile = self.shaper.profile();
-        let positive = |value: f64| (value.is_finite() && value > 0.0).then_some(value);
-        Axes::from_fn(|axis| match axis {
-            Axis::Speed => positive(self.motor.max_linear),
-            Axis::Accel => positive(profile.linear_accel),
-            Axis::Decel => positive(profile.linear_decel),
-            Axis::AngularAccel => positive(profile.angular_accel),
-            Axis::LateralAccel => self
-                .path_follower
-                .leg_tuning()
-                .curve_lateral_accel
-                .and_then(positive),
-            Axis::Jerk => positive(profile.linear_jerk),
-            Axis::LateralJerk => None,
-        })
+        hardware_limits(
+            self.motor.max_linear,
+            self.shaper.profile(),
+            self.path_follower.leg_tuning(),
+        )
     }
 
     /// Whether the robot stands: nothing commanded and its wheels still.

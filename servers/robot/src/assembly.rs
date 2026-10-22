@@ -98,6 +98,7 @@ impl AssembledRobot {
             port: fleet.port,
             dock_marker: fleet.dock_marker,
             counters: fleet.counters,
+            drive: std::sync::Mutex::new(process.drive.clone()),
         };
         tracing::info!(
             "fleet link: robot {} via {:?}{}",
