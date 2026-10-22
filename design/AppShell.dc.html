@@ -839,6 +839,9 @@
           <sc-if value="{{ isPayload }}" hint-placeholder-val="{{ false }}">
             <dc-import name="PayloadMasterDetail" dark="{{ dark }}" preselect="{{ true }}" hint-size="100%,640px" style="width:100%; height:100%;"></dc-import>
           </sc-if>
+          <sc-if value="{{ isPayloadTag }}" hint-placeholder-val="{{ false }}">
+            <dc-import name="PayloadTagMasterDetail" dark="{{ dark }}" hint-size="100%,640px" style="width:100%; height:100%;"></dc-import>
+          </sc-if>
           <sc-if value="{{ isWorksheet }}" hint-placeholder-val="{{ false }}">
             <dc-import name="WorkInstructionMasterDetail" dark="{{ dark }}" preselect="{{ true }}" hint-size="100%,680px" style="width:100%; height:100%;"></dc-import>
           </sc-if>
@@ -1457,6 +1460,7 @@ class Component extends DCLogic {
         { key: "equip", label: "설비", icon: "wrench", view: "equip" },
         { key: "protocol", label: "규약", icon: "protocol", view: "protocol" },
         { key: "payload", label: "운반물", icon: "package", view: "payload" },
+        { key: "payloadtag", label: "운반물 태그", icon: "label", view: "payloadtag" },
         { key: "worksheet", label: "작업지시서", icon: "assignment", view: "worksheet" },
         { key: "tasktemplate", label: "작업양식", icon: "bookmarks", view: "tasktemplate" },
         { key: "sw", label: "소프트웨어", icon: "layers", view: "sw" },
@@ -1651,7 +1655,7 @@ class Component extends DCLogic {
       "운영": "Operations", "솔루션": "Solutions", "시뮬레이션": "Simulation", "기준정보": "Master data", "시스템": "System", "설정": "Settings", "관제 짝": "Fleet pairs",
       "관제": "Control", "규칙": "Rules", "분석": "Analytics", "관리": "Manage", "비교": "Compare", "배포": "Deploy",
       "주문": "Orders", "로봇": "Robots", "환경": "Environment", "규약": "Protocols",
-      "조직": "Organization", "사용자": "Users", "배경": "Backgrounds", "로봇": "Robots", "설비": "Equipment", "운반물": "Payloads",
+      "조직": "Organization", "사용자": "Users", "배경": "Backgrounds", "로봇": "Robots", "설비": "Equipment", "운반물": "Payloads", "운반물 태그": "Payload tags",
       "작업지시서": "Work instructions", "작업양식": "Job templates", "소프트웨어": "Software",
       "1층 피킹": "1F Picking", "2층 반송": "2F Transfer", "3층 입고": "3F Inbound", "4층 출고": "4F Outbound",
       "B1 자동창고": "B1 ASRS", "야드 셔틀": "Yard Shuttle", "2공장 라인 A": "Plant 2 Line A",
@@ -1833,6 +1837,7 @@ class Component extends DCLogic {
       case "history": return svg([p("M3 3v5h5", "a"), p("M3.05 13A9 9 0 1 0 6 5.3L3 8", "b"), p("M12 7v5l4 2", "c")]);
       case "map": return svg([p("M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z", "a"), p("M15 5.764v15", "b"), p("M9 3.236v15", "c")]);
       case "assignment": return svg([rc(5, 3, 14, 18, 2, "a"), p("M9 3h6a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "b"), p("M9 12h6", "c"), p("M9 16h6", "d"), p("M9 8h2", "e")]);
+      case "label": return svg([p("M3 7a2 2 0 0 1 2-2h11l5 7-5 7H5a2 2 0 0 1-2-2z", "a")]);
       case "bookmarks": return svg([p("M17 21l-5-4-5 4V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2z", "a"), p("M7 3H5a2 2 0 0 0-2 2v14l4-3", "b")]);
       case "bell": return svg([p("M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "a"), p("M10.3 21a1.94 1.94 0 0 0 3.4 0", "b")]);
       case "org": return svg([p("M3 21h18", "a"), p("M5 21V7l8-4v18", "b"), p("M19 21V11l-6-4", "c"), p("M9 9v.01M9 12v.01M9 15v.01M9 18v.01", "d")]);
@@ -3153,6 +3158,7 @@ class Component extends DCLogic {
       isEquip: s.view === "equip",
       isProtocol: s.view === "protocol",
       isPayload: s.view === "payload",
+      isPayloadTag: s.view === "payloadtag",
       isWorksheet: s.view === "worksheet",
       isTaskTemplate: s.view === "tasktemplate",
       isSw: s.view === "sw",

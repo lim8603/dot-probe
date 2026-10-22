@@ -25,6 +25,7 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | 기준정보 | 설비 | `wrench` | `BuildOutlined` |
 | 기준정보 | 규약 | `protocol` | `FactCheckOutlined` |
 | 기준정보 | 운반물 | `package` | `Inventory2Outlined` |
+| 기준정보 | 운반물 태그 | `label` | `LabelOutlined` |
 | 기준정보 | 작업지시서 | `assignment` | `AssignmentOutlined` |
 | 기준정보 | 작업양식 | `bookmarks` | `BookmarksOutlined` |
 | 기준정보 | 소프트웨어 | `layers` | `LayersOutlined` |
@@ -590,3 +591,14 @@ MUI 에 대응이 없고, 시안이 인라인 SVG 로 직접 그린다. 구현�
 | 단계 「알 수 없음」 | §4 `help` |
 | 단계 「대기」 | 아이콘 없음 — 빈 동그라미(도형) |
 | 모두 합격 접기 · 펴기 | `chevron-right` · `chevron-down` |
+
+## 29. 짐에 따른 주행 한계 · 운반물 태그 (2026-10-22 요청 41)
+
+**새 이름 하나 — `label`(`LabelOutlined`).** `tag`(`LocalOfferOutlined`)는 §10 릴리즈(버전 태그)의 것이라 뜻이 둘이 된다 — 운반물 태그는 끝이 뾰족한 빈 꼬리표로 가른다.
+
+| 자리 | 이름 |
+| --- | --- |
+| 사이드바 「운반물 태그」 · 목록 빈 상태 · 미선택 | `label` |
+| 태그 목록 행 삭제 · 대역 행 삭제 · 덮어쓰기 행 삭제 | §2 `trash` |
+| 덮어쓰기 행 편집 | §2 편집(연필) 재사용 |
+| 「주행 한계」 · 「주행 · 차체」 탭 · 축별 한계 출처 · 태그 고르기 | 아이콘 없음 — 글자(출처는 글자 칩) |

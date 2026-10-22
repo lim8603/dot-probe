@@ -136,6 +136,12 @@
         </sc-for>
       </div>
 
+      <div style="{{ D.tabBar }}">
+        <button style="{{ D.tabInstStyle }}" onClick="{{ D.toInst }}">개체 <span style="{{ D.tabCount }}">{{ selInstCount }}</span></button>
+        <button style="{{ D.tabDriveStyle }}" onClick="{{ D.toDrive }}">주행 한계</button>
+      </div>
+
+      <sc-if value="{{ D.tabInst }}" hint-placeholder-val="{{ true }}">
       <sc-if value="{{ trackingOff }}" hint-placeholder-val="{{ false }}">
         <div style="{{ noTrackBox }}">타입만으로 운영하는 운반물이다 — 개체를 등록하지 않는다</div>
       </sc-if>
@@ -189,6 +195,129 @@
           <button style="{{ pagerBtnInstNext }}" onClick="{{ nextInstPage }}">›</button>
         </div>
       </div>
+      </sc-if>
+      </sc-if>
+
+      <!-- 주행 한계(요청 41) — 값은 대부분 비어 있다 · 읽기에서는 선 값만 칸으로, 빈 축은 한 줄로 -->
+      <sc-if value="{{ D.tabDrive }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ D.body }}">
+          <div style="{{ D.secTop }}">
+            <div style="min-width:0;">
+              <div style="{{ D.key }}">무게 중심 높이</div>
+              <sc-if value="{{ notEditing }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ D.cogStyle }}">{{ D.cogText }}</div>
+              </sc-if>
+              <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+                <div style="display:flex; align-items:stretch; width:150px;">
+                  <input style="{{ numInput }}" value="{{ D.cog }}" placeholder="높이의 절반" onChange="{{ D.onCog }}"></input>
+                  <span style="{{ unitTag }}">mm</span>
+                </div>
+              </sc-if>
+            </div>
+            <div style="min-width:0;">
+              <div style="{{ D.key }}">태그</div>
+              <div style="{{ D.chipRow }}">
+                <sc-for list="{{ D.tagChips }}" as="c" hint-placeholder-count="2">
+                  <button style="{{ c._style }}" onClick="{{ c._onClick }}">{{ c.mark }}{{ c.name }}</button>
+                </sc-for>
+                <sc-if value="{{ D.noTags }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ D.none }}">없음</span>
+                </sc-if>
+              </div>
+            </div>
+          </div>
+
+          <div style="{{ D.sec }}">
+            <div style="{{ D.secHead }}">고정 숫자</div>
+            <sc-if value="{{ D.hasAxes }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ D.axisGrid }}">
+                <sc-for list="{{ D.axes }}" as="a" hint-placeholder-count="7">
+                  <div style="min-width:0;">
+                    <div style="{{ D.key }}">{{ a.label }}</div>
+                    <sc-if value="{{ notEditing }}" hint-placeholder-val="{{ true }}">
+                      <div style="{{ D.val }}">{{ a.value }} <span style="{{ D.unitInline }}">{{ a.unit }}</span></div>
+                    </sc-if>
+                    <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+                      <div style="display:flex; align-items:stretch;">
+                        <input style="{{ numInput }}" value="{{ a.value }}" onChange="{{ a._onChange }}"></input>
+                        <span style="{{ unitTag }}">{{ a.unit }}</span>
+                      </div>
+                    </sc-if>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ D.hasBlank }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ D.none }}">{{ D.blankText }}</div>
+            </sc-if>
+          </div>
+
+          <div style="{{ D.sec }}">
+            <div style="{{ D.secHeadRow }}">
+              <span style="{{ D.secHead }}">떨림 대역</span>
+              <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+                <button style="{{ D.smallBtn }}" onClick="{{ D.addBand }}">+ 대역</button>
+              </sc-if>
+            </div>
+            <sc-if value="{{ D.hasBands }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ D.bandTable }}">
+                <div style="{{ D.bandHead }}">
+                  <div style="{{ headCellRight }}">아래(m/s)</div>
+                  <div style="{{ headCellRight }}">위(m/s)</div>
+                  <div style="{{ headCellRight }}">지날 때 최소 가속(m/s²)</div>
+                  <div style="{{ headCellRight }}">액션</div>
+                </div>
+                <sc-for list="{{ D.bands }}" as="b" hint-placeholder-count="1">
+                  <div style="{{ D.bandRow }}">
+                    <sc-if value="{{ notEditing }}" hint-placeholder-val="{{ true }}">
+                      <div style="{{ D.numCell }}">{{ b.lo }}</div>
+                      <div style="{{ D.numCell }}">{{ b.hi }}</div>
+                      <div style="{{ D.numCell }}">{{ b.acc }}</div>
+                      <div></div>
+                    </sc-if>
+                    <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+                      <input style="{{ D.cellInput }}" value="{{ b.lo }}" onChange="{{ b._lo }}"></input>
+                      <input style="{{ D.cellInput }}" value="{{ b.hi }}" onChange="{{ b._hi }}"></input>
+                      <input style="{{ D.cellInput }}" value="{{ b.acc }}" onChange="{{ b._acc }}"></input>
+                      <button style="{{ D.delBtn }}" title="이 대역을 지웁니다" onClick="{{ b._del }}">{{ trashIconEl }}</button>
+                    </sc-if>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ D.noBands }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ D.none }}">없음</div>
+            </sc-if>
+          </div>
+
+          <div style="{{ D.secLast }}">
+            <div style="{{ D.secHeadRow }}">
+              <span style="{{ D.secHead }}">축별 한계</span>
+              <div style="{{ D.pickWrap }}">
+                <select style="{{ attrSelect }}" value="{{ D.pick }}" onChange="{{ D.onPick }}">
+                  <sc-for list="{{ D.pickOptions }}" as="o" hint-placeholder-count="3">
+                    <option value="{{ o.value }}">{{ o.label }}</option>
+                  </sc-for>
+                </select>
+                <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+              </div>
+            </div>
+            <div style="{{ D.limTable }}">
+              <div style="{{ D.limHead }}">
+                <div style="{{ headCell }}">축</div>
+                <div style="{{ headCellRight }}">한계</div>
+                <div style="{{ headCell }}">출처</div>
+              </div>
+              <sc-for list="{{ D.limits }}" as="l" hint-placeholder-count="7">
+                <div style="{{ D.limRow }}">
+                  <div style="{{ D.limAxis }}">{{ l.label }}</div>
+                  <div style="{{ l._valStyle }}">{{ l.value }} <span style="{{ D.unitInline }}">{{ l.unit }}</span></div>
+                  <div><span style="{{ l._srcStyle }}">{{ l.source }}</span></div>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </div>
       </sc-if>
     </sc-if>
   </div>
@@ -378,7 +507,7 @@
 
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1240,&quot;height&quot;:720},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;표시&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1240,&quot;height&quot;:720},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;driveTab&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;표시&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -394,6 +523,117 @@ class Component extends DCLogic {
       newStartNo: "1", newQty: "1",
       newHandling: "", newLabelRule: "", newTracking: true,
       trackOverride: {},
+      tab: props.driveTab ? "drive" : "inst",
+      drive: {
+        p2: { cog: "", tags: ["고적재 랙"], fixed: { vmax: "1.2" }, bands: [{ lo: "0.6", hi: "0.8", acc: "0.5" }] },
+        p3: { cog: "180", tags: ["개방 용기"], fixed: {}, bands: [] },
+      },
+      driveDraft: null, limitModel: "AGV-Flat 200",
+    };
+  }
+
+  AXES = [["vmax", "최고 속도", "m/s"], ["acc", "가속", "m/s²"], ["dec", "정상 감속", "m/s²"], ["racc", "회전 가속", "rad/s²"], ["lat", "횡가속", "m/s²"], ["jerk", "진행 저크", "m/s³"], ["ljerk", "옆 저크", "m/s³"]];
+  // 검수용 표본 — 태그 프리셋은 「운반물 태그」 화면 것 · 로봇 프로파일은 로봇 모델 카드 것
+  TAGS = { "개방 용기": { vmax: "0.8", acc: "0.3", dec: "0.4", lat: "0.25", jerk: "0.6" }, "유리 지그": { vmax: "1.0", acc: "0.4", jerk: "0.5", ljerk: "0.5" }, "고적재 랙": { lat: "0.3", racc: "0.6" } };
+  ROBOTS = {
+    "AGV-Flat 200": { vmax: "1.5", acc: "0.8", dec: "1.0", racc: "1.2", lat: "0.6", jerk: "1.5", ljerk: "1.2" },
+    "AMR-Lift 300": { vmax: "1.6", acc: "0.7", dec: "0.9", racc: "1.0", lat: "0.5", jerk: "1.2", ljerk: "1.0" },
+    "FORK-Heavy 800": { vmax: "1.2", acc: "0.5", dec: "0.7", racc: "0.6", lat: "0.4", jerk: "0.8", ljerk: "0.6" },
+  };
+
+  // 커널(wasm `driveLimits`)이 내는 { value, source } 의 자리표시 — 화면은 계산하지 않고 결과만 나른다
+  kernelStub(profile, dv, weightKg) {
+    return this.AXES.map(([k, label, unit]) => {
+      const c = [{ v: parseFloat(profile[k]), src: "현장 튜닝" }];
+      if (dv.fixed[k]) c.push({ v: parseFloat(dv.fixed[k]), src: "고정" });
+      else dv.tags.forEach(n => { const p = this.TAGS[n] || {}; if (p[k]) c.push({ v: parseFloat(p[k]), src: "태그 · " + n }); });
+      if ((k === "acc" || k === "dec") && weightKg >= 100) c.push({ v: parseFloat(profile[k]) * 0.6, src: "총중량" });
+      const m = c.reduce((a, b) => b.v < a.v ? b : a);
+      return { label, unit, value: String(Math.round(m.v * 100) / 100), source: m.src };
+    });
+  }
+
+  driveVals(t, s, sel, dark) {
+    const num = (v) => String(v || "").replace(/[^0-9.]/g, "");
+    const empty = { cog: "", tags: [], fixed: {}, bands: [] };
+    const saved = sel ? (s.drive[sel.id] || empty) : empty;
+    const cur = s.editing && s.driveDraft ? s.driveDraft : saved;
+    const setDraft = (fn) => this.setState(p => {
+      const base = p.driveDraft || (sel ? (p.drive[sel.id] || empty) : empty);
+      return { driveDraft: fn(JSON.parse(JSON.stringify(base))) };
+    });
+    const tab = (on) => "display:inline-flex; align-items:center; gap:6px; height:40px; padding:0 4px; margin-bottom:-1px; background:transparent; border:none; border-bottom:2px solid " + (on ? t.primary : "transparent") + "; color:" + (on ? t.primary : t.textMute) + "; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer;";
+    const key = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:6px;";
+    const val = "font-size:14px; font-weight:600; color:" + t.text + "; font-variant-numeric:tabular-nums;";
+    const none = "font-size:12.5px; font-weight:600; color:" + t.textFaint + ";";
+    const sec = "display:flex; flex-direction:column; gap:10px; padding:16px 20px; border-bottom:1px solid " + t.borderSoft + ";";
+    const isDrive = s.tab === "drive";
+    const tagNames = Object.keys(this.TAGS);
+    const tagChips = (s.editing ? tagNames : cur.tags).map(n => {
+      const on = cur.tags.indexOf(n) >= 0;
+      return {
+        name: n, mark: s.editing && on ? "✓ " : "",
+        _style: "display:inline-flex; align-items:center; height:26px; padding:0 10px; border-radius:13px; font:inherit; font-size:12.5px; font-weight:600; white-space:nowrap; cursor:" + (s.editing ? "pointer" : "default") + "; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.rowSel : t.paper) + "; color:" + (on ? t.primary : t.textMute) + ";",
+        _onClick: () => { if (s.editing) setDraft(d => { d.tags = on ? d.tags.filter(x => x !== n) : d.tags.concat([n]); return d; }); },
+      };
+    });
+    const axes = this.AXES.filter(([k]) => s.editing || cur.fixed[k]).map(([k, label, unit]) => ({
+      label, unit, value: cur.fixed[k] || "",
+      _onChange: (e) => { const v = num(e.target.value); setDraft(d => { if (v) d.fixed[k] = v; else delete d.fixed[k]; return d; }); },
+    }));
+    const blank = this.AXES.filter(([k]) => !cur.fixed[k]).map(a => a[1]);
+    const bands = cur.bands.map((b, i) => ({
+      lo: b.lo, hi: b.hi, acc: b.acc,
+      _lo: (e) => setDraft(d => { d.bands[i].lo = num(e.target.value); return d; }),
+      _hi: (e) => setDraft(d => { d.bands[i].hi = num(e.target.value); return d; }),
+      _acc: (e) => setDraft(d => { d.bands[i].acc = num(e.target.value); return d; }),
+      _del: () => setDraft(d => { d.bands.splice(i, 1); return d; }),
+    }));
+    const w = sel ? parseFloat(String(((s.typeOverride || {})[sel.id] || {}).weight || sel.weight)) || 0 : 0;
+    const limits = this.kernelStub(this.ROBOTS[s.limitModel], cur, w).map(l => {
+      const fromLoad = l.source !== "현장 튜닝";
+      return Object.assign(l, {
+        _valStyle: "font-size:13.5px; text-align:right; font-variant-numeric:tabular-nums; font-weight:" + (fromLoad ? 700 : 500) + "; color:" + t.text + ";",
+        _srcStyle: "display:inline-flex; align-items:center; height:22px; padding:0 8px; border-radius:4px; font-size:12px; font-weight:600; white-space:nowrap; border:1px solid " + (fromLoad ? t.primary : t.border) + "; color:" + (fromLoad ? t.primary : t.textMute) + "; background:" + (fromLoad ? t.rowSel : "transparent") + ";",
+      });
+    });
+    return {
+      tabBar: "display:flex; align-items:center; gap:20px; padding:0 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      tabInstStyle: tab(!isDrive), tabDriveStyle: tab(isDrive),
+      tabCount: "display:inline-flex; align-items:center; height:18px; padding:0 6px; border-radius:9px; font-size:11px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      toInst: () => this.setState({ tab: "inst" }), toDrive: () => this.setState({ tab: "drive" }),
+      tabInst: !isDrive, tabDrive: isDrive,
+      body: "flex:1; min-height:0; overflow-y:auto;",
+      secTop: "display:grid; grid-template-columns:minmax(0,180px) minmax(0,1fr); gap:20px; padding:16px 20px; border-bottom:1px solid " + t.borderSoft + ";",
+      sec: sec, secLast: sec + " border-bottom:none;",
+      secHead: "font-size:13px; font-weight:700; color:" + t.text + ";",
+      secHeadRow: "display:flex; align-items:center; justify-content:space-between; gap:12px;",
+      key: key, val: val, none: none,
+      unitInline: "font-size:11.5px; font-weight:600; color:" + t.textMute + ";",
+      cog: cur.cog, cogText: cur.cog ? cur.cog + " mm" : "비움 · 높이의 절반", cogStyle: cur.cog ? val : none,
+      onCog: (e) => { const v = num(e.target.value); setDraft(d => { d.cog = v; return d; }); },
+      chipRow: "display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-height:26px;",
+      tagChips: tagChips, noTags: !s.editing && cur.tags.length === 0,
+      axisGrid: "display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:14px 20px;",
+      axes: axes, hasAxes: axes.length > 0,
+      hasBlank: !s.editing, blankText: blank.length === 7 ? "없음" : (blank.length ? "비움 · " + blank.join(" · ") : ""),
+      bands: bands, hasBands: bands.length > 0, noBands: bands.length === 0 && !s.editing,
+      addBand: () => setDraft(d => { d.bands.push({ lo: "", hi: "", acc: "" }); return d; }),
+      smallBtn: "white-space:nowrap; border-radius:4px; font:inherit; font-size:12px; font-weight:600; padding:4px 10px; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + t.border + "; cursor:pointer;",
+      bandTable: "border:1px solid " + t.border + "; border-radius:6px; overflow:hidden; max-width:560px;",
+      bandHead: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)) 40px; gap:12px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      bandRow: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)) 40px; gap:12px; align-items:center; padding:7px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+      numCell: "font-size:13px; text-align:right; color:" + t.text + "; font-variant-numeric:tabular-nums;",
+      cellInput: "width:100%; box-sizing:border-box; height:30px; padding:0 8px; border:1px solid " + t.border + "; border-radius:4px; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; text-align:right; font-variant-numeric:tabular-nums;",
+      delBtn: "justify-self:end; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid rgba(211,47,47,.45); background:transparent; color:" + t.errInk + "; cursor:pointer;",
+      pickWrap: "position:relative; width:220px; flex:none;",
+      pick: s.limitModel, onPick: (e) => this.setState({ limitModel: e.target.value }),
+      pickOptions: Object.keys(this.ROBOTS).map(n => ({ value: n, label: n })),
+      limTable: "border:1px solid " + t.border + "; border-radius:6px; overflow:hidden; max-width:560px;",
+      limHead: "display:grid; grid-template-columns:minmax(0,1fr) 110px minmax(0,1.2fr); gap:12px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      limRow: "display:grid; grid-template-columns:minmax(0,1fr) 110px minmax(0,1.2fr); gap:12px; align-items:center; padding:6px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+      limAxis: "font-size:13px; font-weight:600; color:" + t.text + ";",
+      limits: limits,
     };
   }
 
@@ -601,7 +841,9 @@ class Component extends DCLogic {
 
     const arrow = (active) => "font-size:10px; color:" + (active ? t.primary : "transparent") + ";";
 
+    const D = this.driveVals(t, s, sel, dark);
     return {
+      D: D,
       cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:560px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
       pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
       hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
@@ -781,12 +1023,13 @@ class Component extends DCLogic {
       openInstDialog: () => this.setState({ instDialog: true, newSerial: s.newSerial || "PLD-" }),
       // 「편집」 = 인라인 편집 상태(#195 A 6.1 · 조직 · 로봇 모델과 같은 꼴)
       editing: !!s.editing, notEditing: !s.editing,
-      startEdit: () => this.setState({ editing: true, typeEdits: {} }),
-      cancelEdit: () => this.setState({ editing: false, typeEdits: {} }),
+      startEdit: () => this.setState({ editing: true, typeEdits: {}, driveDraft: null }),
+      cancelEdit: () => this.setState({ editing: false, typeEdits: {}, driveDraft: null }),
       saveEdit: () => this.setState(p => {
         const id = sel ? sel.id : "";
         const next = Object.assign({}, (p.typeOverride || {})[id], p.typeEdits);
-        return { editing: false, typeEdits: {}, typeOverride: Object.assign({}, p.typeOverride, { [id]: next }) };
+        const drive = p.driveDraft ? Object.assign({}, p.drive, { [id]: p.driveDraft }) : p.drive;
+        return { editing: false, typeEdits: {}, driveDraft: null, drive: drive, typeOverride: Object.assign({}, p.typeOverride, { [id]: next }) };
       }),
       swapOpen: !!s.swapOpen,
       closeSwap: () => this.setState({ swapOpen: false, swapPick: null }),
