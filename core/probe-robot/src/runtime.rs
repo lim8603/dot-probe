@@ -2602,13 +2602,13 @@ mod tests {
     /// A robot that slides round a bend with one heading turns its velocity with
     /// no turn of its own, by `v²·k`, which its drive's acceleration bounds: it
     /// drives the bend no faster than that allows, whatever lateral acceleration
-    /// the model drives its curves at, and keeps to the join offset of the path.
-    /// Out of a bend as tight as 0.5 m it runs a fraction over it, closing on the
-    /// line after the join no faster than its pull does.
+    /// the model drives its curves at, and keeps to the join offset of the path:
+    /// out of a bend as tight as 0.5 m too, where it takes the line after a little
+    /// before the join and slides on along the rest of the bend.
     #[test]
     fn a_robot_sliding_round_a_bend_keeps_to_what_its_drive_can_turn_its_velocity_by() {
         let offset = crate::path_follower::LegTuning::default().join_offset_m;
-        for radius in [1.0_f64, 2.0, 3.0] {
+        for radius in [0.5_f64, 1.0, 2.0, 3.0] {
             for lateral in [0.5_f64, 2.0] {
                 for decel in [0.5_f64, 1.2, 3.0] {
                     let case = format!("radius {radius}, lateral {lateral}, slowing {decel}");
@@ -2908,7 +2908,7 @@ mod tests {
         ));
 
         let mut runs = Vec::new();
-        for radius in [1.0, 2.0, 3.0] {
+        for radius in [0.5, 1.0, 2.0, 3.0] {
             for lateral in [0.5, 2.0] {
                 for decel in [0.5, 1.2, 3.0] {
                     let (worst, _, end) = round_a_bend_through(
@@ -3017,7 +3017,7 @@ mod tests {
                 "",
             ),
             (
-                "bend from speed, mecanum sliding (18): off the path",
+                "bend from speed, mecanum sliding (24): off the path",
                 "<= 10 mm",
             ),
             ("slow leg 0.2 after a line: speed on it", "<= 0.2 m/s"),

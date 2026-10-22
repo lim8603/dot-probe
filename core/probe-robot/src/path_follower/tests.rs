@@ -1180,6 +1180,46 @@ fn a_mecanum_robot_keeps_one_heading_round_a_bend() {
     assert!(trace.iter().any(|(_, _, c)| c.lateral > 0.5), "slides");
 }
 
+/// An omnidirectional robot that took the line after a bend a little before the
+/// join, still on the bend, slides on along the bend: the way it is sent is the
+/// bend's tangent there, with no pull toward the line drawn back, which runs
+/// inside the bend.
+#[test]
+fn a_mecanum_robot_short_of_the_line_after_a_bend_slides_on_along_the_bend() {
+    let mut p = curving(KinematicsModel::Mecanum);
+    let fixed = Leg {
+        attitude: Attitude::Fixed { heading: 0.0 },
+        turn_at_start: false,
+        ..Leg::FREE
+    };
+    p.set_waypoints(vec![
+        bend(0.0, 0.0, 0.0, fixed),
+        Waypoint::new(2.0, 5.0).with_leg(fixed),
+    ]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    // 0.1 m short of the join, on the bend round (0, 2) of radius 2.
+    let angle = -0.05_f64;
+    let (x, y) = (2.0 * angle.cos(), 2.0f64.mul_add(angle.sin(), 2.0));
+    p.advance_if_arrived(x, y, 0.0);
+    assert_eq!(p.leg_index(), 1, "the line after is taken");
+    let c = p.compute_velocity(x, y, 0.0);
+    assert!(c.ground_speed() > 0.1, "{c:?}");
+    let sent = c.lateral.atan2(c.linear);
+    let along = angle + std::f64::consts::FRAC_PI_2;
+    assert!(
+        (sent - along).abs() < 0.01,
+        "sent at {sent} against the bend's {along}"
+    );
+    // The line drawn back lies outside the bend here, `2 − x` away: the robot is
+    // not pulled out toward it. The bend is followed as sampled, to a millimetre.
+    let outward = c.linear.mul_add(angle.cos(), c.lateral * angle.sin());
+    let toward_line = LegTuning::default().line_gain * (2.0 - x);
+    assert!(
+        outward < 0.5 * toward_line,
+        "pulled out at {outward} against {toward_line} toward the line"
+    );
+}
+
 /// A bend ahead is slowed into like a slower leg: from where the leg before gives
 /// way, at the robot's rate of slowing down.
 #[test]
