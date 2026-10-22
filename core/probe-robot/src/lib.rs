@@ -29,6 +29,7 @@ pub mod motor;
 pub mod odometry;
 pub mod path_follower;
 pub mod pause;
+pub mod payload_limits;
 pub mod power_envelope;
 pub mod runtime;
 pub mod safety;

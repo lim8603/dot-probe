@@ -79,8 +79,9 @@ impl VelocityShaper {
     }
 
     /// How fast the shaped velocity slows down under `envelope`, m/s²: the
-    /// profile's rate, capped by the regenerative braking the envelope allows. `0.0`
-    /// when the envelope allows none, or names no valid cap.
+    /// profile's rate, capped by the regenerative braking and the normal
+    /// deceleration the envelope allows. `0.0` when the envelope allows none, or
+    /// names no valid cap.
     ///
     /// A profile with jerk reaches this rate only after a ramp: a caller predicting a
     /// braking distance from it counts [`Self::slowing_jerk`] too.
@@ -89,6 +90,7 @@ impl VelocityShaper {
         self.profile
             .linear_decel
             .min(sanitize_accel_cap(envelope.max_regen_accel))
+            .min(sanitize_accel_cap(envelope.max_decel))
     }
 
     /// How fast the shaped speed is rising, m/s², along the way it travels; `0.0`
@@ -99,14 +101,22 @@ impl VelocityShaper {
         (self.accel_linear * self.current_linear.signum()).max(0.0)
     }
 
-    /// How fast the shaped deceleration builds up and dies away, m/s³: the profile's
-    /// linear jerk, infinite for a trapezoidal profile.
+    /// How fast the shaped acceleration builds up and dies away under `envelope`,
+    /// m/s³: the profile's linear jerk, narrowed by the envelope's; infinite for a
+    /// trapezoidal profile the envelope leaves open.
     #[must_use]
-    pub fn slowing_jerk(&self) -> f64 {
-        if self.profile.linear_jerk > 0.0 {
+    pub fn slowing_jerk(&self, envelope: MotionEnvelope) -> f64 {
+        let profile = if self.profile.linear_jerk > 0.0 {
             self.profile.linear_jerk
         } else {
             f64::INFINITY
+        };
+        let cap = envelope.max_jerk;
+        if cap.is_nan() || cap <= 0.0 {
+            // No number to narrow by: the profile's own, as an open envelope leaves it.
+            profile
+        } else {
+            profile.min(cap)
         }
     }
 
@@ -138,6 +148,12 @@ impl VelocityShaper {
             .angular_accel
             .min(sanitize_accel_cap(envelope.max_angular_accel))
             .min(self.profile.angular_decel)
+    }
+
+    /// The drive profile the shaper ramps by.
+    #[must_use]
+    pub const fn profile(&self) -> &DriveProfile {
+        &self.profile
     }
 
     /// Override the profile (e.g. for custom tuning).
@@ -195,14 +211,17 @@ impl VelocityShaper {
     ///   mechanical brake (`brake_binding`), so a robot can always stop even
     ///   when the pack cannot accept regen current. Angular deceleration is
     ///   left on the profile (rotation regen is secondary).
+    /// - **Deceleration (normal)**: `envelope.max_decel` narrows it further, as
+    ///   a payload does, on the same terms as regen (ADR-099).
     /// - **Velocity**: `target` is scaled by `envelope.velocity_factor`
     ///   so the ramp converges onto the reduced target naturally. The
     ///   final `clamp_speed` ceiling also reuses the scaled factor as a
     ///   stale-accel guardrail.
-    ///
-    /// `jerk` limits are **never** capped by the envelope because jerk is
-    /// a mechanical motor/load property and has no meaningful
-    /// relationship to battery output.
+    /// - **Jerk**: `envelope.max_jerk` narrows the profile's linear jerk, and a
+    ///   finite one gives a trapezoidal profile an S-curve
+    ///   ([`slowing_jerk`](Self::slowing_jerk)). The battery sets none: jerk is
+    ///   the motors' and the load's, not the pack's. Angular jerk stays the
+    ///   profile's.
     ///
     /// **Fail-safe**: NaN or negative envelope fields are neutralised
     /// (`max_*_accel → 0`, `velocity_factor → 0`) so a misconfigured
@@ -277,14 +296,16 @@ impl VelocityShaper {
         );
         self.last_targets = [newer, target_eff];
 
+        let linear_jerk = self.slowing_jerk(envelope);
+
         // Linear axis
-        if self.profile.linear_jerk > 0.0 {
+        if linear_jerk.is_finite() {
             let (v, a) = ramp_with_jerk(
                 self.current_linear,
                 (target_eff.linear, rate_linear),
                 effective_linear_accel,
                 effective_linear_decel,
-                self.profile.linear_jerk,
+                linear_jerk,
                 self.accel_linear,
                 dt,
             );
@@ -303,13 +324,13 @@ impl VelocityShaper {
         // Lateral axis — reuses linear accel/decel/jerk parameters.
         // Mecanum strafing may warrant separate lateral params in the future;
         // for now, linear values are a reasonable approximation.
-        if self.profile.linear_jerk > 0.0 {
+        if linear_jerk.is_finite() {
             let (v, a) = ramp_with_jerk(
                 self.current_lateral,
                 (target_eff.lateral, rate_lateral),
                 effective_linear_accel,
                 effective_linear_decel,
-                self.profile.linear_jerk,
+                linear_jerk,
                 self.accel_lateral,
                 dt,
             );
@@ -506,17 +527,19 @@ fn ramp_with_jerk(
         max_accel
     };
 
-    // Bringing the acceleration to the target's rate gains `(a − rate)² / 2j` on
-    // it: once the gap is no more, the final approach eases onto that rate for a
-    // smooth landing; before, the full rate toward the target. The overshoot
-    // guard below catches any residual from the approximation.
-    let closing = cur_accel - effective_rate;
-    let v_cur_brake = closing * closing / (2.0 * max_jerk);
-    let desired_accel = if effective_error.abs() <= v_cur_brake + closing.abs() * dt {
-        effective_rate
-    } else {
-        effective_error.signum() * max_rate
-    };
+    // Easing from `a` onto the target's rate at the jerk gains `(a − rate)² / 2j`
+    // on it, so the most the acceleration may differ from that rate with `e` left
+    // to close is `√(2j·|e|)`: with `e` as this tick will leave it, less half a
+    // step for the tick it takes to act. It comes down smoothly as the gap closes
+    // and lands on the rate as the speed lands on the target; far off it is the
+    // full rate. The overshoot guard below catches any residual.
+    let step = max_jerk * dt;
+    let ahead = (cur_accel - effective_rate).mul_add(-dt, effective_error);
+    let closing = (step * step / 4.0 + 2.0 * max_jerk * ahead.abs()).sqrt() - step / 2.0;
+    let desired_accel = ahead
+        .signum()
+        .mul_add(closing, effective_rate)
+        .clamp(-max_rate, max_rate);
 
     // Jerk-limit the acceleration change.
     let jerk_step = max_jerk * dt;

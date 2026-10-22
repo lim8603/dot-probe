@@ -3264,6 +3264,7 @@ dependencies = [
  "probe-device",
  "probe-fleet-interface",
  "probe-math",
+ "probe-motion",
  "probe-world",
  "serde",
  "serde_json",
