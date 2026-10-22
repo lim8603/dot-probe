@@ -66,6 +66,8 @@ pub struct PathFollower {
     slow_down: Option<SlowDown>,
     /// How fast the deceleration builds up, m/s³; infinite when it comes at once.
     slow_jerk: f64,
+    /// How fast the robot is speeding up as this cycle begins, m/s², not negative.
+    slow_rising: f64,
     tuning: LegTuning,
     /// Where the current leg starts: the previous waypoint, or where the robot
     /// stood on the first cycle of the path. `None` until that cycle.
@@ -264,9 +266,21 @@ struct SlowDown {
     /// How fast the deceleration itself builds up and dies away, m/s³; infinite when
     /// it comes at once.
     jerk: f64,
+    /// How fast the robot is speeding up as it begins, m/s², not negative.
+    rising: f64,
 }
 
 impl SlowDown {
+    /// The rate the way ahead is slowed down over, m/s²: all of [`Self::decel`]
+    /// when the deceleration comes at once, [`SLOW_HEADROOM`] of it under a jerk.
+    fn planned(self) -> f64 {
+        if self.jerk.is_finite() {
+            SLOW_HEADROOM * self.decel
+        } else {
+            self.decel
+        }
+    }
+
     /// The fastest the robot may drive toward a point limited to `limit`, m/s,
     /// where `room` is the room it has to slow down in on the way there: the rate
     /// each stretch allows times its length, summed, m²/s² ([`Room`]). It holds `v`
@@ -283,6 +297,14 @@ impl SlowDown {
     /// is counted at `rate_here` as well: `v·T·r + (v + limit)·r² / 2j + (v² −
     /// limit²) / 2 ≤ room`. Uncounted, a robot with a gentle jerk reaches a bend or a
     /// stop well over its limit. See ADR-099.
+    ///
+    /// A robot speeding up at `c` under a jerk first lets that acceleration die
+    /// away, over `c / j` more, gaining up to `c·T + c² / 2j` on the way: it begins
+    /// to slow from that much faster, having driven at no more than that for the
+    /// period and the unwinding both. So the speed it slows from is found for the
+    /// longer delay, and the speed it may drive at now is that less the gain.
+    /// Uncounted, a robot still speeding up on the way to a stop reaches it several
+    /// tenths of a metre per second over the speed it was to stop from.
     fn within(self, limit: f64, room: f64, rate_here: f64) -> f64 {
         if room <= 0.0 {
             return limit;
@@ -290,14 +312,20 @@ impl SlowDown {
         if !self.decel.is_finite() || !room.is_finite() {
             return f64::INFINITY;
         }
-        let ramp = if self.jerk.is_finite() && self.jerk > 0.0 {
-            rate_here * rate_here / (2.0 * self.jerk)
+        let (ramp, unwind, gain) = if self.jerk.is_finite() && self.jerk > 0.0 {
+            let unwind = self.rising / self.jerk;
+            (
+                rate_here * rate_here / (2.0 * self.jerk),
+                unwind,
+                self.rising
+                    .mul_add(self.period_s, self.rising * unwind / 2.0),
+            )
         } else {
-            0.0
+            (0.0, 0.0, 0.0)
         };
-        let late = rate_here.mul_add(self.period_s, ramp);
+        let late = rate_here.mul_add(self.period_s + unwind, ramp);
         let reach = limit.mul_add(limit - 2.0 * ramp, 2.0 * room);
-        (late.mul_add(late, reach).max(0.0).sqrt() - late).max(limit)
+        (late.mul_add(late, reach).max(0.0).sqrt() - late - gain).max(limit)
     }
 }
 
@@ -503,6 +531,12 @@ const MIN_PACE_MPS: f64 = 0.01;
 /// The share of the robot's fastest turn rate a bend may take, leaving the rest
 /// to close on the track.
 pub const TURN_HEADROOM: f64 = 0.8;
+/// The share of the robot's deceleration a slowdown is planned at under a jerk,
+/// leaving the rest to catch up. A jerk-limited ramp joins a falling target a few
+/// periods late; slowed at the whole of it, a robot that fell behind could never
+/// close the gap, and would only lose more as it covers ground faster than the
+/// target assumes.
+const SLOW_HEADROOM: f64 = 0.9;
 
 impl PathFollower {
     #[must_use]
@@ -520,6 +554,7 @@ impl PathFollower {
             arrival_profile: None,
             slow_down: None,
             slow_jerk: f64::INFINITY,
+            slow_rising: 0.0,
             tuning: LegTuning::default(),
             origin: None,
             aligned: false,
@@ -592,6 +627,7 @@ impl PathFollower {
             decel: valid(decel),
             period_s: valid(period_s),
             jerk: self.slow_jerk,
+            rising: self.slow_rising,
         });
     }
 
@@ -602,6 +638,17 @@ impl PathFollower {
         self.slow_jerk = if jerk > 0.0 { jerk } else { f64::INFINITY };
         if let Some(slow_down) = &mut self.slow_down {
             slow_down.jerk = self.slow_jerk;
+        }
+    }
+
+    /// Sets how fast the robot is speeding up as this cycle begins, m/s²: under a
+    /// jerk it slows down only once that acceleration has died away, faster and
+    /// farther on by then. A value that is no number or not above zero reads as
+    /// `0.0`, a robot holding or losing speed.
+    pub fn set_slow_down_rising(&mut self, accel: f64) {
+        self.slow_rising = if accel > 0.0 { accel } else { 0.0 };
+        if let Some(slow_down) = &mut self.slow_down {
+            slow_down.rising = self.slow_rising;
         }
     }
 
@@ -1077,7 +1124,7 @@ impl PathFollower {
                 .map_or(f64::INFINITY, |stretch| bend(stretch, self.turns_round(wp)));
             return (own.min(now), stop);
         };
-        let decel = slow_down.decel;
+        let decel = slow_down.planned();
         let rate_here = wp
             .curve
             .as_ref()
@@ -1137,12 +1184,19 @@ impl PathFollower {
                 *top = top.min(within(limit, (way.room - back).max(0.0)));
             }
         };
-        // Comes down to a stop where the way read so far ends, as far as the robot
-        // can slow down at all: one that cannot keeps to the distance left alone.
-        let stop_at = |distance: f64, way: &Room| {
+        // Comes down to a stop `back` of room before the way read so far ends, where
+        // the leg there gives way and the robot is to stand already: past it the
+        // next leg asks for no speed, and at the path's end what speed is left is
+        // cut to nothing at once. As far as the robot can slow down at all: one that
+        // cannot keeps to the distance left alone. It still closes on that point at
+        // the settling speed, or a robot a hair short of it would stand there for
+        // good.
+        let settle = self.tuning.settle_mps;
+        let stop_at = |distance: f64, back: f64, way: &Room| {
             let mut down = distance;
             if decel > 0.0 {
-                hold(0.0, 0.0, &mut down, way);
+                hold(0.0, back, &mut down, way);
+                down = down.max(settle.min(distance));
             }
             down
         };
@@ -1200,7 +1254,7 @@ impl PathFollower {
         // read.
         let mut stopped = None;
         if stops_here {
-            stopped = Some(stop_at(stop, &way));
+            stopped = Some(stop_at(stop, tail(wp, gives_way), &way));
         } else {
             let (limit, half) = self.join_limit(current);
             hold(limit, tail(wp, half), &mut top, &way);
@@ -1237,7 +1291,7 @@ impl PathFollower {
                 return (top, stop);
             }
             if self.stops_after(index, end) {
-                stopped = Some(stop_at(along, &way));
+                stopped = Some(stop_at(along, tail(next, self.gives_way(next)), &way));
             } else {
                 let (limit, half) = self.join_limit(index);
                 hold(limit, tail(next, half), &mut top, &way);

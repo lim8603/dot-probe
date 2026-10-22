@@ -30,6 +30,9 @@ pub struct VelocityShaper {
     accel_lateral: f64,
     /// Current angular acceleration (rad/s²).
     accel_angular: f64,
+    /// The targets the last two calls shaped toward, the older first, envelope
+    /// applied: how fast the target itself moves is read from them.
+    last_targets: [VelocityCommand; 2],
 }
 
 impl VelocityShaper {
@@ -44,6 +47,7 @@ impl VelocityShaper {
             accel_linear: 0.0,
             accel_lateral: 0.0,
             accel_angular: 0.0,
+            last_targets: [VelocityCommand::ZERO; 2],
         }
     }
 
@@ -85,6 +89,14 @@ impl VelocityShaper {
         self.profile
             .linear_decel
             .min(sanitize_accel_cap(envelope.max_regen_accel))
+    }
+
+    /// How fast the shaped speed is rising, m/s², along the way it travels; `0.0`
+    /// while it holds or falls. Under a jerk the robot slows down only once this has
+    /// died away.
+    #[must_use]
+    pub fn speeding_up(&self) -> f64 {
+        (self.accel_linear * self.current_linear.signum()).max(0.0)
     }
 
     /// How fast the shaped deceleration builds up and dies away, m/s³: the profile's
@@ -246,12 +258,30 @@ impl VelocityShaper {
         // the right fail-safe: a NaN-tainted target is caught upstream
         // by SafetySpeedLimit before reaching here.
         let target_eff = target.scaled(vel_factor);
+        // How fast each axis's target moves, read over the last two calls and no
+        // faster than the axis can follow: a jerk-limited ramp lands on a target
+        // moving at that rate rather than on one standing still. A target set lower
+        // the faster the robot speeds up rises as the ramp eases off, and falls as
+        // it builds up again; read call to call, that swing would be taken for the
+        // target's own way and followed, tick by tick.
+        let moving =
+            |now: f64, older: f64, bound: f64| ((now - older) / (2.0 * dt)).clamp(-bound, bound);
+        let [older, newer] = self.last_targets;
+        let linear_bound = effective_linear_accel.max(effective_linear_decel);
+        let rate_linear = moving(target_eff.linear, older.linear, linear_bound);
+        let rate_lateral = moving(target_eff.lateral, older.lateral, linear_bound);
+        let rate_angular = moving(
+            target_eff.angular,
+            older.angular,
+            effective_angular_accel.max(self.profile.angular_decel),
+        );
+        self.last_targets = [newer, target_eff];
 
         // Linear axis
         if self.profile.linear_jerk > 0.0 {
             let (v, a) = ramp_with_jerk(
                 self.current_linear,
-                target_eff.linear,
+                (target_eff.linear, rate_linear),
                 effective_linear_accel,
                 effective_linear_decel,
                 self.profile.linear_jerk,
@@ -276,7 +306,7 @@ impl VelocityShaper {
         if self.profile.linear_jerk > 0.0 {
             let (v, a) = ramp_with_jerk(
                 self.current_lateral,
-                target_eff.lateral,
+                (target_eff.lateral, rate_lateral),
                 effective_linear_accel,
                 effective_linear_decel,
                 self.profile.linear_jerk,
@@ -299,7 +329,7 @@ impl VelocityShaper {
         if self.profile.angular_jerk > 0.0 {
             let (v, a) = ramp_with_jerk(
                 self.current_angular,
-                target_eff.angular,
+                (target_eff.angular, rate_angular),
                 effective_angular_accel,
                 self.profile.angular_decel,
                 self.profile.angular_jerk,
@@ -366,6 +396,7 @@ impl VelocityShaper {
         self.accel_linear = 0.0;
         self.accel_lateral = 0.0;
         self.accel_angular = 0.0;
+        self.last_targets = [VelocityCommand::ZERO; 2];
     }
 }
 
@@ -428,9 +459,17 @@ fn ramp(current: f64, target: f64, accel: f64, decel: f64, dt: f64) -> f64 {
 /// the function first targets zero (using decel rate) before accelerating
 /// toward the actual target (using accel rate). This mirrors the
 /// zero-crossing split in the trapezoidal `ramp()` function.
+///
+/// **Moving target**: `target` comes with the rate it moves at, m/s², and the
+/// ramp lands on it at that rate, not at rest. Landing on a target that keeps
+/// falling as if it stood still, the ramp eases off each time it nears it and
+/// trails it by `a² / 2j` for good, `a` the target's rate: a robot slowing to a
+/// stop that way reaches it a few tenths of a metre per second too fast. Tracking
+/// the rate, it trails only until it has caught up, slowing harder than the
+/// target meanwhile where the rate leaves room.
 fn ramp_with_jerk(
     vel: f64,
-    target: f64,
+    (target, target_rate): (f64, f64),
     max_accel: f64,
     max_decel: f64,
     max_jerk: f64,
@@ -439,9 +478,9 @@ fn ramp_with_jerk(
 ) -> (f64, f64) {
     let error = target - vel;
 
-    // Already at target with zero acceleration.
-    if error.abs() < 1e-12 && cur_accel.abs() < 1e-12 {
-        return (target, 0.0);
+    // Already at target, moving with it.
+    if error.abs() < 1e-12 && (cur_accel - target_rate).abs() < 1e-12 {
+        return (target, target_rate);
     }
 
     // Direction reversal: decelerate to zero first, then accelerate.
@@ -449,7 +488,11 @@ fn ramp_with_jerk(
     // start accelerating toward the real target (reversing = false).
     let reversing = vel.abs() > 1e-9 && target.abs() > 1e-9 && vel.signum() != target.signum();
 
-    let effective_target = if reversing { 0.0 } else { target };
+    let (effective_target, effective_rate) = if reversing {
+        (0.0, 0.0)
+    } else {
+        (target, target_rate)
+    };
     let effective_error = effective_target - vel;
 
     // When reversing toward zero, always use decel rate.
@@ -463,24 +506,15 @@ fn ramp_with_jerk(
         max_accel
     };
 
-    // Braking distance estimate:
-    //
-    // Phase A: bring cur_accel to zero — Δv_a = a² / (2j)
-    // Phase B: full decel jerk phase (ramp to max_rate then back to 0) — Δv_b = rate² / (2j)
-    //
-    // Combined gives the velocity budget for a smooth S-curve stop.
-    // The overshoot guard below catches any residual from the approximation.
-    let v_cur_brake = cur_accel * cur_accel / (2.0 * max_jerk);
-    let v_decel_brake = max_rate * max_rate / (2.0 * max_jerk);
-
-    let desired_accel = if effective_error.abs() <= v_cur_brake + cur_accel.abs() * dt {
-        // Final approach: coast acceleration to zero for smooth landing.
-        0.0
-    } else if effective_error.abs() <= v_cur_brake + v_decel_brake {
-        // Deceleration zone: apply full rate toward target (trapezoid phase).
-        effective_error.signum() * max_rate
+    // Bringing the acceleration to the target's rate gains `(a − rate)² / 2j` on
+    // it: once the gap is no more, the final approach eases onto that rate for a
+    // smooth landing; before, the full rate toward the target. The overshoot
+    // guard below catches any residual from the approximation.
+    let closing = cur_accel - effective_rate;
+    let v_cur_brake = closing * closing / (2.0 * max_jerk);
+    let desired_accel = if effective_error.abs() <= v_cur_brake + closing.abs() * dt {
+        effective_rate
     } else {
-        // Far from target: full-rate acceleration/deceleration.
         effective_error.signum() * max_rate
     };
 
@@ -496,11 +530,12 @@ fn ramp_with_jerk(
     // Apply acceleration (trapezoidal integration for better accuracy).
     let new_vel = vel + 0.5 * (cur_accel + new_accel) * dt;
 
-    // Overshoot protection: if we crossed the effective target, snap.
+    // Overshoot protection: if we crossed the effective target, snap onto it,
+    // moving with it.
     let crossed = (vel <= effective_target && new_vel > effective_target + 1e-9)
         || (vel >= effective_target && new_vel < effective_target - 1e-9);
     if crossed {
-        return (effective_target, 0.0);
+        return (effective_target, effective_rate);
     }
 
     (new_vel, new_accel)
@@ -1116,7 +1151,7 @@ mod tests {
         let target = -1.0;
 
         for _ in 0..1000 {
-            let (nv, na) = ramp_with_jerk(v, target, 1.0, 2.0, 5.0, a, 0.02);
+            let (nv, na) = ramp_with_jerk(v, (target, 0.0), 1.0, 2.0, 5.0, a, 0.02);
             v = nv;
             a = na;
         }
