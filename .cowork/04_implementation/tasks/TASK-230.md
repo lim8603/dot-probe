@@ -107,3 +107,42 @@ TASK-226 S3(곡선 추종 · 프로파일에 횡가속 · 저크 칸 · 빈 차 
   - **결정(Master #334 「권고대로. 대부분 현장 특성에 맞게 가감속 프로파일 자체를 살짝씩 튜닝하는 과정을 거쳤지」)**: 필요하다 — S3 에서 감속 예측이 저크 램프를 세게 고친 뒤 저크를 켠다(합격 = Pulse 측정 A). 현장 선례 = **가감속 프로파일 자체를 현장마다 튜닝** → 빈 차 프로파일(A5)은 모델 기본값 한 벌로 끝나지 않고 현장 튜닝 자리가 필요하다(ADR 초안에서 자리를 정함).
 - **현장 선례(Master #334 · ADR 초안 중)**: 진동에 민감한 짐을 나르는 AMR 은 가감속 프로파일이 매우 민감해서, 특정 구간에서는 오히려 가속도를 높여야 짐의 떨림을 잡을 수 있었다 → **「짐은 한계를 낮추기만 한다(`min`)」 전제가 깨진다** — 짐의 프로파일은 상한만이 아니라 모양(하한 · 구간별 값)일 수 있다. 「특정 구간」이 경로 위 자리인지 속도 대역(공진)인지 물음 → 답에 따라 D 구성이 갈린다.
   - Master 「특정구간은 프로파일의 가속도 구간, 어정쩡한 속도로 계속 가면 덜덜덜 하는건 차도 마찬가지 — 톨게이트 앞 요철 구간 천천히 가면 더 떨리는 것처럼」 = **속도 대역 공진**(장소 아님) → 설계안(떨림 대역 + 지날 때 최소 가속 · 상한은 `min` 그대로 · 정속 목표가 대역 안이면 아래 끝 · 대역은 최소 가속 이상으로 · 못 내면 대역에 들지 않음 · 구역별 대역은 확장 지점만) → **결정(Master #334 「넣어줘」)** = ADR-099 D6.
+
+## 7. S2 설계 (#336 — TASK-201 S2 와 한 번에 · ADR-099 D9 · ADR-086 · ADR-088)
+
+### 7.1 정한 것 (코드 · 기존 결정으로 답함)
+
+- **계약 모양 = 타입이 있는 proto 메시지**(JSON 문자열 칸 아님). 섞인 버전에서 proto 는 모르는 칸을 버리고 돌지만, 커널 serde 는 저장 데이터용으로 모르는 키를 거절한다(#336 `6f4bda62`) — JSON 을 그대로 실으면 새 Solution 이 축 하나를 더하는 순간 옛 로봇이 설정 전체를 거절한다. 변환은 양 끝(Solution DB JSON → proto · 로봇 proto → 커널 타입) 한 곳씩.
+- **두 proto 에 따로 정의**: `proto/fleet.proto`(Solution → 관제 · 내부)와 conduit(관제 → 로봇 · 공개 명세 · ADR-052 — 내부 proto 를 import 하지 않는다). 모양은 같게, 관제가 옮긴다.
+- **운반물 신원 = 이름**(ADR-086 D2 · 주문이 이름으로 싣는다 · 0107 유일).
+- **Solution → 관제(S2a)**
+  - `InitFleet` += `PayloadCatalog payload_catalog`(메시지로 감쌈 — 없음 = 옛 Solution, 관제는 종류 판정을 하지 않는다 · 선언 0 과 가른다) = 솔루션이 **선언한** 운반물마다 `PayloadConfig`(이름 · 무게 · 부피 · 치수 · `handling` · 최대 노출 `optional` · 무게 중심 높이 · 고정 한계 · 태그 = 이름 + 프리셋을 풀어 쓴 것). 옛 `payloads = 9`(기한 목록)는 뜻을 바꾸지 않고 함께 보낸다.
+  - `SyncFleet` oneof += `payload_catalog` 범위(옛 `payloads` 범위도 계속 보낸다 — 옛 관제).
+  - `RobotConfig` += `max_payload_kg`(`optional`) · 슬롯별 받는 종류(TASK-201) · `DriveProfile`(현장 튜닝 축 · 차체 중량 · 지지 폭 · 적재면 높이 · 차체 무게 중심) · 쌍 덮어쓰기 목록(운반물 이름 + 한계 · 대역).
+  - 태그 프리셋은 Solution 이 운반물마다 풀어 보낸다 — 태그를 고치면 그 태그의 운반물들이 바뀐 것으로 다시 간다(살아 있는 적용 · D4).
+- **관제 → 로봇(S2b)**
+  - `RobotSettings` += `DriveSettings drive`(모델의 튜닝 축 · 차체 · 정격 + 그 로봇이 받을 수 있는 운반물 표 — 선언 ∩ 슬롯이 받는 종류(슬롯이 종류를 말하지 않으면 선언 전부) · 각 행 = 무게 · 고정 · 태그 · 그 모델의 쌍). 해시의 고정 텍스트에 `drive=` 를 더하되 **`drive` 가 없으면 옛 텍스트 그대로** → 짐 데이터가 없는 로봇의 해시는 바뀌지 않는다(D9 의 「한 번 재전송」 확인 = 데이터가 생긴 로봇만 한 번).
+  - `DispatchRequest` += 짐 칸(`LoadAboard` — 상태 = 모름(기본 · 옛 관제) / 빈 차 / 실음 + 운반물 이름들). 관제가 아는 그 작업 동안의 짐(VDA `loadType` 선례).
+- **로봇 → 관제(S2c)**: `RobotState` += 축별 한계 · 출처 보고(D2 — 화면 숫자 = 로봇 숫자). 콘솔 표시는 디자인 41 · 관제 화면.
+- **로봇 런타임 연결**(제어 스레드가 `DriveSettings` · 작업의 짐을 출처 합성에 넣음)은 Pulse 몫 — S2b 의 수신 타입(`probe_fleet_interface`)까지가 메인.
+
+### 7.2 Master 에게 물을 것 (S2b 전)
+
+- **센서 없는 로봇의 「빈 차」 근거** — 지금 로봇은 센서가 없으면 늘 「모름 = 가장 엄격(정격 하중 + 받을 수 있는 운반물 중 최소)」으로 달린다(D5 문언 · 빈 차여도 느림). 관제는 내려놓기 성공을 기억한다(`learn_load_of_holds` · ADR-035 증거 등급 L3). 그 기억으로 작업 짐 칸에 「빈 차」를 실어 로봇이 넓히게 할지.
+
+### 7.3 조각
+
+| # | 내용 | 몫 |
+|---|---|---|
+| S2a | `fleet.proto` · Solution `fleet_client`(선언 운반물 · 태그 풀기 · 모델 칸 · 쌍) · 관제 보관(로스터 · 운반물 목록) · 시험 | 메인 |
+| S2b | conduit `RobotSettings.drive` · 해시 · `DispatchRequest` 짐 칸 · 관제가 로봇마다 표를 만듦 · `probe_fleet_interface` 타입 | 메인 |
+| S2c | `RobotState` 축별 출처 · 관제 중계 | 메인 + Pulse(로봇이 채움) |
+| — | 제어 스레드 연결 | Pulse |
+
+### 7.4 구현 자리 (#336 조사 · 다음 세션 시작점)
+
+- **권고 = S2a + S2b 를 한 수직 조각으로**(Solution → 관제 → 로봇 설정까지 시험 하나로 끝에서 끝).
+- Solution: `servers/solution/src/fleet_client.rs` — `own_roster`(로봇 행 SELECT 에 `max_payload_kg` · `payload_slots` · `drive_profile` · 차체 넷 · 모델 id → 쌍 덮어쓰기 조회) · `payload_deadline_configs`(지금 **솔루션과 무관하게 모든 운반물**을 보낸다 — 카탈로그는 선언(`solutions.payload_ids`)만) · `init_fleet` 요청 조립 · `sync_scope`(`Scope` += 카탈로그 범위 · 태그 수정 · 쌍 덮어쓰기 수정 · 솔루션 선언 수정이 재동기화를 부른다 — `entities/drive_limits.rs` · `payload_tags.rs` 는 아직 부르지 않는다).
+- 관제: `servers/fleet/src/serve.rs` `roster_from_configs`(이탈 문턱을 `RobotDeclaration.deviation` 으로 옮기는 자리 = 같은 길) · `init_fleet` · `sync_fleet` 의 `ProtoSnapshot` · `runtime.rs` `RobotDeclaration` · 로봇마다 `deviations` 맵 → `RobotSettings` 를 만드는 자리(1160 행 부근).
+- 로봇 설정: `ports/probe-fleet-interface/src/handover.rs` `RobotSettings`(+ `drive`) · `hash()` 의 고정 텍스트(없으면 옛 텍스트) · conduit `RobotSettings`(공개 명세 — 메시지를 따로 정의).
+- `fleet.proto` 메시지 초안(되돌림 · 이 모양으로 다시 씀): `RobotConfig` += `optional double max_payload_kg = 10` · `repeated PayloadSlot slots = 11` · `DriveProfile drive = 12` · `repeated PayloadPairLimits pair_limits = 13` / `DriveAxes`(축 일곱 `optional double`) · `VibrationBand` · `DriveDeclared{limits, bands}` · `DriveProfile{tuned, body_mass_kg, support_width_mm, optional deck_height_mm, body_cog_height_mm}` · `PayloadTagPreset{name, declared, optional friction}` · `PayloadConfig{name, weight, volume, 치수, handling, optional max_exposure_secs, cog_height_mm, pinned, tags}` · `PayloadCatalog{payloads}` / `InitFleetRequest.payload_catalog = 12` · `SyncFleetRequest` oneof `payload_catalog = 9`.
