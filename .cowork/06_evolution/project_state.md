@@ -91,7 +91,7 @@
 **🖥 RT PC = Pulse 전용 (#277 Master)** — 메인 게이트는 Windows 만 · RT PC 리눅스 게이트는 Master 에게 먼저 묻는다.
 
 
-**▶ 다음 (#334 · 2026-10-21)** — ⓪ **시작하면 `ListAgents` 로 Pulse 세션(`dot-probe-rt-*`)에 상태 한 줄** ① ~~**Master 답 둘**~~ ✅ #336(Am.1 총중량 「동의」 · S1a – S1e 「승인」 · Pulse 작업은 메인이 지시) ② **TASK-230 S1**(~~S1a~~ ✅ #336 `c5e223bd` → `core/probe-motion` `aac22159` · ⚠ `Cargo.lock` 변경 = 11/1 정기 CI 에서 확인(Master #336) · Pulse S3c merge `4c3ac302` · ~~S1b~~ ✅ `9249d670`(0108) · B131 종결 · B135 ① 측정표 `8d98fc3b` · 다음 = S1c `payload_weight_set` · 마이그레이션 다음 = 0109 · 그 전 설명 Solution 칸 · 마이그레이션 0108 · S2 계약은 TASK-201 S2 와 한 번에 · ADR-099 D9) ③ REQ = #334 변경분(TASK-201 S1 · 리뷰 고침 · Pulse S3a · S3b · 이후 S3c) ④ 볼트 R003 회신 → TASK-220 S0 · TASK-225 S4 ⑤ B133 · 「역행 허용」 칸(TASK-134 양보) 그대로. **스택 상태** = 내려 둠 · Docker 데이터 계층 켬 · 다음 마이그레이션 = **0108**.
+**▶ 다음 (#334 · 2026-10-21)** — ⓪ **시작하면 `ListAgents` 로 Pulse 세션(`dot-probe-rt-*`)에 상태 한 줄** ① ~~**Master 답 둘**~~ ✅ #336(Am.1 총중량 「동의」 · S1a – S1e 「승인」 · Pulse 작업은 메인이 지시) ② **TASK-230 S1**(~~S1a~~ ✅ #336 `c5e223bd` → `core/probe-motion` `aac22159` · ⚠ `Cargo.lock` 변경 = 11/1 정기 CI 에서 확인(Master #336) · Pulse S3c merge `4c3ac302` · ~~S1b~~ ✅ `9249d670`(0108) · B131 종결 · B135 ① 측정표 `8d98fc3b` · ~~S1c~~ ✅ `ef02abee` · Pulse `brakes_without_regen` `aabf99ab` · 다음 = S1d(넘어짐 · 미끄러짐 여유 비율 = Master 질문 대기) · 마이그레이션 다음 = 0109 · 그 전 설명 Solution 칸 · 마이그레이션 0108 · S2 계약은 TASK-201 S2 와 한 번에 · ADR-099 D9) ③ REQ = #334 변경분(TASK-201 S1 · 리뷰 고침 · Pulse S3a · S3b · 이후 S3c) ④ 볼트 R003 회신 → TASK-220 S0 · TASK-225 S4 ⑤ B133 · 「역행 허용」 칸(TASK-134 양보) 그대로. **스택 상태** = 내려 둠 · Docker 데이터 계층 켬 · 다음 마이그레이션 = **0108**.
 
 **📨 Pulse 지시 (#336 · 메인이 일정에 맞춰 지시 = Master #336 · Pulse 는 이 칸을 직접 읽는다)**: Master 답 = Am.1 총중량 넘지 않음 「동의」 · S1a – S1e 순서 「승인」. **Pulse 순서** = ① **S3c**(정밀 아닌 종점의 마지막 정지를 도착 반경 가장자리에) — 같은 추종기 작업이라 **B131**(반경 0.5 m 곡선 출구 미끄러지는 로봇 10.3 mm)과 **B135 ①**(제어 주기 40 ms 곡선 이음 6/144 · 메카넘 고정 헤딩 2/18)을 함께 본다(둘 다 트리거 = TASK-230 S3 · 고치거나 「측정표로 남김」 판정 · 숫자를 바꾸면 그 모델 P 의 측정표 함께) ② `brakes_without_regen` 모델 칸(ADR-099 D7) ③ 적재 세 상태(D5 · `bool` → 있음 · 없음 · 모름). 짐 출처 합성 · 떨림 대역은 S2 계약 뒤라 아직 아니다. 메인 = S1a 공용 커널(`core/` 새 자리 · 로봇 런타임 파일은 건드리지 않음). 조각마다 끝나면 「merge 요청」 한 줄 · 게이트는 메인이 모아서.
 
@@ -132,7 +132,7 @@
 | # | 항목 | 트리거 | 출처 |
 |---|------|--------|------|
 | **B1** | TASK-152 ⑤ — `advance` 거취 + async-native 전환 ADR · **ADR-019 §4 semver 자동 검사 0**(TASK-152 #104 이후 멈춤 · #291) | 첫 실어댑터(TASK-142) 전 | #104 |
-| **B2** | **실드라이버 전 묶음** — ports 생성자 `non_exhaustive` ~15곳(서드파티 유입 경로가 생길 때 · B41) · 센서 출력 struct 생성자(시뮬 센서 합성 계층과 함께) · TASK-104 실충전 후속(벤더 사양 필요). ①② 는 #171 · #175 에 끝났다 | 첫 실드라이버/실어댑터 착수 전 — 트립와이어 `plugin_inventory.rs` | #104 → #175 |
+| **B2** | **실드라이버 전 묶음** — ports 생성자 `non_exhaustive` ~15곳(서드파티 유입 경로가 생길 때 · B41) · 센서 출력 struct 생성자(시뮬 센서 합성 계층과 함께) · TASK-104 실충전 후속(벤더 사양 필요) · **부착물 포트의 적재 여부 `bool`**(`probe_attachment` `LiftPort` · `ConveyorPort::is_loaded()` · `AttachmentSnapshot.loaded` — 통신이 끊긴 드라이버가 `false` 를 내면 「모름」이 「빈 차」가 된다 · 지금은 로봇 런타임 판정 `Load` 세 상태가 통신 끊김 알람으로 막는다(#336 · TASK-230 ③) · 포트 계약을 세 상태로 = ADR-019 semver 몫). ①② 는 #171 · #175 에 끝났다 | 첫 실드라이버/실어댑터 착수 전 — 트립와이어 `plugin_inventory.rs` | #104 → #175 |
 | **B4** | ZoneTaxonomy 구 저장 태그(alias/변환/드롭 결정) | `load_world_model` 배선 시 | #102 |
 | **B5** | TASK-146 모델 상세화(분기 · 동기 DAG · 파라미터 슬롯 · 미션 프리뷰) + PackRef Approved 서버 검증 — 모델이 순차 배열인 동안 그릴 것이 없다 | 작업양식 모델을 순차 배열 밖으로 넓힐 때 | #096 → #111 |
 | **B13** | **설비 설치 유닛 2-tier** — SW 쪽은 `SwInstance`(ADR-046)로 해소, 설비 쪽은 같은 형상이 선례 | 설비 설치 유닛 계약이 생길 때 | #089 → #141 |
