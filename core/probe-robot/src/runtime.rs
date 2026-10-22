@@ -985,6 +985,7 @@ impl RobotRuntime {
     fn brief_follower(&mut self, envelope: MotionEnvelope, dt: f64) {
         let follower = &mut self.path_follower;
         follower.set_slow_down_jerk(self.shaper.slowing_jerk());
+        follower.set_slow_down_rising(self.shaper.speeding_up());
         follower.set_slow_down(self.shaper.slowing_rate(envelope), dt);
         follower.set_lateral_cap(envelope.max_lateral_accel);
         follower.set_turn_rate(self.shaper.turning_rate(envelope));
@@ -3257,6 +3258,32 @@ mod tests {
                 run.over
             );
             assert!(run.off < 0.025, "{lateral} at {period_ms} ms: {}", run.off);
+        }
+    }
+
+    /// A robot stopping at the end of a path that is not precise has all but
+    /// stopped by the time it comes within the end's arrival distance, where its
+    /// speed is cut to nothing at once: with or without a jerk, whether it was
+    /// still speeding up as it began to slow, and on a profile that leaves it no
+    /// faster rate than the one it slows at.
+    #[test]
+    fn a_robot_has_all_but_stopped_as_it_reaches_the_end_of_a_path() {
+        let settle = crate::path_follower::LegTuning::default().settle_mps;
+        for (radius, lateral, decel, jerk) in [
+            (1.0, 0.5, 1.2, 0.0),
+            (1.0, 0.2, 0.5, 0.5),
+            (2.0, 0.2, 0.5, 0.5),
+            (1.0, 0.5, 1.2, 1.0),
+            (2.0, 0.5, 0.3, 5.0),
+        ] {
+            let case = format!("radius {radius}, lateral {lateral}, slowing {decel}, jerk {jerk}");
+            let run = jerk_round_a_bend(radius, lateral, (decel, jerk), 20);
+            assert_eq!(run.end, PathEnd::Done, "{case}");
+            assert!(
+                run.arrival <= 2.0 * settle,
+                "{case}: arrived at {}",
+                run.arrival
+            );
         }
     }
 
