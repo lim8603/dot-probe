@@ -107,7 +107,14 @@ pub struct PathFollower {
     /// How fast the turn of the robot's velocity may change sliding round a bend
     /// (rad/s²); see [`Self::set_slide_turn`]. Infinite until set.
     slide_turn: f64,
+    /// The robot's velocity as this cycle begins, in its own frame (m/s); `None`
+    /// until set. See [`Self::set_velocity_now`].
+    velocity_now: Option<(f64, f64)>,
 }
+
+/// The speed, m/s, below which a sliding robot's way of travel is not turned at a
+/// rate but sent as wanted: standing or nearly, it has no way to turn from.
+const SLIDE_MIN_MPS: f64 = 0.005;
 
 /// The model's settings for legs with an attitude rule, and how far the robot
 /// may stray from any leg.
@@ -576,6 +583,7 @@ impl PathFollower {
             pivots: true,
             slide_rate: f64::INFINITY,
             slide_turn: f64::INFINITY,
+            velocity_now: None,
         }
     }
 
@@ -752,6 +760,14 @@ impl PathFollower {
     /// value that is no number or negative reads as `0.0`.
     pub fn set_slide_turn(&mut self, rate: f64) {
         self.slide_turn = if rate >= 0.0 { rate } else { 0.0 };
+    }
+
+    /// Sets the robot's velocity as this cycle begins, in its own frame: forward
+    /// and to the left, m/s. A robot that slides round its bends while a payload's
+    /// lateral jerk holds its way's turn ([`Self::set_slide_turn`]) turns its way of
+    /// travel from this one.
+    pub fn set_velocity_now(&mut self, linear: f64, lateral: f64) {
+        self.velocity_now = Some((linear, lateral));
     }
 
     /// Sets whether the robot can turn on the spot, as all can but a single-steer
@@ -1507,11 +1523,18 @@ impl PathFollower {
     /// `along` m/s, rad: the path's turn averaged as [`Self::turning`] does the
     /// heading's, over the length its velocity's turn needs ([`Self::bend_rate`]),
     /// so the way turns in ahead of a bend and out after it, less the turn the
-    /// track's way has where the robot stands. With no length to average over, the
-    /// path's own way. Short of the leg's start, the path is the bend of the leg
-    /// before that runs on into it, not the line drawn back; after a stop it is
-    /// that line.
-    fn sliding_lead(&self, frame: &Frame, from: (f64, f64), along: f64, wp: &Waypoint) -> f64 {
+    /// track's way has where the robot stands; and the turn per metre over that
+    /// length, the way's turn to feed forward. With no length to average over, the
+    /// path's own way and turn where the robot stands. Short of the leg's start,
+    /// the path is the bend of the leg before that runs on into it, not the line
+    /// drawn back; after a stop it is that line.
+    fn sliding_lead(
+        &self,
+        frame: &Frame,
+        from: (f64, f64),
+        along: f64,
+        wp: &Waypoint,
+    ) -> (f64, f64) {
         let length = (frame.s + frame.remaining).max(0.0);
         let drawn = self.turned_along(from, frame.s.clamp(0.0, length));
         let stood = frame.s < 0.0
@@ -1522,11 +1545,73 @@ impl PathFollower {
                 self.stops_after(index, (start.x, start.y))
             });
         if stood {
-            return 0.0;
+            return (0.0, 0.0);
         }
         self.turn_about(from, frame.s, along, self.bend_rate(wp))
-            .map_or_else(|| self.turned_along(from, frame.s), |(mean, _)| mean)
-            - drawn
+            .map_or_else(
+                || {
+                    const NEAR_M: f64 = 0.01;
+                    let turned = |at: f64| self.turned_along(from, at);
+                    (
+                        turned(frame.s) - drawn,
+                        (turned(frame.s + NEAR_M) - turned(frame.s - NEAR_M)) / (2.0 * NEAR_M),
+                    )
+                },
+                |(mean, per_m)| (mean - drawn, per_m),
+            )
+    }
+
+    /// The way, rad in the world, a robot that slides round its bends is sent one
+    /// period on, where a payload's lateral jerk holds how fast its way may turn
+    /// ([`Self::set_slide_turn`]): the way it travels now, turned at the rate the
+    /// path's turn feeds forward plus what closes on the way wanted within the
+    /// share of that jerk a bend leaves, no faster than the sliding rate allows.
+    /// The way wanted is the track's, led into and out of bends
+    /// ([`Self::sliding_lead`]) and steered back onto the track as a robot that
+    /// turns is. Its shaper reads the rate from it and changes it no faster than
+    /// the jerk allows, as a turning robot's does its turn: the push across the
+    /// way then changes smoothly whatever the correction. `None` on a leg it turns
+    /// round, without such a jerk, or before its period and velocity are known:
+    /// the way is then sent as wanted.
+    fn slide_way(
+        &self,
+        frame: &Frame,
+        (from, wp): ((f64, f64), &Waypoint),
+        theta: f64,
+        speed: f64,
+    ) -> Option<f64> {
+        if self.turns_round(wp) || !self.slide_turn.is_finite() {
+            return None;
+        }
+        let period = self
+            .slow_down
+            .as_ref()
+            .map(|s| s.period_s)
+            .filter(|p| *p > 0.0)?;
+        let (linear, lateral) = self.velocity_now?;
+        let pace = speed.max(self.tuning.creep_mps).max(MIN_PACE_MPS);
+        let steer = (self.tuning.line_gain * frame.offset / pace)
+            .atan()
+            .clamp(-self.tuning.depart_rad, self.tuning.depart_rad);
+        let (lead, per_m) = self.sliding_lead(frame, from, speed, wp);
+        let wanted = frame.uy.atan2(frame.ux) + lead - steer;
+        let now = linear.hypot(lateral);
+        if now <= SLIDE_MIN_MPS {
+            return Some(wanted);
+        }
+        let way = theta + lateral.atan2(linear);
+        let turn_max = self.slide_rate / now;
+        let rate = speed
+            .mul_add(
+                per_m,
+                closing_turn(
+                    kinematics::delta_theta(way, wanted),
+                    self.angular_gain,
+                    (1.0 - TURN_HEADROOM) * self.slide_turn,
+                ),
+            )
+            .clamp(-turn_max, turn_max);
+        Some(rate.mul_add(period, way))
     }
 
     /// The path's turn from where the current leg starts at `from`, averaged over
@@ -1902,28 +1987,33 @@ impl PathFollower {
                 // World velocity along the track plus a pull back onto it, turned
                 // into the robot frame. Together, not each, no faster than the limit.
                 let speed = speed.min(most);
+                let turned_way = self.slide_way(frame, (from, wp), theta, speed);
                 let pull = -(self.tuning.line_gain * offset).clamp(-top, top);
                 let ground = speed.hypot(pull);
                 let scale = if ground > top { top / ground } else { 1.0 };
-                let (speed, pull) = (speed * scale, pull * scale);
-                // Short of the leg's start, the way along is the bend's that runs
-                // into it, turned from the leg's own as far as the path still turns.
-                // Sliding round its bends, the robot turns its way into and out of
-                // them ahead, as a turning one does its heading.
-                let lead = if !self.turns_round(wp) {
-                    self.sliding_lead(frame, from, speed, wp)
-                } else if self.bending_in(frame).is_some() {
-                    self.turned_along(from, frame.s)
+                let (wx, wy, speed) = if let Some(way) = turned_way {
+                    let (sin, cos) = way.sin_cos();
+                    (speed * cos, speed * sin, speed)
                 } else {
-                    0.0
+                    let (speed, pull) = (speed * scale, pull * scale);
+                    // Short of the leg's start, the way along is the bend's that runs
+                    // into it, turned from the leg's own as far as the path still
+                    // turns. Sliding round its bends, the robot turns its way into
+                    // and out of them ahead, as a turning one does its heading.
+                    let lead = if !self.turns_round(wp) {
+                        self.sliding_lead(frame, from, speed, wp).0
+                    } else if self.bending_in(frame).is_some() {
+                        self.turned_along(from, frame.s)
+                    } else {
+                        0.0
+                    };
+                    let (sin, cos) = lead.sin_cos();
+                    let (ux, uy) = (
+                        frame.ux.mul_add(cos, -(frame.uy * sin)),
+                        frame.ux.mul_add(sin, frame.uy * cos),
+                    );
+                    (speed * ux - pull * uy, speed * uy + pull * ux, speed)
                 };
-                let (sin, cos) = lead.sin_cos();
-                let (ux, uy) = (
-                    frame.ux.mul_add(cos, -(frame.uy * sin)),
-                    frame.ux.mul_add(sin, frame.uy * cos),
-                );
-                let wx = speed * ux - pull * uy;
-                let wy = speed * uy + pull * ux;
                 let (sin_t, cos_t) = theta.sin_cos();
                 let (ahead, per_m) = turning(speed);
                 let correction = correct(kinematics::delta_theta(theta, frame.heading + ahead));
