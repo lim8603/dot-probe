@@ -150,6 +150,9 @@ pub struct RobotFeed {
     /// The lifetime counters, which count the tasks done and the transfers; `None`
     /// when the robot keeps none.
     pub counters: Option<Arc<crate::counters::CounterBook>>,
+    /// Works out what the robot drives by from the drive settings the fleet set
+    /// and its load. See ADR-099.
+    pub drive: Mutex<probe_robot::payload_limits::DriveComposer>,
 }
 
 /// Counts into `book` a handshake at `step` that `ended` as a transfer when it ended
@@ -315,6 +318,24 @@ impl Seat {
         lock(&self.link)
     }
 
+    /// Hands the runtime the limits the robot drives by when its drive settings
+    /// or its load changed since they were last worked out.
+    async fn drive_by(&self) {
+        let composed = lock(&self.feed.drive).compose(self.feed.load());
+        match composed {
+            None => {}
+            Some(Ok(limits)) => {
+                let command = ControlCommand::SetDriveLimits(Box::new(limits));
+                if self.feed.control.send(command).await.is_err() {
+                    tracing::error!("fleet link: the robot's runtime is gone");
+                }
+            }
+            Some(Err(e)) => {
+                tracing::warn!("fleet link: the robot cannot drive by its drive settings: {e}");
+            }
+        }
+    }
+
     /// The state frame for what holds now, keeping the alarms it carries for the
     /// frame that goes out.
     fn frame(&self) -> pb::RobotState {
@@ -396,8 +417,11 @@ impl Seat {
         if let Some(settings) = &orders.settings {
             tracing::info!(
                 deviation = ?settings.deviation,
+                payloads = settings.drive.as_ref().map(|drive| drive.loads.len()),
                 "fleet link: the fleet set the robot's settings"
             );
+            lock(&self.feed.drive).set_settings(settings.drive.as_deref());
+            self.drive_by().await;
         }
         for order in orders.robot {
             let command = match order {
@@ -905,6 +929,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
             tokio::select! {
                 _ = beat.tick() => last = Some(beating.report()),
                 _ = poll.tick() => {
+                    beating.drive_by().await;
                     let now = beating.frame();
                     if last.as_ref().is_none_or(|last| changed(last, &now)) {
                         last = Some(beating.report());

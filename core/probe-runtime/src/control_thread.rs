@@ -102,6 +102,9 @@ pub enum ControlCommand {
     /// How far the robot may stray from its legs, as the fleet set it from the
     /// robot's model. See ADR-088.
     SetLegDeviation(probe_robot::LegDeviation),
+    /// The limits the robot drives by for what it carries, with their ceiling.
+    /// Boxed: they are far larger than any other command. See ADR-099.
+    SetDriveLimits(Box<probe_robot::payload_limits::CarriedLimits>),
 }
 
 // ── Queues ─────────────────────────────────────────────────────────────
@@ -1050,6 +1053,13 @@ fn handle_command(
         ControlCommand::SetLegDeviation(deviation) => {
             runtime.set_leg_deviation(Some(deviation));
         }
+        ControlCommand::SetDriveLimits(limits) => {
+            // Permitted: limits come only when the robot's settings or what it
+            // carries change, seconds apart. Taken while the robot moves they are
+            // narrowed into a new set, and the box and the limits they replace are
+            // freed here.
+            permit_alloc(|| runtime.set_drive_limits(*limits));
+        }
     }
 }
 
@@ -1365,6 +1375,82 @@ mod tests {
             &mut clears,
         );
         assert_eq!(rt.leg_deviation(), Some(limits));
+    }
+
+    /// Drive limits taken while the robot moves narrow at once and wait to widen
+    /// until it stands, and the tick it stands in swaps them in without freeing:
+    /// every tick runs under the allocation guard, as the control loop does.
+    #[test]
+    fn drive_limits_taken_on_the_way_swap_in_once_the_robot_stands_without_freeing() {
+        use probe_robot::payload_limits::DriveComposer;
+
+        let mut rt = RobotRuntime::new(test_config().robot_config);
+        rt.initialize().unwrap();
+        let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let (mut goals, _goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut retire, _retired_reader) = rtrb::RingBuffer::new(8);
+        let mut clears = inputs.estop_clears();
+        let hardware = rt.hardware_limits();
+        // A payload's name in each limit's source, so the limits own memory to free.
+        let tuned_to = |speed: f64| {
+            let mut settings = probe_fleet_interface::DriveSettings::default();
+            settings.loads.resize_with(1, Default::default);
+            settings.loads[0].payload = "glass".into();
+            settings.loads[0].weight_kg = Some(0.0);
+            settings.loads[0].pinned.limits.speed_mps = Some(speed);
+            let mut composer = DriveComposer::new(hardware);
+            composer.set_settings(Some(&settings));
+            Box::new(
+                composer
+                    .compose(probe_robot::Load::Present)
+                    .unwrap()
+                    .unwrap(),
+            )
+        };
+        let (fast, slow, again) = (tuned_to(0.6), tuned_to(0.3), tuned_to(0.6));
+        let speed = |rt: &RobotRuntime| {
+            rt.drive_limits()
+                .and_then(|limits| limits.axes.speed_mps.as_ref())
+                .map(|limit| limit.value)
+        };
+        let mut command = |rt: &mut RobotRuntime, cmd: ControlCommand| {
+            assert_no_alloc(|| {
+                handle_command(rt, cmd, &mut goals, &mut retire, &inputs, &mut clears);
+            });
+        };
+        let tick = |rt: &mut RobotRuntime| {
+            assert_no_alloc(|| {
+                rt.tick_into(
+                    20,
+                    MotionEnvelope::UNRESTRICTED,
+                    &ActiveAlarms::NONE,
+                    |_| {},
+                );
+            });
+        };
+
+        command(&mut rt, ControlCommand::SetDriveLimits(fast));
+        let path = vec![probe_robot::types::Waypoint::new(3.0, 0.0)];
+        command(
+            &mut rt,
+            ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: path,
+            },
+        );
+        for _ in 0..50 {
+            tick(&mut rt);
+        }
+        assert!(rt.current_velocity().ground_speed() > 0.1, "on its way");
+        command(&mut rt, ControlCommand::SetDriveLimits(slow));
+        assert_eq!(speed(&rt), Some(0.3), "narrowed at once");
+        command(&mut rt, ControlCommand::SetDriveLimits(again));
+        assert_eq!(speed(&rt), Some(0.3), "kept until it stands");
+        for _ in 0..1_000 {
+            tick(&mut rt);
+        }
+        assert!(rt.current_velocity().is_stopped());
+        assert_eq!(speed(&rt), Some(0.6), "widened standing");
     }
 
     fn test_config() -> ControlThreadConfig {

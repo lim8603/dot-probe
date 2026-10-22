@@ -3,7 +3,7 @@
 //! worth sending before the next heartbeat.
 
 use std::collections::HashMap;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use chrono::FixedOffset;
@@ -327,6 +327,7 @@ fn tuned_robot_starting(
             port: None,
             dock_marker: keeps.dock_marker,
             counters: keeps.counters,
+            drive: Mutex::new(process.drive.clone()),
         },
         Brokers {
             addrs: vec![("127.0.0.1".to_owned(), port)],
@@ -659,6 +660,112 @@ fn a_layout_the_handover_names_is_fetched_from_the_fleet_and_driven_on() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// The drive settings the fleet hands over reach the robot's runtime: a robot that
+/// cannot tell what it carries drives as if it carried the strictest payload it
+/// may, here one held to 0.3 m/s. See ADR-099.
+#[test]
+fn the_fleets_drive_settings_hold_a_robot_that_cannot_tell_its_load_to_its_strictest_payload() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let on = layout(2.0);
+    let files = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let url = format!(
+        "http://{}/files/v1/layout/{}",
+        files.local_addr().unwrap(),
+        on.0.hash
+    );
+    runtime.spawn(serve_bundle(files, on.1.clone()));
+    let process = robot_on(&runtime, robot_id, None, port);
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    let announced = fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+    let drive: probe_fleet_interface::DriveSettings = serde_json::from_value(serde_json::json!({
+        "tuned": {},
+        "loads": [{
+            "payload": "glass",
+            "weight_kg": 0.0,
+            "pinned": { "limits": { "speed_mps": 0.3 } }
+        }]
+    }))
+    .unwrap();
+    fleet
+        .init(&InitRobot {
+            robot_id,
+            boot_id: announced.boot_id,
+            fleet_epoch: "e1".into(),
+            reclaim: Vec::new(),
+            layout_current: Some(BundleNotice {
+                url,
+                ..on.0.clone()
+            }),
+            layout_next: None,
+            emergency_stop: false,
+            paused: false,
+            fleet_clock_ms: 0,
+            not_ready: Vec::new(),
+            layout_generation: 0,
+            robot_settings: Some(probe_fleet_interface::RobotSettings {
+                deviation: None,
+                drive: Some(Box::new(drive)),
+            }),
+            robot_settings_generation: 1,
+        })
+        .unwrap();
+    let planned = LayoutRef {
+        map: on.0.map.clone(),
+        hash: on.0.hash.clone(),
+    };
+    await_state(&states, "on the layout fetched", |s| {
+        s.handover.layout_active
+            == Some(LayoutSlot {
+                layout: Some(planned.clone()),
+            })
+    });
+    started(&runtime, &process);
+
+    let peak = Arc::new(Mutex::new(0.0_f64));
+    let done = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let (peak, done) = (Arc::clone(&peak), Arc::clone(&done));
+        let motion = process.async_handle.motion_rx.clone();
+        std::thread::spawn(move || {
+            while !done.load(Ordering::Acquire) {
+                let speed = motion.borrow().speed;
+                let mut peak = peak.lock().unwrap();
+                *peak = peak.max(speed);
+                drop(peak);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    };
+    let near =
+        TaskSpec::new(Uuid::new_v4(), "navigate").with_route(vec!["A".into(), "B".into()], planned);
+    assert_eq!(fleet.dispatch(&near).unwrap(), AdapterAck::Accepted);
+    let arrived = await_state(&states, "with the task done", |s| {
+        s.completed_tasks.contains(&near.task_id)
+    });
+    done.store(true, Ordering::Release);
+    watcher.join().unwrap();
+    assert!((arrived.x - 2.0).abs() < 0.2, "at node B: {}", arrived.x);
+    let peak = *peak.lock().unwrap();
+    assert!(
+        peak > 0.2 && peak <= 0.3 + 1e-9,
+        "drove at up to {peak} m/s"
+    );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 #[test]
 fn a_handshake_counts_a_transfer_only_when_it_ends_well_with_a_payload_direction() {
     use probe_fleet_interface::equipment::TransferDirection;
@@ -810,6 +917,7 @@ fn every_frame_carries_a_danger_the_safety_loop_holds() {
         port: None,
         dock_marker: None,
         counters: None,
+        drive: Mutex::new(process.drive.clone()),
     };
     let code = codes::HOST_MEMORY_DANGER;
     // The bridge's task has run its first poll by then.

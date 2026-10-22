@@ -76,6 +76,76 @@ pub fn carried_limits(
     })
 }
 
+/// Works out the limits a robot drives by from its hardware, the drive settings
+/// its fleet set and what it carries, anew only when one of them changes.
+///
+/// It runs beside the control loop, which cannot allocate: the loop takes what
+/// this works out whole. The settings say every payload the robot may carry; what
+/// it carries is told by its load sensor alone until a task names the payloads
+/// aboard, so a load it senses, or cannot tell, is the strictest of those.
+#[derive(Debug, Clone)]
+pub struct DriveComposer {
+    hardware: Axes<Option<f64>>,
+    settings: Option<Box<probe_fleet_interface::DriveSettings>>,
+    /// The load the limits last worked out were for; `None` = none worked out
+    /// for the settings held.
+    load: Option<Load>,
+    /// Settings were ever taken: before them nothing is worked out, and the robot
+    /// drives by its own limits alone.
+    set: bool,
+}
+
+impl DriveComposer {
+    /// A composer for a robot whose hardware can do `hardware`, holding no
+    /// settings yet.
+    #[must_use]
+    pub const fn new(hardware: Axes<Option<f64>>) -> Self {
+        Self {
+            hardware,
+            settings: None,
+            load: None,
+            set: false,
+        }
+    }
+
+    /// Takes the drive settings the fleet set, `None` when it set none. Settings
+    /// it already holds change nothing, and so does none before any: settings
+    /// withdrawn leave the robot its own limits, worked out once more.
+    pub fn set_settings(&mut self, settings: Option<&probe_fleet_interface::DriveSettings>) {
+        if self.settings.as_deref() == settings {
+            return;
+        }
+        self.settings = settings.map(|s| Box::new(s.clone()));
+        self.set = true;
+        self.load = None;
+    }
+
+    /// The limits for the robot carrying `load`, when they may differ from those
+    /// last worked out; `None` when nothing changed or no settings were ever set.
+    ///
+    /// # Errors
+    /// The kernel's, on settings it refuses; the link checks them before it takes
+    /// them.
+    pub fn compose(&mut self, load: Load) -> Option<Result<CarriedLimits, DriveLimitsError>> {
+        if !self.set || self.load == Some(load) {
+            return None;
+        }
+        self.load = Some(load);
+        let empty = probe_fleet_interface::DriveSettings::default();
+        let settings = self.settings.as_deref().unwrap_or(&empty);
+        let robot = RobotModelLimits {
+            hardware: self.hardware,
+            tuned: settings.tuned,
+            body_mass_kg: settings.body_mass_kg,
+            max_payload_kg: settings.max_payload_kg,
+        };
+        Some(carried_limits(
+            &robot,
+            &carried(load, None, &settings.loads),
+        ))
+    }
+}
+
 /// The envelope `limits` make: each axis's value, an open axis infinite; a
 /// payload's angular limit holds the turn both ways. Lateral jerk has no field
 /// of its own: [`turn_cap`] turns it into one at the speed driven.
@@ -115,10 +185,15 @@ pub fn turn_cap(lateral_jerk: f64, speed: f64) -> f64 {
 }
 
 /// The payload limits the robot drives by, and those waiting for it to stand.
+///
+/// Standing, the robot swaps in the limits that waited for it within a control
+/// tick, which may not free memory: the limits swapped out are kept in `spent`
+/// until the next [`PayloadLimits::set`], which allocates anyway, frees them.
 #[derive(Debug, Clone, Default)]
 pub struct PayloadLimits {
     applied: Option<CarriedLimits>,
     waiting: Option<CarriedLimits>,
+    spent: Option<CarriedLimits>,
 }
 
 impl PayloadLimits {
@@ -126,6 +201,7 @@ impl PayloadLimits {
     /// robot takes them whole. Moving, it takes each axis that narrows and each
     /// band it has not got, and keeps the rest until it stands; the ceiling alike.
     pub fn set(&mut self, limits: CarriedLimits, standing: bool) {
+        self.spent = None;
         match &self.applied {
             Some(applied) if !standing => {
                 let narrowed = CarriedLimits {
@@ -142,10 +218,10 @@ impl PayloadLimits {
         }
     }
 
-    /// The robot stands: limits that waited for it apply.
+    /// The robot stands: limits that waited for it apply. Frees nothing.
     pub fn stand(&mut self) {
         if let Some(waiting) = self.waiting.take() {
-            self.applied = Some(waiting);
+            self.spent = self.applied.replace(waiting);
         }
     }
 
@@ -434,6 +510,47 @@ mod tests {
             assert!((limit.value - half).abs() < 1e-12, "{a:?}");
         }
         assert_eq!(both.ceiling.load_mass, LoadMass::Known(100.0));
+    }
+
+    /// The composer works out limits only once settings were set, anew only when
+    /// they or the load change, and once more when they are withdrawn: the robot
+    /// then keeps its own. A load it senses or cannot tell is the strictest it may
+    /// carry; an empty reading is empty.
+    #[test]
+    fn the_composer_works_limits_out_when_settings_or_load_change() {
+        let speed = |limits: &CarriedLimits| {
+            let limit = limits.limits.axes.speed_mps.clone().unwrap();
+            (limit.value, limit.source)
+        };
+        let settings = probe_fleet_interface::DriveSettings {
+            loads: vec![payload("glass", 0.4), payload("tote", 1.0)],
+            ..probe_fleet_interface::DriveSettings::default()
+        };
+        let mut composer = DriveComposer::new(robot().hardware);
+        composer.set_settings(None);
+        assert!(composer.compose(Load::Unknown).is_none(), "no settings yet");
+
+        composer.set_settings(Some(&settings));
+        let unknown = composer.compose(Load::Unknown).unwrap().unwrap();
+        let glass = Source::Pinned {
+            payload: "glass".into(),
+        };
+        assert_eq!(speed(&unknown), (0.4, glass.clone()));
+        assert!(composer.compose(Load::Unknown).is_none(), "nothing changed");
+        composer.set_settings(Some(&settings));
+        assert!(
+            composer.compose(Load::Unknown).is_none(),
+            "the same settings"
+        );
+
+        let empty = composer.compose(Load::Absent).unwrap().unwrap();
+        assert_eq!(speed(&empty), (1.5, Source::Hardware));
+        let present = composer.compose(Load::Present).unwrap().unwrap();
+        assert_eq!(speed(&present), (0.4, glass));
+
+        composer.set_settings(None);
+        let own = composer.compose(Load::Present).unwrap().unwrap();
+        assert_eq!(speed(&own), (1.5, Source::Hardware), "withdrawn");
     }
 
     /// Crossing a band, speeding up and slowing down rise to the band's
