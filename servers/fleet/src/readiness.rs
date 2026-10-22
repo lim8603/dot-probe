@@ -193,8 +193,9 @@ pub fn judge(
 
 /// The payload the fleet expects aboard a robot against what its load sensor
 /// reads. `expected` is `None` while the robot is in the middle of work, where
-/// the two part for a moment by design; `sensed` is `None` for a robot that
-/// reports no load sensor, which runs on the fleet's memory alone.
+/// the two part for a moment by design; `sensed` is `None` when the robot cannot
+/// tell — no load sensor, or one it cannot read right now — and the fleet runs on
+/// its memory alone. Not knowing is never read as empty.
 #[must_use]
 pub fn judge_payload(expected: Option<bool>, sensed: Option<bool>) -> Option<Unready> {
     match (expected, sensed) {
