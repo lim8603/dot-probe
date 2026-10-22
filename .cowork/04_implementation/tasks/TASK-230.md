@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#334) — S0 Done**(ADR-099 Accepted · 조각 = ADR-099 §구현 분해) · 다음 = S1(TASK-201 S1 과 함께) |
+| 상태 | **In Progress (#336) — S0 Done**(ADR-099 Accepted · Am.1 총중량 = Master 확인 #336 · 조각 = ADR-099 §구현 분해) · S3a · S3b Done(Pulse #335) · **S1a Done #336** `c5e223bd`(`probe-world::drive_limits` · wasm `driveLimits`) · 다음 = 메인 S1b · Pulse S3c(B131 · B135 ① 함께) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 Pulse |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-003 |
@@ -38,7 +38,7 @@
 | # | 내용 | 몫 |
 |---|---|---|
 | S0 | ADR — 위 3절 | 메인 |
-| S1 | 운반물 모델 선언 칸 · 저장 검증 · 편집 화면(TASK-201 S1 기준정보 바로 뒤) | 메인 + Lux |
+| S1 | 운반물 모델 선언 칸 · 저장 검증 · 편집 화면(TASK-201 S1 기준정보 바로 뒤) — 순서(Master #336 승인): **S1a** 공용 커널(ADR-099 D3 · 로봇 · wasm 같은 코드) → **S1b** Solution 칸(태그 · 운반물 · 쌍 덮어쓰기 · 로봇 모델) → **S1c** 승격 검사 `payload_weight_set` → **S1d** 넘어짐 · 미끄러짐(안전 여유 계수 = Master 질문) → **S1e** 편집 화면(축별 출처) | 메인 + Lux |
 | S2 | 계약 — 작업에 선언을 싣는다 · 인계 능력 | 메인 |
 | S3 | 로봇 — 적재 여부 × 선언 × 정격 → 프로파일 전환 · 속도 계획이 그 한계를 쓴다 | Pulse |
 | S4 | 드릴 — 같은 경로를 빈 차 · 무거운 짐 · 액체로 달려 시간 · 가속도 비교 | 메인 + Pulse |
