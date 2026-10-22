@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#336) — S0 Done**(ADR-099 Accepted · Am.1 총중량 = Master 확인 #336 · 조각 = ADR-099 §구현 분해) · S3a · S3b Done(Pulse #335) · **S1a Done #336** `c5e223bd` → `aac22159`(새 크레이트 `core/probe-motion` = 로봇 · 콘솔이 똑같이 적용하는 운동 규칙 · Master #336 「probe-world 는 world 만」 · `probe_motion::drive_limits` · 콘솔 = `probe-world` wasm 기능이 끌어와 `driveLimits`) · **S3c Done**(Pulse #337 `48503d54` · merge `4c3ac302`) · 다음 = 메인 S1b · Pulse B131 · B135 ① 판정 |
+| 상태 | **In Progress (#336) — S0 Done**(ADR-099 Accepted · Am.1 총중량 = Master 확인 #336 · 조각 = ADR-099 §구현 분해) · S3a · S3b Done(Pulse #335) · **S1a Done #336** `c5e223bd` → `aac22159`(새 크레이트 `core/probe-motion` = 로봇 · 콘솔이 똑같이 적용하는 운동 규칙 · Master #336 「probe-world 는 world 만」 · `probe_motion::drive_limits` · 콘솔 = `probe-world` wasm 기능이 끌어와 `driveLimits`) · **S3c Done**(Pulse #337 `48503d54` · merge `4c3ac302`) · **S1b Done #336** `9249d670`(마이그레이션 0108 · `/payload-tags` · `/robot-models/{id}/payload-limits/{payload_id}` · 로봇 모델 `drive_profile` · 차체 넷 · 운반물 고정 한계 · 무게 중심 · 태그 — 커널 엄격화 `6f4bda62`) · B131 종결 · B135 ① 측정표(merge `8d98fc3b`) · 다음 = 메인 S1c `payload_weight_set` · Pulse `brakes_without_regen` → 적재 세 상태 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 Pulse |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-003 |
