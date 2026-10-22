@@ -55,13 +55,20 @@ pub fn carried_limits(
     robot: &RobotModelLimits,
     carried: &Carried,
 ) -> Result<CarriedLimits, DriveLimitsError> {
+    // Only the numbers a person declared go: a load's size, centre of gravity and
+    // its tags' friction stay, as tipping and sliding are worked out from them
+    // and bound the crossing too.
     let undeclared = |loads: &[LoadLimits]| -> Vec<LoadLimits> {
         loads
             .iter()
-            .map(|load| LoadLimits {
-                payload: load.payload.clone(),
-                weight_kg: load.weight_kg,
-                ..LoadLimits::default()
+            .map(|load| {
+                let mut bare = load.clone();
+                bare.pair.limits = Axes::default();
+                bare.pinned.limits = Axes::default();
+                for tag in &mut bare.tags {
+                    tag.declared.limits = Axes::default();
+                }
+                bare
             })
             .collect()
     };
@@ -506,6 +513,45 @@ mod tests {
             assert!((limit.value - half).abs() < 1e-12, "{a:?}");
         }
         assert_eq!(both.ceiling.load_mass, LoadMass::Known(100.0));
+    }
+
+    /// What tipping and sliding allow stays in the ceiling: a load's size, centre
+    /// of gravity and its tags' friction are not numbers a person declared. Crossing
+    /// a band, the robot rises above its payload's declared rate but not past the
+    /// rate its load slides at.
+    #[test]
+    fn the_ceiling_keeps_what_tipping_and_sliding_allow() {
+        let mut tray = payload("tray", 1.5);
+        tray.pinned.limits.accel_mps2 = Some(0.2);
+        tray.tags.push(probe_motion::drive_limits::Tag {
+            name: "loose".into(),
+            declared: probe_motion::drive_limits::Declared {
+                limits: Axes::from_fn(|axis| (axis == Axis::Decel).then_some(0.2)),
+                bands: vec![],
+            },
+            friction: Some(0.05),
+        });
+        let both = carried_limits(&robot(), &Carried::Loads(vec![tray])).unwrap();
+        let sliding = Source::Calculated {
+            payload: "tray".into(),
+            rule: probe_motion::drive_limits::Rule::Sliding,
+        };
+        for axis in [Axis::Accel, Axis::Decel] {
+            let limit = both.ceiling.axes.get(axis).clone().unwrap();
+            assert_eq!(limit.source, sliding, "{axis:?}");
+            assert!(limit.value < 0.8, "{axis:?}: {}", limit.value);
+        }
+
+        let slide = both.ceiling.axes.accel_mps2.clone().unwrap().value;
+        let mut limits = PayloadLimits::default();
+        limits.set(both, true);
+        let e = limits.crossing_envelope(0.5, 0.7);
+        assert!(
+            (e.max_linear_accel - slide).abs() < 1e-12,
+            "{}",
+            e.max_linear_accel
+        );
+        assert!((e.max_decel - slide).abs() < 1e-12, "{}", e.max_decel);
     }
 
     /// The composer works out limits only once settings were set, anew only when
