@@ -284,9 +284,8 @@ pub struct RobotRuntime {
     pub(crate) pause: SafetyPause,
     pub(crate) battery_from_device: bool,
     pub(crate) fields: Option<FieldSetSelector>,
-    /// Whether the battery's regeneration limit held the last tick's drive down to the
-    /// creep band.
-    speed_held_by_regen: bool,
+    /// What held the last tick's drive down to the creep band.
+    speed_held: SpeedHeld,
     /// The stage of work at equipment the handshake last reported.
     work_stage: Option<WorkStage>,
     /// Who holds the robot still on its path.
@@ -313,6 +312,28 @@ impl std::fmt::Debug for RobotRuntime {
             .field("fault", &self.fault)
             .field("battery", &self.battery)
             .finish_non_exhaustive()
+    }
+}
+
+/// What held a robot's drive down to the creep band its warning fields leave it,
+/// cause by cause: both where they tie. See ADR-099.
+#[derive(Debug, Clone, Copy, Default)]
+struct SpeedHeld {
+    /// The battery's regeneration limit.
+    regen: bool,
+    /// What the robot carries.
+    payload: bool,
+}
+
+impl SpeedHeld {
+    /// Raises the alarm of each cause into `active`.
+    fn raise(self, active: &mut ActiveAlarms) {
+        if self.regen {
+            active.raise(codes::SPEED_HELD_BY_BATTERY_REGEN);
+        }
+        if self.payload {
+            active.raise(codes::SPEED_HELD_BY_PAYLOAD);
+        }
     }
 }
 
@@ -378,7 +399,7 @@ impl RobotRuntime {
             pause: SafetyPause::default(),
             battery_from_device: config.battery_from_device,
             fields: config.field_sets.map(FieldSetSelector::new),
-            speed_held_by_regen: false,
+            speed_held: SpeedHeld::default(),
             work_stage: None,
             holds: Holds::default(),
             field_report: (None, 0),
@@ -594,21 +615,24 @@ impl RobotRuntime {
         let (confirmed, warnings) = self.field_report;
         let stage = self.field_stage();
         let slowing = self.shaper.slowing_rate(envelope);
-        // The pack holds the robot back only where its regen limit is what slows
-        // it most, not where a payload's normal deceleration does.
-        let regen_binds = slowing
-            < self.shaper.slowing_rate(MotionEnvelope {
-                max_regen_accel: f64::INFINITY,
-                ..envelope
-            });
+        // Each cause that holds the slowing down where it is, below the profile's: the
+        // pack's regen limit, a payload's normal deceleration, or both where they tie,
+        // so a tie still names a cause.
+        let held = slowing < self.shaper.slowing_rate(MotionEnvelope::UNRESTRICTED);
+        let regen_binds = held && envelope.max_regen_accel <= slowing;
+        let payload_binds = held && envelope.max_decel <= slowing;
         let moving = target.ground_speed() > 0.0;
         let Some(fields) = self.fields.as_mut() else {
-            self.speed_held_by_regen = false;
+            self.speed_held = SpeedHeld::default();
             return f64::INFINITY;
         };
         fields.set_slowing(slowing);
         let allowed = fields.step(target, stage, speed, confirmed, warnings, delta_ms);
-        self.speed_held_by_regen = moving && regen_binds && fields.held_to_creep();
+        let creeping = moving && fields.held_to_creep();
+        self.speed_held = SpeedHeld {
+            regen: creeping && regen_binds,
+            payload: creeping && payload_binds,
+        };
         allowed
     }
 
@@ -1100,7 +1124,7 @@ impl RobotRuntime {
         if self.stands() {
             self.payload.stand();
         }
-        envelope.min(self.payload.envelope())
+        envelope.min(self.payload.envelope(self.current_velocity.ground_speed()))
     }
 
     fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope, safety_alarms: &ActiveAlarms) {
@@ -1123,9 +1147,7 @@ impl RobotRuntime {
                 active.raise(codes::SAFETY_FIELD_OVERSPEED);
             }
         }
-        if self.speed_held_by_regen {
-            active.raise(codes::SPEED_HELD_BY_BATTERY_REGEN);
-        }
+        self.speed_held.raise(&mut active);
         self.safety.check_alarms(
             &self.battery_status(),
             &ContactorBankStatus::UNKNOWN,
@@ -4128,6 +4150,7 @@ mod tests {
         assert!(now <= plan.speeds[1], "{now}");
         assert!(now > 0.3, "it moves on: {now}");
         assert!(held);
+        assert!(!rt.active_alarms().contains(codes::SPEED_HELD_BY_PAYLOAD));
         assert_eq!(rt.run_state(), RobotRunState::Navigating);
 
         // Once the battery takes back enough again the set's own speed, and the alarm goes.
@@ -4251,10 +4274,186 @@ mod tests {
             !rt.active_alarms()
                 .contains(codes::SPEED_HELD_BY_BATTERY_REGEN)
         );
+        assert!(rt.active_alarms().contains(codes::SPEED_HELD_BY_PAYLOAD));
 
         rt.tick_into(100, MotionEnvelope::FULL_STOP, &ActiveAlarms::NONE, |_| {});
         let slowed = before - rt.current_velocity().ground_speed();
         assert!(slowed > 0.1, "a full stop at the profile's rate: {slowed}");
+    }
+
+    /// Drives a differential robot along a line, a quarter circle of `radius` and a
+    /// line, carrying a payload whose lateral jerk is held to `lateral_jerk` (m/s³)
+    /// when given, every `period_ms`: the largest lateral jerk `|Δ(v·ω)| / Δt` it
+    /// ran at (m/s³), how far off the path (m), and how the path ended.
+    fn lateral_jerk_round_a_bend(
+        radius: f64,
+        lateral_jerk: Option<f64>,
+        period_ms: u32,
+    ) -> (f64, f64, PathEnd) {
+        use crate::types::{Attitude, Leg};
+        let along = Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: false,
+            ..Leg::FREE
+        };
+        let arc = probe_math::nurbs::Nurbs::arc([2.0, 0.0], 0.0, [2.0 + radius, radius]).unwrap();
+        let path = vec![
+            Waypoint::new(2.0, 0.0).with_leg(Leg {
+                turn_at_start: true,
+                ..along
+            }),
+            Waypoint::new(2.0 + radius, radius)
+                .with_leg(along)
+                .with_curve(crate::curve::LegCurve::new(arc).unwrap()),
+            Waypoint::new(2.0 + radius, radius + 6.0).with_leg(along),
+        ];
+        let config = make_config()
+            .with_kinematics(KinematicsModel::Differential, 0.5)
+            .with_position(-8.0, 0.0, 0.0)
+            .with_velocity_limits(1.5, 3.0)
+            .with_leg_tuning(crate::path_follower::LegTuning {
+                curve_lateral_accel: Some(0.5),
+                ..crate::path_follower::LegTuning::default()
+            });
+        let mut rt = RobotRuntime::new(config);
+        let mut profile =
+            crate::types::DriveProfile::for_method(crate::types::DriveMethod::Straight);
+        profile.angular_accel = 1.5;
+        profile.angular_decel = 1.5;
+        profile.max_angular_speed = 3.0;
+        rt.shaper.set_profile(profile);
+        rt.initialize().unwrap();
+        if let Some(jerk) = lateral_jerk {
+            rt.set_drive_limits(payload_limits(
+                &rt,
+                vec![pinned(|limits| limits.lateral_jerk_mps3 = Some(jerk))],
+            ));
+        }
+        rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
+            .unwrap();
+        let dt = f64::from(period_ms) / 1000.0;
+        let (mut worst_jerk, mut worst_off, mut last) = (0.0_f64, 0.0_f64, 0.0_f64);
+        let mut end = PathEnd::Unfinished;
+        for _ in 0..200_000 / period_ms {
+            rt.tick_into(
+                u64::from(period_ms),
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |e| match e {
+                    RuntimeEvent::NavigationCompleted { .. } => end = PathEnd::Done,
+                    RuntimeEvent::NavigationFailed { .. } => end = PathEnd::Failed,
+                    _ => {}
+                },
+            );
+            let v = rt.current_velocity();
+            let lateral = v.linear * v.angular;
+            if end == PathEnd::Unfinished {
+                worst_jerk = worst_jerk.max((lateral - last).abs() / dt);
+            }
+            last = lateral;
+            let (x, y) = (rt.x(), rt.y());
+            let off = if x < 2.0 {
+                y.abs()
+            } else if y < radius {
+                ((x - 2.0).hypot(y - radius) - radius).abs()
+            } else {
+                (x - 2.0 - radius).abs()
+            };
+            worst_off = worst_off.max(off);
+            if rt.run == RobotRunState::Idle && rt.measured_velocity().speed() < 1e-6 {
+                break;
+            }
+        }
+        (worst_jerk, worst_off, end)
+    }
+
+    /// A payload's lateral jerk holds how fast the robot's turn changes where a bend
+    /// begins and ends, so the sideways push on the load changes no faster: at
+    /// `α ≤ j / v`, the robot turns in earlier or enters slower, and keeps to its
+    /// path.
+    #[test]
+    fn a_payloads_lateral_jerk_holds_the_turn_into_and_out_of_a_bend() {
+        let (free, _, end) = lateral_jerk_round_a_bend(1.0, None, 20);
+        assert_eq!(end, PathEnd::Done);
+        let limit = 0.3;
+        assert!(free > 2.0 * limit, "the bend alone jerks at {free}");
+        let (held, off, end) = lateral_jerk_round_a_bend(1.0, Some(limit), 20);
+        assert_eq!(end, PathEnd::Done);
+        assert!(held <= limit * 1.1, "held to {held}");
+        assert!(off < 0.02, "off the path by {off}");
+    }
+
+    /// Measures how a payload's lateral jerk holds a bend, against the bend without
+    /// it, every period of [`PERIODS`]. Run with
+    /// `cargo test -p probe-robot --release --lib lateral_jerk_table -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement printed as a table, not a check"]
+    fn lateral_jerk_table() {
+        println!("| P, ms | radius | lateral jerk | jerk / allowed | off the path, mm | end |");
+        println!("|---|---|---|---|---|---|");
+        for period_ms in PERIODS {
+            for radius in [0.5, 1.0, 2.0] {
+                for limit in [None, Some(1.0), Some(0.3), Some(0.1)] {
+                    let (jerk, off, end) = lateral_jerk_round_a_bend(radius, limit, period_ms);
+                    let ratio = limit.map_or_else(
+                        || format!("{jerk:.3} m/s\u{b3}"),
+                        |l| format!("{:.3}", jerk / l),
+                    );
+                    let shown = limit.map_or_else(|| "none".to_owned(), |l| format!("{l}"));
+                    println!(
+                        "| {period_ms} | {radius} | {shown} | {ratio} | {:.2} | {end:?} |",
+                        off * 1e3
+                    );
+                }
+            }
+        }
+    }
+
+    /// Held to the creep band by the battery and a payload alike, the robot names
+    /// both causes; once the payload's limits rise as it stands, its alarm goes.
+    #[test]
+    fn a_tie_between_the_battery_and_a_payload_names_both() {
+        let mut rt = RobotRuntime::new(make_config().with_field_sets(sized_field_sets()));
+        rt.initialize().unwrap();
+        let gentle = pinned(|limits| limits.decel_mps2 = Some(0.02));
+        rt.set_drive_limits(payload_limits(&rt, vec![gentle]));
+        let regen = MotionEnvelope::new_with_regen(f64::INFINITY, f64::INFINITY, 1.0, 0.02);
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+            .unwrap();
+        for _ in 0..1500 {
+            rt.set_field_report(rt.requested_field_set(), 0);
+            rt.tick_into(20, regen, &ActiveAlarms::NONE, |_| {});
+        }
+        let alarms = rt.active_alarms();
+        assert!(alarms.contains(codes::SPEED_HELD_BY_BATTERY_REGEN));
+        assert!(alarms.contains(codes::SPEED_HELD_BY_PAYLOAD));
+
+        rt.cancel_task();
+        rt.set_drive_limits(payload_limits(&rt, vec![]));
+        for _ in 0..500 {
+            rt.set_field_report(rt.requested_field_set(), 0);
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |_| {},
+            );
+        }
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+            .unwrap();
+        for _ in 0..300 {
+            rt.set_field_report(rt.requested_field_set(), 0);
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |_| {},
+            );
+        }
+        assert!(!rt.active_alarms().contains(codes::SPEED_HELD_BY_PAYLOAD));
+        assert!(rt.current_velocity().ground_speed() > 0.9);
     }
 
     /// A payload's jerk gives a trapezoidal profile an S-curve: the acceleration

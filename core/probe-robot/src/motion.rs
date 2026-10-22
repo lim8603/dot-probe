@@ -147,7 +147,15 @@ impl VelocityShaper {
         self.profile
             .angular_accel
             .min(sanitize_accel_cap(envelope.max_angular_accel))
-            .min(self.profile.angular_decel)
+            .min(self.turn_slowing(envelope))
+    }
+
+    /// How fast the shaped turn rate may slow under `envelope`, rad/s²: the
+    /// profile's angular deceleration, capped by the envelope's.
+    fn turn_slowing(&self, envelope: MotionEnvelope) -> f64 {
+        self.profile
+            .angular_decel
+            .min(sanitize_accel_cap(envelope.max_angular_decel))
     }
 
     /// The drive profile the shaper ramps by.
@@ -253,6 +261,7 @@ impl VelocityShaper {
 
         let effective_linear_accel = self.profile.linear_accel.min(lin_accel_cap);
         let effective_angular_accel = self.profile.angular_accel.min(ang_accel_cap);
+        let effective_angular_decel = self.turn_slowing(envelope);
         // Regen (motor-braking) decel cap — bounds normal deceleration by the
         // pack's charge acceptance (CCL). `INFINITY` (UNRESTRICTED / FULL_STOP
         // / 3-arg `new`) leaves the profile decel unchanged; emergency stops
@@ -270,7 +279,7 @@ impl VelocityShaper {
             .clamp(-effective_linear_decel, effective_linear_accel);
         self.accel_angular = self
             .accel_angular
-            .clamp(-self.profile.angular_decel, effective_angular_accel);
+            .clamp(-effective_angular_decel, effective_angular_accel);
 
         // Scale the target by velocity_factor so the ramp converges onto
         // the reduced goal naturally. `scaled` preserves NaN, which is
@@ -292,7 +301,7 @@ impl VelocityShaper {
         let rate_angular = moving(
             target_eff.angular,
             older.angular,
-            effective_angular_accel.max(self.profile.angular_decel),
+            effective_angular_accel.max(effective_angular_decel),
         );
         self.last_targets = [newer, target_eff];
 
@@ -352,7 +361,7 @@ impl VelocityShaper {
                 self.current_angular,
                 (target_eff.angular, rate_angular),
                 effective_angular_accel,
-                self.profile.angular_decel,
+                effective_angular_decel,
                 self.profile.angular_jerk,
                 self.accel_angular,
                 dt,
@@ -364,7 +373,7 @@ impl VelocityShaper {
                 self.current_angular,
                 target_eff.angular,
                 effective_angular_accel,
-                self.profile.angular_decel,
+                effective_angular_decel,
                 dt,
             );
         }

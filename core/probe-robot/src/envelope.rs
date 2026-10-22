@@ -55,6 +55,11 @@ pub struct MotionEnvelope {
     /// limits it. It narrows the drive profile's jerk, and gives one to a profile
     /// that has none.
     pub max_jerk: f64,
+    /// Maximum rate the turn may slow at (rad/s²), as a payload limits it — the
+    /// battery leaves it open, as it does angular deceleration. With
+    /// [`max_angular_accel`](Self::max_angular_accel) it bounds how fast the turn
+    /// changes either way.
+    pub max_angular_decel: f64,
 }
 
 impl MotionEnvelope {
@@ -71,6 +76,7 @@ impl MotionEnvelope {
         max_speed: f64::INFINITY,
         max_decel: f64::INFINITY,
         max_jerk: f64::INFINITY,
+        max_angular_decel: f64::INFINITY,
     };
 
     /// Full-stop sentinel — traction/velocity zeroed, but `max_regen_accel`
@@ -85,6 +91,7 @@ impl MotionEnvelope {
         max_speed: f64::INFINITY,
         max_decel: f64::INFINITY,
         max_jerk: f64::INFINITY,
+        max_angular_decel: f64::INFINITY,
     };
 
     /// Constructs an envelope with **unrestricted** regen (deceleration not
@@ -102,6 +109,7 @@ impl MotionEnvelope {
             max_speed: f64::INFINITY,
             max_decel: f64::INFINITY,
             max_jerk: f64::INFINITY,
+            max_angular_decel: f64::INFINITY,
         }
     }
 
@@ -124,6 +132,7 @@ impl MotionEnvelope {
             max_speed: f64::INFINITY,
             max_decel: f64::INFINITY,
             max_jerk: f64::INFINITY,
+            max_angular_decel: f64::INFINITY,
         }
     }
 
@@ -155,6 +164,7 @@ impl MotionEnvelope {
             max_speed: safe_min(self.max_speed, other.max_speed),
             max_decel: safe_min(self.max_decel, other.max_decel),
             max_jerk: safe_min(self.max_jerk, other.max_jerk),
+            max_angular_decel: safe_min(self.max_angular_decel, other.max_angular_decel),
         }
     }
 
