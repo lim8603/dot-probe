@@ -120,15 +120,22 @@ impl VelocityShaper {
         }
     }
 
-    /// How fast the shaped velocity may change along either axis under
-    /// `envelope`, m/s²: the slower of speeding up, capped by the envelope, and
-    /// slowing down. A robot that slides round a bend with one heading turns its
-    /// velocity at no more than this.
+    /// How fast the shaped velocity speeds up under `envelope`, m/s²: the
+    /// profile's rate, capped by the envelope's.
     #[must_use]
-    pub fn sliding_rate(&self, envelope: MotionEnvelope) -> f64 {
+    pub fn speeding_rate(&self, envelope: MotionEnvelope) -> f64 {
         self.profile
             .linear_accel
             .min(sanitize_accel_cap(envelope.max_linear_accel))
+    }
+
+    /// How fast the shaped velocity may change along either axis under
+    /// `envelope`, m/s²: the slower of speeding up and slowing down. A robot that
+    /// slides round a bend with one heading turns its velocity at no more than
+    /// this.
+    #[must_use]
+    pub fn sliding_rate(&self, envelope: MotionEnvelope) -> f64 {
+        self.speeding_rate(envelope)
             .min(self.slowing_rate(envelope))
     }
 

@@ -5,10 +5,16 @@
 //! module tells the kernel what is aboard, holds the limits the robot drives by now
 //! and turns them into a [`MotionEnvelope`]. Limits narrow at once and widen only
 //! while the robot stands: a load that seems to vanish on the way has fallen off or
-//! a sensor has failed, and is no reason to speed up. See ADR-099.
+//! a sensor has failed, and is no reason to speed up.
+//!
+//! Crossing a vibration band, the robot may go past the limits its payloads
+//! declare, up to the band's acceleration, but never past those the same robot
+//! has whatever it carries: its hardware, the site's tuning and its gross mass.
+//! See ADR-099.
 
 use probe_motion::drive_limits::{
-    Axes, Axis, Carried, DriveLimits, Limit, LoadLimits, VibrationBand,
+    Axes, Axis, Carried, DriveLimits, DriveLimitsError, Limit, LoadLimits, RobotModelLimits,
+    VibrationBand, drive_limits,
 };
 
 use crate::envelope::MotionEnvelope;
@@ -30,6 +36,44 @@ pub fn carried(load: Load, work: Option<&[LoadLimits]>, candidates: &[LoadLimits
         (Load::Absent, _) => Carried::Empty,
         (Load::Present | Load::Unknown, _) => Carried::Unidentified(candidates.to_vec()),
     }
+}
+
+/// The kernel's limits for what a robot carries, with its ceiling: the limits the
+/// same robot has were no payload to declare a number, its gross mass still
+/// counted. A vibration band's crossing may rise above `limits` to the ceiling.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CarriedLimits {
+    pub limits: DriveLimits,
+    pub ceiling: DriveLimits,
+}
+
+/// The limits `robot` drives by carrying `carried`, and its ceiling.
+///
+/// # Errors
+/// The kernel's, on the first declared value that is not a limit, mass or band.
+pub fn carried_limits(
+    robot: &RobotModelLimits,
+    carried: &Carried,
+) -> Result<CarriedLimits, DriveLimitsError> {
+    let undeclared = |loads: &[LoadLimits]| -> Vec<LoadLimits> {
+        loads
+            .iter()
+            .map(|load| LoadLimits {
+                payload: load.payload.clone(),
+                weight_kg: load.weight_kg,
+                ..LoadLimits::default()
+            })
+            .collect()
+    };
+    let bare = match carried {
+        Carried::Empty => Carried::Empty,
+        Carried::Loads(loads) => Carried::Loads(undeclared(loads)),
+        Carried::Unidentified(candidates) => Carried::Unidentified(undeclared(candidates)),
+    };
+    Ok(CarriedLimits {
+        limits: drive_limits(robot, carried)?,
+        ceiling: drive_limits(robot, &bare)?,
+    })
 }
 
 /// The envelope `limits` make: each axis's value, an open axis infinite; a
@@ -73,18 +117,21 @@ pub fn turn_cap(lateral_jerk: f64, speed: f64) -> f64 {
 /// The payload limits the robot drives by, and those waiting for it to stand.
 #[derive(Debug, Clone, Default)]
 pub struct PayloadLimits {
-    applied: Option<DriveLimits>,
-    waiting: Option<DriveLimits>,
+    applied: Option<CarriedLimits>,
+    waiting: Option<CarriedLimits>,
 }
 
 impl PayloadLimits {
     /// Takes `limits`, the kernel's for what the robot carries now. Standing, the
     /// robot takes them whole. Moving, it takes each axis that narrows and each
-    /// band it has not got, and keeps the rest until it stands.
-    pub fn set(&mut self, limits: DriveLimits, standing: bool) {
+    /// band it has not got, and keeps the rest until it stands; the ceiling alike.
+    pub fn set(&mut self, limits: CarriedLimits, standing: bool) {
         match &self.applied {
             Some(applied) if !standing => {
-                let narrowed = narrowed(applied, &limits);
+                let narrowed = CarriedLimits {
+                    limits: narrowed(&applied.limits, &limits.limits),
+                    ceiling: narrowed(&applied.ceiling, &limits.ceiling),
+                };
                 self.waiting = (narrowed != limits).then_some(limits);
                 self.applied = Some(narrowed);
             }
@@ -105,15 +152,22 @@ impl PayloadLimits {
     /// The limits the robot drives by now, each axis with its source; `None` before
     /// any were set.
     #[must_use]
-    pub const fn applied(&self) -> Option<&DriveLimits> {
-        self.applied.as_ref()
+    pub fn applied(&self) -> Option<&DriveLimits> {
+        self.applied.as_ref().map(|applied| &applied.limits)
+    }
+
+    /// The vibration bands of what the robot carries, low to high and apart; none
+    /// before any limits were set.
+    #[must_use]
+    pub fn bands(&self) -> &[VibrationBand] {
+        self.applied().map_or(&[], |applied| &applied.bands)
     }
 
     /// The envelope the limits applied make at `speed` (m/s), the lateral jerk
     /// turned into a cap on the turn's change there; open before any were set.
     #[must_use]
     pub fn envelope(&self, speed: f64) -> MotionEnvelope {
-        let Some(applied) = &self.applied else {
+        let Some(applied) = self.applied() else {
             return MotionEnvelope::UNRESTRICTED;
         };
         let mut envelope = envelope(applied);
@@ -122,6 +176,25 @@ impl PayloadLimits {
             envelope.max_angular_accel = envelope.max_angular_accel.min(turn);
             envelope.max_angular_decel = envelope.max_angular_decel.min(turn);
         }
+        envelope
+    }
+
+    /// [`Self::envelope`] while the robot crosses a band at `min_accel` (m/s²):
+    /// speeding up and slowing down each rise to `min_accel` where the payloads
+    /// hold them lower, short of the ceiling, and the jerk to the ceiling's, so
+    /// the rate builds up at once. Speed stays: the robot crosses toward a target
+    /// it may drive at.
+    #[must_use]
+    pub fn crossing_envelope(&self, speed: f64, min_accel: f64) -> MotionEnvelope {
+        let mut envelope = self.envelope(speed);
+        let Some(applied) = &self.applied else {
+            return envelope;
+        };
+        let ceiling = self::envelope(&applied.ceiling);
+        let rise = |held: f64, ceiling: f64| held.max(min_accel.min(ceiling));
+        envelope.max_linear_accel = rise(envelope.max_linear_accel, ceiling.max_linear_accel);
+        envelope.max_decel = rise(envelope.max_decel, ceiling.max_decel);
+        envelope.max_jerk = envelope.max_jerk.max(ceiling.max_jerk);
         envelope
     }
 }
@@ -159,9 +232,18 @@ fn narrowed(applied: &DriveLimits, new: &DriveLimits) -> DriveLimits {
 
 #[cfg(test)]
 mod tests {
-    use probe_motion::drive_limits::{RobotModelLimits, Source, drive_limits};
+    use probe_motion::drive_limits::{LoadMass, Source};
 
     use super::*;
+
+    fn limits_for(loads: Vec<LoadLimits>) -> CarriedLimits {
+        let carried = if loads.is_empty() {
+            Carried::Empty
+        } else {
+            Carried::Loads(loads)
+        };
+        carried_limits(&robot(), &carried).unwrap()
+    }
 
     fn robot() -> RobotModelLimits {
         RobotModelLimits {
@@ -259,8 +341,8 @@ mod tests {
     /// not widen until the robot stands.
     #[test]
     fn limits_narrow_at_once_and_widen_only_standing() {
-        let empty = drive_limits(&robot(), &Carried::Empty).unwrap();
-        let glass = drive_limits(&robot(), &Carried::Loads(vec![payload("glass", 0.4)])).unwrap();
+        let empty = limits_for(vec![]);
+        let glass = limits_for(vec![payload("glass", 0.4)]);
         let mut limits = PayloadLimits::default();
         limits.set(empty.clone(), true);
         assert_eq!(speed(&limits), (1.5, Source::Hardware));
@@ -280,7 +362,7 @@ mod tests {
         assert!((speed(&limits).0 - 0.4).abs() < 1e-12, "held while moving");
         limits.stand();
         assert_eq!(speed(&limits), (1.5, Source::Hardware));
-        assert_eq!(limits.applied(), Some(&empty));
+        assert_eq!(limits.applied(), Some(&empty.limits));
     }
 
     #[test]
@@ -293,7 +375,7 @@ mod tests {
         let banded = |b: VibrationBand| {
             let mut load = payload("panel", 1.5);
             load.pinned.bands = vec![b];
-            drive_limits(&robot(), &Carried::Loads(vec![load])).unwrap()
+            limits_for(vec![load])
         };
         let mut limits = PayloadLimits::default();
         limits.set(banded(band(0.6, 0.8)), true);
@@ -303,6 +385,69 @@ mod tests {
             vec![band(0.2, 0.3), band(0.6, 0.8)]
         );
         limits.stand();
-        assert_eq!(limits.applied().unwrap().bands, vec![band(0.2, 0.3)]);
+        assert_eq!(limits.bands(), [band(0.2, 0.3)]);
+    }
+
+    /// The ceiling keeps what the robot has whatever it carries, the gross mass
+    /// among it, and leaves out every number a payload declares: a pair override
+    /// as well, whose word on the gross mass goes with it.
+    #[test]
+    fn the_ceiling_is_the_robot_with_its_gross_mass_and_no_declared_number() {
+        let robot = RobotModelLimits {
+            body_mass_kg: Some(100.0),
+            ..robot()
+        };
+        let mut glass = payload("glass", 0.4);
+        glass.weight_kg = Some(100.0);
+        glass.pair.limits.decel_mps2 = Some(0.9);
+        glass.tags.push(probe_motion::drive_limits::Tag {
+            name: "fragile".into(),
+            declared: probe_motion::drive_limits::Declared {
+                limits: Axes::from_fn(|axis| (axis == Axis::Accel).then_some(0.1)),
+                bands: vec![],
+            },
+        });
+        let both = carried_limits(&robot, &Carried::Loads(vec![glass])).unwrap();
+        let axis = |limits: &DriveLimits, axis: Axis| limits.axes.get(axis).clone().unwrap();
+
+        assert!((axis(&both.limits, Axis::Speed).value - 0.4).abs() < 1e-12);
+        assert!((axis(&both.limits, Axis::Accel).value - 0.1).abs() < 1e-12);
+        assert!((axis(&both.limits, Axis::Decel).value - 0.9).abs() < 1e-12);
+        assert_eq!(axis(&both.ceiling, Axis::Speed).source, Source::Hardware);
+        for (a, half) in [(Axis::Accel, 0.4), (Axis::Decel, 0.6)] {
+            let limit = axis(&both.ceiling, a);
+            assert_eq!(limit.source, Source::GrossMass, "{a:?}");
+            assert!((limit.value - half).abs() < 1e-12, "{a:?}");
+        }
+        assert_eq!(both.ceiling.load_mass, LoadMass::Known(100.0));
+    }
+
+    /// Crossing a band, speeding up and slowing down rise to the band's
+    /// acceleration where a payload holds them lower, short of the ceiling; the
+    /// jerk opens to the ceiling's; speed stays.
+    #[test]
+    fn a_crossing_rises_to_the_bands_rate_short_of_the_ceiling() {
+        let mut load = payload("glass", 0.4);
+        load.pinned.limits.accel_mps2 = Some(0.2);
+        load.pinned.limits.decel_mps2 = Some(0.2);
+        load.pinned.limits.jerk_mps3 = Some(0.5);
+        let mut limits = PayloadLimits::default();
+        limits.set(limits_for(vec![load]), true);
+
+        let e = limits.crossing_envelope(0.5, 0.5);
+        assert!((e.max_linear_accel - 0.5).abs() < 1e-12);
+        assert!((e.max_decel - 0.5).abs() < 1e-12);
+        assert!(e.max_jerk.is_infinite());
+        assert!((e.max_speed - 0.4).abs() < 1e-12);
+
+        let e = limits.crossing_envelope(0.5, 1.0);
+        assert!((e.max_linear_accel - 0.8).abs() < 1e-12, "hardware accel");
+        assert!((e.max_decel - 1.0).abs() < 1e-12);
+
+        let e = limits.crossing_envelope(0.5, 0.1);
+        assert!(
+            (e.max_linear_accel - 0.2).abs() < 1e-12,
+            "never below the payload's"
+        );
     }
 }

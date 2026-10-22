@@ -14,7 +14,7 @@ use crate::motor::{MotorController, SteeringReadiness};
 use crate::odometry::OdometryEngine;
 use crate::path_follower::{LegDeviation, LegTuning, PathFault, PathFollower};
 use crate::pause::SafetyPause;
-use crate::payload_limits::PayloadLimits;
+use crate::payload_limits::{CarriedLimits, PayloadLimits};
 use crate::safety::{SafetyMonitor, SafetySpeedLimit};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::start_warning::{StartWarning, StartWarningConfig};
@@ -23,6 +23,7 @@ use crate::types::{
     AlarmGrade, DriveMethod, KinematicsModel, RobotVelocity, VelocityCommand, Waypoint,
     WheelVelocities,
 };
+use crate::vibration_band::{BandCrossing, Reach};
 
 /// Configuration for creating a [`RobotRuntime`].
 ///
@@ -262,6 +263,8 @@ pub struct RobotRuntime {
     pub(crate) shaper: VelocityShaper,
     /// What the payloads aboard let the robot drive at. See ADR-099.
     payload: PayloadLimits,
+    /// How the robot crosses the payloads' vibration bands.
+    bands: BandCrossing,
     /// The wheel drives; the odometry moves by their feedback.
     pub(crate) drive: Box<dyn WheelDrive>,
     pub(crate) steering_readiness: SteeringReadiness,
@@ -384,6 +387,7 @@ impl RobotRuntime {
             motor,
             shaper,
             payload: PayloadLimits::default(),
+            bands: BandCrossing::default(),
             drive,
             steering_readiness: SteeringReadiness::default(),
             safety: SafetyMonitor::new(),
@@ -647,9 +651,10 @@ impl RobotRuntime {
         self.work_stage = stage;
     }
 
-    /// Takes the motion kernel's limits for what the robot carries now: those that
-    /// narrow apply at once, those that widen once the robot stands. See ADR-099.
-    pub fn set_drive_limits(&mut self, limits: DriveLimits) {
+    /// Takes the motion kernel's limits for what the robot carries now, with their
+    /// ceiling: those that narrow apply at once, those that widen once the robot
+    /// stands. See ADR-099.
+    pub fn set_drive_limits(&mut self, limits: CarriedLimits) {
         let standing = self.stands();
         self.payload.set(limits, standing);
     }
@@ -657,7 +662,7 @@ impl RobotRuntime {
     /// The payload limits the robot drives by now, each axis with its source;
     /// `None` before any were set.
     #[must_use]
-    pub const fn drive_limits(&self) -> Option<&DriveLimits> {
+    pub fn drive_limits(&self) -> Option<&DriveLimits> {
         self.payload.applied()
     }
 
@@ -1127,7 +1132,54 @@ impl RobotRuntime {
         envelope.min(self.payload.envelope(self.current_velocity.ground_speed()))
     }
 
+    /// Shapes the velocity toward `target` led through the payloads' vibration bands,
+    /// over `dt` s, by `envelope`, or while the robot crosses a band, by `base` (what
+    /// bounds it whatever it carries) narrowed by the payloads' limits risen to the
+    /// band's rate. Only the shaper drives by the risen ones: the speed the fields
+    /// allow and the slowing down the path plans keep to `envelope`.
+    ///
+    /// A safety slowdown crosses as `envelope` lets it: the band's rate is the
+    /// payload's to ask of a normal drive, not of a stop safety calls. See ADR-099.
+    fn shape_through_bands(
+        &mut self,
+        target: &VelocityCommand,
+        (base, envelope): (MotionEnvelope, MotionEnvelope),
+        safety_slows: bool,
+        dt: f64,
+    ) -> VelocityCommand {
+        let speed = self.current_velocity.ground_speed();
+        let wanted = target.ground_speed();
+        let (payload, shaper) = (&self.payload, &self.shaper);
+        let crossing = self
+            .bands
+            .step(payload.bands(), speed, wanted, |min_accel| {
+                let risen = base.min(payload.crossing_envelope(speed, min_accel));
+                let jerk = shaper.slowing_jerk(risen);
+                Reach {
+                    crosses: shaper.sliding_rate(risen) >= min_accel * (1.0 - 1e-9),
+                    lead: if jerk.is_finite() {
+                        min_accel * min_accel / (2.0 * jerk)
+                    } else {
+                        0.0
+                    },
+                }
+            });
+        let target = if crossing.target < wanted {
+            cap_ground_speed(target, crossing.target)
+        } else {
+            *target
+        };
+        let shaping = match crossing.min_accel {
+            Some(min_accel) if !safety_slows => {
+                base.min(self.payload.crossing_envelope(speed, min_accel))
+            }
+            _ => envelope,
+        };
+        self.shaper.shape_with_envelope(&target, shaping, dt)
+    }
+
     fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope, safety_alarms: &ActiveAlarms) {
+        let base = envelope;
         let envelope = self.with_payload(envelope);
         // A tick that ends before the wheels move moves the robot not at all.
         self.measured_velocity = RobotVelocity::ZERO;
@@ -1199,11 +1251,10 @@ impl RobotRuntime {
                     match mode {
                         StopMode::Immediate => self.halt(),
                         StopMode::Decelerate => {
-                            self.current_velocity = self.shaper.shape_with_envelope(
-                                &VelocityCommand::ZERO,
-                                envelope,
-                                dt,
-                            );
+                            let still = &VelocityCommand::ZERO;
+                            let paused = pause_hold.is_some();
+                            self.current_velocity =
+                                self.shape_through_bands(still, (base, envelope), paused, dt);
                         }
                     }
                 } else if self.start_warning.hold(delta_ms) {
@@ -1223,9 +1274,12 @@ impl RobotRuntime {
                     // speed the confirmed field set was drawn for.
                     let field_cap = self.step_fields(&cmd, envelope, delta_ms);
                     fields_stepped = true;
-                    let target = cap_ground_speed(&safety_limit.apply(&cmd), field_cap);
+                    let safe = safety_limit.apply(&cmd);
+                    let safety_slows = safe.ground_speed() < cmd.ground_speed();
+                    let target = cap_ground_speed(&safe, field_cap);
                     driving = true;
-                    self.current_velocity = self.shaper.shape_with_envelope(&target, envelope, dt);
+                    self.current_velocity =
+                        self.shape_through_bands(&target, (base, envelope), safety_slows, dt);
                 }
             }
             _ => {
@@ -4167,8 +4221,9 @@ mod tests {
     fn payload_limits(
         rt: &RobotRuntime,
         loads: Vec<probe_motion::drive_limits::LoadLimits>,
-    ) -> DriveLimits {
-        use probe_motion::drive_limits::{Carried, RobotModelLimits, drive_limits};
+    ) -> CarriedLimits {
+        use crate::payload_limits::carried_limits;
+        use probe_motion::drive_limits::{Carried, RobotModelLimits};
         let robot = RobotModelLimits {
             hardware: rt.hardware_limits(),
             ..RobotModelLimits::default()
@@ -4178,7 +4233,7 @@ mod tests {
         } else {
             Carried::Loads(loads)
         };
-        drive_limits(&robot, &carried).unwrap()
+        carried_limits(&robot, &carried).unwrap()
     }
 
     /// A payload weighing nothing that pins `set` on its limits.
@@ -4281,20 +4336,43 @@ mod tests {
         assert!(slowed > 0.1, "a full stop at the profile's rate: {slowed}");
     }
 
-    /// Drives a differential robot along a line, a quarter circle of `radius` and a
-    /// line, carrying a payload whose lateral jerk is held to `lateral_jerk` (m/s³)
-    /// when given, every `period_ms`: the largest lateral jerk `|Δ(v·ω)| / Δt` it
-    /// ran at (m/s³), how far off the path (m), and how the path ended.
+    /// The acceleration across the way, m/s², of a robot whose velocity in the world
+    /// went from `was` to `now` (m/s) over `dt` s; none standing.
+    fn across_the_way(was: (f64, f64), now: (f64, f64), dt: f64) -> f64 {
+        let speed = now.0.hypot(now.1);
+        if speed > 1e-6 {
+            (now.0 * (now.1 - was.1) - now.1 * (now.0 - was.0)) / (dt * speed)
+        } else {
+            0.0
+        }
+    }
+
+    /// Drives a robot along a line, a quarter circle of `radius` and a line, carrying
+    /// a payload whose lateral jerk is held to `lateral_jerk` (m/s³) when given,
+    /// every `period_ms`: a differential one that turns round the bend, or with
+    /// `slides` a mecanum one that holds its heading and turns its velocity alone.
+    /// Returns the largest lateral jerk it ran at, the change of the acceleration
+    /// across its way (m/s³), how far off the path (m), and how the path ended.
     fn lateral_jerk_round_a_bend(
         radius: f64,
         lateral_jerk: Option<f64>,
         period_ms: u32,
+        slides: bool,
     ) -> (f64, f64, PathEnd) {
         use crate::types::{Attitude, Leg};
         let along = Leg {
-            attitude: Attitude::Tangent { offset: 0.0 },
+            attitude: if slides {
+                Attitude::Fixed { heading: 0.0 }
+            } else {
+                Attitude::Tangent { offset: 0.0 }
+            },
             turn_at_start: false,
             ..Leg::FREE
+        };
+        let kinematics = if slides {
+            KinematicsModel::Mecanum
+        } else {
+            KinematicsModel::Differential
         };
         let arc = probe_math::nurbs::Nurbs::arc([2.0, 0.0], 0.0, [2.0 + radius, radius]).unwrap();
         let path = vec![
@@ -4308,7 +4386,7 @@ mod tests {
             Waypoint::new(2.0 + radius, radius + 6.0).with_leg(along),
         ];
         let config = make_config()
-            .with_kinematics(KinematicsModel::Differential, 0.5)
+            .with_kinematics(kinematics, 0.5)
             .with_position(-8.0, 0.0, 0.0)
             .with_velocity_limits(1.5, 3.0)
             .with_leg_tuning(crate::path_follower::LegTuning {
@@ -4333,6 +4411,7 @@ mod tests {
             .unwrap();
         let dt = f64::from(period_ms) / 1000.0;
         let (mut worst_jerk, mut worst_off, mut last) = (0.0_f64, 0.0_f64, 0.0_f64);
+        let mut was = (0.0_f64, 0.0_f64);
         let mut end = PathEnd::Unfinished;
         for _ in 0..200_000 / period_ms {
             rt.tick_into(
@@ -4346,7 +4425,16 @@ mod tests {
                 },
             );
             let v = rt.current_velocity();
-            let lateral = v.linear * v.angular;
+            let lateral = if slides {
+                let (sin, cos) = rt.theta().sin_cos();
+                let now = (
+                    v.linear * cos - v.lateral * sin,
+                    v.linear * sin + v.lateral * cos,
+                );
+                across_the_way(std::mem::replace(&mut was, now), now, dt)
+            } else {
+                v.linear * v.angular
+            };
             if end == PathEnd::Unfinished {
                 worst_jerk = worst_jerk.max((lateral - last).abs() / dt);
             }
@@ -4373,37 +4461,44 @@ mod tests {
     /// path.
     #[test]
     fn a_payloads_lateral_jerk_holds_the_turn_into_and_out_of_a_bend() {
-        let (free, _, end) = lateral_jerk_round_a_bend(1.0, None, 20);
+        let (free, _, end) = lateral_jerk_round_a_bend(1.0, None, 20, false);
         assert_eq!(end, PathEnd::Done);
         let limit = 0.3;
         assert!(free > 2.0 * limit, "the bend alone jerks at {free}");
-        let (held, off, end) = lateral_jerk_round_a_bend(1.0, Some(limit), 20);
+        let (held, off, end) = lateral_jerk_round_a_bend(1.0, Some(limit), 20, false);
         assert_eq!(end, PathEnd::Done);
         assert!(held <= limit * 1.1, "held to {held}");
         assert!(off < 0.02, "off the path by {off}");
     }
 
     /// Measures how a payload's lateral jerk holds a bend, against the bend without
-    /// it, every period of [`PERIODS`]. Run with
+    /// it, every period of [`PERIODS`], turning round it and sliding with one
+    /// heading. Run with
     /// `cargo test -p probe-robot --release --lib lateral_jerk_table -- --ignored --nocapture`.
     #[test]
     #[ignore = "a measurement printed as a table, not a check"]
     fn lateral_jerk_table() {
-        println!("| P, ms | radius | lateral jerk | jerk / allowed | off the path, mm | end |");
-        println!("|---|---|---|---|---|---|");
+        println!(
+            "| P, ms | round the bend | radius | lateral jerk | jerk / allowed | off the path, mm | end |"
+        );
+        println!("|---|---|---|---|---|---|---|");
         for period_ms in PERIODS {
-            for radius in [0.5, 1.0, 2.0] {
-                for limit in [None, Some(1.0), Some(0.3), Some(0.1)] {
-                    let (jerk, off, end) = lateral_jerk_round_a_bend(radius, limit, period_ms);
-                    let ratio = limit.map_or_else(
-                        || format!("{jerk:.3} m/s\u{b3}"),
-                        |l| format!("{:.3}", jerk / l),
-                    );
-                    let shown = limit.map_or_else(|| "none".to_owned(), |l| format!("{l}"));
-                    println!(
-                        "| {period_ms} | {radius} | {shown} | {ratio} | {:.2} | {end:?} |",
-                        off * 1e3
-                    );
+            for slides in [false, true] {
+                let way = if slides { "slides" } else { "turns" };
+                for radius in [0.5, 1.0, 2.0] {
+                    for limit in [None, Some(1.0), Some(0.3), Some(0.1)] {
+                        let (jerk, off, end) =
+                            lateral_jerk_round_a_bend(radius, limit, period_ms, slides);
+                        let ratio = limit.map_or_else(
+                            || format!("{jerk:.3} m/s\u{b3}"),
+                            |l| format!("{:.3}", jerk / l),
+                        );
+                        let shown = limit.map_or_else(|| "none".to_owned(), |l| format!("{l}"));
+                        println!(
+                            "| {period_ms} | {way} | {radius} | {shown} | {ratio} | {:.2} | {end:?} |",
+                            off * 1e3
+                        );
+                    }
                 }
             }
         }
@@ -4761,5 +4856,228 @@ mod tests {
         rt.move_wheels(1000, 1.0);
         assert!((rt.x() - 0.5).abs() < 1e-12, "{}", rt.x());
         assert!((rt.measured_velocity.vx - 0.5).abs() < 1e-12);
+    }
+
+    /// The band a payload shakes in, 0.4 to 0.6 m/s, crossed at 0.5 m/s².
+    const SHAKES: probe_motion::drive_limits::VibrationBand =
+        probe_motion::drive_limits::VibrationBand {
+            low_mps: 0.4,
+            high_mps: 0.6,
+            min_accel_mps2: 0.5,
+        };
+
+    /// How a run went by [`SHAKES`]: the time inside it, s; the hardest the speed
+    /// changed a moving tick wholly below or above it, m/s²; the top speed, m/s;
+    /// and how long the run took, s.
+    #[derive(Debug)]
+    struct BandRun {
+        inside_s: f64,
+        away_accel: f64,
+        peak: f64,
+        total_s: f64,
+        end: PathEnd,
+    }
+
+    /// Drives a robot of `kinematics` 8 m along a line under `envelope`, a tick
+    /// every `period_ms`, carrying a payload that holds it to 1 m/s and its speeding
+    /// up and slowing down to 0.2 m/s², shaking in [`SHAKES`] when `shakes`; the
+    /// link caps the leg at `link`. `jerk` is the drive profile's linear jerk,
+    /// m/s³; `0.0` for none.
+    fn band_run(
+        kinematics: KinematicsModel,
+        period_ms: u32,
+        shakes: bool,
+        link: Option<f64>,
+        envelope: MotionEnvelope,
+        jerk: f64,
+    ) -> BandRun {
+        let mut rt = RobotRuntime::new(make_config().with_kinematics(kinematics, 0.5));
+        let mut profile = *rt.shaper.profile();
+        profile.linear_jerk = jerk;
+        rt.shaper.set_profile(profile);
+        rt.initialize().unwrap();
+        let mut load = pinned(|limits| {
+            limits.speed_mps = Some(1.0);
+            limits.accel_mps2 = Some(0.2);
+            limits.decel_mps2 = Some(0.2);
+        });
+        if shakes {
+            load.pinned.bands = vec![SHAKES];
+        }
+        rt.set_drive_limits(payload_limits(&rt, vec![load]));
+        let leg = crate::types::Leg {
+            speed_limit: link,
+            ..crate::types::Leg::FREE
+        };
+        rt.start_navigation(
+            &TaskSpec::new(Uuid::nil(), "navigate"),
+            vec![Waypoint::new(8.0, 0.0).with_leg(leg)],
+        )
+        .unwrap();
+        let dt = f64::from(period_ms) / 1000.0;
+        let (mut last, mut end) = (0.0_f64, PathEnd::Unfinished);
+        let mut run = BandRun {
+            inside_s: 0.0,
+            away_accel: 0.0,
+            peak: 0.0,
+            total_s: 0.0,
+            end: PathEnd::Unfinished,
+        };
+        for _ in 0..60_000 / period_ms {
+            rt.tick_into(
+                u64::from(period_ms),
+                envelope,
+                &ActiveAlarms::NONE,
+                |e| match e {
+                    RuntimeEvent::NavigationCompleted { .. } => end = PathEnd::Done,
+                    RuntimeEvent::NavigationFailed { .. } => end = PathEnd::Failed,
+                    _ => {}
+                },
+            );
+            let v = rt.current_velocity().ground_speed();
+            let (low, high) = (SHAKES.low_mps + 1e-6, SHAKES.high_mps - 1e-6);
+            if v > low && v < high {
+                run.inside_s += dt;
+            }
+            // The last tick's snap to a stop is the shaper's dead zone, not a rate.
+            if v > 0.0 && ((v <= low && last <= low) || (v >= high && last >= high)) {
+                run.away_accel = run.away_accel.max((v - last).abs() / dt);
+            }
+            run.peak = run.peak.max(v);
+            last = v;
+            run.total_s += dt;
+            if end != PathEnd::Unfinished && rt.measured_velocity().speed() < 1e-6 {
+                break;
+            }
+        }
+        run.end = end;
+        run
+    }
+
+    /// A robot never cruises in a band its payload shakes in, and crosses it at the
+    /// band's acceleration where its payload holds it to less: it spends less than
+    /// half the time inside, and away from the band keeps to the payload's rate.
+    ///
+    /// A profile with jerk gains less. Speeding up, the rate builds up before the
+    /// band. Slowing down, the target drops only once the path's own slowing reaches
+    /// the band's high end, so the rate builds up inside the band, and the robot
+    /// eases into the low end it aims at; a target dropped sooner would take a robot
+    /// slowing to a speed just above the band down through it and back.
+    #[test]
+    fn a_band_is_crossed_at_its_rate_above_the_payloads() {
+        let free = MotionEnvelope::UNRESTRICTED;
+        let drive = KinematicsModel::Differential;
+        let plain = band_run(drive, 20, false, None, free, 0.0);
+        let banded = band_run(drive, 20, true, None, free, 0.0);
+        assert_eq!(plain.end, PathEnd::Done);
+        assert_eq!(banded.end, PathEnd::Done);
+        assert!((banded.peak - 1.0).abs() < 1e-6, "{banded:?}");
+        assert!(plain.inside_s > 1.8, "{plain:?}");
+        assert!(banded.inside_s < 0.5 * plain.inside_s, "{banded:?}");
+        assert!(banded.away_accel <= 0.2 + 1e-6, "{banded:?}");
+
+        let plain = band_run(drive, 20, false, None, free, 1.0);
+        let banded = band_run(drive, 20, true, None, free, 1.0);
+        assert_eq!(banded.end, PathEnd::Done);
+        assert!(
+            banded.inside_s < 0.7 * plain.inside_s,
+            "{plain:?} {banded:?}"
+        );
+    }
+
+    /// A robot whose battery takes back too little to slow down through a band at
+    /// its rate does not enter it: it drives at the band's low end.
+    #[test]
+    fn a_robot_that_cannot_slow_through_a_band_stays_below_it() {
+        let regen = MotionEnvelope::new_with_regen(f64::INFINITY, f64::INFINITY, 1.0, 0.3);
+        let run = band_run(KinematicsModel::Differential, 20, true, None, regen, 0.0);
+        assert_eq!(run.end, PathEnd::Done);
+        assert!((run.peak - SHAKES.low_mps).abs() < 1e-9, "{run:?}");
+        assert!(run.inside_s < 1e-9, "{run:?}");
+    }
+
+    /// A safety grade that slows the robot into a band holds it at the band's low
+    /// end, and slows it there as its payload lets it: the band's rate is not asked
+    /// of a slowdown safety calls.
+    #[test]
+    fn a_safety_slowdown_does_not_cross_at_the_bands_rate() {
+        let table =
+            AlarmTable::catalog().with_grade(codes::BMS_CELL_OV_WARNING, AlarmGrade::Warning);
+        let mut rt = RobotRuntime::new(make_config().with_alarm_table(table));
+        rt.initialize().unwrap();
+        let mut load = pinned(|limits| {
+            limits.speed_mps = Some(1.0);
+            limits.accel_mps2 = Some(0.2);
+            limits.decel_mps2 = Some(0.2);
+        });
+        load.pinned.bands = vec![SHAKES];
+        rt.set_drive_limits(payload_limits(&rt, vec![load]));
+        rt.start_navigation(
+            &TaskSpec::new(Uuid::nil(), "navigate"),
+            vec![Waypoint::new(100.0, 0.0)],
+        )
+        .unwrap();
+        drive(&mut rt, &ActiveAlarms::NONE, 7_000);
+        assert!((rt.current_velocity().ground_speed() - 1.0).abs() < 1e-9);
+
+        let mut warning = ActiveAlarms::NONE;
+        warning.raise(codes::BMS_CELL_OV_WARNING);
+        let mut hardest = 0.0_f64;
+        for _ in 0..250 {
+            let before = rt.current_velocity().ground_speed();
+            rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &warning, |_| {});
+            hardest = hardest.max((before - rt.current_velocity().ground_speed()) / 0.02);
+        }
+        assert!(hardest <= 0.2 + 1e-6, "{hardest}");
+        assert!((rt.current_velocity().ground_speed() - SHAKES.low_mps).abs() < 1e-9);
+    }
+
+    /// A link whose speed falls in a band is driven at the band's low end.
+    #[test]
+    fn a_link_speed_in_a_band_drops_to_its_low_end() {
+        let run = band_run(
+            KinematicsModel::Differential,
+            20,
+            true,
+            Some(0.5),
+            MotionEnvelope::UNRESTRICTED,
+            0.0,
+        );
+        assert_eq!(run.end, PathEnd::Done);
+        assert!((run.peak - SHAKES.low_mps).abs() < 1e-9, "{run:?}");
+    }
+
+    /// Measures how a robot crosses [`SHAKES`], against a payload that does not
+    /// shake, every period of [`PERIODS`], on a profile without jerk and one with.
+    /// Run with
+    /// `cargo test -p probe-robot --release --lib vibration_band_table -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement printed as a table, not a check"]
+    fn vibration_band_table() {
+        let free = MotionEnvelope::UNRESTRICTED;
+        let regen = MotionEnvelope::new_with_regen(f64::INFINITY, f64::INFINITY, 1.0, 0.3);
+        let cases = [
+            ("no band", false, None, free),
+            ("band", true, None, free),
+            ("band, regen 0.3", true, None, regen),
+            ("band, link 0.5", true, Some(0.5), free),
+        ];
+        println!(
+            "| P, ms | drive | jerk | case | inside, s | away, m/s² | top, m/s | run, s | end |"
+        );
+        println!("|---|---|---|---|---|---|---|---|---|");
+        for period_ms in PERIODS {
+            for kinematics in [KinematicsModel::Differential, KinematicsModel::Mecanum] {
+                for jerk in [0.0, 1.0] {
+                    for (case, shakes, link, envelope) in cases {
+                        let run = band_run(kinematics, period_ms, shakes, link, envelope, jerk);
+                        println!(
+                            "| {period_ms} | {kinematics:?} | {jerk} | {case} | {:.2} | {:.3} | {:.3} | {:.2} | {:?} |",
+                            run.inside_s, run.away_accel, run.peak, run.total_s, run.end
+                        );
+                    }
+                }
+            }
+        }
     }
 }

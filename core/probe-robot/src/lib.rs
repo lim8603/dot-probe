@@ -40,6 +40,7 @@ pub mod state;
 pub mod system_reset;
 pub mod transform;
 pub mod types;
+pub mod vibration_band;
 
 pub use admission::Refusal;
 pub use alarm::{
