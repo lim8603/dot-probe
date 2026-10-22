@@ -1235,6 +1235,7 @@
       "robots_fit_nodes": "Robots ≤ enabled nodes",
       "chargers_enough": "Charger count",
       "payload_handling_covered": "Payload handling covered",
+      "payload_weight_set": "Payload weights entered",
       "battery_swap_enough": "Spare batteries",
       "deviation_limits_set": "Deviation limits entered",
       "live_fleet": "Live fleet",
@@ -1287,6 +1288,9 @@
       },
       "payload_handling_covered": {
         "pass": "Every declared payload has an assigned robot that carries it"
+      },
+      "payload_weight_set": {
+        "pass": "Every declared payload has a weight"
       },
       "battery_swap_enough": {
         "pass": "The swap stations hold enough spares for the robots' battery cycle"
@@ -2562,6 +2566,8 @@
   "server": {
     "gate": {
       "job_templates_without_steps": "{{count}} job template(s) without a step the fleet can run: {{names}} — add at least one step so orders can use it",
+      "payload_weight_missing": "{{count}} payload(s) without a weight: {{names}} — a robot sets its acceleration by the load's weight and refuses an overweight load by it; enter the weight in the payload master data",
+      "payloads_not_declared": "This solution declares no payloads it carries — choose them under Composition › Payloads",
       "job_templates_unusable_steps": "{{count}} job template(s) with a step the fleet cannot run: {{names}} — every step needs a known action and a target, or the fleet does not install the template",
       "live_fleet_inherited": "Takes fleet {{fleet}} from the live solution {{solution}}",
       "live_fleet_default": "No fleet chosen — runs at the server's fleet address",

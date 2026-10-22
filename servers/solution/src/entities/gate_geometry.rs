@@ -776,6 +776,7 @@ mod tests {
             handling: Some(handling.to_owned()),
             length_m: Some(length),
             width_m: Some(width),
+            weight_kg: Some(40.0),
         }
     }
 

@@ -1235,6 +1235,7 @@
       "robots_fit_nodes": "로봇 수 ≤ 켜진 노드 수",
       "chargers_enough": "충전기 수",
       "payload_handling_covered": "운반물 적재 방식 커버",
+      "payload_weight_set": "운반물 무게 입력",
       "battery_swap_enough": "예비 배터리 수",
       "deviation_limits_set": "이탈 문턱 입력",
       "live_fleet": "라이브 관제",
@@ -1287,6 +1288,9 @@
       },
       "payload_handling_covered": {
         "pass": "선언한 운반물마다 나를 수 있는 로봇이 배정되어 있습니다"
+      },
+      "payload_weight_set": {
+        "pass": "선언한 운반물마다 무게가 있습니다"
       },
       "battery_swap_enough": {
         "pass": "교체장치의 예비 배터리가 로봇 주기에 충분합니다"
@@ -2562,6 +2566,8 @@
   "server": {
     "gate": {
       "job_templates_without_steps": "단계가 없는 작업양식 {{count}}개: {{names}} — 관제가 실행할 단계를 하나 이상 넣어야 이 작업양식으로 주문을 받을 수 있습니다",
+      "payload_weight_missing": "무게가 없는 운반물 {{count}}개: {{names}} — 로봇은 짐의 무게로 가감속을 정하고 정격 초과도 무게로 판정합니다. 운반물 기준정보에 무게를 입력하세요",
+      "payloads_not_declared": "이 솔루션이 나르는 운반물을 선언하지 않았습니다 — 구성 탭 「운반물」에서 고르세요",
       "job_templates_unusable_steps": "관제가 실행할 수 없는 단계가 있는 작업양식 {{count}}개: {{names}} — 모든 단계에 관제가 아는 동작과 대상이 있어야 관제가 이 작업양식을 설치합니다",
       "live_fleet_inherited": "지금 라이브 {{solution}}의 관제 {{fleet}}를 물려받습니다",
       "live_fleet_default": "관제를 고르지 않아 서버 설정 주소에서 돕니다",

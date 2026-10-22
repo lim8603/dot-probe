@@ -1071,12 +1071,13 @@ pub async fn role_token(fx: &Fixture, tag: &str, role: &str) -> String {
         .to_owned()
 }
 
-/// A payload type with a handling code and outer size, which a solution
-/// declares it carries. Returns the id.
+/// A payload type with a handling code, outer size and weight, which a solution
+/// declares it carries — what the gate asks of a declared payload. Returns the
+/// id.
 pub async fn seed_payload(pool: &PgPool, handling: &str) -> Uuid {
     sqlx::query_scalar(
-        "INSERT INTO payloads (name, handling, length_mm, width_mm, height_mm)
-         VALUES ($1, $2, 1200, 1000, 150) RETURNING id",
+        "INSERT INTO payloads (name, handling, length_mm, width_mm, height_mm, weight_kg)
+         VALUES ($1, $2, 1200, 1000, 150, 40) RETURNING id",
     )
     .bind(name("gate-payload"))
     .bind(handling)

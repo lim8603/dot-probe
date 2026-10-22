@@ -2125,7 +2125,13 @@ type EnvelopeRow = (
 );
 
 /// `(name, handling, length_mm, width_mm)` of one payload type.
-type PayloadRow = (String, Option<String>, Option<i32>, Option<i32>);
+type PayloadRow = (
+    String,
+    Option<String>,
+    Option<i32>,
+    Option<i32>,
+    Option<f64>,
+);
 
 /// The declared payload types that exist, in metres, and how many declared ids
 /// resolve to nothing (a type deleted from under the declaration; the delete
@@ -2150,7 +2156,8 @@ async fn declared_payloads(
         return Ok((Vec::new(), 0));
     }
     let rows: Vec<PayloadRow> = sqlx::query_as(
-        "SELECT name, handling, length_mm, width_mm FROM payloads WHERE id = ANY($1) ORDER BY name",
+        "SELECT name, handling, length_mm, width_mm, weight_kg
+           FROM payloads WHERE id = ANY($1) ORDER BY name",
     )
     .bind(&ids)
     .fetch_all(&state.pool)
@@ -2160,11 +2167,12 @@ async fn declared_payloads(
     Ok((
         rows.into_iter()
             .map(
-                |(name, handling, length, width)| super::gate_checks::DeclaredPayload {
+                |(name, handling, length, width, weight_kg)| super::gate_checks::DeclaredPayload {
                     name,
                     handling,
                     length_m: metres(length),
                     width_m: metres(width),
+                    weight_kg,
                 },
             )
             .collect(),

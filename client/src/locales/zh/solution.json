@@ -1235,6 +1235,7 @@
       "robots_fit_nodes": "机器人数 ≤ 启用节点数",
       "chargers_enough": "充电器数量",
       "payload_handling_covered": "载荷搬运方式覆盖",
+      "payload_weight_set": "载荷重量已填写",
       "battery_swap_enough": "备用电池数",
       "deviation_limits_set": "偏离阈值已填写",
       "live_fleet": "实机调度",
@@ -1287,6 +1288,9 @@
       },
       "payload_handling_covered": {
         "pass": "每个已声明的载荷都有可搬运它的机器人"
+      },
+      "payload_weight_set": {
+        "pass": "每个已声明的载荷都有重量"
       },
       "battery_swap_enough": {
         "pass": "换电站的备用电池足以覆盖机器人的电池周期"
@@ -2562,6 +2566,8 @@
   "server": {
     "gate": {
       "job_templates_without_steps": "{{count}} 个作业模板没有车队可执行的步骤：{{names}} — 至少添加一个步骤，才能用它接收订单",
+      "payload_weight_missing": "{{count}} 个载荷没有重量：{{names}} — 机器人按载荷重量决定加减速，并据此判断是否超载；请在载荷主数据中填写重量",
+      "payloads_not_declared": "此方案未声明要搬运的载荷 — 请在“组成”页的“载荷”中选择",
       "job_templates_unusable_steps": "{{count}} 个作业模板含有调度无法执行的步骤：{{names}} — 每个步骤都需要已知的动作和目标，否则调度不会安装该模板",
       "live_fleet_inherited": "继承当前实机解决方案 {{solution}} 的调度 {{fleet}}",
       "live_fleet_default": "未选择调度，在服务器设置的地址上运行",

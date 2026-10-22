@@ -51,6 +51,8 @@ pub(crate) struct DeclaredPayload {
     pub handling: Option<String>,
     pub length_m: Option<f64>,
     pub width_m: Option<f64>,
+    /// `None` = not entered.
+    pub weight_kg: Option<f64>,
 }
 
 /// One assigned robot model's handling facts and battery cycle.
@@ -98,6 +100,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
     let mut out = vec![
         robots_assigned(robots),
         payload_handling_covered(inputs.payloads, inputs.payloads_missing, inputs.models),
+        payload_weight_set(inputs.payloads),
         job_templates_have_steps(inputs.skeletons),
         deviation_limits_set(inputs.models),
     ];
@@ -530,6 +533,42 @@ fn battery_swap_enough(models: &[AssignedModel], stations: &[SwapStation]) -> Ch
     } else {
         CheckResult::passed(cat::BATTERY_SWAP_ENOUGH)
     }
+}
+
+/// Every declared payload must have a weight. A robot drives a load by its
+/// gross mass, and the rated-payload refusal reads the same weight; an
+/// unweighed load would only fall back to the rated payload on the robot, which
+/// is a second line, not a setting. See ADR-099.
+///
+/// No declaration means nothing to judge and records `skipped`. Declared ids
+/// that no longer resolve are `payload_handling_covered`'s to fail.
+fn payload_weight_set(payloads: &[DeclaredPayload]) -> CheckResult {
+    if payloads.is_empty() {
+        return CheckResult::skipped_with_code(
+            cat::PAYLOAD_WEIGHT_SET,
+            cat::detail_codes::PAYLOADS_NOT_DECLARED,
+            serde_json::json!({}),
+            "This solution declares no payloads it carries — choose them on the composition tab",
+        );
+    }
+    let unweighed: Vec<&str> = payloads
+        .iter()
+        .filter(|p| p.weight_kg.is_none())
+        .map(|p| p.name.as_str())
+        .collect();
+    if unweighed.is_empty() {
+        return CheckResult::passed(cat::PAYLOAD_WEIGHT_SET);
+    }
+    CheckResult::failed_with_code(
+        cat::PAYLOAD_WEIGHT_SET,
+        cat::detail_codes::PAYLOAD_WEIGHT_MISSING,
+        serde_json::json!({ "count": unweighed.len(), "names": unweighed }),
+        format!(
+            "{} payload(s) without a weight: {} — enter the weight in the payload master data",
+            unweighed.len(),
+            unweighed.join(", ")
+        ),
+    )
 }
 
 /// Every declared payload must have a robot in the roster that can carry it: a
@@ -1267,6 +1306,30 @@ mod tests {
         json!({ "id": id, "position": { "x": x, "y": y, "theta": 0.0 } })
     }
 
+    #[test]
+    fn every_declared_payload_needs_a_weight() {
+        assert_eq!(payload_weight_set(&[]).status, CheckStatus::Skipped);
+        let weighed = payload("tote", Some("standard_single"));
+        assert_eq!(
+            payload_weight_set(std::slice::from_ref(&weighed)).status,
+            CheckStatus::Passed
+        );
+        let unweighed = DeclaredPayload {
+            weight_kg: None,
+            ..payload("tank", Some("standard_single"))
+        };
+        let verdict = payload_weight_set(&[weighed, unweighed]);
+        assert_eq!(verdict.status, CheckStatus::Failed);
+        assert_eq!(
+            verdict.detail_code.as_deref(),
+            Some(cat::detail_codes::PAYLOAD_WEIGHT_MISSING)
+        );
+        assert_eq!(
+            verdict.detail_params,
+            Some(json!({ "count": 1, "names": ["tank"] }))
+        );
+    }
+
     fn link(id: &str, from: &str, to: &str) -> Value {
         json!({ "id": id, "from": from, "to": to })
     }
@@ -1480,6 +1543,7 @@ mod tests {
             handling: handling.map(str::to_owned),
             length_m: Some(1.2),
             width_m: Some(1.0),
+            weight_kg: Some(40.0),
         }
     }
 

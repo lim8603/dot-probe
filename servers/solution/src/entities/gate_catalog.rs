@@ -63,6 +63,7 @@ pub const ROBOTS_ASSIGNED: &str = "robots_assigned";
 pub const ROBOTS_FIT_NODES: &str = "robots_fit_nodes";
 pub const CHARGERS_ENOUGH: &str = "chargers_enough";
 pub const PAYLOAD_HANDLING_COVERED: &str = "payload_handling_covered";
+pub const PAYLOAD_WEIGHT_SET: &str = "payload_weight_set";
 pub const BATTERY_SWAP_ENOUGH: &str = "battery_swap_enough";
 pub const DEVIATION_LIMITS_SET: &str = "deviation_limits_set";
 pub const LIVE_FLEET: &str = "live_fleet";
@@ -114,6 +115,11 @@ pub const CATALOG: &[CheckSpec] = &[
     ),
     spec_of(
         PAYLOAD_HANDLING_COVERED,
+        GateGroup::Composition,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        PAYLOAD_WEIGHT_SET,
         GateGroup::Composition,
         GateSeverity::Blocking,
     ),
@@ -278,7 +284,16 @@ pub mod detail_codes {
     pub const RECORDED_PORTS_UNKNOWN: &str = "gate.recorded_ports_unknown";
 
     /// Every code above.
+    /// A failed `payload_weight_set`: declared payloads with no weight. Params:
+    /// `count`, `names`.
+    pub const PAYLOAD_WEIGHT_MISSING: &str = "gate.payload_weight_missing";
+
+    /// A skipped payload check: the solution declares no payload it carries.
+    pub const PAYLOADS_NOT_DECLARED: &str = "gate.payloads_not_declared";
+
     pub const ALL: &[&str] = &[
+        PAYLOAD_WEIGHT_MISSING,
+        PAYLOADS_NOT_DECLARED,
         JOB_TEMPLATES_WITHOUT_STEPS,
         JOB_TEMPLATES_UNUSABLE_STEPS,
         LIVE_FLEET_INHERITED,
