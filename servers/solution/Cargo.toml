@@ -90,6 +90,9 @@ utoipa = { workspace = true }
 # The integration reference sheet as xlsx — the export on a live solution's detail.
 rust_xlsxwriter = { workspace = true }
 probe-world = { path = "../../core/probe-world", features = ["openapi"] }
+# Drive limits are saved only in the shape, and within the bounds, the robot
+# reads them by (ADR-099).
+probe-motion = { path = "../../core/probe-motion" }
 # Transport security — one place decides whether a surface listens over TLS
 # (ADR-041). `issue` is off: the certificate generator is a separate binary and
 # rcgen has no business in a shipped server.

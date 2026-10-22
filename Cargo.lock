@@ -3413,6 +3413,7 @@ dependencies = [
  "mdns-sd",
  "probe-agent-server",
  "probe-fleet-interface",
+ "probe-motion",
  "probe-proto",
  "probe-tls",
  "probe-world",

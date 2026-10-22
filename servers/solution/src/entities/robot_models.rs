@@ -16,6 +16,7 @@ use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::drive_limits::checked_profile;
 use super::{empty_array, empty_cell_array, empty_object, validate_cell_array};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
@@ -181,6 +182,19 @@ pub struct RobotModel {
     /// promotion gate's `curves_above_radius_floor` refuses a curve tighter than
     /// the largest floor among the assigned models. Always set: 50 unless entered.
     pub curve_radius_floor_mm: i32,
+    /// The site's tuned empty profile per axis, below the hardware's: a
+    /// motion-kernel `Axes` (`speed_mps`, `accel_mps2`, …). An absent axis keeps
+    /// the hardware's. See ADR-099.
+    #[schema(value_type = Object)]
+    pub drive_profile: Value,
+    /// Mass without a load, kg; gross-mass scaling is left out while `None`.
+    pub body_mass_kg: Option<f64>,
+    /// Track between the outermost supporting wheels, mm.
+    pub support_width_mm: Option<i32>,
+    /// Height of the surface a load sits on, mm.
+    pub deck_height_mm: Option<i32>,
+    /// Height of the empty body's centre of gravity, mm.
+    pub body_cog_height_mm: Option<i32>,
     /// One of [`ROBOT_KINDS`].
     pub robot_kind: String,
     /// Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds.
@@ -252,6 +266,22 @@ pub struct UpsertRobotModel {
     /// mm, positive; omitted = 50.
     #[serde(default = "default_curve_radius_floor")]
     pub curve_radius_floor_mm: i32,
+    /// Omitted = untuned on every axis.
+    #[serde(default = "empty_object")]
+    #[schema(value_type = Object)]
+    pub drive_profile: Value,
+    /// kg, above zero.
+    #[serde(default)]
+    pub body_mass_kg: Option<f64>,
+    /// mm, positive.
+    #[serde(default)]
+    pub support_width_mm: Option<i32>,
+    /// mm, zero or more.
+    #[serde(default)]
+    pub deck_height_mm: Option<i32>,
+    /// mm, positive.
+    #[serde(default)]
+    pub body_cog_height_mm: Option<i32>,
     /// Defaults to `amr`, the most common kind.
     #[serde(default = "default_kind")]
     pub robot_kind: String,
@@ -347,6 +377,27 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
             "payload_slots declares {} slots but multi_load is off",
             slots.count()
         )));
+    }
+    if body
+        .body_mass_kg
+        .is_some_and(|kg| !(kg.is_finite() && kg > 0.0))
+    {
+        return Err(ApiError::Validation(
+            "body_mass_kg must be a number above zero".to_owned(),
+        ));
+    }
+    for (name, value) in [
+        ("support_width_mm", body.support_width_mm),
+        ("body_cog_height_mm", body.body_cog_height_mm),
+    ] {
+        if value.is_some_and(|v| v <= 0) {
+            return Err(ApiError::Validation(format!("{name} must be positive")));
+        }
+    }
+    if body.deck_height_mm.is_some_and(|v| v < 0) {
+        return Err(ApiError::Validation(
+            "deck_height_mm must not be negative".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -478,6 +529,7 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<RobotModel>)> {
     super::capabilities::validate(&body.capabilities, Subject::Robot)?;
     validate(&body)?;
+    let drive_profile = checked_profile(&body.drive_profile, "drive_profile")?;
     slot_payloads_exist(&state.pool, &body.payload_slots).await?;
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO robot_models
@@ -485,9 +537,10 @@ async fn create(
              kinematics_model, localization_strategy, width_mm, depth_mm, height_mm,
              max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm,
              drive, multi_load, serial_prefix, turning_radius_mm, runtime_min, charge_time_min,
-             path_deviation_mm, heading_deviation_deg, curve_radius_floor_mm)
+             path_deviation_mm, heading_deviation_deg, curve_radius_floor_mm,
+             drive_profile, body_mass_kg, support_width_mm, deck_height_mm, body_cog_height_mm)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-                 $20, $21, $22, $23, $24, $25)
+                 $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
          RETURNING id",
     )
     .bind(&body.name)
@@ -515,6 +568,11 @@ async fn create(
     .bind(body.path_deviation_mm)
     .bind(body.heading_deviation_deg)
     .bind(body.curve_radius_floor_mm)
+    .bind(&drive_profile)
+    .bind(body.body_mass_kg)
+    .bind(body.support_width_mm)
+    .bind(body.deck_height_mm)
+    .bind(body.body_cog_height_mm)
     .fetch_one(&state.pool)
     .await?;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -530,6 +588,7 @@ async fn update(
     let expected = expected_updated_at(&headers)?;
     super::capabilities::validate(&body.capabilities, Subject::Robot)?;
     validate(&body)?;
+    let drive_profile = checked_profile(&body.drive_profile, "drive_profile")?;
     slot_payloads_exist(&state.pool, &body.payload_slots).await?;
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE robot_models SET
@@ -540,6 +599,8 @@ async fn update(
             reach_mm = $18, drive = $19, multi_load = $20, serial_prefix = $21,
             turning_radius_mm = $22, runtime_min = $23, charge_time_min = $24,
             path_deviation_mm = $25, heading_deviation_deg = $26, curve_radius_floor_mm = $27,
+            drive_profile = $28, body_mass_kg = $29, support_width_mm = $30,
+            deck_height_mm = $31, body_cog_height_mm = $32,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING id",
@@ -571,6 +632,11 @@ async fn update(
     .bind(body.path_deviation_mm)
     .bind(body.heading_deviation_deg)
     .bind(body.curve_radius_floor_mm)
+    .bind(&drive_profile)
+    .bind(body.body_mass_kg)
+    .bind(body.support_width_mm)
+    .bind(body.deck_height_mm)
+    .bind(body.body_cog_height_mm)
     .fetch_optional(&state.pool)
     .await?;
     if updated.is_none() {

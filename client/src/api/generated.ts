@@ -1275,8 +1275,19 @@ export interface components {
             steps: components["schemas"]["InstructionStep"][];
         };
         Payload: {
+            /**
+             * Format: int32
+             * @description Centre of gravity above the payload's base, mm; `None` = half its height.
+             */
+            cog_height_mm?: number | null;
             /** Format: date-time */
             created_at: string;
+            /**
+             * @description Limits and vibration bands a person pinned on this payload: a
+             *     motion-kernel `Declared`, `{ limits, bands }`. They stand above its tags.
+             *     See ADR-099.
+             */
+            drive_limits: Record<string, never>;
             /** @description Handling code (`HandlingKind` · ADR-074), or none recorded. */
             handling?: string | null;
             handling_notes?: string | null;
@@ -1318,6 +1329,8 @@ export interface components {
              *     FK, so this count is what keeps a declaration from dangling (409).
              */
             solution_count: number;
+            /** @description The site-made tags it carries (`payload_tags`). */
+            tag_ids: string[];
             /** Format: date-time */
             updated_at: string;
             /** Format: double */
@@ -1358,6 +1371,47 @@ export interface components {
             updated_at: string;
             /** Format: int32 */
             usage_count: number;
+        };
+        /**
+         * @description A robot model's own limits and bands for one payload. They stand above the
+         *     payload's pinned numbers and tags, and replace gross-mass scaling on the
+         *     axes they set.
+         */
+        PayloadLimits: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description A motion-kernel `Declared`: `{ limits, bands }`. */
+            drive_limits: Record<string, never>;
+            /** Format: uuid */
+            payload_id: string;
+            /** Format: uuid */
+            robot_model_id: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        PayloadTag: {
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * @description Preset limits and vibration bands: a motion-kernel `Declared`,
+             *     `{ limits, bands }`.
+             */
+            drive_limits: Record<string, never>;
+            /**
+             * Format: double
+             * @description Static friction between the load and the deck; `None` = not entered.
+             */
+            friction?: number | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Payloads carrying the tag — non-zero refuses the delete (409).
+             */
+            payload_count: number;
+            /** Format: date-time */
+            updated_at: string;
         };
         /**
          * @description A port's protocol reference — the same shape the World IR carries
@@ -1695,6 +1749,16 @@ export interface components {
         /** @description A robot model as the list and detail reads return it. */
         RobotModel: {
             battery?: string | null;
+            /**
+             * Format: int32
+             * @description Height of the empty body's centre of gravity, mm.
+             */
+            body_cog_height_mm?: number | null;
+            /**
+             * Format: double
+             * @description Mass without a load, kg; gross-mass scaling is left out while `None`.
+             */
+            body_mass_kg?: number | null;
             capabilities: unknown;
             capability_params: unknown;
             /**
@@ -1714,11 +1778,22 @@ export interface components {
             curve_radius_floor_mm: number;
             /**
              * Format: int32
+             * @description Height of the surface a load sits on, mm.
+             */
+            deck_height_mm?: number | null;
+            /**
+             * Format: int32
              * @description Depth of the physical envelope, mm.
              */
             depth_mm?: number | null;
             /** @description Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds. */
             drive?: string | null;
+            /**
+             * @description The site's tuned empty profile per axis, below the hardware's: a
+             *     motion-kernel `Axes` (`speed_mps`, `accel_mps2`, …). An absent axis keeps
+             *     the hardware's. See ADR-099.
+             */
+            drive_profile: Record<string, never>;
             /**
              * Format: int32
              * @description Largest heading error on a leg that holds a heading, degrees (1 to 180).
@@ -1797,6 +1872,11 @@ export interface components {
              *     dangling roster.
              */
             solution_count: number;
+            /**
+             * Format: int32
+             * @description Track between the outermost supporting wheels, mm.
+             */
+            support_width_mm?: number | null;
             /**
              * Format: int32
              * @description Minimum turning radius, mm; steering drives only. The promotion gate's
@@ -2945,6 +3025,13 @@ export interface components {
             zone_binding?: unknown;
         };
         UpsertPayload: {
+            /**
+             * Format: int32
+             * @description mm, positive and no higher than `height_mm`.
+             */
+            cog_height_mm?: number | null;
+            /** @description Omitted = nothing pinned. */
+            drive_limits?: Record<string, never>;
             handling?: null | components["schemas"]["HandlingKind"];
             handling_notes?: string | null;
             /** Format: int32 */
@@ -2960,6 +3047,8 @@ export interface components {
              */
             max_exposure_secs?: number | null;
             name: string;
+            /** @description Omitted = no tags. */
+            tag_ids?: string[];
             /** Format: double */
             volume_m3?: number | null;
             /** Format: double */
@@ -2990,6 +3079,17 @@ export interface components {
             state?: string;
             /** Format: int32 */
             usage_count?: number;
+        };
+        /** @description Body of `PUT /robot-models/{id}/payload-limits/{payload_id}`. */
+        UpsertPayloadLimits: {
+            drive_limits: Record<string, never>;
+        };
+        UpsertPayloadTag: {
+            /** @description Omitted = no presets. */
+            drive_limits?: Record<string, never>;
+            /** Format: double */
+            friction?: number | null;
+            name: string;
         };
         UpsertProtocol: {
             active_low?: boolean;
@@ -3033,6 +3133,16 @@ export interface components {
          */
         UpsertRobotModel: {
             battery?: string | null;
+            /**
+             * Format: int32
+             * @description mm, positive.
+             */
+            body_cog_height_mm?: number | null;
+            /**
+             * Format: double
+             * @description kg, above zero.
+             */
+            body_mass_kg?: number | null;
             capabilities?: unknown;
             capability_params?: unknown;
             /** Format: int32 */
@@ -3043,6 +3153,11 @@ export interface components {
              * @description mm, positive; omitted = 50.
              */
             curve_radius_floor_mm?: number;
+            /**
+             * Format: int32
+             * @description mm, zero or more.
+             */
+            deck_height_mm?: number | null;
             /** Format: int32 */
             depth_mm?: number | null;
             /**
@@ -3050,6 +3165,8 @@ export interface components {
              *     declared.
              */
             drive?: string | null;
+            /** @description Omitted = untuned on every axis. */
+            drive_profile?: Record<string, never>;
             /**
              * Format: int32
              * @description Degrees, 1 to 180.
@@ -3082,6 +3199,11 @@ export interface components {
             runtime_min?: number | null;
             /** @description Model-level serial prefix; omitted, `null` or blank = the setting applies. */
             serial_prefix?: string | null;
+            /**
+             * Format: int32
+             * @description mm, positive.
+             */
+            support_width_mm?: number | null;
             /**
              * Format: int32
              * @description Minimum turning radius, mm, positive. Only steering drives use it; for the

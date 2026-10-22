@@ -2413,6 +2413,8 @@
         "required": [
           "id",
           "name",
+          "drive_limits",
+          "tag_ids",
           "instance_tracking",
           "is_system",
           "instance_count",
@@ -2421,9 +2423,21 @@
           "updated_at"
         ],
         "properties": {
+          "cog_height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Centre of gravity above the payload's base, mm; `None` = half its height."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "drive_limits": {
+            "type": "object",
+            "description": "Limits and vibration bands a person pinned on this payload: a\nmotion-kernel `Declared`, `{ limits, bands }`. They stand above its tags.\nSee ADR-099."
           },
           "handling": {
             "type": [
@@ -2497,6 +2511,14 @@
             "type": "integer",
             "format": "int64",
             "description": "Solutions declaring this type (`solutions.payload_ids`) — JSON, no\nFK, so this count is what keeps a declaration from dangling (409)."
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The site-made tags it carries (`payload_tags`)."
           },
           "updated_at": {
             "type": "string",
@@ -2604,6 +2626,84 @@
           "usage_count": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "PayloadLimits": {
+        "type": "object",
+        "description": "A robot model's own limits and bands for one payload. They stand above the\npayload's pinned numbers and tags, and replace gross-mass scaling on the\naxes they set.",
+        "required": [
+          "robot_model_id",
+          "payload_id",
+          "drive_limits",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "drive_limits": {
+            "type": "object",
+            "description": "A motion-kernel `Declared`: `{ limits, bands }`."
+          },
+          "payload_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "robot_model_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PayloadTag": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "drive_limits",
+          "payload_count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "drive_limits": {
+            "type": "object",
+            "description": "Preset limits and vibration bands: a motion-kernel `Declared`,\n`{ limits, bands }`."
+          },
+          "friction": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Static friction between the load and the deck; `None` = not entered."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "payload_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payloads carrying the tag — non-zero refuses the delete (409)."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -3312,6 +3412,7 @@
           "capabilities",
           "capability_params",
           "curve_radius_floor_mm",
+          "drive_profile",
           "robot_kind",
           "multi_load",
           "payload_slots",
@@ -3327,6 +3428,22 @@
               "string",
               "null"
             ]
+          },
+          "body_cog_height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Height of the empty body's centre of gravity, mm."
+          },
+          "body_mass_kg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Mass without a load, kg; gross-mass scaling is left out while `None`."
           },
           "capabilities": {},
           "capability_params": {},
@@ -3353,6 +3470,14 @@
             "format": "int32",
             "description": "Tightest radius a curved link may bend to for this model, mm. The\npromotion gate's `curves_above_radius_floor` refuses a curve tighter than\nthe largest floor among the assigned models. Always set: 50 unless entered."
           },
+          "deck_height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Height of the surface a load sits on, mm."
+          },
           "depth_mm": {
             "type": [
               "integer",
@@ -3367,6 +3492,10 @@
               "null"
             ],
             "description": "Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds."
+          },
+          "drive_profile": {
+            "type": "object",
+            "description": "The site's tuned empty profile per axis, below the hardware's: a\nmotion-kernel `Axes` (`speed_mps`, `accel_mps2`, …). An absent axis keeps\nthe hardware's. See ADR-099."
           },
           "heading_deviation_deg": {
             "type": [
@@ -3482,6 +3611,14 @@
             "type": "integer",
             "format": "int64",
             "description": "Solutions whose roster (`robot_assignments`) names this model. The roster is\nJSON with no FK, so this count is the only thing standing between a delete and a\ndangling roster."
+          },
+          "support_width_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Track between the outermost supporting wheels, mm."
           },
           "turning_radius_mm": {
             "type": [
@@ -5790,6 +5927,18 @@
           "name"
         ],
         "properties": {
+          "cog_height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "mm, positive and no higher than `height_mm`."
+          },
+          "drive_limits": {
+            "type": "object",
+            "description": "Omitted = nothing pinned."
+          },
           "handling": {
             "oneOf": [
               {
@@ -5849,6 +5998,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Omitted = no tags."
           },
           "volume_m3": {
             "type": [
@@ -5932,6 +6089,40 @@
           }
         }
       },
+      "UpsertPayloadLimits": {
+        "type": "object",
+        "description": "Body of `PUT /robot-models/{id}/payload-limits/{payload_id}`.",
+        "required": [
+          "drive_limits"
+        ],
+        "properties": {
+          "drive_limits": {
+            "type": "object"
+          }
+        }
+      },
+      "UpsertPayloadTag": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "drive_limits": {
+            "type": "object",
+            "description": "Omitted = no presets."
+          },
+          "friction": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "UpsertProtocol": {
         "type": "object",
         "required": [
@@ -6011,6 +6202,22 @@
               "null"
             ]
           },
+          "body_cog_height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "mm, positive."
+          },
+          "body_mass_kg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "kg, above zero."
+          },
           "capabilities": {},
           "capability_params": {},
           "charge_time_min": {
@@ -6031,6 +6238,14 @@
             "format": "int32",
             "description": "mm, positive; omitted = 50."
           },
+          "deck_height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "mm, zero or more."
+          },
           "depth_mm": {
             "type": [
               "integer",
@@ -6044,6 +6259,10 @@
               "null"
             ],
             "description": "Drive type; must belong to the kind's family. Omitted, `null` or blank = not\ndeclared."
+          },
+          "drive_profile": {
+            "type": "object",
+            "description": "Omitted = untuned on every axis."
           },
           "heading_deviation_deg": {
             "type": [
@@ -6135,6 +6354,14 @@
               "null"
             ],
             "description": "Model-level serial prefix; omitted, `null` or blank = the setting applies."
+          },
+          "support_width_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "mm, positive."
           },
           "turning_radius_mm": {
             "type": [

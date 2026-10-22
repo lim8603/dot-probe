@@ -154,6 +154,19 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/payloads", Tier::Administrator),
     ("PUT", "/payloads/{id}", Tier::Administrator),
     ("DELETE", "/payloads/{id}", Tier::Administrator),
+    ("POST", "/payload-tags", Tier::Administrator),
+    ("PUT", "/payload-tags/{id}", Tier::Administrator),
+    ("DELETE", "/payload-tags/{id}", Tier::Administrator),
+    (
+        "PUT",
+        "/robot-models/{id}/payload-limits/{payload_id}",
+        Tier::Administrator,
+    ),
+    (
+        "DELETE",
+        "/robot-models/{id}/payload-limits/{payload_id}",
+        Tier::Administrator,
+    ),
     ("POST", "/robot-instances", Tier::Administrator),
     ("PUT", "/robot-instances/{id}", Tier::Administrator),
     // Robot model swap (ADR-069): an instance edit with its own rules, same tier.

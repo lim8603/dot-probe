@@ -416,7 +416,19 @@ export default function RobotsView() {
         crud.refresh();
         return;
       }
-      await crud.update(selectedModel.id, bodyOf(values), etag);
+      // The card does not edit the drive profile or body facts; the PUT replaces the whole row, so they go back as read.
+      await crud.update(
+        selectedModel.id,
+        {
+          ...bodyOf(values),
+          drive_profile: data.drive_profile,
+          body_mass_kg: data.body_mass_kg,
+          support_width_mm: data.support_width_mm,
+          deck_height_mm: data.deck_height_mm,
+          body_cog_height_mm: data.body_cog_height_mm,
+        },
+        etag,
+      );
       setEditingFor(null);
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {

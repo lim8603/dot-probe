@@ -16,12 +16,12 @@ use utoipa::OpenApi;
 
 use crate::cad;
 use crate::entities::{
-    agent_discovery, audit, batch, capabilities, equipment_kinds, equipment_types, equipments,
-    fleet_pairs, gate_catalog, host_clocks, job_templates, map_versions, maps, organizations,
-    overlays, payload_instances, payloads, promotion_gates, protocols, reference_sheet,
-    robot_instances, robot_models, settings, simulation_jobs, solution_overrides, solutions,
-    sw_autostart, sw_instances, sw_operations, sw_packages, sw_releases, sw_update_signals, users,
-    work_instruction_packs, world_packs,
+    agent_discovery, audit, batch, capabilities, drive_limits, equipment_kinds, equipment_types,
+    equipments, fleet_pairs, gate_catalog, host_clocks, job_templates, map_versions, maps,
+    organizations, overlays, payload_instances, payload_tags, payloads, promotion_gates, protocols,
+    reference_sheet, robot_instances, robot_models, settings, simulation_jobs, solution_overrides,
+    solutions, sw_autostart, sw_instances, sw_operations, sw_packages, sw_releases,
+    sw_update_signals, users, work_instruction_packs, world_packs,
 };
 
 /// Aggregated component schemas for every master-data entity.
@@ -87,6 +87,10 @@ use crate::entities::{
         payloads::UpsertPayload,
         payloads::HandlingKind,
         payloads::LabelRuleKind,
+        payload_tags::PayloadTag,
+        payload_tags::UpsertPayloadTag,
+        drive_limits::PayloadLimits,
+        drive_limits::UpsertPayloadLimits,
         payload_instances::PayloadInstance,
         payload_instances::UpsertPayloadInstance,
         payload_instances::BatchPayloadInstances,

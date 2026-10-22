@@ -9,10 +9,13 @@ use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::drive_limits::checked_declared;
+use super::empty_object;
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
@@ -101,6 +104,15 @@ pub struct Payload {
     pub length_mm: Option<i32>,
     pub width_mm: Option<i32>,
     pub height_mm: Option<i32>,
+    /// Centre of gravity above the payload's base, mm; `None` = half its height.
+    pub cog_height_mm: Option<i32>,
+    /// Limits and vibration bands a person pinned on this payload: a
+    /// motion-kernel `Declared`, `{ limits, bands }`. They stand above its tags.
+    /// See ADR-099.
+    #[schema(value_type = Object)]
+    pub drive_limits: Value,
+    /// The site-made tags it carries (`payload_tags`).
+    pub tag_ids: Vec<Uuid>,
     /// Handling code (`HandlingKind` · ADR-074), or none recorded.
     pub handling: Option<String>,
     /// Identification code (`LabelRuleKind` · ADR-074), or none recorded.
@@ -135,6 +147,16 @@ pub struct UpsertPayload {
     pub width_mm: Option<i32>,
     #[serde(default)]
     pub height_mm: Option<i32>,
+    /// mm, positive and no higher than `height_mm`.
+    #[serde(default)]
+    pub cog_height_mm: Option<i32>,
+    /// Omitted = nothing pinned.
+    #[serde(default = "empty_object")]
+    #[schema(value_type = Object)]
+    pub drive_limits: Value,
+    /// Omitted = no tags.
+    #[serde(default)]
+    pub tag_ids: Vec<Uuid>,
     #[serde(default)]
     pub handling: Option<HandlingKind>,
     #[serde(default)]
@@ -156,17 +178,65 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// Positive-or-absent dimensions; the CHECK constraints say the same, but a
-/// 422 with the field name beats a 500 from the database.
-fn validate(body: &UpsertPayload) -> ApiResult<()> {
+/// 422 with the field name beats a 500 from the database. Returns the pinned
+/// limits as they are stored.
+fn validate(body: &UpsertPayload) -> ApiResult<Value> {
     for (name, value) in [
         ("length_mm", body.length_mm),
         ("width_mm", body.width_mm),
         ("height_mm", body.height_mm),
+        ("cog_height_mm", body.cog_height_mm),
     ] {
         if value.is_some_and(|v| v <= 0) {
             return Err(ApiError::Validation(format!("{name} must be positive")));
         }
     }
+    if let (Some(cog), Some(height)) = (body.cog_height_mm, body.height_mm)
+        && cog > height
+    {
+        return Err(ApiError::Validation(format!(
+            "cog_height_mm {cog} is above the payload's height {height}"
+        )));
+    }
+    checked_declared(&body.drive_limits, "drive_limits")
+}
+
+/// Points the payload at exactly `tag_ids`, refusing ids that name no tag.
+async fn set_tags(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    payload_id: Uuid,
+    tag_ids: &[Uuid],
+) -> ApiResult<()> {
+    let mut wanted = tag_ids.to_vec();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let found: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM payload_tags WHERE id = ANY($1)")
+        .bind(&wanted)
+        .fetch_all(&mut **tx)
+        .await?;
+    let missing: Vec<String> = wanted
+        .iter()
+        .filter(|id| !found.contains(id))
+        .map(Uuid::to_string)
+        .collect();
+    if !missing.is_empty() {
+        return Err(ApiError::Validation(format!(
+            "tag_ids name tags that do not exist: {}",
+            missing.join(", ")
+        )));
+    }
+    sqlx::query("DELETE FROM payload_tag_links WHERE payload_id = $1")
+        .bind(payload_id)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO payload_tag_links (payload_id, tag_id)
+         SELECT $1, unnest($2::uuid[])",
+    )
+    .bind(payload_id)
+    .bind(&wanted)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -214,12 +284,14 @@ async fn create(
     State(state): State<AppState>,
     Json(body): Json<UpsertPayload>,
 ) -> ApiResult<(StatusCode, Json<Payload>)> {
-    validate(&body)?;
+    let drive_limits = validate(&body)?;
+    let mut tx = state.pool.begin().await?;
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO payloads
             (name, weight_kg, volume_m3, material, handling_notes, instance_tracking,
-             max_exposure_secs, length_mm, width_mm, height_mm, handling, label_rule)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             max_exposure_secs, length_mm, width_mm, height_mm, handling, label_rule,
+             cog_height_mm, drive_limits)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          RETURNING id",
     )
     .bind(&body.name)
@@ -234,8 +306,12 @@ async fn create(
     .bind(body.height_mm)
     .bind(body.handling.map(HandlingKind::as_str))
     .bind(body.label_rule.map(LabelRuleKind::as_str))
-    .fetch_one(&state.pool)
+    .bind(body.cog_height_mm)
+    .bind(&drive_limits)
+    .fetch_one(&mut *tx)
     .await?;
+    set_tags(&mut tx, id, &body.tag_ids).await?;
+    tx.commit().await?;
     crate::fleet_client::resync_running_solutions(
         &state.pool,
         crate::fleet_client::Scope::PayloadDeadlines,
@@ -252,12 +328,14 @@ async fn update(
     Json(body): Json<UpsertPayload>,
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
-    validate(&body)?;
+    let drive_limits = validate(&body)?;
+    let mut tx = state.pool.begin().await?;
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE payloads SET
             name = $2, weight_kg = $3, volume_m3 = $4, material = $5,
             handling_notes = $6, instance_tracking = $7, max_exposure_secs = $8,
             length_mm = $10, width_mm = $11, height_mm = $12, handling = $13, label_rule = $14,
+            cog_height_mm = $15, drive_limits = $16,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING id",
@@ -276,11 +354,15 @@ async fn update(
     .bind(body.height_mm)
     .bind(body.handling.map(HandlingKind::as_str))
     .bind(body.label_rule.map(LabelRuleKind::as_str))
-    .fetch_optional(&state.pool)
+    .bind(body.cog_height_mm)
+    .bind(&drive_limits)
+    .fetch_optional(&mut *tx)
     .await?;
     if updated.is_none() {
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
+    set_tags(&mut tx, id, &body.tag_ids).await?;
+    tx.commit().await?;
     crate::fleet_client::resync_running_solutions(
         &state.pool,
         crate::fleet_client::Scope::PayloadDeadlines,

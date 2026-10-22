@@ -221,7 +221,12 @@ export default function PayloadsView() {
         crud.refresh();
         return;
       }
-      await crud.update(selectedPayload.id, bodyOf(values), etag);
+      // The card does not edit drive limits or tags; the PUT replaces the whole row, so they go back as read.
+      await crud.update(
+        selectedPayload.id,
+        { ...bodyOf(values), cog_height_mm: data.cog_height_mm, drive_limits: data.drive_limits, tag_ids: data.tag_ids },
+        etag,
+      );
       setEditingFor(null);
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
