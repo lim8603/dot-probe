@@ -35,7 +35,14 @@ def unwrap(sources: list[Path], dest: Path, size: int | None) -> None:
             sys.exit(f"{src}: wrapper not found")
         if "truncated" in head.group(0):
             sys.exit(f"{src}: a line cut short - {head.group(0).strip()}")
+        body = text[head.end():tail]
         window = re.search(r'lines="(\d+)-(\d+)" total_lines="(\d+)"', head.group(0))
+        # A read the 256 KiB cap cut short ends with a notice line, not file content.
+        cut = re.search(r"\n…\[\+\d+ bytes truncated at read_file's 256 KiB cap .*offset=(\d+)\]$", body)
+        if cut:
+            if not window or int(cut.group(1)) != int(window.group(2)) + 1:
+                sys.exit(f"{src}: the cap notice does not match the line range")
+            body = body[:cut.start()]
         if window:
             first, last, lines = (int(g) for g in window.groups())
             if first != next_line or total not in (None, lines):
@@ -43,7 +50,7 @@ def unwrap(sources: list[Path], dest: Path, size: int | None) -> None:
             next_line, total = last + 1, lines
         elif len(sources) > 1:
             sys.exit(f"{src}: a whole read cannot be joined to others")
-        bodies.append(text[head.end():tail])
+        bodies.append(body)
     if total is not None and next_line != total + 1:
         sys.exit(f"reads end at line {next_line - 1} of {total} - partial read")
     # Each window ends with its last line's newline, so the bodies join as they are.
