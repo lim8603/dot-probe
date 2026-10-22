@@ -276,6 +276,20 @@ struct RoundedCornerOut {
     setback: f64,
 }
 
+/// The limits a robot model drives by carrying `carried`, each axis with the
+/// source that set it — the numbers the robot itself works out. Throws where a
+/// declared value is not a limit, mass or band. See ADR-099.
+#[wasm_bindgen(js_name = "driveLimits")]
+pub fn drive_limits(robot: JsValue, carried: JsValue) -> Result<JsValue, JsError> {
+    let robot: crate::drive_limits::RobotModelLimits =
+        serde_wasm_bindgen::from_value(robot).map_err(|e| JsError::new(&e.to_string()))?;
+    let carried: crate::drive_limits::Carried =
+        serde_wasm_bindgen::from_value(carried).map_err(|e| JsError::new(&e.to_string()))?;
+    let limits = crate::drive_limits::drive_limits(&robot, &carried)
+        .map_err(|e| JsError::new(&e.to_string()))?;
+    serde_wasm_bindgen::to_value(&limits).map_err(|e| JsError::new(&e.to_string()))
+}
+
 /// JS-facing wrapper around [`WorldPack`].
 #[wasm_bindgen]
 pub struct WasmWorldPack {

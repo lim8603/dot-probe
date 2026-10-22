@@ -11,6 +11,7 @@ export const curvePolyline: (a: any, b: number) => [number, number, number, numb
 export const curveReversed: (a: any) => [number, number, number];
 export const curveRoundedCorner: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
 export const curveWithEnds: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
+export const driveLimits: (a: any, b: any) => [number, number, number];
 export const wasmworldmodel_equipmentById: (a: number, b: number, c: number) => [number, number, number];
 export const wasmworldmodel_equipmentsByType: (a: number, b: number, c: number) => [number, number, number];
 export const wasmworldmodel_isObstacle: (a: number, b: number, c: number) => number;

@@ -371,6 +371,22 @@ export function curveWithEnds(trajectory, from_x, from_y, to_x, to_y) {
     return takeFromExternrefTable0(ret[0]);
 }
 
+/**
+ * The limits a robot model drives by carrying `carried`, each axis with the
+ * source that set it — the numbers the robot itself works out. Throws where a
+ * declared value is not a limit, mass or band. See ADR-099.
+ * @param {any} robot
+ * @param {any} carried
+ * @returns {any}
+ */
+export function driveLimits(robot, carried) {
+    const ret = wasm.driveLimits(robot, carried);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -465,6 +481,14 @@ function __wbg_get_imports() {
             const ret = arg0.done;
             return ret;
         },
+        __wbg_entries_616b1a459b85be0b: function(arg0) {
+            const ret = Object.entries(arg0);
+            return ret;
+        },
+        __wbg_get_4848e350b40afc16: function(arg0, arg1) {
+            const ret = arg0[arg1 >>> 0];
+            return ret;
+        },
         __wbg_get_ed0642c4b9d31ddf: function() { return handleError(function (arg0, arg1) {
             const ret = Reflect.get(arg0, arg1);
             return ret;
@@ -481,6 +505,16 @@ function __wbg_get_imports() {
             let result;
             try {
                 result = arg0 instanceof ArrayBuffer;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Map_a10a2795ef4bfe97: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Map;
             } catch (_) {
                 result = false;
             }

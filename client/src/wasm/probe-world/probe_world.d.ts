@@ -129,6 +129,13 @@ export function curveRoundedCorner(corner_x: number, corner_y: number, heading_i
  */
 export function curveWithEnds(trajectory: any, from_x: number, from_y: number, to_x: number, to_y: number): any;
 
+/**
+ * The limits a robot model drives by carrying `carried`, each axis with the
+ * source that set it — the numbers the robot itself works out. Throws where a
+ * declared value is not a limit, mass or band. See ADR-099.
+ */
+export function driveLimits(robot: any, carried: any): any;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -143,6 +150,7 @@ export interface InitOutput {
     readonly curveReversed: (a: any) => [number, number, number];
     readonly curveRoundedCorner: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly curveWithEnds: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly driveLimits: (a: any, b: any) => [number, number, number];
     readonly wasmworldmodel_equipmentById: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmworldmodel_equipmentsByType: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmworldmodel_isObstacle: (a: number, b: number, c: number) => number;

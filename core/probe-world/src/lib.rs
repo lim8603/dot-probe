@@ -5,6 +5,7 @@
 
 pub mod binding;
 pub mod cell_array;
+pub mod drive_limits;
 pub mod entity;
 pub mod error;
 pub mod layer;
