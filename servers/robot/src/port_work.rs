@@ -1851,7 +1851,8 @@ fn sense<'a>(
             .pio
             .as_mut()
             .map_or_else(PioHeard::default, |pio| pio.heard()),
-        own_load: transfer.filter(|_| robot.senses_load).map(|t| t.loaded),
+        own_load: probe_robot::Load::sensed(robot.senses_load, transfer.and_then(|t| t.loaded))
+            .reported(),
         pose: robot.motion.borrow().pose,
         duty: *robot.duty.borrow(),
         completed,

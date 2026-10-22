@@ -20,8 +20,9 @@ pub struct AttachmentSnapshot {
     /// The carrier is at a transfer port with a load settled on it — the
     /// condition under which the load must be secured before driving.
     pub at_port_with_load: bool,
-    /// The robot's own load sensor reads a payload on the carrier.
-    pub loaded: bool,
+    /// Whether the robot's own load sensor reads a payload on the carrier; `None`
+    /// where it cannot tell, its data not fresh, or the attachment has none.
+    pub loaded: Option<bool>,
     /// The lift has reached the fully-raised position.
     pub lift_up_complete: bool,
     /// The lift has reached the fully-lowered position.

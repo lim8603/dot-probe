@@ -132,8 +132,10 @@ fn runtime_navigation_completion_event() {
     rt.start_navigation(&task, vec![Waypoint::new(0.3, 0.0)])
         .unwrap();
 
+    // Two seconds of start warning, then a robot that slows down to stand at the
+    // waypoint's arrival distance.
     let mut completed = false;
-    for _ in 0..30 {
+    for _ in 0..50 {
         let events = rt.tick(100);
         for e in &events {
             if matches!(e, RuntimeEvent::NavigationCompleted { task_id: tid } if *tid == task_id) {
