@@ -12,6 +12,7 @@ probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 probe-device = { path = "../../ports/probe-device" }
 probe-clock = { path = "../probe-clock" }
 probe-math = { path = "../probe-math" }
+probe-motion = { path = "../probe-motion" }
 probe-world = { path = "../probe-world" }
 serde = { workspace = true }
 thiserror = { workspace = true }

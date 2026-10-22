@@ -5,7 +5,8 @@
 //! magnitude in response to ISO-3691-4 safety grades. [`MotionEnvelope`]
 //! is a separate axis: it caps **acceleration** (and optionally velocity
 //! via a factor) based on the battery's current delivery capability
-//! (`SoC`, cell temperature, DCL). The two compose — the
+//! (`SoC`, cell temperature, DCL), and its speed, normal deceleration and jerk
+//! as well by what the robot carries ([`crate::payload_limits`]). The two compose — the
 //! [`VelocityShaper`](crate::motion::VelocityShaper) clamps first by the
 //! safety grade, then by the motion envelope, then by its own jerk /
 //! comfort ramp.
@@ -43,6 +44,17 @@ pub struct MotionEnvelope {
     /// model's own curve limit, as a payload that must not be shaken would; it
     /// never widens it. See ADR-096.
     pub max_lateral_accel: f64,
+    /// Fastest ground speed allowed (m/s), as a payload limits it.
+    pub max_speed: f64,
+    /// Maximum **normal** deceleration (m/s²), as a payload limits it: apart from
+    /// [`max_regen_accel`](Self::max_regen_accel), so the two causes do not mix,
+    /// and like it never bounding an emergency stop or [`FULL_STOP`](Self::FULL_STOP).
+    /// See ADR-099.
+    pub max_decel: f64,
+    /// Maximum rate the linear acceleration may change at (m/s³), as a payload
+    /// limits it. It narrows the drive profile's jerk, and gives one to a profile
+    /// that has none.
+    pub max_jerk: f64,
 }
 
 impl MotionEnvelope {
@@ -56,6 +68,9 @@ impl MotionEnvelope {
         max_regen_accel: f64::INFINITY,
         velocity_factor: 1.0,
         max_lateral_accel: f64::INFINITY,
+        max_speed: f64::INFINITY,
+        max_decel: f64::INFINITY,
+        max_jerk: f64::INFINITY,
     };
 
     /// Full-stop sentinel — traction/velocity zeroed, but `max_regen_accel`
@@ -67,6 +82,9 @@ impl MotionEnvelope {
         max_regen_accel: f64::INFINITY,
         velocity_factor: 0.0,
         max_lateral_accel: f64::INFINITY,
+        max_speed: f64::INFINITY,
+        max_decel: f64::INFINITY,
+        max_jerk: f64::INFINITY,
     };
 
     /// Constructs an envelope with **unrestricted** regen (deceleration not
@@ -81,6 +99,9 @@ impl MotionEnvelope {
             max_regen_accel: f64::INFINITY,
             velocity_factor,
             max_lateral_accel: f64::INFINITY,
+            max_speed: f64::INFINITY,
+            max_decel: f64::INFINITY,
+            max_jerk: f64::INFINITY,
         }
     }
 
@@ -100,6 +121,9 @@ impl MotionEnvelope {
             max_regen_accel,
             velocity_factor,
             max_lateral_accel: f64::INFINITY,
+            max_speed: f64::INFINITY,
+            max_decel: f64::INFINITY,
+            max_jerk: f64::INFINITY,
         }
     }
 
@@ -128,6 +152,9 @@ impl MotionEnvelope {
             max_regen_accel: safe_min(self.max_regen_accel, other.max_regen_accel),
             velocity_factor: safe_min(self.velocity_factor, other.velocity_factor).min(1.0),
             max_lateral_accel: safe_min(self.max_lateral_accel, other.max_lateral_accel),
+            max_speed: safe_min(self.max_speed, other.max_speed),
+            max_decel: safe_min(self.max_decel, other.max_decel),
+            max_jerk: safe_min(self.max_jerk, other.max_jerk),
         }
     }
 

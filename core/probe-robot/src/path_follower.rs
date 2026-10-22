@@ -85,6 +85,9 @@ pub struct PathFollower {
     /// What the motion envelope allows of the model's lateral acceleration this
     /// cycle (m/s²).
     lateral_cap: f64,
+    /// The fastest the robot may drive this cycle beside [`Self::max_linear`]
+    /// (m/s); infinite until set.
+    speed_cap: f64,
     /// How fast the robot's turn rate may change this cycle (rad/s²); infinite
     /// until set, turning into a bend where it begins.
     turn_rate: f64,
@@ -562,6 +565,7 @@ impl PathFollower {
             avoiding: false,
             progress_s: 0.0,
             lateral_cap: f64::INFINITY,
+            speed_cap: f64::INFINITY,
             turn_rate: f64::INFINITY,
             turn_speed: f64::INFINITY,
             speed_now: f64::INFINITY,
@@ -569,6 +573,12 @@ impl PathFollower {
             pivots: true,
             slide_rate: f64::INFINITY,
         }
+    }
+
+    /// The model's settings for legs with an attitude rule.
+    #[must_use]
+    pub const fn leg_tuning(&self) -> &LegTuning {
+        &self.tuning
     }
 
     /// Sets the model's settings for legs with an attitude rule.
@@ -663,6 +673,13 @@ impl PathFollower {
     /// negative reads as `0.0`: bends are not driven.
     pub fn set_lateral_cap(&mut self, cap: f64) {
         self.lateral_cap = if cap >= 0.0 { cap } else { 0.0 };
+    }
+
+    /// Narrows the top speed for this cycle to what the motion envelope allows,
+    /// m/s, for every leg and the look ahead alike; never widens the model's. A
+    /// value that is no number or negative reads as `0.0`: the robot stands.
+    pub fn set_speed_cap(&mut self, cap: f64) {
+        self.speed_cap = if cap >= 0.0 { cap } else { 0.0 };
     }
 
     /// Sets how fast the robot's turn rate may change this cycle, rad/s²: the
@@ -1082,7 +1099,8 @@ impl PathFollower {
         let own = wp
             .leg
             .speed_limit
-            .map_or(self.max_linear, |limit| limit.min(self.max_linear));
+            .map_or(self.max_linear, |limit| limit.min(self.max_linear))
+            .min(self.speed_cap);
         let stops_here = self.stops_after(self.current_index, from);
         let stop = if self.slow_down.is_none() || stops_here {
             remaining.max(0.0)

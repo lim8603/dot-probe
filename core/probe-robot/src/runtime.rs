@@ -1,4 +1,5 @@
 use probe_fleet_interface::types::{Capabilities, TaskSpec};
+use probe_motion::drive_limits::{Axes, Axis, DriveLimits};
 use uuid::Uuid;
 
 use crate::admission;
@@ -13,6 +14,7 @@ use crate::motor::{MotorController, SteeringReadiness};
 use crate::odometry::OdometryEngine;
 use crate::path_follower::{LegDeviation, LegTuning, PathFault, PathFollower};
 use crate::pause::SafetyPause;
+use crate::payload_limits::PayloadLimits;
 use crate::safety::{SafetyMonitor, SafetySpeedLimit};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::start_warning::{StartWarning, StartWarningConfig};
@@ -258,6 +260,8 @@ pub struct RobotRuntime {
     pub(crate) path_follower: PathFollower,
     pub(crate) motor: MotorController,
     pub(crate) shaper: VelocityShaper,
+    /// What the payloads aboard let the robot drive at. See ADR-099.
+    payload: PayloadLimits,
     /// The wheel drives; the odometry moves by their feedback.
     pub(crate) drive: Box<dyn WheelDrive>,
     pub(crate) steering_readiness: SteeringReadiness,
@@ -358,6 +362,7 @@ impl RobotRuntime {
             path_follower,
             motor,
             shaper,
+            payload: PayloadLimits::default(),
             drive,
             steering_readiness: SteeringReadiness::default(),
             safety: SafetyMonitor::new(),
@@ -589,7 +594,13 @@ impl RobotRuntime {
         let (confirmed, warnings) = self.field_report;
         let stage = self.field_stage();
         let slowing = self.shaper.slowing_rate(envelope);
-        let regen_binds = slowing < self.shaper.slowing_rate(MotionEnvelope::UNRESTRICTED);
+        // The pack holds the robot back only where its regen limit is what slows
+        // it most, not where a payload's normal deceleration does.
+        let regen_binds = slowing
+            < self.shaper.slowing_rate(MotionEnvelope {
+                max_regen_accel: f64::INFINITY,
+                ..envelope
+            });
         let moving = target.ground_speed() > 0.0;
         let Some(fields) = self.fields.as_mut() else {
             self.speed_held_by_regen = false;
@@ -610,6 +621,47 @@ impl RobotRuntime {
     /// drives on without it.
     pub fn set_work_stage(&mut self, stage: Option<WorkStage>) {
         self.work_stage = stage;
+    }
+
+    /// Takes the motion kernel's limits for what the robot carries now: those that
+    /// narrow apply at once, those that widen once the robot stands. See ADR-099.
+    pub fn set_drive_limits(&mut self, limits: DriveLimits) {
+        let standing = self.stands();
+        self.payload.set(limits, standing);
+    }
+
+    /// The payload limits the robot drives by now, each axis with its source;
+    /// `None` before any were set.
+    #[must_use]
+    pub const fn drive_limits(&self) -> Option<&DriveLimits> {
+        self.payload.applied()
+    }
+
+    /// What this robot can do at all, as the motion kernel's hardware axes: its top
+    /// speed, its drive profile's rates and jerk, and the lateral acceleration it
+    /// drives its curves at. Lateral jerk it leaves to a payload.
+    #[must_use]
+    pub fn hardware_limits(&self) -> Axes<Option<f64>> {
+        let profile = self.shaper.profile();
+        let positive = |value: f64| (value.is_finite() && value > 0.0).then_some(value);
+        Axes::from_fn(|axis| match axis {
+            Axis::Speed => positive(self.motor.max_linear),
+            Axis::Accel => positive(profile.linear_accel),
+            Axis::Decel => positive(profile.linear_decel),
+            Axis::AngularAccel => positive(profile.angular_accel),
+            Axis::LateralAccel => self
+                .path_follower
+                .leg_tuning()
+                .curve_lateral_accel
+                .and_then(positive),
+            Axis::Jerk => positive(profile.linear_jerk),
+            Axis::LateralJerk => None,
+        })
+    }
+
+    /// Whether the robot stands: nothing commanded and its wheels still.
+    fn stands(&self) -> bool {
+        self.current_velocity.is_stopped() && self.measured_velocity.speed() < 1e-6
     }
 
     /// Sets how far the robot may stray from its legs, as the fleet sets it from the
@@ -984,10 +1036,11 @@ impl RobotRuntime {
     /// pack's regen limit among it, a tick late.
     fn brief_follower(&mut self, envelope: MotionEnvelope, dt: f64) {
         let follower = &mut self.path_follower;
-        follower.set_slow_down_jerk(self.shaper.slowing_jerk());
+        follower.set_slow_down_jerk(self.shaper.slowing_jerk(envelope));
         follower.set_slow_down_rising(self.shaper.speeding_up());
         follower.set_slow_down(self.shaper.slowing_rate(envelope), dt);
         follower.set_lateral_cap(envelope.max_lateral_accel);
+        follower.set_speed_cap(envelope.max_speed);
         follower.set_turn_rate(self.shaper.turning_rate(envelope));
         follower.set_turn_speed(self.shaper.turning_speed(envelope));
         follower.set_slide_rate(self.shaper.sliding_rate(envelope));
@@ -1040,7 +1093,18 @@ impl RobotRuntime {
         }
     }
 
+    /// `envelope` narrowed by what the robot carries, the limits that waited for
+    /// it to stand applied first if it does. A full stop is held back by nothing: its
+    /// zero velocity factor stops the shaper at once. See ADR-099.
+    fn with_payload(&mut self, envelope: MotionEnvelope) -> MotionEnvelope {
+        if self.stands() {
+            self.payload.stand();
+        }
+        envelope.min(self.payload.envelope())
+    }
+
     fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope, safety_alarms: &ActiveAlarms) {
+        let envelope = self.with_payload(envelope);
         // A tick that ends before the wheels move moves the robot not at all.
         self.measured_velocity = RobotVelocity::ZERO;
         // The velocity of the tick that just ran held for `delta_ms`.
@@ -4074,6 +4138,151 @@ mod tests {
             !rt.active_alarms()
                 .contains(codes::SPEED_HELD_BY_BATTERY_REGEN)
         );
+    }
+
+    /// The kernel's limits for `loads` on this robot's hardware; empty without any.
+    fn payload_limits(
+        rt: &RobotRuntime,
+        loads: Vec<probe_motion::drive_limits::LoadLimits>,
+    ) -> DriveLimits {
+        use probe_motion::drive_limits::{Carried, RobotModelLimits, drive_limits};
+        let robot = RobotModelLimits {
+            hardware: rt.hardware_limits(),
+            ..RobotModelLimits::default()
+        };
+        let carried = if loads.is_empty() {
+            Carried::Empty
+        } else {
+            Carried::Loads(loads)
+        };
+        drive_limits(&robot, &carried).unwrap()
+    }
+
+    /// A payload weighing nothing that pins `set` on its limits.
+    fn pinned(
+        set: impl FnOnce(&mut probe_motion::drive_limits::Axes<Option<f64>>),
+    ) -> probe_motion::drive_limits::LoadLimits {
+        let mut load = probe_motion::drive_limits::LoadLimits {
+            payload: "glass".into(),
+            weight_kg: Some(0.0),
+            ..probe_motion::drive_limits::LoadLimits::default()
+        };
+        set(&mut load.pinned.limits);
+        load
+    }
+
+    /// Drives `rt` until it stands at the end of its path, returning its top speed.
+    fn drive_to_stand(rt: &mut RobotRuntime, envelope: MotionEnvelope) -> f64 {
+        let mut peak = 0.0_f64;
+        for _ in 0..5_000 {
+            rt.tick_into(20, envelope, &ActiveAlarms::NONE, |_| {});
+            peak = peak.max(rt.current_velocity().ground_speed());
+            if rt.run == RobotRunState::Idle && rt.measured_velocity().speed() < 1e-6 {
+                break;
+            }
+        }
+        peak
+    }
+
+    /// A robot carrying a payload drives no faster than it allows. Set down on the
+    /// way, it keeps to that speed until it has stood; the next path it drives at
+    /// its own.
+    #[test]
+    fn a_robot_keeps_to_its_payloads_speed_until_it_stands_without_it() {
+        let mut rt = make_runtime();
+        let glass = pinned(|limits| limits.speed_mps = Some(0.4));
+        rt.set_drive_limits(payload_limits(&rt, vec![glass]));
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(4.0, 0.0)])
+            .unwrap();
+        for _ in 0..200 {
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |_| {},
+            );
+        }
+        assert!(
+            (rt.current_velocity().ground_speed() - 0.4).abs() < 1e-9,
+            "{}",
+            rt.current_velocity().ground_speed()
+        );
+
+        rt.set_drive_limits(payload_limits(&rt, vec![]));
+        let peak = drive_to_stand(&mut rt, MotionEnvelope::UNRESTRICTED);
+        assert!(peak <= 0.4 + 1e-9, "set down on the way: {peak}");
+
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(8.0, 0.0)])
+            .unwrap();
+        let peak = drive_to_stand(&mut rt, MotionEnvelope::UNRESTRICTED);
+        assert!(peak > 1.0, "after standing: {peak}");
+    }
+
+    /// A payload's gentle deceleration slows a normal stop, never a full stop, and
+    /// does not pass for the battery holding the robot back.
+    #[test]
+    fn a_payloads_deceleration_holds_back_neither_a_full_stop_nor_the_battery_alarm() {
+        let sets = sized_field_sets();
+        let creep = sets.plan(1).unwrap().speeds[1];
+        let mut rt = RobotRuntime::new(make_config().with_field_sets(sets));
+        rt.initialize().unwrap();
+        let gentle = pinned(|limits| limits.decel_mps2 = Some(0.02));
+        rt.set_drive_limits(payload_limits(&rt, vec![gentle]));
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+            .unwrap();
+        for _ in 0..1500 {
+            rt.set_field_report(rt.requested_field_set(), 0);
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |_| {},
+            );
+        }
+        let before = rt.current_velocity().ground_speed();
+        assert!(
+            before > 0.3 && before <= creep,
+            "it moves, held to what it can slow from: {before}"
+        );
+        assert!(
+            !rt.active_alarms()
+                .contains(codes::SPEED_HELD_BY_BATTERY_REGEN)
+        );
+
+        rt.tick_into(100, MotionEnvelope::FULL_STOP, &ActiveAlarms::NONE, |_| {});
+        let slowed = before - rt.current_velocity().ground_speed();
+        assert!(slowed > 0.1, "a full stop at the profile's rate: {slowed}");
+    }
+
+    /// A payload's jerk gives a trapezoidal profile an S-curve: the acceleration
+    /// changes no faster than it allows.
+    #[test]
+    fn a_payloads_jerk_ramps_the_acceleration() {
+        let mut rt = make_runtime();
+        rt.set_drive_limits(payload_limits(
+            &rt,
+            vec![pinned(|limits| limits.jerk_mps3 = Some(1.0))],
+        ));
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(20.0, 0.0)])
+            .unwrap();
+        let (mut last_speed, mut last_accel, mut steepest) = (0.0_f64, 0.0_f64, 0.0_f64);
+        for _ in 0..500 {
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |_| {},
+            );
+            let speed = rt.current_velocity().ground_speed();
+            let accel = (speed - last_speed) / 0.02;
+            steepest = steepest.max((accel - last_accel).abs() / 0.02);
+            (last_speed, last_accel) = (speed, accel);
+        }
+        assert!(steepest <= 1.0 + 0.05, "{steepest}");
     }
 
     #[test]
