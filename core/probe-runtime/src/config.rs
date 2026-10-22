@@ -413,16 +413,23 @@ pub struct SystemPanelSection {
 /// kinematics = "Mecanum"   # Differential | Mecanum | SingleSteer | DoubleSteer
 /// wheelbase_m = 0.6        # default 0.5
 /// max_steer_deg = 90       # SingleSteer only: how far the wheel steers, default 45
+/// brakes_without_regen = true   # slows through a braking resistor, default false
 /// ```
 ///
 /// A single-steer wheel that steers to 90° or more turns the robot on the spot
 /// about its fixed axle; one that steers less rounds its path's corners off.
+///
+/// A drive that slows the robot without feeding the pack is not held to the pack's
+/// charge-current limit when it slows down. Left out, the robot takes it that it
+/// is, and keeps to the speeds that limit lets it slow down from. See ADR-099.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DriveSection {
     pub kinematics: KinematicsModel,
     pub wheelbase_m: Option<f64>,
     pub max_steer_deg: Option<f64>,
+    #[serde(default)]
+    pub brakes_without_regen: bool,
 }
 
 /// `[[transfer_sides]]`: one face a transfer device works through, and
@@ -854,6 +861,13 @@ impl ModelConfig {
             Some(w) if w.is_finite() && w > 0.0 => Ok((drive.kinematics, w)),
             Some(_) => Err(ConfigError::Wheelbase),
         }
+    }
+
+    /// Whether the drive slows the robot without feeding the pack: `[drive]
+    /// brakes_without_regen`, or `false` when left out.
+    #[must_use]
+    pub fn brakes_without_regen(&self) -> bool {
+        self.drive.as_ref().is_some_and(|d| d.brakes_without_regen)
     }
 
     /// How far a single-steer wheel steers either way, rad: `[drive]
@@ -1854,6 +1868,11 @@ angle_rad = -1.5
 ",
         );
         assert_eq!(omni.kinematics().unwrap(), (KinematicsModel::Mecanum, 0.6));
+        assert!(!plain.brakes_without_regen() && !omni.brakes_without_regen());
+        assert!(
+            model("[drive]\nkinematics = \"Differential\"\nbrakes_without_regen = true\n")
+                .brakes_without_regen()
+        );
         assert_eq!(
             omni.transfer_sides().unwrap(),
             [
