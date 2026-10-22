@@ -18,23 +18,23 @@ use crate::types::Load;
 /// `work`, the payloads its work says are aboard (`None` when it says nothing).
 /// `candidates` are every payload the robot may carry.
 ///
-/// A load the robot cannot tell counts as carried: of payloads its work names, or
-/// else of any it may carry, the strictest. An empty reading is taken as empty
-/// whatever the work says, and the limits it would lift wait until the robot
-/// stands ([`PayloadLimits::set`]).
+/// Where the evidence parts, the robot takes it that it carries: payloads its work
+/// names are carried whatever the sensor reads, since a sensor stuck at empty
+/// would otherwise let a laden robot drive as an empty one. A load the sensor
+/// reads or cannot tell, with no payload named, is the strictest of any the robot
+/// may carry. Only an empty reading with no payload named is empty.
 #[must_use]
 pub fn carried(load: Load, work: Option<&[LoadLimits]>, candidates: &[LoadLimits]) -> Carried {
     match (load, work) {
+        (_, Some(aboard)) if !aboard.is_empty() => Carried::Loads(aboard.to_vec()),
         (Load::Absent, _) => Carried::Empty,
-        (Load::Present | Load::Unknown, Some(aboard)) if !aboard.is_empty() => {
-            Carried::Loads(aboard.to_vec())
-        }
         (Load::Present | Load::Unknown, _) => Carried::Unidentified(candidates.to_vec()),
     }
 }
 
-/// The envelope `limits` make: each axis's value, an open axis infinite. Lateral
-/// jerk has no field of its own; the turn rate carries it.
+/// The envelope `limits` make: each axis's value, an open axis infinite; a
+/// payload's angular limit holds the turn both ways. Lateral jerk has no field
+/// of its own: [`turn_cap`] turns it into one at the speed driven.
 #[must_use]
 pub fn envelope(limits: &DriveLimits) -> MotionEnvelope {
     let value = |axis: Axis| {
@@ -47,11 +47,26 @@ pub fn envelope(limits: &DriveLimits) -> MotionEnvelope {
     MotionEnvelope {
         max_linear_accel: value(Axis::Accel),
         max_angular_accel: value(Axis::AngularAccel),
+        max_angular_decel: value(Axis::AngularAccel),
         max_lateral_accel: value(Axis::LateralAccel),
         max_speed: value(Axis::Speed),
         max_decel: value(Axis::Decel),
         max_jerk: value(Axis::Jerk),
         ..MotionEnvelope::UNRESTRICTED
+    }
+}
+
+/// The cap on the turn's change, rad/s², that keeps a bend's lateral jerk within
+/// `lateral_jerk` (m/s³) at `speed` (m/s). The lateral acceleration `v·ω` changes
+/// by `v·α` where the curvature steps at a steady speed, and by `2·v·α` along a
+/// bend the robot speeds up or slows down on, its turn `α = k·v̇` changing with
+/// the speed: `α ≤ j / 2v` holds both. Standing, none. See ADR-099.
+#[must_use]
+pub fn turn_cap(lateral_jerk: f64, speed: f64) -> f64 {
+    if speed > 0.0 {
+        lateral_jerk / (2.0 * speed)
+    } else {
+        f64::INFINITY
     }
 }
 
@@ -94,12 +109,20 @@ impl PayloadLimits {
         self.applied.as_ref()
     }
 
-    /// The envelope the limits applied make; open before any were set.
+    /// The envelope the limits applied make at `speed` (m/s), the lateral jerk
+    /// turned into a cap on the turn's change there; open before any were set.
     #[must_use]
-    pub fn envelope(&self) -> MotionEnvelope {
-        self.applied
-            .as_ref()
-            .map_or(MotionEnvelope::UNRESTRICTED, envelope)
+    pub fn envelope(&self, speed: f64) -> MotionEnvelope {
+        let Some(applied) = &self.applied else {
+            return MotionEnvelope::UNRESTRICTED;
+        };
+        let mut envelope = envelope(applied);
+        if let Some(limit) = &applied.axes.lateral_jerk_mps3 {
+            let turn = turn_cap(limit.value, speed);
+            envelope.max_angular_accel = envelope.max_angular_accel.min(turn);
+            envelope.max_angular_decel = envelope.max_angular_decel.min(turn);
+        }
+        envelope
     }
 }
 
@@ -167,14 +190,21 @@ mod tests {
         (limit.value, limit.source)
     }
 
-    /// Not knowing whether it carries anything, the robot takes it that it does:
-    /// what its work names, or else the strictest it may carry.
+    /// Not knowing whether it carries anything, or told so by one source and not the
+    /// other, the robot takes it that it does: what its work names, or else the
+    /// strictest it may carry.
     #[test]
     fn a_load_the_robot_cannot_tell_is_carried() {
         let named = [payload("tote", 1.0)];
         let candidates = [payload("tote", 1.0), payload("glass", 0.4)];
         let cases = [
-            (Load::Absent, Some(&named[..]), Carried::Empty),
+            (
+                Load::Absent,
+                Some(&named[..]),
+                Carried::Loads(named.to_vec()),
+            ),
+            (Load::Absent, Some(&[][..]), Carried::Empty),
+            (Load::Absent, None, Carried::Empty),
             (
                 Load::Present,
                 Some(&named[..]),

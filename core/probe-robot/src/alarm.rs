@@ -460,6 +460,13 @@ catalog! {
     /// power one: a full pack takes back least, and a power code would end its charge.
     /// See ADR-099.
     SPEED_HELD_BY_BATTERY_REGEN = Warning, Drive;
+    /// What the robot carries lets it slow down too gently for its warning fields,
+    /// and the speed those fields still slow it from has fallen into the nearest
+    /// field's creep band while it drives: it moves on, too slowly to work. A payload
+    /// the robot cannot identify drives by the strictest it may carry, which no screen
+    /// shows beforehand. It clears once the limits it drives by rise again. Which
+    /// payload set them is in the robot's drive limits. See ADR-099.
+    SPEED_HELD_BY_PAYLOAD = Warning, Drive;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
