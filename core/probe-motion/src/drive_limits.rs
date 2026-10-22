@@ -70,8 +70,11 @@ impl Axis {
 /// never bounded by a load. `jerk_mps3` is along the path; `lateral_jerk_mps3`
 /// has no envelope field of its own — the robot turns it into an angular
 /// acceleration cap for the curve speed it drives.
+///
+/// Unknown keys are refused: a misspelt axis would otherwise read as no limit
+/// and the number a person entered would silently do nothing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Axes<T> {
     pub speed_mps: T,
     pub accel_mps2: T,
@@ -113,6 +116,7 @@ impl<T> Axes<T> {
 /// A speed range a payload shakes in when held there. The robot does not
 /// cruise inside it and crosses it at no less than `min_accel_mps2`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VibrationBand {
     pub low_mps: f64,
     pub high_mps: f64,
@@ -123,18 +127,45 @@ pub struct VibrationBand {
 /// payload's pinned numbers, or a tag's presets. `None` on an axis = this place
 /// says nothing about it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Declared {
     pub limits: Axes<Option<f64>>,
     pub bands: Vec<VibrationBand>,
 }
 
+impl Declared {
+    /// Refuses a limit that is not finite and above zero, or a band that is
+    /// not `0 ≤ low < high` crossed above zero, naming it after `at`.
+    ///
+    /// # Errors
+    /// The first value that is not a limit or a band.
+    pub fn check(&self, at: &str) -> Result<(), DriveLimitsError> {
+        check_limits(&self.limits, at)?;
+        for band in &self.bands {
+            let valid = band.low_mps.is_finite()
+                && band.high_mps.is_finite()
+                && band.min_accel_mps2.is_finite()
+                && band.low_mps >= 0.0
+                && band.low_mps < band.high_mps
+                && band.min_accel_mps2 > 0.0;
+            if !valid {
+                return Err(DriveLimitsError::Band {
+                    at: at.into(),
+                    low_mps: band.low_mps,
+                    high_mps: band.high_mps,
+                    min_accel_mps2: band.min_accel_mps2,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A site-made tag with its presets.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Tag {
     pub name: String,
-    #[serde(flatten)]
     pub declared: Declared,
 }
 
@@ -412,8 +443,8 @@ fn merge_bands(mut bands: Vec<VibrationBand>) -> Vec<VibrationBand> {
 }
 
 fn check_robot(robot: &RobotModelLimits) -> Result<(), DriveLimitsError> {
-    check_axes(&robot.hardware, "robot hardware")?;
-    check_axes(&robot.tuned, "robot tuning")?;
+    check_limits(&robot.hardware, "robot hardware")?;
+    check_limits(&robot.tuned, "robot tuning")?;
     if let Some(value) = robot.body_mass_kg
         && !(value.is_finite() && value > 0.0)
     {
@@ -428,10 +459,10 @@ fn check_robot(robot: &RobotModelLimits) -> Result<(), DriveLimitsError> {
 fn check_load(load: &LoadLimits) -> Result<(), DriveLimitsError> {
     let at = format!("payload '{}'", load.payload);
     check_mass(load.weight_kg, &format!("{at} weight_kg"))?;
-    check_declared(&load.pair, &format!("{at} pair"))?;
-    check_declared(&load.pinned, &format!("{at} pinned"))?;
+    load.pair.check(&format!("{at} pair"))?;
+    load.pinned.check(&format!("{at} pinned"))?;
     for tag in &load.tags {
-        check_declared(&tag.declared, &format!("{at} tag '{}'", tag.name))?;
+        tag.declared.check(&format!("{at} tag '{}'", tag.name))?;
     }
     Ok(())
 }
@@ -446,28 +477,11 @@ fn check_mass(value: Option<f64>, at: &str) -> Result<(), DriveLimitsError> {
     }
 }
 
-fn check_declared(declared: &Declared, at: &str) -> Result<(), DriveLimitsError> {
-    check_axes(&declared.limits, at)?;
-    for band in &declared.bands {
-        let valid = band.low_mps.is_finite()
-            && band.high_mps.is_finite()
-            && band.min_accel_mps2.is_finite()
-            && band.low_mps >= 0.0
-            && band.low_mps < band.high_mps
-            && band.min_accel_mps2 > 0.0;
-        if !valid {
-            return Err(DriveLimitsError::Band {
-                at: at.into(),
-                low_mps: band.low_mps,
-                high_mps: band.high_mps,
-                min_accel_mps2: band.min_accel_mps2,
-            });
-        }
-    }
-    Ok(())
-}
-
-fn check_axes(axes: &Axes<Option<f64>>, at: &str) -> Result<(), DriveLimitsError> {
+/// Refuses a limit that is not finite and above zero, naming it after `at`.
+///
+/// # Errors
+/// The first axis whose value is not a limit.
+pub fn check_limits(axes: &Axes<Option<f64>>, at: &str) -> Result<(), DriveLimitsError> {
     for axis in Axis::ALL {
         if let Some(value) = *axes.get(axis)
             && !(value.is_finite() && value > 0.0)
@@ -805,8 +819,8 @@ mod tests {
             "robot": { "tuned": { "speed_mps": 1.2 }, "body_mass_kg": 80 },
             "carried": { "kind": "loads", "loads": [
                 { "payload": "tote", "weight_kg": 20, "tags": [
-                    { "name": "liquid", "limits": { "accel_mps2": 0.3 },
-                      "bands": [{ "low_mps": 0.4, "high_mps": 0.6, "min_accel_mps2": 0.5 }] }
+                    { "name": "liquid", "declared": { "limits": { "accel_mps2": 0.3 },
+                      "bands": [{ "low_mps": 0.4, "high_mps": 0.6, "min_accel_mps2": 0.5 }] } }
                 ] }
             ] }
         }"#;
@@ -829,5 +843,24 @@ mod tests {
             out["load_mass"],
             serde_json::json!({ "kind": "known", "kg": 20.0 })
         );
+    }
+
+    #[test]
+    fn a_misspelt_axis_or_band_field_is_refused_not_ignored() {
+        for json in [
+            r#"{ "limits": { "speed": 0.5 } }"#,
+            r#"{ "bands": [{ "low_mps": 0.1, "high_mps": 0.2, "min_accel": 0.3 }] }"#,
+            r#"{ "limit": { "speed_mps": 0.5 } }"#,
+        ] {
+            assert!(serde_json::from_str::<Declared>(json).is_err(), "{json}");
+        }
+        for json in [
+            r#"{ "name": "liquid", "limits": { "speed_mps": 0.5 } }"#,
+            r#"{ "name": "liquid", "declared": { "limits": { "speed": 0.5 } } }"#,
+        ] {
+            assert!(serde_json::from_str::<Tag>(json).is_err(), "{json}");
+        }
+        let nested = r#"{ "payload": "tote", "pinned": { "limit": { "speed_mps": 0.5 } } }"#;
+        assert!(serde_json::from_str::<LoadLimits>(nested).is_err());
     }
 }

@@ -280,14 +280,21 @@ struct RoundedCornerOut {
 /// source that set it — the numbers the robot itself works out. Throws where a
 /// declared value is not a limit, mass or band. See ADR-099.
 #[wasm_bindgen(js_name = "driveLimits")]
-pub fn drive_limits(robot: JsValue, carried: JsValue) -> Result<JsValue, JsError> {
-    let robot: probe_motion::drive_limits::RobotModelLimits =
-        serde_wasm_bindgen::from_value(robot).map_err(|e| JsError::new(&e.to_string()))?;
-    let carried: probe_motion::drive_limits::Carried =
-        serde_wasm_bindgen::from_value(carried).map_err(|e| JsError::new(&e.to_string()))?;
+pub fn drive_limits(robot: &JsValue, carried: &JsValue) -> Result<JsValue, JsError> {
+    let robot: probe_motion::drive_limits::RobotModelLimits = from_json(robot)?;
+    let carried: probe_motion::drive_limits::Carried = from_json(carried)?;
     let limits = probe_motion::drive_limits::drive_limits(&robot, &carried)
         .map_err(|e| JsError::new(&e.to_string()))?;
     serde_wasm_bindgen::to_value(&limits).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// Reads `value` through JSON text rather than `serde_wasm_bindgen`, which looks
+/// up only the fields a struct knows and so lets a misspelt key through that the
+/// robot and the server refuse. A `NaN` becomes `null` on the way.
+fn from_json<T: serde::de::DeserializeOwned>(value: &JsValue) -> Result<T, JsError> {
+    let text = js_sys::JSON::stringify(value)
+        .map_err(|_| JsError::new("value cannot be written as JSON"))?;
+    serde_json::from_str(&String::from(text)).map_err(|e| JsError::new(&e.to_string()))
 }
 
 /// JS-facing wrapper around [`WorldPack`].
