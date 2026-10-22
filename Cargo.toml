@@ -7,6 +7,7 @@ members = [
     "core/probe-event",
     "core/probe-clock",
     "core/probe-math",
+    "core/probe-motion",
     "core/probe-filter",
     "core/probe-alarm",
     "core/probe-robot",

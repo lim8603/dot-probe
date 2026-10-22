@@ -3134,6 +3134,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-motion"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "probe-navigation"
 version = "0.1.0"
 dependencies = [
@@ -3508,6 +3517,7 @@ dependencies = [
  "hex",
  "js-sys",
  "probe-math",
+ "probe-motion",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",

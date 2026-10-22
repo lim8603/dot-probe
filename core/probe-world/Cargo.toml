@@ -14,7 +14,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-wasm = ["wasm-bindgen", "serde-wasm-bindgen", "js-sys", "getrandom", "uuid/js"]
+wasm = ["wasm-bindgen", "serde-wasm-bindgen", "js-sys", "getrandom", "uuid/js", "dep:probe-motion"]
 # OpenAPI schemas for the types a server publishes in its API contract.
 openapi = ["dep:utoipa"]
 
@@ -33,6 +33,8 @@ wasm-bindgen = { workspace = true, optional = true }
 serde-wasm-bindgen = { workspace = true, optional = true }
 js-sys = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
+# The console's one wasm module also carries the motion rules the robot drives by.
+probe-motion = { path = "../probe-motion", optional = true }
 
 [lints]
 workspace = true
