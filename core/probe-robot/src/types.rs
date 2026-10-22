@@ -706,6 +706,39 @@ impl TransferSide {
     pub const FRONT: Self = Self { angle_rad: 0.0 };
 }
 
+/// Whether the robot carries a payload, as its own load sensor tells: one judgement
+/// for everything that asks. A robot with no load sensor, or whose sensor cannot
+/// tell now, does not know, and is never taken to carry nothing. See ADR-099.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Load {
+    Present,
+    Absent,
+    Unknown,
+}
+
+impl Load {
+    /// What a robot makes of its load sensor's `reading`, `None` where it cannot
+    /// tell; `senses` says the model has a sensor to trust at all.
+    #[must_use]
+    pub const fn sensed(senses: bool, reading: Option<bool>) -> Self {
+        match reading {
+            Some(true) if senses => Self::Present,
+            Some(false) if senses => Self::Absent,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// As the fleet is told: `None` where it is not known.
+    #[must_use]
+    pub const fn reported(self) -> Option<bool> {
+        match self {
+            Self::Present => Some(true),
+            Self::Absent => Some(false),
+            Self::Unknown => None,
+        }
+    }
+}
+
 impl Waypoint {
     #[must_use]
     pub fn new(x: f64, y: f64) -> Self {
@@ -881,5 +914,21 @@ mod tests {
     fn waypoint_distance() {
         let wp = Waypoint::new(3.0, 4.0);
         assert!((wp.distance_to(0.0, 0.0) - 5.0).abs() < 1e-10);
+    }
+
+    /// A robot knows its load only from a sensor it has and that can tell, and
+    /// reports what it does not know as unknown, never as empty.
+    #[test]
+    fn a_load_is_known_only_from_a_sensor_that_can_tell() {
+        for (senses, reading, load, reported) in [
+            (true, Some(true), Load::Present, Some(true)),
+            (true, Some(false), Load::Absent, Some(false)),
+            (true, None, Load::Unknown, None),
+            (false, Some(false), Load::Unknown, None),
+            (false, Some(true), Load::Unknown, None),
+        ] {
+            assert_eq!(Load::sensed(senses, reading), load, "{senses} {reading:?}");
+            assert_eq!(load.reported(), reported);
+        }
     }
 }

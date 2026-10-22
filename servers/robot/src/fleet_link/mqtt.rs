@@ -166,12 +166,13 @@ fn count_transfer(
 }
 
 impl RobotFeed {
-    /// What the transfer device's load sensor reads; `None` without one.
-    fn load(&self) -> Option<bool> {
-        self.transfer
-            .as_ref()
-            .filter(|_| self.senses_load)
-            .map(|t| t.snapshot().loaded)
+    /// What the robot makes of its load from the transfer device's load sensor:
+    /// unknown without one, or while it cannot tell.
+    fn load(&self) -> probe_robot::Load {
+        probe_robot::Load::sensed(
+            self.senses_load,
+            self.transfer.as_ref().and_then(|t| t.snapshot().loaded),
+        )
     }
 
     /// What the robot checks of itself now: the check after the latest charge once
@@ -207,7 +208,7 @@ impl RobotFeed {
             velocity: motion.velocity,
             duty: *self.duty.borrow(),
             alarms,
-            load: self.load(),
+            load: self.load().reported(),
             utc_offset_s: crate::boot::local_offset().local_minus_utc(),
             self_check: Some(&check),
         };
@@ -465,7 +466,7 @@ impl Seat {
         let answer = {
             let mut link = self.link();
             let alarms = self.answered_alarms();
-            link.sense_load(self.feed.load());
+            link.sense_load(self.feed.load().reported());
             link.take_dispatch(&msg, &duty, &alarms)
         };
         let (accepted, reason) = match &answer {

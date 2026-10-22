@@ -84,8 +84,8 @@ pub use state::{RobotFaultState, RobotModeState, RobotRunState};
 pub use transform::{StampedTransform, TransformTree, frame};
 pub use types::{
     AlarmGrade, Attitude, CameraIntrinsics, DepthImage, DoubleSteerMode, DriveMethod, DriveProfile,
-    GridMetadata, ImuCapability, ImuData, KinematicsModel, LaserScan2D, Leg, LocalizationStrategy,
-    ObstaclePoint, Point3D, PointCloud3D, Pose, RobotVelocity, SafetyFieldStatus, ScanData,
-    ScannerType, SensorHealth, SensorStatus, TransferSide, VelocityCommand, Waypoint,
-    WheelVelocities, traversal_cost,
+    GridMetadata, ImuCapability, ImuData, KinematicsModel, LaserScan2D, Leg, Load,
+    LocalizationStrategy, ObstaclePoint, Point3D, PointCloud3D, Pose, RobotVelocity,
+    SafetyFieldStatus, ScanData, ScannerType, SensorHealth, SensorStatus, TransferSide,
+    VelocityCommand, Waypoint, WheelVelocities, traversal_cost,
 };

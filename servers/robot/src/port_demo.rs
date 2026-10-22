@@ -124,7 +124,8 @@ impl PortDemo {
             .attachment_handles()
             .first()
             .map(probe_runtime::AttachmentRuntimeHandle::snapshot);
-        let loaded = snapshot.map(|s| s.loaded).filter(|_| senses_load);
+        let loaded =
+            probe_robot::Load::sensed(senses_load, snapshot.and_then(|s| s.loaded)).reported();
         let lift_mm = snapshot.and_then(|s| s.lift_height_mm);
         let port_loaded = (self.equipment.transfer_peer())()
             .map(|side| side.material.load(std::sync::atomic::Ordering::Acquire));

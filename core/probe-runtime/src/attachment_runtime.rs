@@ -44,6 +44,7 @@ use probe_attachment::{
     AttachmentError, AttachmentState, AttachmentType, ConveyorMotion, ConveyorPort, LiftMotion,
     LiftPort,
 };
+use probe_device::{DeviceInfo, SensorStatus};
 use probe_profile::{ControlProfile, ProfileFamily};
 
 use crate::control_runtime::{ControlRuntime, RuntimeMode};
@@ -181,11 +182,18 @@ impl<L: LiftPort + Send> DirectActuator for LiftActuator<L> {
         AttachmentSnapshot {
             lift_up_complete: self.lift.is_up_complete(),
             lift_down_complete: self.lift.is_down_complete(),
-            loaded: self.lift.is_loaded(),
+            loaded: load_of(&self.lift, self.lift.is_loaded()),
             lift_height_mm: self.lift.height().and_then(height_mm),
             ..AttachmentSnapshot::default()
         }
     }
+}
+
+/// What `device`'s load sensor reads, `reading`, while its data is fresh; `None`
+/// once it is stale or the device reports a fault, which would otherwise read as
+/// whatever the driver last left there, empty included.
+fn load_of(device: &impl DeviceInfo, reading: bool) -> Option<bool> {
+    (device.health().status == SensorStatus::Ok).then_some(reading)
 }
 
 /// `height_m` in whole mm, `None` when it is no finite height an `i32` holds.
@@ -239,7 +247,7 @@ impl<C: ConveyorPort + Send> DirectActuator for ConveyorActuator<C> {
 
     fn snapshot(&self) -> AttachmentSnapshot {
         AttachmentSnapshot {
-            loaded: self.conveyor.is_loaded(),
+            loaded: load_of(&self.conveyor, self.conveyor.is_loaded()),
             ..AttachmentSnapshot::default()
         }
     }
@@ -471,6 +479,7 @@ impl SharedSnapshot {
     const LIFT_DOWN_COMPLETE: u64 = 1 << 3;
     const GRIPPED: u64 = 1 << 4;
     const HAS_HEIGHT: u64 = 1 << 5;
+    const LOAD_KNOWN: u64 = 1 << 6;
     const HEIGHT_SHIFT: u32 = 32;
 
     /// Publish the latest snapshot (called by the runtime task).
@@ -480,7 +489,8 @@ impl SharedSnapshot {
             Self::HAS_HEIGHT | u64::from(mm.cast_unsigned()) << Self::HEIGHT_SHIFT
         });
         let bits = bit(snapshot.at_port_with_load, Self::AT_PORT_WITH_LOAD)
-            | bit(snapshot.loaded, Self::LOADED)
+            | bit(snapshot.loaded == Some(true), Self::LOADED)
+            | bit(snapshot.loaded.is_some(), Self::LOAD_KNOWN)
             | bit(snapshot.lift_up_complete, Self::LIFT_UP_COMPLETE)
             | bit(snapshot.lift_down_complete, Self::LIFT_DOWN_COMPLETE)
             | bit(snapshot.gripped, Self::GRIPPED)
@@ -495,7 +505,7 @@ impl SharedSnapshot {
         let height = u32::try_from(bits >> Self::HEIGHT_SHIFT).unwrap_or_default();
         AttachmentSnapshot {
             at_port_with_load: bits & Self::AT_PORT_WITH_LOAD != 0,
-            loaded: bits & Self::LOADED != 0,
+            loaded: (bits & Self::LOAD_KNOWN != 0).then_some(bits & Self::LOADED != 0),
             lift_up_complete: bits & Self::LIFT_UP_COMPLETE != 0,
             lift_down_complete: bits & Self::LIFT_DOWN_COMPLETE != 0,
             gripped: bits & Self::GRIPPED != 0,
@@ -965,7 +975,7 @@ mod tests {
             None,
         ] {
             let snapshot = AttachmentSnapshot {
-                loaded: true,
+                loaded: Some(true),
                 lift_down_complete: true,
                 lift_height_mm: height,
                 ..AttachmentSnapshot::default()
@@ -991,13 +1001,31 @@ mod tests {
         assert_eq!(m.get(), RuntimeMode::Holding);
     }
 
+    /// A device that reports a fault cannot tell the robot's load: its sensor's last
+    /// value is not read as empty.
+    #[test]
+    fn a_lift_that_reports_a_fault_cannot_tell_the_load() {
+        use probe_attachment::{LiftCapability, StubLift};
+        let healthy = StubLift::new("lift-1", LiftCapability::empty());
+        assert_eq!(
+            AttachmentRuntime::lift("lift-1", healthy).snapshot().loaded,
+            Some(false)
+        );
+        let mut lift = StubLift::new("lift-1", LiftCapability::empty());
+        lift.set_state(AttachmentState::Error);
+        assert_eq!(
+            AttachmentRuntime::lift("lift-1", lift).snapshot().loaded,
+            None
+        );
+    }
+
     #[test]
     fn conveyor_actions_run_the_port_and_its_load_sensor_feeds_the_snapshot() {
         let mut conveyor = StubConveyor::new("conveyor-1", ConveyorCapability::LOAD_DETECTION);
         conveyor.set_loaded(true);
         let mut rt = AttachmentRuntime::conveyor("conveyor-1", conveyor);
         assert_eq!(rt.attachment_type(), AttachmentType::Conveyor);
-        assert!(rt.snapshot().loaded);
+        assert_eq!(rt.snapshot().loaded, Some(true));
 
         for action in [
             AttachmentAction::ConveyorForward,
@@ -1030,7 +1058,11 @@ mod tests {
                 ..AttachmentSnapshot::default()
             },
             AttachmentSnapshot {
-                loaded: true,
+                loaded: Some(true),
+                ..AttachmentSnapshot::default()
+            },
+            AttachmentSnapshot {
+                loaded: Some(false),
                 ..AttachmentSnapshot::default()
             },
             AttachmentSnapshot {
@@ -1070,7 +1102,7 @@ mod tests {
         }
         fn snapshot(&self) -> AttachmentSnapshot {
             AttachmentSnapshot {
-                loaded: self.0.load(Ordering::Acquire),
+                loaded: Some(self.0.load(Ordering::Acquire)),
                 ..AttachmentSnapshot::default()
             }
         }
@@ -1093,11 +1125,19 @@ mod tests {
             shutdown.clone(),
             None,
         );
-        assert!(handle.snapshot().loaded, "published before the first cycle");
+        assert_eq!(
+            handle.snapshot().loaded,
+            Some(true),
+            "published before the first cycle"
+        );
 
         sensor.store(false, Ordering::Release);
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(!handle.snapshot().loaded, "published every cycle");
+        assert_eq!(
+            handle.snapshot().loaded,
+            Some(false),
+            "published every cycle"
+        );
 
         shutdown.trigger();
         handle.join().await.unwrap();

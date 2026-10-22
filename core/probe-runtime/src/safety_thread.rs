@@ -2188,12 +2188,18 @@ fn readiness(
     let tilt = inputs.imu_tilt().filter(|_| imu_current);
     let intruded =
         fields.estop || fields.hw_protective || fields.sw_protective || fields.warnings != 0;
+    let load = plan
+        .load
+        .as_ref()
+        .map(|load| probe_robot::Load::sensed(true, load.get().loaded));
     if plan.docked {
         Readiness::No("the robot may stand docked")
-    } else if plan.load.is_none() {
+    } else if load.is_none() {
         Readiness::No("no load sensor tells the robot carries nothing")
-    } else if plan.load.as_ref().is_some_and(|load| load.get().loaded) {
+    } else if load == Some(probe_robot::Load::Present) {
         Readiness::NotYet("the robot carries a payload")
+    } else if load == Some(probe_robot::Load::Unknown) {
+        Readiness::NotYet("the load sensor cannot tell whether the robot carries a payload")
     } else if !inputs.run_permitted() {
         Readiness::NotYet("a stop is demanded")
     } else if intruded {
@@ -3463,6 +3469,16 @@ mod tests {
         }
     }
 
+    /// A carrier whose load sensor reads it empty.
+    fn empty_carrier() -> crate::attachment_runtime::SharedSnapshot {
+        let carrier = crate::attachment_runtime::SharedSnapshot::default();
+        carrier.set(crate::teleop_interlock::AttachmentSnapshot {
+            loaded: Some(false),
+            ..crate::teleop_interlock::AttachmentSnapshot::default()
+        });
+        carrier
+    }
+
     /// A robot ready for the brake release test as `adjust` leaves it: level, nothing
     /// on its load sensor, its safety fields clear with their set confirmed, no stop
     /// demanded, not docked, its brakes reported engaged by their switches, as the
@@ -3477,7 +3493,7 @@ mod tests {
         inputs.decide_full_stop(false, inputs.estop_clears());
         let mut plan = ReleaseTestPlan {
             level_limit_rad: 2.0_f64.to_radians(),
-            load: Some(crate::attachment_runtime::SharedSnapshot::default()),
+            load: Some(empty_carrier()),
             docked: false,
         };
         let mut fields = ProtectiveFieldStatus {
@@ -3615,7 +3631,7 @@ mod tests {
     #[test]
     fn a_brake_release_test_that_cannot_run_is_unconfirmed_until_a_release_and_engage_are_seen() {
         type Adjust = fn(&SafetyInputs, &mut ReleaseTestPlan, &mut ProtectiveFieldStatus);
-        let cases: [(&str, bool, Adjust); 8] = [
+        let cases: [(&str, bool, Adjust); 9] = [
             ("tilted", true, |i, _, _| {
                 i.store_imu_tilt(Some(3.0_f64.to_radians()));
             }),
@@ -3623,9 +3639,14 @@ mod tests {
             ("loaded", true, |_, p, _| {
                 if let Some(load) = &p.load {
                     load.set(crate::teleop_interlock::AttachmentSnapshot {
-                        loaded: true,
+                        loaded: Some(true),
                         ..crate::teleop_interlock::AttachmentSnapshot::default()
                     });
+                }
+            }),
+            ("load unknown", true, |_, p, _| {
+                if let Some(load) = &p.load {
+                    load.set(crate::teleop_interlock::AttachmentSnapshot::default());
                 }
             }),
             ("no load sensor", false, |_, p, _| p.load = None),
