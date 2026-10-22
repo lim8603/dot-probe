@@ -104,6 +104,9 @@ pub struct PathFollower {
     /// How fast the robot's velocity may change along either axis this cycle
     /// (m/s²); see [`Self::set_slide_rate`]. Infinite until set.
     slide_rate: f64,
+    /// How fast the turn of the robot's velocity may change sliding round a bend
+    /// (rad/s²); see [`Self::set_slide_turn`]. Infinite until set.
+    slide_turn: f64,
 }
 
 /// The model's settings for legs with an attitude rule, and how far the robot
@@ -572,6 +575,7 @@ impl PathFollower {
             wheel_lever: 0.0,
             pivots: true,
             slide_rate: f64::INFINITY,
+            slide_turn: f64::INFINITY,
         }
     }
 
@@ -738,6 +742,16 @@ impl PathFollower {
     /// as `0.0`.
     pub fn set_slide_rate(&mut self, rate: f64) {
         self.slide_rate = if rate >= 0.0 { rate } else { 0.0 };
+    }
+
+    /// Sets how fast the turn of the robot's velocity may change this cycle while
+    /// it slides round a bend holding one heading, rad/s²: what a payload's lateral
+    /// jerk allows, the push across the way changing by `v` times it. Such a robot
+    /// turns its way of travel into and out of its bends over the length this
+    /// needs, as one that turns round them does its heading by its turn rate. A
+    /// value that is no number or negative reads as `0.0`.
+    pub fn set_slide_turn(&mut self, rate: f64) {
+        self.slide_turn = if rate >= 0.0 { rate } else { 0.0 };
     }
 
     /// Sets whether the robot can turn on the spot, as all can but a single-steer
@@ -1109,29 +1123,29 @@ impl PathFollower {
         };
         let lateral = self.lateral_accel();
         let turn = TURN_HEADROOM * self.max_angular.min(self.turn_speed);
-        // A bend allows what its lateral acceleration does, and, where the robot
-        // turns round it rather than sliding with one heading, what its turn does,
-        // what its outer wheel does and how fast its turn may change where the
-        // curvature does: by `k'·v²` at a steady speed.
+        // A bend allows what its lateral acceleration does, and how fast the turn
+        // the robot drives it by may change where the curvature does: by `k'·v²`
+        // at a steady speed. Where the robot turns round it, also what its turn
+        // does and what its outer wheel does; where it slides with one heading,
+        // how fast its velocity may change.
         let lever = self.wheel_lever / TURN_HEADROOM;
-        let turn_change = TURN_HEADROOM * self.turn_rate;
         let slide = TURN_HEADROOM * self.slide_rate;
-        let bend = |stretch: Stretch, turns: bool| match lateral {
+        let bend = |stretch: Stretch, leg: &Waypoint| match lateral {
             Some(a) if stretch.k > 0.0 => {
                 let k = stretch.k;
-                if turns {
-                    let sliding = (a / k).sqrt();
-                    let rising = if stretch.rise > 0.0 {
-                        (turn_change / stretch.rise).sqrt()
-                    } else {
-                        f64::INFINITY
-                    };
-                    sliding
+                let rising = if stretch.rise > 0.0 {
+                    (self.bend_rate(leg) / stretch.rise).sqrt()
+                } else {
+                    f64::INFINITY
+                };
+                if self.turns_round(leg) {
+                    (a / k)
+                        .sqrt()
                         .min(turn / k)
                         .min(self.max_linear / k.mul_add(lever, 1.0))
                         .min(rising)
                 } else {
-                    (a.min(slide) / k).sqrt()
+                    (a.min(slide) / k).sqrt().min(rising)
                 }
             }
             _ => f64::INFINITY,
@@ -1142,7 +1156,7 @@ impl PathFollower {
                 .curve
                 .as_ref()
                 .and_then(|c| c.stretches_from(here.max(0.0)).next())
-                .map_or(f64::INFINITY, |stretch| bend(stretch, self.turns_round(wp)));
+                .map_or(f64::INFINITY, |stretch| bend(stretch, wp));
             return (own.min(now), stop);
         };
         let decel = slow_down.planned();
@@ -1150,19 +1164,16 @@ impl PathFollower {
             .curve
             .as_ref()
             .and_then(|c| c.stretches_from(here.max(0.0)).next())
-            .map_or(decel, |stretch| {
-                self.rate_on(decel, stretch.k, self.turns_round(wp))
-            });
+            .map_or(decel, |stretch| self.rate_on(decel, stretch.k, wp));
         let within = |limit: f64, room: f64| slow_down.within(limit, room, rate_here);
         // The room in the last `back` metres of `leg`, and past its start at the
         // rate on a line.
         let tail = |leg: &Waypoint, back: f64| match &leg.curve {
             Some(curve) => {
-                let turns = self.turns_round(leg);
                 let length = curve.length();
                 curve
                     .stretches_from((length - back).max(0.0))
-                    .map(|st| self.rate_on(decel, st.k, turns) * (st.to - st.from))
+                    .map(|st| self.rate_on(decel, st.k, leg) * (st.to - st.from))
                     .sum::<f64>()
                     + decel * (back - length).max(0.0)
             }
@@ -1183,7 +1194,6 @@ impl PathFollower {
             if way.past {
                 return;
             }
-            let turns = self.turns_round(leg);
             for (i, stretch) in curve.stretches_from(from).enumerate() {
                 let back = if i == 0 { early.max(entry) } else { early };
                 let room = (way.room - back).max(0.0);
@@ -1191,10 +1201,10 @@ impl PathFollower {
                     way.past = true;
                     return;
                 }
-                *top = top.min(within(bend(stretch, turns), room));
+                *top = top.min(within(bend(stretch, leg), room));
                 way.over(
                     stretch.to - stretch.from,
-                    self.rate_on(decel, stretch.k, turns),
+                    self.rate_on(decel, stretch.k, leg),
                 );
             }
         };
@@ -1324,6 +1334,15 @@ impl PathFollower {
         (top, stopped.unwrap_or(stop))
     }
 
+    /// Whether the leg the robot drives now has it slide along its bends with one
+    /// heading rather than turn round them.
+    #[must_use]
+    pub fn slides(&self) -> bool {
+        self.waypoints
+            .get(self.current_index)
+            .is_some_and(|wp| !self.turns_round(wp))
+    }
+
     /// Whether the robot turns round a bend of `leg` as it drives it, its heading
     /// following the curve, rather than sliding along it with one heading.
     fn turns_round(&self, leg: &Waypoint) -> bool {
@@ -1339,21 +1358,32 @@ impl PathFollower {
         TURN_HEADROOM * self.turn_rate
     }
 
-    /// How fast the robot may change its speed, m/s², on a stretch whose tightest
-    /// curvature is `k`, at `rate` on a line. Round a bend its turn `ω = v·k`
-    /// changes by `k·v̇` with its speed, which the turn rate must follow:
-    /// `v̇ ≤ α / k` at the bend's share of it ([`Self::bend_turn_rate`]).
-    fn rate_on(&self, rate: f64, k: f64, turns: bool) -> f64 {
-        if turns && k > 0.0 {
-            rate.min(self.bend_turn_rate() / k)
+    /// How fast the turn the robot drives `leg`'s bends by may change, rad/s²: its
+    /// heading's ([`Self::bend_turn_rate`]) where it turns round them, its
+    /// velocity's ([`Self::set_slide_turn`]) at the same share where it slides.
+    fn bend_rate(&self, leg: &Waypoint) -> f64 {
+        if self.turns_round(leg) {
+            self.bend_turn_rate()
+        } else {
+            TURN_HEADROOM * self.slide_turn
+        }
+    }
+
+    /// How fast the robot may change its speed, m/s², on a stretch of `leg` whose
+    /// tightest curvature is `k`, at `rate` on a line. Round a bend its turn
+    /// `ω = v·k` changes by `k·v̇` with its speed, which the turn must follow:
+    /// `v̇ ≤ α / k` at the bend's rate ([`Self::bend_rate`]).
+    fn rate_on(&self, rate: f64, k: f64, leg: &Waypoint) -> f64 {
+        if k > 0.0 {
+            rate.min(self.bend_rate(leg) / k)
         } else {
             rate
         }
     }
 
     /// The speeds the robot may change to over the next period, `here` metres
-    /// along `wp`, the least and the most, m/s: on a bend it turns round, the
-    /// speed it has now less or plus what its turn can follow ([`Self::rate_on`])
+    /// along `wp`, the least and the most, m/s: on a bend, the speed it has now
+    /// less or plus what the turn it drives it by can follow ([`Self::rate_on`])
     /// over the bends it reaches in that period, the leg before's still where it
     /// has not yet left it. Off a curve, or before its speed and period are set,
     /// no bounds: slowing down into a bend is the look ahead's
@@ -1376,11 +1406,7 @@ impl PathFollower {
                     .fold(0.0, f64::max)
             })
         };
-        let mut rate = self.rate_on(
-            f64::INFINITY,
-            tightest(wp, here.max(0.0), here + reach),
-            self.turns_round(wp),
-        );
+        let mut rate = self.rate_on(f64::INFINITY, tightest(wp, here.max(0.0), here + reach), wp);
         if here < 0.0
             && let Some(before) = self
                 .current_index
@@ -1390,7 +1416,7 @@ impl PathFollower {
         {
             let from = curve.length() + here;
             let k = tightest(before, from, from + reach);
-            rate = rate.min(self.rate_on(f64::INFINITY, k, self.turns_round(before)));
+            rate = rate.min(self.rate_on(f64::INFINITY, k, before));
         }
         if rate.is_finite() {
             let step = rate * slow_down.period_s;
@@ -1405,11 +1431,12 @@ impl PathFollower {
     /// length it holds over (m). Turning in over the length `L = v²·Δk / α` its
     /// turn rate needs at `α`, centred on the join, it runs inside the bend by
     /// `L²·Δk / 24`; kept within [`LegTuning::join_offset_m`] `e`,
-    /// `v ≤ (24·α²·e / Δk³)^¼`, `α` the bend's share of the turn rate
-    /// ([`Self::bend_turn_rate`]). It holds from `L / 2` before the join to `L / 2`
-    /// after: faster anywhere in between, the turn would have to change faster than
-    /// `α` allows. A join with no step, or a robot that turns at once, has none; one
-    /// that cannot turn at all passes no step.
+    /// `v ≤ (24·α²·e / Δk³)^¼`, `α` the slower of the two legs' bend rates
+    /// ([`Self::bend_rate`]): the heading's turn, or the velocity's where the robot
+    /// slides. It holds from `L / 2` before the join to `L / 2` after: faster
+    /// anywhere in between, the turn would have to change faster than `α` allows.
+    /// A join with no step, or a robot whose turn changes at once, has none; one
+    /// whose turn cannot change at all passes no step.
     fn join_limit(&self, index: usize) -> (f64, f64) {
         let ends = |i: usize| {
             self.waypoints
@@ -1421,8 +1448,10 @@ impl PathFollower {
             return (f64::INFINITY, 0.0);
         }
         let step = (ends(index + 1).0 - ends(index).1).abs();
-        let limit = self.join_speed(step);
-        let rate = self.bend_turn_rate();
+        let rate = self
+            .bend_rate(&self.waypoints[index])
+            .min(self.bend_rate(&self.waypoints[index + 1]));
+        let limit = self.join_speed(step, rate);
         let half = if limit.is_finite() && rate > 0.0 {
             limit * limit * step / (2.0 * rate)
         } else {
@@ -1432,9 +1461,8 @@ impl PathFollower {
     }
 
     /// The fastest the robot may pass a join where the curvature steps by `step`
-    /// (1/m). See [`Self::join_limit`].
-    fn join_speed(&self, step: f64) -> f64 {
-        let rate = self.bend_turn_rate();
+    /// (1/m), its turn changing at `rate` (rad/s²). See [`Self::join_limit`].
+    fn join_speed(&self, step: f64, rate: f64) -> f64 {
         if step <= 0.0 || !rate.is_finite() {
             return f64::INFINITY;
         }
@@ -1454,44 +1482,83 @@ impl PathFollower {
     /// average over, the path's heading where the robot stands; on a track whose
     /// heading does not follow it, the track's own.
     fn turning(&self, frame: &Frame, from: (f64, f64), along: f64) -> (f64, f64) {
-        const SAMPLES: u8 = 16;
         if !frame.follows {
             return (0.0, frame.turn_per_m);
         }
+        match self.turn_about(from, frame.s, along, self.bend_turn_rate()) {
+            Some((mean, per_m)) => (
+                kinematics::delta_theta(frame.heading, frame.start + mean),
+                per_m,
+            ),
+            // The path's own heading where the robot stands, which short of the
+            // leg's start is still the leg before's.
+            None => (
+                kinematics::delta_theta(
+                    frame.heading,
+                    frame.start + self.turned_along(from, frame.s),
+                ),
+                frame.turn_per_m,
+            ),
+        }
+    }
+
+    /// How far the way a robot that slides round its bends is sent turns from its
+    /// track's where it stands, `frame.s` metres along the leg from `from` at
+    /// `along` m/s, rad: the path's turn averaged as [`Self::turning`] does the
+    /// heading's, over the length its velocity's turn needs ([`Self::bend_rate`]),
+    /// so the way turns in ahead of a bend and out after it, less the turn the
+    /// track's way has where the robot stands. With no length to average over, the
+    /// path's own way. Short of the leg's start, the path is the bend of the leg
+    /// before that runs on into it, not the line drawn back; after a stop it is
+    /// that line.
+    fn sliding_lead(&self, frame: &Frame, from: (f64, f64), along: f64, wp: &Waypoint) -> f64 {
+        let length = (frame.s + frame.remaining).max(0.0);
+        let drawn = self.turned_along(from, frame.s.clamp(0.0, length));
+        let stood = frame.s < 0.0
+            && self.current_index.checked_sub(1).is_none_or(|index| {
+                let start = index
+                    .checked_sub(1)
+                    .map_or(&self.waypoints[index], |i| &self.waypoints[i]);
+                self.stops_after(index, (start.x, start.y))
+            });
+        if stood {
+            return 0.0;
+        }
+        self.turn_about(from, frame.s, along, self.bend_rate(wp))
+            .map_or_else(|| self.turned_along(from, frame.s), |(mean, _)| mean)
+            - drawn
+    }
+
+    /// The path's turn from where the current leg starts at `from`, averaged over
+    /// the length a turn changing at `rate` (rad/s²) needs at `along` m/s to take
+    /// the tightest bend about the robot, centred `s` metres along the leg, and the
+    /// turn per metre over that length; `None` with no length to average over.
+    /// Averaging a step in curvature over that length makes it the ramp the turn
+    /// can follow. Past a join, `along` is no faster than the robot passes it: far
+    /// from one at speed, the length it will turn over there is not the one now.
+    fn turn_about(&self, from: (f64, f64), s: f64, along: f64, rate: f64) -> Option<(f64, f64)> {
+        const SAMPLES: u8 = 16;
         let index = self.current_index;
         let tightest = (index.saturating_sub(1)..=index + 2)
             .filter_map(|i| self.waypoints.get(i)?.curve.as_ref())
             .map(LegCurve::tightest)
             .fold(0.0, f64::max);
-        let rate = self.bend_turn_rate();
-        // At the speed the robot passes a join of that step, no faster: far from it
-        // at speed, the length it will turn over there is not the one now.
-        let along = along.min(self.join_speed(tightest));
+        let along = along.min(self.join_speed(tightest, rate));
         let window = if rate.is_finite() && rate > 0.0 {
             along * along * tightest / rate
         } else {
             0.0
         };
-        let turned = |at: f64| self.turned_along(from, at);
         if window <= MIN_LEG_M {
-            // The path's own heading where the robot stands, which short of the
-            // leg's start is still the leg before's.
-            let here = frame.start + turned(frame.s);
-            return (
-                kinematics::delta_theta(frame.heading, here),
-                frame.turn_per_m,
-            );
+            return None;
         }
-        let start = frame.s - window / 2.0;
+        let turned = |at: f64| self.turned_along(from, at);
+        let start = s - window / 2.0;
         let mean = (0..SAMPLES)
             .map(|i| turned((f64::from(i) + 0.5).mul_add(window / f64::from(SAMPLES), start)))
             .sum::<f64>()
             / f64::from(SAMPLES);
-        let per_m = (turned(start + window) - turned(start)) / window;
-        (
-            kinematics::delta_theta(frame.heading, frame.start + mean),
-            per_m,
-        )
+        Some((mean, (turned(start + window) - turned(start)) / window))
     }
 
     /// How far the path's heading has turned `at` metres from where the current
@@ -1841,15 +1908,20 @@ impl PathFollower {
                 let (speed, pull) = (speed * scale, pull * scale);
                 // Short of the leg's start, the way along is the bend's that runs
                 // into it, turned from the leg's own as far as the path still turns.
-                let (ux, uy) = if self.bending_in(frame).is_some() {
-                    let (sin, cos) = self.turned_along(from, frame.s).sin_cos();
-                    (
-                        frame.ux.mul_add(cos, -(frame.uy * sin)),
-                        frame.ux.mul_add(sin, frame.uy * cos),
-                    )
+                // Sliding round its bends, the robot turns its way into and out of
+                // them ahead, as a turning one does its heading.
+                let lead = if !self.turns_round(wp) {
+                    self.sliding_lead(frame, from, speed, wp)
+                } else if self.bending_in(frame).is_some() {
+                    self.turned_along(from, frame.s)
                 } else {
-                    (frame.ux, frame.uy)
+                    0.0
                 };
+                let (sin, cos) = lead.sin_cos();
+                let (ux, uy) = (
+                    frame.ux.mul_add(cos, -(frame.uy * sin)),
+                    frame.ux.mul_add(sin, frame.uy * cos),
+                );
                 let wx = speed * ux - pull * uy;
                 let wy = speed * uy + pull * ux;
                 let (sin_t, cos_t) = theta.sin_cos();

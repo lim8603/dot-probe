@@ -163,6 +163,22 @@ impl PayloadLimits {
         self.applied().map_or(&[], |applied| &applied.bands)
     }
 
+    /// The lateral jerk applied, m/s³; infinite without one.
+    #[must_use]
+    pub fn lateral_jerk(&self) -> f64 {
+        self.applied()
+            .and_then(|applied| applied.axes.lateral_jerk_mps3.as_ref())
+            .map_or(f64::INFINITY, |limit| limit.value)
+    }
+
+    /// The cap the lateral jerk applied puts on how fast a turn changes at `speed`
+    /// (m/s), rad/s² ([`turn_cap`]): the heading's, and the velocity's of a robot
+    /// that slides round a bend. Infinite without one.
+    #[must_use]
+    pub fn turn_cap(&self, speed: f64) -> f64 {
+        turn_cap(self.lateral_jerk(), speed)
+    }
+
     /// The envelope the limits applied make at `speed` (m/s), the lateral jerk
     /// turned into a cap on the turn's change there; open before any were set.
     #[must_use]
@@ -171,11 +187,9 @@ impl PayloadLimits {
             return MotionEnvelope::UNRESTRICTED;
         };
         let mut envelope = envelope(applied);
-        if let Some(limit) = &applied.axes.lateral_jerk_mps3 {
-            let turn = turn_cap(limit.value, speed);
-            envelope.max_angular_accel = envelope.max_angular_accel.min(turn);
-            envelope.max_angular_decel = envelope.max_angular_decel.min(turn);
-        }
+        let turn = self.turn_cap(speed);
+        envelope.max_angular_accel = envelope.max_angular_accel.min(turn);
+        envelope.max_angular_decel = envelope.max_angular_decel.min(turn);
         envelope
     }
 
