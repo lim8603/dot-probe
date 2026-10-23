@@ -106,3 +106,67 @@ test('a tag, a payload and a robot model override meet in one preview', async ({
   await page.getByRole('option', { name: payload, exact: true }).click();
   await expect(page.getByTestId('drive-limits-table').locator('[data-axis="speed_mps"]')).toContainText('쌍');
 });
+
+/**
+ * A robot model's overrides are rows of their own, read beside the model. Until they are read the
+ * card offers no edit, and a save compares the draft with the overrides it began from: a slow read
+ * neither shows as none nor deletes them.
+ */
+test('a robot model is edited only once its overrides are read, and a save keeps them', async ({ page, request, cleanup }) => {
+  const payload = 'e2e-late-pair-tote';
+  const model = 'e2e-late-pair-agv';
+  cleanup.track('payloads', payload);
+  cleanup.track('robot-models', model);
+  await cleanup.reclaim();
+
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const orgs = await request.get(`/api/v1/organizations?filter[name]=${encodeURIComponent(SEED.organization)}`, auth);
+  const manufacturerId = ((await orgs.json()) as { items: { id: string; name: string }[] }).items.find(
+    (o) => o.name === SEED.organization,
+  )?.id;
+  const created = await request.post('/api/v1/robot-models', {
+    ...auth,
+    data: { name: model, robot_kind: 'amr', manufacturer_id: manufacturerId, drive_profile: { speed_mps: 1.5 } },
+  });
+  expect(created.status()).toBe(201);
+  const modelId = ((await created.json()) as { id: string }).id;
+  const tote = await request.post('/api/v1/payloads', { ...auth, data: { name: payload, weight_kg: 20 } });
+  const payloadId = ((await tote.json()) as { id: string }).id;
+  const pairPath = `/api/v1/robot-models/${modelId}/payload-limits`;
+  expect(
+    (await request.put(`${pairPath}/${payloadId}`, { ...auth, data: { drive_limits: { limits: { speed_mps: 0.6 } } } })).status(),
+  ).toBe(200);
+  const before = await (await request.get(pairPath, auth)).json();
+
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let asked!: () => void;
+  const askedOnce = new Promise<void>((resolve) => {
+    asked = resolve;
+  });
+  const deletes: string[] = [];
+  await page.route(`**/robot-models/${modelId}/payload-limits**`, async (route) => {
+    const method = route.request().method();
+    if (method === 'GET') {
+      asked();
+      await held;
+    }
+    if (method === 'DELETE') deletes.push(route.request().url());
+    await route.continue();
+  });
+
+  await page.goto('/master/robots');
+  await page.getByPlaceholder('모델명으로 검색…').fill(model);
+  await page.getByRole('gridcell', { name: model }).first().click();
+  await askedOnce;
+  // Not read yet: no edit to begin on none.
+  await expect(page.getByTestId('detail-edit')).toHaveCount(0);
+  release();
+  await page.getByTestId('detail-edit').click();
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  expect(deletes).toEqual([]);
+  expect(await (await request.get(pairPath, auth)).json()).toEqual(before);
+});

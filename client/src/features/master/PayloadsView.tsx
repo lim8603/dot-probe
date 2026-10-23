@@ -51,7 +51,7 @@ import {
   robotInputOf,
 } from './driveLimits';
 import { isFixedKind, robotKindOf } from './robotKind';
-import { usePairLimits, usePayloadTags, useRobotModels } from './useDriveRows';
+import { NO_ROWS, usePairLimits, usePayloadTags, useRobotModels } from './useDriveRows';
 
 type Payload = components['schemas']['Payload'];
 type UpsertPayload = components['schemas']['UpsertPayload'];
@@ -234,7 +234,7 @@ export default function PayloadsView() {
   const drivingModels = useMemo(() => models.filter((m) => !isFixedKind(robotKindOf(m.robot_kind))), [models]);
   const [previewModelId, setPreviewModelId] = useState<string | null>(null);
   const previewModel = drivingModels.find((m) => m.id === previewModelId) ?? drivingModels[0] ?? null;
-  const pairs = usePairLimits(previewModel?.id ?? null);
+  const pairs = usePairLimits(previewModel?.id ?? null) ?? NO_ROWS;
   const openCreate = () => {
     setEditingFor(null);
     edit.openCreate();
