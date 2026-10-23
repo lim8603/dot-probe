@@ -85,6 +85,9 @@ pub struct PathFollower {
     /// What the motion envelope allows of the model's lateral acceleration this
     /// cycle (m/s²).
     lateral_cap: f64,
+    /// The lateral acceleration a load holds the robot to this cycle (m/s²); see
+    /// [`Self::set_lateral_hold`]. Infinite until set.
+    lateral_hold: f64,
     /// The fastest the robot may drive this cycle beside [`Self::max_linear`]
     /// (m/s); infinite until set.
     speed_cap: f64,
@@ -576,6 +579,7 @@ impl PathFollower {
             avoiding: false,
             progress_s: 0.0,
             lateral_cap: f64::INFINITY,
+            lateral_hold: f64::INFINITY,
             speed_cap: f64::INFINITY,
             turn_rate: f64::INFINITY,
             turn_speed: f64::INFINITY,
@@ -682,12 +686,22 @@ impl PathFollower {
     }
 
     /// Narrows the lateral acceleration for this cycle to what the motion envelope
-    /// allows, m/s²; never widens the model's. A robot that slides with one heading
-    /// turns its way of travel by no more than it allows either, steering back
-    /// included. A value that is no number or negative reads as `0.0`: bends are
-    /// not driven.
+    /// allows, m/s²; never widens the model's. A value that is no number or
+    /// negative reads as `0.0`: bends are not driven.
     pub fn set_lateral_cap(&mut self, cap: f64) {
         self.lateral_cap = if cap >= 0.0 { cap } else { 0.0 };
+    }
+
+    /// Sets the lateral acceleration a load holds the robot to this cycle, m/s²,
+    /// infinite where the model's own number sets it. The load is pushed across
+    /// the way by `v·ω`, `ω` how fast the way of travel turns, steering back onto
+    /// the track as well as round a bend: below a load's limit, bends are driven
+    /// at no more than [`TURN_HEADROOM`] of it and steering back is cut to it,
+    /// whether the robot turns round them or slides with one heading. The model's
+    /// own number is driven at as it is, as the robot drove before it carried
+    /// anything. A value that is no number or negative reads as `0.0`.
+    pub fn set_lateral_hold(&mut self, held: f64) {
+        self.lateral_hold = if held >= 0.0 { held } else { 0.0 };
     }
 
     /// Narrows the top speed for this cycle to what the motion envelope allows,
@@ -758,8 +772,8 @@ impl PathFollower {
     /// Sets whether the robot's way of travel is held while it slides round a bend
     /// holding one heading, and how fast its turn may change then, rad/s²: what a
     /// payload's lateral jerk allows, the push across the way changing by `v`
-    /// times it, infinite where only the lateral acceleration
-    /// ([`Self::set_lateral_cap`]) holds the way. Such a robot is sent its way at a
+    /// times it, infinite where only a load's lateral acceleration
+    /// ([`Self::set_lateral_hold`]) holds the way. Such a robot is sent its way at a
     /// rate ([`Self::slide_way`]) and turns it into and out of its bends over the
     /// length this needs, as one that turns round them does its heading by its turn
     /// rate. `None` sends the way as wanted, its shaper shaping the velocity's
@@ -1149,10 +1163,11 @@ impl PathFollower {
         // the robot drives it by may change where the curvature does: by `k'·v²`
         // at a steady speed. Where the robot turns round it, also what its turn
         // does and what its outer wheel does; where it slides with one heading,
-        // how fast its velocity may change and what the envelope allows across
-        // its way, each with room left to steer back by.
+        // how fast its velocity may change. What a load holds it to across the way
+        // holds either, with room left to steer back by.
         let lever = self.wheel_lever / TURN_HEADROOM;
-        let slide = TURN_HEADROOM * self.slide_rate.min(self.lateral_cap);
+        let across = TURN_HEADROOM * self.lateral_hold;
+        let slide = (TURN_HEADROOM * self.slide_rate).min(across);
         let bend = |stretch: Stretch, leg: &Waypoint| match lateral {
             Some(a) if stretch.k > 0.0 => {
                 let k = stretch.k;
@@ -1162,7 +1177,7 @@ impl PathFollower {
                     f64::INFINITY
                 };
                 if self.turns_round(leg) {
-                    (a / k)
+                    (a.min(across) / k)
                         .sqrt()
                         .min(turn / k)
                         .min(self.max_linear / k.mul_add(lever, 1.0))
@@ -1573,7 +1588,8 @@ impl PathFollower {
     /// way it travels now, turned at the rate the
     /// path's turn feeds forward plus what closes on the way wanted within the
     /// share of the jerk a bend leaves, no faster than the sliding rate allows nor
-    /// pushes the load across its way past the envelope's lateral acceleration.
+    /// pushes the load across its way past what it holds the robot to
+    /// ([`Self::set_lateral_hold`]).
     /// The way wanted is the track's, led into and out of bends
     /// ([`Self::sliding_lead`]) and steered back onto the track as a robot that
     /// turns is. Its shaper reads the rate from it and changes it no faster than
@@ -1609,7 +1625,7 @@ impl PathFollower {
             return Some(wanted);
         }
         let way = theta + lateral.atan2(linear);
-        let turn_max = self.slide_rate.min(self.lateral_cap) / now;
+        let turn_max = self.slide_rate.min(self.lateral_hold) / now;
         let rate = speed
             .mul_add(
                 per_m,
@@ -2050,11 +2066,19 @@ impl PathFollower {
                 let error = kinematics::delta_theta(travel, want);
                 let heading = speed * (1.0 - error.abs() / std::f64::consts::PI).max(0.0);
                 let along = heading.max(speed.min(least)).min(most);
+                // Steering back onto the track keeps to what a load holds the
+                // robot to across its way, `v·ω` (see `set_lateral_hold`).
+                let across = if along > 0.0 {
+                    self.lateral_hold / along
+                } else {
+                    f64::INFINITY
+                };
                 VelocityCommand::new(
                     if backward { -along } else { along },
                     along
                         .mul_add(per_m, correct(error))
-                        .clamp(-self.max_angular, self.max_angular),
+                        .clamp(-self.max_angular, self.max_angular)
+                        .clamp(-across, across),
                 )
             }
         };
