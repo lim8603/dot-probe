@@ -60,6 +60,10 @@ pub struct AsyncHandle {
     pub duty_rx: watch::Receiver<DutySample>,
     /// Watch the start-up check: running, or as it finished.
     pub self_check_rx: watch::Receiver<SelfCheck>,
+    /// Watch the report of the drive limits the robot applies; `None` before
+    /// any were set. It changes only when they do.
+    pub drive_report_rx:
+        watch::Receiver<Option<Arc<probe_robot::payload_limits::DriveLimitsReport>>>,
     /// What the control loop counts for the lifetime counters, for a sampler to read.
     pub tally: Arc<crate::tally::Tally>,
 }
@@ -233,6 +237,7 @@ pub struct AsyncBridge {
     async_alarms_tx: watch::Sender<ActiveAlarms>,
     async_duty_tx: watch::Sender<DutySample>,
     async_check_tx: watch::Sender<SelfCheck>,
+    async_report_tx: watch::Sender<Option<Arc<probe_robot::payload_limits::DriveLimitsReport>>>,
 }
 
 /// Spawn the async bridge.
@@ -253,6 +258,7 @@ pub fn spawn(
     let (async_alarms_tx, async_alarms_rx) = watch::channel(ActiveAlarms::NONE);
     let (async_duty_tx, async_duty_rx) = watch::channel(DutySample::START);
     let (async_check_tx, async_check_rx) = watch::channel(SelfCheck::new(CheckOccasion::Boot));
+    let (async_report_tx, async_report_rx) = watch::channel(None);
     let tally = Arc::clone(&link.tally);
 
     let bridge = AsyncBridge {
@@ -265,6 +271,7 @@ pub fn spawn(
         async_alarms_tx,
         async_duty_tx,
         async_check_tx,
+        async_report_tx,
     };
 
     tokio::spawn(bridge_task(bridge, shutdown));
@@ -277,6 +284,7 @@ pub fn spawn(
         alarms_rx: async_alarms_rx,
         duty_rx: async_duty_rx,
         self_check_rx: async_check_rx,
+        drive_report_rx: async_report_rx,
         tally,
     }
 }
@@ -332,6 +340,9 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
                         *held = *check;
                         changed
                     });
+                }
+                if let Some(report) = bridge.link.latest_drive_report() {
+                    bridge.async_report_tx.send_replace(Some(report));
                 }
                 bridge.link.free_retired();
             }

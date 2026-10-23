@@ -151,6 +151,8 @@ pub struct MotionSample {
     /// How fast the robot moved over the last tick as its odometry measured it,
     /// in its own frame.
     pub velocity: RobotVelocity,
+    /// What the robot drove by over the last tick beside its payload limits.
+    pub drive: probe_robot::payload_limits::DriveOverlay,
 }
 
 /// What the robot is doing, published every control tick next to [`MotionSample`]. The
@@ -203,12 +205,18 @@ impl MotionSample {
         pose: Pose::ORIGIN,
         speed: 0.0,
         velocity: RobotVelocity::ZERO,
+        drive: probe_robot::payload_limits::DriveOverlay::OPEN,
     };
 }
 
 /// Paths the control loop replaced or refused wait here to be freed off the
 /// real-time path. Navigation commands are rare; a full ring frees in place.
 const RETIRE_QUEUE_CAPACITY: usize = 16;
+
+/// Reports of the drive limits the loop applies, newest last. They change only
+/// when the limits do; a full ring keeps the newest back, which the runtime still
+/// holds, for the next tick.
+const REPORT_QUEUE_CAPACITY: usize = 8;
 
 /// The async side of the control thread: its command and event queues, the
 /// latest motion and raised alarms, and the ring returning buffers the loop no
@@ -227,12 +235,25 @@ pub struct ControlLink {
     /// What the loop counts for the lifetime counters.
     pub tally: std::sync::Arc<crate::tally::Tally>,
     retired: rtrb::Consumer<Vec<Waypoint>>,
+    reports: rtrb::Consumer<std::sync::Arc<probe_robot::payload_limits::DriveLimitsReport>>,
 }
 
 impl ControlLink {
     /// Frees the paths the control loop handed back.
     pub fn free_retired(&mut self) {
         while self.retired.pop().is_ok() {}
+    }
+
+    /// The newest report of the drive limits the loop applies since the last
+    /// call, if any.
+    pub fn latest_drive_report(
+        &mut self,
+    ) -> Option<std::sync::Arc<probe_robot::payload_limits::DriveLimitsReport>> {
+        let mut latest = None;
+        while let Ok(report) = self.reports.pop() {
+            latest = Some(report);
+        }
+        latest
     }
 }
 
@@ -246,6 +267,11 @@ pub(crate) struct LoopEnds {
     pub(crate) self_check: WatchSender<SelfCheck>,
     pub(crate) tally: std::sync::Arc<crate::tally::Tally>,
     pub(crate) retire: rtrb::Producer<Vec<Waypoint>>,
+    pub(crate) reports:
+        rtrb::Producer<std::sync::Arc<probe_robot::payload_limits::DriveLimitsReport>>,
+    /// The count of the drive limits last reported; see
+    /// [`RobotRuntime::drive_report`].
+    pub(crate) reported: Option<u64>,
 }
 
 /// Both sides of a fresh set of control queues.
@@ -257,6 +283,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
     let (duty_tx, duty_rx) = watch_channel();
     let (check_tx, check_rx) = watch_channel();
     let (retire_tx, retire_rx) = rtrb::RingBuffer::new(RETIRE_QUEUE_CAPACITY);
+    let (report_tx, report_rx) = rtrb::RingBuffer::new(REPORT_QUEUE_CAPACITY);
     let tally = std::sync::Arc::new(crate::tally::Tally::default());
     (
         ControlLink {
@@ -268,6 +295,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
             self_check: check_rx,
             tally: std::sync::Arc::clone(&tally),
             retired: retire_rx,
+            reports: report_rx,
         },
         LoopEnds {
             commands: cmd_rx,
@@ -278,6 +306,8 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
             self_check: check_tx,
             tally,
             retire: retire_tx,
+            reports: report_tx,
+            reported: None,
         },
     )
 }
@@ -954,7 +984,16 @@ fn publish_state(
         pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
         speed: runtime.current_velocity().speed(),
         velocity: runtime.measured_velocity(),
+        drive: runtime.drive_overlay(),
     });
+    // The report goes by its reference count: nothing is allocated, and a full
+    // ring hands back a count the runtime still holds, tried again next tick.
+    if let (Some(report), generation) = runtime.drive_report()
+        && ends.reported != Some(generation)
+        && ends.reports.push(std::sync::Arc::clone(report)).is_ok()
+    {
+        ends.reported = Some(generation);
+    }
     ends.alarms.send_latest(*runtime.active_alarms());
     ends.duty.send_latest(DutySample {
         run: runtime.run_state(),
@@ -1418,7 +1457,10 @@ mod tests {
                 handle_command(rt, cmd, &mut goals, &mut retire, &inputs, &mut clears);
             });
         };
-        let tick = |rt: &mut RobotRuntime| {
+        // Each tick publishes as the loop does: the report goes out without
+        // allocating, as the limits it reports swap in.
+        let (mut link, mut ends) = control_link();
+        let mut tick = |rt: &mut RobotRuntime| {
             assert_no_alloc(|| {
                 rt.tick_into(
                     20,
@@ -1426,7 +1468,16 @@ mod tests {
                     &ActiveAlarms::NONE,
                     |_| {},
                 );
+                publish_state(&mut ends, rt, &inputs, (true, 0.8));
             });
+        };
+        let reported = |link: &mut ControlLink| {
+            link.latest_drive_report()
+                .and_then(|report| report.axes.speed_mps.clone())
+                .map(|limit| (limit.value, limit.source))
+        };
+        let glass = probe_fleet_interface::LimitSource::Pinned {
+            payload: "glass".into(),
         };
 
         command(&mut rt, ControlCommand::SetDriveLimits(fast));
@@ -1442,15 +1493,25 @@ mod tests {
             tick(&mut rt);
         }
         assert!(rt.current_velocity().ground_speed() > 0.1, "on its way");
+        assert_eq!(reported(&mut link), Some((0.6, glass.clone())));
         command(&mut rt, ControlCommand::SetDriveLimits(slow));
         assert_eq!(speed(&rt), Some(0.3), "narrowed at once");
         command(&mut rt, ControlCommand::SetDriveLimits(again));
         assert_eq!(speed(&rt), Some(0.3), "kept until it stands");
+        tick(&mut rt);
+        assert_eq!(
+            reported(&mut link),
+            Some((0.3, glass.clone())),
+            "as applied"
+        );
+        tick(&mut rt);
+        assert_eq!(reported(&mut link), None, "reported once");
         for _ in 0..1_000 {
             tick(&mut rt);
         }
         assert!(rt.current_velocity().is_stopped());
         assert_eq!(speed(&rt), Some(0.6), "widened standing");
+        assert_eq!(reported(&mut link), Some((0.6, glass)), "as swapped in");
     }
 
     fn test_config() -> ControlThreadConfig {

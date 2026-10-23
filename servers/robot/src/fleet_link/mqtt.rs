@@ -154,6 +154,9 @@ pub struct RobotFeed {
     /// Works out what the robot drives by from the drive settings the fleet set
     /// and its load. See ADR-099.
     pub drive: Mutex<probe_robot::payload_limits::DriveComposer>,
+    /// The report of the drive limits the runtime applies, which the state frame
+    /// carries with what the robot drove by beside them.
+    pub drive_report: watch::Receiver<Option<Arc<probe_robot::payload_limits::DriveLimitsReport>>>,
 }
 
 /// Counts into `book` a handshake at `step` that `ended` as a transfer when it ended
@@ -207,6 +210,7 @@ impl RobotFeed {
             self.control.device_name(place)
         });
         let motion = *self.motion.borrow();
+        let drive = motion.drive.onto(self.drive_report.borrow().as_deref());
         let seen = Observed {
             pose: motion.pose,
             velocity: motion.velocity,
@@ -215,6 +219,7 @@ impl RobotFeed {
             load: self.load().reported(),
             utc_offset_s: crate::boot::local_offset().local_minus_utc(),
             self_check: Some(&check),
+            drive: drive.as_ref(),
         };
         link.state(&seen, wall_ms())
     }
@@ -1028,7 +1033,8 @@ impl Topics {
 }
 
 /// Whether `now` says something `last` did not, beyond where the robot stands,
-/// its clock and its battery, which the heartbeat carries.
+/// its clock, its battery and the numbers of its drive limits, which the
+/// heartbeat carries.
 fn changed(last: &pb::RobotState, now: &pb::RobotState) -> bool {
     let settled = |s: &pb::RobotState| pb::RobotState {
         x: 0.0,
@@ -1036,9 +1042,32 @@ fn changed(last: &pb::RobotState, now: &pb::RobotState) -> bool {
         theta: 0.0,
         wall_clock_ms: None,
         battery: None,
+        drive_limits: s.drive_limits.as_ref().map(sources_of),
         ..s.clone()
     };
     settled(last) != settled(now)
+}
+
+/// `report` with each axis's number left out: a limit whose source stays while
+/// its number moves, as the battery's and the field sets' do as the robot
+/// drives, waits for the next heartbeat.
+fn sources_of(report: &pb::DriveLimitsReport) -> pb::DriveLimitsReport {
+    let bare = |axis: &Option<pb::AxisLimit>| {
+        axis.as_ref().map(|axis| pb::AxisLimit {
+            value: 0.0,
+            source: axis.source.clone(),
+        })
+    };
+    pb::DriveLimitsReport {
+        speed_mps: bare(&report.speed_mps),
+        accel_mps2: bare(&report.accel_mps2),
+        decel_mps2: bare(&report.decel_mps2),
+        angular_accel_radps2: bare(&report.angular_accel_radps2),
+        lateral_accel_mps2: bare(&report.lateral_accel_mps2),
+        jerk_mps3: bare(&report.jerk_mps3),
+        lateral_jerk_mps3: bare(&report.lateral_jerk_mps3),
+        load_mass: report.load_mass,
+    }
 }
 
 #[cfg(test)]

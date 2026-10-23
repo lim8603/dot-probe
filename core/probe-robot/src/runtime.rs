@@ -14,7 +14,7 @@ use crate::motor::{MotorController, SteeringReadiness};
 use crate::odometry::OdometryEngine;
 use crate::path_follower::{LegDeviation, LegTuning, PathFault, PathFollower};
 use crate::pause::SafetyPause;
-use crate::payload_limits::{CarriedLimits, PayloadLimits};
+use crate::payload_limits::{CarriedLimits, DriveLimitsReport, DriveOverlay, PayloadLimits};
 use crate::safety::{SafetyMonitor, SafetySpeedLimit};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::start_warning::{StartWarning, StartWarningConfig};
@@ -322,6 +322,8 @@ pub struct RobotRuntime {
     pub(crate) fields: Option<FieldSetSelector>,
     /// What held the last tick's drive down to the creep band.
     speed_held: SpeedHeld,
+    /// What the last tick drove by beside the payload limits.
+    overlay: DriveOverlay,
     /// The stage of work at equipment the handshake last reported.
     work_stage: Option<WorkStage>,
     /// Who holds the robot still on its path.
@@ -437,6 +439,7 @@ impl RobotRuntime {
             battery_from_device: config.battery_from_device,
             fields: config.field_sets.map(FieldSetSelector::new),
             speed_held: SpeedHeld::default(),
+            overlay: DriveOverlay::OPEN,
             work_stage: None,
             holds: Holds::default(),
             field_report: (None, 0),
@@ -659,6 +662,10 @@ impl RobotRuntime {
         let regen_binds = held && envelope.max_regen_accel <= slowing;
         let payload_binds = held && envelope.max_decel <= slowing;
         let moving = target.ground_speed() > 0.0;
+        self.overlay = DriveOverlay {
+            regen_mps2: envelope.max_regen_accel,
+            field_speed_mps: f64::INFINITY,
+        };
         let Some(fields) = self.fields.as_mut() else {
             self.speed_held = SpeedHeld::default();
             return f64::INFINITY;
@@ -670,6 +677,7 @@ impl RobotRuntime {
             regen: creeping && regen_binds,
             payload: creeping && payload_binds,
         };
+        self.overlay.field_speed_mps = allowed;
         allowed
     }
 
@@ -697,6 +705,20 @@ impl RobotRuntime {
     #[must_use]
     pub fn drive_limits(&self) -> Option<&DriveLimits> {
         self.payload.applied()
+    }
+
+    /// The report of [`Self::drive_limits`] the robot sends its fleet, and a count
+    /// that changes each time they do. Handing the report on allocates nothing.
+    #[must_use]
+    pub fn drive_report(&self) -> (Option<&std::sync::Arc<DriveLimitsReport>>, u64) {
+        (self.payload.report(), self.payload.generation())
+    }
+
+    /// What the last tick drove by beside the payload limits: the battery's
+    /// regeneration limit and the speed the field sets allowed.
+    #[must_use]
+    pub const fn drive_overlay(&self) -> DriveOverlay {
+        self.overlay
     }
 
     /// What this robot can do at all, as the motion kernel's hardware axes. See

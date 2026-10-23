@@ -24,7 +24,9 @@ use probe_fleet_interface::equipment::{
 };
 use probe_fleet_interface::handover::{BundleNotice, LayoutRef, LayoutSlot};
 use probe_fleet_interface::self_check::{CheckItem, CheckOccasion, CheckStepState};
-use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
+use probe_fleet_interface::types::{
+    AdapterAck, Capabilities, Interrupt, LoadAboard, TaskSpec, capability,
+};
 use probe_fleet_interface::{
     CANCELLED, FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot, RobotStateUpdated,
     RobotTaskEvent, alarm_refusal,
@@ -369,6 +371,17 @@ impl Linked {
         data_blocked: bool,
         handed: (BundleNotice, Vec<u8>),
     ) -> Self {
+        Self::start_full(name, model, data_blocked, handed, None)
+    }
+
+    /// [`start_on`](Self::start_on), handing over `settings` as well.
+    fn start_full(
+        name: &str,
+        model: &str,
+        data_blocked: bool,
+        handed: (BundleNotice, Vec<u8>),
+        settings: Option<probe_fleet_interface::RobotSettings>,
+    ) -> Self {
         let port = broker();
         let robot_id = Uuid::new_v4();
         let model_path =
@@ -436,8 +449,8 @@ impl Linked {
             fleet_clock_ms: 0,
             not_ready: Vec::new(),
             layout_generation: 0,
-            robot_settings: None,
-            robot_settings_generation: 0,
+            robot_settings_generation: u64::from(settings.is_some()),
+            robot_settings: settings,
         });
         let mut linked = Self {
             robot,
@@ -679,6 +692,61 @@ fn a_robot_with_a_pio_module_picks_a_payload_up_and_drops_it_off() {
     let drop = linked.work("drop", step(load, TransferDirection::Deliver));
     let dropped = linked.done(drop);
     assert_eq!(dropped.load, Some(false), "the payload is handed over");
+}
+
+/// A drop starts on the fleet's word on the load and ends on the robot's own: once
+/// the handshake begins the payload may move, so the limits the robot reports
+/// follow its sensor, empty after the drop, not the payload the task named.
+#[test]
+fn a_drop_hands_the_load_back_to_the_robots_own_sensor() {
+    use probe_fleet_interface::LimitSource;
+
+    let [transfer, load, _] = seeded_bodies();
+    let drive: probe_fleet_interface::DriveSettings = serde_json::from_value(serde_json::json!({
+        "tuned": {},
+        "loads": [
+            { "payload": "glass", "weight_kg": 0.0, "pinned": { "limits": { "speed_mps": 0.3 } } },
+            { "payload": "tote", "weight_kg": 0.0, "pinned": { "limits": { "speed_mps": 1.0 } } }
+        ]
+    }))
+    .unwrap();
+    let settings = probe_fleet_interface::RobotSettings {
+        deviation: None,
+        drive: Some(Box::new(drive)),
+    };
+    let mut linked = Linked::start_full(
+        "aboard",
+        &model(400, "normal"),
+        false,
+        layout(),
+        Some(settings),
+    );
+    let speed_source = |s: &RobotStateUpdated| {
+        s.drive_limits
+            .as_ref()
+            .and_then(|d| d.axes.speed_mps.as_ref())
+            .map(|limit| limit.source.clone())
+    };
+    let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
+    assert_eq!(
+        linked.done(pick).load,
+        Some(true),
+        "the payload is on the robot"
+    );
+
+    let mut drop = TaskSpec::new(Uuid::new_v4(), "drop")
+        .with_equipment(step(load, TransferDirection::Deliver))
+        .with_route(Vec::new(), linked.layout.clone());
+    drop.load = LoadAboard::Laden(vec!["tote".into()]);
+    let drop = linked.work_on(&drop);
+    assert_eq!(
+        linked.done(drop).load,
+        Some(false),
+        "the payload is handed over"
+    );
+    linked.await_state("driving by its own empty sensor", |s| {
+        speed_source(s) == Some(LimitSource::Hardware)
+    });
 }
 
 /// A route that ends in a dock is reported node by node into it: the entry node
