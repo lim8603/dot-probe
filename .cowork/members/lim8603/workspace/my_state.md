@@ -25,7 +25,7 @@
 | TASK-231 | 링크 중간에 선 로봇은 돌지 않고 그 링크로 나간다 | **Done (#332)** — 관제 S1 · S2 · Pulse 계약 · 로봇 · 실제 스택(앞으로 · 합류 · B134) | — (후진 · 곡선 · 갈 길 없음 실제 장면 = 시드에 그 링크가 생길 때 · 「역행 허용」 칸 = TASK-134 양보와 함께) |
 | TASK-226 | 곡선 링크 (ADR-096) | **Done (#328)** — S4 드릴(곡선 대 직각 r2 −17 % · r3 −21 % · TASK-226.md §8) | — (곡선 최소 반경을 「그 링크를 달릴 모델」로 = ADR-096 D7 알려진 한계) |
 | **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#317) — 사전조사 확인 · 계획 승인(`tasks/TASK-220_plan.md`) | **S0** 반입 · 데이터 층 · 사양 스키마 · ADR(생성기 = 저장소 Rust) · 볼트 R003 회신 대기(조사 중) · Master 현장 질문 하나씩 · B88 은 생성기 착수 때 함께 |
-| **TASK-230** | 운반물에 따른 주행 프로파일 (ADR-099) | In Progress (#340) — S0 · S1a – S1d(둘째 조각 = 승격 경고 둘) · S2 로봇 설정 · **`LoadAboard` · S2c 계약 · 관제 중계** Done · Pulse 조각 6 · 7 · 8 merge | S1e 편집 화면 + 관제 로봇 카드 축별 한계(디자인 41) · Pulse = `LoadAboard` 수신 → S2c 채움 → 곡선 출구 이탈 |
+| **TASK-230** | 운반물에 따른 주행 프로파일 (ADR-099) | In Progress (#342) — S0 · S1a – S1e · S2 · S2c(콘솔 포함) Done · Pulse S3 · S4 로봇 쪽 측정 merge | 조각 13(진행 저크) 리뷰 · merge · 판단 둘(대역 출구 대칭안 · 설정 없는 로봇의 하드웨어 축 보고) → S4 실제 스택 드릴(운영 솔루션 시드) |
 | TASK-228 · 229 | 구역 속성 · 포트 점유 · 모델별 접근 | Planned (#317) | 228 · 229 S3 · S4 = 50 대 시드 뒤 |
 | TASK-222 | PIO 단계 타임아웃 알람 · 주행 실패 알람 (ADR-085 §#310 · §#328) | In Progress — S8 · **S9 Done #330**(주행 정지 감시 `6eda0348` · 실제 스택 확인) | S5 번역 · S7 · S6 드릴(Pulse 와) |
 | **TASK-224** | 충전 뒤 거취 옵션 · 충전기 점유 · 제자리 충전 (ADR-095) | In Progress (#317) — S1 – S4 · S6 · S7 Done | S5 드릴(Pulse 와) · 알려진 한계 = TASK-224 §4 |
@@ -43,9 +43,9 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#340)」 → ⓪ `ListAgents` 로 Pulse 세션에 상태 한 줄 · Pulse 작업은 메인이 지시(Master #336 · #340) ① S1e 편집 화면 + 관제 로봇 카드 축별 한계(`GET /robots/{id}/drive-limits`) ② REQ = #336 – #341 변경분 ③ 볼트 R003.
-- 리뷰 = 다음 REQ = #336 – #341 변경분(TASK-230 S1a – S1d · S2 · `LoadAboard` · S2c · `probe-motion` · Pulse S3 전부 · 조각 6 · 7 · 8) · 미처리 보고서 없음
-- 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트의 Solution 스위트를 같은 Postgres 에 동시에 돌리지 않는다(연결 한도 100 · #315) · Docker 는 꺼져 있으면 AI 가 켠다(#340 에도 꺼져 있었다) · 관제 시험 수는 `--features serve,insecure-plaintext` 로 센다(기능 없이 = 756 · 기능 포함 = 943 · #340).
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#342)」 → ⓪ `ListAgents` 로 Pulse 세션에 상태 한 줄 · 먼저 = 📨 ⓐ 조각 13(`pulse/jerk-landing` `fec8c957`) 리뷰 · merge · 게이트 · ⓑ 판단 둘 → S4 실제 스택 드릴(운영 솔루션 시드 · 관제 팝업이 값이 찬 보고를 보이는지)
+- 리뷰 = REQ-095 보냄(`f2d2dc84` · 기준점 `65ea6520`) · 보고서가 오면 처리 · 조각 13 은 다음 REQ 몫
+- 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트의 Solution 스위트를 같은 Postgres 에 동시에 돌리지 않는다(연결 한도 100 · #315) · e2e 는 키 고침 뒤 전체 재실행을 안 했다(관련 80 만) — 다음 전체 e2e 에서 확인
 
 ## 이월 항목 (개인)
 
@@ -54,7 +54,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-23_003.md](session_logs/session_2026-10-23_003.md) (#342) — Pulse 조각 10 – 12 merge · Pulse 마감 · TASK-230 S1e(태그 화면 · 주행 탭 · 미리보기 · 관제 팝업 구획) · 팝업 키 중복 고침 · S4 merge · REQ-095 · 조각 13 설계 승인 · 푸시 · 마감
 - [session_2026-10-23_001.md](session_logs/session_2026-10-23_001.md) (#340) — S1d 승격 경고 · `LoadAboard` · S2c 계약 · 관제 중계 · Pulse 조각 6 · 7 · 8 merge(조각 8 = 메인 결정 · Master 이의없음) · B138 · 게이트 · 마감
 - [session_2026-10-22_003.md](session_logs/session_2026-10-22_003.md) (#338) — Master 답 셋 · 디자인 41 반입 · TASK-230 S2 로봇 설정 · 버퍼 절차 재확인(조사 누락) · ADR-099 Am.2 · S1d(넘어짐 · 미끄러짐 · 0109) · Pulse merge 넷 · 게이트
-- [session_2026-10-22_001.md](session_logs/session_2026-10-22_001.md) (#336) — Master 「동의 · 승인」 · Pulse 지휘 = 메인 · TASK-230 S1a(`core/probe-motion`) · S1b(0108 · 오타 키 거절 · wasm JSON 입구) · S1c · 디자인 요청 41 · S2 설계 · Pulse #337 여섯 조각 merge · 게이트
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
