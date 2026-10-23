@@ -4597,9 +4597,15 @@ mod tests {
     /// faster than the jerk allows. It keeps to its path within the join's offset.
     #[test]
     fn a_payloads_lateral_jerk_holds_a_sliding_robots_way_round_a_bend() {
+        let offset = crate::path_follower::LegTuning::default().join_offset_m;
         let (free, _, end) = lateral_jerk_round_a_bend(2.0, None, 20, true);
         assert_eq!(end, PathEnd::Done);
-        for (radius, limit, period_ms) in [(2.0, 0.1, 20), (0.5, 0.3, 5), (1.0, 1.0, 40)] {
+        for (radius, limit, period_ms) in [
+            (2.0, 0.1, 20),
+            (0.5, 0.3, 5),
+            (1.0, 1.0, 40),
+            (2.0, 1.0, 40),
+        ] {
             let (held, off, end) = lateral_jerk_round_a_bend(radius, Some(limit), period_ms, true);
             assert_eq!(end, PathEnd::Done);
             assert!(free > 10.0 * limit, "the bend alone jerks at {free}");
@@ -4608,7 +4614,7 @@ mod tests {
                 "r {radius}, P {period_ms}: held to {held}"
             );
             assert!(
-                off < 0.015,
+                off <= offset,
                 "r {radius}, P {period_ms}: off the path by {off}"
             );
         }

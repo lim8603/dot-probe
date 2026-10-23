@@ -1626,16 +1626,18 @@ impl PathFollower {
         }
         let way = theta + lateral.atan2(linear);
         let turn_max = self.slide_rate.min(self.lateral_hold) / now;
-        let rate = speed
-            .mul_add(
-                per_m,
-                closing_turn(
-                    kinematics::delta_theta(way, wanted),
-                    self.angular_gain,
-                    (1.0 - TURN_HEADROOM) * slide_turn,
-                ),
-            )
-            .clamp(-turn_max, turn_max);
+        let fed = speed * per_m;
+        // The way is read off the velocity the robot travelled at over the last
+        // period, which held the path's way half a period back: compared as it
+        // stands, a robot on its track would read as turned short of it, and
+        // would hold off it outward by as much as that steers back.
+        let way_now = fed.mul_add(period / 2.0, way);
+        let closing = closing_turn(
+            kinematics::delta_theta(way_now, wanted),
+            self.angular_gain,
+            (1.0 - TURN_HEADROOM) * slide_turn,
+        );
+        let rate = (fed + closing).clamp(-turn_max, turn_max);
         Some(rate.mul_add(period, way))
     }
 
