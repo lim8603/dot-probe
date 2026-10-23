@@ -249,6 +249,34 @@ async fn a_robot_model_overrides_limits_for_one_payload() {
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
 
+    // A delete over a version since replaced leaves the newer one in place.
+    let seen = common::admin_request(
+        &app,
+        "PUT",
+        &pair,
+        Some(json!({ "drive_limits": { "limits": { "decel_mps2": 0.9 } } })),
+        None,
+    )
+    .await;
+    let stale = seen.etag().expect("etag");
+    let newer = common::admin_request(
+        &app,
+        "PUT",
+        &pair,
+        Some(json!({ "drive_limits": { "limits": { "decel_mps2": 0.7 } } })),
+        None,
+    )
+    .await;
+    assert_ne!(newer.etag().expect("etag"), stale);
+    let refused = common::admin_request(&app, "DELETE", &pair, None, Some(&stale)).await;
+    assert_eq!(refused.status, StatusCode::PRECONDITION_FAILED);
+    let (_, rows) = send(&app, "GET", &list, None).await;
+    assert_eq!(rows[0]["drive_limits"]["limits"]["decel_mps2"], 0.7);
+    let current = newer.etag().expect("etag");
+    let gone = common::admin_request(&app, "DELETE", &pair, None, Some(&current)).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    send(&app, "PUT", &pair, Some(json!({ "drive_limits": {} }))).await;
+
     let (status, _) = send(&app, "DELETE", &pair, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = send(&app, "DELETE", &pair, None).await;
