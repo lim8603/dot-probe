@@ -325,12 +325,24 @@ impl Seat {
     }
 
     /// Hands the runtime the limits the robot drives by when its drive settings
-    /// or its load changed since they were last worked out.
+    /// or its load changed since they were last worked out, and logs what they
+    /// were worked out from: the load the fleet named, the load sensor's reading,
+    /// and the mass the limits take for it, a named payload's known one or the
+    /// rated payload where which payload is not known.
     async fn drive_by(&self) {
-        let composed = lock(&self.feed.drive).compose(self.feed.load());
+        let load = self.feed.load();
+        let (composed, aboard) = {
+            let mut drive = lock(&self.feed.drive);
+            (drive.compose(load), drive.aboard().clone())
+        };
         match composed {
             None => {}
             Some(Ok(limits)) => {
+                tracing::info!(
+                    "fleet link: driving by {aboard:?} aboard, the load sensor reading \
+                     {load:?}: load mass {:?}",
+                    limits.limits.load_mass
+                );
                 let command = ControlCommand::SetDriveLimits(Box::new(limits));
                 if self.feed.control.send(command).await.is_err() {
                     tracing::error!("fleet link: the robot's runtime is gone");
@@ -720,21 +732,25 @@ impl Seat {
                 link.docked(run),
             )
         };
-        if step.direction.is_some() {
-            // A pick or drop under way may move the payload, finished or not: the
-            // fleet's word on the load no longer holds until its next task.
-            lock(&self.feed.drive).set_aboard(LoadAboard::Unknown);
-            self.drive_by().await;
-        }
-        let ended = self
-            .handshake(
-                port,
-                pio.as_mut(),
-                (step, dock),
-                (charge_stop, docked),
-                stays,
-            )
-            .await;
+        // A pick or drop moves the payload once its transfer begins, not as the
+        // robot drives into the dock: from then, finished or not, the fleet's word
+        // on the load no longer holds until its next task. One that ends before,
+        // failed or cancelled, moved nothing, and the word stands.
+        let (tell, told) = tokio::sync::oneshot::channel();
+        let once_moved = async {
+            if step.direction.is_some() && told.await.is_ok() {
+                lock(&self.feed.drive).set_aboard(LoadAboard::Unknown);
+                self.drive_by().await;
+            }
+        };
+        let handshake = self.handshake(
+            port,
+            pio.as_mut(),
+            (step, dock),
+            (charge_stop, docked, tell),
+            stays,
+        );
+        let (ended, ()) = tokio::join!(handshake, once_moved);
         self.link().end_handshake(run);
         if let Some(book) = &self.feed.counters {
             count_transfer(book, step, &ended);
@@ -772,9 +788,10 @@ impl Seat {
         port: &PortTools,
         pio: Option<&mut PioHandle>,
         (step, dock): (&EquipmentStep, &Dock),
-        (charge_stop, docked): (
+        (charge_stop, docked, payload_moves): (
             Option<Arc<std::sync::atomic::AtomicBool>>,
             Option<Arc<std::sync::atomic::AtomicBool>>,
+            tokio::sync::oneshot::Sender<()>,
         ),
         stays: bool,
     ) -> Result<(), Ending> {
@@ -798,6 +815,7 @@ impl Seat {
             checks_contactor: self.checks_contactor(port, step),
             after_charge: Some(&port.after_charge),
             docked,
+            payload_moves: Some(payload_moves),
         };
         match port_work::run(robot, step, dock, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.

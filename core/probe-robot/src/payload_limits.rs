@@ -152,6 +152,13 @@ impl DriveComposer {
         }
     }
 
+    /// What the fleet last said is aboard, or [`LoadAboard::Unknown`] once the
+    /// robot moved a payload itself. See [`Self::set_aboard`].
+    #[must_use]
+    pub fn aboard(&self) -> &LoadAboard {
+        &self.aboard
+    }
+
     /// Takes the drive settings the fleet set, `None` when it set none. Settings
     /// it already holds change nothing, and so does none before any: settings
     /// withdrawn leave the robot its own limits, worked out once more.
