@@ -1195,9 +1195,16 @@ impl RobotRuntime {
     /// What a robot that slides along its leg with one heading holds its way of
     /// travel by: the payload's lateral jerk, and the lateral acceleration where a
     /// load sets it ([`PayloadLimits::load_lateral_accel`]), each infinite without
-    /// one. `None` on a leg it turns round, or where neither is set: its velocity's
-    /// parts are then shaped each on its own, which turns the way as fast as either
-    /// part may change, as the robot drove before it carried anything.
+    /// one. `None` on a leg it turns round, or where neither is set and the speed
+    /// along changes with no jerk: its velocity's parts are then shaped each on its
+    /// own, which turns the way as fast as either part may change, as the robot
+    /// drove before it carried anything.
+    ///
+    /// A jerk along the way, the drive profile's or the payload's, holds the way
+    /// with nothing else set: ramping each part by it would turn the way of a robot
+    /// sliding into a bend no faster than that jerk builds up the push across it,
+    /// which neither the jerk means nor the follower plans, and the robot would run
+    /// wide of the bend. Shaped by its size and way, the jerk holds the speed along.
     ///
     /// The shaper and the path follower both take it from here, in the same tick:
     /// a follower that sent the way at a rate to a shaper ramping the parts, or
@@ -1205,7 +1212,11 @@ impl RobotRuntime {
     fn slide_hold(&self) -> Option<SlideHold> {
         let lateral_jerk = self.payload.lateral_jerk();
         let lateral_accel = self.payload.load_lateral_accel();
-        let held = lateral_jerk.is_finite() || lateral_accel.is_nan() || lateral_accel.is_finite();
+        let jerk_along = self.shaper.profile().linear_jerk > 0.0 || self.payload.jerk().is_finite();
+        let held = jerk_along
+            || lateral_jerk.is_finite()
+            || lateral_accel.is_nan()
+            || lateral_accel.is_finite();
         (self.path_follower.slides() && held).then_some(SlideHold {
             lateral_jerk,
             lateral_accel,
@@ -1230,6 +1241,14 @@ impl RobotRuntime {
         let speed = self.current_velocity.ground_speed();
         let wanted = target.ground_speed();
         let (payload, shaper) = (&self.payload, &self.shaper);
+        let rising = shaper.speeding_up();
+        let held_jerk = shaper.slowing_jerk(envelope);
+        // A target lowered this tick is eased onto over the tick and the ramp down.
+        let easing = if held_jerk.is_finite() {
+            rising.mul_add(dt, rising * rising / (2.0 * held_jerk))
+        } else {
+            0.0
+        };
         let crossing = self
             .bands
             .step(payload.bands(), speed, wanted, |min_accel| {
@@ -1242,6 +1261,7 @@ impl RobotRuntime {
                     } else {
                         0.0
                     },
+                    easing,
                 }
             });
         let target = if crossing.target < wanted {
@@ -5231,6 +5251,35 @@ mod tests {
         assert!(run.inside_s < 1e-9, "{run:?}");
     }
 
+    /// Speeding up toward a band it cannot cross under its payload's gentle jerk,
+    /// where crossing would rise to a sharper one, a robot is judged early enough
+    /// to ease off onto the band's low end, not past it.
+    #[test]
+    fn a_robot_easing_off_under_a_jerk_stays_below_a_band_it_cannot_cross() {
+        let regen = MotionEnvelope::new_with_regen(f64::INFINITY, f64::INFINITY, 1.0, 0.3);
+        for period_ms in PERIODS {
+            let mut rt = make_runtime();
+            let mut load = pinned(|limits| {
+                limits.speed_mps = Some(1.0);
+                limits.accel_mps2 = Some(0.2);
+                limits.jerk_mps3 = Some(0.5);
+            });
+            load.pinned.bands = vec![SHAKES];
+            rt.set_drive_limits(payload_limits(&rt, vec![load]));
+            rt.start_navigation(
+                &TaskSpec::new(Uuid::nil(), "navigate"),
+                vec![Waypoint::new(8.0, 0.0)],
+            )
+            .unwrap();
+            let mut peak = 0.0_f64;
+            for _ in 0..30_000 / period_ms {
+                rt.tick_into(u64::from(period_ms), regen, &ActiveAlarms::NONE, |_| {});
+                peak = peak.max(rt.current_velocity().ground_speed());
+            }
+            assert!(peak <= SHAKES.low_mps + 1e-9, "P {period_ms}: {peak}");
+        }
+    }
+
     /// A safety grade that slows the robot into a band holds it at the band's low
     /// end, and slows it there as its payload lets it: the band's rate is not asked
     /// of a slowdown safety calls.
@@ -5315,4 +5364,6 @@ mod tests {
             }
         }
     }
+
+    mod drive_drill;
 }

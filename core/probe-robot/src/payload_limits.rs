@@ -352,6 +352,14 @@ impl PayloadLimits {
         self.applied().map_or(&[], |applied| &applied.bands)
     }
 
+    /// The jerk along the way applied, m/s³; infinite without one.
+    #[must_use]
+    pub fn jerk(&self) -> f64 {
+        self.applied()
+            .and_then(|applied| applied.axes.jerk_mps3.as_ref())
+            .map_or(f64::INFINITY, |limit| limit.value)
+    }
+
     /// The lateral jerk applied, m/s³; infinite without one.
     #[must_use]
     pub fn lateral_jerk(&self) -> f64 {
