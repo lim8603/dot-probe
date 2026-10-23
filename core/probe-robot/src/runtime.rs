@@ -1084,7 +1084,8 @@ impl RobotRuntime {
     /// Tells the path follower what the shaper allows this tick under `envelope`,
     /// `dt` s long, and how fast the robot moves as it begins. A slower leg ahead
     /// is slowed into as fast as the shaper lets the robot slow this tick, the
-    /// pack's regen limit among it, a tick late.
+    /// pack's regen limit among it, a tick late. The shaper is told again whether
+    /// a sliding robot's way is held, on the leg the follower drives now.
     fn brief_follower(&mut self, envelope: MotionEnvelope, dt: f64) {
         let follower = &mut self.path_follower;
         follower.set_slow_down_jerk(self.shaper.slowing_jerk(envelope));
@@ -1095,8 +1096,12 @@ impl RobotRuntime {
         follower.set_turn_rate(self.shaper.turning_rate(envelope));
         follower.set_turn_speed(self.shaper.turning_speed(envelope));
         follower.set_slide_rate(self.shaper.sliding_rate(envelope));
-        follower.set_slide_turn(self.payload.turn_cap(self.current_velocity.ground_speed()));
-        follower.set_speed_now(self.current_velocity.ground_speed());
+        let speed = self.current_velocity.ground_speed();
+        let hold = self.slide_hold(envelope);
+        self.shaper.set_slide_jerk(hold);
+        let follower = &mut self.path_follower;
+        follower.set_slide_turn(hold.map(|jerk| crate::payload_limits::turn_cap(jerk, speed)));
+        follower.set_speed_now(speed);
         follower.set_velocity_now(self.current_velocity.linear, self.current_velocity.lateral);
     }
 
@@ -1151,16 +1156,31 @@ impl RobotRuntime {
     /// zero velocity factor stops the shaper at once.
     ///
     /// On a leg it slides along with one heading, the shaper holds the load's
-    /// lateral jerk by turning the velocity's way at a rate, as a turning robot
-    /// does its heading. See ADR-099.
+    /// lateral jerk and acceleration by turning the velocity's way at a rate, as a
+    /// turning robot does its heading ([`Self::slide_hold`]). See ADR-099.
     fn with_payload(&mut self, envelope: MotionEnvelope) -> MotionEnvelope {
         if self.stands() {
             self.payload.stand();
         }
-        let slides = self.path_follower.slides();
-        self.shaper
-            .set_slide_jerk(slides.then(|| self.payload.lateral_jerk()));
-        envelope.min(self.payload.envelope(self.current_velocity.ground_speed()))
+        let envelope = envelope.min(self.payload.envelope(self.current_velocity.ground_speed()));
+        self.shaper.set_slide_jerk(self.slide_hold(envelope));
+        envelope
+    }
+
+    /// The lateral jerk, m/s³, a robot that slides along its leg with one heading
+    /// holds its way of travel by under `envelope`: the payload's, infinite where
+    /// only the envelope's lateral acceleration holds the way. `None` on a leg it
+    /// turns round, or where neither is set: its velocity's parts are then shaped
+    /// each on its own, which turns the way as fast as either part may change.
+    ///
+    /// The shaper and the path follower both take it from here, in the same tick:
+    /// a follower that sent the way at a rate to a shaper ramping the parts, or
+    /// the other way round, would turn the way as neither plans.
+    fn slide_hold(&self, envelope: MotionEnvelope) -> Option<f64> {
+        let jerk = self.payload.lateral_jerk();
+        let lateral = envelope.max_lateral_accel;
+        let held = jerk.is_finite() || lateral.is_nan() || lateral < f64::INFINITY;
+        (self.path_follower.slides() && held).then_some(jerk)
     }
 
     /// Shapes the velocity toward `target` led through the payloads' vibration bands,
@@ -4390,6 +4410,44 @@ mod tests {
         period_ms: u32,
         slides: bool,
     ) -> (f64, f64, PathEnd) {
+        let run = carried_round_a_bend(radius, (lateral_jerk, None), 0.0, period_ms, slides);
+        (run.jerk, run.off, run.end)
+    }
+
+    /// How a robot drove [`carried_round_a_bend`].
+    #[derive(Debug)]
+    struct BendRun {
+        /// The largest change of the acceleration across its way, m/s³.
+        jerk: f64,
+        /// The largest acceleration across its way, m/s².
+        across: f64,
+        /// How far off the path it ran, m.
+        off: f64,
+        end: PathEnd,
+    }
+
+    /// How far `(x, y)` stands from [`lateral_jerk_round_a_bend`]'s path round a
+    /// bend of `radius`, m.
+    fn off_the_bend(radius: f64, x: f64, y: f64) -> f64 {
+        if x < 2.0 {
+            y.abs()
+        } else if y < radius {
+            ((x - 2.0).hypot(y - radius) - radius).abs()
+        } else {
+            (x - 2.0 - radius).abs()
+        }
+    }
+
+    /// Drives [`lateral_jerk_round_a_bend`]'s path from `start_y` m beside its
+    /// first line, carrying a payload whose lateral jerk (m/s³) and lateral
+    /// acceleration (m/s²) are held to `held`'s where given.
+    fn carried_round_a_bend(
+        radius: f64,
+        held: (Option<f64>, Option<f64>),
+        start_y: f64,
+        period_ms: u32,
+        slides: bool,
+    ) -> BendRun {
         use crate::types::{Attitude, Leg};
         let along = Leg {
             attitude: if slides {
@@ -4418,7 +4476,7 @@ mod tests {
         ];
         let config = make_config()
             .with_kinematics(kinematics, 0.5)
-            .with_position(-8.0, 0.0, 0.0)
+            .with_position(-8.0, start_y, 0.0)
             .with_velocity_limits(1.5, 3.0)
             .with_leg_tuning(crate::path_follower::LegTuning {
                 curve_lateral_accel: Some(0.5),
@@ -4432,16 +4490,20 @@ mod tests {
         profile.max_angular_speed = 3.0;
         rt.shaper.set_profile(profile);
         rt.initialize().unwrap();
-        if let Some(jerk) = lateral_jerk {
+        if held.0.is_some() || held.1.is_some() {
             rt.set_drive_limits(payload_limits(
                 &rt,
-                vec![pinned(|limits| limits.lateral_jerk_mps3 = Some(jerk))],
+                vec![pinned(|limits| {
+                    limits.lateral_jerk_mps3 = held.0;
+                    limits.lateral_accel_mps2 = held.1;
+                })],
             ));
         }
         rt.start_navigation(&TaskSpec::new(Uuid::nil(), "navigate"), path)
             .unwrap();
         let dt = f64::from(period_ms) / 1000.0;
         let (mut worst_jerk, mut worst_off, mut last) = (0.0_f64, 0.0_f64, 0.0_f64);
+        let mut worst_across = 0.0_f64;
         let mut was = (0.0_f64, 0.0_f64);
         let mut end = PathEnd::Unfinished;
         for _ in 0..200_000 / period_ms {
@@ -4468,22 +4530,20 @@ mod tests {
             };
             if end == PathEnd::Unfinished {
                 worst_jerk = worst_jerk.max((lateral - last).abs() / dt);
+                worst_across = worst_across.max(lateral.abs());
             }
             last = lateral;
-            let (x, y) = (rt.x(), rt.y());
-            let off = if x < 2.0 {
-                y.abs()
-            } else if y < radius {
-                ((x - 2.0).hypot(y - radius) - radius).abs()
-            } else {
-                (x - 2.0 - radius).abs()
-            };
-            worst_off = worst_off.max(off);
+            worst_off = worst_off.max(off_the_bend(radius, rt.x(), rt.y()));
             if rt.run == RobotRunState::Idle && rt.measured_velocity().speed() < 1e-6 {
                 break;
             }
         }
-        (worst_jerk, worst_off, end)
+        BendRun {
+            jerk: worst_jerk,
+            across: worst_across,
+            off: worst_off,
+            end,
+        }
     }
 
     /// A payload's lateral jerk holds how fast the robot's turn changes where a bend
@@ -4525,33 +4585,95 @@ mod tests {
         }
     }
 
-    /// Measures how a payload's lateral jerk holds a bend, against the bend without
-    /// it, every period of [`PERIODS`], turning round it and sliding with one
-    /// heading. Run with
+    /// A robot sliding with one heading pushes its load across its way by `s·ω`
+    /// steering back onto its line as well as round a bend: a payload whose lateral
+    /// acceleration is held below what the drive could turn the way by keeps to it
+    /// throughout, with a lateral jerk or without one, and the robot still keeps
+    /// to its path.
+    #[test]
+    fn a_payloads_lateral_acceleration_holds_a_sliding_robots_way_steering_back_too() {
+        let limit = 0.2;
+        let free = carried_round_a_bend(1.0, (None, None), 0.15, 20, true).across;
+        assert!(
+            free > 2.0 * limit,
+            "the drive alone turns its way at {free}"
+        );
+        for (jerk, period_ms) in [(None, 20), (None, 5), (None, 40), (Some(0.3), 20)] {
+            for (radius, start_y) in [
+                (1.0, None),
+                (0.5, None),
+                (2.0, Some(0.15)),
+                (1.0, Some(-0.1)),
+            ] {
+                let case = format!("jerk {jerk:?}, P {period_ms}, r {radius}, from {start_y:?}");
+                let held = (jerk, Some(limit));
+                let run =
+                    carried_round_a_bend(radius, held, start_y.unwrap_or(0.0), period_ms, true);
+                assert_eq!(run.end, PathEnd::Done, "{case}");
+                assert!(
+                    run.across <= limit * 1.02,
+                    "{case}: across at {}",
+                    run.across
+                );
+                if start_y.is_none() {
+                    assert!(run.off < 0.015, "{case}: off the path by {}", run.off);
+                }
+            }
+        }
+    }
+
+    /// Measures how a payload's lateral jerk and lateral acceleration hold a bend,
+    /// against the bend without them, every period of [`PERIODS`], turning round it
+    /// and sliding with one heading, from on the line and from beside it. Run with
     /// `cargo test -p probe-robot --release --lib lateral_jerk_table -- --ignored --nocapture`.
     #[test]
     #[ignore = "a measurement printed as a table, not a check"]
     fn lateral_jerk_table() {
+        let held = [
+            (None, None),
+            (Some(1.0), None),
+            (Some(0.3), None),
+            (Some(0.1), None),
+            (None, Some(0.2)),
+            (Some(0.3), Some(0.2)),
+        ];
+        let shown = |v: Option<f64>| v.map_or_else(|| "none".to_owned(), |v| format!("{v}"));
         println!(
-            "| P, ms | round the bend | radius | lateral jerk | jerk / allowed | off the path, mm | end |"
+            "| P, ms | round the bend | radius | from, m | lateral jerk | lateral accel | jerk / allowed | across / allowed | off the path, mm | end |"
         );
-        println!("|---|---|---|---|---|---|---|");
+        println!("|---|---|---|---|---|---|---|---|---|---|");
         for period_ms in PERIODS {
             for slides in [false, true] {
                 let way = if slides { "slides" } else { "turns" };
                 for radius in [0.5, 1.0, 2.0] {
-                    for limit in [None, Some(1.0), Some(0.3), Some(0.1)] {
-                        let (jerk, off, end) =
-                            lateral_jerk_round_a_bend(radius, limit, period_ms, slides);
-                        let ratio = limit.map_or_else(
-                            || format!("{jerk:.3} m/s\u{b3}"),
-                            |l| format!("{:.3}", jerk / l),
-                        );
-                        let shown = limit.map_or_else(|| "none".to_owned(), |l| format!("{l}"));
-                        println!(
-                            "| {period_ms} | {way} | {radius} | {shown} | {ratio} | {:.2} | {end:?} |",
-                            off * 1e3
-                        );
+                    for (jerk, accel) in held {
+                        for start_y in [0.0, 0.15] {
+                            if accel.is_none() && start_y > 0.0 {
+                                continue;
+                            }
+                            let run = carried_round_a_bend(
+                                radius,
+                                (jerk, accel),
+                                start_y,
+                                period_ms,
+                                slides,
+                            );
+                            let ratio = |measured: f64, limit: Option<f64>, unit: &str| {
+                                limit.map_or_else(
+                                    || format!("{measured:.3} {unit}"),
+                                    |l| format!("{:.3}", measured / l),
+                                )
+                            };
+                            println!(
+                                "| {period_ms} | {way} | {radius} | {start_y} | {} | {} | {} | {} | {:.2} | {:?} |",
+                                shown(jerk),
+                                shown(accel),
+                                ratio(run.jerk, jerk, "m/s\u{b3}"),
+                                ratio(run.across, accel, "m/s\u{b2}"),
+                                run.off * 1e3,
+                                run.end,
+                            );
+                        }
                     }
                 }
             }
