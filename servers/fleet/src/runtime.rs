@@ -61,9 +61,15 @@ use crate::supervisor::DEFAULT_CIRCUIT_BREAKER_THRESHOLD;
 /// channels and republishes (sub-tick: 5 polls per 200 ms tick).
 pub const DEFAULT_POLL_DT_MS: u64 = 40;
 
-/// Default bound on how long the tick waits for an Actor's dispatch ack before
-/// treating the task as not-accepted-this-tick.
+/// Default bound on how long a tick waits for its dispatches' answers, all of
+/// them together; one not come by then is awaited across ticks.
 pub const DEFAULT_ACK_TIMEOUT_MS: u64 = 50;
+
+/// How long a dispatch's answer is awaited before the fleet stops waiting for
+/// it. Longer than any adapter waits on its robot (conduit MQTT: 10 s), so an
+/// answer the adapter can still give is not dropped; reached only by an Actor
+/// stuck in its port, whose work may then be offered again.
+const ANSWER_WAIT_LIMIT: Duration = Duration::from_secs(15);
 
 /// How long a tick waits for the ledger to hold what its robot commands carry
 /// out. A ledger that commits in time costs a few ms; one that does not holds
@@ -188,6 +194,13 @@ enum Command {
     Sync(Box<probe_fleet_interface::SyncRobot>),
     /// Stop the Actor task.
     Shutdown,
+}
+
+/// A dispatch an Actor took whose answer has not come back yet.
+struct AwaitedAnswer {
+    robot_id: Uuid,
+    sent_at: Instant,
+    answer: oneshot::Receiver<Option<AdapterAck>>,
 }
 
 /// The tick-side handle to one Robot Session Actor.
@@ -555,6 +568,10 @@ pub struct FleetRuntime {
     /// each tick until it does, since the core hands each out once and a lost
     /// one would leave the session holding a task the fleet ended.
     unforgotten: Vec<(Uuid, Uuid)>,
+    /// Dispatches sent whose answer is still to come, by task. None of them is
+    /// sent again while awaited, to its robot or another: an acceptance that
+    /// comes late would otherwise leave two robots on one task.
+    awaited: HashMap<Uuid, AwaitedAnswer>,
     threshold: u32,
     poll_dt_ms: u64,
     ack_timeout_ms: u64,
@@ -917,6 +934,7 @@ impl FleetRuntime {
             fleet_epoch: Uuid::new_v4().to_string(),
             latch_held: false,
             unforgotten: Vec::new(),
+            awaited: HashMap::new(),
             threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
             poll_dt_ms: DEFAULT_POLL_DT_MS,
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
@@ -2582,10 +2600,18 @@ impl FleetRuntime {
         self.ledger_stalled = ledger_down || self.dispatch_held;
         self.core.judge_ledger(self.ledger_stalled);
         let latched = self.hold_for_latch(!decision.dispatches.is_empty());
-        let mut dispatched = 0;
+        // Answers that came after their tick stopped waiting are the robot's word
+        // all the same. The core offered their tasks again this tick; those are
+        // not sent.
+        let (answered, mut dispatched) = self.take_late_answers();
+        let mut sent = Vec::new();
         for (intent, held) in decision.dispatches.iter().zip(held) {
             // Held back, not lost: the task stays unconfirmed and is offered again.
             if held || latched {
+                continue;
+            }
+            if answered.contains(&intent.task_uuid) || self.awaited.contains_key(&intent.task_uuid)
+            {
                 continue;
             }
             // Clone the sender out so we don't hold a borrow of `self.handles`
@@ -2602,10 +2628,11 @@ impl FleetRuntime {
                 continue;
             }
 
-            if self.send_dispatch(intent, &command_tx, &mut wedged).await {
-                dispatched += 1;
+            if let Some(answer) = Self::send_dispatch(intent, &command_tx, &mut wedged) {
+                sent.push((intent, answer));
             }
         }
+        dispatched += self.await_answers(sent).await;
 
         let missions_completed = self.core.finish_tick();
 
@@ -2617,16 +2644,14 @@ impl FleetRuntime {
         }
     }
 
-    /// Sends one dispatch to its robot's Actor and takes the answer: the core
-    /// confirms work the robot accepted and paces work it refused. Returns
-    /// whether the robot accepted. A robot whose command channel is full joins
-    /// `wedged`, so nothing more goes to it this tick.
-    async fn send_dispatch(
-        &mut self,
+    /// Hands one dispatch to its robot's Actor and returns where its answer will
+    /// come, or `None` when the Actor did not take it. A robot whose command
+    /// channel is full joins `wedged`, so nothing more goes to it this tick.
+    fn send_dispatch(
         intent: &crate::fleet_core::DispatchIntent,
         command_tx: &mpsc::Sender<Command>,
         wedged: &mut Vec<Uuid>,
-    ) -> bool {
+    ) -> Option<oneshot::Receiver<Option<AdapterAck>>> {
         if let Some(extra) = intent
             .spec
             .parameters
@@ -2654,29 +2679,101 @@ impl FleetRuntime {
                     "dispatch skipped this tick: the robot's command channel is full",
                 );
                 wedged.push(intent.robot_id);
-                return false;
+                return None;
             }
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 tracing::warn!(
                     task = %intent.task_uuid, robot = %intent.robot_id,
                     "dispatch not sent: the robot's actor has stopped",
                 );
-                return false;
+                return None;
             }
         }
+        Some(ack_rx)
+    }
 
-        // No answer in time, or none at all, is sent again next tick; a
-        // refusal is the robot's word and is paced by the core.
-        let timeout = Duration::from_millis(self.ack_timeout_ms);
-        match tokio::time::timeout(timeout, ack_rx).await {
-            Ok(Ok(Some(AdapterAck::Accepted))) => {
-                self.core
-                    .confirm_dispatch(intent.task_uuid, intent.robot_id);
+    /// Waits for the answers to this tick's dispatches together, up to one
+    /// `ack_timeout_ms` for all of them, and hands each to the core. A robot
+    /// slow to answer costs the tick that one wait, not one per robot; its
+    /// answer is awaited across ticks instead. Returns how many were accepted.
+    async fn await_answers(
+        &mut self,
+        sent: Vec<(
+            &crate::fleet_core::DispatchIntent,
+            oneshot::Receiver<Option<AdapterAck>>,
+        )>,
+    ) -> usize {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(self.ack_timeout_ms);
+        let mut accepted = 0;
+        for (intent, mut answer) in sent {
+            match tokio::time::timeout_at(deadline, &mut answer).await {
+                Ok(Ok(answer)) => {
+                    if self.take_answer(intent.task_uuid, intent.robot_id, answer) {
+                        accepted += 1;
+                    }
+                }
+                // The Actor ended without answering: the work is offered again.
+                Ok(Err(_)) => {}
+                Err(_) => {
+                    self.awaited.insert(
+                        intent.task_uuid,
+                        AwaitedAnswer {
+                            robot_id: intent.robot_id,
+                            sent_at: Instant::now(),
+                            answer,
+                        },
+                    );
+                }
+            }
+        }
+        accepted
+    }
+
+    /// Takes the answers that came for dispatches awaited across ticks.
+    /// Returns the tasks answered now, which are not sent again this tick, and
+    /// how many of them were accepted. One awaited past [`ANSWER_WAIT_LIMIT`]
+    /// is given up and offered again.
+    fn take_late_answers(&mut self) -> (HashSet<Uuid>, usize) {
+        let mut answered = HashSet::new();
+        let mut accepted = 0;
+        let awaited = std::mem::take(&mut self.awaited);
+        for (task, mut waiting) in awaited {
+            match waiting.answer.try_recv() {
+                Ok(answer) => {
+                    answered.insert(task);
+                    if self.take_answer(task, waiting.robot_id, answer) {
+                        accepted += 1;
+                    }
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {}
+                Err(oneshot::error::TryRecvError::Empty)
+                    if waiting.sent_at.elapsed() >= ANSWER_WAIT_LIMIT =>
+                {
+                    tracing::warn!(
+                        %task, robot = %waiting.robot_id,
+                        "dispatch answer not come in {ANSWER_WAIT_LIMIT:?}: no longer awaited, offered again",
+                    );
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.awaited.insert(task, waiting);
+                }
+            }
+        }
+        (answered, accepted)
+    }
+
+    /// Hands the core a robot's answer to a dispatch: it confirms work the robot
+    /// accepted and paces work it refused. No answer (the adapter could not be
+    /// asked), or one the fleet does not know, leaves the work to be offered
+    /// again. Returns whether it was accepted.
+    fn take_answer(&mut self, task: Uuid, robot: Uuid, answer: Option<AdapterAck>) -> bool {
+        match answer {
+            Some(AdapterAck::Accepted) => {
+                self.core.confirm_dispatch(task, robot);
                 true
             }
-            Ok(Ok(Some(AdapterAck::Rejected { reason }))) => {
-                self.core
-                    .refuse_dispatch(intent.task_uuid, intent.robot_id, &reason);
+            Some(AdapterAck::Rejected { reason }) => {
+                self.core.refuse_dispatch(task, robot, &reason);
                 false
             }
             _ => false,
@@ -3871,9 +3968,8 @@ mod tests {
         }
     }
 
-    /// An Actor that stops draining its commands must not stall the tick: the
-    /// dispatch it keeps being offered is skipped once its channel is full, and
-    /// every tick still finishes.
+    /// An Actor stuck in its port must not stall the tick: the dispatch it took
+    /// is awaited across ticks, not sent again, and every tick still finishes.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_wedged_actor_does_not_stall_the_tick() {
         let robot_id = Uuid::new_v4();
@@ -3904,13 +4000,144 @@ mod tests {
         runtime.submit_mission(nav_mission()).unwrap();
         tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
 
-        // More ticks than the command channel holds, so the channel fills.
         for i in 0..COMMAND_BUFFER + 8 {
             let tick = tokio::time::timeout(Duration::from_secs(3), runtime.tick()).await;
             assert!(tick.is_ok(), "tick {i} stalled on a wedged Actor");
         }
 
         drop(release_tx);
+    }
+
+    /// A port that answers each dispatch only after `answer_after`, standing in
+    /// for a robot slow to acknowledge, and counts the dispatches it was asked.
+    struct SlowPort {
+        robot_id: Uuid,
+        caps: Capabilities,
+        answer_after: Duration,
+        asked: Arc<std::sync::atomic::AtomicUsize>,
+        state_rx:
+            Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated>>>,
+        event_rx: Mutex<Option<std::sync::mpsc::Receiver<RobotTaskEvent>>>,
+        _state_tx: std::sync::mpsc::Sender<probe_fleet_interface::RobotStateUpdated>,
+        _event_tx: std::sync::mpsc::Sender<RobotTaskEvent>,
+    }
+
+    impl SlowPort {
+        fn new(answer_after: Duration, asked: Arc<std::sync::atomic::AtomicUsize>) -> Self {
+            let robot_id = Uuid::new_v4();
+            let (state_tx, state_rx) = std::sync::mpsc::channel();
+            let (event_tx, event_rx) = std::sync::mpsc::channel();
+            state_tx
+                .send(probe_fleet_interface::RobotStateUpdated::new(
+                    robot_id,
+                    0.0,
+                    0.0,
+                    0.0,
+                    RobotRunState::Idle,
+                ))
+                .unwrap();
+            Self {
+                robot_id,
+                caps: nav_caps(),
+                answer_after,
+                asked,
+                state_rx: Mutex::new(Some(state_rx)),
+                event_rx: Mutex::new(Some(event_rx)),
+                _state_tx: state_tx,
+                _event_tx: event_tx,
+            }
+        }
+    }
+
+    impl FleetInterfacePort for SlowPort {
+        fn adapter_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn robot_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn capabilities(&self) -> &Capabilities {
+            &self.caps
+        }
+        fn dispatch(
+            &mut self,
+            _task: &TaskSpec,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(self.answer_after);
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+        fn interrupt(
+            &mut self,
+            _interrupt: &Interrupt,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+        fn subscribe_state(
+            &self,
+        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
+            self.state_rx.lock().unwrap().take().expect("taken once")
+        }
+        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
+            self.event_rx.lock().unwrap().take().expect("taken once")
+        }
+    }
+
+    /// Robots slow to answer cost a tick one wait, not one each: the tick sends
+    /// every dispatch it decided and then waits for the answers together.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn slow_answers_cost_a_tick_one_wait() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut runtime = runtime();
+        for _ in 0..5 {
+            let port = SlowPort::new(Duration::from_secs(2), Arc::clone(&asked));
+            runtime.register_robot(RobotSession::new(Box::new(port)));
+            runtime.submit_mission(nav_mission()).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while asked.load(std::sync::atomic::Ordering::SeqCst) < 5 {
+            assert!(
+                Instant::now() < deadline,
+                "not every robot was sent its dispatch"
+            );
+            let started = Instant::now();
+            runtime.tick().await;
+            assert!(
+                started.elapsed() < Duration::from_millis(120),
+                "a tick took {:?} waiting on slow answers",
+                started.elapsed()
+            );
+        }
+        runtime.shutdown().await;
+    }
+
+    /// A dispatch whose answer has not come back is not sent again, and the
+    /// acceptance that comes late still confirms the work.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dispatch_is_sent_once_and_its_late_acceptance_holds() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut runtime = runtime();
+        let port = SlowPort::new(Duration::from_millis(400), Arc::clone(&asked));
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+        runtime.submit_mission(nav_mission()).unwrap();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+
+        let mut confirmed = 0;
+        for _ in 0..12 {
+            confirmed += runtime.tick().await.dispatched;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(
+            asked.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "sent again while awaited"
+        );
+        assert_eq!(confirmed, 1, "the late acceptance was dropped");
+        runtime.shutdown().await;
     }
 
     /// A ledger that never catches up: it holds back every order handed to it and
