@@ -509,7 +509,9 @@ fn a_jerk_along_the_way_holds_into_a_slow_leg_and_onto_a_stop() {
 
 /// Round the drill's path, empty and turning or sliding round its bends, and
 /// under the heavy load turning round them, the robot's jerk along its way stays
-/// within a tenth of its tuning at every period.
+/// within a tenth of its tuning at every period, and its speed above no limit by
+/// more than the slack a jerk-limited ramp eases back from: onto a slower leg's
+/// limit as it speeds up, and onto its top speed between the steps it planned.
 #[test]
 fn a_jerk_along_the_way_holds_round_the_drill_path() {
     let runs = [
@@ -523,6 +525,11 @@ fn a_jerk_along_the_way_holds_round_the_drill_path() {
             let case = format!("{name}, {kinematics:?}, P {period_ms}");
             assert_eq!(run.end, Some(PathEnd::Done), "{case}");
             assert!(run.jerk <= 1.1, "{case}: jerk at {} of its limit", run.jerk);
+            assert!(
+                run.over_mps <= crate::motion::CROSSING_SLACK_MPS,
+                "{case}: {} m/s over its limit",
+                run.over_mps
+            );
         }
     }
 }
