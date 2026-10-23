@@ -308,7 +308,9 @@ impl AgentReportingService for AgentReporting {
             match apply_frame(&self.pool, &frame).await {
                 Ok(_) => {
                     accepted_frames += 1;
-                    resend_drifted_options(&self.pool, &frame);
+                    if drift_check_due(&frame) {
+                        resend_drifted_options(&self.pool, &frame);
+                    }
                 }
                 // **The stream is not closed.** Closing the connection on one frame's DB
                 // error would send the agent into a reconnect storm, and the whole host would
@@ -421,6 +423,40 @@ fn resend_due(id: uuid::Uuid) -> bool {
         return false;
     }
     sent.insert(id, now);
+    true
+}
+
+/// The options each agent last reported, and when they were last checked
+/// against the ledger.
+static DRIFT_CHECKED: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, (u64, std::time::Instant)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Whether `frame`'s options are due a check against the ledger: when the agent
+/// reports others than it last did, and otherwise once a minute, which finds a
+/// ledger change the agent missed. A frame comes every few seconds per host, and
+/// the check is a join across five tables.
+fn drift_check_due(frame: &pb::HealthReport) -> bool {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for managed in &frame.managed {
+        managed.package_name.hash(&mut hasher);
+        managed.restart_policy.hash(&mut hasher);
+        managed.sw_instance_id.hash(&mut hasher);
+        format!("{:?}", managed.autostart).hash(&mut hasher);
+    }
+    let digest = hasher.finish();
+    let now = std::time::Instant::now();
+    let mut checked = DRIFT_CHECKED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if checked
+        .get(&frame.agent_id)
+        .is_some_and(|(seen, at)| *seen == digest && now.duration_since(*at) < RESEND_EVERY)
+    {
+        return false;
+    }
+    checked.insert(frame.agent_id.clone(), (digest, now));
     true
 }
 

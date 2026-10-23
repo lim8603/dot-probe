@@ -168,20 +168,30 @@ static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
 
 /// Hash a plaintext password with bcrypt at the default cost.
 ///
+/// Run on the blocking pool: at the default cost one hash is a few hundred
+/// milliseconds of CPU, which on a runtime worker would hold up every request
+/// and stream scheduled beside it.
+///
 /// # Errors
 ///
 /// Returns [`ApiError::Internal`] if hashing fails (e.g. the password exceeds
 /// bcrypt's 72-byte input limit).
-pub(crate) fn hash_password(plaintext: &str) -> ApiResult<String> {
-    bcrypt::hash(plaintext, bcrypt::DEFAULT_COST)
+pub(crate) async fn hash_password(plaintext: &str) -> ApiResult<String> {
+    let plaintext = plaintext.to_owned();
+    tokio::task::spawn_blocking(move || bcrypt::hash(plaintext, bcrypt::DEFAULT_COST))
+        .await
+        .map_err(|e| ApiError::Internal(format!("password hashing failed: {e}")))?
         .map_err(|e| ApiError::Internal(format!("password hashing failed: {e}")))
 }
 
-/// Verify a plaintext password against a stored bcrypt hash. A malformed stored
-/// hash verifies as `false` rather than erroring, so a corrupt row cannot be
-/// used to authenticate.
-fn verify_password(plaintext: &str, hash: &str) -> bool {
-    bcrypt::verify(plaintext, hash).unwrap_or(false)
+/// Verify a plaintext password against a stored bcrypt hash, on the blocking
+/// pool as [`hash_password`] is. A malformed stored hash verifies as `false`
+/// rather than erroring, so a corrupt row cannot be used to authenticate.
+async fn verify_password(plaintext: &str, hash: &str) -> bool {
+    let (plaintext, hash) = (plaintext.to_owned(), hash.to_owned());
+    tokio::task::spawn_blocking(move || bcrypt::verify(plaintext, &hash).unwrap_or(false))
+        .await
+        .unwrap_or(false)
 }
 
 // --- JWT -------------------------------------------------------------------
@@ -757,12 +767,12 @@ async fn login(
     else {
         // No such user: still run one bcrypt verify against a dummy hash so the
         // response time matches a real account, defeating username enumeration.
-        verify_password(&body.password, &DUMMY_HASH);
+        verify_password(&body.password, &DUMMY_HASH).await;
         return Err(invalid());
     };
 
     if row.state == "Deleted" {
-        verify_password(&body.password, &DUMMY_HASH);
+        verify_password(&body.password, &DUMMY_HASH).await;
         return Err(invalid());
     }
 
@@ -773,7 +783,7 @@ async fn login(
         ));
     }
 
-    if !verify_password(&body.password, &row.password_hash) {
+    if !verify_password(&body.password, &row.password_hash).await {
         // Atomically increment the failure counter (RETURNING the new value) so
         // concurrent wrong-password attempts cannot race past the threshold via
         // lost updates.
@@ -959,16 +969,37 @@ mod tests {
         assert_eq!(got, Some("198.51.100.7".to_owned()));
     }
 
-    #[test]
-    fn password_hash_round_trips() {
-        let hash = hash_password("hunter2").expect("hash");
-        assert!(verify_password("hunter2", &hash));
-        assert!(!verify_password("wrong", &hash));
+    #[tokio::test]
+    async fn password_hash_round_trips() {
+        let hash = hash_password("hunter2").await.expect("hash");
+        assert!(verify_password("hunter2", &hash).await);
+        assert!(!verify_password("wrong", &hash).await);
     }
 
-    #[test]
-    fn malformed_hash_verifies_false() {
-        assert!(!verify_password("anything", "not-a-bcrypt-hash"));
+    #[tokio::test]
+    async fn malformed_hash_verifies_false() {
+        assert!(!verify_password("anything", "not-a-bcrypt-hash").await);
+    }
+
+    /// Two logins hashing at once leave a one-worker runtime free to run a timer
+    /// beside them: the hashing is not on the worker.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn hashing_leaves_the_runtime_free() {
+        let hash = hash_password("hunter2").await.expect("hash");
+        let started = std::time::Instant::now();
+        let (_, _, woke) = tokio::join!(
+            tokio::spawn({
+                let hash = hash.clone();
+                async move { verify_password("hunter2", &hash).await }
+            }),
+            tokio::spawn(async move { verify_password("hunter2", &hash).await }),
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                started.elapsed()
+            }),
+        );
+        let woke = woke.expect("timer task");
+        assert!(woke < std::time::Duration::from_millis(100), "{woke:?}");
     }
 
     #[test]

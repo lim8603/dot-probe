@@ -209,7 +209,7 @@ async fn set_password(
 ) -> ApiResult<StatusCode> {
     require_user_admin(&user)?;
     validate_password(&body.password)?;
-    let hash = hash_password(&body.password)?;
+    let hash = hash_password(&body.password).await?;
     let mut tx = state.pool.begin().await?;
     require_target_within_reach(
         &mut tx,
@@ -384,7 +384,7 @@ async fn create(
     require_role_within_reach(&user, &body.role, "assigning")?;
     validate_username(&body.username)?;
     validate_password(&body.password)?;
-    let password_hash = hash_password(&body.password)?;
+    let password_hash = hash_password(&body.password).await?;
     // The account change and its audit row commit together: user management is a
     // privilege-granting surface, so it gets the same governance trail as solution
     // lifecycle transitions.
@@ -490,7 +490,10 @@ async fn update(
     // Administrator, or the target never was one, or another active Administrator
     // remains. Moving the last Administrator off the role would make the next start
     // seed the default account again.
-    let new_hash = body.password.as_deref().map(hash_password).transpose()?;
+    let new_hash = match body.password.as_deref() {
+        Some(password) => Some(hash_password(password).await?),
+        None => None,
+    };
     let password_rotated = new_hash.is_some();
     let mut tx = state.pool.begin().await?;
     // The role before the write, so the audit row can say whether this was a
