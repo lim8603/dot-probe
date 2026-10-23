@@ -1424,6 +1424,48 @@ fn on_the_bend(turn_rate: f64, before: f64, off: f64) -> (PathFollower, (f64, f6
     (p, pose)
 }
 
+/// A robot standing short of a leg's start, on the bend that runs into it and
+/// headed off the bend, turns on the spot to the way the bend runs where it
+/// stands, the heading it is aligned on there, and drives on once its turn has
+/// wound down: turned to the leg's own heading instead, it would never be aligned.
+#[test]
+fn a_robot_standing_short_of_a_leg_turns_to_the_bends_way_and_drives_on() {
+    let mut p = curving(KinematicsModel::Differential);
+    p.set_turn_rate(0.6);
+    p.set_turn_speed(0.8);
+    p.set_waypoints(vec![
+        Waypoint::new(2.0, 0.0).with_leg(tangent(true)),
+        bend(2.0, 0.0, 0.0, tangent(false)),
+        Waypoint::new(4.0, 6.0).with_leg(tangent(true)),
+    ]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    p.advance_if_arrived(2.0, 0.0, 0.0);
+    // 0.1 m short of (4, 2) round the centre (2, 2), headed 0.2 rad off the bend.
+    let angle = -0.05_f64;
+    let (x, y) = (
+        2.0f64.mul_add(angle.cos(), 2.0),
+        2.0f64.mul_add(angle.sin(), 2.0),
+    );
+    let mut theta = angle + FRAC_PI_2 + 0.2;
+    let (dt, mut turn, mut departed) = (0.01, 0.0_f64, false);
+    for _ in 0..2_000 {
+        p.set_turn_now(turn, true);
+        p.advance_if_arrived(x, y, theta);
+        let cmd = p.compute_velocity(x, y, theta);
+        if cmd.linear > 0.0 {
+            departed = true;
+            break;
+        }
+        // A shaper's turn, changing no faster than the rate.
+        turn += (cmd.angular - turn).clamp(-0.6 * dt, 0.6 * dt);
+        theta += turn * dt;
+    }
+    assert_eq!(p.fault(), None);
+    assert_eq!(p.leg_index(), 2);
+    assert!(departed, "still turning at {theta}");
+    assert!((theta - (angle + FRAC_PI_2)).abs() <= LegTuning::default().align_rad);
+}
+
 /// Round a bend the robot's turn `ω = v·k` changes by `k·v̇` with its speed, so
 /// the speed changes there no faster than the share of the turn rate a bend
 /// takes allows: up from the speed it has, and down for its heading's own

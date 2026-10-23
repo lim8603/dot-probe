@@ -1067,6 +1067,7 @@ fn sources_of(report: &pb::DriveLimitsReport) -> pb::DriveLimitsReport {
         jerk_mps3: bare(&report.jerk_mps3),
         lateral_jerk_mps3: bare(&report.lateral_jerk_mps3),
         load_mass: report.load_mass,
+        without_settings: report.without_settings,
     }
 }
 

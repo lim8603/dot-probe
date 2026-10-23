@@ -14,6 +14,13 @@ pub struct DriveLimitsReport {
     /// say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load_mass: Option<motion::LoadMass>,
+    /// The robot holds no drive settings from its fleet and drives by its
+    /// hardware and site tuning alone. Not an alarm: a fleet hands none where
+    /// nothing is declared, and settings sent but not taken are raised where the
+    /// settings hash is compared. A robot that leaves it out reported only once
+    /// settings were in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_settings: bool,
 }
 
 /// One axis's limit and what set it.
@@ -90,6 +97,7 @@ impl From<&motion::DriveLimits> for DriveLimitsReport {
                 })
             }),
             load_mass: Some(limits.load_mass),
+            without_settings: false,
         }
     }
 }

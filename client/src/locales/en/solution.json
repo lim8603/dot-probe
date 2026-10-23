@@ -901,6 +901,7 @@
     "live": {
       "title": "Drive limits",
       "notReported": "The robot reports no limits",
+      "withoutSettings": "No drive settings handed to it: the robot drives by its hardware and site tuning",
       "failed": "Could not read them from the fleet"
     },
     "payload": {

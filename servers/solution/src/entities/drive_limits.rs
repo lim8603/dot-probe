@@ -154,27 +154,33 @@ async fn delete(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let expected = expected_updated_at(&headers)?;
-    let current: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "SELECT updated_at FROM robot_model_payload_limits
-         WHERE robot_model_id = $1 AND payload_id = $2",
+    // The version is checked by the delete itself: a replace committed between a
+    // separate check and the delete would be deleted with it.
+    let result = sqlx::query(
+        "DELETE FROM robot_model_payload_limits
+         WHERE robot_model_id = $1 AND payload_id = $2
+           AND ($3::timestamptz IS NULL OR updated_at = $3)",
     )
     .bind(id)
     .bind(payload_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    let Some(current) = current else {
-        return Err(ApiError::NotFound);
-    };
-    if expected.is_some_and(|e| e != current) {
-        return Err(ApiError::PreconditionFailed);
-    }
-    sqlx::query(
-        "DELETE FROM robot_model_payload_limits WHERE robot_model_id = $1 AND payload_id = $2",
-    )
-    .bind(id)
-    .bind(payload_id)
+    .bind(expected)
     .execute(&state.pool)
     .await?;
+    if result.rows_affected() == 0 {
+        let exists: Option<DateTime<Utc>> = sqlx::query_scalar(
+            "SELECT updated_at FROM robot_model_payload_limits
+             WHERE robot_model_id = $1 AND payload_id = $2",
+        )
+        .bind(id)
+        .bind(payload_id)
+        .fetch_optional(&state.pool)
+        .await?;
+        return Err(if exists.is_some() {
+            ApiError::PreconditionFailed
+        } else {
+            ApiError::NotFound
+        });
+    }
     crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)
         .await;
     Ok(StatusCode::NO_CONTENT)

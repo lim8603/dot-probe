@@ -223,6 +223,9 @@ pub struct DriveLimitsLive {
     /// The load mass gross-mass scaling used; `None` when the robot does not
     /// say.
     pub load_mass: Option<LoadMassLive>,
+    /// The robot holds no drive settings from its fleet and drives by its
+    /// hardware and site tuning alone; not an alarm by itself.
+    pub without_settings: bool,
 }
 
 /// One axis's limit and what set it.
@@ -310,7 +313,11 @@ impl DriveLimitsLive {
                 kg: None,
             },
         });
-        Self { axes, load_mass }
+        Self {
+            axes,
+            load_mass,
+            without_settings: report.without_settings,
+        }
     }
 }
 
@@ -1497,6 +1504,7 @@ mod tests {
                 ..Axes::default()
             },
             load_mass: Some(LoadMass::AssumedRated(120.0)),
+            without_settings: true,
         });
         snap.apply_state(&state);
         let live = DriveLimitsLive::from_report(snap.drive_limits.as_ref().expect("folded"));
@@ -1525,6 +1533,7 @@ mod tests {
                     kind: "assumed_rated".into(),
                     kg: Some(120.0),
                 }),
+                without_settings: true,
             }
         );
 

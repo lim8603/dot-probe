@@ -5,8 +5,11 @@ import { fleetRequest } from './fleetRest';
 type RobotDriveLimits = components['schemas']['RobotDriveLimits'];
 type AxisLimitLive = components['schemas']['AxisLimitLive'];
 
-/** The robot's limits by axis as it reports them; `null` = it reports none (yet). */
-export type LiveDriveLimits = Partial<Record<AxisKey, AxisLimit>> | null;
+/**
+ * The robot's limits by axis as it reports them, and whether it drives without the drive settings a
+ * fleet hands it, on its hardware and site tuning alone; `null` = it reports none (yet).
+ */
+export type LiveDriveLimits = { axes: Partial<Record<AxisKey, AxisLimit>>; withoutSettings: boolean } | null;
 
 /** One reported axis's source in the shape the console names sources in; an unknown kind stays unknown. */
 export function sourceOfLive(axis: AxisLimitLive): LimitSource {
@@ -32,11 +35,12 @@ export function sourceOfLive(axis: AxisLimitLive): LimitSource {
 /** The reported axes keyed by name; axes a newer robot names that this build does not know are left out. */
 export function liveLimitsOf(body: RobotDriveLimits): LiveDriveLimits {
   if (!body.reported) return null;
-  const out: Partial<Record<AxisKey, AxisLimit>> = {};
+  const axes: Partial<Record<AxisKey, AxisLimit>> = {};
   for (const axis of body.reported.axes) {
-    out[axis.axis as AxisKey] = { value: axis.value, source: sourceOfLive(axis) };
+    axes[axis.axis as AxisKey] = { value: axis.value, source: sourceOfLive(axis) };
   }
-  return out;
+  // A fleet older than the flag leaves it out: its robots reported only once settings were in.
+  return { axes, withoutSettings: body.reported.without_settings === true };
 }
 
 /**

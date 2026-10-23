@@ -57,7 +57,7 @@ import { formatDate } from '../../lib/dateFormat';
 import { apiClient } from '../../api/client';
 import RobotDrivePanel from './RobotDrivePanel';
 import { type RobotDriveDraft, type RobotDriveErrors, pairChanges, robotDriveBody, robotDriveDraftOf } from './driveLimits';
-import { usePairLimits, usePayloadTags, usePayloads } from './useDriveRows';
+import { NO_ROWS, type PayloadLimits, usePairLimits, usePayloadTags, usePayloads } from './useDriveRows';
 
 type RobotModel = components['schemas']['RobotModel'];
 type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
@@ -408,7 +408,10 @@ export default function RobotsView() {
   // Drive facts: read through their own endpoints, edited in a draft beside the form, written by the
   // card's one save. Overrides are rows of their own, written after the model.
   const [pairsRead, setPairsRead] = useState(0);
-  const pairs = usePairLimits(selectedModel?.id ?? null, pairsRead);
+  const readPairs = usePairLimits(selectedModel?.id ?? null, pairsRead);
+  const pairs = readPairs ?? NO_ROWS;
+  // What the draft's overrides are compared with on save: those it began from, not any read since.
+  const [pairsAtEdit, setPairsAtEdit] = useState<PayloadLimits[]>([]);
   const payloads = usePayloads();
   const tags = usePayloadTags();
   const [driveDraft, setDriveDraft] = useState<RobotDriveDraft | null>(null);
@@ -417,9 +420,12 @@ export default function RobotsView() {
   const tab = selectedModel && tabFor?.id === selectedModel.id ? tabFor.tab : 'instances';
   const [previewPayloadId, setPreviewPayloadId] = useState<string | null>(null);
 
+  // A driving model is edited once its overrides are read: begun on none, a save would delete them.
+  const canStartEdit = canWrite && !!selectedModel && (isFixedKind(robotKindOf(selectedModel.robot_kind)) || readPairs !== null);
   const startEdit = () => {
-    if (!selectedModel || !canWrite) return;
+    if (!selectedModel || !canStartEdit) return;
     resetForm(selectedModel);
+    setPairsAtEdit(pairs);
     setDriveDraft(robotDriveDraftOf(selectedModel, pairs));
     setDriveErrors(undefined);
     setEditingFor(selectedModel.id);
@@ -458,7 +464,7 @@ export default function RobotsView() {
         etag,
       );
       if (drives) {
-        const { put, remove } = pairChanges(pairs, driveDraft.pairs);
+        const { put, remove } = pairChanges(pairsAtEdit, driveDraft.pairs);
         const base = `/robot-models/${selectedModel.id}/payload-limits`;
         try {
           await Promise.all([
@@ -891,7 +897,7 @@ export default function RobotsView() {
               titleAdornment={
                 <Chip variant="outlined" label={t(`robots.kind.${robotKindOf(selectedModel.robot_kind)}`)} />
               }
-              onEdit={canWrite ? startEdit : undefined}
+              onEdit={canStartEdit ? startEdit : undefined}
               editing={editing}
               footer={
                 editing ? (

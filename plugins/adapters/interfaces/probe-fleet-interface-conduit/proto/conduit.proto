@@ -303,6 +303,10 @@ message DriveLimitsReport {
   AxisLimit lateral_jerk_mps3 = 7;
   // The load mass gross-mass scaling used; absent = not said.
   LoadMass load_mass = 8;
+  // The robot holds no drive settings from its fleet and drives by its hardware
+  // and site tuning alone. False from a robot that does not say: such robots
+  // reported only once settings were in.
+  bool without_settings = 9;
 }
 
 message AxisLimit {
