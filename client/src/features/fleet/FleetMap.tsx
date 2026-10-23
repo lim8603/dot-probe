@@ -57,6 +57,7 @@ import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
 import RobotPopup from './RobotPopup';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
+import type { LiveDriveLimits } from './driveLimitsLive';
 import type { HeldMission } from './heldApi';
 import type { AlarmLive, Robot } from './fleetTypes';
 
@@ -87,6 +88,8 @@ export interface FleetMapProps {
   payloadBlockedReason?: string;
   /** Opens the order lane, where a robot's work under way is. */
   onOpenOrders?: () => void;
+  /** Reads the selected robot's reported drive limits; see `RobotPopup`. */
+  loadDriveLimits?: (signal: AbortSignal) => Promise<LiveDriveLimits>;
   /** Zone id to occupancy; zones absent from the frame stay empty. */
   zoneStates?: Record<string, ZoneOccupancy>;
   /** Equipment id to live state (chargers, mainly). */
@@ -232,6 +235,7 @@ export default function FleetMap({
   selectedRobotPayload = null,
   onSettlePayload,
   payloadBlockedReason,
+  loadDriveLimits,
   onOpenOrders,
   zoneStates,
   equipmentStates,
@@ -764,6 +768,7 @@ export default function FleetMap({
               payload={selectedRobotPayload}
               onSettlePayload={onSettlePayload}
               payloadBlockedReason={payloadBlockedReason}
+              loadDriveLimits={loadDriveLimits}
               onOpenOrders={onOpenOrders}
               onClose={() => onSelectRobot(null)}
               onStartSeeding={onStartSeeding}

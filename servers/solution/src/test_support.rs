@@ -262,6 +262,8 @@ async fn force_delete(
         // blocks both `sw-packages` and `robot-instances` until it goes first.
         "sw-instances" => force_delete_plain(&state, "sw_instances", id).await?,
         "payloads" => force_delete_plain(&state, "payloads", id).await?,
+        // A tag a payload still carries is refused; the payloads go first.
+        "payload-tags" => force_delete_plain(&state, "payload_tags", id).await?,
         "payload-instances" => force_delete_plain(&state, "payload_instances", id).await?,
         "equipments" => force_delete_plain(&state, "equipments", id).await?,
         "protocols" => force_delete_plain(&state, "protocols", id).await?,

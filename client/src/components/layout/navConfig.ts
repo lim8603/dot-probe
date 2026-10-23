@@ -9,6 +9,7 @@ import {
   FormatListBulleted,
   Group,
   Inventory2,
+  Label,
   Layers,
   Map as MapIcon,
   Monitor,
@@ -52,6 +53,7 @@ export type NavKey =
   | 'equipments'
   | 'protocols'
   | 'payloads'
+  | 'payloadTags'
   | 'workInstructions'
   | 'jobTemplates'
   | 'swPackages'
@@ -144,6 +146,7 @@ export const NAV_SECTIONS: NavSection[] = [
       // Protocols follow equipment. See ADR-063.
       { key: 'protocols', path: '/master/protocols', permission: 'solution:read', Icon: Protocol },
       { key: 'payloads', path: '/master/payloads', permission: 'solution:read', Icon: Inventory2 },
+      { key: 'payloadTags', path: '/master/payload-tags', permission: 'solution:read', Icon: Label },
       {
         key: 'workInstructions',
         path: '/master/work-instructions',

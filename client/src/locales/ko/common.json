@@ -28,6 +28,7 @@
     "equipments": "설비",
     "protocols": "규약",
     "payloads": "운반물",
+    "payloadTags": "운반물 태그",
     "workInstructions": "작업지시서",
     "jobTemplates": "작업양식",
     "swPackages": "소프트웨어",

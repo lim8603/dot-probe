@@ -844,6 +844,118 @@
       "countRange": "Must be between 1 and {{max}}"
     }
   },
+  "driveLimits": {
+    "axis": {
+      "speed_mps": "Top speed",
+      "accel_mps2": "Acceleration",
+      "decel_mps2": "Normal deceleration",
+      "angular_accel_radps2": "Angular acceleration",
+      "lateral_accel_mps2": "Lateral acceleration",
+      "jerk_mps3": "Jerk",
+      "lateral_jerk_mps3": "Lateral jerk"
+    },
+    "source": {
+      "hardware": "Hardware",
+      "site_tuning": "Site tuning",
+      "gross_mass": "Gross mass",
+      "pair": "Pair",
+      "pinned": "Pinned",
+      "tag": "Tag · {{tag}}",
+      "calculated": "Calculated · {{rule}}",
+      "battery": "Battery",
+      "slowing_held": "Held by braking",
+      "unknown": "Unknown"
+    },
+    "rule": {
+      "vehicle_tipping": "robot tipping",
+      "load_tipping": "load tipping",
+      "sliding": "sliding",
+      "unknown": "unknown"
+    },
+    "none": "None",
+    "blank": "Empty · {{axes}}",
+    "bands": {
+      "title": "Vibration bands",
+      "low": "Low (m/s)",
+      "high": "High (m/s)",
+      "accel": "Min. crossing accel. (m/s²)",
+      "add": "+ Band",
+      "remove": "Remove this band"
+    },
+    "table": {
+      "title": "Limits by axis",
+      "axis": "Axis",
+      "limit": "Limit",
+      "source": "Source",
+      "noSource": "No source",
+      "refused": "A value cannot be driven by — {{reason}}",
+      "pickRobotModel": "Robot model",
+      "pickPayload": "Payload"
+    },
+    "validation": {
+      "limit": "Enter a number above zero",
+      "number": "Enter all three as numbers",
+      "order": "Low must be below high",
+      "accel": "Crossing acceleration must be above zero"
+    },
+    "live": {
+      "title": "Drive limits",
+      "notReported": "The robot reports no limits",
+      "failed": "Could not read them from the fleet"
+    },
+    "payload": {
+      "tabInstances": "Units",
+      "tabDrive": "Drive limits",
+      "cog": "Centre of gravity height",
+      "cogHalf": "Empty · half the height",
+      "tags": "Tags",
+      "pinned": "Pinned numbers"
+    },
+    "robot": {
+      "tab": "Drive · body",
+      "profile": "Drive profile",
+      "body": "Body",
+      "bodyMass": "Body mass (kg)",
+      "supportWidth": "Support width (mm)",
+      "deckHeight": "Deck height (mm)",
+      "bodyCog": "Body centre of gravity height (mm)",
+      "overrides": "Overrides by payload",
+      "overridePayload": "Payload",
+      "overrideAxes": "Axes set",
+      "overrideBands": "Bands",
+      "overrideAdd": "+ Override",
+      "overrideEdit": "Edit override",
+      "overrideRemove": "Delete override",
+      "overrideDialogAdd": "Add override by payload",
+      "overrideDialogEdit": "Edit override by payload",
+      "overrideNoPayload": "No payload is left to override",
+      "overrideRemoveConfirm": "Deletes the override for {{payload}}"
+    }
+  },
+  "payloadTags": {
+    "title": "Payload tags",
+    "filterPlaceholder": "Search by name…",
+    "empty": "No payload tags",
+    "columns": {
+      "name": "Name",
+      "payloads": "Payloads"
+    },
+    "detail": {
+      "placeholderTitle": "Select a tag",
+      "payloadCount": "Payloads {{count}}",
+      "presets": "Presets by axis",
+      "friction": "Friction coefficient"
+    },
+    "form": {
+      "createTitle": "Add payload tag",
+      "name": "Name"
+    },
+    "validation": {
+      "required": "Enter a name",
+      "taken": "A tag with this name exists"
+    },
+    "deleteBlocked": "{{count}} payload(s) carry this tag"
+  },
   "payloads": {
     "title": "Payloads",
     "filterPlaceholder": "Search by name…",
@@ -2418,6 +2530,19 @@
           "s6": {
             "title": "Restore",
             "body": "The Versions tab re-publishes an old version as a new one. History is never erased — a restore is itself a version."
+          }
+        }
+      },
+      "payloadTags": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "Tags are made on site",
+            "body": "The product ships no tags. Make one for each property the site knows, such as liquid or vibration-sensitive loads, and enter its presets by axis, friction coefficient and vibration bands. An empty axis is one the tag says nothing about."
+          },
+          "s2": {
+            "title": "Changes apply at once",
+            "body": "Editing a tag changes the drive limits of every payload carrying it at once. A number a payload pins on that axis wins. A tag a payload carries cannot be deleted."
           }
         }
       },

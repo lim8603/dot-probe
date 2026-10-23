@@ -83,6 +83,7 @@ export {
   HelpOutlineOutlined as HelpOutline, // Page guide "?" (icon-map `help`).
   InsertDriveFileOutlined,
   Inventory2Outlined as Inventory2,
+  LabelOutlined as Label, // Payload tags (icon-map `label`); `tag` is a software release's.
   LanguageOutlined as Language, // App bar language picker (icon-map `globe`).
   LayersOutlined as Layers,
   LightModeOutlined as LightMode,

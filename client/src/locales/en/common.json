@@ -28,6 +28,7 @@
     "equipments": "Equipment",
     "protocols": "Protocols",
     "payloads": "Payloads",
+    "payloadTags": "Payload tags",
     "workInstructions": "Work Instructions",
     "jobTemplates": "Job Templates",
     "swPackages": "SW Packages",

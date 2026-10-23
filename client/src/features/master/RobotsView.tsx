@@ -54,6 +54,10 @@ import { MONO_FONT } from '../../theme/theme';
 import { withUnit } from '../../components/master/withUnit';
 import { fs } from '../../theme/tokens';
 import { formatDate } from '../../lib/dateFormat';
+import { apiClient } from '../../api/client';
+import RobotDrivePanel from './RobotDrivePanel';
+import { type RobotDriveDraft, type RobotDriveErrors, pairChanges, robotDriveBody, robotDriveDraftOf } from './driveLimits';
+import { usePairLimits, usePayloadTags, usePayloads } from './useDriveRows';
 
 type RobotModel = components['schemas']['RobotModel'];
 type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
@@ -400,13 +404,35 @@ export default function RobotsView() {
   });
   const [inlineSaving, setInlineSaving] = useState(false);
   const editing = !!selectedModel && editingFor === selectedModel.id;
+
+  // Drive facts: read through their own endpoints, edited in a draft beside the form, written by the
+  // card's one save. Overrides are rows of their own, written after the model.
+  const [pairsRead, setPairsRead] = useState(0);
+  const pairs = usePairLimits(selectedModel?.id ?? null, pairsRead);
+  const payloads = usePayloads();
+  const tags = usePayloadTags();
+  const [driveDraft, setDriveDraft] = useState<RobotDriveDraft | null>(null);
+  const [driveErrors, setDriveErrors] = useState<RobotDriveErrors | undefined>(undefined);
+  const [tabFor, setTabFor] = useState<{ id: string; tab: string } | null>(null);
+  const tab = selectedModel && tabFor?.id === selectedModel.id ? tabFor.tab : 'instances';
+  const [previewPayloadId, setPreviewPayloadId] = useState<string | null>(null);
+
   const startEdit = () => {
     if (!selectedModel || !canWrite) return;
     resetForm(selectedModel);
+    setDriveDraft(robotDriveDraftOf(selectedModel, pairs));
+    setDriveErrors(undefined);
     setEditingFor(selectedModel.id);
   };
   const saveInline = form.handleSubmit(async (values) => {
     if (!selectedModel) return;
+    // A model that does not drive keeps the drive facts it had; the tab is not shown for it.
+    const drives = !isFixedKind(values.robot_kind) && driveDraft !== null;
+    const drive = drives ? robotDriveBody(driveDraft) : null;
+    if (drive && 'errors' in drive) {
+      setDriveErrors(drive.errors);
+      return;
+    }
     setInlineSaving(true);
     try {
       const { data, etag } = await crud.getForEdit(selectedModel.id);
@@ -416,7 +442,7 @@ export default function RobotsView() {
         crud.refresh();
         return;
       }
-      // The card does not edit the drive profile or body facts; the PUT replaces the whole row, so they go back as read.
+      // The PUT replaces the whole row: what the card does not edit goes back as read.
       await crud.update(
         selectedModel.id,
         {
@@ -427,9 +453,25 @@ export default function RobotsView() {
           deck_height_mm: data.deck_height_mm,
           body_cog_height_mm: data.body_cog_height_mm,
           stability_margin: data.stability_margin,
+          ...(drive && 'body' in drive ? drive.body : {}),
         },
         etag,
       );
+      if (drives) {
+        const { put, remove } = pairChanges(pairs, driveDraft.pairs);
+        const base = `/robot-models/${selectedModel.id}/payload-limits`;
+        try {
+          await Promise.all([
+            ...put.map(([payloadId, declared]) => apiClient.put(`${base}/${payloadId}`, { drive_limits: declared })),
+            ...remove.map((payloadId) => apiClient.del(`${base}/${payloadId}`)),
+          ]);
+        } catch (error) {
+          // The model is saved by now; the overrides read back below show which of them were.
+          const detail = error instanceof Error ? error.message : String(error);
+          dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+        }
+        setPairsRead((n) => n + 1);
+      }
       setEditingFor(null);
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
@@ -854,11 +896,28 @@ export default function RobotsView() {
               footer={
                 editing ? (
                   <EditToggleBar
-                    onCancel={() => setEditingFor(null)}
+                    onCancel={() => {
+                      setEditingFor(null);
+                      setDriveDraft(null);
+                    }}
                     onSave={() => void saveInline()}
                     saving={inlineSaving}
                   />
                 ) : undefined
+              }
+              // A model that does not drive has no drive tab.
+              tabs={
+                editing || isFixedKind(robotKindOf(selectedModel.robot_kind))
+                  ? undefined
+                  : {
+                      value: tab,
+                      onChange: (key) => setTabFor({ id: selectedModel.id, tab: key }),
+                      placement: 'body',
+                      items: [
+                        { key: 'instances', label: t('driveLimits.payload.tabInstances'), count: selectedModel.instance_count },
+                        { key: 'drive', label: t('driveLimits.robot.tab') },
+                      ],
+                    }
               }
               // While editing, the form below carries the same values; do not show the read grid twice.
               attributes={editing ? undefined : [
@@ -966,11 +1025,38 @@ export default function RobotsView() {
               }
             >
               {editing ? (
-                // The edit form shares the read grid's left edge, capped at 560 px; one full-width column makes fields too long.
-                <Stack spacing={2} sx={{ maxWidth: 560 }}>
-                  {requiredFields}
-                  {detailFields}
-                </Stack>
+                <>
+                  {/* The edit form shares the read grid's left edge, capped at 560 px; one full-width column makes fields too long. */}
+                  <Stack spacing={2} sx={{ maxWidth: 560 }}>
+                    {requiredFields}
+                    {detailFields}
+                  </Stack>
+                  {/* Editing has no tabs: the card's one save covers the drive facts too, so they follow the form. */}
+                  {!isFixedKind(kindInForm) && driveDraft && (
+                    <Box sx={{ mt: 2, pt: 0.5, borderTop: 1, borderColor: 'divider' }}>
+                      <RobotDrivePanel
+                        model={selectedModel}
+                        pairs={pairs}
+                        payloads={payloads}
+                        tags={tags}
+                        draft={driveDraft}
+                        errors={driveErrors}
+                        onDraftChange={setDriveDraft}
+                        previewPayloadId={previewPayloadId}
+                        onPreviewPayload={setPreviewPayloadId}
+                      />
+                    </Box>
+                  )}
+                </>
+              ) : tab === 'drive' && !isFixedKind(robotKindOf(selectedModel.robot_kind)) ? (
+                <RobotDrivePanel
+                  model={selectedModel}
+                  pairs={pairs}
+                  payloads={payloads}
+                  tags={tags}
+                  previewPayloadId={previewPayloadId}
+                  onPreviewPayload={setPreviewPayloadId}
+                />
               ) : (
                 <RobotInstancePanel
                   key={selectedModel.id}

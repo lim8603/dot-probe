@@ -993,6 +993,55 @@ test('monitor - a laden robot without a sensor is marked, and confirming the sam
   await expect(section).toHaveCount(0);
 });
 
+test('monitor - a robot popup asks for its drive limits only unfolded, and names what set each', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  let asked = 0;
+  await page.route(`**/robots/${READY_ROBOT.robot_id}/drive-limits`, async (route) => {
+    const cors = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, OPTIONS',
+      'access-control-allow-headers': 'authorization',
+    };
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    asked += 1;
+    await route.fulfill({
+      status: 200,
+      headers: { ...cors, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        robot_id: READY_ROBOT.robot_id,
+        reported: {
+          axes: [
+            { axis: 'speed_mps', value: 0.4, source: 'slowing_held' },
+            { axis: 'lateral_accel_mps2', value: 0.25, source: 'tag', payload: 'tote', tag: 'open-tank' },
+          ],
+        },
+      }),
+    });
+  });
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE }] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+
+  // The fleet keeps the limits off the frame: a folded section asks for nothing.
+  const section = page.locator('[data-popup-drive-limits]');
+  await expect(section).toHaveAttribute('data-popup-drive-limits', 'folded');
+  expect(asked).toBe(0);
+  await section.getByRole('button', { name: '주행 한계' }).click();
+  await expect(section.locator('[data-axis="speed_mps"]')).toContainText('감속에 묶임');
+  await expect(section.locator('[data-axis="lateral_accel_mps2"]')).toContainText('태그 · open-tank');
+  // An axis the robot does not report is not drawn as limited.
+  await expect(section.locator('[data-axis="accel_mps2"]')).toHaveCount(0);
+});
+
 /** A boot check waiting on two devices' first answer, with two steps still ahead. */
 const BOOT_CHECK_RUNNING = {
   occasion: 'Boot',

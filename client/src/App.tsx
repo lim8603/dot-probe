@@ -21,6 +21,7 @@ import UsersView from './features/master/UsersView';
 import SoftwareView from './features/master/SoftwareView';
 import RobotsView from './features/master/RobotsView';
 import PayloadsView from './features/master/PayloadsView';
+import PayloadTagsView from './features/master/PayloadTagsView';
 import OrganizationsView from './features/master/OrganizationsView';
 import WorkInstructionsView from './features/master/WorkInstructionsView';
 import BackgroundsView from './features/master/BackgroundsView';
@@ -194,6 +195,14 @@ function AppRoutes() {
                 element={
                   <ProtectedRoute permission="solution:read">
                     <PayloadsView />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="master/payload-tags"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <PayloadTagsView />
                   </ProtectedRoute>
                 }
               />

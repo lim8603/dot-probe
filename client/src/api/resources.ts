@@ -13,6 +13,7 @@ export const CRUD_RESOURCES = [
   'maps',
   'organizations',
   'payload-instances',
+  'payload-tags',
   'payloads',
   'protocols',
   'robot-instances',

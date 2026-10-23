@@ -83,11 +83,16 @@ export interface MasterDetailShellProps {
   /**
    * Tab row under the header. The header stays whichever tab is open; the caller swaps the property
    * grid and body per tab. No tab row when omitted.
+   *
+   * `placement: 'body'` puts the row under the property grid and extra slot instead, for tabs that
+   * switch only the sections below an item's properties (its instances, its drive limits): the
+   * properties stay in view on every tab.
    */
   tabs?: {
     value: string;
     onChange: (key: string) => void;
     items: { key: string; label: string; count?: number }[];
+    placement?: 'header' | 'body';
   };
   /**
    * Editing: an "Editing" chip shows next to the title and the header edit button hides (editing
@@ -125,6 +130,32 @@ export default function MasterDetailShell({
   footer,
 }: MasterDetailShellProps) {
   const { t } = useTranslation('common');
+  const inBody = tabs?.placement === 'body';
+  const tabRow = tabs && (
+    // The tab row doubles as the underline of what stands above it (a single border-bottom).
+    <Tabs
+      value={tabs.value}
+      onChange={(_, value: string) => tabs.onChange(value)}
+      sx={{ px: 1.25, minHeight: 40, borderBottom: 1, borderColor: 'divider', flex: 'none' }}
+    >
+      {tabs.items.map((item) => (
+        <Tab
+          key={item.key}
+          value={item.key}
+          data-testid={`detail-tab-${item.key}`}
+          sx={{ minHeight: 40, py: 0, fontSize: fs.label, fontWeight: 700 }}
+          label={
+            <Stack direction="row" spacing={0.75} alignItems="center">
+              <span>{item.label}</span>
+              {item.count !== undefined && (
+                <Chip label={item.count} sx={{ height: 18, fontSize: fs.badge, fontWeight: 700 }} />
+              )}
+            </Stack>
+          }
+        />
+      ))}
+    </Tabs>
+  );
   return (
     <Stack sx={{ height: '100%', minHeight: 0 }}>
       <Stack
@@ -183,33 +214,7 @@ export default function MasterDetailShell({
           </Stack>
         )}
       </Stack>
-      {tabs ? (
-        // The tab row doubles as the header underline (a single border-bottom).
-        <Tabs
-          value={tabs.value}
-          onChange={(_, value: string) => tabs.onChange(value)}
-          sx={{ px: 1.25, minHeight: 40, borderBottom: 1, borderColor: 'divider', flex: 'none' }}
-        >
-          {tabs.items.map((item) => (
-            <Tab
-              key={item.key}
-              value={item.key}
-              data-testid={`detail-tab-${item.key}`}
-              sx={{ minHeight: 40, py: 0, fontSize: fs.label, fontWeight: 700 }}
-              label={
-                <Stack direction="row" spacing={0.75} alignItems="center">
-                  <span>{item.label}</span>
-                  {item.count !== undefined && (
-                    <Chip label={item.count} sx={{ height: 18, fontSize: fs.badge, fontWeight: 700 }} />
-                  )}
-                </Stack>
-              }
-            />
-          ))}
-        </Tabs>
-      ) : (
-        <Divider />
-      )}
+      {tabRow && !inBody ? tabRow : <Divider />}
       {notice}
       {/*
        * Grid, extra slot and body share one scroll, so however long the editor grows the save bar
@@ -275,10 +280,11 @@ export default function MasterDetailShell({
                 {t('pendingContract.legend')}
               </Typography>
             )}
-            <Divider />
+            {!(inBody && !extra) && <Divider />}
           </>
         )}
-        {extra && <Box sx={{ px: 2.5, pt: 1.75 }}>{extra}</Box>}
+        {extra && <Box sx={{ px: 2.5, pt: 1.75, pb: inBody ? 1.75 : 0 }}>{extra}</Box>}
+        {inBody && tabRow}
         <Box sx={{ px: 2.5, pt: 1.75, pb: 2.5 }}>{children}</Box>
       </Box>
       {footer}

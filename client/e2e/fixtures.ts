@@ -44,6 +44,7 @@ export type TrackableEntity =
   | 'robot-models'
   | 'robot-instances'
   | 'payloads'
+  | 'payload-tags'
   | 'payload-instances'
   | 'equipments'
   | 'equipment-types'
@@ -75,6 +76,8 @@ const ENTITIES: Record<TrackableEntity, EntityShape> = {
   maps: { nameField: 'name', order: 30 },
   'robot-models': { nameField: 'name', order: 40 },
   payloads: { nameField: 'name', order: 40 },
+  // Carrying a tag refuses its delete, so tags go after the payloads.
+  'payload-tags': { nameField: 'name', order: 50 },
   // Organizations own protocols (RESTRICT, ADR-063), so protocols go before organizations.
   protocols: { nameField: 'name', order: 60 },
   users: { nameField: 'username', order: 80 },

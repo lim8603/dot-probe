@@ -14,6 +14,7 @@ export type GuidePage =
   | 'equipments'
   | 'protocols'
   | 'payloads'
+  | 'payloadTags'
   | 'workInstructions'
   | 'jobTemplates'
   | 'software'

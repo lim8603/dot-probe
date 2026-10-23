@@ -844,6 +844,118 @@
       "countRange": "1 ~ {{max}} 사이여야 합니다"
     }
   },
+  "driveLimits": {
+    "axis": {
+      "speed_mps": "최고 속도",
+      "accel_mps2": "가속",
+      "decel_mps2": "정상 감속",
+      "angular_accel_radps2": "회전 가속",
+      "lateral_accel_mps2": "횡가속",
+      "jerk_mps3": "진행 저크",
+      "lateral_jerk_mps3": "옆 저크"
+    },
+    "source": {
+      "hardware": "하드웨어",
+      "site_tuning": "현장 튜닝",
+      "gross_mass": "총중량",
+      "pair": "쌍",
+      "pinned": "고정",
+      "tag": "태그 · {{tag}}",
+      "calculated": "계산 · {{rule}}",
+      "battery": "배터리",
+      "slowing_held": "감속에 묶임",
+      "unknown": "알 수 없음"
+    },
+    "rule": {
+      "vehicle_tipping": "차량 넘어짐",
+      "load_tipping": "짐 넘어짐",
+      "sliding": "미끄러짐",
+      "unknown": "알 수 없음"
+    },
+    "none": "없음",
+    "blank": "비움 · {{axes}}",
+    "bands": {
+      "title": "떨림 대역",
+      "low": "아래(m/s)",
+      "high": "위(m/s)",
+      "accel": "지날 때 최소 가속(m/s²)",
+      "add": "+ 대역",
+      "remove": "이 대역을 지웁니다"
+    },
+    "table": {
+      "title": "축별 한계",
+      "axis": "축",
+      "limit": "한계",
+      "source": "출처",
+      "noSource": "출처 없음",
+      "refused": "계산할 수 없는 값이 있습니다 — {{reason}}",
+      "pickRobotModel": "로봇 모델",
+      "pickPayload": "운반물"
+    },
+    "validation": {
+      "limit": "0 보다 큰 수를 입력하세요",
+      "number": "세 칸 모두 숫자로 입력하세요",
+      "order": "아래가 위보다 작아야 합니다",
+      "accel": "지날 때 가속은 0 보다 커야 합니다"
+    },
+    "live": {
+      "title": "주행 한계",
+      "notReported": "로봇이 보고한 한계가 없습니다",
+      "failed": "관제에서 읽지 못했습니다"
+    },
+    "payload": {
+      "tabInstances": "개체",
+      "tabDrive": "주행 한계",
+      "cog": "무게 중심 높이",
+      "cogHalf": "비움 · 높이의 절반",
+      "tags": "태그",
+      "pinned": "고정 숫자"
+    },
+    "robot": {
+      "tab": "주행 · 차체",
+      "profile": "주행 프로파일",
+      "body": "차체",
+      "bodyMass": "차체 중량 (kg)",
+      "supportWidth": "지지 폭 (mm)",
+      "deckHeight": "적재면 높이 (mm)",
+      "bodyCog": "차체 무게 중심 높이 (mm)",
+      "overrides": "운반물별 덮어쓰기",
+      "overridePayload": "운반물",
+      "overrideAxes": "덮은 축",
+      "overrideBands": "대역",
+      "overrideAdd": "+ 덮어쓰기",
+      "overrideEdit": "덮어쓰기 편집",
+      "overrideRemove": "덮어쓰기 삭제",
+      "overrideDialogAdd": "운반물별 덮어쓰기 추가",
+      "overrideDialogEdit": "운반물별 덮어쓰기 편집",
+      "overrideNoPayload": "덮어쓸 운반물이 남아 있지 않습니다",
+      "overrideRemoveConfirm": "{{payload}} 덮어쓰기를 지웁니다"
+    }
+  },
+  "payloadTags": {
+    "title": "운반물 태그",
+    "filterPlaceholder": "이름으로 검색…",
+    "empty": "운반물 태그가 없습니다",
+    "columns": {
+      "name": "이름",
+      "payloads": "운반물"
+    },
+    "detail": {
+      "placeholderTitle": "태그를 선택하세요",
+      "payloadCount": "운반물 {{count}}",
+      "presets": "축별 프리셋",
+      "friction": "마찰계수"
+    },
+    "form": {
+      "createTitle": "운반물 태그 추가",
+      "name": "이름"
+    },
+    "validation": {
+      "required": "이름을 입력하세요",
+      "taken": "같은 이름의 태그가 있습니다"
+    },
+    "deleteBlocked": "이 태그를 단 운반물이 {{count}}개 있습니다"
+  },
   "payloads": {
     "title": "운반물",
     "filterPlaceholder": "이름으로 검색…",
@@ -2418,6 +2530,19 @@
           "s6": {
             "title": "되돌리기",
             "body": "「버전」 탭에서 옛 버전을 새 버전으로 복원한다. 역사는 지워지지 않고 되돌린 것도 한 버전이 된다."
+          }
+        }
+      },
+      "payloadTags": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "태그는 현장이 만든다",
+            "body": "제품은 태그를 하나도 싣지 않는다. 액체 · 진동에 약한 짐처럼 현장이 아는 성질마다 태그를 만들고 축별 프리셋 · 마찰계수 · 떨림 대역을 적는다. 빈 축은 그 태그가 말하지 않는 축이다."
+          },
+          "s2": {
+            "title": "바로 반영된다",
+            "body": "태그를 고치면 그 태그를 단 운반물 모두의 주행 한계가 바로 바뀐다. 운반물이 그 축에 숫자를 고정했으면 고정 숫자가 이긴다. 운반물이 달고 있는 태그는 지울 수 없다."
           }
         }
       },

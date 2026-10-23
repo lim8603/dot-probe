@@ -38,6 +38,20 @@ import { ApiError, type components } from '../../api/types';
 import { SearchField } from '../../components/master/FilterField';
 import { unitAdornment, withUnit } from '../../components/master/withUnit';
 import { formatDate } from '../../lib/dateFormat';
+import { fs } from '../../theme/tokens';
+import { AddBandButton, AxisValuesField, BandsField, DriveCell, DriveLimitsTable, DriveSection } from './DriveLimitsParts';
+import {
+  type DeclaredDraft,
+  type DraftErrors,
+  computeDriveLimits,
+  declaredFromDraft,
+  declaredOf,
+  draftOf,
+  loadInputOf,
+  robotInputOf,
+} from './driveLimits';
+import { isFixedKind, robotKindOf } from './robotKind';
+import { usePairLimits, usePayloadTags, useRobotModels } from './useDriveRows';
 
 type Payload = components['schemas']['Payload'];
 type UpsertPayload = components['schemas']['UpsertPayload'];
@@ -81,6 +95,13 @@ const DIM_RE = /^[1-9]\d*$/;
 // Dimensions read and write in W, D, H order; D (depth) is the server's `length_mm`.
 const DIM_KEYS = ['width_mm', 'length_mm', 'height_mm'] as const;
 
+/** What the drive tab edits beside the form: centre of gravity, tags and pinned numbers. */
+interface DriveDraft {
+  cog: string;
+  tagIds: string[];
+  declared: DeclaredDraft;
+}
+
 /** "400 x 300 x 150" (W x D x H); the unit is in the "Dimensions (mm)" label. Missing axes are skipped. */
 function formatDims(p: Payload): string | null {
   const parts = DIM_KEYS.map((k) => p[k]).filter((v): v is number => v != null);
@@ -95,6 +116,10 @@ function formatDims(p: Payload): string | null {
  * note instead of the instance list.
  *
  * Runtime values (usage count, last location, last robot) are not master data and are not edited here.
+ *
+ * Below the properties two tabs share the card: the instances, and the drive limits the type brings
+ * (centre of gravity, tags, pinned numbers, bands) with what they come to on a robot model. One
+ * "Edit" covers both tabs, and one save writes the whole row. See ADR-099.
  *
  * Editing happens in the card: "Edit" unlocks name, tracking, dimensions, weight, handling, label
  * rule, material, volume and notes, and the save bar closes it. The draft lives in the same `form`
@@ -180,13 +205,36 @@ export default function PayloadsView() {
   // Inline card editing: the draft lives in the same `form`, and "Save" sends the PUT.
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const [inlineSaving, setInlineSaving] = useState(false);
-  const editing = !!selectedPayload && editingFor === selectedPayload.id;
+  const [driveDraft, setDriveDraft] = useState<DriveDraft | null>(null);
+  const [driveErrors, setDriveErrors] = useState<{ cog: boolean; declared: DraftErrors | null }>({ cog: false, declared: null });
+  const editing = !!selectedPayload && editingFor === selectedPayload.id && driveDraft !== null;
   const startEdit = () => {
     if (!selectedPayload || !canWrite) return;
     resetForm(selectedPayload);
+    setDriveDraft({
+      cog: selectedPayload.cog_height_mm != null ? String(selectedPayload.cog_height_mm) : '',
+      tagIds: [...selectedPayload.tag_ids],
+      declared: draftOf(declaredOf(selectedPayload.drive_limits)),
+    });
+    setDriveErrors({ cog: false, declared: null });
     setEditingFor(selectedPayload.id);
   };
-  const cancelEdit = () => setEditingFor(null);
+  const cancelEdit = () => {
+    setEditingFor(null);
+    setDriveDraft(null);
+  };
+
+  // The tab below the properties, per payload: picking another payload opens its instances.
+  const [tabFor, setTabFor] = useState<{ id: string; tab: string } | null>(null);
+  const tab = selectedPayload && tabFor?.id === selectedPayload.id ? tabFor.tab : 'instances';
+
+  const tags = usePayloadTags();
+  const models = useRobotModels();
+  // Only a model that drives has drive limits to preview.
+  const drivingModels = useMemo(() => models.filter((m) => !isFixedKind(robotKindOf(m.robot_kind))), [models]);
+  const [previewModelId, setPreviewModelId] = useState<string | null>(null);
+  const previewModel = drivingModels.find((m) => m.id === previewModelId) ?? drivingModels[0] ?? null;
+  const pairs = usePairLimits(previewModel?.id ?? null);
   const openCreate = () => {
     setEditingFor(null);
     edit.openCreate();
@@ -194,6 +242,32 @@ export default function PayloadsView() {
 
   const trackingNow = useWatch({ control: form.control, name: 'instance_tracking' });
   const trackingTurnedOff = editing && originalTracking && !trackingNow;
+
+  // While editing, the preview works on the values not yet saved: whoever changes a number sees at
+  // once what the robot would drive by. Values the server would refuse are left out of it.
+  const watched = useWatch({ control: form.control });
+  const previewOutcome = useMemo(() => {
+    if (!selectedPayload || !previewModel) return null;
+    let shown: Payload = selectedPayload;
+    if (editing && driveDraft) {
+      const num = (raw: string | undefined, re: RegExp) => {
+        const s = (raw ?? '').trim();
+        return s && re.test(s) ? Number(s) : null;
+      };
+      shown = {
+        ...selectedPayload,
+        weight_kg: num(watched.weight_kg, SPEC_NUMBER_RE),
+        length_mm: num(watched.length_mm, DIM_RE),
+        width_mm: num(watched.width_mm, DIM_RE),
+        height_mm: num(watched.height_mm, DIM_RE),
+        cog_height_mm: num(driveDraft.cog, DIM_RE),
+        tag_ids: driveDraft.tagIds,
+        drive_limits: declaredFromDraft(driveDraft.declared).declared as unknown as Payload['drive_limits'],
+      };
+    }
+    const pair = declaredOf(pairs.find((p) => p.payload_id === selectedPayload.id)?.drive_limits);
+    return computeDriveLimits(robotInputOf(previewModel), loadInputOf(shown, tags, pair));
+  }, [selectedPayload, previewModel, editing, driveDraft, watched, pairs, tags]);
 
   const bodyOf = (values: PayloadFormValues): UpsertPayload => ({
     name: values.name,
@@ -209,8 +283,27 @@ export default function PayloadsView() {
     handling_notes: values.handling_notes.trim() || null,
     instance_tracking: values.instance_tracking,
   });
+  /** The drive draft as the server takes it, or `null` after marking what it cannot take. */
+  const driveBody = () => {
+    if (!driveDraft) return null;
+    const cog = driveDraft.cog.trim();
+    const cogBad = !!cog && !DIM_RE.test(cog);
+    const { declared, errors } = declaredFromDraft(driveDraft.declared);
+    if (cogBad || errors) {
+      setDriveErrors({ cog: cogBad, declared: errors });
+      setTabFor(selectedPayload ? { id: selectedPayload.id, tab: 'drive' } : null);
+      return null;
+    }
+    return {
+      cog_height_mm: cog ? Number(cog) : null,
+      drive_limits: declared as unknown as UpsertPayload['drive_limits'],
+      tag_ids: driveDraft.tagIds,
+    };
+  };
   const saveInline = form.handleSubmit(async (values) => {
     if (!selectedPayload) return;
+    const drive = driveBody();
+    if (!drive) return;
     setInlineSaving(true);
     try {
       // Optimistic locking: write with the ETag only when the server row still matches the row the card showed.
@@ -221,13 +314,8 @@ export default function PayloadsView() {
         crud.refresh();
         return;
       }
-      // The card does not edit drive limits or tags; the PUT replaces the whole row, so they go back as read.
-      await crud.update(
-        selectedPayload.id,
-        { ...bodyOf(values), cog_height_mm: data.cog_height_mm, drive_limits: data.drive_limits, tag_ids: data.tag_ids },
-        etag,
-      );
-      setEditingFor(null);
+      await crud.update(selectedPayload.id, { ...bodyOf(values), ...drive }, etag);
+      cancelEdit();
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
@@ -359,6 +447,97 @@ export default function PayloadsView() {
     />
   );
 
+  /**
+   * The drive tab: what this payload brings to the limits a robot drives by carrying it, and what
+   * they come to on a robot model. Most payloads only pick tags and leave the numbers empty.
+   */
+  const payloadDriveTab = (payload: Payload) => {
+    const shown = declaredOf(payload.drive_limits);
+    const draft = editing ? driveDraft : null;
+    const patchDeclared = (patch: Partial<DeclaredDraft>) =>
+      setDriveDraft((prev) => (prev ? { ...prev, declared: { ...prev.declared, ...patch } } : prev));
+    const carried = tags.filter((tag) => payload.tag_ids.includes(tag.id));
+    return (
+      <Box data-testid="payload-drive-tab">
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(150px, 200px) 1fr', gap: 2.5, pb: 1.75 }}>
+          <DriveCell label={t('driveLimits.payload.cog')}>
+            {draft ? (
+              <TextField
+                {...withUnit(`${t('driveLimits.payload.cog')} (mm)`, { htmlInput: { inputMode: 'numeric' } })}
+                value={draft.cog}
+                onChange={(e) => setDriveDraft({ ...draft, cog: e.target.value })}
+                error={driveErrors.cog}
+                helperText={driveErrors.cog ? t('payloads.validation.dimension') : undefined}
+              />
+            ) : (
+              <Typography sx={{ fontSize: fs.bodyStrong, color: payload.cog_height_mm != null ? 'text.primary' : 'probe.textFaint' }}>
+                {payload.cog_height_mm != null ? `${payload.cog_height_mm} mm` : t('driveLimits.payload.cogHalf')}
+              </Typography>
+            )}
+          </DriveCell>
+          <DriveCell label={t('driveLimits.payload.tags')}>
+            <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 0.75 }} data-testid="payload-tags">
+              {draft
+                ? tags.map((tag) => {
+                    const on = draft.tagIds.includes(tag.id);
+                    return (
+                      <Chip
+                        key={tag.id}
+                        label={tag.name}
+                        color={on ? 'primary' : 'default'}
+                        variant={on ? 'filled' : 'outlined'}
+                        aria-pressed={on}
+                        onClick={() =>
+                          setDriveDraft({
+                            ...draft,
+                            tagIds: on ? draft.tagIds.filter((id) => id !== tag.id) : [...draft.tagIds, tag.id],
+                          })
+                        }
+                      />
+                    );
+                  })
+                : carried.map((tag) => <Chip key={tag.id} variant="outlined" label={tag.name} />)}
+              {(draft ? tags.length === 0 : carried.length === 0) && (
+                <Typography sx={{ fontSize: fs.body, color: 'probe.textFaint' }}>{t('driveLimits.none')}</Typography>
+              )}
+            </Stack>
+          </DriveCell>
+        </Box>
+        <DriveSection title={t('driveLimits.payload.pinned')}>
+          <AxisValuesField
+            testId="payload-pinned"
+            values={shown.limits}
+            draft={draft?.declared.limits}
+            errors={driveErrors.declared?.limits}
+            onChange={(key, value) => draft && patchDeclared({ limits: { ...draft.declared.limits, [key]: value } })}
+          />
+        </DriveSection>
+        <DriveSection
+          title={t('driveLimits.bands.title')}
+          action={
+            draft ? (
+              <AddBandButton onClick={() => patchDeclared({ bands: [...draft.declared.bands, { low: '', high: '', accel: '' }] })} />
+            ) : undefined
+          }
+        >
+          <BandsField
+            bands={shown.bands}
+            draft={draft?.declared.bands}
+            errors={driveErrors.declared?.bands}
+            onChange={(bands) => patchDeclared({ bands })}
+          />
+        </DriveSection>
+        <DriveLimitsTable
+          pickLabel={t('driveLimits.table.pickRobotModel')}
+          pickValue={previewModel?.id ?? ''}
+          options={drivingModels.map((m) => ({ value: m.id, label: m.name }))}
+          onPick={setPreviewModelId}
+          outcome={previewOutcome}
+        />
+      </Box>
+    );
+  };
+
   return (
     <Box sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box' }}>
       <MasterDetailLayout
@@ -445,6 +624,19 @@ export default function PayloadsView() {
               <EditToggleBar onCancel={cancelEdit} onSave={() => void saveInline()} saving={inlineSaving} />
             ) : undefined
           }
+          tabs={{
+            value: tab,
+            onChange: (key) => setTabFor({ id: selectedPayload.id, tab: key }),
+            placement: 'body',
+            items: [
+              {
+                key: 'instances',
+                label: t('driveLimits.payload.tabInstances'),
+                count: selectedPayload.instance_tracking ? selectedPayload.instance_count : undefined,
+              },
+              { key: 'drive', label: t('driveLimits.payload.tabDrive') },
+            ],
+          }}
           attributes={[
             // Order: dimensions, weight, handling, label rule, then material, volume and creation date. While
             // editing, dimensions move to the full-width row below (the grid cell is too narrow for per-axis units).
@@ -504,7 +696,9 @@ export default function PayloadsView() {
             ) : null
           }
         >
-          {selectedPayload.instance_tracking ? (
+          {tab === 'drive' ? (
+            payloadDriveTab(selectedPayload)
+          ) : selectedPayload.instance_tracking ? (
             <PayloadInstancePanel
               key={selectedPayload.id}
               payload={selectedPayload}

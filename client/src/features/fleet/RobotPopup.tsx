@@ -20,6 +20,8 @@ import OverrideSwitch from './OverrideSwitch';
 import PayloadSettleDialog from './PayloadSettleDialog';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import SelfCheckSection from './SelfCheckSection';
+import DriveLimitsSection from './DriveLimitsSection';
+import type { LiveDriveLimits } from './driveLimitsLive';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark } from './robotStatus';
 import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
@@ -90,6 +92,8 @@ export interface RobotPopupProps {
   payloadBlockedReason?: string;
   /** Where a refused settlement sends the person when the robot's work is under way, not held. */
   onOpenOrders?: () => void;
+  /** Reads the limits the robot reports it drives by; without it the section is not shown (rewind). */
+  loadDriveLimits?: (signal: AbortSignal) => Promise<LiveDriveLimits>;
 }
 
 /**
@@ -124,6 +128,7 @@ export default function RobotPopup({
   onSettlePayload,
   payloadBlockedReason,
   onOpenOrders,
+  loadDriveLimits,
 }: RobotPopupProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
@@ -321,6 +326,8 @@ export default function RobotPopup({
           alarms={alarms}
           onOpenAlarms={onOpenAlarms}
         />
+        {/* Keyed apart from the self-check beside it: siblings sharing a key are duplicated on update. */}
+        {loadDriveLimits && <DriveLimitsSection key={`drive-${robot.robotId}`} load={loadDriveLimits} />}
         {/* Locked by a held mission: the robot takes no other work until a person acts on it there. */}
         {held && (
           <Tooltip title={onOpenHeld ? t('held.view') : ''}>

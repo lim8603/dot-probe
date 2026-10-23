@@ -97,6 +97,7 @@ import LifecycleChip from '../solution/LifecycleChip';
 import { useSeedPoses } from './useSeedPoses';
 import { robotTopAlarm } from './robotStatus';
 import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
+import { fetchRobotDriveLimits } from './driveLimitsLive';
 import { toRobotStatus, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
 
@@ -624,6 +625,14 @@ export default function FleetView() {
     },
     [selectedRobotUuid],
   );
+  const loadDriveLimits = useCallback(
+    async (signal: AbortSignal) => {
+      const token = currentAuthToken();
+      if (!token || !selectedRobotUuid) throw new Error('no session');
+      return fetchRobotDriveLimits(selectedRobotUuid, token, signal);
+    },
+    [selectedRobotUuid],
+  );
 
   // Zone occupancy: resolves the frame's robot ids to display names (serial first) and builds the
   // occupancy chip text here. Occupants win over reservations when a zone has both; presence is the
@@ -1053,6 +1062,8 @@ export default function FleetView() {
             onOpenHeld={openHeld}
             selectedRobotPayload={selectedRobotPayload}
             onSettlePayload={live ? settlePayload : undefined}
+            // The fleet holds only the latest report: a rewind frame has no limits to ask for.
+            loadDriveLimits={live && !frame ? loadDriveLimits : undefined}
             payloadBlockedReason={frame ? t('payload.rewindBlocked') : undefined}
             onOpenOrders={openOrders}
             zoneStates={zoneStates}
