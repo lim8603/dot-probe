@@ -58,8 +58,8 @@ use probe_fleet_interface::{
     NOT_AUTOMATIC, alarm_refusal,
 };
 use probe_fleet_interface_conduit::{
-    CONTRACT_VERSION, announce_to_pb, equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb,
-    pb, self_check_to_pb, sync_from_pb,
+    CONTRACT_VERSION, announce_to_pb, drive_limits_to_pb, equipment_from_pb, handshake_to_pb,
+    init_from_pb, load_to_pb, pb, self_check_to_pb, sync_from_pb,
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
@@ -118,6 +118,9 @@ pub struct Observed<'a> {
     pub utc_offset_s: i32,
     /// What the robot checks of itself, devices and alarms named.
     pub self_check: Option<&'a probe_fleet_interface::self_check::SelfCheck>,
+    /// The limits the robot drives by, each axis with what set it; `None` where
+    /// nothing limits it but its own control.
+    pub drive: Option<&'a probe_fleet_interface::DriveLimitsReport>,
 }
 
 /// What the robot is to do to itself on the fleet's word.
@@ -435,9 +438,7 @@ impl Link {
                 vy: seen.velocity.vy,
                 omega: seen.velocity.omega,
             }),
-            // TODO: report the drive limits the runtime applies, each axis with
-            // its source.
-            drive_limits: None,
+            drive_limits: seen.drive.map(drive_limits_to_pb),
         }
     }
 

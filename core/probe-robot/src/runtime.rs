@@ -14,7 +14,7 @@ use crate::motor::{MotorController, SteeringReadiness};
 use crate::odometry::OdometryEngine;
 use crate::path_follower::{LegDeviation, LegTuning, PathFault, PathFollower};
 use crate::pause::SafetyPause;
-use crate::payload_limits::{CarriedLimits, PayloadLimits};
+use crate::payload_limits::{CarriedLimits, DriveLimitsReport, DriveOverlay, PayloadLimits};
 use crate::safety::{SafetyMonitor, SafetySpeedLimit};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::start_warning::{StartWarning, StartWarningConfig};
@@ -322,6 +322,8 @@ pub struct RobotRuntime {
     pub(crate) fields: Option<FieldSetSelector>,
     /// What held the last tick's drive down to the creep band.
     speed_held: SpeedHeld,
+    /// What the last tick drove by beside the payload limits.
+    overlay: DriveOverlay,
     /// The stage of work at equipment the handshake last reported.
     work_stage: Option<WorkStage>,
     /// Who holds the robot still on its path.
@@ -437,6 +439,7 @@ impl RobotRuntime {
             battery_from_device: config.battery_from_device,
             fields: config.field_sets.map(FieldSetSelector::new),
             speed_held: SpeedHeld::default(),
+            overlay: DriveOverlay::OPEN,
             work_stage: None,
             holds: Holds::default(),
             field_report: (None, 0),
@@ -659,6 +662,10 @@ impl RobotRuntime {
         let regen_binds = held && envelope.max_regen_accel <= slowing;
         let payload_binds = held && envelope.max_decel <= slowing;
         let moving = target.ground_speed() > 0.0;
+        self.overlay = DriveOverlay {
+            regen_mps2: envelope.max_regen_accel,
+            field_speed_mps: f64::INFINITY,
+        };
         let Some(fields) = self.fields.as_mut() else {
             self.speed_held = SpeedHeld::default();
             return f64::INFINITY;
@@ -670,6 +677,7 @@ impl RobotRuntime {
             regen: creeping && regen_binds,
             payload: creeping && payload_binds,
         };
+        self.overlay.field_speed_mps = allowed;
         allowed
     }
 
@@ -697,6 +705,20 @@ impl RobotRuntime {
     #[must_use]
     pub fn drive_limits(&self) -> Option<&DriveLimits> {
         self.payload.applied()
+    }
+
+    /// The report of [`Self::drive_limits`] the robot sends its fleet, and a count
+    /// that changes each time they do. Handing the report on allocates nothing.
+    #[must_use]
+    pub fn drive_report(&self) -> (Option<&std::sync::Arc<DriveLimitsReport>>, u64) {
+        (self.payload.report(), self.payload.generation())
+    }
+
+    /// What the last tick drove by beside the payload limits: the battery's
+    /// regeneration limit and the speed the field sets allowed.
+    #[must_use]
+    pub const fn drive_overlay(&self) -> DriveOverlay {
+        self.overlay
     }
 
     /// What this robot can do at all, as the motion kernel's hardware axes. See
@@ -4575,9 +4597,15 @@ mod tests {
     /// faster than the jerk allows. It keeps to its path within the join's offset.
     #[test]
     fn a_payloads_lateral_jerk_holds_a_sliding_robots_way_round_a_bend() {
+        let offset = crate::path_follower::LegTuning::default().join_offset_m;
         let (free, _, end) = lateral_jerk_round_a_bend(2.0, None, 20, true);
         assert_eq!(end, PathEnd::Done);
-        for (radius, limit, period_ms) in [(2.0, 0.1, 20), (0.5, 0.3, 5), (1.0, 1.0, 40)] {
+        for (radius, limit, period_ms) in [
+            (2.0, 0.1, 20),
+            (0.5, 0.3, 5),
+            (1.0, 1.0, 40),
+            (2.0, 1.0, 40),
+        ] {
             let (held, off, end) = lateral_jerk_round_a_bend(radius, Some(limit), period_ms, true);
             assert_eq!(end, PathEnd::Done);
             assert!(free > 10.0 * limit, "the bend alone jerks at {free}");
@@ -4586,7 +4614,7 @@ mod tests {
                 "r {radius}, P {period_ms}: held to {held}"
             );
             assert!(
-                off < 0.015,
+                off <= offset,
                 "r {radius}, P {period_ms}: off the path by {off}"
             );
         }
@@ -4597,11 +4625,6 @@ mod tests {
     /// with one heading: a payload whose lateral acceleration is held below the
     /// model's own keeps to it throughout, with a lateral jerk or without one, and
     /// the robot keeps within its path's join offset.
-    ///
-    /// A turning robot that drives bends this slow without a lateral jerk strays
-    /// past the join offset on its way out of them, by as much as it does carrying
-    /// nothing with a model that drives its bends at the same speed: that case is
-    /// held to its lateral acceleration only.
     #[test]
     fn a_loads_lateral_acceleration_holds_the_robot_steering_back_too() {
         let limit = 0.2;
@@ -4625,7 +4648,7 @@ mod tests {
                     let run = carried_round_a_bend(radius, held, y, period_ms, slides);
                     assert_eq!(run.end, PathEnd::Done, "{case}");
                     assert!(run.across <= limit, "{case}: across at {}", run.across);
-                    if start_y.is_none() && (slides || jerk.is_some()) {
+                    if start_y.is_none() {
                         assert!(run.off <= offset, "{case}: off the path by {}", run.off);
                     }
                 }

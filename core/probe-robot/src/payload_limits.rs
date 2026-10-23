@@ -12,12 +12,14 @@
 //! has whatever it carries: its hardware, the site's tuning and its gross mass.
 //! See ADR-099.
 
+use std::sync::Arc;
+
+pub use probe_fleet_interface::DriveLimitsReport;
+use probe_fleet_interface::types::LoadAboard;
 use probe_motion::drive_limits::{
     Axes, Axis, Carried, DriveLimits, DriveLimitsError, Limit, LoadLimits, RobotModelLimits,
     Source, VibrationBand, drive_limits,
 };
-
-use probe_fleet_interface::types::LoadAboard;
 
 use crate::envelope::MotionEnvelope;
 use crate::types::Load;
@@ -222,16 +224,65 @@ pub fn turn_cap(lateral_jerk: f64, speed: f64) -> f64 {
     }
 }
 
+/// What a robot drives by in a tick beside its payload limits, for the report it
+/// sends its fleet. See ADR-099.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DriveOverlay {
+    /// How hard the battery takes braking back into it, m/s²; infinite where it
+    /// takes any.
+    pub regen_mps2: f64,
+    /// The speed the confirmed field set allows while the robot slows as it may,
+    /// m/s; infinite without field sets.
+    pub field_speed_mps: f64,
+}
+
+impl DriveOverlay {
+    /// Nothing beside the payload limits.
+    pub const OPEN: Self = Self {
+        regen_mps2: f64::INFINITY,
+        field_speed_mps: f64::INFINITY,
+    };
+
+    /// `report` with what this holds lower in place: the battery on the
+    /// deceleration, the field sets on the speed, whose deceleration axis says
+    /// what lowered it. `None` where nothing limits any axis.
+    #[must_use]
+    pub fn onto(self, report: Option<&DriveLimitsReport>) -> Option<DriveLimitsReport> {
+        use probe_fleet_interface::{LimitSource, ReportedLimit};
+
+        let mut out = report.cloned().unwrap_or_default();
+        let mut lower = |axis: Axis, value: f64, source: LimitSource| {
+            let slot = out.axes.get_mut(axis);
+            if value.is_finite() && slot.as_ref().is_none_or(|held| value < held.value) {
+                *slot = Some(ReportedLimit { value, source });
+            }
+        };
+        lower(Axis::Decel, self.regen_mps2, LimitSource::Battery);
+        lower(Axis::Speed, self.field_speed_mps, LimitSource::SlowingHeld);
+        let any = Axis::ALL.iter().any(|&axis| out.axes.get(axis).is_some());
+        (report.is_some() || any).then_some(out)
+    }
+}
+
 /// The payload limits the robot drives by, and those waiting for it to stand.
 ///
 /// Standing, the robot swaps in the limits that waited for it within a control
 /// tick, which may not free memory: the limits swapped out are kept in `spent`
 /// until the next [`PayloadLimits::set`], which allocates anyway, frees them.
+///
+/// Each limits held comes with the report of it the robot sends its fleet, made
+/// where the limits are set: a control tick that swaps them in hands its report
+/// on by a reference count, and allocates nothing.
 #[derive(Debug, Clone, Default)]
 pub struct PayloadLimits {
     applied: Option<CarriedLimits>,
     waiting: Option<CarriedLimits>,
     spent: Option<CarriedLimits>,
+    applied_report: Option<Arc<DriveLimitsReport>>,
+    waiting_report: Option<Arc<DriveLimitsReport>>,
+    spent_report: Option<Arc<DriveLimitsReport>>,
+    /// Counts each change of the limits applied; see [`Self::generation`].
+    generation: u64,
 }
 
 impl PayloadLimits {
@@ -239,7 +290,9 @@ impl PayloadLimits {
     /// robot takes them whole. Moving, it takes each axis that narrows and each
     /// band it has not got, and keeps the rest until it stands; the ceiling alike.
     pub fn set(&mut self, limits: CarriedLimits, standing: bool) {
+        let report = |limits: &CarriedLimits| Arc::new(DriveLimitsReport::from(&limits.limits));
         self.spent = None;
+        self.spent_report = None;
         match &self.applied {
             Some(applied) if !standing => {
                 let narrowed = CarriedLimits {
@@ -247,20 +300,42 @@ impl PayloadLimits {
                     ceiling: narrowed(&applied.ceiling, &limits.ceiling),
                 };
                 self.waiting = (narrowed != limits).then_some(limits);
+                self.applied_report = Some(report(&narrowed));
+                self.waiting_report = self.waiting.as_ref().map(report);
                 self.applied = Some(narrowed);
             }
             _ => {
+                self.applied_report = Some(report(&limits));
+                self.waiting_report = None;
                 self.applied = Some(limits);
                 self.waiting = None;
             }
         }
+        self.generation = self.generation.wrapping_add(1);
     }
 
     /// The robot stands: limits that waited for it apply. Frees nothing.
     pub fn stand(&mut self) {
         if let Some(waiting) = self.waiting.take() {
             self.spent = self.applied.replace(waiting);
+            self.spent_report =
+                std::mem::replace(&mut self.applied_report, self.waiting_report.take());
+            self.generation = self.generation.wrapping_add(1);
         }
+    }
+
+    /// The report of the limits applied the robot sends its fleet, each axis with
+    /// its source as the kernel names it; `None` before any were set.
+    #[must_use]
+    pub fn report(&self) -> Option<&Arc<DriveLimitsReport>> {
+        self.applied_report.as_ref()
+    }
+
+    /// A count that changes each time the limits applied do, and only then: a
+    /// reader that saw this one has seen [`Self::report`]'s.
+    #[must_use]
+    pub const fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// The limits the robot drives by now, each axis with its source; `None` before
@@ -455,6 +530,43 @@ mod tests {
                 "{load:?} {aboard:?}"
             );
         }
+    }
+
+    /// The report names the battery on the deceleration and the field sets on the
+    /// speed only where they hold the axis lower; with nothing to report, nothing.
+    #[test]
+    fn the_report_names_what_the_robot_drives_by_beside_its_payload() {
+        use probe_fleet_interface::LimitSource;
+
+        let report = DriveLimitsReport::from(&limits_for(vec![payload("glass", 0.4)]).limits);
+        let axis = |r: &DriveLimitsReport, axis: Axis| {
+            let limit = r.axes.get(axis).clone().unwrap();
+            (limit.value, limit.source)
+        };
+        let glass = LimitSource::Pinned {
+            payload: "glass".into(),
+        };
+        let (decel, by) = axis(&report, Axis::Decel);
+        assert_eq!(DriveOverlay::OPEN.onto(Some(&report)), Some(report.clone()));
+        assert_eq!(DriveOverlay::OPEN.onto(None), None);
+
+        let held = DriveOverlay {
+            regen_mps2: 0.2,
+            field_speed_mps: 0.3,
+        };
+        let out = held.onto(Some(&report)).unwrap();
+        assert_eq!(axis(&out, Axis::Decel), (0.2, LimitSource::Battery));
+        assert_eq!(axis(&out, Axis::Speed), (0.3, LimitSource::SlowingHeld));
+        let loose = DriveOverlay {
+            regen_mps2: decel + 1.0,
+            field_speed_mps: 0.5,
+        };
+        let out = loose.onto(Some(&report)).unwrap();
+        assert_eq!(axis(&out, Axis::Decel), (decel, by));
+        assert_eq!(axis(&out, Axis::Speed), (0.4, glass));
+        let alone = held.onto(None).unwrap();
+        assert_eq!(axis(&alone, Axis::Decel), (0.2, LimitSource::Battery));
+        assert!(alone.axes.accel_mps2.is_none());
     }
 
     #[test]

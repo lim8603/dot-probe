@@ -96,6 +96,7 @@ fn frame(link: &Link, duty: DutySample, alarms: &ActiveAlarms) -> pb::RobotState
             load: Some(true),
             utc_offset_s: 9 * 3600,
             self_check: None,
+            drive: None,
         },
         WALL_MS,
     )
@@ -443,6 +444,7 @@ fn the_state_frame_reports_the_local_offset_in_use_when_it_is_sent() {
                 load: None,
                 utc_offset_s,
                 self_check: None,
+                drive: None,
             },
             WALL_MS,
         )
@@ -1440,6 +1442,7 @@ fn the_state_frame_names_the_route_node_driven_to_next_and_the_speed_measured() 
             load: None,
             utc_offset_s: 0,
             self_check: None,
+            drive: None,
         },
         WALL_MS,
     );

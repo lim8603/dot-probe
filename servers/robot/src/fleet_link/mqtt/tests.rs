@@ -52,6 +52,26 @@ fn a_frame_is_new_when_what_the_robot_does_changes_not_where_it_stands() {
         ..base.clone()
     };
     assert!(!changed(&base, &moved), "the heartbeat carries those");
+    let limited = |value: f64, kind: pb::LimitSourceKind| pb::RobotState {
+        drive_limits: Some(pb::DriveLimitsReport {
+            speed_mps: Some(pb::AxisLimit {
+                value,
+                source: Some(pb::LimitSource {
+                    kind: kind.into(),
+                    ..pb::LimitSource::default()
+                }),
+            }),
+            ..pb::DriveLimitsReport::default()
+        }),
+        ..base.clone()
+    };
+    let held = limited(0.4, pb::LimitSourceKind::SlowingHeld);
+    assert!(
+        !changed(&held, &limited(0.35, pb::LimitSourceKind::SlowingHeld)),
+        "a number that moves with its source the same"
+    );
+    assert!(changed(&held, &limited(0.4, pb::LimitSourceKind::Hardware)));
+    assert!(changed(&base, &held));
     for now in [
         pb::RobotState {
             mode: i32::from(pb::OperatingMode::Manual),
@@ -330,6 +350,7 @@ fn tuned_robot_starting(
             dock_marker: keeps.dock_marker,
             counters: keeps.counters,
             drive: Mutex::new(process.drive.clone()),
+            drive_report: handle.drive_report_rx.clone(),
         },
         Brokers {
             addrs: vec![("127.0.0.1".to_owned(), port)],
@@ -955,6 +976,7 @@ fn every_frame_carries_a_danger_the_safety_loop_holds() {
         dock_marker: None,
         counters: None,
         drive: Mutex::new(process.drive.clone()),
+        drive_report: handle.drive_report_rx.clone(),
     };
     let code = codes::HOST_MEMORY_DANGER;
     // The bridge's task has run its first poll by then.
