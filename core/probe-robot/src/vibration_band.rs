@@ -416,13 +416,23 @@ mod tests {
     #[test]
     fn past_the_far_end_the_rate_eases_back_over_the_tail() {
         let mut bands = BandCrossing::default();
-        assert_eq!(bands.step(&[BAND], 0.5, 1.0, tails(0.02, 0.01)).min_accel, Some(0.5));
+        assert_eq!(
+            bands.step(&[BAND], 0.5, 1.0, tails(0.02, 0.01)).min_accel,
+            Some(0.5)
+        );
         let got = bands.step(&[BAND], 0.61, 1.0, tails(0.02, 0.01));
         assert_eq!(got.min_accel, Some(0.5));
         assert!(!got.down);
         assert!((got.past - 0.01).abs() < 1e-12);
-        assert_eq!(bands.step(&[BAND], 0.625, 1.0, tails(0.02, 0.01)).min_accel, None);
-        assert_eq!(bands.step(&[BAND], 0.61, 1.0, tails(0.02, 0.01)).min_accel, None, "done");
+        assert_eq!(
+            bands.step(&[BAND], 0.625, 1.0, tails(0.02, 0.01)).min_accel,
+            None
+        );
+        assert_eq!(
+            bands.step(&[BAND], 0.61, 1.0, tails(0.02, 0.01)).min_accel,
+            None,
+            "done"
+        );
 
         let mut bands = BandCrossing::default();
         assert!(bands.step(&[BAND], 0.5, 0.0, tails(0.02, 0.01)).down);
@@ -430,7 +440,10 @@ mod tests {
         assert_eq!(got.min_accel, Some(0.5));
         assert!(got.down);
         assert!((got.past - 0.005).abs() < 1e-12);
-        assert_eq!(bands.step(&[BAND], 0.385, 0.0, tails(0.02, 0.01)).min_accel, None);
+        assert_eq!(
+            bands.step(&[BAND], 0.385, 0.0, tails(0.02, 0.01)).min_accel,
+            None
+        );
     }
 
     /// A goal no longer beyond the band ends the tail.
