@@ -25,6 +25,9 @@ const SLOW_MPS: f64 = 0.3;
 /// Index of the slow leg in [`path`].
 const SLOW_LEG: usize = 4;
 
+/// Index of the precise end in [`path`].
+const PRECISE_LEG: usize = 6;
+
 /// A robot model of 250 kg rated for 500 kg on a 500 mm track, the site tuning
 /// its empty profile's jerk to 2 m/s³, able to carry [`coil`] and [`drum`].
 fn settings() -> DriveSettings {
@@ -230,7 +233,12 @@ struct DrillRun {
     accel: f64,
     decel: f64,
     lateral: f64,
+    /// Away from the precise end's settling: see [`Self::settle_jerk`].
     jerk: f64,
+    /// The hardest the jerk along the way ran, m/s³, settling onto the precise
+    /// end at no more than its creeping speed: the precise stop closes there at
+    /// creeping and settling speeds, not a slowdown planned under the jerk.
+    settle_jerk: f64,
     lateral_jerk: f64,
     /// How hard the heading's turn sped up or slowed down; a turning robot's only.
     angular: f64,
@@ -294,6 +302,7 @@ fn drill(kinematics: KinematicsModel, name: &str, period_ms: u32) -> DrillRun {
     let mut run = DrillRun::default();
     let (mut last_v, mut last_a, mut last_lat, mut last_w) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     let mut was_world = (0.0_f64, 0.0_f64);
+    let creep = crate::path_follower::LegTuning::default().creep_mps;
     for _ in 0..300_000 / period_ms {
         let mut end = None;
         rt.tick_into(
@@ -329,7 +338,12 @@ fn drill(kinematics: KinematicsModel, name: &str, period_ms: u32) -> DrillRun {
             run.accel = run.accel.max(share(a, Axis::Accel));
             run.decel = run.decel.max(share(-a, Axis::Decel));
             run.lateral = run.lateral.max(share(lat.abs(), Axis::LateralAccel));
-            run.jerk = run.jerk.max(share(((a - last_a) / dt).abs(), Axis::Jerk));
+            let jerk = ((a - last_a) / dt).abs();
+            if rt.path_follower.leg_index() == PRECISE_LEG && v.max(last_v) <= creep {
+                run.settle_jerk = run.settle_jerk.max(jerk);
+            } else {
+                run.jerk = run.jerk.max(share(jerk, Axis::Jerk));
+            }
             run.lateral_jerk = run
                 .lateral_jerk
                 .max(share(((lat - last_lat) / dt).abs(), Axis::LateralJerk));
@@ -500,11 +514,29 @@ fn a_jerk_along_the_way_holds_round_the_drill_path() {
     }
 }
 
+/// Round the drill's path carrying the slopping load, turning round its bends,
+/// the robot's jerk along its way stays within a tenth of what it is allowed,
+/// inside its band and out, at every period: it crosses the band at the band's
+/// rate slowing down onto a point as well as speeding up, holds below it where a
+/// point ahead leaves no room to come back down, and eases back past its ends.
+#[test]
+fn a_jerk_along_the_way_holds_through_a_band_round_the_drill_path() {
+    // FIXME: sliding round its bends, the robot snaps onto the first bend's
+    // turn-in limit falling ahead of it while it speeds up, past the jerk — run
+    // `drive_drill_table` and read the sliding drum's jerk at 5 to 20 ms.
+    for period_ms in PERIODS {
+        let run = drill(KinematicsModel::Differential, "drum", period_ms);
+        let case = format!("P {period_ms}");
+        assert_eq!(run.end, Some(PathEnd::Done), "{case}");
+        assert!(run.jerk <= 1.1, "{case}: jerk at {} of its limit", run.jerk);
+    }
+}
+
 /// Measures [`path`] driven carrying each of [`loads`] at each of [`PERIODS`],
 /// turning round its bends and sliding round them: first the limits each load
 /// sets and what set them, then how hard the robot drove on each axis against
-/// them, the slow leg against its link, how far off its path and its end it
-/// ran, and how long it took. Run with
+/// them, the jerk settling onto the precise end apart, the slow leg against its
+/// link, how far off its path and its end it ran, and how long it took. Run with
 /// `cargo test -p probe-robot --release --lib drive_drill_table -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement printed as a table, not a check"]
@@ -541,9 +573,9 @@ fn drive_drill_table() {
     }
     println!();
     println!(
-        "| P, ms | round the bends | load | run, s | speed | accel | decel | angular | lateral | jerk | lateral jerk | slow leg | off the path, mm | off the end, mm | overruns | end |"
+        "| P, ms | round the bends | load | run, s | speed | accel | decel | angular | lateral | jerk | settling jerk, m/s³ | lateral jerk | slow leg | off the path, mm | off the end, mm | overruns | end |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     let ratio = |r: f64| {
         if r.is_finite() {
             format!("{r:.3}")
@@ -558,7 +590,7 @@ fn drive_drill_table() {
             for (name, ..) in loads() {
                 let run = drill(kinematics, name, period_ms);
                 println!(
-                    "| {period_ms} | {way} | {name} | {:.2} | {} | {} | {} | {} | {} | {} | {} | {} | {:.2} | {:.2} | {} | {:?} |",
+                    "| {period_ms} | {way} | {name} | {:.2} | {} | {} | {} | {} | {} | {} | {:.2} | {} | {} | {:.2} | {:.2} | {} | {:?} |",
                     run.seconds,
                     ratio(run.speed),
                     ratio(run.accel),
@@ -570,6 +602,7 @@ fn drive_drill_table() {
                     },
                     ratio(run.lateral),
                     ratio(run.jerk),
+                    run.settle_jerk,
                     ratio(run.lateral_jerk),
                     ratio(run.slow),
                     run.off_mm,
