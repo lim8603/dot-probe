@@ -20,7 +20,7 @@ use uuid::Uuid;
 use probe_fleet_server::fleet_core::ProcessOutcome;
 use probe_fleet_server::ids::OrderId;
 use probe_fleet_server::ledger::Intake;
-use probe_fleet_server::serve::{FleetUpdate, ReplaySources, ServerCommand, ws_router};
+use probe_fleet_server::serve::{ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::ws_auth::WsAuth;
 
 const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
@@ -72,7 +72,7 @@ async fn serve_orders() -> u16 {
 /// [`serve_orders`] writing through `intake`; `handed_on` counts the orders
 /// that reached the tick task.
 async fn serve_orders_through(intake: Intake, handed_on: Arc<AtomicUsize>) -> u16 {
-    let (updates, _) = broadcast::channel::<FleetUpdate>(16);
+    let (updates, _) = broadcast::channel::<Arc<str>>(16);
     let (commands, mut rx) = tokio::sync::mpsc::channel(8);
     tokio::spawn(async move {
         while let Some(command) = rx.recv().await {

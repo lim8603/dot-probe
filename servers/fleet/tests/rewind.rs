@@ -21,7 +21,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use probe_event_stream::{EventStream, MemoryStream, StreamEvent};
-use probe_fleet_server::serve::{FleetUpdate, ReplaySources, ws_router};
+use probe_fleet_server::serve::{ReplaySources, ws_router};
 use probe_fleet_server::wire::REWIND_FRAME_KIND;
 use probe_fleet_server::ws_auth::WsAuth;
 
@@ -94,7 +94,7 @@ async fn serve_with(
     retention: Option<Arc<probe_fleet_server::retention_config::RetentionConfig>>,
     live_since_wall_ms: u64,
 ) -> u16 {
-    let (updates, _) = broadcast::channel::<FleetUpdate>(16);
+    let (updates, _) = broadcast::channel::<Arc<str>>(16);
     // `/orders` is unexercised here; hand it a live-but-unread command channel.
     let (commands, _rx) = tokio::sync::mpsc::channel(1);
     let app = ws_router(

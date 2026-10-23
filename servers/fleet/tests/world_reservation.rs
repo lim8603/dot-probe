@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use probe_fleet_server::fleet_core::SwapBlockers;
 use probe_fleet_server::runtime::WorldStatus;
-use probe_fleet_server::serve::{FleetUpdate, ReplaySources, ServerCommand, ws_router};
+use probe_fleet_server::serve::{ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::ws_auth::WsAuth;
 
 const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
@@ -58,7 +58,7 @@ fn token_with_role(role: &str) -> String {
 /// Serve the router with a stand-in tick task holding one reserved swap that
 /// waits for one mission.
 async fn serve_world() -> u16 {
-    let (updates, _) = broadcast::channel::<FleetUpdate>(16);
+    let (updates, _) = broadcast::channel::<Arc<str>>(16);
     let (commands, mut rx) = tokio::sync::mpsc::channel(8);
     let mission = Uuid::new_v4();
     let reserved = Arc::new(AtomicBool::new(true));

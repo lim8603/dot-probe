@@ -92,6 +92,9 @@ mod store {
         conn: Connection,
     }
 
+    /// How long a connection waits on another's lock before it gives up.
+    const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
     impl TimelineIndex {
         /// Open (creating if absent) the index at `path`, in WAL mode, ensuring
         /// the schema exists. WAL lets the HTTP read connections run while the
@@ -114,7 +117,13 @@ mod store {
         }
 
         fn from_conn(conn: Connection) -> Result<Self, rusqlite::Error> {
+            // A connection that meets another's lock, as a prune or a checkpoint
+            // takes it, waits rather than fail at once; the index syncs at
+            // checkpoints, not every commit, as WAL allows without risking its
+            // consistency.
+            conn.busy_timeout(BUSY_TIMEOUT)?;
             conn.pragma_update(None, "journal_mode", "WAL")?;
+            conn.pragma_update(None, "synchronous", "NORMAL")?;
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS ops_events (
                     id       INTEGER PRIMARY KEY,
@@ -155,7 +164,10 @@ mod store {
         /// # Errors
         /// Returns the `rusqlite` error if the statement fails to prepare or execute.
         pub fn insert_batch(&self, rows: &[IndexRow]) -> Result<(), rusqlite::Error> {
-            let mut stmt = self.conn.prepare_cached(
+            // One commit for the batch: committed row by row, each row waits on
+            // its own write to disk.
+            let tx = self.conn.unchecked_transaction()?;
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO ops_events
                      (wall_ms, sim_ms, kind, category, grade, robot_id, detail, code, params)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -177,7 +189,8 @@ mod store {
                     params_json,
                 ])?;
             }
-            Ok(())
+            drop(stmt);
+            tx.commit()
         }
 
         /// Counts by `(category, grade)` within `[from_ms, to_ms)`: the summary
@@ -318,6 +331,46 @@ mod store {
                 code: None,
                 params: None,
             }
+        }
+
+        /// On a file, as the fleet runs it: readers open the index while the writer
+        /// commits its batches, and every row of every batch is there.
+        #[test]
+        fn readers_share_the_file_with_the_batch_writer() {
+            let dir = std::env::temp_dir().join(format!("probe-timeline-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let db = dir.join("ops.sqlite");
+            // The writer thread makes the file at the fleet's start, before any reader.
+            drop(TimelineIndex::open(&db).unwrap());
+            let rows: Vec<IndexRow> = (0..200)
+                .map(|i| row(i * 10, "Alarm", Some("Warning")))
+                .collect();
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    let writer = TimelineIndex::open(&db).unwrap();
+                    for _ in 0..10 {
+                        writer.insert_batch(&rows).unwrap();
+                    }
+                });
+                s.spawn(|| {
+                    for _ in 0..20 {
+                        TimelineIndex::open(&db)
+                            .unwrap()
+                            .summary(0, 1_000_000)
+                            .unwrap();
+                    }
+                });
+            });
+            let total: u64 = TimelineIndex::open(&db)
+                .unwrap()
+                .summary(0, 1_000_000)
+                .unwrap()
+                .iter()
+                .map(|g| g.count)
+                .sum();
+            assert_eq!(total, 2_000);
+            let _ = std::fs::remove_dir_all(&dir);
         }
 
         #[test]
