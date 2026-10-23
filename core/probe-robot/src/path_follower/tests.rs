@@ -1424,6 +1424,42 @@ fn on_the_bend(turn_rate: f64, before: f64, off: f64) -> (PathFollower, (f64, f6
     (p, pose)
 }
 
+/// Under a load's lateral jerk a join's limit is the speed at which the turn's
+/// rate there lets the robot turn into the bend: the same whatever speed the
+/// robot has now, slower or faster, where a rate taken at that speed would show a
+/// slower robot a higher limit that comes down as it speeds up toward it.
+#[test]
+fn a_joins_limit_under_a_lateral_jerk_is_the_same_at_any_speed() {
+    let limit_at = |speed: f64| {
+        let mut p = curving(KinematicsModel::Differential);
+        p.set_turn_speed(0.8);
+        // Taken at the speed the robot has now, as the shaper narrows it.
+        p.set_turn_rate(1.0_f64.min(0.3 / (2.0 * speed)));
+        p.set_turn_reach(1.0, 0.3);
+        p.set_waypoints(vec![
+            Waypoint::new(2.0, 0.0).with_leg(tangent(true)),
+            bend(2.0, 0.0, 0.0, tangent(false)),
+        ]);
+        p.advance_if_arrived(0.0, 0.0, 0.0);
+        p.advance_if_arrived(2.0, 0.0, 0.0);
+        p.set_speed_now(speed);
+        let _ = p.compute_velocity(2.0, 0.0, 0.0);
+        p.planned_ceiling()
+    };
+    // `(24·α²·e / Δk³)^¼` with `α = 0.8·min(1, 0.3 / 2v)` taken at the limit `v`.
+    let c = (24.0 * LegTuning::default().join_offset_m / 0.125_f64)
+        .sqrt()
+        .sqrt();
+    let expected = at_own_speed(c, (TURN_HEADROOM, TURN_HEADROOM * 0.3 / 2.0));
+    for speed in [0.1, 0.3, 0.6, 0.9] {
+        let limit = limit_at(speed);
+        assert!(
+            (limit - expected).abs() < 1e-9,
+            "at {speed}: {limit} for {expected}"
+        );
+    }
+}
+
 /// A robot standing short of a leg's start, on the bend that runs into it and
 /// headed off the bend, turns on the spot to the way the bend runs where it
 /// stands, the heading it is aligned on there, and drives on once its turn has
