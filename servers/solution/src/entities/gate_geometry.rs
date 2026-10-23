@@ -777,6 +777,8 @@ mod tests {
             length_m: Some(length),
             width_m: Some(width),
             weight_kg: Some(40.0),
+            height_m: Some(0.15),
+            cog_height_m: None,
         }
     }
 

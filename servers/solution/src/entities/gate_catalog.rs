@@ -64,6 +64,8 @@ pub const ROBOTS_FIT_NODES: &str = "robots_fit_nodes";
 pub const CHARGERS_ENOUGH: &str = "chargers_enough";
 pub const PAYLOAD_HANDLING_COVERED: &str = "payload_handling_covered";
 pub const PAYLOAD_WEIGHT_SET: &str = "payload_weight_set";
+pub const PAYLOAD_TIPPING_COMPUTABLE: &str = "payload_tipping_computable";
+pub const MODEL_TIPPING_COMPUTABLE: &str = "model_tipping_computable";
 pub const BATTERY_SWAP_ENOUGH: &str = "battery_swap_enough";
 pub const DEVIATION_LIMITS_SET: &str = "deviation_limits_set";
 pub const LIVE_FLEET: &str = "live_fleet";
@@ -122,6 +124,16 @@ pub const CATALOG: &[CheckSpec] = &[
         PAYLOAD_WEIGHT_SET,
         GateGroup::Composition,
         GateSeverity::Blocking,
+    ),
+    spec_of(
+        PAYLOAD_TIPPING_COMPUTABLE,
+        GateGroup::Composition,
+        GateSeverity::Advisory,
+    ),
+    spec_of(
+        MODEL_TIPPING_COMPUTABLE,
+        GateGroup::Composition,
+        GateSeverity::Advisory,
     ),
     spec_of(
         BATTERY_SWAP_ENOUGH,
@@ -283,7 +295,6 @@ pub mod detail_codes {
     /// A skipped `recorded_ports_current`: the rollback has no pack to compare.
     pub const RECORDED_PORTS_UNKNOWN: &str = "gate.recorded_ports_unknown";
 
-    /// Every code above.
     /// A failed `payload_weight_set`: declared payloads with no weight. Params:
     /// `count`, `names`.
     pub const PAYLOAD_WEIGHT_MISSING: &str = "gate.payload_weight_missing";
@@ -291,9 +302,27 @@ pub mod detail_codes {
     /// A skipped payload check: the solution declares no payload it carries.
     pub const PAYLOADS_NOT_DECLARED: &str = "gate.payloads_not_declared";
 
+    /// A failed `payload_tipping_computable`: declared payloads lacking the
+    /// length, width, or height (or centre of gravity) tipping is worked out
+    /// from. Params: `count`, `names`.
+    pub const PAYLOAD_SIZE_MISSING: &str = "gate.payload_size_missing";
+
+    /// A failed `model_tipping_computable`: assigned models that carry loads but
+    /// lack a support width, deck height or body centre of gravity. Params:
+    /// `count`, `names`.
+    pub const MODEL_STANCE_MISSING: &str = "gate.model_stance_missing";
+
+    /// A skipped `model_tipping_computable`: no assigned unit carries a load on
+    /// board.
+    pub const NO_CARRYING_MODEL: &str = "gate.no_carrying_model";
+
+    /// Every code above.
     pub const ALL: &[&str] = &[
         PAYLOAD_WEIGHT_MISSING,
         PAYLOADS_NOT_DECLARED,
+        PAYLOAD_SIZE_MISSING,
+        MODEL_STANCE_MISSING,
+        NO_CARRYING_MODEL,
         JOB_TEMPLATES_WITHOUT_STEPS,
         JOB_TEMPLATES_UNUSABLE_STEPS,
         LIVE_FLEET_INHERITED,

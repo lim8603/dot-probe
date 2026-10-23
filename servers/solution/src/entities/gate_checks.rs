@@ -53,6 +53,9 @@ pub(crate) struct DeclaredPayload {
     pub width_m: Option<f64>,
     /// `None` = not entered.
     pub weight_kg: Option<f64>,
+    pub height_m: Option<f64>,
+    /// Centre of gravity above the payload's base; `None` = half its height.
+    pub cog_height_m: Option<f64>,
 }
 
 /// One assigned robot model's handling facts and battery cycle.
@@ -77,6 +80,11 @@ pub(crate) struct AssignedModel {
     /// `payload_presence_detection` — its own override, else the model's list,
     /// as the fleet reads it.
     pub senses_payload: bool,
+    /// What the robot and its load stand on sideways, mm; `None` = not
+    /// entered. Tipping over sideways needs all three.
+    pub support_width_mm: Option<i32>,
+    pub deck_height_mm: Option<i32>,
+    pub body_cog_height_mm: Option<i32>,
 }
 
 /// One enabled battery swap station in the overlay.
@@ -101,6 +109,8 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
         robots_assigned(robots),
         payload_handling_covered(inputs.payloads, inputs.payloads_missing, inputs.models),
         payload_weight_set(inputs.payloads),
+        payload_tipping_computable(inputs.payloads),
+        model_tipping_computable(inputs.payloads, inputs.models),
         job_templates_have_steps(inputs.skeletons),
         deviation_limits_set(inputs.models),
     ];
@@ -567,6 +577,94 @@ fn payload_weight_set(payloads: &[DeclaredPayload]) -> CheckResult {
             "{} payload(s) without a weight: {} — enter the weight in the payload master data",
             unweighed.len(),
             unweighed.join(", ")
+        ),
+    )
+}
+
+/// Every declared payload should give what its tipping is worked out from: a
+/// length and width (the narrower is the base it stands on) and a height or a
+/// centre of gravity. Without them the robot drives the load with no tipping
+/// limit of its own, and the vehicle's sideways tipping leaves it out too.
+/// Advisory: a payload that cannot tip, such as a fixed jig, may lack them on
+/// purpose. The inputs mirror `probe_motion`'s tipping rules. See ADR-099.
+fn payload_tipping_computable(payloads: &[DeclaredPayload]) -> CheckResult {
+    if payloads.is_empty() {
+        return CheckResult::skipped_with_code(
+            cat::PAYLOAD_TIPPING_COMPUTABLE,
+            cat::detail_codes::PAYLOADS_NOT_DECLARED,
+            serde_json::json!({}),
+            "This solution declares no payloads it carries — choose them on the composition tab",
+        );
+    }
+    let unmeasured: Vec<&str> = payloads
+        .iter()
+        .filter(|p| {
+            p.length_m.is_none()
+                || p.width_m.is_none()
+                || (p.height_m.is_none() && p.cog_height_m.is_none())
+        })
+        .map(|p| p.name.as_str())
+        .collect();
+    if unmeasured.is_empty() {
+        return CheckResult::passed(cat::PAYLOAD_TIPPING_COMPUTABLE);
+    }
+    CheckResult::failed_with_code(
+        cat::PAYLOAD_TIPPING_COMPUTABLE,
+        cat::detail_codes::PAYLOAD_SIZE_MISSING,
+        serde_json::json!({ "count": unmeasured.len(), "names": unmeasured }),
+        format!(
+            "{} payload(s) whose tipping limit cannot be worked out: {} — enter the length, width and height in the payload master data",
+            unmeasured.len(),
+            unmeasured.join(", ")
+        ),
+    )
+}
+
+/// Every assigned model that carries a load on board (slots, or forks) should
+/// give its support width, deck height and body centre of gravity; without
+/// any of them the robot works out no sideways tipping limit for its loads.
+/// Advisory, as the robot still drives by its other limits. See ADR-099.
+fn model_tipping_computable(payloads: &[DeclaredPayload], models: &[AssignedModel]) -> CheckResult {
+    if payloads.is_empty() {
+        return CheckResult::skipped_with_code(
+            cat::MODEL_TIPPING_COMPUTABLE,
+            cat::detail_codes::PAYLOADS_NOT_DECLARED,
+            serde_json::json!({}),
+            "This solution declares no payloads it carries — choose them on the composition tab",
+        );
+    }
+    let carrying: Vec<&AssignedModel> = models
+        .iter()
+        .filter(|m| m.units > 0 && (m.kind == FORKLIFT || m.slots > 0))
+        .collect();
+    if carrying.is_empty() {
+        return CheckResult::skipped_with_code(
+            cat::MODEL_TIPPING_COMPUTABLE,
+            cat::detail_codes::NO_CARRYING_MODEL,
+            serde_json::json!({}),
+            "No assigned robot carries a load on board",
+        );
+    }
+    let missing: Vec<&str> = carrying
+        .iter()
+        .filter(|m| {
+            m.support_width_mm.is_none()
+                || m.deck_height_mm.is_none()
+                || m.body_cog_height_mm.is_none()
+        })
+        .map(|m| m.name.as_str())
+        .collect();
+    if missing.is_empty() {
+        return CheckResult::passed(cat::MODEL_TIPPING_COMPUTABLE);
+    }
+    CheckResult::failed_with_code(
+        cat::MODEL_TIPPING_COMPUTABLE,
+        cat::detail_codes::MODEL_STANCE_MISSING,
+        serde_json::json!({ "count": missing.len(), "names": missing }),
+        format!(
+            "{} robot model(s) whose tipping limit cannot be worked out: {} — enter the support width, deck height and body centre of gravity in the robot model master data",
+            missing.len(),
+            missing.join(", ")
         ),
     )
 }
@@ -1330,6 +1428,112 @@ mod tests {
         );
     }
 
+    /// A payload needs a length, a width, and a height or a centre of gravity;
+    /// either of the last two will do. The check warns and never blocks.
+    #[test]
+    fn a_payload_without_its_size_cannot_have_its_tipping_worked_out() {
+        assert_eq!(payload_tipping_computable(&[]).status, CheckStatus::Skipped);
+        let sized = payload("tote", Some("standard_single"));
+        let by_cog = DeclaredPayload {
+            height_m: None,
+            cog_height_m: Some(0.4),
+            ..payload("drum", Some("standard_single"))
+        };
+        assert_eq!(
+            payload_tipping_computable(&[sized.clone(), by_cog]).status,
+            CheckStatus::Passed
+        );
+        for unmeasured in [
+            DeclaredPayload {
+                length_m: None,
+                ..payload("tank", Some("standard_single"))
+            },
+            DeclaredPayload {
+                width_m: None,
+                ..payload("tank", Some("standard_single"))
+            },
+            DeclaredPayload {
+                height_m: None,
+                ..payload("tank", Some("standard_single"))
+            },
+        ] {
+            let verdict = payload_tipping_computable(&[sized.clone(), unmeasured]);
+            assert_eq!(verdict.status, CheckStatus::Failed);
+            assert_eq!(
+                verdict.detail_code.as_deref(),
+                Some(cat::detail_codes::PAYLOAD_SIZE_MISSING)
+            );
+            assert_eq!(
+                verdict.detail_params,
+                Some(json!({ "count": 1, "names": ["tank"] }))
+            );
+        }
+        assert_eq!(
+            cat::spec(cat::PAYLOAD_TIPPING_COMPUTABLE).unwrap().severity,
+            cat::GateSeverity::Advisory
+        );
+    }
+
+    /// A carrying model needs all three of its stance figures. A model that
+    /// carries nothing on board, or has no unit assigned, is not asked.
+    #[test]
+    fn a_carrying_model_without_its_stance_cannot_have_its_tipping_worked_out() {
+        let declared = [payload("tote", Some("standard_single"))];
+        assert_eq!(
+            model_tipping_computable(&[], &[model("amr", 1)]).status,
+            CheckStatus::Skipped
+        );
+        assert_eq!(
+            model_tipping_computable(&declared, &[model("amr", 1), model("forklift", 0)]).status,
+            CheckStatus::Passed
+        );
+        let towing = AssignedModel {
+            support_width_mm: None,
+            ..model("tugger", 0)
+        };
+        let unassigned = AssignedModel {
+            units: 0,
+            deck_height_mm: None,
+            ..model("amr", 1)
+        };
+        let idle = model_tipping_computable(&declared, &[towing, unassigned]);
+        assert_eq!(idle.status, CheckStatus::Skipped);
+        assert_eq!(
+            idle.detail_code.as_deref(),
+            Some(cat::detail_codes::NO_CARRYING_MODEL)
+        );
+        for missing in [
+            AssignedModel {
+                support_width_mm: None,
+                ..model("amr", 1)
+            },
+            AssignedModel {
+                deck_height_mm: None,
+                ..model("forklift", 0)
+            },
+            AssignedModel {
+                body_cog_height_mm: None,
+                ..model("amr", 2)
+            },
+        ] {
+            let name = missing.name.clone();
+            let verdict = model_tipping_computable(&declared, &[model("agv", 1), missing]);
+            assert_eq!(verdict.status, CheckStatus::Failed);
+            assert_eq!(
+                verdict.detail_code.as_deref(),
+                Some(cat::detail_codes::MODEL_STANCE_MISSING)
+            );
+            assert_eq!(
+                verdict.detail_params,
+                Some(json!({ "count": 1, "names": [name] }))
+            );
+        }
+        assert_eq!(
+            cat::spec(cat::MODEL_TIPPING_COMPUTABLE).unwrap().severity,
+            cat::GateSeverity::Advisory
+        );
+    }
+
     fn link(id: &str, from: &str, to: &str) -> Value {
         json!({ "id": id, "from": from, "to": to })
     }
@@ -1544,11 +1748,13 @@ mod tests {
             length_m: Some(1.2),
             width_m: Some(1.0),
             weight_kg: Some(40.0),
+            height_m: Some(0.15),
+            cog_height_m: None,
         }
     }
 
-    /// One unit of `kind` with `slots` cells, a 480 / 120 minute battery cycle
-    /// and 500 mm / 45° deviation limits.
+    /// One unit of `kind` with `slots` cells, a 480 / 120 minute battery cycle,
+    /// 500 mm / 45° deviation limits and a 500 mm stance under a 300 mm deck.
     fn model(kind: &str, slots: usize) -> AssignedModel {
         AssignedModel {
             name: kind.to_owned(),
@@ -1560,6 +1766,9 @@ mod tests {
             path_deviation_mm: Some(500),
             heading_deviation_deg: Some(45),
             senses_payload: false,
+            support_width_mm: Some(500),
+            deck_height_mm: Some(300),
+            body_cog_height_mm: Some(250),
         }
     }
 
@@ -1576,6 +1785,9 @@ mod tests {
             path_deviation_mm: Some(500),
             heading_deviation_deg: Some(45),
             senses_payload: false,
+            support_width_mm: Some(500),
+            deck_height_mm: Some(300),
+            body_cog_height_mm: Some(250),
         }
     }
 

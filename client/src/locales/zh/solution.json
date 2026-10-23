@@ -1236,6 +1236,8 @@
       "chargers_enough": "充电器数量",
       "payload_handling_covered": "载荷搬运方式覆盖",
       "payload_weight_set": "载荷重量已填写",
+      "payload_tipping_computable": "载荷倾覆计算数据已填写",
+      "model_tipping_computable": "机器人型号倾覆计算数据已填写",
       "battery_swap_enough": "备用电池数",
       "deviation_limits_set": "偏离阈值已填写",
       "live_fleet": "实机调度",
@@ -1291,6 +1293,12 @@
       },
       "payload_weight_set": {
         "pass": "每个已声明的载荷都有重量"
+      },
+      "payload_tipping_computable": {
+        "pass": "每个已声明载荷都有计算倾覆极限所需的长、宽、高"
+      },
+      "model_tipping_computable": {
+        "pass": "每个承载型号都有支撑宽度、载物面高度和车体重心高度"
       },
       "battery_swap_enough": {
         "pass": "换电站的备用电池足以覆盖机器人的电池周期"
@@ -2568,6 +2576,9 @@
       "job_templates_without_steps": "{{count}} 个作业模板没有车队可执行的步骤：{{names}} — 至少添加一个步骤，才能用它接收订单",
       "payload_weight_missing": "{{count}} 个载荷没有重量：{{names}} — 机器人按载荷重量决定加减速，并据此判断是否超载；请在载荷主数据中填写重量",
       "payloads_not_declared": "此方案未声明要搬运的载荷 — 请在“组成”页的“载荷”中选择",
+      "payload_size_missing": "{{count}} 个载荷无法计算倾覆极限：{{names}} — 没有长、宽和高（或重心高度）时，机器人只按其他极限行驶；请在载荷主数据中填写",
+      "model_stance_missing": "{{count}} 个机器人型号无法计算倾覆极限：{{names}} — 没有支撑宽度、载物面高度和车体重心高度时，机器人不计算载货侧翻极限；请在机器人型号主数据中填写",
+      "no_carrying_model": "没有分配承载货物的机器人",
       "job_templates_unusable_steps": "{{count}} 个作业模板含有调度无法执行的步骤：{{names}} — 每个步骤都需要已知的动作和目标，否则调度不会安装该模板",
       "live_fleet_inherited": "继承当前实机解决方案 {{solution}} 的调度 {{fleet}}",
       "live_fleet_default": "未选择调度，在服务器设置的地址上运行",

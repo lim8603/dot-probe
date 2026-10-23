@@ -2107,7 +2107,8 @@ async fn field_checks(
 
 /// `(id, name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind,
 /// payload_slots, runtime_min, charge_time_min, path_deviation_mm,
-/// heading_deviation_deg, curve_radius_floor_mm)` of one robot model.
+/// heading_deviation_deg, curve_radius_floor_mm, support_width_mm,
+/// deck_height_mm, body_cog_height_mm)` of one robot model.
 type EnvelopeRow = (
     Uuid,
     String,
@@ -2122,15 +2123,21 @@ type EnvelopeRow = (
     Option<i32>,
     Option<i32>,
     i32,
+    Option<i32>,
+    Option<i32>,
+    Option<i32>,
 );
 
-/// `(name, handling, length_mm, width_mm)` of one payload type.
+/// `(name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm)`
+/// of one payload type.
 type PayloadRow = (
     String,
     Option<String>,
     Option<i32>,
     Option<i32>,
     Option<f64>,
+    Option<i32>,
+    Option<i32>,
 );
 
 /// The declared payload types that exist, in metres, and how many declared ids
@@ -2156,7 +2163,7 @@ async fn declared_payloads(
         return Ok((Vec::new(), 0));
     }
     let rows: Vec<PayloadRow> = sqlx::query_as(
-        "SELECT name, handling, length_mm, width_mm, weight_kg
+        "SELECT name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm
            FROM payloads WHERE id = ANY($1) ORDER BY name",
     )
     .bind(&ids)
@@ -2166,15 +2173,17 @@ async fn declared_payloads(
     let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
     Ok((
         rows.into_iter()
-            .map(
-                |(name, handling, length, width, weight_kg)| super::gate_checks::DeclaredPayload {
+            .map(|(name, handling, length, width, weight_kg, height, cog)| {
+                super::gate_checks::DeclaredPayload {
                     name,
                     handling,
                     length_m: metres(length),
                     width_m: metres(width),
                     weight_kg,
-                },
-            )
+                    height_m: metres(height),
+                    cog_height_m: metres(cog),
+                }
+            })
             .collect(),
         missing,
     ))
@@ -2212,7 +2221,7 @@ async fn assigned_envelopes(
     let rows: Vec<EnvelopeRow> = sqlx::query_as(
         "SELECT id, name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind, payload_slots,
                 runtime_min, charge_time_min, path_deviation_mm, heading_deviation_deg,
-                curve_radius_floor_mm
+                curve_radius_floor_mm, support_width_mm, deck_height_mm, body_cog_height_mm
          FROM robot_models WHERE id = ANY($1) ORDER BY name",
     )
     .bind(&ids)
@@ -2257,6 +2266,9 @@ async fn assigned_envelopes(
         line,
         heading,
         floor,
+        support_width,
+        deck_height,
+        body_cog_height,
     ) in rows
     {
         // A stored slot array always deserializes (the write validated it);
@@ -2283,6 +2295,9 @@ async fn assigned_envelopes(
             path_deviation_mm: line,
             heading_deviation_deg: heading,
             senses_payload: sensing.contains(&id),
+            support_width_mm: support_width,
+            deck_height_mm: deck_height,
+            body_cog_height_mm: body_cog_height,
         });
     }
     Ok((envelopes, models))
