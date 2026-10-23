@@ -67,10 +67,12 @@ pub const DEFAULT_POLL_DT_MS: u64 = 40;
 /// them together; one not come by then is awaited across ticks.
 pub const DEFAULT_ACK_TIMEOUT_MS: u64 = 50;
 
-/// How long a dispatch's answer is awaited before the fleet stops waiting for
-/// it. Longer than any adapter waits on its robot (conduit MQTT: 10 s), so an
-/// answer the adapter can still give is not dropped; reached only by an Actor
-/// stuck in its port, whose work may then be offered again.
+/// How long a dispatch's answer is awaited before the fleet says it is still
+/// waiting. Longer than any adapter waits on its robot (conduit MQTT: 10 s), so
+/// only an Actor stuck in its port gets here. Its work is not offered again:
+/// the robot may have taken it, and another robot would then run it too. The
+/// stuck Actor stops reporting, so its robot reads as silent and the comms
+/// alarm stands meanwhile.
 const ANSWER_WAIT_LIMIT: Duration = Duration::from_secs(15);
 
 /// How long a tick waits for the ledger to hold what its robot commands carry
@@ -203,6 +205,12 @@ struct AwaitedAnswer {
     robot_id: Uuid,
     sent_at: Instant,
     answer: oneshot::Receiver<Option<AdapterAck>>,
+    /// The robot's reports on the task that came before its answer. The core
+    /// holds the task as not yet taken until then and would drop them, an
+    /// ending among them for good; they are handed over once the answer is in.
+    reports: Vec<(Uuid, RobotTaskEvent)>,
+    /// Whether the wait past [`ANSWER_WAIT_LIMIT`] was logged.
+    overdue: bool,
 }
 
 /// The tick-side handle to one Robot Session Actor.
@@ -622,6 +630,9 @@ pub struct FleetRuntime {
     /// sent again while awaited, to its robot or another: an acceptance that
     /// comes late would otherwise leave two robots on one task.
     awaited: HashMap<Uuid, AwaitedAnswer>,
+    /// Reports held for an awaited answer, handed to the core on the tick after
+    /// it came, ahead of that tick's own.
+    answered_reports: Vec<(Uuid, RobotTaskEvent)>,
     threshold: u32,
     poll_dt_ms: u64,
     ack_timeout_ms: u64,
@@ -985,6 +996,7 @@ impl FleetRuntime {
             latch_held: false,
             unforgotten: Vec::new(),
             awaited: HashMap::new(),
+            answered_reports: Vec::new(),
             threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
             poll_dt_ms: DEFAULT_POLL_DT_MS,
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
@@ -2596,9 +2608,18 @@ impl FleetRuntime {
     /// fleet's own tasks (charging, parking) do not wait: they carry out no
     /// order.
     pub async fn tick_gated<G: DispatchGate>(&mut self, ledger: Option<&mut G>) -> TickReport {
-        // Drain task events accumulated since the last tick, grouped per robot.
+        // Drain task events accumulated since the last tick, grouped per robot:
+        // first those held for an answer that has come, then the new ones. A
+        // report on a task whose answer is still to come waits with it.
         let mut events_by_robot: HashMap<Uuid, Vec<RobotTaskEvent>> = HashMap::new();
+        for (robot_id, event) in std::mem::take(&mut self.answered_reports) {
+            events_by_robot.entry(robot_id).or_default().push(event);
+        }
         while let Ok((robot_id, event)) = self.events_rx.try_recv() {
+            if let Some(waiting) = self.awaited.get_mut(&event.task_id()) {
+                waiting.reports.push((robot_id, event));
+                continue;
+            }
             events_by_robot.entry(robot_id).or_default().push(event);
         }
 
@@ -2772,6 +2793,8 @@ impl FleetRuntime {
                             robot_id: intent.robot_id,
                             sent_at: Instant::now(),
                             answer,
+                            reports: Vec::new(),
+                            overdue: false,
                         },
                     );
                 }
@@ -2782,8 +2805,13 @@ impl FleetRuntime {
 
     /// Takes the answers that came for dispatches awaited across ticks.
     /// Returns the tasks answered now, which are not sent again this tick, and
-    /// how many of them were accepted. One awaited past [`ANSWER_WAIT_LIMIT`]
-    /// is given up and offered again.
+    /// how many of them were accepted. The robot's reports held for an answer
+    /// go to the core on the next tick, after the answer: an ending that came
+    /// first then ends the task the acceptance confirmed.
+    ///
+    /// An answer is awaited until it comes or its Actor ends, however long it
+    /// takes: a task given up on while its robot may still take it would be
+    /// run by two robots.
     fn take_late_answers(&mut self) -> (HashSet<Uuid>, usize) {
         let mut answered = HashSet::new();
         let mut accepted = 0;
@@ -2795,17 +2823,20 @@ impl FleetRuntime {
                     if self.take_answer(task, waiting.robot_id, answer) {
                         accepted += 1;
                     }
+                    self.answered_reports.append(&mut waiting.reports);
                 }
-                Err(oneshot::error::TryRecvError::Closed) => {}
-                Err(oneshot::error::TryRecvError::Empty)
-                    if waiting.sent_at.elapsed() >= ANSWER_WAIT_LIMIT =>
-                {
-                    tracing::warn!(
-                        %task, robot = %waiting.robot_id,
-                        "dispatch answer not come in {ANSWER_WAIT_LIMIT:?}: no longer awaited, offered again",
-                    );
+                // The Actor ended without answering: the work is offered again.
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    self.answered_reports.append(&mut waiting.reports);
                 }
                 Err(oneshot::error::TryRecvError::Empty) => {
+                    if !waiting.overdue && waiting.sent_at.elapsed() >= ANSWER_WAIT_LIMIT {
+                        waiting.overdue = true;
+                        tracing::warn!(
+                            %task, robot = %waiting.robot_id,
+                            "dispatch answer not come in {ANSWER_WAIT_LIMIT:?}: still awaited, not offered to another robot",
+                        );
+                    }
                     self.awaited.insert(task, waiting);
                 }
             }
@@ -3979,8 +4010,36 @@ mod tests {
             Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated>>>,
         event_rx: Mutex<Option<std::sync::mpsc::Receiver<RobotTaskEvent>>>,
         release: Mutex<std::sync::mpsc::Receiver<()>>,
+        asked: Arc<std::sync::atomic::AtomicUsize>,
         _state_tx: std::sync::mpsc::Sender<probe_fleet_interface::RobotStateUpdated>,
         _event_tx: std::sync::mpsc::Sender<RobotTaskEvent>,
+    }
+
+    impl WedgedPort {
+        fn new(release: std::sync::mpsc::Receiver<()>) -> Self {
+            let robot_id = Uuid::new_v4();
+            let (state_tx, state_rx) = std::sync::mpsc::channel();
+            let (event_tx, event_rx) = std::sync::mpsc::channel();
+            state_tx
+                .send(probe_fleet_interface::RobotStateUpdated::new(
+                    robot_id,
+                    0.0,
+                    0.0,
+                    0.0,
+                    probe_fleet_interface::RobotRunState::Idle,
+                ))
+                .unwrap();
+            Self {
+                robot_id,
+                caps: nav_caps(),
+                state_rx: Mutex::new(Some(state_rx)),
+                event_rx: Mutex::new(Some(event_rx)),
+                release: Mutex::new(release),
+                asked: Arc::default(),
+                _state_tx: state_tx,
+                _event_tx: event_tx,
+            }
+        }
     }
 
     impl FleetInterfacePort for WedgedPort {
@@ -3998,6 +4057,7 @@ mod tests {
             _task: &TaskSpec,
         ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
         {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             // Returns once the test drops the release sender.
             let _ = self.release.lock().unwrap().recv();
             Ok(probe_fleet_interface::AdapterAck::Accepted)
@@ -4023,28 +4083,8 @@ mod tests {
     /// is awaited across ticks, not sent again, and every tick still finishes.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_wedged_actor_does_not_stall_the_tick() {
-        let robot_id = Uuid::new_v4();
-        let (state_tx, state_rx) = std::sync::mpsc::channel();
-        let (event_tx, event_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
-        state_tx
-            .send(probe_fleet_interface::RobotStateUpdated::new(
-                robot_id,
-                0.0,
-                0.0,
-                0.0,
-                probe_fleet_interface::RobotRunState::Idle,
-            ))
-            .unwrap();
-        let port = WedgedPort {
-            robot_id,
-            caps: nav_caps(),
-            state_rx: Mutex::new(Some(state_rx)),
-            event_rx: Mutex::new(Some(event_rx)),
-            release: Mutex::new(release_rx),
-            _state_tx: state_tx,
-            _event_tx: event_tx,
-        };
+        let port = WedgedPort::new(release_rx);
 
         let mut runtime = runtime();
         runtime.register_robot(RobotSession::new(Box::new(port)));
@@ -4222,6 +4262,254 @@ mod tests {
             "sent again while awaited"
         );
         assert_eq!(confirmed, 1, "the late acceptance was dropped");
+        runtime.shutdown().await;
+    }
+
+    /// The answer a test gives a dispatch, once it lets go.
+    type HeldAnswer = std::sync::mpsc::Sender<
+        Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>,
+    >;
+
+    /// The dispatches a [`HeldAnswerPort`] took, each with its held answer.
+    type HeldDispatches = Arc<Mutex<Vec<(Uuid, HeldAnswer)>>>;
+
+    /// A port that sends ahead and holds each dispatch's answer until the test
+    /// gives it, and lets the test report on the task meanwhile, as a robot
+    /// whose reports overtake its answer.
+    struct HeldAnswerPort {
+        robot_id: Uuid,
+        caps: Capabilities,
+        sent: HeldDispatches,
+        state_rx:
+            Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated>>>,
+        event_rx: Mutex<Option<std::sync::mpsc::Receiver<RobotTaskEvent>>>,
+        _state_tx: std::sync::mpsc::Sender<probe_fleet_interface::RobotStateUpdated>,
+    }
+
+    impl HeldAnswerPort {
+        /// The port, where its dispatches land, and the sender of its reports.
+        fn new() -> (
+            Self,
+            HeldDispatches,
+            std::sync::mpsc::Sender<RobotTaskEvent>,
+        ) {
+            let robot_id = Uuid::new_v4();
+            let (state_tx, state_rx) = std::sync::mpsc::channel();
+            let (event_tx, event_rx) = std::sync::mpsc::channel();
+            state_tx
+                .send(probe_fleet_interface::RobotStateUpdated::new(
+                    robot_id,
+                    0.0,
+                    0.0,
+                    0.0,
+                    RobotRunState::Idle,
+                ))
+                .unwrap();
+            let sent = Arc::default();
+            let port = Self {
+                robot_id,
+                caps: nav_caps(),
+                sent: Arc::clone(&sent),
+                state_rx: Mutex::new(Some(state_rx)),
+                event_rx: Mutex::new(Some(event_rx)),
+                _state_tx: state_tx,
+            };
+            (port, sent, event_tx)
+        }
+    }
+
+    impl FleetInterfacePort for HeldAnswerPort {
+        fn adapter_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn robot_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn capabilities(&self) -> &Capabilities {
+            &self.caps
+        }
+        fn dispatch(
+            &mut self,
+            _task: &TaskSpec,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            unreachable!("the port sends ahead")
+        }
+        fn send_dispatch(&mut self, task: &TaskSpec) -> probe_fleet_interface::DispatchReceipt {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.sent.lock().unwrap().push((task.task_id, tx));
+            probe_fleet_interface::DispatchReceipt::due(rx, Instant::now() + Duration::from_mins(1))
+        }
+        fn interrupt(
+            &mut self,
+            _interrupt: &Interrupt,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+        fn subscribe_state(
+            &self,
+        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
+            self.state_rx.lock().unwrap().take().expect("taken once")
+        }
+        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
+            self.event_rx.lock().unwrap().take().expect("taken once")
+        }
+    }
+
+    /// Ticks until `done` holds, failing after a few seconds.
+    async fn tick_until(
+        runtime: &mut FleetRuntime,
+        what: &str,
+        mut done: impl FnMut(&FleetRuntime, &TickReport) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let report = runtime.tick().await;
+            if done(runtime, &report) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{what}");
+            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS)).await;
+        }
+    }
+
+    /// A robot's report that its task ended, overtaking the acceptance of that
+    /// task and taken by a tick before it, still ends the task once the
+    /// acceptance comes: the mission completes, or fails, and the robot is not
+    /// left on the task.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_ending_that_overtakes_the_acceptance_ends_the_task() {
+        for fails in [false, true] {
+            let (port, sent, reports) = HeldAnswerPort::new();
+            let robot_id = port.robot_id;
+            let mut runtime = runtime();
+            runtime.register_robot(RobotSession::new(Box::new(port)));
+            runtime.submit_mission(nav_mission()).unwrap();
+            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+            tick_until(
+                &mut runtime,
+                "the dispatch never reached the port",
+                |_, _| !sent.lock().unwrap().is_empty(),
+            )
+            .await;
+            let task = sent.lock().unwrap()[0].0;
+
+            reports
+                .send(RobotTaskEvent::TaskStarted {
+                    robot_id,
+                    task_id: task,
+                })
+                .unwrap();
+            reports
+                .send(if fails {
+                    RobotTaskEvent::TaskFailed {
+                        robot_id,
+                        task_id: task,
+                        error: "navigation_failed".into(),
+                        handshake: None,
+                        attempt: 0,
+                    }
+                } else {
+                    RobotTaskEvent::TaskCompleted {
+                        robot_id,
+                        task_id: task,
+                    }
+                })
+                .unwrap();
+            // The reports reach the tick while the answer is still held.
+            tick_until(
+                &mut runtime,
+                "the reports never reached the tick",
+                |rt, _| rt.awaited.get(&task).is_some_and(|w| w.reports.len() == 2),
+            )
+            .await;
+
+            let (_, answer) = sent.lock().unwrap().remove(0);
+            answer
+                .send(Ok(probe_fleet_interface::AdapterAck::Accepted))
+                .unwrap();
+            let ended = if fails {
+                "MissionFailed"
+            } else {
+                "MissionCompleted"
+            };
+            tick_until(
+                &mut runtime,
+                &format!("no {ended} (fails = {fails})"),
+                |rt, _| {
+                    rt.event_log()
+                        .events()
+                        .iter()
+                        .any(|e| e.type_name() == ended)
+                },
+            )
+            .await;
+            assert_eq!(
+                runtime.handles[0].latest_report().snapshot.current_task,
+                None,
+                "the robot is left on its ended task (fails = {fails})"
+            );
+            runtime.shutdown().await;
+        }
+    }
+
+    /// An answer awaited past [`ANSWER_WAIT_LIMIT`] is still awaited: the
+    /// task is not sent to another robot while the first may yet take it, and
+    /// the first's late acceptance confirms it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_overdue_answer_keeps_the_task_off_other_robots() {
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let wedged = WedgedPort::new(release_rx);
+        let wedged_asked = Arc::clone(&wedged.asked);
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(wedged)).with_serial_number("WEDGED"));
+        runtime.submit_mission(nav_mission()).unwrap();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        tick_until(
+            &mut runtime,
+            "the wedged robot was never sent the task",
+            |rt, _| {
+                wedged_asked.load(std::sync::atomic::Ordering::SeqCst) == 1
+                    && !rt.awaited.is_empty()
+            },
+        )
+        .await;
+
+        // Taken out of new work, not stopped: the task it may hold is not cancelled.
+        runtime.set_overrides(crate::overrides::Overrides::from_wire([(
+            "robot", "WEDGED", false,
+        )]));
+        let other_asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let other = SlowPort::new(Duration::ZERO, Arc::clone(&other_asked));
+        runtime.register_robot(RobotSession::new(Box::new(other)));
+        for waiting in runtime.awaited.values_mut() {
+            waiting.sent_at = Instant::now()
+                .checked_sub(ANSWER_WAIT_LIMIT + Duration::from_millis(1))
+                .expect("the clock runs past the wait limit");
+        }
+        let mut confirmed = 0;
+        for _ in 0..10 {
+            confirmed += runtime.tick().await.dispatched;
+            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS)).await;
+        }
+        assert_eq!(
+            other_asked.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "sent to another robot while the first may still take it"
+        );
+
+        drop(release_tx);
+        tick_until(
+            &mut runtime,
+            "the late acceptance was dropped",
+            |_, report| {
+                confirmed += report.dispatched;
+                confirmed == 1
+            },
+        )
+        .await;
+        assert_eq!(other_asked.load(std::sync::atomic::Ordering::SeqCst), 0);
         runtime.shutdown().await;
     }
 

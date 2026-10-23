@@ -52,6 +52,11 @@ pub struct RobotSession {
     /// an earlier attempt is a late copy: it neither ends the attempt under way
     /// nor counts toward the circuit breaker. See ADR-088.
     attempts: std::collections::VecDeque<(Uuid, u32)>,
+    /// Tasks sent whose answer is still to come, with the attempt sent.
+    in_flight: Vec<(Uuid, u32)>,
+    /// Tasks in flight whose ending came before their answer. Their acceptance
+    /// does not make them the robot's current task again.
+    ended_in_flight: Vec<Uuid>,
     serial_number: Option<String>,
     /// When the adapter last delivered a report (monotonic). `None` before the first.
     last_heard: Option<Instant>,
@@ -86,6 +91,8 @@ impl RobotSession {
             ended_by_fleet: None,
             ended: std::collections::VecDeque::new(),
             attempts: std::collections::VecDeque::new(),
+            in_flight: Vec::new(),
+            ended_in_flight: Vec::new(),
             serial_number: None,
             last_heard: None,
             link_closed: false,
@@ -198,6 +205,9 @@ impl RobotSession {
 
         let mut events = Vec::new();
         while let Ok(event) = self.event_rx.try_recv() {
+            if self.ends_in_flight(&event) {
+                self.ended_in_flight.push(event.task_id());
+            }
             match &event {
                 // A late copy of a report on a task already over (MQTT delivers at
                 // least once) says nothing of the task under way now. The core
@@ -263,11 +273,42 @@ impl RobotSession {
     /// the receipt. Hand the answer to
     /// [`take_dispatch_answer`](Self::take_dispatch_answer) once it is in.
     pub fn send_dispatch(&mut self, spec: &TaskSpec) -> probe_fleet_interface::DispatchReceipt {
-        self.port.send_dispatch(spec)
+        let receipt = self.port.send_dispatch(spec);
+        self.in_flight.push((spec.task_id, spec.attempt));
+        receipt
+    }
+
+    /// Whether `event` ends a task in flight: the attempt sent, not a late copy
+    /// of an earlier one's failure. A robot that does not number its attempts
+    /// is taken at its word only for a task that has not ended here before.
+    fn ends_in_flight(&self, event: &RobotTaskEvent) -> bool {
+        let sent = |task: &Uuid| {
+            self.in_flight
+                .iter()
+                .find(|(t, _)| t == task)
+                .map(|(_, attempt)| *attempt)
+        };
+        match event {
+            RobotTaskEvent::TaskCompleted { task_id, .. } => sent(task_id).is_some(),
+            RobotTaskEvent::TaskFailed {
+                task_id, attempt, ..
+            } => sent(task_id).is_some_and(|sent| {
+                if *attempt == 0 {
+                    !self.ended.contains(task_id)
+                } else {
+                    *attempt >= sent
+                }
+            }),
+            _ => false,
+        }
     }
 
     /// Takes the robot's answer to the dispatch of `spec`, as
     /// [`dispatch_answer`](Self::dispatch_answer) does once it has it.
+    ///
+    /// The ending of a task can come before the acceptance, as reports and
+    /// answers travel apart: such a task stays ended, not the robot's current
+    /// task.
     ///
     /// # Errors
     /// Returns the answer's [`AdapterError`].
@@ -276,11 +317,17 @@ impl RobotSession {
         spec: &TaskSpec,
         answer: Result<AdapterAck, AdapterError>,
     ) -> Result<AdapterAck, AdapterError> {
+        if let Some(at) = self.in_flight.iter().position(|(t, _)| *t == spec.task_id) {
+            self.in_flight.remove(at);
+        }
+        let ended_meanwhile = self.ended_in_flight.contains(&spec.task_id);
+        self.ended_in_flight.retain(|t| *t != spec.task_id);
         let ack = answer?;
-        let accepted = ack.is_accepted();
-        if accepted {
-            self.snapshot.current_task = Some(spec.task_id);
-            self.ended.retain(|t| *t != spec.task_id);
+        if ack.is_accepted() {
+            if !ended_meanwhile {
+                self.snapshot.current_task = Some(spec.task_id);
+                self.ended.retain(|t| *t != spec.task_id);
+            }
             self.attempts.retain(|(t, _)| *t != spec.task_id);
             if self.attempts.len() == ENDED_MEMORY {
                 self.attempts.pop_front();
@@ -519,6 +566,91 @@ mod tests {
         session.reconcile();
         assert_eq!(session.snapshot().current_task, None);
         assert_eq!(session.consecutive_failures(), 1);
+    }
+
+    /// A task that ends before its acceptance comes in stays ended: the
+    /// acceptance does not make it the robot's current task again, and a late
+    /// copy of its state does not either.
+    #[test]
+    fn an_ending_before_the_acceptance_keeps_the_task_ended() {
+        let (mut session, events, _states) = session();
+        let robot_id = session.robot_id();
+        let (done, failed) = (Uuid::new_v4(), Uuid::new_v4());
+        for (task, ending) in [
+            (
+                done,
+                RobotTaskEvent::TaskCompleted {
+                    robot_id,
+                    task_id: done,
+                },
+            ),
+            (
+                failed,
+                RobotTaskEvent::TaskFailed {
+                    robot_id,
+                    task_id: failed,
+                    error: "navigation_failed".into(),
+                    handshake: None,
+                    attempt: 1,
+                },
+            ),
+        ] {
+            let spec = TaskSpec::new(task, "navigate").with_attempt(1);
+            let _receipt = session.send_dispatch(&spec);
+            events
+                .send(RobotTaskEvent::TaskStarted {
+                    robot_id,
+                    task_id: task,
+                })
+                .unwrap();
+            events.send(ending).unwrap();
+            assert_eq!(session.reconcile().len(), 2);
+            let ack = session
+                .take_dispatch_answer(&spec, Ok(AdapterAck::Accepted))
+                .unwrap();
+            assert!(ack.is_accepted());
+            assert_eq!(session.snapshot().current_task, None, "{task} came back");
+            events
+                .send(RobotTaskEvent::TaskStarted {
+                    robot_id,
+                    task_id: task,
+                })
+                .unwrap();
+            session.reconcile();
+            assert_eq!(session.snapshot().current_task, None, "a late copy");
+        }
+    }
+
+    /// A task sent again after a failure: a late copy of the earlier attempt's
+    /// failure, landing before the new acceptance, does not end the new one.
+    #[test]
+    fn an_earlier_attempts_failure_in_flight_leaves_the_new_one() {
+        let (mut session, events, _states) = session();
+        let robot_id = session.robot_id();
+        let task = Uuid::new_v4();
+        let failed = |attempt| RobotTaskEvent::TaskFailed {
+            robot_id,
+            task_id: task,
+            error: "handshake failed".into(),
+            handshake: None,
+            attempt,
+        };
+        assert!(
+            session
+                .dispatch(&TaskSpec::new(task, "drop").with_attempt(1))
+                .unwrap()
+        );
+        events.send(failed(1)).unwrap();
+        session.reconcile();
+
+        let again = TaskSpec::new(task, "drop").with_attempt(2);
+        let _receipt = session.send_dispatch(&again);
+        events.send(failed(1)).unwrap();
+        session.reconcile();
+        session
+            .take_dispatch_answer(&again, Ok(AdapterAck::Accepted))
+            .unwrap();
+        assert_eq!(session.snapshot().current_task, Some(task));
     }
 
     /// Runs a task on the robot and ends it: the fleet's `interrupt` first when
