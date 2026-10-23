@@ -1349,7 +1349,11 @@ impl RobotRuntime {
     ///
     /// `blocked` is the low end of the lowest band a point ahead blocks
     /// ([`PathFollower::band_blocked`]): the robot heads no higher than that, so
-    /// it holds below the band, and crosses it down if inside. See ADR-099.
+    /// it holds below the band, and crosses it down if inside.
+    ///
+    /// While the robot crosses a band or eases back past it, the next band up it
+    /// cannot cross, or that the goal stops at, holds the step below it as well
+    /// ([`Crossing::below`]). See ADR-099.
     fn shape_through_bands(
         &mut self,
         target: &VelocityCommand,
@@ -1398,6 +1402,7 @@ impl RobotRuntime {
                     easing,
                     tail_up: tail(shaper.speeding_rate(risen), shaper.speeding_rate(envelope)),
                     tail_down: tail(shaper.slowing_rate(risen), shaper.slowing_rate(envelope)),
+                    settle: tail(shaper.speeding_rate(risen), 0.0),
                 }
             },
         );
@@ -1411,10 +1416,12 @@ impl RobotRuntime {
             eased = self.eased_past(&crossing, (risen, envelope), dt);
             if eased.is_none() {
                 crossing = Crossing {
-                    target: out_of_bands(self.payload.bands(), goal.unwrap_or(wanted)),
+                    target: out_of_bands(self.payload.bands(), goal.unwrap_or(wanted))
+                        .min(crossing.below),
                     min_accel: None,
                     past: 0.0,
                     down: false,
+                    below: crossing.below,
                 };
             }
         }
@@ -1440,8 +1447,8 @@ impl RobotRuntime {
                     below
                 }
             }
-            Some(_) => wanted,
-            None if lowered => out_of_bands(bands, wanted).min(blocked),
+            Some(_) => wanted.min(crossing.below),
+            None if lowered => out_of_bands(bands, wanted).min(blocked).min(crossing.below),
             None => crossing.target,
         };
         let target = if held < wanted {
@@ -5698,6 +5705,67 @@ mod tests {
             }
             // Within the slack a jerk-limited ramp eases back from rather than snap.
             assert!(peak <= SHAKES.low_mps + 0.002, "P {period_ms}: {peak}");
+        }
+    }
+
+    /// A band past [`SHAKES`], nearer than the robot eases [`SHAKES`]'s rate off
+    /// in, is judged with it, at every period. One the robot cannot reach the rate
+    /// of it would only ease into after crossing [`SHAKES`]: it holds below both.
+    /// One it can, it crosses at that rate from end to end, run on from
+    /// [`SHAKES`]'s without easing back in between.
+    #[test]
+    fn a_band_within_the_tail_of_another_is_judged_before_it_is_reached() {
+        // Slowing down at no more than 0.7 m/s².
+        let regen = MotionEnvelope::new_with_regen(f64::INFINITY, f64::INFINITY, 1.0, 0.7);
+        for period_ms in PERIODS {
+            for (min_accel_mps2, crosses) in [(0.9, false), (0.6, true)] {
+                let next = probe_motion::drive_limits::VibrationBand {
+                    low_mps: 0.7,
+                    high_mps: 0.8,
+                    min_accel_mps2,
+                };
+                let mut rt = RobotRuntime::new(make_config());
+                let mut profile = *rt.shaper.profile();
+                profile.linear_jerk = 1.0;
+                rt.shaper.set_profile(profile);
+                rt.initialize().unwrap();
+                let mut load = pinned(|limits| {
+                    limits.speed_mps = Some(1.0);
+                    limits.accel_mps2 = Some(0.2);
+                    limits.decel_mps2 = Some(0.2);
+                });
+                load.pinned.bands = vec![SHAKES, next];
+                rt.set_drive_limits(payload_limits(&rt, vec![load]));
+                rt.start_navigation(
+                    &TaskSpec::new(Uuid::nil(), "navigate"),
+                    vec![Waypoint::new(8.0, 0.0)],
+                )
+                .unwrap();
+                let dt = f64::from(period_ms) / 1000.0;
+                let (mut peak, mut last, mut rising_inside) = (0.0_f64, 0.0_f64, f64::INFINITY);
+                let inside = |s: f64| s > next.low_mps + 1e-6 && s < next.high_mps - 1e-6;
+                for _ in 0..30_000 / period_ms {
+                    rt.tick_into(u64::from(period_ms), regen, &ActiveAlarms::NONE, |_| {});
+                    let v = rt.current_velocity().ground_speed();
+                    let a = (v - last) / dt;
+                    if inside(v) && inside(last) && a > 0.0 {
+                        rising_inside = rising_inside.min(a);
+                    }
+                    peak = peak.max(v);
+                    last = v;
+                }
+                let at = format!("P {period_ms} · {min_accel_mps2}");
+                if crosses {
+                    assert!((peak - 1.0).abs() < 1e-3, "{at}: {peak}");
+                    assert!(
+                        rising_inside >= min_accel_mps2 - 1e-6,
+                        "{at}: {rising_inside}"
+                    );
+                } else {
+                    // Within the slack a jerk-limited ramp eases back from.
+                    assert!(peak <= SHAKES.low_mps + 0.002, "{at}: {peak}");
+                }
+            }
         }
     }
 
