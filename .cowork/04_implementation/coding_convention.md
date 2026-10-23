@@ -173,6 +173,7 @@ strategy:
 | Formatter | `rustfmt` (기본 설정, `rustfmt.toml` 필요 시 최소 커스텀) |
 | Linter | `clippy` — `#[deny(clippy::all)]`, `#[warn(clippy::pedantic)]` |
 | 에러 처리 | `thiserror` (라이브러리), `anyhow` (애플리케이션/서버) |
+| 반환값 버리기 (신규) | `must_use` 반환값(`Result` 등)을 `let _ =` 로 버릴 때는 바로 위에 **왜 버려도 되는지** 한 줄 주석 — 실패할 수 없는 이유(앞 줄의 조건 확인 등) 또는 실패해도 되는 이유(수신자가 이미 떠남 등). 실패가 뜻이 있으면 버리지 않고 로그 · 알람으로 올린다(무언정지 금지). 소급 없음 |
 | 비동기 | `tokio` (멀티스레드 런타임) |
 | 직렬화 | `serde` + `serde_json` |
 | 로그 | `tracing` + `tracing-subscriber` |
