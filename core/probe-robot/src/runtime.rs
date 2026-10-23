@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::admission;
 use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, StopMode, WARNING_FIELDS, codes};
-use crate::drive::{VirtualDrive, WheelDrive};
+use crate::drive::{VirtualDrive, WheelDrive, steering_angles, steering_still, steering_wheels};
 use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
 use crate::field_set::{FieldSetConfig, FieldSetSelector, WorkStage, cap_ground_speed};
@@ -19,6 +19,9 @@ use crate::safety::{SafetyMonitor, SafetySpeedLimit};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::start_warning::{StartWarning, StartWarningConfig};
 use crate::state::{RobotFaultState, RobotModeState, RobotRunState};
+use crate::steer_check::{
+    SteerCheck, SteerCheckReport, SteerCheckSpec, SteerOutcome, SteerUnconfirmed,
+};
 use crate::types::{
     AlarmGrade, DriveMethod, KinematicsModel, RobotVelocity, VelocityCommand, Waypoint,
     WheelVelocities,
@@ -59,6 +62,9 @@ pub struct RobotRuntimeConfig {
     pub start_warning: StartWarningConfig,
     /// How this model drives legs with an attitude rule, docking included.
     pub leg_tuning: LegTuning,
+    /// How this model checks its steering standing still; `None` for one that does
+    /// not. A simulated robot's drive reads the switches it fits.
+    pub steer_check: Option<SteerCheckSpec>,
 }
 
 /// What a robot can do at all, as the motion kernel's hardware axes: its top speed
@@ -114,6 +120,7 @@ impl RobotRuntimeConfig {
             field_sets: None,
             start_warning: StartWarningConfig::default(),
             leg_tuning: LegTuning::default(),
+            steer_check: None,
         }
     }
 
@@ -194,6 +201,13 @@ impl RobotRuntimeConfig {
     #[must_use]
     pub fn with_leg_tuning(mut self, leg_tuning: LegTuning) -> Self {
         self.leg_tuning = leg_tuning;
+        self
+    }
+
+    /// Sets how this model checks its steering; `None` for one that does not.
+    #[must_use]
+    pub fn with_steer_check(mut self, steer_check: Option<SteerCheckSpec>) -> Self {
+        self.steer_check = steer_check;
         self
     }
 }
@@ -339,6 +353,30 @@ pub struct RobotRuntime {
     pub(crate) start_warning: StartWarning,
     /// The last tick's worst alarm grade.
     pub(crate) grade: Option<AlarmGrade>,
+    /// The robot's check of its steering.
+    steering: Steering,
+}
+
+/// The robot's check of its steering, standing still: how its model checks it,
+/// the check under way and where the checks stand. See ADR-090.
+#[derive(Debug, Clone, Default)]
+struct Steering {
+    /// `None` for a model that does not check its steering.
+    spec: Option<SteerCheckSpec>,
+    /// A check asked for, `None` when none is.
+    asked: Option<SteerRun>,
+    report: SteerCheckReport,
+    /// The last tick turned the wheels for the check: the robot did not stand.
+    turned: bool,
+}
+
+/// Where a steering check asked for stands.
+#[derive(Debug, Clone, Copy)]
+enum SteerRun {
+    /// Waiting for the start warning to be given.
+    Warning,
+    /// Turning the wheels.
+    Turning(SteerCheck),
 }
 
 impl std::fmt::Debug for RobotRuntime {
@@ -409,7 +447,14 @@ impl RobotRuntime {
         path_follower.set_pivots(config.corner_radius().is_none());
         let shaper = VelocityShaper::new(DriveMethod::Straight);
 
-        let drive = Box::new(VirtualDrive::new(config.kinematics, config.max_steer_angle));
+        let switches = config
+            .steer_check
+            .as_ref()
+            .map(|spec| spec.switches.clone())
+            .unwrap_or_default();
+        let drive = Box::new(
+            VirtualDrive::new(config.kinematics, config.max_steer_angle).with_switches(switches),
+        );
 
         Self {
             robot_id: config.robot_id,
@@ -447,6 +492,10 @@ impl RobotRuntime {
             brake_release_wanted: false,
             start_warning: StartWarning::new(config.start_warning),
             grade: None,
+            steering: Steering {
+                spec: config.steer_check,
+                ..Steering::default()
+            },
         }
     }
 
@@ -812,6 +861,42 @@ impl RobotRuntime {
     /// runtime drives a [`VirtualDrive`].
     pub fn set_drive(&mut self, drive: Box<dyn WheelDrive>) {
         self.drive = drive;
+    }
+
+    /// Sets how the model checks its steering; `None` for a model that does not.
+    pub fn set_steer_check(&mut self, spec: Option<SteerCheckSpec>) {
+        self.steering.spec = spec;
+    }
+
+    /// Asks for a check of the steering, standing still: each steering wheel turned
+    /// a set angle either way and back straight, its drive held at zero speed, what
+    /// its feedback and switches read compared with what was asked. It begins once
+    /// the start warning has been given, as any start after a standstill does, and
+    /// runs while the robot stays idle in automatic with nothing stopping or pausing
+    /// it; otherwise it ends finding nothing. A robot that cannot run one, standing
+    /// or not, without a check in its model or with no steering wheel, finds nothing
+    /// at once. A check under way is interrupted by the new one. See ADR-090.
+    pub fn check_steering(&mut self) {
+        self.interrupt_steer_check();
+        let report = &mut self.steering.report;
+        report.round = report.round.wrapping_add(1);
+        report.outcome = None;
+        report.elapsed_ms = 0;
+        let can = self.steering.spec.is_some()
+            && steering_wheels(self.motor.model()) > 0
+            && self.steer_check_may_run(false)
+            && self.stands();
+        if can {
+            self.steering.asked = Some(SteerRun::Warning);
+        } else {
+            self.end_steer_check(SteerOutcome::Unconfirmed(SteerUnconfirmed::Interrupted));
+        }
+    }
+
+    /// Where the steering checks stand: the latest one's round and what it found.
+    #[must_use]
+    pub const fn steer_check(&self) -> SteerCheckReport {
+        self.steering.report
     }
 
     #[must_use]
@@ -1460,8 +1545,11 @@ impl RobotRuntime {
         // A tick that ends before the wheels move moves the robot not at all.
         self.measured_velocity = RobotVelocity::ZERO;
         // The velocity of the tick that just ran held for `delta_ms`.
-        self.start_warning
-            .observe(self.current_velocity.is_stopped(), delta_ms);
+        self.start_warning.observe(
+            self.current_velocity.is_stopped() && !self.steering.turned,
+            delta_ms,
+        );
+        self.steering.turned = false;
         // 1. Safety check: this runtime's own signals (a scalar SoC, its stop latch)
         //    joined with the safety thread's, graded by this model's table.
         let mut active = *safety_alarms;
@@ -1496,6 +1584,7 @@ impl RobotRuntime {
                 if self.run.is_active() {
                     let _ = self.transition(RobotRunState::Idle);
                 }
+                self.interrupt_steer_check();
                 return;
             }
         }
@@ -1556,6 +1645,9 @@ impl RobotRuntime {
                 self.current_velocity = VelocityCommand::ZERO;
             }
         }
+        if self.steering.asked.is_some() {
+            starting |= self.gate_steer_check(pause_hold.is_some(), delta_ms);
+        }
         if !fields_stepped {
             self.step_fields(&VelocityCommand::ZERO, envelope, delta_ms);
         }
@@ -1612,8 +1704,49 @@ impl RobotRuntime {
 
     /// Runs this tick's velocity through the drive: inverse kinematics, the
     /// steering readiness, saturation, then the wheel drives; moves the odometry by
-    /// what the drives' feedback reads, and drains the battery for it.
+    /// what the drives' feedback reads, and drains the battery for it. A steering
+    /// check turning the wheels drives them instead.
     fn move_wheels(&mut self, delta_ms: u64, dt: f64) {
+        let feedback = match self.turn_for_steer_check(delta_ms, dt) {
+            Some(feedback) => feedback,
+            None => self.drive_velocity(dt),
+        };
+        self.odometry.update_from_wheels(&feedback, delta_ms);
+        self.measured_velocity = self.odometry.velocity_of(&feedback);
+
+        // Battery drain: base idle drain plus load-proportional drain.
+        // Lossless cast: `delta_ms` is a per-tick budget (realistically <= 10^4 ms).
+        #[allow(clippy::cast_precision_loss)]
+        let delta_ms_f = delta_ms as f64;
+        let base_drain = 0.000_000_5 * delta_ms_f;
+        let load_drain = 0.000_002 * self.current_velocity.ground_speed() * delta_ms_f;
+        self.battery = (self.battery - base_drain - load_drain).max(0.0);
+    }
+
+    /// Turns the steering wheels for a check under way, drive speeds at zero, and
+    /// judges what they read; their feedback, `None` with no check turning them.
+    fn turn_for_steer_check(&mut self, delta_ms: u64, dt: f64) -> Option<WheelVelocities> {
+        let (Some(SteerRun::Turning(check)), Some(spec)) =
+            (&mut self.steering.asked, &self.steering.spec)
+        else {
+            return None;
+        };
+        let model = self.motor.model();
+        let feedback = self
+            .drive
+            .drive(&steering_still(model, check.asked(spec)), dt);
+        let read = steering_angles(&feedback);
+        let found = check.step(spec, read, self.drive.steer_switches(), delta_ms);
+        self.steering.report.elapsed_ms = check.elapsed_ms();
+        self.steering.turned = true;
+        if let Some(found) = found {
+            self.end_steer_check(found);
+        }
+        Some(feedback)
+    }
+
+    /// Runs this tick's velocity through the drive; the wheels' feedback.
+    fn drive_velocity(&mut self, dt: f64) -> WheelVelocities {
         let mut target = self.motor.compute(&self.current_velocity);
 
         // A wheel still steering toward its angle slows the drive. It is measured
@@ -1633,17 +1766,46 @@ impl RobotRuntime {
         let target = self
             .odometry
             .compensate_saturation(&target, self.motor.max_linear);
-        let feedback = self.drive.drive(&target, dt);
-        self.odometry.update_from_wheels(&feedback, delta_ms);
-        self.measured_velocity = self.odometry.velocity_of(&feedback);
+        self.drive.drive(&target, dt)
+    }
 
-        // Battery drain: base idle drain plus load-proportional drain.
-        // Lossless cast: `delta_ms` is a per-tick budget (realistically <= 10^4 ms).
-        #[allow(clippy::cast_precision_loss)]
-        let delta_ms_f = delta_ms as f64;
-        let base_drain = 0.000_000_5 * delta_ms_f;
-        let load_drain = 0.000_002 * self.current_velocity.ground_speed() * delta_ms_f;
-        self.battery = (self.battery - base_drain - load_drain).max(0.0);
+    /// Whether a steering check may go on: the robot idle in automatic, nothing
+    /// stopping it, and not `paused`.
+    fn steer_check_may_run(&self, paused: bool) -> bool {
+        self.run == RobotRunState::Idle
+            && self.mode.is_automatic()
+            && self.fault == RobotFaultState::None
+            && !paused
+    }
+
+    /// Lets a steering check asked for go on this tick, start once the start warning
+    /// has been given, or ends it finding nothing when it may not run. Returns
+    /// whether the robot is starting: warning, or turning its wheels.
+    fn gate_steer_check(&mut self, paused: bool, delta_ms: u64) -> bool {
+        if !self.steer_check_may_run(paused) {
+            self.interrupt_steer_check();
+            return false;
+        }
+        if matches!(self.steering.asked, Some(SteerRun::Warning))
+            && !self.start_warning.hold(delta_ms)
+        {
+            let at = steering_angles(&self.drive.feedback());
+            let wheels = steering_wheels(self.motor.model());
+            self.steering.asked = Some(SteerRun::Turning(SteerCheck::new(wheels, at)));
+        }
+        true
+    }
+
+    /// Ends a steering check under way, or asked for and waiting, finding nothing.
+    fn interrupt_steer_check(&mut self) {
+        if self.steering.asked.is_some() {
+            self.end_steer_check(SteerOutcome::Unconfirmed(SteerUnconfirmed::Interrupted));
+        }
+    }
+
+    fn end_steer_check(&mut self, found: SteerOutcome) {
+        self.steering.asked = None;
+        self.steering.report.outcome = Some(found);
     }
 
     /// Drain pending events (alternative to collecting tick return value).
@@ -5741,4 +5903,5 @@ mod tests {
     }
 
     mod drive_drill;
+    mod steer_check;
 }

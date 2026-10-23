@@ -84,6 +84,7 @@ use probe_math::angle::delta_theta;
 use probe_robot::alarm::PioRun;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::self_check::{CheckItem, CheckOccasion, CheckStep, SelfCheck, StepState};
+use probe_robot::steer_check::{SteerOutcome, SteerUnconfirmed};
 use probe_robot::types::{Attitude, KinematicsModel, Leg, Pose, TransferSide, Waypoint};
 use probe_robot::{
     ActiveAlarms, AlarmCode, AlarmTable, LegTuning, PathFollower, RobotFaultState, RobotModeState,
@@ -133,6 +134,10 @@ pub const CONTACTOR_SILENT_MS: u64 = probe_runtime::process::DEVICE_STALE_MS as 
 /// the fleet link reads alarms, in ms: it comes within a few cycles, and past this
 /// the end is not held any longer.
 pub const CHECK_ALARM_WAIT_MS: u64 = 1_000;
+/// How long past its own limit the check of the steering after a charge may go
+/// unreported before it counts as unconfirmed, in ms: the runtime reports it within
+/// a control tick or two.
+pub const STEER_REPORT_WAIT_MS: u64 = 1_000;
 
 /// What the robot senses on one cycle.
 #[derive(Debug, Clone, Copy)]
@@ -171,6 +176,9 @@ pub struct Sensed<'a> {
     /// alarms the fleet link reports: the state frame the link sends ahead of the
     /// work's end carries it.
     pub check_failure_shown: bool,
+    /// A failed steering check's alarm, `STEER_CHECK_FAILED`, stands in the alarms the
+    /// fleet link reports.
+    pub steer_failure_shown: bool,
     /// A raised alarm on which the robot ends a charge itself
     /// ([`AlarmTable::stops_charge`]).
     pub stops_charge: Option<AlarmCode>,
@@ -228,6 +236,10 @@ pub struct Commands {
     pub charger: ChargerCommand,
     /// What the check after a charge found, on the cycle it found it.
     pub contactor_check: Option<ContactorCheck>,
+    /// Ask the runtime to check the steering: the run stands where it leaves.
+    pub check_steering: bool,
+    /// What the check of the steering after a charge found, on the cycle it found it.
+    pub steer_check: Option<SteerOutcome>,
 }
 
 /// What the fork's part asks of the robot on one cycle.
@@ -306,6 +318,73 @@ impl ContactorWatch {
                 Some(found) => found == ContactorCheck::Failed && !self.failure_out,
             }
     }
+}
+
+/// The check of the steering after a charge: standing still on the charger, once
+/// the charger has let the robot go and the run would leave. See ADR-090.
+#[derive(Debug, Clone, Copy)]
+struct SteerWatch {
+    /// The longest the runtime's check takes, in ms.
+    limit_ms: u64,
+    /// How far the charge has got.
+    charge: ChargeSeen,
+    /// Not run: the contactor's check failed, and the robot stays on the charger.
+    skipped: bool,
+    /// The round the runtime's checks read when this one was asked for, and since
+    /// when, in ms.
+    asked: Option<(u32, u64)>,
+    found: Option<SteerOutcome>,
+    /// When the check failed, in ms.
+    failed_at: Option<u64>,
+    /// The failure's alarm stands where the fleet link reads alarms, or did not come
+    /// within [`CHECK_ALARM_WAIT_MS`]: the run may end.
+    failure_out: bool,
+}
+
+impl SteerWatch {
+    const fn new(limit_ms: u64) -> Self {
+        Self {
+            limit_ms,
+            charge: ChargeSeen::Before,
+            skipped: false,
+            asked: None,
+            found: None,
+            failed_at: None,
+            failure_out: false,
+        }
+    }
+
+    /// Whether the robot waits on the charger for the check, as
+    /// [`ContactorWatch::holds`] does for the contactor's.
+    fn holds(&self) -> bool {
+        self.charge != ChargeSeen::Before
+            && !self.skipped
+            && match self.found {
+                None => true,
+                Some(SteerOutcome::Failed { .. }) => !self.failure_out,
+                Some(_) => false,
+            }
+    }
+
+    /// Follows the charge from what the run asks of the contactor this cycle.
+    fn observe(&mut self, close: bool) {
+        self.charge = match (self.charge, close) {
+            (_, true) => ChargeSeen::Charging,
+            (ChargeSeen::Charging, false) => ChargeSeen::Over,
+            (seen, false) => seen,
+        };
+    }
+}
+
+/// How far a charge has got, as the steering's check after it follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChargeSeen {
+    /// The run has not asked for the contactor closed.
+    Before,
+    /// It asks for it closed: there is a charge.
+    Charging,
+    /// It asked for it open again: the charge is over.
+    Over,
 }
 
 /// How a charge in progress is watched.
@@ -422,6 +501,10 @@ pub struct PortWork {
     charge: Option<ChargeWatch>,
     /// `None` unless the robot checks its charge contactor after this charge.
     contactor_check: Option<ContactorWatch>,
+    /// `None` unless the robot checks its steering after this charge.
+    steer_check: Option<SteerWatch>,
+    /// The run stood where it leaves, held there, on the last cycle.
+    departing: bool,
     /// A step of this handshake has timed out.
     timed_out: bool,
     /// `None` unless the robot moves the payload with the fork on its lift.
@@ -538,6 +621,8 @@ impl PortWork {
             events: Vec::new(),
             charge: step.direction.is_none().then(ChargeWatch::default),
             contactor_check: None,
+            steer_check: None,
+            departing: false,
             timed_out: false,
             fork,
             lift: None,
@@ -579,6 +664,85 @@ impl PortWork {
             self.contactor_check
                 .get_or_insert_with(ContactorWatch::default);
         }
+    }
+
+    /// Has the robot check its steering once the charge is over, standing on the
+    /// charger where the run would leave: the runtime's check, which takes at most
+    /// `limit_ms`, turns each steering wheel either way and back. The run waits until
+    /// it has found what it finds; a failure keeps the robot on the charger. It does
+    /// not run once the contactor's check has failed, the robot staying there anyway,
+    /// and it finds nothing for a charge people stopped. Asked again, it goes on with
+    /// the check it has. Changes nothing in a run that moves a payload. See ADR-090.
+    pub fn check_steering_after_charge(&mut self, limit_ms: u64) {
+        if self.charge.is_some() {
+            self.steer_check.get_or_insert(SteerWatch::new(limit_ms));
+        }
+    }
+
+    /// The runtime could not be asked to check the steering: it finds nothing.
+    pub fn steering_refused(&mut self) {
+        if let Some(watch) = &mut self.steer_check
+            && watch.found.is_none()
+        {
+            watch.found = Some(SteerOutcome::Unconfirmed(SteerUnconfirmed::Interrupted));
+        }
+    }
+
+    /// Whether to ask the runtime for the steering check on this cycle, and what the
+    /// check finds, if it finds it now: once the run stood where it leaves on the
+    /// last cycle, held there, the contactor's check done and not failed, it asks;
+    /// then it reads the runtime's report of a later round than the one it saw as it
+    /// asked. No report within the check's limit and [`STEER_REPORT_WAIT_MS`] is
+    /// unconfirmed. A failure keeps the robot on the charger.
+    fn judge_steer(&mut self, sensed: &Sensed<'_>) -> (bool, Option<SteerOutcome>) {
+        let contactor = self.contactor_check;
+        let people = self.stopped() == Some(ChargeStop::Person);
+        let Some(watch) = &mut self.steer_check else {
+            return (false, None);
+        };
+        let now = sensed.now_ms;
+        if let Some(SteerOutcome::Failed { .. }) = watch.found {
+            let waited = watch
+                .failed_at
+                .is_some_and(|at| now.saturating_sub(at) >= CHECK_ALARM_WAIT_MS);
+            watch.failure_out |= sensed.steer_failure_shown || waited;
+            return (false, None);
+        }
+        if watch.charge == ChargeSeen::Before || watch.found.is_some() || watch.skipped {
+            return (false, None);
+        }
+        let found = match watch.asked {
+            None => {
+                if contactor.is_some_and(|c| c.found == Some(ContactorCheck::Failed)) {
+                    watch.skipped = true;
+                    return (false, None);
+                }
+                if !self.departing || contactor.is_some_and(|c| c.holds()) {
+                    return (false, None);
+                }
+                if !people {
+                    watch.asked = Some((sensed.duty.steer_check.round, now));
+                    return (true, None);
+                }
+                SteerOutcome::Unconfirmed(SteerUnconfirmed::Interrupted)
+            }
+            Some((round, since)) => {
+                let report = sensed.duty.steer_check;
+                match report.outcome.filter(|_| report.round != round) {
+                    Some(found) => found,
+                    None if now.saturating_sub(since) > watch.limit_ms + STEER_REPORT_WAIT_MS => {
+                        SteerOutcome::Unconfirmed(SteerUnconfirmed::Interrupted)
+                    }
+                    None => return (false, None),
+                }
+            }
+        };
+        watch.found = Some(found);
+        if let SteerOutcome::Failed { .. } = found {
+            watch.failed_at = Some(now);
+            self.executor.stay_on_the_charger();
+        }
+        (false, Some(found))
     }
 
     /// What the check after a charge finds on this cycle, if it finds it now. The
@@ -624,8 +788,51 @@ impl PortWork {
     /// run that does not check. It runs against [`CONTACTOR_CHECK_MS`], and once that
     /// has passed with the contactor not seen open, against the time the bank has to
     /// be found silent in. It is over once it has found what it finds. See ADR-090.
+    ///
+    /// The steering's check follows the contactor's, waiting from the charge's end
+    /// until the run would leave; one not run as the contactor failed is not shown.
     #[must_use]
     pub fn after_charge_check(&self, now_ms: u64) -> Option<SelfCheck> {
+        let contactor = self.contactor_step(now_ms);
+        let steer = self.steer_step(now_ms);
+        if contactor.is_none() && steer.is_none() {
+            return None;
+        }
+        let mut out = SelfCheck::new(CheckOccasion::AfterCharge);
+        out.finished = true;
+        for (step, done) in [contactor, steer].into_iter().flatten() {
+            out.push(step);
+            out.finished &= done;
+        }
+        Some(out)
+    }
+
+    /// The steering's step of the check after a charge, and whether it is over.
+    fn steer_step(&self, now_ms: u64) -> Option<(CheckStep, bool)> {
+        use probe_robot::alarm::codes::{STEER_CHECK_FAILED, STEER_CHECK_UNCONFIRMED};
+        let watch = self
+            .steer_check
+            .filter(|w| w.charge == ChargeSeen::Over && !w.skipped)?;
+        let item = CheckItem::SteerDirection;
+        let step = match (watch.found, watch.asked) {
+            (None, None) => CheckStep::new(item, StepState::Waiting),
+            (None, Some((_, since))) => CheckStep::new(item, StepState::Running).timed(
+                now_ms.saturating_sub(since),
+                watch.limit_ms + STEER_REPORT_WAIT_MS,
+            ),
+            (Some(SteerOutcome::Passed), _) => CheckStep::new(item, StepState::Passed),
+            (Some(SteerOutcome::Failed { .. }), _) => {
+                CheckStep::new(item, StepState::Failed).raised(STEER_CHECK_FAILED)
+            }
+            (Some(SteerOutcome::Unconfirmed(_)), _) => {
+                CheckStep::new(item, StepState::Unconfirmed).raised(STEER_CHECK_UNCONFIRMED)
+            }
+        };
+        Some((step, watch.found.is_some()))
+    }
+
+    /// The contactor's step of the check after a charge, and whether it is over.
+    fn contactor_step(&self, now_ms: u64) -> Option<(CheckStep, bool)> {
         let check = self.contactor_check.filter(|check| check.closed)?;
         let opened_at = check.opened_at?;
         let item = CheckItem::ChargeContactorOpen;
@@ -643,10 +850,7 @@ impl PortWork {
             Some(ContactorCheck::Unconfirmed) => CheckStep::new(item, StepState::Unconfirmed)
                 .raised(probe_robot::alarm::codes::CONTACTOR_OPEN_UNCONFIRMED),
         };
-        let mut out = SelfCheck::new(CheckOccasion::AfterCharge);
-        out.push(step);
-        out.finished = check.found.is_some();
-        Some(out)
+        Some((step, check.found.is_some()))
     }
 
     /// Who stopped the charge before the charger ended it, if anyone did.
@@ -695,6 +899,12 @@ impl PortWork {
         }
     }
 
+    /// Whether a check of the robot's own on the charger holds its departure.
+    fn holds_departure(&self) -> bool {
+        self.contactor_check.is_some_and(|c| c.holds())
+            || self.steer_check.is_some_and(|s| s.holds())
+    }
+
     /// Runs one cycle. See the module documentation.
     pub fn cycle(&mut self, sensed: &Sensed<'_>) -> Commands {
         let now = sensed.now_ms;
@@ -703,6 +913,7 @@ impl PortWork {
         self.watch_transfer(sensed);
         self.watch_charge(sensed);
         let contactor_check = self.judge_contactor(sensed);
+        let (check_steering, steer_check) = self.judge_steer(sensed);
         let inputs = Inputs {
             now_ms: now,
             pio: self.pio(sensed.pio, now),
@@ -718,19 +929,22 @@ impl PortWork {
             emergency_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
             charge_contactor: sensed.charge_contactor,
         };
-        self.executor
-            .hold_departure(self.contactor_check.is_some_and(|c| c.holds()));
+        self.executor.hold_departure(self.holds_departure());
         if let Some(transfer) = &mut self.transfer {
             transfer.reported = true;
         }
         self.events.clear();
         let out = self.executor.step(&inputs, &mut self.events);
+        self.departing = out.departing;
         if let Some(check) = &mut self.contactor_check {
             if out.charge {
                 check.closed = true;
             } else if check.closed && check.opened_at.is_none() {
                 check.opened_at = Some(now);
             }
+        }
+        if let Some(watch) = &mut self.steer_check {
+            watch.observe(out.charge);
         }
 
         let mut commands = Commands {
@@ -758,6 +972,8 @@ impl PortWork {
                 hold: out.at_charger,
             },
             contactor_check,
+            check_steering,
+            steer_check,
         };
         if let Some(watch) = &mut self.charge {
             watch.at_charger = out.at_charger;
@@ -1724,6 +1940,9 @@ pub struct Robot<'a> {
     /// The robot checks its charge contactor after the charge. See
     /// [`PortWork::check_contactor_after_charge`].
     pub checks_contactor: bool,
+    /// The robot checks its steering after the charge, its runtime's check taking at
+    /// most this long, in ms. See [`PortWork::check_steering_after_charge`].
+    pub checks_steer: Option<u64>,
     /// Where the check after the charge is shown, every cycle from its start: the
     /// last one stands there once the handshake is over, until the next one starts.
     pub after_charge: Option<&'a watch::Sender<Option<SelfCheck>>>,
@@ -1771,9 +1990,24 @@ impl<'a> Robot<'a> {
             alarms: None,
             stays: false,
             checks_contactor: false,
+            checks_steer: None,
             after_charge: None,
             docked: None,
             payload_moves: None,
+        }
+    }
+
+    /// Has `work` end its charge as this robot is told to, and run the checks after
+    /// it that the robot's model asks for.
+    fn set_up(&self, work: &mut PortWork) {
+        if self.stays {
+            work.stay_on_the_charger();
+        }
+        if self.checks_contactor {
+            work.check_contactor_after_charge();
+        }
+        if let Some(limit_ms) = self.checks_steer {
+            work.check_steering_after_charge(limit_ms);
         }
     }
 }
@@ -1879,6 +2113,11 @@ fn sense<'a>(
                 .borrow()
                 .contains(probe_robot::alarm::codes::CONTACTOR_AUX_FEEDBACK_MISMATCH)
         }),
+        steer_failure_shown: robot.alarms.is_some_and(|(alarms, _)| {
+            alarms
+                .borrow()
+                .contains(probe_robot::alarm::codes::STEER_CHECK_FAILED)
+        }),
         stops_charge: robot
             .alarms
             .and_then(|(alarms, table)| table.stops_charge(&alarms.borrow())),
@@ -1933,6 +2172,56 @@ fn report_alarms(control: &ControlSender, commands: &Commands, run: PioRun) {
             control.report_work_fault(fault);
         }
         control.set_contactor_open_unconfirmed(unconfirmed);
+    }
+    if let Some(found) = commands.steer_check {
+        let (fault, unconfirmed) = steer_alarms(found);
+        if let Some(fault) = fault {
+            control.report_work_fault(fault);
+        }
+        control.set_steer_check_unconfirmed(unconfirmed);
+    }
+}
+
+/// What the steering's check after a charge that found `found` tells the safety
+/// loop, as [`check_alarms`] does for the contactor's.
+fn steer_alarms(found: SteerOutcome) -> (Option<probe_runtime::safety_thread::WorkFault>, bool) {
+    use probe_runtime::safety_thread::WorkFault;
+    match found {
+        SteerOutcome::Failed { .. } => (Some(WorkFault::SteerCheckFailed), false),
+        SteerOutcome::Passed => (None, false),
+        SteerOutcome::Unconfirmed(_) => (None, true),
+    }
+}
+
+/// Asks the runtime for the steering's check when `commands` say so, and logs what
+/// the check found once it has. A runtime that cannot be asked finds nothing.
+async fn ask_steering(control: &ControlSender, commands: &Commands, work: &mut PortWork) {
+    if let Some(found) = commands.steer_check {
+        log_steer_check(found);
+    }
+    if commands.check_steering && control.send(ControlCommand::CheckSteering).await.is_err() {
+        work.steering_refused();
+    }
+}
+
+/// Logs what the check of the steering after a charge found: a failure names the
+/// wheel and what it read, for the people who see to it.
+fn log_steer_check(found: SteerOutcome) {
+    match found {
+        SteerOutcome::Passed => tracing::info!("steering check after the charge: passed"),
+        SteerOutcome::Failed {
+            wheel,
+            failure,
+            asked_rad,
+            read_rad,
+        } => tracing::warn!(
+            "steering check after the charge: wheel {wheel} failed ({failure:?}): asked {:.2} deg, read {:.2} deg",
+            asked_rad.to_degrees(),
+            read_rad.to_degrees(),
+        ),
+        SteerOutcome::Unconfirmed(why) => {
+            tracing::warn!("steering check after the charge: unconfirmed ({why:?})");
+        }
     }
 }
 
@@ -2056,12 +2345,7 @@ pub async fn run(
     let Some(mut work) = PortWork::start(step, at, dock, model, now_ms())? else {
         return Ok(None);
     };
-    if robot.stays {
-        work.stay_on_the_charger();
-    }
-    if robot.checks_contactor {
-        work.check_contactor_after_charge();
-    }
+    robot.set_up(&mut work);
     // However the handshake ends, at its end or dropped with its task, no pause of
     // the equipment is left standing.
     let _unpause = Unpause(robot.control.clone());
@@ -2095,6 +2379,7 @@ pub async fn run(
             }
         }
         report_alarms(&robot.control, &commands, work.run_kind());
+        ask_steering(&robot.control, &commands, &mut work).await;
         tell_payload_moves(&mut robot.payload_moves, &commands);
         send_ahead_of_path(&robot, &commands, &mut held).await;
         // Before the drive in starts: the marker must be on disk before the robot is.

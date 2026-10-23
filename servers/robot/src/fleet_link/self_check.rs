@@ -40,6 +40,7 @@ fn reported_step<'a>(
             CheckItem::BrakeReleaseTest => wire::CheckItem::BrakeReleaseTest,
             CheckItem::FirstPose => wire::CheckItem::FirstPose,
             CheckItem::ChargeContactorOpen => wire::CheckItem::ChargeContactorOpen,
+            CheckItem::SteerDirection => wire::CheckItem::SteerDirection,
         },
         state: match step.state {
             StepState::Waiting => wire::CheckStepState::Waiting,

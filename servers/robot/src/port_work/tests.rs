@@ -165,6 +165,15 @@ struct SimRobot {
     /// How long after a failed check its alarm shows where the fleet link reads
     /// alarms, in ms; `None` never.
     failure_shows_after: Option<u64>,
+    /// What the runtime's steering check finds, and how long after it is asked for,
+    /// in ms; `None` for a runtime that never reports one.
+    steer_answer: Option<(probe_robot::steer_check::SteerOutcome, u64)>,
+    /// When the runtime was last asked to check the steering, while it runs.
+    steer_asked_at: Option<u64>,
+    /// How many times it was asked.
+    steer_asks: u32,
+    /// What the work found of the steering, and when.
+    steer_checks: Vec<(u64, probe_robot::steer_check::SteerOutcome)>,
     /// The work holds the robot at a charger.
     held: bool,
     /// An alarm on which the robot ends a charge itself.
@@ -282,6 +291,10 @@ impl SimRobot {
             contactor_failed_ms: None,
             shown_checks: Vec::new(),
             failure_shows_after: Some(2 * CYCLE_MS),
+            steer_answer: Some((probe_robot::steer_check::SteerOutcome::Passed, 800)),
+            steer_asked_at: None,
+            steer_asks: 0,
+            steer_checks: Vec::new(),
             held: false,
             stops_charge: None,
             on_dock: Vec::new(),
@@ -386,6 +399,12 @@ impl SimRobot {
             check_failure_shown: self
                 .failure_shows_after
                 .is_some_and(|after| self.contactor_failed_ms.is_some_and(|at| now >= at + after)),
+            steer_failure_shown: self.failure_shows_after.is_some_and(|after| {
+                self.steer_checks.iter().any(|&(at, found)| {
+                    matches!(found, probe_robot::steer_check::SteerOutcome::Failed { .. })
+                        && now >= at + after
+                })
+            }),
             stops_charge: self.stops_charge,
             before_entry: self.layer(self.scans),
             before_lift: self.layer(self.seats),
@@ -426,6 +445,10 @@ impl SimRobot {
             if let Some(check) = work.after_charge_check(now) {
                 self.shown_checks.push((now, check));
             }
+            if let Some(found) = commands.steer_check {
+                self.steer_checks.push((now, found));
+            }
+            self.answer_steering(commands.check_steering, now);
             if let Some(found) = commands.contactor_check {
                 self.contactor_checks.push(found);
                 self.contactor_checked_ms = now;
@@ -487,6 +510,24 @@ impl SimRobot {
             self.advance();
         }
         None
+    }
+
+    /// The runtime takes a steering check asked for at `now`, as a new round with
+    /// nothing found yet, and finds [`steer_answer`](Self::steer_answer) its time
+    /// after.
+    fn answer_steering(&mut self, asked: bool, now: u64) {
+        if asked {
+            self.steer_asks += 1;
+            self.steer_asked_at = Some(now);
+            self.duty.steer_check.round += 1;
+            self.duty.steer_check.outcome = None;
+        }
+        if let (Some(at), Some((found, after))) = (self.steer_asked_at, self.steer_answer)
+            && now >= at + after
+        {
+            self.duty.steer_check.outcome = Some(found);
+            self.steer_asked_at = None;
+        }
     }
 
     /// The runtime takes `command` from its queue: a path to start, or `None` to
@@ -840,6 +881,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             charge_open: None,
             contactor_silent: false,
             check_failure_shown: false,
+            steer_failure_shown: false,
             stops_charge: None,
             before_entry: Layer::Unfitted,
             before_lift: Layer::Unfitted,

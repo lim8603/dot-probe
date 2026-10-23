@@ -69,6 +69,7 @@ fn item_to_pb(item: CheckItem) -> pb::CheckItem {
         CheckItem::BrakeReleaseTest => pb::CheckItem::BrakeReleaseTest,
         CheckItem::FirstPose => pb::CheckItem::FirstPose,
         CheckItem::ChargeContactorOpen => pb::CheckItem::ChargeContactorOpen,
+        CheckItem::SteerDirection => pb::CheckItem::SteerDirection,
         _ => pb::CheckItem::Unspecified,
     }
 }
@@ -82,6 +83,7 @@ fn item_from_pb(item: i32) -> CheckItem {
         Ok(pb::CheckItem::BrakeReleaseTest) => CheckItem::BrakeReleaseTest,
         Ok(pb::CheckItem::FirstPose) => CheckItem::FirstPose,
         Ok(pb::CheckItem::ChargeContactorOpen) => CheckItem::ChargeContactorOpen,
+        Ok(pb::CheckItem::SteerDirection) => CheckItem::SteerDirection,
         Ok(pb::CheckItem::Unspecified) | Err(_) => CheckItem::Unknown,
     }
 }
@@ -137,6 +139,7 @@ mod tests {
             CheckItem::BrakeReleaseTest,
             CheckItem::FirstPose,
             CheckItem::ChargeContactorOpen,
+            CheckItem::SteerDirection,
         ];
         let states = [
             CheckStepState::Waiting,

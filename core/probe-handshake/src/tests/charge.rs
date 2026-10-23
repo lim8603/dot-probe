@@ -253,7 +253,7 @@ fn the_standard_charger_body_is_a_charge() {
 
 /// A check of the robot's own on the charger holds its departure: released by the
 /// charger, the run orders no drive out, nor ends on the charger, until the check
-/// lets it go.
+/// lets it go, and says it waits there.
 #[test]
 fn the_robots_own_check_on_the_charger_holds_its_departure() {
     for stays in [false, true] {
@@ -268,6 +268,7 @@ fn the_robots_own_check_on_the_charger_holds_its_departure() {
         assert_eq!(bench.finished(), None, "held, stays {stays}");
         assert_eq!(bench.drives, [DriveTo::Dock], "held, stays {stays}");
         assert!(!bench.closed, "the contactor opened before the hold");
+        assert!(bench.cycle(&mut executor).departing, "stays {stays}");
 
         executor.hold_departure(false);
         bench.run(&mut executor);
@@ -279,6 +280,34 @@ fn the_robots_own_check_on_the_charger_holds_its_departure() {
         };
         assert_eq!(bench.drives, drives, "stays {stays}");
     }
+}
+
+/// The robot's own check stops the clock of the step it holds: held past the
+/// undocking step's time, the run does not time out, and once let go it has that
+/// step's whole time left.
+#[test]
+fn the_robots_own_check_stops_the_clock_of_the_step_it_holds() {
+    let mut plan = charge_plan();
+    let undock = plan.steps.len() - 1;
+    plan.steps[undock].timeout_ms = 1_000;
+    let mut executor = Executor::new(plan, 0).unwrap();
+    let mut bench = Bench::new();
+    executor.hold_departure(true);
+    bench.run_until(&mut executor, |b| b.charger == Charger::Released);
+    let until = bench.now + 5_000;
+    bench.run_until(&mut executor, |b| b.now >= until);
+    assert_eq!(bench.finished(), None, "held, not timed out");
+    assert!(
+        !bench
+            .events
+            .contains(&Event::TimedOut(u16::try_from(undock).unwrap())),
+        "{:?}",
+        bench.events
+    );
+    executor.hold_departure(false);
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())));
+    assert_eq!(bench.drives, [DriveTo::Dock, DriveTo::EntryNode]);
 }
 
 /// A protocol that ends without an undocking step is held at its last step all
@@ -295,6 +324,7 @@ fn the_robots_own_check_holds_the_end_of_a_protocol_without_an_undocking() {
     let until = bench.now + 5_000;
     bench.run_until(&mut executor, |b| b.now >= until);
     assert_eq!(bench.finished(), None, "held at the last step");
+    assert!(bench.cycle(&mut executor).departing);
     executor.hold_departure(false);
     bench.run(&mut executor);
     assert_eq!(bench.finished(), Some(Ok(())));
@@ -319,12 +349,14 @@ fn the_robots_own_check_holds_the_end_of_a_charge_stopped_where_its_protocol_end
     let mut executor = Executor::new(plan, 0).unwrap();
     let mut bench = Bench::new();
     bench.run_until(&mut executor, Bench::charging);
-    executor.stop_charge();
     executor.hold_departure(true);
+    assert!(!bench.cycle(&mut executor).departing, "charging");
+    executor.stop_charge();
     let until = bench.now + 5_000;
     bench.run_until(&mut executor, |b| b.now >= until);
     assert_eq!(bench.finished(), None, "held at its end");
     assert!(!bench.closed, "the contactor opened");
+    assert!(bench.cycle(&mut executor).departing);
     executor.hold_departure(false);
     bench.run(&mut executor);
     assert_eq!(bench.finished(), Some(Ok(())));

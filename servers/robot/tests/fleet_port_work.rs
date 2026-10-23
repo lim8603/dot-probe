@@ -1246,6 +1246,48 @@ fn a_charge_contactor_whose_aux_contact_hangs_keeps_the_robot_on_the_charger() {
     assert!(later.x > 0.3, "still on the charger: {}", later.x);
 }
 
+/// A single-steer robot that checks its steering after a charge turns its wheel
+/// either way and back on the charger, and drives out once the check passed: the
+/// frame shows the check, and nothing is raised for it.
+#[test]
+fn a_robot_checking_its_steering_after_a_charge_drives_out_once_it_passed() {
+    let model = format!(
+        "{}
+[drive]
+kinematics = \"SingleSteer\"
+max_steer_deg = 90
+
+[behavior_check]
+after_charge = [\"steer\"]
+",
+        charging_model("normal", 0.9, 0.0005)
+    );
+    let mut linked = Linked::start("steer-check", &model);
+    let charge = linked.work("charge", charge_step());
+    let charged = linked.done(charge);
+    assert!(charged.x.abs() < 0.05, "drove out: {}", charged.x);
+    let check = charged
+        .self_check
+        .as_ref()
+        .expect("a frame carries the check");
+    assert_eq!(
+        (check.occasion, check.finished),
+        (CheckOccasion::AfterCharge, true)
+    );
+    let [step] = check.steps.as_slice() else {
+        panic!("one step: {:?}", check.steps);
+    };
+    assert_eq!(
+        (step.item, step.state, step.code.as_deref()),
+        (CheckItem::SteerDirection, CheckStepState::Passed, None)
+    );
+    assert!(
+        !charged.alarms.iter().any(|a| a.code.starts_with("STEER_")),
+        "{:?}",
+        charged.alarms
+    );
+}
+
 #[test]
 fn a_charge_the_fleet_cancels_ends_the_usual_way_out_as_cancelled() {
     // Charging slowly enough to cancel well before the battery is full.

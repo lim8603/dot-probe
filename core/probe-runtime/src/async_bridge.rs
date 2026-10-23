@@ -175,6 +175,12 @@ impl ControlSender {
         self.safety.set_contactor_open_unconfirmed(unconfirmed);
     }
 
+    /// Says whether the last check of the steering after a charge could not be done
+    /// or finished; the safety loop raises `STEER_CHECK_UNCONFIRMED` meanwhile.
+    pub fn set_steer_check_unconfirmed(&self, unconfirmed: bool) {
+        self.safety.set_steer_check_unconfirmed(unconfirmed);
+    }
+
     /// Every alarm the safety loop raised since the last take, though it may be down
     /// again, for the fleet's state frames. One reader takes them.
     #[must_use]

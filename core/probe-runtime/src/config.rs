@@ -108,10 +108,22 @@ pub enum ConfigError {
 ///
 /// ```toml
 /// [behavior_check]
-/// after_charge = ["contactor"]
+/// after_charge = ["contactor", "steer"]
 /// every_charges = 1
+///
+/// [behavior_check.steer]        # optional; left out, each value is its default
+/// sweep_deg = 10
+/// tolerance_deg = 1
+/// settle_ms = 100
+/// move_ms = 1000
+///
+/// [[behavior_check.steer.switches]]
+/// wheel = 0                     # 0 = the single-steer or front wheel, 1 = the rear one
+/// input = "positive"            # negative | positive | home
+/// from_deg = 5
+/// to_deg = 98
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BehaviorCheckSection {
     /// The checks after a charge, on the charger before the robot drives out or
@@ -122,6 +134,49 @@ pub struct BehaviorCheckSection {
     /// default, after every one.
     #[serde(default = "BehaviorCheckSection::every_charge")]
     pub every_charges: u32,
+    /// How the steering is checked, when it is.
+    #[serde(default)]
+    pub steer: Option<SteerCheckSection>,
+}
+
+/// `[behavior_check.steer]`: how the steering is checked after a charge, standing
+/// still. A value left out is the check's default.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteerCheckSection {
+    /// How far each wheel is turned either way, degrees.
+    pub sweep_deg: Option<f64>,
+    /// How far off the angle asked a wheel may settle, degrees.
+    pub tolerance_deg: Option<f64>,
+    /// How long a wheel stays within the tolerance to count as there, ms.
+    pub settle_ms: Option<u64>,
+    /// How long one turn may take to get there, ms.
+    pub move_ms: Option<u64>,
+    /// The limit and home switches fitted, and where each detects its cam.
+    #[serde(default)]
+    pub switches: Vec<SteerSwitchEntry>,
+}
+
+/// `[[behavior_check.steer.switches]]`: one switch fitted on a steering wheel.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteerSwitchEntry {
+    /// 0 for the single-steer or front wheel, 1 for the rear one.
+    pub wheel: usize,
+    pub input: SteerSwitchInput,
+    /// Where on the wheel's angle the switch begins to detect its cam, degrees.
+    pub from_deg: f64,
+    /// Where it stops detecting it, degrees.
+    pub to_deg: f64,
+}
+
+/// A steering drive's switch input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SteerSwitchInput {
+    Negative,
+    Positive,
+    Home,
 }
 
 /// A check after a charge.
@@ -131,6 +186,9 @@ pub enum AfterChargeCheck {
     /// The charge contactor, opened as the charge ended, reads open with its
     /// auxiliary contact agreeing.
     Contactor,
+    /// Each steering wheel, turned either way and back standing still, reads as
+    /// asked, its switches agreeing.
+    Steer,
 }
 
 impl BehaviorCheckSection {
@@ -151,6 +209,42 @@ impl BehaviorCheckSection {
     #[must_use]
     pub fn checks_contactor(&self) -> bool {
         self.after_charge.contains(&AfterChargeCheck::Contactor)
+    }
+
+    /// How the robot checks its steering after a charge; `None` when it does not.
+    #[must_use]
+    pub fn steer_check(&self) -> Option<probe_robot::steer_check::SteerCheckSpec> {
+        use probe_robot::drive::{SteerSwitch, SwitchInput};
+        if !self.after_charge.contains(&AfterChargeCheck::Steer) {
+            return None;
+        }
+        let mut spec = probe_robot::steer_check::SteerCheckSpec::default();
+        let Some(section) = &self.steer else {
+            return Some(spec);
+        };
+        if let Some(deg) = section.sweep_deg {
+            spec.sweep_rad = deg.to_radians();
+        }
+        if let Some(deg) = section.tolerance_deg {
+            spec.tolerance_rad = deg.to_radians();
+        }
+        spec.settle_ms = section.settle_ms.unwrap_or(spec.settle_ms);
+        spec.move_ms = section.move_ms.unwrap_or(spec.move_ms);
+        spec.switches = section
+            .switches
+            .iter()
+            .map(|entry| SteerSwitch {
+                steer: entry.wheel,
+                input: match entry.input {
+                    SteerSwitchInput::Negative => SwitchInput::Negative,
+                    SteerSwitchInput::Positive => SwitchInput::Positive,
+                    SteerSwitchInput::Home => SwitchInput::Home,
+                },
+                from_rad: entry.from_deg.to_radians(),
+                to_rad: entry.to_deg.to_radians(),
+            })
+            .collect();
+        Some(spec)
     }
 
     /// Whether the checks after a charge are due once the robot has begun `charges`
@@ -753,6 +847,19 @@ impl ModelConfig {
         config.self_test.check()?;
         if let Some(checks) = &config.behavior_check {
             checks.check()?;
+            if checks.steer.is_some() && !checks.after_charge.contains(&AfterChargeCheck::Steer) {
+                return Err(ConfigError::BehaviorCheck(
+                    "[behavior_check.steer] needs \"steer\" in after_charge",
+                ));
+            }
+            if let Some(spec) = checks.steer_check() {
+                let (model, _) = config.kinematics()?;
+                spec.check(
+                    probe_robot::drive::steering_wheels(model),
+                    config.max_steer_angle()?,
+                )
+                .map_err(ConfigError::BehaviorCheck)?;
+            }
         }
         config.long_press_ms()?;
         // A misspelt code must stop the start, not silently keep the default.
@@ -1316,6 +1423,91 @@ name = \"r\"
                 err.to_string().contains("every_charges") || matches!(err, ConfigError::Parse(_)),
                 "{bad}: {err}"
             );
+        }
+    }
+
+    /// A steering model checks its steering as `[behavior_check.steer]` says, each
+    /// value left out its default, with the switches it fits; a robot that cannot be
+    /// checked so is refused.
+    #[test]
+    fn the_steering_check_comes_from_the_model_and_fits_its_steering() {
+        use probe_robot::drive::{SteerSwitch, SwitchInput};
+        use probe_robot::steer_check::SteerCheckSpec;
+        let steering = |drive: &str, checks: &str| {
+            parse(&format!(
+                "[robot]
+name = \"r\"
+[drive]
+{drive}
+[behavior_check]
+{checks}"
+            ))
+        };
+        let single = "kinematics = \"SingleSteer\"\nmax_steer_deg = 90";
+
+        let plain = steering(single, "after_charge = [\"steer\"]\n").unwrap();
+        let checks = plain.behavior_check.unwrap();
+        assert_eq!(checks.steer_check(), Some(SteerCheckSpec::default()));
+        assert!(!checks.checks_contactor());
+
+        let tuned = steering(
+            "kinematics = \"DoubleSteer\"",
+            "after_charge = [\"contactor\", \"steer\"]
+[behavior_check.steer]
+sweep_deg = 15
+move_ms = 2000
+[[behavior_check.steer.switches]]
+wheel = 1
+input = \"negative\"
+from_deg = -98
+to_deg = -5
+",
+        )
+        .unwrap();
+        let spec = tuned.behavior_check.unwrap().steer_check().unwrap();
+        assert!((spec.sweep_rad - 15.0_f64.to_radians()).abs() < 1e-12);
+        assert_eq!(spec.move_ms, 2_000);
+        assert_eq!(spec.settle_ms, SteerCheckSpec::default().settle_ms);
+        assert_eq!(
+            spec.switches,
+            [SteerSwitch {
+                steer: 1,
+                input: SwitchInput::Negative,
+                from_rad: (-98.0_f64).to_radians(),
+                to_rad: (-5.0_f64).to_radians(),
+            }]
+        );
+
+        for (drive, checks, says) in [
+            (
+                "kinematics = \"Differential\"",
+                "after_charge = [\"steer\"]\n",
+                "steering wheels",
+            ),
+            (
+                single,
+                "after_charge = [\"steer\"]\n[behavior_check.steer]\nsweep_deg = 100\n",
+                "steering limit",
+            ),
+            (
+                single,
+                "after_charge = [\"contactor\"]\n[behavior_check.steer]\n",
+                "after_charge",
+            ),
+            (
+                single,
+                "after_charge = [\"steer\"]
+[[behavior_check.steer.switches]]
+wheel = 1
+input = \"home\"
+from_deg = -2
+to_deg = 2
+",
+                "wheel",
+            ),
+        ] {
+            let err = steering(drive, checks).unwrap_err();
+            assert!(err.to_string().contains(says), "{checks}: {err}");
         }
     }
 

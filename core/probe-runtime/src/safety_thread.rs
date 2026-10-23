@@ -227,6 +227,9 @@ pub struct SafetyInputs {
     /// The last check after a charge could not see the charge contactor open:
     /// written by the handshake, read by the safety loop.
     contactor_open_unconfirmed: std::sync::atomic::AtomicBool,
+    /// The last check of the steering after a charge could not be done or
+    /// finished: written by the handshake, read by the safety loop.
+    steer_check_unconfirmed: std::sync::atomic::AtomicBool,
     /// Every alarm the safety loop raised since the fleet link last took them: the
     /// loop runs faster than the control loop and the state frames sample, so an
     /// alarm that stood a cycle would otherwise never reach the fleet.
@@ -505,10 +508,13 @@ pub enum WorkFault {
     /// The check after a charge found the charge contactor not open with its
     /// auxiliary contact agreeing.
     ChargeContactorNotOpen = 6,
+    /// The check of the steering after a charge found a wheel or a switch not as
+    /// asked.
+    SteerCheckFailed = 7,
 }
 
 impl WorkFault {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::LiftShort,
         Self::LoadMismatch,
         Self::HaltedInDock,
@@ -516,6 +522,7 @@ impl WorkFault {
         Self::LegMissed,
         Self::LegDeviated,
         Self::ChargeContactorNotOpen,
+        Self::SteerCheckFailed,
     ];
 
     /// The fault a leg the robot gave up on reports.
@@ -541,6 +548,7 @@ impl WorkFault {
             Self::LegMissed => codes::PRECISE_LEG_MISSED,
             Self::LegDeviated => codes::PATH_DEVIATION,
             Self::ChargeContactorNotOpen => codes::CONTACTOR_AUX_FEEDBACK_MISMATCH,
+            Self::SteerCheckFailed => codes::STEER_CHECK_FAILED,
         }
     }
 }
@@ -714,6 +722,7 @@ impl SafetyInputs {
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
                 equipment_paused: std::sync::atomic::AtomicBool::new(false),
                 contactor_open_unconfirmed: std::sync::atomic::AtomicBool::new(false),
+                steer_check_unconfirmed: std::sync::atomic::AtomicBool::new(false),
                 raised_since: probe_robot::alarm::RaisedSince::default(),
                 safety_standing: probe_robot::alarm::LatestAlarms::default(),
                 control_standing: probe_robot::alarm::LatestAlarms::default(),
@@ -1307,6 +1316,15 @@ impl SafetyInputs {
             .store(unconfirmed, std::sync::atomic::Ordering::Release);
     }
 
+    /// Says whether the last check of the steering after a charge could not be done
+    /// or finished: while it could not, the safety loop raises
+    /// `STEER_CHECK_UNCONFIRMED`. A reset does not clear it; a later check that
+    /// passes does. Wait-free.
+    pub fn set_steer_check_unconfirmed(&self, unconfirmed: bool) {
+        self.steer_check_unconfirmed
+            .store(unconfirmed, std::sync::atomic::Ordering::Release);
+    }
+
     /// Every alarm the safety loop or the control loop raised since the last take,
     /// though it may be down again: for the fleet's state frames, so that one which
     /// stood a single cycle is still reported once. One reader takes them. Wait-free.
@@ -1498,6 +1516,12 @@ impl SafetyInputs {
     fn raise_work_flags(&self, raw: &mut ActiveAlarms) {
         self.raise_equipment_paused(raw);
         self.raise_contactor_open_unconfirmed(raw);
+        if self
+            .steer_check_unconfirmed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            raw.raise(codes::STEER_CHECK_UNCONFIRMED);
+        }
     }
 
     /// Raises `CONTACTOR_OPEN_UNCONFIRMED` while the last check after a charge could
@@ -3800,14 +3824,17 @@ mod tests {
         inputs.clear_estop();
         assert_eq!(
             raised(),
-            [false; 7],
+            [false; 8],
             "a reset with nothing reported raises nothing"
         );
         inputs.report_work_fault(WorkFault::LiftShort);
-        assert_eq!(raised(), [true, false, false, false, false, false, false]);
         assert_eq!(
             raised(),
-            [true, false, false, false, false, false, false],
+            [true, false, false, false, false, false, false, false]
+        );
+        assert_eq!(
+            raised(),
+            [true, false, false, false, false, false, false, false],
             "it stands with nothing more said"
         );
         for fault in [
@@ -3817,21 +3844,26 @@ mod tests {
             WorkFault::LegMissed,
             WorkFault::LegDeviated,
             WorkFault::ChargeContactorNotOpen,
+            WorkFault::SteerCheckFailed,
         ] {
             inputs.report_work_fault(fault);
         }
-        assert_eq!(raised(), [true; 7], "each stands on its own");
+        assert_eq!(raised(), [true; 8], "each stands on its own");
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 7]);
+        assert_eq!(raised(), [false; 8]);
         inputs.report_work_fault(WorkFault::LoadMismatch);
         assert_eq!(
             raised(),
-            [false, true, false, false, false, false, false],
+            [false, true, false, false, false, false, false, false],
             "a later report raises it again"
         );
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 7]);
-        for fault in [WorkFault::LiftShort, WorkFault::LoadMismatch] {
+        assert_eq!(raised(), [false; 8]);
+        for fault in [
+            WorkFault::LiftShort,
+            WorkFault::LoadMismatch,
+            WorkFault::SteerCheckFailed,
+        ] {
             assert_eq!(fault.code().spec().grade, probe_robot::AlarmGrade::Critical);
         }
         for fault in [
@@ -3876,6 +3908,7 @@ mod tests {
                 codes::PRECISE_LEG_MISSED,
                 codes::PATH_DEVIATION,
                 codes::CONTACTOR_AUX_FEEDBACK_MISMATCH,
+                codes::STEER_CHECK_FAILED,
             ]
         );
     }
@@ -3965,6 +3998,28 @@ mod tests {
         assert!(raised());
         assert!(raised(), "it stands with nothing more said");
         inputs.set_contactor_open_unconfirmed(false);
+        assert!(!raised());
+    }
+
+    /// A steering check that could not be done or finished stands as a warning
+    /// until a later check passes; a reset leaves it.
+    #[test]
+    fn an_unconfirmed_steering_check_stands_until_a_later_one_passes() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let raised = || {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_work_flags(&mut raw);
+            raw.contains(codes::STEER_CHECK_UNCONFIRMED)
+        };
+        assert_eq!(
+            codes::STEER_CHECK_UNCONFIRMED.spec().grade,
+            probe_robot::AlarmGrade::Warning
+        );
+        assert!(!raised());
+        inputs.set_steer_check_unconfirmed(true);
+        inputs.clear_estop();
+        assert!(raised(), "a reset leaves it");
+        inputs.set_steer_check_unconfirmed(false);
         assert!(!raised());
     }
 

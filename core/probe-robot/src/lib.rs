@@ -37,6 +37,7 @@ pub mod self_check;
 pub mod snapshot;
 pub mod start_warning;
 pub mod state;
+pub mod steer_check;
 pub mod system_reset;
 pub mod transform;
 pub mod types;
@@ -48,7 +49,10 @@ pub use alarm::{
 };
 pub use charge_progress::{ChargeProgressConfig, ChargeProgressFault, ChargeProgressMonitor};
 pub use curve::{LegCurve, LegCurveError, OnCurve};
-pub use drive::{LaggingDrive, VirtualDrive, WheelDrive};
+pub use drive::{
+    LaggingDrive, SteerFault, SteerFaultDrive, SteerSwitch, SteerSwitches, SwitchInput,
+    VirtualDrive, WheelDrive,
+};
 pub use envelope::MotionEnvelope;
 pub use error::RobotError;
 pub use field_set::{
