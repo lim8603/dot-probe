@@ -1246,7 +1246,8 @@
         "type": "object",
         "description": "A robot's drive limits as the console shows them.",
         "required": [
-          "axes"
+          "axes",
+          "without_settings"
         ],
         "properties": {
           "axes": {
@@ -1266,6 +1267,10 @@
                 "description": "The load mass gross-mass scaling used; `None` when the robot does not\nsay."
               }
             ]
+          },
+          "without_settings": {
+            "type": "boolean",
+            "description": "The robot holds no drive settings from its fleet and drives by its\nhardware and site tuning alone; not an alarm by itself."
           }
         }
       },

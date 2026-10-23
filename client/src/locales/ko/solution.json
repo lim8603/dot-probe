@@ -901,6 +901,7 @@
     "live": {
       "title": "주행 한계",
       "notReported": "로봇이 보고한 한계가 없습니다",
+      "withoutSettings": "주행 설정을 받지 않아 하드웨어 · 현장 튜닝 한계로 달립니다",
       "failed": "관제에서 읽지 못했습니다"
     },
     "payload": {

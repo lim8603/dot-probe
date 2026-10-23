@@ -1040,6 +1040,46 @@ test('monitor - a robot popup asks for its drive limits only unfolded, and names
   await expect(section.locator('[data-axis="lateral_accel_mps2"]')).toContainText('태그 · open-tank');
   // An axis the robot does not report is not drawn as limited.
   await expect(section.locator('[data-axis="accel_mps2"]')).toHaveCount(0);
+  await expect(section.locator('[data-drive-limits-without-settings]')).toHaveCount(0);
+});
+
+test('monitor - a robot driving without drive settings shows its hardware limits and says so', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await page.route(`**/robots/${READY_ROBOT.robot_id}/drive-limits`, async (route) => {
+    const cors = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, OPTIONS',
+      'access-control-allow-headers': 'authorization',
+    };
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      headers: { ...cors, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        robot_id: READY_ROBOT.robot_id,
+        reported: { axes: [{ axis: 'speed_mps', value: 1.2, source: 'hardware' }], without_settings: true },
+      }),
+    });
+  });
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE }] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+
+  const section = page.locator('[data-popup-drive-limits]');
+  await section.getByRole('button', { name: '주행 한계' }).click();
+  await expect(section.locator('[data-drive-limits-without-settings]')).toHaveText(
+    '주행 설정을 받지 않아 하드웨어 · 현장 튜닝 한계로 달립니다',
+  );
+  await expect(section.locator('[data-axis="speed_mps"]')).toContainText('1.2');
 });
 
 /** A boot check waiting on two devices' first answer, with two steps still ahead. */

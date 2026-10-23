@@ -901,6 +901,7 @@
     "live": {
       "title": "行驶限值",
       "notReported": "机器人未报告限值",
+      "withoutSettings": "未收到行驶设置：按硬件和现场调校限值行驶",
       "failed": "无法从管控读取"
     },
     "payload": {

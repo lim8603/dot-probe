@@ -27,6 +27,7 @@ pub fn drive_limits_to_pb(report: &DriveLimitsReport) -> pb::DriveLimitsReport {
                 kg,
             }
         }),
+        without_settings: report.without_settings,
     }
 }
 
@@ -54,6 +55,7 @@ pub fn drive_limits_from_pb(msg: &pb::DriveLimitsReport) -> DriveLimitsReport {
                 Ok(pb::LoadMassKind::Unspecified) | Err(_) => None,
             }
         }),
+        without_settings: msg.without_settings,
     }
 }
 
@@ -143,7 +145,8 @@ mod tests {
         ReportedLimit { value, source }
     }
 
-    /// Every source and load mass goes out and reads back as it was.
+    /// Every source and load mass, and a robot driving without settings, go out
+    /// and read back as they were.
     #[test]
     fn a_report_reads_back_as_it_went_out() {
         let report = DriveLimitsReport {
@@ -179,6 +182,7 @@ mod tests {
                 lateral_jerk_mps3: None,
             },
             load_mass: Some(LoadMass::AssumedRated(120.0)),
+            without_settings: false,
         };
         assert_eq!(drive_limits_from_pb(&drive_limits_to_pb(&report)), report);
         for mass in [LoadMass::Known(0.0), LoadMass::Unknown] {
@@ -190,6 +194,7 @@ mod tests {
                     ..Axes::default()
                 },
                 load_mass: Some(mass),
+                without_settings: true,
             };
             assert_eq!(drive_limits_from_pb(&drive_limits_to_pb(&report)), report);
         }
@@ -220,5 +225,6 @@ mod tests {
         );
         assert_eq!(report.axes.accel_mps2, None);
         assert_eq!(report.load_mass, None);
+        assert!(!report.without_settings);
     }
 }

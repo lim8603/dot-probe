@@ -642,6 +642,11 @@ export interface components {
              */
             axes: components["schemas"]["AxisLimitLive"][];
             load_mass?: null | components["schemas"]["LoadMassLive"];
+            /**
+             * @description The robot holds no drive settings from its fleet and drives by its
+             *     hardware and site tuning alone; not an alarm by itself.
+             */
+            without_settings: boolean;
         };
         /**
          * @description `GET /config/drive-stall` response (also what a successful `PUT` echoes): how
