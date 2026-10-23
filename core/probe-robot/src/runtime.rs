@@ -1243,11 +1243,12 @@ impl RobotRuntime {
     /// `goal` is the limit the path follower's planned step lands on
     /// ([`PathFollower::planned_goal`]), where the step is to be handed on as it
     /// is: the bands judge by where the robot heads, not by the step it is to
-    /// take, which passes through a band on its way and is no speed held. Slowing down through a band toward a goal below it, the band
-    /// takes the step over at its rate, where that is more than the path plans to
-    /// slow at: the robot then slows harder than planned, leaving more room for the
-    /// points ahead, and the plan picks up from the state it is left in once the
-    /// rate has eased back past the band.
+    /// take, which passes through a band on its way and is no speed held. Slowing
+    /// down through a band toward a goal below it, the band takes the step over at
+    /// its rate, where that is more than the path plans to slow at: the robot then
+    /// slows harder than planned, leaving more room for the points ahead, and the
+    /// plan picks up from the state it is left in once the rate has eased back
+    /// past the band.
     ///
     /// The band's rate holds from end to end, and past the far end eases back to
     /// the payload's at the crossing's jerk, as it built up before the near end.
@@ -1315,42 +1316,11 @@ impl RobotRuntime {
             .min_accel
             .filter(|_| !safety_slows)
             .map(|min_accel| base.min(self.payload.crossing_envelope(speed, min_accel)));
-        // Past the far end the band's rate `m` comes back down at the crossing's
-        // jerk: easing from `m` to `a` gains `(m² − a²) / 2j`, so `√(m² − 2j·p)`
-        // with `p` past, and no lower than a jerk's step below the rate now, which
-        // a long tick would otherwise cut in one. It is over a tick after the rate
-        // has come down to the payload's: ended as it comes down, the cut and the
-        // step the shaper takes toward a target let go in the same tick would add
-        // up past the jerk.
         let mut crossing = crossing;
         let mut eased = None;
         if let Some(risen) = risen.filter(|_| crossing.past > 0.0) {
-            let shaper = &self.shaper;
-            let jerk = shaper.slowing_jerk(risen);
-            let (rate, held, now) = if crossing.down {
-                let now = -shaper.along_accel();
-                (
-                    shaper.slowing_rate(risen),
-                    shaper.slowing_rate(envelope),
-                    now,
-                )
-            } else {
-                let now = shaper.along_accel();
-                (
-                    shaper.speeding_rate(risen),
-                    shaper.speeding_rate(envelope),
-                    now,
-                )
-            };
-            let rate_past = rate
-                .mul_add(rate, -2.0 * jerk * crossing.past)
-                .max(0.0)
-                .sqrt()
-                .max(jerk.mul_add(-dt, now))
-                .min(rate);
-            if rate_past > held || now > held + 1e-9 {
-                eased = Some(rate_past.max(held));
-            } else {
+            eased = self.eased_past(&crossing, (risen, envelope), dt);
+            if eased.is_none() {
                 crossing = Crossing {
                     target: out_of_bands(self.payload.bands(), goal.unwrap_or(wanted)),
                     min_accel: None,
@@ -1399,6 +1369,83 @@ impl RobotRuntime {
             (None, None) => envelope,
         };
         self.shaper.shape_with_envelope(&target, shaping, dt)
+    }
+
+    /// The rate, m/s², the robot is held to past the far end of the band it
+    /// crossed, `crossing`, under `risen` (the payloads' limits risen to the
+    /// band's) rather than `envelope`, over `dt` s; `None` once it is over.
+    ///
+    /// The band's rate `m` comes back down at the crossing's jerk: easing from `m`
+    /// to `a` gains `(m² − a²) / 2j`, so `√(m² − 2j·p)` with `p` past, and no lower
+    /// than a jerk's step below the rate now, which a long tick would otherwise
+    /// cut in one. It is over a tick after the rate has come down to the
+    /// payload's: ended as it comes down, the cut and the step the shaper takes
+    /// toward a target let go in the same tick would add up past the jerk.
+    fn eased_past(
+        &self,
+        crossing: &Crossing,
+        (risen, envelope): (MotionEnvelope, MotionEnvelope),
+        dt: f64,
+    ) -> Option<f64> {
+        let shaper = &self.shaper;
+        let jerk = shaper.slowing_jerk(risen);
+        let (rate, held, now) = if crossing.down {
+            (
+                shaper.slowing_rate(risen),
+                shaper.slowing_rate(envelope),
+                -shaper.along_accel(),
+            )
+        } else {
+            (
+                shaper.speeding_rate(risen),
+                shaper.speeding_rate(envelope),
+                shaper.along_accel(),
+            )
+        };
+        let eased = rate
+            .mul_add(rate, -2.0 * jerk * crossing.past)
+            .max(0.0)
+            .sqrt()
+            .max(jerk.mul_add(-dt, now))
+            .min(rate);
+        (eased > held || now > held + 1e-9).then_some(eased.max(held))
+    }
+
+    /// Drives the path a tick of `delta_ms` (`dt` s): the follower's command, held
+    /// to `safety_limit` and the speed the field set selected for it was drawn for,
+    /// shaped through the bands by `envelope`, or `base` risen while crossing one.
+    fn drive_path(
+        &mut self,
+        (base, envelope): (MotionEnvelope, MotionEnvelope),
+        safety_limit: &SafetySpeedLimit,
+        delta_ms: u64,
+        dt: f64,
+    ) {
+        self.brief_follower(envelope, dt);
+        let cmd = self.path_follower.compute_velocity(
+            self.odometry.x(),
+            self.odometry.y(),
+            self.odometry.theta(),
+        );
+        // ISO 3691-4: apply proportional factor + absolute cap, then the
+        // speed the confirmed field set was drawn for.
+        let field_cap = self.step_fields(&cmd, envelope, delta_ms);
+        let safe = safety_limit.apply(&cmd);
+        let safety_slows = safe.ground_speed() < cmd.ground_speed();
+        let target = cap_ground_speed(&safe, field_cap);
+        // A step whose target safety or the fields lowered is no step.
+        let lowered = target.ground_speed() < cmd.ground_speed();
+        let goal = (!lowered)
+            .then(|| self.path_follower.planned_goal())
+            .flatten();
+        let blocked = self.path_follower.band_blocked();
+        self.current_velocity = self.shape_through_bands(
+            &target,
+            (goal, blocked),
+            (base, envelope),
+            (safety_slows, lowered),
+            dt,
+        );
     }
 
     fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope, safety_alarms: &ActiveAlarms) {
@@ -1492,33 +1539,9 @@ impl RobotRuntime {
                     self.halt();
                 } else {
                     starting = true;
-                    self.brief_follower(envelope, dt);
-                    let cmd = self.path_follower.compute_velocity(
-                        self.odometry.x(),
-                        self.odometry.y(),
-                        self.odometry.theta(),
-                    );
-                    // ISO 3691-4: apply proportional factor + absolute cap, then the
-                    // speed the confirmed field set was drawn for.
-                    let field_cap = self.step_fields(&cmd, envelope, delta_ms);
                     fields_stepped = true;
-                    let safe = safety_limit.apply(&cmd);
-                    let safety_slows = safe.ground_speed() < cmd.ground_speed();
-                    let target = cap_ground_speed(&safe, field_cap);
-                    // A step whose target safety or the fields lowered is no step.
-                    let lowered = target.ground_speed() < cmd.ground_speed();
-                    let goal = (!lowered)
-                        .then(|| self.path_follower.planned_goal())
-                        .flatten();
                     driving = true;
-                    let blocked = self.path_follower.band_blocked();
-                    self.current_velocity = self.shape_through_bands(
-                        &target,
-                        (goal, blocked),
-                        (base, envelope),
-                        (safety_slows, lowered),
-                        dt,
-                    );
+                    self.drive_path((base, envelope), &safety_limit, delta_ms, dt);
                 }
             }
             _ => {

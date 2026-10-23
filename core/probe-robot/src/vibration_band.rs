@@ -97,6 +97,54 @@ pub struct BandCrossing {
 }
 
 impl BandCrossing {
+    /// The crossing the robot at `speed`, led toward `target` (m/s), out of every
+    /// band, carries on with: down through the band it crosses slowing down, or
+    /// past the far end of the one it crossed while the band's rate eases back to
+    /// the payload's at the crossing's jerk, as it built up before the near end.
+    /// `None` once over.
+    fn carry_on(
+        &mut self,
+        speed: f64,
+        target: f64,
+        reach: &mut impl FnMut(f64) -> Reach,
+    ) -> Option<Crossing> {
+        let crossed = self.crossed?;
+        let band = crossed.band;
+        let reach = reach(band.min_accel_mps2);
+        let target = if crossed.down {
+            target.min(crossed.goal)
+        } else {
+            target
+        };
+        let (past, beyond, tail) = if crossed.down {
+            (band.low_mps - speed, true, reach.tail_down)
+        } else {
+            (speed - band.high_mps, target > band.high_mps, reach.tail_up)
+        };
+        let on = if past < -AT_END {
+            // Inside the band, or above it within the lead, slowing down.
+            crossed.down && speed <= band.high_mps + reach.lead
+        } else {
+            beyond && past < tail
+        };
+        if !on {
+            if past >= -AT_END || crossed.down {
+                self.crossed = None;
+            }
+            return None;
+        }
+        self.crossed = Some(Crossed {
+            goal: target,
+            ..crossed
+        });
+        Some(Crossing {
+            target,
+            min_accel: Some(band.min_accel_mps2),
+            past: past.max(0.0),
+            down: crossed.down,
+        })
+    }
+
     /// Leads the robot at `speed` toward `goal` (m/s), the speed it heads for,
     /// through `bands`, sorted low to high and apart; `reach` tells what it can
     /// do crossing at a given acceleration.
@@ -113,47 +161,10 @@ impl BandCrossing {
         goal: f64,
         mut reach: impl FnMut(f64) -> Reach,
     ) -> Crossing {
-        let led = out_of_bands(bands, goal);
-
-        // Past the far end of the band crossed, the band's rate eases back to the
-        // payload's at the crossing's jerk, as it built up before the near end.
-        if let Some(crossed) = self.crossed {
-            let band = crossed.band;
-            let reach = reach(band.min_accel_mps2);
-            let target = if crossed.down {
-                led.min(crossed.goal)
-            } else {
-                led
-            };
-            let (past, beyond, tail) = if crossed.down {
-                (band.low_mps - speed, true, reach.tail_down)
-            } else {
-                (speed - band.high_mps, target > band.high_mps, reach.tail_up)
-            };
-            let on = if past < -AT_END {
-                // Inside the band, or above it within the lead, slowing down.
-                crossed.down && speed <= band.high_mps + reach.lead
-            } else {
-                beyond && past < tail
-            };
-            if on {
-                self.crossed = Some(Crossed {
-                    goal: target,
-                    ..crossed
-                });
-                return Crossing {
-                    target,
-                    min_accel: Some(band.min_accel_mps2),
-                    past: past.max(0.0),
-                    down: crossed.down,
-                };
-            }
-            if past >= -AT_END || crossed.down {
-                self.crossed = None;
-            }
+        let target = out_of_bands(bands, goal);
+        if let Some(crossing) = self.carry_on(speed, target, &mut reach) {
+            return crossing;
         }
-
-        let target = led;
         if let Some((band, _)) = self.judged
             && (target <= band.low_mps || speed >= band.high_mps - AT_END)
         {
