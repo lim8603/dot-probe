@@ -5395,59 +5395,6 @@ mod tests {
         );
     }
 
-    #[test]
-    #[ignore = "temp trace"]
-    fn zz_band_trace() {
-        let period_ms: u32 = std::env::var("P")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(5);
-        let mut rt =
-            RobotRuntime::new(make_config().with_kinematics(KinematicsModel::Differential, 0.5));
-        let mut profile = *rt.shaper.profile();
-        profile.linear_jerk = 1.0;
-        rt.shaper.set_profile(profile);
-        rt.initialize().unwrap();
-        let mut load = pinned(|limits| {
-            limits.speed_mps = Some(1.0);
-            limits.accel_mps2 = Some(0.2);
-            limits.decel_mps2 = Some(0.2);
-        });
-        load.pinned.bands = vec![SHAKES];
-        rt.set_drive_limits(payload_limits(&rt, vec![load]));
-        rt.start_navigation(
-            &TaskSpec::new(Uuid::nil(), "navigate"),
-            vec![Waypoint::new(8.0, 0.0)],
-        )
-        .unwrap();
-        let dt = f64::from(period_ms) / 1000.0;
-        let (mut lv, mut la, mut t) = (0.0_f64, 0.0_f64, 0.0_f64);
-        for _ in 0..20_000 / period_ms {
-            rt.tick_into(
-                u64::from(period_ms),
-                MotionEnvelope::UNRESTRICTED,
-                &ActiveAlarms::NONE,
-                |_| {},
-            );
-            t += dt;
-            let v = rt.current_velocity().ground_speed();
-            let a = (v - lv) / dt;
-            let j = (a - la) / dt;
-            if v > 0.38 && v < 0.62 {
-                println!(
-                    "t {t:.3} x {:.3} v {v:.4} a {a:+.4} j {j:+.2} plan {:?} goal {:?} ceil {:.4} over {} slow {:?}",
-                    rt.x(),
-                    rt.path_follower.planned_step(),
-                    rt.path_follower.planned_goal(),
-                    rt.path_follower.planned_ceiling(),
-                    rt.path_follower.braking_overruns(),
-                    rt.path_follower.slow_down()
-                );
-            }
-            (lv, la) = (v, a);
-        }
-    }
-
     /// Slowing down under a jerk onto the end of its path, a robot crosses a band
     /// at the band's rate from end to end, though the slowdown it plans onto the
     /// end is gentler, and builds that rate up and eases it back outside the band
