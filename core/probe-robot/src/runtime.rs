@@ -1097,6 +1097,7 @@ impl RobotRuntime {
         follower.set_slide_rate(self.shaper.sliding_rate(envelope));
         follower.set_slide_turn(self.payload.turn_cap(self.current_velocity.ground_speed()));
         follower.set_speed_now(self.current_velocity.ground_speed());
+        follower.set_velocity_now(self.current_velocity.linear, self.current_velocity.lateral);
     }
 
     /// Zero speed at once, the shaper included: a ramp that kept its speed would resume
@@ -1147,11 +1148,18 @@ impl RobotRuntime {
 
     /// `envelope` narrowed by what the robot carries, the limits that waited for
     /// it to stand applied first if it does. A full stop is held back by nothing: its
-    /// zero velocity factor stops the shaper at once. See ADR-099.
+    /// zero velocity factor stops the shaper at once.
+    ///
+    /// On a leg it slides along with one heading, the shaper holds the load's
+    /// lateral jerk by turning the velocity's way at a rate, as a turning robot
+    /// does its heading. See ADR-099.
     fn with_payload(&mut self, envelope: MotionEnvelope) -> MotionEnvelope {
         if self.stands() {
             self.payload.stand();
         }
+        let slides = self.path_follower.slides();
+        self.shaper
+            .set_slide_jerk(slides.then(|| self.payload.lateral_jerk()));
         envelope.min(self.payload.envelope(self.current_velocity.ground_speed()))
     }
 
@@ -4494,22 +4502,27 @@ mod tests {
         assert!(off < 0.02, "off the path by {off}");
     }
 
-    /// A robot sliding round a bend with one heading turns its way of travel into
-    /// and out of the bend ahead, by what a payload's lateral jerk allows, rather
-    /// than its heading: it keeps to its path within the join's offset and jerks
-    /// its load across the way far less than without.
-    ///
-    /// Its shaper ramps the velocity's parts each on its own, not its turn, so a
-    /// correction toward the path still steps the push across the way: the jerk
-    /// is lowered, not held to the payload's.
+    /// A robot sliding round a bend with one heading holds a payload's lateral jerk
+    /// as a turning robot does: its follower turns its way of travel at a rate, in
+    /// ahead of the bend and out after it, and its shaper changes that rate no
+    /// faster than the jerk allows. It keeps to its path within the join's offset.
     #[test]
-    fn a_payloads_lateral_jerk_turns_a_sliding_robots_way_ahead() {
+    fn a_payloads_lateral_jerk_holds_a_sliding_robots_way_round_a_bend() {
         let (free, _, end) = lateral_jerk_round_a_bend(2.0, None, 20, true);
         assert_eq!(end, PathEnd::Done);
-        let (held, off, end) = lateral_jerk_round_a_bend(2.0, Some(0.1), 20, true);
-        assert_eq!(end, PathEnd::Done);
-        assert!(held < 0.25 * free, "{held} against {free}");
-        assert!(off < 0.015, "off the path by {off}");
+        for (radius, limit, period_ms) in [(2.0, 0.1, 20), (0.5, 0.3, 5), (1.0, 1.0, 40)] {
+            let (held, off, end) = lateral_jerk_round_a_bend(radius, Some(limit), period_ms, true);
+            assert_eq!(end, PathEnd::Done);
+            assert!(free > 10.0 * limit, "the bend alone jerks at {free}");
+            assert!(
+                held <= limit * 1.1,
+                "r {radius}, P {period_ms}: held to {held}"
+            );
+            assert!(
+                off < 0.015,
+                "r {radius}, P {period_ms}: off the path by {off}"
+            );
+        }
     }
 
     /// Measures how a payload's lateral jerk holds a bend, against the bend without
