@@ -213,6 +213,12 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<crate::runtime::WorldStatus>,
     },
+    /// The limits a robot reports it drives by.
+    DriveLimits {
+        robot_id: Uuid,
+        /// `None` for a robot this fleet does not hold.
+        reply: oneshot::Sender<Option<Option<probe_fleet_interface::DriveLimitsReport>>>,
+    },
     /// The missions held because their robot may carry the payload.
     HeldMissions {
         /// Reply channel.
@@ -1146,6 +1152,20 @@ fn apply_software_update_command(runtime: &mut FleetRuntime, command: ServerComm
     }
 }
 
+/// The reads of what robots report: the channels no robot came in on, and the
+/// limits one drives by.
+fn answer_robot_read(runtime: &FleetRuntime, command: ServerCommand) {
+    match command {
+        ServerCommand::UnconnectedChannels { reply } => {
+            let _ = reply.send(runtime.unconnected_channels());
+        }
+        ServerCommand::DriveLimits { robot_id, reply } => {
+            let _ = reply.send(runtime.drive_limits_of(robot_id));
+        }
+        _ => {}
+    }
+}
+
 /// The world commands (ADR-039 Amendment 4).
 fn apply_world_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     match command {
@@ -1317,9 +1337,8 @@ async fn apply_command(
         | ServerCommand::SettlePayload { .. }) => {
             apply_settle_command(runtime, command, outbox);
         }
-        ServerCommand::UnconnectedChannels { reply } => {
-            let _ = reply.send(runtime.unconnected_channels());
-        }
+        command @ (ServerCommand::UnconnectedChannels { .. }
+        | ServerCommand::DriveLimits { .. }) => answer_robot_read(runtime, command),
         ServerCommand::RegisterRobot { session, reply } => {
             runtime.register_robot(*session);
             let _ = reply.send(());
@@ -3503,6 +3522,10 @@ pub fn ws_router(
             post(settle_payload_handler).options(orders_preflight),
         )
         .route(
+            "/robots/{id}/drive-limits",
+            get(drive_limits_handler).options(world_preflight),
+        )
+        .route(
             "/missions/{id}/redirect",
             post(redirect_held_handler).options(orders_preflight),
         )
@@ -3962,6 +3985,52 @@ async fn settle_held_handler(
                 .into_response(),
         ),
         Ok(Err(e)) => hold_refusal(e),
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
+}
+
+/// `GET /robots/{id}/drive-limits` — the limits the robot drives by now, each
+/// axis with what set it, as it last reported them. Any access token. Read on
+/// demand rather than carried on every fanout frame: the console asks while a
+/// robot's card is open. See ADR-099.
+async fn drive_limits_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(robot_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::DriveLimits {
+            robot_id,
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(Some(reported)) => with_cors(
+            axum::Json(crate::wire::RobotDriveLimits {
+                robot_id,
+                reported: reported
+                    .as_ref()
+                    .map(crate::wire::DriveLimitsLive::from_report),
+            })
+            .into_response(),
+        ),
+        Ok(None) => {
+            with_cors((StatusCode::NOT_FOUND, "no such robot in this fleet").into_response())
+        }
         Err(_) => with_cors(
             (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
         ),

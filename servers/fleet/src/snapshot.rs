@@ -1,9 +1,9 @@
 //! The Fleet's digital-twin view of a robot. See ADR-015.
 
 use probe_fleet_interface::{
-    BUSY, EMERGENCY_STOP, EmergencyStopRelease, FAULT, INITIALIZING, NO_HANDOVER, NOT_AUTOMATIC,
-    ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated, SelfCheck,
-    alarm_refusal,
+    BUSY, DriveLimitsReport, EMERGENCY_STOP, EmergencyStopRelease, FAULT, INITIALIZING,
+    NO_HANDOVER, NOT_AUTOMATIC, ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState,
+    RobotStateUpdated, SelfCheck, alarm_refusal,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -140,6 +140,10 @@ pub struct RobotSnapshot {
     /// away. See ADR-090.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_check: Option<SelfCheck>,
+    /// The limits the robot drives by as its latest report gives them, replaced
+    /// on every fold. Shown, never judged. See ADR-099.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_limits: Option<DriveLimitsReport>,
     /// The robot's side of the handover: its announcement and the handover
     /// fields of its latest frame. See ADR-088.
     #[serde(default)]
@@ -187,6 +191,7 @@ impl RobotSnapshot {
             reported_alarms: Vec::new(),
             load: None,
             self_check: None,
+            drive_limits: None,
             handover: HandoverInput::default(),
         }
     }
@@ -251,6 +256,7 @@ impl RobotSnapshot {
         self.route_next = state.route_next;
         self.load = state.load;
         self.self_check.clone_from(&state.self_check);
+        self.drive_limits.clone_from(&state.drive_limits);
         // The robot's current alarm set, mirrored verbatim like `reported_completed`:
         // it is the robot's latest assertion of what is active, and the fleet
         // reconciles it against its `AlarmManager` each tick. An empty list means "no

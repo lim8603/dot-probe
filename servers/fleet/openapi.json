@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
     "license": {
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
@@ -676,6 +676,45 @@
         }
       }
     },
+    "/robots/{id}/drive-limits": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /robots/{id}/drive-limits` — the limits the robot drives by now, each\naxis with what set it, as the robot reports them (ADR-099). Any access\ntoken.",
+        "operationId": "drive_limits_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Robot id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the robot last reported; `reported` is null from a robot that does not report them.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RobotDriveLimits"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "404": {
+            "description": "No such robot in this fleet"
+          },
+          "503": {
+            "description": "The fleet loop is not running"
+          }
+        }
+      }
+    },
     "/robots/{id}/payload": {
       "post": {
         "tags": [],
@@ -1019,6 +1058,50 @@
           }
         }
       },
+      "AxisLimitLive": {
+        "type": "object",
+        "description": "One axis's limit and what set it.",
+        "required": [
+          "axis",
+          "value",
+          "source"
+        ],
+        "properties": {
+          "axis": {
+            "type": "string",
+            "description": "The axis, as the motion kernel names it: `speed_mps`, `accel_mps2`,\n`decel_mps2`, `angular_accel_radps2`, `lateral_accel_mps2`, `jerk_mps3`\nor `lateral_jerk_mps3`."
+          },
+          "payload": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The payload, for `pair`, `pinned`, `tag` and `calculated`."
+          },
+          "rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `calculated`: `vehicle_tipping`, `load_tipping` or `sliding`."
+          },
+          "source": {
+            "type": "string",
+            "description": "What set it: `hardware`, `site_tuning`, `gross_mass`, `pair`, `pinned`,\n`tag`, `calculated`, `battery`, `slowing_held`, or `unknown` for a source\nthis build does not know."
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tag, for `tag`."
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
       "BootPhase": {
         "type": "string",
         "description": "Where a fleet run stands in its boot sequence. Before the\nhandover no order is taken; the process is not listening while it loads.",
@@ -1156,6 +1239,33 @@
             "format": "int64",
             "description": "New offline threshold in seconds, within the range the `GET` reports.",
             "minimum": 0
+          }
+        }
+      },
+      "DriveLimitsLive": {
+        "type": "object",
+        "description": "A robot's drive limits as the console shows them.",
+        "required": [
+          "axes"
+        ],
+        "properties": {
+          "axes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AxisLimitLive"
+            },
+            "description": "The axes something limits, in the motion kernel's order; an axis not\nlisted is limited by nothing but the robot's own control."
+          },
+          "load_mass": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LoadMassLive",
+                "description": "The load mass gross-mass scaling used; `None` when the robot does not\nsay."
+              }
+            ]
           }
         }
       },
@@ -1562,6 +1672,27 @@
           "place": {
             "$ref": "#/components/schemas/PayloadPlaceWire",
             "description": "Where the payload is now."
+          }
+        }
+      },
+      "LoadMassLive": {
+        "type": "object",
+        "description": "The load mass behind gross-mass scaling.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "For `known` and `assumed_rated`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`known`; `assumed_rated` when a weight is not recorded or the load not\nknown, so it counts as the rated payload; `unknown` when the model has\nno rated payload either."
           }
         }
       },
@@ -1995,6 +2126,30 @@
           "truncated": {
             "type": "boolean",
             "description": "True when the byte budget cut the window short — the client should ask\nagain from the last entry it got instead of assuming full coverage\n(silent truncation reads as \"nothing happened after this\")."
+          }
+        }
+      },
+      "RobotDriveLimits": {
+        "type": "object",
+        "description": "`GET /robots/{id}/drive-limits`: the limits a robot drives by now, as it\nreports them, so the numbers a screen shows are the robot's own. See ADR-099.",
+        "required": [
+          "robot_id"
+        ],
+        "properties": {
+          "reported": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DriveLimitsLive",
+                "description": "`None` from a robot that does not report them."
+              }
+            ]
+          },
+          "robot_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

@@ -317,6 +317,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/robots/{id}/drive-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /robots/{id}/drive-limits` — the limits the robot drives by now, each
+         *     axis with what set it, as the robot reports them (ADR-099). Any access
+         *     token.
+         */
+        get: operations["drive_limits_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/robots/{id}/payload": {
         parameters: {
             query?: never;
@@ -505,6 +526,29 @@ export interface components {
             /** @description Who it is about: a robot's runtime id, an order id, or `fleet`. */
             source: string;
         };
+        /** @description One axis's limit and what set it. */
+        AxisLimitLive: {
+            /**
+             * @description The axis, as the motion kernel names it: `speed_mps`, `accel_mps2`,
+             *     `decel_mps2`, `angular_accel_radps2`, `lateral_accel_mps2`, `jerk_mps3`
+             *     or `lateral_jerk_mps3`.
+             */
+            axis: string;
+            /** @description The payload, for `pair`, `pinned`, `tag` and `calculated`. */
+            payload?: string | null;
+            /** @description For `calculated`: `vehicle_tipping`, `load_tipping` or `sliding`. */
+            rule?: string | null;
+            /**
+             * @description What set it: `hardware`, `site_tuning`, `gross_mass`, `pair`, `pinned`,
+             *     `tag`, `calculated`, `battery`, `slowing_held`, or `unknown` for a source
+             *     this build does not know.
+             */
+            source: string;
+            /** @description The tag, for `tag`. */
+            tag?: string | null;
+            /** Format: double */
+            value: number;
+        };
         /**
          * @description Where a fleet run stands in its boot sequence. Before the
          *     handover no order is taken; the process is not listening while it loads.
@@ -589,6 +633,15 @@ export interface components {
              * @description New offline threshold in seconds, within the range the `GET` reports.
              */
             offline_after_secs: number;
+        };
+        /** @description A robot's drive limits as the console shows them. */
+        DriveLimitsLive: {
+            /**
+             * @description The axes something limits, in the motion kernel's order; an axis not
+             *     listed is limited by nothing but the robot's own control.
+             */
+            axes: components["schemas"]["AxisLimitLive"][];
+            load_mass?: null | components["schemas"]["LoadMassLive"];
         };
         /**
          * @description `GET /config/drive-stall` response (also what a successful `PUT` echoes): how
@@ -816,6 +869,20 @@ export interface components {
         HeldMissionSettled: {
             /** @description Where the payload is now. */
             place: components["schemas"]["PayloadPlaceWire"];
+        };
+        /** @description The load mass behind gross-mass scaling. */
+        LoadMassLive: {
+            /**
+             * Format: double
+             * @description For `known` and `assumed_rated`.
+             */
+            kg?: number | null;
+            /**
+             * @description `known`; `assumed_rated` when a weight is not recorded or the load not
+             *     known, so it counts as the rated payload; `unknown` when the model has
+             *     no rated payload either.
+             */
+            kind: string;
         };
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
@@ -1102,6 +1169,15 @@ export interface components {
              *     (silent truncation reads as "nothing happened after this").
              */
             truncated: boolean;
+        };
+        /**
+         * @description `GET /robots/{id}/drive-limits`: the limits a robot drives by now, as it
+         *     reports them, so the numbers a screen shows are the robot's own. See ADR-099.
+         */
+        RobotDriveLimits: {
+            reported?: null | components["schemas"]["DriveLimitsLive"];
+            /** Format: uuid */
+            robot_id: string;
         };
         /** @description One robot's live state in a fanout update (`fleet.robots.positions`). */
         RobotLive: {
@@ -2360,6 +2436,50 @@ export interface operations {
                 content?: never;
             };
             /** @description Rewind recording not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    drive_limits_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Robot id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the robot last reported; `reported` is null from a robot that does not report them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RobotDriveLimits"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such robot in this fleet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
             503: {
                 headers: {
                     [name: string]: unknown;

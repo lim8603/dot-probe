@@ -201,7 +201,7 @@ async fn stand_in_tick(
                     Err(HoldError::NotHeld)
                 });
             }
-            _ => {}
+            other => answer_drive_limits(other, failed, robot),
         }
     }
 }
@@ -217,6 +217,36 @@ fn payload_answer(robot_id: Uuid, failed: Uuid, robot: Uuid) -> Result<(), Settl
     } else {
         Err(SettlePayloadError::UnknownRobot)
     }
+}
+
+/// The stand-in's answer for a robot's drive limits: `robot` reports its speed
+/// held by a tag, `failed` stands in for a robot that reports none, and any
+/// other id is no robot of this fleet. Any other command goes unanswered.
+fn answer_drive_limits(command: ServerCommand, failed: Uuid, robot: Uuid) {
+    use probe_fleet_interface::{DriveLimitsReport, LimitSource, ReportedLimit};
+    let ServerCommand::DriveLimits { robot_id, reply } = command else {
+        return;
+    };
+    let report = DriveLimitsReport {
+        axes: probe_motion::drive_limits::Axes {
+            speed_mps: Some(ReportedLimit {
+                value: 0.8,
+                source: LimitSource::Tag {
+                    payload: "glass".to_owned(),
+                    tag: "fragile".to_owned(),
+                },
+            }),
+            ..probe_motion::drive_limits::Axes::default()
+        },
+        load_mass: Some(probe_motion::drive_limits::LoadMass::Known(40.0)),
+    };
+    let _ = reply.send(if robot_id == robot {
+        Some(Some(report))
+    } else if robot_id == failed {
+        Some(None)
+    } else {
+        None
+    });
 }
 
 /// One request over a raw socket; returns (status, body).
@@ -264,6 +294,7 @@ async fn every_path_needs_an_access_token() {
         ("POST", format!("/missions/{failed}/settle")),
         ("POST", format!("/missions/{failed}/redirect")),
         ("POST", format!("/robots/{}/payload", known.robot)),
+        ("GET", format!("/robots/{}/drive-limits", known.robot)),
     ] {
         let (status, _) = call(port, method, &path, "{}", None).await;
         assert_eq!(status, 401, "{method} {path}");
@@ -394,6 +425,37 @@ async fn a_person_settles_the_payload_aboard_a_robot() {
         let (status, _) = call(port, "POST", &path, bad, Some(&token)).await;
         assert_eq!(status, 400, "{bad}");
     }
+}
+
+/// The console reads the limits a robot reports it drives by, each axis with
+/// what set it; a robot that reports none answers with nothing reported, and an
+/// id that names no robot is not found.
+#[tokio::test]
+async fn the_console_reads_a_robots_drive_limits() {
+    let (port, known) = serve().await;
+    let token = token();
+    let path = format!("/robots/{}/drive-limits", known.robot);
+    let (status, body) = call(port, "GET", &path, "", Some(&token)).await;
+    assert_eq!(status, 200, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(json["robot_id"], known.robot.to_string());
+    let speed = &json["reported"]["axes"][0];
+    assert_eq!(speed["axis"], "speed_mps");
+    assert_eq!(speed["value"], 0.8);
+    assert_eq!(speed["source"], "tag");
+    assert_eq!(speed["payload"], "glass");
+    assert_eq!(speed["tag"], "fragile");
+    assert_eq!(json["reported"]["load_mass"]["kind"], "known");
+
+    let silent = format!("/robots/{}/drive-limits", known.failed);
+    let (status, body) = call(port, "GET", &silent, "", Some(&token)).await;
+    assert_eq!(status, 200, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert!(json["reported"].is_null(), "{body}");
+
+    let stranger = format!("/robots/{}/drive-limits", Uuid::new_v4());
+    let (status, _) = call(port, "GET", &stranger, "", Some(&token)).await;
+    assert_eq!(status, 404);
 }
 
 #[tokio::test]

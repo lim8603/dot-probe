@@ -365,6 +365,23 @@ fn settle_held_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn settle_payload_doc() {}
 
+/// `GET /robots/{id}/drive-limits` — the limits the robot drives by now, each
+/// axis with what set it, as the robot reports them (ADR-099). Any access
+/// token.
+#[utoipa::path(
+    get,
+    path = "/robots/{id}/drive-limits",
+    params(("id" = String, Path, description = "Robot id")),
+    responses(
+        (status = 200, description = "What the robot last reported; `reported` is null from a robot that does not report them.", body = wire::RobotDriveLimits),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 404, description = "No such robot in this fleet"),
+        (status = 503, description = "The fleet loop is not running")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn drive_limits_doc() {}
+
 /// `POST /missions/{id}/redirect` — the payload is still aboard and goes to
 /// another place: the same robot drives there and its circuit breaker is
 /// cleared; on arrival the order ends as a settlement there would end it
@@ -472,7 +489,7 @@ fn estop_release_doc() {}
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
         version = "0.1.0"
     ),
     paths(
@@ -495,6 +512,7 @@ fn estop_release_doc() {}
         resume_held_doc,
         settle_held_doc,
         settle_payload_doc,
+        drive_limits_doc,
         redirect_held_doc,
         order_endings_doc,
         unreadable_orders_doc,
@@ -507,6 +525,10 @@ fn estop_release_doc() {}
         wire::RobotLive,
         wire::SelfCheckLive,
         wire::CheckStepLive,
+        wire::RobotDriveLimits,
+        wire::DriveLimitsLive,
+        wire::AxisLimitLive,
+        wire::LoadMassLive,
         wire::RobotStatus,
         wire::FleetEvent,
         wire::EventCategory,
@@ -565,6 +587,10 @@ mod tests {
             "RobotLive",
             "SelfCheckLive",
             "CheckStepLive",
+            "RobotDriveLimits",
+            "DriveLimitsLive",
+            "AxisLimitLive",
+            "LoadMassLive",
             "RobotStatus",
             "FleetEvent",
             "EventCategory",
@@ -630,6 +656,7 @@ mod tests {
             "/missions/{id}/resume",
             "/missions/{id}/settle",
             "/robots/{id}/payload",
+            "/robots/{id}/drive-limits",
             "/missions/{id}/redirect",
             "/orders/endings",
             "/orders/unreadable",

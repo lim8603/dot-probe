@@ -2190,6 +2190,19 @@ impl FleetRuntime {
             .collect()
     }
 
+    /// The limits `robot` reports it drives by: `None` for a robot this fleet
+    /// does not hold, `Some(None)` for one that does not report them.
+    #[must_use]
+    pub fn drive_limits_of(
+        &self,
+        robot: Uuid,
+    ) -> Option<Option<probe_fleet_interface::DriveLimitsReport>> {
+        self.handles
+            .iter()
+            .find(|h| h.robot_id == robot)
+            .map(|h| h.latest_report().snapshot.drive_limits)
+    }
+
     /// Snapshots paired with the master-data serial each robot was registered
     /// as — the console's join key back to `robot_instances`.
     ///

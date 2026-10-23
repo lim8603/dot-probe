@@ -435,6 +435,9 @@ impl Link {
                 vy: seen.velocity.vy,
                 omega: seen.velocity.omega,
             }),
+            // TODO: report the drive limits the runtime applies, each axis with
+            // its source.
+            drive_limits: None,
         }
     }
 

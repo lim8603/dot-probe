@@ -205,6 +205,115 @@ pub struct CheckStepLive {
     pub limit_ms: Option<u32>,
 }
 
+/// `GET /robots/{id}/drive-limits`: the limits a robot drives by now, as it
+/// reports them, so the numbers a screen shows are the robot's own. See ADR-099.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, ToSchema)]
+pub struct RobotDriveLimits {
+    pub robot_id: Uuid,
+    /// `None` from a robot that does not report them.
+    pub reported: Option<DriveLimitsLive>,
+}
+
+/// A robot's drive limits as the console shows them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, ToSchema)]
+pub struct DriveLimitsLive {
+    /// The axes something limits, in the motion kernel's order; an axis not
+    /// listed is limited by nothing but the robot's own control.
+    pub axes: Vec<AxisLimitLive>,
+    /// The load mass gross-mass scaling used; `None` when the robot does not
+    /// say.
+    pub load_mass: Option<LoadMassLive>,
+}
+
+/// One axis's limit and what set it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, ToSchema)]
+pub struct AxisLimitLive {
+    /// The axis, as the motion kernel names it: `speed_mps`, `accel_mps2`,
+    /// `decel_mps2`, `angular_accel_radps2`, `lateral_accel_mps2`, `jerk_mps3`
+    /// or `lateral_jerk_mps3`.
+    pub axis: String,
+    pub value: f64,
+    /// What set it: `hardware`, `site_tuning`, `gross_mass`, `pair`, `pinned`,
+    /// `tag`, `calculated`, `battery`, `slowing_held`, or `unknown` for a source
+    /// this build does not know.
+    pub source: String,
+    /// The payload, for `pair`, `pinned`, `tag` and `calculated`.
+    pub payload: Option<String>,
+    /// The tag, for `tag`.
+    pub tag: Option<String>,
+    /// For `calculated`: `vehicle_tipping`, `load_tipping` or `sliding`.
+    pub rule: Option<String>,
+}
+
+/// The load mass behind gross-mass scaling.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, ToSchema)]
+pub struct LoadMassLive {
+    /// `known`; `assumed_rated` when a weight is not recorded or the load not
+    /// known, so it counts as the rated payload; `unknown` when the model has
+    /// no rated payload either.
+    pub kind: String,
+    /// For `known` and `assumed_rated`.
+    pub kg: Option<f64>,
+}
+
+impl DriveLimitsLive {
+    #[must_use]
+    pub fn from_report(report: &probe_fleet_interface::DriveLimitsReport) -> Self {
+        use probe_fleet_interface::LimitSource;
+        use probe_motion::drive_limits::{Axis, LoadMass, Rule};
+        let axes = Axis::ALL
+            .into_iter()
+            .filter_map(|axis| {
+                let limit = report.axes.get(axis).as_ref()?;
+                let (source, payload, tag, rule) = match &limit.source {
+                    LimitSource::Hardware => ("hardware", None, None, None),
+                    LimitSource::SiteTuning => ("site_tuning", None, None, None),
+                    LimitSource::GrossMass => ("gross_mass", None, None, None),
+                    LimitSource::Pair { payload } => ("pair", Some(payload), None, None),
+                    LimitSource::Pinned { payload } => ("pinned", Some(payload), None, None),
+                    LimitSource::Tag { payload, tag } => ("tag", Some(payload), Some(tag), None),
+                    LimitSource::Calculated { payload, rule } => (
+                        "calculated",
+                        Some(payload),
+                        None,
+                        Some(match rule {
+                            Rule::VehicleTipping => "vehicle_tipping",
+                            Rule::LoadTipping => "load_tipping",
+                            Rule::Sliding => "sliding",
+                        }),
+                    ),
+                    LimitSource::Battery => ("battery", None, None, None),
+                    LimitSource::SlowingHeld => ("slowing_held", None, None, None),
+                    LimitSource::Unknown => ("unknown", None, None, None),
+                };
+                Some(AxisLimitLive {
+                    axis: axis.name().to_owned(),
+                    value: limit.value,
+                    source: source.to_owned(),
+                    payload: payload.cloned(),
+                    tag: tag.cloned(),
+                    rule: rule.map(str::to_owned),
+                })
+            })
+            .collect();
+        let load_mass = report.load_mass.map(|mass| match mass {
+            LoadMass::Known(kg) => LoadMassLive {
+                kind: "known".to_owned(),
+                kg: Some(kg),
+            },
+            LoadMass::AssumedRated(kg) => LoadMassLive {
+                kind: "assumed_rated".to_owned(),
+                kg: Some(kg),
+            },
+            LoadMass::Unknown => LoadMassLive {
+                kind: "unknown".to_owned(),
+                kg: None,
+            },
+        });
+        Self { axes, load_mass }
+    }
+}
+
 impl SelfCheckLive {
     fn from_check(check: &SelfCheck) -> Self {
         Self {
@@ -1360,6 +1469,68 @@ mod tests {
             RobotLive::from_snapshot(&snap, None, false).self_check,
             None
         );
+    }
+
+    /// A robot's drive limits read on the wire axis by axis in the kernel's
+    /// order, each with what set it; a later report without them takes them
+    /// away.
+    #[test]
+    fn the_drive_limits_reach_the_wire_and_follow_the_robot() {
+        use probe_fleet_interface::{DriveLimitsReport, LimitSource, ReportedLimit};
+        use probe_motion::drive_limits::{Axes, LoadMass, Rule};
+
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut state = RobotStateUpdated::new(snap.robot_id, 0.0, 0.0, 0.0, RobotRunState::Idle);
+        state.drive_limits = Some(DriveLimitsReport {
+            axes: Axes {
+                lateral_accel_mps2: Some(ReportedLimit {
+                    value: 0.6,
+                    source: LimitSource::Calculated {
+                        payload: "glass".into(),
+                        rule: Rule::LoadTipping,
+                    },
+                }),
+                speed_mps: Some(ReportedLimit {
+                    value: 0.4,
+                    source: LimitSource::SlowingHeld,
+                }),
+                ..Axes::default()
+            },
+            load_mass: Some(LoadMass::AssumedRated(120.0)),
+        });
+        snap.apply_state(&state);
+        let live = DriveLimitsLive::from_report(snap.drive_limits.as_ref().expect("folded"));
+        assert_eq!(
+            live,
+            DriveLimitsLive {
+                axes: vec![
+                    AxisLimitLive {
+                        axis: "speed_mps".into(),
+                        value: 0.4,
+                        source: "slowing_held".into(),
+                        payload: None,
+                        tag: None,
+                        rule: None,
+                    },
+                    AxisLimitLive {
+                        axis: "lateral_accel_mps2".into(),
+                        value: 0.6,
+                        source: "calculated".into(),
+                        payload: Some("glass".into()),
+                        tag: None,
+                        rule: Some("load_tipping".into()),
+                    },
+                ],
+                load_mass: Some(LoadMassLive {
+                    kind: "assumed_rated".into(),
+                    kg: Some(120.0),
+                }),
+            }
+        );
+
+        state.drive_limits = None;
+        snap.apply_state(&state);
+        assert_eq!(snap.drive_limits, None);
     }
 
     #[test]

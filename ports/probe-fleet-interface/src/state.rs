@@ -355,6 +355,10 @@ pub struct RobotStateUpdated {
     /// judged. `None` on a robot that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_check: Option<crate::self_check::SelfCheck>,
+    /// The limits the robot drives by now, each axis with what set it: shown,
+    /// never judged. `None` on a robot that does not say. See ADR-099.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_limits: Option<crate::drive_report::DriveLimitsReport>,
     /// Optional extra fields (vendor-specific telemetry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Value>,
@@ -405,6 +409,7 @@ impl RobotStateUpdated {
             alarms: Vec::new(),
             load: None,
             self_check: None,
+            drive_limits: None,
             extra: None,
             handover: crate::handover::HandoverReport::default(),
         }

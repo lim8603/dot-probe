@@ -289,6 +289,8 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         // VDA5050 has no self-check progress; a robot that does not say is shown
         // as not saying.
         self_check: None,
+        // VDA5050 states no limit a robot drives by, nor where it came from.
+        drive_limits: None,
         handover: probe_fleet_interface::HandoverReport::default(),
     }
 }

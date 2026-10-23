@@ -6,6 +6,7 @@
 //! `probe-fleet-interface-vda5050`, `probe-fleet-interface-conduit`).
 
 pub mod adapter;
+pub mod drive_report;
 pub mod equipment;
 pub mod error;
 pub mod handover;
@@ -14,6 +15,7 @@ pub mod state;
 pub mod types;
 
 pub use adapter::FleetInterfacePort;
+pub use drive_report::{DriveLimitsReport, LimitSource, ReportedLimit};
 pub use equipment::{
     ContactOffset, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder,
     TransferDirection, TransferPhase, dock_refusal,

@@ -55,6 +55,8 @@ use pb::conduit_client::ConduitClient;
 /// offline threshold stays a few beats above it.
 pub const STATE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(1);
 
+mod drive_report;
+pub use drive_report::{drive_limits_from_pb, drive_limits_to_pb};
 mod equipment;
 pub use equipment::{equipment_from_pb, equipment_to_pb, handshake_to_pb, load_to_pb};
 mod handover;
@@ -369,6 +371,7 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
         state.localized = localized;
     }
     state.self_check = msg.self_check.as_ref().map(self_check_from_pb);
+    state.drive_limits = msg.drive_limits.as_ref().map(drive_limits_from_pb);
     state.handover = report_from_pb(msg);
     state
 }

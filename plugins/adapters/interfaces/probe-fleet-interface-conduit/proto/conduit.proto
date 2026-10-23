@@ -284,6 +284,75 @@ message RobotState {
   // How fast the robot moves, as it measures it, not as it was told: in its own
   // frame, as VDA5050 `velocity`. Absent on a robot that does not say.
   Velocity velocity = 25;
+  // The limits the robot drives by now, each axis with what set it, so a screen
+  // shows the robot's own numbers (ADR-099). Absent on a robot that does not
+  // say. A frame need not go out for a value that moved while its source held,
+  // such as a battery limit while the robot drives: the next frame carries it.
+  DriveLimitsReport drive_limits = 26;
+}
+
+// One limit per motion axis, as DriveAxes names them; an absent axis is limited
+// by nothing but the robot's own control.
+message DriveLimitsReport {
+  AxisLimit speed_mps = 1;
+  AxisLimit accel_mps2 = 2;
+  AxisLimit decel_mps2 = 3;
+  AxisLimit angular_accel_radps2 = 4;
+  AxisLimit lateral_accel_mps2 = 5;
+  AxisLimit jerk_mps3 = 6;
+  AxisLimit lateral_jerk_mps3 = 7;
+  // The load mass gross-mass scaling used; absent = not said.
+  LoadMass load_mass = 8;
+}
+
+message AxisLimit {
+  double value = 1;
+  LimitSource source = 2;
+}
+
+// What set a limit.
+message LimitSource {
+  LimitSourceKind kind = 1;
+  string payload = 2;        // for PAIR, PINNED, TAG and CALCULATED: the payload, by name
+  string tag = 3;            // for TAG
+  CalculatedRule rule = 4;   // for CALCULATED
+}
+
+enum LimitSourceKind {
+  LIMIT_SOURCE_KIND_UNSPECIFIED = 0;
+  LIMIT_SOURCE_KIND_HARDWARE = 1;       // what the model can do at all
+  LIMIT_SOURCE_KIND_SITE_TUNING = 2;    // the site's empty profile
+  LIMIT_SOURCE_KIND_GROSS_MASS = 3;     // the drive's force over the body and its load
+  LIMIT_SOURCE_KIND_PAIR = 4;           // the robot model's own number for the payload
+  LIMIT_SOURCE_KIND_PINNED = 5;         // a number a person pinned on the payload
+  LIMIT_SOURCE_KIND_TAG = 6;            // the payload's tag preset
+  LIMIT_SOURCE_KIND_CALCULATED = 7;     // tipping or sliding, within the model's margin
+  LIMIT_SOURCE_KIND_BATTERY = 8;        // how hard the battery takes braking back into it
+  // The speed held down so normal deceleration still ends inside every warning
+  // field; the deceleration axis says what lowered it.
+  LIMIT_SOURCE_KIND_SLOWING_HELD = 9;
+}
+
+enum CalculatedRule {
+  CALCULATED_RULE_UNSPECIFIED = 0;
+  CALCULATED_RULE_VEHICLE_TIPPING = 1;  // the robot tipping over sideways with its load
+  CALCULATED_RULE_LOAD_TIPPING = 2;     // the load tipping over on the deck
+  CALCULATED_RULE_SLIDING = 3;          // the load sliding on the deck
+}
+
+message LoadMass {
+  LoadMassKind kind = 1;
+  double kg = 2;  // for KNOWN and ASSUMED_RATED
+}
+
+enum LoadMassKind {
+  LOAD_MASS_KIND_UNSPECIFIED = 0;
+  LOAD_MASS_KIND_KNOWN = 1;
+  // A load's weight is not recorded, or which load is not known: it counts as
+  // the rated payload.
+  LOAD_MASS_KIND_ASSUMED_RATED = 2;
+  // A load's weight is not recorded and the model has no rated payload.
+  LOAD_MASS_KIND_UNKNOWN = 3;
 }
 
 // A robot's measured motion in its own frame.
