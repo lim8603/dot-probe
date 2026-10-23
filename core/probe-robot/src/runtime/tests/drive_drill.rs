@@ -251,6 +251,9 @@ struct DrillRun {
     end: Option<PathEnd>,
     /// How many commands found a point ahead no step the jerk allows lands on.
     overruns: u64,
+    /// The most it drove faster than the limit where it stood, the leg's, a
+    /// bend's or a join's, m/s; `0.0` never over it.
+    over_mps: f64,
 }
 
 /// `axis`'s value in `limits`, infinite where nothing limits it.
@@ -262,39 +265,42 @@ fn value(limits: &DriveLimits, axis: Axis) -> f64 {
         .map_or(f64::INFINITY, |limit| limit.value)
 }
 
-/// Drives [`path`] carrying the load of [`loads`] named `name`, a tick every
-/// `period_ms`, until the robot stands at its end.
+/// What `limits` allow `axis` on a tick from `was` to `v` (m/s), `dt` s long.
 ///
 /// Crossing a band, speeding up and slowing down may rise to its rate short of
 /// the ceiling and the jerk to the ceiling's, the rate built up before the band
 /// so the robot crosses at it from the band's edge. A tick either end of which
 /// is inside a band, or as near it as building the rate up at the ceiling's
 /// jerk takes the robot, and a tick on, is held to those instead.
+fn allowed(limits: &CarriedLimits, dt: f64, axis: Axis, (v, was): (f64, f64)) -> f64 {
+    let held = |axis| value(&limits.limits, axis);
+    let ceiling = |axis| value(&limits.ceiling, axis);
+    let band = limits
+        .limits
+        .bands
+        .iter()
+        .find(|b| {
+            let rate = b.min_accel_mps2;
+            let near = rate.mul_add(rate / ceiling(Axis::Jerk), 2.0 * rate * dt);
+            let within = |s: f64| s > b.low_mps - near && s < b.high_mps + near;
+            within(v) || within(was)
+        })
+        .map(|b| b.min_accel_mps2);
+    match (axis, band) {
+        (Axis::Accel | Axis::Decel, Some(rate)) => held(axis).max(rate.min(ceiling(axis))),
+        (Axis::Jerk, Some(_)) => held(axis).max(ceiling(axis)),
+        _ => held(axis),
+    }
+}
+
+/// Drives [`path`] carrying the load of [`loads`] named `name`, a tick every
+/// `period_ms`, until the robot stands at its end, each axis against what it is
+/// [`allowed`].
 fn drill(kinematics: KinematicsModel, name: &str, period_ms: u32) -> DrillRun {
     let (_, aboard, load) = loads().into_iter().find(|(n, ..)| *n == name).unwrap();
     let slides = kinematics == KinematicsModel::Mecanum;
     let (mut rt, limits) = drill_runtime(kinematics, aboard, load);
     let dt = f64::from(period_ms) / 1000.0;
-    let held = |axis| value(&limits.limits, axis);
-    let ceiling = |axis| value(&limits.ceiling, axis);
-    let inside = |v: f64, was: f64| {
-        limits
-            .limits
-            .bands
-            .iter()
-            .find(|b| {
-                let rate = b.min_accel_mps2;
-                let near = rate.mul_add(rate / ceiling(Axis::Jerk), 2.0 * rate * dt);
-                let within = |s: f64| s > b.low_mps - near && s < b.high_mps + near;
-                within(v) || within(was)
-            })
-            .map(|b| b.min_accel_mps2)
-    };
-    let allowed = |axis: Axis, band: Option<f64>| match (axis, band) {
-        (Axis::Accel | Axis::Decel, Some(rate)) => held(axis).max(rate.min(ceiling(axis))),
-        (Axis::Jerk, Some(_)) => held(axis).max(ceiling(axis)),
-        _ => held(axis),
-    };
 
     rt.start_navigation(&TaskSpec::new(Uuid::nil(), "drill"), path(slides))
         .unwrap();
@@ -332,14 +338,21 @@ fn drill(kinematics: KinematicsModel, name: &str, period_ms: u32) -> DrillRun {
         // The last tick's snap to a stop is the shaper's dead zone, not a rate.
         let snap = v == 0.0 && last_v > 0.0;
         if run.end.is_none() && !snap {
-            let band = inside(v, last_v);
-            let share = |measured: f64, axis: Axis| measured / allowed(axis, band);
+            let share =
+                |measured: f64, axis: Axis| measured / allowed(&limits, dt, axis, (v, last_v));
             run.speed = run.speed.max(share(v, Axis::Speed));
+            // Settling onto the precise end, the precise stop closes at creeping
+            // and settling speeds whatever the distance left allows.
+            let settling = rt.path_follower.leg_index() == PRECISE_LEG && v.max(last_v) <= creep;
+            if rt.run == RobotRunState::Navigating && !settling {
+                let over = v - rt.path_follower.planned_ceiling();
+                run.over_mps = run.over_mps.max(over);
+            }
             run.accel = run.accel.max(share(a, Axis::Accel));
             run.decel = run.decel.max(share(-a, Axis::Decel));
             run.lateral = run.lateral.max(share(lat.abs(), Axis::LateralAccel));
             let jerk = ((a - last_a) / dt).abs();
-            if rt.path_follower.leg_index() == PRECISE_LEG && v.max(last_v) <= creep {
+            if settling {
                 run.settle_jerk = run.settle_jerk.max(jerk);
             } else {
                 run.jerk = run.jerk.max(share(jerk, Axis::Jerk));
@@ -514,21 +527,28 @@ fn a_jerk_along_the_way_holds_round_the_drill_path() {
     }
 }
 
-/// Round the drill's path carrying the slopping load, turning round its bends,
-/// the robot's jerk along its way stays within a tenth of what it is allowed,
-/// inside its band and out, at every period: it crosses the band at the band's
-/// rate slowing down onto a point as well as speeding up, holds below it where a
-/// point ahead leaves no room to come back down, and eases back past its ends.
+/// Round the drill's path carrying the slopping load, turning round its bends
+/// and sliding round them, the robot's jerk along its way stays within a tenth
+/// of what it is allowed, inside its band and out, at every period: it crosses
+/// the band at the band's rate slowing down onto a point as well as speeding up,
+/// holds below it where a point ahead leaves no room to come back down, and eases
+/// back past its ends. It speeds up into its bends, whose limits the load's
+/// lateral jerk lowers the faster it goes, no faster than they allow, but for the
+/// slack a jerk-limited ramp eases back from.
 #[test]
 fn a_jerk_along_the_way_holds_through_a_band_round_the_drill_path() {
-    // FIXME: sliding round its bends, the robot snaps onto the first bend's
-    // turn-in limit falling ahead of it while it speeds up, past the jerk — run
-    // `drive_drill_table` and read the sliding drum's jerk at 5 to 20 ms.
     for period_ms in PERIODS {
-        let run = drill(KinematicsModel::Differential, "drum", period_ms);
-        let case = format!("P {period_ms}");
-        assert_eq!(run.end, Some(PathEnd::Done), "{case}");
-        assert!(run.jerk <= 1.1, "{case}: jerk at {} of its limit", run.jerk);
+        for kinematics in [KinematicsModel::Differential, KinematicsModel::Mecanum] {
+            let run = drill(kinematics, "drum", period_ms);
+            let case = format!("{kinematics:?}, P {period_ms}");
+            assert_eq!(run.end, Some(PathEnd::Done), "{case}");
+            assert!(run.jerk <= 1.1, "{case}: jerk at {} of its limit", run.jerk);
+            assert!(
+                run.over_mps <= crate::motion::CROSSING_SLACK_MPS,
+                "{case}: {} m/s over its limit",
+                run.over_mps
+            );
+        }
     }
 }
 
@@ -573,9 +593,9 @@ fn drive_drill_table() {
     }
     println!();
     println!(
-        "| P, ms | round the bends | load | run, s | speed | accel | decel | angular | lateral | jerk | settling jerk, m/s³ | lateral jerk | slow leg | off the path, mm | off the end, mm | overruns | end |"
+        "| P, ms | round the bends | load | run, s | speed | accel | decel | angular | lateral | jerk | settling jerk, m/s³ | lateral jerk | slow leg | off the path, mm | off the end, mm | over its limit, m/s | overruns | end |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     let ratio = |r: f64| {
         if r.is_finite() {
             format!("{r:.3}")
@@ -590,7 +610,7 @@ fn drive_drill_table() {
             for (name, ..) in loads() {
                 let run = drill(kinematics, name, period_ms);
                 println!(
-                    "| {period_ms} | {way} | {name} | {:.2} | {} | {} | {} | {} | {} | {} | {:.2} | {} | {} | {:.2} | {:.2} | {} | {:?} |",
+                    "| {period_ms} | {way} | {name} | {:.2} | {} | {} | {} | {} | {} | {} | {:.2} | {} | {} | {:.2} | {:.2} | {:.4} | {} | {:?} |",
                     run.seconds,
                     ratio(run.speed),
                     ratio(run.accel),
@@ -607,6 +627,7 @@ fn drive_drill_table() {
                     ratio(run.slow),
                     run.off_mm,
                     run.end_mm,
+                    run.over_mps,
                     run.overruns,
                     run.end,
                 );

@@ -122,6 +122,10 @@ pub struct PathFollower {
     /// How fast the robot's turn rate may change this cycle (rad/s²); infinite
     /// until set, turning into a bend where it begins.
     turn_rate: f64,
+    /// How fast the robot's turn rate may change whatever its speed (rad/s²), and
+    /// the lateral jerk a load holds it to (m/s³); see [`Self::set_turn_reach`].
+    /// `None` until set: the bends' limits take [`Self::turn_rate`] as it is.
+    turn_reach: Option<(f64, f64)>,
     /// The fastest the robot may turn this cycle beside [`Self::max_angular`]
     /// (rad/s); infinite until set.
     turn_speed: f64,
@@ -426,12 +430,17 @@ impl SlowDown {
         }
         let a = self.accel;
         // A robot that never rises above the limit holds it whenever it slows; one
-        // that does keeps a period's travel in hand for slowing a period late.
+        // that does keeps a period's travel in hand for slowing a period late. One
+        // above it by no more than the slack a jerk-limited ramp eases back from,
+        // and not speeding up, holds it too: the shaper lets a robot run so far past
+        // a speed it is held to, as at a band's low end, and a limit read exactly
+        // would ask it to shed that hair in the last few millimetres, past any jerk.
         let holds = |next: f64| {
             let v = (0.5 * (a + next)).mul_add(t, speed).max(0.0);
             let travelled = r * t * 0.5 * (speed + v);
             let landed = landing(v, next, limit, r, j);
-            if landed <= 0.0 && speed.max(v) <= limit {
+            let slack = next <= 0.0 && speed.max(v) <= limit + motion::CROSSING_SLACK_MPS;
+            if (landed <= 0.0 && speed.max(v) <= limit) || slack {
                 return Some(v);
             }
             let needed = r.mul_add(v * t, r * landed);
@@ -554,6 +563,19 @@ impl Room {
     fn ramp_rate(&self, rate_here: f64) -> f64 {
         self.slowest
             .map_or(rate_here, |slowest| slowest.min(rate_here))
+    }
+}
+
+/// The speed, m/s, at which a limit of `c·√α` meets itself, `α` the rate the
+/// turn may change at there, `min(r, j / v)` at `v` ([`PathFollower::bend_reach`]):
+/// the one `L = c·√(min(r, j / L))`, which a rate falling with the speed makes
+/// the only one. `c·√r` where the turn's own rate binds there, else `(c²·j)^⅓`.
+fn at_own_speed(c: f64, (r, j): (f64, f64)) -> f64 {
+    let free = c * r.sqrt();
+    if j.is_infinite() || free * r <= j {
+        free
+    } else {
+        (c * c * j).cbrt()
     }
 }
 
@@ -781,6 +803,7 @@ impl PathFollower {
             lateral_hold: f64::INFINITY,
             speed_cap: f64::INFINITY,
             turn_rate: f64::INFINITY,
+            turn_reach: None,
             turn_speed: f64::INFINITY,
             speed_now: f64::INFINITY,
             wheel_lever: 0.0,
@@ -1003,6 +1026,24 @@ impl PathFollower {
     /// `0.0`: a bend is not entered.
     pub fn set_turn_rate(&mut self, rate: f64) {
         self.turn_rate = if rate >= 0.0 { rate } else { 0.0 };
+    }
+
+    /// Sets what the rate the robot's turn may change at comes to at each speed:
+    /// `free`, rad/s², whatever the speed, and no more than `j / 2v` at `v` m/s
+    /// under a load's lateral jerk `j`, m/s³ (infinite for none), as the push
+    /// across the way changes by `v` times the turn's change. Both a robot turning
+    /// round its bends and one sliding round them with its way held turn so.
+    ///
+    /// A bend's limit is the speed at which the robot can turn into and round it,
+    /// so the turn's rate is taken at that speed, not at the speed the robot has
+    /// now: taken there, a robot below the limit would see a higher one, speed up
+    /// toward it and find it come down ahead of it, faster than it can slow down
+    /// onto it. [`Self::set_turn_rate`] and [`Self::set_slide_turn`] keep the rate
+    /// at the speed the robot has now, which its steering and its slowing down on
+    /// a bend take. A value that is no number or negative reads as `0.0`.
+    pub fn set_turn_reach(&mut self, free: f64, lateral_jerk: f64) {
+        let sane = |v: f64| if v >= 0.0 { v } else { 0.0 };
+        self.turn_reach = Some((sane(free), sane(lateral_jerk)));
     }
 
     /// Sets how fast the robot moves as this cycle begins, m/s, the speed the
@@ -1487,7 +1528,7 @@ impl PathFollower {
             Some(a) if stretch.k > 0.0 => {
                 let k = stretch.k;
                 let rising = if stretch.rise > 0.0 {
-                    (self.bend_rate(leg) / stretch.rise).sqrt()
+                    at_own_speed(stretch.rise.sqrt().recip(), self.bend_reach(leg))
                 } else {
                     f64::INFINITY
                 };
@@ -1816,6 +1857,21 @@ impl PathFollower {
         }
     }
 
+    /// How fast the turn the robot drives `leg`'s bends by may change at a speed
+    /// `v`, as [`Self::bend_rate`] at the speed it has now: `min(r, j / v)`, the
+    /// pair `(r, j)` returned, each at [`TURN_HEADROOM`], infinite where nothing
+    /// bounds it. See [`Self::set_turn_reach`].
+    fn bend_reach(&self, leg: &Waypoint) -> (f64, f64) {
+        let jerk = |lateral: f64| TURN_HEADROOM * lateral / 2.0;
+        match (self.turns_round(leg), self.turn_reach) {
+            (true, Some((free, lateral))) => (TURN_HEADROOM * free, jerk(lateral)),
+            (true, None) => (self.bend_turn_rate(), f64::INFINITY),
+            (false, _) if self.slide_turn.is_none() => (f64::INFINITY, f64::INFINITY),
+            (false, Some((_, lateral))) => (f64::INFINITY, jerk(lateral)),
+            (false, None) => (self.bend_rate(leg), f64::INFINITY),
+        }
+    }
+
     /// How fast the robot may change its speed, m/s², on a stretch of `leg` whose
     /// tightest curvature is `k`, at `rate` on a line. Round a bend its turn
     /// `ω = v·k` changes by `k·v̇` with its speed, which the turn must follow:
@@ -1895,10 +1951,16 @@ impl PathFollower {
             return (f64::INFINITY, 0.0);
         }
         let step = (ends(index + 1).0 - ends(index).1).abs();
-        let rate = self
-            .bend_rate(&self.waypoints[index])
-            .min(self.bend_rate(&self.waypoints[index + 1]));
-        let limit = self.join_speed(step, rate);
+        if step <= 0.0 {
+            return (f64::INFINITY, 0.0);
+        }
+        let (r0, j0) = self.bend_reach(&self.waypoints[index]);
+        let (r1, j1) = self.bend_reach(&self.waypoints[index + 1]);
+        let (r, j) = (r0.min(r1), j0.min(j1));
+        // `(24·α²·e / Δk³)^¼ = c·√α`, the turn's rate taken at the limit itself.
+        let c = self.join_speed(step, 1.0);
+        let limit = at_own_speed(c, (r, j));
+        let rate = r.min(j / limit);
         let half = if limit.is_finite() && rate > 0.0 {
             limit * limit * step / (2.0 * rate)
         } else {

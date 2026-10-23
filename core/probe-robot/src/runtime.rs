@@ -1108,8 +1108,11 @@ impl RobotRuntime {
     /// is slowed into as fast as the shaper lets the robot slow this tick, the
     /// pack's regen limit among it, a tick late. Both are told what a load holds
     /// the robot to across its way, the shaper again on the leg the follower
-    /// drives now.
-    fn brief_follower(&mut self, envelope: MotionEnvelope, dt: f64) {
+    /// drives now. The follower is told too how fast the turn may change under
+    /// `base` and the load whatever the speed, beside the load's lateral jerk,
+    /// for the bends' limits at the speeds they set ([`PathFollower::set_turn_reach`]).
+    fn brief_follower(&mut self, (base, envelope): (MotionEnvelope, MotionEnvelope), dt: f64) {
+        let free = base.min(self.payload.envelope(0.0));
         let follower = &mut self.path_follower;
         follower.set_slow_down_jerk(self.shaper.slowing_jerk(envelope));
         follower.set_slow_down_accel(self.shaper.along_accel());
@@ -1117,6 +1120,7 @@ impl RobotRuntime {
         follower.set_lateral_cap(envelope.max_lateral_accel);
         follower.set_speed_cap(envelope.max_speed);
         follower.set_turn_rate(self.shaper.turning_rate(envelope));
+        follower.set_turn_reach(self.shaper.turning_rate(free), self.payload.lateral_jerk());
         follower.set_turn_speed(self.shaper.turning_speed(envelope));
         follower.set_slide_rate(self.shaper.sliding_rate(envelope));
         follower.set_bands(self.payload.bands());
@@ -1338,8 +1342,10 @@ impl RobotRuntime {
         let bands = self.payload.bands();
         let held = match goal {
             Some(_) if takes_over => crossing.target,
-            // The step itself, crossing; else held below a band the goal lies no
-            // higher than, and one the robot cannot cross.
+            // The step itself, crossing, or down from the speed the robot has: it
+            // rises into no band. Else held below a band the goal lies no higher
+            // than, and one the robot cannot cross.
+            Some(_) if crossing.min_accel.is_none() && wanted <= speed => wanted,
             Some(goal) if crossing.min_accel.is_none() => {
                 let cannot = crossing.target < out_of_bands(bands, goal);
                 let below = out_of_bands(bands, wanted).min(held_below(bands, speed, goal));
@@ -1421,7 +1427,7 @@ impl RobotRuntime {
         delta_ms: u64,
         dt: f64,
     ) {
-        self.brief_follower(envelope, dt);
+        self.brief_follower((base, envelope), dt);
         let cmd = self.path_follower.compute_velocity(
             self.odometry.x(),
             self.odometry.y(),
