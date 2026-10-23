@@ -864,14 +864,18 @@ fn ramp_with_jerk(
     // tick. Onto a stop, at that rate at once, or the robot would run on past
     // it the other way. A crossing the jerk takes back within
     // `CROSSING_SLACK_MPS` is eased back from instead, but never one through a
-    // stop.
+    // stop. So is one that leaves the robot slower than a moving target, which
+    // bounds the speed and is not passed so: snapped up onto it, the speed would
+    // jump, its change in one tick past any jerk.
     let crossed = (vel <= effective_target && new_vel > effective_target + 1e-9)
         || (vel >= effective_target && new_vel < effective_target - 1e-9);
     let moving = effective_target.abs() > 1e-9;
     let slight = moving
         && (new_accel - effective_rate).powi(2) / (2.0 * max_jerk) <= CROSSING_SLACK_MPS
         && (new_vel - effective_target).abs() <= CROSSING_SLACK_MPS;
-    if crossed && !slight {
+    let under =
+        moving && new_vel.abs() < effective_target.abs() && new_vel * effective_target > 0.0;
+    if crossed && !slight && !under {
         let accel = if moving {
             cur_accel + (effective_rate - cur_accel).clamp(-jerk_step, jerk_step)
         } else {

@@ -85,6 +85,10 @@ pub struct PathFollower {
     /// The speed bands the load shakes in, sorted low to high and apart. See
     /// [`Self::set_bands`].
     bands: Vec<VibrationBand>,
+    /// The low end, m/s, of the lowest band the last command found a robot
+    /// crossing up could not come back down from in time. See
+    /// [`Self::band_blocked`].
+    band_blocked: Cell<f64>,
     /// Whether the last command found a point ahead no step the jerk allows lands
     /// on, and how many commands have. See [`Self::braking_overruns`].
     overran: Cell<bool>,
@@ -763,6 +767,7 @@ impl PathFollower {
             ceiling: Cell::new(f64::INFINITY),
             goal: Cell::new(f64::INFINITY),
             bands: Vec::new(),
+            band_blocked: Cell::new(f64::INFINITY),
             overran: Cell::new(false),
             overruns: Cell::new(0),
             tuning: LegTuning::default(),
@@ -932,6 +937,22 @@ impl PathFollower {
     #[must_use]
     pub fn braking_overruns(&self) -> u64 {
         self.overruns.get()
+    }
+
+    /// The low end, m/s, of the lowest band above the robot's speed that a point
+    /// ahead blocks, infinite where none does: one a robot crossing it up, at its
+    /// high end and still speeding up at its rate, could not come back down from
+    /// onto the point's limit, the path's end among the points. Such a band the
+    /// robot would only rise into to turn back inside it; it holds below it
+    /// instead, as below one it cannot cross at its rate. See ADR-099 D6.
+    ///
+    /// Counted at the load's jerk, which a robot easing back from a band's rate
+    /// exceeds: the robot holds below a band a little sooner than it must. A point
+    /// ahead only draws nearer, so a band it blocks stays blocked until the robot
+    /// is past the point.
+    #[must_use]
+    pub fn band_blocked(&self) -> f64 {
+        self.band_blocked.get()
     }
 
     /// Notes that the last command's planned step was not taken: the robot
@@ -1214,6 +1235,7 @@ impl PathFollower {
         self.planned.set(None);
         self.ceiling.set(f64::INFINITY);
         self.goal.set(f64::INFINITY);
+        self.band_blocked.set(f64::INFINITY);
         self.overran.set(false);
         let command = self.command(robot_x, robot_y, robot_theta);
         if self.overran.get() {
@@ -1506,8 +1528,32 @@ impl PathFollower {
             && remaining <= self.tuning.approach_zone_m
             && speed <= self.tuning.creep_mps;
         let planning = slow_down.jerk.is_finite() && speed.is_finite() && !approaching;
+        // Whether a point limited to `limit`, `room` ahead, blocks a band above the
+        // robot: from its high end, reached at its rate after building that up,
+        // the robot could not come down onto the limit, a period late, in the room
+        // left. See [`Self::band_blocked`].
+        let blocks = |limit: f64, room: f64| {
+            let (r, j, t) = (rate_here, slow_down.jerk, slow_down.period_s);
+            for band in self
+                .bands
+                .iter()
+                .filter(|b| speed < b.high_mps && limit <= b.low_mps)
+            {
+                let (high, m) = (band.high_mps, band.min_accel_mps2);
+                let ramp = if j.is_finite() { speed * m / j } else { 0.0 };
+                let climb = high.mul_add(high, -speed * speed) / (2.0 * m) + ramp;
+                let needed = r * high.mul_add(t, landing(high, m, limit, r, j));
+                if needed > r.mul_add(-climb, room) {
+                    self.band_blocked
+                        .set(self.band_blocked.get().min(band.low_mps));
+                }
+            }
+        };
         let within = |limit: f64, room: f64, way: &Room| {
             let limit = out_of_bands(&self.bands, limit);
+            if room > 0.0 {
+                blocks(limit, room);
+            }
             // With no room, at or past the point, its limit is the robot's target.
             if !planning || room <= 0.0 {
                 let held = slow_down.within(limit, room, rate_here);
@@ -1542,14 +1588,20 @@ impl PathFollower {
         // a limit with the deceleration dying away there takes longer, a little
         // above standing, than onto standing itself, the longest at `r² / 2j`
         // slowing down the whole rate, at a third of the speed short of it. Each is
-        // asked, no faster than the robot moves.
+        // asked, no faster than the robot moves, or than one at the high end of a
+        // band above it would: a point there may block the band (`band_blocked`).
+        let reach = self
+            .bands
+            .iter()
+            .find(|b| speed < b.high_mps)
+            .map_or(speed, |b| b.high_mps);
         let beyond = |room: f64, top: f64, way: &Room| {
             if planning && room > 0.0 {
                 let r = way.ramp_rate(rate_here);
-                [0.0, r * r / (2.0 * slow_down.jerk), speed / 3.0, speed]
+                [0.0, r * r / (2.0 * slow_down.jerk), reach / 3.0, reach]
                     .into_iter()
                     .all(|limit| {
-                        slow_down.braking(limit.min(speed), room, r, speed) == Braking::Free
+                        slow_down.braking(limit.min(reach), room, r, reach) == Braking::Free
                     })
             } else {
                 slow_down.within(0.0, room, rate_here) >= top
