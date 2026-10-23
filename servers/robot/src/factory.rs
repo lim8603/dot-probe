@@ -1147,7 +1147,13 @@ mod tests {
 
     #[test]
     fn a_simulated_localization_replaces_the_configured_one() {
-        let simulated = |level, start| Some(SimulationSection { level, start });
+        let simulated = |level, start| {
+            Some(SimulationSection {
+                level,
+                start,
+                steer_fault: None,
+            })
+        };
         let localization = localization_for(
             &choice("reflector"),
             simulated(SimulationLevel::Localization, None),

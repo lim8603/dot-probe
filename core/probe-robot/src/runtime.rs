@@ -4,7 +4,10 @@ use uuid::Uuid;
 
 use crate::admission;
 use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, StopMode, WARNING_FIELDS, codes};
-use crate::drive::{VirtualDrive, WheelDrive, steering_angles, steering_still, steering_wheels};
+use crate::drive::{
+    SteerFault, SteerFaultDrive, VirtualDrive, WheelDrive, steering_angles, steering_still,
+    steering_wheels,
+};
 use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
 use crate::field_set::{FieldSetConfig, FieldSetSelector, WorkStage, cap_ground_speed};
@@ -65,6 +68,9 @@ pub struct RobotRuntimeConfig {
     /// How this model checks its steering standing still; `None` for one that does
     /// not. A simulated robot's drive reads the switches it fits.
     pub steer_check: Option<SteerCheckSpec>,
+    /// A steering wheel the simulated drive fails, and how; `None` for one that
+    /// steers as asked. Only the drive the runtime starts with simulates it.
+    pub steer_fault: Option<(usize, SteerFault)>,
 }
 
 /// What a robot can do at all, as the motion kernel's hardware axes: its top speed
@@ -121,6 +127,7 @@ impl RobotRuntimeConfig {
             start_warning: StartWarningConfig::default(),
             leg_tuning: LegTuning::default(),
             steer_check: None,
+            steer_fault: None,
         }
     }
 
@@ -208,6 +215,13 @@ impl RobotRuntimeConfig {
     #[must_use]
     pub fn with_steer_check(mut self, steer_check: Option<SteerCheckSpec>) -> Self {
         self.steer_check = steer_check;
+        self
+    }
+
+    /// Sets the steering wheel the simulated drive fails; `None` for none.
+    #[must_use]
+    pub fn with_steer_fault(mut self, steer_fault: Option<(usize, SteerFault)>) -> Self {
+        self.steer_fault = steer_fault;
         self
     }
 }
@@ -452,9 +466,18 @@ impl RobotRuntime {
             .as_ref()
             .map(|spec| spec.switches.clone())
             .unwrap_or_default();
-        let drive = Box::new(
-            VirtualDrive::new(config.kinematics, config.max_steer_angle).with_switches(switches),
-        );
+        let drive: Box<dyn WheelDrive> = match config.steer_fault {
+            Some(fault) => Box::new(SteerFaultDrive::new(
+                config.kinematics,
+                config.max_steer_angle,
+                Some(fault),
+                switches,
+            )),
+            None => Box::new(
+                VirtualDrive::new(config.kinematics, config.max_steer_angle)
+                    .with_switches(switches),
+            ),
+        };
 
         Self {
             robot_id: config.robot_id,
