@@ -24,6 +24,11 @@ pub struct Reach {
     /// The speed, m/s, the robot gains or sheds while its acceleration builds up
     /// to the band's: how far before the band the crossing begins.
     pub lead: f64,
+    /// The speed, m/s, the robot still gains easing off the acceleration it
+    /// speeds up at now, away from any band: how far below a band it is judged at
+    /// the latest, so one it cannot cross it settles below instead of easing off
+    /// into it.
+    pub easing: f64,
 }
 
 /// What a tick drives by among the bands.
@@ -70,17 +75,20 @@ impl BandCrossing {
         if let Some(band) = bands.iter().find(|b| speed < b.high_mps - AT_END)
             && target > band.high_mps
         {
+            let reach = reach(band.min_accel_mps2);
             let crosses = match self.judged {
                 Some((judged, crosses)) if judged == *band => crosses,
                 _ => {
-                    let reach = reach(band.min_accel_mps2);
-                    if speed < band.low_mps - reach.lead {
+                    if speed < band.low_mps - reach.lead.max(reach.easing) {
                         return away;
                     }
                     self.judged = Some((*band, reach.crosses));
                     reach.crosses
                 }
             };
+            if crosses && speed < band.low_mps - reach.lead {
+                return away;
+            }
             return Crossing {
                 target: if crosses { target } else { band.low_mps },
                 min_accel: crosses.then_some(band.min_accel_mps2),
@@ -114,6 +122,7 @@ mod tests {
         move |_| Reach {
             crosses: true,
             lead,
+            easing: 0.0,
         }
     }
 
@@ -121,7 +130,34 @@ mod tests {
         Reach {
             crosses: false,
             lead: 0.0,
+            easing: 0.0,
         }
+    }
+
+    /// A robot still easing off its acceleration is judged that much below a
+    /// band: one that cannot cross settles at the low end from there, and one
+    /// that can still begins to cross only at its lead.
+    #[test]
+    fn a_robot_is_judged_as_far_below_as_it_takes_to_ease_off() {
+        let easing = |crosses: bool| {
+            move |_| Reach {
+                crosses,
+                lead: 0.05,
+                easing: 0.1,
+            }
+        };
+        let mut bands = BandCrossing::default();
+        let got = bands.step(&[BAND], 0.28, 1.0, easing(false));
+        assert!((got.target - 1.0).abs() < 1e-12, "not yet judged");
+        let got = bands.step(&[BAND], 0.32, 1.0, easing(false));
+        assert!((got.target - 0.4).abs() < 1e-12, "settles below");
+
+        let mut bands = BandCrossing::default();
+        let got = bands.step(&[BAND], 0.32, 1.0, easing(true));
+        assert_eq!(got.min_accel, None, "judged, not crossing yet");
+        assert!((got.target - 1.0).abs() < 1e-12);
+        let got = bands.step(&[BAND], 0.36, 1.0, easing(true));
+        assert_eq!(got.min_accel, Some(0.5));
     }
 
     /// A target in a band, up to its high end, drops to its low end; one on
