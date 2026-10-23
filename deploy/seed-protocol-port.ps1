@@ -43,6 +43,18 @@
 #     work area and off every corner's way: a robot standing idle in the work area
 #     that another robot waits on is pushed there, out of the zone it held (ADR-097).
 #
+#   - with -ChargeDrill, a charger per cell for the charge-end drill (deploy/drills/
+#     charge_end_drill.py): a dock off each start node whose port runs the standard
+#     charger protocol (medium IR), the wait node W1 a charged robot is sent to, and
+#     the site's choice of where a charged robot goes, -WhenDone wait_node or stay
+#     (ADR-095). The robots' model declares the IR module and the charge contactor
+#     the fleet sends a robot to a direct charger with. A live solution takes a new
+#     -WhenDone only with -Redraw.
+#
+#     cell | charger dock (node) | from
+#     1    | K1 (12.5, 31.5)     | N1, north-west: the other three ways are taken
+#     2    | K2 (14, 8)          | N3, south
+#
 #   - solution dev-robot-cells on that background with that install and those
 #     robots, promoted to live. It takes the fleet install over from the live
 #     solution on the same background, which it stops first.
@@ -61,6 +73,7 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -CurveDrill
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -DriveLimits
+#   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -WhenDone stay
 #
 # Starting the solution hands the fleet its world (the ports and their protocol
 # bodies) and its roster (the robots with their PIO modules). A robot server takes
@@ -79,6 +92,8 @@ param(
     [switch]$Redraw,                          # promote this seed's layout over a live dev-robot-cells
     [switch]$CurveDrill,                      # add the four corners the curve drill times (below)
     [switch]$DriveLimits,                     # drive facts and the payloads the drive-limits drill carries (below)
+    [switch]$ChargeDrill,                     # a charger per cell and the wait node W1 (below)
+    [ValidateSet("wait_node", "stay")] [string]$WhenDone = "wait_node", # (with -ChargeDrill) where a charged robot goes
     [ValidateSet("RF", "IR")] [string]$Medium = "RF"
 )
 
@@ -116,6 +131,12 @@ $curveCorners = @(
     @{ id = "C2"; a = @(24, 21); turn = 1; radius = 1; keep = $false },
     @{ id = "C3"; a = @(22, 17); turn = -1; radius = 2; keep = $true },
     @{ id = "C4"; a = @(22, 23); turn = 1; radius = 3; keep = $true }
+)
+# The charge drill's chargers (-ChargeDrill): each a dock off its cell's start node,
+# the charger 0.7 m past the contact node the way the robot drives in.
+$chargers = @(
+    @{ node = "K1"; x = 12.5; y = 31.5; from = "N1"; placement = "pl-6"; unit = "$name-charger" },
+    @{ node = "K2"; x = 14; y = 8; from = "N3"; placement = "pl-7"; unit = "$name-charger-2" }
 )
 
 function Info($m) { Write-Host "[seed] $m" -ForegroundColor Cyan }
@@ -257,6 +278,18 @@ if ((@($model.capabilities) -notcontains $sensing) -or $noLimits) {
     }
     $model = Api PUT "/robot-models/$($model.id)" $body
 }
+# -ChargeDrill: the fleet sends a robot to a direct charger only when its roster
+# declares the charger's medium and a charge contactor, and the robot reports the
+# contactor fitted.
+$chargeCaps = @("pio_ir", "charge_contactor")
+$missingCaps = @($chargeCaps | Where-Object { @($model.capabilities) -notcontains $_ })
+if ($ChargeDrill -and $missingCaps.Count) {
+    Info "declaring that $($model.name) fits $($missingCaps -join ' and ')"
+    $body = @{}
+    foreach ($field in $model.PSObject.Properties) { $body[$field.Name] = $field.Value }
+    $body.capabilities = @(@($model.capabilities) + $missingCaps)
+    $model = Api PUT "/robot-models/$($model.id)" $body
+}
 # -DriveLimits: what the drive-limits drill carries (ADR-099). The model's tuning and
 # body, so a load's gross mass slows it; a heavy pallet with no number of its own;
 # and a drum whose site tag holds the jerk down and declares a band to cross. The
@@ -364,6 +397,26 @@ $unit = Ensure "/equipments" "name" $rack.unit @{ name = $rack.unit; type_id = $
 $units[$rack.placement] = MeasurePorts $unit $rack.offsets
 Ok "rack $($rack.unit) ($($unit.id)), ports A1 and A1-L2 run $($signalLess.name)"
 
+# --- 3c) the chargers, a port each (-ChargeDrill) --------------------------------------
+# The standard charger type has no port cells, so the seed keeps a one-port type.
+if ($ChargeDrill) {
+    $charging = (Api GET "/protocols?page=0&page_size=100&filter[is_system]=true&filter[template]=charger&filter[medium]=IR").items |
+        Select-Object -First 1
+    if (-not $charging) { Die "no standard IR charger protocol - the seed migrations did not run" }
+    $chargerType = Ensure "/equipment-types" "name" "$name-charger-type" @{
+        name = "$name-charger-type"; kind = "Charger"
+        ports = @{ rows = 1; cols = 1; levels = 1; cells = @(@{ id = "C1"; row = 0; col = 0; level = 0 }) }
+    }
+    # The charge contacts 0.3 m past the contact node, at floor level.
+    $offset = @{ x = 300; y = 0; z = 0 }
+    foreach ($c in $chargers) {
+        $port = @{ id = "C1"; direct_comm = @{ protocol_id = $charging.id }; contact_offset = $offset }
+        $unit = Ensure "/equipments" "name" $c.unit @{ name = $c.unit; type_id = $chargerType.id; ports = @($port) }
+        $units[$c.placement] = MeasurePorts $unit @{ C1 = $offset }
+        Ok "charger $($c.unit) ($($unit.id)), port C1 runs $($charging.name)"
+    }
+}
+
 # --- 4) the background ------------------------------------------------------------------
 $map = Ensure "/maps" "name" "$name-map" @{ name = "$name-map" }
 $versions = Api GET "/maps/$($map.id)/versions?page=0&page_size=1"
@@ -453,13 +506,30 @@ if ($sol.lifecycle -ne "live") {
         $ports += @{ id = "$($rack.placement)-$id"; equip_id = $rack.placement; equipment_port_id = $id; node_id = $rack.node }
     }
     $equipments += @{ id = $rack.placement; equipment_id = $units[$rack.placement].id; pose = @{ x = $rack.x; y = $rack.y + 0.8; theta = 0 } }
+    $both = { param($a, $b) @{ id = "L-$a-$b"; from = $a; to = $b }; @{ id = "L-$b-$a"; from = $b; to = $a } }
+    if ($CurveDrill -or $ChargeDrill) {
+        $nodes += @{ id = "W1"; position = @{ x = 3; y = 20; theta = 0 }; service_point = $true }
+        $links += & $both "N3" "W1"
+    }
+    if ($ChargeDrill) {
+        # A charger's dock, the same shape as a conveyor's, facing the way in.
+        foreach ($c in $chargers) {
+            $from = ($nodes | Where-Object { $_.id -eq $c.from }).position
+            $heading = [Math]::Atan2($c.y - $from.y, $c.x - $from.x)
+            $nodes += @{ id = $c.node; position = @{ x = $c.x; y = $c.y; theta = $heading }; constraints = @("dock", "no-rotation") }
+            $links += @(
+                @{ id = "L-$($c.from)-$($c.node)"; from = $c.from; to = $c.node; drive = @{ precise = $true } },
+                @{ id = "L-$($c.node)-$($c.from)"; from = $c.node; to = $c.from; drive = @{ orientation = [Math]::PI; precise = $true } }
+            )
+            $ports += @{ id = "$($c.placement)-C1"; equip_id = $c.placement; equipment_port_id = "C1"; node_id = $c.node }
+            $pose = @{ x = $c.x + 0.7 * [Math]::Cos($heading); y = $c.y + 0.7 * [Math]::Sin($heading); theta = $heading }
+            $equipments += @{ id = $c.placement; equipment_id = $units[$c.placement].id; pose = $pose }
+        }
+    }
     if ($CurveDrill) {
-        $both = { param($a, $b) @{ id = "L-$a-$b"; from = $a; to = $b }; @{ id = "L-$b-$a"; from = $b; to = $a } }
         $nodes += @{ id = "CH"; position = @{ x = 19; y = 20; theta = 0 } }
         $links += & $both "N1" "CH"
         $links += & $both "N3" "CH"
-        $nodes += @{ id = "W1"; position = @{ x = 3; y = 20; theta = 0 }; service_point = $true }
-        $links += & $both "N3" "W1"
         $rounded = @()
         foreach ($c in $curveCorners) {
             $k = $c.id; $ax = $c.a[0]; $ay = $c.a[1]; $cx = $ax + 10; $by = $ay + 10 * $c.turn
@@ -510,22 +580,32 @@ if ($sol.lifecycle -ne "live") {
     Api PUT "/solutions/$($sol.id)/robot-assignments" @{
         robot_assignments = @(@{ model_id = $model.id; instances = @($fleetRobots | ForEach-Object { $_.id }) })
     } | Out-Null
-    if ($DriveLimits) {
+    if ($DriveLimits -or $ChargeDrill) {
         # The definition is replaced whole: the rest goes back as read.
         $s = Api GET "/solutions/$($sol.id)"
+        $payloadIds = if ($DriveLimits) { @($drivePayloads | ForEach-Object { $_.id }) } else { @($s.payload_ids) }
+        $policy = $s.policy_json
+        if ($ChargeDrill) {
+            # Where a charged robot goes (ADR-095); the rest of the policy as it was.
+            $merged = [ordered]@{}
+            if ($policy) { foreach ($field in $policy.PSObject.Properties) { $merged[$field.Name] = $field.Value } }
+            $merged.charge = @{ when_done = $WhenDone }
+            $policy = $merged
+        }
         Api PUT "/solutions/$($sol.id)" @{
             name = $s.name
             robot_assignments = $s.robot_assignments
-            policy_json = $s.policy_json
+            policy_json = $policy
             sw_package_ids = $s.sw_package_ids
             work_instruction_ids = @($s.work_instruction_ids)
             job_template_ids = @($s.job_template_ids)
-            payload_ids = @($drivePayloads | ForEach-Object { $_.id })
+            payload_ids = $payloadIds
             organization_id = $s.organization_id
             sim_order_sw_instance_id = $s.sim_order_sw_instance_id
             sim_robot_sw_instance_id = $s.sim_robot_sw_instance_id
         } | Out-Null
-        Info "$solName declares $(@($drivePayloads).Count) payloads"
+        if ($DriveLimits) { Info "$solName declares $(@($drivePayloads).Count) payloads" }
+        if ($ChargeDrill) { Info "$solName sends a charged robot to: $WhenDone" }
     }
     # The live solution this one displaces lets go of the fleet first: it drains its
     # work and the fleet releases it.

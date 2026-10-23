@@ -72,6 +72,12 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -Fork
 #
+# Any model per robot: -RobotModels names a file under deploy/robot-sim for each
+# robot in roster order, commas between; a robot past the list keeps dev-amr.toml.
+# The charge-end drill (deploy/drills/charge_end_drill.py) runs its two robots so.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotModels dev-amr-charge.toml,dev-amr-charge-hang.toml
+#
 # NOTE on ports (ADR-057): every listener this stack binds now
 # sits below every OS's dynamic/ephemeral range — Linux 32768-60999, Windows/macOS
 # 49152-65535 — Fleet gRPC 21061, order-sim 21071/21081/21091, Solution agent 27420
@@ -91,6 +97,7 @@ param(
     [switch]$NoPatrol,    # (with -Conduit) no DEMO_PATROL: the robots wait for orders
     [string]$RobotEquipment = "", # (with -Conduit) the simulated equipment at every port: normal | stall:N | error:N | silent | misplaced
     [switch]$Fork,        # (with -Conduit) the first robot is the fork model (deploy/robot-sim/dev-fork.toml)
+    [string]$RobotModels = "", # (with -Conduit) a deploy/robot-sim model per robot in roster order, comma-separated
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
@@ -106,6 +113,14 @@ if (($NoPatrol -or $RobotEquipment) -and -not $Conduit) {
     Write-Host "-NoPatrol and -RobotEquipment have no effect without -Conduit" -ForegroundColor Yellow
 }
 if ($ResetLedger -and ($RestartFleet -or $Stop)) { Write-Host "-ResetLedger applies to a full start only" -ForegroundColor Red; exit 1 }
+if ($Fork -and $RobotModels) { Write-Host "-Fork and -RobotModels both pick the first robot's model: give one" -ForegroundColor Red; exit 1 }
+# A comma list reaches -File as one string.
+$robotModelFiles = @($RobotModels -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+foreach ($file in $robotModelFiles) {
+    if (-not (Test-Path (Join-Path (Split-Path -Parent $PSScriptRoot) "deploy\robot-sim\$file"))) {
+        Write-Host "-RobotModels: no deploy/robot-sim/$file" -ForegroundColor Red; exit 1
+    }
+}
 
 # The two virtual robots: stable ids let the fleet name them in
 # CONDUIT_MQTT_ROBOTS and the crib reference them. Each starts on a world node
@@ -440,11 +455,12 @@ if ($Conduit) {
     $amr = SimModel "dev-amr.toml"
     # Not $fork: PowerShell names are case-blind, so that would assign a path to
     # the -Fork switch and stop the script.
-    $firstModel = if ($Fork) { SimModel "dev-fork.toml" } else { $amr }
+    $models = if ($Fork) { @(SimModel "dev-fork.toml") } else { @($robotModelFiles | ForEach-Object { SimModel $_ }) }
     $roster = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
     if (-not $Plaintext) { $roster += "ca = $(TomlString "$certs\ca.crt")" }
-    foreach ($r in $simRobots) {
-        $model = if ($r -eq $simRobots[0]) { $firstModel } else { $amr }
+    for ($i = 0; $i -lt $simRobots.Count; $i++) {
+        $r = $simRobots[$i]
+        $model = if ($i -lt $models.Count) { $models[$i] } else { $amr }
         $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)",
             "start = { x = $($r.X).0, y = $($r.Y).0 }")
         if (-not $Plaintext) {
