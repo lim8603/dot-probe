@@ -27,9 +27,9 @@ use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure, TransferPhase};
 use probe_fleet_interface::{
     AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId,
-    ContactOffset, EquipmentStep, Interrupt, ReclaimAction, ReclaimVerdict, ReportedAlarm,
-    RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection,
-    capability,
+    ContactOffset, EquipmentStep, Interrupt, LoadAboard, ReclaimAction, ReclaimVerdict,
+    ReportedAlarm, RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec,
+    TransferDirection, capability,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
@@ -2181,6 +2181,10 @@ pub struct FleetCore {
     /// [`take_payload_marks`](Self::take_payload_marks), for the robot payload
     /// ledger a restart reads back.
     payload_marks: Vec<PayloadMark>,
+    /// Robots known to be empty on evidence, not memory alone: their last drop
+    /// ran the equipment's handshake, or a person said nothing is aboard. Only
+    /// these start a task told they are empty. See ADR-099.
+    confirmed_empty: HashSet<Uuid>,
     /// This tick's judgement of each robot by what it announced and reports.
     /// See [`judge_readiness`](Self::judge_readiness).
     readiness: HashMap<Uuid, Readiness>,
@@ -2395,6 +2399,7 @@ impl FleetCore {
             robot_boot: HashMap::new(),
             laden: HashSet::new(),
             payload_marks: Vec::new(),
+            confirmed_empty: HashSet::new(),
             readiness: HashMap::new(),
             clock_tolerance: ClockTolerance::default(),
             clock_frames: HashMap::new(),
@@ -2480,9 +2485,11 @@ impl FleetCore {
             withdrawals,
             ended_tasks,
             laden,
+            confirmed_empty,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
         self.laden.extend(laden);
+        self.confirmed_empty.extend(confirmed_empty);
         for external_id in withdrawals {
             if !self.waiting_withdrawals.contains(&external_id) {
                 self.waiting_withdrawals.push(external_id);
@@ -6271,6 +6278,9 @@ impl FleetCore {
         interrupts.extend(self.call_back_from_wait(inputs, &left));
         self.pace_refused(&mut dispatches);
         signals.extend(self.watch_software_updates());
+        for dispatch in &mut dispatches {
+            dispatch.spec.load = self.load_at_start(dispatch.robot_id, dispatch.task_uuid);
+        }
 
         TickDecision {
             sim_time_ms: self.clock.sim_time_ms(),
@@ -9186,15 +9196,29 @@ impl FleetCore {
     /// leaves the robot as it was: a robot carrying a payload keeps it through
     /// work that does not take it off.
     fn note_payload_left(&mut self, mission_id: MissionId, robot: Uuid) {
-        if let Some(aboard) = self.last_handover(mission_id) {
+        if let Some(step) = self.last_handover_step(mission_id) {
+            let aboard = step.task_type() == "pick";
+            let confirmed = self.handshake_confirms_drop(step);
             let order = self.order_of_mission(mission_id.as_uuid());
-            self.remember_payload(robot, aboard, order);
+            self.remember_payload(robot, aboard, order, confirmed);
         }
     }
 
     /// Remembers whether `robot` carries a payload, marking a change that
-    /// `order`'s ending made for the ledger.
-    fn remember_payload(&mut self, robot: Uuid, aboard: bool, order: Option<Uuid>) {
+    /// `order`'s ending made for the ledger. `confirmed` says an empty robot is
+    /// known empty on evidence ([`confirmed_empty`](Self::confirmed_empty)).
+    fn remember_payload(
+        &mut self,
+        robot: Uuid,
+        aboard: bool,
+        order: Option<Uuid>,
+        confirmed: bool,
+    ) {
+        if !aboard && confirmed {
+            self.confirmed_empty.insert(robot);
+        } else {
+            self.confirmed_empty.remove(&robot);
+        }
         let changed = if aboard {
             self.laden.insert(robot)
         } else {
@@ -9234,13 +9258,19 @@ impl FleetCore {
             return Err(PayloadBusy::UnderWay);
         }
         tracing::info!(%robot, aboard, "a person settled the payload aboard a robot");
-        self.remember_payload(robot, aboard, None);
+        self.remember_payload(robot, aboard, None, true);
         Ok(())
     }
 
     /// Whether the last pick or drop `mission_id` finished was a pick; `None`
     /// when it finished neither.
     fn last_handover(&self, mission_id: MissionId) -> Option<bool> {
+        self.last_handover_step(mission_id)
+            .map(|t| t.task_type() == "pick")
+    }
+
+    /// The last pick or drop `mission_id` finished.
+    fn last_handover_step(&self, mission_id: MissionId) -> Option<&Task> {
         let mission = self.missions.iter().find(|m| m.id() == mission_id)?;
         let dag = mission.dag();
         dag.topological_order()
@@ -9252,7 +9282,91 @@ impl FleetCore {
                 t.state() == TaskState::Completed
                     && crate::payload_hold::HANDOVER_STEPS.contains(&t.task_type())
             })
-            .map(|t| t.task_type() == "pick")
+    }
+
+    /// Whether `step` is a finished drop whose port had the robot run the
+    /// equipment's handshake: the equipment took the payload, which is evidence
+    /// the robot was emptied (ADR-035 L2). A drop at a floor spot, or at a port
+    /// whose protocol the world no longer has, is not.
+    fn handshake_confirms_drop(&self, step: &Task) -> bool {
+        step.task_type() == "drop"
+            && step.target().is_some_and(|place| {
+                self.world.as_ref().is_some_and(|world| {
+                    world
+                        .equipment_step(place, TransferDirection::Deliver)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|equipment| equipment.protocol.is_some())
+                })
+            })
+    }
+
+    /// What the fleet knows to be aboard `robot` as `task` starts. See
+    /// ADR-099 and [`LoadAboard`].
+    ///
+    /// Within a mission, the last pick or drop it finished says: aboard after a
+    /// pick, named by the order's payload type; empty after a drop only when the
+    /// equipment's handshake confirmed it. A pick or drop that went out and did
+    /// not finish may have moved the payload, so the robot's load is then not
+    /// known. A mission that finished neither yet starts as the robot was left:
+    /// laden when its first handover is a drop or the fleet remembers a load,
+    /// empty only when [`confirmed_empty`](Self::confirmed_empty).
+    fn load_at_start(&self, robot: Uuid, task: Uuid) -> LoadAboard {
+        let between_orders = || {
+            if self.laden.contains(&robot) {
+                LoadAboard::Laden(Vec::new())
+            } else if self.confirmed_empty.contains(&robot) {
+                LoadAboard::Empty
+            } else {
+                LoadAboard::Unknown
+            }
+        };
+        let Some(mission_id) = self.mission_of_task(task) else {
+            return between_orders();
+        };
+        let Some(mission) = self.missions.iter().find(|m| m.id() == mission_id) else {
+            return between_orders();
+        };
+        let named = || {
+            self.payload_type_of(mission_id)
+                .map_or_else(Vec::new, |payload| vec![payload])
+        };
+        let handovers: Vec<&Task> = mission
+            .dag()
+            .tasks()
+            .iter()
+            .filter(|t| crate::payload_hold::HANDOVER_STEPS.contains(&t.task_type()))
+            .collect();
+        let unsettled = handovers.iter().any(|t| {
+            t.state() != TaskState::Completed
+                && (t.state() != TaskState::Pending || t.attempt() > 1)
+        });
+        if unsettled {
+            return LoadAboard::Unknown;
+        }
+        match self.last_handover_step(mission_id) {
+            Some(step) if step.task_type() == "pick" => LoadAboard::Laden(named()),
+            Some(step) if self.handshake_confirms_drop(step) => LoadAboard::Empty,
+            Some(_) => LoadAboard::Unknown,
+            None if crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
+                == PayloadJudgement::Present =>
+            {
+                LoadAboard::Laden(named())
+            }
+            None => between_orders(),
+        }
+    }
+
+    /// The payload type of the transport order `mission_id` serves, if any.
+    fn payload_type_of(&self, mission_id: MissionId) -> Option<String> {
+        self.orders
+            .records()
+            .iter()
+            .find(|r| r.missions().contains(&mission_id))
+            .and_then(|r| match &r.order().spec().intent {
+                OrderIntent::Transport { payload_type, .. } => Some(payload_type.clone()),
+                _ => None,
+            })
     }
 
     /// A mission was cancelled: drop its robot binding and, if it was the last
@@ -9911,8 +10025,9 @@ impl FleetCore {
             self.end_settled_mission(mission_id, delivered);
         }
         self.endings.remove(&order_id);
-        // A person settled where the payload is: not on the robot.
-        self.remember_payload(robot, false, Some(order_id.as_uuid()));
+        // A person settled where the payload is: not on the robot. Not evidence
+        // the robot is empty: a redirected robot arrives here with its load.
+        self.remember_payload(robot, false, Some(order_id.as_uuid()), false);
     }
 
     /// The pick or drop `task` of a held mission whose robot is `robot`, as the
@@ -17067,6 +17182,105 @@ mod tests {
         run_dispatches(&mut core, &[with_serial(loader(robot, 20.0), "R-1")]);
         let marks = core.take_payload_marks();
         assert_eq!(marks.iter().map(|m| m.aboard).collect::<Vec<_>>(), [false]);
+    }
+
+    /// Each dispatch's task type and the load it starts with, in the order sent.
+    fn loads_sent(sent: &[DispatchIntent]) -> Vec<(String, LoadAboard)> {
+        sent.iter()
+            .map(|d| (d.spec.task_type.clone(), d.spec.load.clone()))
+            .collect()
+    }
+
+    /// A robot starts each task told what it carries: not known before the pick,
+    /// the order's payload once it is picked, and empty after a drop the
+    /// equipment's handshake took, into the next order too.
+    #[test]
+    fn a_task_starts_with_the_load_the_robot_was_left_with() {
+        use probe_host_interface::HostStepKind::{Drop, Move, Pick};
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        let robot = Uuid::new_v4();
+        steps_order(&mut core, "MES-PD", vec![(Pick, "M"), (Drop, "P-RACK")]);
+        let loads = loads_sent(&run_dispatches(&mut core, &[rf_loader(robot, 0.0)]));
+        let picked = loads
+            .iter()
+            .position(|(kind, _)| kind == "pick")
+            .expect("a pick");
+        assert!(
+            loads[..=picked]
+                .iter()
+                .all(|(_, load)| *load == LoadAboard::Unknown),
+            "{loads:?}"
+        );
+        let laden = LoadAboard::Laden(vec!["pallet".to_owned()]);
+        assert!(
+            loads[picked + 1..].iter().all(|(_, load)| *load == laden),
+            "{loads:?}"
+        );
+        assert!(loads.iter().any(|(kind, _)| kind == "drop"), "{loads:?}");
+
+        steps_order(&mut core, "MES-MV", vec![(Move, "A")]);
+        let next = loads_sent(&run_dispatches(&mut core, &[rf_loader(robot, 20.0)]));
+        assert_eq!(next[0].1, LoadAboard::Empty, "{next:?}");
+    }
+
+    /// A drop no handshake confirmed leaves the robot's load unknown: the
+    /// fleet's memory alone is no evidence it is empty. A person saying so is,
+    /// and survives a restart through the ledger.
+    #[test]
+    fn only_evidence_tells_a_robot_it_is_empty() {
+        use probe_host_interface::HostStepKind::{Drop, Move, Pick};
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        steps_order(&mut core, "MES-PD", vec![(Pick, "M"), (Drop, "B")]);
+        run_dispatches(&mut core, &[loader(robot, 0.0)]);
+        assert!(!core.remembers_payload(robot));
+        steps_order(&mut core, "MES-MV", vec![(Move, "A")]);
+        let next = loads_sent(&run_dispatches(&mut core, &[loader(robot, 20.0)]));
+        assert_eq!(next[0].1, LoadAboard::Unknown, "{next:?}");
+
+        core.settle_payload(robot, false).expect("settled");
+        steps_order(&mut core, "MES-MV2", vec![(Move, "B")]);
+        let next = loads_sent(&run_dispatches(&mut core, &[loader(robot, 0.0)]));
+        assert_eq!(next[0].1, LoadAboard::Empty, "{next:?}");
+
+        let mut restarted = core_with_world();
+        restarted.restore(FleetPersistSnapshot {
+            confirmed_empty: vec![robot],
+            ..FleetPersistSnapshot::default()
+        });
+        steps_order(&mut restarted, "MES-MV3", vec![(Move, "A")]);
+        let next = loads_sent(&run_dispatches(&mut restarted, &[loader(robot, 20.0)]));
+        assert_eq!(next[0].1, LoadAboard::Empty, "{next:?}");
+    }
+
+    /// A drop that went out, failed and goes out again may have moved the
+    /// payload: its robot's load is not known, though the pick before it was
+    /// done.
+    #[test]
+    fn a_handover_that_goes_out_again_starts_with_the_load_unknown() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        let report = handshake_report(TransferPhase::During, PayloadHolder::Unknown);
+        let (mut core, _host) = fail_handover("drop", Some(&report));
+        let mission = *core.held().keys().next().expect("held");
+        let robot = core.held()[&mission].robot;
+        let drop = core
+            .missions()
+            .iter()
+            .find(|m| m.id() == mission)
+            .and_then(|m| m.dag().tasks().iter().find(|t| t.task_type() == "drop"))
+            .expect("the drop")
+            .id()
+            .as_uuid();
+
+        core.resume_held(mission.as_uuid()).expect("resumable");
+        let next = core.begin_tick(&[loader(robot, 0.0)]);
+        let again = next
+            .dispatches
+            .iter()
+            .find(|d| d.task_uuid == drop)
+            .expect("the drop goes out again");
+        assert_eq!(again.spec.attempt, 2);
+        assert_eq!(again.spec.load, LoadAboard::Unknown);
     }
 
     /// A person settles what a robot carries while it has no work under way;

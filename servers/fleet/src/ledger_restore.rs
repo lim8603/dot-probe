@@ -144,6 +144,7 @@ pub async fn load(
         .recently_ended_tasks(ENDED_TASK_WINDOW, ENDED_TASK_SEED)
         .await?;
     snapshot.laden = ledger.laden_robots().await?;
+    snapshot.confirmed_empty = ledger.confirmed_empty_robots().await?;
     Ok((snapshot, unreadable))
 }
 

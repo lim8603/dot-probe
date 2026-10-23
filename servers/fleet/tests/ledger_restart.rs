@@ -1060,7 +1060,8 @@ async fn a_pick_only_order_leaves_its_robot_laden_in_the_ledger() {
 /// What ending orders and a person leave aboard robots reaches the ledger with
 /// the tick that carried it; a person's act is confirmed once committed, with
 /// who did it; and a restart reads back the robots whose last row leaves them
-/// carrying a payload.
+/// carrying a payload, and those a person last said are empty. An order's
+/// ending leaves no evidence a robot is empty.
 #[tokio::test]
 async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
     let _serial = SERIAL.lock().await;
@@ -1073,7 +1074,7 @@ async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
     let (_port, mut outbox) = ledger_outbox::spawn_when_connected(reached, host);
     reach.send(Some(ledger)).unwrap();
 
-    let (laden, emptied) = (Uuid::new_v4(), Uuid::new_v4());
+    let (laden, emptied, dropped) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     let by_order = |robot_id, aboard| ledger_outbox::PayloadRow {
         robot_id,
         aboard,
@@ -1083,6 +1084,8 @@ async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
     };
     outbox.payload(by_order(laden, true));
     outbox.payload(by_order(emptied, true));
+    outbox.payload(by_order(dropped, true));
+    outbox.payload(by_order(dropped, false));
     let (done, confirmed) = tokio::sync::oneshot::channel();
     outbox.payload(ledger_outbox::PayloadRow {
         robot_id: emptied,
@@ -1107,6 +1110,17 @@ async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
     let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
     assert!(snapshot.laden.contains(&laden));
     assert!(!snapshot.laden.contains(&emptied));
+    assert!(!snapshot.laden.contains(&dropped));
+    assert!(
+        snapshot.confirmed_empty.contains(&emptied),
+        "a person's word"
+    );
+    for robot in [laden, dropped] {
+        assert!(
+            !snapshot.confirmed_empty.contains(&robot),
+            "not an order's ending"
+        );
+    }
     let (sub, order): (Option<String>, Option<Uuid>) = sqlx::query_as(
         "SELECT actor_sub, order_id FROM ledger.robot_payload           WHERE robot_id = $1 ORDER BY id DESC LIMIT 1",
     )

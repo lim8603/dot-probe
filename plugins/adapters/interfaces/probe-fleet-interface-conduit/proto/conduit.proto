@@ -80,6 +80,27 @@ message DispatchRequest {
   // link is driven, and turns nowhere on it. Sent only to a robot whose
   // AnnouncedDrive says joins_links. False = it starts from route[0].
   bool starts_on_link = 13;
+  // What the fleet knows to be aboard the robot as the task starts. The robot
+  // drives by it where its own load sensor says nothing (ADR-099). Absent = not
+  // known, as from a fleet that does not say.
+  LoadAboard load = 14;
+}
+
+// A robot's load as a task starts, as far as the fleet knows. The fleet says
+// EMPTY only on evidence the robot was emptied: a drop the equipment's handshake
+// confirmed, or a person who said so. Its memory of the robot's last order alone
+// stays UNKNOWN, which the robot drives as the strictest load it may carry.
+message LoadAboard {
+  LoadState state = 1;
+  // The payload types aboard by name, as RobotSettings.drive.loads names them;
+  // empty for LADEN = something aboard, not known what. Empty unless LADEN.
+  repeated string payloads = 2;
+}
+
+enum LoadState {
+  LOAD_STATE_UNKNOWN = 0;
+  LOAD_STATE_EMPTY = 1;
+  LOAD_STATE_LADEN = 2;
 }
 
 // A layout bundle by name: the map it draws and the SHA-256 (hex) of its bytes

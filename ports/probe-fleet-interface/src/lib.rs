@@ -33,6 +33,6 @@ pub use state::{
     RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent,
 };
 pub use types::{
-    AdapterAck, Capabilities, CapabilityId, HOST_EXTRA_KEY, Interrupt, TaskBinding, TaskSpec,
-    capability,
+    AdapterAck, Capabilities, CapabilityId, HOST_EXTRA_KEY, Interrupt, LoadAboard, TaskBinding,
+    TaskSpec, capability,
 };

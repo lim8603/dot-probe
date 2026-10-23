@@ -35,7 +35,7 @@ use probe_fleet_interface::state::{
     RobotStateUpdated, RobotTaskEvent,
 };
 use probe_fleet_interface::types::{
-    AdapterAck, Capabilities, Interrupt, TaskBinding, TaskSpec, capability,
+    AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec, capability,
 };
 use uuid::Uuid;
 
@@ -236,6 +236,37 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
         layout: task.layout.as_ref().map(layout_to_pb),
         stay_docked: task.stay_docked,
         starts_on_link: task.starts_on_link,
+        load: load_aboard_to_pb(&task.load),
+    }
+}
+
+/// The wire form of what a task starts with aboard; `None` for
+/// [`LoadAboard::Unknown`], which the field's absence says.
+fn load_aboard_to_pb(load: &LoadAboard) -> Option<pb::LoadAboard> {
+    let (state, payloads) = match load {
+        LoadAboard::Unknown => return None,
+        LoadAboard::Empty => (pb::LoadState::Empty, Vec::new()),
+        LoadAboard::Laden(payloads) => (pb::LoadState::Laden, payloads.clone()),
+    };
+    Some(pb::LoadAboard {
+        state: state.into(),
+        payloads,
+    })
+}
+
+/// A robot's reading of what a dispatch says it starts with aboard. Absent, a
+/// state this build does not know, and names on a state other than laden all
+/// read as [`LoadAboard::Unknown`] or drop the names: a damaged field must never
+/// read as an empty robot.
+#[must_use]
+pub fn load_aboard_from_pb(load: Option<&pb::LoadAboard>) -> LoadAboard {
+    let Some(load) = load else {
+        return LoadAboard::Unknown;
+    };
+    match pb::LoadState::try_from(load.state) {
+        Ok(pb::LoadState::Empty) if load.payloads.is_empty() => LoadAboard::Empty,
+        Ok(pb::LoadState::Laden) => LoadAboard::Laden(load.payloads.clone()),
+        _ => LoadAboard::Unknown,
     }
 }
 
@@ -2728,6 +2759,38 @@ mod tracer {
         assert!(!to_pb_dispatch(&task).starts_on_link);
         task.starts_on_link = true;
         assert!(to_pb_dispatch(&task).starts_on_link);
+    }
+
+    /// The load a task starts with goes out and reads back as it was; unknown
+    /// sends no field. A field the robot cannot read is unknown, never empty.
+    #[test]
+    fn the_load_aboard_rides_the_dispatch() {
+        let mut task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        assert_eq!(to_pb_dispatch(&task).load, None);
+        for load in [
+            LoadAboard::Unknown,
+            LoadAboard::Empty,
+            LoadAboard::Laden(vec![]),
+            LoadAboard::Laden(vec!["tote".into(), "tray".into()]),
+        ] {
+            task.load = load.clone();
+            assert_eq!(
+                load_aboard_from_pb(to_pb_dispatch(&task).load.as_ref()),
+                load
+            );
+        }
+        for damaged in [
+            pb::LoadAboard {
+                state: 7,
+                payloads: vec![],
+            },
+            pb::LoadAboard {
+                state: pb::LoadState::Empty.into(),
+                payloads: vec!["tote".into()],
+            },
+        ] {
+            assert_eq!(load_aboard_from_pb(Some(&damaged)), LoadAboard::Unknown);
+        }
     }
 
     /// The dispatch carries the full mission fidelity a flat VDA5050 Order drops

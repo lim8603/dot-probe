@@ -80,6 +80,12 @@ pub struct FleetPersistSnapshot {
     /// Robots the robot payload ledger last left carrying a payload. Filled in
     /// like [`withdrawals`](Self::withdrawals). See ADR-035 Amendment 2.
     pub laden: Vec<Uuid>,
+    /// Robots whose last robot payload row is a person saying nothing is
+    /// aboard: known empty on evidence. A drop the equipment confirmed leaves no
+    /// such row, so after a restart those robots are not known empty until
+    /// their next one. Filled in like [`withdrawals`](Self::withdrawals). See
+    /// ADR-099.
+    pub confirmed_empty: Vec<Uuid>,
 }
 
 /// One unfinished `ledger.orders` row as a restart reads it back.

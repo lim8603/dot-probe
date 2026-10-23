@@ -343,6 +343,23 @@ impl Ledger {
         .await
     }
 
+    /// The robots whose last robot payload row is a person saying nothing is
+    /// aboard. See ADR-099.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn confirmed_empty_robots(&self) -> Result<Vec<Uuid>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT robot_id FROM (SELECT DISTINCT ON (robot_id) robot_id, aboard, actor_sub \
+                                     FROM ledger.robot_payload \
+                                    ORDER BY robot_id, id DESC) latest \
+              WHERE NOT aboard AND actor_sub IS NOT NULL ORDER BY robot_id",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
     /// The tasks of orders that finished within `within`, newest first, at most
     /// `limit`: work a robot may still be on after a restart, to be told to
     /// stop rather than taken for a stranger.

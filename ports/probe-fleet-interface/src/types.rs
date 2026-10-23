@@ -436,6 +436,39 @@ pub struct TaskSpec {
     /// `false` = the robot starts from the route's first node.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub starts_on_link: bool,
+    /// What the fleet knows to be aboard the robot as the task starts. The robot
+    /// drives by it where its own load sensor says nothing. See ADR-099.
+    #[serde(default, skip_serializing_if = "LoadAboard::is_unknown")]
+    pub load: LoadAboard,
+}
+
+/// What a robot carries as a task starts, as far as the fleet knows. See
+/// ADR-099.
+///
+/// The fleet says `Empty` only on evidence that the robot was emptied: a drop
+/// the equipment's handshake confirmed, or a person who said so. Its memory of
+/// the robot's last order alone stays `Unknown`, which the robot drives as the
+/// strictest load it may carry: wrongly widened limits would carry a load at an
+/// empty robot's speed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", content = "payloads", rename_all = "snake_case")]
+pub enum LoadAboard {
+    /// Not known, or a fleet that does not say.
+    #[default]
+    Unknown,
+    /// Nothing aboard.
+    Empty,
+    /// A load aboard, named by its payload types; empty when the fleet knows
+    /// something is aboard but not what.
+    Laden(Vec<String>),
+}
+
+impl LoadAboard {
+    /// Whether this says nothing.
+    #[must_use]
+    pub fn is_unknown(&self) -> bool {
+        matches!(self, Self::Unknown)
+    }
 }
 
 impl TaskSpec {
@@ -457,6 +490,7 @@ impl TaskSpec {
             layout: None,
             stay_docked: false,
             starts_on_link: false,
+            load: LoadAboard::Unknown,
         }
     }
 
