@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-23 (#344) |
-| 참조 세션 로그 | session_2026-10-23_005.md (#344) · session_2026-10-23_003.md (#342) · session_2026-10-23_001.md (#340) |
+| 마지막 갱신일 | 2026-10-23 (#346) |
+| 참조 세션 로그 | session_2026-10-23_007.md (#346) · session_2026-10-23_005.md (#344) · session_2026-10-23_003.md (#342) |
 
 ---
 
@@ -25,12 +25,12 @@
 | TASK-231 | 링크 중간에 선 로봇은 돌지 않고 그 링크로 나간다 | **Done (#332)** — 관제 S1 · S2 · Pulse 계약 · 로봇 · 실제 스택(앞으로 · 합류 · B134) | — (후진 · 곡선 · 갈 길 없음 실제 장면 = 시드에 그 링크가 생길 때 · 「역행 허용」 칸 = TASK-134 양보와 함께) |
 | TASK-226 | 곡선 링크 (ADR-096) | **Done (#328)** — S4 드릴(곡선 대 직각 r2 −17 % · r3 −21 % · TASK-226.md §8) | — (곡선 최소 반경을 「그 링크를 달릴 모델」로 = ADR-096 D7 알려진 한계) |
 | **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#317) — 사전조사 확인 · 계획 승인(`tasks/TASK-220_plan.md`) | **S0** 반입 · 데이터 층 · 사양 스키마 · ADR(생성기 = 저장소 Rust) · 볼트 R003 회신 대기(조사 중) · Master 현장 질문 하나씩 · B88 은 생성기 착수 때 함께 |
-| **TASK-230** | 운반물에 따른 주행 프로파일 (ADR-099) | In Progress (#344) — S0 · S1a – S1e · S2 · S2c Done · Pulse 조각 13 · 14 + 16 · 17 · 회전 고침 merge · S4 실제 스택 드릴 = 세 주문 완료 · 이름 붙은 짐 한계 미적용 | Pulse 조각 18 리뷰 · merge → 드릴 재실행(`drive_limits_drill.py`) → 시간 비교표 |
-| **TASK-232** | 배차 응답 대기가 틱과 비상정지를 붙잡지 않는다 | Planned (#344) — 리뷰 002 R1 · 설계 = `tasks/TASK-232.md` | S1 관제 안 → S2 포트 계약(Master 확인) → S3 |
+| TASK-230 | 운반물에 따른 주행 프로파일 (ADR-099) | **Done (#346)** — S0 – S4 · 조각 18 `b7de38c4` · ADR-099 Am.4 · 실제 스택 드릴 PASS(58 · 63 · 70 s) | — (알람 번역 = B20) |
+| TASK-232 | 배차 응답 대기가 틱과 비상정지를 붙잡지 않는다 | **Done (#346)** — S1 `68bd0f1b` · S2 `699fabc1`(포트 `send_dispatch` · ADR-015 §11 Am.) · S3 `8642e0ab` | — (VDA5050 어댑터가 오면 `send_dispatch` 구현) |
 | TASK-228 · 229 | 구역 속성 · 포트 점유 · 모델별 접근 | Planned (#317) | 228 · 229 S3 · S4 = 50 대 시드 뒤 |
 | TASK-222 | PIO 단계 타임아웃 알람 · 주행 실패 알람 (ADR-085 §#310 · §#328) | In Progress — S8 · **S9 Done #330**(주행 정지 감시 `6eda0348` · 실제 스택 확인) | S5 번역 · S7 · S6 드릴(Pulse 와) |
 | **TASK-224** | 충전 뒤 거취 옵션 · 충전기 점유 · 제자리 충전 (ADR-095) | In Progress (#317) — S1 – S4 · S6 · S7 Done | S5 드릴(Pulse 와) · 알려진 한계 = TASK-224 §4 |
-| **TASK-225** | 행위 점검: 기동과 충전 뒤 진출 전 (ADR-090 D9) | In Progress (#327) — S0 · S1 · **S2 Done**(콘솔 `7fccf764`) | S3 = 구동기 포트 뒤(Pulse) · S4 드릴 |
+| **TASK-225** | 행위 점검: 기동과 충전 뒤 진출 전 (ADR-090 D9) | In Progress (#327) — S0 · S1 · **S2 Done**(콘솔 `7fccf764`) | **S3a 스티어 = Pulse 진행 중(#346 지시)** · S3b 엔코더 = B139 · S4 드릴 |
 | TASK-209 | 알람 해제 조건 정비 (ADR-079 Am.10) | In Progress (#293) — S1 – S5 Done | S6(해제 증거 칸 · 만료 · 분류 칸 — Pulse 와 함께) = 순서의 빈자리 |
 | TASK-210 | 주행 시뮬레이션 서버 | In Progress (#298) — S0 · S1 Done(WSL 1 – 300 대 · 두 대 주행 주기 초과 0 · 리뷰 고침 `ba990d5d`) | S2 기동 · S3 규모 — 50 대 주행은 TASK-220 S1 |
 | TASK-203 · 202 · 201 | 인계 · 레이아웃 꾸러미 · 로봇 ↔ 운반물 | 203 · 202 In Progress · **201 In Progress — S1 Done #334**(`94d9c7af` · 0107) | ③ 203 측위 사유 · 시계 문턱 · 202 S4 · **201 S2 Done #338**(TASK-230 S2 와 같은 계약 · 카탈로그 = TASK-201 칸 함께) · S3 관제 판정 |
@@ -44,8 +44,8 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#344)」 → ⓪ `ListAgents` 로 Pulse 세션에 상태 한 줄 · ① Pulse 조각 18 merge 요청 리뷰 · merge · 로봇 게이트 → ② S4 드릴 재실행 → ③ TASK-232 S1
-- 게이트 = 관제는 `--all-features` + `TEST_FLEET_DATABASE_URL`(#344 에 기능 없이 돌려 `serve` 시험 깨짐을 놓침) · WSL 전체는 이번 세션 안 돌림 · e2e 전체 미실행(관련 스펙만)
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#346)」 → ⓪ `ListAgents` 로 Pulse 세션에 상태 한 줄 · ① Pulse 리눅스 빨강(`drive_drill` 진행 저크 1.66 배 · #346 WSL) 고침 → TASK-225 S3a merge 요청 리뷰 · merge · 게이트(리눅스 한 바퀴 포함) → ② 리뷰 REQ-096 보고서가 오면 처리 → ③ 볼트 R003 회신 → TASK-220 S0
+- 게이트 = 관제는 `--all-features` + `TEST_FLEET_DATABASE_URL` · e2e 전체 미실행(관련 스펙만 · #342 이후)
 
 ## 이월 항목 (개인)
 
@@ -54,7 +54,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-23_007.md](session_logs/session_2026-10-23_007.md) (#346) — 리뷰 003(콘솔 성능 · 반증 둘) 고침 · 조각 18 결정 · merge · ADR-099 Am.4 · S4 드릴 재실행 PASS → TASK-230 Done · TASK-225 S3 분할(B139) · TASK-232 S1 · S2(포트 `send_dispatch` · ADR-015 §11 Am.) · S3 → Done · REQ-096 · 마감
 - [session_2026-10-23_005.md](session_logs/session_2026-10-23_005.md) (#344) — Pulse 조각 13 · 14 + 16 · 17 · 회전 고침 merge · `without_settings` · ADR-099 Am.3 · 리뷰 001 · 002 처리 · TASK-232 · S4 실제 스택 드릴 둘(회전 결함 발견 → 고침 · 이름 붙은 짐 미적용 → 조각 18) · `target/` 지움 · 마감
 - [session_2026-10-23_003.md](session_logs/session_2026-10-23_003.md) (#342) — Pulse 조각 10 – 12 merge · Pulse 마감 · TASK-230 S1e(태그 화면 · 주행 탭 · 미리보기 · 관제 팝업 구획) · 팝업 키 중복 고침 · S4 merge · REQ-095 · 조각 13 설계 승인 · 푸시 · 마감
-- [session_2026-10-23_001.md](session_logs/session_2026-10-23_001.md) (#340) — S1d 승격 경고 · `LoadAboard` · S2c 계약 · 관제 중계 · Pulse 조각 6 · 7 · 8 merge(조각 8 = 메인 결정 · Master 이의없음) · B138 · 게이트 · 마감
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
