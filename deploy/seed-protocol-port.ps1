@@ -60,6 +60,7 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -CurveDrill
+#   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -DriveLimits
 #
 # Starting the solution hands the fleet its world (the ports and their protocol
 # bodies) and its roster (the robots with their PIO modules). A robot server takes
@@ -77,6 +78,7 @@ param(
     [switch]$Plaintext,                       # the stack runs with -Plaintext (fleet gRPC over http)
     [switch]$Redraw,                          # promote this seed's layout over a live dev-robot-cells
     [switch]$CurveDrill,                      # add the four corners the curve drill times (below)
+    [switch]$DriveLimits,                     # drive facts and the payloads the drive-limits drill carries (below)
     [ValidateSet("RF", "IR")] [string]$Medium = "RF"
 )
 
@@ -254,6 +256,39 @@ if ((@($model.capabilities) -notcontains $sensing) -or $noLimits) {
         $body.heading_deviation_deg = 45
     }
     $model = Api PUT "/robot-models/$($model.id)" $body
+}
+# -DriveLimits: what the drive-limits drill carries (ADR-099). The model's tuning and
+# body, so a load's gross mass slows it; a heavy pallet with no number of its own;
+# and a drum whose site tag holds the jerk down and declares a band to cross. The
+# solution declares both below; a live one takes that only with -Redraw.
+$drivePayloads = @()
+if ($DriveLimits) {
+    Info "giving $($model.name) its drive tuning and body"
+    $body = @{}
+    foreach ($field in $model.PSObject.Properties) { $body[$field.Name] = $field.Value }
+    $body.drive_profile = @{ speed_mps = 1.0; accel_mps2 = 0.6; decel_mps2 = 0.6 }
+    $body.body_mass_kg = 300
+    $body.max_payload_kg = 400
+    $body.support_width_mm = 500
+    $body.deck_height_mm = 300
+    $body.body_cog_height_mm = 200
+    $body.stability_margin = 0.8
+    $model = Api PUT "/robot-models/$($model.id)" $body
+    $liquid = Ensure "/payload-tags" "name" "drill-liquid" @{
+        name = "drill-liquid"
+        drive_limits = @{
+            limits = @{ accel_mps2 = 0.3; jerk_mps3 = 0.5 }
+            bands = @(@{ low_mps = 0.35; high_mps = 0.55; min_accel_mps2 = 0.4 })
+        }
+    }
+    $drivePayloads += Ensure "/payloads" "name" "drill-pallet" @{
+        name = "drill-pallet"; weight_kg = 300; length_mm = 1200; width_mm = 800; height_mm = 150
+    }
+    $drivePayloads += Ensure "/payloads" "name" "drill-drum" @{
+        name = "drill-drum"; weight_kg = 150; length_mm = 600; width_mm = 600; height_mm = 900
+        tag_ids = @($liquid.id)
+    }
+    Ok "payloads $(@($drivePayloads | ForEach-Object { $_.name }) -join ', ')"
 }
 $fleetRobots = foreach ($serial in $robotSerials) {
     $robot = Ensure "/robot-instances" "serial_number" $serial @{ model_id = $model.id; serial_number = $serial }
@@ -475,6 +510,23 @@ if ($sol.lifecycle -ne "live") {
     Api PUT "/solutions/$($sol.id)/robot-assignments" @{
         robot_assignments = @(@{ model_id = $model.id; instances = @($fleetRobots | ForEach-Object { $_.id }) })
     } | Out-Null
+    if ($DriveLimits) {
+        # The definition is replaced whole: the rest goes back as read.
+        $s = Api GET "/solutions/$($sol.id)"
+        Api PUT "/solutions/$($sol.id)" @{
+            name = $s.name
+            robot_assignments = $s.robot_assignments
+            policy_json = $s.policy_json
+            sw_package_ids = $s.sw_package_ids
+            work_instruction_ids = @($s.work_instruction_ids)
+            job_template_ids = @($s.job_template_ids)
+            payload_ids = @($drivePayloads | ForEach-Object { $_.id })
+            organization_id = $s.organization_id
+            sim_order_sw_instance_id = $s.sim_order_sw_instance_id
+            sim_robot_sw_instance_id = $s.sim_robot_sw_instance_id
+        } | Out-Null
+        Info "$solName declares $(@($drivePayloads).Count) payloads"
+    }
     # The live solution this one displaces lets go of the fleet first: it drains its
     # work and the fleet releases it.
     $owner = LiveOwner $sol.id
