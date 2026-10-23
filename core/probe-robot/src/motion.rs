@@ -33,10 +33,9 @@ pub struct VelocityShaper {
     /// The targets the last two calls shaped toward, the older first, envelope
     /// applied: how fast the target itself moves is read from them.
     last_targets: [VelocityCommand; 2],
-    /// The lateral jerk (m/s³) a robot sliding with one heading holds its load to,
-    /// infinite where only the lateral acceleration holds its way; see
-    /// [`Self::set_slide_jerk`]. `None` shapes the velocity's parts each on its own.
-    slide_jerk: Option<f64>,
+    /// How a robot sliding with one heading holds its way of travel; see
+    /// [`Self::set_slide_hold`]. `None` shapes the velocity's parts each on its own.
+    slide_hold: Option<SlideHold>,
     /// How fast the way of the shaped velocity turns, rad/s, while it is shaped by
     /// its size and way.
     way_rate: f64,
@@ -45,6 +44,18 @@ pub struct VelocityShaper {
 /// The speed, m/s, below which a velocity shaped by its size and way has no way to
 /// turn from: it takes the target's at once.
 const SLIDE_MIN_MPS: f64 = 0.005;
+
+/// What a robot sliding with one heading holds its load to across its way; see
+/// [`VelocityShaper::set_slide_hold`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlideHold {
+    /// How fast the push across the way may change, m/s³; infinite where only
+    /// the lateral acceleration holds the way.
+    pub lateral_jerk: f64,
+    /// How hard the load may be pushed across the way, m/s²; infinite where only
+    /// the lateral jerk holds it.
+    pub lateral_accel: f64,
+}
 
 impl VelocityShaper {
     #[must_use]
@@ -59,30 +70,32 @@ impl VelocityShaper {
             accel_lateral: 0.0,
             accel_angular: 0.0,
             last_targets: [VelocityCommand::ZERO; 2],
-            slide_jerk: None,
+            slide_hold: None,
             way_rate: 0.0,
         }
     }
 
-    /// Sets the lateral jerk, m/s³, a robot that slides along its way with one
-    /// heading holds its load to, infinite where only the envelope's lateral
-    /// acceleration holds it, or `None`.
+    /// Sets what a robot that slides along its way with one heading holds its
+    /// load to across its way, or `None`.
     ///
     /// The load is pushed across the way by `s·ω`, `s` the speed and `ω` how fast
     /// the way turns, as a turning robot's is by its turn. Shaping the velocity's
     /// parts each on its own, the smallest correction steps that push, and turns
-    /// the way as fast as either part may change, past what the envelope's lateral
-    /// acceleration allows. With a lateral jerk set, the shaper shapes the
+    /// the way as fast as either part may change. Held, the shaper shapes the
     /// velocity's size as it does the speed along, and turns its way at the rate
     /// the target's way, one call on, asks: that rate no faster than the sliding
     /// rate and the lateral acceleration allow at `s`, and changing at no more than
     /// `j / 2s`, as a turning robot's turn changes by its angular acceleration.
     /// Where the lateral acceleration narrows faster than that, the rate is cut to
     /// it at once: the load's tipping and sliding come before its jerk. The path
-    /// follower sends the way one call on for that. A value that is no positive
-    /// number reads as `None`.
-    pub fn set_slide_jerk(&mut self, jerk: Option<f64>) {
-        self.slide_jerk = jerk.filter(|j| *j > 0.0);
+    /// follower sends the way one call on for that. A jerk that is no positive
+    /// number reads as `None`; a lateral acceleration that is no number or
+    /// negative, as `0.0`.
+    pub fn set_slide_hold(&mut self, hold: Option<SlideHold>) {
+        self.slide_hold = hold.filter(|h| h.lateral_jerk > 0.0).map(|h| SlideHold {
+            lateral_accel: sanitize_accel_cap(h.lateral_accel),
+            ..h
+        });
     }
 
     /// Current drive method.
@@ -348,10 +361,10 @@ impl VelocityShaper {
 
         let linear_jerk = self.slowing_jerk(envelope);
         let rates = (effective_linear_accel, effective_linear_decel, linear_jerk);
-        if let Some(lateral_jerk) = self.slide_jerk {
+        if let Some(hold) = self.slide_hold {
             let older = (older.linear, older.lateral);
             let target = (target_eff.linear, target_eff.lateral);
-            let across = (sanitize_accel_cap(envelope.max_lateral_accel), lateral_jerk);
+            let across = (hold.lateral_accel, hold.lateral_jerk);
             self.slide((target, older), rates, across, dt);
         } else {
             self.shape_parts(&target_eff, (rate_linear, rate_lateral), rates, dt);
@@ -482,7 +495,7 @@ impl VelocityShaper {
     /// `older` the target two calls back, over `dt` s: the size by `accel`,
     /// `decel` and `jerk` as the speed along, the way turned at the rate the
     /// target's way asks, held by the sliding rate, `lateral` (m/s²) and
-    /// `lateral_jerk` ([`Self::set_slide_jerk`]). A target the other way round is
+    /// `lateral_jerk` ([`Self::set_slide_hold`]). A target the other way round is
     /// not turned toward at speed: the size comes down first.
     fn slide(
         &mut self,

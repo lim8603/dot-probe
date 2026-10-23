@@ -14,7 +14,7 @@
 
 use probe_motion::drive_limits::{
     Axes, Axis, Carried, DriveLimits, DriveLimitsError, Limit, LoadLimits, RobotModelLimits,
-    VibrationBand, drive_limits,
+    Source, VibrationBand, drive_limits,
 };
 
 use crate::envelope::MotionEnvelope;
@@ -246,6 +246,28 @@ impl PayloadLimits {
     pub fn lateral_jerk(&self) -> f64 {
         self.applied()
             .and_then(|applied| applied.axes.lateral_jerk_mps3.as_ref())
+            .map_or(f64::INFINITY, |limit| limit.value)
+    }
+
+    /// The lateral acceleration applied, m/s², where a load sets it: calculated
+    /// from it, or a number declared for it, tagged on it or paired with the
+    /// robot model. Infinite where the model's own number sets it (its hardware,
+    /// the site's tuning or its gross mass) or none does.
+    ///
+    /// A load's limit is held with room to steer back by; the model's own is the
+    /// number the robot drives its curves at, and is driven at as it was before
+    /// it carried anything. The kernel names the model where a load's number ties
+    /// with it.
+    #[must_use]
+    pub fn load_lateral_accel(&self) -> f64 {
+        self.applied()
+            .and_then(|applied| applied.axes.lateral_accel_mps2.as_ref())
+            .filter(|limit| {
+                !matches!(
+                    limit.source,
+                    Source::Hardware | Source::SiteTuning | Source::GrossMass
+                )
+            })
             .map_or(f64::INFINITY, |limit| limit.value)
     }
 

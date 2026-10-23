@@ -9,7 +9,7 @@ use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
 use crate::field_set::{FieldSetConfig, FieldSetSelector, WorkStage, cap_ground_speed};
 use crate::kinematics;
-use crate::motion::VelocityShaper;
+use crate::motion::{SlideHold, VelocityShaper};
 use crate::motor::{MotorController, SteeringReadiness};
 use crate::odometry::OdometryEngine;
 use crate::path_follower::{LegDeviation, LegTuning, PathFault, PathFollower};
@@ -1084,8 +1084,9 @@ impl RobotRuntime {
     /// Tells the path follower what the shaper allows this tick under `envelope`,
     /// `dt` s long, and how fast the robot moves as it begins. A slower leg ahead
     /// is slowed into as fast as the shaper lets the robot slow this tick, the
-    /// pack's regen limit among it, a tick late. The shaper is told again whether
-    /// a sliding robot's way is held, on the leg the follower drives now.
+    /// pack's regen limit among it, a tick late. Both are told what a load holds
+    /// the robot to across its way, the shaper again on the leg the follower
+    /// drives now.
     fn brief_follower(&mut self, envelope: MotionEnvelope, dt: f64) {
         let follower = &mut self.path_follower;
         follower.set_slow_down_jerk(self.shaper.slowing_jerk(envelope));
@@ -1097,10 +1098,13 @@ impl RobotRuntime {
         follower.set_turn_speed(self.shaper.turning_speed(envelope));
         follower.set_slide_rate(self.shaper.sliding_rate(envelope));
         let speed = self.current_velocity.ground_speed();
-        let hold = self.slide_hold(envelope);
-        self.shaper.set_slide_jerk(hold);
+        let hold = self.slide_hold();
+        self.shaper.set_slide_hold(hold);
         let follower = &mut self.path_follower;
-        follower.set_slide_turn(hold.map(|jerk| crate::payload_limits::turn_cap(jerk, speed)));
+        follower.set_lateral_hold(self.payload.load_lateral_accel());
+        follower.set_slide_turn(
+            hold.map(|hold| crate::payload_limits::turn_cap(hold.lateral_jerk, speed)),
+        );
         follower.set_speed_now(speed);
         follower.set_velocity_now(self.current_velocity.linear, self.current_velocity.lateral);
     }
@@ -1162,25 +1166,28 @@ impl RobotRuntime {
         if self.stands() {
             self.payload.stand();
         }
-        let envelope = envelope.min(self.payload.envelope(self.current_velocity.ground_speed()));
-        self.shaper.set_slide_jerk(self.slide_hold(envelope));
-        envelope
+        self.shaper.set_slide_hold(self.slide_hold());
+        envelope.min(self.payload.envelope(self.current_velocity.ground_speed()))
     }
 
-    /// The lateral jerk, m/s³, a robot that slides along its leg with one heading
-    /// holds its way of travel by under `envelope`: the payload's, infinite where
-    /// only the envelope's lateral acceleration holds the way. `None` on a leg it
-    /// turns round, or where neither is set: its velocity's parts are then shaped
-    /// each on its own, which turns the way as fast as either part may change.
+    /// What a robot that slides along its leg with one heading holds its way of
+    /// travel by: the payload's lateral jerk, and the lateral acceleration where a
+    /// load sets it ([`PayloadLimits::load_lateral_accel`]), each infinite without
+    /// one. `None` on a leg it turns round, or where neither is set: its velocity's
+    /// parts are then shaped each on its own, which turns the way as fast as either
+    /// part may change, as the robot drove before it carried anything.
     ///
     /// The shaper and the path follower both take it from here, in the same tick:
     /// a follower that sent the way at a rate to a shaper ramping the parts, or
     /// the other way round, would turn the way as neither plans.
-    fn slide_hold(&self, envelope: MotionEnvelope) -> Option<f64> {
-        let jerk = self.payload.lateral_jerk();
-        let lateral = envelope.max_lateral_accel;
-        let held = jerk.is_finite() || lateral.is_nan() || lateral < f64::INFINITY;
-        (self.path_follower.slides() && held).then_some(jerk)
+    fn slide_hold(&self) -> Option<SlideHold> {
+        let lateral_jerk = self.payload.lateral_jerk();
+        let lateral_accel = self.payload.load_lateral_accel();
+        let held = lateral_jerk.is_finite() || lateral_accel.is_nan() || lateral_accel.is_finite();
+        (self.path_follower.slides() && held).then_some(SlideHold {
+            lateral_jerk,
+            lateral_accel,
+        })
     }
 
     /// Shapes the velocity toward `target` led through the payloads' vibration bands,
@@ -4415,7 +4422,7 @@ mod tests {
     }
 
     /// How a robot drove [`carried_round_a_bend`].
-    #[derive(Debug)]
+    #[derive(Debug, PartialEq)]
     struct BendRun {
         /// The largest change of the acceleration across its way, m/s³.
         jerk: f64,
@@ -4585,38 +4592,67 @@ mod tests {
         }
     }
 
-    /// A robot sliding with one heading pushes its load across its way by `s·ω`
-    /// steering back onto its line as well as round a bend: a payload whose lateral
-    /// acceleration is held below what the drive could turn the way by keeps to it
-    /// throughout, with a lateral jerk or without one, and the robot still keeps
-    /// to its path.
+    /// A robot pushes its load across its way by `v·ω`, steering back onto its line
+    /// as well as round a bend, whether it turns round the bend or slides along it
+    /// with one heading: a payload whose lateral acceleration is held below the
+    /// model's own keeps to it throughout, with a lateral jerk or without one, and
+    /// the robot keeps within its path's join offset.
+    ///
+    /// A turning robot that drives bends this slow without a lateral jerk strays
+    /// past the join offset on its way out of them, by as much as it does carrying
+    /// nothing with a model that drives its bends at the same speed: that case is
+    /// held to its lateral acceleration only.
     #[test]
-    fn a_payloads_lateral_acceleration_holds_a_sliding_robots_way_steering_back_too() {
+    fn a_loads_lateral_acceleration_holds_the_robot_steering_back_too() {
         let limit = 0.2;
-        let free = carried_round_a_bend(1.0, (None, None), 0.15, 20, true).across;
-        assert!(
-            free > 2.0 * limit,
-            "the drive alone turns its way at {free}"
-        );
-        for (jerk, period_ms) in [(None, 20), (None, 5), (None, 40), (Some(0.3), 20)] {
-            for (radius, start_y) in [
-                (1.0, None),
-                (0.5, None),
-                (2.0, Some(0.15)),
-                (1.0, Some(-0.1)),
-            ] {
-                let case = format!("jerk {jerk:?}, P {period_ms}, r {radius}, from {start_y:?}");
-                let held = (jerk, Some(limit));
-                let run =
-                    carried_round_a_bend(radius, held, start_y.unwrap_or(0.0), period_ms, true);
-                assert_eq!(run.end, PathEnd::Done, "{case}");
-                assert!(
-                    run.across <= limit * 1.02,
-                    "{case}: across at {}",
-                    run.across
-                );
-                if start_y.is_none() {
-                    assert!(run.off < 0.015, "{case}: off the path by {}", run.off);
+        let offset = crate::path_follower::LegTuning::default().join_offset_m;
+        for slides in [false, true] {
+            let free = carried_round_a_bend(1.0, (None, None), 0.15, 20, slides).across;
+            assert!(free > 2.0 * limit, "slides {slides}: free at {free}");
+            for (jerk, period_ms) in [(None, 20), (None, 5), (None, 40), (Some(0.3), 20)] {
+                for (radius, start_y) in [
+                    (1.0, None),
+                    (0.5, None),
+                    (2.0, None),
+                    (2.0, Some(0.15)),
+                    (1.0, Some(-0.1)),
+                ] {
+                    let case = format!(
+                        "slides {slides}, jerk {jerk:?}, P {period_ms}, r {radius}, from {start_y:?}"
+                    );
+                    let held = (jerk, Some(limit));
+                    let y = start_y.unwrap_or(0.0);
+                    let run = carried_round_a_bend(radius, held, y, period_ms, slides);
+                    assert_eq!(run.end, PathEnd::Done, "{case}");
+                    assert!(run.across <= limit, "{case}: across at {}", run.across);
+                    if start_y.is_none() && (slides || jerk.is_some()) {
+                        assert!(run.off <= offset, "{case}: off the path by {}", run.off);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where the model's own lateral acceleration sets a bend's, a payload whose
+    /// number is no lower changes nothing: the robot drives its bends, steering
+    /// back included, as it does carrying nothing, turning round them or sliding.
+    #[test]
+    fn a_models_own_lateral_acceleration_drives_a_carrying_robot_as_an_empty_one() {
+        for slides in [false, true] {
+            for (radius, start_y) in [(1.0, 0.0), (0.5, 0.0), (2.0, 0.15)] {
+                let empty = carried_round_a_bend(radius, (None, None), start_y, 20, slides);
+                for model_or_above in [0.5, 0.6] {
+                    let carried = carried_round_a_bend(
+                        radius,
+                        (None, Some(model_or_above)),
+                        start_y,
+                        20,
+                        slides,
+                    );
+                    assert_eq!(
+                        carried, empty,
+                        "slides {slides}, r {radius}, from {start_y}, held {model_or_above}"
+                    );
                 }
             }
         }
