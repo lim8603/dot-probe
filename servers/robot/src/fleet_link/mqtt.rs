@@ -732,21 +732,25 @@ impl Seat {
                 link.docked(run),
             )
         };
-        if step.direction.is_some() {
-            // A pick or drop under way may move the payload, finished or not: the
-            // fleet's word on the load no longer holds until its next task.
-            lock(&self.feed.drive).set_aboard(LoadAboard::Unknown);
-            self.drive_by().await;
-        }
-        let ended = self
-            .handshake(
-                port,
-                pio.as_mut(),
-                (step, dock),
-                (charge_stop, docked),
-                stays,
-            )
-            .await;
+        // A pick or drop moves the payload once its transfer begins, not as the
+        // robot drives into the dock: from then, finished or not, the fleet's word
+        // on the load no longer holds until its next task. One that ends before,
+        // failed or cancelled, moved nothing, and the word stands.
+        let (tell, told) = tokio::sync::oneshot::channel();
+        let once_moved = async {
+            if step.direction.is_some() && told.await.is_ok() {
+                lock(&self.feed.drive).set_aboard(LoadAboard::Unknown);
+                self.drive_by().await;
+            }
+        };
+        let handshake = self.handshake(
+            port,
+            pio.as_mut(),
+            (step, dock),
+            (charge_stop, docked, tell),
+            stays,
+        );
+        let (ended, ()) = tokio::join!(handshake, once_moved);
         self.link().end_handshake(run);
         if let Some(book) = &self.feed.counters {
             count_transfer(book, step, &ended);
@@ -784,9 +788,10 @@ impl Seat {
         port: &PortTools,
         pio: Option<&mut PioHandle>,
         (step, dock): (&EquipmentStep, &Dock),
-        (charge_stop, docked): (
+        (charge_stop, docked, payload_moves): (
             Option<Arc<std::sync::atomic::AtomicBool>>,
             Option<Arc<std::sync::atomic::AtomicBool>>,
+            tokio::sync::oneshot::Sender<()>,
         ),
         stays: bool,
     ) -> Result<(), Ending> {
@@ -810,6 +815,7 @@ impl Seat {
             checks_contactor: self.checks_contactor(port, step),
             after_charge: Some(&port.after_charge),
             docked,
+            payload_moves: Some(payload_moves),
         };
         match port_work::run(robot, step, dock, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.

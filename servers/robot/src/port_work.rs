@@ -1730,6 +1730,10 @@ pub struct Robot<'a> {
     /// Set once the robot stands docked on the contact node, for the fleet to read
     /// how far along its route it has got.
     pub docked: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Told once, as the payload may first move: the transfer device is told to
+    /// run, or a load sensor sees the payload leave where it stood. Driving into
+    /// the dock moves no payload; dropped untold, the handshake ended first.
+    pub payload_moves: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 /// How a handshake ended.
@@ -1769,6 +1773,7 @@ impl<'a> Robot<'a> {
             checks_contactor: false,
             after_charge: None,
             docked: None,
+            payload_moves: None,
         }
     }
 }
@@ -1999,6 +2004,17 @@ fn show_check(shown: Option<&watch::Sender<Option<SelfCheck>>>, work: &PortWork,
     }
 }
 
+/// Tells `moves`, once, that the payload may move, as `commands` first tell the
+/// transfer device to run or see the payload moving. See [`Robot::payload_moves`].
+fn tell_payload_moves(moves: &mut Option<tokio::sync::oneshot::Sender<()>>, commands: &Commands) {
+    let starts = matches!(commands.transfer, Some(AttachmentCommand::Action(_)));
+    if (starts || commands.transferring)
+        && let Some(moves) = moves.take()
+    {
+        let _ = moves.send(());
+    }
+}
+
 /// Asks `charge`, if the robot has one, for what `command` says.
 fn apply_charger(charge: Option<&ChargeContactor>, command: ChargerCommand) {
     if let Some(charge) = charge {
@@ -2079,6 +2095,7 @@ pub async fn run(
             }
         }
         report_alarms(&robot.control, &commands, work.run_kind());
+        tell_payload_moves(&mut robot.payload_moves, &commands);
         send_ahead_of_path(&robot, &commands, &mut held).await;
         // Before the drive in starts: the marker must be on disk before the robot is.
         if work.on_dock() != on_dock {

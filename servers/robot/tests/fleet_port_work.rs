@@ -809,6 +809,93 @@ fn a_drop_naming_the_payload_picked_drives_by_its_limits() {
     assert_eq!(linked.done(drop).load, Some(false));
 }
 
+/// Runs a pick that names `tote` aboard on a robot whose equipment behaves as
+/// `scenario` says, until the handshake fails, and returns the phase it failed
+/// in and the source of the speed limit the robot drives by once idle again.
+fn named_pick_failing(
+    scenario: &str,
+) -> (TransferPhase, Option<probe_fleet_interface::LimitSource>) {
+    let [transfer, _, _] = seeded_bodies();
+    let drive: probe_fleet_interface::DriveSettings = serde_json::from_value(serde_json::json!({
+        "tuned": {},
+        "loads": [
+            { "payload": "glass", "weight_kg": 0.0, "pinned": { "limits": { "speed_mps": 0.3 } } },
+            { "payload": "tote", "weight_kg": 0.0, "pinned": { "limits": { "speed_mps": 1.0 } } }
+        ]
+    }))
+    .unwrap();
+    let settings = probe_fleet_interface::RobotSettings {
+        deviation: None,
+        drive: Some(Box::new(drive)),
+    };
+    // Named apart by scenario: a model file each, the tests running side by side.
+    let mut linked = Linked::start_full(
+        &format!("named-failing-{}", scenario.replace(':', "-")),
+        &model(400, scenario),
+        false,
+        layout(),
+        Some(settings),
+    );
+    let mut pick = TaskSpec::new(Uuid::new_v4(), "pick")
+        .with_equipment(step(transfer, TransferDirection::Receive))
+        .with_route(Vec::new(), linked.layout.clone());
+    pick.load = LoadAboard::Laden(vec!["tote".into()]);
+    let pick = linked.work_on(&pick);
+    let deadline = Instant::now() + Duration::from_mins(1);
+    let failure = loop {
+        assert!(Instant::now() <= deadline, "the failure was not reported");
+        if let Ok(RobotTaskEvent::TaskFailed {
+            task_id, handshake, ..
+        }) = linked.events.recv_timeout(Duration::from_millis(200))
+            && task_id == pick
+        {
+            break handshake.expect("the handshake's failure rides with the ending");
+        }
+    };
+    linked.await_state("idle again", |s| s.executing_task.is_none());
+    // A frame sent after that one, not one queued from before the pick began.
+    let idle = linked.await_state("a frame on", |s| s.executing_task.is_none());
+    let source = idle
+        .drive_limits
+        .as_ref()
+        .and_then(|d| d.axes.speed_mps.as_ref())
+        .map(|limit| limit.source.clone());
+    (failure.phase, source)
+}
+
+/// A handshake that fails before its transfer begins moved no payload: the
+/// robot goes on driving by the load its task named.
+#[test]
+fn a_handshake_failing_before_the_payload_moves_keeps_the_load_named() {
+    use probe_fleet_interface::LimitSource;
+
+    let (phase, source) = named_pick_failing("error:4");
+    assert_eq!(phase, TransferPhase::Before);
+    assert_eq!(
+        source,
+        Some(LimitSource::Pinned {
+            payload: "tote".into()
+        })
+    );
+}
+
+/// A handshake that fails once its transfer has moved the payload, wherever it
+/// left it: the load its task named no longer holds, and the robot drives by
+/// what it may be carrying, its sensor first.
+#[test]
+fn a_handshake_failing_once_the_payload_moved_drops_the_load_named() {
+    use probe_fleet_interface::LimitSource;
+
+    let (phase, source) = named_pick_failing("error:7");
+    assert_ne!(phase, TransferPhase::Before);
+    assert_ne!(
+        source,
+        Some(LimitSource::Pinned {
+            payload: "tote".into()
+        })
+    );
+}
+
 /// A route that ends in a dock is reported node by node into it: the entry node
 /// once the path there is driven, and the contact node once the handshake's
 /// docking has driven in.
