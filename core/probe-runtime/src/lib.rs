@@ -64,7 +64,7 @@ pub use attachment_runtime::{
 pub use config::{
     AfterChargeCheck, AlgoChoice, AlgorithmsSection, AttachmentSection, BehaviorCheckSection,
     ConfigError, DeviceSection, ModelConfig, RobotSection, SimulationLevel, SimulationSection,
-    StartPose,
+    StartPose, SteerFaultKind, SteerFaultSection,
 };
 pub use contactor_binding::ChargeContactor;
 pub use control_runtime::{ControlRuntime, RuntimeMode};

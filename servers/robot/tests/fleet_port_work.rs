@@ -1288,6 +1288,54 @@ after_charge = [\"steer\"]
     );
 }
 
+/// A simulated double-steer robot whose model fails its rear wheel turns that
+/// wheel the wrong way checking its steering after a charge: the check fails,
+/// and the robot stays on the charger.
+#[test]
+fn a_robot_whose_model_reverses_a_steering_wheel_fails_its_check_on_the_charger() {
+    let model = format!(
+        "{}
+[simulation.steer_fault]
+wheel = 1
+fault = \"reversed\"
+
+[drive]
+kinematics = \"DoubleSteer\"
+
+[behavior_check]
+after_charge = [\"steer\"]
+",
+        charging_model("normal", 0.9, 0.0005)
+    );
+    let mut linked = Linked::start("steer-reversed", &model);
+    let charge = linked.work("charge", charge_step());
+    let ended = linked.done(charge);
+    let check = ended
+        .self_check
+        .as_ref()
+        .expect("a frame carries the check");
+    let [step] = check.steps.as_slice() else {
+        panic!("one step: {:?}", check.steps);
+    };
+    assert_eq!(
+        (step.item, step.state, step.code.as_deref()),
+        (
+            CheckItem::SteerDirection,
+            CheckStepState::Failed,
+            Some("STEER_CHECK_FAILED")
+        )
+    );
+    assert!(ended.x > 0.3, "on the charger: {}", ended.x);
+    std::thread::sleep(Duration::from_secs(2));
+    let later = linked.await_state("a moment later", |_| true);
+    assert!(
+        later.alarms.iter().any(|a| a.code == "STEER_CHECK_FAILED"),
+        "it stands: {:?}",
+        later.alarms
+    );
+    assert!(later.x > 0.3, "still on the charger: {}", later.x);
+}
+
 #[test]
 fn a_charge_the_fleet_cancels_ends_the_usual_way_out_as_cancelled() {
     // Charging slowly enough to cancel well before the battery is full.

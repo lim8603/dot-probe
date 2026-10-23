@@ -100,6 +100,9 @@ pub enum ConfigError {
     /// A `[behavior_check]` value is out of its range.
     #[error("[behavior_check] {0}")]
     BehaviorCheck(&'static str),
+    /// A `[simulation.steer_fault]` names a wheel the drive does not steer.
+    #[error("[simulation.steer_fault] {0}")]
+    SteerFault(&'static str),
 }
 
 /// `[behavior_check]`: what the robot checks of its own behaviour at set times, as a
@@ -795,6 +798,52 @@ pub struct SimulationSection {
     /// it, so a simulated site sets the node it starts on.
     #[serde(default)]
     pub start: Option<StartPose>,
+    /// A steering wheel the simulated drive fails, for drilling the steering
+    /// check after a charge; every wheel steers as asked when absent.
+    #[serde(default)]
+    pub steer_fault: Option<SteerFaultSection>,
+}
+
+/// `[simulation.steer_fault]`: how one steering wheel of a simulated drive fails.
+/// A drive fitted in place of the simulated one is not touched.
+///
+/// ```toml
+/// [simulation.steer_fault]
+/// wheel = 1             # 0 = front, 1 = rear (double steer)
+/// fault = "reversed"    # reversed | encoder_reversed | stuck
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteerFaultSection {
+    pub wheel: usize,
+    pub fault: SteerFaultKind,
+}
+
+/// The ways a `[simulation.steer_fault]` wheel fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SteerFaultKind {
+    /// It turns the other way, its encoder reading where it turned.
+    Reversed,
+    /// It turns the other way and its encoder reads it as turned the way asked:
+    /// only the steering switches tell.
+    EncoderReversed,
+    /// It does not turn.
+    Stuck,
+}
+
+impl SteerFaultSection {
+    /// The wheel and the fault as the drive takes them.
+    #[must_use]
+    pub fn fault(&self) -> (usize, probe_robot::drive::SteerFault) {
+        use probe_robot::drive::SteerFault;
+        let fault = match self.fault {
+            SteerFaultKind::Reversed => SteerFault::Reversed,
+            SteerFaultKind::EncoderReversed => SteerFault::EncoderReversed,
+            SteerFaultKind::Stuck => SteerFault::Stuck,
+        };
+        (self.wheel, fault)
+    }
 }
 
 /// A pose in the layout's frame: metres, and radians counter-clockwise.
@@ -859,6 +908,14 @@ impl ModelConfig {
                     config.max_steer_angle()?,
                 )
                 .map_err(ConfigError::BehaviorCheck)?;
+            }
+        }
+        if let Some(fault) = config.simulation.and_then(|s| s.steer_fault) {
+            let (model, _) = config.kinematics()?;
+            if fault.wheel >= probe_robot::drive::steering_wheels(model) {
+                return Err(ConfigError::SteerFault(
+                    "wheel must be one the drive steers: 0 for a single steer, 0 or 1 for a double",
+                ));
             }
         }
         config.long_press_ms()?;
@@ -1424,6 +1481,56 @@ name = \"r\"
                 "{bad}: {err}"
             );
         }
+    }
+
+    /// A simulated model names a steering wheel its drive fails, and how; a wheel
+    /// the drive does not steer, or a fault it does not know, is refused.
+    #[test]
+    fn a_simulated_steer_fault_names_a_wheel_the_drive_steers() {
+        use probe_robot::drive::SteerFault;
+        let faulty = |drive: &str, fault: &str| {
+            parse(&format!(
+                "[robot]
+name = \"r\"
+[drive]
+{drive}
+[simulation]
+level = \"localization\"
+[simulation.steer_fault]
+{fault}"
+            ))
+        };
+        let double = "kinematics = \"DoubleSteer\"";
+        let config = faulty(double, "wheel = 1\nfault = \"reversed\"").unwrap();
+        let fault = config.simulation.and_then(|s| s.steer_fault).unwrap();
+        assert_eq!(fault.fault(), (1, SteerFault::Reversed));
+        for (kind, expected) in [
+            ("encoder_reversed", SteerFault::EncoderReversed),
+            ("stuck", SteerFault::Stuck),
+        ] {
+            let config = faulty(double, &format!("wheel = 0\nfault = \"{kind}\"")).unwrap();
+            let fault = config.simulation.and_then(|s| s.steer_fault).unwrap();
+            assert_eq!(fault.fault(), (0, expected));
+        }
+
+        for (drive, fault) in [
+            (double, "wheel = 2\nfault = \"reversed\""),
+            (
+                "kinematics = \"SingleSteer\"\nmax_steer_deg = 90",
+                "wheel = 1\nfault = \"reversed\"",
+            ),
+            (
+                "kinematics = \"Differential\"",
+                "wheel = 0\nfault = \"reversed\"",
+            ),
+        ] {
+            let err = faulty(drive, fault).unwrap_err();
+            assert!(matches!(err, ConfigError::SteerFault(_)), "{drive}: {err}");
+        }
+        assert!(matches!(
+            faulty(double, "wheel = 0\nfault = \"loose\""),
+            Err(ConfigError::Parse(_))
+        ));
     }
 
     /// A steering model checks its steering as `[behavior_check.steer]` says, each

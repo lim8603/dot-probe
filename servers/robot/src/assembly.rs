@@ -241,6 +241,12 @@ pub fn spawn_robot(
                 .behavior_check
                 .as_ref()
                 .and_then(probe_runtime::BehaviorCheckSection::steer_check),
+        )
+        .with_steer_fault(
+            config
+                .simulation
+                .and_then(|s| s.steer_fault)
+                .map(|f| f.fault()),
         );
     if let Some(start) = config.simulation.and_then(|s| s.start) {
         robot_config = robot_config.with_position(start.x, start.y, start.theta);
@@ -1009,5 +1015,37 @@ after_charge = [\"contactor\"]
             docking_model(&curve).unwrap().sides,
             docking_model(&plain).unwrap().sides
         );
+    }
+
+    /// The development stack's charge-drill robots steer double and check their
+    /// charge contactor and steering after each charge; of the two that fail a
+    /// check, only the reversed one fails a steering wheel, and the hanging one's
+    /// contactor bank is the other's but for the hang.
+    #[test]
+    fn the_dev_charge_robots_check_themselves_and_fail_as_named() {
+        let text = include_str!("../../../deploy/robot-sim/dev-amr-charge.toml");
+        let hang_text = include_str!("../../../deploy/robot-sim/dev-amr-charge-hang.toml");
+        let reversed_text = include_str!("../../../deploy/robot-sim/dev-amr-charge-reversed.toml");
+        let plain = ModelConfig::from_toml_str(text).unwrap();
+        let hang = ModelConfig::from_toml_str(hang_text).unwrap();
+        let reversed = ModelConfig::from_toml_str(reversed_text).unwrap();
+        for config in [&plain, &hang, &reversed] {
+            assert_eq!(
+                config.kinematics().unwrap().0,
+                probe_robot::KinematicsModel::DoubleSteer
+            );
+            let checks = config.behavior_check.as_ref().unwrap();
+            assert!(checks.checks_contactor());
+            assert!(checks.steer_check().is_some());
+        }
+        let fault = |config: &ModelConfig| config.simulation.and_then(|s| s.steer_fault);
+        assert_eq!(fault(&plain), None);
+        assert_eq!(fault(&hang), None);
+        assert_eq!(
+            fault(&reversed).map(|f| f.fault()),
+            Some((1, probe_robot::drive::SteerFault::Reversed))
+        );
+        assert!(!text.contains("charge_aux_hangs"));
+        assert!(hang_text.contains("\ncharge_aux_hangs = true\n"));
     }
 }
