@@ -1250,7 +1250,7 @@ async fn a_console_order_is_written_with_who_placed_it() {
     };
     let fleet = fleet(&pool, true);
     let app = ws_router(
-        fleet.handle.updates.clone(),
+        fleet.handle.frames.clone(),
         Arc::new(WsAuth::from_secret(SECRET)),
         ReplaySources::default(),
         fleet.handle.commands.clone(),

@@ -1165,20 +1165,30 @@ async fn validate_assignments(state: &AppState, value: &Value) -> ApiResult<()> 
                     "{ctx}.instances must name at least one robot instance"
                 ))
             })?;
-        for instance in ids {
-            let id = instance
-                .as_str()
-                .and_then(|s| Uuid::parse_str(s).ok())
-                .ok_or_else(|| {
-                    ApiError::Validation(format!("{ctx}.instances must hold robot instance ids"))
-                })?;
-            let same_model: Option<bool> =
-                sqlx::query_scalar("SELECT model_id = $2 FROM robot_instances WHERE id = $1")
-                    .bind(id)
-                    .bind(model_id)
-                    .fetch_optional(&state.pool)
-                    .await?;
-            match same_model {
+        let ids = ids
+            .iter()
+            .map(|instance| {
+                instance
+                    .as_str()
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    .ok_or_else(|| {
+                        ApiError::Validation(format!(
+                            "{ctx}.instances must hold robot instance ids"
+                        ))
+                    })
+            })
+            .collect::<ApiResult<Vec<Uuid>>>()?;
+        // One read for the row's robots, however many it names; judged in its order.
+        let models: HashMap<Uuid, Uuid> = sqlx::query_as::<_, (Uuid, Uuid)>(
+            "SELECT id, model_id FROM robot_instances WHERE id = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(&state.pool)
+        .await?
+        .into_iter()
+        .collect();
+        for id in ids {
+            match models.get(&id).map(|model| *model == model_id) {
                 None => {
                     return Err(ApiError::Validation(format!(
                         "{ctx}.instances: `{id}` is not a robot instance"

@@ -16,7 +16,7 @@ use uuid::Uuid;
 use probe_fleet_server::fleet_core::PayloadBusy;
 use probe_fleet_server::payload_hold::{EndReason, HoldError, PayloadPlace, Settlement};
 use probe_fleet_server::runtime::{HeldAct, SettlePayloadError};
-use probe_fleet_server::serve::{FleetUpdate, ReplaySources, ServerCommand, ws_router};
+use probe_fleet_server::serve::{ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::wire::{HeldMission, PayloadPlaceWire};
 use probe_fleet_server::ws_auth::WsAuth;
 
@@ -73,7 +73,7 @@ async fn serve_with(intake: probe_fleet_server::ledger::Intake, confirm: bool) -
         withdrawn: Uuid::new_v4(),
         robot: Uuid::new_v4(),
     };
-    let (updates, _) = broadcast::channel::<FleetUpdate>(16);
+    let (updates, _) = broadcast::channel::<Arc<str>>(16);
     let (commands, rx) = tokio::sync::mpsc::channel(8);
     tokio::spawn(stand_in_tick(
         rx,
@@ -239,6 +239,7 @@ fn answer_drive_limits(command: ServerCommand, failed: Uuid, robot: Uuid) {
             ..probe_motion::drive_limits::Axes::default()
         },
         load_mass: Some(probe_motion::drive_limits::LoadMass::Known(40.0)),
+        without_settings: false,
     };
     let _ = reply.send(if robot_id == robot {
         Some(Some(report))
@@ -446,6 +447,7 @@ async fn the_console_reads_a_robots_drive_limits() {
     assert_eq!(speed["payload"], "glass");
     assert_eq!(speed["tag"], "fragile");
     assert_eq!(json["reported"]["load_mass"]["kind"], "known");
+    assert_eq!(json["reported"]["without_settings"], false);
 
     let silent = format!("/robots/{}/drive-limits", known.failed);
     let (status, body) = call(port, "GET", &silent, "", Some(&token)).await;

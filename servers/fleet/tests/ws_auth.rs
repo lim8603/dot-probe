@@ -73,8 +73,8 @@ fn token(token_type: &'static str, ttl_secs: i64) -> String {
 
 /// Serve `/ws` on an ephemeral port; returns the port and a fanout sender the
 /// test can push frames through.
-async fn serve_ws() -> (u16, broadcast::Sender<FleetUpdate>) {
-    let (updates, _) = broadcast::channel::<FleetUpdate>(16);
+async fn serve_ws() -> (u16, broadcast::Sender<Arc<str>>) {
+    let (updates, _) = broadcast::channel::<Arc<str>>(16);
     // `/orders` is unexercised here; hand it a live-but-unread command channel.
     let (commands, _rx) = tokio::sync::mpsc::channel(1);
     let app = ws_router(
@@ -93,6 +93,22 @@ async fn serve_ws() -> (u16, broadcast::Sender<FleetUpdate>) {
         let _ = axum::serve(listener, app).await;
     });
     (port, updates)
+}
+
+/// An empty fleet's frame at `sim_time_ms`, serialized as the loop serializes it.
+fn frame_at(sim_time_ms: u64) -> Arc<str> {
+    let update = FleetUpdate {
+        sim_time_ms,
+        wall_time_ms: 0,
+        robots: vec![],
+        events: vec![],
+        missions: vec![],
+        orders: vec![],
+        zones: vec![],
+        chargers: vec![],
+        alarms: vec![],
+    };
+    serde_json::to_string(&update).expect("encode").into()
 }
 
 /// Build the handshake request a browser would send, with the offered
@@ -151,19 +167,7 @@ async fn a_valid_access_token_opens_the_socket_and_echoes_the_subprotocol() {
 
     // And the authenticated socket actually carries the fanout.
     let mut stream = stream;
-    updates
-        .send(FleetUpdate {
-            sim_time_ms: 42,
-            wall_time_ms: 0,
-            robots: vec![],
-            events: vec![],
-            missions: vec![],
-            orders: vec![],
-            zones: vec![],
-            chargers: vec![],
-            alarms: vec![],
-        })
-        .expect("a subscriber exists");
+    updates.send(frame_at(42)).expect("a subscriber exists");
     let frame = tokio::time::timeout(Duration::from_secs(2), stream.next())
         .await
         .expect("a frame within 2s")
@@ -173,6 +177,33 @@ async fn a_valid_access_token_opens_the_socket_and_echoes_the_subprotocol() {
     assert!(
         text.contains("\"sim_time_ms\":42"),
         "the authenticated socket should carry the fanout, got: {text}"
+    );
+}
+
+/// A client that falls behind the fanout skips to the frames still held rather
+/// than lose its socket: each frame is the whole fleet, so a reconnect and its
+/// bootstrap would buy nothing.
+#[tokio::test]
+async fn a_client_that_falls_behind_skips_ahead_and_stays_open() {
+    let (port, updates) = serve_ws().await;
+    let (mut stream, _) =
+        tokio_tungstenite::connect_async(handshake(port, Some(&offered(&token("access", 900)))))
+            .await
+            .expect("handshake accepted");
+    // Sent without yielding: on this one-thread runtime the socket's task reads
+    // none of them until the test waits, ten past the channel's sixteen.
+    for tick in 0..26 {
+        updates.send(frame_at(tick)).expect("a subscriber exists");
+    }
+    let frame = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("a frame within 2s")
+        .expect("stream open")
+        .expect("frame ok");
+    let text = frame.into_text().expect("a text frame");
+    assert!(
+        text.contains("\"sim_time_ms\":10"),
+        "the oldest frame still held comes first, got: {text}"
     );
 }
 

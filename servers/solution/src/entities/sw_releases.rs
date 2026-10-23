@@ -31,7 +31,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use chrono::{DateTime, Utc};
-use ed25519_dalek::{Signature, Verifier};
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -227,9 +227,8 @@ async fn create(
     }
 
     // BR-SOL-04: verify over the raw bytes; any failure refuses the upload.
-    verify_signature(&state, &file, &signature_hex)?;
-
-    let package_hash = sha256_hex(&file);
+    let (file, package_hash, verified) = hashed_and_verified(&state, file, &signature_hex).await?;
+    verified?;
     // The stored file is named by its hash, so a registered hash means the file already belongs
     // to another artifact: refuse before touching the store.
     let registered: bool = sqlx::query_scalar(
@@ -363,15 +362,17 @@ async fn deploy(
         .await
         .map_err(|e| ApiError::Internal(format!("cannot read package file: {e}")))?;
 
+    let (_, package_hash, verified) =
+        hashed_and_verified(&state, bytes, &artifact.signature).await?;
     // Integrity: the stored file must still hash to the recorded value.
-    if sha256_hex(&bytes) != artifact.package_hash {
+    if package_hash != artifact.package_hash {
         return Err(ApiError::Validation(
             "package hash mismatch; file integrity check failed".to_owned(),
         ));
     }
 
     // BR-SOL-04: the signature is verified again before any deployment.
-    verify_signature(&state, &bytes, &artifact.signature)?;
+    verified?;
 
     Ok(Json(json!({
         "status": "validated",
@@ -423,7 +424,7 @@ fn bad_multipart(err: MultipartError) -> ApiError {
 /// Verifies a hex-encoded Ed25519 signature against the trusted keys; any one verifying is a
 /// pass. A malformed signature
 /// and a failed verification both fold into 422 (BR-SOL-04).
-fn verify_signature(state: &AppState, bytes: &[u8], signature_hex: &str) -> ApiResult<()> {
+fn verify_signature(keys: &[VerifyingKey], bytes: &[u8], signature_hex: &str) -> ApiResult<()> {
     let sig_bytes = hex::decode(signature_hex.trim())
         .map_err(|_| ApiError::Validation("signature is not valid hex".to_owned()))?;
     let sig_arr: [u8; 64] = sig_bytes
@@ -431,12 +432,7 @@ fn verify_signature(state: &AppState, bytes: &[u8], signature_hex: &str) -> ApiR
         .try_into()
         .map_err(|_| ApiError::Validation("signature must be 64 bytes".to_owned()))?;
     let signature = Signature::from_bytes(&sig_arr);
-    if state
-        .ota
-        .verifying_keys
-        .iter()
-        .any(|key| key.verify(bytes, &signature).is_ok())
-    {
+    if keys.iter().any(|key| key.verify(bytes, &signature).is_ok()) {
         Ok(())
     } else {
         Err(ApiError::Validation(
@@ -447,6 +443,26 @@ fn verify_signature(state: &AppState, bytes: &[u8], signature_hex: &str) -> ApiR
 
 fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
+}
+
+/// `bytes` handed back with their SHA-256 and the verdict on `signature_hex`
+/// ([`verify_signature`]), worked out on the blocking pool: a package runs to
+/// hundreds of megabytes, whose hashing and verifying would hold a runtime
+/// worker for as long.
+async fn hashed_and_verified(
+    state: &AppState,
+    bytes: Vec<u8>,
+    signature_hex: &str,
+) -> ApiResult<(Vec<u8>, String, ApiResult<()>)> {
+    let keys = state.ota.verifying_keys.clone();
+    let signature_hex = signature_hex.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let verified = verify_signature(&keys, &bytes, &signature_hex);
+        let hash = sha256_hex(&bytes);
+        (bytes, hash, verified)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(format!("package check failed: {e}")))
 }
 
 async fn write_package(path: &FsPath, bytes: &[u8]) -> ApiResult<()> {

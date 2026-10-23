@@ -364,10 +364,20 @@ async fn stage_import(
     // which is exactly what tells it to skip its mapping step and ask the operator
     // for metres per pixel.
     let analysis_source = if is_png(&bytes) {
-        let image = decode_png(&bytes).map_err(|err| ApiError::Validation(err.to_string()))?;
+        let image = off_runtime({
+            let bytes = bytes.clone();
+            move || decode_png(&bytes)
+        })
+        .await?
+        .map_err(|err| ApiError::Validation(err.to_string()))?;
         (SOURCE_FORMAT_PNG, None, Vec::new(), image.source_bounds())
     } else {
-        let document = parse_dxf(&bytes).map_err(|err| cad_error(&err))?;
+        let document = off_runtime({
+            let bytes = bytes.clone();
+            move || parse_dxf(&bytes)
+        })
+        .await?
+        .map_err(|err| cad_error(&err))?;
         let layers = document
             .layers
             .iter()
@@ -422,7 +432,9 @@ async fn get_import_preview(
     // A raster previews as itself: the image scaled into one tile, through the
     // same renderer the publish uses.
     if is_png(&source) {
-        let image = decode_png(&source).map_err(|err| ApiError::Validation(err.to_string()))?;
+        let image = off_runtime(move || decode_png(&source))
+            .await?
+            .map_err(|err| ApiError::Validation(err.to_string()))?;
         let extent = image.source_bounds();
         // Pixel space, top row at the top: the picture previews as itself.
         let as_is = CrsParams {
@@ -447,7 +459,9 @@ async fn get_import_preview(
             .map_err(|e| ApiError::Internal(format!("preview response: {e}")));
     }
 
-    let document = parse_dxf(&source).map_err(|err| cad_error(&err))?;
+    let document = off_runtime(move || parse_dxf(&source))
+        .await?
+        .map_err(|err| cad_error(&err))?;
     let identity = CrsParams {
         unit_scale: 1.0,
         origin_x: 0.0,
@@ -513,7 +527,12 @@ async fn publish_version(
         )
     })?;
 
-    let prepared = prepare(&source, &body)?;
+    let (source, body, prepared) = off_runtime(move || {
+        let prepared = prepare(&source, &body);
+        (source, body, prepared)
+    })
+    .await?;
+    let prepared = prepared?;
     reject_duplicate(&state, map_id, &prepared.content_hash).await?;
 
     let source_filename =
@@ -658,8 +677,12 @@ async fn republish_version(
                 layer_mapping,
                 crs: body.crs,
             };
-            let prepared = prepare(&source, &request)?;
-            (source, prepared)
+            let (source, prepared) = off_runtime(move || {
+                let prepared = prepare(&source, &request);
+                (source, prepared)
+            })
+            .await?;
+            (source, prepared?)
         }
     };
     reject_duplicate(&state, map_id, &prepared.content_hash).await?;
@@ -1202,7 +1225,8 @@ pub(crate) async fn load_source(version: &MapVersion) -> ApiResult<VectorSource>
         .map_err(|err| ApiError::Internal(format!("version source is missing on disk: {err}")))?;
     match version.source_format.as_str() {
         SOURCE_FORMAT_PNG => {
-            let image = decode_png(&bytes)
+            let image = off_runtime(move || decode_png(&bytes))
+                .await?
                 .map_err(|err| ApiError::Internal(format!("stored PNG does not decode: {err}")))?;
             Ok(frame_document(
                 f64::from(image.width()),
@@ -1213,7 +1237,9 @@ pub(crate) async fn load_source(version: &MapVersion) -> ApiResult<VectorSource>
             ApiError::Internal(format!("stored vector source does not parse: {err}"))
         }),
         _ => {
-            let document = parse_dxf(&bytes).map_err(|err| cad_error(&err))?;
+            let document = off_runtime(move || parse_dxf(&bytes))
+                .await?
+                .map_err(|err| cad_error(&err))?;
             let semantics: HashMap<&str, LayerSemantic> = version
                 .layer_mapping
                 .0
@@ -1493,6 +1519,15 @@ fn prepare_vector(document: &VectorSource, crs: &CrsParams) -> ApiResult<(Vec<u8
             source_format: SOURCE_FORMAT_VEC,
         },
     ))
+}
+
+/// Runs `work` on the blocking pool: a drawing or an image runs to tens of
+/// megabytes, whose parsing would hold a runtime worker, and every request and
+/// stream scheduled on it, for as long.
+async fn off_runtime<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> ApiResult<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| ApiError::Internal(format!("background work failed: {e}")))
 }
 
 /// Derives the publishable form of a staged source: classify layers, apply the

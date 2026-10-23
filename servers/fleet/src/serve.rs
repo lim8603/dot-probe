@@ -396,6 +396,9 @@ pub struct FleetServerHandle {
     pub commands: mpsc::Sender<ServerCommand>,
     /// Fanout source (subscribe per client).
     pub updates: broadcast::Sender<FleetUpdate>,
+    /// The same fanout as the console reads it: each tick's update serialized
+    /// once and shared by every socket.
+    pub frames: broadcast::Sender<Arc<str>>,
     /// Connects a robot that declares the `conduit` channel; `None` when this
     /// fleet runs no conduit broker.
     pub conduit: Option<ConduitConnector>,
@@ -476,6 +479,8 @@ pub fn spawn_fleet_loop(
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<ServerCommand>(COMMAND_BUFFER);
     let (upd_tx, _) = broadcast::channel::<FleetUpdate>(UPDATE_BUFFER);
     let updates = upd_tx.clone();
+    let (frames_tx, _) = broadcast::channel::<Arc<str>>(UPDATE_BUFFER);
+    let frames = frames_tx.clone();
     let (status_tx, status) = watch::channel(runtime.run_state());
     let comms = runtime.comms();
     let sw_update = runtime.sw_update_config();
@@ -595,6 +600,17 @@ pub fn spawn_fleet_loop(
             enrich_events(&runtime, &mut fresh);
 
             let update = build_update(&runtime, report.sim_time_ms, fresh);
+            // Serialized once for every reader of the frame: the rewind batch
+            // and each console socket share this text.
+            let json: Option<Arc<str>> =
+                (event_tx.is_some() || recorder.is_some() || frames.receiver_count() > 0)
+                    .then(|| serde_json::to_string(&update))
+                    .and_then(|encoded| {
+                        encoded
+                            .map_err(|e| tracing::warn!("frame encode failed: {e}"))
+                            .ok()
+                    })
+                    .map(Arc::from);
 
             // Layer 2 (ADR-003): publish this tick's fresh events plus one
             // full-frame snapshot of the same instant — Live Rewind replays the
@@ -615,16 +631,13 @@ pub fn spawn_fleet_loop(
                 // Appended last: the frame carries the end-of-tick time, which
                 // is ≥ every event recorded during the tick, so the batch stays
                 // non-decreasing in sim time (the stream's read invariant).
-                match serde_json::to_string(&update) {
-                    Ok(payload) => {
-                        batch.push(StreamEvent::new(
-                            update.sim_time_ms,
-                            crate::wire::REWIND_FRAME_KIND,
-                            payload,
-                        ));
-                        ledger_owned.push(false);
-                    }
-                    Err(e) => tracing::warn!("rewind frame encode failed: {e}"),
+                if let Some(payload) = &json {
+                    batch.push(StreamEvent::new(
+                        update.sim_time_ms,
+                        crate::wire::REWIND_FRAME_KIND,
+                        payload.to_string(),
+                    ));
+                    ledger_owned.push(false);
                 }
                 if !batch.is_empty() {
                     if let Some(rec) = &recorder {
@@ -684,6 +697,9 @@ pub fn spawn_fleet_loop(
 
             // Err only means no subscribers — fine.
             let _ = updates.send(update);
+            if let Some(json) = json {
+                let _ = frames.send(json);
+            }
         }
 
         if let Some(beat) = &beat {
@@ -707,6 +723,7 @@ pub fn spawn_fleet_loop(
     FleetServerHandle {
         commands: cmd_tx,
         updates: upd_tx,
+        frames: frames_tx,
         conduit: None,
         status,
         comms,
@@ -3368,7 +3385,7 @@ const REWIND_WINDOW_MAX_BYTES: usize = 32 * 1024 * 1024;
 /// routes answer 503).
 #[derive(Clone)]
 struct WsState {
-    updates: broadcast::Sender<FleetUpdate>,
+    frames: broadcast::Sender<Arc<str>>,
     auth: Arc<WsAuth>,
     stream: Option<Arc<dyn EventStream>>,
     /// Stream time (Unix ms) this fleet run started; see [`ReplaySources`].
@@ -3439,7 +3456,7 @@ impl Default for RunInfo {
 /// recorder's chunk compression.
 #[allow(clippy::too_many_lines)] // RATIONALE: the route table is one linear builder
 pub fn ws_router(
-    updates: broadcast::Sender<FleetUpdate>,
+    frames: broadcast::Sender<Arc<str>>,
     auth: Arc<WsAuth>,
     replay: ReplaySources,
     commands: mpsc::Sender<ServerCommand>,
@@ -3544,7 +3561,7 @@ pub fn ws_router(
         )
         .layer(tower_http::compression::CompressionLayer::new())
         .with_state(WsState {
-            updates,
+            frames,
             auth,
             stream: replay.stream,
             live_since_wall_ms: replay.live_since_wall_ms,
@@ -5537,7 +5554,7 @@ async fn ws_handler(
     // The socket outlives the token's remaining lifetime otherwise: a console
     // left open past `exp` would keep streaming on an expired credential.
     let lifetime = Duration::from_secs(seconds_until(claims.exp));
-    let mut rx = state.updates.subscribe();
+    let mut rx = state.frames.subscribe();
     // A browser that offered subprotocols fails the connection unless the server
     // selects one, so the echo is part of the contract, not decoration.
     ws.protocols([WS_SUBPROTOCOL])
@@ -5552,10 +5569,15 @@ async fn ws_handler(
             let (mut sender, mut receiver) = socket.split();
             loop {
                 tokio::select! {
-                    update = rx.recv() => {
-                        let Ok(update) = update else { break };
-                        let Ok(json) = serde_json::to_string(&update) else { continue };
-                        if sender.send(Message::Text(json.into())).await.is_err() {
+                    frame = rx.recv() => {
+                        let json = match frame {
+                            Ok(json) => json,
+                            // A client that fell behind skips to the frames still
+                            // held: each is the whole fleet, so none is owed.
+                            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(broadcast::error::RecvError::Closed) => break,
+                        };
+                        if sender.send(Message::Text((*json).into())).await.is_err() {
                             break;
                         }
                     }
@@ -5671,7 +5693,7 @@ pub async fn serve(
         .serve(grpc_addr);
 
     let app = ws_router(
-        handle.updates.clone(),
+        handle.frames.clone(),
         auth,
         replay,
         handle.commands.clone(),

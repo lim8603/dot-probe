@@ -18,7 +18,7 @@ use std::time::Duration;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::ledger::{Intake, Ledger};
-use probe_fleet_server::serve::{FleetUpdate, ReplaySources, spawn_fleet_loop, ws_router};
+use probe_fleet_server::serve::{ReplaySources, spawn_fleet_loop, ws_router};
 use probe_fleet_server::ws_auth::WsAuth;
 use probe_fleet_server::{FleetRuntime, ledger_outbox};
 use probe_host_interface::{HostEndReason, HostOrderState, HostSystem};
@@ -218,7 +218,7 @@ async fn serve_fleet(ledger: &Ledger) -> (u16, QueuedHost) {
         None,
         Some(outbox),
     );
-    let (updates, _) = broadcast::channel::<FleetUpdate>(16);
+    let (updates, _) = broadcast::channel::<Arc<str>>(16);
     let app = ws_router(
         updates,
         Arc::new(WsAuth::from_secret(SECRET)),
