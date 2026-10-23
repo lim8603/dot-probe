@@ -33,9 +33,9 @@ pub struct VelocityShaper {
     /// The targets the last two calls shaped toward, the older first, envelope
     /// applied: how fast the target itself moves is read from them.
     last_targets: [VelocityCommand; 2],
-    /// The lateral jerk (m/s³) a robot sliding with one heading holds its load to;
-    /// see [`Self::set_slide_jerk`]. `None` shapes the velocity's parts each on
-    /// its own.
+    /// The lateral jerk (m/s³) a robot sliding with one heading holds its load to,
+    /// infinite where only the lateral acceleration holds its way; see
+    /// [`Self::set_slide_jerk`]. `None` shapes the velocity's parts each on its own.
     slide_jerk: Option<f64>,
     /// How fast the way of the shaped velocity turns, rad/s, while it is shaped by
     /// its size and way.
@@ -65,19 +65,24 @@ impl VelocityShaper {
     }
 
     /// Sets the lateral jerk, m/s³, a robot that slides along its way with one
-    /// heading holds its load to, or `None`.
+    /// heading holds its load to, infinite where only the envelope's lateral
+    /// acceleration holds it, or `None`.
     ///
     /// The load is pushed across the way by `s·ω`, `s` the speed and `ω` how fast
     /// the way turns, as a turning robot's is by its turn. Shaping the velocity's
-    /// parts each on its own, the smallest correction steps that push. With a
-    /// lateral jerk set, the shaper shapes the velocity's size as it does the
-    /// speed along, and turns its way at the rate the target's way, one call on,
-    /// asks: that rate no faster than the sliding rate allows at `s`, and changing
-    /// at no more than `j / 2s`, as a turning robot's turn changes by its angular
-    /// acceleration. The path follower sends the way one call on for that. A value
-    /// that is no positive finite number reads as `None`.
+    /// parts each on its own, the smallest correction steps that push, and turns
+    /// the way as fast as either part may change, past what the envelope's lateral
+    /// acceleration allows. With a lateral jerk set, the shaper shapes the
+    /// velocity's size as it does the speed along, and turns its way at the rate
+    /// the target's way, one call on, asks: that rate no faster than the sliding
+    /// rate and the lateral acceleration allow at `s`, and changing at no more than
+    /// `j / 2s`, as a turning robot's turn changes by its angular acceleration.
+    /// Where the lateral acceleration narrows faster than that, the rate is cut to
+    /// it at once: the load's tipping and sliding come before its jerk. The path
+    /// follower sends the way one call on for that. A value that is no positive
+    /// number reads as `None`.
     pub fn set_slide_jerk(&mut self, jerk: Option<f64>) {
-        self.slide_jerk = jerk.filter(|j| j.is_finite() && *j > 0.0);
+        self.slide_jerk = jerk.filter(|j| *j > 0.0);
     }
 
     /// Current drive method.
@@ -346,7 +351,8 @@ impl VelocityShaper {
         if let Some(lateral_jerk) = self.slide_jerk {
             let older = (older.linear, older.lateral);
             let target = (target_eff.linear, target_eff.lateral);
-            self.slide((target, older), rates, lateral_jerk, dt);
+            let across = (sanitize_accel_cap(envelope.max_lateral_accel), lateral_jerk);
+            self.slide((target, older), rates, across, dt);
         } else {
             self.shape_parts(&target_eff, (rate_linear, rate_lateral), rates, dt);
         }
@@ -475,14 +481,14 @@ impl VelocityShaper {
     /// Shapes the linear and lateral velocity by its size and way toward `target`,
     /// `older` the target two calls back, over `dt` s: the size by `accel`,
     /// `decel` and `jerk` as the speed along, the way turned at the rate the
-    /// target's way asks, held by the sliding rate and `lateral_jerk`
-    /// ([`Self::set_slide_jerk`]). A target the other way round is not turned
-    /// toward at speed: the size comes down first.
+    /// target's way asks, held by the sliding rate, `lateral` (m/s²) and
+    /// `lateral_jerk` ([`Self::set_slide_jerk`]). A target the other way round is
+    /// not turned toward at speed: the size comes down first.
     fn slide(
         &mut self,
         (target, older): ((f64, f64), (f64, f64)),
         (accel, decel, jerk): (f64, f64, f64),
-        lateral_jerk: f64,
+        (lateral, lateral_jerk): (f64, f64),
         dt: f64,
     ) {
         let speed = self.current_linear.hypot(self.current_lateral);
@@ -525,10 +531,13 @@ impl VelocityShaper {
             (way, 0.0)
         } else {
             let floor = size.max(SLIDE_MIN_MPS);
-            let turn_max = accel.min(decel) / floor;
+            let across = lateral / floor;
+            let turn_max = (accel.min(decel) / floor).min(across);
             let step = lateral_jerk / (2.0 * floor) * dt;
             let asked = (error / dt).clamp(-turn_max, turn_max);
-            let rate = asked.clamp(self.way_rate - step, self.way_rate + step);
+            let rate = asked
+                .clamp(self.way_rate - step, self.way_rate + step)
+                .clamp(-across, across);
             (rate.mul_add(dt, way), rate)
         };
         let (sin, cos) = new_way.sin_cos();

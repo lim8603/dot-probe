@@ -105,8 +105,9 @@ pub struct PathFollower {
     /// (m/s²); see [`Self::set_slide_rate`]. Infinite until set.
     slide_rate: f64,
     /// How fast the turn of the robot's velocity may change sliding round a bend
-    /// (rad/s²); see [`Self::set_slide_turn`]. Infinite until set.
-    slide_turn: f64,
+    /// (rad/s²) where its way of travel is held; see [`Self::set_slide_turn`].
+    /// `None` until set.
+    slide_turn: Option<f64>,
     /// The robot's velocity as this cycle begins, in its own frame (m/s); `None`
     /// until set. See [`Self::set_velocity_now`].
     velocity_now: Option<(f64, f64)>,
@@ -582,7 +583,7 @@ impl PathFollower {
             wheel_lever: 0.0,
             pivots: true,
             slide_rate: f64::INFINITY,
-            slide_turn: f64::INFINITY,
+            slide_turn: None,
             velocity_now: None,
         }
     }
@@ -681,8 +682,10 @@ impl PathFollower {
     }
 
     /// Narrows the lateral acceleration for this cycle to what the motion envelope
-    /// allows, m/s²; never widens the model's. A value that is no number or
-    /// negative reads as `0.0`: bends are not driven.
+    /// allows, m/s²; never widens the model's. A robot that slides with one heading
+    /// turns its way of travel by no more than it allows either, steering back
+    /// included. A value that is no number or negative reads as `0.0`: bends are
+    /// not driven.
     pub fn set_lateral_cap(&mut self, cap: f64) {
         self.lateral_cap = if cap >= 0.0 { cap } else { 0.0 };
     }
@@ -752,20 +755,23 @@ impl PathFollower {
         self.slide_rate = if rate >= 0.0 { rate } else { 0.0 };
     }
 
-    /// Sets how fast the turn of the robot's velocity may change this cycle while
-    /// it slides round a bend holding one heading, rad/s²: what a payload's lateral
-    /// jerk allows, the push across the way changing by `v` times it. Such a robot
-    /// turns its way of travel into and out of its bends over the length this
-    /// needs, as one that turns round them does its heading by its turn rate. A
-    /// value that is no number or negative reads as `0.0`.
-    pub fn set_slide_turn(&mut self, rate: f64) {
-        self.slide_turn = if rate >= 0.0 { rate } else { 0.0 };
+    /// Sets whether the robot's way of travel is held while it slides round a bend
+    /// holding one heading, and how fast its turn may change then, rad/s²: what a
+    /// payload's lateral jerk allows, the push across the way changing by `v`
+    /// times it, infinite where only the lateral acceleration
+    /// ([`Self::set_lateral_cap`]) holds the way. Such a robot is sent its way at a
+    /// rate ([`Self::slide_way`]) and turns it into and out of its bends over the
+    /// length this needs, as one that turns round them does its heading by its turn
+    /// rate. `None` sends the way as wanted, its shaper shaping the velocity's
+    /// parts each on its own. A value that is no number or negative reads as
+    /// `0.0`.
+    pub fn set_slide_turn(&mut self, rate: Option<f64>) {
+        self.slide_turn = rate.map(|r| if r >= 0.0 { r } else { 0.0 });
     }
 
     /// Sets the robot's velocity as this cycle begins, in its own frame: forward
-    /// and to the left, m/s. A robot that slides round its bends while a payload's
-    /// lateral jerk holds its way's turn ([`Self::set_slide_turn`]) turns its way of
-    /// travel from this one.
+    /// and to the left, m/s. A robot that slides round its bends with its way of
+    /// travel held ([`Self::set_slide_turn`]) turns its way from this one.
     pub fn set_velocity_now(&mut self, linear: f64, lateral: f64) {
         self.velocity_now = Some((linear, lateral));
     }
@@ -1143,9 +1149,10 @@ impl PathFollower {
         // the robot drives it by may change where the curvature does: by `k'·v²`
         // at a steady speed. Where the robot turns round it, also what its turn
         // does and what its outer wheel does; where it slides with one heading,
-        // how fast its velocity may change.
+        // how fast its velocity may change and what the envelope allows across
+        // its way, each with room left to steer back by.
         let lever = self.wheel_lever / TURN_HEADROOM;
-        let slide = TURN_HEADROOM * self.slide_rate;
+        let slide = TURN_HEADROOM * self.slide_rate.min(self.lateral_cap);
         let bend = |stretch: Stretch, leg: &Waypoint| match lateral {
             Some(a) if stretch.k > 0.0 => {
                 let k = stretch.k;
@@ -1381,7 +1388,7 @@ impl PathFollower {
         if self.turns_round(leg) {
             self.bend_turn_rate()
         } else {
-            TURN_HEADROOM * self.slide_turn
+            TURN_HEADROOM * self.slide_turn.unwrap_or(f64::INFINITY)
         }
     }
 
@@ -1562,16 +1569,17 @@ impl PathFollower {
     }
 
     /// The way, rad in the world, a robot that slides round its bends is sent one
-    /// period on, where a payload's lateral jerk holds how fast its way may turn
-    /// ([`Self::set_slide_turn`]): the way it travels now, turned at the rate the
+    /// period on, where its way of travel is held ([`Self::set_slide_turn`]): the
+    /// way it travels now, turned at the rate the
     /// path's turn feeds forward plus what closes on the way wanted within the
-    /// share of that jerk a bend leaves, no faster than the sliding rate allows.
+    /// share of the jerk a bend leaves, no faster than the sliding rate allows nor
+    /// pushes the load across its way past the envelope's lateral acceleration.
     /// The way wanted is the track's, led into and out of bends
     /// ([`Self::sliding_lead`]) and steered back onto the track as a robot that
     /// turns is. Its shaper reads the rate from it and changes it no faster than
     /// the jerk allows, as a turning robot's does its turn: the push across the
     /// way then changes smoothly whatever the correction. `None` on a leg it turns
-    /// round, without such a jerk, or before its period and velocity are known:
+    /// round, with its way not held, or before its period and velocity are known:
     /// the way is then sent as wanted.
     fn slide_way(
         &self,
@@ -1580,9 +1588,10 @@ impl PathFollower {
         theta: f64,
         speed: f64,
     ) -> Option<f64> {
-        if self.turns_round(wp) || !self.slide_turn.is_finite() {
+        if self.turns_round(wp) {
             return None;
         }
+        let slide_turn = self.slide_turn?;
         let period = self
             .slow_down
             .as_ref()
@@ -1600,14 +1609,14 @@ impl PathFollower {
             return Some(wanted);
         }
         let way = theta + lateral.atan2(linear);
-        let turn_max = self.slide_rate / now;
+        let turn_max = self.slide_rate.min(self.lateral_cap) / now;
         let rate = speed
             .mul_add(
                 per_m,
                 closing_turn(
                     kinematics::delta_theta(way, wanted),
                     self.angular_gain,
-                    (1.0 - TURN_HEADROOM) * self.slide_turn,
+                    (1.0 - TURN_HEADROOM) * slide_turn,
                 ),
             )
             .clamp(-turn_max, turn_max);
