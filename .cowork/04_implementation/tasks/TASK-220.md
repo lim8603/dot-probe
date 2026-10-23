@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#317)** — 사전조사(볼트 · 2026-10-13 – 16) 확인 끝 → 빈칸 = [TASK-220_gaps.md](TASK-220_gaps.md) · 계획 = [TASK-220_plan.md](TASK-220_plan.md)(Master #317 「모두 제안대로」) · 다음 = S0 반입 · 데이터 층 · 사양 스키마 · 볼트 조사 R003(요청서 [TASK-220_research_request.md](TASK-220_research_request.md)) · 〔#296〕 Master 「50대 100대 200대 300대 … 실제 현장처럼 유사하게 만들려면 만드는 방법을 찾아내야 하는데, 나랑 논의하면서」 → 계획 · 순서 Master 「그렇게 하기로」 |
+| 상태 | **In Progress (#317)** — **#348 S0 시작**: 볼트 회신 R003 반입 계획 = [TASK-220_S0_intake.md](TASK-220_S0_intake.md)(Master 승인) · S0a 반입 기록 ✅ · S0b 사실 추출 ✅(gaps §3.1) · 다음 = Q3 · S0c ADR · 〔#317〕 사전조사(볼트 · 2026-10-13 – 16) 확인 끝 → 빈칸 = [TASK-220_gaps.md](TASK-220_gaps.md) · 계획 = [TASK-220_plan.md](TASK-220_plan.md)(Master #317 「모두 제안대로」) · 다음 = S0 반입 · 데이터 층 · 사양 스키마 · 볼트 조사 R003(요청서 [TASK-220_research_request.md](TASK-220_research_request.md)) · 〔#296〕 Master 「50대 100대 200대 300대 … 실제 현장처럼 유사하게 만들려면 만드는 방법을 찾아내야 하는데, 나랑 논의하면서」 → 계획 · 순서 Master 「그렇게 하기로」 |
 | 담당 | Forge + Sage · 현장 물리 · 앵커 = Master |
 | Milestone | MS-006 |
 | Intent | INT-002 · INT-003 |
