@@ -4619,11 +4619,6 @@ mod tests {
     /// with one heading: a payload whose lateral acceleration is held below the
     /// model's own keeps to it throughout, with a lateral jerk or without one, and
     /// the robot keeps within its path's join offset.
-    ///
-    /// A turning robot that drives bends this slow without a lateral jerk strays
-    /// past the join offset on its way out of them, by as much as it does carrying
-    /// nothing with a model that drives its bends at the same speed: that case is
-    /// held to its lateral acceleration only.
     #[test]
     fn a_loads_lateral_acceleration_holds_the_robot_steering_back_too() {
         let limit = 0.2;
@@ -4647,7 +4642,7 @@ mod tests {
                     let run = carried_round_a_bend(radius, held, y, period_ms, slides);
                     assert_eq!(run.end, PathEnd::Done, "{case}");
                     assert!(run.across <= limit, "{case}: across at {}", run.across);
-                    if start_y.is_none() && (slides || jerk.is_some()) {
+                    if start_y.is_none() {
                         assert!(run.off <= offset, "{case}: off the path by {}", run.off);
                     }
                 }

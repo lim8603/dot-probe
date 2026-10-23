@@ -1646,6 +1646,9 @@ impl PathFollower {
     /// Averaging a step in curvature over that length makes it the ramp the turn
     /// can follow. Past a join, `along` is no faster than the robot passes it: far
     /// from one at speed, the length it will turn over there is not the one now.
+    /// Nor is it faster than the robot moves now: leaving a slow bend for a faster
+    /// line, the speed asked of the line would lengthen the ramp at once, back
+    /// over the bend just left, and the robot would go on turning past its end.
     fn turn_about(&self, from: (f64, f64), s: f64, along: f64, rate: f64) -> Option<(f64, f64)> {
         const SAMPLES: u8 = 16;
         let index = self.current_index;
@@ -1653,7 +1656,9 @@ impl PathFollower {
             .filter_map(|i| self.waypoints.get(i)?.curve.as_ref())
             .map(LegCurve::tightest)
             .fold(0.0, f64::max);
-        let along = along.min(self.join_speed(tightest, rate));
+        let along = along
+            .min(self.speed_now)
+            .min(self.join_speed(tightest, rate));
         let window = if rate.is_finite() && rate > 0.0 {
             along * along * tightest / rate
         } else {
