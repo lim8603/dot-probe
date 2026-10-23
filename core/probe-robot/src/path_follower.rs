@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use crate::curve::{LegCurve, Stretch};
 use crate::kinematics;
 use crate::motion;
@@ -66,8 +68,19 @@ pub struct PathFollower {
     slow_down: Option<SlowDown>,
     /// How fast the deceleration builds up, m/s³; infinite when it comes at once.
     slow_jerk: f64,
-    /// How fast the robot is speeding up as this cycle begins, m/s², not negative.
-    slow_rising: f64,
+    /// How fast the robot's speed along its way changes as this cycle begins,
+    /// m/s²; negative slowing down.
+    slow_accel: f64,
+    /// The step the last command was planned as, under a jerk: the speed, m/s,
+    /// and the acceleration, m/s², to reach it at. See [`Self::planned_step`].
+    planned: Cell<Option<(f64, f64)>>,
+    /// The last command's limit but for the points ahead that planned its step,
+    /// m/s. See [`Self::planned_step`].
+    ceiling: Cell<f64>,
+    /// Whether the last command found a point ahead no step the jerk allows lands
+    /// on, and how many commands have. See [`Self::braking_overruns`].
+    overran: Cell<bool>,
+    overruns: Cell<u64>,
     tuning: LegTuning,
     /// Where the current leg starts: the previous waypoint, or where the robot
     /// stood on the first cycle of the path. `None` until that cycle.
@@ -283,11 +296,34 @@ struct SlowDown {
     /// How fast the deceleration itself builds up and dies away, m/s³; infinite when
     /// it comes at once.
     jerk: f64,
-    /// How fast the robot is speeding up as it begins, m/s², not negative.
-    rising: f64,
+    /// How fast the robot's speed along its way changes as it begins, m/s²;
+    /// negative slowing down.
+    accel: f64,
+}
+
+/// How a point ahead holds the robot this period under a jerk. See
+/// [`SlowDown::braking`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Braking {
+    /// The point holds nothing back: whatever the shaper does this period, the
+    /// robot can still come down onto its limit there.
+    Free,
+    /// The robot is to drive at this speed, m/s, a period on: the step that
+    /// holds its acceleration highest and still lands on the limit.
+    Step(f64),
+    /// No step the jerk allows lands on the limit, the point having come too
+    /// late, but this one does, m/s a period on: the one past the jerk least.
+    Forced(f64),
+    /// Not even the whole deceleration lands on the limit.
+    Overrun,
 }
 
 impl SlowDown {
+    /// How fast the robot is speeding up as it begins, m/s², not negative.
+    fn rising(self) -> f64 {
+        self.accel.max(0.0)
+    }
+
     /// The rate the way ahead is slowed down over, m/s²: all of [`Self::decel`]
     /// when the deceleration comes at once, [`SLOW_HEADROOM`] of it under a jerk.
     fn planned(self) -> f64 {
@@ -330,12 +366,12 @@ impl SlowDown {
             return f64::INFINITY;
         }
         let (ramp, unwind, gain) = if self.jerk.is_finite() && self.jerk > 0.0 {
-            let unwind = self.rising / self.jerk;
+            let rising = self.rising();
+            let unwind = rising / self.jerk;
             (
                 rate_here * rate_here / (2.0 * self.jerk),
                 unwind,
-                self.rising
-                    .mul_add(self.period_s, self.rising * unwind / 2.0),
+                rising.mul_add(self.period_s, rising * unwind / 2.0),
             )
         } else {
             (0.0, 0.0, 0.0)
@@ -344,6 +380,126 @@ impl SlowDown {
         let reach = limit.mul_add(limit - 2.0 * ramp, 2.0 * room);
         (late.mul_add(late, reach).max(0.0).sqrt() - late - gain).max(limit)
     }
+
+    /// How a point limited to `limit`, m/s, `room` ahead ([`Room`]) holds a robot
+    /// moving at `speed`, m/s, at [`Self::accel`], under a finite jerk.
+    ///
+    /// [`Self::within`] gives the speed from which a slowdown begun afresh lands on
+    /// the limit; a robot already slowing down, or speeding up, is in another
+    /// state, and a shaper following that speed overshoots it and catches up, or
+    /// lands on it and drops its deceleration in one period. Here the robot's own
+    /// state is counted: of the accelerations the jerk lets it reach a period on,
+    /// `a + jT`, `a` and `a − jT` (no lower than [`Self::decel`]), the highest from
+    /// whose state a period on the robot can still come down onto the limit with
+    /// its acceleration dying away there ([`landing`]), a period's travel kept in
+    /// hand. The first holds nothing back, since the shaper reaches no higher;
+    /// either other is the step the robot is to take. The rate of slowing down is
+    /// `rate_here`, and the room the stretches' rates times their lengths, as
+    /// [`Self::within`] counts them. A point with no room, at or past it, is no
+    /// point ahead: its limit is the robot's own target, and not asked of this.
+    #[allow(
+        clippy::many_single_char_names,
+        reason = "the names are the formulas' in the doc: v, a, j, r, t"
+    )]
+    fn braking(self, limit: f64, room: f64, rate_here: f64, speed: f64) -> Braking {
+        if !limit.is_finite() {
+            return Braking::Free;
+        }
+        let (j, t, r) = (self.jerk, self.period_s, rate_here);
+        if !(j.is_finite() && j > 0.0 && r > 0.0 && t > 0.0) {
+            return Braking::Free;
+        }
+        let a = self.accel;
+        // A robot that never rises above the limit holds it whenever it slows; one
+        // that does keeps a period's travel in hand for slowing a period late.
+        let holds = |next: f64| {
+            let v = (0.5 * (a + next)).mul_add(t, speed).max(0.0);
+            let travelled = r * t * 0.5 * (speed + v);
+            let landed = landing(v, next, limit, r, j);
+            if landed <= 0.0 && speed.max(v) <= limit {
+                return Some(v);
+            }
+            let needed = r.mul_add(v * t, r * landed);
+            (needed <= room - travelled).then_some(v)
+        };
+        if holds(j.mul_add(t, a)).is_some() {
+            return Braking::Free;
+        }
+        let lowest = (-j).mul_add(t, a).max(-self.decel);
+        if let Some(step) = [a, lowest].into_iter().find_map(holds) {
+            return Braking::Step(step);
+        }
+        // Past the jerk, the highest acceleration down to the whole deceleration
+        // that still lands, found by halving: the jerk is exceeded no further than
+        // the point asks.
+        let floor = -self.decel;
+        let Some(mut held) = holds(floor) else {
+            return Braking::Overrun;
+        };
+        let (mut low, mut high) = (floor, lowest);
+        for _ in 0..24 {
+            let mid = 0.5 * (low + high);
+            match holds(mid) {
+                Some(step) => {
+                    (low, held) = (mid, step);
+                }
+                None => high = mid,
+            }
+        }
+        Braking::Forced(held)
+    }
+}
+
+/// The distance, m, a robot moving at `v`, m/s, its speed changing at `a`, m/s², needs
+/// to come down onto `limit`, m/s, its acceleration dying away there, slowing at no
+/// more than `r`, m/s², or `−a` where it already slows harder, its acceleration
+/// changing at no more than `j`, m/s³. None where it never rises above the limit.
+///
+/// Speeding up, it first lets `a` die away, over `a / j`, gaining `a² / 2j`. Slowing
+/// down, it is where a slowdown begun from `v + a² / 2j` afresh would stand as its
+/// deceleration reached `a`: what that one needs less what it has driven. A slowdown
+/// from `u` afresh, its deceleration building up and dying away, needs
+/// `(u² − limit²) / 2r + (u + limit)·r / 2j` where it reaches `r`, from `u − limit
+/// ≥ r² / j`, and `(u + limit)·√((u − limit) / j)` where it does not. Easing off at
+/// once already brings a robot slowing down to the limit, or below it, as it goes:
+/// then the distance until it is down to the limit.
+#[allow(
+    clippy::many_single_char_names,
+    reason = "the names are the formulas' in the doc: v, a, j, r, t, u"
+)]
+fn landing(v: f64, a: f64, limit: f64, r: f64, j: f64) -> f64 {
+    let afresh = |u: f64, r: f64| {
+        if u <= limit {
+            0.0
+        } else if u - limit >= r * r / j {
+            (u.mul_add(u, -limit * limit)) / (2.0 * r) + (u + limit) * r / (2.0 * j)
+        } else {
+            (u + limit) * ((u - limit) / j).sqrt()
+        }
+    };
+    if a > 0.0 {
+        let t = a / j;
+        let peak = a.mul_add(t / 2.0, v);
+        if peak <= limit {
+            return 0.0;
+        }
+        let unwound = v.mul_add(t, a * a * a / (3.0 * j * j));
+        return unwound + afresh(peak, r);
+    }
+    let b = -a;
+    let shed = b * b / (2.0 * j);
+    if v - shed < limit {
+        if v <= limit {
+            return 0.0;
+        }
+        // Easing off: v − b·t + j·t²/2 falls to the limit at the earlier root.
+        let t = (b - b.mul_add(b, -2.0 * j * (v - limit)).max(0.0).sqrt()) / j;
+        return (j * t / 6.0).mul_add(t * t, (b * t / 2.0).mul_add(-t, v * t));
+    }
+    let start = v + shed;
+    let t = b / j;
+    let begun = start.mul_add(t, -j * t * t * t / 6.0);
+    afresh(start, r.max(b)) - begun
 }
 
 /// The room the robot has to slow down in along the way ahead, laid down as the
@@ -351,18 +507,38 @@ impl SlowDown {
 /// length, summed, m²/s². Slowing at a rate that changes along the way, the speed
 /// squared falls by twice the room crossed, whatever the speed.
 #[derive(Debug, Clone, Copy, Default)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "the room is what the struct holds; its other fields qualify it"
+)]
 struct Room {
     /// The room from where the robot stands to where the way read so far ends.
     room: f64,
     /// Whether a point read lay past the reach of the speed found so far: none
     /// further holds anything back, and the rest of the way is not read.
     past: bool,
+    /// The lowest rate of slowing down a stretch laid down allows, m/s²; `None`
+    /// before any.
+    slowest: Option<f64>,
 }
 
 impl Room {
     /// Reads the way on by `length` metres, slowed down along at `rate`.
     fn over(&mut self, length: f64, rate: f64) {
         self.room = rate.mul_add(length.max(0.0), self.room);
+        if length > 0.0 {
+            self.slowest = Some(self.slowest.map_or(rate, |slowest| slowest.min(rate)));
+        }
+    }
+
+    /// The rate a slowdown to a point where the way read so far ends builds up
+    /// and dies away at, m/s²: no more than `rate_here`, the rate where the robot
+    /// stands, nor than any stretch on the way allows. Counted at the rate where
+    /// it stands alone, a slowdown planned on a line toward a bend's point would
+    /// find, once on the bend, that it no longer lands there.
+    fn ramp_rate(&self, rate_here: f64) -> f64 {
+        self.slowest
+            .map_or(rate_here, |slowest| slowest.min(rate_here))
     }
 }
 
@@ -571,7 +747,11 @@ impl PathFollower {
             arrival_profile: None,
             slow_down: None,
             slow_jerk: f64::INFINITY,
-            slow_rising: 0.0,
+            slow_accel: 0.0,
+            planned: Cell::new(None),
+            ceiling: Cell::new(f64::INFINITY),
+            overran: Cell::new(false),
+            overruns: Cell::new(0),
             tuning: LegTuning::default(),
             origin: None,
             aligned: false,
@@ -654,7 +834,7 @@ impl PathFollower {
             decel: valid(decel),
             period_s: valid(period_s),
             jerk: self.slow_jerk,
-            rising: self.slow_rising,
+            accel: self.slow_accel,
         });
     }
 
@@ -668,15 +848,68 @@ impl PathFollower {
         }
     }
 
-    /// Sets how fast the robot is speeding up as this cycle begins, m/s²: under a
-    /// jerk it slows down only once that acceleration has died away, faster and
-    /// farther on by then. A value that is no number or not above zero reads as
-    /// `0.0`, a robot holding or losing speed.
-    pub fn set_slow_down_rising(&mut self, accel: f64) {
-        self.slow_rising = if accel > 0.0 { accel } else { 0.0 };
+    /// Sets how fast the robot's speed along its way changes as this cycle begins,
+    /// m/s², negative slowing down, the shaper's: under a jerk the robot slows into
+    /// a point ahead from the state it is in ([`Self::planned_step`]), and one
+    /// speeding up only once that acceleration has died away, faster and farther
+    /// on by then. A value that is no number reads as `0.0`.
+    pub fn set_slow_down_accel(&mut self, accel: f64) {
+        self.slow_accel = if accel.is_finite() { accel } else { 0.0 };
         if let Some(slow_down) = &mut self.slow_down {
-            slow_down.rising = self.slow_rising;
+            slow_down.accel = self.slow_accel;
         }
+    }
+
+    /// The step the last command was planned as, where a point ahead held the
+    /// robot back under a jerk: the speed, m/s, a period on, and the acceleration
+    /// along the way, m/s², that reaches it from the shaper's state. A shaper
+    /// given that speed takes the step whole: following it as a target, it would
+    /// close on it at a rate of its own and land on it in one period. `None` where
+    /// nothing ahead held the robot back so, or without a jerk.
+    #[must_use]
+    pub fn planned_step(&self) -> Option<(f64, f64)> {
+        self.planned.get()
+    }
+
+    /// What the last command held the robot to but for the points ahead that
+    /// planned its step ([`Self::planned_step`]), m/s: the leg's limit, the bend
+    /// it drives, its top speed. A shaper taking the step whole lands on this no
+    /// later than it would without the step: the step bounds how fast the robot
+    /// may go, and does not ask it to go faster than this lets it.
+    #[must_use]
+    pub fn planned_ceiling(&self) -> f64 {
+        self.ceiling.get()
+    }
+
+    /// `along`, the speed along the way a command comes to after its geometry,
+    /// m/s, as the step it is to be where a point ahead planned one: no lower than
+    /// the jerk lets the shaper slow to this period, and planned anew at it.
+    ///
+    /// Steering for its heading and its turn trims the speed the look ahead found,
+    /// by a share of it: a step set by a point ahead, trimmed so, would ask the
+    /// shaper for a deceleration it reaches in no one period. Held to the step,
+    /// such a trim takes effect at the jerk.
+    fn stepped_along(&self, along: f64) -> f64 {
+        let (Some((planned, _)), Some(slow_down)) = (self.planned.get(), self.slow_down) else {
+            return along;
+        };
+        if along >= planned {
+            return along;
+        }
+        let (v, a, t) = (self.speed_now, slow_down.accel, slow_down.period_s);
+        let lowest = (-slow_down.jerk).mul_add(t, a).max(-slow_down.decel);
+        let accel = (2.0 * (along - v) / t - a).max(lowest);
+        let next = (0.5 * (a + accel)).mul_add(t, v);
+        self.planned.set(Some((next, accel)));
+        next
+    }
+
+    /// How many commands found a point ahead that no step the jerk allows lands on
+    /// the limit of, a point that came too late: the robot then slows into it as
+    /// it would without a jerk, the limit first.
+    #[must_use]
+    pub fn braking_overruns(&self) -> u64 {
+        self.overruns.get()
     }
 
     /// How fast the robot slows down into a slower leg ahead, m/s².
@@ -774,7 +1007,7 @@ impl PathFollower {
     /// payload's lateral jerk allows, the push across the way changing by `v`
     /// times it, infinite where only a load's lateral acceleration
     /// ([`Self::set_lateral_hold`]) holds the way. Such a robot is sent its way at a
-    /// rate ([`Self::slide_way`]) and turns it into and out of its bends over the
+    /// rate and turns it into and out of its bends over the
     /// length this needs, as one that turns round them does its heading by its turn
     /// rate. `None` sends the way as wanted, its shaper shaping the velocity's
     /// parts each on its own. A value that is no number or negative reads as
@@ -928,6 +1161,19 @@ impl PathFollower {
         robot_y: f64,
         robot_theta: f64,
     ) -> VelocityCommand {
+        self.planned.set(None);
+        self.ceiling.set(f64::INFINITY);
+        self.overran.set(false);
+        let command = self.command(robot_x, robot_y, robot_theta);
+        if self.overran.get() {
+            self.overruns.set(self.overruns.get() + 1);
+        }
+        command
+    }
+
+    /// [`Self::compute_velocity`]'s command, the step it plans and any point
+    /// overrun noted on the way.
+    fn command(&self, robot_x: f64, robot_y: f64, robot_theta: f64) -> VelocityCommand {
         let Some(wp) = self.current_waypoint() else {
             return VelocityCommand::ZERO;
         };
@@ -1203,7 +1449,63 @@ impl PathFollower {
             .as_ref()
             .and_then(|c| c.stretches_from(here.max(0.0)).next())
             .map_or(decel, |stretch| self.rate_on(decel, stretch.k, wp));
-        let within = |limit: f64, room: f64| slow_down.within(limit, room, rate_here);
+        // Under a jerk a point ahead holds the robot by the step it is to take from
+        // the state it is in; the slowest such step is the command's, and is noted
+        // for the shaper. A point no step lands on holds as without a jerk.
+        let speed = self.speed_now;
+        // A precise leg's approach, down to creeping, is the precise stop's to
+        // close at creeping and settling speeds, not a slowdown's to plan.
+        let approaching = wp.leg.precise
+            && remaining <= self.tuning.approach_zone_m
+            && speed <= self.tuning.creep_mps;
+        let planning = slow_down.jerk.is_finite() && speed.is_finite() && !approaching;
+        let within = |limit: f64, room: f64, way: &Room| {
+            // With no room, at or past the point, its limit is the robot's target.
+            if !planning || room <= 0.0 {
+                let held = slow_down.within(limit, room, rate_here);
+                self.ceiling.set(self.ceiling.get().min(held));
+                return held;
+            }
+            match slow_down.braking(limit, room, way.ramp_rate(rate_here), speed) {
+                Braking::Free => f64::INFINITY,
+                held_back @ (Braking::Step(next) | Braking::Forced(next)) => {
+                    if matches!(held_back, Braking::Forced(_)) {
+                        self.overran.set(true);
+                    }
+                    if self.planned.get().is_none_or(|(held, _)| next < held) {
+                        let accel = 2.0 * (next - speed) / slow_down.period_s - slow_down.accel;
+                        self.planned.set(Some((next, accel)));
+                    }
+                    next
+                }
+                Braking::Overrun => {
+                    self.overran.set(true);
+                    let held = slow_down.within(limit, room, rate_here);
+                    self.ceiling.set(self.ceiling.get().min(held));
+                    held
+                }
+            }
+        };
+        // Whether a stop `room` ahead would hold the robot back no more than `top`:
+        // a point there, or farther on, holds nothing back.
+        //
+        // Under a jerk a stop is not the hardest point to land on: coming down onto
+        // a limit with the deceleration dying away there takes longer, a little
+        // above standing, than onto standing itself, the longest at `r² / 2j`
+        // slowing down the whole rate, at a third of the speed short of it. Each is
+        // asked, no faster than the robot moves.
+        let beyond = |room: f64, top: f64, way: &Room| {
+            if planning && room > 0.0 {
+                let r = way.ramp_rate(rate_here);
+                [0.0, r * r / (2.0 * slow_down.jerk), speed / 3.0, speed]
+                    .into_iter()
+                    .all(|limit| {
+                        slow_down.braking(limit.min(speed), room, r, speed) == Braking::Free
+                    })
+            } else {
+                slow_down.within(0.0, room, rate_here) >= top
+            }
+        };
         // The room in the last `back` metres of `leg`, and past its start at the
         // rate on a line.
         let tail = |leg: &Waypoint, back: f64| match &leg.curve {
@@ -1218,6 +1520,7 @@ impl PathFollower {
             None => decel * back,
         };
         let mut top = own;
+        self.ceiling.set(self.ceiling.get().min(own));
         let mut way = Room::default();
         // Lays down a curve's stretches from `from` on, holding the speed to each
         // bend's where the robot takes it, `early` of room before the way read so
@@ -1235,11 +1538,11 @@ impl PathFollower {
             for (i, stretch) in curve.stretches_from(from).enumerate() {
                 let back = if i == 0 { early.max(entry) } else { early };
                 let room = (way.room - back).max(0.0);
-                if within(0.0, room) >= *top {
+                if beyond(room, *top, way) {
                     way.past = true;
                     return;
                 }
-                *top = top.min(within(bend(stretch, leg), room));
+                *top = top.min(within(bend(stretch, leg), room, way));
                 way.over(
                     stretch.to - stretch.from,
                     self.rate_on(decel, stretch.k, leg),
@@ -1250,7 +1553,7 @@ impl PathFollower {
         // of room: nothing once the way lies past the robot's reach.
         let hold = |limit: f64, back: f64, top: &mut f64, way: &Room| {
             if !way.past {
-                *top = top.min(within(limit, (way.room - back).max(0.0)));
+                *top = top.min(within(limit, (way.room - back).max(0.0), way));
             }
         };
         // Comes down to a stop `back` of room before the way read so far ends, where
@@ -1259,13 +1562,18 @@ impl PathFollower {
         // cut to nothing at once. As far as the robot can slow down at all: one that
         // cannot keeps to the distance left alone. It still closes on that point at
         // the settling speed, or a robot a hair short of it would stand there for
-        // good.
+        // good. Under a jerk the step that lands on the stop holds the robot back,
+        // not the distance left as well: that would take hold short of the stop at
+        // once, the deceleration at no rate the jerk allows. And it lands on the
+        // settling speed, which the robot closes at, not on standing: landing below
+        // the speed it is held up to, no step would ever land.
         let settle = self.tuning.settle_mps;
         let stop_at = |distance: f64, back: f64, way: &Room| {
-            let mut down = distance;
+            let floor = settle.min(distance);
+            let mut down = if planning { f64::INFINITY } else { distance };
             if decel > 0.0 {
-                hold(0.0, back, &mut down, way);
-                down = down.max(settle.min(distance));
+                hold(if planning { floor } else { 0.0 }, back, &mut down, way);
+                down = down.max(floor);
             }
             down
         };
@@ -1614,19 +1922,23 @@ impl PathFollower {
             .map(|s| s.period_s)
             .filter(|p| *p > 0.0)?;
         let (linear, lateral) = self.velocity_now?;
-        let pace = speed.max(self.tuning.creep_mps).max(MIN_PACE_MPS);
+        let now = linear.hypot(lateral);
+        // The way turns at the speed the robot moves, not one asked of it: a
+        // speed asked far above it, a slowdown ahead having let go, would turn the
+        // way that many times over.
+        let moving = speed.min(now);
+        let pace = moving.max(self.tuning.creep_mps).max(MIN_PACE_MPS);
         let steer = (self.tuning.line_gain * frame.offset / pace)
             .atan()
             .clamp(-self.tuning.depart_rad, self.tuning.depart_rad);
         let (lead, per_m) = self.sliding_lead(frame, from, speed, wp);
         let wanted = frame.uy.atan2(frame.ux) + lead - steer;
-        let now = linear.hypot(lateral);
         if now <= SLIDE_MIN_MPS {
             return Some(wanted);
         }
         let way = theta + lateral.atan2(linear);
         let turn_max = self.slide_rate.min(self.lateral_hold) / now;
-        let fed = speed * per_m;
+        let fed = moving * per_m;
         // The way is read off the velocity the robot travelled at over the last
         // period, which held the path's way half a period back: compared as it
         // stands, a robot on its track would read as turned short of it, and
@@ -2018,7 +2330,7 @@ impl PathFollower {
             if self.kinematics == KinematicsModel::Mecanum {
                 // World velocity along the track plus a pull back onto it, turned
                 // into the robot frame. Together, not each, no faster than the limit.
-                let speed = speed.min(most);
+                let speed = self.stepped_along(speed.min(most));
                 let turned_way = self.slide_way(frame, (from, wp), theta, speed);
                 let pull = -(self.tuning.line_gain * offset).clamp(-top, top);
                 let ground = speed.hypot(pull);
@@ -2072,7 +2384,7 @@ impl PathFollower {
                 let want = frame.uy.atan2(frame.ux) + ahead - steer;
                 let error = kinematics::delta_theta(travel, want);
                 let heading = speed * (1.0 - error.abs() / std::f64::consts::PI).max(0.0);
-                let along = heading.max(speed.min(least)).min(most);
+                let along = self.stepped_along(heading.max(speed.min(least)).min(most));
                 // Steering back onto the track keeps to what a load holds the
                 // robot to across its way, `v·ω` (see `set_lateral_hold`).
                 let across = if along > 0.0 {

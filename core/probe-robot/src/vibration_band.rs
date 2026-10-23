@@ -39,6 +39,10 @@ pub struct Crossing {
     /// The acceleration of the band the robot is crossing, m/s²; `None` away
     /// from any.
     pub min_accel: Option<f64>,
+    /// How much speed is left, m/s, to the end of the band the robot is crossing
+    /// that it crosses toward: its high end speeding up, its low end slowing
+    /// down. Infinite away from any.
+    pub to_end: f64,
 }
 
 /// The judgement on the band the robot last neared from below.
@@ -70,6 +74,7 @@ impl BandCrossing {
         let away = Crossing {
             target,
             min_accel: None,
+            to_end: f64::INFINITY,
         };
 
         if let Some(band) = bands.iter().find(|b| speed < b.high_mps - AT_END)
@@ -92,6 +97,11 @@ impl BandCrossing {
             return Crossing {
                 target: if crosses { target } else { band.low_mps },
                 min_accel: crosses.then_some(band.min_accel_mps2),
+                to_end: if crosses {
+                    (band.high_mps - speed).max(0.0)
+                } else {
+                    f64::INFINITY
+                },
             };
         }
 
@@ -102,6 +112,7 @@ impl BandCrossing {
             return Crossing {
                 target,
                 min_accel: Some(band.min_accel_mps2),
+                to_end: (speed - band.low_mps).max(0.0),
             };
         }
         away
@@ -221,7 +232,8 @@ mod tests {
             got,
             Crossing {
                 target: 0.4,
-                min_accel: None
+                min_accel: None,
+                to_end: f64::INFINITY,
             }
         );
         let got = bands.step(&[BAND], 0.4, 1.0, can(0.0));
