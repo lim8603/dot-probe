@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { currentAuthToken } from '../../api/client';
 import { WarningAmber as WarningAmberIcon } from '../../components/icons';
+import { sameRecord, useStableValue } from '../../hooks/useStableValue';
 import type { EquipmentLiveState, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
 import FleetMap from './FleetMap';
 import OperationsPanel from './OperationsPanel';
@@ -78,8 +79,10 @@ import {
   frameAt,
   localClock,
   rewindClock,
+  rewindTrailPoints,
   rewindUrlFrom,
   timelineFromManifest,
+  trailAt,
 } from './fleetRewind';
 import RewindBar, { RewindModeOverlay } from './RewindBar';
 import { connectFleetSocket, FLEET_WS_URLS } from './fleetSocket';
@@ -112,6 +115,12 @@ interface LiveOps {
   /** The fleet's order ledger is not taking writes; orders are refused until it clears. */
   ledgerStalled?: boolean | null;
 }
+
+/** Zone occupancy as drawn: the same kind and chip text need no repaint. */
+const sameZoneStates = (a: Record<string, ZoneOccupancy>, b: Record<string, ZoneOccupancy>) =>
+  sameRecord(a, b, (p, q) => p.kind === q.kind && p.label === q.label);
+const sameEquipmentStates = (a: Record<string, EquipmentLiveState>, b: Record<string, EquipmentLiveState>) =>
+  sameRecord(a, b);
 
 const CONN_DOT: Record<ConnectionStatus, string> = {
   connected: 'success.main',
@@ -234,21 +243,17 @@ export default function FleetView() {
   // **replayed frame** instead of the live entities. Live frames keep arriving and update the
   // entities, but they are not the display source, so the screen stays still, and returning to live
   // only switches the source back and resyncs to the latest at once.
-  const rewindTrail = useMemo<Array<[number, number]>>(() => {
-    if (!frame || !selectedRobotId) return [];
-    // Retrace the measured positions from the window's frames up to the playhead (selected robot
-    // only), with the same minimum-step filter as the live trail.
-    const points: Array<[number, number]> = [];
-    for (const past of rewind.frames) {
-      if (past.t > rewind.playheadMs) break;
-      const robot = past.update.robots.find((r) => r.robot_id === selectedRobotId);
-      if (!robot?.localized) continue;
-      const last = points[points.length - 1];
-      if (last && (robot.x - last[0]) ** 2 + (robot.y - last[1]) ** 2 < 0.15 ** 2) continue;
-      points.push([robot.x, robot.y]);
-    }
-    return points.length > 1 ? points : [];
-  }, [frame, selectedRobotId, rewind.frames, rewind.playheadMs]);
+  //
+  // The trail retraces the selected robot's measured positions from the window's frames up to the
+  // playhead, with the same minimum-step filter as the live trail.
+  const rewindTrailSource = useMemo(
+    () => (selectedRobotId ? rewindTrailPoints(rewind.frames, selectedRobotId) : []),
+    [rewind.frames, selectedRobotId],
+  );
+  const rewindTrail = useMemo(
+    () => (frame ? trailAt(rewindTrailSource, rewind.playheadMs) : []),
+    [frame, rewindTrailSource, rewind.playheadMs],
+  );
 
   const rewindRobots = useMemo<Robot[]>(() => {
     if (!frame) return [];
@@ -634,14 +639,20 @@ export default function FleetView() {
     [selectedRobotUuid],
   );
 
+  // Robot serials by runtime id, for every place that names a robot from an id in a frame or event.
+  const robotSerialById = useMemo(
+    () => new Map(displayRobots.map((r) => [r.robotId, r.serialNumber])),
+    [displayRobots],
+  );
+
   // Zone occupancy: resolves the frame's robot ids to display names (serial first) and builds the
   // occupancy chip text here. Occupants win over reservations when a zone has both; presence is the
   // more urgent fact for the operator.
-  const zoneStates = useMemo<Record<string, ZoneOccupancy>>(() => {
-    const nameOf = (id: string) => {
-      const robot = displayRobots.find((r) => r.robotId === id);
-      return robot?.serialNumber ?? id.slice(0, 8);
-    };
+  //
+  // Zone and equipment states are derived from every 5 Hz frame but keep their identity until their
+  // content changes: the map repaints both layers whenever they change.
+  const zoneStatesNow = useMemo<Record<string, ZoneOccupancy>>(() => {
+    const nameOf = (id: string) => robotSerialById.get(id) ?? id.slice(0, 8);
     const out: Record<string, ZoneOccupancy> = {};
     for (const zone of displayZones) {
       const occupied = zone.occupants.length > 0;
@@ -655,10 +666,11 @@ export default function FleetView() {
       };
     }
     return out;
-  }, [displayZones, displayRobots, t]);
+  }, [displayZones, robotSerialById, t]);
+  const zoneStates = useStableValue(zoneStatesNow, sameZoneStates);
 
   // Equipment (charger) state: maps the server's `ChargerStatus` vocabulary to canvas visual states.
-  const equipmentStates = useMemo<Record<string, EquipmentLiveState>>(() => {
+  const equipmentStatesNow = useMemo<Record<string, EquipmentLiveState>>(() => {
     const kind: Record<string, EquipmentLiveState> = {
       Charging: 'inUse',
       Reserved: 'reserved',
@@ -672,6 +684,7 @@ export default function FleetView() {
     }
     return out;
   }, [displayChargers]);
+  const equipmentStates = useStableValue(equipmentStatesNow, sameEquipmentStates);
 
   const visibleEvents = useMemo(
     () => filterTimeline(displayTimeline, feedFilter, statusFilter),
@@ -705,8 +718,8 @@ export default function FleetView() {
     [toWall],
   );
   const stripRobotName = useCallback(
-    (robotId: string) => displayRobots.find((r) => r.robotId === robotId)?.serialNumber ?? null,
-    [displayRobots],
+    (robotId: string) => robotSerialById.get(robotId) ?? null,
+    [robotSerialById],
   );
 
   // ── Setting the initial pose ──────────────────────────────────────
@@ -1093,7 +1106,7 @@ export default function FleetView() {
               liveNowMs={simTimeMs}
               connected={connectionStatus === 'connected'}
               toWall={toWall}
-              robotName={(id) => displayRobots.find((r) => r.robotId === id)?.serialNumber ?? null}
+              robotName={stripRobotName}
               events={frame ? rewind.events : timeline}
               showEventMarks={rewind.showEventMarks}
               loading={rewind.loading}

@@ -60,6 +60,7 @@ import { portEnabled } from './overlayTypes';
 import { curveFactsOf, curvePoints } from './linkCurves';
 import type { OverlayTrajectory } from './overlayTypes';
 import { linkDrawing } from './linkGeometry';
+import { layoutIndex } from './layoutIndex';
 import { fs } from '../../theme/tokens';
 
 export type CanvasTool =
@@ -1204,9 +1205,13 @@ export default function LayoutCanvas({
       seen.add(robot.robotId);
       const existing = features.get(robot.robotId);
       if (existing) {
-        (existing.getGeometry() as Point).setCoordinates([robot.x, robot.y]);
         existing.set('marker', robot, /* silent */ true);
-        existing.changed();
+        // Moving the point already fires the feature's change; a robot standing still needs one for
+        // its status, heading or badge.
+        const point = existing.getGeometry() as Point;
+        const [x, y] = point.getCoordinates();
+        if (x !== robot.x || y !== robot.y) point.setCoordinates([robot.x, robot.y]);
+        else existing.changed();
         continue;
       }
       const feature = new Feature(new Point([robot.x, robot.y]));
@@ -1327,13 +1332,14 @@ export default function LayoutCanvas({
   }, [subdued, extent]);
 
   // Planned route (dashed + direction marks + destination ring) and trail (solid, fading tail), for
-  // the selected robot only. Same status colour as its marker, so they read as one.
+  // the selected robot only. Same status colour as its marker, so they read as one. The effect reads
+  // that one colour rather than the robot list, which changes on every 5 Hz frame.
+  const selectedStatus = robots?.find((r) => r.robotId === selectedRobotId)?.status ?? null;
   useEffect(() => {
     const source = sourcesRef.current?.route;
     if (!source) return;
     source.clear();
-    const marker = robots?.find((r) => r.robotId === selectedRobotId);
-    const color = statusColor(theme, marker?.status ?? null);
+    const color = statusColor(theme, selectedStatus);
 
     if (trailLine && trailLine.length > 1) {
       // OL strokes have no gradients; per-segment opacity approximates the fade. The array runs past →
@@ -1423,7 +1429,7 @@ export default function LayoutCanvas({
       feature.setStyle(styles);
       source.addFeature(feature);
     }
-  }, [routeLine, routeDestLabel, trailLine, robots, selectedRobotId, theme, extent]);
+  }, [routeLine, routeDestLabel, trailLine, selectedStatus, theme, extent]);
 
   // Zone occupancy and equipment state arrive at 5 Hz: store them in refs and only request a repaint.
   useEffect(() => {
@@ -1514,7 +1520,7 @@ export default function LayoutCanvas({
     const offColor = theme.palette.text.disabled;
 
     layers.zones.setStyle((feature) => {
-      const zone = docRef.current.zones.find((z) => z.id === feature.get('featureId'));
+      const zone = layoutIndex(docRef.current).zones.get(feature.get('featureId'));
       if (!zone) return undefined;
       const color = colors[zone.taxonomy];
       const selected = isSelected('zone', zone.id);
@@ -1603,11 +1609,12 @@ export default function LayoutCanvas({
     // shifted line is also the hit line: OL hit detection uses the style geometry, so the two of a
     // pair are picked separately. A curved link's feature already holds the curve's points.
     layers.links.setStyle((feature, resolution) => {
-      const link = docRef.current.links.find((l) => l.id === feature.get('featureId'));
+      const index = layoutIndex(docRef.current);
+      const link = index.links.get(feature.get('featureId'));
       if (!link) return undefined;
       const selected = isSelected('link', link.id);
       const geometry = feature.getGeometry() as LineString;
-      const paired = docRef.current.links.some((l) => l.from === link.to && l.to === link.from);
+      const paired = index.paired.has(link.id);
       const drawing = linkDrawing(geometry.getCoordinates() as [number, number][], paired, resolution);
       const line = new LineString(drawing.line);
 
@@ -1645,7 +1652,7 @@ export default function LayoutCanvas({
     });
 
     layers.nodes.setStyle((feature) => {
-      const node = docRef.current.nodes.find((n) => n.id === feature.get('featureId'));
+      const node = layoutIndex(docRef.current).nodes.get(feature.get('featureId'));
       if (!node) return undefined;
       const selected = isSelected('node', node.id);
       const pending = pendingLinkRef.current === node.id;
@@ -1688,16 +1695,15 @@ export default function LayoutCanvas({
       const count = feature.get('portCount') as number | undefined;
       if (!count) return undefined;
       const nodeId = feature.get('featureId') as string;
-      const selected = docRef.current.ports.some(
-        (p) => p.node_id === nodeId && isSelected('port', p.id),
-      );
+      const index = layoutIndex(docRef.current);
+      const stack = index.portsByNode.get(nodeId) ?? [];
+      const selected = stack.some((p) => isSelected('port', p.id));
 
       // One badge counts several ports of a node. The badge stays live while any of them is usable and
       // turns off only when all are off. Which level is off is told by the popup and property panel
       // (the map does not draw levels apart).
-      const stack = docRef.current.ports.filter((p) => p.node_id === nodeId);
       // When the contact node is off, none of its ports is usable: there is nowhere to stand.
-      const contact = docRef.current.nodes.find((n) => n.id === nodeId);
+      const contact = index.nodes.get(nodeId);
       const anyUsable =
         inUse('node', nodeId, contact?.enabled) &&
         stack.some((p) => inUse('port', p.id, portEnabled(p)));
@@ -1747,7 +1753,7 @@ export default function LayoutCanvas({
     });
 
     layers.equipments.setStyle((feature) => {
-      const equipment = docRef.current.equipments.find((e) => e.id === feature.get('featureId'));
+      const equipment = layoutIndex(docRef.current).equipments.get(feature.get('featureId'));
       if (!equipment) return undefined;
       const selected = isSelected('equipment', equipment.id);
 

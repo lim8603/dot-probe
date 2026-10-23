@@ -26,6 +26,7 @@ import {
   Timeline as SegmentIcon,
   Undo as UndoIcon,
 } from '../../components/icons';
+import { createLiveValue, type LiveValue, useLiveValue } from '../../hooks/liveValue';
 import { apiClient } from '../../api/client';
 import { ApiError, type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
@@ -244,7 +245,7 @@ function EditorBody({
   const [pick, setPick] = useState<PickState | null>(null);
   const [scalePair, setScalePair] = useState<[Point, Point] | null>(null);
   const [rotatePair, setRotatePair] = useState<[Point, Point] | null>(null);
-  const [cursor, setCursor] = useState<Point | null>(null);
+  const [cursor] = useState(() => createLiveValue<Point | null>(null));
   const [resolution, setResolution] = useState<number | undefined>(undefined);
   const [saveOpen, setSaveOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
@@ -574,7 +575,7 @@ function EditorBody({
               marks={marks}
               picking={!!pick}
               onPickPoint={handlePick}
-              onPointerMove={setCursor}
+              onPointerMove={cursor.set}
               onResolutionChange={setResolution}
               tiles={tiles}
             />
@@ -588,7 +589,9 @@ function EditorBody({
             <Box sx={{ flex: 1, minWidth: 0, color: 'text.secondary', fontWeight: 600 }} data-testid="background-editor-hint">
               {hint}
             </Box>
-            <Box sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatCoordinate(cursor ? [cursor.x, cursor.y] : undefined)}</Box>
+            <Box sx={{ fontVariantNumeric: 'tabular-nums' }}>
+              <CursorReadout cursor={cursor} />
+            </Box>
             <Box sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatScale(resolution)}</Box>
           </Stack>
         </Stack>
@@ -705,6 +708,12 @@ function EditorBody({
       </Dialog>
     </>
   );
+}
+
+/** The status bar's cursor coordinate, the one part of the editor re-rendered as the pointer moves. */
+function CursorReadout({ cursor }: { cursor: LiveValue<Point | null> }) {
+  const at = useLiveValue(cursor);
+  return <>{formatCoordinate(at ? [at.x, at.y] : undefined)}</>;
 }
 
 function RailButton({

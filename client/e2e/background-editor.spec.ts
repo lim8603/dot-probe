@@ -123,6 +123,11 @@ test('background editor - three calibrations + undo + close confirmation + save 
   await editor.getByRole('button', { name: '다시 실행' }).click();
   await expect(theta).toHaveValue('-1.4');
 
+  // The status bar follows the pointer.
+  const [hoverX, hoverY] = await siteToScreen(page, [5, 5]);
+  await page.mouse.move(hoverX, hoverY);
+  await expect(editor.getByText(/x: -?[\d.]+, y: -?[\d.]+ \(m\)/)).toBeVisible();
+
   // ── Scale = pick two points and type the measured length: a 10 m edge becomes 20 m ──
   await editor.getByTestId('calibrate-pick-scale').click();
   await expect(editor.getByTestId('background-editor-hint')).toHaveText('실측 거리를 아는 두 점 중 첫 점을 클릭하세요');

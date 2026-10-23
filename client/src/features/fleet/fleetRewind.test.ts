@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   frameAt,
+  rewindTrailPoints,
   rewindUrlFrom,
   timelineFromManifest,
+  trailAt,
   windowFromEntries,
   type RewindFrame,
 } from './fleetRewind';
@@ -124,5 +126,50 @@ describe('frameAt', () => {
   it('falls back to the first frame before the window and null when empty', () => {
     expect(frameAt(frames, 50)?.t).toBe(100);
     expect(frameAt([], 100)).toBeNull();
+  });
+});
+
+describe('rewind trail', () => {
+  const at = (t: number, robots: Array<{ id: string; x: number; y: number; localized?: boolean }>): RewindFrame => ({
+    t,
+    update: {
+      sim_time_ms: t,
+      wall_time_ms: 0,
+      robots: robots.map((r) => ({ robot_id: r.id, x: r.x, y: r.y, localized: r.localized ?? true })),
+      events: [],
+      missions: [],
+      orders: [],
+      zones: [],
+      chargers: [],
+      alarms: [],
+    } as unknown as RewindFrame['update'],
+  });
+  const frames = [
+    at(100, [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 9, y: 9 }]),
+    // Jitter below the minimum step adds nothing.
+    at(200, [{ id: 'a', x: 0.1, y: 0 }]),
+    at(300, [{ id: 'a', x: 1, y: 0 }]),
+    // An unlocalized pose is no measurement.
+    at(400, [{ id: 'a', x: 5, y: 5, localized: false }]),
+    at(500, [{ id: 'a', x: 2, y: 0 }]),
+  ];
+
+  it("keeps the selected robot's measured poses that moved at least the minimum step", () => {
+    expect(rewindTrailPoints(frames, 'a')).toEqual([
+      { t: 100, x: 0, y: 0 },
+      { t: 300, x: 1, y: 0 },
+      { t: 500, x: 2, y: 0 },
+    ]);
+  });
+
+  it('cuts the trail at the playhead and draws nothing from a single point', () => {
+    const points = rewindTrailPoints(frames, 'a');
+    expect(trailAt(points, 450)).toEqual([
+      [0, 0],
+      [1, 0],
+    ]);
+    expect(trailAt(points, 9999)).toHaveLength(3);
+    expect(trailAt(points, 250)).toEqual([]);
+    expect(trailAt(rewindTrailPoints(frames, 'b'), 9999)).toEqual([]);
   });
 });

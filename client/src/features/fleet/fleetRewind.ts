@@ -198,3 +198,43 @@ export function frameAt(frames: RewindFrame[], playheadMs: number): RewindFrame 
   }
   return frames[lo];
 }
+
+/** Minimum movement in meters between rewind trail points, so jitter while standing adds none. */
+const REWIND_TRAIL_STEP_M = 0.15;
+
+/** One point of a robot's rewind trail: a measured pose and the frame time it was recorded at. */
+export interface RewindTrailPoint {
+  t: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * The measured positions of `robotId` across the window's frames, keeping a point only once the
+ * robot moved the minimum step from the last kept one.
+ *
+ * Built once per window and robot, so the 250 ms playback tick only cuts it with {@link trailAt}
+ * instead of searching every frame's robots again. Keeping a point depends only on the points
+ * before it, so cutting the whole window's trail at the playhead equals building it up to there.
+ */
+export function rewindTrailPoints(frames: RewindFrame[], robotId: string): RewindTrailPoint[] {
+  const points: RewindTrailPoint[] = [];
+  for (const frame of frames) {
+    const robot = frame.update.robots.find((r) => r.robot_id === robotId);
+    if (!robot?.localized) continue;
+    const last = points[points.length - 1];
+    if (last && (robot.x - last.x) ** 2 + (robot.y - last.y) ** 2 < REWIND_TRAIL_STEP_M ** 2) continue;
+    points.push({ t: frame.t, x: robot.x, y: robot.y });
+  }
+  return points;
+}
+
+/** The trail up to the playhead as map coordinates; empty when fewer than two points are drawn. */
+export function trailAt(points: RewindTrailPoint[], playheadMs: number): Array<[number, number]> {
+  const drawn: Array<[number, number]> = [];
+  for (const point of points) {
+    if (point.t > playheadMs) break;
+    drawn.push([point.x, point.y]);
+  }
+  return drawn.length > 1 ? drawn : [];
+}

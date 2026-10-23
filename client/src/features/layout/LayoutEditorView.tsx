@@ -34,6 +34,7 @@ import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
 
 import PageGuide from '../../components/layout/PageGuide';
+import { createLiveValue, type LiveValue, useLiveValue } from '../../hooks/liveValue';
 import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
 import { apiClient } from '../../api/client';
@@ -111,6 +112,11 @@ function placementsOf(unit: EquipmentUnit): EquipmentPlacement[] {
   );
 }
 
+/** The status bar's pointer coordinate, the one part of the view re-rendered as the pointer moves. */
+function PointerReadout({ pointer }: { pointer: LiveValue<number[] | undefined> }) {
+  return <>{formatCoordinate(useLiveValue(pointer))}</>;
+}
+
 const ALL_VISIBLE: Record<OverlayLayerKey, boolean> = {
   zones: true,
   links: true,
@@ -144,9 +150,8 @@ export default function LayoutEditorView() {
   const protocolCatalog = useProtocolCatalog(pin.organizationId);
   const background = useMapBackground(pin.mapId, pin.mapVersionId);
   // The background tile descriptor needs a stable identity. As an inline object literal it would be
-  // new on every render (pointer moves re-render this view through `setPointer`), rerunning the
-  // canvas tile effect (`[backgroundTiles, extent]`), whose `setSource(null)` → `setSource(...)`
-  // makes tiles vanish and reappear (flicker while moving).
+  // new on every render of this view, rerunning the canvas tile effect (`[backgroundTiles, extent]`),
+  // whose `setSource(null)` → `setSource(...)` makes tiles vanish and reappear (flicker while moving).
   const backgroundTiles = useMemo(
     () =>
       background.background && pin.mapId
@@ -158,6 +163,11 @@ export default function LayoutEditorView() {
         : undefined,
     [background.background, pin.mapId],
   );
+  // Same reason: the canvas syncs these labels into a ref in an effect keyed on them.
+  const minimapLabels = useMemo(
+    () => ({ tip: tc('minimap.tip'), collapse: tc('minimap.collapse'), expand: tc('minimap.expand') }),
+    [tc],
+  );
   const backgroundVersion = background.background?.version.version_no ?? null;
   const backgroundHash = background.background?.version.content_hash.slice(0, 8) ?? '';
   const history = useEditorHistory();
@@ -168,7 +178,7 @@ export default function LayoutEditorView() {
   const [selection, setSelection] = useState<EditorSelection | null>(null);
   const [visibility, setVisibility] = useState(ALL_VISIBLE);
   const [measure, setMeasure] = useState<number | null>(null);
-  const [pointer, setPointer] = useState<number[] | undefined>(undefined);
+  const [pointer] = useState(() => createLiveValue<number[] | undefined>(undefined));
   const [resolution, setResolution] = useState<number | undefined>(undefined);
 
   // Right panel tabs: place (first on open; pick an instance and place it on the plan) and overlay
@@ -927,11 +937,7 @@ export default function LayoutEditorView() {
               // so the design value is the answer; only the fleet view adds the live layer, with the same
               // shapes.
               offLabel={t('layoutEditor.properties.disabledTag')}
-              minimapLabels={{
-                tip: tc('minimap.tip'),
-                collapse: tc('minimap.collapse'),
-                expand: tc('minimap.expand'),
-              }}
+              minimapLabels={minimapLabels}
               onSelect={select}
               onDrawZone={handleDrawZone}
               onReshapeZone={handleReshapeZone}
@@ -941,7 +947,7 @@ export default function LayoutEditorView() {
               onLink={handleLink}
               onAddPort={handleAddPort}
               onMeasure={setMeasure}
-              onPointerMove={setPointer}
+              onPointerMove={pointer.set}
               onResolutionChange={setResolution}
             />
           )}
@@ -1324,7 +1330,7 @@ export default function LayoutEditorView() {
         }}
       >
         <Typography variant="caption" color="text.secondary" noWrap>
-          {formatCoordinate(pointer)}
+          <PointerReadout pointer={pointer} />
         </Typography>
         <Typography variant="caption" color="probe.textFaint">
           ·
