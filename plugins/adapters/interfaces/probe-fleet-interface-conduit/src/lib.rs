@@ -1857,6 +1857,9 @@ pub struct MqttConduitRobot {
     reject_reason: Option<String>,
     /// When set, the robot refuses every interrupt with this reason.
     interrupt_refusal: Option<String>,
+    /// How long the robot takes to answer a dispatch. It goes on taking
+    /// interrupts meanwhile.
+    ack_delay: std::time::Duration,
     /// Pose the robot reports as its initial idle state on connect, so the fleet
     /// sees it as a localized, available robot before any task arrives.
     start_pose: (f64, f64, f64),
@@ -1939,6 +1942,7 @@ impl MqttConduitRobot {
             robot_id,
             reject_reason: None,
             interrupt_refusal: None,
+            ack_delay: std::time::Duration::ZERO,
             start_pose: (0.0, 0.0, 0.0),
             alarms: Vec::new(),
             start_frontier: Frontier::default(),
@@ -2042,6 +2046,14 @@ impl MqttConduitRobot {
     #[must_use]
     pub fn refusing_interrupts(mut self, reason: impl Into<String>) -> Self {
         self.interrupt_refusal = Some(reason.into());
+        self
+    }
+
+    /// Make this robot answer each dispatch `delay` after it arrives, taking
+    /// interrupts meanwhile: a robot slow to answer.
+    #[must_use]
+    pub fn answering_dispatches_after(mut self, delay: std::time::Duration) -> Self {
+        self.ack_delay = delay;
         self
     }
 
@@ -2170,6 +2182,7 @@ impl MqttConduitRobot {
             syncs_seen: self.syncs_seen,
             reject_reason: self.reject_reason,
             interrupt_refusal: self.interrupt_refusal,
+            ack_delay: self.ack_delay,
             dispatch_seen: self.dispatch_seen,
             interrupts_seen: self.interrupts_seen,
             muted: self.muted,
@@ -2255,6 +2268,7 @@ struct Reactor {
     live: std::sync::Mutex<Live>,
     reject_reason: Option<String>,
     interrupt_refusal: Option<String>,
+    ack_delay: std::time::Duration,
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     interrupts_seen: watch::Sender<u32>,
     muted: Arc<AtomicBool>,
@@ -2436,8 +2450,24 @@ impl Reactor {
             reason: refusal.clone().unwrap_or_default(),
             task_id: task_id.clone(),
         };
-        self.publish(ack_topic(self.robot_id), false, ack.encode_to_vec())
-            .await;
+        if self.ack_delay.is_zero() {
+            self.publish(ack_topic(self.robot_id), false, ack.encode_to_vec())
+                .await;
+        } else {
+            // Sent apart, so the robot goes on taking interrupts while it is slow
+            // to answer.
+            let (client, topic, delay) = (
+                self.client.clone(),
+                ack_topic(self.robot_id),
+                self.ack_delay,
+            );
+            tokio::spawn(async move {
+                tokio::time::sleep(delay).await;
+                let _ = client
+                    .publish(topic, QoS::AtLeastOnce, false, ack.encode_to_vec())
+                    .await;
+            });
+        }
 
         // On accept, the robot takes the task: within the same mission the task it
         // was on becomes a finished leg, a new mission resets the frontier, so a

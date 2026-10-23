@@ -260,6 +260,49 @@ async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_stops_with_the
     rt.shutdown().await;
 }
 
+/// The fleet's emergency stop reaches a conduit robot whose dispatch answer is
+/// still to come at once, not once the answer comes (ADR-015 §11).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_emergency_stop_does_not_wait_for_a_robot_slow_to_answer_its_dispatch() {
+    let (port, hub) = start_broker();
+    let mut rt = runtime();
+    let slow = Uuid::new_v4();
+    let (mut dispatches, mut interrupts) = (None, None);
+    attach(&mut rt, &hub, port, slow, |r| {
+        let r = r.answering_dispatches_after(Duration::from_secs(5));
+        dispatches = Some(r.dispatch_receiver());
+        interrupts = Some(r.interrupt_counter());
+        r
+    })
+    .await;
+    let (dispatches, interrupts) = (dispatches.unwrap(), interrupts.unwrap());
+    rt.submit_mission(to_b().0).unwrap();
+    let sent = drive_until(&mut rt, 50, |_| dispatches.borrow().is_some()).await;
+    assert!(sent, "the dispatch never reached the robot");
+
+    // Another robot pressing its emergency stop stops the fleet.
+    let pressed = Instant::now();
+    attach(&mut rt, &hub, port, Uuid::new_v4(), |r| {
+        r.at_pose(20.0, 0.0, 0.0).with_alarms(vec![pb::Alarm {
+            code: "INTERLOCK_ESTOP_INPUT".to_owned(),
+            grade: "Emergency".to_owned(),
+            message: "pressed on the vehicle".to_owned(),
+            recovery: "Manual".to_owned(),
+            blocks_work: None,
+        }])
+    })
+    .await;
+    let reached = drive_until(&mut rt, 50, |_| *interrupts.borrow() > 0).await;
+    assert!(reached, "the emergency stop never reached the slow robot");
+    assert!(
+        pressed.elapsed() < Duration::from_secs(2),
+        "the emergency stop waited {:?}, behind the dispatch answer",
+        pressed.elapsed()
+    );
+
+    rt.shutdown().await;
+}
+
 /// A Pause the robot refuses is not taken for done: the fleet sends it again
 /// until the robot takes it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
