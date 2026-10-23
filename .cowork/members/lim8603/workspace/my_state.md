@@ -30,7 +30,7 @@
 | TASK-228 · 229 | 구역 속성 · 포트 점유 · 모델별 접근 | Planned (#317) | 228 · 229 S3 · S4 = 50 대 시드 뒤 |
 | TASK-222 | PIO 단계 타임아웃 알람 · 주행 실패 알람 (ADR-085 §#310 · §#328) | In Progress — S8 · **S9 Done #330**(주행 정지 감시 `6eda0348` · 실제 스택 확인) | S5 번역 · S7 · S6 드릴(Pulse 와) |
 | **TASK-224** | 충전 뒤 거취 옵션 · 충전기 점유 · 제자리 충전 (ADR-095) | In Progress (#317) — S1 – S4 · S6 · S7 Done | S5 드릴(Pulse 와) · 알려진 한계 = TASK-224 §4 |
-| **TASK-225** | 행위 점검: 기동과 충전 뒤 진출 전 (ADR-090 D9) | In Progress (#327) — S0 · S1 · **S2 Done**(콘솔 `7fccf764`) | **S3a 스티어 = Pulse 진행 중(#346 지시)** · S3b 엔코더 = B139 · S4 드릴 |
+| **TASK-225** | 행위 점검: 기동과 충전 뒤 진출 전 (ADR-090 D9) | In Progress (#327) — S0 · S1 · **S2 Done**(콘솔 `7fccf764`) | **S3a Done #347**(조향 점검 · merge `837a2a5c`) · S3b 엔코더 = B139 · S4 드릴(조향 포함) |
 | TASK-209 | 알람 해제 조건 정비 (ADR-079 Am.10) | In Progress (#293) — S1 – S5 Done | S6(해제 증거 칸 · 만료 · 분류 칸 — Pulse 와 함께) = 순서의 빈자리 |
 | TASK-210 | 주행 시뮬레이션 서버 | In Progress (#298) — S0 · S1 Done(WSL 1 – 300 대 · 두 대 주행 주기 초과 0 · 리뷰 고침 `ba990d5d`) | S2 기동 · S3 규모 — 50 대 주행은 TASK-220 S1 |
 | TASK-203 · 202 · 201 | 인계 · 레이아웃 꾸러미 · 로봇 ↔ 운반물 | 203 · 202 In Progress · **201 In Progress — S1 Done #334**(`94d9c7af` · 0107) | ③ 203 측위 사유 · 시계 문턱 · 202 S4 · **201 S2 Done #338**(TASK-230 S2 와 같은 계약 · 카탈로그 = TASK-201 칸 함께) · S3 관제 판정 |
@@ -44,7 +44,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#346)」 → ⓪ `ListAgents` 로 Pulse 세션에 상태 한 줄 · ① Pulse 리눅스 빨강(`drive_drill` 진행 저크 1.66 배 · #346 WSL) 고침 → TASK-225 S3a merge 요청 리뷰 · merge · 게이트(리눅스 한 바퀴 포함) → ② 리뷰 REQ-096 보고서가 오면 처리 → ③ 볼트 R003 회신 → TASK-220 S0
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#346)」 → ⓪ `ListAgents` 로 Pulse 세션에 상태 한 줄 · ~~Pulse 리눅스 빨강 · S3a merge~~ ✅ `837a2a5c` → ① Pulse 다음 작업 지시(TASK-225 S4 드릴 등) → ② 리뷰 REQ-096 보고서가 오면 처리 → ③ 볼트 R003 회신 → TASK-220 S0
 - 게이트 = 관제는 `--all-features` + `TEST_FLEET_DATABASE_URL` · e2e 전체 미실행(관련 스펙만 · #342 이후)
 
 ## 이월 항목 (개인)

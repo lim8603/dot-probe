@@ -14,11 +14,13 @@
 | 의존 | MS-004 (Robot Control Enrichment) |
 | 상태 | Planned |
 | Task 범위 | TASK-068 ~ TASK-080 |
-| 3 Phase | Wheeled (QuadSteer/MobED) → Legged (Quadruped) → Legged (Humanoid) |
+| 3 Phase | Wheeled (FourWheelSteer/MobED) → Legged (Quadruped) → Legged (Humanoid) |
 
 ---
 
-## Phase 1: Wheeled — QuadSteer / MobED (TASK-068~072)
+## Phase 1: Wheeled — FourWheelSteer / MobED (TASK-068~072)
+
+> **이름 (#347)**: `FourWheelSteer` = 네 바퀴 독립 조향 + 독립 구동(4WIS / 4WID · 스워브 · 8 채널). 옛 이름 `QuadSteer` 는 현장 용법과 충돌해 바꿨다 — 현장에서 「Quad」는 **2D2S = DoubleSteer**(구동 둘 + 조향 둘 · Master #347)다. 기구학 이름에 「Quad」를 쓰지 않는다.
 
 ### 1.1 대상 로봇
 
@@ -90,11 +92,11 @@
 **2계층 분리**:
 
 ```
-Layer 1 — 평면 기구학 (QuadSteer)
-  · KinematicsModel::QuadSteer 추가
+Layer 1 — 평면 기구학 (FourWheelSteer)
+  · KinematicsModel::FourWheelSteer 추가
   · IK: (vx, vy, ω) → 4×(steer_angle, drive_speed)
   · FK: 4×(steer_angle, drive_speed) → (vx, vy, ω)
-  · DoubleSteer는 QuadSteer의 제약 조건 특수 케이스 (front pair = same angle)
+  · DoubleSteer는 FourWheelSteer의 제약 조건 특수 케이스 (front pair = same angle)
 
 Layer 2 — 자세 제어 (PostureController, 옵션)
   · 4개 편심축 → (z, pitch, roll) 매핑
@@ -105,7 +107,7 @@ Layer 2 — 자세 제어 (PostureController, 옵션)
 
 **WheelVelocities 확장**:
 ```rust
-WheelVelocities::QuadSteer {
+WheelVelocities::FourWheelSteer {
     front_left_steering: f64,
     front_right_steering: f64,
     rear_left_steering: f64,
