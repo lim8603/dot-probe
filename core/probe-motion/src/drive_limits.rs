@@ -436,8 +436,12 @@ fn lowest(values: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
 /// The load mass: the sum of known weights, raised to the rated payload when a
 /// weight or the load itself is not known. A load past the rating is refused
 /// elsewhere, so the rating is the most an unknown load can truly weigh.
+///
+/// An unidentified load with no candidates is still a load: the robot's settings
+/// may declare no payload it can carry, and the rating then stands for it all
+/// the same.
 fn load_mass(robot: &RobotModelLimits, loads: &[LoadLimits], identified: bool) -> LoadMass {
-    if loads.is_empty() {
+    if identified && loads.is_empty() {
         return LoadMass::Known(0.0);
     }
     let known: f64 = loads.iter().filter_map(|l| l.weight_kg).sum();
@@ -454,7 +458,7 @@ fn load_mass(robot: &RobotModelLimits, loads: &[LoadLimits], identified: bool) -
     // every candidate's weight is known.
     match robot.max_payload_kg {
         Some(rated) => LoadMass::AssumedRated(rated),
-        None if all_known => {
+        None if all_known && !loads.is_empty() => {
             LoadMass::AssumedRated(loads.iter().filter_map(|l| l.weight_kg).fold(0.0, f64::max))
         }
         None => LoadMass::Unknown,
@@ -668,7 +672,8 @@ fn load_bands(load: &LoadLimits) -> Vec<VibrationBand> {
 
 /// Overlapping or touching bands become one, crossed at the higher of their
 /// crossing accelerations.
-fn merge_bands(mut bands: Vec<VibrationBand>) -> Vec<VibrationBand> {
+#[must_use]
+pub fn merge_bands(mut bands: Vec<VibrationBand>) -> Vec<VibrationBand> {
     bands.sort_by(|a, b| a.low_mps.total_cmp(&b.low_mps));
     let mut merged: Vec<VibrationBand> = Vec::with_capacity(bands.len());
     for band in bands {
@@ -1024,6 +1029,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(limits.load_mass, LoadMass::AssumedRated(40.0));
+    }
+
+    /// No payload declared for the robot leaves an unidentified load at the
+    /// rating, slowing what the gross mass scales, not at no mass at all.
+    #[test]
+    fn an_unidentified_load_with_no_candidates_still_weighs_the_rating() {
+        let rated = robot();
+        let rating = rated.max_payload_kg.expect("rated");
+        let limits = drive_limits(&rated, &Carried::Unidentified(vec![])).unwrap();
+        assert_eq!(limits.load_mass, LoadMass::AssumedRated(rating));
+        let empty = drive_limits(&rated, &Carried::Empty).unwrap();
+        assert_eq!(empty.load_mass, LoadMass::Known(0.0));
+        let (laden, _) = limit(&limits, Axis::Accel);
+        let (bare, _) = limit(&empty, Axis::Accel);
+        assert!(laden < bare, "{laden} {bare}");
+
+        let mut unrated = robot();
+        unrated.max_payload_kg = None;
+        let limits = drive_limits(&unrated, &Carried::Unidentified(vec![])).unwrap();
+        assert_eq!(limits.load_mass, LoadMass::Unknown);
     }
 
     #[test]

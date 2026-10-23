@@ -18,7 +18,7 @@ pub use probe_fleet_interface::DriveLimitsReport;
 use probe_fleet_interface::types::LoadAboard;
 use probe_motion::drive_limits::{
     Axes, Axis, Carried, DriveLimits, DriveLimitsError, Limit, LoadLimits, RobotModelLimits,
-    Source, VibrationBand, drive_limits,
+    Source, VibrationBand, drive_limits, merge_bands,
 };
 
 use crate::envelope::MotionEnvelope;
@@ -449,13 +449,8 @@ fn narrowed(applied: &DriveLimits, new: &DriveLimits) -> DriveLimits {
             (None, b) => b.clone(),
         }
     });
-    let mut bands: Vec<VibrationBand> = applied.bands.clone();
-    for band in &new.bands {
-        if !bands.contains(band) {
-            bands.push(*band);
-        }
-    }
-    bands.sort_by(|a, b| a.low_mps.total_cmp(&b.low_mps));
+    // Joined as the kernel joins them standing: a crossing assumes bands apart.
+    let bands = merge_bands(applied.bands.iter().chain(&new.bands).copied().collect());
     DriveLimits {
         axes,
         bands,
@@ -641,6 +636,40 @@ mod tests {
         );
         limits.stand();
         assert_eq!(limits.bands(), [band(0.2, 0.3)]);
+
+        // Overlapping, they are one band, crossed at the higher rate: the low end of
+        // the one is no target inside the other.
+        let mut limits = PayloadLimits::default();
+        limits.set(banded(band(0.4, 0.6)), true);
+        let mut steeper = band(0.5, 0.8);
+        steeper.min_accel_mps2 = 0.5;
+        limits.set(banded(steeper), false);
+        let mut joined = band(0.4, 0.8);
+        joined.min_accel_mps2 = 0.5;
+        assert_eq!(limits.bands(), [joined]);
+    }
+
+    /// A load the robot cannot name with no payload declared for it still weighs
+    /// the rating: the gross mass slows the robot as for any load it cannot tell.
+    #[test]
+    fn a_load_with_no_payload_declared_weighs_the_rating() {
+        let rated = RobotModelLimits {
+            body_mass_kg: Some(100.0),
+            max_payload_kg: Some(100.0),
+            ..robot()
+        };
+        for load in [Load::Present, Load::Unknown] {
+            let carried = carried(load, &LoadAboard::Unknown, &[]);
+            let got = carried_limits(&rated, &carried).unwrap();
+            assert_eq!(
+                got.limits.load_mass,
+                LoadMass::AssumedRated(100.0),
+                "{load:?}"
+            );
+            let accel = got.limits.axes.accel_mps2.unwrap();
+            assert!((accel.value - 0.4).abs() < 1e-12, "{load:?} {accel:?}");
+            assert_eq!(accel.source, Source::GrossMass);
+        }
     }
 
     /// The ceiling keeps what the robot has whatever it carries, the gross mass
