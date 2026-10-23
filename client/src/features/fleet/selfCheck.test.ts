@@ -81,6 +81,7 @@ describe('selfCheckView', () => {
 describe('keys', () => {
   it('reads values this build does not know as unknown', () => {
     expect(itemKey('BrakeReleaseTest')).toBe('BrakeReleaseTest');
+    expect(itemKey('SteerDirection')).toBe('SteerDirection');
     expect(itemKey('EncoderDrift')).toBe('Unknown');
     expect(stateKey('Unconfirmed')).toBe('Unconfirmed');
     expect(stateKey('Skipped')).toBe('Unknown');

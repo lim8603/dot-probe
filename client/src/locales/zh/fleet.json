@@ -284,6 +284,7 @@
       "BrakeReleaseTest": "制动器释放 · 再接合",
       "FirstPose": "首次定位",
       "ChargeContactorOpen": "充电接触器断开",
+      "SteerDirection": "转向方向",
       "Unknown": "检查项目(未知)"
     },
     "state": {

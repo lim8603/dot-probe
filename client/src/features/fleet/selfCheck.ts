@@ -12,6 +12,7 @@ export type CheckItemKey =
   | 'BrakeReleaseTest'
   | 'FirstPose'
   | 'ChargeContactorOpen'
+  | 'SteerDirection'
   | 'Unknown';
 
 /** Where a step stands, as the console words it; anything this build does not know is `Unknown`. */
@@ -48,6 +49,7 @@ const ITEMS: readonly string[] = [
   'BrakeReleaseTest',
   'FirstPose',
   'ChargeContactorOpen',
+  'SteerDirection',
 ];
 const STATES: readonly string[] = ['Waiting', 'Running', 'Passed', 'Unconfirmed', 'Failed'];
 

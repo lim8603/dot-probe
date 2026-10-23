@@ -284,6 +284,7 @@
       "BrakeReleaseTest": "브레이크 해제 · 재체결",
       "FirstPose": "첫 위치",
       "ChargeContactorOpen": "충전 컨택터 열림",
+      "SteerDirection": "조향 방향",
       "Unknown": "점검 항목(알 수 없음)"
     },
     "state": {

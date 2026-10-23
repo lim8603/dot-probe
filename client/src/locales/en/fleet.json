@@ -284,6 +284,7 @@
       "BrakeReleaseTest": "Brake release · re-engage",
       "FirstPose": "First localization",
       "ChargeContactorOpen": "Charge contactor open",
+      "SteerDirection": "Steering direction",
       "Unknown": "Check item (unknown)"
     },
     "state": {
