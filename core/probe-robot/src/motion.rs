@@ -43,9 +43,10 @@ pub struct VelocityShaper {
     /// acceleration, m/s², the path follower planned it at, and the speed it
     /// holds the robot to but for that plan, m/s. See [`Self::plan_step`].
     planned: Option<(f64, f64, f64)>,
-    /// The last call took a step the path follower planned: the targets it read
-    /// moved as the plan did, not as the next target will.
-    stepped: bool,
+    /// Whether the call before last and the last call took a step the path
+    /// follower planned: the targets they read moved as the plan did, not as the
+    /// next target will.
+    stepped: [bool; 2],
 }
 
 /// The speed, m/s, below which a velocity shaped by its size and way has no way to
@@ -80,7 +81,7 @@ impl VelocityShaper {
             slide_hold: None,
             way_rate: 0.0,
             planned: None,
-            stepped: false,
+            stepped: [false; 2],
         }
     }
 
@@ -387,19 +388,38 @@ impl VelocityShaper {
         // moving at that rate rather than on one standing still. A target set lower
         // the faster the robot speeds up rises as the ramp eases off, and falls as
         // it builds up again; read call to call, that swing would be taken for the
-        // target's own way and followed, tick by tick.
-        let moving =
-            |now: f64, older: f64, bound: f64| ((now - older) / (2.0 * dt)).clamp(-bound, bound);
+        // target's own way and followed, tick by tick. A target that changed more in
+        // one call than the axis can follow stepped, as a leg's limit takes over: it
+        // stands at its new value, read from the call after it alone. Read across
+        // the step, it would move at the axis's full rate for two calls, and a ramp
+        // easing onto it would be snapped onto it instead, its acceleration cut at
+        // once.
+        // `older` is `None` where it is not the target's own: read from the last call
+        // alone.
+        let moving = |now: f64, newer: f64, older: Option<f64>, bound: f64| {
+            let step = bound * dt;
+            if (now - newer).abs() > step {
+                return 0.0;
+            }
+            match older.filter(|older| (newer - older).abs() <= step) {
+                Some(older) => ((now - older) / (2.0 * dt)).clamp(-bound, bound),
+                None => ((now - newer) / dt).clamp(-bound, bound),
+            }
+        };
         let [older, newer] = self.last_targets;
         let linear_bound = effective_linear_accel.max(effective_linear_decel);
         // A target at the top speed moves no faster, whatever it did on its way up.
         let top = self.profile.max_linear_speed * vel_factor;
-        // After a planned step, the targets read moved as the plan did.
-        let after_step = std::mem::replace(&mut self.stepped, self.planned.is_some());
+        // After a planned step, the targets read moved as the plan did: the call
+        // after it reads the target as standing, and the one after that reads it
+        // from the call between.
+        let [older_step, after_step] = self.stepped;
+        self.stepped = [after_step, self.planned.is_some()];
         let rate_linear = if after_step && self.planned.is_none() {
             0.0
         } else {
-            moving(target_eff.linear, older.linear, linear_bound)
+            let older = (!older_step).then_some(older.linear);
+            moving(target_eff.linear, newer.linear, older, linear_bound)
         };
         let rate_linear = if target_eff.linear.abs() >= top - 1e-9 {
             if target_eff.linear > 0.0 {
@@ -410,10 +430,16 @@ impl VelocityShaper {
         } else {
             rate_linear
         };
-        let rate_lateral = moving(target_eff.lateral, older.lateral, linear_bound);
+        let rate_lateral = moving(
+            target_eff.lateral,
+            newer.lateral,
+            Some(older.lateral),
+            linear_bound,
+        );
         let rate_angular = moving(
             target_eff.angular,
-            older.angular,
+            newer.angular,
+            Some(older.angular),
             effective_angular_accel.max(effective_angular_decel),
         );
         self.last_targets = [newer, target_eff];
@@ -1340,6 +1366,42 @@ mod tests {
             trapezoidal_step,
         );
         assert!(v1.linear > 0.0, "should start moving");
+    }
+
+    /// A target that steps down under a ramp still speeding up, as a slower leg's
+    /// limit takes over, to just above the speed the ramp is at, then creeps up, is
+    /// eased onto at the jerk: read across its step it would move at the axis's
+    /// full rate, and the ramp would be snapped onto it, its acceleration cut at
+    /// once.
+    #[test]
+    fn a_target_stepping_down_under_a_ramp_is_eased_onto_at_the_jerk() {
+        let jerk = 2.0;
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(DriveProfile {
+            linear_jerk: jerk,
+            ..high_speed_profile()
+        });
+        let dt = 0.02;
+        let mut speeds = Vec::new();
+        for _ in 0..2 {
+            speeds.push(shaper.shape(&VelocityCommand::new(1.0, 0.0), dt).linear);
+        }
+        let mut target = speeds[1] + 0.0003;
+        for _ in 0..20 {
+            speeds.push(shaper.shape(&VelocityCommand::new(target, 0.0), dt).linear);
+            target += 0.0002;
+        }
+        let mut last = (0.0, 0.0);
+        for (tick, &v) in speeds.iter().enumerate() {
+            let accel = (v - last.0) / dt;
+            assert!(
+                (accel - last.1).abs() <= jerk * dt * (1.0 + 1e-9),
+                "tick {tick}: acceleration {:.4} after {:.4}",
+                accel,
+                last.1
+            );
+            last = (v, accel);
+        }
     }
 
     #[test]

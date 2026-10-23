@@ -255,6 +255,9 @@ pub struct Outputs {
     pub at_charger: bool,
     /// The equipment pauses the step under way.
     pub paused: bool,
+    /// The run stands where it drives out or ends, the charger done with the
+    /// robot, and only [`Executor::hold_departure`] keeps it there.
+    pub departing: bool,
 }
 
 /// How long one pause of the equipment may hold a step up, in ms: past it the step
@@ -425,6 +428,8 @@ pub struct Executor {
     release: Release,
     /// See [`hold_departure`](Self::hold_departure).
     departure_held: bool,
+    /// What the hold has done to the step in progress.
+    held: HeldStep,
     /// What the caller asked for and the next cycle takes up.
     asked: Option<Ask>,
 }
@@ -464,6 +469,7 @@ impl Executor {
             wind: Wind::Running,
             release: Release::DriveOut,
             departure_held: false,
+            held: HeldStep::default(),
             asked: None,
         })
     }
@@ -535,6 +541,7 @@ impl Executor {
 
     /// Runs one cycle and pushes what happened to `events`.
     pub fn step(&mut self, inputs: &Inputs, events: &mut Vec<Event>) -> Outputs {
+        self.held.cycle(inputs.now_ms);
         let seen = self.see(inputs);
         self.watch_load(inputs, seen);
         self.note_touch(inputs, seen);
@@ -731,6 +738,7 @@ impl Executor {
             .step(index, self.branch)
             .expect("entered steps exist");
         self.bits = step.outputs;
+        self.held = HeldStep::default();
         self.state = State::Run {
             index,
             entered: now,
@@ -800,7 +808,8 @@ impl Executor {
         } else if let Some(from) = pause_from.take() {
             paused_ms += now.saturating_sub(from);
         }
-        let paused_now = paused_ms + pause_from.map_or(0, |from| now.saturating_sub(from));
+        let paused_now =
+            paused_ms + pause_from.map_or(0, |from| now.saturating_sub(from)) + self.held.ms(now);
         let paused_too_long =
             pause_from.is_some_and(|from| now.saturating_sub(from) >= PAUSE_LIMIT_MS);
         if paused_too_long || now >= entered + step.timeout_ms + paused_now {
@@ -872,6 +881,7 @@ impl Executor {
                     // The robot's own check on the charger goes first.
                     if action == StepAction::Undock && self.departure_held {
                         ready = false;
+                        self.held.now = true;
                     }
                     if ready && action == StepAction::Undock {
                         if self.release == Release::People
@@ -931,6 +941,7 @@ impl Executor {
             // The robot's own check on the charger holds the end as it holds the
             // drive out.
             if self.departure_held {
+                self.held.now = true;
                 return;
             }
             return self.finish(Ok(()), events);
@@ -1079,7 +1090,9 @@ impl Executor {
         if !self.charge && inputs.charge_contactor != Some(true) {
             let next = disconnect + 1;
             if next >= self.plan.len(None) {
-                if !self.departure_held {
+                if self.departure_held {
+                    self.held.now = true;
+                } else {
                     self.finish(Ok(()), events);
                 }
             } else {
@@ -1378,7 +1391,42 @@ impl Executor {
                 && self.state != State::Finished
                 && !(action == Some(StepAction::Undock) && acted),
             paused,
+            departing: self.held.now,
         }
+    }
+}
+
+/// What the robot's own check on the charger has done to the step in progress: it
+/// stops the step's clock while it holds the run, as the equipment's pause does,
+/// for the step then waits on the robot, not the equipment.
+#[derive(Debug, Clone, Copy, Default)]
+struct HeldStep {
+    /// The hold kept the run from driving out or ending on this cycle.
+    now: bool,
+    /// How long it held the step before, in ms.
+    total_ms: u64,
+    /// Since when it holds it, in ms.
+    from: Option<u64>,
+}
+
+impl HeldStep {
+    /// Begins the cycle at `now_ms`: a hold the last cycle saw starts counting, one
+    /// it did not see stops.
+    fn cycle(&mut self, now_ms: u64) {
+        let was = std::mem::take(&mut self.now);
+        match self.from {
+            None if was => self.from = Some(now_ms),
+            Some(from) if !was => {
+                self.total_ms += now_ms.saturating_sub(from);
+                self.from = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// How long it has held the step as of `now_ms`, in ms.
+    fn ms(&self, now_ms: u64) -> u64 {
+        self.total_ms + self.from.map_or(0, |from| now_ms.saturating_sub(from))
     }
 }
 

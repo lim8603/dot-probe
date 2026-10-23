@@ -14,9 +14,11 @@ use probe_robot::types::{Pose, TransferSide};
 use probe_robot::{RobotModeState, WorkStage};
 use probe_world::protocol::ProtocolBody;
 
+use probe_robot::steer_check::{SteerFailure, SteerOutcome, SteerUnconfirmed};
+
 use super::super::{
     CHARGE_SIDE_AWAY, CHECK_ALARM_WAIT_MS, CONTACTOR_CHECK_MS, ChargeStop, ContactorCheck,
-    DockingModel, IN_THE_DOCK, PortWork, check_alarms,
+    DockingModel, IN_THE_DOCK, PortWork, STEER_REPORT_WAIT_MS, check_alarms, steer_alarms,
 };
 use super::{Aux, CONTACT, CYCLE_MS, DOCK, GIVE_UP_MS, SimRobot, TIGHT, drawn_dock, port, step};
 
@@ -702,4 +704,231 @@ fn a_charge_without_the_check_shows_none() {
     let (mut robot, step, link) = at_charger();
     charge(&mut robot, &step, &link, |_, _, _| {});
     assert!(robot.shown_checks.is_empty());
+}
+
+// ── The steering's check after a charge ──────────────────────────────────────
+
+/// How long the runtime's steering check may take, in ms.
+const STEER_LIMIT_MS: u64 = 3_000;
+
+/// A wheel that turned the other way, as the runtime's check reports it.
+const REVERSED: SteerOutcome = SteerOutcome::Failed {
+    wheel: 1,
+    failure: SteerFailure::Reversed,
+    asked_rad: 0.17,
+    read_rad: -0.05,
+};
+
+/// A robot that checks its steering after a charge asks for the check once, where
+/// the run would leave with the charger done with it, and drives out only once the
+/// check passed.
+#[test]
+fn a_robot_checking_its_steering_drives_out_once_the_check_passed() {
+    let (mut robot, step, link) = at_charger();
+    let mut asked_at_charge = false;
+    let mut left_unchecked = false;
+    let run = charge(&mut robot, &step, &link, |robot, work, _| {
+        work.check_steering_after_charge(STEER_LIMIT_MS);
+        asked_at_charge |= robot.steer_asks > 0 && robot.charge_closed;
+        left_unchecked |= robot.legs.len() > 1 && robot.steer_checks.is_empty();
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.steer_asks, 1);
+    assert_eq!(robot.steer_checks.len(), 1);
+    assert_eq!(robot.steer_checks[0].1, SteerOutcome::Passed);
+    assert!(!asked_at_charge, "asked while charging");
+    assert!(!left_unchecked, "out before the check found");
+    assert_eq!(robot.legs.len(), 2, "in and out");
+}
+
+/// The steering is checked once the contactor's check has passed, not alongside it.
+#[test]
+fn the_steering_is_checked_after_the_contactor() {
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Agrees {
+        after_ms: CONTACTOR_CHECK_MS / 2,
+    };
+    let mut asked_before = false;
+    let run = charge(&mut robot, &step, &link, |robot, work, _| {
+        work.check_contactor_after_charge();
+        work.check_steering_after_charge(STEER_LIMIT_MS);
+        asked_before |= robot.steer_asks > 0 && robot.contactor_checks.is_empty();
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.contactor_checks, [ContactorCheck::Passed]);
+    assert_eq!(robot.steer_checks[0].1, SteerOutcome::Passed);
+    assert!(!asked_before, "asked before the contactor's check found");
+}
+
+/// A failed steering check keeps the robot on the charger: the charge is done, and
+/// ends once the failure's alarm shows where the fleet link reads alarms.
+#[test]
+fn a_failed_steering_check_keeps_the_robot_on_the_charger() {
+    let (mut robot, step, link) = at_charger();
+    robot.steer_answer = Some((REVERSED, 200));
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_steering_after_charge(STEER_LIMIT_MS);
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.work.stopped(), None, "over, not stopped");
+    let (failed, found) = robot.steer_checks[0];
+    assert_eq!(found, REVERSED);
+    assert_eq!(robot.legs.len(), 1, "in only: it stays");
+    let shows = robot.failure_shows_after.unwrap();
+    assert!(
+        robot.ended_ms >= failed + shows,
+        "ended {} ms after the failure",
+        robot.ended_ms - failed
+    );
+}
+
+/// A runtime that never reports the check leaves it unconfirmed past the check's
+/// limit and the wait for its report, and the robot goes on.
+#[test]
+fn a_steering_check_never_reported_is_unconfirmed_and_the_robot_goes_on() {
+    let (mut robot, step, link) = at_charger();
+    robot.steer_answer = None;
+    let mut asked = None;
+    let run = charge(&mut robot, &step, &link, |robot, work, _| {
+        work.check_steering_after_charge(STEER_LIMIT_MS);
+        if robot.steer_asks > 0 && asked.is_none() {
+            asked = robot.steer_asked_at;
+        }
+    });
+    assert_eq!(run.result, Ok(()));
+    let (at, found) = robot.steer_checks[0];
+    assert_eq!(
+        found,
+        SteerOutcome::Unconfirmed(SteerUnconfirmed::Interrupted)
+    );
+    let waited = at - asked.unwrap();
+    assert!(
+        waited > STEER_LIMIT_MS + STEER_REPORT_WAIT_MS
+            && waited <= STEER_LIMIT_MS + STEER_REPORT_WAIT_MS + 2 * CYCLE_MS,
+        "unconfirmed {waited} ms after the ask"
+    );
+    assert_eq!(robot.legs.len(), 2, "in and out");
+}
+
+/// A report from a round before the one asked for is not this check's: it waits
+/// for its own.
+#[test]
+fn a_steering_report_of_an_earlier_round_is_not_this_checks() {
+    let (mut robot, step, link) = at_charger();
+    robot.duty.steer_check.round = 4;
+    robot.duty.steer_check.outcome = Some(REVERSED);
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_steering_after_charge(STEER_LIMIT_MS);
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.steer_checks[0].1, SteerOutcome::Passed);
+}
+
+/// A robot whose contactor's check failed stays on the charger and checks no
+/// steering; one that does not check its steering never asks for it.
+#[test]
+fn no_steering_is_checked_after_a_failed_contactor_or_for_a_robot_that_does_not() {
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Disagrees;
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_contactor_after_charge();
+        work.check_steering_after_charge(STEER_LIMIT_MS);
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.contactor_checks, [ContactorCheck::Failed]);
+    assert_eq!((robot.steer_asks, robot.steer_checks.len()), (0, 0));
+    let (_, last) = robot.shown_checks.last().unwrap();
+    assert_eq!(last.steps().len(), 1, "a check not run is not shown");
+
+    let (mut robot, step, link) = at_charger();
+    let run = charge(&mut robot, &step, &link, |_, _, _| {});
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.steer_asks, 0);
+}
+
+/// People taking the robot out of automatic during the charge leave its steering
+/// unchecked: the check is not asked for and finds nothing.
+#[test]
+fn people_stopping_the_charge_leave_the_steering_unconfirmed() {
+    let (mut robot, step, link) = at_charger();
+    let run = charge(&mut robot, &step, &link, |r, work, powered| {
+        work.check_steering_after_charge(STEER_LIMIT_MS);
+        if powered == 10 {
+            r.duty.mode = RobotModeState::Manual;
+        }
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.work.stopped(), Some(ChargeStop::Person));
+    assert_eq!(robot.steer_asks, 0);
+    assert_eq!(
+        robot.steer_checks.iter().map(|c| c.1).collect::<Vec<_>>(),
+        [SteerOutcome::Unconfirmed(SteerUnconfirmed::Interrupted)]
+    );
+}
+
+/// The check after a charge shows the steering's step after the contactor's: it
+/// waits from the opening, runs from the ask against the check's limit and the
+/// wait for its report, and the check is finished once both have found. The run
+/// already stands where it leaves as the contactor passes, so the steering is asked
+/// for on that cycle.
+#[test]
+fn the_check_after_a_charge_shows_the_steering_after_the_contactor() {
+    use probe_robot::{CheckItem, StepState};
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::Agrees {
+        after_ms: CONTACTOR_CHECK_MS / 2,
+    };
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_contactor_after_charge();
+        work.check_steering_after_charge(STEER_LIMIT_MS);
+    });
+    assert_eq!(run.result, Ok(()));
+    let mut states: Vec<_> = robot
+        .shown_checks
+        .iter()
+        .map(|(_, check)| {
+            assert_eq!(check.steps()[1].item, CheckItem::SteerDirection);
+            (
+                check.steps()[0].state,
+                check.steps()[1].state,
+                check.finished,
+            )
+        })
+        .collect();
+    states.dedup();
+    assert_eq!(
+        states,
+        [
+            (StepState::Running, StepState::Waiting, false),
+            (StepState::Passed, StepState::Running, false),
+            (StepState::Passed, StepState::Passed, true),
+        ]
+    );
+    let running = robot
+        .shown_checks
+        .iter()
+        .find(|(_, check)| check.steps()[1].state == StepState::Running)
+        .unwrap()
+        .1
+        .steps()[1];
+    assert_eq!(
+        running.limit_ms,
+        u32::try_from(STEER_LIMIT_MS + STEER_REPORT_WAIT_MS).ok()
+    );
+}
+
+/// A failed steering check reports its fault, and every finding but an unconfirmed
+/// one clears the warning one before it left.
+#[test]
+fn a_steering_check_tells_the_safety_loop_what_it_found() {
+    use probe_runtime::safety_thread::WorkFault;
+    assert_eq!(
+        steer_alarms(REVERSED),
+        (Some(WorkFault::SteerCheckFailed), false)
+    );
+    assert_eq!(steer_alarms(SteerOutcome::Passed), (None, false));
+    assert_eq!(
+        steer_alarms(SteerOutcome::Unconfirmed(SteerUnconfirmed::NoSwitches)),
+        (None, true)
+    );
 }

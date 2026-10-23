@@ -235,7 +235,13 @@ pub fn spawn_robot(
     let (kinematics, wheelbase) = config.kinematics()?;
     let mut robot_config = RobotRuntimeConfig::new(robot_id, caps)
         .with_kinematics(kinematics, wheelbase)
-        .with_max_steer_angle(config.max_steer_angle()?);
+        .with_max_steer_angle(config.max_steer_angle()?)
+        .with_steer_check(
+            config
+                .behavior_check
+                .as_ref()
+                .and_then(probe_runtime::BehaviorCheckSection::steer_check),
+        );
     if let Some(start) = config.simulation.and_then(|s| s.start) {
         robot_config = robot_config.with_position(start.x, start.y, start.theta);
     }

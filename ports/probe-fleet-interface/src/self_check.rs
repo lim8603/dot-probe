@@ -76,6 +76,8 @@ pub enum CheckItem {
     FirstPose,
     /// The charge contactor opens when asked, after a charge.
     ChargeContactorOpen,
+    /// Each steering wheel turns either way and back as asked, after a charge.
+    SteerDirection,
     /// A value this build does not know.
     Unknown,
 }

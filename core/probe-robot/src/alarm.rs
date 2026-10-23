@@ -467,6 +467,17 @@ catalog! {
     /// shows beforehand. It clears once the limits it drives by rise again. Which
     /// payload set them is in the robot's drive limits. See ADR-099.
     SPEED_HELD_BY_PAYLOAD = Warning, Drive;
+    /// The check of the steering after a charge found a steering wheel turning the
+    /// other way, settling off the angle asked, too slow or not turning, or a limit
+    /// or home switch reading otherwise than where its cam is: the robot stays on
+    /// the charger until a person has seen to it and resets. Which wheel and what
+    /// it read is in the robot's log. See ADR-090.
+    STEER_CHECK_FAILED = Critical, Drive;
+    /// The check of the steering after a charge could not be done or finished: the
+    /// robot was stopped, paused or taken out of automatic, or its drive reports no
+    /// switches its model fits. Nothing is known to be wrong, and work goes on. A
+    /// reset does not clear it; a later check that passes does. See ADR-090.
+    STEER_CHECK_UNCONFIRMED = Warning, Drive;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

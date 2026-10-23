@@ -758,18 +758,19 @@ impl Seat {
         ended
     }
 
-    /// Whether the robot checks its charge contactor after the charge `step` asks
-    /// for: the model checks it, and this charge is one it checks after among those
-    /// it has begun. The lifetime count takes in a charge only once its current has
-    /// flowed, so this one is added to it.
-    fn checks_contactor(&self, port: &PortTools, step: &EquipmentStep) -> bool {
-        let Some(checks) = port
+    /// The checks the robot runs after the charge `step` asks for: the model's, when
+    /// this charge is one it checks after among those it has begun. The lifetime
+    /// count takes in a charge only once its current has flowed, so this one is added
+    /// to it.
+    fn after_charge_checks<'p>(
+        &self,
+        port: &'p PortTools,
+        step: &EquipmentStep,
+    ) -> Option<&'p probe_runtime::BehaviorCheckSection> {
+        let checks = port
             .behavior_check
             .as_ref()
-            .filter(|checks| checks.checks_contactor() && step.direction.is_none())
-        else {
-            return false;
-        };
+            .filter(|_| step.direction.is_none())?;
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -780,7 +781,7 @@ impl Seat {
             .counters
             .as_ref()
             .map(|book| book.value(crate::counters::items::CHARGES).max(0.0) as u64 + 1);
-        checks.due_after(charges)
+        checks.due_after(charges).then_some(checks)
     }
 
     async fn handshake(
@@ -798,6 +799,7 @@ impl Seat {
         if let Some(set_up) = &port.set_up {
             set_up(step).map_err(Ending::of)?;
         }
+        let checks = self.after_charge_checks(port, step);
         let robot = Robot {
             control: self.feed.control.clone(),
             motion: &self.feed.motion,
@@ -812,7 +814,11 @@ impl Seat {
             dock_marker: self.feed.dock_marker.clone(),
             alarms: Some((&self.feed.alarms, &port.alarm_table)),
             stays,
-            checks_contactor: self.checks_contactor(port, step),
+            checks_contactor: checks
+                .is_some_and(probe_runtime::BehaviorCheckSection::checks_contactor),
+            checks_steer: checks
+                .and_then(probe_runtime::BehaviorCheckSection::steer_check)
+                .map(|spec| spec.limit_ms()),
             after_charge: Some(&port.after_charge),
             docked,
             payload_moves: Some(payload_moves),

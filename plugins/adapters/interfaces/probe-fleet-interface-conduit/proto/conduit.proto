@@ -405,6 +405,7 @@ enum CheckItem {
   CHECK_ITEM_BRAKE_RELEASE_TEST = 5;     // released, then engaged again
   CHECK_ITEM_FIRST_POSE = 6;
   CHECK_ITEM_CHARGE_CONTACTOR_OPEN = 7;  // after a charge
+  CHECK_ITEM_STEER_DIRECTION = 8;        // each steering wheel either way and back, after a charge
 }
 
 enum CheckStepState {

@@ -41,10 +41,13 @@ pub enum CheckItem {
     FirstPose,
     /// The charge contactor read open, its auxiliary contact agreeing, after a charge.
     ChargeContactorOpen,
+    /// Each steering wheel turned either way and back as asked, its switches
+    /// agreeing, after a charge.
+    SteerDirection,
 }
 
 /// How many steps a check can hold: one for each [`CheckItem`].
-pub const MAX_CHECK_STEPS: usize = 7;
+pub const MAX_CHECK_STEPS: usize = 8;
 
 /// Where a step stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -20,6 +20,128 @@ pub trait WheelDrive: std::fmt::Debug + Send + Sync {
     /// What the wheels' feedback last read: the wheels standing still, straight
     /// ahead, before the first [`drive`](Self::drive).
     fn feedback(&self) -> WheelVelocities;
+
+    /// What each steering wheel's limit and home switches last read, the
+    /// single-steer or front wheel first and the rear one second; `None` for a
+    /// wheel whose drive reports none, as a drive without steering does.
+    fn steer_switches(&self) -> [Option<SteerSwitches>; 2] {
+        [None, None]
+    }
+}
+
+/// A steering drive's limit and home switches, as its digital inputs read them
+/// (`CiA 402` object `0x60FD`): `true` is a switch detecting its cam.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SteerSwitches {
+    pub negative: bool,
+    pub positive: bool,
+    pub home: bool,
+}
+
+impl SteerSwitches {
+    /// What `input` reads.
+    #[must_use]
+    pub const fn reads(self, input: SwitchInput) -> bool {
+        match input {
+            SwitchInput::Negative => self.negative,
+            SwitchInput::Positive => self.positive,
+            SwitchInput::Home => self.home,
+        }
+    }
+}
+
+/// One of a steering drive's switch inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SwitchInput {
+    Negative,
+    Positive,
+    Home,
+}
+
+/// Where a steering wheel's switch detects its cam: from `from_rad` to `to_rad`
+/// of the wheel's angle, both included.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SteerSwitch {
+    /// The wheel: 0 for the single-steer or front wheel, 1 for the rear one.
+    pub steer: usize,
+    pub input: SwitchInput,
+    pub from_rad: f64,
+    pub to_rad: f64,
+}
+
+impl SteerSwitch {
+    /// Whether the switch detects its cam with the wheel at `angle` (rad).
+    #[must_use]
+    pub fn detects_at(&self, angle: f64) -> bool {
+        (self.from_rad..=self.to_rad).contains(&angle)
+    }
+}
+
+/// What `switches` read with the steering wheels at `angles`, for the first
+/// `wheels` wheels; the others read `None`.
+#[must_use]
+pub fn switches_at(
+    switches: &[SteerSwitch],
+    angles: [f64; 2],
+    wheels: usize,
+) -> [Option<SteerSwitches>; 2] {
+    let mut read = [None, None];
+    for (steer, slot) in read.iter_mut().enumerate().take(wheels) {
+        let mut wheel = SteerSwitches::default();
+        for switch in switches.iter().filter(|s| s.steer == steer) {
+            let on = switch.detects_at(angles[steer]);
+            match switch.input {
+                SwitchInput::Negative => wheel.negative |= on,
+                SwitchInput::Positive => wheel.positive |= on,
+                SwitchInput::Home => wheel.home |= on,
+            }
+        }
+        *slot = Some(wheel);
+    }
+    read
+}
+
+/// How many steering wheels `model` has.
+#[must_use]
+pub const fn steering_wheels(model: KinematicsModel) -> usize {
+    match model {
+        KinematicsModel::SingleSteer => 1,
+        KinematicsModel::DoubleSteer => 2,
+        KinematicsModel::Differential | KinematicsModel::Mecanum => 0,
+    }
+}
+
+/// The steering angles `wheels` reads, the single-steer or front wheel first;
+/// zero for a wheel the drive has not.
+#[must_use]
+pub const fn steering_angles(wheels: &WheelVelocities) -> [f64; 2] {
+    match *wheels {
+        WheelVelocities::SingleSteer { steering_angle, .. } => [steering_angle, 0.0],
+        WheelVelocities::DoubleSteer {
+            front_steering,
+            rear_steering,
+            ..
+        } => [front_steering, rear_steering],
+        WheelVelocities::Differential { .. } | WheelVelocities::Mecanum { .. } => [0.0, 0.0],
+    }
+}
+
+/// The wheels of `model` standing still, their steering at `angles`.
+#[must_use]
+pub fn steering_still(model: KinematicsModel, angles: [f64; 2]) -> WheelVelocities {
+    match model {
+        KinematicsModel::SingleSteer => WheelVelocities::SingleSteer {
+            steering_angle: angles[0],
+            drive_speed: 0.0,
+        },
+        KinematicsModel::DoubleSteer => WheelVelocities::DoubleSteer {
+            front_steering: angles[0],
+            rear_steering: angles[1],
+            front_drive: 0.0,
+            rear_drive: 0.0,
+        },
+        KinematicsModel::Differential | KinematicsModel::Mecanum => standing(model),
+    }
 }
 
 /// The wheels of `model` standing still, straight ahead.
@@ -54,10 +176,15 @@ pub fn standing(model: KinematicsModel) -> WheelVelocities {
 ///
 /// The feedback carries the angle the servo reached, not the one asked for, so
 /// a robot whose wheel is still steering moves along the angle it has.
+///
+/// Its steering wheels' switches read as the model says they are fitted
+/// ([`with_switches`](Self::with_switches)), at the angles the feedback reads.
 #[derive(Debug, Clone)]
 pub struct VirtualDrive {
     steering: Option<SteeringServo>,
     last: WheelVelocities,
+    wheels: usize,
+    switches: Vec<SteerSwitch>,
 }
 
 impl VirtualDrive {
@@ -73,7 +200,17 @@ impl VirtualDrive {
         Self {
             steering,
             last: standing(model),
+            wheels: steering_wheels(model),
+            switches: Vec::new(),
         }
+    }
+
+    /// The same drive with its steering wheels' switches fitted as `switches`
+    /// says; without any, a steering wheel's drive reports none.
+    #[must_use]
+    pub fn with_switches(mut self, switches: Vec<SteerSwitch>) -> Self {
+        self.switches = switches;
+        self
     }
 }
 
@@ -97,6 +234,125 @@ impl WheelDrive for VirtualDrive {
 
     fn feedback(&self) -> WheelVelocities {
         self.last
+    }
+
+    fn steer_switches(&self) -> [Option<SteerSwitches>; 2] {
+        if self.switches.is_empty() {
+            return [None, None];
+        }
+        switches_at(&self.switches, steering_angles(&self.last), self.wheels)
+    }
+}
+
+/// How a [`SteerFaultDrive`]'s wheel fails.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SteerFault {
+    /// The wheel turns the other way, and its encoder reads where it turned.
+    Reversed,
+    /// The wheel turns the other way, and its encoder reads it as turned the way
+    /// asked: the encoder's sign flipped along with the motor's. Only the
+    /// switches tell.
+    EncoderReversed,
+    /// The wheel settles this far off the angle asked (rad).
+    Offset(f64),
+    /// The wheel turns at this share of its servo's rate.
+    Slow(f64),
+    /// The wheel does not turn.
+    Stuck,
+}
+
+/// A drive whose steering fails, for testing the steering check: every
+/// steering wheel, a double-steer robot's too, follows its servo, and the one
+/// named fails as its [`SteerFault`] says. The switches read where the wheels
+/// physically stand; the feedback reads what the encoders say. Wheel speeds
+/// are as asked.
+#[derive(Debug, Clone)]
+pub struct SteerFaultDrive {
+    wheels: usize,
+    servos: [SteeringServo; 2],
+    fault: Option<(usize, SteerFault)>,
+    switches: Vec<SteerSwitch>,
+    /// Where each wheel physically stands (rad).
+    physical: [f64; 2],
+    last: WheelVelocities,
+}
+
+impl SteerFaultDrive {
+    /// A `model` drive whose steering wheels steer no farther than `max_steer`
+    /// (rad), wheel `fault.0` failing as `fault.1` says, with `switches` fitted.
+    #[must_use]
+    pub fn new(
+        model: KinematicsModel,
+        max_steer: f64,
+        fault: Option<(usize, SteerFault)>,
+        switches: Vec<SteerSwitch>,
+    ) -> Self {
+        let mut servo = SteeringServo::new();
+        servo.max_angle = max_steer;
+        let mut servos = [servo.clone(), servo];
+        if let Some((wheel, SteerFault::Slow(share))) = fault {
+            servos[wheel].max_rate *= share;
+        }
+        Self {
+            wheels: steering_wheels(model),
+            servos,
+            fault,
+            switches,
+            physical: [0.0; 2],
+            last: standing(model),
+        }
+    }
+}
+
+impl WheelDrive for SteerFaultDrive {
+    fn drive(&mut self, target: &WheelVelocities, dt: f64) -> WheelVelocities {
+        let asked = steering_angles(target);
+        let mut read = [0.0; 2];
+        for wheel in 0..self.wheels {
+            let fault = self.fault.filter(|f| f.0 == wheel).map(|f| f.1);
+            let want = match fault {
+                Some(SteerFault::Reversed | SteerFault::EncoderReversed) => -asked[wheel],
+                Some(SteerFault::Offset(off)) => asked[wheel] + off,
+                _ => asked[wheel],
+            };
+            if fault != Some(SteerFault::Stuck) {
+                self.physical[wheel] = self.servos[wheel].update(want, dt);
+            }
+            read[wheel] = if fault == Some(SteerFault::EncoderReversed) {
+                -self.physical[wheel]
+            } else {
+                self.physical[wheel]
+            };
+        }
+        self.last = match *target {
+            WheelVelocities::SingleSteer { drive_speed, .. } => WheelVelocities::SingleSteer {
+                steering_angle: read[0],
+                drive_speed,
+            },
+            WheelVelocities::DoubleSteer {
+                front_drive,
+                rear_drive,
+                ..
+            } => WheelVelocities::DoubleSteer {
+                front_steering: read[0],
+                rear_steering: read[1],
+                front_drive,
+                rear_drive,
+            },
+            wheels => wheels,
+        };
+        self.last
+    }
+
+    fn feedback(&self) -> WheelVelocities {
+        self.last
+    }
+
+    fn steer_switches(&self) -> [Option<SteerSwitches>; 2] {
+        if self.switches.is_empty() {
+            return [None, None];
+        }
+        switches_at(&self.switches, self.physical, self.wheels)
     }
 }
 

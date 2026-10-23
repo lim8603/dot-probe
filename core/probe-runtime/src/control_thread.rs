@@ -105,6 +105,9 @@ pub enum ControlCommand {
     /// The limits the robot drives by for what it carries, with their ceiling.
     /// Boxed: they are far larger than any other command. See ADR-099.
     SetDriveLimits(Box<probe_robot::payload_limits::CarriedLimits>),
+    /// Check the steering standing still: the robot's own check after a charge,
+    /// [`DutySample::steer_check`] tells what it found. See ADR-090.
+    CheckSteering,
 }
 
 // ── Queues ─────────────────────────────────────────────────────────────
@@ -182,6 +185,9 @@ pub struct DutySample {
     /// ([`RobotRuntime::path_progress`]): next to the task, so the two are read
     /// from the same tick.
     pub path: Option<(Uuid, usize)>,
+    /// Where the robot's steering checks stand: the latest one's round, and what
+    /// it found once it has.
+    pub steer_check: probe_robot::steer_check::SteerCheckReport,
 }
 
 impl DutySample {
@@ -196,6 +202,7 @@ impl DutySample {
         localized: false,
         battery: None,
         path: None,
+        steer_check: probe_robot::steer_check::SteerCheckReport::NONE,
     };
 }
 
@@ -1005,6 +1012,7 @@ fn publish_state(
         localized,
         battery: Some(battery),
         path: runtime.path_progress(),
+        steer_check: runtime.steer_check(),
     });
 }
 
@@ -1099,6 +1107,7 @@ fn handle_command(
             // freed here.
             permit_alloc(|| runtime.set_drive_limits(*limits));
         }
+        ControlCommand::CheckSteering => runtime.check_steering(),
     }
 }
 
