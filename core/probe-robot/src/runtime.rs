@@ -1434,6 +1434,9 @@ impl RobotRuntime {
     /// Advances along the path and ends the task once it is complete, or at a leg
     /// the robot found it cannot drive. Returns whether the task ended.
     fn step_path(&mut self) -> bool {
+        let velocity = self.current_velocity;
+        let stands = velocity.linear.hypot(velocity.lateral) < 1e-9;
+        self.path_follower.set_turn_now(velocity.angular, stands);
         self.path_follower.advance_if_arrived(
             self.odometry.x(),
             self.odometry.y(),
@@ -5306,6 +5309,96 @@ mod tests {
             // Within the slack a jerk-limited ramp eases back from rather than snap.
             assert!(peak <= SHAKES.low_mps + 0.002, "P {period_ms}: {peak}");
         }
+    }
+
+    /// A laden robot whose load narrows how fast its turn may change backs out of
+    /// a dock, turns about on the spot and drives off, at every period. Onto a leg
+    /// that holds a heading it ends the turn wound down and departs turning no
+    /// more; onto one that sets none it departs short of the heading, still
+    /// turning toward it, as a robot turning first then driving does. Either way
+    /// it never turns past the heading: a turn ended at the heading but still
+    /// spinning would carry on past it, as fast as the narrowed deceleration lets
+    /// it slow, onto a path deviation.
+    #[test]
+    fn a_laden_robot_ends_a_turn_about_wound_down_and_departs_on_its_heading() {
+        for (attitude, holds) in [
+            (crate::types::Attitude::Tangent { offset: 0.0 }, true),
+            (crate::types::Attitude::Free, false),
+        ] {
+            for period_ms in PERIODS {
+                let case = format!("{attitude:?}, P {period_ms}");
+                let (departed, past) = laden_turn_about(attitude, period_ms);
+                if holds {
+                    // What is left of the turn winds down within the heading it ends at.
+                    let winds = departed * departed / (2.0 * 0.257);
+                    let within = crate::path_follower::LegTuning::default().align_rad;
+                    assert!(
+                        winds <= within,
+                        "{case}: departs turning at {departed} rad/s"
+                    );
+                }
+                assert!(past <= 1_f64.to_radians(), "{case}: turns {past} rad past");
+            }
+        }
+    }
+
+    /// Drives a robot laden as [`a_laden_robot_ends_a_turn_about_wound_down_and_departs_on_its_heading`]
+    /// tells back out of a dock and about onto a leg of `attitude`, a tick every
+    /// `period_ms`, returning how fast it turned as it drove off, rad/s, and the
+    /// farthest it turned past the leg's heading, rad.
+    fn laden_turn_about(attitude: crate::types::Attitude, period_ms: u32) -> (f64, f64) {
+        use std::f64::consts::PI;
+        let mut rt =
+            RobotRuntime::new(make_config().with_kinematics(KinematicsModel::Differential, 0.5));
+        rt.initialize().unwrap();
+        let load = pinned(|limits| {
+            limits.angular_accel_radps2 = Some(0.257);
+            limits.jerk_mps3 = Some(0.5);
+        });
+        rt.set_drive_limits(payload_limits(&rt, vec![load]));
+        let back = crate::types::Leg {
+            attitude: crate::types::Attitude::Tangent { offset: PI },
+            ..crate::types::Leg::FREE
+        };
+        let off = crate::types::Leg {
+            attitude,
+            turn_at_start: true,
+            ..crate::types::Leg::FREE
+        };
+        rt.start_navigation(
+            &TaskSpec::new(Uuid::nil(), "navigate"),
+            vec![
+                Waypoint::new(-3.6, 0.0).with_leg(back),
+                Waypoint::new(-8.6, 0.0).with_leg(off),
+            ],
+        )
+        .unwrap();
+        let (mut end, mut departed, mut past) = (None, None, 0.0_f64);
+        for _ in 0..60_000 / period_ms {
+            rt.tick_into(
+                u64::from(period_ms),
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |e| match e {
+                    RuntimeEvent::NavigationCompleted { .. } => end = Some(PathEnd::Done),
+                    RuntimeEvent::NavigationFailed { .. } => end = Some(PathEnd::Failed),
+                    _ => {}
+                },
+            );
+            let vel = rt.current_velocity();
+            if rt.path_follower.leg_index() == 1 {
+                if vel.linear.abs() > 1e-9 {
+                    departed.get_or_insert(vel.angular);
+                }
+                // Turning up from 0 to π, past it reads as short of it the other way.
+                past = past.max(-kinematics::delta_theta(rt.theta(), PI));
+            }
+            if end.is_some() {
+                break;
+            }
+        }
+        assert_eq!(end, Some(PathEnd::Done), "{attitude:?}, P {period_ms}");
+        (departed.unwrap(), past)
     }
 
     /// A safety grade that slows the robot into a band holds it at the band's low

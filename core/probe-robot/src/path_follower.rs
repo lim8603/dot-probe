@@ -87,6 +87,9 @@ pub struct PathFollower {
     origin: Option<(f64, f64)>,
     /// The robot has taken the current leg's heading.
     aligned: bool,
+    /// How fast the robot turns as this cycle begins, rad/s, and whether it
+    /// stands. See [`Self::set_turn_now`].
+    turn_now: (f64, bool),
     /// Why the current leg cannot be driven, once found. The follower then
     /// commands no motion until a new path is set.
     fault: Option<PathFault>,
@@ -755,6 +758,7 @@ impl PathFollower {
             tuning: LegTuning::default(),
             origin: None,
             aligned: false,
+            turn_now: (0.0, true),
             fault: None,
             avoiding: false,
             progress_s: 0.0,
@@ -1023,6 +1027,15 @@ impl PathFollower {
         self.velocity_now = Some((linear, lateral));
     }
 
+    /// Sets how fast the robot turns as this cycle begins, rad/s, and whether it
+    /// `stands`: a turn on the spot is over only once what is left of it winds
+    /// down within the heading it ends at ([`LegTuning::align_rad`]). A robot
+    /// driving round a bend onto a leg turns with the bend, not on the spot. A
+    /// turn that is no number reads as `0.0`.
+    pub fn set_turn_now(&mut self, turn: f64, stands: bool) {
+        self.turn_now = (if turn.is_finite() { turn } else { 0.0 }, stands);
+    }
+
     /// Sets whether the robot can turn on the spot, as all can but a single-steer
     /// one whose wheel steers short of across. One that cannot leaves no leg
     /// turned away from it by more than [`LegTuning::depart_rad`]: the leg
@@ -1256,18 +1269,12 @@ impl PathFollower {
             }
             Some(frame) => {
                 if !self.aligned {
-                    // Short of the leg's start, as at a join the robot reaches within
-                    // its arrival distance, the path still turns toward the leg:
-                    // the robot is aligned if it heads the way the path does where
-                    // it stands.
-                    let behind = if frame.s < 0.0 && frame.follows {
-                        self.turned_along(origin, frame.s)
-                    } else {
-                        0.0
-                    };
-                    let error = kinematics::delta_theta(robot_theta, frame.heading + behind).abs();
+                    let error =
+                        kinematics::delta_theta(robot_theta, self.aligned_heading(&frame, origin))
+                            .abs();
                     let turns = wp.leg.turn_at_start && self.pivots;
-                    if error <= self.tuning.align_rad || (!turns && error <= self.tuning.depart_rad)
+                    if error + self.winding_down() <= self.tuning.align_rad
+                        || (!turns && error <= self.tuning.depart_rad)
                     {
                         self.aligned = true;
                     } else if !turns {
@@ -2269,6 +2276,40 @@ impl PathFollower {
         drawn.min(held) > limit.line_m || off_heading
     }
 
+    /// The heading the robot is aligned on with the leg its track is seen as
+    /// `frame` of, starting at `origin`. Short of the leg's start, as at a join
+    /// the robot reaches within its arrival distance, the path still turns toward
+    /// the leg: the robot is aligned if it heads the way the path does where it
+    /// stands, and turns on the spot to that.
+    fn aligned_heading(&self, frame: &Frame, origin: (f64, f64)) -> f64 {
+        if frame.s < 0.0 && frame.follows {
+            frame.heading + self.turned_along(origin, frame.s)
+        } else {
+            frame.heading
+        }
+    }
+
+    /// The turn that closes a heading `error` on the spot, rad/s: no faster than
+    /// the turn may still be wound down from by the heading it closes on, at the
+    /// rate a load and the envelope let it change ([`closing_turn`]). A turn set
+    /// proportional to the error alone, wound down no faster than a load lets it,
+    /// is still spinning as the heading comes round, and carries on past it.
+    fn turn_toward(&self, error: f64) -> f64 {
+        closing_turn(error, self.angular_gain, self.turn_rate)
+            .clamp(-self.max_angular, self.max_angular)
+    }
+
+    /// How far a robot turning on the spot still turns, rad, winding down the
+    /// turn it has now at the rate the turn may change; `0.0` for one that drives.
+    fn winding_down(&self) -> f64 {
+        let (turn, stands) = self.turn_now;
+        if stands && self.turn_rate > 0.0 && self.turn_rate.is_finite() {
+            turn * turn / (2.0 * self.turn_rate)
+        } else {
+            0.0
+        }
+    }
+
     /// Whether a robot headed `theta` stands at the end of the track seen as
     /// `frame` with its heading, within a precise leg's tolerance: on the track,
     /// not past the end, and headed along it.
@@ -2290,8 +2331,6 @@ impl PathFollower {
     ) -> VelocityCommand {
         let leg = wp.leg;
         let heading_error = kinematics::delta_theta(theta, frame.heading);
-        let turn =
-            |error: f64| (error * self.angular_gain).clamp(-self.max_angular, self.max_angular);
         // Driving, a heading error is closed within the share of the turn rate a
         // bend leaves.
         let correct = |error: f64| {
@@ -2308,7 +2347,8 @@ impl PathFollower {
         let remaining = frame.remaining;
         let raw = if !self.aligned {
             // advance_if_arrived ends the turn or faults a leg that allows none.
-            VelocityCommand::new(0.0, turn(heading_error))
+            let error = kinematics::delta_theta(theta, self.aligned_heading(frame, from));
+            VelocityCommand::new(0.0, self.turn_toward(error))
         } else if remaining <= 0.0 {
             VelocityCommand::ZERO
         } else {
@@ -2472,7 +2512,7 @@ impl PathFollower {
         let desired_theta = dy.atan2(dx);
         let angle_error = kinematics::delta_theta(robot_theta, desired_theta);
 
-        let angular = (angle_error * self.angular_gain).clamp(-self.max_angular, self.max_angular);
+        let angular = self.turn_toward(angle_error);
         if angle_error.abs() > self.tuning.depart_rad {
             return VelocityCommand::new(0.0, angular);
         }
@@ -2514,8 +2554,7 @@ impl PathFollower {
         // Heading control: align with waypoint theta if specified, else
         // gradually face the direction of travel
         let angular = if let Some(target_theta) = wp.theta {
-            let angle_error = kinematics::delta_theta(robot_theta, target_theta);
-            (angle_error * self.angular_gain).clamp(-self.max_angular, self.max_angular)
+            self.turn_toward(kinematics::delta_theta(robot_theta, target_theta))
         } else {
             // Gently face direction of travel (but don't require it)
             let desired_theta = dy.atan2(dx);
