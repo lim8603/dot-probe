@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#334) — S1 Done**(`94d9c7af` — 마이그레이션 0107 이름 유일 · 겹침이면 이름을 대며 멈춤 · `Cell.payload_ids` · 슬롯 = 있는 운반물만 422 · 타입 포트 값 422 · 시험 `tests/payload_reference.rs`) · 다음 = S2(TASK-230 S2 와 같은 계약 변경 한 번 · ADR-099 D9) |
+| 상태 | **In Progress (#338) — S1 · S2 Done**(S1 `94d9c7af` — 마이그레이션 0107 이름 유일 · `Cell.payload_ids` · 슬롯 = 있는 운반물만 422 · 타입 포트 값 422 / **S2 `6a02bc93`** — TASK-230 S2 와 한 계약: `InitFleet` · `SyncFleet` `PayloadCatalog`(선언 운반물만 · 무게 · 부피 · 치수 · `handling` · 최대 노출 · 태그 풀어 씀 — 「안 보냄」과 「선언 0」을 메시지로 가름) · 옛 `payloads = 9` 기한 목록 그대로 함께 · `RobotConfig` += 정격 · 슬롯(받는 운반물 이름) · `Scope::Payloads` = 솔루션별 · `SyncFleetRequest` 낡은 주석 정정) · 다음 = S3 관제 판정(관제는 카탈로그를 보관만 — 접수 · 할당 판정은 아직) |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-008 · MS-007 |
 | Intent | INT-002 · INT-006 |
