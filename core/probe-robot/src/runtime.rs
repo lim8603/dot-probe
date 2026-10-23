@@ -1112,7 +1112,7 @@ impl RobotRuntime {
     fn brief_follower(&mut self, envelope: MotionEnvelope, dt: f64) {
         let follower = &mut self.path_follower;
         follower.set_slow_down_jerk(self.shaper.slowing_jerk(envelope));
-        follower.set_slow_down_rising(self.shaper.speeding_up());
+        follower.set_slow_down_accel(self.shaper.along_accel());
         follower.set_slow_down(self.shaper.slowing_rate(envelope), dt);
         follower.set_lateral_cap(envelope.max_lateral_accel);
         follower.set_speed_cap(envelope.max_speed);
@@ -1223,6 +1223,16 @@ impl RobotRuntime {
         })
     }
 
+    /// Hands the step the path follower planned for this tick to the shaper,
+    /// which takes it whole only where nothing after the follower moved the
+    /// target. See [`VelocityShaper::plan_step`].
+    fn hand_on_step(&mut self) {
+        if let Some((speed, accel)) = self.path_follower.planned_step() {
+            let ceiling = self.path_follower.planned_ceiling();
+            self.shaper.plan_step(speed, accel, ceiling);
+        }
+    }
+
     /// Shapes the velocity toward `target` led through the payloads' vibration bands,
     /// over `dt` s, by `envelope`, or while the robot crosses a band, by `base` (what
     /// bounds it whatever it carries) narrowed by the payloads' limits risen to the
@@ -1271,7 +1281,22 @@ impl RobotRuntime {
         };
         let shaping = match crossing.min_accel {
             Some(min_accel) if !safety_slows => {
-                base.min(self.payload.crossing_envelope(speed, min_accel))
+                // The band's rate comes back down to the payload's by the band's
+                // end at the crossing's jerk: easing from `a` to the payload's `a_L`
+                // gains `(a² − a_L²) / 2j`, so `√(a_L² + 2j·Δ)` with `Δ` left.
+                let risen = base.min(self.payload.crossing_envelope(speed, min_accel));
+                let jerk = self.shaper.slowing_jerk(risen);
+                let held = if crossing.target > speed {
+                    envelope.max_linear_accel
+                } else {
+                    envelope.max_decel
+                };
+                let eased = if jerk.is_finite() && held.is_finite() {
+                    min_accel.min(held.mul_add(held, 2.0 * jerk * crossing.to_end).sqrt())
+                } else {
+                    min_accel
+                };
+                base.min(self.payload.crossing_envelope(speed, eased))
             }
             _ => envelope,
         };
@@ -1377,6 +1402,7 @@ impl RobotRuntime {
                     let safe = safety_limit.apply(&cmd);
                     let safety_slows = safe.ground_speed() < cmd.ground_speed();
                     let target = cap_ground_speed(&safe, field_cap);
+                    self.hand_on_step();
                     driving = true;
                     self.current_velocity =
                         self.shape_through_bands(&target, (base, envelope), safety_slows, dt);
@@ -5214,10 +5240,11 @@ mod tests {
     /// half the time inside, and away from the band keeps to the payload's rate.
     ///
     /// A profile with jerk gains less. Speeding up, the rate builds up before the
-    /// band. Slowing down, the target drops only once the path's own slowing reaches
-    /// the band's high end, so the rate builds up inside the band, and the robot
-    /// eases into the low end it aims at; a target dropped sooner would take a robot
-    /// slowing to a speed just above the band down through it and back.
+    /// band, and eases back to the payload's by its far end. Slowing down, the
+    /// target drops only once the path's own slowing reaches the band's high end,
+    /// so the rate builds up inside the band, and the robot eases into the low end
+    /// it aims at; a target dropped sooner would take a robot slowing to a speed
+    /// just above the band down through it and back.
     #[test]
     fn a_band_is_crossed_at_its_rate_above_the_payloads() {
         let free = MotionEnvelope::UNRESTRICTED;
@@ -5235,7 +5262,7 @@ mod tests {
         let banded = band_run(drive, 20, true, None, free, 1.0);
         assert_eq!(banded.end, PathEnd::Done);
         assert!(
-            banded.inside_s < 0.7 * plain.inside_s,
+            banded.inside_s < 0.8 * plain.inside_s,
             "{plain:?} {banded:?}"
         );
     }
@@ -5276,7 +5303,8 @@ mod tests {
                 rt.tick_into(u64::from(period_ms), regen, &ActiveAlarms::NONE, |_| {});
                 peak = peak.max(rt.current_velocity().ground_speed());
             }
-            assert!(peak <= SHAKES.low_mps + 1e-9, "P {period_ms}: {peak}");
+            // Within the slack a jerk-limited ramp eases back from rather than snap.
+            assert!(peak <= SHAKES.low_mps + 0.002, "P {period_ms}: {peak}");
         }
     }
 

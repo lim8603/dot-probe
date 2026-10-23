@@ -39,6 +39,13 @@ pub struct VelocityShaper {
     /// How fast the way of the shaped velocity turns, rad/s, while it is shaped by
     /// its size and way.
     way_rate: f64,
+    /// The step the next call is to take along the way: the speed, m/s, the
+    /// acceleration, m/s², the path follower planned it at, and the speed it
+    /// holds the robot to but for that plan, m/s. See [`Self::plan_step`].
+    planned: Option<(f64, f64, f64)>,
+    /// The last call took a step the path follower planned: the targets it read
+    /// moved as the plan did, not as the next target will.
+    stepped: bool,
 }
 
 /// The speed, m/s, below which a velocity shaped by its size and way has no way to
@@ -72,6 +79,41 @@ impl VelocityShaper {
             last_targets: [VelocityCommand::ZERO; 2],
             slide_hold: None,
             way_rate: 0.0,
+            planned: None,
+            stepped: false,
+        }
+    }
+
+    /// Has the next call take a step along the way whole: where its target's
+    /// speed along the way is `speed`, m/s, the speed reached at `accel`, m/s²,
+    /// over the call from the shaped state, it shapes that speed at that
+    /// acceleration rather than closing on it at a rate of its own.
+    ///
+    /// The path follower plans such a step under a jerk, slowing into a point
+    /// ahead from the state the shaper left ([`Self::along_accel`]). Followed as
+    /// a target instead, the step would be reached, overshot or caught up with,
+    /// and the deceleration dropped in one call where it was. A step the call
+    /// cannot take as planned — another target, an acceleration the envelope
+    /// does not allow — is shaped as any target is. Only
+    /// a speed along the way carried on one axis, or by the size of a velocity
+    /// shaped by its size and way, is taken so.
+    ///
+    /// The step bounds the speed, and asks for no more of it than `ceiling`, m/s,
+    /// lets: the speed the robot is held to but for the points ahead that planned
+    /// the step. Where landing on that asks for less acceleration than the step,
+    /// the call lands on it instead.
+    pub fn plan_step(&mut self, speed: f64, accel: f64, ceiling: f64) {
+        self.planned = Some((speed, accel, ceiling));
+    }
+
+    /// How fast the shaped speed along the way changes, m/s²: negative slowing
+    /// down. The size's, for a velocity shaped by its size and way.
+    #[must_use]
+    pub fn along_accel(&self) -> f64 {
+        if self.slide_hold.is_some() {
+            self.accel_linear
+        } else {
+            self.accel_linear * self.current_linear.signum()
         }
     }
 
@@ -145,7 +187,7 @@ impl VelocityShaper {
     /// died away.
     #[must_use]
     pub fn speeding_up(&self) -> f64 {
-        (self.accel_linear * self.current_linear.signum()).max(0.0)
+        self.along_accel().max(0.0)
     }
 
     /// How fast the shaped acceleration builds up and dies away under `envelope`,
@@ -350,7 +392,24 @@ impl VelocityShaper {
             |now: f64, older: f64, bound: f64| ((now - older) / (2.0 * dt)).clamp(-bound, bound);
         let [older, newer] = self.last_targets;
         let linear_bound = effective_linear_accel.max(effective_linear_decel);
-        let rate_linear = moving(target_eff.linear, older.linear, linear_bound);
+        // A target at the top speed moves no faster, whatever it did on its way up.
+        let top = self.profile.max_linear_speed * vel_factor;
+        // After a planned step, the targets read moved as the plan did.
+        let after_step = std::mem::replace(&mut self.stepped, self.planned.is_some());
+        let rate_linear = if after_step && self.planned.is_none() {
+            0.0
+        } else {
+            moving(target_eff.linear, older.linear, linear_bound)
+        };
+        let rate_linear = if target_eff.linear.abs() >= top - 1e-9 {
+            if target_eff.linear > 0.0 {
+                rate_linear.min(0.0)
+            } else {
+                rate_linear.max(0.0)
+            }
+        } else {
+            rate_linear
+        };
         let rate_lateral = moving(target_eff.lateral, older.lateral, linear_bound);
         let rate_angular = moving(
             target_eff.angular,
@@ -361,13 +420,33 @@ impl VelocityShaper {
 
         let linear_jerk = self.slowing_jerk(envelope);
         let rates = (effective_linear_accel, effective_linear_decel, linear_jerk);
+        let planned = self.planned.take();
         if let Some(hold) = self.slide_hold {
             let older = (older.linear, older.lateral);
-            let target = (target_eff.linear, target_eff.lateral);
+            // The size is shaped onto no more than the top speed, which would
+            // otherwise cut it after the ramp, its acceleration with it.
+            let size = target_eff.linear.hypot(target_eff.lateral);
+            let scale = if size > top { top / size } else { 1.0 };
+            let target = (target_eff.linear * scale, target_eff.lateral * scale);
             let across = (hold.lateral_accel, hold.lateral_jerk);
-            self.slide((target, older), rates, across, dt);
+            let planned = planned
+                .filter(|&(speed, ..)| (target.0.hypot(target.1) - speed).abs() <= PLANNED_EPS)
+                .map(|(_, accel, ceiling)| (accel, ceiling.min(top)));
+            let older = if after_step && planned.is_none() {
+                target
+            } else {
+                older
+            };
+            self.slide((target, older), rates, across, planned, dt);
         } else {
-            self.shape_parts(&target_eff, (rate_linear, rate_lateral), rates, dt);
+            let along = target_eff.lateral == 0.0 && self.current_lateral == 0.0;
+            let way = target_eff.linear.signum();
+            let planned = planned
+                .filter(|&(speed, ..)| {
+                    along && (target_eff.linear.abs() - speed).abs() <= PLANNED_EPS
+                })
+                .map(|(_, accel, ceiling)| (accel * way, ceiling.min(top) * way));
+            self.shape_parts(&target_eff, (rate_linear, rate_lateral), rates, planned, dt);
         }
 
         // Angular axis
@@ -447,24 +526,36 @@ impl VelocityShaper {
 
     /// Shapes the linear and lateral velocity each on its own toward `target`,
     /// moving at `rates`, over `dt` s: by `accel` and `decel`, and under a finite
-    /// `jerk` as an S-curve.
+    /// `jerk` as an S-curve, the linear one by the acceleration and toward the
+    /// ceiling `planned` where given ([`Self::plan_step`]).
     fn shape_parts(
         &mut self,
         target: &VelocityCommand,
         (rate_linear, rate_lateral): (f64, f64),
         (accel, decel, jerk): (f64, f64, f64),
+        planned: Option<(f64, f64)>,
         dt: f64,
     ) {
         if jerk.is_finite() {
-            let (v, a) = ramp_with_jerk(
+            let (v, a) = planned_step(
                 self.current_linear,
-                (target.linear, rate_linear),
-                accel,
-                decel,
-                jerk,
+                target.linear,
+                (accel, decel, jerk),
                 self.accel_linear,
+                planned,
                 dt,
-            );
+            )
+            .unwrap_or_else(|| {
+                ramp_with_jerk(
+                    self.current_linear,
+                    (target.linear, rate_linear),
+                    accel,
+                    decel,
+                    jerk,
+                    self.accel_linear,
+                    dt,
+                )
+            });
             self.current_linear = v;
             self.accel_linear = a;
         } else {
@@ -495,13 +586,16 @@ impl VelocityShaper {
     /// `older` the target two calls back, over `dt` s: the size by `accel`,
     /// `decel` and `jerk` as the speed along, the way turned at the rate the
     /// target's way asks, held by the sliding rate, `lateral` (m/s²) and
-    /// `lateral_jerk` ([`Self::set_slide_hold`]). A target the other way round is
-    /// not turned toward at speed: the size comes down first.
+    /// `lateral_jerk` ([`Self::set_slide_hold`]), the size by the acceleration
+    /// and toward the ceiling `planned` where given ([`Self::plan_step`]). A target
+    /// the other way round is not turned toward at speed: the size comes down
+    /// first.
     fn slide(
         &mut self,
         (target, older): ((f64, f64), (f64, f64)),
         (accel, decel, jerk): (f64, f64, f64),
         (lateral, lateral_jerk): (f64, f64),
+        planned: Option<(f64, f64)>,
         dt: f64,
     ) {
         let speed = self.current_linear.hypot(self.current_lateral);
@@ -524,16 +618,31 @@ impl VelocityShaper {
 
         let bound = accel.max(decel);
         let speed_rate = ((wanted - older.0.hypot(older.1)) / (2.0 * dt)).clamp(-bound, bound);
+        let speed_rate = if wanted >= self.profile.max_linear_speed - 1e-9 {
+            speed_rate.min(0.0)
+        } else {
+            speed_rate
+        };
         let (size, size_accel) = if jerk.is_finite() {
-            ramp_with_jerk(
+            planned_step(
                 speed,
-                (wanted, speed_rate),
-                accel,
-                decel,
-                jerk,
+                wanted,
+                (accel, decel, jerk),
                 self.accel_linear,
+                planned.filter(|_| !turning_back),
                 dt,
             )
+            .unwrap_or_else(|| {
+                ramp_with_jerk(
+                    speed,
+                    (wanted, speed_rate),
+                    accel,
+                    decel,
+                    jerk,
+                    self.accel_linear,
+                    dt,
+                )
+            })
         } else {
             (ramp(speed, wanted, accel, decel, dt), 0.0)
         };
@@ -607,6 +716,56 @@ fn ramp(current: f64, target: f64, accel: f64, decel: f64, dt: f64) -> f64 {
     } else {
         current + error.signum() * max_change
     }
+}
+
+/// The most, m/s, a jerk-limited ramp may run past its target before easing back
+/// rather than snap onto it: a ceiling that moves under the robot by a hair, as
+/// steering trims it or a leg's limit takes over, is no reason to change the
+/// acceleration in one tick.
+const CROSSING_SLACK_MPS: f64 = 0.002;
+
+/// How near, m/s, a target's speed along the way is to a planned step's to be
+/// that step ([`VelocityShaper::plan_step`]).
+const PLANNED_EPS: f64 = 1e-9;
+
+/// The step from `vel` at `cur_accel` to `target`, m/s, at the acceleration
+/// `planned`, m/s², over `dt` s, toward its ceiling: `(target, planned)` where
+/// `planned` lands on `target` and is within `accel` speeding up and `decel`
+/// slowing down, or the ramp onto the ceiling where that asks for less. `None`
+/// otherwise, or without one planned. See [`VelocityShaper::plan_step`].
+///
+/// The jerk is the planner's to keep: a step past it is one a point ahead,
+/// come too late, asks for, and is taken as asked.
+fn planned_step(
+    vel: f64,
+    target: f64,
+    (accel, decel, jerk): (f64, f64, f64),
+    cur_accel: f64,
+    planned: Option<(f64, f64)>,
+    dt: f64,
+) -> Option<(f64, f64)> {
+    let (planned, ceiling) = planned?;
+    let landed = (0.5 * (cur_accel + planned)).mul_add(dt, vel);
+    let way = if vel.abs() > 1e-12 {
+        vel.signum()
+    } else {
+        target.signum()
+    };
+    let along = planned * way;
+    let eps = 1e-9;
+    let allowed = along <= accel + eps
+        && along >= -decel - eps
+        && (landed - target).abs() <= 1e-6
+        && landed * way >= 0.0;
+    if !allowed {
+        return None;
+    }
+    let onto = ramp_with_jerk(vel, (ceiling, 0.0), accel, decel, jerk, cur_accel, dt);
+    Some(if onto.1 * way < along {
+        onto
+    } else {
+        (target, planned)
+    })
 }
 
 /// Jerk-limited (S-curve) ramp: smoothly varies acceleration to avoid
@@ -695,11 +854,26 @@ fn ramp_with_jerk(
     let new_vel = vel + 0.5 * (cur_accel + new_accel) * dt;
 
     // Overshoot protection: if we crossed the effective target, snap onto it,
-    // moving with it.
+    // its acceleration a jerk's step toward the target's rate: a target that
+    // steps, as a leg's limit takes over, reads as moving at no rate a robot
+    // could follow, and the acceleration snapped onto it would change in one
+    // tick. Onto a stop, at that rate at once, or the robot would run on past
+    // it the other way. A crossing the jerk takes back within
+    // `CROSSING_SLACK_MPS` is eased back from instead, but never one through a
+    // stop.
     let crossed = (vel <= effective_target && new_vel > effective_target + 1e-9)
         || (vel >= effective_target && new_vel < effective_target - 1e-9);
-    if crossed {
-        return (effective_target, effective_rate);
+    let moving = effective_target.abs() > 1e-9;
+    let slight = moving
+        && (new_accel - effective_rate).powi(2) / (2.0 * max_jerk) <= CROSSING_SLACK_MPS
+        && (new_vel - effective_target).abs() <= CROSSING_SLACK_MPS;
+    if crossed && !slight {
+        let accel = if moving {
+            cur_accel + (effective_rate - cur_accel).clamp(-jerk_step, jerk_step)
+        } else {
+            effective_rate
+        };
+        return (effective_target, accel);
     }
 
     (new_vel, new_accel)
