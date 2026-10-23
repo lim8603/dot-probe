@@ -19,7 +19,9 @@
 //! interval ([`DEFAULT_POLL_DT_MS`]) via the synchronous
 //! [`RobotSession::reconcile`], then republishes onto the async channels. This
 //! keeps the decision core unchanged and spawns **zero** blocking threads
-//! (ADR-015 §5). A dispatch or an interrupt, which waits on the robot's
+//! (ADR-015 §5). A dispatch is sent without waiting for the robot's answer,
+//! which the Actor collects as it comes, so an emergency stop never queues
+//! behind it (ADR-015 §11). An interrupt, which waits on the robot's
 //! adapter, first hands the worker's other tasks to another thread
 //! (`off_worker`): an adapter stuck in that call would otherwise hold the
 //! worker and the timers the tick runs on, and one robot's fault must stay its
@@ -299,10 +301,26 @@ fn off_worker<R>(call: impl FnOnce() -> R) -> R {
 /// reading a frozen report as the robot's present.
 const ACTOR_PANIC_LIMIT: u32 = 3;
 
+/// A dispatch an Actor sent whose answer is still to come, and where the tick
+/// waits for it.
+struct SentDispatch {
+    spec: Box<TaskSpec>,
+    receipt: probe_fleet_interface::DispatchReceipt,
+    ack: oneshot::Sender<Option<AdapterAck>>,
+}
+
+/// How often an Actor looks for the answers to the dispatches it sent, while
+/// any is still to come: well inside the tick's wait for them.
+const ANSWER_CHECK_EVERY: Duration = Duration::from_millis(5);
+
 /// One robot's Actor: owns the [`RobotSession`] and bridges its synchronous
 /// port to the async tick over channels.
 struct RobotActor {
     session: RobotSession,
+    /// Dispatches sent whose answer is still to come. The Actor goes on polling
+    /// and takes a fleet emergency stop while they are on their way
+    /// (ADR-015 §11); its other commands wait for the answer.
+    sent: Vec<SentDispatch>,
     report_tx: watch::Sender<RobotReport>,
     events_tx: mpsc::Sender<(Uuid, RobotTaskEvent)>,
     /// Interrupts the robot did not take, handed back to the tick.
@@ -341,12 +359,21 @@ impl RobotActor {
                         self.panics = 0;
                     }
                 }
-                cmd = self.command_rx.recv() => match cmd {
+                () = tokio::time::sleep(ANSWER_CHECK_EVERY), if !self.sent.is_empty() => {
+                    self.take_answers();
+                }
+                // Commands keep their order behind a dispatch still to be answered: a
+                // pause must not overtake the work it pauses. Only the Fast Path below
+                // and the poll go on meanwhile.
+                cmd = self.command_rx.recv(), if self.sent.is_empty() => match cmd {
                     Some(Command::Dispatch { spec, ack }) => {
-                        let answer = self
-                            .guarded("dispatch", |actor| off_worker(|| actor.session.dispatch_answer(&spec).ok()))
-                            .flatten();
-                        let _ = ack.send(answer);
+                        match self.guarded("dispatch", |actor| off_worker(|| actor.session.send_dispatch(&spec))) {
+                            Some(receipt) => self.sent.push(SentDispatch { spec, receipt, ack }),
+                            None => {
+                                let _ = ack.send(None);
+                            }
+                        }
+                        self.take_answers();
                     }
                     Some(Command::Interrupt(interrupt)) => {
                         let taken = self
@@ -406,6 +433,29 @@ impl RobotActor {
                 break;
             }
         }
+    }
+
+    /// Hands the tick the answers come in for the dispatches this Actor sent.
+    fn take_answers(&mut self) {
+        let mut waiting = Vec::new();
+        for mut dispatch in std::mem::take(&mut self.sent) {
+            let Some(answer) = dispatch.receipt.try_take() else {
+                waiting.push(dispatch);
+                continue;
+            };
+            let answer = match self.session.take_dispatch_answer(&dispatch.spec, answer) {
+                Ok(ack) => Some(ack),
+                Err(e) => {
+                    tracing::warn!(
+                        robot = %self.session.robot_id(), task = %dispatch.spec.task_id, error = %e,
+                        "dispatch not answered",
+                    );
+                    None
+                }
+            };
+            let _ = dispatch.ack.send(answer);
+        }
+        self.sent = waiting;
     }
 
     /// Runs one synchronous step, catching a panic so one fault in a robot's
@@ -2132,6 +2182,7 @@ impl FleetRuntime {
 
         let actor = RobotActor {
             session,
+            sent: Vec::new(),
             report_tx,
             events_tx: self.events_tx.clone(),
             undelivered_tx: self.undelivered_tx.clone(),
@@ -4010,11 +4061,16 @@ mod tests {
 
     /// A port that answers each dispatch only after `answer_after`, standing in
     /// for a robot slow to acknowledge, and counts the dispatches it was asked.
+    /// Sending ahead, it returns from `send_dispatch` at once and the answer
+    /// follows, as a network adapter does. It notes when an emergency stop
+    /// reached it.
     struct SlowPort {
         robot_id: Uuid,
         caps: Capabilities,
         answer_after: Duration,
         asked: Arc<std::sync::atomic::AtomicUsize>,
+        sends_ahead: bool,
+        stopped_at: Arc<Mutex<Option<Instant>>>,
         state_rx:
             Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated>>>,
         event_rx: Mutex<Option<std::sync::mpsc::Receiver<RobotTaskEvent>>>,
@@ -4041,11 +4097,18 @@ mod tests {
                 caps: nav_caps(),
                 answer_after,
                 asked,
+                sends_ahead: false,
+                stopped_at: Arc::default(),
                 state_rx: Mutex::new(Some(state_rx)),
                 event_rx: Mutex::new(Some(event_rx)),
                 _state_tx: state_tx,
                 _event_tx: event_tx,
             }
+        }
+
+        fn sending_ahead(mut self) -> Self {
+            self.sends_ahead = true;
+            self
         }
     }
 
@@ -4068,11 +4131,33 @@ mod tests {
             std::thread::sleep(self.answer_after);
             Ok(probe_fleet_interface::AdapterAck::Accepted)
         }
+        fn send_dispatch(&mut self, task: &TaskSpec) -> probe_fleet_interface::DispatchReceipt {
+            if !self.sends_ahead {
+                return probe_fleet_interface::DispatchReceipt::answered(self.dispatch(task));
+            }
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let answer_after = self.answer_after;
+            std::thread::spawn(move || {
+                std::thread::sleep(answer_after);
+                let _ = tx.send(Ok(probe_fleet_interface::AdapterAck::Accepted));
+            });
+            probe_fleet_interface::DispatchReceipt::due(
+                rx,
+                Instant::now() + Duration::from_secs(10),
+            )
+        }
         fn interrupt(
             &mut self,
-            _interrupt: &Interrupt,
+            interrupt: &Interrupt,
         ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
         {
+            if matches!(interrupt, Interrupt::EmergencyStop) {
+                self.stopped_at
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(Instant::now);
+            }
             Ok(probe_fleet_interface::AdapterAck::Accepted)
         }
         fn subscribe_state(
@@ -4137,6 +4222,64 @@ mod tests {
             "sent again while awaited"
         );
         assert_eq!(confirmed, 1, "the late acceptance was dropped");
+        runtime.shutdown().await;
+    }
+
+    /// A fleet emergency stop reaches a robot whose dispatch answer is still to
+    /// come at once: the Actor does not wait on the answer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_emergency_stop_does_not_wait_on_a_dispatch_answer() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let port = SlowPort::new(Duration::from_secs(2), Arc::clone(&asked)).sending_ahead();
+        let stopped_at = Arc::clone(&port.stopped_at);
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+        runtime.submit_mission(nav_mission()).unwrap();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        runtime.tick().await;
+        assert_eq!(
+            asked.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the dispatch went out"
+        );
+
+        let sent = Instant::now();
+        runtime.estop_tx.send(Interrupt::EmergencyStop).unwrap();
+        let reached = loop {
+            if let Some(at) = *stopped_at.lock().unwrap() {
+                break at;
+            }
+            assert!(
+                sent.elapsed() < Duration::from_secs(3),
+                "the stop never reached the robot"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert!(
+            reached.duration_since(sent) < Duration::from_millis(100),
+            "the stop waited {:?} behind the dispatch answer",
+            reached.duration_since(sent)
+        );
+        runtime.shutdown().await;
+    }
+
+    /// A dispatch sent ahead is confirmed once its answer comes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dispatch_sent_ahead_is_confirmed_when_its_answer_comes() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let port = SlowPort::new(Duration::from_millis(300), Arc::clone(&asked)).sending_ahead();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+        runtime.submit_mission(nav_mission()).unwrap();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+
+        let mut confirmed = 0;
+        for _ in 0..10 {
+            confirmed += runtime.tick().await.dispatched;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(confirmed, 1);
         runtime.shutdown().await;
     }
 

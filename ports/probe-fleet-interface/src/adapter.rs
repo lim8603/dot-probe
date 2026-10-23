@@ -1,4 +1,5 @@
 use std::sync::mpsc;
+use std::time::Instant;
 
 use uuid::Uuid;
 
@@ -6,6 +7,89 @@ use crate::error::AdapterError;
 use crate::handover::{InitRobot, RobotAnnounce, SyncRobot};
 use crate::state::{RobotStateUpdated, RobotTaskEvent};
 use crate::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
+
+/// A robot's answer to a dispatch, in already or still to come.
+///
+/// Returned by [`FleetInterfacePort::send_dispatch`]: an adapter that waits on
+/// the network for the robot's answer sends and hands this back at once, so the
+/// caller can serve other work, an emergency stop above all, while the answer is
+/// on its way (ADR-015 §11).
+#[derive(Debug)]
+pub struct DispatchReceipt(Receipt);
+
+#[derive(Debug)]
+enum Receipt {
+    /// The answer, until taken.
+    In(Option<Result<AdapterAck, AdapterError>>),
+    /// The answer comes on `answer`, or none comes by `deadline`.
+    Due {
+        answer: mpsc::Receiver<Result<AdapterAck, AdapterError>>,
+        deadline: Instant,
+    },
+    /// Taken.
+    Spent,
+}
+
+impl DispatchReceipt {
+    /// A receipt holding the answer already.
+    #[must_use]
+    pub fn answered(answer: Result<AdapterAck, AdapterError>) -> Self {
+        Self(Receipt::In(Some(answer)))
+    }
+
+    /// A receipt whose answer comes on `answer`. One that has not come by
+    /// `deadline` is taken as the robot not answering.
+    #[must_use]
+    pub fn due(
+        answer: mpsc::Receiver<Result<AdapterAck, AdapterError>>,
+        deadline: Instant,
+    ) -> Self {
+        Self(Receipt::Due { answer, deadline })
+    }
+
+    /// Takes the answer once it is in, without waiting: `None` while it is
+    /// still to come. Past the deadline, or once the adapter dropped the sender,
+    /// the answer is [`AdapterError::NotConnected`]. A receipt yields one answer;
+    /// later calls return `None`.
+    pub fn try_take(&mut self) -> Option<Result<AdapterAck, AdapterError>> {
+        let answer = match &mut self.0 {
+            Receipt::In(answer) => answer.take(),
+            Receipt::Due { answer, deadline } => match answer.try_recv() {
+                Ok(answer) => Some(answer),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(no_reply())),
+                Err(mpsc::TryRecvError::Empty) if Instant::now() >= *deadline => {
+                    Some(Err(no_reply()))
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            },
+            Receipt::Spent => None,
+        };
+        if answer.is_some() {
+            self.0 = Receipt::Spent;
+        }
+        answer
+    }
+
+    /// Waits for the answer, up to the deadline.
+    ///
+    /// # Errors
+    ///
+    /// The answer's own error, or [`AdapterError::NotConnected`] when none came
+    /// in time or the receipt was already taken.
+    pub fn wait(self) -> Result<AdapterAck, AdapterError> {
+        match self.0 {
+            Receipt::In(Some(answer)) => answer,
+            Receipt::Due { answer, deadline } => answer
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| Err(no_reply())),
+            Receipt::In(None) | Receipt::Spent => Err(no_reply()),
+        }
+    }
+}
+
+fn no_reply() -> AdapterError {
+    AdapterError::NotConnected("dispatch: no reply from the robot".into())
+}
 
 /// Port Trait for robot adapters (ADR-001, ADR-004 §1).
 ///
@@ -43,6 +127,18 @@ pub trait FleetInterfacePort: Send + Sync {
     ///
     /// Returns [`AdapterError`] if the adapter is disconnected or the dispatch fails.
     fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError>;
+
+    /// Forward command without waiting for the answer: sends the task and
+    /// returns where the robot's answer will come.
+    ///
+    /// The caller can then serve other work while the answer is on its way: an
+    /// emergency stop must not queue behind a dispatch the robot is slow to
+    /// answer (ADR-015 §11). The default sends through
+    /// [`dispatch`](Self::dispatch) and returns its answer, which suits an
+    /// adapter that answers at once; one that waits on the network overrides it.
+    fn send_dispatch(&mut self, task: &TaskSpec) -> DispatchReceipt {
+        DispatchReceipt::answered(self.dispatch(task))
+    }
 
     /// Reverse command: intervene in an ongoing operation, including
     /// cancelling a task (`Interrupt::CancelTask`).
@@ -127,5 +223,41 @@ pub trait FleetInterfacePort: Send + Sync {
         Ok(AdapterAck::Rejected {
             reason: "this robot takes no handover".to_owned(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn an_answered_receipt_yields_its_answer_once() {
+        let mut receipt = DispatchReceipt::answered(Ok(AdapterAck::Accepted));
+        assert!(matches!(receipt.try_take(), Some(Ok(AdapterAck::Accepted))));
+        assert!(receipt.try_take().is_none());
+    }
+
+    #[test]
+    fn a_due_receipt_waits_for_its_answer_until_the_deadline() {
+        let (tx, rx) = mpsc::channel();
+        let mut receipt = DispatchReceipt::due(rx, Instant::now() + Duration::from_mins(1));
+        assert!(receipt.try_take().is_none(), "not in yet");
+        tx.send(Ok(AdapterAck::Accepted)).unwrap();
+        assert!(matches!(receipt.try_take(), Some(Ok(AdapterAck::Accepted))));
+        assert!(receipt.try_take().is_none());
+
+        let (_tx, rx) = mpsc::channel();
+        let mut late = DispatchReceipt::due(rx, Instant::now());
+        assert!(matches!(
+            late.try_take(),
+            Some(Err(AdapterError::NotConnected(_)))
+        ));
+
+        let (tx, rx) = mpsc::channel::<Result<AdapterAck, AdapterError>>();
+        drop(tx);
+        let dropped = DispatchReceipt::due(rx, Instant::now() + Duration::from_mins(1));
+        assert!(matches!(dropped.wait(), Err(AdapterError::NotConnected(_))));
     }
 }

@@ -255,7 +255,28 @@ impl RobotSession {
     /// # Errors
     /// Propagates [`AdapterError`] from the underlying interface.
     pub fn dispatch_answer(&mut self, spec: &TaskSpec) -> Result<AdapterAck, AdapterError> {
-        let ack = self.port.dispatch(spec)?;
+        let answer = self.port.dispatch(spec);
+        self.take_dispatch_answer(spec, answer)
+    }
+
+    /// Sends a task to the robot without waiting for its answer, which comes on
+    /// the receipt. Hand the answer to
+    /// [`take_dispatch_answer`](Self::take_dispatch_answer) once it is in.
+    pub fn send_dispatch(&mut self, spec: &TaskSpec) -> probe_fleet_interface::DispatchReceipt {
+        self.port.send_dispatch(spec)
+    }
+
+    /// Takes the robot's answer to the dispatch of `spec`, as
+    /// [`dispatch_answer`](Self::dispatch_answer) does once it has it.
+    ///
+    /// # Errors
+    /// Returns the answer's [`AdapterError`].
+    pub fn take_dispatch_answer(
+        &mut self,
+        spec: &TaskSpec,
+        answer: Result<AdapterAck, AdapterError>,
+    ) -> Result<AdapterAck, AdapterError> {
+        let ack = answer?;
         let accepted = ack.is_accepted();
         if accepted {
             self.snapshot.current_task = Some(spec.task_id);

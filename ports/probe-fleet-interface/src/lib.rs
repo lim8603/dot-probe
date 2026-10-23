@@ -14,7 +14,7 @@ pub mod self_check;
 pub mod state;
 pub mod types;
 
-pub use adapter::FleetInterfacePort;
+pub use adapter::{DispatchReceipt, FleetInterfacePort};
 pub use drive_report::{DriveLimitsReport, LimitSource, ReportedLimit};
 pub use equipment::{
     ContactOffset, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder,

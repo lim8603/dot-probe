@@ -11,17 +11,17 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
-use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{RobotStateUpdated, RobotTaskEvent};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
+use probe_fleet_interface::{DispatchReceipt, FleetInterfacePort};
 use prost::Message as _;
 use rumqttd::local::{LinkRx, LinkTx};
 use rumqttd::{Broker, Notification};
 use uuid::Uuid;
 
 use crate::{
-    ack_topic, announce_from_pb, announce_topic, await_ack, await_interrupt_ack, cmd_topic,
+    DispatchAcks, ack_topic, announce_from_pb, announce_topic, await_interrupt_ack, cmd_topic,
     event_topic, from_pb_state, init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic,
     not_in_contract, pb, state_topic, sync_to_pb, sync_topic, task_failed_from_pb, tenant,
     to_pb_dispatch, to_pb_interrupt,
@@ -53,7 +53,7 @@ struct Route {
     owner: Uuid,
     robot_id: Uuid,
     state: mpsc::Sender<RobotStateUpdated>,
-    ack: mpsc::Sender<pb::DispatchAck>,
+    ack: DispatchAcks,
     interrupt_ack: mpsc::Sender<pb::InterruptAck>,
     event: mpsc::Sender<RobotTaskEvent>,
     announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
@@ -117,7 +117,7 @@ impl ConduitHub {
     ) -> Result<HubConduitAdapter, AdapterError> {
         let adapter_id = Uuid::new_v4();
         let (state_tx, state_rx) = mpsc::channel();
-        let (ack_tx, ack_rx) = mpsc::channel();
+        let acks = DispatchAcks::default();
         let (interrupt_ack_tx, interrupt_ack_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let (announce_tx, announce_rx) = mpsc::channel();
@@ -134,7 +134,7 @@ impl ConduitHub {
                     owner: adapter_id,
                     robot_id,
                     state: state_tx,
-                    ack: ack_tx,
+                    ack: acks.clone(),
                     interrupt_ack: interrupt_ack_tx,
                     event: event_tx,
                     announce: announce_tx,
@@ -162,7 +162,7 @@ impl ConduitHub {
             // Completion rides the state stream (`completed_tasks`); only endings
             // that are not completions arrive here.
             event_rx: Mutex::new(Some(event_rx)),
-            ack_rx: Mutex::new(ack_rx),
+            acks,
             interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
             announce_rx: Mutex::new(Some(announce_rx)),
         })
@@ -205,7 +205,7 @@ impl Inner {
             }
             "ack" => {
                 if let Ok(ack) = pb::DispatchAck::decode(payload) {
-                    let _ = route.ack.send(ack);
+                    route.ack.deliver(ack);
                 }
             }
             "interrupt_ack" => {
@@ -270,9 +270,8 @@ pub struct HubConduitAdapter {
     hub: Arc<Inner>,
     state_rx: Mutex<Option<mpsc::Receiver<RobotStateUpdated>>>,
     event_rx: Mutex<Option<mpsc::Receiver<RobotTaskEvent>>>,
-    /// Dispatch acks the hub routes here. The `Mutex` keeps the adapter `Sync`
-    /// (an `mpsc::Receiver` is not).
-    ack_rx: Mutex<mpsc::Receiver<pb::DispatchAck>>,
+    /// Dispatch acks the hub routes here, handed to the dispatch each answers.
+    acks: DispatchAcks,
     /// Interrupt replies the hub routes here.
     interrupt_ack_rx: Mutex<mpsc::Receiver<pb::InterruptAck>>,
     announce_rx: Mutex<Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>>>,
@@ -319,14 +318,23 @@ impl FleetInterfacePort for HubConduitAdapter {
     }
 
     fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
+        self.send_dispatch(task).wait()
+    }
+
+    /// Hands the publish to the broker's router in memory and returns; the
+    /// broker delivers it at the quality of service the robot subscribed with,
+    /// and the robot's ack comes on the receipt.
+    fn send_dispatch(&mut self, task: &TaskSpec) -> DispatchReceipt {
+        let answer = self.acks.expect(task.task_id);
         let payload = to_pb_dispatch(task).encode_to_vec();
-        // The link hands the publish to the router in memory; the broker delivers
-        // it at the quality of service the robot subscribed with.
-        self.hub
-            .tx()
-            .publish(cmd_topic(self.robot_id), payload)
-            .map_err(link_lost)?;
-        await_ack(&self.ack_rx.lock().expect("poisoned"), task.task_id)
+        if let Err(e) = self.hub.tx().publish(cmd_topic(self.robot_id), payload) {
+            self.acks.forget(task.task_id);
+            return DispatchReceipt::answered(Err(link_lost(e)));
+        }
+        DispatchReceipt::due(
+            answer,
+            std::time::Instant::now() + crate::DISPATCH_ACK_TIMEOUT,
+        )
     }
 
     fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
@@ -433,5 +441,53 @@ mod tests {
         drop(stalled);
 
         await_state(&states, "from the end of the burst", |s| s.x >= 999.0);
+    }
+
+    /// Two dispatches awaited at once each take their own ack, whichever the
+    /// robot sends first.
+    #[test]
+    fn dispatches_awaited_at_once_each_take_their_own_ack() {
+        let (port, hub) = test_broker::start(None);
+        let robot_id = Uuid::new_v4();
+        let mut adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut first_receipt = adapter.send_dispatch(&TaskSpec::new(first, "first"));
+        let mut second_receipt = adapter.send_dispatch(&TaskSpec::new(second, "second"));
+
+        let (client, _seen) = raw_client("acks", port, None);
+        for (task, accepted) in [(second, false), (first, true)] {
+            let ack = pb::DispatchAck {
+                task_id: task.to_string(),
+                accepted,
+                reason: if accepted {
+                    String::new()
+                } else {
+                    "busy".into()
+                },
+            };
+            client
+                .publish(
+                    ack_topic(robot_id),
+                    rumqttc::QoS::AtLeastOnce,
+                    false,
+                    ack.encode_to_vec(),
+                )
+                .unwrap();
+        }
+
+        let take = |receipt: &mut DispatchReceipt| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(answer) = receipt.try_take() {
+                    return answer.expect("an answer, not an error");
+                }
+                assert!(std::time::Instant::now() < deadline, "no ack came");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        assert_eq!(take(&mut first_receipt), AdapterAck::Accepted);
+        assert!(
+            matches!(take(&mut second_receipt), AdapterAck::Rejected { reason } if reason == "busy")
+        );
     }
 }

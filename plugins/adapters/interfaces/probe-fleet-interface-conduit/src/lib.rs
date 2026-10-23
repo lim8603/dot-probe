@@ -28,7 +28,6 @@
 
 use std::sync::{Mutex, mpsc};
 
-use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{
     AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState, RobotRunState,
@@ -37,6 +36,7 @@ use probe_fleet_interface::state::{
 use probe_fleet_interface::types::{
     AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec, capability,
 };
+use probe_fleet_interface::{DispatchReceipt, FleetInterfacePort};
 use uuid::Uuid;
 
 /// The tonic-generated `conduit` protocol module.
@@ -499,18 +499,34 @@ impl FleetInterfacePort for ConduitAdapter {
     }
 
     fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
+        self.send_dispatch(task).wait()
+    }
+
+    /// Runs the dispatch RPC on the adapter's runtime and returns at once; the
+    /// RPC's own bound ends it, so the receipt waits a little longer than that
+    /// for its answer or its error.
+    fn send_dispatch(&mut self, task: &TaskSpec) -> DispatchReceipt {
         let req = to_pb_dispatch(task);
-        let client = &mut self.client;
-        // The timer has to be made inside the runtime it runs on.
-        let ack = self
-            .runtime
-            .block_on(async move {
-                tokio::time::timeout(DISPATCH_ACK_TIMEOUT, client.dispatch(req)).await
-            })
-            .map_err(|_| AdapterError::NotConnected("dispatch: no reply from the robot".into()))?
-            .map_err(|e| AdapterError::NotConnected(format!("dispatch: {e}")))?
-            .into_inner();
-        Ok(ack_of(ack.accepted, ack.reason))
+        let mut client = self.client.clone();
+        let (tx, rx) = mpsc::channel();
+        self.runtime.spawn(async move {
+            let answer =
+                match tokio::time::timeout(DISPATCH_ACK_TIMEOUT, client.dispatch(req)).await {
+                    Err(_) => Err(AdapterError::NotConnected(
+                        "dispatch: no reply from the robot".into(),
+                    )),
+                    Ok(Err(e)) => Err(AdapterError::NotConnected(format!("dispatch: {e}"))),
+                    Ok(Ok(ack)) => {
+                        let ack = ack.into_inner();
+                        Ok(ack_of(ack.accepted, ack.reason))
+                    }
+                };
+            let _ = tx.send(answer);
+        });
+        DispatchReceipt::due(
+            rx,
+            std::time::Instant::now() + DISPATCH_ACK_TIMEOUT + RECEIPT_SLACK,
+        )
     }
 
     fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
@@ -1140,15 +1156,60 @@ fn await_reply<T>(
     }
 }
 
-/// Waits for the robot's verdict on the dispatch of `task_id`.
-fn await_ack(
-    ack_rx: &mpsc::Receiver<pb::DispatchAck>,
-    task_id: Uuid,
-) -> Result<AdapterAck, AdapterError> {
-    let want = task_id.to_string();
-    await_reply(ack_rx, DISPATCH_ACK_TIMEOUT, "dispatch", |ack| {
-        (ack.task_id == want).then(|| ack_of(ack.accepted, ack.reason))
-    })
+/// How much longer a receipt waits than the bound its adapter puts on the
+/// robot's answer, so the adapter's own verdict (an error, say) reaches it.
+const RECEIPT_SLACK: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Where one dispatch's ack goes, and when the place is let go if none came.
+type AckPlace = (
+    mpsc::Sender<Result<AdapterAck, AdapterError>>,
+    std::time::Instant,
+);
+
+/// The robot's dispatch acks, handed to the dispatch each answers by task id.
+///
+/// Over pub/sub the ack comes back on a topic of its own. Several dispatches may
+/// await their acks at once (`send_dispatch` returns before the ack), so each
+/// waits on a channel of its own instead of all reading one stream and taking
+/// one another's. An ack no dispatch awaits, one given up on, is dropped.
+#[derive(Clone, Default)]
+pub(crate) struct DispatchAcks(Arc<Mutex<std::collections::HashMap<String, AckPlace>>>);
+
+impl DispatchAcks {
+    /// Where the ack to the dispatch of `task_id` will come. Called before the
+    /// dispatch is sent, so a fast ack finds its place.
+    pub(crate) fn expect(&self, task_id: Uuid) -> mpsc::Receiver<Result<AdapterAck, AdapterError>> {
+        let (tx, rx) = mpsc::channel();
+        let now = std::time::Instant::now();
+        let mut waiting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // Places given up on long ago are let go here rather than kept forever.
+        waiting.retain(|_, (_, given_up_at)| *given_up_at > now);
+        waiting.insert(
+            task_id.to_string(),
+            (tx, now + DISPATCH_ACK_TIMEOUT + RECEIPT_SLACK),
+        );
+        rx
+    }
+
+    /// Hands `ack` to the dispatch awaiting it.
+    pub(crate) fn deliver(&self, ack: pb::DispatchAck) {
+        let waiting = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&ack.task_id);
+        if let Some((tx, _)) = waiting {
+            let _ = tx.send(Ok(ack_of(ack.accepted, ack.reason)));
+        }
+    }
+
+    /// Lets go of the place for `task_id`: its dispatch was never sent.
+    pub(crate) fn forget(&self, task_id: Uuid) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&task_id.to_string());
+    }
 }
 
 /// Waits for the robot's answer to the interrupt `request_id`.
@@ -1181,11 +1242,9 @@ pub struct MqttConduitAdapter {
     client: AsyncClient,
     state_rx: Mutex<Option<mpsc::Receiver<RobotStateUpdated>>>,
     event_rx: Mutex<Option<mpsc::Receiver<RobotTaskEvent>>>,
-    /// Dispatch acks the I/O thread decodes off the ack topic. `dispatch`
-    /// (`&mut self`, so calls are serialized) blocks on this for its reply. The
-    /// `Mutex` is what keeps the adapter `Sync` (an `mpsc::Receiver` is not), the
-    /// same wrapping `state_rx` carries.
-    ack_rx: Mutex<mpsc::Receiver<pb::DispatchAck>>,
+    /// Dispatch acks the I/O thread decodes off the ack topic, handed to the
+    /// dispatch each answers.
+    acks: DispatchAcks,
     /// Interrupt replies, which `interrupt` blocks on the same way.
     interrupt_ack_rx: Mutex<mpsc::Receiver<pb::InterruptAck>>,
     announce_rx: Mutex<Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>>>,
@@ -1218,7 +1277,7 @@ fn report_filters(robot_id: Uuid) -> [SubscribeFilter; 5] {
 struct Inbound {
     robot_id: Uuid,
     state: mpsc::Sender<RobotStateUpdated>,
-    ack: mpsc::Sender<pb::DispatchAck>,
+    ack: DispatchAcks,
     interrupt_ack: mpsc::Sender<pb::InterruptAck>,
     event: mpsc::Sender<RobotTaskEvent>,
     announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
@@ -1239,7 +1298,7 @@ impl Inbound {
             }
             Some("ack") => {
                 if let Ok(ack) = pb::DispatchAck::decode(payload) {
-                    let _ = self.ack.send(ack);
+                    self.ack.deliver(ack);
                 }
             }
             Some("interrupt_ack") => {
@@ -1341,14 +1400,14 @@ impl MqttConduitAdapter {
             .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
 
         let (state_tx, state_rx) = mpsc::channel();
-        let (ack_tx, ack_rx) = mpsc::channel();
+        let acks = DispatchAcks::default();
         let (interrupt_ack_tx, interrupt_ack_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let (announce_tx, announce_rx) = mpsc::channel();
         let inbound = Inbound {
             robot_id,
             state: state_tx,
-            ack: ack_tx,
+            ack: acks.clone(),
             interrupt_ack: interrupt_ack_tx,
             event: event_tx,
             announce: announce_tx,
@@ -1436,7 +1495,7 @@ impl MqttConduitAdapter {
             // Completion rides the state stream (`completed_tasks`); only endings
             // that are not completions arrive here.
             event_rx: Mutex::new(Some(event_rx)),
-            ack_rx: Mutex::new(ack_rx),
+            acks,
             interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
             announce_rx: Mutex::new(Some(announce_rx)),
             _shutdown: shutdown_tx,
@@ -1462,16 +1521,25 @@ impl FleetInterfacePort for MqttConduitAdapter {
     }
 
     fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
-        let payload = to_pb_dispatch(task).encode_to_vec();
-        // Enqueue the publish to the I/O thread's event loop (no blocking on a
-        // runtime here), then wait for the robot's ack. QoS AtLeastOnce guarantees
-        // broker delivery both ways. `dispatch` is `&mut self`, so calls are
-        // serialized and one ack is in flight at a time.
-        self.client
-            .try_publish(cmd_topic(self.robot_id), QoS::AtLeastOnce, false, payload)
-            .map_err(|e| AdapterError::NotConnected(format!("dispatch: {e}")))?;
+        self.send_dispatch(task).wait()
+    }
 
-        await_ack(&self.ack_rx.lock().expect("poisoned"), task.task_id)
+    /// Enqueues the publish to the I/O thread's event loop (no blocking on a
+    /// runtime here) and returns; the robot's ack comes on the receipt.
+    /// `QoS::AtLeastOnce` guarantees broker delivery both ways.
+    fn send_dispatch(&mut self, task: &TaskSpec) -> DispatchReceipt {
+        let answer = self.acks.expect(task.task_id);
+        let payload = to_pb_dispatch(task).encode_to_vec();
+        if let Err(e) =
+            self.client
+                .try_publish(cmd_topic(self.robot_id), QoS::AtLeastOnce, false, payload)
+        {
+            self.acks.forget(task.task_id);
+            return DispatchReceipt::answered(Err(AdapterError::NotConnected(format!(
+                "dispatch: {e}"
+            ))));
+        }
+        DispatchReceipt::due(answer, std::time::Instant::now() + DISPATCH_ACK_TIMEOUT)
     }
 
     fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
