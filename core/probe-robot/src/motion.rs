@@ -725,7 +725,7 @@ fn ramp(current: f64, target: f64, accel: f64, decel: f64, dt: f64) -> f64 {
 ///
 /// Run past by this and eased back from, a robot ends up no more than twice it
 /// above a ceiling, which a field set's top speed must not read as overspeed.
-const CROSSING_SLACK_MPS: f64 = 0.002;
+pub(crate) const CROSSING_SLACK_MPS: f64 = 0.002;
 const _: () = assert!(2.0 * CROSSING_SLACK_MPS < crate::field_set::OVERSPEED_TOLERANCE);
 
 /// How near, m/s, a target's speed along the way is to a planned step's to be

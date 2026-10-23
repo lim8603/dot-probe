@@ -4,6 +4,8 @@ use crate::curve::{LegCurve, Stretch};
 use crate::kinematics;
 use crate::motion;
 use crate::types::{Attitude, DriveProfile, KinematicsModel, VelocityCommand, Waypoint};
+use crate::vibration_band::out_of_bands;
+use probe_motion::drive_limits::VibrationBand;
 
 /// Path follower — waypoint-following motion controller.
 ///
@@ -77,6 +79,12 @@ pub struct PathFollower {
     /// The last command's limit but for the points ahead that planned its step,
     /// m/s. See [`Self::planned_step`].
     ceiling: Cell<f64>,
+    /// The limit, m/s, of the point ahead that planned the last command's step.
+    /// See [`Self::planned_goal`].
+    goal: Cell<f64>,
+    /// The speed bands the load shakes in, sorted low to high and apart. See
+    /// [`Self::set_bands`].
+    bands: Vec<VibrationBand>,
     /// Whether the last command found a point ahead no step the jerk allows lands
     /// on, and how many commands have. See [`Self::braking_overruns`].
     overran: Cell<bool>,
@@ -750,6 +758,8 @@ impl PathFollower {
             slow_accel: 0.0,
             planned: Cell::new(None),
             ceiling: Cell::new(f64::INFINITY),
+            goal: Cell::new(f64::INFINITY),
+            bands: Vec::new(),
             overran: Cell::new(false),
             overruns: Cell::new(0),
             tuning: LegTuning::default(),
@@ -881,6 +891,14 @@ impl PathFollower {
         self.ceiling.get()
     }
 
+    /// The limit the last command's planned step lands on, m/s: the speed the
+    /// robot heads for while a point ahead holds it back under a jerk. `None`
+    /// where none planned a step ([`Self::planned_step`]).
+    #[must_use]
+    pub fn planned_goal(&self) -> Option<f64> {
+        self.planned.get().map(|_| self.goal.get())
+    }
+
     /// `along`, the speed along the way a command comes to after its geometry,
     /// m/s, as the step it is to be where a point ahead planned one: no lower than
     /// the jerk lets the shaper slow to this period, and planned anew at it.
@@ -910,6 +928,15 @@ impl PathFollower {
     #[must_use]
     pub fn braking_overruns(&self) -> u64 {
         self.overruns.get()
+    }
+
+    /// Notes that the last command's planned step was not taken: the robot
+    /// crosses a band down toward the step's goal at the band's rate instead, so
+    /// a point no step landed on is not counted against the plan.
+    pub fn step_taken_over(&self) {
+        if self.overran.replace(false) {
+            self.overruns.set(self.overruns.get() - 1);
+        }
     }
 
     /// How fast the robot slows down into a slower leg ahead, m/s².
@@ -1000,6 +1027,16 @@ impl PathFollower {
     /// as `0.0`.
     pub fn set_slide_rate(&mut self, rate: f64) {
         self.slide_rate = if rate >= 0.0 { rate } else { 0.0 };
+    }
+
+    /// Sets the speed bands the load shakes in, sorted low to high and apart: a
+    /// leg's limit, a bend's or any other the robot slows into that lies inside
+    /// one drops to its low end, as a target does, so a slowdown is planned onto
+    /// no speed the robot may not hold. See ADR-099 D6.
+    pub fn set_bands(&mut self, bands: &[VibrationBand]) {
+        if self.bands != bands {
+            self.bands = bands.to_vec();
+        }
     }
 
     /// Sets whether the robot's way of travel is held while it slides round a bend
@@ -1163,6 +1200,7 @@ impl PathFollower {
     ) -> VelocityCommand {
         self.planned.set(None);
         self.ceiling.set(f64::INFINITY);
+        self.goal.set(f64::INFINITY);
         self.overran.set(false);
         let command = self.command(robot_x, robot_y, robot_theta);
         if self.overran.get() {
@@ -1392,11 +1430,13 @@ impl PathFollower {
         here: f64,
         gives_way: f64,
     ) -> (f64, f64) {
-        let own = wp
-            .leg
-            .speed_limit
-            .map_or(self.max_linear, |limit| limit.min(self.max_linear))
-            .min(self.speed_cap);
+        let own = out_of_bands(
+            &self.bands,
+            wp.leg
+                .speed_limit
+                .map_or(self.max_linear, |limit| limit.min(self.max_linear))
+                .min(self.speed_cap),
+        );
         let stops_here = self.stops_after(self.current_index, from);
         let stop = if self.slow_down.is_none() || stops_here {
             remaining.max(0.0)
@@ -1441,7 +1481,7 @@ impl PathFollower {
                 .as_ref()
                 .and_then(|c| c.stretches_from(here.max(0.0)).next())
                 .map_or(f64::INFINITY, |stretch| bend(stretch, wp));
-            return (own.min(now), stop);
+            return (out_of_bands(&self.bands, own.min(now)), stop);
         };
         let decel = slow_down.planned();
         let rate_here = wp
@@ -1460,6 +1500,7 @@ impl PathFollower {
             && speed <= self.tuning.creep_mps;
         let planning = slow_down.jerk.is_finite() && speed.is_finite() && !approaching;
         let within = |limit: f64, room: f64, way: &Room| {
+            let limit = out_of_bands(&self.bands, limit);
             // With no room, at or past the point, its limit is the robot's target.
             if !planning || room <= 0.0 {
                 let held = slow_down.within(limit, room, rate_here);
@@ -1475,6 +1516,7 @@ impl PathFollower {
                     if self.planned.get().is_none_or(|(held, _)| next < held) {
                         let accel = 2.0 * (next - speed) / slow_down.period_s - slow_down.accel;
                         self.planned.set(Some((next, accel)));
+                        self.goal.set(limit);
                     }
                     next
                 }
