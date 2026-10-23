@@ -79,6 +79,12 @@ def main() -> int:
     robot = wait(f"{cell['robot']} in the fleet's frame",
                  lambda: last_frame_robots().get(cell["robot"]), 60)["robot_id"]
     bearer = token()
+    # A run that faulted leaves its orders held; the payload went back where it was
+    # picked, as the drive simulator starts every robot empty again.
+    for held in http("GET", f"{FLEET_HTTP}/missions/held", bearer) or []:
+        http("POST", f"{FLEET_HTTP}/missions/{held['mission_id']}/settle", bearer,
+             {"outcome": "returned_to_origin"})
+        print(f"settled held mission {held['mission_id']} (order {held['order_id']})")
 
     def report() -> dict | None:
         return http("GET", f"{FLEET_HTTP}/robots/{robot}/drive-limits", bearer).get("reported")
@@ -106,6 +112,9 @@ def main() -> int:
         order = answer["orderId"]
         started = time.monotonic()
         laden = None
+        # Every distinct load mass reported while the order ran, in order: the load
+        # named between the pick and the drop, and not known while either hands over.
+        seen: list[tuple[float, dict, dict]] = []
         deadline = started + 300
         status = {}
         faulted = []
@@ -116,6 +125,8 @@ def main() -> int:
             # Laden = any load mass but a known nothing.
             if mass and (mass.get("kind") != "known" or (mass.get("kg") or 0) > 0):
                 laden = now
+                if not seen or seen[-1][1] != mass:
+                    seen.append((time.monotonic() - started, mass, now))
             if status.get("state") not in ("ORDER_RECEIVED", "ORDER_PROCESSING", None):
                 break
             # A robot that faults holds its order rather than end it.
@@ -129,6 +140,10 @@ def main() -> int:
         print(f"{load}: {state} in {took:.0f} s")
         if state != "ORDER_COMPLETED":
             failures.append(f"{load}: expected completed, got {state} {status.get('errorMessage', '')}")
+        for at, mass, _ in seen:
+            print(f"  {at:5.1f} s  {mass.get('kind')} {mass.get('kg') or ''}")
+        named = next((now for _, mass, now in seen if mass.get("kind") == "known"), None)
+        laden = named or laden
         rows.append((load, took, laden))
         if faulted:
             # The rest would go to another robot, or wait on this one.
