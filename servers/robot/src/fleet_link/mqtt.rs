@@ -325,12 +325,24 @@ impl Seat {
     }
 
     /// Hands the runtime the limits the robot drives by when its drive settings
-    /// or its load changed since they were last worked out.
+    /// or its load changed since they were last worked out, and logs what they
+    /// were worked out from: the load the fleet named, the load sensor's reading,
+    /// and the mass the limits take for it, a named payload's known one or the
+    /// rated payload where which payload is not known.
     async fn drive_by(&self) {
-        let composed = lock(&self.feed.drive).compose(self.feed.load());
+        let load = self.feed.load();
+        let (composed, aboard) = {
+            let mut drive = lock(&self.feed.drive);
+            (drive.compose(load), drive.aboard().clone())
+        };
         match composed {
             None => {}
             Some(Ok(limits)) => {
+                tracing::info!(
+                    "fleet link: driving by {aboard:?} aboard, the load sensor reading \
+                     {load:?}: load mass {:?}",
+                    limits.limits.load_mass
+                );
                 let command = ControlCommand::SetDriveLimits(Box::new(limits));
                 if self.feed.control.send(command).await.is_err() {
                     tracing::error!("fleet link: the robot's runtime is gone");

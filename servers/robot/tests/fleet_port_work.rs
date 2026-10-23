@@ -749,6 +749,66 @@ fn a_drop_hands_the_load_back_to_the_robots_own_sensor() {
     });
 }
 
+/// After a pick, which leaves the robot driving by the strictest of the payloads
+/// it may carry, a drop that names the payload picked docks from the node the
+/// robot stands at by that payload's limits: the payload moves only once the
+/// transfer begins, not as the robot drives into the dock.
+#[test]
+fn a_drop_naming_the_payload_picked_drives_by_its_limits() {
+    use probe_fleet_interface::LimitSource;
+
+    let [transfer, load, _] = seeded_bodies();
+    let drive: probe_fleet_interface::DriveSettings = serde_json::from_value(serde_json::json!({
+        "tuned": {},
+        "loads": [
+            { "payload": "glass", "weight_kg": 0.0, "pinned": { "limits": { "speed_mps": 0.3 } } },
+            { "payload": "tote", "weight_kg": 0.0, "pinned": { "limits": { "speed_mps": 1.0 } } }
+        ]
+    }))
+    .unwrap();
+    let settings = probe_fleet_interface::RobotSettings {
+        deviation: None,
+        drive: Some(Box::new(drive)),
+    };
+    let mut linked = Linked::start_full(
+        "named-drop",
+        &model(400, "normal"),
+        false,
+        layout(),
+        Some(settings),
+    );
+    let speed_source = |s: &RobotStateUpdated| {
+        s.drive_limits
+            .as_ref()
+            .and_then(|d| d.axes.speed_mps.as_ref())
+            .map(|limit| limit.source.clone())
+    };
+    let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
+    assert_eq!(linked.done(pick).load, Some(true));
+    linked.await_state("driving by the strictest payload once picked", |s| {
+        speed_source(s)
+            == Some(LimitSource::Pinned {
+                payload: "glass".into(),
+            })
+    });
+
+    let mut drop = TaskSpec::new(Uuid::new_v4(), "drop")
+        .with_equipment(step(load, TransferDirection::Deliver))
+        .with_route(Vec::new(), linked.layout.clone());
+    drop.load = LoadAboard::Laden(vec!["tote".into()]);
+    let drop = linked.work_on(&drop);
+    let driving = linked.await_state("driving into the dock", |s| {
+        s.executing_task == Some(drop) && s.velocity > 0.0
+    });
+    assert_eq!(
+        speed_source(&driving),
+        Some(LimitSource::Pinned {
+            payload: "tote".into()
+        })
+    );
+    assert_eq!(linked.done(drop).load, Some(false));
+}
+
 /// A route that ends in a dock is reported node by node into it: the entry node
 /// once the path there is driven, and the contact node once the handshake's
 /// docking has driven in.
