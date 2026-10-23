@@ -25,13 +25,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
+use probe_fleet_interface::types::LoadAboard;
 use probe_fleet_interface::{
     CANCELLED, CHARGE_STOPPED, HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
 };
 use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, event_topic,
-    init_topic, interrupt_ack_topic, interrupt_topic, pb, robot_mqtt_options, state_topic,
-    sync_topic,
+    init_topic, interrupt_ack_topic, interrupt_topic, load_aboard_from_pb, pb, robot_mqtt_options,
+    state_topic, sync_topic,
 };
 use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
@@ -511,6 +512,10 @@ impl Seat {
         .await;
         if let Dispatch::Take(job) = answer {
             tracing::info!("fleet link: took task {} ({})", job.task_id, msg.task_type);
+            // Before the path, so a load the fleet names holds the robot from its
+            // first metre. See ADR-099.
+            lock(&self.feed.drive).set_aboard(load_aboard_from_pb(msg.load.as_ref()));
+            self.drive_by().await;
             // Subscribed before the path starts: a path the runtime ends at once
             // ends before the worker first looks.
             let events = self.feed.events.resubscribe();
@@ -710,6 +715,12 @@ impl Seat {
                 link.docked(run),
             )
         };
+        if step.direction.is_some() {
+            // A pick or drop under way may move the payload, finished or not: the
+            // fleet's word on the load no longer holds until its next task.
+            lock(&self.feed.drive).set_aboard(LoadAboard::Unknown);
+            self.drive_by().await;
+        }
         let ended = self
             .handshake(
                 port,

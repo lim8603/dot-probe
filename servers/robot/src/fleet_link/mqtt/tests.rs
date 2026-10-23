@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use chrono::FixedOffset;
 use probe_fleet_interface::handover::{BundleNotice, LayoutRef, LayoutSlot};
-use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
+use probe_fleet_interface::types::{
+    AdapterAck, Capabilities, Interrupt, LoadAboard, TaskSpec, capability,
+};
 use probe_fleet_interface::{
     CANCELLED, FleetInterfacePort, InitRobot, RobotStateUpdated, RobotTaskEvent,
 };
@@ -660,13 +662,42 @@ fn a_layout_the_handover_names_is_fetched_from_the_fleet_and_driven_on() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
-/// The drive settings the fleet hands over reach the robot's runtime: a robot that
-/// cannot tell what it carries drives as if it carried the strictest payload it
-/// may, here one held to 0.3 m/s. See ADR-099.
-#[test]
-fn the_fleets_drive_settings_hold_a_robot_that_cannot_tell_its_load_to_its_strictest_payload() {
+/// What `run` returns, and the top speed `motion` reported while it ran, sampled
+/// every 5 ms.
+fn top_speed_during<T>(
+    motion: &tokio::sync::watch::Receiver<probe_runtime::control_thread::MotionSample>,
+    run: impl FnOnce() -> T,
+) -> (T, f64) {
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    let peak = Arc::new(Mutex::new(0.0_f64));
+    let done = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let (peak, done) = (Arc::clone(&peak), Arc::clone(&done));
+        let motion = motion.clone();
+        std::thread::spawn(move || {
+            while !done.load(Ordering::Acquire) {
+                let speed = motion.borrow().speed;
+                let mut peak = peak.lock().unwrap();
+                *peak = peak.max(speed);
+                drop(peak);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    };
+    let ran = run();
+    done.store(true, Ordering::Release);
+    watcher.join().unwrap();
+    let peak = *peak.lock().unwrap();
+    (ran, peak)
+}
+
+/// The drive settings the fleet hands over reach the robot's runtime: a robot that
+/// cannot tell what it carries drives as if it carried the strictest payload it
+/// may, here one held to 0.3 m/s, unless the task names what is aboard. See
+/// ADR-099.
+#[test]
+fn the_fleets_drive_settings_hold_a_robot_that_cannot_tell_its_load_to_its_strictest_payload() {
     let port = broker();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let robot_id = Uuid::new_v4();
@@ -696,6 +727,10 @@ fn the_fleets_drive_settings_hold_a_robot_that_cannot_tell_its_load_to_its_stric
             "payload": "glass",
             "weight_kg": 0.0,
             "pinned": { "limits": { "speed_mps": 0.3 } }
+        }, {
+            "payload": "tote",
+            "weight_kg": 0.0,
+            "pinned": { "limits": { "speed_mps": 1.0 } }
         }]
     }))
     .unwrap();
@@ -734,34 +769,36 @@ fn the_fleets_drive_settings_hold_a_robot_that_cannot_tell_its_load_to_its_stric
     });
     started(&runtime, &process);
 
-    let peak = Arc::new(Mutex::new(0.0_f64));
-    let done = Arc::new(AtomicBool::new(false));
-    let watcher = {
-        let (peak, done) = (Arc::clone(&peak), Arc::clone(&done));
-        let motion = process.async_handle.motion_rx.clone();
-        std::thread::spawn(move || {
-            while !done.load(Ordering::Acquire) {
-                let speed = motion.borrow().speed;
-                let mut peak = peak.lock().unwrap();
-                *peak = peak.max(speed);
-                drop(peak);
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        })
+    // Drives `to` with the fleet saying `load` is aboard; the top speed on the way.
+    let mut drive_to = |(from, to): (&str, &str), load: LoadAboard, x: f64| {
+        let mut task = TaskSpec::new(Uuid::new_v4(), "navigate")
+            .with_route(vec![from.into(), to.into()], planned.clone());
+        task.load = load;
+        let (arrived, peak) = top_speed_during(&process.async_handle.motion_rx, || {
+            assert_eq!(fleet.dispatch(&task).unwrap(), AdapterAck::Accepted);
+            await_state(&states, "with the task done", |s| {
+                s.completed_tasks.contains(&task.task_id)
+            })
+        });
+        assert!((arrived.x - x).abs() < 0.2, "at node {to}: {}", arrived.x);
+        peak
     };
-    let near =
-        TaskSpec::new(Uuid::new_v4(), "navigate").with_route(vec!["A".into(), "B".into()], planned);
-    assert_eq!(fleet.dispatch(&near).unwrap(), AdapterAck::Accepted);
-    let arrived = await_state(&states, "with the task done", |s| {
-        s.completed_tasks.contains(&near.task_id)
-    });
-    done.store(true, Ordering::Release);
-    watcher.join().unwrap();
-    assert!((arrived.x - 2.0).abs() < 0.2, "at node B: {}", arrived.x);
-    let peak = *peak.lock().unwrap();
+    let strictest = drive_to(("A", "B"), LoadAboard::Unknown, 2.0);
     assert!(
-        peak > 0.2 && peak <= 0.3 + 1e-9,
-        "drove at up to {peak} m/s"
+        strictest > 0.2 && strictest <= 0.3 + 1e-9,
+        "drove at up to {strictest} m/s"
+    );
+    // A load the fleet names is driven as that payload; a name the robot was not
+    // told of is driven as the strictest.
+    let tote = drive_to(("B", "A"), LoadAboard::Laden(vec!["tote".into()]), 0.0);
+    assert!(
+        tote > 0.35 && tote <= 1.0 + 1e-9,
+        "a tote at up to {tote} m/s"
+    );
+    let unnamed = drive_to(("A", "B"), LoadAboard::Laden(vec!["crate".into()]), 2.0);
+    assert!(
+        unnamed <= 0.3 + 1e-9,
+        "an unnamed load at up to {unnamed} m/s"
     );
     runtime.block_on(process.shutdown()).unwrap();
 }

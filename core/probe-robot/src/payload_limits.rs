@@ -17,25 +17,46 @@ use probe_motion::drive_limits::{
     Source, VibrationBand, drive_limits,
 };
 
+use probe_fleet_interface::types::LoadAboard;
+
 use crate::envelope::MotionEnvelope;
 use crate::types::Load;
 
 /// What the robot carries, as the kernel takes it, from its `load` judgement and
-/// `work`, the payloads its work says are aboard (`None` when it says nothing).
-/// `candidates` are every payload the robot may carry.
+/// what the fleet said was `aboard` as its task started. `candidates` are every
+/// payload the robot may carry, by the names the fleet uses.
 ///
-/// Where the evidence parts, the robot takes it that it carries: payloads its work
-/// names are carried whatever the sensor reads, since a sensor stuck at empty
-/// would otherwise let a laden robot drive as an empty one. A load the sensor
-/// reads or cannot tell, with no payload named, is the strictest of any the robot
-/// may carry. Only an empty reading with no payload named is empty.
+/// Where the evidence parts, the robot takes it that it carries. A load the fleet
+/// names is carried whatever the sensor reads, since a sensor stuck at empty would
+/// otherwise let a laden robot drive as an empty one; one it cannot name, or names
+/// by a payload the robot was not told of, is the strictest of any the robot may
+/// carry. The fleet's empty stands where the sensor does not read a load. With
+/// the fleet saying nothing, a load the sensor reads or cannot tell is the
+/// strictest, and only an empty reading is empty.
 #[must_use]
-pub fn carried(load: Load, work: Option<&[LoadLimits]>, candidates: &[LoadLimits]) -> Carried {
-    match (load, work) {
-        (_, Some(aboard)) if !aboard.is_empty() => Carried::Loads(aboard.to_vec()),
-        (Load::Absent, _) => Carried::Empty,
-        (Load::Present | Load::Unknown, _) => Carried::Unidentified(candidates.to_vec()),
+pub fn carried(load: Load, aboard: &LoadAboard, candidates: &[LoadLimits]) -> Carried {
+    let strictest = || Carried::Unidentified(candidates.to_vec());
+    match (aboard, load) {
+        (LoadAboard::Laden(names), _) => {
+            named(names, candidates).map_or_else(strictest, Carried::Loads)
+        }
+        (LoadAboard::Empty, Load::Absent | Load::Unknown) | (LoadAboard::Unknown, Load::Absent) => {
+            Carried::Empty
+        }
+        (LoadAboard::Empty | LoadAboard::Unknown, Load::Present | Load::Unknown) => strictest(),
     }
+}
+
+/// The payloads of `candidates` that `names` names, one for each name; `None` with
+/// no name, or a name none of them has.
+fn named(names: &[String], candidates: &[LoadLimits]) -> Option<Vec<LoadLimits>> {
+    if names.is_empty() {
+        return None;
+    }
+    names
+        .iter()
+        .map(|name| candidates.iter().find(|c| &c.payload == name).cloned())
+        .collect()
 }
 
 /// The kernel's limits for what a robot carries, with its ceiling: the limits the
@@ -88,14 +109,17 @@ pub fn carried_limits(
 ///
 /// It runs beside the control loop, which cannot allocate: the loop takes what
 /// this works out whole. The settings say every payload the robot may carry; what
-/// it carries is told by its load sensor alone until a task names the payloads
-/// aboard, so a load it senses, or cannot tell, is the strictest of those.
+/// it carries is told by its load sensor and what the fleet said was aboard as
+/// the robot's task started ([`carried`]).
 #[derive(Debug, Clone)]
 pub struct DriveComposer {
     hardware: Axes<Option<f64>>,
     settings: Option<Box<probe_fleet_interface::DriveSettings>>,
+    /// What the fleet said was aboard as the robot's task started, until the
+    /// robot moves a payload itself or takes its next task.
+    aboard: LoadAboard,
     /// The load the limits last worked out were for; `None` = none worked out
-    /// for the settings held.
+    /// for the settings and the word aboard held.
     load: Option<Load>,
     /// Settings were ever taken: before them nothing is worked out, and the robot
     /// drives by its own limits alone.
@@ -110,8 +134,19 @@ impl DriveComposer {
         Self {
             hardware,
             settings: None,
+            aboard: LoadAboard::Unknown,
             load: None,
             set: false,
+        }
+    }
+
+    /// Takes what the fleet says is aboard as a task starts, or
+    /// [`LoadAboard::Unknown`] once the robot picks or drops a payload itself: from
+    /// then until its next task, the fleet's word no longer says what it carries.
+    pub fn set_aboard(&mut self, aboard: LoadAboard) {
+        if self.aboard != aboard {
+            self.aboard = aboard;
+            self.load = None;
         }
     }
 
@@ -127,8 +162,9 @@ impl DriveComposer {
         self.load = None;
     }
 
-    /// The limits for the robot carrying `load`, when they may differ from those
-    /// last worked out; `None` when nothing changed or no settings were ever set.
+    /// The limits for the robot whose load sensor judges `load`, when they may
+    /// differ from those last worked out; `None` when nothing changed or no
+    /// settings were ever set.
     ///
     /// # Errors
     /// The kernel's, on settings it refuses; the link checks them before it takes
@@ -143,7 +179,7 @@ impl DriveComposer {
         let robot = settings.robot_model(self.hardware);
         Some(carried_limits(
             &robot,
-            &carried(load, None, &settings.loads),
+            &carried(load, &self.aboard, &settings.loads),
         ))
     }
 }
@@ -387,51 +423,36 @@ mod tests {
     }
 
     /// Not knowing whether it carries anything, or told so by one source and not the
-    /// other, the robot takes it that it does: what its work names, or else the
-    /// strictest it may carry.
+    /// other, the robot takes it that it does: what the fleet names, or else the
+    /// strictest it may carry. The fleet's empty stands unless the sensor reads a
+    /// load; a name the robot was not told of is no name.
     #[test]
     fn a_load_the_robot_cannot_tell_is_carried() {
-        let named = [payload("tote", 1.0)];
-        let candidates = [payload("tote", 1.0), payload("glass", 0.4)];
+        let tote = payload("tote", 1.0);
+        let candidates = [tote.clone(), payload("glass", 0.4)];
+        let strictest = Carried::Unidentified(candidates.to_vec());
+        let laden = |names: &[&str]| LoadAboard::Laden(names.iter().map(|&n| n.into()).collect());
+        let two_totes = Carried::Loads(vec![tote.clone(), tote.clone()]);
+        let one_tote = Carried::Loads(vec![tote]);
         let cases = [
-            (
-                Load::Absent,
-                Some(&named[..]),
-                Carried::Loads(named.to_vec()),
-            ),
-            (Load::Absent, Some(&[][..]), Carried::Empty),
-            (Load::Absent, None, Carried::Empty),
-            (
-                Load::Present,
-                Some(&named[..]),
-                Carried::Loads(named.to_vec()),
-            ),
-            (
-                Load::Unknown,
-                Some(&named[..]),
-                Carried::Loads(named.to_vec()),
-            ),
-            (
-                Load::Present,
-                None,
-                Carried::Unidentified(candidates.to_vec()),
-            ),
-            (
-                Load::Unknown,
-                None,
-                Carried::Unidentified(candidates.to_vec()),
-            ),
-            (
-                Load::Unknown,
-                Some(&[][..]),
-                Carried::Unidentified(candidates.to_vec()),
-            ),
+            (Load::Absent, laden(&["tote"]), one_tote.clone()),
+            (Load::Present, laden(&["tote"]), one_tote.clone()),
+            (Load::Unknown, laden(&["tote"]), one_tote),
+            (Load::Unknown, laden(&["tote", "tote"]), two_totes),
+            (Load::Absent, laden(&[]), strictest.clone()),
+            (Load::Unknown, laden(&["tote", "crate"]), strictest.clone()),
+            (Load::Absent, LoadAboard::Empty, Carried::Empty),
+            (Load::Unknown, LoadAboard::Empty, Carried::Empty),
+            (Load::Present, LoadAboard::Empty, strictest.clone()),
+            (Load::Absent, LoadAboard::Unknown, Carried::Empty),
+            (Load::Present, LoadAboard::Unknown, strictest.clone()),
+            (Load::Unknown, LoadAboard::Unknown, strictest),
         ];
-        for (load, work, expected) in cases {
+        for (load, aboard, expected) in cases {
             assert_eq!(
-                carried(load, work, &candidates),
+                carried(load, &aboard, &candidates),
                 expected,
-                "{load:?} {work:?}"
+                "{load:?} {aboard:?}"
             );
         }
     }
@@ -610,7 +631,26 @@ mod tests {
         let empty = composer.compose(Load::Absent).unwrap().unwrap();
         assert_eq!(speed(&empty), (1.5, Source::Hardware));
         let present = composer.compose(Load::Present).unwrap().unwrap();
-        assert_eq!(speed(&present), (0.4, glass));
+        assert_eq!(speed(&present), (0.4, glass.clone()));
+
+        composer.set_aboard(LoadAboard::Empty);
+        let emptied = composer.compose(Load::Unknown).unwrap().unwrap();
+        assert_eq!(
+            speed(&emptied),
+            (1.5, Source::Hardware),
+            "the fleet's empty"
+        );
+        composer.set_aboard(LoadAboard::Empty);
+        assert!(composer.compose(Load::Unknown).is_none(), "the same word");
+        composer.set_aboard(LoadAboard::Laden(vec!["tote".into()]));
+        let tote = composer.compose(Load::Unknown).unwrap().unwrap();
+        let tote_speed = Source::Pinned {
+            payload: "tote".into(),
+        };
+        assert_eq!(speed(&tote), (1.0, tote_speed), "named by the fleet");
+        composer.set_aboard(LoadAboard::Unknown);
+        let unknown = composer.compose(Load::Unknown).unwrap().unwrap();
+        assert_eq!(speed(&unknown), (0.4, glass), "moved a payload itself");
 
         composer.set_settings(None);
         let own = composer.compose(Load::Present).unwrap().unwrap();
