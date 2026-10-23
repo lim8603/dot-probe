@@ -9207,6 +9207,10 @@ impl FleetCore {
     /// Remembers whether `robot` carries a payload, marking a change that
     /// `order`'s ending made for the ledger. `confirmed` says an empty robot is
     /// known empty on evidence ([`confirmed_empty`](Self::confirmed_empty)).
+    ///
+    /// Evidence lost is a change too, though the robot was empty before and
+    /// after: the ledger's last row would otherwise still be the person's word,
+    /// read back on a restart as evidence the work since has overtaken.
     fn remember_payload(
         &mut self,
         robot: Uuid,
@@ -9214,17 +9218,20 @@ impl FleetCore {
         order: Option<Uuid>,
         confirmed: bool,
     ) {
-        if !aboard && confirmed {
+        let lost_evidence = if !aboard && confirmed {
             self.confirmed_empty.insert(robot);
+            false
         } else {
-            self.confirmed_empty.remove(&robot);
-        }
+            self.confirmed_empty.remove(&robot)
+        };
         let changed = if aboard {
             self.laden.insert(robot)
         } else {
             self.laden.remove(&robot)
         };
-        if changed && let Some(order) = order {
+        if (changed || lost_evidence)
+            && let Some(order) = order
+        {
             self.payload_marks.push(PayloadMark {
                 robot,
                 aboard,
@@ -17251,6 +17258,20 @@ mod tests {
         steps_order(&mut restarted, "MES-MV3", vec![(Move, "A")]);
         let next = loads_sent(&run_dispatches(&mut restarted, &[loader(robot, 20.0)]));
         assert_eq!(next[0].1, LoadAboard::Empty, "{next:?}");
+
+        // Work since the person's word overtakes it, though the robot ends empty
+        // as it began: the ledger is marked, or a restart reads the word back.
+        core.take_payload_marks();
+        steps_order(&mut core, "MES-PD2", vec![(Pick, "M"), (Drop, "B")]);
+        run_dispatches(&mut core, &[loader(robot, 0.0)]);
+        let marks = core.take_payload_marks();
+        assert!(
+            marks.iter().any(|m| m.robot == robot && !m.aboard),
+            "{marks:?}"
+        );
+        steps_order(&mut core, "MES-MV4", vec![(Move, "A")]);
+        let next = loads_sent(&run_dispatches(&mut core, &[loader(robot, 20.0)]));
+        assert_eq!(next[0].1, LoadAboard::Unknown, "{next:?}");
     }
 
     /// A drop that went out, failed and goes out again may have moved the
