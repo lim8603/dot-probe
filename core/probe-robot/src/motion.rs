@@ -722,7 +722,11 @@ fn ramp(current: f64, target: f64, accel: f64, decel: f64, dt: f64) -> f64 {
 /// rather than snap onto it: a ceiling that moves under the robot by a hair, as
 /// steering trims it or a leg's limit takes over, is no reason to change the
 /// acceleration in one tick.
+///
+/// Run past by this and eased back from, a robot ends up no more than twice it
+/// above a ceiling, which a field set's top speed must not read as overspeed.
 const CROSSING_SLACK_MPS: f64 = 0.002;
+const _: () = assert!(2.0 * CROSSING_SLACK_MPS < crate::field_set::OVERSPEED_TOLERANCE);
 
 /// How near, m/s, a target's speed along the way is to a planned step's to be
 /// that step ([`VelocityShaper::plan_step`]).
