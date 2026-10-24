@@ -14,8 +14,11 @@
 //! domain; the asymmetric split (Solution signs, Fleet only verifies) is the
 //! planned follow-up. See ADR-029.
 //!
-//! Only the [`TokenType::Access`] type is accepted: a refresh token is a
-//! credential for minting, not for reading the fleet.
+//! Only the [`TokenType::FleetAccess`] type is accepted. Solution's own access
+//! token is refused, so the console never sends it here: the address it reaches
+//! a fleet at comes from master data, and whoever answers there must not be
+//! handed a credential for Solution's API. A refresh token is a credential for
+//! minting, not for reading the fleet.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -45,6 +48,9 @@ pub enum TokenType {
     Access,
     /// Long-lived token used only to mint fresh access tokens.
     Refresh,
+    /// The token Solution issues for the servers beside it; the one this
+    /// server takes.
+    FleetAccess,
 }
 
 /// The subset of the Solution Server's JWT payload Fleet needs. Unknown claims
@@ -55,7 +61,7 @@ pub struct WsClaims {
     pub sub: Uuid,
     /// The caller's role (a `ROLE_LADDER` rung), checked by the write gates.
     pub role: String,
-    /// Access vs refresh.
+    /// Which kind of token; only [`TokenType::FleetAccess`] gets through.
     pub token_type: TokenType,
     /// Expiry (Unix seconds).
     pub exp: i64,
@@ -220,7 +226,7 @@ impl WsAuth {
         self.verify(token)
     }
 
-    /// Decode + validate one JWT and require the access type. A token issued in
+    /// Decode + validate one JWT and require the fleet's access type. A token issued in
     /// this host's future, or refused as expired, is logged with the clock
     /// reading that decided it: when two hosts' clocks drift apart, every token
     /// fails at once and nothing else says why.
@@ -244,7 +250,7 @@ impl WsAuth {
                 ),
             );
         }
-        if data.claims.token_type != TokenType::Access {
+        if data.claims.token_type != TokenType::FleetAccess {
             return Err(WsAuthError::WrongTokenType);
         }
         Ok(data.claims)
@@ -354,10 +360,24 @@ mod tests {
     fn a_valid_access_token_authenticates() {
         let auth = WsAuth::from_secret(SECRET);
         let claims = auth
-            .authenticate(Some(&offered(&token("access", 900))))
+            .authenticate(Some(&offered(&token("fleet_access", 900))))
             .expect("authenticated");
         assert_eq!(claims.role, "Operator");
-        assert_eq!(claims.token_type, TokenType::Access);
+        assert_eq!(claims.token_type, TokenType::FleetAccess);
+    }
+
+    /// Solution's own token is never sent to a fleet address, so it must not
+    /// open one either.
+    #[test]
+    fn a_solution_access_token_is_refused() {
+        let auth = WsAuth::from_secret(SECRET);
+        let got = auth.authenticate(Some(&offered(&token("access", 900))));
+        assert_eq!(got.unwrap_err(), WsAuthError::WrongTokenType);
+        assert_eq!(
+            auth.authenticate_bearer(Some(&format!("Bearer {}", token("access", 900))))
+                .unwrap_err(),
+            WsAuthError::WrongTokenType
+        );
     }
 
     /// The fanout is not a minting surface — a refresh token must not open it.
@@ -372,14 +392,14 @@ mod tests {
     fn an_expired_token_is_refused() {
         let auth = WsAuth::from_secret(SECRET);
         // Past the 60s default leeway so it reads as expired.
-        let got = auth.authenticate(Some(&offered(&token("access", -120))));
+        let got = auth.authenticate(Some(&offered(&token("fleet_access", -120))));
         assert_eq!(got.unwrap_err(), WsAuthError::InvalidToken);
     }
 
     #[test]
     fn a_token_signed_with_another_secret_is_refused() {
         let auth = WsAuth::from_secret(b"a-completely-different-secret-key-value");
-        let got = auth.authenticate(Some(&offered(&token("access", 900))));
+        let got = auth.authenticate(Some(&offered(&token("fleet_access", 900))));
         assert_eq!(got.unwrap_err(), WsAuthError::InvalidToken);
     }
 
@@ -420,9 +440,9 @@ mod tests {
     fn a_bearer_header_authenticates_and_shares_the_rules() {
         let auth = WsAuth::from_secret(SECRET);
         let claims = auth
-            .authenticate_bearer(Some(&format!("Bearer {}", token("access", 900))))
+            .authenticate_bearer(Some(&format!("Bearer {}", token("fleet_access", 900))))
             .expect("authenticated");
-        assert_eq!(claims.token_type, TokenType::Access);
+        assert_eq!(claims.token_type, TokenType::FleetAccess);
 
         // Same refusals as the handshake: refresh type, absence, wrong scheme.
         assert_eq!(

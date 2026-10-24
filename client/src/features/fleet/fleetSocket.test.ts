@@ -16,8 +16,8 @@ import { fleetReached } from './fleetSlice';
  * `servers/fleet/tests/ws_auth.rs` covers the server side; this file covers the client side.
  */
 
-const recoverSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
-vi.mock('../../api/client', () => ({ recoverSession }));
+const recoverFleetSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
+vi.mock('../../api/client', () => ({ recoverFleetSession }));
 
 const URL = 'ws://fleet.test/ws';
 
@@ -49,7 +49,7 @@ const dispatch = vi.fn();
 beforeEach(() => {
   FakeSocket.instances = [];
   dispatch.mockClear();
-  recoverSession.mockReset();
+  recoverFleetSession.mockReset();
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.useFakeTimers();
 });
@@ -90,13 +90,13 @@ describe('connectFleetSocket', () => {
   });
 
   it('reconnects with a fresh token after a 4401 close', async () => {
-    recoverSession.mockResolvedValue('tok-2');
+    recoverFleetSession.mockResolvedValue('tok-2');
     const cleanup = connectFleetSocket(dispatch, URL, () => 'tok-1');
 
     latest().onclose?.({ code: CLOSE_TOKEN_EXPIRED });
     await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(2));
 
-    expect(recoverSession).toHaveBeenCalledTimes(1);
+    expect(recoverFleetSession).toHaveBeenCalledTimes(1);
     expect(latest().protocols).toEqual([WS_SUBPROTOCOL, `${BEARER_PREFIX}tok-2`]);
     cleanup();
   });
@@ -108,14 +108,14 @@ describe('connectFleetSocket', () => {
     latest().onclose?.({ code: 1006 });
     vi.advanceTimersByTime(2000);
 
-    expect(recoverSession).not.toHaveBeenCalled();
+    expect(recoverFleetSession).not.toHaveBeenCalled();
     expect(FakeSocket.instances).toHaveLength(2);
     expect(latest().protocols).toEqual([WS_SUBPROTOCOL, `${BEARER_PREFIX}tok-1`]);
     cleanup();
   });
 
   it('neither refreshes nor reconnects after cleanup', async () => {
-    recoverSession.mockResolvedValue('tok-2');
+    recoverFleetSession.mockResolvedValue('tok-2');
     const cleanup = connectFleetSocket(dispatch, URL, () => 'tok-1');
     const socket = latest();
 
@@ -133,14 +133,14 @@ describe('connectFleetSocket', () => {
    */
   it('does not reconnect after a failed refresh until a token exists again', async () => {
     let token: string | null = 'tok-1';
-    recoverSession.mockImplementation(async () => {
+    recoverFleetSession.mockImplementation(async () => {
       token = null;
       return null;
     });
     const cleanup = connectFleetSocket(dispatch, URL, () => token);
 
     latest().onclose?.({ code: CLOSE_TOKEN_EXPIRED });
-    await vi.waitFor(() => expect(recoverSession).toHaveBeenCalled());
+    await vi.waitFor(() => expect(recoverFleetSession).toHaveBeenCalled());
     await vi.advanceTimersByTimeAsync(2000);
     expect(FakeSocket.instances).toHaveLength(1);
 

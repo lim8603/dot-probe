@@ -9,6 +9,7 @@ function initialState() {
 const session = (role: 'operator' | 'developer') => ({
   token: 'acc',
   refreshToken: 'ref',
+  fleetToken: 'flt',
   user: { id: 'u1', name: 'u1', role },
 });
 
@@ -30,6 +31,7 @@ describe('auth slice', () => {
     expect(state.status).toBe('authenticated');
     expect(state.token).toBe('acc');
     expect(state.refreshToken).toBe('ref');
+    expect(state.fleetToken).toBe('flt');
     expect(state.user?.role).toBe('operator');
   });
 
@@ -57,6 +59,7 @@ describe('auth slice', () => {
     expect(state.status).toBe('anonymous');
     expect(state.token).toBeNull();
     expect(state.refreshToken).toBeNull();
+    expect(state.fleetToken).toBeNull();
     expect(state.user).toBeNull();
   });
 });

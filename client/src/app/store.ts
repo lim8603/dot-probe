@@ -1,5 +1,5 @@
 import { configureStore, createListenerMiddleware, isAnyOf } from '@reduxjs/toolkit';
-import { setAuthTokenProvider, setSessionHandlers } from '../api/client';
+import { recoverSession, setAuthTokenProvider, setFleetTokenProvider, setSessionHandlers } from '../api/client';
 import fleetReducer from '../features/fleet/fleetSlice';
 import uiReducer, {
   NAV_COLLAPSED_KEY,
@@ -41,8 +41,9 @@ export const store = configureStore({
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;
 
-// Supplies the current access token to the API client.
+// Supplies the current access token to the API client, and the fleet's token to the fleet paths.
 setAuthTokenProvider(() => store.getState().auth.token);
+setFleetTokenProvider(() => store.getState().auth.fleetToken);
 
 // Session expiry: on a 401 the client refreshes once, and if that fails the session is
 // closed. Without this an expired session looked like empty lists, e.g. the fleet view
@@ -58,6 +59,12 @@ setSessionHandlers({
     if (store.getState().auth.token !== null) store.dispatch(loggedOut());
   },
 });
+
+// A session saved before the fleet had a token of its own refreshes once to get one; without it
+// the fleet paths would wait for the access token to expire before showing anything.
+if (store.getState().auth.token !== null && store.getState().auth.fleetToken === null) {
+  void recoverSession();
+}
 
 // Persist the theme mode.
 listenerMiddleware.startListening({
@@ -95,9 +102,9 @@ listenerMiddleware.startListening({
   matcher: isAnyOf(login.fulfilled, loggedOut, refreshSession.fulfilled, languageChosen),
   effect: (_action, api) => {
     if (typeof localStorage === 'undefined') return;
-    const { token, refreshToken, user } = (api.getState() as RootState).auth;
+    const { token, refreshToken, fleetToken, user } = (api.getState() as RootState).auth;
     if (token && user) {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ token, refreshToken, user }));
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ token, refreshToken, fleetToken, user }));
     } else {
       localStorage.removeItem(AUTH_STORAGE_KEY);
     }

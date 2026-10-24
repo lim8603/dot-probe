@@ -58,7 +58,7 @@ fn token() -> String {
         &Claims {
             sub: Uuid::new_v4(),
             role: "Operator".to_owned(),
-            token_type: "access",
+            token_type: "fleet_access",
             exp: iat + 900,
             iat,
         },

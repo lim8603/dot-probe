@@ -46,6 +46,8 @@ export interface LoginCredentials {
 export interface AuthResult {
   token: string;
   refreshToken: string;
+  /** The token the fleet and the order simulator take; Solution refuses it (ADR-029). */
+  fleetToken: string;
   user: User;
 }
 
@@ -56,6 +58,7 @@ export interface AuthResult {
 export interface TokenResponse {
   access_token: string;
   refresh_token: string;
+  fleet_token: string;
   token_type: string;
   expires_in: number;
   user_id: string;

@@ -133,6 +133,14 @@ async fn login_refresh_and_me() {
     let (status, _) = send(&app, "GET", "/api/v1/auth/me", None, Some(access2)).await;
     assert_eq!(status, StatusCode::OK);
 
+    // The fleet's token comes with every pair, and opens nothing here: the
+    // console sends it to fleet addresses that master data names.
+    for answer in [&tokens, &refreshed] {
+        let fleet = answer["fleet_token"].as_str().expect("fleet_token");
+        let (status, _) = send(&app, "GET", "/api/v1/auth/me", None, Some(fleet)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
     // An access token is not a refresh token.
     let (status, _) = send(
         &app,

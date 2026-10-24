@@ -204,6 +204,11 @@ pub enum TokenType {
     Access,
     /// Long-lived token used only to mint fresh access tokens.
     Refresh,
+    /// Short-lived token for the servers beside Solution (the fleet, the order
+    /// simulator). Solution refuses it: the console sends it to the fleet
+    /// address master data names, so whoever answers there must not be handed
+    /// a credential for Solution's own API. See ADR-029.
+    FleetAccess,
 }
 
 /// JWT payload. `sub` is the user id; `role` is carried so authorization checks
@@ -226,7 +231,7 @@ fn encode_token(
 ) -> ApiResult<String> {
     let now = Utc::now().timestamp();
     let ttl = match token_type {
-        TokenType::Access => config.access_ttl_secs,
+        TokenType::Access | TokenType::FleetAccess => config.access_ttl_secs,
         TokenType::Refresh => config.refresh_ttl_secs,
     };
     let claims = Claims {
@@ -326,6 +331,9 @@ struct LanguageRequest {
 struct TokenResponse {
     access_token: String,
     refresh_token: String,
+    /// The token the console sends to the fleet and the order simulator, with the
+    /// access token's lifetime.
+    fleet_token: String,
     token_type: &'static str,
     /// Access-token lifetime in seconds.
     expires_in: i64,
@@ -733,11 +741,13 @@ async fn set_language(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Build the access + refresh token pair for an authenticated user.
+/// Build the access + refresh token pair, and the fleet's token, for an
+/// authenticated user.
 fn issue_tokens(config: &AuthConfig, user_id: Uuid, role: &str) -> ApiResult<TokenResponse> {
     Ok(TokenResponse {
         access_token: encode_token(config, user_id, role, TokenType::Access)?,
         refresh_token: encode_token(config, user_id, role, TokenType::Refresh)?,
+        fleet_token: encode_token(config, user_id, role, TokenType::FleetAccess)?,
         token_type: "Bearer",
         expires_in: config.access_ttl_secs,
         user_id,
@@ -1019,6 +1029,18 @@ mod tests {
         let token =
             encode_token(&cfg, Uuid::new_v4(), "Manager", TokenType::Refresh).expect("encode");
         assert!(decode_token(&cfg, &token, TokenType::Access).is_err());
+    }
+
+    /// The fleet's token travels to addresses master data names; it must open
+    /// nothing on Solution's own API.
+    #[test]
+    fn the_fleet_token_is_not_an_access_token() {
+        let cfg = AuthConfig::for_tests();
+        let token = encode_token(&cfg, Uuid::new_v4(), "Developer", TokenType::FleetAccess)
+            .expect("encode");
+        assert!(decode_token(&cfg, &token, TokenType::Access).is_err());
+        let claims = decode_token(&cfg, &token, TokenType::FleetAccess).expect("decode");
+        assert_eq!(claims.token_type, TokenType::FleetAccess);
     }
 
     #[test]

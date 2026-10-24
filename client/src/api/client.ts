@@ -23,14 +23,23 @@ export function setAuthTokenProvider(provider: TokenProvider): void {
   tokenProvider = provider;
 }
 
+let fleetTokenProvider: TokenProvider = () => null;
+
+/** Registers the provider of the fleet's token; the store registers it, as for the access token. */
+export function setFleetTokenProvider(provider: TokenProvider): void {
+  fleetTokenProvider = provider;
+}
+
 /**
- * Current access token, from the same source REST injects as Bearer.
+ * The token the fleet and the order simulator take, read at call time so a reconnect after a
+ * refresh never reuses a stale one.
  *
- * Exposed so paths outside fetch (the Fleet WS handshake) do not carry their own copy of the
- * token. It is read at call time, so a reconnect after a refresh never reuses a stale token.
+ * Never the access token: the console reaches a fleet at an address master data names, and
+ * Solution refuses this token, so whoever answers there gets nothing for Solution's API.
+ * See ADR-029.
  */
-export function currentAuthToken(): string | null {
-  return tokenProvider();
+export function currentFleetToken(): string | null {
+  return fleetTokenProvider();
 }
 
 /**
@@ -86,6 +95,16 @@ export async function recoverSession(): Promise<string | null> {
   const fresh = await refreshOnce();
   if (!fresh) sessionHandlers?.expire();
   return fresh;
+}
+
+/**
+ * {@link recoverSession} for the fleet's token: the same single refresh, which brings a new fleet
+ * token with the pair.
+ *
+ * @returns The new fleet token, or `null` if the session cannot be recovered.
+ */
+export async function recoverFleetSession(): Promise<string | null> {
+  return (await recoverSession()) ? currentFleetToken() : null;
 }
 
 export interface RequestOptions {

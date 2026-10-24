@@ -15,7 +15,7 @@ import {
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
-import { currentAuthToken } from '../../api/client';
+import { currentFleetToken } from '../../api/client';
 import { usePermission } from '../auth/usePermission';
 import {
   getComms,
@@ -144,7 +144,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     if (!open) return;
     setBanner('');
     setSaving(false);
-    const token = currentAuthToken();
+    const token = currentFleetToken();
     if (!base || !token) {
       setUnreachable(true);
       setLoading(false);
@@ -245,7 +245,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
 
   const save = useCallback(async () => {
     if (!canEditAny || anyBad || !dirty || !base) return;
-    const token = currentAuthToken();
+    const token = currentFleetToken();
     if (!token) {
       setBanner('fail');
       return;

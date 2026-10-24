@@ -24,7 +24,7 @@ export interface OrderSimState {
  * screen is the most dangerous lie this screen can tell.
  */
 export function useOrderSim(): OrderSimState {
-  const token = useAppSelector((s) => s.auth.token);
+  const token = useAppSelector((s) => s.auth.fleetToken);
   const [snapshot, setSnapshot] = useState<SimSnapshot | null>(null);
   const [error, setError] = useState<OrderSimState['error']>(null);
   const [loading, setLoading] = useState(true);
@@ -83,7 +83,7 @@ export interface RunControlState {
  * whether the press registered is the worst stretch for this button.
  */
 export function useRunControl(): RunControlState {
-  const token = useAppSelector((s) => s.auth.token);
+  const token = useAppSelector((s) => s.auth.fleetToken);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -138,7 +138,7 @@ function forget<T>(map: Record<string, T>, key: string): Record<string, T> {
 }
 
 export function useWithdraw(): WithdrawState {
-  const token = useAppSelector((s) => s.auth.token);
+  const token = useAppSelector((s) => s.auth.fleetToken);
   const [pending, setPending] = useState<Record<string, true>>({});
   const [failed, setFailed] = useState<Record<string, WithdrawError>>({});
 

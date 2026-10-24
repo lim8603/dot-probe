@@ -2,15 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fetchWithSession } from './sessionFetch';
 
-const recoverSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
-vi.mock('./client', () => ({ recoverSession }));
+const recoverFleetSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
+vi.mock('./client', () => ({ recoverFleetSession }));
 
 const answer = (status: number) => ({ ok: status < 300, status }) as Response;
 
 describe('fetchWithSession', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
-    recoverSession.mockReset();
+    recoverFleetSession.mockReset();
   });
 
   it('sends the bearer beside the caller headers and asks for no refresh on a 2xx', async () => {
@@ -27,13 +27,13 @@ describe('fetchWithSession', () => {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok' },
     });
-    expect(recoverSession).not.toHaveBeenCalled();
+    expect(recoverFleetSession).not.toHaveBeenCalled();
   });
 
   it('retries a 401 once with the refreshed token', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(answer(401)).mockResolvedValueOnce(answer(200));
     vi.stubGlobal('fetch', fetchMock);
-    recoverSession.mockResolvedValue('fresh');
+    recoverFleetSession.mockResolvedValue('fresh');
 
     const response = await fetchWithSession('http://sim/state', 'old');
 
@@ -43,11 +43,11 @@ describe('fetchWithSession', () => {
     });
   });
 
-  // recoverSession has already closed the session; the caller still sees the 401 as its error.
+  // recoverFleetSession has already closed the session; the caller still sees the 401 as its error.
   it('returns the 401 when the session cannot be recovered', async () => {
     const fetchMock = vi.fn().mockResolvedValue(answer(401));
     vi.stubGlobal('fetch', fetchMock);
-    recoverSession.mockResolvedValue(null);
+    recoverFleetSession.mockResolvedValue(null);
 
     const response = await fetchWithSession('http://fleet/rewind/manifest', 'old');
 

@@ -14,8 +14,8 @@ import type {
   TimelineThroughput,
 } from './fleetTypes';
 
-const recoverSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
-vi.mock('../../api/client', () => ({ recoverSession }));
+const recoverFleetSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
+vi.mock('../../api/client', () => ({ recoverFleetSession }));
 
 describe('fleetOpsHistory — foldSeverityCounts', () => {
   const summary = (counts: TimelineSummary['counts']): TimelineSummary => ({
@@ -149,7 +149,7 @@ describe('fleetOpsHistory — retention config (ADR-056)', () => {
       .mockResolvedValueOnce({ ok: false, status: 401 } as Response)
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => settings } as Response);
     vi.stubGlobal('fetch', fetchMock);
-    recoverSession.mockResolvedValueOnce('tok-2');
+    recoverFleetSession.mockResolvedValueOnce('tok-2');
 
     await expect(getRetention('http://host', 'tok-1')).resolves.toEqual(settings);
     expect(fetchMock).toHaveBeenLastCalledWith('http://host/config/retention', {

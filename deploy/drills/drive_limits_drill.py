@@ -52,7 +52,7 @@ def http(method: str, url: str, token: str | None = None, body: dict | None = No
 
 def token() -> str:
     return http("POST", f"{SOLUTION}/api/v1/auth/login",
-                body={"username": "developer", "password": "developer"})["access_token"]
+                body={"username": "developer", "password": "developer"})["fleet_token"]
 
 
 def axis(report: dict, name: str) -> str:

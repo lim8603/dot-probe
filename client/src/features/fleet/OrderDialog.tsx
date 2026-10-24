@@ -20,7 +20,7 @@ import {
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
-import { currentAuthToken } from '../../api/client';
+import { currentFleetToken } from '../../api/client';
 import { usePermission } from '../auth/usePermission';
 import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/types';
@@ -531,7 +531,7 @@ export default function OrderDialog({
       return;
     }
 
-    const token = currentAuthToken();
+    const token = currentFleetToken();
     if (!token) {
       setRejects([t('order.reject.noSession')]);
       return;

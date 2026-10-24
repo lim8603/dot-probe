@@ -150,10 +150,12 @@ async fn refused_status(port: u16, protocols: Option<&str>) -> Option<StatusCode
 #[tokio::test]
 async fn a_valid_access_token_opens_the_socket_and_echoes_the_subprotocol() {
     let (port, updates) = serve_ws().await;
-    let (stream, response) =
-        tokio_tungstenite::connect_async(handshake(port, Some(&offered(&token("access", 900)))))
-            .await
-            .expect("handshake accepted");
+    let (stream, response) = tokio_tungstenite::connect_async(handshake(
+        port,
+        Some(&offered(&token("fleet_access", 900))),
+    ))
+    .await
+    .expect("handshake accepted");
 
     assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
     assert_eq!(
@@ -186,10 +188,12 @@ async fn a_valid_access_token_opens_the_socket_and_echoes_the_subprotocol() {
 #[tokio::test]
 async fn a_client_that_falls_behind_skips_ahead_and_stays_open() {
     let (port, updates) = serve_ws().await;
-    let (mut stream, _) =
-        tokio_tungstenite::connect_async(handshake(port, Some(&offered(&token("access", 900)))))
-            .await
-            .expect("handshake accepted");
+    let (mut stream, _) = tokio_tungstenite::connect_async(handshake(
+        port,
+        Some(&offered(&token("fleet_access", 900))),
+    ))
+    .await
+    .expect("handshake accepted");
     // Sent without yielding: on this one-thread runtime the socket's task reads
     // none of them until the test waits, ten past the channel's sixteen.
     for tick in 0..26 {
@@ -239,7 +243,7 @@ async fn a_bad_credential_is_refused() {
         &Claims {
             sub: Uuid::new_v4(),
             role: "Administrator".to_owned(),
-            token_type: "access",
+            token_type: "fleet_access",
             exp: now() + 900,
             iat: now(),
         },
@@ -256,6 +260,12 @@ async fn a_bad_credential_is_refused() {
         refused_status(port, Some(&offered(&token("refresh", 900)))).await,
         Some(StatusCode::UNAUTHORIZED)
     );
+
+    // Solution's own access token stays with Solution; the fleet takes its own.
+    assert_eq!(
+        refused_status(port, Some(&offered(&token("access", 900)))).await,
+        Some(StatusCode::UNAUTHORIZED)
+    );
 }
 
 /// The socket must not outlive the credential that opened it, and it has to say
@@ -266,10 +276,12 @@ async fn the_socket_closes_with_4401_when_the_token_expires() {
     let (port, _updates) = serve_ws().await;
     // Inside the 60s validation leeway, so the handshake passes and only the
     // server-side lifetime is under test.
-    let (mut stream, _) =
-        tokio_tungstenite::connect_async(handshake(port, Some(&offered(&token("access", 1)))))
-            .await
-            .expect("handshake accepted");
+    let (mut stream, _) = tokio_tungstenite::connect_async(handshake(
+        port,
+        Some(&offered(&token("fleet_access", 1))),
+    ))
+    .await
+    .expect("handshake accepted");
 
     let close = tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(message) = stream.next().await {

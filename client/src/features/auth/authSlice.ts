@@ -21,6 +21,7 @@ export const AUTH_STORAGE_KEY = 'probe.auth';
 interface AuthState {
   token: string | null;
   refreshToken: string | null;
+  fleetToken: string | null;
   user: User | null;
   status: AuthStatus;
   error: LoginError | null;
@@ -29,16 +30,21 @@ interface AuthState {
 /** Kind of login failure; the locale supplies the wording instead of the server's English message. */
 export type LoginError = 'invalidCredentials' | 'failed';
 
-function restore(): Pick<AuthState, 'token' | 'refreshToken' | 'user'> {
-  const empty = { token: null, refreshToken: null, user: null };
+function restore(): Pick<AuthState, 'token' | 'refreshToken' | 'fleetToken' | 'user'> {
+  const empty = { token: null, refreshToken: null, fleetToken: null, user: null };
   if (typeof localStorage === 'undefined') return empty;
   try {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
     if (!raw) return empty;
     const parsed = JSON.parse(raw) as AuthResult;
-    // Older persisted sessions predate refreshToken — coerce missing to null so
+    // Older persisted sessions predate refreshToken and fleetToken — coerce missing to null so
     // AuthState's `string | null` invariant holds.
-    return { token: parsed.token, refreshToken: parsed.refreshToken ?? null, user: parsed.user };
+    return {
+      token: parsed.token,
+      refreshToken: parsed.refreshToken ?? null,
+      fleetToken: parsed.fleetToken ?? null,
+      user: parsed.user,
+    };
   } catch {
     return empty;
   }
@@ -49,6 +55,7 @@ const restored = restore();
 const initialState: AuthState = {
   token: restored.token,
   refreshToken: restored.refreshToken,
+  fleetToken: restored.fleetToken,
   user: restored.user,
   status: restored.token ? 'authenticated' : 'anonymous',
   error: null,
@@ -76,6 +83,7 @@ export const login = createAsyncThunk<AuthResult, LoginCredentials, { rejectValu
     return {
       token: tokens.access_token,
       refreshToken: tokens.refresh_token,
+      fleetToken: tokens.fleet_token,
       user: {
         id: tokens.user_id,
         name: creds.username,
@@ -108,6 +116,7 @@ export const refreshSession = createAsyncThunk<AuthResult | null, void, { state:
       return {
         token: tokens.access_token,
         refreshToken: tokens.refresh_token,
+        fleetToken: tokens.fleet_token,
         user: { ...user, role: normalizeRole(tokens.role) },
       };
     } catch {
@@ -127,6 +136,7 @@ const authSlice = createSlice({
     loggedOut(state) {
       state.token = null;
       state.refreshToken = null;
+      state.fleetToken = null;
       state.user = null;
       state.status = 'anonymous';
       state.error = null;
@@ -141,6 +151,7 @@ const authSlice = createSlice({
       .addCase(login.fulfilled, (state, action) => {
         state.token = action.payload.token;
         state.refreshToken = action.payload.refreshToken;
+        state.fleetToken = action.payload.fleetToken;
         state.user = action.payload.user;
         state.status = 'authenticated';
       })
@@ -154,6 +165,7 @@ const authSlice = createSlice({
         if (!action.payload) return;
         state.token = action.payload.token;
         state.refreshToken = action.payload.refreshToken;
+        state.fleetToken = action.payload.fleetToken;
         state.user = action.payload.user;
         state.status = 'authenticated';
       });

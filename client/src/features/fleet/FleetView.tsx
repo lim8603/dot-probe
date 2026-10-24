@@ -14,7 +14,7 @@ import { visuallyHidden } from '@mui/utils';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
-import { currentAuthToken } from '../../api/client';
+import { currentFleetToken } from '../../api/client';
 import { WarningAmber as WarningAmberIcon } from '../../components/icons';
 import { sameRecord, useStableValue } from '../../hooks/useStableValue';
 import type { EquipmentLiveState, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
@@ -208,7 +208,7 @@ export default function FleetView() {
     if (!liveId) return undefined;
     dispatch(liveViewChanged(liveId));
     if (!consoleKey) return undefined;
-    return connectFleetSocket(dispatch, consoleKey.split('\n'), currentAuthToken);
+    return connectFleetSocket(dispatch, consoleKey.split('\n'), currentFleetToken);
   }, [dispatch, liveId, consoleKey]);
 
   // The deep link target resolves against arrived frames; null until the robot shows up.
@@ -358,7 +358,7 @@ export default function FleetView() {
     const gen = visitGenRef.current;
     if (!liveReady || seededGenRef.current === gen || simTimeMs === null) return;
     seededGenRef.current = gen;
-    const token = currentAuthToken();
+    const token = currentFleetToken();
     if (!token) return;
     const atMs = simTimeMs;
     fetchRewindManifest(rewindUrl, token)
@@ -395,7 +395,7 @@ export default function FleetView() {
   // overwrite newer counts, so each request is numbered and only the latest is applied.
   const opsSeqRef = useRef(0);
   const refreshOpsCounts = useCallback(() => {
-    const token = currentAuthToken();
+    const token = currentFleetToken();
     // The slice's floor: equal to the pick once the switch has landed, and a stable dependency.
     if (!token || !shownLiveId) return;
     const floor = shownLiveId;
@@ -452,7 +452,7 @@ export default function FleetView() {
     opsCursorRef.current = opsMore.nextCursor;
   }, [opsMore.nextCursor]);
   const loadMoreOps = useCallback(() => {
-    const token = currentAuthToken();
+    const token = currentFleetToken();
     if (!token || !shownLiveId) return;
     const gen = visitGenRef.current;
     dispatch(opsMoreLoading());
@@ -494,7 +494,7 @@ export default function FleetView() {
    */
   const enterRewind = useCallback(
     (atMs?: number) => {
-      const token = currentAuthToken();
+      const token = currentFleetToken();
       if (!token) return;
       const gen = visitGenRef.current;
       dispatch(rewindLoadStarted());
@@ -548,7 +548,7 @@ export default function FleetView() {
     const at = Math.max(windowStartMs, playheadMs - 5_000);
     const key = Math.floor(at / 1_000);
     if (windowFetchRef.current.key === key) return;
-    const token = currentAuthToken();
+    const token = currentFleetToken();
     if (!token) return;
     windowFetchRef.current = { key, inFlight: true };
     const gen = visitGenRef.current;
@@ -624,7 +624,7 @@ export default function FleetView() {
   // The answer comes back on the next frame, which carries the settled memory.
   const settlePayload = useCallback(
     async (aboard: boolean) => {
-      const token = currentAuthToken();
+      const token = currentFleetToken();
       if (!token || !selectedRobotUuid) throw new Error('no session');
       return settleRobotPayload(selectedRobotUuid, aboard, token);
     },
@@ -632,7 +632,7 @@ export default function FleetView() {
   );
   const loadDriveLimits = useCallback(
     async (signal: AbortSignal) => {
-      const token = currentAuthToken();
+      const token = currentFleetToken();
       if (!token || !selectedRobotUuid) throw new Error('no session');
       return fetchRobotDriveLimits(selectedRobotUuid, token, signal);
     },
@@ -813,7 +813,7 @@ export default function FleetView() {
   // moment the act lands, not up to 15 s later.
   const resumeHeld = useCallback(
     async (missionId: string) => {
-      const token = currentAuthToken();
+      const token = currentFleetToken();
       if (!token) throw new Error('no session');
       await resumeHeldMission(missionId, token);
       refreshOpsCounts();
@@ -822,7 +822,7 @@ export default function FleetView() {
   );
   const settleHeld = useCallback(
     async (missionId: string, outcome: SettleOutcome, place: string | null) => {
-      const token = currentAuthToken();
+      const token = currentFleetToken();
       if (!token) throw new Error('no session');
       await settleHeldMission(missionId, outcome, place, token);
       refreshOpsCounts();
@@ -830,7 +830,7 @@ export default function FleetView() {
     [refreshOpsCounts],
   );
   const withdrawSwap = useCallback(async () => {
-    const token = currentAuthToken();
+    const token = currentFleetToken();
     if (!token) throw new Error('no session');
     await withdrawWorld(token);
     refreshOpsCounts();

@@ -7,7 +7,7 @@
 Fleet 실시간 채널 `/ws` 인증 — 서브프로토콜 Bearer + 공유 HS256 검증 + 만료 시 서버 종료
 
 ## 상태
-Accepted
+Accepted · **Amendment 1 (#352 — 관제 전용 토큰 · Master 「권고대로」)**
 
 ## 날짜
 2026-07-26
@@ -124,6 +124,14 @@ Fleet 이 별도 신뢰 도메인에 배포되는 시점(멀티 사이트/외부
 - **미결**: 로그아웃 즉시 소켓을 끊는 경로는 없다(클라가 화면을 떠나며 닫을 뿐).
   서버측 즉시 폐기는 Solution 의 JWT 폐기 목록(`auth.rs` 모듈 주석의 기존 후속)과
   같은 문제라 함께 다룬다.
+
+## Amendment 1 (2026-10-24 #352 · Master 「권고대로」) — 관제는 Solution 의 토큰이 아니라 관제 전용 토큰을 받는다
+
+- **출발**: 리뷰 2026-10-24 003 R1. 콘솔은 관제 주소를 기준정보(설치의 `console_url` · `host_address` — Administrator 가 쓴다)에서 읽고, 실행 중인 모든 솔루션의 관제에 토큰을 보낸다(ADR-082). 관제가 Solution 과 같은 `access` 토큰을 받았으므로, 그 주소를 외부로 바꾼 Administrator 가 Developer 의 토큰을 받아 Solution API(사용자 생성 · 패키지 등록)에서 승격할 수 있었다. 이 ADR 이 「단일 관제 서버 가정」 아래 미뤄 둔 전제가 ADR-082 로 바뀌었다.
+- **결정**: 토큰 종류에 `fleet_access` 를 더한다. Solution 은 로그인 · 갱신 응답에 `fleet_token`(수명 = 액세스 토큰)을 함께 싣고, 자기 API 에서는 `access` 만 받는다(`fleet_access` 거절). 관제 · order-sim 은 `fleet_access` 만 받는다(Solution 의 `access` · `refresh` 거절). 콘솔은 관제 · order-sim 호출에만 관제 토큰을 쓰고, 401 · 4401 은 같은 단일 비행 갱신(`recoverFleetSession`)으로 새 관제 토큰을 받는다. 관제 토큰이 없던 옛 저장 세션은 열릴 때 한 번 갱신한다.
+- **왜 이것으로 충분한가**: 관제 쪽 권한의 꼭대기는 Administrator(`role_at_least_administrator`)다. 관제 토큰이 외부 주소로 새어도 얻는 것은 관제 조작뿐이고, 그 주소를 바꿀 수 있는 Administrator 는 그 조작을 이미 가진다. Solution 쪽 Developer 권한(사용자 · 패키지)으로 가는 길은 닫힌다.
+- **하지 않은 것**: 토큰을 관제 설치 하나에 묶기(`aud` = 설치 id) — 관제가 자기 설치 id 를 에이전트가 넘길 때만 알고(개발 · 시험 관제에는 없다), 위 이유로 얻는 것이 없다. 비대칭 키(축 2 B)와 단명 티켓(축 1 C)은 이 ADR 의 원래 트리거(관제가 별도 신뢰 도메인)를 그대로 기다린다.
+- **바뀐 것**: `servers/solution/src/auth.rs`(`TokenType::FleetAccess` · `fleet_token`) · `servers/fleet/src/ws_auth.rs` · `servers/order-sim/src/http.rs` · 클라이언트 `api/client.ts`(`currentFleetToken` · `recoverFleetSession`) · `authSlice` · `store` · 관제 호출처 · 드릴 `r8_redundancy.py` · `drive_limits_drill.py`. 손으로 토큰을 만드는 스크립트는 관제 · order-sim 에 `"token_type": "fleet_access"` 를 쓴다.
 
 ## 관련
 

@@ -110,7 +110,7 @@ def token(key: str) -> str:
     t = int(time.time())
     head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     body = b64(json.dumps({"sub": str(uuid.uuid4()), "role": "Developer",
-                           "token_type": "access", "iat": t, "exp": t + 3600}).encode())
+                           "token_type": "fleet_access", "iat": t, "exp": t + 3600}).encode())
     sig = hmac.new(key.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest()
     return f"{head}.{body}.{b64(sig)}"
 

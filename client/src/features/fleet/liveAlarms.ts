@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { currentAuthToken } from '../../api/client';
+import { currentFleetToken } from '../../api/client';
 import { fetchFleetRunStatus } from './fleetRunApi';
 import { pickLive, type LiveSolution } from './useLiveSolutions';
 
@@ -69,7 +69,7 @@ export function useOtherLiveAlarms(
 
     const poll = async () => {
       if (inFlight || document.visibilityState === 'hidden') return;
-      const token = currentAuthToken();
+      const token = currentFleetToken();
       if (!token) return;
       inFlight = true;
       try {

@@ -1,4 +1,4 @@
-import { recoverSession } from '../../api/client';
+import { recoverFleetSession } from '../../api/client';
 import type { AppDispatch } from '../../app/store';
 import { connectionStatusChanged, fleetReached, fleetUpdateReceived } from './fleetSlice';
 import { parseFleetUpdate } from './fleetTypes';
@@ -122,7 +122,7 @@ export function connectFleetSocket(
       if (!opened) next = (next + 1) % candidates.length;
       if (event.code === CLOSE_TOKEN_EXPIRED) {
         // Shares the single-flight session recovery with REST 401s to avoid token rotation races.
-        void recoverSession().then((fresh) => {
+        void recoverFleetSession().then((fresh) => {
           if (closed) return;
           if (fresh) open(fresh);
           else retryLater();

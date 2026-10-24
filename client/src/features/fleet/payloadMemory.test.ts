@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmLive } from './fleetTypes';
 import { PAYLOAD_MISMATCH_CODE, payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
 
-const recoverSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
-vi.mock('../../api/client', () => ({ recoverSession }));
+const recoverFleetSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
+vi.mock('../../api/client', () => ({ recoverFleetSession }));
 
 const alarm = (source: string, code: string, params: Record<string, string> = {}): AlarmLive => ({
   source,

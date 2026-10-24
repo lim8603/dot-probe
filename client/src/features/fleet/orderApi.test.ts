@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fleetHttpBase, submitOrder, submitSwUpdateOrder } from './orderApi';
 
-const recoverSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
-vi.mock('../../api/client', () => ({ recoverSession }));
+const recoverFleetSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
+vi.mock('../../api/client', () => ({ recoverFleetSession }));
 
 describe('fleetHttpBase', () => {
   it('derives http from a ws url (dev)', () => {
@@ -105,7 +105,7 @@ describe('submitSwUpdateOrder', () => {
 describe('submitOrder session expiry', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
-    recoverSession.mockReset();
+    recoverFleetSession.mockReset();
   });
 
   function stubSequence(responses: Array<Partial<Response>>) {
@@ -116,7 +116,7 @@ describe('submitOrder session expiry', () => {
   }
 
   it('refreshes on 401 and posts the order again with the new token', async () => {
-    recoverSession.mockResolvedValue('fresh');
+    recoverFleetSession.mockResolvedValue('fresh');
     const fetchMock = stubSequence([
       { ok: false, status: 401, text: async () => 'invalid token' },
       { ok: true, status: 200, json: async () => ({ accepted: true, order_id: 'o-9' }) },
@@ -125,7 +125,7 @@ describe('submitOrder session expiry', () => {
     const receipt = await submitOrder({ kind: 'move', destination: 'ZB' }, 'stale');
 
     expect(receipt.orderId).toBe('o-9');
-    expect(recoverSession).toHaveBeenCalledTimes(1);
+    expect(recoverFleetSession).toHaveBeenCalledTimes(1);
     const auth = (call: number) =>
       ((fetchMock.mock.calls[call][1] as RequestInit).headers as Record<string, string>)
         .Authorization;
@@ -134,7 +134,7 @@ describe('submitOrder session expiry', () => {
   });
 
   it('gives up with the server reason when the session cannot be recovered', async () => {
-    recoverSession.mockResolvedValue(null);
+    recoverFleetSession.mockResolvedValue(null);
     const fetchMock = stubSequence([{ ok: false, status: 401, text: async () => 'invalid token' }]);
 
     await expect(submitOrder({ kind: 'move', destination: 'ZB' }, 'stale')).rejects.toThrow(

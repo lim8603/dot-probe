@@ -117,12 +117,14 @@ pub trait OrderWithdrawer: Send + Sync {
     async fn withdraw(&self, external_id: &str) -> Result<bool, String>;
 }
 
-/// Access vs refresh. Same wire spelling as the Solution Server's `TokenType`.
+/// Which kind of token. Same wire spelling as the Solution Server's `TokenType`;
+/// only the fleet's (`fleet_access`) gets through, as on the Fleet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum TokenType {
     Access,
     Refresh,
+    FleetAccess,
 }
 
 /// The claims this server needs. Unknown ones are ignored.
@@ -216,7 +218,7 @@ impl TokenVerifier {
         let claims = decode::<Claims>(token.trim(), &self.key, &self.validation)
             .map(|data| data.claims)
             .map_err(|_| Denial::Unauthenticated)?;
-        if claims.token_type != TokenType::Access {
+        if claims.token_type != TokenType::FleetAccess {
             return Err(Denial::Unauthenticated);
         }
         if !SIMULATION_ROLES.contains(&claims.role.as_str()) {
@@ -450,7 +452,7 @@ mod tests {
     #[test]
     fn a_valid_access_token_is_accepted() {
         assert_eq!(
-            verdict(SECRET, &format!("Bearer {}", token("access", 300))),
+            verdict(SECRET, &format!("Bearer {}", token("fleet_access", 300))),
             Ok(())
         );
     }
@@ -461,7 +463,10 @@ mod tests {
     fn every_permitted_role_is_accepted() {
         for role in SIMULATION_ROLES {
             assert_eq!(
-                verdict(SECRET, &format!("Bearer {}", token_as(role, "access", 300))),
+                verdict(
+                    SECRET,
+                    &format!("Bearer {}", token_as(role, "fleet_access", 300))
+                ),
                 Ok(()),
                 "{role} should be allowed"
             );
@@ -475,7 +480,10 @@ mod tests {
     fn a_role_outside_the_tier_is_forbidden() {
         for role in ["Operator", "Manager"] {
             assert_eq!(
-                verdict(SECRET, &format!("Bearer {}", token_as(role, "access", 300))),
+                verdict(
+                    SECRET,
+                    &format!("Bearer {}", token_as(role, "fleet_access", 300))
+                ),
                 Err(Denial::Forbidden),
                 "{role} should be refused"
             );
@@ -489,7 +497,7 @@ mod tests {
         assert_eq!(
             verdict(
                 SECRET,
-                &format!("Bearer {}", token_as("developer", "access", 300))
+                &format!("Bearer {}", token_as("developer", "fleet_access", 300))
             ),
             Err(Denial::Forbidden)
         );
@@ -516,10 +524,20 @@ mod tests {
         );
     }
 
+    /// Solution's own token stays with Solution; the console sends this server
+    /// the fleet's.
+    #[test]
+    fn a_solution_access_token_is_refused() {
+        assert_eq!(
+            verdict(SECRET, &format!("Bearer {}", token("access", 300))),
+            Err(Denial::Unauthenticated)
+        );
+    }
+
     #[test]
     fn an_expired_token_is_refused() {
         assert_eq!(
-            verdict(SECRET, &format!("Bearer {}", token("access", -300))),
+            verdict(SECRET, &format!("Bearer {}", token("fleet_access", -300))),
             Err(Denial::Unauthenticated)
         );
     }
@@ -530,7 +548,7 @@ mod tests {
         assert_eq!(
             verdict(
                 b"a-different-secret",
-                &format!("Bearer {}", token("access", 300))
+                &format!("Bearer {}", token("fleet_access", 300))
             ),
             Err(Denial::Unauthenticated)
         );
@@ -561,7 +579,7 @@ mod tests {
         let thin = encode(
             &Header::default(),
             &Thin {
-                token_type: "access",
+                token_type: "fleet_access",
                 exp: 4_102_444_800,
             },
             &EncodingKey::from_secret(SECRET),
