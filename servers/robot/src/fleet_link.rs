@@ -1168,7 +1168,7 @@ impl Orders {
 /// `from`: driven on along the link as drawn, forward along it where it draws no
 /// rule, since a leg without one turns toward its end, and turning nowhere on
 /// it, as a turn off a node is more dangerous than driving on or back.
-fn joined(waypoint: &Waypoint, from: (f64, f64)) -> Waypoint {
+pub(crate) fn joined(waypoint: &Waypoint, from: (f64, f64)) -> Waypoint {
     let attitude = match waypoint.leg.attitude {
         Attitude::Free => Attitude::Tangent { offset: 0.0 },
         drawn => drawn,

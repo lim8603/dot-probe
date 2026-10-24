@@ -1,0 +1,282 @@
+//! Door passes against a simulated door, the runtime's paths played by the test.
+
+use probe_device::{PioLink, PioSample};
+use probe_fleet_interface::equipment::{DoorPass, DoorPlace};
+use probe_handshake::{DoorCause, SimDoor};
+use probe_robot::types::Waypoint;
+use probe_robot::{RobotFaultState, RobotModeState, RobotRunState};
+use probe_runtime::control_thread::DutySample;
+use probe_runtime::pio_binding::PioHeard;
+use probe_world::protocol::PinnedProtocol;
+use uuid::Uuid;
+
+use super::{CYCLE_MS, DoorCommands, DoorSensed, DoorWork};
+
+const SEED: &str = include_str!("../../../solution/migrations/0002_standard_door_v2.sql");
+
+// Robot → door, as the standard door maps them.
+const VALID: u8 = 1 << 0;
+const HOLD: u8 = 1 << 2;
+
+/// Longer than any run here may take, in ms.
+const LIMIT_MS: u64 = 1_200_000;
+
+fn door() -> DoorPass {
+    let body = probe_world::protocol::seeded_body(SEED, "프로브 표준 도어 RF").unwrap();
+    DoorPass {
+        equipment_id: "door-1".into(),
+        port: "west".into(),
+        before: "n-1".into(),
+        after: "n-3".into(),
+        protocol: PinnedProtocol::new("p-door".into(), 1, "RF".into(), false, body),
+        comm_id: Some("DOOR01".into()),
+        retries: 0,
+    }
+}
+
+/// The route through the door: before it, in it, past it.
+fn through() -> Vec<Waypoint> {
+    vec![
+        Waypoint::new(0.0, 0.0),
+        Waypoint::new(2.0, 0.0),
+        Waypoint::new(4.0, 0.0),
+    ]
+}
+
+/// The door, the robot's runtime and the clock, one cycle at a time.
+struct Bench {
+    now: u64,
+    door: SimDoor,
+    lines: u8,
+    duty: DutySample,
+    /// The path the runtime drives, and the cycles left until it completes.
+    driving: Option<(Uuid, u32)>,
+    completed: Vec<Uuid>,
+    dropped: Vec<Uuid>,
+    left: bool,
+    sent: Vec<Vec<Waypoint>>,
+    seen: Vec<DoorCommands>,
+}
+
+impl Bench {
+    fn new(cause: Option<DoorCause>) -> Self {
+        let plan = probe_handshake::dispatch::door_plan(&door()).unwrap();
+        let mut door = SimDoor::new(&plan).unwrap();
+        door.set_cause(cause);
+        Self {
+            now: 0,
+            door,
+            lines: 0,
+            duty: DutySample {
+                mode: RobotModeState::Automatic,
+                ..DutySample::START
+            },
+            driving: None,
+            completed: Vec::new(),
+            dropped: Vec::new(),
+            left: false,
+            sent: Vec::new(),
+            seen: Vec::new(),
+        }
+    }
+
+    fn cycle(&mut self, work: &mut DoorWork) -> DoorCommands {
+        let heard = PioHeard {
+            sample: self
+                .door
+                .respond(self.lines, self.now)
+                .map(|inputs| PioSample {
+                    inputs,
+                    link: PioLink::Connected,
+                }),
+            reads: self.now / CYCLE_MS + 1,
+            refused: false,
+        };
+        let sensed = DoorSensed {
+            now_ms: self.now,
+            pio: heard,
+            duty: self.duty,
+            completed: &self.completed,
+            dropped: &self.dropped,
+            left: self.left,
+        };
+        let commands = work.cycle(&sensed);
+        self.completed.clear();
+        self.dropped.clear();
+        self.lines = commands.pio.lines;
+        if commands.cancel_navigation {
+            self.driving = None;
+            self.duty.task = None;
+        }
+        if let Some((path, waypoints)) = &commands.navigate {
+            self.sent.push(waypoints.clone());
+            self.driving = Some((*path, 100));
+            self.duty.task = Some(*path);
+            self.duty.path = Some((*path, 1));
+            self.duty.run = RobotRunState::Navigating;
+        }
+        // The robot stands still while a stop or a shut door holds it.
+        if let Some((path, left)) = &mut self.driving
+            && self.duty.fault == RobotFaultState::None
+            && !commands.door_not_open
+        {
+            *left = left.saturating_sub(1);
+            if *left == 0 {
+                self.completed.push(*path);
+                self.duty.task = None;
+                self.duty.run = RobotRunState::Idle;
+                self.driving = None;
+            }
+        }
+        self.now += CYCLE_MS;
+        self.seen.push(commands.clone());
+        commands
+    }
+
+    fn run_until(
+        &mut self,
+        work: &mut DoorWork,
+        stop: impl Fn(&DoorCommands) -> bool,
+    ) -> DoorCommands {
+        loop {
+            let commands = self.cycle(work);
+            if commands.finished.is_some() || stop(&commands) || self.now > LIMIT_MS {
+                return commands;
+            }
+        }
+    }
+
+    /// An emergency stop: the runtime drops the path, as every stop does.
+    fn emergency_stop(&mut self) {
+        self.duty.fault = RobotFaultState::EmergencyStop;
+        self.duty.task = None;
+        self.duty.run = RobotRunState::Idle;
+        self.driving = None;
+    }
+}
+
+fn start() -> DoorWork {
+    DoorWork::start(&door(), through(), 0).unwrap()
+}
+
+#[test]
+fn a_robot_opens_the_door_drives_through_and_closes_it() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    let end = bench.run_until(&mut work, |_| false);
+
+    assert_eq!(end.finished, Some(Ok(())));
+    assert_eq!(bench.sent, vec![through()], "one drive through, as drawn");
+    assert_eq!(end.pio.lines, 0);
+    assert!(!bench.door.is_open());
+    assert!(
+        !bench
+            .seen
+            .iter()
+            .any(|c| c.door_not_open || c.halted_in_door)
+    );
+}
+
+#[test]
+fn an_emergency_stop_in_the_door_holds_the_lines_and_drives_on_after_the_reset() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    bench.run_until(&mut work, |c| c.navigate.is_some());
+    bench.cycle(&mut work);
+
+    bench.emergency_stop();
+    for _ in 0..50 {
+        let held = bench.cycle(&mut work);
+        assert_eq!(
+            held.pio.lines & HOLD,
+            HOLD,
+            "the door stays open over the robot"
+        );
+        assert!(held.finished.is_none());
+    }
+    bench.duty.fault = RobotFaultState::None;
+    let end = bench.run_until(&mut work, |_| false);
+
+    assert_eq!(end.finished, Some(Ok(())));
+    assert_eq!(bench.sent.len(), 2, "sent again once reset");
+    let again = &bench.sent[1];
+    assert_eq!(again.len(), 2, "from the leg the robot stood on");
+    assert_eq!(again[0].from, Some((0.0, 0.0)), "driven on along its link");
+}
+
+#[test]
+fn a_stop_on_a_task_the_robot_left_halts_it_in_the_door() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    bench.run_until(&mut work, |c| c.navigate.is_some());
+    bench.cycle(&mut work);
+
+    bench.emergency_stop();
+    bench.left = true;
+    let end = bench.run_until(&mut work, |_| false);
+
+    let failure = end.finished.unwrap().unwrap_err();
+    assert_eq!(failure.place, DoorPlace::Inside);
+    assert!(end.halted_in_door);
+    assert_eq!(end.pio.lines & HOLD, HOLD);
+    assert_eq!(bench.sent.len(), 1, "never sent again");
+}
+
+#[test]
+fn a_path_the_runtime_gives_up_halts_the_robot_in_the_door() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    let sent = bench.run_until(&mut work, |c| c.navigate.is_some());
+    let (path, _) = sent.navigate.unwrap();
+    bench.cycle(&mut work);
+
+    bench.dropped.push(path);
+    bench.duty.task = None;
+    bench.driving = None;
+    let end = bench.run_until(&mut work, |_| false);
+
+    let failure = end.finished.unwrap().unwrap_err();
+    assert_eq!(failure.place, DoorPlace::Inside);
+    assert!(end.halted_in_door);
+    assert_eq!(end.pio.lines, VALID | HOLD);
+}
+
+#[test]
+fn a_door_closing_on_the_robot_pauses_it_until_the_pass_runs_out() {
+    let mut work = start();
+    let mut bench = Bench::new(Some(DoorCause::ClosesOnPass));
+    let end = bench.run_until(&mut work, |_| false);
+
+    assert!(bench.seen.iter().any(|c| c.door_not_open));
+    assert!(end.halted_in_door);
+    assert!(bench.seen.iter().any(|c| c.stage_timeout == Some(4)));
+    assert!(!end.settle_timeouts, "the robot is still inside");
+}
+
+#[test]
+fn a_door_that_never_opens_times_out_in_front_of_it_and_settles_there() {
+    let mut work = start();
+    let mut bench = Bench::new(Some(DoorCause::StuckClosed));
+    let end = bench.run_until(&mut work, |_| false);
+
+    let failure = end.finished.unwrap().unwrap_err();
+    assert_eq!(failure.place, DoorPlace::Before);
+    assert_eq!(failure.stage, 3);
+    assert!(bench.seen.iter().any(|c| c.stage_timeout == Some(3)));
+    assert!(end.settle_timeouts);
+    assert!(bench.sent.is_empty());
+    assert_eq!(end.pio.lines, 0);
+}
+
+#[test]
+fn a_door_left_open_is_reported_past_it() {
+    let mut work = start();
+    let mut bench = Bench::new(Some(DoorCause::StuckOpen));
+    let end = bench.run_until(&mut work, |_| false);
+
+    let failure = end.finished.unwrap().unwrap_err();
+    assert_eq!(failure.place, DoorPlace::After);
+    assert!(end.settle_timeouts);
+    assert!(!end.halted_in_door);
+    assert_eq!(end.pio.lines, 0);
+}

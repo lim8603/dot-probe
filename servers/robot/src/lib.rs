@@ -9,6 +9,7 @@ pub mod causes;
 pub mod counters;
 pub mod data_dir;
 pub mod dock_marker;
+pub mod door_work;
 pub mod factory;
 pub mod fleet_link;
 pub mod host_memory;
