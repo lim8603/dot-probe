@@ -662,10 +662,20 @@ type = "virtual_indicator"
 "#;
 
     fn robot() -> (RobotProcess, CauseBoard) {
-        let config = ModelConfig::from_toml_str(MODEL).unwrap();
+        robot_of(MODEL)
+    }
+
+    /// A robot of `model`, testing its main contactor at start as `assemble` does.
+    fn robot_of(model: &str) -> (RobotProcess, CauseBoard) {
+        use probe_runtime::config::MainContactorTest;
+
+        let config = ModelConfig::from_toml_str(model).unwrap();
         let (mut process, _) =
             crate::assembly::spawn_robot(&config, uuid::Uuid::new_v4(), false).unwrap();
         let fitted = crate::assembly::attach_devices(&mut process, &config).unwrap();
+        if config.self_test.main_contactor == MainContactorTest::OpenRequest {
+            process.test_main_contactor_at_start().unwrap();
+        }
         (process, CauseBoard::new(fitted.causes))
     }
 
@@ -897,5 +907,48 @@ type = "virtual_indicator"
         );
         board.fix("contactor_welded");
         assert!(within(5, || raised(&process, codes::CONTACTOR_MAIN_OPEN)).await);
+        assert!(
+            !raised(&process, codes::CONTACTOR_WELD_DETECTED),
+            "this model's PLC takes no cut request: nothing to find"
+        );
+    }
+
+    /// On a model whose PLC takes the cut request, the cut a full stop asks for finds
+    /// the weld: a fault that outlasts the fix.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cut_finds_a_welded_main_contactor_where_the_plc_takes_the_request() {
+        let model = MODEL.replace(
+            "main_contactor = \"none\"",
+            "main_contactor = \"open_request\"\nmain_contactor_reclose = \"plc_auto\"",
+        );
+        assert_ne!(model, MODEL, "the fixture changed the test");
+        let (process, board) = robot_of(&model);
+        settled(&process).await;
+        let started = || {
+            use probe_robot::self_check::{CheckItem, StepState};
+            process
+                .async_handle
+                .self_check_rx
+                .borrow()
+                .step(CheckItem::MainContactorOpen)
+                .is_some_and(|step| step.state == StepState::Passed)
+        };
+        assert!(within(10, started).await, "start-up saw it open");
+        assert!(within(5, || !raised(&process, codes::CONTACTOR_MAIN_OPEN)).await);
+
+        board.put(Cause::ContactorWelded, 0).unwrap();
+        process
+            .send_command(probe_runtime::ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        assert!(within(5, || raised(&process, codes::CONTACTOR_WELD_DETECTED)).await);
+        assert!(within(5, || raised(&process, codes::CRITICAL_FAULT)).await);
+        board.fix("contactor_welded");
+        board.reset().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            raised(&process, codes::CONTACTOR_WELD_DETECTED),
+            "until restarted"
+        );
     }
 }
