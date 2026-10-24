@@ -1,0 +1,11 @@
+# Assumptions (`A-###`): values used until a fact replaces them, each saying
+# where that fact is to be looked for.
+#
+# [[assumption]]
+# id = "A-001"
+# statement = "..."
+# value = 4.0
+# unit = "m"
+# applies_to = { industry = ["secondary_battery"] }
+# where_to_look = "..."
+# recorded = 2026-10-18

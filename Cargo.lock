@@ -3432,6 +3432,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "tokio-stream",
+ "toml",
  "tonic",
  "tower",
  "tower-http",

@@ -119,6 +119,9 @@ mdns-sd = "0.20"
 tonic = { workspace = true, features = ["tls-ring"] }
 dxf = { workspace = true }
 tiny-skia = { workspace = true }
+# The site knowledge pack and seed specs are TOML, the idiom robot model files
+# already use, so a person can note why a value is what it is (ADR-100).
+toml = "0.8"
 
 [dev-dependencies]
 # The discovery loop is an integration between two crates, and a hand-rolled

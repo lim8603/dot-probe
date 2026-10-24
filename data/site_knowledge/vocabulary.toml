@@ -1,0 +1,11 @@
+# The words a record's `applies_to` may use besides the product's own
+# (size classes, capabilities). Ids are snake_case; `name` is what a person reads.
+#
+# [[process_area]]
+# id = "electrode"
+# industry = "secondary_battery"
+# name = "전극"
+
+[[industry]]
+id = "secondary_battery"
+name = "이차전지"

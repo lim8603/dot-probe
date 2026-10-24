@@ -1,0 +1,14 @@
+# Facts (`F-####`): a sentence, a value or a range with its unit (or neither,
+# for a statement only), where it holds, its grade and the sources it rests on.
+# Grades: a (primary) | b (vendor) | c (press) | estimated (worked out from the
+# facts in `derived_from`) | unconfirmed.
+#
+# [[fact]]
+# id = "F-0001"
+# statement = "..."
+# value = 2.88                  # or range = { min = 2.8, typical = 2.9, max = 3.0 }
+# unit = "m"
+# applies_to = { size_class = ["forklift"] }   # or { universal = true }
+# grade = "b"
+# sources = [{ source = "S-0001", locator = "p. 4" }]
+# collected = 2026-10-17

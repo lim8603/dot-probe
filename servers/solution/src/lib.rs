@@ -37,6 +37,7 @@ pub mod ordersim_client;
 pub mod override_delivery;
 pub mod page;
 pub mod release_delivery;
+pub mod seed;
 pub mod serve;
 pub mod solution_fleets;
 /// The fleet half of stopping a solution: `Stopping` until the fleet lets go.
