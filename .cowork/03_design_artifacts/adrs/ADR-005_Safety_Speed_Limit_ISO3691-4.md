@@ -322,7 +322,7 @@ Amendment #3 의 `classify_thermal` 은 **BMS driver 의 transient-loss 흡수 �
 1. 단발 serial 손실은 driver 내부 retry + last-known-good buffer 로 조용히 흡수한다. SafetyMonitor 가 알 필요 없다.
 2. Driver 가 자체적으로 staleness window (예: 1~3 초) 를 판단하여 회복 불가로 판정되면 `CommunicationLost` flag 를 set 한다. 이 flag 는 SafetyMonitor 의 `bms_protection_to_grade` 경로로 자연스럽게 Danger grade 로 연결된다.
 3. Driver 가 `max_cell_temp_c` 를 NaN 으로 surface 하는 것은 **"방금 측정한 값이 물리적으로 invalid"** 의미이지 "데이터 부재" 의미가 아니다. "데이터 부재" 는 (1) + (2) 로 처리한다.
-4. BMS capability 에 temperature 보고가 포함되어 있으면 driver 는 반드시 cell_temperatures_c 또는 pack_temperature_c 중 하나는 non-empty 로 publish 해야 한다. 둘 다 비운 상태의 publish 는 contract 위반이며 ~~디버그 로그로 경고한다 (향후 capability verifier TASK 에서 강제화 검토)~~ **센서 고장(`BATTERY_TEMP_INVALID`)으로 올린다(#350 · `from_frame`)**. 남은 것 = 같은 고장의 플래그 표면 `BMS_SENSOR_FAULT`(Warning)와 등급을 하나로 맞출지 = Master 질문(#350 ②).
+4. BMS capability 에 temperature 보고가 포함되어 있으면 driver 는 반드시 cell_temperatures_c 또는 pack_temperature_c 중 하나는 non-empty 로 publish 해야 한다. 둘 다 비운 상태의 publish 는 contract 위반이며 ~~디버그 로그로 경고한다 (향후 capability verifier TASK 에서 강제화 검토)~~ **센서 고장(`BATTERY_TEMP_INVALID`)으로 올린다(#350 · `from_frame`)**. 같은 고장의 플래그 표면 `BMS_SENSOR_FAULT` 도 **Emergency** 로 올려 등급 하나로 맞춘다(Master 「권고대로」 #350 — 배터리 열 상태를 모르는 채 달리지 않는다 · 그 로봇만 서고 사람이 해제 · Pulse ⑦).
 
 이 driver contract 는 BMS port 계약의 확장으로 간주하며, BmsPort / BmsTelemetry 의 rustdoc 에 반영된다 (TASK-125 Phase B 에서는 safety.rs 에 한정, 문서 확장은 별도 TASK 또는 Phase E 범위).
 
