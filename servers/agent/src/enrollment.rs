@@ -80,29 +80,50 @@ pub struct Enrollment {
     held: RwLock<Option<Held>>,
 }
 
+/// Who holds a host whose enrollment file cannot be read.
+///
+/// Its id is empty, which no server enrolls under, so no token proves it and only a
+/// take-over, which a person chooses, writes the file again.
+const UNREADABLE_SERVER_NAME: &str = "an unreadable enrollment file";
+
 impl Enrollment {
     /// Reads `dir/enrollment.json`; none yet is no owner.
     ///
-    /// # Errors
-    ///
-    /// When the file exists but cannot be read or parsed. Starting as nobody's would let any
-    /// server claim a host that was someone's.
-    pub fn load(dir: &Path) -> io::Result<Self> {
+    /// A file that exists but cannot be read or parsed is held by an owner nobody knows
+    /// ([`UNREADABLE_SERVER_NAME`]). Starting as nobody's would let any server claim a host
+    /// that was someone's, and not starting would take the host's software, health and
+    /// discovery down with it, the very paths needed to see and fix it.
+    #[must_use]
+    pub fn load(dir: &Path) -> Self {
         let path = dir.join(FILE);
         let held = match fs::read(&path) {
-            Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{} is not an enrollment: {e}", path.display()),
-                )
-            })?),
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(held) => Some(held),
+                Err(e) => Some(Self::unreadable(&path, &e)),
+            },
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
+            Err(e) => Some(Self::unreadable(&path, &e)),
         };
-        Ok(Self {
+        Self {
             path: Some(path),
             held: RwLock::new(held),
-        })
+        }
+    }
+
+    fn unreadable(path: &Path, error: &dyn std::fmt::Display) -> Held {
+        tracing::error!(
+            path = %path.display(),
+            %error,
+            "agent: the enrollment cannot be read; the host takes no commands until a server \
+             takes it over"
+        );
+        Held {
+            owner: Owner {
+                server_id: String::new(),
+                server_name: UNREADABLE_SERVER_NAME.to_owned(),
+            },
+            token_sha256: String::new(),
+        }
     }
 
     /// Kept in memory only (tests).
@@ -272,16 +293,15 @@ mod tests {
     }
 
     #[test]
-    fn the_enrollment_survives_a_restart_and_a_damaged_file_stops_the_start() {
+    fn the_enrollment_survives_a_restart_and_a_damaged_file_holds_the_host() {
         let dir = std::env::temp_dir().join(format!("probe-enroll-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let a = token(
             Enrollment::load(&dir)
-                .unwrap()
                 .enroll(owner("a"), false, None)
                 .unwrap(),
         );
-        let loaded = Enrollment::load(&dir).unwrap();
+        let loaded = Enrollment::load(&dir);
         assert_eq!(loaded.owner(), Some(owner("a")));
         assert_eq!(
             loaded.check(Some(&a)),
@@ -291,11 +311,23 @@ mod tests {
         let written = std::fs::read_to_string(dir.join("enrollment.json")).unwrap();
         assert!(!written.contains(&a), "only its hash is kept");
 
-        Enrollment::load(&dir).unwrap().leave(Some(&a)).unwrap();
-        assert_eq!(Enrollment::load(&dir).unwrap().owner(), None);
+        Enrollment::load(&dir).leave(Some(&a)).unwrap();
+        assert_eq!(Enrollment::load(&dir).owner(), None);
 
+        // A damaged file: held by nobody known, so no command and no plain enrollment gets
+        // in, and a take-over writes the file again.
         std::fs::write(dir.join("enrollment.json"), b"not json").unwrap();
-        assert!(Enrollment::load(&dir).is_err());
+        let damaged = Enrollment::load(&dir);
+        assert!(damaged.owner().is_some_and(|o| o.server_id.is_empty()));
+        assert!(damaged.check(None).is_err());
+        assert!(damaged.check(Some("")).is_err());
+        assert!(matches!(
+            damaged.enroll(owner("b"), false, None).unwrap(),
+            Verdict::HeldBy(_)
+        ));
+        assert!(!damaged.leave(None).unwrap());
+        token(damaged.enroll(owner("b"), true, None).unwrap());
+        assert_eq!(Enrollment::load(&dir).owner(), Some(owner("b")));
     }
 
     #[test]
@@ -307,7 +339,7 @@ mod tests {
             br#"{"server_id":"a","server_name":"server a"}"#,
         )
         .unwrap();
-        let e = Enrollment::load(&dir).unwrap();
+        let e = Enrollment::load(&dir);
         assert_eq!(
             e.check(None),
             Err(owner("a")),

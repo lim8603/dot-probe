@@ -368,6 +368,52 @@ async fn overrides_of(fx: &Fixture, id: &str) -> (Vec<(String, String, String)>,
     (rows, list)
 }
 
+/// A robot's override follows its serial when the serial is corrected: the fleet names the
+/// robot by it, and a robot taken out of service must not come back by a correction.
+#[tokio::test]
+async fn a_robots_override_follows_a_corrected_serial() {
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
+    let (_, id) = seed_solution(&fx, "ovr-serial").await;
+    promote(&fx, &id).await;
+    run_without_fleet(&fx, &id).await;
+    let model_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
+    )
+    .bind(name("serial-model"))
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let old = name("SN-OLD");
+    let new = name("SN-NEW");
+    let robot: Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(model_id)
+    .bind(&old)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    turn_off(&fx, &id, "robot", &old, "drive repair").await;
+    // A row left on the new serial by a robot that is gone gives way.
+    turn_off(&fx, &id, "robot", &new, "stale").await;
+
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/robot-instances/{robot}"),
+        Some(json!({ "model_id": model_id, "serial_number": new })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (rows, _) = overrides_of(&fx, &id).await;
+    assert_eq!(
+        rows,
+        vec![("robot".to_owned(), new.clone(), "drive repair".to_owned())]
+    );
+}
+
 /// Rule 4: **carried across a re-promotion.**
 ///
 /// If the repair is not done, the object stays off in the new design too. And the

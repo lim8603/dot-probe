@@ -93,10 +93,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
     let supervisor = probe_agent_server::supervise::Supervisor::new(registry, &data_dir);
 
-    // Which server this host belongs to. A damaged file stops the start: running as nobody's
-    // would let any server claim a host that was someone's.
+    // Which server this host belongs to. A damaged file holds the host for an owner nobody
+    // knows instead of stopping the start.
     let enrollment =
-        std::sync::Arc::new(probe_agent_server::enrollment::Enrollment::load(&data_dir)?);
+        std::sync::Arc::new(probe_agent_server::enrollment::Enrollment::load(&data_dir));
     if let Some(owner) = enrollment.owner() {
         tracing::info!(server = %owner.server_name, id = %owner.server_id, "agent: enrolled");
     }

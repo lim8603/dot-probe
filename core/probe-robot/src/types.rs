@@ -221,10 +221,11 @@ pub enum AlarmGrade {
     Caution,
     /// Significant degradation — moderate speed reduction (factor 0.5 + cap).
     Warning,
-    /// Near-critical — aggressive deceleration (factor 0.2 + cap).
+    /// Near-critical — the robot pauses, keeping its work, and goes on once the
+    /// condition clears.
     Danger,
-    /// Immediate stop — E-Stop, critical battery, safety scanner breach.
-    /// Recoverable once the triggering condition clears.
+    /// Immediate stop — E-Stop, safety scanner breach. Latched: a person clears it
+    /// once the condition has cleared.
     Emergency,
     /// Service required — robot must not operate until serviced by a human.
     /// NOT automatically recoverable; higher priority than `Emergency` so
