@@ -20,6 +20,8 @@ const SCALE: f64 = 4.0;
 /// Room around the building and under it for the legend (px).
 const MARGIN: f64 = 24.0;
 const LEGEND: f64 = 140.0;
+/// The least a column is drawn across (px), whatever the scale.
+const COLUMN_MIN_PX: f64 = 5.0;
 /// Legend entries per line.
 const LEGEND_PER_LINE: usize = 5;
 
@@ -239,6 +241,16 @@ pub fn sheet_svg(
     if let Some(bg) = background.filter(|_| sheet != Sheet::Layout) {
         for seg in &bg.walls {
             line(&mut s, seg, "#212121", 1.6);
+        }
+        // A column is a square; at this scale it would read as a dot.
+        for c in &bg.column_rects {
+            let across = ((c[2] - c[0]) * SCALE).max(COLUMN_MIN_PX);
+            let _ = writeln!(
+                s,
+                r##"<rect x="{:.1}" y="{:.1}" width="{across:.1}" height="{across:.1}" fill="#212121"/>"##,
+                px(f64::midpoint(c[0], c[2])) - across / 2.0,
+                py(f64::midpoint(c[1], c[3])) - across / 2.0
+            );
         }
     }
 

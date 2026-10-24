@@ -53,6 +53,8 @@ pub struct Frame {
     pub column_span: f64,
     /// A column's side.
     pub column_size: f64,
+    /// Kept between a column and an equipment outline.
+    pub column_clearance: f64,
     pub wall_thickness: f64,
 }
 
@@ -66,6 +68,8 @@ pub struct Background {
     /// Drawing segments, as the import reads them.
     pub outlines: Vec<[[f64; 2]; 2]>,
     pub columns: usize,
+    /// Where the columns stand, `[x0, y0, x1, y1]`.
+    pub column_rects: Vec<[f64; 4]>,
     /// Grid places left empty because a robot passes or equipment stands there.
     pub columns_left_out: usize,
     /// Entities per layer, by name, as the import counts them.
@@ -118,6 +122,7 @@ pub fn draw(site: &Site, frame: Frame) -> Result<Background, String> {
         .collect();
     let spans = (h / frame.column_span).round().max(1.0);
     let mut columns = 0;
+    let mut column_rects = Vec::new();
     let mut left_out = 0;
     let mut k = 1.0;
     while k < spans {
@@ -128,10 +133,11 @@ pub fn draw(site: &Site, frame: Frame) -> Result<Background, String> {
                 line.windows(2)
                     .all(|s| distance(x, y, s[0], s[1]) > reach + half * std::f64::consts::SQRT_2)
             }) && site.equipment.iter().all(|e| {
-                x + half < e.rect[0]
-                    || x - half > e.rect[2]
-                    || y + half < e.rect[1]
-                    || y - half > e.rect[3]
+                let keep = half + frame.column_clearance;
+                x + keep < e.rect[0]
+                    || x - keep > e.rect[2]
+                    || y + keep < e.rect[1]
+                    || y - keep > e.rect[3]
             });
             if clear {
                 rect(
@@ -140,6 +146,7 @@ pub fn draw(site: &Site, frame: Frame) -> Result<Background, String> {
                     [x - half, y - half, x + half, y + half],
                 );
                 columns += 1;
+                column_rects.push([x - half, y - half, x + half, y + half]);
             } else {
                 left_out += 1;
             }
@@ -195,6 +202,7 @@ pub fn draw(site: &Site, frame: Frame) -> Result<Background, String> {
         walls,
         outlines,
         columns,
+        column_rects,
         columns_left_out: left_out,
         layers: doc
             .layers

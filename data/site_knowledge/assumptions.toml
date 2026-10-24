@@ -1146,3 +1146,12 @@ unit = "m"
 applies_to = { industry = ["secondary_battery"] }
 where_to_look = "학습용 현장 CAD 도면 · 공장 외벽(샌드위치 패널 · 조적) 규격"
 recorded = 2026-10-24
+
+[[assumption]]
+id = "A-138"
+statement = "이차전지 레퍼런스 현장은 기둥 단면과 설비 외곽 사이를 1.0 m 이상 띄우며, 설비 정비 · 점검 여유로 둔 값이다."
+value = 1.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "학습용 현장 CAD 도면의 기둥 · 설비 이격 · 설비사 설치 가이드의 정비 공간"
+recorded = 2026-10-24

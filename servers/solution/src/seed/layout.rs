@@ -33,6 +33,7 @@ pub struct Params {
     pub column_pitch: f64,
     pub column_span: f64,
     pub column_size: f64,
+    pub column_clearance: f64,
     pub wall_thickness: f64,
     /// m² per robot.
     pub area_per_robot: f64,
@@ -58,7 +59,7 @@ pub struct Params {
     pub charger_ratio: f64,
 }
 
-const GEOMETRY: [&str; 14] = [
+const GEOMETRY: [&str; 15] = [
     "lane_pair_gap",
     "turn_radius",
     "link_step",
@@ -72,6 +73,7 @@ const GEOMETRY: [&str; 14] = [
     "column_pitch",
     "column_span",
     "column_size",
+    "column_clearance",
     "wall_thickness",
 ];
 
@@ -160,6 +162,7 @@ impl Params {
             column_pitch: g("column_pitch"),
             column_span: g("column_span"),
             column_size: g("column_size"),
+            column_clearance: g("column_clearance"),
             wall_thickness: g("wall_thickness"),
             area_per_robot: g("area_per_robot"),
             aspect: g("aspect"),
@@ -196,6 +199,7 @@ impl Params {
             column_pitch: self.column_pitch,
             column_span: self.column_span,
             column_size: self.column_size,
+            column_clearance: self.column_clearance,
             wall_thickness: self.wall_thickness,
         }
     }
