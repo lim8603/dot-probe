@@ -1126,6 +1126,50 @@ impl WorldContext {
             .collect()
     }
 
+    /// The longest one run at door `equipment_id` may take before a stage times
+    /// out, as many times as its port lets it start over (ms). `None` for a
+    /// door this world does not have or whose protocol it carries no body for.
+    fn door_run_ms(&self, equipment_id: &str) -> Option<u64> {
+        let door = self.doors.iter().find(|d| d.equipment_id == equipment_id)?;
+        let port = self
+            .design
+            .ports
+            .iter()
+            .find(|p| p.id == door.sides[0].port)?;
+        let step = self.step_at(port, None).ok()??;
+        let passes = u64::from(step.retries) + 1;
+        Some(step.protocol?.body.longest_pass_s() * passes * 1000)
+    }
+
+    /// The links through the doors `doors` names by placement id, either way.
+    fn door_links(&self, doors: &BTreeSet<String>) -> Vec<String> {
+        self.doors
+            .iter()
+            .filter(|door| doors.contains(&door.equipment_id))
+            .flat_map(|door| door.links.iter().map(|(link, _)| link.clone()))
+            .collect()
+    }
+
+    /// Whether `input`'s robot can reach `place` from where it stands as it may
+    /// drive, keeping round the doors `avoid` names by placement id.
+    fn reaches_round(&self, input: &RobotInput, place: &str, avoid: &BTreeSet<String>) -> bool {
+        let goal = self.ports.node_of(place);
+        let round = self.door_links(avoid);
+        let reach = Reach::of(input);
+        self.exits(input, Bound::To(goal))
+            .into_iter()
+            .any(|(node, _, _)| {
+                if node == goal {
+                    return true;
+                }
+                let (nodes, mut links) = self.closed_for(&node, goal, &reach);
+                links.extend(round.iter().cloned());
+                self.graph
+                    .shortest_path_avoiding(&node, goal, &nodes, &links)
+                    .is_ok()
+            })
+    }
+
     /// The PIO module a robot needs to work `place`: the one its port's protocol
     /// medium asks for, when the robot runs that protocol. `None` for anything
     /// else, and for a protocol this world has no body for (such a task is held
@@ -2408,6 +2452,9 @@ pub struct FleetCore {
     /// The doors each task out now drives through, by task id, from its
     /// dispatch until it ends. See ADR-102.
     task_doors: HashMap<Uuid, Vec<String>>,
+    /// The doors a task's robot failed to open in front of, by task id: the
+    /// task's next route keeps round them. See ADR-102.
+    door_detours: HashMap<Uuid, BTreeSet<String>>,
     /// The doors left open the fleet has taken, as (task, door), oldest first.
     doors_left_seen: std::collections::VecDeque<(Uuid, String)>,
     /// Failed tasks the robot failed before reporting it had started them: the
@@ -2686,6 +2733,7 @@ impl FleetCore {
             failure_causes: HashMap::new(),
             handshake_failures: HashMap::new(),
             task_doors: HashMap::new(),
+            door_detours: HashMap::new(),
             doors_left_seen: std::collections::VecDeque::new(),
             failed_unstarted: HashSet::new(),
             endings: HashMap::new(),
@@ -5520,6 +5568,7 @@ impl FleetCore {
                 }),
             );
             for task in done.collect::<Vec<_>>() {
+                self.door_detours.remove(&task);
                 for door in self.task_doors.remove(&task).unwrap_or_default() {
                     if !self.doors_left_seen.contains(&(task, door.clone())) {
                         self.stand_alarm(DOOR_LEFT_OPEN_CODE, &door, None);
@@ -6618,6 +6667,7 @@ impl FleetCore {
                 if self.is_stale_failure(event)
                     || self.take_late_event(input.robot_id, event)
                     || self.is_cancel_answer(event)
+                    || self.detour_door(input, event)
                 {
                     continue;
                 }
@@ -8906,7 +8956,14 @@ impl FleetCore {
             // A robot that joins links is told the link it stands on: the route
             // starts at that link's start node, already behind it.
             let joined = link_from.filter(|_| joins_links(input));
-            let req = world.plan_request(spec.task_id, robot_id, origin, target, &Reach::of(input));
+            let mut req =
+                world.plan_request(spec.task_id, robot_id, origin, target, &Reach::of(input));
+            // A door the robot could not open on this task's last try is kept round.
+            if let Some(avoid) = self.door_detours.get(&spec.task_id) {
+                req.closed_links.extend(world.door_links(avoid));
+                req.closed_links.sort();
+                req.closed_links.dedup();
+            }
             Some((req, input.position, joined))
         };
         let Some((req, from, joined)) = req else {
@@ -9134,7 +9191,14 @@ impl FleetCore {
         let mut stops = Vec::new();
         for input in inputs {
             self.take_own_task_endings(input);
-            stops.extend(self.judge_reported_task(input.robot_id, input.reported_task));
+            // Work the fleet ended that the robot still runs, such as a cancel it
+            // is carrying out through a door, shows only in its raw report: the
+            // fleet let go of its own memory of the task when it ended it.
+            let executing = input
+                .reported_executing
+                .filter(|task| self.reported_task_variant(input.robot_id, *task) == Some("ended"))
+                .or(input.reported_task);
+            stops.extend(self.judge_reported_task(input.robot_id, executing));
             self.reconcile_mission_progress(
                 input.robot_id,
                 input.reported_task,
@@ -9566,6 +9630,7 @@ impl FleetCore {
             for task in &tasks {
                 self.failure_causes.remove(task);
                 self.failed_unstarted.remove(task);
+                self.door_detours.remove(task);
             }
             if !held {
                 // Read by the ending's place and its equipment failure.
@@ -10474,10 +10539,12 @@ impl FleetCore {
     /// before a person is called (sim ms). A held mission's pick or drop runs
     /// its handshake to the end first (ADR-085): the longest pass of the port's
     /// protocol, as many times as the port lets it start over, and the docking
-    /// around it.
+    /// around it. A task through doors clears the door it is at first
+    /// (ADR-102), which may take as long.
     fn stop_grace_ms(&self, robot: Uuid, task: Uuid) -> u64 {
+        let doors = self.door_stop_ms(task).unwrap_or(0);
         let Some((_, step)) = self.held_handover_step(robot, task) else {
-            return ENDED_TASK_GRACE_MS;
+            return ENDED_TASK_GRACE_MS.max(doors);
         };
         let direction = if step.task_type() == "pick" {
             TransferDirection::Receive
@@ -10501,6 +10568,24 @@ impl FleetCore {
             .map_or(HANDSHAKE_STOP_FALLBACK_MS, |run| {
                 run + HANDSHAKE_STOP_MARGIN_MS
             })
+            .max(doors)
+    }
+
+    /// How long a robot may take to clear the doors `task` drives through after
+    /// it was told to stop (sim ms): each door's longest run, and the driving
+    /// round them. `None` for a task through no door. See ADR-102.
+    fn door_stop_ms(&self, task: Uuid) -> Option<u64> {
+        let doors = self.task_doors.get(&task)?;
+        let world = self.world.as_ref()?;
+        let runs: u64 = doors
+            .iter()
+            .map(|door| {
+                world
+                    .door_run_ms(door)
+                    .unwrap_or(HANDSHAKE_STOP_FALLBACK_MS)
+            })
+            .sum();
+        Some(runs + HANDSHAKE_STOP_MARGIN_MS)
     }
 
     /// [`take_late_ending`](Self::take_late_ending) for a task event: a step
@@ -11265,10 +11350,15 @@ impl FleetCore {
         inputs
             .iter()
             // Exclude tripped robots, any robot in a fleet-managed charge cycle
-            // (it is reserved for charging, not operator work), and any the site
-            // has taken out of service (ADR-068).
+            // (it is reserved for charging, not operator work), any the site
+            // has taken out of service (ADR-068), and any still running work it
+            // was told to stop: it takes new work once it says it is done.
             .filter(|input| {
                 !input.tripped
+                    && !self
+                        .ended_stops
+                        .keys()
+                        .any(|(robot, _)| *robot == input.robot_id)
                     && !self.charge_assignments.contains_key(&input.robot_id)
                     && !self.park_moves.contains_key(&input.robot_id)
                     && (waiting || !self.wait_moves.contains_key(&input.robot_id))
@@ -11529,6 +11619,53 @@ impl FleetCore {
             );
         }
         stale
+    }
+
+    /// Sends the task `event` fails out again round the door its robot could not
+    /// open, when the robot can still reach where the task goes without it, and
+    /// says whether it did. The robot failed in front of the door and has not
+    /// entered it, so nothing of the task's work is done; the door's fault is
+    /// the robot's alarm. A failure in or past a door, a cancel, and one with no
+    /// way round end the task as any failure does. See ADR-102.
+    fn detour_door(&mut self, input: &RobotInput, event: &RobotTaskEvent) -> bool {
+        let RobotTaskEvent::TaskFailed {
+            task_id,
+            error,
+            door: Some(door),
+            ..
+        } = event
+        else {
+            return false;
+        };
+        if door.place != probe_fleet_interface::DoorPlace::Before
+            || error == probe_fleet_interface::CANCELLED
+        {
+            return false;
+        }
+        let Some(target) = self
+            .find_task_mut(*task_id)
+            .filter(|t| t.state().can_transition_to(TaskState::Failed))
+            .and_then(|t| t.target().map(str::to_owned))
+        else {
+            return false;
+        };
+        let mut avoid = self.door_detours.get(task_id).cloned().unwrap_or_default();
+        avoid.insert(door.equipment_id.clone());
+        let way_round = self
+            .world
+            .as_ref()
+            .is_some_and(|world| world.reaches_round(input, &target, &avoid));
+        if !way_round {
+            return false;
+        }
+        tracing::warn!(robot = %input.robot_id, task = %task_id, door = %door.equipment_id, stage = door.stage, "the robot could not open a door in front of it: its task goes out again round the door");
+        self.door_detours.insert(*task_id, avoid);
+        if let Some(task) = self.find_task_mut(*task_id) {
+            task.go_again();
+        }
+        self.task_robot.remove(task_id);
+        self.end_route(input.robot_id, *task_id);
+        true
     }
 
     /// Whether `event` is a robot's answer to a cancel of work the fleet no
@@ -24483,5 +24620,166 @@ pub(crate) mod tests {
         core.finish_tick();
         assert_eq!(standing(&core), 0, "the next robot through closed it");
         assert!(cleared(&core, DOOR_LEFT_OPEN_CODE));
+    }
+
+    /// A core on `graph` carrying door `DOOR-1`, with one navigate mission to B
+    /// sent to a robot that passes the door; the robot and the task.
+    fn door_core_sent_to_b(graph: RouteGraph) -> (FleetCore, RobotInput, Uuid) {
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        core.install_world(
+            WorldContext::with_ports(
+                graph,
+                vec![],
+                &[door_port("P-D1", "D1"), door_port("P-D2", "D2")],
+            )
+            .with_protocols(vec![door_protocol("door", "RF")]),
+        );
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let mut robot = input(Uuid::new_v4(), 0.0, 0.0, true);
+        robot.capabilities.add(capability::PIO_RF);
+        let mut robot = announcing(robot, "b1");
+        robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+        let tick = core.begin_tick(std::slice::from_ref(&robot));
+        assert!(tick.dispatches.iter().any(|d| d.task_uuid == task));
+        core.confirm_dispatch(task, robot.robot_id);
+        core.finish_tick();
+        (core, robot, task)
+    }
+
+    /// The robot, standing at `x`, reports its task failed at the door, `place`.
+    fn failed_at_the_door(
+        robot: &RobotInput,
+        task: Uuid,
+        x: f64,
+        place: probe_fleet_interface::DoorPlace,
+    ) -> RobotInput {
+        let mut robot = robot.clone();
+        robot.position = (x, 0.0);
+        robot.task_events.push(RobotTaskEvent::TaskFailed {
+            robot_id: robot.robot_id,
+            task_id: task,
+            error: "door".to_owned(),
+            handshake: None,
+            door: Some(Box::new(probe_fleet_interface::DoorFailure {
+                equipment_id: "DOOR-1".to_owned(),
+                stage: 2,
+                place,
+                cause: Some(HandshakeCause::NoSignal),
+                retries_used: 0,
+            })),
+            attempt: 0,
+        });
+        robot
+    }
+
+    /// A robot that could not open a door in front of it is sent on round the
+    /// door when there is a way: the task goes out again, not failed, on a route
+    /// that keeps off the door. See ADR-102.
+    #[test]
+    fn a_task_failed_in_front_of_a_door_goes_out_again_round_it() {
+        use probe_fleet_interface::DoorPlace::Before;
+        let (mut core, robot, task) = door_core_sent_to_b(door_graph());
+        core.begin_tick(&[failed_at_the_door(&robot, task, 10.0, Before)]);
+        core.finish_tick();
+        assert_eq!(core.missions()[0].state(), MissionState::Running);
+
+        let mut standing = robot.clone();
+        standing.position = (10.0, 0.0);
+        let tick = core.begin_tick(&[standing]);
+        let again = tick
+            .dispatches
+            .iter()
+            .find(|d| d.task_uuid == task)
+            .expect("the task goes out again");
+        assert_eq!(again.spec.route, vec!["D1", "A", "C", "B"]);
+        assert!(again.spec.doors.is_empty(), "{:?}", again.spec.doors);
+    }
+
+    /// With no way round the door, or after a failure in the door, the task
+    /// fails as any failure does.
+    #[test]
+    fn a_task_failed_at_a_door_with_no_way_round_fails() {
+        use probe_fleet_interface::DoorPlace::{Before, Inside};
+        let straight = RouteGraph::from_nodes_and_links(
+            vec![
+                node("A", 0.0, 0.0),
+                node("D1", 10.0, 0.0),
+                node("D2", 12.0, 0.0),
+                node("B", 22.0, 0.0),
+            ],
+            &[
+                two_way("AD", "A", "D1"),
+                two_way("DOOR", "D1", "D2"),
+                two_way("DB", "D2", "B"),
+            ]
+            .concat(),
+        );
+        for (graph, place, x) in [(straight, Before, 10.0), (door_graph(), Inside, 11.0)] {
+            let (mut core, robot, task) = door_core_sent_to_b(graph);
+            core.begin_tick(&[failed_at_the_door(&robot, task, x, place)]);
+            core.finish_tick();
+            assert_eq!(
+                core.missions()[0].state(),
+                MissionState::Failed,
+                "{place:?}"
+            );
+        }
+    }
+
+    /// A robot told to stop work at a door clears the door before it says it
+    /// is done: while its report still names the stopped task it is given no new
+    /// work and no person is called, and once it reports the cancel it is.
+    /// See ADR-102.
+    #[test]
+    fn a_robot_clearing_a_door_after_a_cancel_takes_no_work_until_it_is_done() {
+        let (mut core, robot, task) = door_core_sent_to_b(door_graph());
+        let mission = core.missions()[0].id().as_uuid();
+        core.cancel_mission(mission).unwrap();
+        let (next, next_task) = nav_mission_to("A");
+        core.submit_mission(next).unwrap();
+
+        let mut clearing = robot.clone();
+        clearing.position = (11.0, 0.0);
+        clearing.reported_executing = Some(task);
+        clearing.reported_task = None;
+        for _ in 0..3 {
+            let tick = core.begin_tick(std::slice::from_ref(&clearing));
+            assert!(
+                tick.dispatches.iter().all(|d| d.task_uuid != next_task),
+                "no new work while it clears the door"
+            );
+            core.finish_tick();
+        }
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == TASK_MISMATCH_CODE),
+            "clearing a door is no mismatch"
+        );
+
+        let mut done = robot.clone();
+        done.position = (12.0, 0.0);
+        done.task_events.push(RobotTaskEvent::TaskFailed {
+            robot_id: robot.robot_id,
+            task_id: task,
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            handshake: None,
+            door: None,
+            attempt: 0,
+        });
+        core.begin_tick(&[done]);
+        core.finish_tick();
+        let mut idle = robot.clone();
+        idle.position = (12.0, 0.0);
+        let tick = core.begin_tick(&[idle]);
+        assert!(
+            tick.dispatches.iter().any(|d| d.task_uuid == next_task),
+            "the next work goes out once it is done"
+        );
     }
 }
