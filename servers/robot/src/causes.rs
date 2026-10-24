@@ -288,13 +288,13 @@ impl Causes {
             _ => true,
         };
         (!has).then_some(match name {
-            "estop_pressed" | "field_breach" => "a protective-stop device",
-            "brake_stuck_released" => "a brake",
-            "contactor_welded" => "a contactor bank",
-            "bms_fault" | "bms_silent" => "a BMS",
-            "switch_position" => "an operating switch",
-            "tilt" => "an IMU",
-            _ => "a device",
+            "estop_pressed" | "field_breach" => "protective-stop device",
+            "brake_stuck_released" => "brake",
+            "contactor_welded" => "contactor bank",
+            "bms_fault" | "bms_silent" => "BMS",
+            "switch_position" => "operating switch",
+            "tilt" => "IMU",
+            _ => "device",
         })
     }
 

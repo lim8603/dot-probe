@@ -11,11 +11,18 @@ description = "Drive simulation server: runs many virtual robots in one process,
 name = "robot-sim-serve"
 path = "src/main.rs"
 
+[features]
+# The simulator's entrance may be served without TLS: compiled only with this feature.
+insecure-plaintext = ["probe-tls/insecure-plaintext"]
+
 [dependencies]
+axum = { workspace = true }
+jsonwebtoken = { workspace = true }
 probe-robot-server = { path = "../robot" }
 probe-runtime = { path = "../../core/probe-runtime" }
 probe-tls = { path = "../../core/probe-tls", default-features = false }
 serde = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
@@ -28,7 +35,9 @@ probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit" }
 probe-world = { path = "../../core/probe-world" }
 rumqttd = { workspace = true }
-serde_json = { workspace = true }
+# The entrance's router, called in the test process.
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
 
 [lints]
 workspace = true

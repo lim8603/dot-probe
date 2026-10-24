@@ -3353,6 +3353,9 @@ dependencies = [
 name = "probe-robot-sim-server"
 version = "0.1.0"
 dependencies = [
+ "axum 0.8.8",
+ "http-body-util",
+ "jsonwebtoken",
  "probe-fleet-interface",
  "probe-fleet-interface-conduit",
  "probe-robot-server",
@@ -3364,6 +3367,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "uuid",

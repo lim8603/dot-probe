@@ -43,6 +43,8 @@ fn stopped_by(signal: &str, run_for: Option<&str>) -> ExitStatus {
     .unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_robot-sim-serve"));
     command.arg("--roster").arg(dir.join("roster.toml"));
+    // No entrance for causes: this test has none to put.
+    command.env("ROBOT_SIM_HTTP_ADDR", "off");
     if let Some(seconds) = run_for {
         command.args(["--seconds", seconds]);
     }
