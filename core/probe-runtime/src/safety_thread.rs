@@ -2424,7 +2424,7 @@ impl DeviceWatch {
 
 impl SafetyFeeds {
     /// Publish a new battery snapshot, typically converted from a fresh `BMS`
-    /// telemetry frame via `BatteryStatus::from(&bms_telemetry)`. Does nothing once
+    /// telemetry frame via [`BatteryStatus::from_frame`]. Does nothing once
     /// the battery end was taken.
     pub fn set_battery_status(&mut self, status: BatteryStatus) {
         if let Some(battery) = &mut self.battery {

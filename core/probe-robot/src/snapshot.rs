@@ -6,11 +6,11 @@
 //! dependency on the full [`BmsTelemetry`] / [`ContactorTelemetry`] struct
 //! shape from [`probe_device`].
 //!
-//! Conversion from raw telemetry is explicit (`From<&BmsTelemetry>` /
+//! Conversion from raw telemetry is explicit ([`BatteryStatus::from_frame`] /
 //! `From<&ContactorTelemetry>`), and happens once per safety tick — the
 //! safety thread does not walk the full telemetry frame itself.
 
-use probe_device::bms::{BmsProtectionFlags, BmsTelemetry, ChargeState};
+use probe_device::bms::{BmsCapability, BmsProtectionFlags, BmsTelemetry, ChargeState};
 use probe_device::contactor::{
     ContactorId, ContactorProtectionFlags, ContactorState, ContactorTelemetry,
 };
@@ -22,11 +22,9 @@ use probe_device::protective_stop::{ProtectiveStopPort, SafetyZone, SelfTest};
 /// (estimator-corrected when available), the worst-case cell temperature
 /// (for derate decisions), and the protection / charge-state flags.
 ///
-/// `None` fields on the source telemetry map to sensible defaults here —
-/// specifically, `max_cell_temp_c` falls back to `pack_temperature_c` when
-/// the cell vector is empty, and to a neutral `25.0 °C` when neither is
-/// available. Consumers that need the original raw frame should hold a
-/// reference to the [`BmsTelemetry`] separately.
+/// [`from_frame`](Self::from_frame) says how a frame's temperatures, present or
+/// not, become `max_cell_temp_c`. Consumers that need the original raw frame should
+/// hold a reference to the [`BmsTelemetry`] separately.
 ///
 /// # Pack topology (single-pack, aggregated view)
 ///
@@ -54,9 +52,9 @@ pub struct BatteryStatus {
     /// Instantaneous pack current (A). Positive = discharging, negative =
     /// charging (matches [`BmsTelemetry::pack_current_a`] convention).
     pub pack_current_a: f32,
-    /// Worst-case cell temperature (°C) — the maximum across the cell
-    /// temperature vector, falling back to `pack_temperature_c` when the
-    /// vector is empty, and to `25.0` when neither is present.
+    /// Worst-case battery temperature (°C): the hottest of the cells and the pack.
+    /// NaN when a declared source is empty or reads NaN, room temperature when the
+    /// BMS declares and sends none. See [`from_frame`](Self::from_frame).
     pub max_cell_temp_c: f32,
     /// Active BMS protection / state flags.
     pub protection_flags: BmsProtectionFlags,
@@ -78,7 +76,7 @@ impl BatteryStatus {
         preferred_soc: 1.0,
         pack_voltage_v: 0.0,
         pack_current_a: 0.0,
-        max_cell_temp_c: 25.0,
+        max_cell_temp_c: ROOM_TEMPERATURE_C,
         protection_flags: BmsProtectionFlags::empty(),
         charge_state: ChargeState::Idle,
         discharge_current_limit_a: None,
@@ -86,16 +84,26 @@ impl BatteryStatus {
     };
 }
 
-impl From<&BmsTelemetry> for BatteryStatus {
-    fn from(t: &BmsTelemetry) -> Self {
+impl BatteryStatus {
+    /// Projects a frame from a BMS that declared `capabilities`.
+    ///
+    /// The temperature is the hottest of the cells and the pack. A source the BMS
+    /// declared but left empty, or any reading that is NaN, makes it NaN, which the
+    /// safety loop raises as `BATTERY_TEMP_INVALID`: a BMS that said it measures its
+    /// temperature and does not has a sensor fault, whichever way its driver shows
+    /// it. A BMS that declared no temperature has none to watch; it reads as room
+    /// temperature unless it sends one anyway. See ADR-005.
+    #[must_use]
+    pub fn from_frame(t: &BmsTelemetry, capabilities: BmsCapability) -> Self {
         let preferred_soc = t.soc_estimated.unwrap_or(t.soc_reported);
-        let max_cell_temp_c = if t.cell_temperatures_c.is_empty() {
-            t.pack_temperature_c.unwrap_or(25.0)
+        let cells = hottest(t.cell_temperatures_c.iter().copied());
+        let pack = t.pack_temperature_c;
+        let missing = (capabilities.contains(BmsCapability::CELL_TEMPERATURE) && cells.is_none())
+            || (capabilities.contains(BmsCapability::PACK_TEMPERATURE) && pack.is_none());
+        let max_cell_temp_c = if missing {
+            f32::NAN
         } else {
-            t.cell_temperatures_c
-                .iter()
-                .copied()
-                .fold(f32::NEG_INFINITY, f32::max)
+            hottest(cells.into_iter().chain(pack)).unwrap_or(ROOM_TEMPERATURE_C)
         };
         Self {
             timestamp_ms: t.timestamp_ms,
@@ -109,6 +117,21 @@ impl From<&BmsTelemetry> for BatteryStatus {
             charge_current_limit_a: t.charge_current_limit_a,
         }
     }
+}
+
+/// What a battery with no temperature to watch reads as, in °C: inside every band.
+const ROOM_TEMPERATURE_C: f32 = 25.0;
+
+/// The highest of `temps`, NaN when any is: `f32::max` alone would pass over a NaN
+/// reading.
+fn hottest(temps: impl Iterator<Item = f32>) -> Option<f32> {
+    temps.reduce(|a, b| {
+        if a.is_nan() || b.is_nan() {
+            f32::NAN
+        } else {
+            a.max(b)
+        }
+    })
 }
 
 /// Lean bank-level contactor status for safety consumers.
@@ -324,7 +347,7 @@ mod tests {
         let mut frame = StubBms::idle_frame(bms_caps_with_soc(), 12, 3.7, 0);
         frame.soc_reported = 0.6;
         frame.soc_estimated = Some(0.58);
-        let s = BatteryStatus::from(&frame);
+        let s = BatteryStatus::from_frame(&frame, bms_caps_with_soc());
         assert!((s.preferred_soc - 0.58).abs() < 1e-6);
     }
 
@@ -333,7 +356,7 @@ mod tests {
         let mut frame = StubBms::idle_frame(bms_caps_with_soc(), 12, 3.7, 0);
         frame.soc_reported = 0.6;
         frame.soc_estimated = None;
-        let s = BatteryStatus::from(&frame);
+        let s = BatteryStatus::from_frame(&frame, bms_caps_with_soc());
         assert!((s.preferred_soc - 0.6).abs() < 1e-6);
     }
 
@@ -341,25 +364,69 @@ mod tests {
     fn battery_status_max_cell_temp_from_vector() {
         let mut frame = StubBms::idle_frame(bms_caps_with_soc(), 3, 3.7, 0);
         frame.cell_temperatures_c = vec![25.0, 42.0, 31.0];
-        let s = BatteryStatus::from(&frame);
+        let s = BatteryStatus::from_frame(&frame, bms_caps_with_soc());
         assert!((s.max_cell_temp_c - 42.0).abs() < 1e-6);
     }
 
     #[test]
-    fn battery_status_falls_back_to_pack_temp_when_cells_empty() {
+    fn battery_status_takes_the_pack_temp_when_only_the_pack_is_declared() {
         let caps = BmsCapability::SOC_REPORTING | BmsCapability::PACK_TEMPERATURE;
         let mut frame = StubBms::idle_frame(caps, 12, 3.7, 0);
         frame.pack_temperature_c = Some(37.5);
-        let s = BatteryStatus::from(&frame);
+        let s = BatteryStatus::from_frame(&frame, caps);
         assert!((s.max_cell_temp_c - 37.5).abs() < 1e-6);
     }
 
     #[test]
-    fn battery_status_defaults_to_room_temp_when_no_source() {
+    fn battery_status_takes_the_hotter_of_the_cells_and_the_pack() {
+        let caps = bms_caps_with_soc() | BmsCapability::PACK_TEMPERATURE;
+        let mut frame = StubBms::idle_frame(caps, 3, 3.7, 0);
+        frame.cell_temperatures_c = vec![30.0, 31.0, 29.0];
+        frame.pack_temperature_c = Some(41.0);
+        let s = BatteryStatus::from_frame(&frame, caps);
+        assert!((s.max_cell_temp_c - 41.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_declared_temperature_left_empty_reads_as_a_sensor_fault() {
+        let cells = bms_caps_with_soc();
+        let mut frame = StubBms::idle_frame(cells, 3, 3.7, 0);
+        frame.cell_temperatures_c.clear();
+        frame.pack_temperature_c = Some(30.0);
+        assert!(
+            BatteryStatus::from_frame(&frame, cells)
+                .max_cell_temp_c
+                .is_nan(),
+            "cells declared, the pack's reading does not stand in for them"
+        );
+
+        let pack = BmsCapability::SOC_REPORTING | BmsCapability::PACK_TEMPERATURE;
+        let mut frame = StubBms::idle_frame(pack, 12, 3.7, 0);
+        frame.pack_temperature_c = None;
+        assert!(
+            BatteryStatus::from_frame(&frame, pack)
+                .max_cell_temp_c
+                .is_nan()
+        );
+    }
+
+    #[test]
+    fn one_cell_reading_nan_among_good_ones_reads_as_a_sensor_fault() {
+        let mut frame = StubBms::idle_frame(bms_caps_with_soc(), 3, 3.7, 0);
+        frame.cell_temperatures_c = vec![25.0, f32::NAN, 31.0];
+        let s = BatteryStatus::from_frame(&frame, bms_caps_with_soc());
+        assert!(s.max_cell_temp_c.is_nan());
+    }
+
+    #[test]
+    fn a_bms_that_declares_no_temperature_reads_as_room_temperature_or_what_it_sends() {
         let caps = BmsCapability::SOC_REPORTING;
-        let frame = StubBms::idle_frame(caps, 12, 3.7, 0);
-        let s = BatteryStatus::from(&frame);
+        let mut frame = StubBms::idle_frame(caps, 12, 3.7, 0);
+        let s = BatteryStatus::from_frame(&frame, caps);
         assert!((s.max_cell_temp_c - 25.0).abs() < 1e-6);
+        frame.pack_temperature_c = Some(33.0);
+        let s = BatteryStatus::from_frame(&frame, caps);
+        assert!((s.max_cell_temp_c - 33.0).abs() < 1e-6);
     }
 
     #[test]
@@ -368,7 +435,7 @@ mod tests {
         let mut frame = StubBms::idle_frame(caps, 12, 3.7, 0);
         frame.discharge_current_limit_a = Some(30.0);
         frame.charge_current_limit_a = Some(10.0);
-        let s = BatteryStatus::from(&frame);
+        let s = BatteryStatus::from_frame(&frame, caps);
         assert_eq!(s.discharge_current_limit_a, Some(30.0));
         assert_eq!(s.charge_current_limit_a, Some(10.0));
     }
