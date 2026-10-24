@@ -177,3 +177,104 @@ id = "S-0037"
 title = "US 12,721,092 — Method for arranging a semiconductor processing tool on a pedestal"
 publisher = "United States Patent and Trademark Office"
 url = "https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/12721092"
+
+[[source]]
+id = "S-0038"
+title = "海康机器人 移动机器人 产品对比 (official cn site, Api/Foreground/Robot/Compare responses, idSeries 1 · 2 · 6 · 7 · 8 · 9)"
+publisher = "Hikrobot"
+
+[[source]]
+id = "S-0039"
+title = "仙工智能 产品手册 NO.SEER00V06-2607-EN (2026-07)"
+publisher = "Seer Robotics (hosted by World Robot Conference)"
+year = 2026
+url = "https://www.worldrobotconference.com/profile/robot/download/2026/07/23/20260723165343000830_20260723165343A884.pdf"
+
+[[source]]
+id = "S-0040"
+title = "Lifting Robots"
+publisher = "Standard Robots"
+url = "https://en.standard-robots.com/products/cid-11.html"
+
+[[source]]
+id = "S-0041"
+title = "P-Series Robots specifications (P500R · P800R · P1200R)"
+publisher = "Geek+"
+url = "https://www.geekplus.com/hubfs/P-series.pdf?hsLang=en"
+
+[[source]]
+id = "S-0042"
+title = "OTTO 1500 Spec Sheet OTTO-DS001F-EN-AUG2026"
+publisher = "OTTO Motors"
+year = 2026
+url = "https://cdn.sanity.io/files/armc7p5y/production/65f37f30ec55c632329ba48e31cb7013ca96c80d.pdf?dl="
+
+[[source]]
+id = "S-0043"
+title = "VNP15(L)-07 Data Sheet V1.1"
+publisher = "VisionNav Robotics (hosted by howtorobot)"
+year = 2023
+url = "https://howtorobot.com/sites/default/files/2023-04/VNP15%28L%29-07-CE-EN-2023V1.1.pdf"
+
+[[source]]
+id = "S-0044"
+title = "Forklift Robots"
+publisher = "Standard Robots"
+url = "https://en.standard-robots.com/products/cid-4.html"
+
+[[source]]
+id = "S-0045"
+title = "Revocell LD-3000H Robotic Welding Cell"
+publisher = "Sumig"
+url = "https://www.sumig.com/en/Product/Detail/revocell-ld-3000h-robotic-welding-cell"
+
+[[source]]
+id = "S-0046"
+title = "Floor space requirements for palletizing systems — a layout planning guide"
+publisher = "Barry-Wehmiller"
+url = "https://www.bwpackaging.com/blog/floor-space-requirements-for-palletizing-systems--a-layout-planning-guide"
+
+[[source]]
+id = "S-0047"
+title = "A New AMHS Testbed for Semiconductor Manufacturing (Lee, Song, Chang, Park; WSC 2022)"
+publisher = "Winter Simulation Conference"
+year = 2022
+url = "https://informs-sim.org/wsc22papers/339.pdf"
+
+[[source]]
+id = "S-0048"
+title = "Coordinating Hundreds of Cooperative, Autonomous Vehicles in Warehouses (Wurman, D'Andrea, Mountz; AI Magazine 29(1))"
+publisher = "AAAI"
+year = 2008
+url = "https://ojs.aaai.org/aimagazine/index.php/aimagazine/article/download/2082/1981"
+
+[[source]]
+id = "S-0049"
+title = "rmf_lift_msgs/LiftState.msg"
+publisher = "Open-RMF"
+url = "https://raw.githubusercontent.com/open-rmf/rmf_internal_msgs/main/rmf_lift_msgs/msg/LiftState.msg"
+
+[[source]]
+id = "S-0050"
+title = "VDA 5050 — Interface for the Communication between Mobile Robots and a Fleet Control, v3.0.0"
+publisher = "VDA / VDMA"
+url = "https://raw.githubusercontent.com/VDA5050/VDA5050/main/VDA5050_EN.md"
+
+[[source]]
+id = "S-0051"
+title = "Fleet management skill path (course outline)"
+publisher = "MiR Academy (Mobile Industrial Robots)"
+url = "https://academy.mobile-industrial-robots.com/free-skill-paths/fleet-management/"
+
+[[source]]
+id = "S-0052"
+title = "Deadlock Avoidance Dynamic Routing Algorithm for a Massive Bidirectional AGV System (Kim, Chung, Jang; WSC 2022)"
+publisher = "Winter Simulation Conference"
+year = 2022
+url = "https://www.informs-sim.org/wsc22papers/141.pdf"
+
+[[source]]
+id = "S-0053"
+title = "US 10,875,592 B2 — Automobile manufacturing plant and method"
+publisher = "United States Patent and Trademark Office (via Google Patents)"
+url = "https://patents.google.com/patent/US10875592B2/en"

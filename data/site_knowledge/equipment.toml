@@ -10,3 +10,183 @@
 # process_area = ["electrode", "cell_assembly"]
 # values.width = { value = 3.0, unit = "m", basis = { assumption = "A-001" } }
 # values.depth = { value = 4.0, unit = "m", basis = { assumption = "A-001" } }
+
+[[equipment]]
+id = "floor_storage_block"
+name = "바닥 적치 블록"
+statement = "반입 쪽에서 팔레트를 바닥에 줄지어 두는 적치 블록이며, 지게차가 후진으로 들어가 포트 셋에서 내리고 싣는다."
+industry = ["secondary_battery"]
+process_area = []
+values.width = { value = 12, unit = "m", basis = { assumption = "A-084" } }
+values.depth = { value = 10, unit = "m", basis = { assumption = "A-085" } }
+values.ports = { value = 3, unit = "count", basis = { assumption = "A-037" } }
+
+[[equipment]]
+id = "coating_dryer_line"
+name = "코팅 · 건조 라인"
+statement = "전극 슬러리를 박에 바르고 말리는 긴 라인이며, 양 끝 가까이의 포트에서 롤을 받고 내보낸다."
+industry = ["secondary_battery"]
+process_area = ["electrode"]
+values.width = { range = { min = 50, max = 90 }, unit = "m", basis = { assumption = "A-086" } }
+values.depth = { value = 6, unit = "m", basis = { assumption = "A-087" } }
+values.ports = { value = 2, unit = "count", basis = { assumption = "A-038" } }
+
+[[equipment]]
+id = "calender"
+name = "압연 설비"
+statement = "코팅된 전극 롤을 눌러 두께를 맞추는 설비이며, 포트 둘에서 롤을 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["electrode"]
+values.width = { value = 14, unit = "m", basis = { assumption = "A-088" } }
+values.depth = { value = 10, unit = "m", basis = { assumption = "A-089" } }
+values.ports = { value = 2, unit = "count", basis = { assumption = "A-039" } }
+
+[[equipment]]
+id = "slitter"
+name = "슬리팅 설비"
+statement = "전극 롤을 셀 폭으로 자르는 설비이며, 포트 둘에서 롤을 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["electrode"]
+values.width = { value = 12, unit = "m", basis = { assumption = "A-090" } }
+values.depth = { value = 10, unit = "m", basis = { assumption = "A-091" } }
+values.ports = { value = 2, unit = "count", basis = { assumption = "A-040" } }
+
+[[equipment]]
+id = "vacuum_oven"
+name = "진공 오븐"
+statement = "자른 전극 롤을 진공에서 말리는 관통형 오븐이며, 롤 운반 로봇이 캐리어 없이 앞면 포트로 넣고 뒷면 포트로 빼므로 전극 구역과 조립 구역의 경계에 서서 두 구역을 잇는다."
+industry = ["secondary_battery"]
+process_area = ["electrode", "cell_assembly"]
+values.width = { value = 14, unit = "m", basis = { assumption = "A-092" } }
+values.depth = { value = 10, unit = "m", basis = { assumption = "A-093" } }
+values.ports = { value = 2, unit = "count", basis = { testimony = "M-21" } }
+
+[[equipment]]
+id = "magazine_buffer_rack"
+name = "매거진 버퍼 랙"
+statement = "조립 공정 앞에서 전극 매거진을 잠시 두는 랙이며, 포트 둘에서 컨베이어로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["cell_assembly"]
+values.width = { value = 16, unit = "m", basis = { assumption = "A-094" } }
+values.depth = { value = 9, unit = "m", basis = { assumption = "A-095" } }
+values.ports = { value = 2, unit = "count", basis = { assumption = "A-042" } }
+
+[[equipment]]
+id = "cell_tray_buffer_rack"
+name = "셀 트레이 버퍼 랙"
+statement = "조립을 마친 셀을 트레이째 잠시 두는 랙이며, 포트 둘에서 컨베이어로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["cell_assembly"]
+values.width = { value = 16, unit = "m", basis = { assumption = "A-096" } }
+values.depth = { value = 9, unit = "m", basis = { assumption = "A-097" } }
+values.ports = { value = 2, unit = "count", basis = { assumption = "A-043" } }
+
+[[equipment]]
+id = "lamination"
+name = "라미네이션 설비"
+statement = "전극과 분리막을 겹쳐 붙이는 조립 설비이며, 포트 하나에서 컨베이어로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["cell_assembly"]
+values.width = { value = 8, unit = "m", basis = { assumption = "A-098" } }
+values.depth = { value = 6, unit = "m", basis = { assumption = "A-099" } }
+values.ports = { value = 1, unit = "count", basis = { assumption = "A-044" } }
+
+[[equipment]]
+id = "stacking"
+name = "스태킹 설비"
+statement = "전극과 분리막을 쌓는 조립 설비이며, 포트 하나에서 컨베이어로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["cell_assembly"]
+values.width = { value = 8, unit = "m", basis = { assumption = "A-100" } }
+values.depth = { value = 6, unit = "m", basis = { assumption = "A-101" } }
+values.ports = { value = 1, unit = "count", basis = { assumption = "A-045" } }
+
+[[equipment]]
+id = "electrolyte_fill_room"
+name = "전해액 주입 · 봉입실"
+statement = "가장 건조한 방에서 셀에 전해액을 넣고 봉하는 설비 묶음이며, 포트 둘에서 컨베이어로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["cell_assembly"]
+values.width = { value = 18, unit = "m", basis = { assumption = "A-102" } }
+values.depth = { value = 8, unit = "m", basis = { assumption = "A-103" } }
+values.ports = { value = 2, unit = "count", basis = { assumption = "A-046" } }
+
+[[equipment]]
+id = "ocv_tester"
+name = "OCV 검사 설비"
+statement = "활성화를 거친 셀의 개방 전압을 재는 검사 설비이며, 포트 하나에서 컨베이어로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["formation"]
+values.width = { value = 8, unit = "m", basis = { assumption = "A-104" } }
+values.depth = { value = 7, unit = "m", basis = { assumption = "A-105" } }
+values.ports = { value = 1, unit = "count", basis = { assumption = "A-047" } }
+
+[[equipment]]
+id = "degas"
+name = "디가스 설비"
+statement = "활성화 중 셀 안에 생긴 가스를 빼는 설비이며, 포트 하나에서 컨베이어로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["formation"]
+values.width = { value = 8, unit = "m", basis = { assumption = "A-106" } }
+values.depth = { value = 6, unit = "m", basis = { assumption = "A-107" } }
+values.ports = { value = 1, unit = "count", basis = { assumption = "A-048" } }
+
+[[equipment]]
+id = "module_assembly_line"
+name = "모듈 조립 라인"
+statement = "셀을 묶어 모듈로 조립하는 라인이며, 포트 둘에서 컨베이어로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["module_pack"]
+values.width = { range = { min = 18, max = 28 }, unit = "m", basis = { assumption = "A-108" } }
+values.depth = { value = 8, unit = "m", basis = { assumption = "A-109" } }
+values.ports = { value = 2, unit = "count", basis = { assumption = "A-049" } }
+
+[[equipment]]
+id = "pack_assembly_line"
+name = "팩 조립 라인"
+statement = "모듈을 묶어 팩으로 조립하는 라인이며, 포트 둘에서 컨베이어로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["module_pack"]
+values.width = { range = { min = 18, max = 28 }, unit = "m", basis = { assumption = "A-110" } }
+values.depth = { value = 8, unit = "m", basis = { assumption = "A-111" } }
+values.ports = { value = 2, unit = "count", basis = { assumption = "A-050" } }
+
+[[equipment]]
+id = "module_inspection_line"
+name = "모듈 검사 · 포장 라인"
+statement = "조립한 모듈을 검사하고 포장하는 라인이며, 포트 둘에서 컨베이어로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["module_pack"]
+values.width = { range = { min = 16, max = 24 }, unit = "m", basis = { assumption = "A-112" } }
+values.depth = { value = 8, unit = "m", basis = { assumption = "A-113" } }
+values.ports = { value = 2, unit = "count", basis = { assumption = "A-051" } }
+
+[[equipment]]
+id = "pack_inspection_line"
+name = "팩 검사 · 포장 라인"
+statement = "조립한 팩을 검사하고 포장하는 라인이며, 포트 둘에서 컨베이어로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["module_pack"]
+values.width = { range = { min = 16, max = 24 }, unit = "m", basis = { assumption = "A-114" } }
+values.depth = { value = 8, unit = "m", basis = { assumption = "A-115" } }
+values.ports = { value = 2, unit = "count", basis = { assumption = "A-052" } }
+
+[[equipment]]
+id = "finished_goods_block"
+name = "완제품 적치 블록"
+statement = "출하 전 완제품 팔레트를 바닥에 두는 적치 블록이며, 지게차가 후진으로 들어가 포트 셋에서 내리고 싣는다."
+industry = ["secondary_battery"]
+process_area = ["module_pack"]
+values.width = { value = 16, unit = "m", basis = { assumption = "A-116" } }
+values.depth = { value = 10, unit = "m", basis = { assumption = "A-117" } }
+values.ports = { value = 3, unit = "count", basis = { assumption = "A-053" } }
+
+[[equipment]]
+id = "fixed_robot_cell"
+name = "고정 로봇 셀"
+statement = "펜스 안에서 고정 로봇이 용접 · 팔레타이징 같은 작업을 하는 셀이며, 관제 대상이 아니라 설비로 두고 이동 로봇은 포트 1 ~ 2 개에서 한 대씩 짐을 주고받는다. 현장 근거가 아니라 시험용으로 넣는다."
+industry = ["secondary_battery"]
+process_area = ["module_pack"]
+values.width = { range = { min = 4.5, max = 7.6 }, unit = "m", basis = { assumption = "A-118" } }
+values.depth = { range = { min = 4.6, max = 7.6 }, unit = "m", basis = { assumption = "A-119" } }
+values.ports = { range = { min = 1, max = 2 }, unit = "count", basis = { assumption = "A-120" } }

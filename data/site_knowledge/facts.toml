@@ -752,3 +752,445 @@ applies_to = { industry = ["semiconductor"] }
 grade = "c"
 sources = [{ source = "S-0037" }]
 collected = 2026-10-13
+
+[[fact]]
+id = "F-0093"
+statement = "한 벤더의 잠입 리프트 AMR 계열(적재 600 ~ 1,500 kg, 세 모델)의 차체 길이는 1,100 ~ 1,150 mm 이다."
+range = { min = 1100, max = 1150 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3S-600A · Q7-1000E · Q7P-1500E" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0094"
+statement = "한 벤더의 잠입 리프트 AMR 계열(적재 600 ~ 1,500 kg, 세 모델)의 차체 폭은 700 ~ 820 mm 이다."
+range = { min = 700, max = 820 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3S-600A · Q7-1000E · Q7P-1500E" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0095"
+statement = "한 벤더의 잠입 리프트 AMR 계열(적재 600 ~ 1,000 kg 두 모델)의 회전 지름은 1,200 ~ 1,230 mm 이며, 반지름으로는 600 ~ 615 mm 다."
+range = { min = 1200, max = 1230 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3S-600A · Q7-1000E" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0096"
+statement = "한 벤더의 소형 잠입 리프트 AMR 계열의 정격 적재는 600 ~ 1,500 kg 이다."
+range = { min = 600, max = 1500 }
+unit = "kg"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3S-600A · Q7-1000E · Q7P-1500E" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0097"
+statement = "다른 한 벤더의 잠입 리프트 AMR(적재 600 · 1,000 kg 두 모델)의 차체 길이는 950 ~ 1,152 mm 이다."
+range = { min = 950, max = 1152 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0039", locator = "p. 17 · CSL06-SR · CSL10-SR" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0098"
+statement = "다른 한 벤더의 잠입 리프트 AMR(적재 600 · 1,000 kg 두 모델)의 차체 폭은 650 ~ 804 mm 이다."
+range = { min = 650, max = 804 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0039", locator = "p. 17 · CSL06-SR · CSL10-SR" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0099"
+statement = "다른 한 벤더의 잠입 리프트 AMR(적재 600 · 1,000 kg 두 모델)의 회전 지름은 960 ~ 1,215 mm 이며, 반지름으로는 480 ~ 608 mm 다."
+range = { min = 960, max = 1215 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0039", locator = "p. 17 · CSL06-SR · CSL10-SR" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0100"
+statement = "또 다른 한 벤더의 잠입 리프트 AMR(적재 600 ~ 1,200 kg 세 모델)의 차체 길이는 948 ~ 1,150 mm 이다."
+range = { min = 948, max = 1150 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0040", locator = "600E-SRL · 600EL-SRL · 1200E-SRL" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0101"
+statement = "또 다른 한 벤더의 잠입 리프트 AMR(적재 600 ~ 1,200 kg 세 모델)의 차체 폭은 635 ~ 820 mm 이다."
+range = { min = 635, max = 820 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0040", locator = "600E-SRL · 600EL-SRL · 1200E-SRL" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0102"
+statement = "또 다른 한 벤더의 잠입 리프트 AMR(적재 600 ~ 1,200 kg 세 모델)의 회전 반경은 500 ~ 600 mm 이다."
+range = { min = 500, max = 600 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0040", locator = "600E-SRL · 600EL-SRL · 1200E-SRL" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0103"
+statement = "적재 1,000 kg 인 한 벤더의 잠입 리프트 AMR 의 차체 길이는 1,095 mm 이다."
+value = 1095
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0041", locator = "P800R" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0104"
+statement = "적재 1,000 kg 인 한 벤더의 잠입 리프트 AMR 의 차체 폭은 830 mm 이다."
+value = 830
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0041", locator = "P800R" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0105"
+statement = "적재 1,000 kg 인 한 벤더의 잠입 리프트 AMR 의 회전 지름은 1,095 mm(반지름 약 548 mm)로 차체 길이와 같다."
+value = 1095
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0041", locator = "P800R" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0106"
+statement = "라인 설비에 붙어 롤러 · 벨트 컨베이어로 짐을 주고받는 한 벤더의 컨베이어 탑 AMR(적재 100 ~ 400 kg 다섯 모델)의 차체 길이는 950 ~ 1,450 mm 이다."
+range = { min = 950, max = 1450 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3-CU1-100 · CU1-300L · CU1-400 · CU2-350 · CHU1-200L" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0107"
+statement = "한 벤더의 컨베이어 탑 AMR(적재 100 ~ 400 kg 다섯 모델)의 차체 폭은 630 ~ 990 mm 이다."
+range = { min = 630, max = 990 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3-CU1-100 · CU1-300L · CU1-400 · CU2-350 · CHU1-200L" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0108"
+statement = "한 벤더의 컨베이어 탑 AMR(회전 지름을 밝힌 세 모델)의 회전 지름은 995 ~ 1,520 mm 이며, 반지름으로는 약 498 ~ 760 mm 다."
+range = { min = 995, max = 1520 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3-CU1-100 · CU1-300L · CHU1-200L" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0109"
+statement = "한 벤더의 소형 컨베이어 탑 AMR 계열의 정격 적재는 100 ~ 400 kg 이다."
+range = { min = 100, max = 400 }
+unit = "kg"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3-CU1-100 · CU1-300L · CU1-400" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0110"
+statement = "적재 2,000 kg 인 한 벤더의 대형 잠입 리프트 AMR 의 차체 길이는 1,523 mm 이다."
+value = 1523
+unit = "mm"
+applies_to = { size_class = ["medium"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q8-2000A" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0111"
+statement = "적재 2,000 kg 인 한 벤더의 대형 잠입 리프트 AMR 의 차체 폭은 1,150 mm 이다."
+value = 1150
+unit = "mm"
+applies_to = { size_class = ["medium"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q8-2000A" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0112"
+statement = "적재 2,000 kg 인 한 벤더의 대형 잠입 리프트 AMR 의 회전 지름은 1,780 mm(반지름 890 mm)이며, 같은 벤더의 단일 사양 문서는 1,792 mm 로 적는다."
+value = 1780
+unit = "mm"
+applies_to = { size_class = ["medium"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q8-2000A" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0113"
+statement = "한 벤더의 중형 잠입 리프트 AMR 의 정격 적재는 2,000 kg 이다."
+value = 2000
+unit = "kg"
+applies_to = { size_class = ["medium"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q8-2000A" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0114"
+statement = "한 벤더가 리튬전지 팩 운반용이라고 이름 붙인 전방향 리프트 AMR 세 모델(적재 1,000 ~ 2,500 kg)의 차체 길이는 1,900 ~ 2,100 mm 이다."
+range = { min = 1900, max = 2100 }
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "HL7-1000B · HL7-1500A · HL8-2500B" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0115"
+statement = "한 벤더가 리튬전지 팩 운반용이라고 이름 붙인 전방향 리프트 AMR 세 모델의 차체 폭은 모두 1,000 mm 이다."
+value = 1000
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "HL7-1000B · HL7-1500A · HL8-2500B" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0116"
+statement = "한 벤더가 리튬전지 팩 운반용이라고 이름 붙인 전방향 리프트 AMR 세 모델의 정격 적재는 1,000 ~ 2,500 kg 이며, 어떤 모듈 · 팩을 싣는지는 적혀 있지 않다."
+range = { min = 1000, max = 2500 }
+unit = "kg"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "HL7-1000B · HL7-1500A · HL8-2500B" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0117"
+statement = "적재 1,900 kg 인 한 벤더의 대형 AMR 의 차체 길이는 1,837 mm 이다."
+value = 1837
+unit = "mm"
+applies_to = { size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0042" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0118"
+statement = "적재 1,900 kg 인 한 벤더의 대형 AMR 의 차체 폭은 1,283 mm 이다."
+value = 1283
+unit = "mm"
+applies_to = { size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0042" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0119"
+statement = "한 벤더의 대형 AMR 은 차체 위 적재판에 1,900 kg 을 싣고, 유압 리프트 · 컨베이어 부착물을 달면 1,500 kg 을 싣는다."
+value = 1900
+unit = "kg"
+applies_to = { size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0042" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0120"
+statement = "정격 1.5 t 급인 한 벤더의 무인 지게차의 차체 길이(l1)는 2,543 mm 이다."
+value = 2543
+unit = "mm"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0043", locator = "l1 × b1 × h1" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0121"
+statement = "정격 1.5 t 급인 한 벤더의 무인 지게차의 차체 폭(b1)은 1,344 mm 이다."
+value = 1344
+unit = "mm"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0043", locator = "l1 × b1 × h1" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0122"
+statement = "적재 1,500 kg 인 다른 한 벤더의 균형추형 무인 지게차의 차체 길이는 2,630 mm 이다."
+value = 2630
+unit = "mm"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0044", locator = "GULF-MP15" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0123"
+statement = "적재 1,500 kg 인 다른 한 벤더의 균형추형 무인 지게차의 차체 폭은 1,250 mm 이다."
+value = 1250
+unit = "mm"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0044", locator = "GULF-MP15" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0124"
+statement = "적재 1,500 kg 인 다른 한 벤더의 균형추형 무인 지게차의 회전 반경은 1,330 mm 이며, 직각 적재 통로 폭은 밝히지 않았다."
+value = 1330
+unit = "mm"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0044", locator = "GULF-MP15" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0125"
+statement = "한 벤더의 균형추형 무인 지게차의 정격 적재는 1,500 kg 이다."
+value = 1500
+unit = "kg"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0044", locator = "GULF-MP15" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0126"
+statement = "한 벤더의 로봇 용접 셀 외곽 폭은 4,500 mm(깊이 6,160 mm · 바닥 27.7 m2)이며, 이동 로봇 등이 짐을 주고받는 접근 지점은 하나, 작업 스테이션은 둘이다."
+value = 4500
+unit = "mm"
+applies_to = { universal = true }
+grade = "a"
+sources = [{ source = "S-0045", locator = "Revocell LD-3000H" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0127"
+statement = "한 벤더의 로봇 용접 셀 외곽 깊이는 6,160 mm(폭 4,500 mm)이다."
+value = 6160
+unit = "mm"
+applies_to = { universal = true }
+grade = "a"
+sources = [{ source = "S-0045", locator = "Revocell LD-3000H" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0128"
+statement = "로봇 팔레타이징 셀은 기계 · 안전 펜스 · 컨베이어 · 버퍼를 합쳐 대략 한 변 15 ~ 25 ft(약 4.6 ~ 7.6 m)의 정사각 바닥을 차지한다고 한 장비사가 설명한다."
+range = { min = 4.6, max = 7.6 }
+unit = "m"
+applies_to = { universal = true }
+grade = "c"
+sources = [{ source = "S-0046", locator = "FAQ" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0129"
+statement = "반도체 웨이퍼 팹은 중앙 간선 통로(인터베이) 양쪽에 평행한 베이(인트라베이)가 붙는 척추형 배치를 쓴다."
+applies_to = { industry = ["semiconductor"] }
+grade = "b"
+sources = [{ source = "S-0047" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0130"
+statement = "반도체 팹의 인트라베이 천장 반송 궤도는 단방향 루프이며, 중간의 지름길만 양방향이다."
+applies_to = { industry = ["semiconductor"] }
+grade = "b"
+sources = [{ source = "S-0047" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0131"
+statement = "선반을 통째로 나르는 창고 로봇 시스템은 가운데 격자에 선반을 보관하고 둘레에 작업 스테이션을 둔다."
+applies_to = { industry = ["logistics_center"] }
+grade = "b"
+sources = [{ source = "S-0048" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0132"
+statement = "선반 운반 로봇 창고에서 전기 작업용 고소작업차를 바닥에 들일 때 넓은 구역을 막고 로봇이 그 구역을 돌아가게 한 일이 있다."
+applies_to = { industry = ["logistics_center"] }
+grade = "b"
+sources = [{ source = "S-0048" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0133"
+statement = "오픈소스 다중 로봇 미들웨어의 엘리베이터 상태 메시지에서 엘리베이터 제어는 한 세션이 쥐며, 그 세션은 종료 요청 전까지 유지된다."
+applies_to = { universal = true }
+grade = "a"
+sources = [{ source = "S-0049" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0134"
+statement = "이동 로봇 · 관제 통신 표준 3.0 은 층마다 맵을 따로 두고, 엘리베이터를 탄 로봇은 출발 층 맵에서 사라져 도착 층 맵의 엘리베이터 노드에 나타난다고 정한다(호출 · 점유 메시지는 범위 밖)."
+applies_to = { universal = true }
+grade = "a"
+sources = [{ source = "S-0050", locator = "§6.3 · §7.3" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0135"
+statement = "한 완성차 조립동은 AGV 30 대를 세 개 층에서 운영하며, 층 사이는 화물 엘리베이터로 오간다."
+value = 3
+unit = "count"
+applies_to = { industry = ["automotive"] }
+grade = "a"
+sources = [{ source = "S-0022" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0136"
+statement = "한 이동 로봇 벤더의 관제 소프트웨어에는 구역 안에 동시에 들어가는 로봇 수를 제한하는 구역 종류가 있다는 교육 목차 서술이 있으며, 동작 상세는 확인되지 않았다."
+applies_to = { universal = true }
+grade = "c"
+sources = [{ source = "S-0051" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0137"
+statement = "대규모 양방향 AGV 시스템의 교착은 마주 보는 두 대가 서로 기다리는 정면 교착과 네 대 이상이 고리를 이루는 순환 대기 두 종류이며, 순환 대기는 방향 허용만 바꿔서는 막을 수 없다고 한 논문이 서술한다."
+applies_to = { universal = true }
+grade = "b"
+sources = [{ source = "S-0052" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0138"
+statement = "완성차 공장의 공정동은 프레스에서 시작해 차체 → 도장 → 조립 → 마무리 순으로 직렬로 늘어선다고 한 특허가 적는다."
+applies_to = { industry = ["automotive"] }
+grade = "b"
+sources = [{ source = "S-0053" }]
+collected = 2026-10-13
