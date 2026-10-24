@@ -7,6 +7,10 @@
 //!
 //! The reference is this server's clock, which follows the site NTP when there is one.
 //! Measuring never sets a clock: that is the agent's job and needs its own permission.
+//! A host whose clock this server keeps and that reads past the error tolerance is asked
+//! to resync at once, as the console's sync would ([`AUTO_RESYNC_EVERY`]): a clock that
+//! slipped is set back without anyone having to notice, and one that stays off after it
+//! is the fault a person looks at.
 
 use std::time::{Duration, Instant};
 
@@ -20,6 +24,9 @@ use crate::entities::settings::clock_tolerance;
 
 /// How often every host is read.
 pub const MEASURE_INTERVAL: Duration = Duration::from_mins(1);
+/// The least time between two automatic resyncs of one host, so a host whose time service
+/// cannot hold its clock is not asked every round.
+pub const AUTO_RESYNC_EVERY: Duration = Duration::from_mins(10);
 /// Readings per host per round; the shortest round trip is kept.
 const TRIES: usize = 3;
 /// Hosts read at once. An unreachable host holds its slot for the connect timeout.
@@ -61,6 +68,43 @@ pub fn level(offset_ms: f64, warn_ms: u64, error_ms: u64) -> &'static str {
         "warn"
     } else {
         "ok"
+    }
+}
+
+/// Whether a host last resynced automatically at `last` may be again at `now`.
+#[must_use]
+pub fn resync_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|at| now.saturating_duration_since(at) >= AUTO_RESYNC_EVERY)
+}
+
+/// When each host was last resynced automatically. Kept in memory: after a restart a host
+/// still off is asked once more, which is what a person would do.
+fn last_resyncs() -> &'static std::sync::Mutex<std::collections::HashMap<Uuid, Instant>> {
+    static LAST: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<Uuid, Instant>>> =
+        std::sync::OnceLock::new();
+    LAST.get_or_init(Default::default)
+}
+
+/// Asks the agent of a host past the error tolerance to resync now, at most every
+/// [`AUTO_RESYNC_EVERY`].
+async fn resync_off_host(id: Uuid, host: &str, address: &str, token: Option<&str>) {
+    let now = Instant::now();
+    {
+        let mut last = last_resyncs()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !resync_due(last.get(&id).copied(), now) {
+            return;
+        }
+        last.insert(id, now);
+    }
+    match crate::time_roles::resync(address, token).await {
+        Ok(_) => tracing::warn!(%host, "host clock past the error tolerance: resynced it"),
+        Err(e) => tracing::error!(
+            %host,
+            error = %e,
+            "host clock past the error tolerance: the resync failed"
+        ),
     }
 }
 
@@ -138,24 +182,31 @@ pub async fn measure_all(pool: &PgPool) -> Result<usize, sqlx::Error> {
         crate::entities::settings::DEFAULT_CLOCK_WARN_MS,
         crate::entities::settings::DEFAULT_CLOCK_ERROR_MS,
     ));
-    let hosts: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT id, host_name, host_address FROM sw_instances
+    let hosts: Vec<(Uuid, String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, host_name, host_address, clock_management, agent_owner_token
+           FROM sw_instances
           WHERE agent_id IS NOT NULL AND host_address IS NOT NULL",
     )
     .fetch_all(pool)
     .await?;
 
     let readings: Vec<_> = futures_util::stream::iter(hosts)
-        .map(|(id, host, address)| async move { (id, host, read_host(&address).await) })
+        .map(|(id, host, address, management, token)| async move {
+            let reading = read_host(&address).await;
+            (id, host, address, management, token, reading)
+        })
         .buffer_unordered(PARALLEL)
         .collect()
         .await;
 
     let mut answered = 0;
-    for (id, host, reading) in readings {
+    for (id, host, address, management, token, reading) in readings {
         let Some(reading) = reading else { continue };
         answered += 1;
         let now = level(reading.offset_ms, warn_ms, error_ms);
+        if now == "error" && management == "solution" {
+            resync_off_host(id, &host, &address, token.as_deref()).await;
+        }
         let before = record(pool, id, reading, now).await?;
         if before.as_deref() != Some(now) {
             let offset_ms = reading.offset_ms;
@@ -200,7 +251,17 @@ pub async fn run(pool: PgPool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, level, reading};
+    use super::{AUTO_RESYNC_EVERY, Duration, Instant, level, reading, resync_due};
+
+    #[test]
+    fn a_host_is_resynced_automatically_at_most_every_ten_minutes() {
+        let now = Instant::now();
+        assert!(resync_due(None, now), "never resynced");
+        let recent = now.checked_sub(Duration::from_mins(3)).unwrap();
+        assert!(!resync_due(Some(recent), now));
+        let long_ago = now.checked_sub(AUTO_RESYNC_EVERY).unwrap();
+        assert!(resync_due(Some(long_ago), now));
+    }
 
     const S: i64 = 1_000_000_000;
 
