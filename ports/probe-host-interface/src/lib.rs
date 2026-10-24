@@ -399,6 +399,9 @@ pub enum HostRejectionReason {
     /// dock only through a pick or drop at its port, with the handshake; to stand
     /// by a dock, move to its entry node. See ADR-094.
     MoveIntoDock,
+    /// The order's payload type is not one the solution declares. The upstream's
+    /// fix is the payload type or the declaration, not a resend. See ADR-086.
+    UnknownPayloadType,
 }
 
 /// How far an order had got when the upstream withdrew it (ADR-034).

@@ -146,3 +146,56 @@ async fn an_equipment_type_port_names_no_payload() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 }
+
+/// A payload type a live solution declares keeps its name: orders name it. Its
+/// other values still change, and a type only a draft declares is renamed.
+#[tokio::test]
+async fn a_payload_a_live_solution_declares_keeps_its_name() {
+    let Some(fx) = common::fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let tote = payload(&fx.app, "tote").await;
+    let id = tote["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/payloads/{id}");
+    let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
+        .bind(common::name("payload-map"))
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({ "name": common::name("payload-sol"), "map_id": map_id, "payload_ids": [id] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sol}");
+
+    let renamed = common::name("crate");
+    let (status, body) = send(&fx.app, "PUT", &path, Some(json!({ "name": renamed }))).await;
+    assert_eq!(status, StatusCode::OK, "a draft's type is renamed: {body}");
+
+    sqlx::query("UPDATE solutions SET lifecycle = 'live' WHERE id = $1::uuid")
+        .bind(sol["id"].as_str().unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &path,
+        Some(json!({ "name": common::name("bin") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &path,
+        Some(json!({ "name": renamed, "weight_kg": 12.5 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "its other values change: {body}");
+    assert_eq!(body["weight_kg"], 12.5);
+}

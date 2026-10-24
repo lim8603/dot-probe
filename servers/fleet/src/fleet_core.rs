@@ -60,6 +60,7 @@ use crate::order_manager::{
     plan_missions,
 };
 use crate::payload_deadlines::PayloadDeadlines;
+use crate::payload_fit::{self, PayloadFacts};
 use crate::payload_hold::{
     EndReason, EvidenceGrade, HeldOutcome, Hold, HoldError, PayloadJudgement, PayloadPlace,
     Redirect, Settlement,
@@ -2227,6 +2228,10 @@ pub struct FleetCore {
     /// payload type is not (yet) delivered simply carries no deadline. A transport
     /// order's deadline is stamped from this at intake.
     payload_deadlines: PayloadDeadlines,
+    /// The declared payload types and what each robot carries: who may take a
+    /// transport's work. Empty until a solution sends its declaration, and then
+    /// payload types are not judged. See ADR-086.
+    payload_facts: PayloadFacts,
     /// Live-order intake guard (ADR-034 `QueueOverflow`) — see
     /// [`DEFAULT_MAX_LIVE_ORDERS`].
     max_live_orders: usize,
@@ -2434,6 +2439,7 @@ impl FleetCore {
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
             payload_deadlines: PayloadDeadlines::new(),
+            payload_facts: PayloadFacts::default(),
             max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
             host: None,
             restored_intake: Vec::new(),
@@ -3115,6 +3121,20 @@ impl FleetCore {
         let changed = self.payload_deadlines != deadlines;
         self.payload_deadlines = deadlines;
         changed
+    }
+
+    /// Install the declared payload types and what each robot carries in place.
+    /// Returns whether they changed.
+    pub fn set_payload_facts(&mut self, facts: PayloadFacts) -> bool {
+        let changed = self.payload_facts != facts;
+        self.payload_facts = facts;
+        changed
+    }
+
+    /// The payload facts in force.
+    #[cfg(test)]
+    pub(crate) const fn payload_facts(&self) -> &PayloadFacts {
+        &self.payload_facts
     }
 
     /// Register a charge station the energy policy can reserve.
@@ -4425,20 +4445,14 @@ impl FleetCore {
             }
         }
         // The docks it drives into count the same way: a robot whose model cannot
-        // drive one of them cannot run it. Only a pick or a drop goes into a dock;
-        // other work at a dock's port is done at its entry node, and an order
-        // without steps only drives. See ADR-094.
-        let docks: Vec<Dock> = order
-            .steps
-            .iter()
-            .filter(|s| {
-                matches!(
-                    Self::host_step_kind(s.kind),
-                    StepKind::Pick | StepKind::Drop
-                )
-            })
-            .filter_map(|s| world.dock_at(&s.target).map(|(_, dock)| dock))
-            .collect();
+        // drive one of them cannot run it.
+        let docks = Self::order_docks(world, order);
+        // A transport names what it carries: a type the solution does not declare
+        // is refused, and only a robot that carries it can run it. See ADR-086.
+        let payload = Self::transport_payload(order);
+        if payload.is_some_and(|p| self.payload_facts.unknown(p)) {
+            return Err(RejectionReason::UnknownPayloadType);
+        }
         // A named robot runs it alone, so it alone is judged: another robot that
         // could is no reason to give the work to one that cannot.
         let pinned = order.pinned_robot();
@@ -4450,6 +4464,10 @@ impl FleetCore {
             .any(|robot| {
                 needed.iter().all(|cap| robot.capabilities.has(cap))
                     && Self::drives_docks(robot, docks.iter())
+                    && payload.is_none_or(|p| {
+                        self.payload_facts
+                            .carries(robot.serial_number.as_deref(), p)
+                    })
             })
         {
             return Err(RejectionReason::NoCapableRobot);
@@ -10499,6 +10517,7 @@ impl FleetCore {
                             .into_iter()
                             .map(CapabilityId::new),
                     )
+                    .chain(self.mission_payload(mission).map(CapabilityId::new))
                     .collect()
             };
             for task_id in mission.dag().ready_tasks(&completed) {
@@ -10541,6 +10560,33 @@ impl FleetCore {
             }
         }
         pio
+    }
+
+    /// The payload `mission` carries, as the capability a robot needs to be
+    /// given it, when its type is judged. See ADR-086.
+    fn mission_payload(&self, mission: &Mission) -> Option<String> {
+        self.payload_type_of(mission.id())
+            .filter(|p| self.payload_facts.judged(p))
+            .map(|p| payload_fit::capability(&p))
+    }
+
+    /// The judged payloads of the running missions, each as its capability and
+    /// its type.
+    fn wanted_payloads(&self) -> Vec<(String, String)> {
+        let mut wanted: Vec<(String, String)> = Vec::new();
+        for mission in &self.missions {
+            if mission.state() != MissionState::Running {
+                continue;
+            }
+            if let Some(payload) = self
+                .payload_type_of(mission.id())
+                .filter(|p| self.payload_facts.judged(p))
+                && !wanted.iter().any(|(_, p)| *p == payload)
+            {
+                wanted.push((payload_fit::capability(&payload), payload));
+            }
+        }
+        wanted
     }
 
     /// Whether `task` is a pick or a drop: the only work that hands a payload
@@ -10598,6 +10644,33 @@ impl FleetCore {
             }
         }
         docks
+    }
+
+    /// The docks `order`'s picks and drops go into. Only a pick or a drop goes
+    /// into a dock; other work at a dock's port is done at its entry node, and an
+    /// order without steps only drives. See ADR-094.
+    fn order_docks(world: &WorldContext, order: &HostOrder) -> Vec<Dock> {
+        order
+            .steps
+            .iter()
+            .filter(|s| {
+                matches!(
+                    Self::host_step_kind(s.kind),
+                    StepKind::Pick | StepKind::Drop
+                )
+            })
+            .filter_map(|s| world.dock_at(&s.target).map(|(_, dock)| dock))
+            .collect()
+    }
+
+    /// The payload type a transport order names, if it names one.
+    fn transport_payload(order: &HostOrder) -> Option<&str> {
+        match &order.intent {
+            OrderIntent::Transport { payload_type, .. } if !payload_type.is_empty() => {
+                Some(payload_type.as_str())
+            }
+            _ => None,
+        }
     }
 
     /// Whether `robot` can drive every dock in `docks`. A robot that does not
@@ -10846,6 +10919,7 @@ impl FleetCore {
         let mut locked = self.held_robots();
         locked.extend(self.laden.iter().copied());
         let docks = self.wanted_docks();
+        let payloads = self.wanted_payloads();
         inputs
             .iter()
             // Exclude tripped robots, any robot in a fleet-managed charge cycle
@@ -10864,6 +10938,14 @@ impl FleetCore {
                 let mut capabilities = self.usable_capabilities(input);
                 for (cap, dock) in &docks {
                     if Self::drives_docks(input, std::iter::once(dock)) {
+                        capabilities.add(cap.clone());
+                    }
+                }
+                for (cap, payload) in &payloads {
+                    if self
+                        .payload_facts
+                        .carries(input.serial_number.as_deref(), payload)
+                    {
                         capabilities.add(cap.clone());
                     }
                 }
@@ -21940,6 +22022,95 @@ pub(crate) mod tests {
         }
         assert!(!decision.dispatches.is_empty(), "the work went out");
         assert!(decision.dispatches.iter().all(|d| d.robot_id == front));
+    }
+
+    /// Payload facts: `pallet` (500 kg) and `roll` declared, robot `R-ROLL`
+    /// taking rolls only and `R-ANY` any payload.
+    fn payload_facts() -> crate::payload_fit::PayloadFacts {
+        use crate::payload_fit::{Carrier, PayloadFacts};
+        PayloadFacts {
+            declared: Some(BTreeMap::from([
+                ("pallet".to_owned(), Some(500.0)),
+                ("roll".to_owned(), Some(800.0)),
+            ])),
+            carriers: HashMap::from([
+                (
+                    "R-ROLL".to_owned(),
+                    Carrier {
+                        accepts: Some(BTreeSet::from(["roll".to_owned()])),
+                        max_payload_kg: Some(1500.0),
+                    },
+                ),
+                ("R-ANY".to_owned(), Carrier::default()),
+            ]),
+        }
+    }
+
+    /// A robot at `x` known by `serial`.
+    fn named(serial: &str, x: f64) -> RobotInput {
+        RobotInput {
+            serial_number: Some(serial.to_owned()),
+            ..input(Uuid::new_v4(), x, 0.0, true)
+        }
+    }
+
+    /// A transport naming a type the solution does not declare is refused; with
+    /// no declaration sent, payload types are not judged and it is taken.
+    #[test]
+    fn a_transport_of_an_undeclared_payload_type_is_refused() {
+        let mut core = core_with_world();
+        core.set_payload_facts(payload_facts());
+        let host = with_upstream(&mut core, "MES-DRUM");
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-DRUM2",
+            "M",
+            "B",
+            "drum",
+        ));
+        core.begin_tick(&[named("R-ANY", 0.0)]);
+        assert_eq!(
+            refusal(&host, "MES-DRUM2"),
+            HostRejectionReason::UnknownPayloadType
+        );
+
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-UNJUDGED");
+        core.begin_tick(&[named("R-ROLL", 0.0)]);
+        assert!(
+            host.status_of("MES-UNJUDGED")
+                .is_some_and(|r| r.state != HostOrderState::Rejected)
+        );
+    }
+
+    /// A transport is taken only when a robot carries its payload, and its work
+    /// goes to that robot, passing over a nearer one whose slot does not take it.
+    #[test]
+    fn a_transport_goes_only_to_a_robot_that_carries_its_payload() {
+        let mut core = core_with_world();
+        core.set_payload_facts(payload_facts());
+        let host = with_upstream(&mut core, "MES-PALLET");
+        core.begin_tick(&[named("R-ROLL", 0.0)]);
+        assert_eq!(
+            refusal(&host, "MES-PALLET"),
+            HostRejectionReason::NoCapableRobot
+        );
+
+        let mut core = core_with_world();
+        core.set_payload_facts(payload_facts());
+        let _host = with_upstream(&mut core, "MES-PALLET");
+        let (near, far) = (named("R-ROLL", 0.0), named("R-ANY", 19.0));
+        let carrier = far.robot_id;
+        let robots = [near, far];
+        let mut decision = core.begin_tick(&robots);
+        for _ in 0..3 {
+            if !decision.dispatches.is_empty() {
+                break;
+            }
+            core.finish_tick();
+            decision = core.begin_tick(&robots);
+        }
+        assert!(!decision.dispatches.is_empty(), "the work went out");
+        assert!(decision.dispatches.iter().all(|d| d.robot_id == carrier));
     }
 
     /// A move straight into a dock, by its port or its contact node, as the

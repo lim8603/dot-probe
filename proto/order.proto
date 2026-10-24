@@ -93,6 +93,9 @@ enum RejectionReason {
   // only through a pick or drop at its port, with the handshake; to stand by a dock,
   // move to its entry node.
   REJECTION_MOVE_INTO_DOCK = 15;
+  // The order's `payload_type` is not one the solution declares. The upstream's fix
+  // is the payload type or the solution's declaration, not a resend.
+  REJECTION_UNKNOWN_PAYLOAD_TYPE = 16;
 }
 
 // What the order wants.

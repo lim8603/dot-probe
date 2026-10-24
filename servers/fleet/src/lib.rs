@@ -61,6 +61,7 @@ pub mod overrides;
 #[cfg(feature = "serve")]
 pub mod pair;
 pub mod payload_deadlines;
+pub mod payload_fit;
 pub mod payload_hold;
 pub mod persist;
 pub mod readiness;
