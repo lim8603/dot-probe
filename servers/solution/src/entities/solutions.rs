@@ -2137,9 +2137,10 @@ type EnvelopeRow = (
     Option<i32>,
 );
 
-/// `(name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm)`
+/// `(id, name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm)`
 /// of one payload type.
 type PayloadRow = (
+    Uuid,
     String,
     Option<String>,
     Option<i32>,
@@ -2172,7 +2173,7 @@ async fn declared_payloads(
         return Ok((Vec::new(), 0));
     }
     let rows: Vec<PayloadRow> = sqlx::query_as(
-        "SELECT name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm
+        "SELECT id, name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm
            FROM payloads WHERE id = ANY($1) ORDER BY name",
     )
     .bind(&ids)
@@ -2182,32 +2183,27 @@ async fn declared_payloads(
     let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
     Ok((
         rows.into_iter()
-            .map(|(name, handling, length, width, weight_kg, height, cog)| {
-                super::gate_checks::DeclaredPayload {
-                    name,
-                    handling,
-                    length_m: metres(length),
-                    width_m: metres(width),
-                    weight_kg,
-                    height_m: metres(height),
-                    cog_height_m: metres(cog),
-                }
-            })
+            .map(
+                |(id, name, handling, length, width, weight_kg, height, cog)| {
+                    super::gate_checks::DeclaredPayload {
+                        id,
+                        name,
+                        handling,
+                        length_m: metres(length),
+                        width_m: metres(width),
+                        weight_kg,
+                        height_m: metres(height),
+                        cog_height_m: metres(cog),
+                    }
+                },
+            )
             .collect(),
         missing,
     ))
 }
 
-/// The roster's models as envelopes in metres plus their handling facts —
-/// one per distinct model.
-async fn assigned_envelopes(
-    state: &AppState,
-    assignments: &Value,
-) -> ApiResult<(
-    Vec<super::gate_geometry::RobotEnvelope>,
-    Vec<super::gate_checks::AssignedModel>,
-)> {
-    // Units per model — a model may appear on several roster rows.
+/// Units per model in a roster: a model may appear on several rows.
+fn units_per_model(assignments: &Value) -> HashMap<Uuid, usize> {
     let mut units: HashMap<Uuid, usize> = HashMap::new();
     for row in assignments.as_array().into_iter().flatten() {
         let Some(id) = row
@@ -2223,6 +2219,19 @@ async fn assigned_envelopes(
             .map_or(0, Vec::len);
         *units.entry(id).or_default() += n;
     }
+    units
+}
+
+/// The roster's models as envelopes in metres plus their handling facts —
+/// one per distinct model.
+async fn assigned_envelopes(
+    state: &AppState,
+    assignments: &Value,
+) -> ApiResult<(
+    Vec<super::gate_geometry::RobotEnvelope>,
+    Vec<super::gate_checks::AssignedModel>,
+)> {
+    let units = units_per_model(assignments);
     let ids: Vec<Uuid> = units.keys().copied().collect();
     if ids.is_empty() {
         return Ok((Vec::new(), Vec::new()));
@@ -2293,6 +2302,7 @@ async fn assigned_envelopes(
             kind: kind.clone(),
             slot_rows: slots.rows,
             slot_cols: slots.cols,
+            accepts: slots.accepted_payloads(),
         });
         models.push(super::gate_checks::AssignedModel {
             name,

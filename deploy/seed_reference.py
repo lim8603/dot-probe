@@ -153,9 +153,15 @@ def units(api: Api, seed: dict) -> dict:
 
 
 def payloads(api: Api, seed: dict) -> dict:
-    """Every payload's id by name, made when missing."""
-    made = {p["name"]: api.ensure("/payloads", "name", p["name"], p["body"])["id"]
-            for p in seed["payloads"]}
+    """Every payload's id by name, made when missing and brought to the seed's
+    values when they have changed: the gate loads robots by them."""
+    made = {}
+    for p in seed["payloads"]:
+        row = api.ensure("/payloads", "name", p["name"], p["body"])
+        if any(row.get(k) != v for k, v in p["body"].items()):
+            print(f"  updating payload {p['name']}")
+            row = api.call("PUT", f"/payloads/{row['id']}", p["body"])
+        made[p["name"]] = row["id"]
     print(f"  {len(made)} payloads")
     return made
 

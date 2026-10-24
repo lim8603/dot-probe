@@ -146,8 +146,8 @@ id = "electrode_roll"
 name = "전극 롤"
 robots = ["roll_lift"]
 weight = { value = 800, unit = "kg", basis = { assumption = "A-144" } }
-length = { value = 1.6, unit = "m", basis = { assumption = "A-144" } }
-width = { value = 1.0, unit = "m", basis = { assumption = "A-144" } }
+length = { value = 1.0, unit = "m", basis = { assumption = "A-144" } }
+width = { value = 1.6, unit = "m", basis = { assumption = "A-144" } }
 height = { value = 1.0, unit = "m", basis = { assumption = "A-144" } }
 
 [[payload]]

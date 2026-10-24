@@ -9,9 +9,10 @@
 //! invents a number: a missing dimension, an unknown corridor width or an
 //! undeclared drive records `skipped` with the reason.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::Value;
+use uuid::Uuid;
 
 use super::gate_catalog::{self as cat, CheckResult};
 use super::gate_checks::{DeclaredPayload, FORK_STACKED, FORKLIFT, Layout, Link};
@@ -33,6 +34,8 @@ pub(crate) struct RobotEnvelope {
     /// `payload_slots` grid: cells across (`cols`) and along (`rows`) the body.
     pub slot_rows: u32,
     pub slot_cols: u32,
+    /// Payload ids its slots take; `None` = any declared payload.
+    pub accepts: Option<BTreeSet<Uuid>>,
 }
 
 /// The envelopes once loaded with the declared payload that gives each model
@@ -44,7 +47,7 @@ pub(crate) struct RobotEnvelope {
 /// `width` across the body and its `length` along it (the footprint is a bound,
 /// not a placement). A payload without dimensions cannot widen anything and leaves
 /// the robot-only envelope in place; a model that carries nothing declared keeps
-/// its own.
+/// its own, and a payload its slots do not take does not load it (ADR-086).
 pub(crate) fn loaded(
     robots: Vec<RobotEnvelope>,
     payloads: &[DeclaredPayload],
@@ -57,6 +60,9 @@ pub(crate) fn loaded(
             };
             let mut widest: Option<(f64, f64, &str)> = None;
             for p in payloads {
+                if r.accepts.as_ref().is_some_and(|ids| !ids.contains(&p.id)) {
+                    continue;
+                }
                 let (Some(pw), Some(pl)) = (p.width_m, p.length_m) else {
                     continue;
                 };
@@ -767,11 +773,13 @@ mod tests {
             kind: "amr".to_owned(),
             slot_rows: 1,
             slot_cols: 1,
+            accepts: None,
         }
     }
 
     fn payload(name: &str, handling: &str, length: f64, width: f64) -> DeclaredPayload {
         DeclaredPayload {
+            id: Uuid::new_v4(),
             name: name.to_owned(),
             handling: Some(handling.to_owned()),
             length_m: Some(length),
@@ -1068,6 +1076,7 @@ mod tests {
             kind: "amr".to_owned(),
             slot_rows: 0,
             slot_cols: 0,
+            accepts: None,
         }];
         let checks_none = run(&overlay, &robots_without, None);
         for key in [
@@ -1251,6 +1260,20 @@ mod tests {
         let amr = robot("amr", 0.5, 0.5, Some("differential"), None);
         let out = loaded(vec![amr], &pallet);
         assert_eq!(out[0].name, "amr");
+        assert!((out[0].width_m.unwrap_or(0.0) - 0.5).abs() < 1e-9);
+    }
+
+    /// A model is loaded only with what its slots take: a larger payload
+    /// another model carries does not widen it.
+    #[test]
+    fn a_robot_is_loaded_only_with_what_its_slots_take() {
+        let small = payload("tray", "standard_single", 0.6, 0.4);
+        let large = payload("module", "standard_single", 2.0, 1.2);
+        let mut amr = robot("amr", 0.5, 0.5, Some("differential"), None);
+        amr.accepts = Some(BTreeSet::from([small.id]));
+        let out = loaded(vec![amr], &[small, large]);
+        assert_eq!(out[0].name, "amr · 「tray」 적재");
+        assert!((out[0].depth_m.unwrap_or(0.0) - 0.6).abs() < 1e-9);
         assert!((out[0].width_m.unwrap_or(0.0) - 0.5).abs() < 1e-9);
     }
 

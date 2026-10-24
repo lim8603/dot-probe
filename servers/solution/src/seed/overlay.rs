@@ -13,10 +13,11 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::layout::{Model, PlacedKind, Site};
+use super::layout::{Model, PlacedKind, Site, number};
 use super::net::{EdgeKind, NodeRole, Pt, xy};
+use super::site::PayloadSpec;
 use crate::entities::gate_catalog::{self as cat, CheckResult, CheckStatus};
-use crate::entities::gate_checks::{self, AssignedModel};
+use crate::entities::gate_checks::{self, AssignedModel, DeclaredPayload};
 use crate::entities::gate_geometry::{self, RobotEnvelope};
 use crate::entities::overlays;
 
@@ -206,14 +207,16 @@ impl Verdict {
 }
 
 /// Runs the save's structural validation and the gate's layout checks on
-/// `doc`, for the robots `site` was laid out for, against the background's
-/// `walls` (unknown when `None`, and the wall check is skipped).
+/// `doc`, for the robots `site` was laid out for, each loaded with the
+/// `payloads` its slots take as the server's gate loads them, against the
+/// background's `walls` (unknown when `None`, and the wall check is skipped).
 #[must_use]
 pub fn judge(
     site: &Site,
     doc: &Value,
     charger_ratio: f64,
     walls: Option<&[[[f64; 2]; 2]]>,
+    payloads: &[PayloadSpec],
 ) -> Verdict {
     let saved = overlays::validate(doc).map_err(|e| e.to_string());
     let route = overlays::route_graph_defect(doc);
@@ -242,7 +245,36 @@ pub fn judge(
         swap_stations: &[],
         labels_name_ports: true,
     });
-    let envelopes: Vec<RobotEnvelope> = site.models.iter().map(envelope).collect();
+    let declared: Vec<DeclaredPayload> = payloads
+        .iter()
+        .zip(1u128..)
+        .map(|(p, n)| DeclaredPayload {
+            id: Uuid::from_u128(n),
+            name: p.id.clone(),
+            handling: Some("standard_single".to_owned()),
+            length_m: number(&p.length),
+            width_m: number(&p.width),
+            weight_kg: number(&p.weight),
+            height_m: number(&p.height),
+            cog_height_m: None,
+        })
+        .collect();
+    let envelopes: Vec<RobotEnvelope> = site
+        .models
+        .iter()
+        .map(|m| RobotEnvelope {
+            accepts: (!payloads.is_empty()).then(|| {
+                payloads
+                    .iter()
+                    .zip(&declared)
+                    .filter(|(p, _)| p.robots.contains(&m.robot))
+                    .map(|(_, d)| d.id)
+                    .collect()
+            }),
+            ..envelope(m)
+        })
+        .collect();
+    let envelopes = gate_geometry::loaded(envelopes, &declared);
     checks.extend(gate_geometry::evaluate(&gate_geometry::Inputs {
         overlay,
         robots: &envelopes,
@@ -289,5 +321,6 @@ fn envelope(m: &Model) -> RobotEnvelope {
         kind: "amr".to_owned(),
         slot_rows: 1,
         slot_cols: 1,
+        accepts: None,
     }
 }

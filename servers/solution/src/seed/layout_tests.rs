@@ -97,7 +97,7 @@ fn the_battery_spec_lays_out_a_site_the_gate_passes() {
         )
         .unwrap();
     }
-    let verdict = judge(&site, &doc, 0.3, Some(&background.walls));
+    let verdict = judge(&site, &doc, 0.3, Some(&background.walls), &spec.payloads);
     assert!(
         verdict.defects().is_empty(),
         "{}",
