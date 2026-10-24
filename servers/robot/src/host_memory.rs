@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(host.status(then + STALE_AFTER), status(D, false));
         assert_eq!(host.status(late), status(D, true));
         assert_eq!(
-            host.status(late + Duration::from_secs(3600)),
+            host.status(late + Duration::from_hours(1)),
             status(D, true),
             "however long the agent stays quiet"
         );
