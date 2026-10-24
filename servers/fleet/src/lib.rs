@@ -100,7 +100,7 @@ pub mod ws_auth;
 pub use error::FleetDomainError;
 pub use fleet_core::{
     DEFAULT_MAX_LIVE_ORDERS, DEFAULT_TICK_DT_MS, DispatchIntent, FleetCore, RobotInput,
-    TickDecision, TickReport,
+    TickDecision, TickReport, default_max_live_orders,
 };
 pub use health::{HealthGrade, RobotHealthSnapshot};
 pub use host_queue::QueuedHost;

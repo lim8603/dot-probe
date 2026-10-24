@@ -1510,7 +1510,7 @@ const REFUSAL_RETRY_FIRST_MS: u64 = 1_000;
 const REFUSAL_RETRY_MAX_MS: u64 = 30_000;
 
 /// How many live (non-terminal) orders the fleet holds before refusing more
-/// (ADR-034 `QueueOverflow`), when the runner does not set its own limit.
+/// (ADR-034 `QueueOverflow`) at least, when the site sets no limit of its own.
 ///
 /// A guard, not a capacity plan: too low and it refuses ordinary load, too high
 /// and it is not a guard at all. The point of the limit is that the upstream
@@ -1518,6 +1518,18 @@ const REFUSAL_RETRY_MAX_MS: u64 = 30_000;
 /// a per-core setting (`FLEET_MAX_LIVE_ORDERS`) because a fixed value that suits a
 /// small fleet is a guard smaller than a large fleet it guards. See ADR-043.
 pub const DEFAULT_MAX_LIVE_ORDERS: usize = 200;
+
+/// The live-order guard for `robots` when the site sets none: twice the fleet, and
+/// never below [`DEFAULT_MAX_LIVE_ORDERS`]. See ADR-043.
+#[must_use]
+pub const fn default_max_live_orders(robots: usize) -> usize {
+    let scaled = robots.saturating_mul(2);
+    if scaled > DEFAULT_MAX_LIVE_ORDERS {
+        scaled
+    } else {
+        DEFAULT_MAX_LIVE_ORDERS
+    }
+}
 
 /// Summary of one tick's effects (observability / tests).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -2446,6 +2458,12 @@ impl FleetCore {
     /// Zero is rejected at the serve edge, not here.
     pub fn set_max_live_orders(&mut self, limit: usize) {
         self.max_live_orders = limit;
+    }
+
+    /// The live-order intake guard in force.
+    #[must_use]
+    pub fn max_live_orders(&self) -> usize {
+        self.max_live_orders
     }
 
     /// Wire the upstream system this fleet takes orders from. See ADR-006.

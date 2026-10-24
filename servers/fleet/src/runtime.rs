@@ -605,6 +605,9 @@ pub struct HeldAct<T> {
 pub struct FleetRuntime {
     core: FleetCore,
     handles: Vec<RobotActorHandle>,
+    /// The live-order guard the site set; `None` sizes it to the robots
+    /// registered ([`crate::fleet_core::default_max_live_orders`]).
+    max_live_orders: Option<usize>,
     events_tx: mpsc::Sender<(Uuid, RobotTaskEvent)>,
     events_rx: mpsc::Receiver<(Uuid, RobotTaskEvent)>,
     undelivered_tx: mpsc::UnboundedSender<(Uuid, Interrupt)>,
@@ -984,6 +987,7 @@ impl FleetRuntime {
         Self {
             core: FleetCore::new(scheduler, planner, traffic),
             handles: Vec::new(),
+            max_live_orders: None,
             events_tx,
             events_rx,
             undelivered_tx,
@@ -2170,8 +2174,10 @@ impl FleetRuntime {
         self.core.set_claim_window_ms(window_ms);
     }
 
-    /// Size the live-order intake guard (`FLEET_MAX_LIVE_ORDERS`).
+    /// Size the live-order intake guard (`FLEET_MAX_LIVE_ORDERS`). Without it
+    /// the guard follows the robots registered.
     pub fn set_max_live_orders(&mut self, limit: usize) {
+        self.max_live_orders = Some(limit);
         self.core.set_max_live_orders(limit);
     }
 
@@ -2244,6 +2250,12 @@ impl FleetRuntime {
             join,
             comms: Arc::clone(&self.comms),
         });
+        if self.max_live_orders.is_none() {
+            self.core
+                .set_max_live_orders(crate::fleet_core::default_max_live_orders(
+                    self.handles.len(),
+                ));
+        }
         robot_id
     }
 
@@ -4755,6 +4767,37 @@ mod tests {
 
         let fresh = handle(Instant::now());
         assert!(!fresh.latest_report().snapshot.silent);
+    }
+
+    /// Without a limit of its own the order guard follows the fleet: twice the
+    /// robots, never below the default. A limit the site set stays.
+    #[tokio::test]
+    async fn the_order_guard_follows_the_robots_unless_the_site_sets_one() {
+        assert_eq!(
+            crate::fleet_core::default_max_live_orders(0),
+            crate::fleet_core::DEFAULT_MAX_LIVE_ORDERS
+        );
+        assert_eq!(
+            crate::fleet_core::default_max_live_orders(100),
+            crate::fleet_core::DEFAULT_MAX_LIVE_ORDERS
+        );
+        assert_eq!(crate::fleet_core::default_max_live_orders(300), 600);
+
+        let register = |runtime: &mut FleetRuntime, n: usize| {
+            for _ in 0..n {
+                runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
+                    StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 7),
+                ))));
+            }
+        };
+        let mut sized = runtime();
+        register(&mut sized, 101);
+        assert_eq!(sized.core.max_live_orders(), 202);
+
+        let mut set = runtime();
+        set.set_max_live_orders(50);
+        register(&mut set, 101);
+        assert_eq!(set.core.max_live_orders(), 50);
     }
 
     /// Settling a held mission clears the robot's circuit breaker, as resuming

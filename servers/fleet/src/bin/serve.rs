@@ -2150,6 +2150,14 @@ fn wire_shutdown(
 fn wire_max_live_orders(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if std::env::var_os("FLEET_MAX_LIVE_ORDERS").is_none() {
+        println!(
+            "order intake: up to twice the robots, at least {} live orders \
+             (FLEET_MAX_LIVE_ORDERS unset)",
+            probe_fleet_server::DEFAULT_MAX_LIVE_ORDERS
+        );
+        return Ok(());
+    }
     let max_live_orders = env_positive_u64(
         "FLEET_MAX_LIVE_ORDERS",
         probe_fleet_server::DEFAULT_MAX_LIVE_ORDERS as u64,
