@@ -1,0 +1,66 @@
+# Seed archetype `small_lift` (data/site_knowledge/robots.toml): a 1 m class AMR
+# that drives under a cart, rack or small pallet and lifts it. Body 0.83 m wide by
+# 1.152 m long, the largest of its class as the seed generator lays aisles for. The
+# fleet's robot model carries the body; this file says how the simulated robot
+# drives and transfers.
+#
+# Assumed, to be measured on a real one: the drive wheels' track, and the lift's
+# stroke around the 0.7 m ports the reference site uses (A-130) and its speed. It
+# does not reach the 1.0 m roll latches (A-131): those are the roll lift's.
+
+[robot]
+name = "seed-small-lift"
+control_interval_ms = 20
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+# The pose is simulated and always found; the roster sets where each robot starts.
+[simulation]
+level = "localization"
+
+[algorithms.localization]
+type = "reflector"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+# Assumed: drive wheels 0.6 m apart under a 0.83 m body.
+[drive]
+kinematics = "Differential"
+wheelbase_m = 0.6
+
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.85
+drain_per_cycle = 0.00001
+idle_drain_per_cycle = 0.000001
+full_draw_mps = 1.5
+
+# The top plate's lift, with a load sensor: the fleet reads whether a load is on.
+[attachment]
+id = "plate-lift"
+type = "virtual_lift"
+rate_m_s = 0.05
+up_limit_m = 0.8
+load_sensor = true
+
+# Assumed: the plate stands 0.6 m high down and 0.8 m up, around the 0.7 m ports.
+[fork]
+lowered_mm = 600
+raised_mm = 800
+under_mm = 30
+over_mm = 50
+tolerance_mm = 4
+wait_s = 10
+
+[docking]
+tolerance_m = 0.005
+tolerance_rad = 0.01

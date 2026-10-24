@@ -233,20 +233,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("shutting down {} robots", robots.len());
     let stopping = Instant::now();
-    for mut robot in robots {
-        let counter_writer = robot.counter_writer.take();
-        robot.process.shutdown().await?;
-        // The counters' last commit, once nothing counts any more.
-        if let Some(writer) = counter_writer {
-            writer.join().await;
-        }
-    }
+    let stopped = shut_down(robots).await;
     if let Some((path, threads, task)) = tick_report {
         task.abort();
         write_report(&path, &threads);
     }
     tracing::info!("stopped in {} ms", stopping.elapsed().as_millis());
-    Ok(())
+    stopped
 }
 
 /// The robots a roster lists, each model read once and set where the robot starts.
@@ -311,6 +304,35 @@ fn simulated_model(toml: &str, name: &str) -> Result<ModelConfig, String> {
     }
     config.realtime.mode = RealtimeMode::Off;
     Ok(config)
+}
+
+/// Shuts every robot down at once, each making its counters' last commit once
+/// nothing counts any more. One after another, each robot's own shutdown would add
+/// up to a minute for a few hundred.
+///
+/// # Errors
+/// The first robot whose process did not shut down cleanly; the others still do.
+async fn shut_down(robots: Vec<AssembledRobot>) -> Result<(), Box<dyn std::error::Error>> {
+    let mut stopping = tokio::task::JoinSet::new();
+    for mut robot in robots {
+        stopping.spawn(async move {
+            let counter_writer = robot.counter_writer.take();
+            let stopped = robot.process.shutdown().await.map_err(|e| e.to_string());
+            if let Some(writer) = counter_writer {
+                writer.join().await;
+            }
+            stopped
+        });
+    }
+    let mut first_error = None;
+    while let Some(done) = stopping.join_next().await {
+        let outcome = done.map_err(|e| e.to_string()).and_then(|stopped| stopped);
+        if let Err(e) = outcome {
+            tracing::error!("a robot did not shut down cleanly: {e}");
+            first_error.get_or_insert(e);
+        }
+    }
+    first_error.map_or(Ok(()), |e| Err(e.into()))
 }
 
 /// Assembles and starts every robot `planned`, each linked through a relay where it

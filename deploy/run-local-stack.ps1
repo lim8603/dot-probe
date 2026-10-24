@@ -85,6 +85,15 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotModels dev-amr-charge.toml,dev-amr-charge-hang.toml
 #
+# An outside roster: -Roster names a roster in robot-sim's own shape, one [[robots]]
+# table a robot with its id, model and start (the seed generator writes one for its
+# site, TASK-220), and the stack runs those robots instead of the two. It adds the
+# fleet's broker, a data folder and each robot's certificate, issuing one under the
+# existing CA where it is missing. A relative model is read from the roster's
+# folder, else from deploy/robot-sim.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -Roster <roster.toml>
+#
 # NOTE on ports (ADR-057): every listener this stack binds now
 # sits below every OS's dynamic/ephemeral range — Linux 32768-60999, Windows/macOS
 # 49152-65535 — Fleet gRPC 21061, order-sim 21071/21081/21091, Solution agent 27420
@@ -105,6 +114,7 @@ param(
     [string]$RobotEquipment = "", # (with -Conduit) the simulated equipment at every port: normal | stall:N | error:N | silent | misplaced; comma-separated, one per robot in roster order
     [switch]$Fork,        # (with -Conduit) the first robot is the fork model (deploy/robot-sim/dev-fork.toml)
     [string]$RobotModels = "", # (with -Conduit) a deploy/robot-sim model per robot in roster order, comma-separated
+    [string]$Roster = "",  # (with -Conduit) an outside roster ([[robots]] id, model, start) run instead of the two dev robots
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
@@ -121,6 +131,8 @@ if (($NoPatrol -or $RobotEquipment) -and -not $Conduit) {
 }
 if ($ResetLedger -and ($RestartFleet -or $Stop)) { Write-Host "-ResetLedger applies to a full start only" -ForegroundColor Red; exit 1 }
 if ($Fork -and $RobotModels) { Write-Host "-Fork and -RobotModels both pick the first robot's model: give one" -ForegroundColor Red; exit 1 }
+if ($Roster -and -not $Conduit) { Write-Host "-Roster runs the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
+if ($Roster -and ($Fork -or $RobotModels)) { Write-Host "-Roster names each robot's model: drop -Fork and -RobotModels" -ForegroundColor Red; exit 1 }
 # A comma list reaches -File as one string.
 $robotModelFiles = @($RobotModels -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($file in $robotModelFiles) {
@@ -137,8 +149,34 @@ $simRobots = @(
     @{ Id = "11111111-1111-1111-1111-111111111111"; X = 14; Y = 30 },  # N-WH-N
     @{ Id = "22222222-2222-2222-2222-222222222222"; X = 14; Y = 10 }   # N-WH-S
 )
-foreach ($r in $simRobots) { $r.Cert = "robot-" + $r.Id.Replace("-", "") }
 $repo = Split-Path -Parent $PSScriptRoot
+foreach ($r in $simRobots) { $r.Model = Join-Path $repo "deploy\robot-sim\dev-amr.toml"; $r.Start = "start = { x = $($r.X).0, y = $($r.Y).0 }" }
+# An outside roster's robots, read line by line from the shape robot-sim takes: each
+# [[robots]] table's id, model and start, the start kept as written.
+if ($Roster) {
+    if (-not (Test-Path $Roster)) { Write-Host "-Roster: no file $Roster" -ForegroundColor Red; exit 1 }
+    $rosterPath = (Resolve-Path $Roster).Path
+    $rosterDir = Split-Path -Parent $rosterPath
+    $simRobots = @()
+    $current = $null
+    foreach ($line in [IO.File]::ReadAllLines($rosterPath)) {
+        if ($line -match '^\s*\[\[robots\]\]') { $current = @{}; $simRobots += $current; continue }
+        if ($line -match '^\s*\[') { $current = $null; continue }
+        if ($null -eq $current) { continue }
+        if ($line -match '^\s*id\s*=\s*[''"]([0-9a-fA-F-]{36})[''"]') { $current.Id = $Matches[1].ToLower() }
+        elseif ($line -match '^\s*model\s*=\s*[''"](.+)[''"]\s*$') { $current.ModelName = $Matches[1] }
+        elseif ($line -match '^\s*start\s*=') { $current.Start = $line.Trim() }
+    }
+    if ($simRobots.Count -eq 0) { Write-Host "-Roster: $Roster lists no [[robots]]" -ForegroundColor Red; exit 1 }
+    foreach ($r in $simRobots) {
+        if (-not $r.Id) { Write-Host "-Roster: a [[robots]] table without a UUID id" -ForegroundColor Red; exit 1 }
+        $name = if ($r.ModelName) { $r.ModelName } else { "dev-amr.toml" }
+        $candidates = if ([IO.Path]::IsPathRooted($name)) { @($name) } else { @((Join-Path $rosterDir $name), (Join-Path $repo "deploy\robot-sim\$name")) }
+        $r.Model = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $r.Model) { Write-Host "-Roster: robot $($r.Id) names model $name, found in neither $rosterDir nor deploy/robot-sim" -ForegroundColor Red; exit 1 }
+    }
+}
+foreach ($r in $simRobots) { $r.Cert = "robot-" + $r.Id.Replace("-", "") }
 # The Fleet's order ledger (ADR-077): the dev database on the compose
 # probe-timescale service. -ResetLedger acts on this database and no other.
 $ledgerContainer = "probe-timescale"
@@ -256,13 +294,24 @@ if (-not $Plaintext) {
             Die "missing deploy/certs/$f — issue certs: cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --host localhost --host 127.0.0.1 (certs from before roles: add --reissue)"
         }
     }
+    # The broker takes a robot only with its own certificate: one missing is issued
+    # here under the existing CA, all of them in one run.
     if ($Conduit) {
-        foreach ($r in $simRobots) {
-            foreach ($f in @("$($r.Cert).crt","$($r.Cert).key")) {
-                if (-not (Test-Path (Join-Path $certs $f))) {
-                    Die "missing deploy/certs/$f — the broker takes a robot only with its own cert. Issue it under the existing CA: cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot $($r.Id)"
-                }
+        $missing = @($simRobots | Where-Object {
+            -not ((Test-Path (Join-Path $certs "$($_.Cert).crt")) -and (Test-Path (Join-Path $certs "$($_.Cert).key")))
+        })
+        if ($missing.Count -gt 0) {
+            if (-not (Test-Path (Join-Path $certs "ca.key"))) {
+                Die "missing robot certificates and no deploy/certs/ca.key to issue them under: cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot <id>"
             }
+            Info "issuing $($missing.Count) robot certificates under the existing CA..."
+            $issue = @("run", "-q", "-p", "probe-tls", "--bin", "probe-cert-issue", "--", "--out", $certs)
+            foreach ($r in $missing) { $issue += @("--robot", $r.Id) }
+            Push-Location $repo
+            & cargo @issue | Out-Null
+            $issued = $LASTEXITCODE
+            Pop-Location
+            if ($issued -ne 0) { Die "probe-cert-issue failed issuing the robot certificates" }
         }
     }
 }
@@ -459,12 +508,11 @@ if ($Conduit) {
     # The equipment's behaviour is the PIO module's `scenario` in each model: one
     # -RobotEquipment value for every robot, or one per robot in roster order.
     $scenarios = @($RobotEquipment -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    function SimModel([string]$file, [int]$robot) {
-        $model = Join-Path $repo "deploy\robot-sim\$file"
+    function SimModel([string]$model, [int]$robot) {
         $scenario = if ($scenarios.Count -eq 1) { $scenarios[0] } elseif ($robot -lt $scenarios.Count) { $scenarios[$robot] } else { "" }
         if (-not $scenario) { return $model }
         $text = [IO.File]::ReadAllText($model, $utf8) -replace 'scenario = "normal"', "scenario = `"$scenario`""
-        $model = Join-Path $runtime "robot-sim-$($robot + 1)-$file"
+        $model = Join-Path $runtime "robot-sim-$($robot + 1)-$(Split-Path -Leaf $model)"
         [IO.File]::WriteAllText($model, $text, $utf8)
         return $model
     }
@@ -485,9 +533,10 @@ if ($Conduit) {
     }
     for ($i = 0; $i -lt $simRobots.Count; $i++) {
         $r = $simRobots[$i]
-        $model = SimModel $(if ($i -lt $files.Count) { $files[$i] } else { "dev-amr.toml" }) $i
+        $chosen = if ($i -lt $files.Count) { Join-Path $repo "deploy\robot-sim\$($files[$i])" } else { $r.Model }
+        $model = SimModel $chosen $i
         $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)")
-        if (-not (ModelStarts $model)) { $roster += "start = { x = $($r.X).0, y = $($r.Y).0 }" }
+        if ($r.Start -and -not (ModelStarts $model)) { $roster += $r.Start }
         if (-not $Plaintext) {
             $roster += @("cert = $(TomlString "$certs\$($r.Cert).crt")",
                 "key = $(TomlString "$certs\$($r.Cert).key")")
@@ -542,13 +591,14 @@ if ($dead.Count -gt 0) {
 }
 $ws = if ($Plaintext) { "ws" } else { "wss" }
 Write-Host ""
-Ok "stack up — 3 processes, $(if($Plaintext){'plaintext'}else{'mTLS'}), real DB$(if($Conduit){' · drive simulator, 2 robots over conduit MQTT'})"
+Ok "stack up — 3 processes, $(if($Plaintext){'plaintext'}else{'mTLS'}), real DB$(if($Conduit){" · drive simulator, $($simRobots.Count) robots over conduit MQTT"})"
 Write-Host "  Solution  $scheme`://127.0.0.1:8080"
 Write-Host "  Fleet     $scheme`://127.0.0.1:21061 (gRPC) · $ws`://127.0.0.1:8081/ws"
 if ($Conduit) {
-    foreach ($r in $simRobots) {
-        Write-Host "  robot $($r.Id) at ($($r.X), $($r.Y)) → broker 127.0.0.1:1883 (fleet-embedded)"
+    foreach ($r in $simRobots | Select-Object -First 10) {
+        Write-Host "  robot $($r.Id) $(Split-Path -Leaf $r.Model) $($r.Start) → broker 127.0.0.1:1883 (fleet-embedded)"
     }
+    if ($simRobots.Count -gt 10) { Write-Host "  … and $($simRobots.Count - 10) more (roster: $runtime\robot-sim-roster.toml)" }
     Write-Host ""
     Write-Host "watch the robots take and finish their tasks over MQTT:"
     Write-Host "  Get-Content -Wait $runtime\robot-sim.log   # 'fleet link: task … done'"
