@@ -73,7 +73,11 @@ pub struct Robot {
 /// A unit of equipment and the overlay placement that stands it on the floor.
 #[derive(Debug, Serialize)]
 pub struct Unit {
+    /// Its tag (`EL-CTR-01`); unit names need not be unique, so the loader
+    /// finds a seed's unit by its tag and the seed it records.
     pub name: String,
+    /// What it is, in the pack's words.
+    pub description: String,
     pub placement: String,
     /// The id the overlay holds until the unit is made.
     pub stand_in: String,
@@ -229,7 +233,8 @@ pub fn bundle(
             }),
         });
         equipment.push(Unit {
-            name: format!("{name}-{}", e.id),
+            name: e.id.clone(),
+            description: e.name.clone(),
             placement: e.id.clone(),
             stand_in: stand_in(i).to_string(),
             equipment_type: type_name,
@@ -296,7 +301,12 @@ fn starts(name: &str, site: &Site) -> Vec<Robot> {
     for m in &site.models {
         for k in 0..m.count {
             let own = |id: &str| {
-                m.zones.is_empty() || m.zones.iter().any(|z| id.starts_with(&format!("{z}-")))
+                m.zones.is_empty()
+                    || site
+                        .strips
+                        .iter()
+                        .filter(|s| m.zones.contains(&s.id))
+                        .any(|s| id.starts_with(&format!("{}-", s.code)))
             };
             let pick = (0..sorted.len())
                 .find(|&i| !taken[i] && own(&sorted[i].0))

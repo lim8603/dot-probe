@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
+use super::catalog::is_tag_code;
 use super::knowledge::{KnowledgePack, PackIssue, is_snake_case, issue};
 use super::spec::{Basis, BasisClass, Site, SpecReport, Valued, check_basis, check_valued};
 
@@ -39,6 +40,8 @@ impl Half {
 #[serde(deny_unknown_fields)]
 pub struct ZoneSpec {
     pub id: String,
+    /// Two capitals or digits: the zone's part of a unit's tag (`EL-CTR-01`).
+    pub code: String,
     pub name: String,
     /// The vocabulary's process area it runs; none for a service strip.
     #[serde(default)]
@@ -195,6 +198,7 @@ impl Composition<'_> {
             }
         };
         let mut ids = BTreeSet::new();
+        let mut zone_codes = BTreeSet::new();
         let mut used = BTreeSet::new();
         let mut shares = 0.0;
         for (i, zone) in self.zones.iter().enumerate() {
@@ -204,6 +208,12 @@ impl Composition<'_> {
             }
             if !ids.insert(zone.id.as_str()) {
                 issues.push(issue(&at, format!("zone `{}` is named twice", zone.id)));
+            }
+            if !is_tag_code(&zone.code, 2) {
+                issues.push(issue(&at, "`code` is not two capitals or digits"));
+            }
+            if !zone_codes.insert(zone.code.as_str()) {
+                issues.push(issue(&at, format!("code `{}` is named twice", zone.code)));
             }
             if zone.name.trim().is_empty() {
                 issues.push(issue(&at, "`name` is empty"));

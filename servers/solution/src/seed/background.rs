@@ -158,7 +158,7 @@ pub fn draw(site: &Site, frame: Frame) -> Result<Background, String> {
     for e in &site.equipment {
         rect(&mut drawing, OUTLINE, e.rect);
         if e.kind != PlacedKind::Charger {
-            label(&mut drawing, e.rect, &e.name);
+            label(&mut drawing, e.rect, &e.id);
         }
     }
     for block in &site.blocks {
@@ -168,7 +168,7 @@ pub fn draw(site: &Site, frame: Frame) -> Result<Background, String> {
         label(
             &mut drawing,
             [strip.x0, h - 3.0, strip.x1, h - 1.0],
-            &strip.name,
+            &strip.code,
         );
     }
 

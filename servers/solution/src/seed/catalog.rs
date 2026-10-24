@@ -50,6 +50,8 @@ pub struct RobotArchetype {
 #[serde(deny_unknown_fields)]
 pub struct EquipmentArchetype {
     pub id: String,
+    /// Three capitals or digits: the kind's part of a unit's tag (`EL-CTR-01`).
+    pub code: String,
     pub name: String,
     pub statement: String,
     pub industry: Vec<String>,
@@ -143,8 +145,18 @@ pub(crate) fn check_catalogue(pack: &KnowledgePack, issues: &mut Vec<PackIssue>)
             issues,
         );
     }
+    let mut codes: BTreeMap<&str, &str> = BTreeMap::new();
     for equipment in pack.equipment.values() {
         let at = format!("equipment {}", equipment.id);
+        if !is_tag_code(&equipment.code, 3) {
+            issues.push(issue(&at, "`code` is not three capitals or digits"));
+        }
+        if let Some(other) = codes.insert(&equipment.code, &equipment.id) {
+            issues.push(issue(
+                &at,
+                format!("code `{}` is `{other}`'s too", equipment.code),
+            ));
+        }
         check_head(
             &at,
             &equipment.id,
@@ -220,6 +232,15 @@ pub(crate) fn check_catalogue(pack: &KnowledgePack, issues: &mut Vec<PackIssue>)
             ));
         }
     }
+}
+
+/// Whether `code` is `len` ASCII capitals or digits, starting with a capital.
+pub(crate) fn is_tag_code(code: &str, len: usize) -> bool {
+    code.len() == len
+        && code.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
 fn check_head(at: &str, id: &str, name: &str, statement: &str, issues: &mut Vec<PackIssue>) {

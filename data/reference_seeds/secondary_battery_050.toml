@@ -54,6 +54,7 @@ heading_deviation = { value = 45, unit = "deg", basis = { assumption = "A-140" }
 # --- process zones, west to east in flow order ---------------------------------
 [[zone]]
 id = "service"
+code = "SV"
 name = "정비 · 대기"
 share = { value = 0.1, unit = "ratio", basis = { assumption = "A-121" } }
 composition = { assumption = "A-122" }
@@ -62,6 +63,7 @@ south = [{ fill = "service" }]
 
 [[zone]]
 id = "electrode"
+code = "EL"
 name = "전극"
 process_area = "electrode"
 share = { value = 0.26, unit = "ratio", basis = { assumption = "A-007" } }
@@ -75,6 +77,7 @@ south = [
 
 [[zone]]
 id = "cell_assembly"
+code = "AS"
 name = "조립"
 process_area = "cell_assembly"
 share = { value = 0.23, unit = "ratio", basis = { assumption = "A-008" } }
@@ -84,6 +87,7 @@ south = [{ fill = "rows", rows = [["magazine_buffer_rack"], ["cell_tray_buffer_r
 
 [[zone]]
 id = "formation"
+code = "FM"
 name = "활성화"
 process_area = "formation"
 share = { value = 0.23, unit = "ratio", basis = { assumption = "A-009" } }
@@ -96,6 +100,7 @@ south = [
 
 [[zone]]
 id = "module_pack"
+code = "MP"
 name = "모듈 · 팩"
 process_area = "module_pack"
 share = { value = 0.18, unit = "ratio", basis = { assumption = "A-010" } }

@@ -162,7 +162,7 @@ pub fn sheet_svg(
                     r##"<text x="{:.1}" y="{:.1}" font-size="{type_px}" fill="#263238" text-anchor="middle">{}</text>"##,
                     px(f64::midpoint(e.rect[0], e.rect[2])),
                     py(f64::midpoint(e.rect[1], e.rect[3])) + 3.0,
-                    escape(&e.name)
+                    escape(&e.id)
                 );
             }
         }

@@ -281,6 +281,8 @@ pub struct AreaZone {
 #[derive(Debug, Clone)]
 pub struct Strip {
     pub id: String,
+    /// The zone's part of a unit's tag.
+    pub code: String,
     pub name: String,
     pub x0: f64,
     pub x1: f64,
@@ -536,6 +538,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
         .zip(xs.windows(2))
         .map(|(z, w)| Strip {
             id: z.id.clone(),
+            code: z.code.clone(),
             name: z.name.clone(),
             x0: w[0],
             x1: w[1],
@@ -588,6 +591,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
     let mut pending: Vec<PendingPort> = Vec::new();
     let mut pending_banks: Vec<PendingBank> = Vec::new();
     let mut counter: BTreeMap<String, usize> = BTreeMap::new();
+    // A unit's tag: its zone's code, its kind's code, its number in both.
     let mut next_id = |zone: &str, kind: &str| {
         let k = counter.entry(format!("{zone}-{kind}")).or_default();
         *k += 1;
@@ -633,7 +637,11 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
             )]
             for _ in 0..fits as usize {
                 let yc = y0 + face_w / 2.0;
-                let id = next_id(&b.west, &b.equipment);
+                let zone_code = zones
+                    .iter()
+                    .find(|z| z.id == b.west)
+                    .map_or("", |z| z.code.as_str());
+                let id = next_id(zone_code, &arch.code);
                 equipment.push(Placed {
                     id,
                     archetype: b.equipment.clone(),
@@ -768,7 +776,10 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
                             }
                         };
                         net.lane([far_w, lane_y], [far_e, lane_y], LaneKind::Local, false);
-                        let id = next_id(&zone.id, arch);
+                        let id = next_id(
+                            &zone.code,
+                            catalogue(arch).map_or(arch.as_str(), |e| e.code.as_str()),
+                        );
                         equipment.push(Placed {
                             id,
                             archetype: arch.clone(),
@@ -970,7 +981,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
         };
         for k in 0..*count {
             let zi = works[k % works.len()];
-            let id = next_id(&strips[zi].id, "charger");
+            let id = next_id(&strips[zi].code, "CHG");
             let Some((contact, heading)) =
                 pockets.place(&mut net, &strips, zi, &BranchKind::Charger, &id, &mut notes)
             else {
@@ -988,7 +999,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
                 kind: PlacedKind::Charger,
                 rect: [at[0] - 0.5, at[1] - 0.3, at[0] + 0.5, at[1] + 0.3],
                 ports: vec![PortAt {
-                    id: format!("{id}-c1"),
+                    id: format!("{id}-C1"),
                     node: contact,
                     heading,
                 }],
@@ -1001,7 +1012,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
     let mut wait_n = 0;
     for (zi, count) in wait_counts.iter().enumerate() {
         for _ in 0..*count {
-            let id = next_id(&strips[zi].id, "wait");
+            let id = next_id(&strips[zi].code, "WT");
             if pockets
                 .place(&mut net, &strips, zi, &BranchKind::Wait, &id, &mut notes)
                 .is_some()
@@ -1372,7 +1383,7 @@ fn fill_row(
         } else {
             [x0, row.face - d, x0 + w, row.face]
         };
-        let id = next_id(&zone.id, k);
+        let id = next_id(&zone.code, &arch.code);
         let usage = spec.equipment.get(k.as_str());
         equipment.push(Placed {
             id,
@@ -1485,7 +1496,7 @@ fn place_port(
             continue;
         }
         let k = equipment[pp.equipment].ports.len() + 1;
-        let id = format!("{}-p{k}", equipment[pp.equipment].id);
+        let id = format!("{}-P{k}", equipment[pp.equipment].id);
         net.branch(root, end, BranchKind::Port, id.clone(), None);
         equipment[pp.equipment].ports.push(PortAt {
             id,

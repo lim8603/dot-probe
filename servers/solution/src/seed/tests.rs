@@ -135,6 +135,7 @@ values.payload = { value = 1500, unit = "kg", basis = { fact = ["F-0001"] } }
 const EQUIPMENT: &str = r#"
 [[equipment]]
 id = "vacuum_oven"
+code = "OVN"
 name = "Vacuum oven"
 statement = "A pass-through oven a roll goes in at the front of and out at the back."
 industry = ["secondary_battery"]
@@ -929,4 +930,16 @@ fn a_value_lies_within_the_records_it_cites() {
     // A record in another unit is something the value was worked out from.
     let (_, report) = SiteSpec::parse(SPEC, &pack()).unwrap();
     assert_eq!(report.by_basis[&BasisClass::Fact(Grade::Estimated)], 1);
+}
+
+#[test]
+fn an_equipment_code_is_three_capitals_or_digits() {
+    assert_one(
+        &pack_issues(equipment, "code = \"OVN\"", "code = \"ovn\""),
+        "equipment vacuum_oven: `code` is not three capitals or digits",
+    );
+    assert_one(
+        &pack_issues(equipment, "code = \"OVN\"", "code = \"OV\""),
+        "`code` is not three capitals or digits",
+    );
 }
