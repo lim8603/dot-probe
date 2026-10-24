@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#317)** — S0 · **S1 Done**(Pulse `fc992b47` · merge `ab821cdb`) · **S2 Done**(계약 · 관제 · 로봇 쪽 #322 · Pulse #323 merge `b1951970` · 콘솔 #327 `7fccf764`) · **S3a Done #347**(조향 점검 · merge `837a2a5c`) · 남음 = S3b 엔코더 = B139 보류 · S4 드릴(조향 포함) · S4 드릴 |
+| 상태 | **Done (#348)** — S4 드릴 PASS(TASK-224 S5 와 한 장면) · 남은 S3b = 이월 B139 · 〔#317〕 S0 · **S1 Done**(Pulse `fc992b47` · merge `ab821cdb`) · **S2 Done**(계약 · 관제 · 로봇 쪽 #322 · Pulse #323 merge `b1951970` · 콘솔 #327 `7fccf764`) · **S3a Done #347**(조향 점검 · merge `837a2a5c`) · 남음 = S3b 엔코더 = B139 보류 · S4 드릴(조향 포함) · S4 드릴 |
 | 담당 | Forge + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 · MS-010 |
 | Intent | INT-003 |
@@ -24,7 +24,7 @@
 | S3 | 엔코더 누적 오차 대조(충전기 위 = 위치를 아는 자리) · 스티어 방향 · 오차(언도킹 직선 링크를 저속으로 지나며 명령 대 측정) | Pulse | 구동기 포트(TASK-195 P7 · B96) 뒤 |
 | S3a | ✅ **#347 Done**(Pulse `5b60401d` · merge `837a2a5c`) — **스티어 방향 · 오차 = 충전 뒤 출발 지점에서 서 있는 채로**(ADR-090 D9 ③ 개정 · Master 현장 선례): 조향마다 ±10° 돌고 돌아옴 · 반전 · 오차 · 늦음 판정 · 그 각도에서 리밋 · 원점 센서 감지 대조(`WheelDrive::steer_switches`) · 실패 `STEER_CHECK_FAILED`(Critical) · 미확인 `STEER_CHECK_UNCONFIRMED`(Warning) · 칸 22 `SteerDirection`(콘솔 `0a5d3003`) · 시험 = 고장 흉내 가상 구동기 × SingleSteer · **DoubleSteer**(Master 「DoubleSteer 를 기준으로 하자」 · 2D2S) · 곁가지 = 로봇 자신의 점검 동안 PIO 단계 시계 멈춤 · 실물 확인 = B96 뒤 | Pulse | — |
 | S3b | **엔코더 누적 오차**(#346 분할) — 보류 = 이월 **B139**: 위치 추정이 stub 이라 자세 = 바퀴 오도메트리 하나 → 도크도 오도메트리로 들어가 대조가 구조상 0. 필요 = 엔코더와 독립된 위치 기준 + 실 엔코더 | Pulse | B139 트리거 |
-| S4 | 드릴 — 개발 스택에서 충전 → 점검(컨택터 · **조향**) → 대기 노드 / 점검 실패 알람 | 메인 + Pulse | 개발 스택 드릴 |
+| S4 | 드릴 — 개발 스택에서 충전 → 점검(컨택터 · **조향**) → 대기 노드 / 점검 실패 알람 | 메인 + Pulse | ✅ 충전 드릴 #348(`charge_end_drill.py` · 시드 `-ChargeDrill` · 스택 `-RobotModels`) — 1회차 `wait_node`: A 충전 → 점검 둘 → 대기 노드 W1 PASS(관제 고침 `daa86f58` 뒤 · ADR-095 구현 기록) · C 컨택터 걸림 PASS / 2회차 `stay`: B 머묾 → 방전 → 도킹 없이 제자리 재충전 → 점검 재통과 PASS · D 조향 반전(충전기 위에서 시작 · Pulse `4fed512a`) PASS |
 
 ## 3. 정해진 것 (ADR-090 D9 · Master #316 「권고대로」)
 
