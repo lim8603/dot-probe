@@ -68,7 +68,7 @@ name = "전극"
 process_area = "electrode"
 share = { value = 0.26, unit = "ratio", basis = { assumption = "A-007" } }
 composition = { assumption = "A-013" }
-north = [{ fill = "rows", rows = [["coating_dryer_line"], ["coating_dryer_line"]] }]
+north = [{ fill = "rows", rows = [["coating_dryer_line", "kit_station"], ["coating_dryer_line"]] }]
 south = [
   { fill = "rows", rows = [["calender"], ["calender"]] },
   { fill = "rows", rows = [["slitter"], ["slitter"]] },
@@ -82,7 +82,7 @@ name = "조립"
 process_area = "cell_assembly"
 share = { value = 0.23, unit = "ratio", basis = { assumption = "A-008" } }
 composition = { assumption = "A-123" }
-north = [{ fill = "rows", rows = [["lamination", "stacking"], ["electrolyte_fill_room"]] }]
+north = [{ fill = "rows", rows = [["lamination", "stacking", "kit_station"], ["electrolyte_fill_room"]] }]
 south = [{ fill = "rows", rows = [["magazine_buffer_rack"], ["cell_tray_buffer_rack"]] }]
 
 [[zone]]
@@ -94,8 +94,8 @@ share = { value = 0.23, unit = "ratio", basis = { assumption = "A-009" } }
 composition = { assumption = "A-015" }
 north = [{ fill = "stocker", equipment = "formation_stocker" }]
 south = [
-  { fill = "rows", rows = [["ocv_tester"], ["degas"]] },
-  { fill = "rows", rows = [["ocv_tester"], ["degas"]] },
+  { fill = "rows", rows = [["ocv_tester", "kit_station"], ["degas"]] },
+  { fill = "rows", rows = [["ocv_tester"], ["degas", "kit_supermarket"]] },
 ]
 
 [[zone]]
@@ -106,7 +106,7 @@ process_area = "module_pack"
 share = { value = 0.18, unit = "ratio", basis = { assumption = "A-010" } }
 composition = { assumption = "A-124" }
 north = [{ fill = "rows", rows = [["module_assembly_line"], ["pack_assembly_line"]] }]
-south = [{ fill = "rows", rows = [["module_inspection_line"], ["pack_inspection_line"]] }]
+south = [{ fill = "rows", rows = [["module_inspection_line", "kit_station"], ["pack_inspection_line"]] }]
 
 # The pass-through oven: rolls go in from the electrode side, out to assembly.
 [[boundary]]
@@ -218,4 +218,14 @@ handover = "lift"
 [equipment.pack_inspection_line]
 port_spacing = { value = 12, unit = "m", basis = { assumption = "A-052" } }
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "lift"
+
+# Kitting: carts leave the supermarket in the middle of the line and stand at a
+# station beside a line in every process zone; the small lift carries them.
+[equipment.kit_supermarket]
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-143" } }
+handover = "lift"
+
+[equipment.kit_station]
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-143" } }
 handover = "lift"

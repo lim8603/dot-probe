@@ -1173,3 +1173,26 @@ unit = "deg"
 applies_to = { industry = ["secondary_battery"] }
 where_to_look = "로봇 벤더의 헤딩 오차 사양 · 현장 운영 기준"
 recorded = 2026-10-24
+
+[[assumption]]
+id = "A-141"
+statement = "이차전지 레퍼런스 현장은 정비 · 대기 구역에 키팅 공급처(자재를 담은 카트가 나가고 빈 카트가 돌아오는 공급대)를 두며, 한 대는 길이 8 ~ 12 m · 깊이 6 m 에 통로 쪽 포트 둘이다. 시험용 배치를 위한 채택값이다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 키팅 공급처 위치 · 크기 · 카트 회전 방식 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-142"
+statement = "이차전지 레퍼런스 현장은 공정 구역마다 라인 옆에 키팅 카트 정차 자리를 두며, 한 자리는 폭 3 m · 깊이 2 m 에 포트 하나다. 시험용 배치를 위한 채택값이다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 라인 옆 키팅 정차 자리 수 · 크기 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-143"
+statement = "이차전지 레퍼런스 현장의 키팅 카트는 거치대에서 0.7 m 높이로 들어 올려 옮기며, 소형 잠입 리프트 AMR 의 리프트 행정 안에 들게 잡은 값이다."
+value = 0.7
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "키팅 카트 · 거치대 사양 · 소형 잠입 리프트 AMR 의 리프트 행정(벤더 데이터시트)"
+recorded = 2026-10-24
