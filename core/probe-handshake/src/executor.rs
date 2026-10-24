@@ -884,12 +884,15 @@ impl Executor {
             paused_ms + pause_from.map_or(0, |from| now.saturating_sub(from)) + self.held.ms(now);
         let paused_too_long =
             pause_from.is_some_and(|from| now.saturating_sub(from) >= PAUSE_LIMIT_MS);
-        // Driving through a door, the robot waits only on the door showing it
-        // closing; silence is no such sign.
+        // Driving through a door, the robot waits only on the door showing it is
+        // not open: what the pass waits for gone, or the door's closed signal on
+        // whether the pass names it or not. Silence is no such sign.
         let passing = step.action == Some(StepAction::Pass)
             && acted
             && self.drive_progress(inputs) != Some(Progress::Done);
-        self.door.shut = passing && seen.link_up && !step.matches(seen.bits);
+        self.door.shut = passing
+            && seen.link_up
+            && (!step.matches(seen.bits) || seen.bits & self.plan.roles.door_closed != 0);
         if paused_too_long || now >= entered + step.timeout_ms + paused_now {
             // Without signals only the robot's own action can hold a step up, and
             // a pass the door does not hold up is the robot's own drive.

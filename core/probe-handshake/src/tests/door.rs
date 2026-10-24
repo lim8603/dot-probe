@@ -92,6 +92,8 @@ struct Bench {
     shut_seen: bool,
     /// Every set of lines the robot showed, in order, without repeats in a row.
     shown: Vec<u8>,
+    /// Bits the door shows on top of its own: a door at odds with itself.
+    forced: u8,
 }
 
 impl Bench {
@@ -110,6 +112,7 @@ impl Bench {
             events: Vec::new(),
             shut_seen: false,
             shown: Vec::new(),
+            forced: 0,
         }
     }
 
@@ -118,7 +121,7 @@ impl Bench {
             .door
             .respond(self.lines, self.now)
             .map(|inputs| PioSample {
-                inputs,
+                inputs: inputs | self.forced,
                 link: PioLink::Connected,
             });
         let inputs = Inputs {
@@ -431,4 +434,22 @@ fn a_run_called_off_in_the_door_drives_through_and_closes_it() {
     assert_eq!(bench.finished(), Ok(()));
     assert_eq!(bench.drives, vec![DriveTo::Pass]);
     assert!(!bench.door.is_open());
+}
+
+#[test]
+fn a_door_showing_itself_closed_while_open_stops_the_robot_until_it_clears() {
+    let plan = door_plan(0);
+    let mut executor = Executor::new(plan.clone(), 0).unwrap();
+    let mut bench = Bench::new(&plan, None);
+    bench.run_until(&mut executor, |out| out.drive.is_some());
+
+    bench.forced = CLOSED;
+    let out = bench.cycle(&mut executor);
+    assert!(out.door_shut);
+    assert_eq!(out.lines, VALID | HOLD);
+
+    bench.forced = 0;
+    assert!(!bench.cycle(&mut executor).door_shut);
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Ok(()));
 }
