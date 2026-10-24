@@ -1,3 +1,4 @@
+import { fetchWithSession } from '../../api/sessionFetch';
 import { color } from '../../theme/tokens';
 import {
   REWIND_FRAME_KIND,
@@ -137,9 +138,7 @@ export function timelineFromManifest(
  * @throws On a non-2xx status (503 = recording not configured; the caller tells it apart).
  */
 export async function fetchRewindManifest(url: string, token: string): Promise<RewindManifest> {
-  const response = await fetch(`${url}/manifest`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(`${url}/manifest`, token);
   if (!response.ok) {
     throw new Error(`rewind:${response.status}`);
   }
@@ -165,9 +164,7 @@ export async function fetchRewindWindow(
   spanSecs: number,
 ): Promise<RewindWindow> {
   const query = `${url}/window?at_ms=${Math.max(0, Math.floor(atMs))}&span_secs=${Math.max(1, Math.floor(spanSecs))}`;
-  const response = await fetch(query, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(query, token);
   if (!response.ok) {
     // 503 = recording not configured: an absent feature rather than an error, so the status is
     // included for the caller to tell apart.

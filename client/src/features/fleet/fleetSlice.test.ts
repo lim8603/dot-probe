@@ -40,6 +40,7 @@ import reducer, {
   type FleetState,
 } from './fleetSlice';
 import type { FleetEvent, FleetUpdate, OrderLive } from './fleetTypes';
+import { loggedOut } from '../auth/authSlice';
 
 const ROBOT = 'robot-1';
 
@@ -737,5 +738,15 @@ describe('fleet slice — floor switch', () => {
     const before = floorAWithState();
     const state = reducer(before, liveViewChanged('floor-a'));
     expect(state).toBe(before);
+  });
+
+  // The next person on a shared console must not see the last session's floor, even when they
+  // open the same floor (which would otherwise keep the state, as above).
+  it('signing out drops the whole fleet state', () => {
+    let state = reducer(floorAWithState(), seedPoseSet({ robotId: ROBOT, pose: { x: 3, y: 4, theta: 0 } }));
+    state = reducer(state, loggedOut());
+
+    expect(state).toEqual(initialState());
+    expect(reducer(state, liveViewChanged('floor-a')).awaitingFirstFrame).toBe(false);
   });
 });

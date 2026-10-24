@@ -1,3 +1,4 @@
+import { fetchWithSession } from '../../api/sessionFetch';
 import type { CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettingsUpdate, FleetEvent, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineSummary, TimelineThroughput } from './fleetTypes';
 
 /**
@@ -30,9 +31,7 @@ export async function fetchTimelineSummary(
   day?: string,
 ): Promise<TimelineSummary> {
   const query = day ? `?day=${encodeURIComponent(day)}` : '';
-  const response = await fetch(`${base}/timeline/summary${query}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(`${base}/timeline/summary${query}`, token);
   if (!response.ok) {
     throw new Error(`timeline:${response.status}`);
   }
@@ -53,9 +52,7 @@ export async function fetchTimelineThroughput(
   day?: string,
 ): Promise<TimelineThroughput> {
   const query = day ? `?day=${encodeURIComponent(day)}` : '';
-  const response = await fetch(`${base}/timeline/throughput${query}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(`${base}/timeline/throughput${query}`, token);
   if (!response.ok) {
     throw new Error(`timeline:${response.status}`);
   }
@@ -78,9 +75,7 @@ export async function fetchTimelineList(
   if (opts.cursor != null) params.set('cursor', String(opts.cursor));
   if (opts.limit != null) params.set('limit', String(opts.limit));
   const suffix = params.toString() ? `?${params}` : '';
-  const response = await fetch(`${base}/timeline/list${suffix}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(`${base}/timeline/list${suffix}`, token);
   if (!response.ok) {
     throw new Error(`timeline:${response.status}`);
   }
@@ -116,9 +111,7 @@ export function opsRowToEvent(row: TimelineRow): FleetEvent {
  * @throws On a non-2xx status (503 = recording not configured; the caller closes the dialog).
  */
 export async function getRetention(base: string, token: string): Promise<RetentionSettings> {
-  const response = await fetch(`${base}/config/retention`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(`${base}/config/retention`, token);
   if (!response.ok) {
     throw new Error(`retention:${response.status}`);
   }
@@ -137,12 +130,9 @@ export async function putRetention(
   token: string,
   body: RetentionUpdate,
 ): Promise<RetentionSettings> {
-  const response = await fetch(`${base}/config/retention`, {
+  const response = await fetchWithSession(`${base}/config/retention`, token, {
     method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (!response.ok) {
@@ -158,9 +148,7 @@ export async function putRetention(
  * @throws On a non-2xx status.
  */
 export async function getComms(base: string, token: string): Promise<CommsSettings> {
-  const response = await fetch(`${base}/config/comms`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(`${base}/config/comms`, token);
   if (!response.ok) {
     throw new Error(`comms:${response.status}`);
   }
@@ -175,12 +163,9 @@ export async function getComms(base: string, token: string): Promise<CommsSettin
  *   503 = the fleet database is not reached, 500 = save failed).
  */
 export async function putComms(base: string, token: string, body: CommsUpdate): Promise<CommsSettings> {
-  const response = await fetch(`${base}/config/comms`, {
+  const response = await fetchWithSession(`${base}/config/comms`, token, {
     method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (!response.ok) {
@@ -196,9 +181,7 @@ export async function putComms(base: string, token: string, body: CommsUpdate): 
  * @throws With the status code on failure (`sw-update:401`); a refused connection has none.
  */
 export async function getSwUpdate(base: string, token: string): Promise<SwUpdateSettings> {
-  const response = await fetch(`${base}/config/sw-update`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(`${base}/config/sw-update`, token);
   if (!response.ok) {
     throw new Error(`sw-update:${response.status}`);
   }
@@ -217,12 +200,9 @@ export async function putSwUpdate(
   token: string,
   body: SwUpdateSettingsUpdate,
 ): Promise<SwUpdateSettings> {
-  const response = await fetch(`${base}/config/sw-update`, {
+  const response = await fetchWithSession(`${base}/config/sw-update`, token, {
     method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (!response.ok) {
@@ -238,9 +218,7 @@ export async function putSwUpdate(
  * @throws With the status code on failure (`drive-stall:401`); a refused connection has none.
  */
 export async function getDriveStall(base: string, token: string): Promise<DriveStallSettings> {
-  const response = await fetch(`${base}/config/drive-stall`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(`${base}/config/drive-stall`, token);
   if (!response.ok) {
     throw new Error(`drive-stall:${response.status}`);
   }
@@ -259,12 +237,9 @@ export async function putDriveStall(
   token: string,
   body: DriveStallSettingsUpdate,
 ): Promise<DriveStallSettings> {
-  const response = await fetch(`${base}/config/drive-stall`, {
+  const response = await fetchWithSession(`${base}/config/drive-stall`, token, {
     method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (!response.ok) {

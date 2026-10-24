@@ -1,4 +1,4 @@
-import { recoverSession } from '../../api/client';
+import { fetchWithSession } from '../../api/sessionFetch';
 import { activeFleetWsUrl } from './fleetSocket';
 
 /**
@@ -74,22 +74,11 @@ export async function submitOrder(
   body: ConsoleOrderBody,
   token: string,
 ): Promise<SubmitOrderReceipt> {
-  const post = (bearer: string) =>
-    fetch(`${fleetHttpBase()}/orders`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${bearer}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-  let response = await post(token);
-  // An expired access token gets one revival through the refresh every REST call shares; a
-  // failed refresh ends the session there.
-  if (response.status === 401) {
-    const fresh = await recoverSession();
-    if (fresh) response = await post(fresh);
-  }
+  const response = await fetchWithSession(`${fleetHttpBase()}/orders`, token, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     throw new Error(detail || `HTTP ${response.status}`);

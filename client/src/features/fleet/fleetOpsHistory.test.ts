@@ -14,6 +14,9 @@ import type {
   TimelineThroughput,
 } from './fleetTypes';
 
+const recoverSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
+vi.mock('../../api/client', () => ({ recoverSession }));
+
 describe('fleetOpsHistory — foldSeverityCounts', () => {
   const summary = (counts: TimelineSummary['counts']): TimelineSummary => ({
     window_from_ms: 0,
@@ -135,6 +138,22 @@ describe('fleetOpsHistory — retention config (ADR-056)', () => {
     expect(got).toEqual(settings);
     expect(fetchMock).toHaveBeenCalledWith('http://host:8081/config/retention', {
       headers: { Authorization: 'Bearer tok-1' },
+    });
+  });
+
+  // A console left open past the access token's life must still read and save fleet settings,
+  // and a refused refresh must close the session rather than leave the screen failing in place.
+  it('getRetention revives an expired token once through the shared session refresh', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 401 } as Response)
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => settings } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+    recoverSession.mockResolvedValueOnce('tok-2');
+
+    await expect(getRetention('http://host', 'tok-1')).resolves.toEqual(settings);
+    expect(fetchMock).toHaveBeenLastCalledWith('http://host/config/retention', {
+      headers: { Authorization: 'Bearer tok-2' },
     });
   });
 

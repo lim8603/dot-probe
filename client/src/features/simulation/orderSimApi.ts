@@ -1,3 +1,4 @@
+import { fetchWithSession } from '../../api/sessionFetch';
 import type { SimSnapshot } from './orderSimTypes';
 
 /**
@@ -18,9 +19,7 @@ export const ORDER_SIM_URL: string =
  * @throws `orderSim:<status>`, so the caller can tell 401 (token) from anything else.
  */
 export async function fetchSimState(url: string, token: string): Promise<SimSnapshot> {
-  const response = await fetch(`${url}/state`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(`${url}/state`, token);
   if (!response.ok) {
     throw new Error(`orderSim:${response.status}`);
   }
@@ -45,10 +44,7 @@ export async function controlSim(
   token: string,
   action: SimControl,
 ): Promise<void> {
-  const response = await fetch(`${url}/control/${action}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(`${url}/control/${action}`, token, { method: 'POST' });
   if (!response.ok) {
     throw new Error(`orderSim:${response.status}`);
   }
@@ -69,10 +65,7 @@ export async function cancelSimOrder(
   token: string,
   externalId: string,
 ): Promise<void> {
-  const response = await fetch(`${url}/orders/${encodeURIComponent(externalId)}/cancel`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(`${url}/orders/${encodeURIComponent(externalId)}/cancel`, token, { method: 'POST' });
   if (!response.ok) {
     throw new Error(`orderSim:${response.status}`);
   }

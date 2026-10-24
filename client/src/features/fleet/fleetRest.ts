@@ -1,4 +1,4 @@
-import { recoverSession } from '../../api/client';
+import { fetchWithSession } from '../../api/sessionFetch';
 import { fleetHttpBase } from './orderApi';
 
 /** A non-2xx answer from Fleet: the server's text as the message, with the status beside it. */
@@ -26,16 +26,7 @@ export async function fleetRequest(
   init: RequestInit = {},
   base: string = fleetHttpBase(),
 ): Promise<Response> {
-  const call = (bearer: string) =>
-    fetch(`${base}${path}`, {
-      ...init,
-      headers: { ...init.headers, Authorization: `Bearer ${bearer}` },
-    });
-  let response = await call(token);
-  if (response.status === 401) {
-    const fresh = await recoverSession();
-    if (fresh) response = await call(fresh);
-  }
+  const response = await fetchWithSession(`${base}${path}`, token, init);
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     throw new FleetRequestError(detail || `HTTP ${response.status}`, response.status);

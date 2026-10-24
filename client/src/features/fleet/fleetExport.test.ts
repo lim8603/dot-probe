@@ -16,6 +16,18 @@ describe('csvCell', () => {
   it('doubles inner quotes', () => {
     expect(csvCell('T-1: "link lost"')).toBe('"T-1: ""link lost"""');
   });
+
+  // Faults and order ids come from robots and upstream systems; a spreadsheet evaluates a cell
+  // that opens with a formula trigger.
+  it('neutralises a leading formula trigger and leaves plain numbers alone', () => {
+    expect(csvCell('=HYPERLINK("http://x","y")')).toBe('"\'=HYPERLINK(""http://x"",""y"")"');
+    expect(csvCell('+1+1')).toBe("'+1+1");
+    expect(csvCell('-12V_RAIL_FAULT')).toBe("'-12V_RAIL_FAULT");
+    expect(csvCell('@SUM(A1:A2)')).toBe("'@SUM(A1:A2)");
+    expect(csvCell('\tcmd')).toBe("'\tcmd");
+    expect(csvCell('-12.5')).toBe('-12.5');
+    expect(csvCell('+3')).toBe('+3');
+  });
 });
 
 describe('toCsv', () => {

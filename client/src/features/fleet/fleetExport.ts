@@ -9,9 +9,14 @@
 /**
  * Escapes one CSV cell: quotes it when it contains a separator, quote or newline, and doubles
  * inner quotes (RFC 4180).
+ *
+ * A cell that opens with a formula trigger (`=`, `+`, `-`, `@`, tab, CR) gets a leading `'`, since
+ * the export carries text robots and upstream systems wrote (faults, order ids) and a spreadsheet
+ * would evaluate it. A plain number such as `-12.5` is left as a number.
  */
 export function csvCell(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  const safe = /^[=+\-@\t\r]/.test(value) && !/^[+-]?\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 /** Joins header and rows into a CSV body with CRLF line breaks, as Excel expects. */

@@ -17,6 +17,7 @@ import type {
   Robot,
   ZoneLive,
 } from './fleetTypes';
+import { loggedOut } from '../auth/authSlice';
 import { toRobotStatus } from './fleetTypes';
 import { frameAt, type RewindFrame, type RewindWindow } from './fleetRewind';
 import type { OpsSeverityCounts } from './fleetOpsHistory';
@@ -608,6 +609,11 @@ const fleetSlice = createSlice({
     rewindEventMarksToggled(state) {
       state.rewind.showEventMarks = !state.rewind.showEventMarks;
     },
+  },
+  extraReducers: (builder) => {
+    // A shared console signs the next person in without a page reload, so nothing the last
+    // session received may stay on screen or in an export, view choices included.
+    builder.addCase(loggedOut, () => initialState);
   },
 });
 
