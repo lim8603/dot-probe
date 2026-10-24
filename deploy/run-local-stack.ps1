@@ -232,7 +232,7 @@ if (-not $NoBuild -and -not $RestartFleet) {
     & cargo build -p probe-order-sim-server --features $simFeat --bin order-sim-serve
     if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (order-sim) failed" }
     if ($Conduit) {
-        & cargo build -p probe-robot-sim-server --bin robot-sim-serve
+        & cargo build -p probe-robot-sim-server $(if($feat){"--features"}) $feat --bin robot-sim-serve
         if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (robot-sim-serve) failed" }
     }
     Pop-Location
@@ -495,8 +495,10 @@ if ($Conduit) {
     }
     $rosterFile = Join-Path $runtime "robot-sim-roster.toml"
     [IO.File]::WriteAllLines($rosterFile, [string[]]$roster, $utf8)
-    # The robots' own lines (tasks taken, done and failed) are at info.
-    Launch "robot-sim" (Join-Path $repo "target\debug\robot-sim-serve.exe") @{ RUST_LOG = "info" } `
+    # The robots' own lines (tasks taken, done and failed) are at info. The entrance for
+    # causes inside the robots (ADR-101) listens on 21111 and takes the fleet's token.
+    $simEnv = @{ RUST_LOG = "info"; JWT_SECRET = $jwt } + $tlsServer
+    Launch "robot-sim" (Join-Path $repo "target\debug\robot-sim-serve.exe") $simEnv `
         (Join-Path $runtime "robot-sim.log") @("--roster", $rosterFile) | Out-Null
 } else {
     # order-sim binds its own defaults (21071/21081/21091, all below the ephemeral

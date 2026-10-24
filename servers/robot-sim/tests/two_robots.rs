@@ -396,6 +396,8 @@ start = {{ x = 0.0, y = 5.0 }}
     let child = Command::new(env!("CARGO_BIN_EXE_robot-sim-serve"))
         .arg("--roster")
         .arg(dir.join("roster.toml"))
+        // No entrance for causes: this test has none to put.
+        .env("ROBOT_SIM_HTTP_ADDR", "off")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

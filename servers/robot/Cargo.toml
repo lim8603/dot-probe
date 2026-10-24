@@ -66,6 +66,7 @@ probe-device-imu-virtual = { path = "../../plugins/devices/imus/probe-device-imu
 probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/probe-attachment-lift-virtual", optional = true }
 probe-attachment-conveyor-virtual = { path = "../../plugins/devices/attachments/probe-attachment-conveyor-virtual", optional = true }
 probe-device-pio-virtual = { path = "../../plugins/devices/pio/probe-device-pio-virtual", optional = true }
+probe-device-link-virtual = { path = "../../plugins/devices/links/probe-device-link-virtual", optional = true }
 serde_json.workspace = true
 hex = { workspace = true }
 sha2 = { workspace = true }
@@ -93,6 +94,7 @@ virtual = [
     "dep:probe-attachment-lift-virtual",
     "dep:probe-attachment-conveyor-virtual",
     "dep:probe-device-pio-virtual",
+    "dep:probe-device-link-virtual",
 ]
 
 [dev-dependencies]

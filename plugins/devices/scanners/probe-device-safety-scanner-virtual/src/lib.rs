@@ -2,15 +2,23 @@
 //!
 //! Models a safety scanner (or the safety controller in front of several) that
 //! switches field sets the way the device does: a requested set is sent on the
-//! driver's `write` and the device reports it active from then on. Nothing is
-//! ever in its fields and its E-Stop is never pressed, because no simulated
-//! world feeds it obstacles; it lets a virtual robot run the real field-set
-//! selection and speed limits end to end. See ADR-079.
+//! driver's `write` and the device reports it active from then on. It lets a
+//! virtual robot run the real field-set selection and speed limits end to end.
+//! See ADR-079.
+//!
+//! Its fields stay clear and its E-Stop unpressed unless a [`ScannerCause`] says
+//! otherwise: a simulation presses the E-Stop input, or has a field report a breach
+//! with nothing in it, as a faulty sensor does. An obstacle in the world is the
+//! world's to place, not this device's. Its [`LinkCause`] makes it go silent or
+//! drop off. See ADR-101.
 //!
 //! It tests itself as it connects and reports the result, passed unless built with
 //! [`VirtualSafetyScanner::failing_self_test`] or, never reporting one,
 //! [`VirtualSafetyScanner::silent_self_test`], so a virtual robot goes through the
 //! start-up check a real one does. See ADR-090.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use probe_device::protective_stop::{
     ProtectiveStopCapability, ProtectiveStopPort, SafetyZone, SelfTest,
@@ -18,6 +26,57 @@ use probe_device::protective_stop::{
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus,
 };
+use probe_device_link_virtual::LinkCause;
+
+/// A field a [`ScannerCause`] reports breached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    /// The software protective field: the robot stops at once and moves on once it
+    /// clears.
+    Protective,
+    /// The nearest warning field: the robot slows.
+    Warning,
+}
+
+const ESTOP: u8 = 1;
+const PROTECTIVE: u8 = 1 << 1;
+const WARNING: u8 = 1 << 2;
+
+/// What a simulation does to a [`VirtualSafetyScanner`] from outside its device
+/// thread. The scanner reads it each cycle, as the device samples its inputs. A
+/// clone acts on the same scanner.
+#[derive(Debug, Clone, Default)]
+pub struct ScannerCause(Arc<AtomicU8>);
+
+impl ScannerCause {
+    /// Presses the E-Stop input wired to the scanner, or lets it go.
+    pub fn press_estop(&self, pressed: bool) {
+        self.put(ESTOP, pressed);
+    }
+
+    /// Has `field` report a breach with nothing in it, or stop doing so.
+    pub fn breach(&self, field: Field, breached: bool) {
+        self.put(
+            match field {
+                Field::Protective => PROTECTIVE,
+                Field::Warning => WARNING,
+            },
+            breached,
+        );
+    }
+
+    fn put(&self, bit: u8, on: bool) {
+        if on {
+            self.0.fetch_or(bit, Ordering::AcqRel);
+        } else {
+            self.0.fetch_and(!bit, Ordering::AcqRel);
+        }
+    }
+
+    fn bits(&self) -> u8 {
+        self.0.load(Ordering::Acquire)
+    }
+}
 
 /// Behavioural virtual safety scanner.
 #[derive(Debug)]
@@ -31,6 +90,10 @@ pub struct VirtualSafetyScanner {
     connected: bool,
     /// What its self test finds once it connects.
     finds: SelfTest,
+    cause: ScannerCause,
+    /// The cause as the last cycle read it.
+    sampled: u8,
+    link: LinkCause,
 }
 
 impl VirtualSafetyScanner {
@@ -52,7 +115,28 @@ impl VirtualSafetyScanner {
             active: None,
             connected: false,
             finds: SelfTest::Passed,
+            cause: ScannerCause::default(),
+            sampled: 0,
+            link: LinkCause::default(),
         }
+    }
+
+    /// A scanner that reads `cause` each cycle.
+    #[must_use]
+    pub fn with_cause(mut self, cause: ScannerCause) -> Self {
+        self.cause = cause;
+        self
+    }
+
+    /// A scanner whose link is `link`.
+    #[must_use]
+    pub fn with_link(mut self, link: LinkCause) -> Self {
+        self.link = link;
+        self
+    }
+
+    fn sampled(&self, bit: u8) -> bool {
+        self.sampled & bit != 0
     }
 
     /// A scanner whose self test fails, as a device unfit to guard the robot reports.
@@ -96,6 +180,8 @@ impl DeviceDriver for VirtualSafetyScanner {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
+        self.sampled = self.cause.bits();
         Ok(())
     }
 
@@ -103,6 +189,7 @@ impl DeviceDriver for VirtualSafetyScanner {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         if self.requested.is_some() {
             self.active = self.requested;
         }
@@ -112,6 +199,7 @@ impl DeviceDriver for VirtualSafetyScanner {
 
 impl Connectable for VirtualSafetyScanner {
     fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.link.connect()?;
         self.connected = true;
         Ok(())
     }
@@ -127,6 +215,7 @@ impl Connectable for VirtualSafetyScanner {
         self.connected = false;
         self.requested = None;
         self.active = None;
+        self.sampled = 0;
         Ok(())
     }
 }
@@ -136,10 +225,17 @@ impl ProtectiveStopPort for VirtualSafetyScanner {
         self.capabilities
     }
     fn emergency_stop_active(&self) -> bool {
-        false
+        self.sampled(ESTOP)
     }
-    fn is_zone_violated(&self, _zone: SafetyZone) -> bool {
-        false
+    fn is_zone_violated(&self, zone: SafetyZone) -> bool {
+        match zone {
+            SafetyZone::SoftwareProtective => self.sampled(PROTECTIVE),
+            SafetyZone::Warning => self.sampled(WARNING),
+            _ => false,
+        }
+    }
+    fn warning_fields_violated(&self) -> u16 {
+        u16::from(self.sampled(WARNING))
     }
     fn active_field_set(&self) -> Option<u8> {
         self.active
@@ -227,6 +323,45 @@ mod tests {
         let mut failing = VirtualSafetyScanner::new("scan-v", false).failing_self_test();
         failing.connect(Duration::from_millis(1)).unwrap();
         assert_eq!(failing.self_test(), SelfTest::Failed);
+    }
+
+    #[test]
+    fn a_cause_shows_from_the_next_read_until_it_is_lifted() {
+        let cause = ScannerCause::default();
+        let mut s = connected_scanner().with_cause(cause.clone());
+        cause.press_estop(true);
+        cause.breach(Field::Protective, true);
+        assert!(!s.emergency_stop_active(), "not read yet");
+        s.read().unwrap();
+        assert!(s.emergency_stop_active());
+        assert!(s.is_zone_violated(SafetyZone::SoftwareProtective));
+        assert!(!s.is_zone_violated(SafetyZone::HardwareProtective));
+        assert_eq!(s.warning_fields_violated(), 0);
+
+        cause.press_estop(false);
+        cause.breach(Field::Protective, false);
+        cause.breach(Field::Warning, true);
+        s.read().unwrap();
+        assert!(!s.emergency_stop_active());
+        assert!(!s.is_zone_violated(SafetyZone::SoftwareProtective));
+        assert_eq!(s.warning_fields_violated(), 1, "the nearest warning field");
+
+        cause.breach(Field::Warning, false);
+        s.read().unwrap();
+        assert_eq!(s.warning_fields_violated(), 0);
+    }
+
+    #[test]
+    fn a_lost_link_drops_the_scanner_until_it_is_back() {
+        let link = LinkCause::default();
+        let mut s = connected_scanner().with_link(link.clone());
+        link.set(probe_device_link_virtual::LinkState::Disconnected);
+        assert_eq!(s.read().unwrap_err(), DeviceError::NotConnected);
+        assert!(!s.is_connected());
+        assert!(s.connect(Duration::from_millis(1)).is_err());
+        link.set(probe_device_link_virtual::LinkState::Up);
+        s.connect(Duration::from_millis(1)).unwrap();
+        s.read().unwrap();
     }
 
     #[test]

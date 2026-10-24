@@ -299,10 +299,22 @@ pub fn takes_battery_from_device(config: &ModelConfig) -> bool {
     config.devices.iter().any(|d| d.kind == "virtual_battery")
 }
 
+/// The causes a simulation puts on the robot's virtual devices.
+#[cfg(feature = "virtual")]
+pub type Causes = crate::causes::Causes;
+/// Nothing to put causes on without virtual devices.
+#[cfg(not(feature = "virtual"))]
+#[derive(Debug, Clone, Default)]
+pub struct Causes {
+    _nothing: (),
+}
+
 /// The devices of a model, running.
 pub struct Fitted {
     /// Each device's role, in declaration order.
     pub roles: Vec<DeviceRole>,
+    /// The handles a simulation puts causes on them by.
+    pub causes: Causes,
     /// The PIO module, when the model fits one.
     pub pio: Option<FittedPio>,
     /// The equipment a simulated robot works at, when it is simulated.
@@ -358,6 +370,7 @@ pub fn attach_devices(
     let mut roles = Vec::with_capacity(config.devices.len());
     let mut pio = None;
     let mut sensing = TransferSensing::default();
+    let mut causes = Causes::default();
     let circuit = Circuit::default();
     let equipment = simulated_equipment(config, &circuit)?;
     let mut on_main_contactor = Vec::new();
@@ -381,21 +394,18 @@ pub fn attach_devices(
         };
         match device.kind.as_str() {
             "virtual_pio" => {
-                pio = Some(attach_pio(
-                    process,
-                    device,
-                    task(PIO_CYCLE_MS),
-                    simulated()?,
-                )?);
+                let fitted = (simulated()?, &mut causes);
+                pio = Some(attach_pio(process, device, task(PIO_CYCLE_MS), fitted)?);
                 roles.push(DeviceRole::Pio);
             }
             kind @ (PAYLOAD_SCAN | FORK_SEAT) => {
-                let reading = attach_payload_sensor(process, device, task(50), simulated()?)?;
                 let (layer, role) = if kind == PAYLOAD_SCAN {
                     (&mut sensing.before_entry, DeviceRole::PayloadScan)
                 } else {
                     (&mut sensing.before_lift, DeviceRole::ForkSeat)
                 };
+                let fitted = (simulated()?, &mut causes, role);
+                let reading = attach_payload_sensor(process, device, task(50), fitted)?;
                 if layer.replace(reading).is_some() {
                     return Err(FactoryError::Attach {
                         device: device.id.clone(),
@@ -404,7 +414,12 @@ pub fn attach_devices(
                 }
                 roles.push(role);
             }
-            _ => roles.push(attach_device(process, device, task(50), &circuit)?),
+            _ => roles.push(attach_device(
+                process,
+                device,
+                task(50),
+                (&circuit, &mut causes),
+            )?),
         }
         // Read only where a protective-stop device is attached: anywhere else it
         // would be dropped without a word.
@@ -430,6 +445,7 @@ pub fn attach_devices(
     }
     Ok(Fitted {
         roles,
+        causes,
         pio,
         sim: equipment.map(sim_ports),
         sensing,
@@ -509,8 +525,8 @@ fn sim_ports(equipment: Equipment) -> SimPorts {
     match equipment {}
 }
 
-/// Assembles a simulated payload sensor reading `equipment`, and runs it in
-/// `process`.
+/// Assembles a simulated payload sensor reading `equipment`, fitted as `role` with
+/// its link kept in `causes`, and runs it in `process`.
 ///
 /// # Errors
 /// [`FactoryError::Attach`] when the process refuses it.
@@ -519,10 +535,13 @@ fn attach_payload_sensor(
     process: &mut RobotProcess,
     section: &DeviceSection,
     task: DeviceTaskConfig,
-    equipment: &Equipment,
+    (equipment, causes, role): (&Equipment, &mut Causes, DeviceRole),
 ) -> Result<PayloadReading, FactoryError> {
+    let sensor = equipment
+        .payload_sensor(section.id.clone())
+        .with_link(causes.link(&section.id, role));
     process
-        .attach_payload_sensor(equipment.payload_sensor(section.id.clone()), task)
+        .attach_payload_sensor(sensor, task)
         .map_err(|e| FactoryError::Attach {
             device: section.id.clone(),
             reason: e.to_string(),
@@ -538,7 +557,7 @@ fn attach_payload_sensor(
     _process: &mut RobotProcess,
     section: &DeviceSection,
     _task: DeviceTaskConfig,
-    _equipment: &Equipment,
+    _fitted: (&Equipment, &mut Causes, DeviceRole),
 ) -> Result<PayloadReading, FactoryError> {
     Err(FactoryError::FeatureDisabled {
         slot: "device",
@@ -560,7 +579,8 @@ fn sim_ports(equipment: crate::sim_equipment::SimulatedEquipment) -> SimPorts {
 /// Assembles a virtual PIO module, `type = "virtual_pio"`, and runs it in
 /// `process`. It speaks the `media` listed (`"ir"`, `"rf"`; both when absent),
 /// hears a radio peer after `pairing_reads` reads in reach (2 when absent), and
-/// works at the port of `equipment` each task's step names.
+/// works at the port of `equipment` each task's step names. Its link is kept in
+/// `causes`.
 ///
 /// # Errors
 /// [`FactoryError::InvalidParam`] for a param it cannot read, and
@@ -570,7 +590,7 @@ fn attach_pio(
     process: &mut RobotProcess,
     section: &DeviceSection,
     task: DeviceTaskConfig,
-    equipment: &Equipment,
+    (equipment, causes): (&Equipment, &mut Causes),
 ) -> Result<FittedPio, FactoryError> {
     let media = pio_media(section)?;
     let pairing_reads = int_param(section, "pairing_reads", 2, 0..=50)?;
@@ -581,7 +601,8 @@ fn attach_pio(
                 media,
                 u32::try_from(pairing_reads).unwrap_or(u32::MAX),
                 equipment.responder(),
-            ),
+            )
+            .with_link(causes.link(&section.id, DeviceRole::Pio)),
             task,
         )
         .map_err(|e| FactoryError::Attach {
@@ -600,7 +621,7 @@ fn attach_pio(
     _process: &mut RobotProcess,
     section: &DeviceSection,
     _task: DeviceTaskConfig,
-    _equipment: &Equipment,
+    _fitted: (&Equipment, &mut Causes),
 ) -> Result<FittedPio, FactoryError> {
     Err(FactoryError::FeatureDisabled {
         slot: "device",
@@ -699,7 +720,8 @@ impl probe_device_bms_virtual::Load for DrivingLoad {
 
 /// Assembles the device `section` names and runs it in `process`, attached to the
 /// safety thread its port feeds. A virtual battery charges, and a virtual
-/// contactor bank's charge contactor connects it, through `circuit`.
+/// contactor bank's charge contactor connects it, through `circuit`. Its link, and
+/// whatever else a simulation puts causes on it by, go into `causes`.
 ///
 /// # Errors
 /// [`FactoryError`] if the selector is unknown or its feature is disabled, a parameter
@@ -710,93 +732,83 @@ fn attach_device(
     process: &mut RobotProcess,
     section: &DeviceSection,
     task: DeviceTaskConfig,
-    circuit: &Circuit,
+    (circuit, causes): (&Circuit, &mut Causes),
 ) -> Result<DeviceRole, FactoryError> {
     let refused = |e: probe_runtime::RuntimeError| FactoryError::Attach {
         device: section.id.clone(),
         reason: e.to_string(),
     };
+    let id = section.id.as_str();
     match section.kind.as_str() {
         "virtual_battery" => {
-            let soc = ratio_param(section, "initial_soc", 0.9)?;
-            let drain = ratio_param(section, "drain_per_cycle", 0.000_01)?;
-            let charge = ratio_param(section, "charge_per_cycle", drain)?;
-            let idle = ratio_param(section, "idle_drain_per_cycle", drain * IDLE_SHARE)?;
-            let full_mps = positive_param(section, "full_draw_mps", FULL_DRAW_MPS)?;
-            #[allow(clippy::cast_possible_truncation)]
-            // RATIONALE: SOC / drain / charge are [0, 1] ratios; the f64→f32
-            // narrowing for the VirtualBattery API loses no meaningful precision.
-            let battery = probe_device_bms_virtual::VirtualBattery::new(
-                section.id.clone(),
-                soc as f32,
-                drain as f32,
-            )
-            .with_charge_rate(charge as f32)
-            .with_supply(Box::new(circuit.supply()))
-            .with_load(
-                Box::new(DrivingLoad {
-                    motion: process.async_handle.motion_rx.clone(),
-                    full_mps,
-                }),
-                idle as f32,
-            );
+            let cause = causes.bms.get_or_insert_default().clone();
+            let motion = process.async_handle.motion_rx.clone();
+            let battery = virtual_battery(section, motion, circuit)?
+                .with_cause(cause)
+                .with_link(causes.link(id, DeviceRole::Bms));
             process.attach_bms(battery, task).map_err(refused)?;
             Ok(DeviceRole::Bms)
         }
         "virtual_contactor" => {
-            let bank = virtual_contactor(section, circuit)?;
+            let cause = causes.contactor.get_or_insert_default().clone();
+            let bank = virtual_contactor(section, circuit)?
+                .with_cause(cause)
+                .with_link(causes.link(id, DeviceRole::Contactor));
             process.attach_contactor(bank, task).map_err(refused)?;
             Ok(DeviceRole::Contactor)
         }
         "virtual_safety_scanner" => {
+            let cause = causes.scanner.get_or_insert_default().clone();
+            let scanner = virtual_scanner(section)?
+                .with_cause(cause)
+                .with_link(causes.link(id, DeviceRole::ProtectiveStop));
             process
-                .attach_safety_scanner(virtual_scanner(section)?, task)
+                .attach_safety_scanner(scanner, task)
                 .map_err(refused)?;
             Ok(DeviceRole::ProtectiveStop)
         }
         "virtual_operating_switch" => {
+            let position = switch_position(section)?;
             let switch = probe_device_operating_switch_virtual::VirtualOperatingSwitch::new(
                 section.id.clone(),
-                switch_position(section)?,
-            );
+                position,
+            )
+            .with_link(causes.link(id, DeviceRole::OperatingSwitch));
+            causes.switch = Some((switch.lever(), position));
             process
                 .attach_operating_switch(switch, task)
                 .map_err(refused)?;
             Ok(DeviceRole::OperatingSwitch)
         }
         "virtual_brake" => {
-            let brakes = int_param(section, "brakes", 2, 1..=8)?;
-            let transition_cycles = int_param(section, "transition_cycles", 2, 0..=100)?;
-            let mut brake = probe_device_brake_virtual::VirtualBrakeBank::new(
-                section.id.clone(),
-                u8::try_from(brakes).unwrap_or(u8::MAX),
-                u32::try_from(transition_cycles).unwrap_or(u32::MAX),
-            );
-            if bool_param(section, "stuck_released", false)? {
-                brake = brake.stuck_released();
-            }
+            let cause = causes.brake.get_or_insert_default().clone();
+            let brake = virtual_brake(section)?
+                .with_cause(cause)
+                .with_link(causes.link(id, DeviceRole::Brake));
             process.attach_brake(brake, task).map_err(refused)?;
             Ok(DeviceRole::Brake)
         }
         "virtual_system_panel" => {
+            let button = causes.panel.get_or_insert_default().clone();
             let panel = probe_device_system_panel_virtual::VirtualSystemPanel::new(
                 section.id.clone(),
-                probe_device_system_panel_virtual::PanelButton::default(),
-            );
+                button,
+            )
+            .with_link(causes.link(id, DeviceRole::SystemPanel));
             process.attach_system_panel(panel, task).map_err(refused)?;
             Ok(DeviceRole::SystemPanel)
         }
         "virtual_imu" => {
-            let imu = probe_device_imu_virtual::VirtualImu::new(
-                section.id.clone(),
-                probe_device_imu_virtual::Tilt::default(),
-            );
+            let tilt = causes.tilt.get_or_insert_default().clone();
+            let imu = probe_device_imu_virtual::VirtualImu::new(section.id.clone(), tilt)
+                .with_link(causes.link(id, DeviceRole::Imu));
             process.attach_imu(imu, task).map_err(refused)?;
             Ok(DeviceRole::Imu)
         }
         "virtual_indicator" => {
             let indicator =
-                probe_device_indicator_virtual::VirtualIndicator::new(section.id.clone());
+                probe_device_indicator_virtual::VirtualIndicator::new(section.id.clone())
+                    .with_link(causes.link(id, DeviceRole::Indicator));
             process.attach_indicator(indicator, task).map_err(refused)?;
             Ok(DeviceRole::Indicator)
         }
@@ -817,12 +829,55 @@ fn attach_device(
     _process: &mut RobotProcess,
     section: &DeviceSection,
     _task: DeviceTaskConfig,
-    _circuit: &Circuit,
+    _fitted: (&Circuit, &mut Causes),
 ) -> Result<DeviceRole, FactoryError> {
     Err(FactoryError::FeatureDisabled {
         slot: "device",
         kind: section.kind.clone(),
         feature: "virtual",
+    })
+}
+
+/// The virtual battery `section` describes, drained as hard as `motion` says the
+/// robot works and charged through `circuit`.
+#[cfg(feature = "virtual")]
+fn virtual_battery(
+    section: &DeviceSection,
+    motion: tokio::sync::watch::Receiver<probe_runtime::control_thread::MotionSample>,
+    circuit: &Circuit,
+) -> Result<probe_device_bms_virtual::VirtualBattery, FactoryError> {
+    let soc = ratio_param(section, "initial_soc", 0.9)?;
+    let drain = ratio_param(section, "drain_per_cycle", 0.000_01)?;
+    let charge = ratio_param(section, "charge_per_cycle", drain)?;
+    let idle = ratio_param(section, "idle_drain_per_cycle", drain * IDLE_SHARE)?;
+    let full_mps = positive_param(section, "full_draw_mps", FULL_DRAW_MPS)?;
+    #[allow(clippy::cast_possible_truncation)]
+    // RATIONALE: SOC / drain / charge are [0, 1] ratios; the f64→f32
+    // narrowing for the VirtualBattery API loses no meaningful precision.
+    let battery =
+        probe_device_bms_virtual::VirtualBattery::new(section.id.clone(), soc as f32, drain as f32)
+            .with_charge_rate(charge as f32)
+            .with_supply(Box::new(circuit.supply()))
+            .with_load(Box::new(DrivingLoad { motion, full_mps }), idle as f32);
+    Ok(battery)
+}
+
+/// The virtual brake bank `section` describes.
+#[cfg(feature = "virtual")]
+fn virtual_brake(
+    section: &DeviceSection,
+) -> Result<probe_device_brake_virtual::VirtualBrakeBank, FactoryError> {
+    let brakes = int_param(section, "brakes", 2, 1..=8)?;
+    let transition_cycles = int_param(section, "transition_cycles", 2, 0..=100)?;
+    let brake = probe_device_brake_virtual::VirtualBrakeBank::new(
+        section.id.clone(),
+        u8::try_from(brakes).unwrap_or(u8::MAX),
+        u32::try_from(transition_cycles).unwrap_or(u32::MAX),
+    );
+    Ok(if bool_param(section, "stuck_released", false)? {
+        brake.stuck_released()
+    } else {
+        brake
     })
 }
 

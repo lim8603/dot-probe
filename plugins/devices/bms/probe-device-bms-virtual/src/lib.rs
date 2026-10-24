@@ -12,12 +12,62 @@
 //! A battery given a [`ChargeSupply`] charges while the supply's power reaches the
 //! pack and tells the supply once it is full; without one it charges only as
 //! [`VirtualBattery::set_charging`] says.
+//!
+//! Its BMS raises a protection flag while its [`BmsCause`] names a fault, and its
+//! [`LinkCause`] makes it go silent or drop off. See ADR-101.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use probe_device::bms::{BmsCapability, BmsPort, BmsProtectionFlags, BmsTelemetry, ChargeState};
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, PowerStateCapability, PowerStatePort,
     SensorHealth, SensorStatus,
 };
+use probe_device_link_virtual::LinkCause;
+
+/// A fault a [`BmsCause`] has the BMS report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BmsFault {
+    /// A cell past its temperature limit: for charging while the pack charges, for
+    /// discharging otherwise.
+    OverTemperature,
+    /// A cell past its voltage limit: over while the pack charges, under otherwise.
+    CellVoltage,
+    /// A cell voltage or temperature sensor disconnected or shorted.
+    SensorFault,
+}
+
+/// What a simulation does to a [`VirtualBattery`]'s BMS from outside its device
+/// thread: has it report a fault from the next frame on. A clone acts on the same
+/// BMS.
+#[derive(Debug, Clone, Default)]
+pub struct BmsCause(Arc<AtomicU8>);
+
+impl BmsCause {
+    /// Has the BMS report `fault`, or nothing when `None`.
+    pub fn set(&self, fault: Option<BmsFault>) {
+        let code = match fault {
+            None => 0,
+            Some(BmsFault::OverTemperature) => 1,
+            Some(BmsFault::CellVoltage) => 2,
+            Some(BmsFault::SensorFault) => 3,
+        };
+        self.0.store(code, Ordering::Release);
+    }
+
+    /// The flag the fault raises in a frame, as the pack is `charging` or not.
+    fn flags(&self, charging: bool) -> BmsProtectionFlags {
+        match (self.0.load(Ordering::Acquire), charging) {
+            (1, true) => BmsProtectionFlags::CELL_OVERTEMP_CHARGE,
+            (1, false) => BmsProtectionFlags::CELL_OVERTEMP_DISCHARGE,
+            (2, true) => BmsProtectionFlags::CELL_OVERVOLTAGE,
+            (2, false) => BmsProtectionFlags::CELL_UNDERVOLTAGE,
+            (3, _) => BmsProtectionFlags::SENSOR_FAULT,
+            _ => BmsProtectionFlags::empty(),
+        }
+    }
+}
 
 /// Series cells in the pack: a 48 V class lithium-ion pack.
 const CELLS: u32 = 14;
@@ -67,6 +117,8 @@ pub struct VirtualBattery {
     /// The BMS frame, refreshed in place on every read; `None` before the first.
     telemetry: Option<BmsTelemetry>,
     epoch: std::time::Instant,
+    cause: BmsCause,
+    link: LinkCause,
 }
 
 impl VirtualBattery {
@@ -87,7 +139,23 @@ impl VirtualBattery {
             connected: false,
             telemetry: None,
             epoch: std::time::Instant::now(),
+            cause: BmsCause::default(),
+            link: LinkCause::default(),
         }
+    }
+
+    /// A battery whose BMS reads `cause` each cycle.
+    #[must_use]
+    pub fn with_cause(mut self, cause: BmsCause) -> Self {
+        self.cause = cause;
+        self
+    }
+
+    /// A battery whose BMS link is `link`.
+    #[must_use]
+    pub fn with_link(mut self, link: LinkCause) -> Self {
+        self.link = link;
+        self
     }
 
     /// Gains `charge_per_cycle` each read while charging, instead of what it drains.
@@ -153,6 +221,7 @@ impl VirtualBattery {
         frame.pack_voltage_v = pack_voltage;
         frame.pack_current_a = current;
         frame.charge_state = state;
+        frame.protection_flags = self.cause.flags(self.charging);
     }
 
     /// Switches the battery between draining and charging; a battery with a
@@ -193,6 +262,7 @@ impl DeviceDriver for VirtualBattery {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         if let Some(supply) = self.supply.as_mut() {
             self.charging = supply.powered();
             if self.charging && self.soc >= 1.0 {
@@ -220,6 +290,7 @@ impl DeviceDriver for VirtualBattery {
 
 impl Connectable for VirtualBattery {
     fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.link.connect()?;
         self.connected = true;
         Ok(())
     }
@@ -273,6 +344,47 @@ mod tests {
         let mut b = VirtualBattery::new("bat-v", soc, drain);
         b.connect(Duration::from_millis(1)).unwrap();
         b
+    }
+
+    #[test]
+    fn a_fault_cause_raises_its_flag_from_the_next_frame_until_it_is_lifted() {
+        let cause = BmsCause::default();
+        let mut b = connected_battery(0.5, 0.0).with_cause(cause.clone());
+        let flags = |b: &VirtualBattery| b.latest_telemetry().unwrap().protection_flags;
+        b.read().unwrap();
+        assert_eq!(flags(&b), BmsProtectionFlags::empty());
+
+        cause.set(Some(BmsFault::OverTemperature));
+        b.read().unwrap();
+        assert_eq!(flags(&b), BmsProtectionFlags::CELL_OVERTEMP_DISCHARGE);
+        b.set_charging(true);
+        b.read().unwrap();
+        assert_eq!(flags(&b), BmsProtectionFlags::CELL_OVERTEMP_CHARGE);
+        cause.set(Some(BmsFault::CellVoltage));
+        b.read().unwrap();
+        assert_eq!(flags(&b), BmsProtectionFlags::CELL_OVERVOLTAGE);
+        b.set_charging(false);
+        b.read().unwrap();
+        assert_eq!(flags(&b), BmsProtectionFlags::CELL_UNDERVOLTAGE);
+        cause.set(Some(BmsFault::SensorFault));
+        b.read().unwrap();
+        assert_eq!(flags(&b), BmsProtectionFlags::SENSOR_FAULT);
+
+        cause.set(None);
+        b.read().unwrap();
+        assert_eq!(flags(&b), BmsProtectionFlags::empty());
+    }
+
+    #[test]
+    fn a_silent_bms_publishes_no_frame() {
+        let link = LinkCause::default();
+        let mut b = connected_battery(0.5, 0.0).with_link(link.clone());
+        b.read().unwrap();
+        let stamp = b.latest_telemetry().unwrap().timestamp_ms;
+        link.set(probe_device_link_virtual::LinkState::Silent);
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(b.read().unwrap_err(), DeviceError::Timeout);
+        assert_eq!(b.latest_telemetry().unwrap().timestamp_ms, stamp);
     }
 
     #[test]

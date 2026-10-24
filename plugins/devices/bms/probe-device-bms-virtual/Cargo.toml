@@ -9,6 +9,7 @@ description = "Virtual battery driver: behavioural (not physical) BmsPort and Po
 
 [dependencies]
 probe-device = { path = "../../../../ports/probe-device" }
+probe-device-link-virtual = { path = "../../links/probe-device-link-virtual" }
 
 [lints]
 workspace = true

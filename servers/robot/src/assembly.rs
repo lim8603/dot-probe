@@ -69,6 +69,8 @@ pub struct AssembledRobot {
     /// does may move it inside equipment: its dock marker stands, or its data
     /// directory or marker cannot be read. See ADR-090.
     pub docked_at_start: bool,
+    /// The handles a simulation puts causes on its virtual devices by. See ADR-101.
+    pub causes: factory::Causes,
     fleet: Option<FleetStart>,
 }
 
@@ -131,6 +133,7 @@ pub async fn assemble(
     let docking = docking_model(config)?;
     let (mut process, alarm_table) = spawn_robot(config, spec.robot_id, spec.restarted_on_reset)?;
     let mut fitted = attach_devices(&mut process, config)?;
+    let causes = std::mem::take(&mut fitted.causes);
     if config.self_test.brake == probe_runtime::config::BrakeTest::Feedback {
         process.check_brake_hold_at_start()?;
     }
@@ -180,6 +183,7 @@ pub async fn assemble(
         alarm_table,
         counter_writer,
         docked_at_start: kept.docked_at_start,
+        causes,
         fleet,
     })
 }

@@ -11,8 +11,9 @@
 //! relay. Every read refreshes the frame's timestamp, so the safety thread watches it
 //! like a real controller. A bank given a charge mirror shows on it whether the
 //! charge contactor is closed, for whatever simulates the circuit behind it. A bank
-//! built with [`VirtualContactorBank::welded_main`] keeps its main contactor closed
-//! through a cut, as a welded one reads, for the start-up check to find. A bank built
+//! built with [`VirtualContactorBank::welded_main`], or while its [`ContactorCause`]
+//! says so, keeps its main contactor closed through a cut, as a welded one reads, for
+//! the robot to find. Its [`LinkCause`] makes it go silent or drop off. A bank built
 //! [`VirtualContactorBank::with_aux_feedback`] reports each contactor's auxiliary
 //! contact, and one built [`VirtualContactorBank::charge_aux_hangs`] has the charge
 //! contactor's hang closed, for the check after a charge to find. See ADR-079 and
@@ -26,8 +27,26 @@ use probe_device::contactor::{
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus,
 };
+use probe_device_link_virtual::LinkCause;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// What a simulation does to a [`VirtualContactorBank`] from outside its device
+/// thread: welds its main contactor's contacts, so a cut leaves it closed. A clone
+/// acts on the same bank.
+#[derive(Debug, Clone, Default)]
+pub struct ContactorCause(Arc<AtomicBool>);
+
+impl ContactorCause {
+    /// Welds the main contactor, or frees it.
+    pub fn weld_main(&self, welded: bool) {
+        self.0.store(welded, Ordering::Release);
+    }
+
+    fn welded(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
 
 /// The bank's contactors in report order, and the state each starts in.
 const BANK: [(ContactorId, ContactorState); 3] = [
@@ -77,6 +96,8 @@ pub struct VirtualContactorBank {
     aux_feedback: bool,
     /// The charge contactor's auxiliary contact hangs closed.
     charge_aux_hangs: bool,
+    cause: ContactorCause,
+    link: LinkCause,
 }
 
 impl VirtualContactorBank {
@@ -117,7 +138,23 @@ impl VirtualContactorBank {
             main_welded: false,
             aux_feedback: false,
             charge_aux_hangs: false,
+            cause: ContactorCause::default(),
+            link: LinkCause::default(),
         }
+    }
+
+    /// A bank that reads `cause` each cycle.
+    #[must_use]
+    pub fn with_cause(mut self, cause: ContactorCause) -> Self {
+        self.cause = cause;
+        self
+    }
+
+    /// A bank whose link is `link`.
+    #[must_use]
+    pub fn with_link(mut self, link: LinkCause) -> Self {
+        self.link = link;
+        self
     }
 
     /// A bank whose main contactor stays closed through a cut request, its contacts
@@ -176,7 +213,7 @@ impl VirtualContactorBank {
     fn sequence_main(&mut self) {
         let cut = self.desired[MAIN] == Some(RequestableState::Open);
         match (self.states[MAIN], cut) {
-            (ContactorState::Closed, true) if self.main_welded => {}
+            (ContactorState::Closed, true) if self.main_welded || self.cause.welded() => {}
             (ContactorState::Closed, true) => {
                 self.start(MAIN, ContactorState::Opening, ContactorState::Open);
             }
@@ -286,6 +323,7 @@ impl DeviceDriver for VirtualContactorBank {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         self.advance();
         self.report();
         Ok(())
@@ -296,6 +334,7 @@ impl DeviceDriver for VirtualContactorBank {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         self.sequence_main();
         self.sequence_charge();
         Ok(())
@@ -304,6 +343,7 @@ impl DeviceDriver for VirtualContactorBank {
 
 impl Connectable for VirtualContactorBank {
     fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.link.connect()?;
         self.connected = true;
         Ok(())
     }
@@ -454,6 +494,33 @@ mod tests {
             "the relay drops out as the main contactor closes"
         );
         assert_eq!(cycle(&mut b)[PRECHARGE], ContactorState::Open);
+    }
+
+    #[test]
+    fn a_weld_cause_holds_the_main_contactor_through_a_cut_until_it_is_lifted() {
+        let cause = ContactorCause::default();
+        let mut b = connected_bank(1).with_cause(cause.clone());
+        cause.weld_main(true);
+        b.set_desired_state(ContactorId::Main, RequestableState::Open)
+            .unwrap();
+        for _ in 0..5 {
+            assert_eq!(cycle(&mut b)[MAIN], ContactorState::Closed, "welded");
+        }
+        cause.weld_main(false);
+        main_reaches(&mut b, ContactorState::Open);
+    }
+
+    #[test]
+    fn a_lost_link_drops_the_bank_and_keeps_its_contactors_as_they_are() {
+        let link = LinkCause::default();
+        let mut b = connected_bank(1).with_link(link.clone());
+        cycle(&mut b);
+        link.set(probe_device_link_virtual::LinkState::Disconnected);
+        assert_eq!(b.read().unwrap_err(), DeviceError::NotConnected);
+        assert!(b.connect(Duration::from_millis(1)).is_err());
+        link.set(probe_device_link_virtual::LinkState::Up);
+        b.connect(Duration::from_millis(1)).unwrap();
+        assert_eq!(cycle(&mut b)[MAIN], ContactorState::Closed);
     }
 
     #[test]

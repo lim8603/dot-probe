@@ -21,15 +21,25 @@
 //!
 //! A robot here refuses a system reset: the reset restarts the process, which
 //! would take every other robot in it down too.
+//!
+//! The entrance for causes inside the robots' bodies ([`http`]) listens on
+//! `ROBOT_SIM_HTTP_ADDR` (`127.0.0.1:21111` when unset) and verifies the fleet's
+//! token with `JWT_SECRET`, the Solution Server's value; without it the simulator
+//! does not start. It is served over TLS from `PROBE_TLS_CERT` and `PROBE_TLS_KEY`,
+//! in plaintext only in a build with `insecure-plaintext`. `ROBOT_SIM_HTTP_ADDR=off`
+//! runs without an entrance at all, as measuring a robot's cost does. See ADR-101.
 
+mod http;
 mod roster;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use probe_robot_server::assembly::{self, AssembledRobot, RobotSpec};
 use probe_robot_server::boot::Boot;
+use probe_robot_server::causes::CauseBoard;
 use probe_robot_server::dock_marker::DockMarker;
 use probe_robot_server::fleet_link::mqtt::Brokers;
 use probe_robot_server::{log_queue, tick_report};
@@ -151,6 +161,7 @@ fn parse_args() -> Result<Args, String> {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args = parse_args()?;
+    let entrance = Entrance::from_env()?;
     let planned = match &args.what {
         Run::Roster(path) => plan_roster(&Roster::load(path)?)?,
         Run::Count { model_path, robots } => {
@@ -178,6 +189,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
     let linked = planned.iter().filter(|p| p.brokers.is_some()).count();
     let mut robots = Vec::with_capacity(planned.len());
+    let mut boards = Vec::with_capacity(planned.len());
     for plan in planned {
         if let Some(dir) = &plan.data_dir {
             forget_dock(dir).await?;
@@ -190,9 +202,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             restarted_on_reset: false,
         };
         let mut robot = Box::pin(assembly::assemble(&plan.config, spec)).await?;
+        boards.push(http::SimRobot {
+            id: plan.id,
+            model: plan.config.robot.name.clone(),
+            board: Arc::new(CauseBoard::new(std::mem::take(&mut robot.causes))),
+        });
         Box::pin(robot.start()).await?;
         robots.push(robot);
     }
+    entrance.serve(boards).await?;
     tracing::info!(
         "{} robots running ({linked} linked to a fleet), started in {} ms",
         robots.len(),
@@ -313,6 +331,87 @@ fn simulated_model(toml: &str, name: &str) -> Result<ModelConfig, String> {
     config.realtime.mode = RealtimeMode::Off;
     Ok(config)
 }
+
+/// Where the entrance for causes listens, if anywhere, read before any robot starts
+/// so a missing secret fails the start at once.
+enum Entrance {
+    Off,
+    On {
+        addr: String,
+        verifier: Arc<http::TokenVerifier>,
+    },
+}
+
+impl Entrance {
+    /// # Errors
+    /// `JWT_SECRET` unset while the entrance is on: a simulator that cannot verify
+    /// the token does not start, rather than serve an open surface.
+    fn from_env() -> Result<Self, String> {
+        let addr =
+            std::env::var("ROBOT_SIM_HTTP_ADDR").unwrap_or_else(|_| DEFAULT_HTTP_ADDR.to_owned());
+        if addr == "off" {
+            return Ok(Self::Off);
+        }
+        let secret = std::env::var("JWT_SECRET").map_err(|_| {
+            "JWT_SECRET must be set to the Solution Server's value for the entrance on \
+             ROBOT_SIM_HTTP_ADDR, or ROBOT_SIM_HTTP_ADDR=off to run without one"
+                .to_owned()
+        })?;
+        Ok(Self::On {
+            addr,
+            verifier: Arc::new(http::TokenVerifier::from_secret(secret.as_bytes())),
+        })
+    }
+
+    /// Starts serving `robots`.
+    ///
+    /// # Errors
+    /// The address cannot be bound, or the TLS material is incomplete or refused.
+    async fn serve(self, robots: Vec<http::SimRobot>) -> Result<(), Box<dyn std::error::Error>> {
+        let Self::On { addr, verifier } = self else {
+            tracing::info!("no entrance for causes (ROBOT_SIM_HTTP_ADDR=off)");
+            return Ok(());
+        };
+        let listener = tokio::net::TcpListener::bind(&addr)
+            .await
+            .map_err(|e| format!("ROBOT_SIM_HTTP_ADDR `{addr}`: {e}"))?;
+        let router = http::router(Arc::new(robots), verifier);
+        let transport = probe_tls::server_transport().map_err(|e| format!("{e:#}"))?;
+        tracing::info!(
+            "entrance for causes on {}://{addr}/robots",
+            transport.http_scheme()
+        );
+        tokio::spawn(async move {
+            let outcome = match transport {
+                probe_tls::ServerTransport::Tls(material) => {
+                    // The console's identity is its bearer token, not a certificate.
+                    let material = probe_tls::ServerTlsMaterial {
+                        client_ca_pem: None,
+                        ..*material
+                    };
+                    match probe_tls::rustls_server_config(&material)
+                        .and_then(|c| Ok(probe_tls::TlsListener::from_listener(listener, c)?))
+                    {
+                        Ok(tls) => axum::serve(tls, router).await,
+                        Err(e) => {
+                            tracing::error!("entrance TLS setup failed: {e:#}");
+                            return;
+                        }
+                    }
+                }
+                probe_tls::ServerTransport::Plaintext => axum::serve(listener, router).await,
+            };
+            if let Err(e) = outcome {
+                tracing::error!("entrance for causes stopped: {e}");
+            }
+        });
+        Ok(())
+    }
+}
+
+/// Where the entrance listens by default: beside the simulator's management peer
+/// (ADR-057).
+const DEFAULT_HTTP_ADDR: &str = "127.0.0.1:21111";
 
 /// Removes the dock marker a robot's last run left in `dir`. The simulator puts
 /// every robot where its roster says at every start, so a marker from before would

@@ -4,6 +4,8 @@
 pub mod assembly;
 pub mod boot;
 pub mod bundle_fetch;
+#[cfg(feature = "virtual")]
+pub mod causes;
 pub mod counters;
 pub mod data_dir;
 pub mod dock_marker;

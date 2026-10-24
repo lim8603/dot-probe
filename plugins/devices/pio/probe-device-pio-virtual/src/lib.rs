@@ -10,6 +10,7 @@
 //! heard only after a few reads of contact, like a module that must pair first.
 //!
 //! [`world`] holds equipment that outlives a handshake and is shared by many robots.
+//! The module's own [`LinkCause`] makes it go silent or drop off. See ADR-101.
 
 pub mod world;
 
@@ -17,6 +18,7 @@ use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, PioCapability, PioCommandError,
     PioCommands, PioLink, PioMedium, PioPeer, PioPort, PioSample, SensorHealth, SensorStatus,
 };
+use probe_device_link_virtual::LinkCause;
 
 /// The equipment's answer to one read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +99,7 @@ pub struct VirtualPio<R> {
     sample: Option<PioSample>,
     connected: bool,
     responder: R,
+    link: LinkCause,
 }
 
 impl<R: PioResponder> VirtualPio<R> {
@@ -120,7 +123,15 @@ impl<R: PioResponder> VirtualPio<R> {
             sample: None,
             connected: false,
             responder,
+            link: LinkCause::default(),
         }
+    }
+
+    /// The module with its link `link`.
+    #[must_use]
+    pub fn with_link(mut self, link: LinkCause) -> Self {
+        self.link = link;
+        self
     }
 
     /// The equipment side, for a test to steer between reads.
@@ -188,6 +199,7 @@ impl<R: PioResponder> DeviceDriver for VirtualPio<R> {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         self.sample = Some(match self.wired_peer {
             Some(peer) => self.hear(peer),
             None => PioSample::NONE,
@@ -199,6 +211,7 @@ impl<R: PioResponder> DeviceDriver for VirtualPio<R> {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         if self.wired_peer != self.commands.peer() {
             self.in_reach = 0;
         }
@@ -210,6 +223,7 @@ impl<R: PioResponder> DeviceDriver for VirtualPio<R> {
 
 impl<R: PioResponder> Connectable for VirtualPio<R> {
     fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.link.connect()?;
         self.connected = true;
         Ok(())
     }

@@ -4,6 +4,8 @@
 //! and releases from outside the device thread: a test, or a simulation acting for the
 //! person at the robot. A virtual robot with it runs the real reset handling, timed by
 //! the runtime.
+//!
+//! Its [`LinkCause`] makes it go silent or drop off. See ADR-101.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus, SystemPanelPort,
 };
+use probe_device_link_virtual::LinkCause;
 
 /// The reset button of a [`VirtualSystemPanel`], held outside its device thread.
 #[derive(Debug, Clone, Default)]
@@ -36,6 +39,7 @@ pub struct VirtualSystemPanel {
     /// The button as the last cycle read it; `None` before the first read.
     read: Option<bool>,
     connected: bool,
+    link: LinkCause,
 }
 
 impl VirtualSystemPanel {
@@ -47,7 +51,15 @@ impl VirtualSystemPanel {
             button,
             read: None,
             connected: false,
+            link: LinkCause::default(),
         }
+    }
+
+    /// The panel with its link `link`.
+    #[must_use]
+    pub fn with_link(mut self, link: LinkCause) -> Self {
+        self.link = link;
+        self
     }
 }
 
@@ -76,6 +88,7 @@ impl DeviceDriver for VirtualSystemPanel {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         self.read = Some(self.button.0.load(Ordering::Acquire));
         Ok(())
     }
@@ -87,6 +100,7 @@ impl DeviceDriver for VirtualSystemPanel {
 
 impl Connectable for VirtualSystemPanel {
     fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.link.connect()?;
         self.connected = true;
         Ok(())
     }

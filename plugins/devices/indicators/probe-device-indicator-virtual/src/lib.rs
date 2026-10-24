@@ -4,11 +4,14 @@
 //! first write on; until then it is off. A virtual robot with it runs the real
 //! indicator handling, the start warning included, and a silent one stops the robot
 //! like real indicators would. See ADR-079.
+//!
+//! Its [`LinkCause`] makes it go silent or drop off. See ADR-101.
 
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, IndicatorCapability, IndicatorMode,
     IndicatorPort, SensorHealth, SensorStatus,
 };
+use probe_device_link_virtual::LinkCause;
 
 /// Behavioural virtual indicators.
 #[derive(Debug)]
@@ -18,6 +21,7 @@ pub struct VirtualIndicator {
     staged: IndicatorMode,
     shown: IndicatorMode,
     connected: bool,
+    link: LinkCause,
 }
 
 impl VirtualIndicator {
@@ -29,7 +33,15 @@ impl VirtualIndicator {
             staged: IndicatorMode::Off,
             shown: IndicatorMode::Off,
             connected: false,
+            link: LinkCause::default(),
         }
+    }
+
+    /// The indicator with its link `link`.
+    #[must_use]
+    pub fn with_link(mut self, link: LinkCause) -> Self {
+        self.link = link;
+        self
     }
 }
 
@@ -58,6 +70,7 @@ impl DeviceDriver for VirtualIndicator {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         Ok(())
     }
 
@@ -65,6 +78,7 @@ impl DeviceDriver for VirtualIndicator {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         self.shown = self.staged;
         Ok(())
     }
@@ -72,6 +86,7 @@ impl DeviceDriver for VirtualIndicator {
 
 impl Connectable for VirtualIndicator {
     fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.link.connect()?;
         self.connected = true;
         Ok(())
     }
