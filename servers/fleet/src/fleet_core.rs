@@ -7369,9 +7369,12 @@ impl FleetCore {
     /// PIO it carries the port's step, bound to the port, and the robot runs the
     /// charger's protocol from the entry node, driving the entry link the layout
     /// the spec names draws. See ADR-094.
-    /// A charger the robot works over its own PIO ends with the robot driving
-    /// out unless the site keeps charged robots on their chargers: then the robot
-    /// stays on the contact once the protocol's signals are down. See ADR-095.
+    /// At a charger the robot works over its own PIO the robot stays on the
+    /// contact once the protocol's signals are down, whatever the site does with
+    /// charged robots: its next move leaves by the reverse link. A site that
+    /// sends them to a wait node sends one from the charger it stands on, and one
+    /// with no free wait node waits on its charger, not on the dock's entry node,
+    /// where it would block the way in. See ADR-095.
     fn charge_task_spec(&self, assignment: &ChargeAssignment) -> TaskSpec {
         let mut spec = TaskSpec::new(assignment.charge_task, "charge");
         spec.layout = self.layout_ref();
@@ -7383,7 +7386,7 @@ impl FleetCore {
                         port: step.port.clone(),
                     })
                     .with_equipment(step.clone());
-                spec.stay_docked = self.site.charge_done == ChargeDone::Stay;
+                spec.stay_docked = true;
                 spec
             }
             None => spec,
@@ -13814,22 +13817,22 @@ mod tests {
         charge
     }
 
-    /// A site that keeps charged robots on their chargers tells the robot at a
-    /// charger it works over its own PIO to stay on the contact when the charge
-    /// ends; the default sends it out as the protocol says. See ADR-095.
+    /// The robot at a charger it works over its own PIO stays on the contact
+    /// when the charge ends, whether the site keeps charged robots on their
+    /// chargers or sends them to a wait node: from the contact the wait move
+    /// takes it, and with no free wait node it waits there and not on the entry
+    /// node the next robot comes in by. See ADR-095.
     #[test]
-    fn a_direct_charge_stays_docked_only_where_the_site_keeps_robots_on_chargers() {
-        let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
-        let charge = charging_at_direct_charger(&mut core, Uuid::new_v4());
-        assert!(!charge.stay_docked);
-
-        let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
-        core.set_site_policy(SitePolicy {
-            charge_done: ChargeDone::Stay,
-            ..SitePolicy::default()
-        });
-        let charge = charging_at_direct_charger(&mut core, Uuid::new_v4());
-        assert!(charge.stay_docked);
+    fn a_direct_charge_ends_on_the_contact_whatever_the_site_does_next() {
+        for charge_done in [ChargeDone::WaitNode, ChargeDone::Stay] {
+            let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+            core.set_site_policy(SitePolicy {
+                charge_done,
+                ..SitePolicy::default()
+            });
+            let charge = charging_at_direct_charger(&mut core, Uuid::new_v4());
+            assert!(charge.stay_docked, "{charge_done:?}");
+        }
     }
 
     /// At a charger the robot works over its own PIO, the robot drives to the
