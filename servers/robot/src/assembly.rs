@@ -1047,5 +1047,10 @@ after_charge = [\"contactor\"]
         );
         assert!(!text.contains("charge_aux_hangs"));
         assert!(hang_text.contains("\ncharge_aux_hangs = true\n"));
+        // Driving with a reversed wheel it would not reach a charger: it starts on one.
+        let start = |config: &ModelConfig| config.simulation.and_then(|s| s.start);
+        assert_eq!(start(&plain), None);
+        assert_eq!(start(&hang), None);
+        assert!(start(&reversed).is_some());
     }
 }

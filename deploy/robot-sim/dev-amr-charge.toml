@@ -4,9 +4,10 @@
 # steering standing still (ADR-090 D9) — with a battery that runs down standing
 # fast enough to need the charger again within minutes.
 #
-# Two variants fail a check, each one line away from this file:
+# Two variants fail a check:
 #   dev-amr-charge-hang.toml      the charge contactor's auxiliary contact hangs
-#   dev-amr-charge-reversed.toml  the rear steering wheel turns the wrong way
+#   dev-amr-charge-reversed.toml  the rear steering wheel turns the wrong way, and
+#                                 the robot starts on its charger
 
 [robot]
 name = "dev-amr-charge"

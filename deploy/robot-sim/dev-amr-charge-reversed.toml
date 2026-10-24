@@ -1,14 +1,9 @@
-# dev-amr-charge.toml whose rear steering wheel turns the wrong way: the
-# steering check after a charge fails on it and the robot stays on the charger.
-# The development stack's virtual robot for the charge drill (deploy/drills/
-# charge_end_drill.py): dev-amr.toml on a double-steer drive that charges at a
-# charger and checks itself after each charge — its charge contactor, then its
-# steering standing still (ADR-090 D9) — with a battery that runs down standing
-# fast enough to need the charger again within minutes.
-#
-# Two variants fail a check, each one line away from this file:
-#   dev-amr-charge-hang.toml      the charge contactor's auxiliary contact hangs
-#   dev-amr-charge-reversed.toml  the rear steering wheel turns the wrong way
+# dev-amr-charge.toml whose rear steering wheel turns the wrong way, standing on
+# cell 2's charger from the start: it charges where it stands, the steering check
+# after the charge fails and the robot stays on the charger. A robot driving with
+# a reversed wheel would not reach a charger at all: it strays off its first
+# turn, so the drill finds it where the fault would be found on site, before it
+# drives off.
 
 [robot]
 name = "dev-amr-charge-reversed"
@@ -20,9 +15,12 @@ brake_release_test = false
 main_contactor = "none"
 localization_motion = "none"
 
-# The pose is simulated and always found; the roster sets where each robot starts.
+# The pose is simulated and always found. It starts on the contact node K2 of
+# the seed's -ChargeDrill, facing the way the dock is driven into (south): the
+# stack keeps a start the model names rather than the roster's.
 [simulation]
 level = "localization"
+start = { x = 14.0, y = 8.0, theta = -1.5707963267948966 }
 
 # The rear steering wheel turns the wrong way, its encoder reading where it
 # turned: the steering check after a charge fails on it.
