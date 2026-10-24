@@ -225,7 +225,7 @@ mod tests {
     /// Number of embedded migrations (`migrations/0001` onward). Bump when a
     /// migration is added. Guards against an accidentally dropped or duplicated
     /// migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 2;
+    const MIGRATION_COUNT: usize = 3;
 
     #[test]
     fn migrator_has_all_schema_migrations() {
@@ -245,6 +245,21 @@ mod tests {
             .map(|v| i64::try_from(v).expect("migration count fits i64"))
             .collect();
         assert_eq!(versions, expected);
+    }
+
+    /// The tests that run the standard protocols read every migration that
+    /// writes them, so they run the protocols as they ship.
+    #[test]
+    fn the_protocol_tests_read_every_migration_that_writes_protocols() {
+        for migration in MIGRATOR.iter() {
+            if migration.sql.contains("public.protocols") {
+                assert!(
+                    probe_world::seeded::SOLUTION_MIGRATIONS.contains(&*migration.sql),
+                    "{} writes the standard protocols and is not in SOLUTION_MIGRATIONS",
+                    migration.description
+                );
+            }
+        }
     }
 
     /// All migrations are forward-only (no reversible `down` scripts in this set).

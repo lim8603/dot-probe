@@ -6,6 +6,7 @@ import { type components } from '../../api/types';
 import { type PortProtocol, pickProtocol, stageTimeouts, withStageTimeouts } from './equipmentPortList';
 import { type ProtocolMedium } from '../../features/master/useProtocols';
 import { fs } from '../../theme/tokens';
+import { systemName, systemStageName } from '../../lib/systemNames';
 import { unitAdornment } from './withUnit';
 
 type Protocol = components['schemas']['Protocol'];
@@ -65,7 +66,8 @@ export default function PortProtocolField({
           select: {
             renderValue: (selectedId: unknown) => {
               if (!selectedId) return t('port.protocolNone');
-              return protocols.find((p) => p.id === selectedId)?.name ?? String(selectedId).slice(0, 8);
+              const picked = protocols.find((p) => p.id === selectedId);
+              return picked ? systemName(t, picked.name, picked.is_system) : String(selectedId).slice(0, 8);
             },
           },
         }}
@@ -75,7 +77,7 @@ export default function PortProtocolField({
           <MenuItem key={p.id} value={p.id}>
             <Stack direction="row" alignItems="baseline" spacing={1} sx={{ width: '100%', minWidth: 0 }}>
               <Typography variant="body2" noWrap sx={{ flex: 1 }}>
-                {p.name}
+                {systemName(t, p.name, p.is_system)}
                 {p.is_system ? ` · ${t('protocols.system.badge')}` : ''}
               </Typography>
               <Typography variant="caption" color="probe.textFaint" noWrap>
@@ -118,7 +120,7 @@ export default function PortProtocolField({
                 }}
               >
                 <Typography variant="body2" noWrap fontWeight={set ? 700 : 500} sx={{ flex: 1, minWidth: 0 }}>
-                  {row.name}
+                  {systemStageName(t, row.name, protocol?.is_system)}
                 </Typography>
                 <TextField
                   type="number"

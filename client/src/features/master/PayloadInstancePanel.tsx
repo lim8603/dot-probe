@@ -25,6 +25,7 @@ import { useOrganizationLabel, useOrganizations } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
 import { handlingLabel } from './payloadMeta';
 import { formatDate, formatDateTime } from '../../lib/dateFormat';
+import { systemName } from '../../lib/systemNames';
 import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidth';
 
 type Payload = components['schemas']['Payload'];
@@ -99,7 +100,7 @@ export default function PayloadInstancePanel({
             .filter((p) => p.id !== payload.id && (!p.is_system || payload.is_system))
             .map((p) => ({
               id: p.id,
-              name: p.name,
+              name: systemName(t, p.name, p.is_system),
               generic: p.is_system,
               meta: [
                 p.length_mm != null && p.width_mm != null && p.height_mm != null
@@ -338,13 +339,13 @@ export default function PayloadInstancePanel({
         resource="payload-instances"
         ownerKey="payload_id"
         ownerId={payload.id}
-        ownerName={payload.name}
+        ownerName={systemName(t, payload.name, payload.is_system)}
         defaultPrefix={defaultPrefix}
       />
 
       <CrudEditFormDialog
         edit={edit}
-        createTitle={t('payloads.instances.form.createTitle', { type: payload.name })}
+        createTitle={t('payloads.instances.form.createTitle', { type: systemName(t, payload.name, payload.is_system) })}
         editTitle={t('payloads.instances.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
       >

@@ -32,6 +32,7 @@ import {
 import { Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
+import { systemName } from '../../lib/systemNames';
 
 import PageGuide from '../../components/layout/PageGuide';
 import { createLiveValue, type LiveValue, useLiveValue } from '../../hooks/liveValue';
@@ -339,11 +340,9 @@ export default function LayoutEditorView() {
   const portProtocolText = (port: OverlayPort): string => {
     const dc = port.direct_comm;
     if (!dc) return t('port.protocolNone');
-    const name =
-      protocolCatalog.protocols.find((p) => p.id === dc.protocol_id)?.name ??
-      dc.protocol_name ??
-      dc.protocol_id.slice(0, 8);
-    return name;
+    const known = protocolCatalog.protocols.find((p) => p.id === dc.protocol_id);
+    if (known) return systemName(t, known.name, known.is_system);
+    return dc.protocol_name ? systemName(t, dc.protocol_name, dc.protocol_is_system) : dc.protocol_id.slice(0, 8);
   };
   /**
    * Timeout per protocol stage, with this port's override where set; the card lists only the

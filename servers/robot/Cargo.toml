@@ -98,6 +98,7 @@ virtual = [
 ]
 
 [dev-dependencies]
+probe-world = { path = "../../core/probe-world", features = ["seeded-protocols"] }
 async-trait = { workspace = true }
 # A broker in the test process, for the fleet link to reach the fleet's adapter through.
 rumqttd = { workspace = true }

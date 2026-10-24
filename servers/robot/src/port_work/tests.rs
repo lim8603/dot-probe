@@ -45,11 +45,11 @@ const TIGHT: DockTolerance = DockTolerance {
 
 /// Transfer, load and bidirectional, as seeded.
 fn seeded_bodies() -> [ProtocolBody; 3] {
-    const SEED: &str = include_str!("../../../../servers/solution/migrations/0001_baseline.sql");
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
     [
-        "프로브 표준 이재 IR",
-        "프로브 표준 적재 IR",
-        "프로브 표준 양방향 IR",
+        "Probe standard transfer IR",
+        "Probe standard load IR",
+        "Probe standard bidirectional IR",
     ]
     .map(|name| probe_world::protocol::seeded_body(SEED, name).unwrap())
 }

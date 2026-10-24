@@ -442,7 +442,7 @@ async fn the_generic_seeds_open_the_handover_for_every_kind() {
         .as_array()
         .expect("items")
         .iter()
-        .filter(|r| r["name"].as_str().is_some_and(|n| n.starts_with("범용 ")))
+        .filter(|r| r["name"].as_str().is_some_and(|n| n.starts_with("Generic ")))
         .collect();
     let mut kinds: Vec<&str> = rows
         .iter()
@@ -484,7 +484,7 @@ async fn the_generic_seeds_open_the_handover_for_every_kind() {
         .as_array()
         .expect("items")
         .iter()
-        .filter(|r| r["name"].as_str().is_some_and(|n| n.starts_with("범용 ")))
+        .filter(|r| r["name"].as_str().is_some_and(|n| n.starts_with("Generic ")))
         .collect();
     let mut tracking: Vec<bool> = rows
         .iter()

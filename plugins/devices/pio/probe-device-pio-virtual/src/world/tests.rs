@@ -25,12 +25,11 @@ const GIVE_UP_MS: u64 = 600_000;
 
 /// Transfer, load and bidirectional, as seeded.
 fn seeded_bodies() -> [ProtocolBody; 3] {
-    const SEED: &str =
-        include_str!("../../../../../../servers/solution/migrations/0001_baseline.sql");
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
     [
-        "프로브 표준 이재 IR",
-        "프로브 표준 적재 IR",
-        "프로브 표준 양방향 IR",
+        "Probe standard transfer IR",
+        "Probe standard load IR",
+        "Probe standard bidirectional IR",
     ]
     .map(|name| probe_world::protocol::seeded_body(SEED, name).unwrap())
 }
@@ -437,9 +436,8 @@ fn a_world_refuses_a_repeated_port_or_a_shared_radio_address() {
 
 /// The standard charger as the Solution seeds it.
 fn charger_body() -> ProtocolBody {
-    const SEED: &str =
-        include_str!("../../../../../../servers/solution/migrations/0001_baseline.sql");
-    probe_world::protocol::seeded_body(SEED, "프로브 표준 충전기").unwrap()
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
+    probe_world::protocol::seeded_body(SEED, "Probe standard charger").unwrap()
 }
 
 /// Runs a charge to its end with the robot's module `pio` at the charger `link`
@@ -515,9 +513,9 @@ fn a_transfer_port_is_no_charger() {
 
 #[test]
 fn a_rack_that_trades_no_signals_never_answers_and_still_holds_its_payload() {
-    const SEED: &str =
-        include_str!("../../../../../../servers/solution/migrations/0001_baseline.sql");
-    let body = probe_world::protocol::seeded_body(SEED, "프로브 표준 신호 없는 이재").unwrap();
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
+    let body =
+        probe_world::protocol::seeded_body(SEED, "Probe standard signal-less transfer").unwrap();
     let [transfer, _, _] = seeded_bodies();
     let spec = PortSpec {
         id: "R1".into(),

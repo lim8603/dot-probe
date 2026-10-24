@@ -129,6 +129,7 @@ tiny-skia = { workspace = true }
 toml = "0.8"
 
 [dev-dependencies]
+probe-world = { path = "../../core/probe-world", features = ["seeded-protocols"] }
 # The discovery loop is an integration between two crates, and a hand-rolled
 # responder in the test would only prove our decoder agrees with our encoder.
 # Standing the real agent up is what catches the two sides drifting.

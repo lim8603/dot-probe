@@ -132,7 +132,7 @@ async fn the_bidirectional_template_forks_on_the_equipments_answer() {
     };
     let app = &fx.app;
 
-    let both = system_protocol(app, "프로브 표준 양방향 RF").await;
+    let both = system_protocol(app, "Probe standard bidirectional RF").await;
     assert_eq!(both["direction"], "both");
     assert_eq!(both["template"], "bidirectional");
 
@@ -162,8 +162,8 @@ async fn the_bidirectional_template_forks_on_the_equipments_answer() {
 
     // Each branch is its one-way twin without the two opening stages.
     for (branch, twin) in [
-        (&load, "프로브 표준 적재 RF"),
-        (&transfer, "프로브 표준 이재 RF"),
+        (&load, "Probe standard load RF"),
+        (&transfer, "Probe standard transfer RF"),
     ] {
         let mine: Vec<&str> = branch["stages"]
             .as_array()
@@ -214,27 +214,28 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     assert_eq!(
         names,
         [
-            "프로브 표준 도어 IR",
-            "프로브 표준 도어 RF",
-            "프로브 표준 신호 없는 이재",
-            "프로브 표준 양방향 IR",
-            "프로브 표준 양방향 RF",
-            "프로브 표준 이재 IR",
-            "프로브 표준 이재 RF",
-            "프로브 표준 적재 IR",
-            "프로브 표준 적재 RF",
-            "프로브 표준 충전기",
+            "Probe standard bidirectional IR",
+            "Probe standard bidirectional RF",
+            "Probe standard charger",
+            "Probe standard door IR",
+            "Probe standard door RF",
+            "Probe standard load IR",
+            "Probe standard load RF",
+            "Probe standard signal-less transfer",
+            "Probe standard transfer IR",
+            "Probe standard transfer RF",
         ]
     );
     for row in page["items"].as_array().unwrap() {
         assert_eq!(row["is_system"], true);
-        // The handshakes the robot executes are at version 2, the charger at 3 (a
-        // longer way out); the door's radio twin and the protocol over no medium
-        // have not changed since they were seeded.
+        // Each moved one version on for its English names. Before that the
+        // handshakes the robot executes were at version 2, the charger at 3 (a
+        // longer way out), and the door's radio twin and the protocol over no
+        // medium at their first.
         let expected = match (row["template"].as_str(), row["medium"].as_str()) {
-            (Some("door"), Some("RF")) | (_, Some("NONE")) => 1,
-            (Some("charger"), _) => 3,
-            _ => 2,
+            (Some("door"), Some("RF")) | (_, Some("NONE")) => 2,
+            (Some("charger"), _) => 4,
+            _ => 3,
         };
         assert_eq!(row["version"], expected, "{}", row["name"]);
         assert_eq!(row["referenced_by_count"], 0);
@@ -243,7 +244,7 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
 
     // Transfer = equipment → robot, 11 stages, and the equipment declares
     // completion first: stage 6 drops SEND/MAT while the robot still holds RCV.
-    let transfer = system_protocol(app, "프로브 표준 이재 RF").await;
+    let transfer = system_protocol(app, "Probe standard transfer RF").await;
     assert_eq!(transfer["direction"], "equipment_to_robot");
     assert_eq!(transfer["template"], "transfer");
     let stages = transfer["body"]["stages"].as_array().unwrap();
@@ -252,14 +253,14 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     assert_eq!(stages[6]["output"], json!(["VALID", "TR_REQ", "RCV"]));
     assert_eq!(stages[2]["timeout_s"], 180);
     // The IR twin is the same body over the other medium.
-    let transfer_ir = system_protocol(app, "프로브 표준 이재 IR").await;
+    let transfer_ir = system_protocol(app, "Probe standard transfer IR").await;
     assert_eq!(transfer_ir["medium"], "IR");
     assert_eq!(transfer_ir["body"], transfer["body"]);
     // So is the door's, whose pass is stage 4.
-    let door = system_protocol(app, "프로브 표준 도어 RF").await;
+    let door = system_protocol(app, "Probe standard door RF").await;
     assert_eq!(door["template"], "door");
     assert_eq!(door["body"]["stages"][4]["action"], "pass");
-    let door_ir = system_protocol(app, "프로브 표준 도어 IR").await;
+    let door_ir = system_protocol(app, "Probe standard door IR").await;
     assert_eq!(door_ir["body"], door["body"]);
 
     // Version 2 tells the executor what it needs (ADR-085): the robot's
@@ -293,7 +294,7 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     );
     // Equipment that trades no signals: no map, no direction (the task says
     // which way), and stages that are the robot's own actions. See ADR-085.
-    let signal_less = system_protocol(app, "프로브 표준 신호 없는 이재").await;
+    let signal_less = system_protocol(app, "Probe standard signal-less transfer").await;
     assert_eq!(signal_less["medium"], "NONE");
     assert!(signal_less["direction"].is_null());
     assert_eq!(
@@ -318,7 +319,7 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
 
     // The bidirectional branches carry the same marks, numbered on from the
     // shared stages: the load branch expects its place empty up to stage 5.
-    let both = system_protocol(app, "프로브 표준 양방향 RF").await;
+    let both = system_protocol(app, "Probe standard bidirectional RF").await;
     let load_branch = &both["body"]["branches"][0];
     assert_eq!(load_branch["key"], "load");
     assert_eq!(load_branch["stages"][1]["action"], "dock");
@@ -327,7 +328,7 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
 
     // The charger's version 2 says when the robot docks, closes and opens its
     // charge contactor and leaves, and which signal is the charger's output.
-    let charger = system_protocol(app, "프로브 표준 충전기").await;
+    let charger = system_protocol(app, "Probe standard charger").await;
     let charger_actions: Vec<_> = charger["body"]["stages"]
         .as_array()
         .unwrap()

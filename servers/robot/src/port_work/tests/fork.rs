@@ -243,8 +243,9 @@ fn a_port_without_its_offset_or_too_low_for_the_fork_is_refused_before_anything_
 
 /// A rack keeping the standard transfer without signals, holding a payload or not.
 fn rack(material: bool) -> PortSpec {
-    const SEED: &str = include_str!("../../../../../servers/solution/migrations/0001_baseline.sql");
-    let body = probe_world::protocol::seeded_body(SEED, "프로브 표준 신호 없는 이재").unwrap();
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
+    let body =
+        probe_world::protocol::seeded_body(SEED, "Probe standard signal-less transfer").unwrap();
     PortSpec {
         id: "A1".into(),
         protocol: PinnedProtocol::new("p-1".into(), 1, "NONE".into(), false, body),

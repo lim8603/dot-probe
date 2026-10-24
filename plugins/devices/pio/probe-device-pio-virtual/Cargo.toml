@@ -15,6 +15,7 @@ probe-world = { path = "../../../../core/probe-world" }
 thiserror.workspace = true
 
 [dev-dependencies]
+probe-world = { path = "../../../../core/probe-world", features = ["seeded-protocols"] }
 serde_json.workspace = true
 
 [lints]

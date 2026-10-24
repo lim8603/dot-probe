@@ -31,6 +31,7 @@ import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { isFixedKind, robotKindOf } from './robotKind';
 import { withUnit } from '../../components/master/withUnit';
 import { fs } from '../../theme/tokens';
+import { systemName } from '../../lib/systemNames';
 import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidth';
 
 type RobotModel = components['schemas']['RobotModel'];
@@ -247,7 +248,7 @@ export default function RobotInstancePanel({
               const slots = summarizeCellArray(parseCellArray(m.payload_slots));
               return {
                 id: m.id,
-                name: m.name,
+                name: systemName(t, m.name, m.is_system),
                 generic: m.is_system,
                 meta: [
                   m.drive ? t(`robots.drive.${m.drive}`, { defaultValue: m.drive }) : null,
@@ -552,13 +553,13 @@ export default function RobotInstancePanel({
         resource="robot-instances"
         ownerKey="model_id"
         ownerId={model.id}
-        ownerName={model.name}
+        ownerName={systemName(t, model.name, model.is_system)}
         defaultPrefix={defaultPrefix}
       />
 
       <CrudEditFormDialog
         edit={edit}
-        createTitle={t('robots.instances.form.createTitle', { model: model.name })}
+        createTitle={t('robots.instances.form.createTitle', { model: systemName(t, model.name, model.is_system) })}
         editTitle={t('robots.instances.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
       >

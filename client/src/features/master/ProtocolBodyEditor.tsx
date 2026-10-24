@@ -14,6 +14,7 @@ import {
   Typography,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { systemStageName } from '../../lib/systemNames';
 import { Close as CloseIcon } from '../../components/icons';
 import {
   SIGNAL_BEHAVIORS,
@@ -41,6 +42,8 @@ export interface ProtocolBodyEditorProps {
   body: ProtocolBody;
   /** Omit for read-only (detail card). */
   onChange?: (next: ProtocolBody) => void;
+  /** A standard template's body, whose stage names show in the viewer's language. */
+  system?: boolean;
 }
 
 /**
@@ -54,8 +57,9 @@ export interface ProtocolBodyEditorProps {
  * references); the editor only makes impossible states unrepresentable, such as toggling the same
  * name twice.
  */
-export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEditorProps) {
+export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolBodyEditorProps) {
   const { t } = useTranslation('solution');
+  const stageName = (name: string) => systemStageName(t, name, system);
   const readOnly = !onChange;
   // One direction at a time; the grid and the bit table show the same direction.
   const [direction, setDirection] = useState<Direction>('robot_to_equipment');
@@ -168,7 +172,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
                     </Box>
                     {stages.map((stage, index) => (
                       <Box component="th" key={index} sx={{ width: CELL, p: 0.25, verticalAlign: 'bottom', fontWeight: 400 }}>
-                        <Tooltip title={`${index} · ${stage.name} · ${stage.timeout_s} s`}>
+                        <Tooltip title={`${index} · ${stageName(stage.name)} · ${stage.timeout_s} s`}>
                           <Typography variant="caption" display="block" textAlign="center" color="text.secondary">
                             {index}
                           </Typography>
@@ -337,7 +341,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
             </Typography>
             {readOnly ? (
               <Typography variant="body2" sx={{ flex: 1, minWidth: 0 }} noWrap>
-                {stage.name}
+                {stageName(stage.name)}
               </Typography>
             ) : (
               <TextField

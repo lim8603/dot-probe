@@ -27,8 +27,8 @@ const FILLS_IN: u32 = 150;
 
 /// The standard charger as the Solution seeds it.
 fn charger_body() -> ProtocolBody {
-    const SEED: &str = include_str!("../../../../../servers/solution/migrations/0001_baseline.sql");
-    probe_world::protocol::seeded_body(SEED, "프로브 표준 충전기").unwrap()
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
+    probe_world::protocol::seeded_body(SEED, "Probe standard charger").unwrap()
 }
 
 /// A robot in automatic before a charger, and the charge step.

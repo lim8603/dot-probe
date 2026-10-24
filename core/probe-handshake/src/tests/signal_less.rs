@@ -23,8 +23,8 @@ const LIMIT_MS: u64 = 1_000_000;
 
 /// The standard transfer without signals, as the Solution seeds it.
 fn signal_less_body() -> ProtocolBody {
-    const SEED: &str = include_str!("../../../../servers/solution/migrations/0001_baseline.sql");
-    probe_world::protocol::seeded_body(SEED, "프로브 표준 신호 없는 이재").unwrap()
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
+    probe_world::protocol::seeded_body(SEED, "Probe standard signal-less transfer").unwrap()
 }
 
 fn plan(direction: TransferDirection, retries: u8) -> Plan {
