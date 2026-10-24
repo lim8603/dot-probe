@@ -4279,8 +4279,21 @@ mod tests {
             "the task is kept"
         );
 
+        host.set_host_memory_unreported(true);
+        assert!(
+            alarms_until(&process, |a| a.contains(codes::HOST_MEMORY_UNREPORTED)
+                && a.contains(codes::HOST_MEMORY_DANGER))
+            .await,
+            "beside the grade that stands"
+        );
+
         host.set_host_memory(None);
-        assert!(alarms_until(&process, |a| !a.contains(codes::HOST_MEMORY_DANGER)).await);
+        host.set_host_memory_unreported(false);
+        assert!(
+            alarms_until(&process, |a| !a.contains(codes::HOST_MEMORY_DANGER)
+                && !a.contains(codes::HOST_MEMORY_UNREPORTED))
+            .await
+        );
         assert!(speed_until(&process, |v| v > 1.0).await, "goes on");
         process.shutdown().await.unwrap();
     }

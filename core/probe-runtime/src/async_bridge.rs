@@ -138,6 +138,12 @@ impl ControlSender {
         self.safety.set_host_memory(grade);
     }
 
+    /// Says whether the host's memory went unreported. The safety loop raises
+    /// `HOST_MEMORY_UNREPORTED` on its next cycle while it has.
+    pub fn set_host_memory_unreported(&self, unreported: bool) {
+        self.safety.set_host_memory_unreported(unreported);
+    }
+
     /// Says whether `store`, one the robot keeps on its own disk, failed its last
     /// write. The safety loop raises `ROBOT_DATA_STORE_FAILED` while any has.
     pub fn set_data_store_failed(&self, store: crate::safety_thread::DataStore, failed: bool) {

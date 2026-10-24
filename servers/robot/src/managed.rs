@@ -689,17 +689,22 @@ mod tests {
             .unwrap()
             .into_inner();
         assert!(ack.accepted);
-        let now = std::time::Instant::now();
-        assert_eq!(host.grade(now), Some(AlarmGrade::Danger), "90 % in use");
+        let grade = || host.status(std::time::Instant::now()).grade;
+        assert_eq!(grade(), Some(AlarmGrade::Danger), "90 % in use");
         surface
             .push_host_health(push(0, 0, Some(12.0)))
             .await
             .unwrap();
         assert_eq!(
-            host.grade(std::time::Instant::now()),
-            Some(AlarmGrade::Caution),
-            "no total: in use not known, pressure alone"
+            grade(),
+            Some(AlarmGrade::Danger),
+            "no total: in use not known, so its grade stands"
         );
+        surface
+            .push_host_health(push(10, 5, Some(12.0)))
+            .await
+            .unwrap();
+        assert_eq!(grade(), Some(AlarmGrade::Caution), "the pressure's");
     }
 
     #[tokio::test]
