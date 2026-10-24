@@ -1016,6 +1016,13 @@
           "params"
         ],
         "properties": {
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a robot's alarm is about (`power`, `drive`, `safety_sensor`,\n`communication`, `localization`, `payload`, `system`, `other`); absent for\nthe fleet's own alarms. See ADR-079 D5."
+          },
           "code": {
             "type": "string",
             "description": "Structured code (`estop_activated`, `motor_overheat`, …)."

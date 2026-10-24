@@ -78,6 +78,16 @@
       "Emergency": "紧急",
       "Critical": "严重"
     },
+    "category": {
+      "power": "电源",
+      "drive": "行驶",
+      "safety_sensor": "安全传感器",
+      "communication": "通信",
+      "localization": "定位",
+      "payload": "载荷",
+      "system": "系统",
+      "other": "其他"
+    },
     "recovery": {
       "Manual": "需现场复位",
       "Auto": "等待自动恢复"

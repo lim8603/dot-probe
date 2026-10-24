@@ -496,6 +496,12 @@ export interface components {
          *     stand until they clear, about a robot, an order or the fleet itself.
          */
         AlarmLive: {
+            /**
+             * @description What a robot's alarm is about (`power`, `drive`, `safety_sensor`,
+             *     `communication`, `localization`, `payload`, `system`, `other`); absent for
+             *     the fleet's own alarms. See ADR-079 D5.
+             */
+            category?: string | null;
             /** @description Structured code (`estop_activated`, `motor_overheat`, …). */
             code: string;
             /** @description Severity (`AlarmGrade` `Display`: `Caution`…`Critical`). */

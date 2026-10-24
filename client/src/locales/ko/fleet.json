@@ -78,6 +78,16 @@
       "Emergency": "비상",
       "Critical": "심각"
     },
+    "category": {
+      "power": "전원",
+      "drive": "주행",
+      "safety_sensor": "안전 센서",
+      "communication": "통신",
+      "localization": "측위",
+      "payload": "운반물",
+      "system": "시스템",
+      "other": "기타"
+    },
     "recovery": {
       "Manual": "현장 Reset 필요",
       "Auto": "자동 복귀 대기"

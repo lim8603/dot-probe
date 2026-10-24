@@ -78,6 +78,16 @@
       "Emergency": "Emergency",
       "Critical": "Critical"
     },
+    "category": {
+      "power": "Power",
+      "drive": "Drive",
+      "safety_sensor": "Safety sensor",
+      "communication": "Communication",
+      "localization": "Localization",
+      "payload": "Payload",
+      "system": "System",
+      "other": "Other"
+    },
     "recovery": {
       "Manual": "On-site reset",
       "Auto": "Auto-recovering"

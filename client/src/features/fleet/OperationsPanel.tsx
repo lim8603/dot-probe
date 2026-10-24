@@ -793,25 +793,31 @@ function ActiveAlarmList({
           >
             {/* Top line: grade, robot, whether someone must go (recovery), elapsed time */}
             <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
-              <Box
-                component="span"
-                sx={{
-                  flex: 'none',
-                  px: 0.75,
-                  height: 18,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  borderRadius: 1,
-                  fontSize: fs.badge,
-                  fontWeight: 700,
-                  color: filled ? theme.palette[mark ? mark.tone : 'error'].contrastText : color,
-                  bgcolor: filled ? color : 'transparent',
-                  border: filled ? 'none' : `1px solid ${color}`,
-                  boxShadow: ring ? `0 0 0 2px ${alpha(color, 0.4)}` : 'none',
-                }}
+              {/* What a robot's alarm is about rides on the grade's tooltip, not the row. */}
+              <Tooltip
+                placement="top"
+                title={alarm.category ? t(`alarm.category.${alarm.category}`, { defaultValue: alarm.category }) : ''}
               >
-                {label}
-              </Box>
+                <Box
+                  component="span"
+                  sx={{
+                    flex: 'none',
+                    px: 0.75,
+                    height: 18,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    borderRadius: 1,
+                    fontSize: fs.badge,
+                    fontWeight: 700,
+                    color: filled ? theme.palette[mark ? mark.tone : 'error'].contrastText : color,
+                    bgcolor: filled ? color : 'transparent',
+                    border: filled ? 'none' : `1px solid ${color}`,
+                    boxShadow: ring ? `0 0 0 2px ${alpha(color, 0.4)}` : 'none',
+                  }}
+                >
+                  {label}
+                </Box>
+              </Tooltip>
               <Typography noWrap sx={{ fontSize: fs.label, fontWeight: 600, minWidth: 0 }}>
                 {name}
               </Typography>

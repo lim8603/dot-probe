@@ -26,10 +26,10 @@ use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure, TransferPhase};
 use probe_fleet_interface::{
-    AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId,
-    ContactOffset, EquipmentStep, Interrupt, LoadAboard, ReclaimAction, ReclaimVerdict,
-    ReportedAlarm, RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec,
-    TransferDirection, capability,
+    AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
+    AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, EquipmentStep,
+    Interrupt, LoadAboard, ReclaimAction, ReclaimVerdict, ReportedAlarm, RobotFaultState,
+    RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection, capability,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
@@ -2298,6 +2298,16 @@ fn to_domain_alarm(source: &str, reported: &ReportedAlarm, now_ms: u64) -> Alarm
         now_ms,
     )
     .with_recovery(wire_recovery_to_domain(reported.recovery))
+    .with_category(category_name(reported.category))
+}
+
+/// The wire spelling of a reported alarm's classification; a robot that does not
+/// say is filed under `other`, as the contract states (ADR-079 D5).
+fn category_name(category: Option<WireAlarmCategory>) -> String {
+    serde_json::to_value(category.unwrap_or(WireAlarmCategory::Other))
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "other".to_owned())
 }
 
 // The catch-all repeats an explicit arm's body on purpose: the mapping is total
@@ -11514,6 +11524,31 @@ pub(crate) mod tests {
             .iter()
             .map(ProbeEvent::type_name)
             .collect()
+    }
+
+    /// A robot's alarm keeps the class the robot gave it on its way to the panel,
+    /// and one the robot leaves unsaid is filed under `other`.
+    #[test]
+    fn a_reported_alarm_keeps_its_category() {
+        use probe_fleet_interface::ReportedAlarm;
+        let reported = |category| ReportedAlarm {
+            code: "BMS_OVER_TEMPERATURE".into(),
+            grade: WireAlarmGrade::Emergency,
+            message: "pack too hot".into(),
+            recovery: WireAlarmRecovery::Manual,
+            blocks_work: None,
+            category,
+        };
+        let sensor = to_domain_alarm("r1", &reported(Some(WireAlarmCategory::SafetySensor)), 0);
+        assert_eq!(sensor.category.as_deref(), Some("safety_sensor"));
+        assert_eq!(
+            crate::wire::AlarmLive::from_alarm(&sensor)
+                .category
+                .as_deref(),
+            Some("safety_sensor")
+        );
+        let unsaid = to_domain_alarm("r1", &reported(None), 0);
+        assert_eq!(unsaid.category.as_deref(), Some("other"));
     }
 
     #[test]

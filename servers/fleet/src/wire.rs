@@ -812,6 +812,10 @@ pub struct AlarmLive {
     /// Values the console words the sentence with from `code`; empty for a
     /// robot's own alarm, whose `message` is shown as written.
     pub params: BTreeMap<String, String>,
+    /// What a robot's alarm is about (`power`, `drive`, `safety_sensor`,
+    /// `communication`, `localization`, `payload`, `system`, `other`); absent for
+    /// the fleet's own alarms. See ADR-079 D5.
+    pub category: Option<String>,
 }
 
 impl AlarmLive {
@@ -827,6 +831,7 @@ impl AlarmLive {
             origin: alarm.origin.as_str().to_owned(),
             raised_at_ms: alarm.raised_at_ms,
             params: alarm.params.clone(),
+            category: alarm.category.clone(),
         }
     }
 }
