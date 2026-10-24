@@ -11184,7 +11184,7 @@ impl FleetCore {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use probe_fleet_interface::{Capabilities, capability};
     use probe_host_interface::{
@@ -14902,7 +14902,7 @@ mod tests {
 
     /// A transport held while its carrier drove the delivery leg:
     /// `(core, host, carrier, held mission id)`.
-    fn held_transport() -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid) {
+    pub(crate) fn held_transport() -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid) {
         let (mut core, host, carrier, delivery) = transport_past_the_pickup();
         report(
             &mut core,

@@ -1587,8 +1587,11 @@ impl FleetRuntime {
             .map_err(SettlePayloadError::Busy)
     }
 
-    /// Settle a held mission the way a person found it. Returns where the
-    /// payload is and the mission's order. See [`FleetCore::settle_held`].
+    /// Settle a held mission the way a person found it and clear the robot's
+    /// circuit breaker, as resuming does: the person has seen to what held it,
+    /// and a breaker left tripped would keep the robot from work with nothing
+    /// standing to say so. Returns where the payload is and the mission's order.
+    /// See [`FleetCore::settle_held`].
     ///
     /// # Errors
     /// See [`FleetCore::settle_held`].
@@ -1598,8 +1601,17 @@ impl FleetRuntime {
         settlement: &crate::payload_hold::Settlement,
     ) -> Result<HeldAct<crate::payload_hold::PayloadPlace>, crate::payload_hold::HoldError> {
         let (order, cause) = self.held_order(mission)?;
+        let robot = self
+            .core
+            .held()
+            .get(&crate::ids::MissionId::from_uuid(mission))
+            .map(|hold| hold.robot);
+        let result = self.core.settle_held(mission, settlement)?;
+        if let Some(robot) = robot {
+            self.clear_breaker_now(robot);
+        }
         Ok(HeldAct {
-            result: self.core.settle_held(mission, settlement)?,
+            result,
             order,
             cause,
         })
@@ -1824,6 +1836,17 @@ impl FleetRuntime {
             .await
             .is_err()
         {
+            tracing::warn!(%robot, "circuit breaker not cleared: the robot's actor did not take the command");
+        }
+    }
+
+    /// [`Self::reset_breaker`] for a caller that cannot wait: a full command
+    /// queue leaves the breaker as it is and says so.
+    fn clear_breaker_now(&self, robot: Uuid) {
+        let Some(handle) = self.handles.iter().find(|h| h.robot_id == robot) else {
+            return;
+        };
+        if handle.command_tx.try_send(Command::ResetBreaker).is_err() {
             tracing::warn!(%robot, "circuit breaker not cleared: the robot's actor did not take the command");
         }
     }
@@ -4732,6 +4755,26 @@ mod tests {
 
         let fresh = handle(Instant::now());
         assert!(!fresh.latest_report().snapshot.silent);
+    }
+
+    /// Settling a held mission clears the robot's circuit breaker, as resuming
+    /// does: left tripped, the robot would take no work with nothing standing to
+    /// say why.
+    #[tokio::test]
+    async fn settling_a_held_mission_clears_the_robots_breaker() {
+        let (core, _host, carrier, mission) = crate::fleet_core::tests::held_transport();
+        let mut runtime = runtime();
+        runtime.core = core;
+        runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
+            StubAdapterConfig::new(carrier, nav_caps(), 7),
+        ))));
+        let (tx, mut rx) = mpsc::channel(4);
+        runtime.handles[0].command_tx = tx;
+
+        runtime
+            .settle_held(mission, &crate::payload_hold::Settlement::Unknown)
+            .expect("held");
+        assert!(matches!(rx.try_recv(), Ok(Command::ResetBreaker)));
     }
 
     /// The core moved the robot's traffic edge when it decided a Pause, so a
