@@ -116,17 +116,28 @@ Accepted
 
 사이트의 인증서는 모두 같은 CA 에서 나온다 — 서비스 · 에이전트 · 로봇까지. 그래서 mTLS 핸드셰이크가 끝났다는 것은 「우리 쪽 누군가」까지만 말한다. ADR-047 Am.2(#224 · Master 「인증서에 역할 표시」)가 이 문제를 에이전트 `Enroll` 한 곳에서만 막았고, 같은 모양이 나머지 표면에 남아 있었다(승인 대기 호스트에 로봇 인증서로 `Exec` · `Install` · 관제에 `ShutdownFleet` · 짝 박동 위조).
 
-**⑪ 판정은 `probe_tls::caller` 한 곳**(⑥ 과 같은 규율). `Callers::Solution` = 인증서가 `urn:probe:role:solution` 을 적었을 때만 · `Callers::Services` = 로봇 인증서(첫 Organization = 테넌트)가 아니면 받는다. 평문 개발 빌드는 판정할 인증서가 없어 열려 있다.
+**⑪ 판정은 `probe_tls::caller` 한 곳**(⑥ 과 같은 규율). `Callers::Solution` = 인증서가 `urn:probe:role:solution` 을 적었을 때만 · ~~`Callers::Services` = 로봇 인증서(첫 Organization = 테넌트)가 아니면 받는다~~ **→ ⑬ 으로 대체: 표면마다 역할 하나**. 평문 개발 빌드는 판정할 인증서가 없어 열려 있다.
 
 | 표면 | 받는 호출자 |
 |------|-------------|
 | 에이전트 제어(쓰기 · 등록 · 탈퇴) | Solution — 소속 토큰 검사보다 **먼저**(승인 대기 호스트는 토큰이 없다) |
 | 관제 `FleetService` | Solution |
-| 관제 `OrderService` · `FleetPairService` · Solution agent-reporting · release-delivery · fleet-signal · 증인 | 서비스(로봇 거절 — 로봇은 브로커 · 번들 파일로만 말한다. 번들 파일은 반대로 로봇만 받는다) |
+| 관제 `OrderService` · `FleetPairService` · Solution agent-reporting · release-delivery · fleet-signal · 증인 | ~~서비스(로봇 거절)~~ **⑬ 표** — 로봇은 브로커 · 번들 파일로만 말한다(번들 파일은 반대로 로봇만 받는다) |
 
 **⑫ 네트워크가 닿는 서비스 표면은 클라이언트 CA 없이 뜨지 않는다**(`probe_tls::require_client_ca`). 관제 gRPC · 에이전트는 이미 그랬고, Solution 27420 · 27421 이 경고만 남기고 `0.0.0.0` 에 열던 것을 같은 규칙으로 맞췄다. 루프백은 경고로 남는다.
 
-**남은 것** — 공용 `client.crt` 는 관제 · 모든 에이전트(로봇 PC 의 에이전트 포함) · 주문을 내는 상위 호출자가 함께 쥔다. 그래서 로봇 PC 에서 에이전트 키가 새면 주문 · 짝 박동 · 증인 리스는 여전히 통한다. 호출자 종류마다 역할(관제 · 에이전트 · 주문 출처)을 싣는 것은 재발급을 부르는 인증서 구도 변경이라 Master 결정으로 남긴다.
+~~**남은 것** — 공용 `client.crt` 는 관제 · 모든 에이전트(로봇 PC 의 에이전트 포함) · 주문을 내는 상위 호출자가 함께 쥔다 … Master 결정으로 남긴다.~~
+
+**⑬ 호출자 종류마다 역할 하나 (Master 「권고대로」 #350)** — 공용 `client.crt` 를 관제 · 모든 에이전트(로봇 PC 포함) · 상위 호출자가 함께 쥐어, 로봇 PC 의 에이전트 키가 새면 주문 · 짝 박동 · 증인 리스가 통했다. 발급기는 이제 종류마다 역할을 적은 인증서를 따로 내고(`solution-client` · `fleet-client` · `agent-client` · `order-client` — URI SAN `urn:probe:role:{solution,fleet,agent,orders}` · 공용 `client.crt` 는 더 내지 않는다), 표면은 제 종류 하나만 받는다:
+
+| 표면 | 받는 역할 |
+|---|---|
+| 에이전트 제어 · 관제 `FleetService` | solution |
+| 관제 `OrderService` | orders(order-sim · 상위 시스템) |
+| 관제 `FleetPairService` · Solution fleet-signal · 증인 | fleet |
+| Solution agent-reporting · release-delivery | agent |
+
+로봇 인증서 · 역할 없는 옛 인증서 · 다른 종류는 모두 거절(거절 사유가 `--reissue` 를 가리킨다). 각 프로세스는 기동 때 제 인증서가 제 역할을 적었는지 보고, 아니면 ERROR 로그를 남긴다(`probe_tls::check_client_role` — 기동은 막지 않는다, ⑧ 과 같은 이유). **치르는 것** = 현장마다 잎사귀 재발급 · 배포(`probe-cert-issue --reissue`) · 로컬 스택 · 드릴 스크립트가 종류별 인증서를 준다. 확인 = `probe-tls` 역할 단위 시험 · 에이전트 실제 mTLS 시험(로봇 · 역할 없음 · 관제 · 에이전트 · 주문 출처 인증서 = 거절 · Solution = 통과).
 
 ---
 
