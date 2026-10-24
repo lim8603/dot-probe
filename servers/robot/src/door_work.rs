@@ -414,13 +414,18 @@ pub async fn run(
             work.call_off();
         }
         drain_paths(&mut robot.events, &mut completed, &mut dropped);
+        // Copied apart from the task check: a borrow held while that takes the link
+        // waits on whoever holds the link to read the duty, and once the runtime is
+        // waiting to write it, neither read goes ahead.
+        let duty = *robot.duty.borrow();
+        let left = !(robot.on_task)();
         let sensed = DoorSensed {
             now_ms: now_ms(),
             pio: robot.pio.heard(),
-            duty: *robot.duty.borrow(),
+            duty,
             completed: &completed,
             dropped: &dropped,
-            left: !(robot.on_task)(),
+            left,
         };
         let commands = work.cycle(&sensed);
         robot.pio.command(commands.pio);
