@@ -1006,6 +1006,7 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
                     leg: 0,
                     fault: LegFault::Kinematics,
                 },
+                retried: false,
             },
             Err(PATH_FAILED),
         ),
@@ -1024,6 +1025,7 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
                     leg: 0,
                     fault: LegFault::Kinematics,
                 },
+                retried: false,
             })
             .unwrap();
         // This path ended, and left the runtime, before the watcher started.
@@ -1040,6 +1042,7 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
                     leg: 0,
                     fault: LegFault::Kinematics,
                 },
+                retried: false,
             },
         };
         events_tx.send(ending).unwrap();

@@ -126,6 +126,11 @@ struct SimRobot {
     /// What waits in the command queue, and when the runtime takes it.
     queue: std::collections::VecDeque<(u64, PathCommand)>,
     dropped: Vec<Uuid>,
+    missed: Vec<Uuid>,
+    /// How many drives to the dock end their precise stop off its heading.
+    misses_dock: u8,
+    /// The path under way leaves a missed stop to the work to retry.
+    retries_miss: bool,
     /// When the handshake ended, ms.
     ended_ms: u64,
     /// The runtime drops completion events.
@@ -277,6 +282,9 @@ impl SimRobot {
             queue_ms: 0,
             queue: std::collections::VecDeque::new(),
             dropped: Vec::new(),
+            missed: Vec::new(),
+            misses_dock: 0,
+            retries_miss: false,
             ended_ms: 0,
             loses_completions: false,
             stops_short: false,
@@ -391,6 +399,7 @@ impl SimRobot {
             duty: self.duty,
             completed: &self.completed,
             dropped: &self.dropped,
+            missed: &self.missed,
             transfer_device: Some(self.mode),
             lift_mm: self.lift.map(|lift| lift.mm),
             charge_contactor: Some(self.charge_closed),
@@ -431,6 +440,7 @@ impl SimRobot {
             }
             self.completed.clear();
             self.dropped.clear();
+            self.missed.clear();
             *faulted |= commands.transfer_fault;
             self.lift_short |= commands.lift_short;
             self.load_mismatch |= commands.load_mismatch;
@@ -543,6 +553,7 @@ impl SimRobot {
             Some(_) if self.refuses_paths => {}
             Some((id, waypoints)) => {
                 let goal = waypoints.last().unwrap();
+                self.retries_miss = goal.retry_miss;
                 self.legs.push(goal.leg);
                 self.paths.push(waypoints.clone());
                 let goal = Pose {
@@ -582,6 +593,21 @@ impl SimRobot {
                 self.path = None;
                 self.duty.task = None;
                 self.duty.run = RobotRunState::Idle;
+            } else if left == 0 && self.misses_dock > 0 && (goal.x - DOCK.0).abs() < 1e-9 {
+                // The precise stop ends off its heading: the runtime drops the path,
+                // and reports no work fault when the path leaves the miss to retry.
+                self.misses_dock -= 1;
+                self.pose = Pose {
+                    theta: goal.theta + 0.2,
+                    ..goal
+                };
+                self.path = None;
+                self.duty.task = None;
+                self.duty.run = RobotRunState::Idle;
+                self.dropped.push(id);
+                if self.retries_miss {
+                    self.missed.push(id);
+                }
             } else if left == 0 {
                 self.pose = goal;
                 if (goal.x - DOCK.0).abs() < 1e-9 {
@@ -732,6 +758,41 @@ fn a_docking_outside_the_tolerance_backs_out_and_fails_on_the_pose() {
     assert_eq!(robot.pose, CONTACT, "backed out to the contact node");
 }
 
+/// A stop missed off its heading in the dock, before any transfer, is a docking
+/// outside the tolerance: it backs out and fails on the pose, as one off position
+/// does, and only the drive in leaves a miss to retry.
+#[test]
+fn a_docking_that_misses_its_stop_backs_out_and_fails_on_the_pose() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.misses_dock = 1;
+
+    let (result, faulted) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    let failure = result.unwrap_err();
+    assert_eq!(failure.cause, Some(HandshakeCause::PoseTolerance));
+    assert_eq!(failure.phase, TransferPhase::Before);
+    assert!(!faulted, "no transfer fault");
+    assert_eq!(robot.pose, CONTACT, "backed out to the contact node");
+    let [into, out] = [&robot.paths[0], robot.paths.last().unwrap()];
+    assert!(into.iter().all(|w| w.retry_miss), "the drive in");
+    assert!(out.iter().all(|w| !w.retry_miss), "the drive out");
+}
+
+#[test]
+fn a_docking_that_misses_its_stop_is_retried_from_the_entry_node() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.misses_dock = 1;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 1));
+
+    assert_eq!(result, Ok(()));
+    assert!(robot.loaded);
+}
+
 #[test]
 fn a_path_the_runtime_never_takes_up_fails_as_the_robots_own_action() {
     let [transfer, _, _] = seeded_bodies();
@@ -875,6 +936,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             },
             completed: &[],
             dropped: &[],
+            missed: &[],
             transfer_device: Some(RuntimeMode::Idle),
             lift_mm: None,
             charge_contactor: None,

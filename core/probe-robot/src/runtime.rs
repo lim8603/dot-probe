@@ -259,8 +259,14 @@ pub enum RuntimeEvent {
     /// Current navigation task completed (all waypoints reached).
     NavigationCompleted { task_id: Uuid },
     /// The robot dropped the current navigation task at a leg it found it cannot
-    /// drive, standing where that leg starts.
-    NavigationFailed { task_id: Uuid, fault: PathFault },
+    /// drive, standing where that leg starts. `retried`: the leg's precise stop was
+    /// missed and its waypoint leaves that to the sender to retry
+    /// ([`Waypoint::retry_miss`]), so no work fault stands for it.
+    NavigationFailed {
+        task_id: Uuid,
+        fault: PathFault,
+        retried: bool,
+    },
     /// The runtime refused to start this navigation task; nothing moved. The error
     /// returned to the caller says why.
     NavigationRefused { task_id: Uuid },
@@ -1710,11 +1716,20 @@ impl RobotRuntime {
             self.work_stage = None;
         }
         let event = if let Some(fault) = self.path_follower.fault() {
+            let retried = fault.fault == crate::path_follower::LegFault::Missed
+                && self
+                    .path_follower
+                    .current_waypoint()
+                    .is_some_and(|w| w.retry_miss);
             self.halt();
             self.path_follower.clear();
             self.current_task_id
                 .take()
-                .map(|task_id| RuntimeEvent::NavigationFailed { task_id, fault })
+                .map(|task_id| RuntimeEvent::NavigationFailed {
+                    task_id,
+                    fault,
+                    retried,
+                })
         } else if self.path_follower.is_complete() {
             self.current_velocity = VelocityCommand::ZERO;
             self.current_task_id
@@ -5317,7 +5332,7 @@ mod tests {
         assert!(
             matches!(
                 end,
-                Some(RuntimeEvent::NavigationFailed { task_id, fault: PathFault { leg: 1, .. } })
+                Some(RuntimeEvent::NavigationFailed { task_id, fault: PathFault { leg: 1, .. }, .. })
                     if task_id == task.task_id
             ),
             "{end:?}"
@@ -5325,6 +5340,40 @@ mod tests {
         assert_eq!(rt.run_state(), RobotRunState::Idle);
         assert_eq!(rt.current_task(), None);
         assert!(rt.current_velocity().is_stopped());
+    }
+
+    /// A precise stop reached off its heading drops the task as missed, and says
+    /// whether the waypoint left that to the sender to retry.
+    #[test]
+    fn a_missed_precise_stop_says_whether_its_sender_retries_it() {
+        for retry in [false, true] {
+            let mut rt = make_runtime();
+            let task = TaskSpec::new(Uuid::new_v4(), "dock");
+            let end = Waypoint::new(1.0, 0.0).with_leg(docking_leg(0.0, true));
+            let end = if retry { end.with_retry_miss() } else { end };
+            rt.start_navigation(&task, vec![end]).unwrap();
+            for _ in 0..20 {
+                rt.tick(10);
+            }
+            rt.odometry.reset_position(1.0, 0.0, 0.2);
+
+            let ended = run_to_end(&mut rt, 10);
+
+            assert!(
+                matches!(
+                    ended,
+                    Some(RuntimeEvent::NavigationFailed {
+                        fault: PathFault {
+                            fault: crate::path_follower::LegFault::Missed,
+                            ..
+                        },
+                        retried,
+                        ..
+                    }) if retried == retry
+                ),
+                "retry {retry}: {ended:?}"
+            );
+        }
     }
 
     /// Limits the fleet sets apply to the path the robot drives: one that strays

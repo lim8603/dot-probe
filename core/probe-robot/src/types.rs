@@ -624,6 +624,11 @@ pub struct Waypoint {
     /// at the waypoint before it, whatever this says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<(f64, f64)>,
+    /// A miss at the end of this waypoint's precise leg is for whoever sent the path
+    /// to retry: the path drops as missed, and no work fault stands for it. A drive
+    /// into a dock before a transfer sets it, backing out to try again. See ADR-085.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retry_miss: bool,
 }
 
 /// How the robot drives one leg of a path. See ADR-089.
@@ -751,6 +756,7 @@ impl Waypoint {
             arrival_m: None,
             curve: None,
             from: None,
+            retry_miss: false,
         }
     }
 
@@ -779,6 +785,13 @@ impl Waypoint {
     #[must_use]
     pub fn with_from(mut self, x: f64, y: f64) -> Self {
         self.from = Some((x, y));
+        self
+    }
+
+    /// This waypoint with a miss at its precise stop left to the sender to retry.
+    #[must_use]
+    pub fn with_retry_miss(mut self) -> Self {
+        self.retry_miss = true;
         self
     }
 
