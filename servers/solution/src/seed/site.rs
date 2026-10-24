@@ -128,6 +128,19 @@ pub struct FleetShare {
     /// Zone ids; empty = every zone.
     #[serde(default)]
     pub zones: Vec<String>,
+    /// How it takes and gives its payload.
+    pub handover: Handover,
+}
+
+/// How a robot and equipment pass a payload, and so the protocol a port runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Handover {
+    /// Rollers on both sides, timed by a handshake over the robot's PIO.
+    Conveyor,
+    /// The robot lifts the payload off or sets it down on a stand or latch,
+    /// with no signal traded: the robot's payload sensing is the evidence.
+    Lift,
 }
 
 /// How a kind of equipment presents its ports on this site.
@@ -145,6 +158,8 @@ pub struct EquipmentUse {
     pub gap: Option<Valued>,
     /// Where its load surface stands above the floor (m).
     pub transfer_height: Valued,
+    /// How robots take and give payloads at its ports.
+    pub handover: Handover,
     /// Only work meant for it enters its outline (a `restricted` zone).
     #[serde(default)]
     pub restricted: bool,

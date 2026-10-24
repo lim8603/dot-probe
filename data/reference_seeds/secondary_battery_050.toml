@@ -48,6 +48,8 @@ stocker_port_end = { value = 4, unit = "m", basis = { assumption = "A-067" } }
 service_block_depth = { value = 6, unit = "m", basis = { assumption = "A-071" } }
 bank_pitch = { value = 10, unit = "m", basis = { assumption = "A-071" } }
 bank_clearance = { value = 2.8, unit = "m", basis = { assumption = "A-071" } }
+path_deviation = { value = 500, unit = "mm", basis = { assumption = "A-139" } }
+heading_deviation = { value = 45, unit = "deg", basis = { assumption = "A-140" } }
 
 # --- process zones, west to east in flow order ---------------------------------
 [[zone]]
@@ -114,80 +116,101 @@ basis = { testimony = "M-21" }
 robot = "roll_lift"
 share = { value = 0.3, unit = "ratio", basis = { assumption = "A-125" } }
 zones = ["electrode", "cell_assembly"]
+handover = "lift"
 
 [[fleet]]
 robot = "small_conveyor_top"
 share = { value = 0.32, unit = "ratio", basis = { assumption = "A-126" } }
 zones = ["cell_assembly", "formation"]
+handover = "conveyor"
 
 [[fleet]]
 robot = "module_pack_carrier"
 share = { value = 0.16, unit = "ratio", basis = { assumption = "A-127" } }
 zones = ["module_pack"]
+handover = "lift"
 
 [[fleet]]
 robot = "small_lift"
 share = { value = 0.22, unit = "ratio", basis = { assumption = "A-128" } }
+handover = "lift"
 
 # --- how each equipment presents its ports here ---------------------------------
 [equipment.coating_dryer_line]
 port_inset = { value = 3, unit = "m", basis = { assumption = "A-064" } }
 transfer_height = { value = 1.0, unit = "m", basis = { assumption = "A-131" } }
+handover = "lift"
 
 [equipment.calender]
 port_spacing = { value = 6, unit = "m", basis = { assumption = "A-039" } }
 transfer_height = { value = 1.0, unit = "m", basis = { assumption = "A-131" } }
+handover = "lift"
 
 [equipment.slitter]
 port_spacing = { value = 6, unit = "m", basis = { assumption = "A-040" } }
 transfer_height = { value = 1.0, unit = "m", basis = { assumption = "A-131" } }
+handover = "lift"
 
 [equipment.roll_stocker]
 transfer_height = { value = 1.0, unit = "m", basis = { assumption = "A-131" } }
+handover = "lift"
 
 [equipment.vacuum_oven]
 transfer_height = { value = 1.0, unit = "m", basis = { assumption = "A-131" } }
+handover = "lift"
 
 [equipment.lamination]
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
 
 [equipment.stacking]
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
 
 [equipment.electrolyte_fill_room]
 port_spacing = { value = 8, unit = "m", basis = { assumption = "A-046" } }
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
 restricted = true
 
 [equipment.magazine_buffer_rack]
 port_spacing = { value = 8, unit = "m", basis = { assumption = "A-042" } }
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
 
 [equipment.cell_tray_buffer_rack]
 port_spacing = { value = 8, unit = "m", basis = { assumption = "A-043" } }
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
 
 [equipment.formation_stocker]
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
 
 [equipment.ocv_tester]
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
 
 [equipment.degas]
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
 
 [equipment.module_assembly_line]
 port_spacing = { value = 12, unit = "m", basis = { assumption = "A-049" } }
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "lift"
 
 [equipment.pack_assembly_line]
 port_spacing = { value = 12, unit = "m", basis = { assumption = "A-050" } }
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "lift"
 
 [equipment.module_inspection_line]
 port_spacing = { value = 12, unit = "m", basis = { assumption = "A-051" } }
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "lift"
 
 [equipment.pack_inspection_line]
 port_spacing = { value = 12, unit = "m", basis = { assumption = "A-052" } }
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "lift"

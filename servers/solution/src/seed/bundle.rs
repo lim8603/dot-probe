@@ -1,0 +1,403 @@
+//! A seed as what goes into Solution: master data by name, the overlay that
+//! places it, the background and how its layers import, and where each robot
+//! starts.
+//!
+//! Names are the keys. The loader finds a row by its name before making it,
+//! so putting a seed in twice changes nothing, and it swaps each placement's
+//! stand-in unit id for the row it found or made. A port's protocol is named
+//! by what a standard protocol is (template and medium), since protocol ids
+//! are the server's. See ADR-100.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use probe_fleet_interface::capability;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::background::{Background, SEMANTICS};
+use super::knowledge::{KnowledgePack, PackIssue, issue};
+use super::layout::{PlacedKind, Site, number, top};
+use super::net::{NodeRole, xy};
+use super::overlay::stand_in;
+use super::site::Handover;
+use super::spec::SiteSpec;
+
+/// The bundle format this build writes.
+pub const BUNDLE_SCHEMA: u32 = 1;
+
+/// Everything a seed puts in, by name.
+#[derive(Debug, Serialize)]
+pub struct Bundle {
+    pub schema: u32,
+    /// The spec's name; every row the seed makes starts with it.
+    pub seed: String,
+    pub solution: String,
+    pub map: String,
+    pub background: BackgroundFile,
+    /// The overlay file; its placements carry stand-in unit ids.
+    pub overlay: String,
+    pub robot_models: Vec<Named>,
+    pub robots: Vec<Robot>,
+    pub equipment_types: Vec<Named>,
+    pub equipment: Vec<Unit>,
+}
+
+/// The background drawing and how the import wizard maps its layers.
+#[derive(Debug, Serialize)]
+pub struct BackgroundFile {
+    pub file: String,
+    pub layers: BTreeMap<&'static str, &'static str>,
+    /// Metres per drawing unit.
+    pub unit_scale: f64,
+}
+
+/// A row made from a request body as the REST API takes it.
+#[derive(Debug, Serialize)]
+pub struct Named {
+    pub name: String,
+    pub body: Value,
+}
+
+/// A robot: its serial, its model's name, and where it starts.
+#[derive(Debug, Serialize)]
+pub struct Robot {
+    pub serial: String,
+    pub model: String,
+    /// The wait spot it starts on.
+    pub node: String,
+    /// `[x, y, theta]`, metres and radians.
+    pub pose: [f64; 3],
+}
+
+/// A unit of equipment and the overlay placement that stands it on the floor.
+#[derive(Debug, Serialize)]
+pub struct Unit {
+    pub name: String,
+    pub placement: String,
+    /// The id the overlay holds until the unit is made.
+    pub stand_in: String,
+    pub equipment_type: String,
+    pub ports: Vec<UnitPort>,
+}
+
+/// A port of a unit, with the standard protocol it runs.
+#[derive(Debug, Serialize)]
+pub struct UnitPort {
+    pub id: String,
+    /// `{template, medium}` of a standard protocol.
+    pub protocol: ProtocolRef,
+    /// mm from the contact node to the load surface.
+    pub contact_offset: Value,
+}
+
+/// A standard protocol by what it is.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ProtocolRef {
+    pub template: &'static str,
+    pub medium: &'static str,
+}
+
+/// Rollers on both sides: one protocol whichever way the payload goes.
+const CONVEYOR: ProtocolRef = ProtocolRef {
+    template: "bidirectional",
+    medium: "IR",
+};
+/// A lift sets down or lifts off: no signal, the robot's sensing is the evidence.
+const LIFT: ProtocolRef = ProtocolRef {
+    template: "custom",
+    medium: "NONE",
+};
+const CHARGER: ProtocolRef = ProtocolRef {
+    template: "charger",
+    medium: "IR",
+};
+
+/// The bundle of a laid-out site. `name` is the spec's.
+///
+/// # Errors
+/// A spec value the bundle reads is missing.
+#[allow(
+    clippy::too_many_lines,
+    reason = "each kind of row is made once, in the order the loader puts them in"
+)]
+pub fn bundle(
+    name: &str,
+    spec: &SiteSpec,
+    pack: &KnowledgePack,
+    site: &Site,
+    files: (&str, &str),
+) -> Result<Bundle, Vec<PackIssue>> {
+    let mut issues = Vec::new();
+    let mut read = |key: &str| {
+        let v = spec.values.get(key).and_then(number);
+        if v.is_none() {
+            issues.push(issue(
+                format!("values.{key}"),
+                "the bundle needs this value",
+            ));
+        }
+        v.unwrap_or_default()
+    };
+    let path_deviation = read("path_deviation");
+    let heading_deviation = read("heading_deviation");
+    if !issues.is_empty() {
+        return Err(issues);
+    }
+
+    let robot_models: Vec<Named> = site
+        .models
+        .iter()
+        .map(|m| {
+            let payload = pack
+                .robots
+                .get(&m.robot)
+                .and_then(|r| r.values.get("payload"))
+                .and_then(top);
+            // Every model charges at an IR charger over its PIO; a conveyor
+            // model trades its handshake over the same PIO.
+            let mut caps = vec![
+                capability::NAVIGATION,
+                capability::LOAD_HANDLING,
+                capability::PAYLOAD_PRESENCE_DETECTION,
+                capability::PIO_IR,
+                capability::CHARGE_CONTACTOR,
+            ];
+            caps.sort_unstable();
+            Named {
+                name: format!("{name}-{}", m.robot),
+                body: json!({
+                    "name": format!("{name}-{}", m.robot),
+                    "robot_type": "AMR",
+                    "robot_kind": "amr",
+                    "drive": "differential",
+                    "capabilities": caps,
+                    "width_mm": millimetres(m.width),
+                    "depth_mm": millimetres(m.length),
+                    "max_payload_kg": payload,
+                    "payload_slots": {
+                        "rows": 1, "cols": 1, "levels": 1,
+                        "cells": [{ "id": "A1", "row": 0, "col": 0, "level": 0 }]
+                    },
+                    "path_deviation_mm": rounded(path_deviation),
+                    "heading_deviation_deg": rounded(heading_deviation),
+                }),
+            }
+        })
+        .collect();
+
+    let robots = starts(name, site);
+
+    let mut types: BTreeMap<String, Named> = BTreeMap::new();
+    let mut equipment = Vec::new();
+    for (i, e) in site.equipment.iter().enumerate() {
+        let [x0, y0, x1, y1] = e.rect;
+        let (w, d) = (millimetres(x1 - x0), millimetres(y1 - y0));
+        let (kind, base, protocol) = match e.kind {
+            PlacedKind::Charger => ("Charger", "charger".to_owned(), CHARGER),
+            PlacedKind::Process | PlacedKind::Stocker => {
+                let handover = spec
+                    .equipment
+                    .get(&e.archetype)
+                    .map_or(Handover::Lift, |u| u.handover);
+                let protocol = match handover {
+                    Handover::Conveyor => CONVEYOR,
+                    Handover::Lift => LIFT,
+                };
+                ("Workstation", e.archetype.clone(), protocol)
+            }
+        };
+        let keys: Vec<String> = if e.kind == PlacedKind::Charger {
+            vec!["C1".to_owned()]
+        } else {
+            (1..=e.ports.len()).map(|k| format!("P{k}")).collect()
+        };
+        let type_name = format!("{name}-{base}-{w}x{d}-{}", keys.len());
+        types.entry(type_name.clone()).or_insert_with(|| Named {
+            name: type_name.clone(),
+            body: json!({
+                "name": type_name,
+                "kind": kind,
+                "width_mm": w,
+                "depth_mm": d,
+                "ports": {
+                    "rows": 1, "cols": keys.len(), "levels": 1,
+                    "cells": keys.iter().enumerate()
+                        .map(|(c, k)| json!({ "id": k, "row": 0, "col": c, "level": 0 }))
+                        .collect::<Vec<_>>()
+                }
+            }),
+        });
+        equipment.push(Unit {
+            name: format!("{name}-{}", e.id),
+            placement: e.id.clone(),
+            stand_in: stand_in(i).to_string(),
+            equipment_type: type_name,
+            ports: keys
+                .iter()
+                .map(|k| UnitPort {
+                    id: k.clone(),
+                    protocol,
+                    contact_offset: json!({ "x": 0, "y": 0, "z": millimetres(e.transfer_height) }),
+                })
+                .collect(),
+        });
+    }
+    Ok(Bundle {
+        schema: BUNDLE_SCHEMA,
+        seed: name.to_owned(),
+        solution: name.to_owned(),
+        map: name.to_owned(),
+        background: BackgroundFile {
+            file: files.1.to_owned(),
+            layers: SEMANTICS
+                .iter()
+                .map(|(layer, s)| (*layer, semantic_word(*s)))
+                .collect(),
+            unit_scale: 1.0,
+        },
+        overlay: files.0.to_owned(),
+        robot_models,
+        robots,
+        equipment_types: types.into_values().collect(),
+        equipment,
+    })
+}
+
+/// Every robot on a wait spot, facing the way it drove in: each model takes
+/// the spots in its zones first, in the order the layout numbered them, then
+/// any left.
+fn starts(name: &str, site: &Site) -> Vec<Robot> {
+    let waits: Vec<(String, [f64; 3])> = site
+        .graph
+        .nodes
+        .iter()
+        .filter_map(|(p, role)| match role {
+            NodeRole::Wait(id) => {
+                let [x, y] = xy(*p);
+                let heading =
+                    site.graph
+                        .links
+                        .keys()
+                        .find(|(_, to)| to == p)
+                        .map_or(0.0, |(from, _)| {
+                            let f = xy(*from);
+                            (y - f[1]).atan2(x - f[0])
+                        });
+                Some((id.clone(), [x, y, heading]))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut sorted = waits;
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut taken = vec![false; sorted.len()];
+    let mut robots = Vec::new();
+    for m in &site.models {
+        for k in 0..m.count {
+            let own = |id: &str| {
+                m.zones.is_empty() || m.zones.iter().any(|z| id.starts_with(&format!("{z}-")))
+            };
+            let pick = (0..sorted.len())
+                .find(|&i| !taken[i] && own(&sorted[i].0))
+                .or_else(|| (0..sorted.len()).find(|&i| !taken[i]));
+            let Some(i) = pick else {
+                break;
+            };
+            taken[i] = true;
+            let (node, pose) = &sorted[i];
+            robots.push(Robot {
+                serial: format!("{name}-{}-{:03}", m.robot, k + 1),
+                model: format!("{name}-{}", m.robot),
+                node: node.clone(),
+                pose: *pose,
+            });
+        }
+    }
+    robots
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "site lengths of a few hundred metres"
+)]
+fn millimetres(m: f64) -> i64 {
+    (m * 1000.0).round() as i64
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "deviation limits of a few hundred units"
+)]
+fn rounded(v: f64) -> i64 {
+    v.round() as i64
+}
+
+const fn semantic_word(s: crate::cad::LayerSemantic) -> &'static str {
+    match s {
+        crate::cad::LayerSemantic::Structure => "structure",
+        crate::cad::LayerSemantic::Excluded => "excluded",
+        _ => "drawing",
+    }
+}
+
+/// The report of a seed: what it rests on, what it holds, what the layout
+/// and gate checks said, and what the generator adjusted or could not do.
+#[must_use]
+pub fn report(
+    name: &str,
+    by_basis: &str,
+    site: &Site,
+    background: &Background,
+    checks: &[(String, String)],
+) -> String {
+    let mut out = format!("# Reference seed `{name}`\n\n");
+    let robots: usize = site.models.iter().map(|m| m.count).sum();
+    let ports: usize = site.equipment.iter().map(|e| e.ports.len()).sum();
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a fleet of a few hundred robots"
+    )]
+    let per_robot = site.width * site.height / robots.max(1) as f64;
+    let _ = write!(
+        out,
+        "- building {} × {} m · {per_robot:.0} m2 per robot\n- robots {robots}: {}\n- equipment {} · ports {ports} · chargers {} · wait spots {} · U-turns {}\n- nodes {} · links {} · shortest link {:.1} m\n- columns {} (left out {})\n\n",
+        site.width,
+        site.height,
+        site.models
+            .iter()
+            .map(|m| format!("{} {}", m.robot, m.count))
+            .collect::<Vec<_>>()
+            .join(" · "),
+        site.equipment
+            .iter()
+            .filter(|e| e.kind != PlacedKind::Charger)
+            .count(),
+        site.chargers,
+        site.waits,
+        site.uturns,
+        site.graph.nodes.len(),
+        site.graph.links.len(),
+        site.min_link,
+        background.columns,
+        background.columns_left_out,
+    );
+    out.push_str("## What the values rest on\n\n");
+    out.push_str(by_basis);
+    out.push_str("\n## Layout checks in this process\n\n");
+    for (key, status) in checks {
+        let _ = writeln!(out, "- {key}: {status}");
+    }
+    out.push_str("\n## Adjusted\n\n");
+    for note in &site.notes {
+        let _ = writeln!(out, "- {note}");
+    }
+    out.push_str("\n## Could not\n\n");
+    if site.warnings.is_empty() {
+        out.push_str("- nothing\n");
+    }
+    for warning in &site.warnings {
+        let _ = writeln!(out, "- {warning}");
+    }
+    out
+}

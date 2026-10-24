@@ -1,6 +1,8 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::background::draw;
+use super::bundle::bundle;
 use super::knowledge::KnowledgePack;
 use super::layout::{Params, Site, lay_out};
 use super::overlay::{LAYOUT_CHECKS, judge, overlay};
@@ -136,4 +138,60 @@ fn the_same_spec_lays_out_the_same_bytes() {
         draw(&site, frame).unwrap().dxf,
         draw(&again, frame).unwrap().dxf
     );
+}
+
+/// The bundle and the overlay name the same placements, ports and robots.
+#[test]
+fn the_bundle_puts_in_what_the_overlay_places() {
+    let (spec, site, pack) = battery_50();
+    let doc = overlay(&site);
+    let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    let placements: BTreeMap<&str, &str> = doc["equipments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["id"].as_str().unwrap(),
+                e["equipment_id"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(placements.len(), seed.equipment.len());
+    for unit in &seed.equipment {
+        assert_eq!(
+            placements[unit.placement.as_str()],
+            unit.stand_in,
+            "{}",
+            unit.name
+        );
+        let ports: Vec<&str> = doc["ports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["equip_id"] == unit.placement.as_str())
+            .map(|p| p["equipment_port_id"].as_str().unwrap())
+            .collect();
+        let keys: Vec<&str> = unit.ports.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ports, keys, "{}", unit.name);
+        assert!(
+            seed.equipment_types
+                .iter()
+                .any(|t| t.name == unit.equipment_type),
+            "{}",
+            unit.name
+        );
+    }
+    assert_eq!(seed.robots.len(), 50);
+    let serials: BTreeSet<&str> = seed.robots.iter().map(|r| r.serial.as_str()).collect();
+    assert_eq!(serials.len(), 50, "serials are unique");
+    let starts: BTreeSet<&str> = seed.robots.iter().map(|r| r.node.as_str()).collect();
+    assert_eq!(starts.len(), 50, "one robot per wait spot");
+    for r in &seed.robots {
+        assert!(
+            seed.robot_models.iter().any(|m| m.name == r.model),
+            "{}",
+            r.serial
+        );
+    }
 }

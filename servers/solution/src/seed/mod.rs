@@ -2,6 +2,7 @@
 //! every value rests on a record of the site knowledge pack. See ADR-100.
 
 pub mod background;
+pub mod bundle;
 pub mod catalog;
 pub mod knowledge;
 pub mod layout;

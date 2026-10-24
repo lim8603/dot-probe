@@ -44,6 +44,11 @@ path = "src/bin/openapi.rs"
 name = "solution-sign-package"
 path = "src/bin/sign_package.rs"
 
+# Lays a reference seed out from its spec (ADR-100).
+[[bin]]
+name = "solution-seed"
+path = "src/bin/seed.rs"
+
 [features]
 # Test-only forced deletion — see `src/test_support.rs`.
 #

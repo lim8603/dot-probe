@@ -1155,3 +1155,21 @@ unit = "m"
 applies_to = { industry = ["secondary_battery"] }
 where_to_look = "학습용 현장 CAD 도면의 기둥 · 설비 이격 · 설비사 설치 가이드의 정비 공간"
 recorded = 2026-10-24
+
+[[assumption]]
+id = "A-139"
+statement = "이차전지 레퍼런스 현장의 로봇 모델은 경로에서 0.5 m 넘게 벗어나면 이탈로 본다."
+value = 500
+unit = "mm"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 벤더의 경로 추종 오차 사양 · 현장 운영 기준"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-140"
+statement = "이차전지 레퍼런스 현장의 로봇 모델은 경로 방향에서 45° 넘게 틀어지면 이탈로 본다."
+value = 45
+unit = "deg"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 벤더의 헤딩 오차 사양 · 현장 운영 기준"
+recorded = 2026-10-24
