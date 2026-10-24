@@ -4326,7 +4326,7 @@ mod tests {
     async fn a_transfer_fault_clears_on_a_reset_and_a_failed_steering_check_does_not() {
         use crate::safety_thread::WorkFault;
         use probe_robot::RobotFaultState;
-        let mut process = RobotProcess::spawn(
+        let process = RobotProcess::spawn(
             test_process_config(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
