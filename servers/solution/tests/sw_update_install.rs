@@ -768,59 +768,6 @@ async fn cancelling_tells_the_fleet_and_spares_an_install_in_progress() {
     stop_suite_fleets(&pool).await;
 }
 
-/// The migration that names a person's stop `cancelled` moves the rows recorded
-/// under the old name, and the old name is no longer a status. Run in a
-/// transaction over a schema that takes the old name (and the rows other tests
-/// already wrote under the new one), then rolled back.
-#[tokio::test]
-async fn the_cancelled_migration_moves_rows_recorded_under_the_old_name() {
-    use sqlx::Executor as _;
-
-    let Some(fx) = fixture().await else {
-        return; // TEST_DATABASE_URL unset — skip.
-    };
-    let pool = fx.pool.clone();
-    let (robot_id, serial) = seed_robot(&pool).await;
-    let mut tx = pool.begin().await.unwrap();
-    tx.execute(
-        "ALTER TABLE sw_update_signals DROP CONSTRAINT sw_update_signals_status;
-         ALTER TABLE sw_update_signals ADD CONSTRAINT sw_update_signals_status
-           CHECK (status IN ('pending', 'installing', 'installed', 'failed', 'abandoned',
-                             'cancelled'));",
-    )
-    .await
-    .unwrap();
-    let old: Uuid = sqlx::query_scalar(
-        "INSERT INTO sw_update_signals (robot_serial, robot_instance_id, release_id, status, completed_at)
-         VALUES ($1, $2, 'rel-old', 'abandoned', now()) RETURNING id",
-    )
-    .bind(&serial)
-    .bind(robot_id)
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-
-    tx.execute(include_str!("../migrations/0098_sw_update_cancelled.sql"))
-        .await
-        .unwrap();
-
-    let (status, owed): (String, bool) = sqlx::query_as(
-        "SELECT status, fleet_reported_at IS NULL FROM sw_update_signals WHERE id = $1",
-    )
-    .bind(old)
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    assert_eq!(status, "cancelled");
-    assert!(owed, "the outcome is still owed to the fleet");
-    let refused = sqlx::query("UPDATE sw_update_signals SET status = 'abandoned' WHERE id = $1")
-        .bind(old)
-        .execute(&mut *tx)
-        .await;
-    assert!(refused.is_err(), "the old name is no longer a status");
-    tx.rollback().await.unwrap();
-}
-
 /// Gives a seeded signal the fleet's hold ticket.
 async fn set_ticket(pool: &PgPool, id: Uuid, ticket: Uuid) {
     sqlx::query("UPDATE sw_update_signals SET hold_ticket = $2 WHERE id = $1")

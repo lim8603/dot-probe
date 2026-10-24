@@ -371,26 +371,40 @@ pub fn digest(body: &ProtocolBody) -> String {
     hex::encode(Sha256::digest(canonical.as_bytes()))
 }
 
+/// The body of the system protocol `name` as the Solution's baseline migration
+/// seeds it, `sql` being that migration's text: what tests run to exercise the
+/// standard protocols as they ship. `None` when `sql` seeds no protocol by that
+/// name or its body does not parse.
+///
+/// Reads the `INSERT INTO public.protocols` rows, each body quoted `$j$…$j$`;
+/// the pinned versions in `protocol_versions` are not read.
+#[must_use]
+pub fn seeded_body(sql: &str, name: &str) -> Option<ProtocolBody> {
+    let head = format!("('{}',", name.replace('\'', "''"));
+    sql.split("INSERT INTO public.protocols (")
+        .skip(1)
+        .find_map(|statement| {
+            let row = statement.split_once("VALUES\n  ")?.1;
+            if !row.starts_with(&head) {
+                return None;
+            }
+            serde_json::from_str(row.split("$j$").nth(1)?).ok()
+        })
+}
+
 #[cfg(test)]
 mod tests {
 
     fn seeded(name: &str) -> ProtocolBody {
-        const SEED: &str =
-            include_str!("../../../servers/solution/migrations/0099_standard_protocols_v2.sql");
-        const CHARGER: &str =
-            include_str!("../../../servers/solution/migrations/0100_standard_charger_v2.sql");
-        let bodies: Vec<ProtocolBody> = SEED
-            .split("$j$")
-            .skip(1)
-            .step_by(2)
-            .chain(CHARGER.split("$j$").skip(1).step_by(2))
-            .map(|json| serde_json::from_str(json).unwrap())
-            .collect();
-        let index = ["transfer", "load", "both", "charger"]
-            .iter()
-            .position(|n| *n == name)
-            .unwrap();
-        bodies[index].clone()
+        const SEED: &str = include_str!("../../../servers/solution/migrations/0001_baseline.sql");
+        let name = match name {
+            "transfer" => "프로브 표준 이재 IR",
+            "load" => "프로브 표준 적재 IR",
+            "both" => "프로브 표준 양방향 IR",
+            "charger" => "프로브 표준 충전기",
+            other => other,
+        };
+        super::seeded_body(SEED, name).unwrap()
     }
 
     /// The standard bodies say which way they move a payload: the transfer to

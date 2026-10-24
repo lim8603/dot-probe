@@ -142,8 +142,7 @@ pub struct Solution {
     /// by the absence of this path, not by a flag that asks nicely. See ADR-070.
     pub sim_order_sw_instance_id: Option<Uuid>,
     /// The drive simulator. One row, not one per robot: the drive simulation
-    /// server carries N virtual robots. Migration 0059 records why a per-robot split
-    /// does not work.
+    /// server carries N virtual robots.
     pub sim_robot_sw_instance_id: Option<Uuid>,
     /// The fleet install this solution runs on; with redundancy on, the main, which
     /// takes the pair's first lease. `None` = the server's fleet address (`FLEET_GRPC_URL`).

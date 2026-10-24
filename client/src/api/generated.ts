@@ -2313,8 +2313,7 @@ export interface components {
             /**
              * Format: uuid
              * @description The drive simulator. One row, not one per robot: the drive simulation
-             *     server carries N virtual robots. Migration 0059 records why a per-robot split
-             *     does not work.
+             *     server carries N virtual robots.
              */
             sim_robot_sw_instance_id?: string | null;
             state: string;

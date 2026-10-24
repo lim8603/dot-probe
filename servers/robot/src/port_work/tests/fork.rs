@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use probe_fleet_interface::equipment::{
     ContactOffset, EquipmentStep, HandshakeCause, TransferDirection, TransferPhase,
 };
-use probe_world::protocol::{PinnedProtocol, ProtocolBody};
+use probe_world::protocol::PinnedProtocol;
 
 use super::super::{DockingModel, Fork, NO_OFFSET, OUT_OF_REACH, PortWork, SENSE_WAIT_MS};
 use super::{CONTACT, DOCK, PortSpec, SimLift, SimRobot, drawn_dock, port, seeded_bodies, step};
@@ -243,9 +243,8 @@ fn a_port_without_its_offset_or_too_low_for_the_fork_is_refused_before_anything_
 
 /// A rack keeping the standard transfer without signals, holding a payload or not.
 fn rack(material: bool) -> PortSpec {
-    const SEED: &str =
-        include_str!("../../../../../servers/solution/migrations/0104_signal_less_transfer.sql");
-    let body: ProtocolBody = serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap();
+    const SEED: &str = include_str!("../../../../../servers/solution/migrations/0001_baseline.sql");
+    let body = probe_world::protocol::seeded_body(SEED, "프로브 표준 신호 없는 이재").unwrap();
     PortSpec {
         id: "A1".into(),
         protocol: PinnedProtocol::new("p-1".into(), 1, "NONE".into(), false, body),

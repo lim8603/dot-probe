@@ -32,11 +32,10 @@ const CHARGE_MS: u64 = 2_000;
 /// Longer than any run here may take, in ms.
 const LIMIT_MS: u64 = 300_000;
 
-/// The standard charger, version 2, as the Solution seeds it.
+/// The standard charger as the Solution seeds it.
 fn charger_body() -> ProtocolBody {
-    const SEED: &str =
-        include_str!("../../../../servers/solution/migrations/0100_standard_charger_v2.sql");
-    serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap()
+    const SEED: &str = include_str!("../../../../servers/solution/migrations/0001_baseline.sql");
+    probe_world::protocol::seeded_body(SEED, "프로브 표준 충전기").unwrap()
 }
 
 fn plan_of(body: ProtocolBody, direction: Option<TransferDirection>) -> Result<Plan, ConvertError> {

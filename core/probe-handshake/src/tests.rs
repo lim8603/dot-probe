@@ -1388,18 +1388,16 @@ fn backing_out_of_a_docking_in_a_branch_has_the_docking_steps_time() {
 
 // ── From the seeded standard protocols ─────────────────────────────────
 
-/// The version-2 standard bodies as the Solution seeds them: transfer, load and
-/// bidirectional. The infrared templates copy the same bodies.
+/// The standard bodies as the Solution seeds them: transfer, load and
+/// bidirectional. The radio templates carry the same bodies.
 fn seeded_bodies() -> [ProtocolBody; 3] {
-    const SEED: &str =
-        include_str!("../../../servers/solution/migrations/0099_standard_protocols_v2.sql");
-    let bodies: Vec<ProtocolBody> = SEED
-        .split("$j$")
-        .skip(1)
-        .step_by(2)
-        .map(|json| serde_json::from_str(json).unwrap())
-        .collect();
-    bodies.try_into().unwrap()
+    const SEED: &str = include_str!("../../../servers/solution/migrations/0001_baseline.sql");
+    [
+        "프로브 표준 이재 IR",
+        "프로브 표준 적재 IR",
+        "프로브 표준 양방향 IR",
+    ]
+    .map(|name| probe_world::protocol::seeded_body(SEED, name).unwrap())
 }
 
 fn pinned(body: ProtocolBody, medium: &str) -> PinnedProtocol {

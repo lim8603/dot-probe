@@ -216,11 +216,8 @@ pub(crate) mod tests {
     /// The seeded standard bidirectional body: it names roles, `expect_off`,
     /// actions and branches, so a round trip of it covers every part of a body.
     fn bidirectional() -> PinnedProtocol {
-        let seed = include_str!(
-            "../../../../../servers/solution/migrations/0099_standard_protocols_v2.sql"
-        );
-        let body = seed.split("$j$").skip(1).step_by(2).nth(2).unwrap();
-        let body: ProtocolBody = serde_json::from_str(body).unwrap();
+        let seed = include_str!("../../../../../servers/solution/migrations/0001_baseline.sql");
+        let body = probe_world::protocol::seeded_body(seed, "프로브 표준 양방향 IR").unwrap();
         assert!(!body.branches.is_empty());
         PinnedProtocol::new("p-1".to_owned(), 2, "RF".to_owned(), false, body)
     }

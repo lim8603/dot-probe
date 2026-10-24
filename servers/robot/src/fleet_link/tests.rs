@@ -27,6 +27,8 @@ use crate::boot::Boot;
 const ROBOT: Uuid = Uuid::from_u128(0x5eed);
 const WALL_MS: i64 = 1_760_000_000_000;
 const MISSION: &str = "00000000-0000-0000-0000-00000000aaaa";
+/// The Solution's baseline migration, which seeds the standard protocols.
+const SEED: &str = include_str!("../../../../servers/solution/migrations/0001_baseline.sql");
 
 fn boot() -> Boot {
     Boot {
@@ -296,10 +298,7 @@ fn interrupt(kind: pb::InterruptKind, task_id: &str) -> pb::InterruptRequest {
 
 /// The transfer protocol as the Solution seeds it.
 fn transfer_protocol() -> ProtocolBody {
-    const SEED: &str =
-        include_str!("../../../../servers/solution/migrations/0099_standard_protocols_v2.sql");
-    let mut bodies = SEED.split("$j$").skip(1).step_by(2);
-    serde_json::from_str(bodies.next().unwrap()).unwrap()
+    probe_world::protocol::seeded_body(SEED, "프로브 표준 이재 IR").unwrap()
 }
 
 fn pick(task: &str, protocol: Option<PinnedProtocol>, on: &BundleNotice) -> pb::DispatchRequest {
@@ -337,9 +336,7 @@ fn port_task(
 
 /// A charge at the standard charger, worked over the robot's own PIO module.
 fn charge(task: &str, on: &BundleNotice) -> pb::DispatchRequest {
-    const SEED: &str =
-        include_str!("../../../../servers/solution/migrations/0100_standard_charger_v2.sql");
-    let body: ProtocolBody = serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap();
+    let body = probe_world::protocol::seeded_body(SEED, "프로브 표준 충전기").unwrap();
     let mut request = port_task(
         task,
         TransferDirection::Receive,
@@ -365,8 +362,7 @@ fn rf_protocol() -> PinnedProtocol {
 
 /// The standard transfer without signals, as the Solution seeds it.
 fn rack_protocol() -> PinnedProtocol {
-    const SEED: &str = include_str!("../../../solution/migrations/0104_signal_less_transfer.sql");
-    let body = serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap();
+    let body = probe_world::protocol::seeded_body(SEED, "프로브 표준 신호 없는 이재").unwrap();
     PinnedProtocol::new("p-2".into(), 1, "NONE".into(), false, body)
 }
 
@@ -1600,10 +1596,7 @@ fn a_step_must_fit_its_task_and_a_charge_needs_a_charge_contactor() {
 /// judged on it.
 #[test]
 fn a_robot_refuses_a_pick_while_laden_and_a_drop_while_empty() {
-    const SEED: &str =
-        include_str!("../../../../servers/solution/migrations/0099_standard_protocols_v2.sql");
-    let both: ProtocolBody =
-        serde_json::from_str(SEED.split("$j$").skip(1).step_by(2).nth(2).unwrap()).unwrap();
+    let both = probe_world::protocol::seeded_body(SEED, "프로브 표준 양방향 IR").unwrap();
     let both = || {
         Some(PinnedProtocol::new(
             "b-1".into(),

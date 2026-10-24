@@ -223,7 +223,7 @@ async fn map_delete_cascades_packs_unless_pinned() {
             .fetch_one(&fx.pool)
             .await
             .unwrap();
-    assert_eq!(remaining, 0, "map delete must cascade its packs (0022)");
+    assert_eq!(remaining, 0, "map delete must cascade its packs");
 }
 
 #[cfg(feature = "test-support")]

@@ -1086,28 +1086,13 @@ sim_time → 파일 오프셋 매핑. Replay 시 특정 sim_time부터 빠르게
 
 | 도구 | 선택지 |
 |------|--------|
-| 마이그레이션 도구 | `sqlx migrate` (Rust 네이티브) |
-| 버전 관리 | `migrations/` 디렉토리에 순번 SQL 파일 |
-| 롤백 | 각 마이그레이션에 up/down 쌍 |
+| 마이그레이션 도구 | `sqlx migrate` (Rust 네이티브 · 서버 기동 때 적용 · 파일은 바이너리에 내장) |
+| 버전 관리 | `servers/solution/migrations/` 에 기준판 `0001_baseline.sql` + 그 뒤 순번 SQL 파일 |
+| 롤백 | 없음(앞으로만) — 되돌림은 새 마이그레이션으로 |
+| 합치기 | 릴리즈 때 DB 마다 기준판 하나로(Master #355 · 이월 B141) — `python deploy/squash_migrations.py <server>` 가 쌓인 파일로 기준판을 만들고, 옛 이력 적용본과 기준판 적용본의 스키마 · 시스템 행이 같아야 바꾼다. 무작위로 뽑는 시드 값(`server.id`)은 설치 때 뽑는 식으로 쓴다 |
 
-```
-migrations/
-  001_create_users.sql
-  002_create_layouts.sql
-  003_create_world_packs.sql
-  004_create_robot_models.sql
-  005_create_robot_instances.sql
-  006_create_equipments.sql
-  007_create_payloads.sql
-  008_create_payload_instances.sql
-  009_create_work_instruction_packs.sql
-  010_create_instruction_steps.sql
-  011_create_sw_packages.sql
-  012_create_solutions.sql
-  013_create_promotion_gates.sql
-  014_create_audit_log.sql
-  015_solution_promotion_axis.sql   -- lifecycle 컬럼 + layout_integrity + 단일 라이브 인덱스 (#092)
-```
+- **#355 첫 합치기**: Solution 0001 – 0109(109 개) → `0001_baseline.sql`. 옛 파일은 git 이력(`d55508e5` 이전)에 있다. 합친 뒤 옛 이력으로 마이그레이션된 DB 는 sqlx 가 기동을 거부하므로 다시 만든다.
+- 시스템 규약 본문은 기준판의 `INSERT INTO public.protocols` 행에 `$j$…$j$` 로 든다 — 시험은 `probe_world::protocol::seeded_body(기준판, 이름)` 으로 읽는다.
 
 ### 7.2 관제 서버 (TimescaleDB)
 

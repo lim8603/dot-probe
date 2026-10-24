@@ -1222,9 +1222,7 @@ mod tests {
         assert!(validate_body(&body(vec![stage(&["L_REQ"], &["VALID"])])).is_ok());
         assert!(validate_body(&body(vec![acting(Dock), acting(Undock)])).is_ok());
 
-        let seed = include_str!("../../migrations/0099_standard_protocols_v2.sql");
-        let text = seed.split("$j$").nth(1).unwrap();
-        let mut transfer: ProtocolBody = serde_json::from_str(text).unwrap();
+        let mut transfer = seeded("프로브 표준 이재 IR");
         let awaited = transfer
             .stages
             .iter()
@@ -1321,15 +1319,23 @@ mod tests {
             "{branch}"
         );
 
-        for seed in [
-            include_str!("../../migrations/0099_standard_protocols_v2.sql"),
-            include_str!("../../migrations/0104_signal_less_transfer.sql"),
-        ] {
-            for text in seed.split("$j$").skip(1).step_by(2) {
-                let standard: ProtocolBody = serde_json::from_str(text).unwrap();
-                assert!(validate_run_length(&standard).is_ok(), "{text}");
-            }
+        for name in TRANSFERS.iter().chain(&["프로브 표준 신호 없는 이재"]) {
+            assert!(validate_run_length(&seeded(name)).is_ok(), "{name}");
         }
+    }
+
+    /// The standard transfer, load and bidirectional templates; the radio ones
+    /// carry the same bodies.
+    const TRANSFERS: [&str; 3] = [
+        "프로브 표준 이재 IR",
+        "프로브 표준 적재 IR",
+        "프로브 표준 양방향 IR",
+    ];
+
+    /// The system protocol `name` as the baseline migration seeds it.
+    fn seeded(name: &str) -> ProtocolBody {
+        const SEED: &str = include_str!("../../migrations/0001_baseline.sql");
+        probe_world::protocol::seeded_body(SEED, name).unwrap()
     }
 
     fn refusal(body: &ProtocolBody) -> String {
@@ -1445,11 +1451,8 @@ mod tests {
     /// validates, so the bodies it writes are held to the same rules here.
     #[test]
     fn the_seeded_standard_bodies_pass_the_body_rules() {
-        let seed = include_str!("../../migrations/0099_standard_protocols_v2.sql");
-        let bodies: Vec<&str> = seed.split("$j$").skip(1).step_by(2).collect();
-        assert_eq!(bodies.len(), 3);
-        for text in bodies {
-            let body: ProtocolBody = serde_json::from_str(text).unwrap();
+        for name in TRANSFERS {
+            let body = seeded(name);
             validate_body(&body).unwrap();
             assert!(
                 body.stages
@@ -1487,10 +1490,7 @@ mod tests {
     /// signals, and a body that maps any is refused over that medium.
     #[test]
     fn a_protocol_over_no_medium_maps_no_signals() {
-        let seed = include_str!("../../migrations/0104_signal_less_transfer.sql");
-        let bodies: Vec<&str> = seed.split("$j$").skip(1).step_by(2).collect();
-        assert_eq!(bodies.len(), 1);
-        let seeded: ProtocolBody = serde_json::from_str(bodies[0]).unwrap();
+        let seeded = seeded("프로브 표준 신호 없는 이재");
         let none = |protocol_body: ProtocolBody| UpsertProtocol {
             medium: "NONE".to_owned(),
             template: "custom".to_owned(),

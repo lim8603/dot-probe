@@ -11,7 +11,6 @@
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use sqlx::Executor;
 use uuid::Uuid;
 
 mod common;
@@ -419,43 +418,6 @@ async fn a_type_swap_takes_the_new_cells_and_keeps_shared_values() {
     delete(&fx.app, "equipments", &unit).await;
     delete(&fx.app, "equipment-types", &two).await;
     delete(&fx.app, "equipment-types", &three).await;
-}
-
-/// Migration 0067 fits a list written under the old rule to its type: a shared key keeps
-/// its values, a missing cell is filled, a stray key goes. Replayed up to the
-/// view change only — the DDL would disturb the other tests running alongside.
-#[tokio::test]
-async fn migration_0067_fits_old_lists_to_their_types() {
-    let Some(fx) = fixture().await else { return };
-    let ty = new_type(&fx.app, 2).await;
-    let (_, unit) = new_unit(&fx.app, &ty, json!({})).await;
-    let unit_id = Uuid::parse_str(unit["id"].as_str().unwrap()).unwrap();
-    sqlx::query("UPDATE equipments SET ports = $2::jsonb WHERE id = $1")
-        .bind(unit_id)
-        .bind(json!([{ "id": "A1", "label": "Old" }, { "id": "X9", "comm_id": "OLD" }]).to_string())
-        .execute(&fx.pool)
-        .await
-        .unwrap();
-
-    let migration = include_str!("../migrations/0067_unit_ports_follow_the_type.sql");
-    let (data_part, _) = migration
-        .split_once("DROP VIEW equipment_rows;")
-        .expect("the migration changes the view after the data");
-    fx.pool.execute(data_part).await.unwrap();
-
-    let after = get_unit(&fx.app, &unit).await;
-    assert_eq!(keys(&after), ["A1", "A2"]);
-    assert_eq!(
-        after["ports"][0]["label"], "Old",
-        "a shared key keeps the unit's value"
-    );
-    assert_eq!(
-        after["ports"][1]["enabled"], true,
-        "a missing cell is filled"
-    );
-
-    delete(&fx.app, "equipments", &unit).await;
-    delete(&fx.app, "equipment-types", &ty).await;
 }
 
 /// A type may lay its ports out one after another (`P1` …, `mode: "list"`

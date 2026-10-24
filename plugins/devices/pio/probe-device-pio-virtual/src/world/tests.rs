@@ -25,16 +25,14 @@ const GIVE_UP_MS: u64 = 600_000;
 
 /// Transfer, load and bidirectional, as seeded.
 fn seeded_bodies() -> [ProtocolBody; 3] {
-    const SEED: &str = include_str!(
-        "../../../../../../servers/solution/migrations/0099_standard_protocols_v2.sql"
-    );
-    let bodies: Vec<ProtocolBody> = SEED
-        .split("$j$")
-        .skip(1)
-        .step_by(2)
-        .map(|json| serde_json::from_str(json).unwrap())
-        .collect();
-    bodies.try_into().unwrap()
+    const SEED: &str =
+        include_str!("../../../../../../servers/solution/migrations/0001_baseline.sql");
+    [
+        "프로브 표준 이재 IR",
+        "프로브 표준 적재 IR",
+        "프로브 표준 양방향 IR",
+    ]
+    .map(|name| probe_world::protocol::seeded_body(SEED, name).unwrap())
 }
 
 fn protocol(body: ProtocolBody, medium: &str) -> PinnedProtocol {
@@ -440,8 +438,8 @@ fn a_world_refuses_a_repeated_port_or_a_shared_radio_address() {
 /// The standard charger as the Solution seeds it.
 fn charger_body() -> ProtocolBody {
     const SEED: &str =
-        include_str!("../../../../../../servers/solution/migrations/0100_standard_charger_v2.sql");
-    serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap()
+        include_str!("../../../../../../servers/solution/migrations/0001_baseline.sql");
+    probe_world::protocol::seeded_body(SEED, "프로브 표준 충전기").unwrap()
 }
 
 /// Runs a charge to its end with the robot's module `pio` at the charger `link`
@@ -518,8 +516,8 @@ fn a_transfer_port_is_no_charger() {
 #[test]
 fn a_rack_that_trades_no_signals_never_answers_and_still_holds_its_payload() {
     const SEED: &str =
-        include_str!("../../../../../../servers/solution/migrations/0104_signal_less_transfer.sql");
-    let body: ProtocolBody = serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap();
+        include_str!("../../../../../../servers/solution/migrations/0001_baseline.sql");
+    let body = probe_world::protocol::seeded_body(SEED, "프로브 표준 신호 없는 이재").unwrap();
     let [transfer, _, _] = seeded_bodies();
     let spec = PortSpec {
         id: "R1".into(),
