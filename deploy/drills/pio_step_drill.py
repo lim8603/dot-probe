@@ -153,6 +153,15 @@ def main() -> int:
     run = RUNS[args.run]
     stream = Stream()
     bearer = token()
+    # A mission an earlier run left held holds its robot too, and the scenes would
+    # fail for it. Where its payload is is a person's call, not the drill's.
+    left = http("GET", f"{FLEET_HTTP}/missions/held", bearer) or []
+    if left:
+        for h in left:
+            print(f"held: mission {h.get('mission_id')} order {h.get('external_id')} "
+                  f"robot {h.get('robot_id')} · {h.get('judgement')} · {h.get('place')}")
+        sys.exit(f"FAIL: {len(left)} mission(s) held from before: settle them, or start "
+                 "the stack with -ResetLedger, then run the drill again")
     started = time.monotonic()
 
     def say(what: str) -> None:
