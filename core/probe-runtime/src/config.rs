@@ -1848,15 +1848,18 @@ long_press_s = {bad}
             [alarms.BATTERY_SOC_WARNING]
             grade = "Danger"
 
-            [alarms.BMS_SENSOR_FAULT]
+            [alarms.BMS_CALIBRATION_INVALID]
             debounce_ms = 200
             "#,
         )
         .unwrap();
         let table = cfg.alarm_table().unwrap();
         assert_eq!(table.grade(codes::BATTERY_SOC_WARNING), AlarmGrade::Danger);
-        assert_eq!(table.debounce_ms(codes::BMS_SENSOR_FAULT), 200);
-        assert_eq!(table.grade(codes::BMS_SENSOR_FAULT), AlarmGrade::Warning);
+        assert_eq!(table.debounce_ms(codes::BMS_CALIBRATION_INVALID), 200);
+        assert_eq!(
+            table.grade(codes::BMS_CALIBRATION_INVALID),
+            AlarmGrade::Warning
+        );
 
         let err = parse(
             "[robot]
@@ -1974,6 +1977,23 @@ debounce_ms = 1000",
         )
         .unwrap_err();
         assert!(matches!(err, ConfigError::StopLowered(_)));
+
+        // The BMS's sensor fault is such a stop: a model can neither hold it back nor
+        // lower it.
+        for attribute in ["debounce_ms = 200", "grade = \"Warning\""] {
+            let err = parse(&format!(
+                "[robot]\nname = \"bms\"\n[alarms.BMS_SENSOR_FAULT]\n{attribute}"
+            ))
+            .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::StopDebounced(ref c) | ConfigError::StopLowered(ref c)
+                        if c == "BMS_SENSOR_FAULT"
+                ),
+                "{attribute}: {err:?}"
+            );
+        }
 
         // Raising is the model's call.
         parse(

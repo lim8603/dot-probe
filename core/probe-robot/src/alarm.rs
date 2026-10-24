@@ -223,7 +223,11 @@ catalog! {
     /// Stale BMS data is assumed worst-case.
     BMS_COMMUNICATION_LOST = Danger, Communication, Source;
     BMS_CALIBRATION_INVALID = Warning, Power, Source;
-    BMS_SENSOR_FAULT = Warning, SafetySensor, Source;
+    /// The BMS flags a cell voltage or temperature sensor disconnected or shorted. An
+    /// emergency stop, as a temperature reading that is missing or NaN is
+    /// (`BATTERY_TEMP_INVALID`): one fault, whichever way the driver shows it, and the
+    /// BMS's own protection is as blind as the robot. See ADR-005.
+    BMS_SENSOR_FAULT = Emergency, SafetySensor, Source;
     /// Raised by the bank flag or by any contactor reporting welded.
     CONTACTOR_WELD_DETECTED = Critical, Power, Source;
     /// Raised by the bank's debounced flag, or by the check after a charge finding
@@ -1135,21 +1139,33 @@ mod tests {
 
     #[test]
     fn debounce_holds_a_chattering_source_back() {
-        let table = AlarmTable::catalog().with_debounce(BMS_SENSOR_FAULT, 100);
+        let table = AlarmTable::catalog().with_debounce(BMS_CALIBRATION_INVALID, 100);
         let mut filter = AlarmFilter::new();
         let mut raw = ActiveAlarms::NONE;
-        raw.raise(BMS_SENSOR_FAULT);
+        raw.raise(BMS_CALIBRATION_INVALID);
         raw.raise(BMS_CELL_IMBALANCE); // no debounce: through at once
 
         let held = filter.apply(&raw, &table, 0);
-        assert!(!held.contains(BMS_SENSOR_FAULT));
+        assert!(!held.contains(BMS_CALIBRATION_INVALID));
         assert!(held.contains(BMS_CELL_IMBALANCE));
 
         // Chatter: dropped at 50 ms, back at 60 ms — the clock restarts.
         let _ = filter.apply(&ActiveAlarms::NONE, &table, 50);
-        assert!(!filter.apply(&raw, &table, 60).contains(BMS_SENSOR_FAULT));
-        assert!(!filter.apply(&raw, &table, 150).contains(BMS_SENSOR_FAULT));
-        assert!(filter.apply(&raw, &table, 160).contains(BMS_SENSOR_FAULT));
+        assert!(
+            !filter
+                .apply(&raw, &table, 60)
+                .contains(BMS_CALIBRATION_INVALID)
+        );
+        assert!(
+            !filter
+                .apply(&raw, &table, 150)
+                .contains(BMS_CALIBRATION_INVALID)
+        );
+        assert!(
+            filter
+                .apply(&raw, &table, 160)
+                .contains(BMS_CALIBRATION_INVALID)
+        );
     }
 
     #[test]
@@ -1243,17 +1259,28 @@ mod tests {
     fn a_stopping_code_is_never_held_back() {
         let table = AlarmTable::catalog()
             .with_debounce(INTERLOCK_ESTOP_INPUT, 1000)
-            .with_debounce(BMS_SENSOR_FAULT, 1000)
-            .with_grade(BMS_SENSOR_FAULT, AlarmGrade::Emergency);
+            .with_debounce(BMS_CALIBRATION_INVALID, 1000)
+            .with_grade(BMS_CALIBRATION_INVALID, AlarmGrade::Emergency);
         let mut filter = AlarmFilter::new();
         let mut raw = ActiveAlarms::NONE;
         raw.raise(INTERLOCK_ESTOP_INPUT);
-        raw.raise(BMS_SENSOR_FAULT);
+        raw.raise(BMS_CALIBRATION_INVALID);
         let held = filter.apply(&raw, &table, 0);
         assert!(held.contains(INTERLOCK_ESTOP_INPUT), "catalog stop");
         assert!(
-            held.contains(BMS_SENSOR_FAULT),
+            held.contains(BMS_CALIBRATION_INVALID),
             "raised to a stop by the model"
+        );
+    }
+
+    #[test]
+    fn a_bms_sensor_fault_stops_as_a_missing_temperature_does() {
+        let table = AlarmTable::catalog();
+        assert_eq!(table.grade(BMS_SENSOR_FAULT), AlarmGrade::Emergency);
+        assert_eq!(
+            table.grade(BMS_SENSOR_FAULT),
+            table.grade(BATTERY_TEMP_INVALID),
+            "one fault, whichever way the driver shows it"
         );
     }
 
