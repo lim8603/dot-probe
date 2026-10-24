@@ -2,7 +2,8 @@
 
 Reads the folder `solution-seed` wrote (bundle.json, overlay.json, background.dxf)
 and puts in, in order, what a person would through the console: the background
-as a drawing import with its layer semantics, the robot models and robots, the
+as a drawing import with its layer semantics, the payloads, the robot models
+(their slots naming the payloads they take) and robots, the
 equipment types and units with each port's standard protocol, then a solution on
 that background with the overlay (each placement's stand-in id swapped for its
 unit's) and the robots assigned. Every row is found by its name before it is
@@ -151,10 +152,29 @@ def units(api: Api, seed: dict) -> dict:
     return made
 
 
-def robots(api: Api, seed: dict) -> list:
-    """The robot assignments: each model's robots, made when missing."""
-    models = {m["name"]: api.ensure("/robot-models", "name", m["name"], m["body"])
-              for m in seed["robot_models"]}
+def payloads(api: Api, seed: dict) -> dict:
+    """Every payload's id by name, made when missing and brought to the seed's
+    values when they have changed: the gate loads robots by them."""
+    made = {}
+    for p in seed["payloads"]:
+        row = api.ensure("/payloads", "name", p["name"], p["body"])
+        if any(row.get(k) != v for k, v in p["body"].items()):
+            print(f"  updating payload {p['name']}")
+            row = api.call("PUT", f"/payloads/{row['id']}", p["body"])
+        made[p["name"]] = row["id"]
+    print(f"  {len(made)} payloads")
+    return made
+
+
+def robots(api: Api, seed: dict, payload_ids: dict) -> list:
+    """The robot assignments: each model's robots, made when missing. A model's
+    slots take the payloads the bundle names for it."""
+    models = {}
+    for m in seed["robot_models"]:
+        body = json.loads(json.dumps(m["body"]))
+        for cell in body["payload_slots"]["cells"]:
+            cell["payload_ids"] = [payload_ids[name] for name in m["payloads"]]
+        models[m["name"]] = api.ensure("/robot-models", "name", m["name"], body)
     by_model: dict[str, list] = {}
     for robot in seed["robots"]:
         model = models[robot["model"]]
@@ -229,7 +249,9 @@ def upload_release(api: Api, package: dict) -> dict:
 
 
 def solution(api: Api, seed: dict, map_row: dict, overlay: dict, assignments: list,
-             install: dict) -> dict:
+             install: dict, declared: list) -> dict:
+    """The seed's solution: a draft made or found, given the overlay, the robots and
+    the payloads it declares; a live one is left as it is."""
     named = [s for s in api.items("/solutions", name=seed["solution"])
              if s["name"] == seed["solution"] and s["lifecycle"] != "retired"]
     draft = next((s for s in named if s["lifecycle"] == "draft"), None)
@@ -240,7 +262,7 @@ def solution(api: Api, seed: dict, map_row: dict, overlay: dict, assignments: li
     # takes that one's install over when promoted.
     owner = live_owner(api, install, None)
     if not draft:
-        body = {"name": seed["solution"], "map_id": map_row["id"]}
+        body = {"name": seed["solution"], "map_id": map_row["id"], "payload_ids": declared}
         if not owner:
             body["fleet_sw_instance_id"] = install["id"]
         print(f"  making solution {seed['solution']}")
@@ -250,6 +272,14 @@ def solution(api: Api, seed: dict, map_row: dict, overlay: dict, assignments: li
         api.call("PUT", f"/solutions/{draft['id']}/fleet", {
             "fleet_sw_instance_id": install["id"],
             "fleet_backup_sw_instance_id": draft.get("fleet_backup_sw_instance_id")})
+    if sorted(draft.get("payload_ids") or []) != sorted(declared):
+        # The update replaces the definition, so the rest goes back as it was.
+        print(f"  declaring {len(declared)} payloads on {seed['solution']}")
+        keep = ("name", "robot_assignments", "policy_json", "sw_package_ids",
+                "work_instruction_ids", "job_template_ids", "organization_id",
+                "sim_order_sw_instance_id", "sim_robot_sw_instance_id")
+        api.call("PUT", f"/solutions/{draft['id']}",
+                 {**{k: draft.get(k) for k in keep}, "payload_ids": declared})
     api.call("PUT", f"/solutions/{draft['id']}/overlay", {"data": overlay})
     api.call("PUT", f"/solutions/{draft['id']}/robot-assignments",
              {"robot_assignments": assignments})
@@ -313,8 +343,8 @@ def main() -> int:
     sys.stdout.reconfigure(line_buffering=True)
 
     seed = json.loads((args.folder / "bundle.json").read_text(encoding="utf-8"))
-    if seed.get("schema") != 1:
-        sys.exit(f"bundle schema {seed.get('schema')} is not the one this loader reads (1)")
+    if seed.get("schema") != 2:
+        sys.exit(f"bundle schema {seed.get('schema')} is not the one this loader reads (2)")
     overlay = json.loads((args.folder / seed["overlay"]).read_text(encoding="utf-8"))
     api = Api(args.solution, args.user, args.password)
     print(f"putting {seed['seed']} into {args.solution}")
@@ -325,8 +355,10 @@ def main() -> int:
     stand_ins = {u["stand_in"]: made[u["placement"]]["id"] for u in seed["equipment"]}
     for placement in overlay["equipments"]:
         placement["equipment_id"] = stand_ins[placement["equipment_id"]]
-    assignments = robots(api, seed)
-    sol = solution(api, seed, map_row, overlay, assignments, install)
+    payload_ids = payloads(api, seed)
+    assignments = robots(api, seed, payload_ids)
+    sol = solution(api, seed, map_row, overlay, assignments, install,
+                   list(payload_ids.values()))
     print(f"solution {sol['name']} ({sol['id']}) is {sol['lifecycle']}")
     if args.promote and sol["lifecycle"] == "draft":
         if not promote(api, sol, install):

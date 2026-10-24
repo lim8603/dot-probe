@@ -214,7 +214,8 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     assert_eq!(
         names,
         [
-            "프로브 표준 도어",
+            "프로브 표준 도어 IR",
+            "프로브 표준 도어 RF",
             "프로브 표준 신호 없는 이재",
             "프로브 표준 양방향 IR",
             "프로브 표준 양방향 RF",
@@ -228,10 +229,10 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     for row in page["items"].as_array().unwrap() {
         assert_eq!(row["is_system"], true);
         // The handshakes the robot executes are at version 2, the charger at 3 (a
-        // longer way out); the door and the protocol over no medium have not
-        // changed since they were seeded.
+        // longer way out); the door's radio twin and the protocol over no medium
+        // have not changed since they were seeded.
         let expected = match (row["template"].as_str(), row["medium"].as_str()) {
-            (Some("door"), _) | (_, Some("NONE")) => 1,
+            (Some("door"), Some("RF")) | (_, Some("NONE")) => 1,
             (Some("charger"), _) => 3,
             _ => 2,
         };
@@ -254,6 +255,12 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     let transfer_ir = system_protocol(app, "프로브 표준 이재 IR").await;
     assert_eq!(transfer_ir["medium"], "IR");
     assert_eq!(transfer_ir["body"], transfer["body"]);
+    // So is the door's, whose pass is stage 4.
+    let door = system_protocol(app, "프로브 표준 도어 RF").await;
+    assert_eq!(door["template"], "door");
+    assert_eq!(door["body"]["stages"][4]["action"], "pass");
+    let door_ir = system_protocol(app, "프로브 표준 도어 IR").await;
+    assert_eq!(door_ir["body"], door["body"]);
 
     // Version 2 tells the executor what it needs (ADR-085): the robot's
     // actions, the payload sensor expected off once the equipment declares

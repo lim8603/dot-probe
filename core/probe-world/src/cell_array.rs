@@ -200,6 +200,21 @@ impl CellArray {
         self.cells.iter().filter(|c| c.enabled).count()
     }
 
+    /// The payload ids a robot's enabled slots take between them, or `None` when
+    /// they take any: an enabled slot naming none takes any payload. A disabled
+    /// slot takes nothing, and no enabled slot at all takes nothing. See ADR-086.
+    #[must_use]
+    pub fn accepted_payloads(&self) -> Option<std::collections::BTreeSet<uuid::Uuid>> {
+        let mut ids = std::collections::BTreeSet::new();
+        for cell in self.cells.iter().filter(|c| c.enabled) {
+            if cell.payload_ids.is_empty() {
+                return None;
+            }
+            ids.extend(cell.payload_ids.iter().copied());
+        }
+        Some(ids)
+    }
+
     /// `A1`, `B3`, `A1-L2` — row letter, 1-based column, level suffix only
     /// when the array is stacked.
     #[must_use]

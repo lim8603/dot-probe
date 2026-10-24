@@ -97,7 +97,7 @@ fn the_battery_spec_lays_out_a_site_the_gate_passes() {
         )
         .unwrap();
     }
-    let verdict = judge(&site, &doc, 0.3, Some(&background.walls));
+    let verdict = judge(&site, &doc, 0.3, Some(&background.walls), &spec.payloads);
     assert!(
         verdict.defects().is_empty(),
         "{}",
@@ -193,5 +193,32 @@ fn the_bundle_puts_in_what_the_overlay_places() {
             "{}",
             r.serial
         );
+    }
+}
+
+/// Every payload the seed declares has a weight and a model whose slot takes
+/// it, and every model's slot names only declared payloads: the fleet gives a
+/// payload's work only to a robot whose slot takes it.
+#[test]
+fn every_payload_has_a_model_that_takes_it() {
+    let (spec, site, pack) = battery_50();
+    let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    assert!(!seed.payloads.is_empty());
+    let declared: BTreeSet<&str> = seed.payloads.iter().map(|p| p.name.as_str()).collect();
+    for p in &seed.payloads {
+        assert!(p.body["weight_kg"].as_f64().unwrap() > 0.0, "{}", p.name);
+        assert!(
+            seed.robot_models
+                .iter()
+                .any(|m| m.payloads.contains(&p.name)),
+            "{} has no model",
+            p.name
+        );
+    }
+    for m in &seed.robot_models {
+        assert!(!m.payloads.is_empty(), "{} takes nothing", m.name);
+        for name in &m.payloads {
+            assert!(declared.contains(name.as_str()), "{}: {name}", m.name);
+        }
     }
 }

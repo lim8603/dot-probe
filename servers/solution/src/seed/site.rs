@@ -168,12 +168,33 @@ pub struct EquipmentUse {
     pub restricted: bool,
 }
 
+/// A kind of payload the site moves, and the robot archetypes whose slots take
+/// it. Orders name it, and the fleet gives its work only to a robot whose slot
+/// takes it and that bears its weight. See ADR-086.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PayloadSpec {
+    /// `snake_case`, unique among the spec's payloads.
+    pub id: String,
+    /// What people call it.
+    pub name: String,
+    /// Fleet archetypes whose slots take it.
+    pub robots: Vec<String>,
+    /// kg.
+    pub weight: Valued,
+    /// m, the three sides it stands on and up.
+    pub length: Valued,
+    pub width: Valued,
+    pub height: Valued,
+}
+
 /// The composition a spec carries beside `geometry` and `values`.
 pub(crate) struct Composition<'a> {
     pub zones: &'a [ZoneSpec],
     pub boundaries: &'a [BoundarySpec],
     pub fleet: &'a [FleetShare],
     pub equipment: &'a BTreeMap<String, EquipmentUse>,
+    pub payloads: &'a [PayloadSpec],
 }
 
 /// Shares that sum to one within this.
@@ -386,6 +407,39 @@ impl Composition<'_> {
                 issues.push(issue(
                     format!("equipment.{id}"),
                     "placed but not described: say how its ports stand here",
+                ));
+            }
+        }
+        let mut payload_ids = BTreeSet::new();
+        for (i, payload) in self.payloads.iter().enumerate() {
+            let at = format!("payload[{i}]");
+            if !is_snake_case(&payload.id) {
+                issues.push(issue(&at, "the id is not snake_case ASCII"));
+            }
+            if !payload_ids.insert(payload.id.as_str()) {
+                issues.push(issue(&at, format!("`{}` is listed twice", payload.id)));
+            }
+            if payload.robots.is_empty() {
+                issues.push(issue(&at, "no robot carries it"));
+            }
+            for robot in &payload.robots {
+                if !self.fleet.iter().any(|share| &share.robot == robot) {
+                    issues.push(issue(&at, format!("`{robot}` is not in the fleet")));
+                }
+            }
+            for (name, value) in [
+                ("weight", &payload.weight),
+                ("length", &payload.length),
+                ("width", &payload.width),
+                ("height", &payload.height),
+            ] {
+                count(check_valued(
+                    &format!("{at}.{name}"),
+                    value,
+                    false,
+                    pack,
+                    Some(site),
+                    issues,
                 ));
             }
         }

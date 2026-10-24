@@ -24,7 +24,7 @@ use super::site::Handover;
 use super::spec::SiteSpec;
 
 /// The bundle format this build writes.
-pub const BUNDLE_SCHEMA: u32 = 1;
+pub const BUNDLE_SCHEMA: u32 = 2;
 
 /// Everything a seed puts in, by name.
 #[derive(Debug, Serialize)]
@@ -37,7 +37,10 @@ pub struct Bundle {
     pub background: BackgroundFile,
     /// The overlay file; its placements carry stand-in unit ids.
     pub overlay: String,
-    pub robot_models: Vec<Named>,
+    /// The payloads the solution declares, made before the robot models whose
+    /// slots take them.
+    pub payloads: Vec<Named>,
+    pub robot_models: Vec<ModelRow>,
     pub robots: Vec<Robot>,
     pub equipment_types: Vec<Named>,
     pub equipment: Vec<Unit>,
@@ -57,6 +60,15 @@ pub struct BackgroundFile {
 pub struct Named {
     pub name: String,
     pub body: Value,
+}
+
+/// A robot model's row, and the payloads its slot takes by name: payload ids
+/// are the server's, so the loader sets them into the slot once it has the rows.
+#[derive(Debug, Serialize)]
+pub struct ModelRow {
+    pub name: String,
+    pub body: Value,
+    pub payloads: Vec<String>,
 }
 
 /// A robot: its serial, its model's name, and where it starts.
@@ -150,7 +162,42 @@ pub fn bundle(
         return Err(issues);
     }
 
-    let robot_models: Vec<Named> = site
+    let payload_name = |id: &str| format!("{name}-{id}");
+    let mut payloads = Vec::new();
+    for p in &spec.payloads {
+        let mut measured = |key: &str, v| {
+            let n = number(v);
+            if n.is_none() {
+                issues.push(issue(
+                    format!("payload.{}.{key}", p.id),
+                    "the bundle needs one number here",
+                ));
+            }
+            n.unwrap_or_default()
+        };
+        let (weight, length, width, height) = (
+            measured("weight", &p.weight),
+            measured("length", &p.length),
+            measured("width", &p.width),
+            measured("height", &p.height),
+        );
+        payloads.push(Named {
+            name: payload_name(&p.id),
+            body: json!({
+                "name": payload_name(&p.id),
+                "weight_kg": weight,
+                "length_mm": millimetres(length),
+                "width_mm": millimetres(width),
+                "height_mm": millimetres(height),
+                "handling": "standard_single",
+            }),
+        });
+    }
+    if !issues.is_empty() {
+        return Err(issues);
+    }
+
+    let robot_models: Vec<ModelRow> = site
         .models
         .iter()
         .map(|m| {
@@ -169,7 +216,13 @@ pub fn bundle(
                 capability::CHARGE_CONTACTOR,
             ];
             caps.sort_unstable();
-            Named {
+            ModelRow {
+                payloads: spec
+                    .payloads
+                    .iter()
+                    .filter(|p| p.robots.contains(&m.robot))
+                    .map(|p| payload_name(&p.id))
+                    .collect(),
                 name: format!("{name}-{}", m.robot),
                 body: json!({
                     "name": format!("{name}-{}", m.robot),
@@ -263,6 +316,7 @@ pub fn bundle(
             unit_scale: 1.0,
         },
         overlay: files.0.to_owned(),
+        payloads,
         robot_models,
         robots,
         equipment_types: types.into_values().collect(),

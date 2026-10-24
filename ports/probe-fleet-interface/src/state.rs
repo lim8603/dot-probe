@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::equipment::HandshakeFailure;
+use crate::equipment::{DoorFailure, DoorLeftOpen, HandshakeFailure};
 use crate::types::CapabilityId;
 
 // ── RobotModeState ──────────────────────────────────────────────────
@@ -368,6 +368,11 @@ pub struct RobotStateUpdated {
     /// approximate (two grades, no recovery kind).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alarms: Vec<ReportedAlarm>,
+    /// Doors the robot drove through and could not get closed since its last
+    /// frame. Each is carried on one frame only: an event, not state, which the
+    /// fleet turns into the door's own alarm. See ADR-102.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub doors_left_open: Vec<DoorLeftOpen>,
     /// The robot's own load sensor: `Some(true)` a payload on board,
     /// `Some(false)` none, `None` not reported. After a reset this is how the
     /// Fleet learns whether a failed transfer left the payload on the robot.
@@ -429,6 +434,7 @@ impl RobotStateUpdated {
             completed_tasks: Vec::new(),
             route_next: None,
             alarms: Vec::new(),
+            doors_left_open: Vec::new(),
             load: None,
             self_check: None,
             drive_limits: None,
@@ -481,6 +487,11 @@ pub enum RobotTaskEvent {
         /// task failed elsewhere, or the robot does not report it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         handshake: Option<HandshakeFailure>,
+        /// Where and why the task's run at a door on its route failed. `None`
+        /// when the task failed elsewhere. Boxed so the rare door failure does
+        /// not widen every task event. See ADR-102.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        door: Option<Box<DoorFailure>>,
         /// The attempt of the dispatch this ends, as the robot gives it back. 0 =
         /// not given: a robot or adapter that does not number attempts.
         #[serde(default)]
@@ -728,6 +739,7 @@ mod tests {
                 task_id: tid,
             },
             RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: rid,
                 task_id: tid,
                 error: "timeout".into(),

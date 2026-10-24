@@ -229,3 +229,25 @@ industry = ["secondary_battery"]
 process_area = ["formation"]
 values.width = { range = { min = 24, max = 160 }, unit = "m", basis = { assumption = "A-133" } }
 values.depth = { range = { min = 10, max = 40 }, unit = "m", basis = { assumption = "A-133" } }
+
+[[equipment]]
+id = "kit_supermarket"
+code = "KSM"
+name = "키팅 공급처"
+statement = "키팅 자재를 담은 카트를 내보내고 빈 카트를 받아들이는 공급대이며, 통로 쪽 포트 둘에서 소형 잠입 리프트 AMR 이 카트를 주고받는다."
+industry = ["secondary_battery"]
+process_area = []
+values.width = { range = { min = 8, max = 12 }, unit = "m", basis = { assumption = "A-141" } }
+values.depth = { value = 6, unit = "m", basis = { assumption = "A-141" } }
+values.ports = { value = 2, unit = "count", basis = { assumption = "A-141" } }
+
+[[equipment]]
+id = "kit_station"
+code = "KIT"
+name = "키팅 카트 정차 자리"
+statement = "라인 옆에서 키팅 카트를 내려 두고 빈 카트를 가져가는 거치대이며, 소형 잠입 리프트 AMR 이 카트 밑으로 들어가 들어 올린다."
+industry = ["secondary_battery"]
+process_area = ["electrode", "cell_assembly", "formation", "module_pack"]
+values.width = { value = 3, unit = "m", basis = { assumption = "A-142" } }
+values.depth = { value = 2, unit = "m", basis = { assumption = "A-142" } }
+values.ports = { value = 1, unit = "count", basis = { assumption = "A-142" } }

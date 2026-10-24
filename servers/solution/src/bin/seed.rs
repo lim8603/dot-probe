@@ -84,7 +84,13 @@ fn main() -> anyhow::Result<()> {
     let site = lay_out(&spec, &pack).map_err(|i| issues("the layout", &i))?;
     let doc = overlay(&site);
     let background = draw(&site, params.frame()).map_err(anyhow::Error::msg)?;
-    let verdict = judge(&site, &doc, params.charger_ratio, Some(&background.walls));
+    let verdict = judge(
+        &site,
+        &doc,
+        params.charger_ratio,
+        Some(&background.walls),
+        &spec.payloads,
+    );
     let seed = bundle(&name, &spec, &pack, &site, (OVERLAY, BACKGROUND))
         .map_err(|i| issues("the bundle", &i))?;
 

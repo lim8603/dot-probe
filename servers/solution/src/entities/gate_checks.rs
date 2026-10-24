@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use probe_world::nurbs::{DEFAULT_POLYLINE_TOLERANCE_M, Nurbs};
 use probe_world::{LinkDrive, OrientationType, node_constraint};
 use serde_json::Value;
+use uuid::Uuid;
 
 use super::gate_catalog::{self as cat, CheckResult};
 use super::overlays::port_enabled;
@@ -45,6 +46,7 @@ pub(crate) struct Inputs<'a> {
 /// One declared payload type, in metres (`payloads` row).
 #[derive(Debug, Clone)]
 pub(crate) struct DeclaredPayload {
+    pub id: Uuid,
     pub name: String,
     /// `HandlingKind` code (`standard_single` · `standard_stacked` ·
     /// `fork_stacked`); `None` = not entered.
@@ -1743,6 +1745,7 @@ mod tests {
 
     fn payload(name: &str, handling: Option<&str>) -> DeclaredPayload {
         DeclaredPayload {
+            id: Uuid::nil(),
             name: name.to_owned(),
             handling: handling.map(str::to_owned),
             length_m: Some(1.2),

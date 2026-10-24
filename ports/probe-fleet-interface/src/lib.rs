@@ -17,17 +17,18 @@ pub mod types;
 pub use adapter::{DispatchReceipt, FleetInterfacePort};
 pub use drive_report::{DriveLimitsReport, LimitSource, ReportedLimit};
 pub use equipment::{
-    ContactOffset, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder,
-    TransferDirection, TransferPhase, dock_refusal,
+    ContactOffset, DockTolerance, DoorFailure, DoorLeftOpen, DoorPass, DoorPlace, EquipmentStep,
+    HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection, TransferPhase,
+    dock_refusal,
 };
 pub use error::AdapterError;
 pub use handover::{
     ACCEPTED_CONTRACTS, ALARM_REFUSAL_PREFIX, AnnouncedDrive, BUSY, BundleNotice, CANCELLED,
-    CHARGE_STOPPED, CONTRACT_VERSION, DeviationLimits, DriveSettings, EMERGENCY_STOP, FAULT,
-    HANDSHAKE, HandoverReport, INITIALIZING, InitCurrent, InitRobot, Kinematics, LAYOUT_MISMATCH,
-    LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
-    ReclaimAction, ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope,
-    alarm_refusal,
+    CHARGE_STOPPED, CONTRACT_VERSION, DOORS_CONTRACT, DeviationLimits, DriveSettings,
+    EMERGENCY_STOP, FAULT, HANDSHAKE, HandoverReport, INITIALIZING, InitCurrent, InitRobot,
+    Kinematics, LAYOUT_MISMATCH, LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED,
+    PATH_FAILED, PATH_REFUSED, ReclaimAction, ReclaimVerdict, RobotAnnounce, RobotSettings,
+    SyncOrder, SyncRobot, SyncScope, alarm_refusal,
 };
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{

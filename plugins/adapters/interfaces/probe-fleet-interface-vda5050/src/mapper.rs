@@ -240,6 +240,7 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         .map_or(0.0, |v| (v.vx * v.vx + v.vy * v.vy).sqrt());
 
     RobotStateUpdated {
+        doors_left_open: Vec::new(),
         robot_id,
         x,
         y,
@@ -385,6 +386,7 @@ pub fn action_state_to_task_event(
         ActionStatus::Running => Some(RobotTaskEvent::TaskStarted { robot_id, task_id }),
         ActionStatus::Finished => Some(RobotTaskEvent::TaskCompleted { robot_id, task_id }),
         ActionStatus::Failed => Some(RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id,
             task_id,
             error: action_state

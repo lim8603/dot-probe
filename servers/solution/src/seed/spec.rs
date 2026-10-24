@@ -21,7 +21,7 @@ use serde::Deserialize;
 use super::knowledge::{
     AppliesTo, Grade, KnowledgePack, PackIssue, Range, check_quantity, is_snake_case, issue,
 };
-use super::site::{BoundarySpec, Composition, EquipmentUse, FleetShare, ZoneSpec};
+use super::site::{BoundarySpec, Composition, EquipmentUse, FleetShare, PayloadSpec, ZoneSpec};
 
 /// The spec schema this build reads.
 pub const SPEC_SCHEMA: u32 = 1;
@@ -60,6 +60,9 @@ pub struct SiteSpec {
     /// How each placed equipment archetype presents its ports, by id.
     #[serde(default)]
     pub equipment: BTreeMap<String, EquipmentUse>,
+    /// The kinds of payload the site moves.
+    #[serde(default, rename = "payload")]
+    pub payloads: Vec<PayloadSpec>,
 }
 
 /// A value with the record it rests on: a number or a range, its unit, and
@@ -256,6 +259,7 @@ impl SiteSpec {
             boundaries: &self.boundaries,
             fleet: &self.fleet,
             equipment: &self.equipment,
+            payloads: &self.payloads,
         }
         .check(pack, &site, &mut report, &mut issues);
         if issues.is_empty() {

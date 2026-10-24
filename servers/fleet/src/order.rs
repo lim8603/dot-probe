@@ -153,6 +153,9 @@ pub enum RejectionReason {
     /// A move names a dock, by its port or its contact node: the robot would be
     /// in the dock with no handshake. See ADR-094.
     MoveIntoDock,
+    /// The order's payload type is not one the solution declares: no robot's
+    /// slot could be judged to take it. See ADR-086.
+    UnknownPayloadType,
 }
 
 impl RejectionReason {
@@ -174,6 +177,7 @@ impl RejectionReason {
             Self::PortDirectionMismatch => "PortDirectionMismatch",
             Self::DropWithoutRobot => "DropWithoutRobot",
             Self::MoveIntoDock => "MoveIntoDock",
+            Self::UnknownPayloadType => "UnknownPayloadType",
         }
     }
 }
@@ -228,6 +232,7 @@ impl From<RejectionReason> for probe_host_interface::HostRejectionReason {
             RejectionReason::PortDirectionMismatch => Self::PortDirectionMismatch,
             RejectionReason::DropWithoutRobot => Self::DropWithoutRobot,
             RejectionReason::MoveIntoDock => Self::MoveIntoDock,
+            RejectionReason::UnknownPayloadType => Self::UnknownPayloadType,
         }
     }
 }

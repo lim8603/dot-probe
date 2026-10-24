@@ -1271,6 +1271,33 @@ impl FleetRuntime {
             self.declared_settings = settings;
             self.settings_generation += 1;
         }
+        self.core.set_payload_facts(self.payload_facts());
+    }
+
+    /// What the core judges a transport's robots by: the payload types every
+    /// owner declares, by name, and each rostered robot's carrier facts.
+    fn payload_facts(&self) -> crate::payload_fit::PayloadFacts {
+        let declared = (!self.catalogs.is_empty()).then(|| {
+            self.catalogs
+                .values()
+                .flat_map(|catalog| catalog.iter().map(|(name, p)| (name.clone(), p.weight_kg)))
+                .collect()
+        });
+        let carriers = self
+            .rosters
+            .values()
+            .flat_map(|r| r.drives.iter())
+            .map(|(serial, model)| {
+                (
+                    serial.clone(),
+                    crate::payload_fit::Carrier {
+                        accepts: model.accepts.clone(),
+                        max_payload_kg: model.max_payload_kg,
+                    },
+                )
+            })
+            .collect();
+        crate::payload_fit::PayloadFacts { declared, carriers }
     }
 
     /// Declared channels no registered robot answers for yet — what the serve
@@ -4427,6 +4454,7 @@ mod tests {
             reports
                 .send(if fails {
                     RobotTaskEvent::TaskFailed {
+                        door: None,
                         robot_id,
                         task_id: task,
                         error: "navigation_failed".into(),
@@ -5769,6 +5797,46 @@ mod tests {
         );
 
         runtime.shutdown().await;
+    }
+
+    /// The core judges a transport's robots by what the rosters and the
+    /// declarations say: each robot's slots and rated payload, each declared
+    /// type's weight. Before any declaration nothing is judged.
+    #[tokio::test]
+    async fn the_core_judges_payloads_by_the_rosters_and_declarations() {
+        use crate::drive_settings::{CatalogPayload, ModelDrive};
+        let mut runtime = runtime();
+        runtime.apply_robot_roster(
+            "sol-1",
+            vec![RobotDeclaration {
+                serial_number: "SIM-08".to_owned(),
+                robot_id: None,
+                capabilities: nav_caps(),
+                longer_side_m: None,
+                deviation: None,
+                drive: ModelDrive {
+                    max_payload_kg: Some(300.0),
+                    accepts: Some(std::collections::BTreeSet::from(["tote".to_owned()])),
+                    ..ModelDrive::default()
+                },
+            }],
+            None,
+        );
+        assert!(runtime.core.payload_facts().declared.is_none());
+        assert!(runtime.core.payload_facts().carries(Some("SIM-08"), "drum"));
+        runtime.set_payload_catalog(
+            "sol-1",
+            crate::drive_settings::Catalog::from([(
+                "tote".to_owned(),
+                CatalogPayload {
+                    weight_kg: Some(20.0),
+                    ..CatalogPayload::default()
+                },
+            )]),
+        );
+        let facts = runtime.core.payload_facts();
+        assert!(facts.carries(Some("SIM-08"), "tote"));
+        assert!(facts.unknown("drum"));
     }
 
     /// A robot is handed the payloads its owner declares, with its model's

@@ -1328,6 +1328,14 @@ fn fill_row(
             .unwrap_or(p.equipment_gap)
     };
     let gaps: f64 = keys[..keys.len() - 1].iter().map(|k| gap_of(k)).sum();
+    // A ranged length shares what the fixed ones leave of the row.
+    let face = |k: &String| pack.equipment.get(k).and_then(|a| a.values.get("width"));
+    let fixed: f64 = keys.iter().filter_map(|k| face(k)?.value).sum();
+    let ranged = keys
+        .iter()
+        .filter(|k| face(k).is_some_and(|f| f.range.is_some() && f.value.is_none()))
+        .count()
+        .max(1);
     let mut plan: Vec<(&String, f64, f64)> = Vec::new();
     let mut x = 0.0;
     let mut i = 0;
@@ -1342,7 +1350,7 @@ fn fill_row(
         #[allow(clippy::cast_precision_loss, reason = "a few archetypes per row")]
         let w = match face.range {
             Some(r) if face.value.is_none() => {
-                let w = r.max.min((span - gaps) / keys.len() as f64);
+                let w = r.max.min((span - gaps - fixed) / ranged as f64);
                 (w >= r.min - 1e-6).then_some(w)
             }
             _ => face.value,

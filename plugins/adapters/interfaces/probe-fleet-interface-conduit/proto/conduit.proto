@@ -84,6 +84,27 @@ message DispatchRequest {
   // drives by it where its own load sensor says nothing (ADR-099). Absent = not
   // known, as from a fleet that does not say.
   LoadAboard load = 14;
+  // The doors on the route, in the order the robot meets them (ADR-102). Sent
+  // only to a robot that announces contract 3 or later: an older one would
+  // ignore them and drive into a closed door. A robot refuses a dispatch whose
+  // doors it cannot run rather than drive through them unasked.
+  repeated DoorPass doors = 15;
+}
+
+// A door on a task's route, resolved for the robot (ADR-102). The robot runs the
+// protocol's stages before its pass standing on `before`, drives the route from
+// `before` to `after` holding its lines up through the door, and runs the stages
+// after the pass standing on `after`. Both nodes lie on the route, `before`
+// first; the robot drops its lines only on them, since dropped inside the door
+// would close on it.
+message DoorPass {
+  string equipment_id = 1;     // the door's placement id in the world
+  string port = 2;             // the door's port on the side the robot comes from
+  string before = 3;           // route node in front of the door, where the robot asks it open
+  string after = 4;            // route node past the door, clear of its sweep, where it asks it closed
+  ResolvedProtocol protocol = 5;  // the door's protocol, with the port's stage timeout overrides written in
+  string comm_id = 6;          // the port's PIO radio address; empty for an infrared door
+  uint32 retries = 7;          // how many times a failure in front of the door may start over; 0 = never, at most 255
 }
 
 // A robot's load as a task starts, as far as the fleet knows. The fleet says
@@ -292,6 +313,18 @@ message RobotState {
   // say. A frame need not go out for a value that moved while its source held,
   // such as a battery limit while the robot drives: the next frame carries it.
   DriveLimitsReport drive_limits = 26;
+  // Doors the robot drove through and could not get closed since its last frame
+  // (ADR-102). Each rides one frame only, as an alarm raised and cleared between
+  // frames does: an event, not state. Not a failure of the task, which goes on:
+  // the fleet raises it against the door.
+  repeated DoorLeftOpen doors_left_open = 27;
+}
+
+// A door the robot left open behind it.
+message DoorLeftOpen {
+  string task_id = 1;       // uuid
+  string equipment_id = 2;  // the door's placement id
+  uint32 stage = 3;         // the closing stage that failed, from 0
 }
 
 // One limit per motion axis, as DriveAxes names them; an absent axis is limited
@@ -702,6 +735,27 @@ message TaskFailed {
   // what happens to the payload (ADR-085). Absent when the task failed elsewhere.
   HandshakeFailure handshake = 3;
   uint32 attempt = 4;  // the dispatch's attempt this ends; 0 = not given
+  // Where and why the task's run at a door on its route failed (ADR-102). Absent
+  // when the task failed elsewhere.
+  DoorFailure door = 5;
+}
+
+// A failed run at a door.
+message DoorFailure {
+  string equipment_id = 1;
+  uint32 stage = 2;  // the stage that failed, from 0
+  DoorPlace place = 3;
+  HandshakeCause cause = 4;
+  uint32 retries_used = 5;
+}
+
+// Where the robot stood at the door. A fleet that cannot read it reads the robot
+// as inside the door, where it stands still holding the door open.
+enum DoorPlace {
+  DOOR_PLACE_UNSPECIFIED = 0;
+  DOOR_PLACE_BEFORE = 1;  // in front of the door: the robot has not entered it
+  DOOR_PLACE_INSIDE = 2;  // in the door, standing still with its lines held up
+  DOOR_PLACE_AFTER = 3;   // past the door
 }
 
 message HandshakeFailure {

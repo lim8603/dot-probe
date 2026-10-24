@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #355 | 2026-10-24 | Pulse ⑭ merge · TASK-220 S1d 시드 자기 관제 설치본 · Solution 마이그레이션 109 → `0001_baseline.sql`(`deploy/squash_migrations.py` · `server.id` 굳음 결함) · DB 넷 재생성 · 키팅 · 운반물 선언 · 게이트 외곽 = 슬롯이 받는 운반물 · 50 대 승격 · 시작 · TASK-201 S3 · ADR-086 Am.1 · Pulse ⑮ 도어 설계안 판정 · B141 | — | [session_2026-10-24_008.md](../members/lim8603/workspace/session_logs/session_2026-10-24_008.md) |
 | #354 | 2026-10-24 | TASK-220 S1a 배치 규칙 · S1c 배경 DXF · 그림 셋 · 꾸러미 · `solution-seed` · 설비 태그 · S1d 넣기 도구와 서버 승격 실측(`live_fleet` 하나) · Pulse ⑪ ⑫ ⑬ merge · B140 · S1f 기둥 먼저(Master) | §#354 하베스트 이관분 | session_2026-10-24_007.md |
 | #353 | 2026-10-24 | (Pulse) TASK-213 S1 — 인지 무응답 Warning · 장치 Error 느린 재접속 · 가상 장치 원인 · `robot-sim-serve` 입구 · 주 접촉기 용착 감시 · `fleet_link_lost` 중계 · ⑭ 시드 모델 넷 | — | session_2026-10-24_006.md |
 | #352 | 2026-10-24 | 리뷰 003(클라이언트 보안) 네 건 고침 · 관제 전용 토큰(ADR-029 Am.1) · TASK-220 S0d · S0g 첫 몫 · S0e(지식 꾸러미 · 카탈로그 · 고객 현장 출처 제거) · ADR-101 시뮬레이션 세 축 · TASK-213 S0 계약 · TASK-209 Done · Pulse ⑩ · ⑪ 앞 두 조각 merge · 푸시 `31e248fb` | §#352 하베스트 이관분 | session_2026-10-24_005.md |

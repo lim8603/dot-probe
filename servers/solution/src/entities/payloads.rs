@@ -330,6 +330,25 @@ async fn update(
     let expected = expected_updated_at(&headers)?;
     let drive_limits = validate(&body)?;
     let mut tx = state.pool.begin().await?;
+    // Orders and the fleet name a payload type by its name, so a type a live
+    // solution declares keeps it: a new version of the solution declares a new
+    // type instead. See ADR-086.
+    let live: Option<String> = sqlx::query_scalar(
+        "SELECT s.name FROM payloads p
+           JOIN solutions s ON s.lifecycle = 'live' AND s.payload_ids ? p.id::text
+          WHERE p.id = $1 AND p.name <> $2
+          ORDER BY s.name LIMIT 1",
+    )
+    .bind(id)
+    .bind(&body.name)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(solution) = live {
+        return Err(ApiError::Conflict(format!(
+            "payload type is declared by the live solution {solution}: orders name it, so it \
+             keeps its name — declare a new payload type in a new version of the solution"
+        )));
+    }
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE payloads SET
             name = $2, weight_kg = $3, volume_m3 = $4, material = $5,
