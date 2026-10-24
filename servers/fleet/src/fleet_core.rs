@@ -27,9 +27,10 @@ use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure, TransferPhase};
 use probe_fleet_interface::{
     AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
-    AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, EquipmentStep,
-    Interrupt, LoadAboard, ReclaimAction, ReclaimVerdict, ReportedAlarm, RobotFaultState,
-    RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection, capability,
+    AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DOORS_CONTRACT,
+    DoorPass, EquipmentStep, Interrupt, LoadAboard, ReclaimAction, ReclaimVerdict, ReportedAlarm,
+    RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection,
+    capability,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
@@ -138,9 +139,204 @@ pub struct WorldContext {
     /// Derived: the usable links drawn as curves, by id and sorted. A robot
     /// that does not drive a curve along it is planned around them. See ADR-096.
     curved_links: Vec<String>,
+    /// Derived: the doors on the route network, by placement id. See ADR-102.
+    doors: Vec<DoorSpan>,
+    /// Derived: one traffic zone per door, around its two sides and the way
+    /// between, so one robot at a time works it: two asking it open from both
+    /// sides at once would each wait on the other. Traffic only; the site's
+    /// own zones are `zones`. See ADR-102.
+    door_zones: Vec<Zone>,
     /// Derived: the zones in force no route crosses, with the nodes and links
     /// of the graph above they cover.
     keep_outs: Vec<KeepOut>,
+}
+
+/// What of the network a robot's routes may take beyond what every robot may:
+/// curved links driven along their curve, and the doors it can pass. See
+/// ADR-096 and ADR-102.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reach {
+    pub follows_curves: bool,
+    /// The PIO modules the robot passes a door over. Empty for one that does
+    /// not read the doors on its route: given one, it would drive into the
+    /// door shut.
+    pub door_pios: Vec<&'static str>,
+}
+
+impl Reach {
+    /// What a robot that drives every curve and passes every door may take:
+    /// whether some robot can get there at all.
+    #[must_use]
+    pub fn any() -> Self {
+        Self {
+            follows_curves: true,
+            door_pios: vec![capability::PIO_RF, capability::PIO_IR],
+        }
+    }
+
+    /// What `input`'s robot may take. A robot passes a door when it reads the
+    /// doors on its route ([`DOORS_CONTRACT`]) and carries the PIO module the
+    /// door's protocol speaks over; one that has not announced itself is taken
+    /// to read none.
+    #[must_use]
+    pub fn of(input: &RobotInput) -> Self {
+        let reads_doors = input
+            .handover
+            .announce
+            .as_ref()
+            .is_some_and(|announce| announce.contract_version >= DOORS_CONTRACT);
+        let door_pios = if reads_doors {
+            [capability::PIO_RF, capability::PIO_IR]
+                .into_iter()
+                .filter(|pio| input.capabilities.has(pio))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self {
+            follows_curves: follows_curves(input),
+            door_pios,
+        }
+    }
+
+    fn passes(&self, pio: Option<&str>) -> bool {
+        pio.is_some_and(|pio| self.door_pios.contains(&pio))
+    }
+}
+
+/// A door on the route network: an equipment placement whose ports have the
+/// robot run a protocol that passes a door, one on each side, and the links
+/// between the two sides' nodes the robot drives through holding its lines up.
+/// See ADR-102.
+#[derive(Debug, Clone)]
+struct DoorSpan {
+    equipment_id: String,
+    sides: [DoorSide; 2],
+    /// The links between the two sides' nodes, each with the side it is
+    /// entered from.
+    links: Vec<(String, usize)>,
+    /// Whether both sides' ports can be worked now. A door that cannot is
+    /// closed to every robot: driven into without its handshake, it stays shut.
+    usable: bool,
+}
+
+/// How far a door's traffic zone reaches past its two sides' nodes and to
+/// either side of the way between them, at least (m). A robot stops short of a
+/// node by up to its arrival radius, so the zone reaches past each node by
+/// twice the larger of the two radii where that is more: a robot standing at a
+/// side, short of it or not, holds the door.
+const DOOR_ZONE_MARGIN_M: f64 = 0.5;
+
+impl DoorSpan {
+    /// The door's traffic zone: the rectangle along the way from one side's
+    /// node to the other's, widened by the margin all round. `None` where a
+    /// side's node is not in `graph` or the two stand on one point.
+    fn zone(&self, graph: &RouteGraph) -> Option<Zone> {
+        let [a, b] = [&self.sides[0].node, &self.sides[1].node].map(|id| graph.get_node(id));
+        let (a, b) = (a?, b?);
+        let radius = |n: &RouteNode| {
+            n.arrival_radius
+                .unwrap_or_else(|| graph.node_arrival_radius())
+        };
+        let margin = DOOR_ZONE_MARGIN_M.max(2.0 * radius(a).max(radius(b)));
+        let (dx, dy) = (b.position.x - a.position.x, b.position.y - a.position.y);
+        let length = dx.hypot(dy);
+        if length <= f64::EPSILON {
+            return None;
+        }
+        let (ux, uy) = (dx / length * margin, dy / length * margin);
+        let (nx, ny) = (-uy, ux);
+        let (ax, ay) = (a.position.x - ux, a.position.y - uy);
+        let (bx, by) = (b.position.x + ux, b.position.y + uy);
+        Some(Zone {
+            enabled: true,
+            id: format!("door:{}", self.equipment_id),
+            label: None,
+            polygon: probe_world::Polygon::new(vec![
+                [ax + nx, ay + ny],
+                [bx + nx, by + ny],
+                [bx - nx, by - ny],
+                [ax - nx, ay - ny],
+            ]),
+            tags: Vec::new(),
+            rules_ref: None,
+            work_instruction_ref: None,
+        })
+    }
+}
+
+/// One side of a [`DoorSpan`].
+#[derive(Debug, Clone)]
+struct DoorSide {
+    port: String,
+    node: String,
+    /// The PIO module the side's protocol speaks over; `None` for a medium no
+    /// robot carries a module for, which no robot passes.
+    pio: Option<&'static str>,
+}
+
+impl DoorSpan {
+    /// The doors of `design`: placements with exactly two ports on different
+    /// nodes that run a door's protocol, joined by a link. A door drawn any
+    /// other way is left out here and refused by the promotion gate.
+    fn of(design: &WorldDesign, usable_ports: &HashSet<&str>) -> Vec<Self> {
+        let mut by_equipment: BTreeMap<&str, Vec<&Port>> = BTreeMap::new();
+        for port in &design.ports {
+            let Some(equipment) = port.equip_id.as_deref() else {
+                continue;
+            };
+            let passes = port
+                .direct_comm
+                .as_ref()
+                .filter(|dc| dc.executor == ProtocolExecutor::Robot)
+                .and_then(|dc| design.protocols.get(&dc.protocol_id))
+                .is_some_and(|p| p.body.passes_door());
+            if passes {
+                by_equipment.entry(equipment).or_default().push(port);
+            }
+        }
+        by_equipment
+            .into_iter()
+            .filter_map(|(equipment_id, ports)| {
+                let [a, b] = ports.as_slice() else {
+                    return None;
+                };
+                if a.node_id == b.node_id {
+                    return None;
+                }
+                let side = |port: &Port| DoorSide {
+                    port: port.id.clone(),
+                    node: port.node_id.clone(),
+                    pio: port
+                        .direct_comm
+                        .as_ref()
+                        .and_then(|dc| design.protocols.get(&dc.protocol_id))
+                        .and_then(|p| capability::pio_for_medium(&p.medium)),
+                };
+                let sides = [side(a), side(b)];
+                let mut links: Vec<(String, usize)> = design
+                    .graph
+                    .links()
+                    .iter()
+                    .filter_map(|l| {
+                        let from = sides.iter().position(|s| s.node == l.from)?;
+                        (sides[1 - from].node == l.to).then(|| (l.id.clone(), from))
+                    })
+                    .collect();
+                if links.is_empty() {
+                    return None;
+                }
+                links.sort();
+                links.dedup();
+                Some(Self {
+                    equipment_id: equipment_id.to_owned(),
+                    usable: sides.iter().all(|s| usable_ports.contains(s.port.as_str())),
+                    sides,
+                    links,
+                })
+            })
+            .collect()
+    }
 }
 
 /// Whether `input`'s robot said it drives a curved link along its curve. One
@@ -338,7 +534,8 @@ impl WorldContext {
     #[must_use]
     pub fn with_protocols(mut self, protocols: Vec<PinnedProtocol>) -> Self {
         self.design.protocols = protocols.into_iter().map(|p| (p.id.clone(), p)).collect();
-        self
+        // Which ports stand at a door is read from their protocols.
+        Self::build(self.design, self.overrides)
     }
 
     /// Name the map this world's network is drawn on, which gives the world
@@ -396,16 +593,29 @@ impl WorldContext {
             .filter(|z| overrides.effective(OverrideKind::Zone, &z.id, z.enabled))
             .cloned()
             .collect();
-        let ports = PortMap::from_pairs(design.ports.iter().filter_map(|p| {
-            let equipment_on = p.equip_id.as_ref().is_none_or(|e| {
-                let designed = design.equipment_enabled.get(e).copied().unwrap_or(true);
-                overrides.effective(OverrideKind::Equipment, e, designed)
-            });
-            let port_on = overrides.effective(OverrideKind::Port, &p.id, p.enabled);
-            // A port whose contact node is off has nowhere to stand, even if the port itself is on.
-            let reachable = graph.get_node(&p.node_id).is_some();
-            (equipment_on && port_on && reachable).then(|| (p.id.clone(), p.node_id.clone()))
-        }));
+        let usable_ports: Vec<&Port> = design
+            .ports
+            .iter()
+            .filter(|p| {
+                let equipment_on = p.equip_id.as_ref().is_none_or(|e| {
+                    let designed = design.equipment_enabled.get(e).copied().unwrap_or(true);
+                    overrides.effective(OverrideKind::Equipment, e, designed)
+                });
+                let port_on = overrides.effective(OverrideKind::Port, &p.id, p.enabled);
+                // A port whose contact node is off has nowhere to stand, even if the port itself is on.
+                let reachable = graph.get_node(&p.node_id).is_some();
+                equipment_on && port_on && reachable
+            })
+            .collect();
+        let doors = DoorSpan::of(
+            &design,
+            &usable_ports.iter().map(|p| p.id.as_str()).collect(),
+        );
+        let ports = PortMap::from_pairs(
+            usable_ports
+                .iter()
+                .map(|p| (p.id.clone(), p.node_id.clone())),
+        );
         let mut closed_nodes: Vec<String> = design
             .graph
             .nodes()
@@ -433,6 +643,7 @@ impl WorldContext {
         curved_links.sort();
         curved_links.dedup();
         let keep_outs = KeepOut::of(&graph, &zones);
+        let door_zones = doors.iter().filter_map(|d| d.zone(&graph)).collect();
         Self {
             design,
             overrides,
@@ -442,6 +653,8 @@ impl WorldContext {
             closed_nodes,
             closed_links,
             curved_links,
+            doors,
+            door_zones,
             keep_outs,
         }
     }
@@ -451,17 +664,25 @@ impl WorldContext {
     /// out of — a `safety` zone unless the route starts in it, a `restricted`
     /// one unless it starts or ends in it. A route that starts in a safety zone
     /// may still not take a way into it, so once out it stays out. A robot that
-    /// does not drive curves along them may not take a curved link either.
+    /// does not drive curves along them may not take a curved link either, nor
+    /// one through a door the robot does not pass ([`Reach`]).
     fn closed_for(
         &self,
         origin: &str,
         destination: &str,
-        follows_curves: bool,
+        reach: &Reach,
     ) -> (Vec<String>, Vec<String>) {
         let mut nodes = self.closed_nodes.clone();
         let mut links = self.closed_links.clone();
-        if !follows_curves {
+        if !reach.follows_curves {
             links.extend(self.curved_links.iter().cloned());
+        }
+        for door in &self.doors {
+            for (link, from) in &door.links {
+                if !door.usable || !reach.passes(door.sides[*from].pio) {
+                    links.push(link.clone());
+                }
+            }
         }
         for keep in &self.keep_outs {
             let starts_in = keep.nodes.contains(origin);
@@ -481,16 +702,16 @@ impl WorldContext {
 
     /// The route from `origin` to `destination` on the usable graph, keeping
     /// out of the zones it may not cross, as a dispatch is planned for a robot
-    /// that drives curves along them. Whether some robot can get there at all.
+    /// that drives curves along them and passes every door ([`Reach::any`]).
+    /// Whether some robot can get there at all.
     ///
     /// # Errors
     /// As [`RouteGraph::shortest_path_avoiding`].
     pub fn route(&self, origin: &str, destination: &str) -> Result<PathResult, WorldError> {
-        self.route_for(origin, destination, true)
+        self.route_for(origin, destination, &Reach::any())
     }
 
-    /// [`Self::route`] for a robot that does, or does not, drive curves along
-    /// them.
+    /// [`Self::route`] for a robot that may take what `reach` says.
     ///
     /// # Errors
     /// As [`RouteGraph::shortest_path_avoiding`].
@@ -498,9 +719,9 @@ impl WorldContext {
         &self,
         origin: &str,
         destination: &str,
-        follows_curves: bool,
+        reach: &Reach,
     ) -> Result<PathResult, WorldError> {
-        let (nodes, links) = self.closed_for(origin, destination, follows_curves);
+        let (nodes, links) = self.closed_for(origin, destination, reach);
         self.graph
             .shortest_path_avoiding(origin, destination, &nodes, &links)
     }
@@ -616,7 +837,7 @@ impl WorldContext {
                 let cost = if node == goal {
                     0.0
                 } else {
-                    self.route_for(&node, goal, follows_curves(input))
+                    self.route_for(&node, goal, &Reach::of(input))
                         .ok()?
                         .total_cost
                 };
@@ -630,9 +851,9 @@ impl WorldContext {
     /// software update: one a move may end on, outside any dock and any zone
     /// routes keep out of, since the robot stays there for the whole update.
     /// Ties break on node id, so every run picks the same. The route is the
-    /// one a robot that does, or does not, drive curves along them can take.
+    /// one a robot that may take what `reach` says can take.
     #[must_use]
-    pub fn nearest_service_point(&self, from: &str, follows_curves: bool) -> Option<&str> {
+    pub fn nearest_service_point(&self, from: &str, reach: &Reach) -> Option<&str> {
         self.graph
             .nodes()
             .filter(|n| n.service_point && n.ends_moves())
@@ -641,7 +862,7 @@ impl WorldContext {
                 let cost = if n.id == from {
                     0.0
                 } else {
-                    self.route_for(from, &n.id, follows_curves).ok()?.total_cost
+                    self.route_for(from, &n.id, reach).ok()?.total_cost
                 };
                 Some((cost, n.id.as_str()))
             })
@@ -675,9 +896,9 @@ impl WorldContext {
         robot_id: Uuid,
         origin: String,
         destination: String,
-        follows_curves: bool,
+        reach: &Reach,
     ) -> PlanRequest {
-        let (closed_nodes, closed_links) = self.closed_for(&origin, &destination, follows_curves);
+        let (closed_nodes, closed_links) = self.closed_for(&origin, &destination, reach);
         PlanRequest {
             task_id,
             robot_id,
@@ -872,6 +1093,39 @@ impl WorldContext {
         }))
     }
 
+    /// The doors `route` drives through, in route order, each as the robot runs
+    /// it: entered from the side whose node comes first, with that side's
+    /// protocol, stage timeouts and radio address. See ADR-102.
+    #[must_use]
+    pub fn door_passes(&self, route: &[String]) -> Vec<DoorPass> {
+        route
+            .windows(2)
+            .filter_map(|pair| {
+                self.doors.iter().find_map(|door| {
+                    let from = door.sides.iter().position(|s| s.node == pair[0])?;
+                    if door.sides[1 - from].node != pair[1] {
+                        return None;
+                    }
+                    let port = self
+                        .design
+                        .ports
+                        .iter()
+                        .find(|p| p.id == door.sides[from].port)?;
+                    let step = self.step_at(port, None).ok()??;
+                    Some(DoorPass {
+                        equipment_id: door.equipment_id.clone(),
+                        port: step.port,
+                        before: pair[0].clone(),
+                        after: pair[1].clone(),
+                        protocol: step.protocol?,
+                        comm_id: step.comm_id,
+                        retries: step.retries,
+                    })
+                })
+            })
+            .collect()
+    }
+
     /// The PIO module a robot needs to work `place`: the one its port's protocol
     /// medium asks for, when the robot runs that protocol. `None` for anything
     /// else, and for a protocol this world has no body for (such a task is held
@@ -952,11 +1206,15 @@ impl WorldContext {
         &self.ports
     }
 
+    /// The zones traffic arbitrates: the site's, and one per door.
+    fn traffic_zones(&self) -> impl Iterator<Item = &Zone> {
+        self.zones.iter().chain(&self.door_zones)
+    }
+
     /// The ids of every zone whose polygon contains `(x, y)`. Zones may
     /// overlap, and a robot standing where they do holds them all.
     fn zones_of(&self, x: f64, y: f64) -> Vec<&str> {
-        self.zones
-            .iter()
+        self.traffic_zones()
             .filter(|z| z.polygon.contains_point(x, y))
             .map(|z| z.id.as_str())
             .collect()
@@ -1094,8 +1352,7 @@ impl WorldContext {
     /// one, more where zone edges meet at the point it crosses.
     fn first_entered(&self, way: &[[f64; 2]], current: &[&str]) -> Vec<String> {
         let entries: Vec<(f64, &Zone)> = self
-            .zones
-            .iter()
+            .traffic_zones()
             .filter(|z| !current.contains(&z.id.as_str()))
             .filter_map(|z| z.polygon.entry_along_path(way).map(|m| (m, z)))
             .collect();
@@ -4122,12 +4379,12 @@ impl FleetCore {
                     .starts(input)
                     .into_iter()
                     .filter_map(|(from, lead)| {
-                        let park = world.nearest_service_point(&from, follows_curves(input))?;
+                        let park = world.nearest_service_point(&from, &Reach::of(input))?;
                         let route = if park == from {
                             0.0
                         } else {
                             world
-                                .route_for(&from, park, follows_curves(input))
+                                .route_for(&from, park, &Reach::of(input))
                                 .ok()?
                                 .total_cost
                         };
@@ -5444,7 +5701,7 @@ impl FleetCore {
                             0.0
                         } else {
                             world
-                                .route_for(start, &n.id, follows_curves(input))
+                                .route_for(start, &n.id, &Reach::of(input))
                                 .ok()?
                                 .total_cost
                         };
@@ -5602,7 +5859,7 @@ impl FleetCore {
                             0.0
                         } else {
                             world
-                                .route_for(start, &n.id, follows_curves(input))
+                                .route_for(start, &n.id, &Reach::of(input))
                                 .ok()?
                                 .total_cost
                         };
@@ -7701,7 +7958,7 @@ impl FleetCore {
                     input.robot_id,
                     origin,
                     w.ports.node_of(target).to_owned(),
-                    follows_curves(input),
+                    &Reach::of(input),
                 ))
             })
             .ok_or_else(|| {
@@ -8572,13 +8829,7 @@ impl FleetCore {
             // A robot that joins links is told the link it stands on: the route
             // starts at that link's start node, already behind it.
             let joined = link_from.filter(|_| joins_links(input));
-            let req = world.plan_request(
-                spec.task_id,
-                robot_id,
-                origin,
-                target,
-                follows_curves(input),
-            );
+            let req = world.plan_request(spec.task_id, robot_id, origin, target, &Reach::of(input));
             Some((req, input.position, joined))
         };
         let Some((req, from, joined)) = req else {
@@ -8632,6 +8883,12 @@ impl FleetCore {
             points
         });
         spec.route.clone_from(&plan.waypoints);
+        // The doors on the route go with it: the robot opens each in front and
+        // closes it behind. See ADR-102.
+        spec.doors = self
+            .world
+            .as_ref()
+            .map_or_else(Vec::new, |world| world.door_passes(&plan.waypoints));
         // A robot refuses a route without the layout it was planned on. See ADR-087.
         spec.layout = self.layout_ref();
         spec.parameters
@@ -12344,10 +12601,11 @@ pub(crate) mod tests {
         let core = core_with_a_bowed_link(vec![]);
         let world = core.world.as_ref().expect("a world");
         let cost = |follows_curves| {
-            world
-                .route_for("A", "B", follows_curves)
-                .unwrap()
-                .total_cost
+            let reach = Reach {
+                follows_curves,
+                ..Reach::any()
+            };
+            world.route_for("A", "B", &reach).unwrap().total_cost
         };
         assert!(cost(false) > cost(true), "{} {}", cost(false), cost(true));
     }
@@ -12501,7 +12759,11 @@ pub(crate) mod tests {
                 vec![zone_around_m(tag)],
             );
             let world = core.world.as_ref().unwrap();
-            assert_eq!(world.nearest_service_point("A", true), Some("D"), "{tag:?}");
+            assert_eq!(
+                world.nearest_service_point("A", &Reach::any()),
+                Some("D"),
+                "{tag:?}"
+            );
         }
         let open = core_with_detour(|nodes| {
             nodes
@@ -12513,7 +12775,7 @@ pub(crate) mod tests {
             open.world
                 .as_ref()
                 .unwrap()
-                .nearest_service_point("A", true),
+                .nearest_service_point("A", &Reach::any()),
             Some("M")
         );
     }
@@ -23829,5 +24091,224 @@ pub(crate) mod tests {
         assert!(core.event_log().events().iter().any(|e| matches!(e,
             ProbeEvent::AlarmRaised { alarm_code, standing: false, .. }
                 if alarm_code == "fleet_unclean_stop")));
+    }
+
+    /// A door's protocol: its middle stage drives through the door.
+    fn door_protocol(id: &str, medium: &str) -> PinnedProtocol {
+        let stage = |name: &str, action| probe_world::protocol::Stage {
+            name: name.to_owned(),
+            expect: Vec::new(),
+            expect_off: Vec::new(),
+            output: Vec::new(),
+            timeout_s: 30,
+            action,
+        };
+        let body = probe_world::ProtocolBody {
+            stages: vec![
+                stage("open", None),
+                stage("pass", Some(probe_world::protocol::StageAction::Pass)),
+                stage("close", None),
+            ],
+            ..probe_world::ProtocolBody::default()
+        };
+        PinnedProtocol::new(id.to_owned(), 2, medium.to_owned(), false, body)
+    }
+
+    /// The port of door `DOOR-1` on `node`, running protocol `door`.
+    fn door_port(id: &str, node: &str) -> probe_world::Port {
+        let mut port = labelled_port(id, id);
+        port.node_id = node.to_owned();
+        port.equip_id = Some("DOOR-1".to_owned());
+        port.comm_id = Some(format!("RF-{id}"));
+        port.direct_comm = Some(probe_world::DirectComm {
+            protocol_id: "door".to_owned(),
+            timeout_overrides: std::collections::BTreeMap::from([(1, 90)]),
+            executor: ProtocolExecutor::Robot,
+            retries: 1,
+        });
+        port
+    }
+
+    /// A to B straight through door `DOOR-1` (D1 → D2, 22 m), or round it by C
+    /// (about 31 m).
+    fn door_graph() -> RouteGraph {
+        RouteGraph::from_nodes_and_links(
+            vec![
+                node("A", 0.0, 0.0),
+                node("D1", 10.0, 0.0),
+                node("D2", 12.0, 0.0),
+                node("B", 22.0, 0.0),
+                node("C", 11.0, 10.0),
+            ],
+            &[
+                two_way("AD", "A", "D1"),
+                two_way("DOOR", "D1", "D2"),
+                two_way("DB", "D2", "B"),
+                two_way("AC", "A", "C"),
+                two_way("CB", "C", "B"),
+            ]
+            .concat(),
+        )
+    }
+
+    fn door_world(medium: &str) -> WorldContext {
+        WorldContext::with_ports(
+            door_graph(),
+            vec![],
+            &[door_port("P-D1", "D1"), door_port("P-D2", "D2")],
+        )
+        .with_protocols(vec![door_protocol("door", medium)])
+    }
+
+    fn reach(door_pios: &[&'static str]) -> Reach {
+        Reach {
+            follows_curves: true,
+            door_pios: door_pios.to_vec(),
+        }
+    }
+
+    fn route_nodes(world: &WorldContext, reach: &Reach) -> Vec<String> {
+        world.route_for("A", "B", reach).unwrap().node_ids
+    }
+
+    /// A route through a door carries it as the robot runs it: entered from
+    /// the side it comes from, with that side's port, protocol, stage timeouts,
+    /// radio address and retries. See ADR-102.
+    #[test]
+    fn a_route_through_a_door_carries_the_door_from_the_side_it_enters() {
+        let world = door_world("RF");
+        let ids = |ids: &[&str]| ids.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let passes = world.door_passes(&ids(&["A", "D1", "D2", "B"]));
+        assert_eq!(passes.len(), 1, "{passes:?}");
+        let pass = &passes[0];
+        assert_eq!(pass.equipment_id, "DOOR-1");
+        assert_eq!(pass.port, "P-D1");
+        assert_eq!((pass.before.as_str(), pass.after.as_str()), ("D1", "D2"));
+        assert_eq!(pass.comm_id.as_deref(), Some("RF-P-D1"));
+        assert_eq!(pass.retries, 1);
+        assert_eq!(
+            pass.protocol.body.stages[1].timeout_s, 90,
+            "the port's timeout"
+        );
+
+        let back = world.door_passes(&ids(&["B", "D2", "D1", "A"]));
+        assert_eq!(back[0].port, "P-D2");
+        assert_eq!(
+            (back[0].before.as_str(), back[0].after.as_str()),
+            ("D2", "D1")
+        );
+
+        assert!(world.door_passes(&ids(&["A", "C", "B"])).is_empty());
+        assert!(
+            world.door_passes(&ids(&["A", "D1", "A"])).is_empty(),
+            "turning back at a door is no pass"
+        );
+    }
+
+    /// A robot passes a door only over the PIO module its protocol speaks:
+    /// any other is routed round it, as is every robot when the door cannot be
+    /// worked.
+    #[test]
+    fn a_door_is_closed_to_a_robot_that_cannot_pass_it() {
+        let through = vec!["A", "D1", "D2", "B"];
+        let round = vec!["A", "C", "B"];
+        let world = door_world("RF");
+        assert_eq!(route_nodes(&world, &reach(&[capability::PIO_RF])), through);
+        assert_eq!(route_nodes(&world, &reach(&[])), round, "reads no doors");
+        assert_eq!(
+            route_nodes(&world, &reach(&[capability::PIO_IR])),
+            round,
+            "an IR module"
+        );
+        assert_eq!(
+            route_nodes(&door_world("IR"), &reach(&[capability::PIO_IR])),
+            through
+        );
+
+        let mut off = door_world("RF");
+        off.set_overrides(Overrides::from_wire([("port", "P-D2", false)]));
+        assert_eq!(
+            route_nodes(&off, &Reach::any()),
+            round,
+            "a door that cannot be worked"
+        );
+    }
+
+    /// A robot reads the doors on its route from contract 3 on; one that
+    /// speaks an older contract, or has not announced itself, reads none.
+    #[test]
+    fn a_robot_passes_doors_from_the_contract_that_reads_them() {
+        let mut robot = input(Uuid::new_v4(), 0.0, 0.0, true);
+        robot.capabilities.add(capability::PIO_RF);
+        assert!(Reach::of(&robot).door_pios.is_empty(), "not announced");
+        let mut robot = announcing(robot, "b1");
+        assert!(Reach::of(&robot).door_pios.is_empty(), "contract 2");
+        robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+        assert_eq!(Reach::of(&robot).door_pios, vec![capability::PIO_RF]);
+    }
+
+    /// The dispatch of a drive through a door carries the door beside its route.
+    #[test]
+    fn a_drive_through_a_door_goes_out_with_the_door() {
+        let graph = door_graph();
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        core.install_world(door_world("RF"));
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let mut robot = input(Uuid::new_v4(), 0.0, 0.0, true);
+        robot.capabilities.add(capability::PIO_RF);
+        let mut robot = announcing(robot, "b1");
+        robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+
+        let tick = core.begin_tick(&[robot]);
+        let dispatch = tick
+            .dispatches
+            .iter()
+            .find(|d| d.task_uuid == task)
+            .expect("the drive goes out");
+        assert_eq!(dispatch.spec.route, vec!["A", "D1", "D2", "B"]);
+        assert_eq!(dispatch.spec.doors.len(), 1, "{:?}", dispatch.spec.doors);
+        assert_eq!(dispatch.spec.doors[0].before, "D1");
+    }
+
+    /// A door is one traffic zone from one side to the other: a robot standing
+    /// at a side, or short of it by its arrival radius, holds it, and a robot
+    /// coming from the other side is held out until it is free. See ADR-102.
+    #[test]
+    fn a_door_is_worked_by_one_robot_at_a_time() {
+        let world = door_world("RF");
+        let door = "door:DOOR-1";
+        for (x, y) in [(10.0, 0.0), (9.8, 0.0), (11.0, 0.0), (12.2, 0.0)] {
+            assert!(world.zones_of(x, y).contains(&door), "({x}, {y})");
+        }
+        for (x, y) in [(8.0, 0.0), (11.0, 1.0), (14.0, 0.0)] {
+            assert!(!world.zones_of(x, y).contains(&door), "({x}, {y})");
+        }
+
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(door_graph())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        core.install_world(door_world("RF"));
+        let (holder, robot) = (Uuid::new_v4(), Uuid::new_v4());
+        core.routes.insert(
+            robot,
+            vec!["B".into(), "D2".into(), "D1".into(), "A".into()],
+        );
+        let verdicts = core.gate_traffic(&[
+            input(holder, 9.8, 0.0, false),
+            input(robot, 14.0, 0.0, false),
+        ]);
+        assert!(
+            verdicts
+                .iter()
+                .any(|v| v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause)),
+            "the robot on the far side waits for the door: {verdicts:?}"
+        );
     }
 }
