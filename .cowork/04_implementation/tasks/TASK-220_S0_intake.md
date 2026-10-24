@@ -3,6 +3,8 @@
 > **진행 (#348)**: V1 ✅ 볼트 커밋 `6fdaf12`(Master) · V2 ✅ 고유명 0 건 · V3 ✅ · **S0a ✅** `imported_context/layout_seed/`(로컬 · 추적 안 함 — 기존 반입물과 같은 자리) · **S0b ✅** [TASK-220_gaps.md](TASK-220_gaps.md) §3.1 · 다음 = S0f Q3 · S0c ADR.
 
 > 근거 = 볼트 `raw/layout-seed/dot-probe 회신 R003.md`(2026-10-17 · 10-18 확장 · 10-24 §7) · [TASK-220_plan.md](TASK-220_plan.md) §0 · §2(Master #317 「모두 제안대로」) · [TASK-220_research_request.md](TASK-220_research_request.md)(요청서 R003).
+> **#350 개정(Master)**: 볼트는 영영 비공개 → 저장소는 볼트를 가리키지 않는다. 사양 · 카탈로그의 근거 = 저장소 사실 목록(공개 출처를 든다 · ADR-100 D3 · D4 개정). 아래의 `LS-F####` · 볼트 커밋은 반입 작업 때의 기록일 뿐 사양 근거로 쓰지 않는다.
+>
 > 기호: `LS-F####` = 볼트 사실 id(전역 유일 · 바뀌지 않음) · G# = 요청서 §3 갭 · L# = gaps §4 데이터 층 · Q# = 회신 §5 의 Master 질문 순번 · M# = 볼트 Master 증언 번호 · D12 = 볼트 전달 사항의 교행 계수 2.0.
 
 ## 0. 회신이 가져온 것
