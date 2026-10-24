@@ -997,6 +997,61 @@ after_charge = [\"contactor\"]
         assert!(docking_model(&config).is_err(), "nothing lifts the fork");
     }
 
+    /// The seed archetypes' models assemble, the conveyor top over a PIO module and
+    /// the three lifts working ports with their lift, each lift's travel covering the
+    /// height of the ports the reference site gives it: 1.0 m roll latches for the
+    /// roll lift, 0.7 m line ports for the others.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_seed_models_assemble_and_their_lifts_reach_their_ports() {
+        let models = [
+            (
+                include_str!("../../../deploy/robot-sim/seed-roll-lift.toml"),
+                Some(1_000),
+            ),
+            (
+                include_str!("../../../deploy/robot-sim/seed-conveyor-top.toml"),
+                None,
+            ),
+            (
+                include_str!("../../../deploy/robot-sim/seed-module-pack.toml"),
+                Some(700),
+            ),
+            (
+                include_str!("../../../deploy/robot-sim/seed-small-lift.toml"),
+                Some(700),
+            ),
+        ];
+        for (text, port_mm) in models {
+            let config = ModelConfig::from_toml_str(text).unwrap();
+            let name = config.robot.name.clone();
+            match (&config.fork, port_mm) {
+                (Some(fork), Some(port)) => {
+                    assert!(
+                        fork.lowered_mm <= port - fork.under_mm,
+                        "{name} comes in under"
+                    );
+                    assert!(fork.raised_mm >= port + fork.over_mm, "{name} lifts over");
+                }
+                (None, None) => {
+                    assert!(
+                        config.devices.iter().any(|d| d.kind == "virtual_pio"),
+                        "{name}"
+                    );
+                }
+                _ => panic!("{name}: a lift works ports with [fork], a conveyor without"),
+            }
+            let spec = RobotSpec {
+                robot_id: uuid::Uuid::new_v4(),
+                brokers: None,
+                data_dir: None,
+                boot: crate::boot::Boot::start(),
+                restarted_on_reset: false,
+            };
+            let robot = Box::pin(assemble(&config, spec)).await.unwrap();
+            robot.process.shutdown().await.unwrap();
+        }
+    }
+
     /// The model's charge contacts come from its own `[[charge_sides]]`, apart
     /// from the faces it transfers through.
     #[test]
