@@ -1566,6 +1566,17 @@ pub const UTC_OFFSET_MISMATCH_CODE: &str = "robot_utc_offset_mismatch";
 /// robot is put right.
 pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 
+/// A robot drove through a door and could not get it closed behind it. Raised
+/// against the door, not the robot, which drives on: the door is out of order,
+/// and the next robot through it still uses it, an open door answering as one
+/// opened. It clears once a robot gets the door closed behind it. See ADR-102.
+pub const DOOR_LEFT_OPEN_CODE: &str = "door_left_open";
+
+/// How many doors left open the fleet remembers having taken, so a report a
+/// robot's frames repeat is taken once. A robot repeats one only for
+/// [`crate::snapshot::BRIEF_ALARM_HOLD`], so a short memory is enough.
+const DOORS_LEFT_SEEN_CAP: usize = 256;
+
 /// A robot a finished order left carrying its payload is down to the charge at
 /// which the fleet sends a robot to charge, and is not sent: it does not dock at
 /// a charger with a payload aboard. A drop pinned to it, or a person taking the
@@ -2012,6 +2023,10 @@ pub struct RobotInput {
     /// The robot's load sensor as its latest report gives it: `Some(true)` a
     /// payload on board, `Some(false)` none, `None` not reported.
     pub reported_load: Option<bool>,
+    /// The doors the robot reported it drove through and could not get closed,
+    /// in recent frames: the same report may come on more than one tick. See
+    /// ADR-102.
+    pub doors_left_open: Vec<probe_fleet_interface::DoorLeftOpen>,
     /// The robot model's longer footprint side (m), from the declaration; `None`
     /// when not entered. Sets the off-graph tolerance.
     pub longer_side_m: Option<f64>,
@@ -2390,6 +2405,11 @@ pub struct FleetCore {
     /// The failed equipment handshakes robots reported with their failed tasks,
     /// by task id, until the task's mission is resolved.
     handshake_failures: HashMap<Uuid, HandshakeFailure>,
+    /// The doors each task out now drives through, by task id, from its
+    /// dispatch until it ends. See ADR-102.
+    task_doors: HashMap<Uuid, Vec<String>>,
+    /// The doors left open the fleet has taken, as (task, door), oldest first.
+    doors_left_seen: std::collections::VecDeque<(Uuid, String)>,
     /// Failed tasks the robot failed before reporting it had started them: the
     /// leg did not move, which the payload judgement needs.
     failed_unstarted: HashSet<Uuid>,
@@ -2665,6 +2685,8 @@ impl FleetCore {
             unreadable: Vec::new(),
             failure_causes: HashMap::new(),
             handshake_failures: HashMap::new(),
+            task_doors: HashMap::new(),
+            doors_left_seen: std::collections::VecDeque::new(),
             failed_unstarted: HashSet::new(),
             endings: HashMap::new(),
             site: SitePolicy::default(),
@@ -5458,6 +5480,60 @@ impl FleetCore {
 
     // ── Tick (decision half) ────────────────────────────────────────────────
 
+    /// Raise [`DOOR_LEFT_OPEN_CODE`] against each door a robot reports it left
+    /// open, once per report, and clear it once a task that drove through the
+    /// door ends done without such a report: that robot got it closed. A task
+    /// that fails says nothing of the door. See ADR-102.
+    fn watch_doors(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        for input in inputs {
+            for report in &input.doors_left_open {
+                let key = (report.task_id, report.equipment_id.clone());
+                if self.doors_left_seen.contains(&key) {
+                    continue;
+                }
+                if self.doors_left_seen.len() == DOORS_LEFT_SEEN_CAP {
+                    self.doors_left_seen.pop_front();
+                }
+                self.doors_left_seen.push_back(key);
+                tracing::warn!(robot = %input.robot_id, door = %report.equipment_id, stage = report.stage, "a robot drove through a door and could not get it closed");
+                let alarm = Alarm::new(
+                    DOOR_LEFT_OPEN_CODE,
+                    AlarmGrade::Warning,
+                    "a robot drove through the door and could not get it closed: the door stays open until a robot gets it closed",
+                    &report.equipment_id,
+                    now,
+                )
+                .with_params(alarm_params([
+                    ("robot", input.robot_id.to_string()),
+                    ("task", report.task_id.to_string()),
+                    ("stage", report.stage.to_string()),
+                ]));
+                self.stand_alarm(DOOR_LEFT_OPEN_CODE, &report.equipment_id, Some(alarm));
+            }
+        }
+        for input in inputs {
+            let done = input.reported_completed.iter().copied().chain(
+                input.task_events.iter().filter_map(|event| match event {
+                    RobotTaskEvent::TaskCompleted { task_id, .. } => Some(*task_id),
+                    _ => None,
+                }),
+            );
+            for task in done.collect::<Vec<_>>() {
+                for door in self.task_doors.remove(&task).unwrap_or_default() {
+                    if !self.doors_left_seen.contains(&(task, door.clone())) {
+                        self.stand_alarm(DOOR_LEFT_OPEN_CODE, &door, None);
+                    }
+                }
+            }
+            for event in &input.task_events {
+                if let RobotTaskEvent::TaskFailed { task_id, .. } = event {
+                    self.task_doors.remove(task_id);
+                }
+            }
+        }
+    }
+
     /// Fold every robot's reported alarm set into the standing `AlarmManager`.
     /// See ADR-054.
     ///
@@ -6514,6 +6590,7 @@ impl FleetCore {
         // Fold each robot's reported alarm set into the standing `AlarmManager`,
         // then check each report against the alarms⟺fault invariant (ADR-055).
         self.fold_reported_alarms(inputs);
+        self.watch_doors(inputs);
         self.detect_state_mismatches(inputs);
         // A reserved world goes in before orders enter: they meet the world they
         // run on, and so does the off-graph check.
@@ -8889,6 +8966,14 @@ impl FleetCore {
             .world
             .as_ref()
             .map_or_else(Vec::new, |world| world.door_passes(&plan.waypoints));
+        if spec.doors.is_empty() {
+            self.task_doors.remove(&spec.task_id);
+        } else {
+            self.task_doors.insert(
+                spec.task_id,
+                spec.doors.iter().map(|d| d.equipment_id.clone()).collect(),
+            );
+        }
         // A robot refuses a route without the layout it was planned on. See ADR-087.
         spec.layout = self.layout_ref();
         spec.parameters
@@ -11852,6 +11937,7 @@ pub(crate) mod tests {
             reported_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             reported_load: None,
+            doors_left_open: Vec::new(),
             longer_side_m: None,
             handover: HandoverInput::default(),
         }
@@ -13565,6 +13651,7 @@ pub(crate) mod tests {
             reported_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             reported_load: None,
+            doors_left_open: Vec::new(),
             longer_side_m: None,
             handover: HandoverInput::default(),
         }
@@ -24310,5 +24397,91 @@ pub(crate) mod tests {
                 .any(|v| v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause)),
             "the robot on the far side waits for the door: {verdicts:?}"
         );
+    }
+
+    /// A door a robot left open stands as the door's alarm, once however many
+    /// ticks repeat the report, through the end of the task that left it; the
+    /// next task through the door that ends without such a report clears it.
+    #[test]
+    fn a_door_left_open_stands_against_the_door_until_a_robot_closes_it() {
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(door_graph())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        core.install_world(door_world("RF"));
+        let robot_id = Uuid::new_v4();
+        let door_robot = |x: f64| {
+            let mut robot = input(robot_id, x, 0.0, true);
+            robot.capabilities.add(capability::PIO_RF);
+            let mut robot = announcing(robot, "b1");
+            robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+            robot
+        };
+        let standing = |core: &FleetCore| {
+            core.active_alarms()
+                .filter(|a| a.code.as_str() == DOOR_LEFT_OPEN_CODE && a.source == "DOOR-1")
+                .count()
+        };
+        let drive = |core: &mut FleetCore, to: &str, x: f64| {
+            let (mission, task) = nav_mission_to(to);
+            core.submit_mission(mission).unwrap();
+            let tick = core.begin_tick(&[door_robot(x)]);
+            assert!(
+                tick.dispatches
+                    .iter()
+                    .any(|d| d.task_uuid == task && !d.spec.doors.is_empty())
+            );
+            core.confirm_dispatch(task, robot_id);
+            core.finish_tick();
+            task
+        };
+
+        let first = drive(&mut core, "B", 0.0);
+        let mut past = door_robot(14.0);
+        past.doors_left_open = vec![probe_fleet_interface::DoorLeftOpen {
+            task_id: first,
+            equipment_id: "DOOR-1".to_owned(),
+            stage: 5,
+        }];
+        for _ in 0..2 {
+            core.begin_tick(std::slice::from_ref(&past));
+            core.finish_tick();
+        }
+        assert_eq!(standing(&core), 1);
+        let raised = core
+            .event_log()
+            .events()
+            .iter()
+            .filter(|e| {
+                matches!(e, ProbeEvent::AlarmRaised { alarm_code, .. }
+                    if alarm_code == DOOR_LEFT_OPEN_CODE)
+            })
+            .count();
+        assert_eq!(raised, 1, "a repeated report is taken once");
+
+        let mut arrived = door_robot(22.0);
+        arrived.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id,
+            task_id: first,
+        });
+        core.begin_tick(&[arrived]);
+        core.finish_tick();
+        assert_eq!(
+            standing(&core),
+            1,
+            "the robot that left it open closed nothing"
+        );
+
+        let second = drive(&mut core, "A", 22.0);
+        let mut back = door_robot(0.0);
+        back.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id,
+            task_id: second,
+        });
+        core.begin_tick(&[back]);
+        core.finish_tick();
+        assert_eq!(standing(&core), 0, "the next robot through closed it");
+        assert!(cleared(&core, DOOR_LEFT_OPEN_CODE));
     }
 }
