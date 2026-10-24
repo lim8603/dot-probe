@@ -26,9 +26,8 @@
 //!
 //! # A charge
 //!
-//! A run that moves no payload charges. Its first step waits, besides what the
-//! protocol lists, for the charger's output off and the robot's charge contactor
-//! open: the run may begin with the robot already at the charger, and nothing of
+//! A run's first step at a charger waits, besides what the protocol lists, for
+//! the charger's output off and the robot's charge contactor open: the run may begin with the robot already at the charger, and nothing of
 //! an earlier charge it lost may be left live. A contactor found closed stays
 //! closed until the charger's output is off, as every charge opens it.
 //!
@@ -44,6 +43,27 @@
 //! stop or a failure backs out as before a transfer. A robot that people moved off
 //! the charger ([`Executor::moved_off`]) ends at once instead: the contacts are
 //! already apart, and nothing drives. See ADR-085.
+//!
+//! # A door
+//!
+//! A run that moves no payload and charges nothing passes a door on the robot's
+//! route. The steps before its pass run at the node before the door, the pass
+//! drives through, and the steps after run at the node past it. Where the robot
+//! stands decides how a failure ends, never by backing out:
+//!
+//! - **Before the door** nothing has moved: the robot drops its lines there,
+//!   waits for the door to drop its own, and starts again or reports the failure.
+//! - **In the door** the lines stay up whatever happens, or the door would close
+//!   on the robot. A door seen not open while the robot drives through says so
+//!   ([`Outputs::door_shut`]) for the robot to stand still until it opens again;
+//!   a pass that fails or outlasts its time halts the run there for people.
+//! - **Past the door** the robot is clear of it: a door that will not close is
+//!   reported, the lines drop and the robot goes on.
+//!
+//! A run called off before its pass ([`Executor::call_off_door`]) asks the door
+//! closed again from where the robot stands, if it saw the door open, and else
+//! just drops its lines; one called off while passing or past goes on to its
+//! end, as the robot must not stop inside the door. See ADR-085.
 //!
 //! # Equipment that trades no signals
 //!
@@ -134,6 +154,8 @@ pub enum DriveTo {
     Dock,
     /// Back out to the entry node, where the handshake started.
     EntryNode,
+    /// Along the route through the door, to the node past it.
+    Pass,
 }
 
 /// What a transfer order asks of the transfer device.
@@ -258,6 +280,10 @@ pub struct Outputs {
     /// The run stands where it drives out or ends, the charger done with the
     /// robot, and only [`Executor::hold_departure`] keeps it there.
     pub departing: bool,
+    /// The robot drives through a door that does not show what the pass waits
+    /// for: it must stand still where it is until the door does again. A door
+    /// that cannot be heard does not count, as silence is no sign it closes.
+    pub door_shut: bool,
 }
 
 /// How long one pause of the equipment may hold a step up, in ms: past it the step
@@ -355,6 +381,8 @@ enum Ask {
     Stop { drive: bool },
     /// The robot was moved off the charger.
     MovedOff,
+    /// Call a door run off.
+    CallOff,
 }
 
 /// Whether a charge is ending early, and how it ends.
@@ -432,6 +460,8 @@ pub struct Executor {
     held: HeldStep,
     /// What the caller asked for and the next cycle takes up.
     asked: Option<Ask>,
+    /// What the run has seen of a door it passes.
+    door: DoorSeen,
 }
 
 /// What one cycle saw of the equipment.
@@ -471,16 +501,17 @@ impl Executor {
             departure_held: false,
             held: HeldStep::default(),
             asked: None,
+            door: DoorSeen::default(),
         })
     }
 
     /// Stops a charge early, on the next cycle: the run ends the way every charge
     /// ends once the charger's contacts have touched the robot, and before that it
     /// backs out to the entry node. The run then finishes as done. Changes
-    /// nothing in a run that moves a payload, or once the contactor is being opened
+    /// nothing in a run that does not charge, or once the contactor is being opened
     /// on the way out anyway.
     pub fn stop_charge(&mut self) {
-        if self.plan.direction.is_none() && self.asked.is_none() {
+        if self.plan.charges() && self.asked.is_none() {
             self.asked = Some(Ask::Stop { drive: true });
         }
     }
@@ -492,7 +523,7 @@ impl Executor {
     /// however the charge is ending already, stopped by someone else first or past
     /// its disconnecting step, as long as the drive out has not been ordered.
     pub fn stop_charge_for_people(&mut self) {
-        if self.plan.direction.is_some() || self.release == Release::People {
+        if !self.plan.charges() || self.release == Release::People {
             return;
         }
         self.release = Release::People;
@@ -506,9 +537,10 @@ impl Executor {
     /// opened and both sides' lines down, and goes on through the protocol's steps
     /// with the undocking drive left out: a step after it that fails halts the robot
     /// where it stands, as any failure once the charger's contacts have touched does.
-    /// The robot's next move leaves by the link out. Changes nothing in a run that moves a payload. See ADR-095.
+    /// The robot's next move leaves by the link out. Changes nothing in a run that
+    /// does not charge. See ADR-095.
     pub fn stay_on_the_charger(&mut self) {
-        if self.plan.direction.is_none() && self.release == Release::DriveOut {
+        if self.plan.charges() && self.release == Release::DriveOut {
             self.release = Release::Stay;
         }
     }
@@ -516,20 +548,31 @@ impl Executor {
     /// Holds the robot on the charger, or lets it go: while held, a check of its own
     /// runs there, and the run waits before the drive out and before it ends,
     /// whether at its undocking step or at a last step of a protocol that has none.
-    /// Changes nothing in a run that moves a payload.
+    /// Changes nothing in a run that does not charge.
     pub fn hold_departure(&mut self, held: bool) {
-        self.departure_held = held && self.plan.direction.is_none();
+        self.departure_held = held && self.plan.charges();
     }
 
     /// The robot no longer stands where it docked for a charge: people moved it off
     /// the charger, as when one takes the robot under manual control and pulls it
     /// away without ending the charge. On the next cycle the run ends with the
     /// contactor asked open, the lines down and no drive ordered, reported as docked
-    /// outside the tolerance. Changes nothing in a run that moves a payload, before
+    /// outside the tolerance. Changes nothing in a run that does not charge, before
     /// the charger's contacts have touched, or once the run is over.
     pub fn moved_off(&mut self) {
-        if self.plan.direction.is_none() {
+        if self.plan.charges() {
             self.asked = Some(Ask::MovedOff);
+        }
+    }
+
+    /// Calls a door run off, on the next cycle. Before its pass the run asks the
+    /// door closed again where the robot stands, if it has seen it open, and else
+    /// drops its lines; either way it ends as done. While passing or past the door
+    /// it goes on to its end: the robot must not stop inside the door, and a run
+    /// past it is only closing it. Changes nothing in a run that passes no door.
+    pub fn call_off_door(&mut self) {
+        if self.plan.pass_index().is_some() {
+            self.asked = Some(Ask::CallOff);
         }
     }
 
@@ -546,10 +589,29 @@ impl Executor {
         self.watch_load(inputs, seen);
         self.note_touch(inputs, seen);
         self.hold_found_closed(inputs, seen);
-        match self.asked.take() {
-            Some(Ask::Stop { drive }) => self.take_stop(inputs, seen, drive, events),
-            Some(Ask::MovedOff) => self.take_moved_off(inputs, seen, events),
-            None => {}
+        self.door.shut = false;
+        if seen.link_up
+            && seen.bits & self.plan.roles.door_open != 0
+            && matches!(self.state, State::Run { .. })
+        {
+            self.door.opened = true;
+        }
+        let entered = match self.asked.take() {
+            Some(Ask::Stop { drive }) => {
+                self.take_stop(inputs, seen, drive, events);
+                false
+            }
+            Some(Ask::MovedOff) => {
+                self.take_moved_off(inputs, seen, events);
+                false
+            }
+            Some(Ask::CallOff) => self.take_call_off(inputs, seen, events),
+            None => false,
+        };
+        // A step entered on a call-off shows its lines before it reads an answer:
+        // what the equipment shows now answers the lines before.
+        if entered {
+            return self.outputs(inputs);
         }
         match self.state {
             State::Connect { since } => self.connect(inputs, seen, since, events),
@@ -669,7 +731,17 @@ impl Executor {
                     && (seen.bits & self.plan.roles.material != 0) == direction.material_before()))
     }
 
+    /// Where the run stands, by the payload; for a door run, by where the robot
+    /// stands: before the door until its pass is ordered, in the door while that
+    /// drive is under way, past it after.
     fn phase(&self) -> Phase {
+        if let Some(pass) = self.plan.pass_index() {
+            return match self.state {
+                State::Run { index, acted, .. } if index == pass && acted => Phase::During,
+                State::Run { index, .. } if index > pass => Phase::After,
+                _ => Phase::Before,
+            };
+        }
         if self.plan.direction.is_none() {
             return match (self.contact, self.charge) {
                 (Contact::Closed, true) => Phase::During,
@@ -812,11 +884,21 @@ impl Executor {
             paused_ms + pause_from.map_or(0, |from| now.saturating_sub(from)) + self.held.ms(now);
         let paused_too_long =
             pause_from.is_some_and(|from| now.saturating_sub(from) >= PAUSE_LIMIT_MS);
+        // Driving through a door, the robot waits only on the door showing it
+        // closing; silence is no such sign.
+        let passing = step.action == Some(StepAction::Pass)
+            && acted
+            && self.drive_progress(inputs) != Some(Progress::Done);
+        self.door.shut = passing && seen.link_up && !step.matches(seen.bits);
         if paused_too_long || now >= entered + step.timeout_ms + paused_now {
-            // Without signals only the robot's own action can hold a step up.
+            // Without signals only the robot's own action can hold a step up, and
+            // a pass the door does not hold up is the robot's own drive.
             let cause = if paused_too_long {
                 Cause::EquipmentDelay
-            } else if !self.plan.signalled() || (index == 0 && self.contactor_stuck(inputs, seen)) {
+            } else if !self.plan.signalled()
+                || (index == 0 && self.contactor_stuck(inputs, seen))
+                || (passing && !self.door.shut)
+            {
                 Cause::RobotAction
             } else if seen.link_up && seen.bits != 0 {
                 Cause::EquipmentDelay
@@ -914,6 +996,23 @@ impl Executor {
                     self.order_transfer(TransferCommand::Run);
                     self.carry = Carry::Started;
                     acted = true;
+                }
+            }
+            // Once through, the robot stands past the door whatever the door
+            // shows now: what it shows from here is for the closing steps.
+            Some(StepAction::Pass) => {
+                if acted {
+                    match self.drive_progress(inputs) {
+                        Some(Progress::Done) => ready = true,
+                        Some(Progress::Failed(failed)) => {
+                            return self.fail(inputs, seen, index, failed.cause(), events);
+                        }
+                        Some(Progress::Running) | None => ready = false,
+                    }
+                } else if ready {
+                    self.order_drive(DriveTo::Pass);
+                    acted = true;
+                    ready = false;
                 }
             }
             Some(
@@ -1054,6 +1153,41 @@ impl Executor {
         self.finish(Err(failure), events);
     }
 
+    /// Takes up calling a door run off. See [`Executor::call_off_door`]. Returns
+    /// whether it entered a step.
+    fn take_call_off(&mut self, inputs: &Inputs, seen: Seen, events: &mut Vec<Event>) -> bool {
+        let Some(pass) = self.plan.pass_index() else {
+            return false;
+        };
+        match self.state {
+            State::Connect { .. } => self.finish(Ok(()), events),
+            State::Run { index, acted, .. } if index < pass || (index == pass && !acted) => {
+                if self.door.opened && pass + 1 < self.plan.steps.len() {
+                    self.enter(pass + 1, inputs.now_ms, events);
+                    return true;
+                }
+                let failure = self.failure(inputs, seen, index, Cause::RobotAction);
+                self.back_out(failure, Then::Stop, inputs.now_ms);
+            }
+            State::Retreat { failure, since, .. } => {
+                self.state = State::Retreat {
+                    failure,
+                    then: Then::Stop,
+                    since,
+                };
+            }
+            State::AllOff { failure, since, .. } => {
+                self.state = State::AllOff {
+                    failure,
+                    then: Then::Stop,
+                    since,
+                };
+            }
+            _ => {}
+        }
+        false
+    }
+
     /// Drives back to the entry node, if the robot may stand away from it, and
     /// then does `then`.
     fn back_out(&mut self, failure: Failure, then: Then, now: u64) {
@@ -1135,6 +1269,26 @@ impl Executor {
         let failure = self.failure(inputs, seen, index, cause);
         if matches!(self.carry, Carry::Started | Carry::Moving) {
             self.order_transfer(TransferCommand::Stop);
+        }
+        if self.plan.pass_index().is_some() {
+            return match failure.phase {
+                // Nothing has moved, and the robot stands outside the door.
+                Phase::Before => {
+                    let then = if self.retries_used < self.plan.retries {
+                        Then::Retry
+                    } else {
+                        Then::Fail
+                    };
+                    self.back_out(failure, then, inputs.now_ms);
+                }
+                // Dropped here, the lines would let the door close on the robot.
+                // The drive through is withdrawn: the robot stays where it stands.
+                Phase::During => {
+                    self.drive = None;
+                    self.halt(failure, events);
+                }
+                Phase::After => self.finish(Err(failure), events),
+            };
         }
         if self.contact != Contact::Apart {
             // The charger's contacts have touched: out only by its release.
@@ -1257,6 +1411,7 @@ impl Executor {
                 self.retries_used += 1;
                 self.branch = None;
                 self.carry = Carry::Idle;
+                self.door.opened = false;
                 events.push(Event::Retrying {
                     attempt: self.retries_used,
                 });
@@ -1297,7 +1452,7 @@ impl Executor {
     /// the charger, as after a restart there, the charger's contacts perhaps still
     /// out against it.
     fn settled(&self, inputs: &Inputs, seen: Seen) -> bool {
-        self.plan.direction.is_some()
+        !self.plan.charges()
             || (seen.bits & self.plan.roles.charging == 0 && inputs.charge_contactor != Some(true))
     }
 
@@ -1311,7 +1466,7 @@ impl Executor {
             self.state,
             State::Connect { .. } | State::Run { index: 0, .. } | State::AllOff { .. }
         );
-        if self.plan.direction.is_some() || self.contact != Contact::Apart || !starting {
+        if !self.plan.charges() || self.contact != Contact::Apart || !starting {
             return;
         }
         let output_off = seen.link_up && seen.bits & self.plan.roles.charging == 0;
@@ -1321,7 +1476,7 @@ impl Executor {
     /// The robot's charge contactor reads closed with the charger's output off and
     /// nothing asking for it closed: the robot's own contactor will not open.
     fn contactor_stuck(&self, inputs: &Inputs, seen: Seen) -> bool {
-        self.plan.direction.is_none()
+        self.plan.charges()
             && !self.charge
             && inputs.charge_contactor == Some(true)
             && seen.link_up
@@ -1337,6 +1492,9 @@ impl Executor {
                 match self.plan.step(index, self.branch).and_then(|s| s.action) {
                     Some(StepAction::Dock) => self.drive_progress(inputs) != Some(Progress::Done),
                     Some(StepAction::Undock) => acted,
+                    Some(StepAction::Pass) => {
+                        acted && self.drive_progress(inputs) != Some(Progress::Done)
+                    }
                     _ => false,
                 }
             }
@@ -1392,8 +1550,19 @@ impl Executor {
                 && !(action == Some(StepAction::Undock) && acted),
             paused,
             departing: self.held.now,
+            door_shut: self.door.shut,
         }
     }
+}
+
+/// What a door run has seen of its door.
+#[derive(Debug, Clone, Copy, Default)]
+struct DoorSeen {
+    /// The door has shown itself open since the run last started from its first
+    /// step.
+    opened: bool,
+    /// See [`Outputs::door_shut`].
+    shut: bool,
 }
 
 /// What the robot's own check on the charger has done to the step in progress: it

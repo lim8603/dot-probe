@@ -389,7 +389,7 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
                     connected = Some(at);
                 }
                 StageAction::ChargeDisconnect => connected = None,
-                StageAction::Dock | StageAction::Undock => {}
+                StageAction::Dock | StageAction::Undock | StageAction::Pass => {}
             }
             last = Some(action);
         }
@@ -573,8 +573,9 @@ fn validate_direction<'a>(signals: &'a [Signal], direction: &str) -> ApiResult<H
 
 /// A role names a signal the executor reads by meaning, so it must sit on the
 /// side that sends it and on a signal that behaves that way: the robot has
-/// only its own error to send, the payload sensor and the charger's output
-/// mirror a state, and pause and error are faults.
+/// only its own error to send, the payload sensor, the charger's output and
+/// the door's open and closed signals mirror a state, and pause and error are
+/// faults.
 fn validate_role(role: SignalRole, signal: &Signal, direction: &str, path: &str) -> ApiResult<()> {
     if direction == "robot_to_equipment" && role != SignalRole::Error {
         return Err(validation(format!(
@@ -582,7 +583,10 @@ fn validate_role(role: SignalRole, signal: &Signal, direction: &str, path: &str)
         )));
     }
     let behavior = match role {
-        SignalRole::Material | SignalRole::Charging => "STATE_MIRROR",
+        SignalRole::Material
+        | SignalRole::Charging
+        | SignalRole::DoorOpen
+        | SignalRole::DoorClosed => "STATE_MIRROR",
         SignalRole::Pause | SignalRole::Error => "FAULT",
     };
     if signal.behavior != behavior {

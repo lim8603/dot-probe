@@ -55,6 +55,10 @@ pub enum StepAction {
     ChargeDisconnect,
     /// Drive the link back out of the contact node to the entry node.
     Undock,
+    /// Drive through a door, from the node before it to the node past it; the
+    /// step ends once the robot stands past it. The robot's lines stay up all the
+    /// way through, whatever stops it.
+    Pass,
 }
 
 /// One step of the handshake.
@@ -111,6 +115,10 @@ pub struct Roles {
     /// The robot's state-mirror signals. They tell the equipment the robot stands
     /// docked, so they stay off while it drives in or out.
     pub robot_mirror: u8,
+    /// The door's signal that it stands open.
+    pub door_open: u8,
+    /// The door's signal that it stands closed.
+    pub door_closed: u8,
 }
 
 /// Why a plan was refused.
@@ -136,11 +144,15 @@ pub enum PlanError {
     /// A run starts the transfer and ends without waiting for it to finish.
     #[error("a run starts the transfer and ends without waiting for it")]
     UnawaitedTransfer,
-    /// A run that moves a payload also charges, or one that moves none transfers.
-    #[error("a run either moves a payload or charges, and this one's work does not fit")]
+    /// A run does two kinds of work, or work that does not fit it: a transfer
+    /// without a payload, a charge or a door pass with one, a door pass with any
+    /// other action or with branches, or more than one door pass.
+    #[error(
+        "a run either moves a payload, charges or passes a door, and this one's work does not fit"
+    )]
     WorkMismatch,
-    /// A run that moves no payload does not charge either.
-    #[error("a run that moves no payload must charge")]
+    /// A run that moves no payload neither charges nor passes a door.
+    #[error("a run that moves no payload must charge or pass a door")]
     NoCharge,
     /// A run closes the charge contactor and does not open it again before it ends.
     #[error("a run closes the charge contactor and ends without opening it")]
@@ -159,7 +171,8 @@ pub struct Plan {
     pub peer: Option<PioPeer>,
     /// Whether signals are asserted by a low line.
     pub active_low: bool,
-    /// Which way the payload moves; `None` when the run moves none and charges.
+    /// Which way the payload moves; `None` when the run moves none, and charges or
+    /// passes a door.
     pub direction: Option<Direction>,
     /// Bits known by role.
     pub roles: Roles,
@@ -178,14 +191,38 @@ impl Plan {
     /// [`PlanError`] for a plan without steps, a branch nothing picks, branches that
     /// all go the other way, a shared step that acts before a branch is picked, a
     /// run that ends with its transfer unawaited, work that does not fit the run (a
-    /// transfer without a payload, a charge with one, neither), a charge left closed
-    /// or opened with no charging signal, or more steps than a report can number.
+    /// transfer without a payload, a charge or a door pass with one, none of the
+    /// three, a door pass beside other work), a charge left closed or opened with
+    /// no charging signal, or more steps than a report can number.
     ///
     /// The executor checks every plan it runs, so these hold also for a protocol
     /// saved before the rules that now refuse it at saving.
     pub fn check(&self) -> Result<(), PlanError> {
         if self.steps.is_empty() {
             return Err(PlanError::NoSteps);
+        }
+        let is_pass = |s: &Step| s.action == Some(StepAction::Pass);
+        let passes = self.steps.iter().filter(|s| is_pass(s)).count()
+            + self
+                .branches
+                .iter()
+                .flat_map(|b| &b.steps)
+                .filter(|s| is_pass(s))
+                .count();
+        if passes > 0 {
+            // A door run is one way through one door: nothing else to do, and no
+            // answer of the door's to fork on.
+            let alone = passes == 1
+                && self.direction.is_none()
+                && self.branches.is_empty()
+                && self.steps.iter().all(|s| s.action.is_none() || is_pass(s));
+            if !alone {
+                return Err(PlanError::WorkMismatch);
+            }
+            if self.steps.len() > usize::from(u16::MAX) {
+                return Err(PlanError::TooManySteps);
+            }
+            return Ok(());
         }
         if let Some(i) = self.branches.iter().position(|b| b.when == 0) {
             return Err(PlanError::UnpickableBranch(i));
@@ -252,6 +289,19 @@ impl Plan {
     #[must_use]
     pub const fn signalled(&self) -> bool {
         self.peer.is_some()
+    }
+
+    /// Whether the run charges. A run that moves no payload either charges or
+    /// passes a door.
+    #[must_use]
+    pub fn charges(&self) -> bool {
+        self.action_index(StepAction::ChargeConnect, None).is_some()
+    }
+
+    /// The index of the step that drives through a door, when the run passes one.
+    #[must_use]
+    pub fn pass_index(&self) -> Option<usize> {
+        self.action_index(StepAction::Pass, None)
     }
 
     /// The equipment's lines as meanings.

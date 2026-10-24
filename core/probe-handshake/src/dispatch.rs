@@ -28,21 +28,23 @@ impl From<TransferDirection> for Direction {
 /// the port has no protocol, or the Fleet runs it.
 ///
 /// # Errors
-/// [`ConvertError`] when the protocol cannot run, or the step moves no payload at
-/// a port whose protocol does not charge; the robot refuses the task at the
-/// entry node, before anything has moved.
+/// [`ConvertError`] when the protocol cannot run, the step moves no payload at
+/// a port whose protocol does not charge, or the protocol passes a door; the
+/// robot refuses the task at the entry node, before anything has moved.
 pub fn plan_for(step: &EquipmentStep) -> Result<Option<Plan>, ConvertError> {
-    step.protocol
-        .as_ref()
-        .map(|protocol| {
-            Plan::from_protocol(
-                protocol,
-                step.comm_id.as_deref(),
-                step.direction.map(Into::into),
-                step.retries,
-            )
-        })
-        .transpose()
+    let Some(protocol) = step.protocol.as_ref() else {
+        return Ok(None);
+    };
+    let plan = Plan::from_protocol(
+        protocol,
+        step.comm_id.as_deref(),
+        step.direction.map(Into::into),
+        step.retries,
+    )?;
+    if plan.pass_index().is_some() {
+        return Err(ConvertError::DoorAtPort);
+    }
+    Ok(Some(plan))
 }
 
 /// `failure` as the Fleet reads it.

@@ -65,6 +65,8 @@ fn roles() -> Roles {
         robot_error: R_ERROR,
         charging: 0,
         robot_mirror: 0,
+        door_open: 0,
+        door_closed: 0,
     }
 }
 
@@ -1902,4 +1904,5 @@ fn simulated_equipment_catches_up_with_a_robot_that_passed_a_step_unseen() {
 }
 
 mod charge;
+mod door;
 mod signal_less;

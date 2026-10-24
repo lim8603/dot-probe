@@ -1328,6 +1328,9 @@ impl PortWork {
             // undock stage must pause its time-out for as long, as it does while
             // equipment pauses a stage.
             DriveTo::EntryNode => vec![self.way.out.clone()],
+            // A port's plan never passes a door, as the dispatch refuses a door's
+            // protocol there; a path with nothing on it is one the runtime refuses.
+            DriveTo::Pass => Vec::new(),
         };
         (path, waypoints)
     }
@@ -1349,7 +1352,8 @@ impl PortWork {
     fn goal(&self, to: DriveTo) -> Pose {
         match to {
             DriveTo::Dock => self.way.dock,
-            DriveTo::EntryNode => self.way.undock,
+            // A port's plan never passes a door: see `start_drive`.
+            DriveTo::EntryNode | DriveTo::Pass => self.way.undock,
         }
     }
 
