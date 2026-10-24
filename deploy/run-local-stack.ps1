@@ -74,6 +74,8 @@
 #
 # Any model per robot: -RobotModels names a file under deploy/robot-sim for each
 # robot in roster order, commas between; a robot past the list keeps dev-amr.toml.
+# A model that names its start in [simulation] starts there, not where the roster
+# would put it.
 # The charge-end drill (deploy/drills/charge_end_drill.py) runs its two robots so.
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotModels dev-amr-charge.toml,dev-amr-charge-hang.toml
@@ -458,11 +460,21 @@ if ($Conduit) {
     $models = if ($Fork) { @(SimModel "dev-fork.toml") } else { @($robotModelFiles | ForEach-Object { SimModel $_ }) }
     $roster = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
     if (-not $Plaintext) { $roster += "ca = $(TomlString "$certs\ca.crt")" }
+    # Whether a model names where it starts in its [simulation] table: the roster
+    # then leaves the start to it, as a robot drilled where it stands needs.
+    function ModelStarts([string]$path) {
+        $section = ""
+        foreach ($line in [IO.File]::ReadAllLines($path, $utf8)) {
+            if ($line -match '^\s*\[([^\]]+)\]') { $section = $Matches[1].Trim() }
+            elseif ($section -eq "simulation" -and $line -match '^\s*start\s*=') { return $true }
+        }
+        return $false
+    }
     for ($i = 0; $i -lt $simRobots.Count; $i++) {
         $r = $simRobots[$i]
         $model = if ($i -lt $models.Count) { $models[$i] } else { $amr }
-        $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)",
-            "start = { x = $($r.X).0, y = $($r.Y).0 }")
+        $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)")
+        if (-not (ModelStarts $model)) { $roster += "start = { x = $($r.X).0, y = $($r.Y).0 }" }
         if (-not $Plaintext) {
             $roster += @("cert = $(TomlString "$certs\$($r.Cert).crt")",
                 "key = $(TomlString "$certs\$($r.Cert).key")")
