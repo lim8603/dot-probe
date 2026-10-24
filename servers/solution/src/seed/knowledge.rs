@@ -41,11 +41,12 @@ pub const PACK_SCHEMA: u32 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Grade {
-    /// A primary source: a standard, a regulation, an operator's own figure.
+    /// A primary source: an official drawing or spec sheet, a measurement on
+    /// site, a figure a company published as its own.
     A,
-    /// A vendor's own figure: a datasheet, a product page.
+    /// A vendor catalogue, a paper, an institution's report.
     B,
-    /// The press or a secondary write-up.
+    /// The press, a blog, or another text quoting it.
     C,
     /// Worked out from other facts; it names them in `derived_from`.
     Estimated,
@@ -111,7 +112,8 @@ pub struct Source {
     pub id: String,
     pub title: String,
     pub publisher: String,
-    pub year: u16,
+    #[serde(default)]
+    pub year: Option<u16>,
     #[serde(default)]
     pub url: Option<String>,
 }

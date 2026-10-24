@@ -4,5 +4,176 @@
 # id = "S-0001"
 # title = "..."
 # publisher = "..."
-# year = 2024
+# year = 2024                 # optional; many web pages carry none
 # url = "https://..."          # optional
+
+[[source]]
+id = "S-0001"
+title = "Hithium deploys over 100 Guozi robots in Texas manufacturing plant"
+publisher = "Automated Warehouse"
+url = "https://www.automatedwarehouseonline.com/hithium-deploys-over-100-guozi-robots-texas-manufacturing-plant/"
+
+[[source]]
+id = "S-0002"
+title = "【世界机器人大会·应用案例】「大规模混合调度」木牛流马 AGV/AMR 服务汽车部件企业"
+publisher = "World Robot Conference"
+url = "https://www.worldrobotconference.com/news/latestnews/1745.html"
+
+[[source]]
+id = "S-0011"
+title = "Current and future lithium-ion battery manufacturing (Liu Y. et al.)"
+publisher = "iScience (Cell Press)"
+year = 2021
+url = "https://pmc.ncbi.nlm.nih.gov/articles/PMC8050716"
+
+[[source]]
+id = "S-0012"
+title = "(르포) LG화학 '차배터리 전초기지' 오창공장…\"주말없이 풀가동\""
+publisher = "뉴스토마토"
+year = 2016
+url = "https://newstomato.com/ReadNews.aspx?no=631065"
+
+[[source]]
+id = "S-0013"
+title = "Application of Autonomous Mobile Robots (AMRs) in the lithium battery factories (case study provided by IPLUSMOBOT)"
+publisher = "International Federation of Robotics (IFR)"
+url = "https://ifr.org/case-studies/application-of-amrs-in-the-lithium-battery-factories"
+
+[[source]]
+id = "S-0014"
+title = "Lithium-ion Battery Cell Manufacturing Gigafactory Case Study"
+publisher = "IMARC Engineering"
+url = "https://www.imarcengineering.com/case-study/lithium-ion-battery-cell-manufacturing-gigafactory"
+
+[[source]]
+id = "S-0015"
+title = "전기자동차 배터리 셀 적재를 위한 1,500 kg 용량 스태커 크레인 설계 (한국기계가공학회지 24권 10호)"
+publisher = "한국기계가공학회"
+year = 2025
+url = "https://scholarworks.gnu.ac.kr/item/8d3a2c15-1f21-4c54-a0f0-c3cf10983771"
+
+[[source]]
+id = "S-0016"
+title = "Electric Roll Handling Stacker: 10 CDD15 Units Delivered"
+publisher = "Sinolift"
+url = "https://sinoliftforklift.com/ten-more-cdd15-electric-roll-handling-stackers-for-lithium-battery-electrode-roll-handling/"
+
+[[source]]
+id = "S-0017"
+title = "The 'Not-So-Dry' Topic of Battery Dry Rooms"
+publisher = "Volta Foundation"
+url = "https://volta.foundation/the-not-so-dry-topic-of-battery-dry-rooms/"
+
+[[source]]
+id = "S-0018"
+title = "Battery Dry Room Guide: Dew Point Requirements & Design Basics"
+publisher = "Canrud"
+url = "https://www.canrud.com/knowledge/detail/battery-dry-room-guide-dew-point-requirements-design-basics-176"
+
+[[source]]
+id = "S-0019"
+title = "Dry Room for Large-Scale Research Facility (Giga-Fab)"
+publisher = "Weiss Technik"
+url = "https://www.weiss-technik.com/klimatechnik/en/dry-room/giga-fab"
+
+[[source]]
+id = "S-0021"
+title = "锂电行业AGV/AMR应用现状及竞争态势分析"
+publisher = "新战略移动机器人网 (XZL 研究院)"
+url = "http://www.xzlrobot.com/c11820.html"
+
+[[source]]
+id = "S-0022"
+title = "The L1200S from Grenzebach: an intelligent fleet for the Audi A8 (press release)"
+publisher = "Grenzebach"
+url = "https://www.grenzebach.com/fileadmin/Content/Metanavigation/Press/Files/Grenzebach_Press_Release_L1200S_Audi_Neckarsulm_EN.pdf"
+
+[[source]]
+id = "S-0023"
+title = "Battery Manufacturing Automation: How AMRs and Autonomous Forklifts Power EV Gigafactory Production"
+publisher = "Reeman"
+url = "https://reemanbot.com/posts/battery-manufacturing-automation-how-amrs-and-autonomous-forklifts-power-ev-gigafactory-production"
+
+[[source]]
+id = "S-0024"
+title = "Delta Electronics × Standard Robots (case)"
+publisher = "Standard Robots"
+url = "https://en.standard-robots.com/case-detail/id-24.html"
+
+[[source]]
+id = "S-0025"
+title = "Warehouse robot fleet sizing and AMR charging rules of thumb (web search summary; the page carrying the sentence is not identified)"
+publisher = "Web search summary of industry blogs"
+
+[[source]]
+id = "S-0026"
+title = "How AutoStore Works"
+publisher = "Kardex"
+url = "https://www.kardex.com/en-us/blog/how-autostore-works"
+
+[[source]]
+id = "S-0027"
+title = "AutoStore R5 Pro Release Explained"
+publisher = "Element Logic"
+url = "https://www.elementlogic.net/us/?p=1565"
+
+[[source]]
+id = "S-0028"
+title = "Battery AGV (Container Terminal Altenwerder)"
+publisher = "HHLA"
+url = "https://hhla.de/en/company/sustainability/renewable-energy/battery-agv"
+
+[[source]]
+id = "S-0029"
+title = "Robot"
+publisher = "Ocado Intelligent Automation"
+url = "https://ocadointelligentautomation.com/systems/robot"
+
+[[source]]
+id = "S-0030"
+title = "rmf_reservation_node (README)"
+publisher = "Open-RMF"
+url = "https://github.com/open-rmf/rmf_ros2/tree/main/rmf_reservation_node"
+
+[[source]]
+id = "S-0031"
+title = "Dock Planning 101"
+publisher = "MHI (Loading Dock Equipment Manufacturers, LODEM)"
+year = 2023
+url = "https://og.mhi.org/downloads/industrygroups/lodem/dock_planning_101.pdf"
+
+[[source]]
+id = "S-0032"
+title = "AMR MD Series Datasheet"
+publisher = "Omron"
+url = "https://files.omron.eu/downloads/latest/datasheet/en/i885_md_series_amr_%28autonomous_mobile_robot%29_datasheet_en.pdf?v=4"
+
+[[source]]
+id = "S-0033"
+title = "MiR250 Specifications"
+publisher = "Mobile Industrial Robots"
+url = "https://mobile-industrial-robots.com/products/robots/mir250/specifications"
+
+[[source]]
+id = "S-0034"
+title = "KMP 3000P"
+publisher = "KUKA"
+url = "https://www.kuka.com/en-us/products/amr-autonomous-mobile-robotics/mobile-platforms/kmp-3000p-omnimove"
+
+[[source]]
+id = "S-0035"
+title = "MiR600 Specifications"
+publisher = "Mobile Industrial Robots"
+url = "https://mobile-industrial-robots.com/products/robots/mir600/specifications"
+
+[[source]]
+id = "S-0036"
+title = "AMR 案例集 (MiR 사례 3 건)"
+publisher = "中国AGV网"
+url = "https://m.chinaagv.com/news/detail/202211/24531.html"
+
+[[source]]
+id = "S-0037"
+title = "US 12,721,092 — Method for arranging a semiconductor processing tool on a pedestal"
+publisher = "United States Patent and Trademark Office"
+url = "https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/12721092"

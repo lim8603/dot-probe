@@ -6,6 +6,47 @@
 # industry = "secondary_battery"
 # name = "전극"
 
+
 [[industry]]
 id = "secondary_battery"
 name = "이차전지"
+
+[[industry]]
+id = "automotive"
+name = "자동차"
+
+[[industry]]
+id = "tire"
+name = "타이어"
+
+[[industry]]
+id = "electronics_assembly"
+name = "전자 조립"
+
+[[industry]]
+id = "logistics_center"
+name = "물류센터"
+
+[[industry]]
+id = "semiconductor"
+name = "반도체"
+
+[[process_area]]
+id = "electrode"
+industry = "secondary_battery"
+name = "전극"
+
+[[process_area]]
+id = "cell_assembly"
+industry = "secondary_battery"
+name = "조립"
+
+[[process_area]]
+id = "formation"
+industry = "secondary_battery"
+name = "활성화(화성 · 에이징)"
+
+[[process_area]]
+id = "module_pack"
+industry = "secondary_battery"
+name = "모듈 · 팩"
