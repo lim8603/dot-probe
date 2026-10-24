@@ -139,6 +139,11 @@ pub struct Alarm {
     /// it in the viewer's language; empty when the text is not ours (a robot's).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub params: std::collections::BTreeMap<String, String>,
+    /// What the alarm is about, in the closed classification the fleet imposes on
+    /// robots (`power`, `drive`, … `other`); `None` for an alarm the control plane
+    /// raises about itself. See ADR-079 D5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 impl Alarm {
@@ -161,7 +166,15 @@ impl Alarm {
             recovery: AlarmRecovery::Auto,
             origin: AlarmOrigin::Robot,
             params: std::collections::BTreeMap::new(),
+            category: None,
         }
+    }
+
+    /// Set what the alarm is about. See ADR-079 D5.
+    #[must_use]
+    pub fn with_category(mut self, category: impl Into<String>) -> Self {
+        self.category = Some(category.into());
+        self
     }
 
     /// Set the values the alarm's sentence is filled with.
