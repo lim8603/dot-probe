@@ -516,13 +516,21 @@ fn the_state_frame_says_what_the_robot_is_doing_and_which_alarms_keep_work_away(
     let words = frame(&link, idle_automatic(), &raised)
         .alarms
         .into_iter()
-        .map(|a| (a.code, a.blocks_work))
+        .map(|a| (a.code.clone(), a.blocks_work, a.category()))
         .collect::<Vec<_>>();
     assert_eq!(
         words,
         [
-            ("BATTERY_SOC_WARNING".to_owned(), Some(false)),
-            ("LOCALIZATION_LOST".to_owned(), Some(true)),
+            (
+                "BATTERY_SOC_WARNING".to_owned(),
+                Some(false),
+                pb::AlarmCategory::Power
+            ),
+            (
+                "LOCALIZATION_LOST".to_owned(),
+                Some(true),
+                pb::AlarmCategory::Localization
+            ),
         ]
     );
 

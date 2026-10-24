@@ -2607,8 +2607,10 @@ mod tracer {
         }
     }
 
-    /// The robot's run state and its word on which alarms keep work away reach the
-    /// fleet; a robot that says neither reads as before, from its task and grades.
+    /// The robot's run state, its word on which alarms keep work away and each
+    /// alarm's classification reach the fleet; a robot that says none of them reads
+    /// as before, from its task and grades, and a class this build does not know
+    /// reads as unsaid.
     #[test]
     fn the_robots_run_state_and_alarm_word_reach_the_fleet() {
         let lost = |blocks_work| pb::Alarm {
@@ -2628,6 +2630,24 @@ mod tracer {
         });
         assert_eq!(said.run_state, RobotRunState::Working);
         assert!(!said.alarms[0].refuses_work(), "the robot's table wins");
+        assert_eq!(said.alarms[0].category, None, "the robot does not say");
+
+        let filed = |category: i32| {
+            from_pb_state(&pb::RobotState {
+                alarms: vec![pb::Alarm {
+                    category,
+                    ..lost(None)
+                }],
+                ..Default::default()
+            })
+            .alarms[0]
+                .category
+        };
+        assert_eq!(
+            filed(pb::AlarmCategory::Localization.into()),
+            Some(AlarmCategory::Localization)
+        );
+        assert_eq!(filed(99), None, "a newer robot's class reads as unsaid");
 
         let unsaid = from_pb_state(&pb::RobotState {
             executing_task: task,

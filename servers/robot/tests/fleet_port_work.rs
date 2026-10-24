@@ -28,8 +28,8 @@ use probe_fleet_interface::types::{
     AdapterAck, Capabilities, Interrupt, LoadAboard, TaskSpec, capability,
 };
 use probe_fleet_interface::{
-    CANCELLED, FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot, RobotStateUpdated,
-    RobotTaskEvent, alarm_refusal,
+    AlarmCategory, CANCELLED, FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot,
+    RobotStateUpdated, RobotTaskEvent, alarm_refusal,
 };
 use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
@@ -1443,9 +1443,19 @@ fn a_robot_without_a_charge_contactor_refuses_a_charge() {
 fn a_robot_that_cannot_keep_its_data_reports_a_warning_and_still_works() {
     let [transfer, _, _] = seeded_bodies();
     let mut linked = Linked::start_with("no-data", &model(400, "normal"), true);
-    linked.await_state("with the store's warning", |s| {
+    let warned = linked.await_state("with the store's warning", |s| {
         s.alarms.iter().any(|a| a.code == "ROBOT_DATA_STORE_FAILED")
     });
+    let store = warned
+        .alarms
+        .iter()
+        .find(|a| a.code == "ROBOT_DATA_STORE_FAILED")
+        .expect("the store's warning");
+    assert_eq!(
+        store.category,
+        Some(AlarmCategory::System),
+        "filed under the robot's own classification"
+    );
     let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
     assert_eq!(
         linked.done(pick).load,
