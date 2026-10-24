@@ -232,7 +232,9 @@ Amendment 2 「도착 경로」는 쓰기 직후 통지를 「최선 노력이�
 19. **모든 전달 경로가 같은 기록을 남긴다.** 쓰기 직후 통지 · 수동 `sync-fleet`(이제 오버라이드 포함) · 재시도 일꾼은 `sync_overrides` 하나를 거치고,
     `InitFleet`(시작 · 관제 인계)도 같은 방식으로 기록한다.
 20. **재시도 일꾼은 5 s 마다** 실행 중이고 밀린(`generation > delivered`) 솔루션에만 다시 보낸다. 실행 중이 아니면 관제가 없으므로 다음 시작의
-    `InitFleet` 이 싣는다(`solution_stop` 의 「관제가 답할 때까지 다시 묻기」와 같은 꼴).
+    `InitFleet` 이 싣는다(`solution_stop` 의 「관제가 답할 때까지 다시 묻기」와 같은 꼴). **(#350 주석 — 결정 27 이후 실행 중이 아닌 솔루션의
+    쓰기는 409 로 거절되므로, 다음 `InitFleet` 이 싣는 것은 실행 중에 썼지만 전달되지 못한 값뿐이다 · 정지 중 쓰기를 받을지는 Master 질문 =
+    `adr_sanity_2026-10-24.md` 067–100 ①)**
 21. **화면은 어긋남을 글자로 말한다.** `GET /solutions/{id}/overrides/delivery` → `{ pending, failure, attempted_at }` · 사유 셋 `unreachable` ·
     `refused` · `no_fleet`(날 오류 문자열은 로그로 · 화면은 사용자 언어). 「지금 꺼진 것」 배지가 「관제 미반영」을 덧붙이고 팝오버 머리에 사유 ·
     마지막 시도를 적으며, 밀린 동안만 다시 읽는다.

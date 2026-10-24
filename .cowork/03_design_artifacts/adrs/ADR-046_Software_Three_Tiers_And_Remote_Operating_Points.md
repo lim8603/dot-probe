@@ -356,7 +356,8 @@ flowchart TD
 
     ROB -. "❹ 시뮬 결과가 칸을 채운다" .-> GT["승격 게이트 5칸"]
     SOL --> GT
-    GT -->|"administrator 전용"| LIVE["lifecycle=live → Start<br/>Running(Live)"]
+    %% #350 정정 — 원문 「administrator 전용」 · §3-1 · P13 은 「이상」
+    GT -->|"administrator 이상"| LIVE["lifecycle=live → Start<br/>Running(Live)"]
     LIVE --> ROB
 
     style SOL fill:#6a1b9a,color:#fff

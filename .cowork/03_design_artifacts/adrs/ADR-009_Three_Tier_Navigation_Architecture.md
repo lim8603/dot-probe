@@ -124,7 +124,7 @@ TASK-032(MPPI)와 TASK-033(Node-Link)을 구현하려면 이 계층 간 협력 �
 | 출력 | `VelocityCommand` (linear, lateral, angular) |
 | 데이터 | TraversalGrid + PerceptionOutput (nearest_obstacle) |
 | 주기 | 50ms default (NavigationPort 주기, 설정 가능 10~200ms) |
-| 범위 | 로봇 전방 2~5m (DWA 시뮬레이션 범위) |
+| 범위 | 로봇 전방 2~5m (~~DWA~~ **MPPI**(#350 정정 — ADR-010 이 바꿈) 시뮬레이션 범위) |
 
 **책임:**
 - Tier 2 경로를 추종하면서 동적 장애물 실시간 회피
@@ -155,7 +155,8 @@ Tier 3 (Robot Local)
   │  VelocityCommand
   │  ← GoalReached | Stuck { duration_ms }
   ▼
-VelocityShaper → SafetyMonitor → Motor
+safety_limit.apply() → VelocityShaper → Motor
+    (#350 정정 — 원문 「VelocityShaper → SafetyMonitor → Motor」 · 안전 제한은 shaper 상류다 = ADR-005 §파이프라인 위치 · runtime.rs)
 ```
 
 ---
@@ -181,7 +182,7 @@ ADR-006의 `NavigationPort` trait은 Tier 2와 Tier 3 모두를 구현할 수 �
 | `GridAStarNav` | 2 | A* + Smoother → Vec<Waypoint> → 내부 PathPlanner로 VelocityCommand 생성 |
 | `MppiNav` | 3 | MPPI → VelocityCommand 직접 생성 |
 | `NodeLinkNav` | 2 | Node-Link 5-Node 윈도우 → 내부 PathPlanner로 VelocityCommand 생성 |
-| `CompositeNav` | 2+3 | Tier 2 (경로 생성) + Tier 3 (DWA 추종) 결합 |
+| `CompositeNav` | 2+3 | Tier 2 (경로 생성) + Tier 3 (~~DWA~~ **MPPI**(#350 정정 — ADR-010 이 바꿈) 추종) 결합 |
 
 **실제 운영에서는 `CompositeNav`가 기본값**이 될 가능성이 높다:
 
@@ -201,7 +202,7 @@ pub struct CompositeNav {
 
 ### 대안 1: 2계층 (Fleet + Robot 단일)
 
-Fleet이 루트를 주고, 로봇이 A*+DWA를 하나의 NavigationPort에서 모두 처리.
+Fleet이 루트를 주고, 로봇이 A*+~~DWA~~ **MPPI**(#350 정정 — ADR-010 이 바꿈)를 하나의 NavigationPort에서 모두 처리.
 
 **기각 사유:**
 - A*(100~500ms)와 MPPI(50ms)의 주기와 관심 범위가 다름
@@ -213,7 +214,7 @@ Fleet이 루트를 주고, 로봇이 A*+DWA를 하나의 NavigationPort에서 �
 SafetyMonitor를 Tier 4로 독립.
 
 **기각 사유:**
-- SafetyMonitor는 이미 ADR-005에서 VelocityShaper 하류에 위치 (속도 제한기)
+- SafetyMonitor는 이미 ADR-005에서 ~~VelocityShaper 하류에~~ **VelocityShaper 상류에(`safety_limit.apply() → VelocityShaper`)** 위치 (속도 제한기) (#350 정정 — ADR-005 를 거꾸로 인용했다 · 기각의 요지 「네비게이션이 아닌 안전 계층」은 위치와 무관하게 그대로)
 - 네비게이션 계층이 아닌 안전 계층 — 아키텍처적으로 직교하는 관심사
 - 3계층에 포함시키면 오히려 혼란
 

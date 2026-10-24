@@ -55,6 +55,8 @@ bundle 과 ControlProfile 은 같은 것의 두 표현이다 — bundle 은 빌�
 
 `fleet-bundle-warehouse-default` 의 Cargo.toml 은 Fleet 측 plugin 외에 **여러 robot-bundle-* 크레이트에 의존** 한다. Fleet server 가 운영해야 할 이기종 robot 모델 수만큼 robot-bundle-* 를 알고 있어야 한다. 새 robot 모델 추가 = 새 robot-bundle-* 크레이트 추가.
 
+> **#350 근거 정정** — 위 인용(「이기종 로봇이라면 robot-bundle 이 개별적으로 필요하잖아?」)은 *모델마다 로봇 번들이 따로 있어야 한다*는 말이고, *관제 번들이 로봇 번들에 컴파일 의존한다*는 말은 없다. 이 절은 Master 질문보다 넓게 옮겼다. 컴파일 의존은 ADR-006 핵심 원칙 3(「새 로봇 모델 = 새 toml, 서버 재빌드 불필요」)과 긴장한다 — 모델 하나를 더할 때마다 관제를 다시 빌드한다. 결정은 이 정정으로 바뀌지 않는다(바꿀지는 결정 사항 · `bundles/` 는 아직 README 뿐이다).
+
 ### 3. 디렉토리 구조 — 옵션 4 (bundles/ 일급 시민)
 
 ```

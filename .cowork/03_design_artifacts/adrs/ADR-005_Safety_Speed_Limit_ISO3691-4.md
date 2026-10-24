@@ -122,8 +122,8 @@ planner(+arrival decel) → safety_limit.apply() → VelocityShaper → Motor �
 |-------|--------|------------------|---------------------|-------------------|
 | `Caution` | 0.8 | 1.2 | 0.8 | 경미한 이상 — 배터리 20% 이하, 미세 로컬라이제이션 열화 |
 | `Warning` | 0.5 | 0.7 | 0.4 | 뚜렷한 저하 — 배터리 15% 이하, 센서 stale |
-| `Danger` | 0.2 | 0.3 | 0.2 | 준임계 — 배터리 8% 이하, 안전 스캐너 경고 필드 |
-| `Emergency` | 0.0 | 0.0 | 0.0 | 즉시 정지, **복구 가능** — E-Stop, 배터리 3% 이하, 스캐너 보호 필드 침범 |
+| `Danger` | 0.2 | 0.3 | 0.2 | 준임계 — 배터리 8% 이하, 안전 스캐너 경고 필드 · **운전 = 일시정지(작업 유지 · 조건이 풀리면 이어서)**(#350 주석 — ADR-079 D4 · Am.2 · 이 칸의 속도 상한은 `SafetySpeedLimit` 표 값으로 남는다) |
+| `Emergency` | 0.0 | 0.0 | 0.0 | 즉시 정지, ~~**복구 가능**~~ **래치 — 사람이 해제**(#350 정정 — ADR-079 D4) — E-Stop, 배터리 3% 이하, 스캐너 보호 필드 침범 |
 | `Critical` | 0.0 | 0.0 | 0.0 | 즉시 정지, **복구 불가 / 서비스 필요** — 엔코더 고장, 펌웨어 이상, 영구 HW 결함 |
 
 `factor=1.0, cap=∞`는 별도 enum 변형이 아니라 `Option<AlarmGrade>::None` → `SafetySpeedLimit::NONE`으로 표현한다.
@@ -132,7 +132,7 @@ planner(+arrival decel) → safety_limit.apply() → VelocityShaper → Motor �
 
 `AlarmGrade`는 `PartialOrd`/`Ord`를 derive하며, 선언 순서대로 `Caution < Warning < Danger < Emergency < Critical`이다. 속도 제한 관점에서 Emergency와 Critical이 동일(factor=0.0)이지만, **수명 주기와 알람 집계에서는 Critical이 우선**한다.
 
-- **Emergency**: 트리거 조건이 해소되면 자동 복구 가능한 하드 스톱
+- **Emergency**: ~~트리거 조건이 해소되면 자동 복구 가능한 하드 스톱~~ **하드 스톱 · 래치 — 조건이 풀린 뒤 사람이 해제한다**(#350 정정 — ADR-079 D4 · Am.2)
 - **Critical**: 서비스/수리 전까지 동작 금지. `AlarmManager::highest_grade()`에서 동시 활성 시 Emergency가 Critical을 가리지 않도록 Critical이 더 높게 정렬됨
 
 운영 코드는 `grade >= AlarmGrade::Emergency` 같은 순서 의존 비교 대신 `grade.is_full_stop()` / `grade.is_operational()` 헬퍼를 우선 사용한다 (변형 재정렬 시 회귀 방지).
@@ -196,8 +196,10 @@ Motor → FK → Localization
 | DCL 미제공 | `DerateTable` (SoC × CellTemp → factor) fallback |
 | SoC < 10% | factor 0.5 |
 | SoC 10~20% | factor 0.8 |
-| CellTemp 55~60°C or -10~0°C | factor 0.2 + Warning AlarmGrade 별도 |
-| CellTemp > 60°C or < -10°C | factor 0.0 + Emergency |
+| CellTemp 55~60°C or -10~0°C | factor 0.2 ~~+ Warning AlarmGrade 별도~~ |
+| CellTemp > 60°C or < -10°C | factor 0.0 ~~+ Emergency~~ |
+
+**(#350 정정 — 온도 알람 등급은 이 표가 세우지 않는다: `DerateTable::is_temperature_*` 는 `power_envelope.rs` 시험 밖에서 쓰지 않고, 알람은 아래 Am.#3 `classify_thermal`(Warning 50 °C · **Danger 55 °C** · Emergency 60 °C · -10 °C)이 세운다 · 이 표의 factor 는 그대로)**
 
 상세는 TASK-103.md Phase C (PowerEnvelope) 및 Q7 (본질 결정) 참조.
 
@@ -275,7 +277,7 @@ SteeringServo → Motor → FK → Localization
 
 | 항목 | 값 | 근거 |
 |------|-----|------|
-| **소스** | `battery.max_cell_temp_c: f32` 스칼라. `BatteryStatus::from(&BmsTelemetry)` 가 상한 집계 (`max(cell_temperatures_c.max(), pack_temperature_c).unwrap_or(25.0)`) 를 upstream 에서 완료 | SafetyMonitor 는 스칼라 하나만 읽으면 Q1 의 "cell max + pack 상한" 의도 충족. BatteryStatus 스키마 변경 없음 |
+| **소스** | `battery.max_cell_temp_c: f32` 스칼라. `BatteryStatus::from(&BmsTelemetry)` 가 상한 집계 (`max(cell_temperatures_c.max(), pack_temperature_c).unwrap_or(25.0)`) 를 upstream 에서 완료 **(#350 주석 — 현재 코드 `snapshot.rs` `From<&BmsTelemetry>` 는 셀 값이 있으면 셀 최댓값만 쓰고 팩 값은 셀 값이 없을 때만 쓴다 — `max(cell, pack)` 이 아니다 · 어느 쪽에 맞출지는 25.0 채움(점검 001–033 ③ ④ · Pulse 수정)과 함께 정한다)** | SafetyMonitor 는 스칼라 하나만 읽으면 Q1 의 "cell max + pack 상한" 의도 충족. BatteryStatus 스키마 변경 없음 |
 | **기본 임계값** | Warning 50°C / Danger 55°C / Emergency 60°C (High) · Emergency -10°C (Low) | 일반 Li-ion / NMC 기준 |
 | **사용자 설정 가능성** | `SafetyMonitor::set_thermal_thresholds(warning, danger, emergency, low_emergency)` API 로 런타임 변경 가능. 향후 probe-admin UI 에서 배터리 프로파일별 노출 | **배터리 모델에 따라 안전 임계값이 달라진다** (LiFePO4 vs NMC vs LTO) — 하드코딩은 safety weakest link 를 프로젝트 자체로 이동시키는 셈 |
 | **단계 수** | 3 (Warning / Danger / Emergency). Caution 제외 | Caution 은 MotionEnvelope `DerateTable` factor 0.8 과 의미 중복. AlarmGrade 축은 safety rating 축으로 유지 |
@@ -300,7 +302,7 @@ SteeringServo → Motor → FK → Localization
 - **Emergency short-circuit 경로**: `RobotRuntime::tick_with_envelope` 의 Emergency/Critical early-return 은 불변. thermal 이 Emergency 에 도달하면 기존 경로를 그대로 타게 된다.
 - **MotionEnvelope DerateTable**: Amendment #2 의 덴케이팅 테이블 (SoC × Temp → factor) 는 그대로 유지. 목적이 다른 축이므로 `classify_thermal` 신설에도 제거/변경하지 않음. 두 경로가 동일 온도에서 동시 반응하는 것은 의도된 설계 (safety = velocity cap, envelope = accel cap).
 - **ThermalDemand**: fleet routing 축은 Amendment #3 의 영향 없이 `HealthDemand::from_signals` 가 계속 판정. Amendment #3 의 임계값과 ThermalDemand 의 임계값 (Monitor 45 / Isolate 55 / Evacuate ThermalRunaway flag) 은 **의도적으로 다를 수 있다** (UI 설정 노출 시 두 축을 독립 파라미터로 취급).
-- **BatteryStatus 스키마**: `max_cell_temp_c: f32` 스칼라 그대로 유지. `From<&BmsTelemetry>` 의 `unwrap_or(25.0)` fallback 도 유지 — 초기 부트 / unit-test fixture 의 permissive default 역할.
+- **BatteryStatus 스키마**: `max_cell_temp_c: f32` 스칼라 그대로 유지. ~~`From<&BmsTelemetry>` 의 `unwrap_or(25.0)` fallback 도 유지 — 초기 부트 / unit-test fixture 의 permissive default 역할.~~ **#350 정정(ADR 상식 점검 001–033 ③ ④ · Pulse `c2e323b5`)**: 변환은 `BatteryStatus::from_frame(frame, capabilities)` — 온도 = 셀과 팩 가운데 높은 값 · BMS 가 선언한 출처가 비거나 어느 값이든 NaN 이면 NaN → `BATTERY_TEMP_INVALID`(값 없음을 정상 25 °C 로 바꾸지 않는다) · 온도를 선언하지 않은 BMS 만 25 °C(지켜볼 온도가 없다).
 
 ### Driver contract (Amendment #3 가 의존하는 경계)
 
@@ -320,7 +322,7 @@ Amendment #3 의 `classify_thermal` 은 **BMS driver 의 transient-loss 흡수 �
 1. 단발 serial 손실은 driver 내부 retry + last-known-good buffer 로 조용히 흡수한다. SafetyMonitor 가 알 필요 없다.
 2. Driver 가 자체적으로 staleness window (예: 1~3 초) 를 판단하여 회복 불가로 판정되면 `CommunicationLost` flag 를 set 한다. 이 flag 는 SafetyMonitor 의 `bms_protection_to_grade` 경로로 자연스럽게 Danger grade 로 연결된다.
 3. Driver 가 `max_cell_temp_c` 를 NaN 으로 surface 하는 것은 **"방금 측정한 값이 물리적으로 invalid"** 의미이지 "데이터 부재" 의미가 아니다. "데이터 부재" 는 (1) + (2) 로 처리한다.
-4. BMS capability 에 temperature 보고가 포함되어 있으면 driver 는 반드시 cell_temperatures_c 또는 pack_temperature_c 중 하나는 non-empty 로 publish 해야 한다. 둘 다 비운 상태의 publish 는 contract 위반이며 디버그 로그로 경고한다 (향후 capability verifier TASK 에서 강제화 검토).
+4. BMS capability 에 temperature 보고가 포함되어 있으면 driver 는 반드시 cell_temperatures_c 또는 pack_temperature_c 중 하나는 non-empty 로 publish 해야 한다. 둘 다 비운 상태의 publish 는 contract 위반이며 ~~디버그 로그로 경고한다 (향후 capability verifier TASK 에서 강제화 검토)~~ **센서 고장(`BATTERY_TEMP_INVALID`)으로 올린다(#350 · `from_frame`)**. 남은 것 = 같은 고장의 플래그 표면 `BMS_SENSOR_FAULT`(Warning)와 등급을 하나로 맞출지 = Master 질문(#350 ②).
 
 이 driver contract 는 BMS port 계약의 확장으로 간주하며, BmsPort / BmsTelemetry 의 rustdoc 에 반영된다 (TASK-125 Phase B 에서는 safety.rs 에 한정, 문서 확장은 별도 TASK 또는 Phase E 범위).
 

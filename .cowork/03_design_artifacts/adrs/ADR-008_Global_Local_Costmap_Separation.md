@@ -72,7 +72,8 @@ Fleet Server → "Node-A → Node-B → Node-C" (루트 배정)
 Robot:
   1. Node-A → Node-B 세그먼트 수신
   2. A* on Local Costmap → 세그먼트 내 상세 경로
-  3. DWA → 실시간 장애물 회피
+  3. MPPI → 실시간 장애물 회피
+     (#350 정정 — 원문 「DWA」 · ADR-010 이 MPPI 로 바꿈)
 ```
 
 Node-Link 그래프가 없는 자유 주행 모드에서도:

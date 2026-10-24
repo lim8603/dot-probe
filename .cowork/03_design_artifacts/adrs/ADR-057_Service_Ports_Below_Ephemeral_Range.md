@@ -57,7 +57,7 @@ ipv4/ip_local_port_range` 기본 32768–60999). 세 OS 를 모두 벗어나려�
   | order-sim | peer ("safe to stop?") | 51091 | **21091** |
   | Solution | agent-reporting 인바운드 | 47420 | **27420** |
   | Solution | fleet-signal | 47421 | **27421** |
-  | agent | discovery (UDP mDNS) | 47411 | **27411** |
+  | agent | discovery (UDP ~~mDNS~~ 질의 · #350 정정 — mDNS 광고는 이 포트가 아니라 별도 경로 · `servers/agent/src/bin/serve.rs` `PROBE_AGENT_DISCOVERY_PORT`) | 47411 | **27411** |
   | agent | control (gRPC) | 47412 | **27412** |
   | Solution | HTTP (axum) | 8080 | 8080 (범위 밖, 유지) |
 

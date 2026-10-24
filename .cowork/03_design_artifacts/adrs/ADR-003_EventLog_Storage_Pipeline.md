@@ -169,7 +169,7 @@ volumes:
 ```
 
 - ~~TimescaleDB: 기존 CON-002 PostgreSQL 이미지를 `timescale/timescaledb`로 교체. SQL/드라이버 동일.~~ **→ Amendment 1 로 대체**: 관제 전용 `timescaledb` 서비스를 **따로** 둔다(위 스니펫이 이미 「관제 서버 인프라」다). 솔루션 RDB 는 `postgres:16` 그대로.
-- Redis: Alpine 이미지 (~30MB). 서비스 1개 추가.
+- Redis: Alpine 이미지 (~30MB). 서비스 1개 추가. **(#350 정정 — 위 스니펫의 `--maxmemory-policy allkeys-lru` 는 낡았다: 실제 compose 는 `noeviction` + `REDIS_MAXMEMORY`(`deploy/docker-compose.yml` · #119) — 되감기 스트림 하나를 든 Redis 에서 LRU 는 키째 축출해 창 전체를 조용히 지우므로, 쓰기가 요란하게 실패하는 쪽을 골랐다)**
 
 ### Rust 크레이트 의존성
 

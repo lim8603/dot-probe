@@ -19,7 +19,7 @@ lim8603 (Master)
 
 ## Context (맥락)
 
-각 localization 알고리즘(반사판 삼각측량·SLAM 등)은 **자기 프레임**에서 pose를 낸다 — 센서 장착 위치와 알고리즘 내부 원점(반사판 맵 원점·SLAM 맵 원점)에 종속된 좌표계다. 반면 시스템의 권위 프레임은 **CAD 기준 프레임**(ADR-024의 `Map` — 운영자가 레이아웃·존·노드를 그리는 좌표계)이다.
+각 localization 알고리즘(반사판 삼각측량·SLAM 등)은 **자기 프레임**에서 pose를 낸다 — ~~센서 장착 위치와~~ 알고리즘 내부 원점(반사판 맵 원점·SLAM 맵 원점)에 종속된 좌표계다. **(#350 정정 — ADR-031 D2: 센서는 프레임을 정하지 않는다 · 같은 측위 맵을 쓰는 다른 센서는 같은 프레임 위에 있고 차이는 잔차 RMS 로 드러난다)** 반면 시스템의 권위 프레임은 **CAD 기준 프레임**(ADR-024의 `Map` — 운영자가 레이아웃·존·노드를 그리는 좌표계)이다.
 
 localization pose를 항법·교통 관제·화면 표시에 쓰려면 그 pose를 CAD 프레임으로 올려야 한다. 두 프레임 사이에는 **(준)정적 강체 변환**이 존재한다. 지금까지 이 변환은 암묵(원점 일치 가정)으로 남아 있었고, [fusion.rs](../../plugins/strategies/localizations/probe-localization-reflector/src/fusion.rs)의 future-extension 주석이 *"Dynamic TF between SLAM and reflector frames"* · *"Drift correction with absolute anchors"* 를 MS-012+ 미래 확장으로만 표기해 두었다.
 

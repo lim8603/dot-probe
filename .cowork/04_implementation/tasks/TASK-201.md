@@ -27,6 +27,7 @@
 - 운반물 기록 보관(지금 `payload_deadlines.rs` 자리) · 로봇 적재 사실(로스터).
 - 접수: 선언에 없는 종류 = `UnknownPayloadType`(`ports/probe-host-interface` · `proto/order.proto` `RejectionReason` 새 값) · 맞는 로봇 없음 = `NoCapableRobot`.
 - 할당: `gather_task_views` 의 `mission_pio` 자리에 운반 주문 미션의 `load_handling` ∧ 받는 종류 ∧ 무게(B103 흡수). 시험 = `servers/fleet/src/fleet_core.rs` `core_with_ports` · `steps_order` · `loader`.
+- **착수 때 먼저 판정(#350 ADR 상식 점검 067–100 ⑧)**: 관제 안의 운반물 키가 이름(ADR-086 D2)이면, 진행 중 주문이 있을 때 Solution 에서 이름을 바꾼 뒤의 `SyncFleet` 이 그 주문의 종류 판정을 어떻게 하는지 정해져 있지 않다. 이름은 주문 입구에서 한 번만 풀고 관제 안은 불변 id 로 둘지(이름 = 표시 · 식별 = id), 이름 변경을 진행 중 주문이 있으면 막을지를 S3 설계에 넣는다.
 
 ### S4. 작업양식 (P8)
 - `job_templates.payload_id`(선택 · 마이그레이션) · 작업양식 주문이 그 이름을 `payload_type` 으로(관제 `JobTemplateConfig` 전달 포함).

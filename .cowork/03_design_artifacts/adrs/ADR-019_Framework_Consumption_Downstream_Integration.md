@@ -64,7 +64,7 @@ Probe 는 단일 제품이 아니라 **여러 AMR 프로젝트가 공유하는 �
 ### 1. 소비 모델 (Profile A 기준) — 다운스트림 레포가 `.probe` 를 vendor
 
 ```
-{vendor}-amr/                         (다운스트림 레포; 예: hyundai-amr)
+{vendor}-amr/                         (다운스트림 레포; 예: acme-amr)
 ├── .cowork/                          (submodule — 방법론)
 ├── .probe/                           (submodule — Probe 프레임워크, 무수정)
 ├── Cargo.toml                        [workspace] members = 자사 crates, exclude = [".probe"]
@@ -80,7 +80,7 @@ Probe 는 단일 제품이 아니라 **여러 AMR 프로젝트가 공유하는 �
 첫 세그먼트는 **소유권/출처 네임스페이스**다.
 - `probe-*` = 프레임워크 크레이트. **다운스트림은 절대 rename 하지 않는다** (`.probe` 무수정).
 - `{vendor}-*` = 다운스트림 자사 크레이트.
-- 둘은 한 의존 그래프에 **공존**하며, prefix 가 크레이트명 충돌을 방지한다 (`probe-device-r2000` vs `hyundai-device-r2000`).
+- 둘은 한 의존 그래프에 **공존**하며, prefix 가 크레이트명 충돌을 방지한다 (`probe-device-r2000` vs `acme-device-r2000`).
 - prefix 는 **소유권을 따른다**: 다운스트림 plugin 을 업스트림 기여 시 `probe-*` 로 re-prefix.
 - "probe" 는 빌드/의존 그래프 내부 이름이지 제품 브랜딩이 아니다.
 

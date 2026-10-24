@@ -114,7 +114,7 @@ TASK-083 의 staleness/deadman → NEUTRAL fail-safe 는 ①/③ 무관하게 �
 
 - **ISO 3691-4** (Driverless industrial trucks): 수동 조작 = **hold-to-run**(지속 작동 동안만 동작, 떼면 정지) + 감속.
 - **IEC 60204-1 / ISO 12100**: hold-to-run 제어장치 / enabling device 일반 정의.
-- **ISO 10218-1**: 수동 모드 3-position enabling device.
+- ~~**ISO 10218-1**: 수동 모드 3-position enabling device.~~ **(#350 정정 — 근거에서 뺀다: ISO 10218-1 은 산업용 로봇(매니퓰레이터) 표준이고, 3단 허가 장치는 놓아도 · 꽉 쥐어도 정지해야 하는데 이 결정의 허가 입력 = 게임패드 범퍼 누름 유지는 2단이다 — 3단 허가 장치 요구를 채우지 않는다)**
 - **2-모드 상호배타 + 인터록**: ISO 12100 본질안전설계·위험저감 + ISO 3691-4 수동모드 요구의 적용(한 번에 하나의 위험동작만, 적재물 안전 확인 전 이동 금지).
 
 ### 결정

@@ -153,6 +153,8 @@ Fleet Orchestrator가 경로에 시설이 있으면 Task DAG에 자동 삽입.
 | **전용 OS 스레드** (고정 3개) | `std::thread` + 고정 주기 | SafetyThread(10ms), ControlThread(20ms), JoystickThread(10ms) |
 | **tokio 태스크 풀** (확장 가능) | tokio runtime | 알고리즘, 디바이스 통신, SensorUpdate, Recording, AsyncBridge, Supervisor |
 
+**(#350 정정 — 「고정 3개」는 낡았다: 실시간 스레드 등급은 위 Amendment 1 의 버스(`ThreadClass::Bus`)를 더해 `Bus` · `Safety` · `DeviceIo` · `Control` 넷이다(`core/probe-runtime/src/realtime.rs` · ADR-078) · 아래 그림의 「3개 고정」도 같다)**
+
 ```
 RobotProcess
   ├── RT Threads (전용, 3개 고정)
@@ -279,7 +281,7 @@ plc_ip = "192.168.1.50"
 [[fleet.facilities]]
 id = "elevator_b2"
 type = "elevator"
-driver = "hyundai-elevator"
+driver = "vendor-elevator"
 ```
 
 ---
@@ -318,7 +320,7 @@ driver = "hyundai-elevator"
 ## 핵심 원칙 요약
 
 1. **core에는 trait만** — 새 디바이스/프로토콜/알고리즘 = 새 크레이트, core 무변경
-2. **RT 전용 스레드는 3개 고정** — 나머지는 전부 tokio 태스크 풀
+2. **RT 전용 스레드는 ~~3개 고정~~ 고정된 등급만**(#350 정정 — 등급 = `Bus` · `Safety` · `DeviceIo` · `Control` · Amendment 1 · ADR-078) — 나머지는 전부 tokio 태스크 풀
 3. **단일 바이너리 + 설정 파일** — 새 로봇 모델 = 새 toml, 서버 재빌드 불필요 (feature flag로 선택적 포함)
 4. **Direct Control Attachment = 서브 ControlRuntime** — 이동체와 동일 구조 축소판
 5. **알고리즘 외부 제공 가능** — Rust 크레이트, Dynamic library, WASM, gRPC 4단계

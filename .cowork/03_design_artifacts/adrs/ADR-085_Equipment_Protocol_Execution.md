@@ -233,7 +233,7 @@
   |---|---|---|---|---|
   | 진입 전(진입 노드) | 거리 감지(30 · 50 cm) · 3D 카메라 · 포크 팁 스캐너 | 짐 없음 → `PayloadAbsent` | 자리 있음 → `PlaceOccupied` | 들어가지 않는다 · 진입 노드에 남음 · 주문 실패 보고 · 사건 기록만(서 있는 알람 없음 — 로봇은 멀쩡하고 짐은 움직이지 않았다) |
   | 넣은 뒤 · 들기 전(접점) | 포크 뿌리 스위치 · 삽입 깊이 | 포크에 안 걸림 → `PayloadAbsent` | — | 리프트를 올리지 않고 반대 링크로 물러남(ADR-094 D6) · 처리는 위와 같음 |
-  | 들고 난 뒤 | 포크 위 짐 센서 | 포크가 빔 → `LoadMismatch` | 내렸는데 그대로 → `LoadMismatch` | 그 자리 멈춤 · 알람 `TRANSFER_LOAD_MISMATCH`(기본 **Critical** · 모델 `[alarms]` 로 덮어씀) · 짐 위치 모름 = 보류(D9) — 도크 안에서 포크를 든 채 짐이 걸쳤을 수 있어 사람이 확인한다(ADR-094 D5 높이 미도달과 같은 처리) |
+  | 들고 난 뒤 | 포크 위 짐 센서 | 포크가 빔 → `LoadMismatch` | 내렸는데 그대로 → `LoadMismatch` | 그 자리 멈춤 · 알람 `TRANSFER_LOAD_MISMATCH`(기본 **Critical** · ~~모델 `[alarms]` 로 덮어씀~~ **정지 등급은 모델 `[alarms]` 가 올리기만 할 수 있다**(#350 정정 — ADR-079 Am.1 · 낮추면 `ConfigError::StopLowered`)) · 짐 위치 모름 = 보류(D9) — 도크 안에서 포크를 든 채 짐이 걸쳤을 수 있어 사람이 확인한다(ADR-094 D5 높이 미도달과 같은 처리) |
   | 감지 층 없음 | — | 상위를 믿음 | 상위를 믿음 | 장치 동작이 끝나면 끝 · 원장 근거 = 상위 신뢰 |
 
   실패 원인 셋(`PayloadAbsent` · `PlaceOccupied` · `LoadMismatch`)은 계약(메인)에 새 값으로 둔다 — `LiftHeight` 와 같은 길(conduit · 관제 ·

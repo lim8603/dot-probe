@@ -28,7 +28,7 @@ TASK-030 착수 전, 글로벌 경로 계획 알고리즘을 결정해야 한다
 
 ### 1단계: Cost-Aware A* (TASK-030)
 
-홀로노믹 로봇(Differential, Mecanum)용 글로벌 플래너로 **Cost-Aware A*** 를 구현한다.
+~~홀로노믹 로봇(Differential, Mecanum)~~ **제자리 회전이 되는 로봇(Differential, Mecanum — 차동 구동은 옆으로 못 가는 비홀로노믹이고 2D A\* 가 통하는 까닭은 제자리 회전이다)**(#350 정정 — 분류 낱말만 고침 · 플래너 배정은 그대로)용 글로벌 플래너로 **Cost-Aware A*** 를 구현한다.
 
 - ROS2 Nav2 SmacPlanner2D 스타일 (NavFn 스타일이 아님)
 - TraversalGrid의 inflation 가중치(1~252)를 경로 비용에 완전 반영
@@ -37,7 +37,7 @@ TASK-030 착수 전, 글로벌 경로 계획 알고리즘을 결정해야 한다
 
 ### 2단계: Hybrid A* (TASK-040 범위 수정)
 
-비홀로노믹 로봇(SingleSteer, DoubleSteer)용 글로벌 플래너로 **Hybrid A*** 를 구현한다.
+비홀로노믹 로봇(SingleSteer, DoubleSteer)용 글로벌 플래너로 **Hybrid A*** 를 구현한다. **(#350 주석 — ADR-010 은 DoubleSteer 에 크랩 주행 축을 두고 비용 함수를 Mecanum 과 같은 쪽(`TwirlingCost`)으로 묶었다 · DoubleSteer 의 플래너 배정이 맞는지는 이 정정이 정하지 않는다)**
 
 - SE2 상태 공간(x, y, theta), Dubins(전진) + Reeds-Shepp(전후진) 모션 모델
 - 1단계의 2D A*를 휴리스틱으로 활용 (SMAC 접근 방식)

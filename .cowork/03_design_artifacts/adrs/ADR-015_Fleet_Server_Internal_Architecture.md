@@ -139,8 +139,8 @@ Robot Session Actor 의 생명주기를 관리하는 별도 서비스.
 
 - 로봇 등록/연결 시도/재연결/제거 관리
 - 연결 성공 → RobotSessionActor spawn
-- 연결 실패 3 회 → Circuit Breaker 발동 (domain_model 의 CircuitBreakerService)
-- 안정적으로 연결된 로봇만 Fleet Tick 순회 대상에 포함
+- ~~연결 실패 3 회~~ **연속 태스크 실패 3 회**(#350 정정 — `supervisor.rs` `DEFAULT_CIRCUIT_BREAKER_THRESHOLD`) → Circuit Breaker 발동 (domain_model 의 CircuitBreakerService)
+- ~~안정적으로 연결된 로봇만 Fleet Tick 순회 대상에 포함~~ **차단된(`tripped`) 로봇은 배차에서 빠지고 쥔 일은 실패로 끝난다**(#350 정정 — `fleet_core.rs` 배차 후보 `!input.tripped` · `fail_tripped_robots_work`)
 
 ### 5. Threading Model
 
