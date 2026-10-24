@@ -1021,14 +1021,19 @@ fn publish_state(
 ///
 /// A path dropped at a leg the robot could not drive reports its work fault to
 /// `safety` first, wait-free: its alarm stands until a person resets, and it does
-/// not hang on the event reaching anyone.
+/// not hang on the event reaching anyone. A miss its sender retries reports none.
 fn publish(
     safety: &crate::safety_thread::SafetyInputs,
     evt_tx: &mut rtrb::Producer<RuntimeEvent>,
     dropped: &mut u64,
     event: RuntimeEvent,
 ) {
-    if let RuntimeEvent::NavigationFailed { fault, .. } = &event {
+    if let RuntimeEvent::NavigationFailed {
+        fault,
+        retried: false,
+        ..
+    } = &event
+    {
         safety.report_work_fault(crate::safety_thread::WorkFault::of_leg(fault.fault));
     }
     if evt_tx.push(event).is_err() {
@@ -1309,6 +1314,33 @@ mod tests {
     fn drain(handle: &mut ControlThreadHandle) -> Vec<RuntimeEvent> {
         let events = &mut link(handle).events;
         std::iter::from_fn(|| events.try_recv()).collect()
+    }
+
+    /// A path dropped at a stop it missed raises the missed leg's work fault, unless
+    /// its sender retries the miss.
+    #[test]
+    fn a_missed_stop_its_sender_retries_raises_no_work_fault() {
+        use probe_robot::alarm::codes;
+        let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let (mut events, _reader) = rtrb::RingBuffer::new(4);
+        let mut dropped = 0;
+        let missed = |retried| RuntimeEvent::NavigationFailed {
+            task_id: uuid::Uuid::nil(),
+            fault: probe_robot::PathFault {
+                leg: 0,
+                fault: probe_robot::LegFault::Missed,
+            },
+            retried,
+        };
+        let raised = || {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_work_faults(&mut raw);
+            raw.contains(codes::PRECISE_LEG_MISSED)
+        };
+        publish(&inputs, &mut events, &mut dropped, missed(true));
+        assert!(!raised(), "retried by its sender");
+        publish(&inputs, &mut events, &mut dropped, missed(false));
+        assert!(raised());
     }
 
     /// A reset under a Critical fault and a software emergency stop clears the stop's
