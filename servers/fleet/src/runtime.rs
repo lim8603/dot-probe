@@ -977,12 +977,7 @@ impl FleetRuntime {
         let safety_log = Arc::new(Mutex::new(Vec::new()));
         let (estop_tx, _) = broadcast::channel(SAFETY_BUFFER);
         let estop_latch = Arc::new(EstopLatch::default());
-        let fast_path = tokio::spawn(fast_path_loop(
-            safety_rx,
-            Arc::clone(&safety_log),
-            estop_tx.clone(),
-            Arc::clone(&estop_latch),
-        ));
+        let fast_path = tokio::spawn(fast_path_loop(safety_rx, Arc::clone(&safety_log)));
 
         Self {
             core: FleetCore::new(scheduler, planner, traffic),
@@ -3053,34 +3048,27 @@ impl FleetRuntime {
     }
 }
 
-/// The Fast Path loop (ADR-015 §1): the instant a safety event arrives it
-/// records the event and broadcasts an `EmergencyStop` to every Actor —
-/// bypassing the 5 Hz tick (fail-safe). Each Actor hands it to its adapter's
-/// `interrupt`.
+/// The Fast Path loop (ADR-015 §1): records each safety event a robot raises in
+/// the runtime's safety log, not the `EventLog`, the instant it arrives.
 ///
-/// ⚠ Whether a robot actually stops is up to the robot taking the interrupt. One
-/// that refuses it or does not answer is logged as not delivered and keeps doing
-/// whatever it was doing.
-///
-/// The whole fleet is stopped, not only the affected zone (ADR-015 §11
-/// describes the finer isolation policy), and the event is kept in the
-/// runtime's safety log, not the `EventLog`.
+/// A robot's emergency stop stops that robot and no other: the robot has already
+/// stopped itself and holds the stop until a person clears it, its fault keeps it
+/// out of dispatch, and the robots around it go on under traffic control. One
+/// robot never stops the line. The fleet stops every robot only for what is the
+/// whole fleet's, a solution's immediate stop. See ADR-015 Amendment.
 async fn fast_path_loop(
     mut safety_rx: mpsc::Receiver<SafetyEvent>,
     log: Arc<Mutex<Vec<SafetyEvent>>>,
-    estop_tx: broadcast::Sender<Interrupt>,
-    latch: Arc<EstopLatch>,
 ) {
     while let Some(event) = safety_rx.recv().await {
-        tracing::warn!(robot_id = %event.robot_id, kind = ?event.kind, "fast-path safety event → fleet emergency stop");
-        latch.engage(LatchCause::RobotEmergencyStop {
-            robot_id: event.robot_id,
-        });
+        tracing::warn!(
+            robot_id = %event.robot_id,
+            kind = ?event.kind,
+            "robot safety event: that robot stops; the rest of the fleet carries on"
+        );
         log.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(event);
-        // Err only means no Actors are subscribed yet — fine.
-        let _ = estop_tx.send(Interrupt::EmergencyStop);
     }
 }
 
@@ -5101,8 +5089,10 @@ mod tests {
         runtime.shutdown().await;
     }
 
+    /// One robot's emergency stop stops that robot only: the others keep
+    /// running and the fleet is not latched.
     #[tokio::test]
-    async fn one_robot_estop_halts_the_whole_fleet() {
+    async fn one_robots_estop_stops_only_that_robot() {
         // Robot A starts in emergency stop; robot B is healthy.
         let id_a = Uuid::new_v4();
         let id_b = Uuid::new_v4();
@@ -5114,23 +5104,27 @@ mod tests {
         runtime.register_robot(RobotSession::new(Box::new(a)));
         runtime.register_robot(RobotSession::new(Box::new(b)));
 
-        // A reports estop → Fast Path broadcasts EmergencyStop → B is stopped too.
         let poll = Duration::from_millis(DEFAULT_POLL_DT_MS + 10);
         for _ in 0..10 {
             tokio::time::sleep(poll).await;
             runtime.tick().await;
         }
 
-        let b_fault = runtime
-            .robot_snapshots()
-            .into_iter()
-            .find(|s| s.robot_id == id_b)
-            .map(|s| s.fault);
-        assert_eq!(
-            b_fault,
-            Some(RobotFaultState::EmergencyStop),
-            "the Fast Path should have emergency-stopped the whole fleet"
+        assert!(
+            runtime.safety_events().iter().any(|e| e.robot_id == id_a),
+            "A's stop is recorded"
         );
+        assert_eq!(
+            fault_of(&runtime, id_a),
+            Some(RobotFaultState::EmergencyStop)
+        );
+        assert_ne!(
+            fault_of(&runtime, id_b),
+            Some(RobotFaultState::EmergencyStop),
+            "one robot's stop must not stop another"
+        );
+        assert!(!runtime.estop_latch().state().engaged);
+        assert!(!runtime.run_state().estop_latched);
 
         runtime.shutdown().await;
     }
@@ -5143,26 +5137,22 @@ mod tests {
             .map(|s| s.fault)
     }
 
-    /// A robot's emergency stop latches the fleet, and a robot that joins after
-    /// the broadcast, which it never heard, is stopped too.
+    /// The fleet's latch, engaged by an immediate stop, stops a robot that joins
+    /// after the broadcast, which it never heard.
     #[tokio::test]
-    async fn a_robot_estop_latches_the_fleet_and_stops_a_robot_that_joins_later() {
+    async fn the_fleet_latch_stops_a_robot_that_joins_later() {
         let first = Uuid::new_v4();
-        let mut a = StubAdapter::new(StubAdapterConfig::new(first, nav_caps(), 1));
-        a.interrupt(&Interrupt::EmergencyStop).expect("interrupt");
+        let a = StubAdapter::new(StubAdapterConfig::new(first, nav_caps(), 1));
         let mut runtime = runtime();
         runtime.register_robot(RobotSession::new(Box::new(a)));
+        runtime.begin_service("sol-1").expect("sol-1 starts");
+        runtime.stop_for_solution("sol-1", true).await;
         let poll = Duration::from_millis(DEFAULT_POLL_DT_MS + 10);
         for _ in 0..5 {
             tokio::time::sleep(poll).await;
             runtime.tick().await;
         }
-        let latch = runtime.estop_latch().state();
-        assert!(latch.engaged);
-        assert_eq!(
-            latch.cause,
-            Some(LatchCause::RobotEmergencyStop { robot_id: first })
-        );
+        assert!(runtime.estop_latch().state().engaged);
         assert!(runtime.run_state().estop_latched);
 
         let late = Uuid::new_v4();

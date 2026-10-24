@@ -192,7 +192,8 @@ fn held_and_through(rt: &FleetRuntime, a: Uuid, b: Uuid) -> (Uuid, Uuid) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_stops_with_the_fleet() {
+async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_runs_on_past_another_robots_stop()
+{
     let (port, hub) = start_broker();
     let mut rt = runtime();
     let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
@@ -228,8 +229,8 @@ async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_stops_with_the
         "the cancelled conduit robot was never free for work again"
     );
 
-    // A robot that reports an emergency stop stops the whole fleet, conduit
-    // robots included: the one still driving drops its task.
+    // A robot that reports an emergency stop stops itself only: the conduit
+    // robots around it keep running.
     let stopped = Uuid::new_v4();
     attach(&mut rt, &hub, port, stopped, |r| {
         r.at_pose(20.0, 0.0, 0.0).with_alarms(vec![pb::Alarm {
@@ -242,21 +243,20 @@ async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_stops_with_the
         }])
     })
     .await;
-    let all = drive_until(&mut rt, 50, |rt| {
-        [held, through]
-            .iter()
-            .all(|r| snapshot(rt, *r).fault == RobotFaultState::EmergencyStop)
+    let seen = drive_until(&mut rt, 50, |rt| {
+        snapshot(rt, stopped).fault == RobotFaultState::EmergencyStop
     })
     .await;
-    assert!(
-        all,
-        "the fleet's emergency stop did not reach the conduit robots"
-    );
-    let gone = drive_until(&mut rt, 50, |rt| {
-        snapshot(rt, through).current_task.is_none()
-    })
-    .await;
-    assert!(gone, "the stopped robot kept its task");
+    assert!(seen, "the pressed robot never read as stopped");
+    drive_until(&mut rt, 10, |_| false).await;
+    for robot in [held, through] {
+        assert_ne!(
+            snapshot(&rt, robot).fault,
+            RobotFaultState::EmergencyStop,
+            "one robot's emergency stop stopped another"
+        );
+    }
+    assert!(!rt.estop_latch().state().engaged);
 
     rt.shutdown().await;
 }
@@ -267,6 +267,7 @@ async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_stops_with_the
 async fn an_emergency_stop_does_not_wait_for_a_robot_slow_to_answer_its_dispatch() {
     let (port, hub) = start_broker();
     let mut rt = runtime();
+    rt.begin_service("sol-1").expect("sol-1 starts");
     let slow = Uuid::new_v4();
     let (mut dispatches, mut interrupts) = (None, None);
     attach(&mut rt, &hub, port, slow, |r| {
@@ -281,19 +282,9 @@ async fn an_emergency_stop_does_not_wait_for_a_robot_slow_to_answer_its_dispatch
     let sent = drive_until(&mut rt, 50, |_| dispatches.borrow().is_some()).await;
     assert!(sent, "the dispatch never reached the robot");
 
-    // Another robot pressing its emergency stop stops the fleet.
+    // The solution's immediate stop stops the fleet.
     let pressed = Instant::now();
-    attach(&mut rt, &hub, port, Uuid::new_v4(), |r| {
-        r.at_pose(20.0, 0.0, 0.0).with_alarms(vec![pb::Alarm {
-            code: "INTERLOCK_ESTOP_INPUT".to_owned(),
-            grade: "Emergency".to_owned(),
-            message: "pressed on the vehicle".to_owned(),
-            recovery: "Manual".to_owned(),
-            blocks_work: None,
-            category: pb::AlarmCategory::Unspecified.into(),
-        }])
-    })
-    .await;
+    rt.stop_for_solution("sol-1", true).await;
     let reached = drive_until(&mut rt, 50, |_| *interrupts.borrow() > 0).await;
     assert!(reached, "the emergency stop never reached the slow robot");
     assert!(

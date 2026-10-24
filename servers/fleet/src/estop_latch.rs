@@ -26,7 +26,9 @@ use uuid::Uuid;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LatchCause {
-    /// A robot went into emergency stop and the fleet stopped every robot.
+    /// A robot went into emergency stop and an earlier build stopped every robot
+    /// for it. Kept so such a latch reads back from the fleet database; a robot's
+    /// emergency stop no longer engages the latch.
     RobotEmergencyStop {
         /// The robot that stopped first.
         robot_id: Uuid,
