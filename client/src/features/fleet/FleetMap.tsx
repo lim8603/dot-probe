@@ -29,6 +29,7 @@ import {
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
+import { equipmentTypeName } from '../../lib/systemNames';
 
 import EmptyState from '../../components/EmptyState';
 import LayoutCanvas, {
@@ -252,6 +253,7 @@ export default function FleetMap({
 }: FleetMapProps) {
   const { t } = useTranslation('fleet');
   const { t: tc } = useTranslation('common');
+  const { t: ts } = useTranslation('solution');
   const theme = useTheme();
   const { background } = useMapBackground(mapId, mapVersionId);
   const { doc } = useOverlayDocument(solutionId ?? undefined);
@@ -394,8 +396,8 @@ export default function FleetMap({
         return {
           kind,
           id: eq.id,
-          name: t1(eq.label ?? eq.type_name ?? eq.equipment_type),
-          detail: t1(eq.type_name ?? eq.equipment_type),
+          name: t1(eq.label ?? equipmentTypeName(ts, eq)),
+          detail: t1(equipmentTypeName(ts, eq)),
           design: eq.enabled ?? true,
           at: [eq.pose.x, eq.pose.y] as [number, number],
         };
@@ -403,7 +405,7 @@ export default function FleetMap({
       default:
         return null;
     }
-  }, [picked, doc, t]);
+  }, [picked, doc, t, ts]);
 
   /**
    * Popup anchor for a robot whose position is unknown.
@@ -453,13 +455,13 @@ export default function FleetMap({
           return doc.ports.find((pt) => pt.id === objectId)?.label ?? null;
         case 'equipment': {
           const eq = doc.equipments.find((e) => e.id === objectId);
-          return eq ? (eq.label ?? eq.type_name ?? eq.equipment_type) : null;
+          return eq ? (eq.label ?? equipmentTypeName(ts, eq)) : null;
         }
         default:
           return null;
       }
     },
-    [doc],
+    [doc, ts],
   );
 
   const zoneLabel = useMemo(() => {
@@ -515,14 +517,14 @@ export default function FleetMap({
       }
     }
     for (const eq of doc?.equipments ?? []) {
-      const name = eq.label ?? eq.type_name ?? eq.equipment_type;
+      const name = eq.label ?? equipmentTypeName(ts, eq);
       if (matches(name, eq.id)) {
         const live = equipmentStates?.[eq.id];
         hits.push({
           kind: 'equipment',
           id: eq.id,
           name,
-          sub: live ? t(`map.equipmentState.${live}`) : (eq.type_name ?? null),
+          sub: live ? t(`map.equipmentState.${live}`) : eq.type_name ? equipmentTypeName(ts, eq) : null,
           at: [eq.pose.x, eq.pose.y],
         });
       }
@@ -543,7 +545,7 @@ export default function FleetMap({
       }
     }
     return hits;
-  }, [query, robots, doc, equipmentStates, t]);
+  }, [query, robots, doc, equipmentStates, t, ts]);
 
   /**
    * After a pick: (1) the map moves there, (2) it is selected exactly as if clicked on the map

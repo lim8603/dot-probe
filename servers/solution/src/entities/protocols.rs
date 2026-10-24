@@ -191,6 +191,14 @@ pub struct CloneProtocol {
     pub organization_id: Uuid,
     /// Omitted = same medium as the source.
     pub medium: Option<String>,
+    /// The caller's labels for a standard template's stage and branch names,
+    /// stored name → label. A standard template keeps English names and the
+    /// console shows them by locale label; the copy is the organization's own
+    /// data and is not looked up again, so it takes the names its author read.
+    /// Ignored when the source is not a standard template; a name it does not
+    /// list is copied as it is.
+    #[serde(default)]
+    pub stage_names: HashMap<String, String>,
 }
 
 /// `/protocols` routes.
@@ -913,6 +921,27 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `body` with each stage and branch name `labels` lists replaced by its label
+/// (trimmed); the rest of the body is untouched.
+fn labelled_stage_names(body: &ProtocolBody, labels: &HashMap<String, String>) -> ProtocolBody {
+    let label = |name: &mut String| {
+        if let Some(text) = labels.get(name.as_str()) {
+            text.trim().clone_into(name);
+        }
+    };
+    let mut renamed = body.clone();
+    for stage in &mut renamed.stages {
+        label(&mut stage.name);
+    }
+    for branch in &mut renamed.branches {
+        label(&mut branch.name);
+        for stage in &mut branch.stages {
+            label(&mut stage.name);
+        }
+    }
+    renamed
+}
+
 /// Clone — how a standard template becomes an organization's own protocol
 /// (ADR-063), and how any protocol is forked. The copy starts at version 1.
 async fn clone(
@@ -930,6 +959,13 @@ async fn clone(
     let source = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     let medium = body.medium.unwrap_or(source.medium);
     validate_medium_fits(&medium, &source.body)?;
+    let copied = if source.is_system && !body.stage_names.is_empty() {
+        let renamed = labelled_stage_names(&source.body, &body.stage_names);
+        validate_body(&renamed)?;
+        renamed
+    } else {
+        source.body
+    };
     let mut tx = state.pool.begin().await?;
     // The copy is the row that was checked: reading the source again here would
     // copy an edit that landed after the check, past the medium's rule.
@@ -945,7 +981,7 @@ async fn clone(
     .bind(&source.template)
     .bind(&source.direction)
     .bind(source.active_low)
-    .bind(sqlx::types::Json(&source.body))
+    .bind(sqlx::types::Json(&copied))
     .fetch_one(&mut *tx)
     .await?;
     snapshot(&mut tx, new_id, 1, user.user_id, None).await?;

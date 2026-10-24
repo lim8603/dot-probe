@@ -338,6 +338,17 @@ export interface components {
             name: string;
             /** Format: uuid */
             organization_id: string;
+            /**
+             * @description The caller's labels for a standard template's stage and branch names,
+             *     stored name → label. A standard template keeps English names and the
+             *     console shows them by locale label; the copy is the organization's own
+             *     data and is not looked up again, so it takes the names its author read.
+             *     Ignored when the source is not a standard template; a name it does not
+             *     list is copied as it is.
+             */
+            stage_names?: {
+                [key: string]: string;
+            };
         };
         /**
          * @description `POST /solutions/{id}/clone` body. The copy never inherits the source's

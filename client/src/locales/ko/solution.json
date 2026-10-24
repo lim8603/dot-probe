@@ -2735,7 +2735,14 @@
     "Generic AGV": "범용 AGV",
     "Generic AMR": "범용 AMR",
     "Generic payload (tracked)": "범용 운반물 (개체 추적)",
-    "Generic payload (untracked)": "범용 운반물 (추적 안 함)"
+    "Generic payload (untracked)": "범용 운반물 (추적 안 함)",
+    "Charger": "충전기",
+    "Conveyor": "컨베이어",
+    "Door": "도어",
+    "Elevator": "엘리베이터",
+    "Shutter": "셔터",
+    "SwapStation": "배터리 교환소",
+    "Workstation": "워크스테이션"
   },
   "systemStages": {
     "Open request": "개방 요청",

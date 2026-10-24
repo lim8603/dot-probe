@@ -27,6 +27,7 @@ import { useProtocolCatalog } from './useProtocols';
 import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
 import { formatDate } from '../../lib/dateFormat';
+import { systemName } from '../../lib/systemNames';
 import { formatSpecValue, specLabel } from './equipmentSpec';
 
 type Equipment = components['schemas']['Equipment'];
@@ -258,7 +259,7 @@ export default function EquipmentUnitCard({
           {t('equipments.instances.card.title')}
         </Typography>
         <Typography variant="caption" color="text.secondary" noWrap sx={{ minWidth: 0 }}>
-          {type.name}
+          {systemName(t, type.name, type.is_system)}
         </Typography>
         <Tooltip title={tc('action.close')}>
           <IconButton aria-label={tc('action.close')} onClick={onClose} sx={{ alignSelf: 'center', mr: -0.75 }}>

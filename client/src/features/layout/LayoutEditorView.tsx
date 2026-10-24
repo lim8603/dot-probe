@@ -32,7 +32,7 @@ import {
 import { Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
-import { systemName } from '../../lib/systemNames';
+import { equipmentTypeName, systemName } from '../../lib/systemNames';
 
 import PageGuide from '../../components/layout/PageGuide';
 import { createLiveValue, type LiveValue, useLiveValue } from '../../hooks/liveValue';
@@ -361,7 +361,7 @@ export default function LayoutEditorView() {
    */
   const equipmentName = (equipId: string | undefined): string => {
     const equipment = doc.equipments.find((e) => e.id === equipId);
-    return equipment ? (equipment.label ?? equipment.type_name ?? equipment.equipment_type) : '—';
+    return equipment ? (equipment.label ?? equipmentTypeName(t, equipment)) : '—';
   };
 
   const nodeName = useCallback(

@@ -39,7 +39,7 @@ import { SearchField } from '../../components/master/FilterField';
 import { unitAdornment, withUnit } from '../../components/master/withUnit';
 import { formatDate } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
-import { systemName } from '../../lib/systemNames';
+import { systemName, withNameSearch } from '../../lib/systemNames';
 import { AddBandButton, AxisValuesField, BandsField, DriveCell, DriveLimitsTable, DriveSection } from './DriveLimitsParts';
 import {
   type DeclaredDraft,
@@ -328,9 +328,9 @@ export default function PayloadsView() {
     }
   });
 
-  const { patchFilter } = crud;
+  const { setFilters } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
-    patchFilter('name', value);
+    setFilters((prev) => withNameSearch(t, prev, value));
   });
 
   // The list shows only what is needed to pick a row (left 452 px): name, dimensions (mm), weight (kg).

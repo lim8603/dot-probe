@@ -90,6 +90,15 @@ export function rowByName(page: Page, name: string) {
 }
 
 /**
+ * The seeded (generic) row whose name cell reads `label`. A seeded equipment type is named after
+ * its kind, so the kind cell of every type of that kind reads the same label; only the seeded
+ * row also carries the generic badge.
+ */
+export function genericRowByName(page: Page, label: string) {
+  return rowByName(page, label).filter({ has: page.getByText('범용', { exact: true }) });
+}
+
+/**
  * Clicks a tool and waits for its hint text to switch, so a following map click is not
  * lost before the tool attaches.
  */

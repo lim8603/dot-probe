@@ -10,6 +10,9 @@ const read = (path: string) => readFileSync(join(root, path), 'utf8');
 function seeded(): { names: string[]; stages: string[] } {
   const migration = read('servers/solution/migrations/0003_system_rows_in_english.sql');
   const names = [...migration.matchAll(/SET name = '([^']+)'/g)].map((m) => m[1]);
+  // The generic equipment types were seeded in English from the start, named after their kind.
+  const baseline = read('servers/solution/migrations/0001_baseline.sql');
+  names.push(...[...baseline.matchAll(/INSERT INTO public\.equipment_types \([^)]*\) VALUES\s*\('([^']+)'/g)].map((m) => m[1]));
   const stages = new Set<string>();
   for (const [, body] of migration.matchAll(/body = \$j\$([\s\S]*?)\$j\$/g)) {
     const parsed = JSON.parse(body) as { stages: { name: string }[]; branches?: { name: string; stages: { name: string }[] }[] };

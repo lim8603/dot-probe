@@ -9,6 +9,7 @@ import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { type components } from '../../api/types';
+import { systemName } from '../../lib/systemNames';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
 import { fs } from '../../theme/tokens';
@@ -193,7 +194,7 @@ export default function EquipmentInstancePanel({
         resource="equipments"
         ownerKey="type_id"
         ownerId={type.id}
-        ownerName={type.name}
+        ownerName={systemName(t, type.name, type.is_system)}
         defaultPrefix={defaultPrefix}
         noun="asset"
       />

@@ -59,6 +59,7 @@ import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
 import { withUnit } from '../../components/master/withUnit';
 import { formatDate } from '../../lib/dateFormat';
+import { systemName, withNameSearch } from '../../lib/systemNames';
 import { formatSpecValue, specLabel } from './equipmentSpec';
 import { useElementWidth } from './useElementWidth';
 
@@ -190,7 +191,11 @@ export default function EquipmentsView() {
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<EquipmentType, UpsertEquipmentType>('equipment-types');
-  const { selected, selectedId, toggle, select } = useMasterDetailSelection(crud.items);
+  const { selected: listSelected, selectedId, toggle, select } = useMasterDetailSelection(crud.items);
+  // A freshly created type opens its card even when it is outside the current filter or page.
+  // Once it shows up in the list, the list row (newer) wins.
+  const [created, setCreated] = useState<EquipmentType | null>(null);
+  const selected = listSelected ?? (created && selectedId === created.id ? created : null);
   const [rootRef, rootWidth] = useElementWidth();
   const asideAsDrawer = rootWidth > 0 && rootWidth - LIST_AND_ASIDE < MIDDLE_MIN;
   // Right column: the picked instance. Picking another type hides the card.
@@ -379,6 +384,7 @@ export default function EquipmentsView() {
     try {
       const row = await crud.create({ name: values.name.trim(), kind: values.kind, manufacturer_id: values.manufacturer_id });
       edit.closeDialog();
+      setCreated(row);
       select(row.id);
       resetForm(row);
       setEditingFor(row.id);
@@ -387,9 +393,9 @@ export default function EquipmentsView() {
     }
   });
 
-  const { patchFilter } = crud;
+  const { setFilters } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
-    patchFilter('name', value);
+    setFilters((prev) => withNameSearch(t, prev, value));
   });
 
   const currentKind = useWatch({ control: form.control, name: 'kind' });
@@ -412,7 +418,13 @@ export default function EquipmentsView() {
   const columns: GridColDef[] = useMemo(
     () => [
       // The action column must fit in 452 px too, so the generic chip shares the kind cell instead of an untitled column.
-      { field: 'name', headerName: t('equipments.columns.name'), flex: 1, minWidth: 140 },
+      {
+        field: 'name',
+        headerName: t('equipments.columns.name'),
+        flex: 1,
+        minWidth: 140,
+        valueGetter: (_v, row) => systemName(t, (row as EquipmentType).name, (row as EquipmentType).is_system),
+      },
       {
         field: 'kind',
         headerName: t('equipments.columns.kind'),
@@ -487,8 +499,9 @@ export default function EquipmentsView() {
         crud.refresh();
         return;
       }
-      await crud.update(selected.id, bodyOf(values), etag);
+      const row = await crud.update(selected.id, bodyOf(values), etag);
       setEditingFor(null);
+      if (created?.id === row.id) setCreated(row);
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
@@ -632,7 +645,7 @@ export default function EquipmentsView() {
         detail={
           selected ? (
             <MasterDetailShell
-              title={selected.name}
+              title={systemName(t, selected.name, selected.is_system)}
               headerEditor={
                 editing ? (
                   <Controller

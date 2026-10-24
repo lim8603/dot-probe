@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#357)** — Master 「그렇게 가자」 · S0 – S3 구현 · 남음 = §3 결정 둘 |
+| 상태 | **Done (#359)** — Master 「그렇게 가자」 · S0 – S3 구현(#357) · §3 결정 셋 = Master 「권고대로」 · S4 `d0b8cd2f`(#359) |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-007 |
 | Intent | INT-002 |
@@ -44,3 +44,11 @@
 - S3 = 시험 19 파일 영문 이름 · e2e 는 한국어 라벨을 그대로 기대(검색어만 저장된 영문 이름).
 - **결정 ① 목록 검색**: 서버 `filter[name]` 은 저장된 이름에 `ILIKE` — 한국어 화면에서 「이재」로 찾으면 시스템 규약이 나오지 않는다(시스템 설비 종류도 이미 같음). 권고 = 클라이언트가 검색어에 맞는 시스템 라벨의 영문 이름을 함께 보내고(`filter[name_in]` 꼴) 서버가 OR 로 받는다.
 - **결정 ② 서버 복제**: `/protocols/{id}/clone` 은 본문을 서버가 그대로 복사 → 시스템 규약을 복제한 조직 규약은 단계 이름이 영문. 권고 = 복제 요청에 보는 사람의 단계 이름표(선택 칸)를 싣는다 — 「템플릿에서 새 규약」과 같은 결과.
+- **결정 ③ 시스템 설비 종류 이름**: 저장 = 영문(`Charger` 등 7) · 콘솔이 원문 그대로 보였다 → 같은 `systemName` 관용구로 맞춘다(권고를 명시하지 않았던 항목 — 한 관용구로 맞추는 쪽).
+
+## 4. S4 결정 셋 구현 (#359 · Master 「권고대로」)
+
+- ① 서버 `page.rs` — `is_system` 정확 필터와 `name` 부분 일치를 함께 가진 목록(규약 · 로봇 모델 · 운반물 · 설비 종류)은 `filter[name_in]`(영문 이름의 JSON 배열)을 받아 `(name ILIKE … OR (is_system AND name = ANY(…)))` · 시스템 행 없는 목록 · `filter[name]` 없이 · 배열이 아닌 값 = 400. 클라이언트 `withNameSearch`(`systemNamesMatching` = 보는 사람 언어의 라벨이 검색어를 품은 시스템 이름 · 라벨 = 이름이면 뺌) · 네 목록 화면.
+- ② `CloneProtocol.stage_names`(선택 · 저장된 이름 → 라벨) — 원본이 시스템 규약일 때만 적용 · 라벨은 trim · 바뀐 본문은 `validate_body`(빈 라벨 = 422) · 조직 규약 복제에는 무시. 클라이언트 `stageLabels` → 복제 대화상자.
+- ③ 로캘 `systemNames` 에 설비 종류 7(라벨 = `equipments.kinds` 와 같은 값) · 설비 종류 목록 칸 · 상세 제목 · 개체 카드 · 일괄 생성 대화상자 · 관제 지도와 레이아웃 편집기의 이름 대체 자리(라벨 없는 설비 = 종류 이름).
+- 시험: `page::tests::seeded_names_widen_the_name_search` · `protocols.rs` `a_name_search_finds_the_seeded_rows_its_labels_name` · 복제 이름표 단언(적용 · 빈 라벨 422 · 조직 규약엔 무시) · vitest `withNameSearch` · e2e = 한국어 라벨 검색 · 설비 「충전기」 행은 범용 배지로 좁힘(`genericRowByName` — 같은 종류 행의 종류 칸도 같은 라벨).

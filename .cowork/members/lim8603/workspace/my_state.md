@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-24 (#355) |
-| 참조 세션 로그 | session_2026-10-24_008.md (#355) · session_2026-10-24_007.md (#354) · session_2026-10-24_005.md (#352) |
+| 마지막 갱신일 | 2026-10-24 (#357) |
+| 참조 세션 로그 | session_2026-10-24_010.md (#357) · session_2026-10-24_008.md (#355) · session_2026-10-24_007.md (#354) |
 
 ---
 
@@ -24,6 +24,8 @@
 |---------|------|------|------|
 | TASK-231 | 링크 중간에 선 로봇은 돌지 않고 그 링크로 나간다 | **Done (#332)** — 관제 S1 · S2 · Pulse 계약 · 로봇 · 실제 스택(앞으로 · 합류 · B134) | — (후진 · 곡선 · 갈 길 없음 실제 장면 = 시드에 그 링크가 생길 때 · 「역행 허용」 칸 = TASK-134 양보와 함께) |
 | TASK-226 | 곡선 링크 (ADR-096) | **Done (#328)** — S4 드릴(곡선 대 직각 r2 −17 % · r3 −21 % · TASK-226.md §8) | — (곡선 최소 반경을 「그 링크를 달릴 모델」로 = ADR-096 D7 알려진 한계) |
+| **TASK-234** | 경로 위 문 통과 (ADR-102) | In Progress (#357) — ADR-102 Accepted · S1 계약 `7a73835b` · S2 Pulse merge `d3ca3cf1` · S3 Pulse 진행(S3a – c · 경합 시험 고침) | Pulse S3d · S3e → merge → 메인 S4 관제(경로 · 문 구역 · 닫힌 링크 · `door_left_open`) → S5 게이트 |
+| **TASK-235** | 시스템 기준정보 영문 키 + 로캘 라벨 (ADR-076 D4) | In Progress (#357) — S0 – S3 `087df4a6` | 결정 둘(목록 검색 · 서버 복제) Master |
 | **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#355) — S0 · S1a · S1c Done · **S1d 승격 · 시작 실측**(자기 설치본 · 키팅 · 운반물 넷 · 게이트 외곽 고침) | S1d 나머지(흐름 · 주문 규칙 · 출하 컨베이어 · 영문 이름 · 스크린샷) → S1e → S1f 기둥 먼저 → S1b |
 | **TASK-233** | 관제가 로봇을 불변 id 로 짝짓는다 (시리얼은 표시) | Planned (#350) — 콘솔 안내 `40f69235` · 오버라이드 행 이동 `f14e65cb`(임시) | 진행 중 축(TASK-207 S4 · TASK-222) 뒤 첫 순서 · S0 실사부터 |
 | TASK-230 | 운반물에 따른 주행 프로파일 (ADR-099) | **Done (#346)** — S0 – S4 · 조각 18 `b7de38c4` · ADR-099 Am.4 · 실제 스택 드릴 PASS(58 · 63 · 70 s) | — (알람 번역 = B20) |
@@ -46,7 +48,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#355)」 → ⓪ WSL 전체 게이트 → ① 도어 통과 ADR(Pulse ⑮ merge) → ② TASK-220 S1d 나머지 → ③ S1e → ④ S1f · TASK-201 S6 · TASK-164 S0 · TASK-207 S4 · TASK-222 S5 · S7 · TASK-233.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#357)」.
 - 게이트 = 관제는 `--all-features` + `TEST_FLEET_DATABASE_URL` · e2e 전체 미실행(관련 스펙만 · #342 이후)
 
 ## 이월 항목 (개인)
@@ -56,7 +58,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-24_010.md](session_logs/session_2026-10-24_010.md) (#357) — WSL 게이트(wasm 재생성 결함) · ADR-102 경로 위 문 통과 Accepted · TASK-234 S1 계약 · Pulse S2 merge · TASK-235 시스템 기준정보 영문화 · 콘솔 로캘 라벨(Master)
 - [session_2026-10-24_008.md](session_logs/session_2026-10-24_008.md) (#355) — Pulse ⑭ merge · S1d 시드 자기 설치본 · Solution 마이그레이션 109 → 기준판(`server.id` 굳음 결함 잡음) · DB 재생성 · 키팅 · 운반물 선언 · 게이트 외곽 = 슬롯이 받는 운반물 · TASK-201 S3 · ADR-086 Am.1 · Pulse ⑮ 설계안 판정 · B141
 - [session_2026-10-24_007.md](session_logs/session_2026-10-24_007.md) (#354) — TASK-220 S1a · S1c · S1d 첫 실행(서버 승격 = `live_fleet` 하나) · 값-기록 대조 · M-25 · Pulse ⑪ ⑫ ⑬ merge · B140 · S1f 기둥 먼저 · 설비 태그(Master)
-- [session_2026-10-24_005.md](session_logs/session_2026-10-24_005.md) (#352) — 리뷰 003 네 건(관제 전용 토큰 ADR-029 Am.1) · TASK-220 S0d · S0g 첫 몫 · S0e(고객 현장 출처 제거) · ADR-101 시뮬레이션 세 축(Master 논의) · TASK-213 S0 계약 · TASK-209 Done · Pulse ⑩ · ⑪ 앞 두 조각 merge · 장치 Error 느린 재접속 판정 · 푸시 `31e248fb` · `target/` 두 곳 정리 · 마감
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
