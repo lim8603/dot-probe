@@ -1039,3 +1039,138 @@ fn the_state_frame_carries_the_start_up_check_until_and_after_start_up() {
     started(&runtime, &process);
     await_state(&states, "with the check over", checking(true));
 }
+
+/// What the broker on `port` forwards on `topics`, topic and payload, as a client of
+/// its own hears it.
+fn overhear(
+    runtime: &tokio::runtime::Runtime,
+    port: u16,
+    topics: &[&str],
+) -> mpsc::Receiver<(String, Vec<u8>)> {
+    let (watcher, mut eventloop) = rumqttc::AsyncClient::new(
+        rumqttc::MqttOptions::new(format!("watcher-{}", Uuid::new_v4()), "127.0.0.1", port),
+        32,
+    );
+    let (heard, hearing) = mpsc::channel();
+    runtime.spawn(async move {
+        loop {
+            match eventloop.poll().await {
+                Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
+                    let _ = heard.send((p.topic, p.payload.to_vec()));
+                }
+                Ok(_) => {}
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+    });
+    for topic in topics {
+        runtime
+            .block_on(watcher.subscribe(*topic, rumqttc::QoS::AtLeastOnce))
+            .unwrap();
+    }
+    hearing
+}
+
+/// A robot that keeps lifetime counters publishes the newest row of its report
+/// chain as it connects, retained, its hash over the body it carries, and its
+/// state frames name that row; a row the writer adds later goes out too, linked to
+/// the one before by the body alone. See ADR-091.
+#[test]
+fn the_robot_publishes_its_counters_report_chain_and_names_its_head_in_the_frame() {
+    use prost::Message as _;
+    use sha2::Digest as _;
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let dir = std::env::temp_dir().join(format!("probe-counters-report-{robot_id}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = probe_maintenance_sqlite::SqliteStore::open(dir.join("robot.sqlite")).unwrap();
+    let book = Arc::new(CounterBook::default());
+    book.add(items::SERVER_STARTS, 1.0);
+    let writer = {
+        let _inside = runtime.enter();
+        crate::counters::spawn_reporting(
+            Arc::new(store),
+            Arc::clone(&book),
+            (
+                Duration::from_millis(100),
+                Some(crate::counters::Reporting {
+                    robot_id,
+                    every: Duration::from_hours(1),
+                }),
+            ),
+            |_| {},
+            || {},
+        )
+    };
+    let _process = keeping_robot_on(
+        &runtime,
+        robot_id,
+        None,
+        port,
+        Keeps {
+            counters: Some(Arc::clone(&book)),
+            ..Keeps::default()
+        },
+    );
+
+    let counters = probe_fleet_interface_conduit::counters_topic(robot_id);
+    let state = probe_fleet_interface_conduit::state_topic(robot_id);
+    let hearing = overhear(&runtime, port, &[&counters, &state]);
+    // The head numbered `seq`, and the latest revision a state frame named meanwhile.
+    let mut revision = None;
+    let mut row_numbered = |seq: u64, ask: bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(
+                Instant::now() <= deadline,
+                "no row {seq}; revision {revision:?}"
+            );
+            if ask {
+                book.ask_report();
+            }
+            let Ok((topic, payload)) = hearing.recv_timeout(Duration::from_millis(200)) else {
+                continue;
+            };
+            if topic == state {
+                revision = pb::RobotState::decode(payload.as_slice())
+                    .unwrap()
+                    .counters_revision;
+            } else if topic == counters {
+                let message = pb::RobotCounters::decode(payload.as_slice()).unwrap();
+                assert_eq!(message.robot_id, robot_id.to_string());
+                let row = message.head.unwrap();
+                if row.seq == seq {
+                    return (row, revision);
+                }
+            }
+        }
+    };
+
+    let (first, _) = row_numbered(1, false);
+    assert_eq!(first.kind(), pb::CounterRowKind::Report);
+    assert_eq!(sha2::Sha256::digest(&first.body).as_slice(), first.hash);
+    let body = pb::CountersBody::decode(first.body.as_slice()).unwrap();
+    assert_eq!(
+        (body.seq, body.prev_hash.as_slice()),
+        (1, [0; 32].as_slice())
+    );
+    assert_eq!(body.robot_id, robot_id.to_string());
+    let starts = |body: &pb::CountersBody| {
+        body.robot
+            .iter()
+            .find(|v| v.item == items::SERVER_STARTS.name)
+            .map(|v| v.value)
+    };
+    assert_eq!(starts(&body), Some(1.0));
+
+    book.add(items::SERVER_STARTS, 1.0);
+    let (second, named) = row_numbered(2, true);
+    let body = pb::CountersBody::decode(second.body.as_slice()).unwrap();
+    assert_eq!(body.prev_hash, first.hash, "linked to the row before");
+    assert_eq!(starts(&body), Some(2.0));
+    assert_eq!(sha2::Sha256::digest(&second.body).as_slice(), second.hash);
+    assert_eq!(named, Some(1), "the frames named the row before it");
+    runtime.block_on(writer.join());
+    let _ = std::fs::remove_dir_all(&dir);
+}

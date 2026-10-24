@@ -30,9 +30,9 @@ use probe_fleet_interface::{
     CANCELLED, CHARGE_STOPPED, HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
 };
 use probe_fleet_interface_conduit::{
-    STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, event_topic,
-    init_topic, interrupt_ack_topic, interrupt_topic, load_aboard_from_pb, pb, robot_mqtt_options,
-    state_topic, sync_topic,
+    STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, counters_topic,
+    event_topic, init_topic, interrupt_ack_topic, interrupt_topic, load_aboard_from_pb, pb,
+    robot_mqtt_options, state_topic, sync_topic,
 };
 use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
@@ -220,6 +220,7 @@ impl RobotFeed {
             utc_offset_s: crate::boot::local_offset().local_minus_utc(),
             self_check: Some(&check),
             drive: drive.as_ref(),
+            counters_revision: self.counters.as_ref().and_then(|book| book.head_seq()),
         };
         link.state(&seen, wall_ms())
     }
@@ -291,6 +292,24 @@ pub(super) fn path_commands(job: &Job) -> [Option<ControlCommand>; 2] {
     ]
 }
 
+/// A row of the counters' report chain as conduit carries it: the body as stored,
+/// the bytes its hash covers.
+fn chain_row_to_pb(row: &probe_recording::ChainRow) -> pb::CounterChainRow {
+    use probe_maintenance_sqlite::{KIND_BASELINE, KIND_PART_REPLACED, KIND_REPORT};
+    let kind = match row.kind.as_str() {
+        KIND_REPORT => pb::CounterRowKind::Report,
+        KIND_PART_REPLACED => pb::CounterRowKind::PartReplaced,
+        KIND_BASELINE => pb::CounterRowKind::Baseline,
+        _ => pb::CounterRowKind::Unspecified,
+    };
+    pb::CounterChainRow {
+        seq: row.seq,
+        kind: kind.into(),
+        body: row.body.clone(),
+        hash: row.hash.to_vec(),
+    }
+}
+
 /// The robot's wall clock, Unix ms, UTC.
 fn wall_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -305,6 +324,9 @@ struct Seat {
     tls: Option<Arc<rustls::ClientConfig>>,
     /// The alarms the state frames answer for beyond those standing.
     alarms: Mutex<FrameAlarms>,
+    /// The number of the counters' report chain row published last on this
+    /// connection.
+    counters_sent: Mutex<Option<u64>>,
 }
 
 /// The alarms the state frames answer for beyond those standing, which reach the
@@ -406,6 +428,46 @@ impl Seat {
             )
             .await;
         self.report();
+        self.publish_counters(true).await;
+        if let Some(book) = &self.feed.counters {
+            book.ask_report();
+        }
+    }
+
+    /// Publishes the newest row of the lifetime counters' report chain, retained,
+    /// unless it is the one this connection published last or `again` asks for it
+    /// again: the fleet holds the robot's counters by it. Nothing on a robot that
+    /// keeps none or has no row yet. See ADR-091.
+    async fn publish_counters(&self, again: bool) {
+        let Some(row) = self
+            .feed
+            .counters
+            .as_ref()
+            .and_then(|book| book.head().borrow().clone())
+        else {
+            return;
+        };
+        {
+            let mut sent = lock(&self.counters_sent);
+            if !again && *sent == Some(row.seq) {
+                return;
+            }
+            *sent = Some(row.seq);
+        }
+        let robot = self.robot();
+        let counters = pb::RobotCounters {
+            robot_id: robot.to_string(),
+            head: Some(chain_row_to_pb(&row)),
+        };
+        let _ = self
+            .client
+            .publish(
+                counters_topic(robot),
+                QoS::AtLeastOnce,
+                true,
+                counters.encode_to_vec(),
+            )
+            .await;
     }
 
     /// Reports the state now, without waiting on a full request queue. The alarms
@@ -958,6 +1020,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         feed,
         tls: brokers.tls.clone(),
         alarms: Mutex::new(FrameAlarms::default()),
+        counters_sent: Mutex::new(None),
     });
 
     let beating = Arc::clone(&seat);
@@ -970,6 +1033,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
                 _ = beat.tick() => last = Some(beating.report()),
                 _ = poll.tick() => {
                     beating.drive_by().await;
+                    beating.publish_counters(false).await;
                     let now = beating.frame();
                     if last.as_ref().is_none_or(|last| changed(last, &now)) {
                         last = Some(beating.report());

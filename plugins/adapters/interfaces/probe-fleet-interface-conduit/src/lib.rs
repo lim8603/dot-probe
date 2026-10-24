@@ -1111,6 +1111,13 @@ pub fn announce_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/announce", tenant(robot_id))
 }
 
+/// The topic the robot reports its lifetime counters on, retained: the newest row
+/// of its report chain (ADR-091).
+#[must_use]
+pub fn counters_topic(robot_id: Uuid) -> String {
+    format!("/tenants/{}/conduit/counters", tenant(robot_id))
+}
+
 /// The topic the fleet hands a robot its handover on. Not retained: the fleet
 /// answers every announcement with a whole handover, and a robot announces on
 /// every connection, so a robot that was away gets the current one as it comes
