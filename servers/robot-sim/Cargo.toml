@@ -39,6 +39,10 @@ rumqttd = { workspace = true }
 # The entrance's router, called in the test process.
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+# The door drill dials the running simulator's entrance over TLS with a site it
+# issues.
+probe-tls = { path = "../../core/probe-tls", features = ["issue"] }
+tokio-rustls = { workspace = true }
 
 [lints]
 workspace = true
