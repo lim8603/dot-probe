@@ -1156,6 +1156,7 @@ fn through_a_drawn_dock_the_robot_drives_its_links_in_and_out() {
         [
             vec![Waypoint {
                 theta: Some(0.0),
+                retry_miss: true,
                 ..dock.into
             }],
             vec![Waypoint {
