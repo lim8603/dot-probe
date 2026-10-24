@@ -48,6 +48,12 @@ ADR-004 Hexagonal Architecture를 전 계층에 일관 적용한다.
 > - **퇴장**: 버스 없이 장치마다 스레드를 띄우던 `SensorUpdateTask`(`spawn_relay` · `add_relay`) — 운영 사용처 0.
 > - 남은 것 = 실 마스터(순수 Rust · 후보 `ethercrab`)와 실기 드릴 — 장비가 들어온 뒤(TASK-195 P7).
 
+> **Amendment 2 (2026-10-24 #353 · TASK-213 S1 · 메인 판정 — 상식 결함이라 Master 질문 없음) — 장치 작업의 Error 는 끝 상태가 아니라 「느린 재접속」이다.**
+> - **결정.** 재시도(`max_connect_retries` · `max_cycle_failures`)와 리셋 한 번을 다 쓴 장치는 Error 에 들어가되 재접속을 멈추지 않는다 — `error_retry_interval_ms`(기본 `ERROR_RETRY_INTERVAL_MS` = 5 s)마다 connect 를 한 번 시도하고, 붙으면 Running 으로 돌아간다. 그 동안 실시간 밖에 머무는 것 · `reset()` 한 번 규칙 · 「Error 진입」 로그 한 번은 그대로다. Error 에서 다시 붙었다 주기가 또 실패하면 곧바로 느린 대기로 돌아간다(재시도 횟수를 다시 쓰지 않는다).
+> - **근거.** 운전 중 통신 두절 알람(`*_COMM_LOSS` — BMS · 접촉기 제어기 · 안전 스캐너 · 운전 스위치 · 브레이크 제어기 · 표시등 · 시스템 패널 = Danger, PIO · 짐 센서 · IMU = Warning)은 모두 해제 = `Source`(통신이 돌아오면 원천이 내림)인데, 장치 작업이 Error 에서 재접속을 멈추면 그 해제가 재기동 전까지 오지 않는다 — 카탈로그 결정과 런타임이 어긋났다. 이 ADR 은 Error 를 「재시도 초과」로만 적었고 재기동까지 기다릴 이유는 적지 않았다. 기본값으로는 끊김 ≈ 10 s · 무응답 ≈ 4 s 만에 Error 에 들어가 케이블이 잠깐 빠졌다 꽂혀도 그 장치 없이 서 있었다.
+> - **남김.** 실시간에서 내려가지 못한 장치(`unrecoverable_on_real_time`)는 지금처럼 Error 에 남는다 — 복구가 실시간 우선순위에서 돌면 안전 · 제어 루프를 밀어낸다.
+> - 구현 = `core/probe-runtime/src/device_task.rs`(`wait_in_error` · `out_of_retries`) · 시험 = 링크가 돌아오면 Error 에서 Running 으로 · 느린 대기 중에도 종료를 듣는다.
+
 ## 1. Port Trait 전체 목록
 
 ### 1.1 알고리즘 Port (`core/probe-robot/src/port.rs`)
