@@ -6,7 +6,8 @@ waiting past its time (ADR-085 §#310): the robot raises that step's alarm
 stands. Off the dock with its lines down, the alarm clears; on a transfer it
 stops in the dock beside the transfer fault and `PIO_HALTED_IN_DOCK`, for a
 person to reset at the robot. The robot reports the failed handshake, and the
-fleet places the payload by it.
+fleet places the payload by it: a payload that may be aboard holds the mission
+for a person rather than end the order (ADR-035).
 
 Each robot picks at its own cell's pick port and drops at its drop port; the
 equipment at every port it works stalls as the stack was started with
@@ -14,16 +15,18 @@ equipment at every port it works stalls as the stack was started with
 Two runs, the stack restarted between them:
 
   --run 1  CONDUIT-01 stall:1  T2  step 2 before docking: raised, cleared off
-                                   the dock, the payload still at the pick port
-           CONDUIT-02 stall:4  T3  step 5 in the dock before the transfer: it
-                                   backs out, raised and cleared, the payload
+                                   the dock, the order failed with the payload
                                    still at the pick port
+           CONDUIT-02 stall:4  T3  step 5 in the dock before the transfer: it
+                                   backs out, raised and cleared, the order
+                                   failed with the payload still at the pick port
   --run 2  CONDUIT-01 stall:6  T4  step 6 on the transfer: the step's alarm, the
                                    transfer fault and the halt in the dock stand
                                    and none clears, the robot stays put and
-                                   faulted, its mission held for a person
+                                   faulted, its mission held
            CONDUIT-02 stall:8  T6  step 9 at the entry node after the transfer:
-                                   raised and cleared, the payload on the robot
+                                   raised and cleared, the mission held with the
+                                   payload on the robot
 
 The standard protocols have no equipment step in the dock after the transfer,
 so a stall cannot time a step out there (T5); nor can the drill press a
@@ -52,25 +55,31 @@ from robot_sim_orders import CELLS, grpc
 STREAM = "probe:fleet:events"
 # How long an alarm that should stand is watched for not clearing, s.
 STANDS_S = 60
-# Where the payload is, as the order's status names it.
-ORIGIN, ON_ROBOT, UNKNOWN = "PAYLOAD_PLACE_ORIGIN", "PAYLOAD_PLACE_ON_ROBOT", "PAYLOAD_PLACE_UNKNOWN"
+# How long an alarm that should clear is waited for once the order ended, s.
+CLEARS_S = 30
+ORIGIN = "PAYLOAD_PLACE_ORIGIN"
+BEFORE = "TRANSFER_PHASE_BEFORE"
+IN_DOCK = ["PIO_TRANSFER_FAULT", "PIO_HALTED_IN_DOCK"]
 
 
 def code(stage: int) -> str:
     return f"PIO_TIMEOUT_RECEIVE_{stage:02d}"
 
 
-# Per robot: the scene, the step that times out, the phase its order reports
-# and the payload's place, and whether the alarm clears. A stop in the dock
-# adds the two that stand with it, and faults the robot: the fleet holds its
-# mission rather than end the order.
+# Per robot: the scene, the step that times out, whether its alarm clears, and
+# how the order ends: failed, with the phase it reports and the payload's place,
+# or held, with the fleet's judgement of the payload where it is sure.
 RUNS = {
-    1: {"CONDUIT-01": ("T2", 2, "TRANSFER_PHASE_BEFORE", ORIGIN, True),
-        "CONDUIT-02": ("T3", 5, "TRANSFER_PHASE_BEFORE", ORIGIN, True)},
-    2: {"CONDUIT-01": ("T4", 6, None, None, False),
-        "CONDUIT-02": ("T6", 9, "TRANSFER_PHASE_AFTER", ON_ROBOT, True)},
+    1: {"CONDUIT-01": {"scene": "T2", "stage": 2, "clears": True, "phase": BEFORE, "place": ORIGIN},
+        "CONDUIT-02": {"scene": "T3", "stage": 5, "clears": True, "phase": BEFORE, "place": ORIGIN}},
+    2: {"CONDUIT-01": {"scene": "T4", "stage": 6, "clears": False, "held": None},
+        "CONDUIT-02": {"scene": "T6", "stage": 9, "clears": True, "held": "present"}},
 }
-IN_DOCK = ["PIO_TRANSFER_FAULT", "PIO_HALTED_IN_DOCK"]
+
+
+def held_for(held: list[dict], order: str) -> dict | None:
+    """The held mission of `order`, by the id the order was submitted under."""
+    return next((h for h in held if order in (h.get("external_id"), h.get("order_id"))), None)
 
 
 class Stream:
@@ -143,6 +152,7 @@ def main() -> int:
     sys.stdout.reconfigure(line_buffering=True)
     run = RUNS[args.run]
     stream = Stream()
+    bearer = token()
     started = time.monotonic()
 
     def say(what: str) -> None:
@@ -163,12 +173,11 @@ def main() -> int:
         orders[cell["robot"]] = (cell, answer["orderId"])
         say(f"{cell['robot']} order {answer['orderId']}: pick {cell['pick']}, drop {cell['drop']}")
 
-    bearer = token()
     watches = {serial: Watch(serial) for serial in run}
-    statuses: dict[str, dict] = {}
+    # How each order ended: its status, or its held mission.
+    ends: dict[str, dict] = {}
     last_frame: dict = {}
-    # Each robot's position and the standing set as its order ended, for the
-    # alarms that should stand on after it.
+    # When and where each robot's order ended, for the alarms after it.
     ended_at: dict[str, tuple[float, tuple[float, float]]] = {}
     deadline = started + args.timeout
     while time.monotonic() < deadline:
@@ -182,65 +191,71 @@ def main() -> int:
                     say(f"{watch.serial} raised {c} {watch.grades.get(c, '')}")
                 for c in set(watch.cleared) - before[1]:
                     say(f"{watch.serial} cleared {c}")
-                # A stop in the dock: watched from where it stopped.
-                if "PIO_HALTED_IN_DOCK" in watch.raised and watch.serial not in ended_at:
-                    frame = watch.frame or {}
-                    ended_at[watch.serial] = (now, (frame.get("x", 0.0), frame.get("y", 0.0)))
-                    say(f"{watch.serial} stopped in the dock at ({frame.get('x', 0):.3f}, {frame.get('y', 0):.3f})")
+        held = None
         for serial, (cell, oid) in orders.items():
-            if serial in statuses or not run[serial][4]:
+            if serial in ends:
                 continue
-            status = grpc("GetOrderStatus", {"order_id": oid})
-            if status.get("state") not in ("ORDER_RECEIVED", "ORDER_PROCESSING", None):
-                statuses[serial] = status
+            if "held" in run[serial]:
+                if held is None:
+                    held = http("GET", f"{FLEET_HTTP}/missions/held", bearer) or []
+                end = held_for(held, oid)
+                if end:
+                    say(f"{serial} mission held: {end.get('cause')} · {end.get('judgement')} · "
+                        f"{end.get('place')} · resumable {end.get('resumable')}")
+            else:
+                status = grpc("GetOrderStatus", {"order_id": oid})
+                open_ = status.get("state") in ("ORDER_RECEIVED", "ORDER_PROCESSING", None)
+                end = None if open_ else status
+                if end:
+                    say(f"{serial} order {status.get('state')} · {status.get('equipmentFailure')} · "
+                        f"payload {status.get('payloadLocation')}")
+            if end:
+                ends[serial] = end
                 frame = watches[serial].frame or {}
                 ended_at[serial] = (now, (frame.get("x", 0.0), frame.get("y", 0.0)))
-                say(f"{serial} order {status.get('state')} · {status.get('equipmentFailure')} · "
-                    f"payload {status.get('payloadLocation')}")
-        # Done once every order has ended and an alarm that should stand has had
-        # its time to clear, or the ones that should clear have.
-        settled = all(
-            s in ended_at and (now - ended_at[s][0] >= STANDS_S if not run[s][4]
-                               else code(run[s][1]) in watches[s].cleared
-                               or now - ended_at[s][0] >= 30)
-            for s in run)
-        if settled:
+
+        def over(serial: str, expect: dict) -> bool:
+            if serial not in ended_at:
+                return False
+            waited = now - ended_at[serial][0]
+            if expect["clears"]:
+                return code(expect["stage"]) in watches[serial].cleared or waited >= CLEARS_S
+            return waited >= STANDS_S
+
+        if all(over(s, e) for s, e in run.items()):
             break
         time.sleep(1)
 
     failures = []
-    for serial, (scene, stage, phase, place, clears) in run.items():
+    for serial, expect in run.items():
         watch = watches[serial]
-        status = statuses.get(serial)
+        end = ends.get(serial)
         mine = []
-        if not clears:
-            held = http("GET", f"{FLEET_HTTP}/missions/held", bearer) or []
-            if not any(h.get("order_id") == orders[serial][1] for h in held):
-                mine.append(f"its mission is not held: {held}")
-            status = None
-        elif status is None:
-            mine.append("its order did not end")
+        if end is None:
+            mine.append("its mission was not held" if "held" in expect else "its order did not end")
+        elif "held" in expect:
+            if expect["held"] and end.get("judgement") != expect["held"]:
+                mine.append(f"held as {end.get('judgement')}, not {expect['held']}")
         else:
-            failure = status.get("equipmentFailure") or {}
-            if status.get("state") != "ORDER_FAILED":
-                mine.append(f"order {status.get('state')}, not failed")
-            if failure.get("phase") != phase:
-                mine.append(f"reported phase {failure.get('phase')}, not {phase}")
+            failure = end.get("equipmentFailure") or {}
+            if end.get("state") != "ORDER_FAILED":
+                mine.append(f"order {end.get('state')}, not failed")
+            if failure.get("phase") != expect["phase"]:
+                mine.append(f"reported phase {failure.get('phase')}, not {expect['phase']}")
             if not failure.get("port"):
                 mine.append("reported no port")
             if failure.get("cause") != "HANDSHAKE_CAUSE_EQUIPMENT_DELAY":
-                # Expected from the stall; recorded for the first run to settle.
                 print(f"note: {serial} cause {failure.get('cause')}")
-            got = (status.get("payloadLocation") or {}).get("kind")
-            if got != place:
-                mine.append(f"payload {got}, not {place}")
-        expected = [code(stage)] + ([] if clears else IN_DOCK)
+            got = (end.get("payloadLocation") or {}).get("kind")
+            if got != expect["place"]:
+                mine.append(f"payload {got}, not {expect['place']}")
+        expected = [code(expect["stage"])] + ([] if expect["clears"] else IN_DOCK)
         for c in expected:
             if c not in watch.raised:
                 mine.append(f"{c} never raised")
-        if clears:
-            if code(stage) not in watch.cleared:
-                mine.append(f"{code(stage)} never cleared")
+        if expect["clears"]:
+            if code(expect["stage"]) not in watch.cleared:
+                mine.append(f"{code(expect['stage'])} never cleared")
             if watch.frame and watch.frame.get("status") == "Fault":
                 mine.append("the robot is faulted")
         else:
@@ -258,11 +273,11 @@ def main() -> int:
                 moved = ((watch.frame["x"] - x0) ** 2 + (watch.frame["y"] - y0) ** 2) ** 0.5
                 if moved > 0.01:
                     mine.append(f"moved {moved:.3f} m after stopping in the dock")
-        failures += [f"{scene} {serial}: {m}" for m in mine]
+        failures += [f"{expect['scene']} {serial}: {m}" for m in mine]
         timeline = ", ".join(
             f"{c} {watch.raised[c]:.0f}" + (f"-{watch.cleared[c]:.0f}" if c in watch.cleared else "")
             for c in sorted(watch.raised))
-        print(f"| {scene} | {serial} | {'PASS' if not mine else 'FAIL'} | {timeline} |")
+        print(f"| {expect['scene']} | {serial} | {'PASS' if not mine else 'FAIL'} | {timeline} |")
 
     for f in failures:
         print(f"FAIL: {f}")

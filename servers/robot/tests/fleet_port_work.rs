@@ -944,6 +944,46 @@ fn a_cancel_while_the_robot_is_in_a_handshake_is_refused_and_the_handshake_ends(
     assert!(!linked.stands_docked(), "driven out, the marker is gone");
 }
 
+/// The last release step timing out at the entry node, after the payload came
+/// aboard, ends the handshake in the cycle it times out, its lines already down:
+/// the step's alarm is settled as soon as it is raised, and still a frame carries
+/// it once, so the fleet hears of it.
+#[test]
+fn a_step_timing_out_at_the_entry_node_after_the_transfer_is_reported_once() {
+    const CODE: &str = "PIO_TIMEOUT_RECEIVE_09";
+    let [transfer, _, _] = seeded_bodies();
+    let mut linked = Linked::start("entry-timeout", &model(400, "stall:8"));
+    let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
+    let deadline = Instant::now() + Duration::from_mins(2);
+    let (mut carried, mut cleared, mut failed_at) = (false, false, None);
+    while !cleared {
+        assert!(
+            Instant::now() <= deadline,
+            "carried {carried}, failed {failed_at:?}"
+        );
+        if let Ok(RobotTaskEvent::TaskFailed {
+            task_id, handshake, ..
+        }) = linked.events.try_recv()
+            && task_id == pick
+        {
+            let failure = handshake.expect("the handshake's failure");
+            assert_eq!((failure.stage, failure.phase), (9, TransferPhase::After));
+            failed_at = Some(Instant::now());
+        }
+        if let Ok(state) = linked.states.recv_timeout(Duration::from_millis(200)) {
+            let has = state.alarms.iter().any(|a| a.code == CODE);
+            carried |= has;
+            cleared = carried && !has;
+        }
+        if let Some(at) = failed_at {
+            assert!(
+                at.elapsed() < Duration::from_secs(10),
+                "no frame carried {CODE}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_failed_handshake_ends_the_task_with_where_it_failed() {
     let [transfer, _, _] = seeded_bodies();
