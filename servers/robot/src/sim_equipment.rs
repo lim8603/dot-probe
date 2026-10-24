@@ -12,6 +12,10 @@
 //! charge contactor ([`ChargeCircuit`]): the pack charges while the charger's
 //! output is on and the contactor closed, and a full pack ends the charge.
 //!
+//! A door on the task's route is set up the same way before the robot runs its
+//! protocol in front of it, from the process's door world ([`DoorWorld`]), which
+//! every robot of the process shares; the charger stays wired meanwhile.
+//!
 //! The device thread never waits for a new port: its responder takes the port
 //! up on a read that finds the station free, and the port it gives up is dropped
 //! by whoever sets up the next one, off the device thread. The battery takes up
@@ -28,10 +32,11 @@ use probe_device_bms_virtual::ChargeSupply;
 use probe_device_link_virtual::LinkCause;
 use probe_device_pio_virtual::world::{ChargerLink, EquipmentWorld, Facing, PortSpec, WorldPio};
 use probe_device_pio_virtual::{PioResponder, PioResponse};
-use probe_fleet_interface::equipment::{EquipmentStep, TransferDirection};
+use probe_fleet_interface::equipment::{DoorPass, EquipmentStep, TransferDirection};
 use probe_handshake::Scenario;
 
 use crate::factory::{PortSide, TransferPeer};
+use crate::sim_doors::DoorWorld;
 
 /// What the responder answers with no port set up.
 const NO_PORT: PioResponse = PioResponse {
@@ -61,17 +66,28 @@ pub struct SimulatedEquipment {
     scenario: Scenario,
     /// Where a charger set up for a charging step is wired.
     circuit: Option<ChargeCircuit>,
+    /// The doors on its routes.
+    doors: Arc<DoorWorld>,
 }
 
 impl SimulatedEquipment {
-    /// Equipment whose ports behave as `scenario` says.
+    /// Equipment whose ports behave as `scenario` says, passing the process's
+    /// doors.
     #[must_use]
     pub fn new(scenario: Scenario) -> Self {
         Self {
             station: Arc::new(Mutex::new(Station::default())),
             scenario,
             circuit: None,
+            doors: DoorWorld::process(),
         }
+    }
+
+    /// Passes the doors of `doors` in place of the process's.
+    #[must_use]
+    pub fn with_doors(mut self, doors: Arc<DoorWorld>) -> Self {
+        self.doors = doors;
+        self
     }
 
     /// Wires each charger it sets up into `circuit`, and unwires it once a port
@@ -162,6 +178,20 @@ impl SimulatedEquipment {
         station.fresh = true;
         station.facing = Some(facing);
         station.surface_mm = step.contact_offset.map(|offset| offset.z_mm);
+        Ok(())
+    }
+
+    /// Puts the robot in front of the door `pass` names.
+    ///
+    /// # Errors
+    /// The door cannot be built from `pass`'s protocol.
+    pub fn set_up_door(&self, pass: &DoorPass) -> Result<(), String> {
+        let (pio, facing) = self.doors.robot(pass)?;
+        let mut station = lock(&self.station);
+        station.pio = Some(pio);
+        station.fresh = true;
+        station.facing = Some(facing);
+        station.surface_mm = None;
         Ok(())
     }
 }
@@ -560,6 +590,68 @@ mod tests {
             .set_up(&step("stk-1", transfer, Some(TransferDirection::Receive)))
             .unwrap();
         assert!(circuit.terminals.lock().unwrap().charger.is_none());
+    }
+
+    #[test]
+    fn a_door_on_the_route_is_set_up_in_front_of_the_robots_pio_module_and_shared() {
+        use probe_device::{PioAddress, PioLink, PioPeer};
+        use probe_fleet_interface::equipment::DoorPass;
+
+        use crate::sim_doors::DoorWorld;
+
+        const VALID: u8 = 1 << 0;
+        const READY: u8 = 1 << 0;
+        const CLOSED: u8 = 1 << 2;
+        let pass = DoorPass {
+            equipment_id: "door-1".into(),
+            port: "door-1-a".into(),
+            before: "N1".into(),
+            after: "N2".into(),
+            protocol: PinnedProtocol::new(
+                "p-door".into(),
+                1,
+                "RF".into(),
+                false,
+                seeded("Probe standard door RF"),
+            ),
+            comm_id: Some("DOOR01".into()),
+            retries: 0,
+        };
+        let doors = Arc::new(DoorWorld::default());
+        let module = |equipment: &SimulatedEquipment| {
+            let mut pio = VirtualPio::new("pio", PioCapability::RF, 0, equipment.responder());
+            pio.connect(Duration::ZERO).unwrap();
+            pio.select_peer(Some(
+                PioPeer::rf(PioAddress::new(b"DOOR01").unwrap()).unwrap(),
+            ))
+            .unwrap();
+            pio
+        };
+        let first = SimulatedEquipment::new(Scenario::Normal).with_doors(Arc::clone(&doors));
+        let second = SimulatedEquipment::new(Scenario::Normal).with_doors(Arc::clone(&doors));
+        let (mut first_pio, mut second_pio) = (module(&first), module(&second));
+        first.set_up_door(&pass).unwrap();
+        second.set_up_door(&pass).unwrap();
+
+        // A module shows its lines once paired, from its second read.
+        let raise = |pio: &mut VirtualPio<StationPio>| {
+            pio.set_outputs(VALID);
+            for _ in 0..2 {
+                pio.write().unwrap();
+                pio.read().unwrap();
+            }
+        };
+        raise(&mut first_pio);
+        let heard = first_pio.latest_sample().unwrap();
+        assert_eq!(heard.link, PioLink::Connected);
+        assert_eq!(heard.inputs, READY | CLOSED, "a closed door, ready");
+
+        raise(&mut second_pio);
+        assert_ne!(
+            second_pio.latest_sample().unwrap().link,
+            PioLink::Connected,
+            "the one door, held by the robot that raised its lines first"
+        );
     }
 
     /// The standard transfer protocol as the Solution seeds it.

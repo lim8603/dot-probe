@@ -19,7 +19,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::equipment::{
-    EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
+    DoorPass, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
     TransferPhase,
 };
 use probe_fleet_interface::handover::{BundleNotice, LayoutRef, LayoutSlot};
@@ -1499,4 +1499,138 @@ fn a_host_short_of_memory_is_reported_to_the_fleet_and_its_danger_refuses_work()
     linked.await_state("clear", |s| {
         !s.alarms.iter().any(|a| a.code.starts_with("HOST_MEMORY"))
     });
+}
+
+/// A straight line from `N0`, where the robot starts, through `N1` and `N2` a metre
+/// apart, a door standing between them, to `N3`.
+fn door_layout() -> (BundleNotice, Vec<u8>) {
+    let node = |id: &str, x: f64| LayoutNode {
+        id: id.into(),
+        x,
+        y: 0.0,
+        theta: 0.0,
+        z: None,
+        constraints: Vec::new(),
+        service_point: false,
+        enabled: true,
+        arrival_radius: None,
+    };
+    let link = |from: &str, to: &str| LayoutLink {
+        id: format!("{from}-{to}"),
+        from: from.into(),
+        to: to.into(),
+        speed_limit: None,
+        cost: None,
+        drive: Some(LinkDrive {
+            orientation: 0.0,
+            ..LinkDrive::default()
+        }),
+        enabled: true,
+        trajectory: None,
+    };
+    let bundle = LayoutBundle {
+        format: LAYOUT_FORMAT.into(),
+        map: "f1".into(),
+        frame: LAYOUT_FRAME.into(),
+        nodes: vec![
+            node("N0", 0.0),
+            node("N1", 1.0),
+            node("N2", 2.0),
+            node("N3", 3.0),
+        ],
+        links: vec![link("N0", "N1"), link("N1", "N2"), link("N2", "N3")],
+        node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
+    };
+    let bytes = bundle.to_bytes();
+    let id = bundle.identity();
+    (
+        BundleNotice {
+            kind: BUNDLE_KIND_LAYOUT.into(),
+            map: id.map,
+            hash: id.hash,
+            size: bytes.len() as u64,
+            url: String::new(),
+        },
+        bytes,
+    )
+}
+
+/// The standard radio door between `N1` and `N2` of [`door_layout`].
+fn door() -> DoorPass {
+    DoorPass {
+        equipment_id: "door-1".into(),
+        port: "door-1-west".into(),
+        before: "N1".into(),
+        after: "N2".into(),
+        protocol: PinnedProtocol::new(
+            "p-door".into(),
+            1,
+            "RF".into(),
+            false,
+            probe_world::protocol::seeded_body(SEED, "Probe standard door RF").unwrap(),
+        ),
+        comm_id: Some("DOOR01".into()),
+        retries: 0,
+    }
+}
+
+/// A simulated robot passes the door on its route against the simulated door: it
+/// stands in front of it while the leaf opens, drives through and on, and closes it
+/// behind, leaving no door open and raising no alarm on the way.
+#[test]
+fn a_simulated_robot_passes_a_door_on_its_route() {
+    let mut linked = Linked::start_on("door", &model(400, "normal"), false, door_layout());
+    let route = ["N0", "N1", "N2", "N3"].map(String::from).to_vec();
+    let task = TaskSpec::new(Uuid::new_v4(), "navigate")
+        .with_route(route, linked.layout.clone())
+        .with_doors(vec![door()]);
+    // A leg that is not precise ends within its node's arrival radius.
+    let reached =
+        |x: f64, node: f64| (x - node).abs() <= probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M + 0.01;
+    let started = Instant::now();
+    let id = linked.work_on(&task);
+    // When the robot was first and last seen at rest in front of the door.
+    let mut at_the_door: Option<(Instant, Instant)> = None;
+    let done = loop {
+        assert!(
+            started.elapsed() < Duration::from_mins(1),
+            "the pass did not end"
+        );
+        if let Ok(RobotTaskEvent::TaskFailed {
+            task_id,
+            error,
+            door,
+            ..
+        }) = linked.events.try_recv()
+        {
+            panic!("task {task_id} failed: {error} {door:?}");
+        }
+        let state = linked.await_state("on the way", |_| true);
+        assert!(
+            state.doors_left_open.is_empty(),
+            "a door left open: {:?}",
+            state.doors_left_open
+        );
+        assert!(
+            !state.alarms.iter().any(|a| a.code.contains("DOOR")),
+            "a door alarm: {:?}",
+            state.alarms
+        );
+        if state.executing_task == Some(id) && reached(state.x, 1.0) && state.velocity.abs() < 1e-3
+        {
+            let now = Instant::now();
+            at_the_door = Some((at_the_door.map_or(now, |(first, _)| first), now));
+        }
+        if state.completed_tasks.contains(&id) && state.executing_task.is_none() {
+            break state;
+        }
+    };
+    let (first, last) = at_the_door.expect("it stood in front of the door at N1");
+    // Reports arrive every 100 ms or so, so the wait shows a little shorter.
+    assert!(
+        last - first >= Duration::from_millis(probe_handshake::sim::DOOR_OPEN_MS - 300),
+        "it waited {:?} for the leaf to open",
+        last - first
+    );
+    assert!(reached(done.x, 3.0), "at the end: {}", done.x);
 }

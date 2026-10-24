@@ -22,7 +22,8 @@
 //! A robot here refuses a system reset: the reset restarts the process, which
 //! would take every other robot in it down too.
 //!
-//! The entrance for causes inside the robots' bodies ([`http`]) listens on
+//! The entrance for causes inside the robots' bodies and on the doors they share
+//! ([`http`]) listens on
 //! `ROBOT_SIM_HTTP_ADDR` (`127.0.0.1:21111` when unset) and verifies the fleet's
 //! token with `JWT_SECRET`, the Solution Server's value; without it the simulator
 //! does not start. It is served over TLS from `PROBE_TLS_CERT` and `PROBE_TLS_KEY`,
@@ -445,7 +446,8 @@ impl Entrance {
         let listener = tokio::net::TcpListener::bind(&addr)
             .await
             .map_err(|e| format!("ROBOT_SIM_HTTP_ADDR `{addr}`: {e}"))?;
-        let router = http::router(Arc::new(robots), verifier);
+        let doors = probe_robot_server::sim_doors::DoorWorld::process();
+        let router = http::router(Arc::new(robots), doors, verifier);
         let transport = probe_tls::server_transport().map_err(|e| format!("{e:#}"))?;
         tracing::info!(
             "entrance for causes on {}://{addr}/robots",

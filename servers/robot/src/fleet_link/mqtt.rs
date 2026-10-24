@@ -51,7 +51,7 @@ use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bu
 use crate::bundle_fetch;
 use crate::dock_marker::DockMarker;
 use crate::door_work::{self, DoorRobot};
-use crate::factory::PortSetUp;
+use crate::factory::{DoorSetUp, PortSetUp};
 use crate::layout_store::Dock;
 use crate::port_work::{self, ChargeStop, DockingModel, Robot};
 
@@ -237,6 +237,9 @@ pub struct PortTools {
     /// On a simulated robot, puts the equipment of a task's port in front of it
     /// before the handshake.
     pub set_up: Option<PortSetUp>,
+    /// On a simulated robot, puts a door on the task's route in front of it before
+    /// the robot runs the door's protocol.
+    pub set_up_door: Option<DoorSetUp>,
     /// The charge contactor, on a robot that charges over its own PIO module.
     pub charge: Option<ChargeContactor>,
     /// How this model grades its alarms, for the ones that end a charge.
@@ -796,6 +799,9 @@ impl Seat {
                     "a door on the route needs the robot's PIO module",
                 ));
             };
+            if let Some(set_up) = &port.set_up_door {
+                set_up(&leg.door).map_err(Ending::of)?;
+            }
             let Some(call_off) = self.link().begin_door(run) else {
                 return Ok(());
             };

@@ -12,7 +12,7 @@
 use std::fmt;
 
 use probe_device::PioCapability;
-use probe_fleet_interface::equipment::EquipmentStep;
+use probe_fleet_interface::equipment::{DoorPass, EquipmentStep};
 use probe_localization::{LocalizationPort, StubLocalization};
 use probe_navigation::{NavigationPort, StubNavigation};
 use probe_perception::{PerceptionPort, StubPerception};
@@ -123,6 +123,10 @@ pub struct PortSide {
 /// What a simulated robot sets up from a task's step before its handshake: the
 /// equipment at the step's port.
 pub type PortSetUp = Box<dyn Fn(&EquipmentStep) -> Result<(), String> + Send + Sync>;
+
+/// What a simulated robot sets up before it runs a door's protocol in front of
+/// the door: the door its task's route passes.
+pub type DoorSetUp = Box<dyn Fn(&DoorPass) -> Result<(), String> + Send + Sync>;
 
 // ── AlgoFactory ──────────────────────────────────────────────────────────
 
@@ -337,6 +341,8 @@ pub struct FittedPio {
 pub struct SimPorts {
     /// What puts the equipment of a task's port in front of the robot.
     pub set_up: PortSetUp,
+    /// What puts a door on a task's route in front of it.
+    pub set_up_door: DoorSetUp,
     /// Where its transfer device moves a payload: the port set up last.
     pub transfer_peer: TransferPeer,
 }
@@ -570,8 +576,10 @@ fn attach_payload_sensor(
 #[cfg(feature = "virtual")]
 fn sim_ports(equipment: crate::sim_equipment::SimulatedEquipment) -> SimPorts {
     let transfer_peer = equipment.transfer_peer();
+    let doors = equipment.clone();
     SimPorts {
         set_up: Box::new(move |step| equipment.set_up(step)),
+        set_up_door: Box::new(move |pass| doors.set_up_door(pass)),
         transfer_peer,
     }
 }
