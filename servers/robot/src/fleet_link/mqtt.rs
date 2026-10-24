@@ -24,7 +24,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
+use probe_fleet_interface::equipment::{DoorFailure, DoorPlace, EquipmentStep, HandshakeFailure};
 use probe_fleet_interface::types::LoadAboard;
 use probe_fleet_interface::{
     CANCELLED, CHARGE_STOPPED, HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
@@ -39,7 +39,7 @@ use probe_robot::runtime::RuntimeEvent;
 use probe_robot::self_check::SelfCheck;
 use probe_runtime::attachment_runtime::AttachmentEnds;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
-use probe_runtime::pio_binding::PioHandle;
+use probe_runtime::pio_binding::{PioCommand, PioHandle};
 use probe_runtime::{ChargeContactor, ControlSender};
 use probe_world::BundleRef;
 use prost::Message as _;
@@ -50,7 +50,8 @@ use uuid::Uuid;
 use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref};
 use crate::bundle_fetch;
 use crate::dock_marker::DockMarker;
-use crate::factory::PortSetUp;
+use crate::door_work::{self, DoorRobot};
+use crate::factory::{DoorSetUp, PortSetUp};
 use crate::layout_store::Dock;
 use crate::port_work::{self, ChargeStop, DockingModel, Robot};
 
@@ -236,6 +237,9 @@ pub struct PortTools {
     /// On a simulated robot, puts the equipment of a task's port in front of it
     /// before the handshake.
     pub set_up: Option<PortSetUp>,
+    /// On a simulated robot, puts a door on the task's route in front of it before
+    /// the robot runs the door's protocol.
+    pub set_up_door: Option<DoorSetUp>,
     /// The charge contactor, on a robot that charges over its own PIO module.
     pub charge: Option<ChargeContactor>,
     /// How this model grades its alarms, for the ones that end a charge.
@@ -263,6 +267,7 @@ impl std::fmt::Debug for PortTools {
 struct Ending {
     error: String,
     handshake: Option<HandshakeFailure>,
+    door: Option<DoorFailure>,
 }
 
 impl Ending {
@@ -270,6 +275,7 @@ impl Ending {
         Self {
             error: error.into(),
             handshake: None,
+            door: None,
         }
     }
 }
@@ -474,7 +480,7 @@ impl Seat {
     /// raised meanwhile are reported with it, and the next frame carries them only
     /// if they still stand or this one could not go out.
     fn report(&self) -> pb::RobotState {
-        let link = self.link();
+        let mut link = self.link();
         let mut held = lock(&self.alarms);
         let alarms = self.feed.reported_alarms(&mut held.unsent);
         let frame = self.feed.frame(&link, &alarms);
@@ -487,6 +493,7 @@ impl Seat {
         if sent.is_ok() {
             held.unsent = ActiveAlarms::NONE;
             held.sent = alarms;
+            link.doors_left_open_sent(frame.doors_left_open.len());
         }
         frame
     }
@@ -730,6 +737,10 @@ impl Seat {
                 Err(e) => Err(Ending::of(e)),
             }
         };
+        let driven = match driven {
+            Ok(()) if !job.doors.is_empty() => self.pass_doors(run, &job).await,
+            driven => driven,
+        };
         let ended = match (driven, job.equipment.as_ref().zip(job.dock.as_ref())) {
             (Ok(()), Some((step, dock))) => self.work_at_port(run, step, dock, job.stays).await,
             (driven, _) => driven,
@@ -756,15 +767,131 @@ impl Seat {
                         .as_ref()
                         .map_or(String::new(), |h| format!(" ({h:?})"))
                 );
-                let ended = self
-                    .link()
-                    .failed(run, &ending.error, ending.handshake.as_ref());
+                let ended = self.link().failed(
+                    run,
+                    &ending.error,
+                    ending.handshake.as_ref(),
+                    ending.door.as_ref(),
+                );
                 if let Some(ended) = ended {
                     self.report();
                     self.send(event_topic(self.robot()), &ended).await;
                 }
             }
         }
+    }
+
+    /// Passes the doors on take `run`'s route in turn, driving the route on from
+    /// each. A door left open behind the robot is named on the next state frame and
+    /// the robot drives on; a pass called off ends the task as cancelled once the
+    /// robot stands clear of the door; one that fails ends it with the door's
+    /// failure. Returns `Ok` early when the robot left the take. See ADR-102.
+    async fn pass_doors(self: &Arc<Self>, run: Run, job: &Job) -> Result<(), Ending> {
+        for leg in &job.doors {
+            let Some(port) = &self.feed.port else {
+                return Err(Ending::of(
+                    "a door on the route needs the robot's PIO module",
+                ));
+            };
+            let mut pio = port.pio.lock().await;
+            let Some(handle) = pio.as_mut() else {
+                return Err(Ending::of(
+                    "a door on the route needs the robot's PIO module",
+                ));
+            };
+            if let Some(set_up) = &port.set_up_door {
+                set_up(&leg.door).map_err(Ending::of)?;
+            }
+            let Some(call_off) = self.link().begin_door(run) else {
+                return Ok(());
+            };
+            let path = Uuid::new_v4();
+            self.link().piece(run, path, leg.through_route_of.clone());
+            self.report();
+            let on_task = || lock(&self.link).on(run);
+            let robot = DoorRobot {
+                control: self.feed.control.clone(),
+                duty: &self.feed.duty,
+                events: self.feed.events.resubscribe(),
+                pio: handle,
+                call_off: &call_off,
+                on_task: &on_task,
+            };
+            let ended = door_work::run(robot, &leg.door, leg.through.clone(), path).await;
+            drop(pio);
+            self.link().end_door(run);
+            match ended {
+                Err(reason) => return Err(Ending::of(reason)),
+                Ok(Ok(())) => {}
+                Ok(Err(failure)) if failure.place == DoorPlace::After => {
+                    tracing::warn!(
+                        "door {}: left open behind the robot, its stage {} failed",
+                        failure.equipment_id,
+                        failure.stage
+                    );
+                    self.link()
+                        .left_door_open(run, &failure.equipment_id, failure.stage);
+                    self.report();
+                }
+                Ok(Err(failure)) => {
+                    if failure.place == DoorPlace::Inside {
+                        self.lower_after_reset();
+                    }
+                    return Err(Ending {
+                        error: HANDSHAKE.to_owned(),
+                        handshake: None,
+                        door: Some(failure),
+                    });
+                }
+            }
+            if call_off.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(Ending::of(CANCELLED));
+            }
+            if leg.then.is_empty() {
+                continue;
+            }
+            let path = Uuid::new_v4();
+            self.link().piece(run, path, leg.then_route_of.clone());
+            // Subscribed before the path starts: a path the runtime ends at once ends
+            // before the watcher first looks.
+            let events = self.feed.events.resubscribe();
+            let command = ControlCommand::StartNavigation {
+                task_id: path,
+                waypoints: leg.then.clone(),
+            };
+            if self.feed.control.send(command).await.is_err() {
+                return Err(Ending::of(PATH_REFUSED));
+            }
+            self.report();
+            let marker = self.feed.dock_marker.as_ref();
+            match watch_path(&self.link, &self.feed.duty, events, run, path, marker).await {
+                Ok(Driven::Completed { .. }) => self.link().path_driven(run),
+                Ok(Driven::Left) => return Ok(()),
+                Err(e) => return Err(Ending::of(e)),
+            }
+        }
+        Ok(())
+    }
+
+    /// Drops the PIO lines a door pass left up inside the door once a person has
+    /// reset the robot: the pass's halt stops the robot first, and the reset lets
+    /// it go. A handshake that holds the module meanwhile is let finish first.
+    fn lower_after_reset(self: &Arc<Self>) {
+        let seat = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut duty = seat.feed.duty.clone();
+            let stopped = |d: &DutySample| d.fault == probe_robot::RobotFaultState::EmergencyStop;
+            if duty.wait_for(stopped).await.is_err()
+                || duty.wait_for(|d| !stopped(d)).await.is_err()
+            {
+                return;
+            }
+            if let Some(port) = &seat.feed.port
+                && let Some(pio) = port.pio.lock().await.as_mut()
+            {
+                pio.command(PioCommand::default());
+            }
+        });
     }
 
     /// Runs the handshake `step` asks for at the end of take `run`'s path.
@@ -903,6 +1030,7 @@ impl Seat {
                     (Err(failure), _) => Err(Ending {
                         error: HANDSHAKE.to_owned(),
                         handshake: Some(failure),
+                        door: None,
                     }),
                 }
             }

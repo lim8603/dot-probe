@@ -1,11 +1,12 @@
 use chrono::FixedOffset;
-use probe_fleet_interface::equipment::{EquipmentStep, TransferDirection};
+use probe_fleet_interface::DOORS_CONTRACT;
+use probe_fleet_interface::equipment::{DoorPass, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
     PATH_FAILED, PATH_REFUSED,
 };
-use probe_fleet_interface_conduit::{CONTRACT_VERSION, equipment_from_pb, equipment_to_pb, pb};
+use probe_fleet_interface_conduit::{doors_to_pb, equipment_from_pb, equipment_to_pb, pb};
 use probe_robot::WorkStage;
 use probe_robot::alarm::codes;
 use probe_robot::types::{Pose, RobotVelocity};
@@ -20,7 +21,8 @@ use probe_world::{
 use uuid::Uuid;
 
 use super::{
-    Dispatch, Handover, IN_HANDSHAKE, Identity, Link, Observed, Orders, RobotOrder, Run, bundle_ref,
+    Dispatch, Handover, IN_HANDSHAKE, Identity, Job, Link, Observed, Orders, RobotOrder, Run,
+    bundle_ref,
 };
 use crate::boot::Boot;
 
@@ -372,7 +374,10 @@ fn the_announcement_names_this_boot_and_the_contract() {
     let announced = link().announcement(WALL_MS);
     assert_eq!(announced.robot_id, ROBOT.to_string());
     assert_eq!(announced.boot_id, boot().id.to_string());
-    assert_eq!(announced.contract_version, CONTRACT_VERSION);
+    assert_eq!(
+        announced.contract_version, DOORS_CONTRACT,
+        "it reads the doors on a route"
+    );
     assert_eq!(announced.model, "virtual-amr");
     assert_eq!(announced.capabilities, ["navigation", "pio_rf"]);
     assert_eq!(announced.announced_at_ms, WALL_MS);
@@ -938,13 +943,17 @@ fn a_task_given_up_is_ended_once_with_its_attempt() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
     let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
-    let ended = link.failed(one, PATH_FAILED, None).unwrap();
+    let ended = link.failed(one, PATH_FAILED, None, None).unwrap();
     assert_eq!(
         (ended.task_id.as_str(), ended.error.as_str(), ended.attempt),
         (task(1).as_str(), PATH_FAILED, 2)
     );
     assert_eq!(state(&link).executing_task, "");
-    assert_eq!(link.failed(one, PATH_FAILED, None), None, "no longer on it");
+    assert_eq!(
+        link.failed(one, PATH_FAILED, None, None),
+        None,
+        "no longer on it"
+    );
 }
 
 #[test]
@@ -960,7 +969,7 @@ fn an_earlier_take_cannot_end_the_task_taken_again() {
     second.attempt = 2;
     let new = take(&mut link, &second);
 
-    assert_eq!(link.failed(old, PATH_REFUSED, None), None);
+    assert_eq!(link.failed(old, PATH_REFUSED, None, None), None);
     assert!(!link.completed(old));
     assert!(!link.begin_handshake(old));
     assert!(link.on(new) && !link.on(old));
@@ -970,9 +979,13 @@ fn an_earlier_take_cannot_end_the_task_taken_again() {
         (task(1).as_str(), 0),
         "the new take runs on"
     );
-    let ended = link.failed(new, PATH_FAILED, None).unwrap();
+    let ended = link.failed(new, PATH_FAILED, None, None).unwrap();
     assert_eq!((ended.error.as_str(), ended.attempt), (PATH_FAILED, 2));
-    assert_eq!(link.failed(new, PATH_FAILED, None), None, "ended once");
+    assert_eq!(
+        link.failed(new, PATH_FAILED, None, None),
+        None,
+        "ended once"
+    );
 }
 
 #[tokio::test]
@@ -2048,4 +2061,201 @@ fn the_fleets_deviation_limits_reach_the_path_follower_in_its_units() {
     });
     assert!((deviation.line_m - 0.15).abs() < 1e-12);
     assert!((deviation.heading_rad - 0.087).abs() < 1e-12);
+}
+
+/// Five nodes in a row, `A` to `E`, 2 m apart, linked both ways.
+fn row(map: &str) -> (BundleNotice, Vec<u8>) {
+    let ids = ["A", "B", "C", "D", "E"];
+    let nodes = ids
+        .iter()
+        .zip(0..)
+        .map(|(id, i)| LayoutNode {
+            id: (*id).into(),
+            x: 2.0 * f64::from(i),
+            y: 0.0,
+            theta: 0.0,
+            z: None,
+            constraints: Vec::new(),
+            service_point: false,
+            enabled: true,
+            arrival_radius: None,
+        })
+        .collect();
+    let mut links = Vec::new();
+    for pair in ids.windows(2) {
+        for (from, to) in [(pair[0], pair[1]), (pair[1], pair[0])] {
+            links.push(LayoutLink {
+                trajectory: None,
+                id: format!("{from}-{to}"),
+                from: from.into(),
+                to: to.into(),
+                speed_limit: None,
+                cost: None,
+                drive: None,
+                enabled: true,
+            });
+        }
+    }
+    published(&LayoutBundle {
+        format: LAYOUT_FORMAT.into(),
+        map: map.into(),
+        frame: LAYOUT_FRAME.into(),
+        nodes,
+        links,
+        node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
+    })
+}
+
+/// A door on the standard door's protocol over `medium`, from `before` to `after`.
+fn door(id: &str, before: &str, after: &str, medium: &str) -> DoorPass {
+    let body = probe_world::seeded::standard_body("Probe standard door RF");
+    DoorPass {
+        equipment_id: id.into(),
+        port: "west".into(),
+        before: before.into(),
+        after: after.into(),
+        protocol: PinnedProtocol::new("p-door".into(), 1, medium.into(), false, body),
+        comm_id: (medium == "RF").then(|| "DOOR01".into()),
+        retries: 0,
+    }
+}
+
+fn through_doors(route: &[&str], doors: &[DoorPass], on: &BundleNotice) -> pb::DispatchRequest {
+    pb::DispatchRequest {
+        doors: doors_to_pb(doors),
+        ..navigate(&task(1), MISSION, route, on)
+    }
+}
+
+fn job(link: &mut Link, msg: &pb::DispatchRequest) -> Job {
+    match link.offer(msg) {
+        Dispatch::Take(job) => *job,
+        other => panic!("expected the task taken, got {other:?}"),
+    }
+}
+
+fn refusal(link: &mut Link, msg: &pb::DispatchRequest) -> String {
+    match link.offer(msg) {
+        Dispatch::Refuse(reason) => reason,
+        other => panic!("expected the task refused, got {other:?}"),
+    }
+}
+
+fn xs(path: &[probe_robot::types::Waypoint]) -> Vec<f64> {
+    path.iter().map(|w| w.x).collect()
+}
+
+/// A route through a door is driven up to the node before it, through it, and on
+/// from the node past it, each piece naming the route's nodes it stands for.
+#[test]
+fn a_route_through_a_door_is_driven_in_pieces_split_at_it() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let route = ["A", "B", "C", "D", "E"];
+    let job = job(
+        &mut link,
+        &through_doors(&route, &[door("door-1", "B", "C", "RF")], &on.0),
+    );
+
+    assert_eq!(xs(&job.path), [0.0, 2.0]);
+    assert_eq!(job.route_of, [0, 1]);
+    let [leg] = job.doors.as_slice() else {
+        panic!("one door, got {:?}", job.doors);
+    };
+    assert_eq!(leg.door.equipment_id, "door-1");
+    assert_eq!(xs(&leg.through), [2.0, 4.0]);
+    assert_eq!(leg.through_route_of, [1, 2]);
+    assert_eq!(xs(&leg.then), [4.0, 6.0, 8.0]);
+    assert_eq!(leg.then_route_of, [2, 3, 4]);
+}
+
+/// A route that starts at the node before a door drives through it first, and one
+/// that ends past it drives nothing on.
+#[test]
+fn a_route_from_a_door_drives_through_it_first() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = job(
+        &mut link,
+        &through_doors(&["B", "C"], &[door("door-1", "B", "C", "RF")], &on.0),
+    );
+
+    assert!(job.path.is_empty());
+    assert_eq!(xs(&job.doors[0].through), [2.0, 4.0]);
+    assert_eq!(job.doors[0].through_route_of, [0, 1]);
+    assert!(job.doors[0].then.is_empty());
+}
+
+/// Doors the robot cannot pass are refused before it moves, each with its reason.
+#[test]
+fn doors_the_robot_cannot_pass_are_refused_before_it_moves() {
+    let on = row("f1");
+    let route = ["A", "B", "C", "D", "E"];
+    let mut link = ready(&on);
+    let mut refused = |doors: &[DoorPass]| refusal(&mut link, &through_doors(&route, doors, &on.0));
+
+    assert!(refused(&[door("door-1", "B", "X", "RF")]).contains("not both on the route"));
+    assert!(refused(&[door("door-1", "C", "B", "RF")]).contains("reaches `B` before `C`"));
+    let both = [
+        door("door-1", "B", "D", "RF"),
+        door("door-2", "C", "E", "RF"),
+    ];
+    assert!(refused(&both).contains("overlap"));
+    let mut transfer = door("door-1", "B", "C", "RF");
+    transfer.protocol = rf_protocol();
+    assert!(refused(&[transfer]).contains("passes no door"));
+    assert!(refused(&[door("door-1", "B", "C", "IR")]).contains("needs pio_ir"));
+    assert_eq!(state(&link).executing_task, "", "nothing taken");
+}
+
+/// The fleet's cancel at a door is taken, not refused: it calls the pass off and
+/// the task stays until the robot stands clear of the door. Meanwhile the robot,
+/// resting at the door, is working.
+#[test]
+fn a_cancel_at_a_door_calls_the_pass_off_and_keeps_the_task() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = job(
+        &mut link,
+        &through_doors(&["A", "B", "C"], &[door("door-1", "B", "C", "RF")], &on.0),
+    );
+    let call_off = link.begin_door(job.run).unwrap();
+    assert_eq!(
+        frame(&link, idle_automatic(), &ActiveAlarms::NONE).run_state,
+        pb::RunState::Working as i32
+    );
+
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+        .unwrap();
+    assert_eq!((orders.robot.as_slice(), orders.ended), (&[][..], None));
+    assert!(call_off.load(std::sync::atomic::Ordering::Acquire));
+    assert_eq!(state(&link).executing_task, task(1));
+
+    link.end_door(job.run);
+    let ended = link
+        .failed(job.run, CANCELLED, None, None)
+        .expect("the task ends once the pass is over");
+    assert_eq!(ended.error, CANCELLED);
+}
+
+/// A door left open behind the robot rides the state frames until one goes out,
+/// and no frame after.
+#[test]
+fn a_door_left_open_rides_the_next_frame_out_once() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = job(
+        &mut link,
+        &through_doors(&["A", "B", "C"], &[door("door-1", "B", "C", "RF")], &on.0),
+    );
+    link.left_door_open(job.run, "door-1", 6);
+
+    let frame = state(&link);
+    assert_eq!(frame.doors_left_open.len(), 1);
+    assert_eq!(frame.doors_left_open[0].equipment_id, "door-1");
+    assert_eq!(frame.doors_left_open[0].stage, 6);
+    assert_eq!(state(&link).doors_left_open.len(), 1, "until one goes out");
+    link.doors_left_open_sent(frame.doors_left_open.len());
+    assert!(state(&link).doors_left_open.is_empty());
 }

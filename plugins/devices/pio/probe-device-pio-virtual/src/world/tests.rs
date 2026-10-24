@@ -9,8 +9,8 @@ use probe_device::{
     Connectable, DeviceDriver, PioAddress, PioCapability, PioLink, PioPeer, PioPort,
 };
 use probe_handshake::{
-    Cause, Direction, Event, Executor, Failure, Inputs, Payload, Phase, Plan, Progress, Report,
-    Scenario, TransferCommand,
+    Cause, Direction, DoorCause, Event, Executor, Failure, Inputs, Payload, Phase, Plan, Progress,
+    Report, Scenario, TransferCommand,
 };
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 
@@ -550,4 +550,82 @@ fn a_rack_that_trades_no_signals_never_answers_and_still_holds_its_payload() {
     assert_eq!(result, Ok(()));
     assert!(loaded, "the robot's own transfer moved the payload");
     assert!(!material.load(Ordering::Acquire));
+}
+
+/// The standard door, as the Solution seeds it.
+fn door_body() -> ProtocolBody {
+    probe_world::seeded::standard_body("Probe standard door RF")
+}
+
+#[test]
+fn a_door_lets_one_robot_through_at_a_time_and_moves_its_leaf_by_the_world_clock() {
+    const VALID: u8 = 1 << 0;
+    const OPEN_REQ: u8 = 1 << 1;
+    const READY: u8 = 1 << 0;
+    const OPENED: u8 = 1 << 1;
+    const CLOSED: u8 = 1 << 2;
+    let (world, now) = clocked([radio("door-1", door_body(), "DOOR01", false)]);
+    let (mut first, mut second) = (world.robot(), world.robot());
+    let peer = rf("DOOR01");
+
+    assert_eq!(first.respond(&peer, VALID).inputs, READY | CLOSED);
+    assert!(
+        !second.respond(&peer, VALID).reachable,
+        "the door talks to the robot that raised its lines first"
+    );
+    assert_eq!(world.door_is_open("door-1"), Some(false));
+
+    assert_eq!(first.respond(&peer, VALID | OPEN_REQ).inputs, READY);
+    now.store(probe_handshake::sim::DOOR_OPEN_MS, Ordering::Relaxed);
+    assert_eq!(
+        first.respond(&peer, VALID | OPEN_REQ).inputs,
+        READY | OPENED
+    );
+    assert_eq!(world.door_is_open("door-1"), Some(true));
+
+    assert!(
+        first.respond(&peer, 0).reachable,
+        "dropping its lines lets go"
+    );
+    assert!(second.respond(&peer, VALID).reachable);
+}
+
+#[test]
+fn a_door_misbehaves_as_the_simulation_says_and_stops_when_told() {
+    const VALID: u8 = 1 << 0;
+    const OPEN_REQ: u8 = 1 << 1;
+    let (world, now) = clocked([radio("door-1", door_body(), "DOOR01", false)]);
+    let mut robot = world.robot();
+    let peer = rf("DOOR01");
+
+    assert!(world.set_door_cause("door-1", Some(DoorCause::StuckClosed)));
+    robot.respond(&peer, VALID | OPEN_REQ);
+    now.store(60_000, Ordering::Relaxed);
+    robot.respond(&peer, VALID | OPEN_REQ);
+    assert_eq!(world.door_is_open("door-1"), Some(false), "it never opens");
+
+    assert!(world.set_door_cause("door-1", None));
+    assert!(world.set_door_timing("door-1", 200, 200));
+    robot.respond(&peer, VALID | OPEN_REQ);
+    now.store(60_200, Ordering::Relaxed);
+    robot.respond(&peer, VALID | OPEN_REQ);
+    assert_eq!(world.door_is_open("door-1"), Some(true));
+
+    assert!(world.set_door_cause("door-1", Some(DoorCause::Silent)));
+    assert!(!robot.respond(&peer, VALID).reachable);
+
+    assert!(!world.set_door_cause("door-2", None), "no such port");
+    assert_eq!(world.door_is_open("door-2"), None);
+}
+
+#[test]
+fn a_door_whose_protocol_does_not_show_where_it_stands_is_refused() {
+    let mut body = door_body();
+    for signal in &mut body.signals.equipment_to_robot {
+        signal.role = None;
+    }
+    assert_eq!(
+        EquipmentWorld::new([radio("door-1", body, "DOOR01", false)]).unwrap_err(),
+        WorldError::UnreadableDoor("door-1".into())
+    );
 }

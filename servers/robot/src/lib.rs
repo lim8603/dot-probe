@@ -9,6 +9,7 @@ pub mod causes;
 pub mod counters;
 pub mod data_dir;
 pub mod dock_marker;
+pub mod door_work;
 pub mod factory;
 pub mod fleet_link;
 pub mod host_memory;
@@ -19,6 +20,8 @@ pub mod log_queue;
 pub mod port_demo;
 pub mod port_work;
 pub mod sampler;
+#[cfg(feature = "virtual")]
+pub mod sim_doors;
 #[cfg(feature = "virtual")]
 pub mod sim_equipment;
 pub mod tick_report;

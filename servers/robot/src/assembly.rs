@@ -29,7 +29,7 @@ use crate::counters::{
 };
 use crate::data_dir::{self, DataDir};
 use crate::dock_marker::DockMarker;
-use crate::factory::{self, DeviceRole, FittedPio, PortSetUp, TransferPeer};
+use crate::factory::{self, DeviceRole, DoorSetUp, FittedPio, PortSetUp, TransferPeer};
 use crate::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use crate::fleet_link::{Identity, Link};
 use crate::lifetime;
@@ -140,11 +140,12 @@ pub async fn assemble(
     if config.self_test.main_contactor == probe_runtime::config::MainContactorTest::OpenRequest {
         process.test_main_contactor_at_start()?;
     }
-    let (set_up, transfer_peer) = fitted
+    let (set_ups, transfer_peer) = fitted
         .sim
         .take()
-        .map(|sim| (sim.set_up, sim.transfer_peer))
+        .map(|sim| ((sim.set_up, sim.set_up_door), sim.transfer_peer))
         .unzip();
+    let (set_up, set_up_door) = set_ups.unzip();
     attach_attachment(&mut process, config, transfer_peer)?;
     let kept = keep_lifetime(&mut process, spec.data_dir, spec.robot_id).await;
     if let Some(limit) = config.self_test.release_test_limit_rad() {
@@ -173,7 +174,7 @@ pub async fn assemble(
             (spec.robot_id, brokers),
             spec.boot,
             alarm_table.clone(),
-            (fitted.pio, set_up, charge, fitted.sensing),
+            (fitted.pio, (set_up, set_up_door), charge, fitted.sensing),
             docking,
             (kept.dock_marker, counters),
         )
@@ -441,6 +442,10 @@ fn charge_contactor(process: &RobotProcess, roles: &[DeviceRole]) -> Option<Char
         .flatten()
 }
 
+/// What puts a task's port, and a door on its route, in front of a simulated
+/// robot.
+type SetUps = (Option<PortSetUp>, Option<DoorSetUp>);
+
 /// The robot's link to its fleet, ready to start.
 struct FleetStart {
     link: Link,
@@ -459,7 +464,8 @@ struct FleetStart {
 impl FleetStart {
     /// The link of the robot `config` builds, `fleet` naming its id and brokers,
     /// for this `boot`; `pio` is its PIO module, if it has one, and `set_up` puts a
-    /// task's port in front of it when it is simulated; `dock_marker` keeps
+    /// task's port, and `set_up_door` a door on its route, in front of it when it is
+    /// simulated; `dock_marker` keeps
     /// its docking across a stop and `counters` count its tasks and transfers, when it
     /// has a data directory.
     fn new(
@@ -467,9 +473,9 @@ impl FleetStart {
         (robot_id, brokers): (uuid::Uuid, Brokers),
         boot: Boot,
         alarm_table: probe_robot::AlarmTable,
-        (pio, set_up, charge, sensing): (
+        (pio, (set_up, set_up_door), charge, sensing): (
             Option<FittedPio>,
-            Option<PortSetUp>,
+            SetUps,
             Option<ChargeContactor>,
             TransferSensing,
         ),
@@ -511,6 +517,7 @@ impl FleetStart {
                 pio: tokio::sync::Mutex::new(pio.map(|p| p.handle)),
                 docking,
                 set_up,
+                set_up_door,
                 charge,
                 alarm_table: table,
                 sensing,

@@ -175,6 +175,12 @@ impl ControlSender {
         self.safety.set_equipment_paused(paused);
     }
 
+    /// Says whether the robot drives through a door that shows itself not open; the
+    /// safety loop raises `DOOR_NOT_OPEN_ON_PASS` meanwhile, which pauses the robot.
+    pub fn set_door_not_open(&self, shut: bool) {
+        self.safety.set_door_not_open(shut);
+    }
+
     /// Says whether the last check after a charge could not see the charge
     /// contactor open; the safety loop raises `CONTACTOR_OPEN_UNCONFIRMED` meanwhile.
     pub fn set_contactor_open_unconfirmed(&self, unconfirmed: bool) {

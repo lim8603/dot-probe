@@ -224,6 +224,9 @@ pub struct SafetyInputs {
     /// The equipment pauses the step of the handshake under way: written by the
     /// handshake, read by the safety loop.
     equipment_paused: std::sync::atomic::AtomicBool,
+    /// The robot drives through a door that shows itself not open: written by the
+    /// door pass, read by the safety loop.
+    door_not_open: std::sync::atomic::AtomicBool,
     /// The last check after a charge could not see the charge contactor open:
     /// written by the handshake, read by the safety loop.
     contactor_open_unconfirmed: std::sync::atomic::AtomicBool,
@@ -514,10 +517,12 @@ pub enum WorkFault {
     /// The check of the steering after a charge found a wheel or a switch not as
     /// asked.
     SteerCheckFailed = 7,
+    /// A door pass failed with the robot inside the door.
+    HaltedInDoor = 8,
 }
 
 impl WorkFault {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::LiftShort,
         Self::LoadMismatch,
         Self::HaltedInDock,
@@ -526,6 +531,7 @@ impl WorkFault {
         Self::LegDeviated,
         Self::ChargeContactorNotOpen,
         Self::SteerCheckFailed,
+        Self::HaltedInDoor,
     ];
 
     /// The fault a leg the robot gave up on reports.
@@ -552,12 +558,18 @@ impl WorkFault {
             Self::LegDeviated => codes::PATH_DEVIATION,
             Self::ChargeContactorNotOpen => codes::CONTACTOR_AUX_FEEDBACK_MISMATCH,
             Self::SteerCheckFailed => codes::STEER_CHECK_FAILED,
+            Self::HaltedInDoor => codes::PIO_HALTED_IN_DOOR,
         }
     }
 }
 
 /// The runs whose steps have timeout codes, in slot order.
-const RUNS: [PioRun; 3] = [PioRun::Receive, PioRun::Deliver, PioRun::Charge];
+const RUNS: [PioRun; 4] = [
+    PioRun::Receive,
+    PioRun::Deliver,
+    PioRun::Charge,
+    PioRun::Door,
+];
 /// One slot per step of each run.
 const STAGE_TIMEOUTS: usize = RUNS.len() * PIO_STAGES;
 /// The slot of `PAYLOAD_ABSENT_AT_PORT`, after the stage timeouts.
@@ -571,6 +583,7 @@ const fn run_slot(run: PioRun) -> usize {
         PioRun::Receive => 0,
         PioRun::Deliver => 1,
         PioRun::Charge => 2,
+        PioRun::Door => 3,
     }
 }
 
@@ -724,6 +737,7 @@ impl SafetyInputs {
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
                 equipment_paused: std::sync::atomic::AtomicBool::new(false),
+                door_not_open: std::sync::atomic::AtomicBool::new(false),
                 contactor_open_unconfirmed: std::sync::atomic::AtomicBool::new(false),
                 steer_check_unconfirmed: std::sync::atomic::AtomicBool::new(false),
                 raised_since: probe_robot::alarm::RaisedSince::default(),
@@ -1311,6 +1325,14 @@ impl SafetyInputs {
             .store(paused, std::sync::atomic::Ordering::Release);
     }
 
+    /// Says whether the robot drives through a door that shows itself not open:
+    /// while it does, the safety loop raises `DOOR_NOT_OPEN_ON_PASS`, which pauses
+    /// the robot. Wait-free.
+    pub fn set_door_not_open(&self, shut: bool) {
+        self.door_not_open
+            .store(shut, std::sync::atomic::Ordering::Release);
+    }
+
     /// Says whether the last check after a charge could not see the charge
     /// contactor open: while it could not, the safety loop raises
     /// `CONTACTOR_OPEN_UNCONFIRMED`. A reset does not clear it; a later check that
@@ -1528,6 +1550,12 @@ impl SafetyInputs {
     /// Raises the alarms the robot's work keeps standing for as long as it says.
     fn raise_work_flags(&self, raw: &mut ActiveAlarms) {
         self.raise_equipment_paused(raw);
+        if self
+            .door_not_open
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            raw.raise(codes::DOOR_NOT_OPEN_ON_PASS);
+        }
         self.raise_contactor_open_unconfirmed(raw);
         if self
             .steer_check_unconfirmed
@@ -4034,17 +4062,17 @@ mod tests {
         inputs.clear_estop();
         assert_eq!(
             raised(),
-            [false; 8],
+            [false; 9],
             "a reset with nothing reported raises nothing"
         );
         inputs.report_work_fault(WorkFault::LiftShort);
         assert_eq!(
             raised(),
-            [true, false, false, false, false, false, false, false]
+            [true, false, false, false, false, false, false, false, false]
         );
         assert_eq!(
             raised(),
-            [true, false, false, false, false, false, false, false],
+            [true, false, false, false, false, false, false, false, false],
             "it stands with nothing more said"
         );
         for fault in [
@@ -4055,20 +4083,21 @@ mod tests {
             WorkFault::LegDeviated,
             WorkFault::ChargeContactorNotOpen,
             WorkFault::SteerCheckFailed,
+            WorkFault::HaltedInDoor,
         ] {
             inputs.report_work_fault(fault);
         }
-        assert_eq!(raised(), [true; 8], "each stands on its own");
+        assert_eq!(raised(), [true; 9], "each stands on its own");
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 8]);
+        assert_eq!(raised(), [false; 9]);
         inputs.report_work_fault(WorkFault::LoadMismatch);
         assert_eq!(
             raised(),
-            [false, true, false, false, false, false, false, false],
+            [false, true, false, false, false, false, false, false, false],
             "a later report raises it again"
         );
         inputs.clear_estop();
-        assert_eq!(raised(), [false; 8]);
+        assert_eq!(raised(), [false; 9]);
         assert_eq!(
             WorkFault::SteerCheckFailed.code().spec().grade,
             probe_robot::AlarmGrade::Critical
@@ -4081,6 +4110,7 @@ mod tests {
             WorkFault::LegMissed,
             WorkFault::LegDeviated,
             WorkFault::ChargeContactorNotOpen,
+            WorkFault::HaltedInDoor,
         ] {
             assert_eq!(
                 fault.code().spec().grade,
@@ -4118,6 +4148,7 @@ mod tests {
                 codes::PATH_DEVIATION,
                 codes::CONTACTOR_AUX_FEEDBACK_MISMATCH,
                 codes::STEER_CHECK_FAILED,
+                codes::PIO_HALTED_IN_DOOR,
             ]
         );
     }
@@ -4185,6 +4216,27 @@ mod tests {
         assert!(raised());
         assert!(raised(), "it stands with nothing more said");
         inputs.set_equipment_paused(false);
+        assert!(!raised());
+    }
+
+    /// A door the robot passes through showing itself not open pauses the robot for
+    /// as long as the door pass says it lasts.
+    #[test]
+    fn a_door_not_open_on_the_pass_stands_while_it_lasts() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let raised = || {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_work_flags(&mut raw);
+            raw.contains(codes::DOOR_NOT_OPEN_ON_PASS)
+        };
+        assert_eq!(
+            codes::DOOR_NOT_OPEN_ON_PASS.spec().grade,
+            probe_robot::AlarmGrade::Danger
+        );
+        assert!(!raised());
+        inputs.set_door_not_open(true);
+        assert!(raised());
+        inputs.set_door_not_open(false);
         assert!(!raised());
     }
 

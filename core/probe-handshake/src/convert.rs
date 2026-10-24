@@ -62,6 +62,10 @@ pub enum ConvertError {
     /// The work moves no payload and its protocol neither charges nor passes a door.
     #[error("the step moves no payload, and its protocol neither charges nor passes a door")]
     NoTransfer,
+    /// A door's protocol does not pass a door: it would never drive the robot
+    /// through.
+    #[error("the door's protocol passes no door")]
+    NotADoor,
     /// A door's protocol came as the work at a port: it runs on the route, at the
     /// door, and never at a dock.
     #[error("the port's protocol passes a door, which runs on the route and not at a port")]

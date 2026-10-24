@@ -1,7 +1,6 @@
 //! Door runs against a simulated door keeping a door protocol.
 //!
-//! The body is the standard door's shape with what the robot needs to run it: the
-//! pass stage, the door's open and closed roles and an error signal on each side.
+//! The body is the standard door's as the Solution seeds it.
 //! The robot's drive through takes [`PASS_MS`] of moving and stands still while the
 //! executor says the door is shut on it.
 
@@ -38,36 +37,7 @@ const LIMIT_MS: u64 = 1_200_000;
 const PASS: u16 = 4;
 
 fn door_body() -> ProtocolBody {
-    serde_json::from_str(
-        r#"{
-          "signals": {
-            "robot_to_equipment": [
-              {"bit": 0, "name": "VALID",     "behavior": "LEVEL_HOLD"},
-              {"bit": 1, "name": "OPEN_REQ",  "behavior": "LEVEL_HOLD"},
-              {"bit": 2, "name": "HOLD",      "behavior": "LEVEL_HOLD"},
-              {"bit": 3, "name": "CLOSE_REQ", "behavior": "LEVEL_HOLD"},
-              {"bit": 7, "name": "ERROR",     "behavior": "FAULT", "role": "error"}
-            ],
-            "equipment_to_robot": [
-              {"bit": 0, "name": "READY",  "behavior": "LEVEL_HOLD"},
-              {"bit": 1, "name": "OPENED", "behavior": "STATE_MIRROR", "role": "door_open"},
-              {"bit": 2, "name": "CLOSED", "behavior": "STATE_MIRROR", "role": "door_closed"},
-              {"bit": 7, "name": "ERROR",  "behavior": "FAULT", "role": "error"}
-            ]
-          },
-          "stages": [
-            {"name": "init",    "expect": [],                   "output": [],                     "timeout_s": 10},
-            {"name": "start",   "expect": [],                   "output": ["VALID"],              "timeout_s": 60},
-            {"name": "open",    "expect": ["READY"],            "output": ["VALID", "OPEN_REQ"],  "timeout_s": 30},
-            {"name": "opened",  "expect": ["READY", "OPENED"],  "output": ["VALID", "OPEN_REQ"],  "timeout_s": 30},
-            {"name": "pass",    "expect": ["READY", "OPENED"],  "output": ["VALID", "HOLD"],      "timeout_s": 300, "action": "pass"},
-            {"name": "close",   "expect": ["READY", "OPENED"],  "output": ["VALID", "CLOSE_REQ"], "timeout_s": 30},
-            {"name": "closed",  "expect": ["READY", "CLOSED"],  "output": ["VALID"],              "timeout_s": 30},
-            {"name": "end",     "expect": [],                   "output": [],                     "timeout_s": 10}
-          ]
-        }"#,
-    )
-    .unwrap()
+    probe_world::seeded::standard_body("Probe standard door RF")
 }
 
 fn door_plan(retries: u8) -> Plan {

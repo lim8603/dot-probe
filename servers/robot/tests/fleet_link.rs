@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 use probe_fleet_interface::{
-    FleetInterfacePort, INITIALIZING, InitRobot, NO_HANDOVER, RobotFaultState, RobotStateUpdated,
+    DOORS_CONTRACT, FleetInterfacePort, INITIALIZING, InitRobot, NO_HANDOVER, RobotFaultState,
+    RobotStateUpdated,
 };
-use probe_fleet_interface_conduit::{CONTRACT_VERSION, MqttConduitAdapter};
+use probe_fleet_interface_conduit::MqttConduitAdapter;
 use uuid::Uuid;
 
 /// Kills the child if a failed assertion leaves it running, and removes its data
@@ -147,7 +148,7 @@ fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
         .recv_timeout(Duration::from_secs(30))
         .expect("robot-serve's announcement");
     assert_eq!(announced.robot_id, robot_id);
-    assert_eq!(announced.contract_version, CONTRACT_VERSION);
+    assert_eq!(announced.contract_version, DOORS_CONTRACT);
     assert!(announced.capabilities.iter().any(|c| c == "navigation"));
     let boot = announced.boot_id;
 

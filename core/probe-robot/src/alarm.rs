@@ -527,6 +527,35 @@ catalog! {
     /// safety scanners still guard it; what perception last read stands meanwhile, so a
     /// target it saw stays raised. See ADR-079.
     PERCEPTION_UNRESPONSIVE = Warning, Localization, Observed("perception completes a cycle again");
+    /// A stage of a door pass outlasted its time: the cause, standing beside whatever
+    /// alarm stops the robot where it stood. The number is the stage a door failure
+    /// reports, `_00` to `_15`. It clears once the robot has dropped every PIO line
+    /// in front of the door or past it, or on a reset. See ADR-102.
+    PIO_TIMEOUT_DOOR_00 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_01 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_02 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_03 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_04 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_05 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_06 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_07 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_08 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_09 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_10 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_11 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_12 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_13 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_14 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    PIO_TIMEOUT_DOOR_15 = Warning, Payload, Observed("the robot has dropped every PIO line outside the door");
+    /// The robot drives through a door that shows itself not open: it pauses where it
+    /// stands, its lines held so the door stays as it is, and goes on once the door
+    /// shows itself open again. The pass stage's own time still runs. See ADR-102.
+    DOOR_NOT_OPEN_ON_PASS = Danger, Payload, Source;
+    /// A door pass failed with the robot inside the door, its lines held so the door
+    /// does not close on it: the pass outlasted its time or the robot could not drive
+    /// it. An emergency stop that a person resets once they have seen to the robot
+    /// and the door; the reset drops the lines. See ADR-102.
+    PIO_HALTED_IN_DOOR = Emergency, Payload, Reset;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
@@ -541,6 +570,8 @@ pub enum PioRun {
     Receive,
     Deliver,
     Charge,
+    /// A pass through a door on the route.
+    Door,
 }
 
 /// The timeout code of `stage` in a run of `run`, numbered as a handshake failure
@@ -554,6 +585,7 @@ pub const fn pio_stage_timeout(run: PioRun, stage: usize) -> Option<AlarmCode> {
         PioRun::Receive => codes::PIO_TIMEOUT_RECEIVE_00,
         PioRun::Deliver => codes::PIO_TIMEOUT_DELIVER_00,
         PioRun::Charge => codes::PIO_TIMEOUT_CHARGE_00,
+        PioRun::Door => codes::PIO_TIMEOUT_DOOR_00,
     };
     // Each run's codes are declared in stage order, one after another.
     #[expect(clippy::cast_possible_truncation, reason = "stage is below PIO_STAGES")]
@@ -566,6 +598,7 @@ const _: () = assert!(codes::PIO_TIMEOUT_RECEIVE_15.0 == codes::PIO_TIMEOUT_RECE
 const _: () = assert!(codes::PIO_TIMEOUT_DELIVER_00.0 == codes::PIO_TIMEOUT_RECEIVE_15.0 + 1);
 const _: () = assert!(codes::PIO_TIMEOUT_DELIVER_15.0 == codes::PIO_TIMEOUT_DELIVER_00.0 + 15);
 const _: () = assert!(codes::PIO_TIMEOUT_CHARGE_15.0 == codes::PIO_TIMEOUT_CHARGE_00.0 + 15);
+const _: () = assert!(codes::PIO_TIMEOUT_DOOR_15.0 == codes::PIO_TIMEOUT_DOOR_00.0 + 15);
 
 // ── Active set ─────────────────────────────────────────────────────────
 
@@ -994,6 +1027,7 @@ mod tests {
             (PioRun::Receive, "RECEIVE"),
             (PioRun::Deliver, "DELIVER"),
             (PioRun::Charge, "CHARGE"),
+            (PioRun::Door, "DOOR"),
         ] {
             for stage in 0..PIO_STAGES {
                 let code = pio_stage_timeout(run, stage).unwrap();
@@ -1013,6 +1047,7 @@ mod tests {
     fn a_robot_halted_in_the_dock_or_failing_its_path_stops_for_a_person() {
         for code in [
             codes::PIO_HALTED_IN_DOCK,
+            codes::PIO_HALTED_IN_DOOR,
             codes::PATH_LEG_UNDRIVABLE,
             codes::PRECISE_LEG_MISSED,
             codes::PATH_DEVIATION,

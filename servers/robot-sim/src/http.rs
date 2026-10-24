@@ -1,14 +1,18 @@
 //! The simulator's entrance for causes inside a virtual robot's body: put one on,
 //! fix it, and press the robot's reset, robot by robot. See ADR-101.
 //!
+//! Causes in the world the robots share go in by the world's own path: a door's
+//! faults by the door's placement id, on the process's door world
+//! ([`probe_robot_server::sim_doors`]), which every robot here passes. See ADR-102.
+//!
 //! It lives in this process, never in `robot-serve`: a robot on site carries no way
 //! to fake a fault. Each cause goes in as a virtual device's input
 //! ([`probe_robot_server::causes`]), so what it leads to is the real runtime's.
 //!
 //! Authentication is the fleet's access token, verified by the same rule as
-//! order-sim's (ADR-029 Amendment 1), and every route checks the caller's role: there
-//! is no path without both. A loopback bind is no protection, as any page the
-//! operator visits can reach 127.0.0.1.
+//! order-sim's, and every route checks the caller's role: there is no path without
+//! both. A loopback bind is no protection, as any page the operator visits can reach
+//! 127.0.0.1. See ADR-029.
 
 use std::sync::Arc;
 
@@ -20,6 +24,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use probe_robot_server::causes::{CAUSE_NAMES, Cause, CauseBoard, CauseError};
+use probe_robot_server::sim_doors::{DOOR_FAULT_NAMES, DoorFault, DoorFaultError, DoorWorld};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -132,6 +137,7 @@ impl TokenVerifier {
 #[derive(Clone)]
 struct AppState {
     robots: Arc<Vec<SimRobot>>,
+    doors: Arc<DoorWorld>,
     verifier: Arc<TokenVerifier>,
 }
 
@@ -143,10 +149,16 @@ impl AppState {
 }
 
 /// The router: `GET /robots`, `GET /robots/{robot_id}/causes`,
-/// `PUT` and `DELETE /robots/{robot_id}/causes/{cause}`, `POST /robots/{robot_id}/reset`.
+/// `PUT` and `DELETE /robots/{robot_id}/causes/{cause}`, `POST /robots/{robot_id}/reset`,
+/// and for the doors of `doors`, `GET /world/doors` and `PUT` and
+/// `DELETE /world/doors/{equipment_id}/causes/{cause}`.
 ///
 /// `verifier` is required, not optional, so no path serves this unauthenticated.
-pub fn router(robots: Arc<Vec<SimRobot>>, verifier: Arc<TokenVerifier>) -> Router {
+pub fn router(
+    robots: Arc<Vec<SimRobot>>,
+    doors: Arc<DoorWorld>,
+    verifier: Arc<TokenVerifier>,
+) -> Router {
     Router::new()
         .route("/robots", get(list).options(preflight))
         .route(
@@ -158,7 +170,18 @@ pub fn router(robots: Arc<Vec<SimRobot>>, verifier: Arc<TokenVerifier>) -> Route
             put(put_cause).delete(fix_cause).options(preflight),
         )
         .route("/robots/{robot_id}/reset", post(reset).options(preflight))
-        .with_state(AppState { robots, verifier })
+        .route("/world/doors", get(list_doors).options(preflight))
+        .route(
+            "/world/doors/{equipment_id}/causes/{cause}",
+            put(put_door_fault)
+                .delete(fix_door_fault)
+                .options(preflight),
+        )
+        .with_state(AppState {
+            robots,
+            doors,
+            verifier,
+        })
 }
 
 /// `*` is safe here: the credential is an explicit bearer header, never a cookie.
@@ -259,22 +282,24 @@ async fn put_cause(
     let Some(robot) = state.robot(&robot_id) else {
         return with_cors(no_robot());
     };
-    let params = if body.iter().all(u8::is_ascii_whitespace) {
-        Value::Null
-    } else {
-        match serde_json::from_slice(&body) {
-            Ok(params) => params,
-            Err(e) => {
-                let why = format!("the body is no JSON: {e}");
-                return with_cors((StatusCode::UNPROCESSABLE_ENTITY, why).into_response());
-            }
-        }
+    let params = match params(&body) {
+        Ok(params) => params,
+        Err(why) => return with_cors((StatusCode::UNPROCESSABLE_ENTITY, why).into_response()),
     };
     let outcome = Cause::parse(&name, &params).and_then(|cause| robot.board.put(cause, now_ms()));
     with_cors(match outcome {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => refused(&e),
     })
+}
+
+/// A cause's parameters from a request's body: `null` for an empty one, or why
+/// the body is none.
+fn params(body: &Bytes) -> Result<Value, String> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Null);
+    }
+    serde_json::from_slice(body).map_err(|e| format!("the body is no JSON: {e}"))
 }
 
 /// Fixes the cause; one that does not stand is fixed already.
@@ -312,6 +337,88 @@ async fn reset(
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => refused(&e),
     })
+}
+
+/// Every door a robot here has met or a fault stands on: whether it stands open,
+/// `null` until a robot meets it, and its faults; with the faults a door takes.
+async fn list_doors(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    let doors: Vec<Value> = state
+        .doors
+        .doors()
+        .into_iter()
+        .map(|door| {
+            let faults: Vec<Value> = door
+                .faults
+                .iter()
+                .map(|s| {
+                    json!({
+                        "cause": s.fault.name(),
+                        "params": s.fault.params(),
+                        "since_ms": s.since_ms,
+                    })
+                })
+                .collect();
+            json!({
+                "equipment_id": door.equipment_id,
+                "open": door.open,
+                "causes": faults,
+            })
+        })
+        .collect();
+    with_cors(axum::Json(json!({ "doors": doors, "accepts": DOOR_FAULT_NAMES })).into_response())
+}
+
+/// Puts the fault on the door, its parameters in the body; putting it again
+/// replaces them. A door no robot has met yet takes it once one does.
+async fn put_door_fault(
+    State(state): State<AppState>,
+    Path((equipment_id, name)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    let params = match params(&body) {
+        Ok(params) => params,
+        Err(why) => return with_cors((StatusCode::UNPROCESSABLE_ENTITY, why).into_response()),
+    };
+    let outcome = DoorFault::parse(&name, &params)
+        .and_then(|fault| state.doors.put(&equipment_id, fault, now_ms()));
+    with_cors(match outcome {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => door_refused(&e),
+    })
+}
+
+/// Fixes the fault on the door; one that does not stand is fixed already.
+async fn fix_door_fault(
+    State(state): State<AppState>,
+    Path((equipment_id, name)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    if !DOOR_FAULT_NAMES.contains(&name.as_str()) {
+        return with_cors(door_refused(&DoorFaultError::Unknown(name)));
+    }
+    state.doors.fix(&equipment_id, &name);
+    with_cors(StatusCode::NO_CONTENT.into_response())
+}
+
+/// As [`refused`]: an unknown fault is 404 and parameters it cannot take 422; a
+/// door standing another misbehaviour is 409 until that one is fixed.
+fn door_refused(error: &DoorFaultError) -> Response {
+    let status = match error {
+        DoorFaultError::Unknown(_) => StatusCode::NOT_FOUND,
+        DoorFaultError::Params(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        DoorFaultError::Standing { .. } => StatusCode::CONFLICT,
+    };
+    (status, error.to_string()).into_response()
 }
 
 /// An unknown cause names nothing here (404), parameters it cannot take are the
@@ -380,7 +487,8 @@ mod tests {
             board: Arc::new(CauseBoard::new(fitted.causes)),
         }];
         let verifier = Arc::new(TokenVerifier::from_secret(SECRET));
-        (router(Arc::new(robots), verifier), id, process)
+        let doors = Arc::new(DoorWorld::default());
+        (router(Arc::new(robots), doors, verifier), id, process)
     }
 
     async fn call(
@@ -413,6 +521,12 @@ mod tests {
             ("PUT", format!("/robots/{id}/causes/estop_pressed")),
             ("DELETE", format!("/robots/{id}/causes/estop_pressed")),
             ("POST", format!("/robots/{id}/reset")),
+            ("GET", "/world/doors".to_owned()),
+            ("PUT", "/world/doors/door-1/causes/stuck_closed".to_owned()),
+            (
+                "DELETE",
+                "/world/doors/door-1/causes/stuck_closed".to_owned(),
+            ),
         ];
         let operator = token("Operator", "fleet_access");
         let solution = token("Developer", "access");
@@ -463,6 +577,91 @@ mod tests {
         assert_eq!(status, StatusCode::NO_CONTENT, "fixed already");
         let (_, body) = call(&app, "GET", &format!("/robots/{id}/causes"), auth, "").await;
         assert_eq!(body, "[]");
+    }
+
+    #[tokio::test]
+    async fn a_door_fault_goes_on_shows_and_comes_off_before_any_robot_meets_the_door() {
+        let (app, _, _robot) = app();
+        let developer = token("Developer", "fleet_access");
+        let auth = Some(developer.as_str());
+        let slow = "/world/doors/door-1/causes/slow";
+        let (status, _) = call(
+            &app,
+            "PUT",
+            slow,
+            auth,
+            r#"{"open_ms":4000,"close_ms":2500}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let stuck = "/world/doors/door-1/causes/stuck_closed";
+        let (status, _) = call(&app, "PUT", stuck, auth, "").await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        let (status, body) = call(&app, "GET", "/world/doors", auth, "").await;
+        assert_eq!(status, StatusCode::OK);
+        let world: Value = serde_json::from_str(&body).unwrap();
+        let door = &world["doors"][0];
+        assert_eq!(door["equipment_id"], "door-1");
+        assert_eq!(door["open"], Value::Null, "no robot has met it");
+        assert_eq!(door["causes"][0]["cause"], "stuck_closed");
+        assert_eq!(door["causes"][1]["params"]["open_ms"], 4000);
+        assert!(
+            world["accepts"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("closes_on_pass"))
+        );
+
+        let (status, body) = call(
+            &app,
+            "PUT",
+            "/world/doors/door-1/causes/stuck_open",
+            auth,
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "stuck_closed stands");
+        assert!(body.contains("stuck_closed"), "{body}");
+
+        for path in [stuck, slow, stuck] {
+            let (status, _) = call(&app, "DELETE", path, auth, "").await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{path}");
+        }
+        let (_, body) = call(&app, "GET", "/world/doors", auth, "").await;
+        let world: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(world["doors"], json!([]));
+
+        for (method, uri, body, expected) in [
+            (
+                "PUT",
+                "/world/doors/door-1/causes/jammed",
+                "",
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                "DELETE",
+                "/world/doors/door-1/causes/jammed",
+                "",
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                "PUT",
+                slow,
+                r#"{"open_ms":0,"close_ms":1}"#,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                "PUT",
+                stuck,
+                r#"{"extra":1}"#,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            ("PUT", stuck, "not json", StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let (status, _) = call(&app, method, uri, auth, body).await;
+            assert_eq!(status, expected, "{method} {uri} {body}");
+        }
     }
 
     #[tokio::test]
