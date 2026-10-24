@@ -72,6 +72,7 @@ import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { type Protocol } from '../master/useProtocols';
 import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
+import { systemName } from '../../lib/systemNames';
 
 type Solution = components['schemas']['Solution'];
 type UpdateSolution = components['schemas']['UpdateSolution'];
@@ -1024,14 +1025,18 @@ function MasterDeclarationRow({
    * solution then reads the declaration as is.
    */
   pins: Array<{ id: string; version: number }> | null;
-  options: Array<{ id: string; name: string }>;
+  options: Array<{ id: string; name: string; is_system?: boolean | null }>;
   editable: boolean;
   busy: boolean;
   onChange: (next: string[]) => void;
   testId: string;
 }) {
   const { t } = useTranslation('solution');
-  const nameOf = (id: string) => options.find((o) => o.id === id)?.name ?? shortHash(id);
+  const label = (o: { name: string; is_system?: boolean | null }) => systemName(t, o.name, o.is_system);
+  const nameOf = (id: string) => {
+    const option = options.find((o) => o.id === id);
+    return option ? label(option) : shortHash(id);
+  };
 
   if (lifecycle !== 'draft' && pins === null) {
     return (
@@ -1095,7 +1100,7 @@ function MasterDeclarationRow({
       <Autocomplete
         multiple
         options={options}
-        getOptionLabel={(o) => o.name}
+        getOptionLabel={(o) => label(o)}
         isOptionEqualToValue={(a, b) => a.id === b.id}
         value={options.filter((o) => declaredIds.includes(o.id))}
         disabled={busy}
@@ -1185,7 +1190,10 @@ function CompositionTab({
   const overlayProtocolRefs = [
     ...new Set(overlay.doc.ports.flatMap((p) => (p.direct_comm ? [p.direct_comm.protocol_id] : []))),
   ];
-  const protocolName = (id: string) => protocols.find((p) => p.id === id)?.name ?? shortHash(id);
+  const protocolName = (id: string) => {
+    const protocol = protocols.find((p) => p.id === id);
+    return protocol ? systemName(t, protocol.name, protocol.is_system) : shortHash(id);
+  };
   const pinned = pinnedIds.map(
     (pid) => swPackages.find((p) => p.id === pid) ?? null,
   );

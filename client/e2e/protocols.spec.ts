@@ -320,7 +320,7 @@ test('instance port protocol -> read by the editor -> save -> protocol pin row o
   expect(placedPort.equipment_port_id).toBe('A1');
   expect(placedPort.direct_comm?.protocol_id).toBe(protocolId);
   expect(placedPort.direct_comm?.timeout_overrides).toEqual({ '2': 240 });
-  expect(placedPort.direct_comm?.protocol_name).toBe('프로브 표준 이재 RF');
+  expect(placedPort.direct_comm?.protocol_name).toBe('Probe standard transfer RF');
   expect(placedPort.direct_comm?.protocol_medium).toBe('RF');
 
   // Picking that port in the equipment card's port rows shows the instance port card: the
