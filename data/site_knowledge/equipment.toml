@@ -1,0 +1,12 @@
+# Equipment archetypes: the outline and ports a kind of equipment brings, by
+# industry and process area. `width` and `depth` (m) are required and take the
+# geometry rule.
+#
+# [[equipment]]
+# id = "vacuum_oven"
+# name = "..."
+# statement = "..."
+# industry = ["secondary_battery"]
+# process_area = ["electrode", "cell_assembly"]
+# values.width = { value = 3.0, unit = "m", basis = { assumption = "A-001" } }
+# values.depth = { value = 4.0, unit = "m", basis = { assumption = "A-001" } }

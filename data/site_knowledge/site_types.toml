@@ -1,0 +1,9 @@
+# Site types: layout grammars sites follow, with the records that show them
+# and the test elements they typically bring.
+#
+# [[site_type]]
+# id = "long_strip"
+# name = "..."
+# statement = "..."
+# grounds = ["F-0001", "M-01"]
+# test_elements = ["speed_door"]

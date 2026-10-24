@@ -102,6 +102,53 @@ date = 2026-10-24
 uncertain = true
 "#;
 
+const ROBOTS: &str = r#"
+[[robot]]
+id = "roll_lift"
+name = "Roll lift carrier"
+size_class = "large"
+statement = "A lift carrier that sets a roll on a latch rack and backs out."
+industry = ["secondary_battery"]
+values.length = { value = 2.0, unit = "m", basis = { testimony = "M-01" } }
+values.width = { value = 1.4, unit = "m", basis = { assumption = "A-001" } }
+values.payload = { value = 1500, unit = "kg", basis = { fact = ["F-0001"] } }
+"#;
+
+const EQUIPMENT: &str = r#"
+[[equipment]]
+id = "vacuum_oven"
+name = "Vacuum oven"
+statement = "A pass-through oven a roll goes in at the front of and out at the back."
+industry = ["secondary_battery"]
+process_area = ["electrode"]
+values.width = { value = 3.0, unit = "m", basis = { assumption = "A-001" } }
+values.depth = { value = 4.0, unit = "m", basis = { assumption = "A-001" } }
+"#;
+
+const SITE_TYPES: &str = r#"
+[[site_type]]
+id = "long_strip"
+name = "Long strip"
+statement = "Serial steps along a long building, with long runs between store and line."
+grounds = ["F-0003"]
+test_elements = ["speed_door"]
+"#;
+
+const TEST_ELEMENTS: &str = r#"
+[[test_element]]
+id = "speed_door"
+name = "Speed door"
+statement = "A door the door protocol opens between two process areas."
+standing = "site_fact"
+grounds = ["M-01"]
+
+[[test_element]]
+id = "narrow_no_passing"
+name = "Narrow aisle"
+statement = "An aisle too narrow for two robots to pass each other."
+standing = "intent"
+"#;
+
 fn pack_text() -> PackText {
     PackText {
         pack: Some("schema = 1\n".to_owned()),
@@ -110,6 +157,10 @@ fn pack_text() -> PackText {
         facts: FACTS.to_owned(),
         assumptions: ASSUMPTIONS.to_owned(),
         testimony: TESTIMONY.to_owned(),
+        robots: ROBOTS.to_owned(),
+        equipment: EQUIPMENT.to_owned(),
+        site_types: SITE_TYPES.to_owned(),
+        test_elements: TEST_ELEMENTS.to_owned(),
     }
 }
 
@@ -148,6 +199,22 @@ fn testimony(t: &mut PackText) -> &mut String {
 
 fn vocabulary(t: &mut PackText) -> &mut String {
     &mut t.vocabulary
+}
+
+fn robots(t: &mut PackText) -> &mut String {
+    &mut t.robots
+}
+
+fn equipment(t: &mut PackText) -> &mut String {
+    &mut t.equipment
+}
+
+fn site_types(t: &mut PackText) -> &mut String {
+    &mut t.site_types
+}
+
+fn test_elements(t: &mut PackText) -> &mut String {
+    &mut t.test_elements
 }
 
 #[track_caller]
@@ -228,8 +295,9 @@ fn an_id_is_given_once() {
 
 #[test]
 fn an_id_is_its_prefix_and_enough_digits() {
-    let issues = pack_issues(testimony, "id = \"M-01\"", "id = \"M-1\"");
-    assert_one(&issues, "is not `M-` and 2 or more digits");
+    // F-0004 is cited by no other record, so only its own id is at fault.
+    let issues = pack_issues(facts, "id = \"F-0004\"", "id = \"F-4\"");
+    assert_one(&issues, "is not `F-` and 4 or more digits");
 }
 
 #[test]
@@ -708,5 +776,125 @@ fn a_test_element_says_what_it_exercises() {
             "opening_width = { unit = \"m\" }",
         ),
         "test_element[0].values.opening_width: no `value` or `range`",
+    );
+}
+
+#[test]
+fn the_fixture_catalogue_reads_whole() {
+    let pack = pack();
+    assert_eq!(pack.robots["roll_lift"].values.len(), 3);
+    assert_eq!(pack.equipment.len(), 1);
+    assert_eq!(pack.site_types.len(), 1);
+    assert_eq!(pack.test_elements.len(), 2);
+}
+
+#[test]
+fn an_archetype_carries_its_outline() {
+    let issues = pack_issues(
+        robots,
+        "values.width = { value = 1.4, unit = \"m\", basis = { assumption = \"A-001\" } }
+",
+        "",
+    );
+    assert_one(&issues, "robot roll_lift: no `width` value");
+    let issues = pack_issues(
+        equipment,
+        "values.depth = { value = 4.0, unit = \"m\", basis = { assumption = \"A-001\" } }
+",
+        "",
+    );
+    assert_one(&issues, "equipment vacuum_oven: no `depth` value");
+}
+
+/// The outline feeds the promotion gate's geometry; a payload does not.
+#[test]
+fn an_archetype_outline_takes_the_geometry_rule() {
+    let issues = pack_issues(
+        robots,
+        "values.width = { value = 1.4, unit = \"m\", basis = { assumption = \"A-001\" } }",
+        "values.width = { value = 1.4, unit = \"m\", basis = { fact = [\"F-0001\"] } }",
+    );
+    assert_one(
+        &issues,
+        "robot roll_lift.values.width: geometry rests on a grade B fact",
+    );
+}
+
+#[test]
+fn an_archetype_value_rests_on_a_record_the_pack_holds() {
+    assert_one(
+        &pack_issues(robots, "fact = [\"F-0001\"]", "fact = [\"F-0099\"]"),
+        "robot roll_lift.values.payload: fact `F-0099` is not in the pack",
+    );
+}
+
+#[test]
+fn equipment_belongs_to_an_industry_and_its_process_areas() {
+    assert_one(
+        &pack_issues(
+            equipment,
+            "industry = [\"secondary_battery\"]
+process_area",
+            "industry = []
+process_area",
+        ),
+        "`industry` names none",
+    );
+    assert_one(
+        &pack_issues(
+            equipment,
+            "process_area = [\"electrode\"]",
+            "process_area = [\"body_shop\"]",
+        ),
+        "belongs to `automotive`",
+    );
+}
+
+#[test]
+fn a_catalogue_id_is_snake_case() {
+    assert_one(
+        &pack_issues(robots, "id = \"roll_lift\"", "id = \"RollLift\""),
+        "robot RollLift: the id is not snake_case ASCII",
+    );
+}
+
+#[test]
+fn a_site_type_names_test_elements_and_grounds_the_pack_holds() {
+    assert_one(
+        &pack_issues(
+            site_types,
+            "test_elements = [\"speed_door\"]",
+            "test_elements = [\"moat\"]",
+        ),
+        "test element `moat` is not in the catalogue",
+    );
+    assert_one(
+        &pack_issues(
+            site_types,
+            "grounds = [\"F-0003\"]",
+            "grounds = [\"F-0099\"]",
+        ),
+        "ground `F-0099` is not a record of the pack",
+    );
+}
+
+#[test]
+fn a_test_element_sites_show_names_its_grounds() {
+    assert_one(
+        &pack_issues(
+            test_elements,
+            "grounds = [\"M-01\"]
+",
+            "",
+        ),
+        "a site fact names the records that show it",
+    );
+}
+
+#[test]
+fn a_spec_places_only_catalogued_test_elements() {
+    assert_one(
+        &spec_issues("element = \"speed_door\"", "element = \"moat\""),
+        "`moat` is not a test element of the catalogue",
     );
 }

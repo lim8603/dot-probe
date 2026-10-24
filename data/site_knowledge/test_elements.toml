@@ -1,0 +1,11 @@
+# Test elements: placements that exercise a product function. `standing` says
+# why one is in a seed: site_fact (sites show it; `grounds` names the records) |
+# structural (it follows from the layout) | intent (put in on purpose). A spec's
+# `[[test_element]]` names one of these by id.
+#
+# [[test_element]]
+# id = "speed_door"
+# name = "..."
+# statement = "..."
+# standing = "site_fact"
+# grounds = ["M-01"]

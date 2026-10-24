@@ -38,18 +38,19 @@ pub struct SiteSpec {
     pub seed: u64,
     /// Values the promotion gate's geometry depends on, by name.
     #[serde(default)]
-    pub geometry: BTreeMap<String, SpecValue>,
+    pub geometry: BTreeMap<String, Valued>,
     /// Every other site value, by name.
     #[serde(default)]
-    pub values: BTreeMap<String, SpecValue>,
+    pub values: BTreeMap<String, Valued>,
     #[serde(default, rename = "test_element")]
     pub test_elements: Vec<TestElement>,
 }
 
-/// A site value: a number or a range, its unit, and its basis.
+/// A value with the record it rests on: a number or a range, its unit, and
+/// its basis. Site values and catalogue archetypes both carry these.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SpecValue {
+pub struct Valued {
     #[serde(default)]
     pub value: Option<f64>,
     #[serde(default)]
@@ -177,6 +178,10 @@ impl SiteSpec {
             issues.push(issue("spec", "`robots` is 0"));
         }
 
+        let site = Site {
+            industry: &self.industry,
+            robots: self.robots,
+        };
         let mut report = SpecReport::default();
         for (section, values, gate) in [
             ("geometry", &self.geometry, true),
@@ -190,16 +195,22 @@ impl SiteSpec {
                 if gate && self.values.contains_key(name) {
                     issues.push(issue(&at, "the name is both geometry and a value"));
                 }
-                check_spec_quantity(&at, value.value, value.range, &value.unit, &mut issues);
-                if let Some(class) = self.check_basis(&at, &value.basis, gate, pack, &mut issues) {
+                if let Some(class) = check_valued(&at, value, gate, pack, Some(&site), &mut issues)
+                {
                     *report.by_basis.entry(class).or_default() += 1;
                 }
             }
         }
         for (i, element) in self.test_elements.iter().enumerate() {
             let at = format!("test_element[{i}]");
-            if !is_snake_case(&element.element) {
-                issues.push(issue(&at, "`element` is not a snake_case kind"));
+            if !pack.test_elements.contains_key(&element.element) {
+                issues.push(issue(
+                    &at,
+                    format!(
+                        "`{}` is not a test element of the catalogue",
+                        element.element
+                    ),
+                ));
             }
             if element.purpose.trim().is_empty() {
                 issues.push(issue(
@@ -222,92 +233,112 @@ impl SiteSpec {
             Err(issues)
         }
     }
+}
 
-    /// The basis class of a value, or `None` once a defect is recorded.
-    fn check_basis(
-        &self,
-        at: &str,
-        basis: &Basis,
-        gate: bool,
-        pack: &KnowledgePack,
-        issues: &mut Vec<PackIssue>,
-    ) -> Option<BasisClass> {
-        let before = issues.len();
-        let class = match basis {
-            Basis::Fact(ids) => {
-                if ids.is_empty() {
-                    issues.push(issue(at, "`basis.fact` lists no fact"));
-                }
-                for id in ids {
-                    match pack.facts.get(id) {
-                        None => issues.push(issue(at, format!("fact `{id}` is not in the pack"))),
-                        Some(fact) => self.check_fit(at, id, &fact.applies_to, issues),
-                    }
-                }
-                pack.weakest_grade(ids).map(BasisClass::Fact)
+/// The site a value is used for: a record whose conditions leave it out is
+/// refused.
+pub(crate) struct Site<'a> {
+    pub industry: &'a str,
+    pub robots: u32,
+}
+
+/// Checks a value's number, unit and basis, and answers its basis class, or
+/// `None` once a defect is recorded. `gate` holds the value to the geometry
+/// rule; `site`, when given, to the records' conditions.
+pub(crate) fn check_valued(
+    at: &str,
+    value: &Valued,
+    gate: bool,
+    pack: &KnowledgePack,
+    site: Option<&Site<'_>>,
+    issues: &mut Vec<PackIssue>,
+) -> Option<BasisClass> {
+    let before = issues.len();
+    check_spec_quantity(at, value.value, value.range, &value.unit, issues);
+    let fit = |id: &str, applies_to: &AppliesTo, issues: &mut Vec<PackIssue>| {
+        if let Some(site) = site {
+            check_fit(at, id, applies_to, site, issues);
+        }
+    };
+    let class = match &value.basis {
+        Basis::Fact(ids) => {
+            if ids.is_empty() {
+                issues.push(issue(at, "`basis.fact` lists no fact"));
             }
-            Basis::Testimony(id) => match pack.testimony.get(id) {
-                None => {
-                    issues.push(issue(at, format!("testimony `{id}` is not in the pack")));
-                    None
+            for id in ids {
+                match pack.facts.get(id) {
+                    None => issues.push(issue(at, format!("fact `{id}` is not in the pack"))),
+                    Some(fact) => fit(id, &fact.applies_to, issues),
                 }
-                Some(record) => {
-                    self.check_fit(at, id, &record.applies_to, issues);
-                    Some(BasisClass::Testimony)
-                }
-            },
-            Basis::Assumption(id) => match pack.assumptions.get(id) {
-                None => {
-                    issues.push(issue(at, format!("assumption `{id}` is not in the pack")));
-                    None
-                }
-                Some(record) => {
-                    self.check_fit(at, id, &record.applies_to, issues);
-                    Some(BasisClass::Assumption)
-                }
-            },
-        };
-        if gate
-            && let Some(BasisClass::Fact(grade)) =
-                class.filter(|c| *c != BasisClass::Fact(Grade::A))
-        {
-            issues.push(issue(
-                at,
-                format!(
-                    "geometry rests on a grade {grade:?} fact; it takes grade A, testimony, or an assumption that says so"
-                ),
-            ));
+            }
+            pack.weakest_grade(ids).map(BasisClass::Fact)
         }
-        if issues.len() == before { class } else { None }
+        Basis::Testimony(id) => match pack.testimony.get(id) {
+            None => {
+                issues.push(issue(at, format!("testimony `{id}` is not in the pack")));
+                None
+            }
+            Some(record) => {
+                fit(id, &record.applies_to, issues);
+                Some(BasisClass::Testimony)
+            }
+        },
+        Basis::Assumption(id) => match pack.assumptions.get(id) {
+            None => {
+                issues.push(issue(at, format!("assumption `{id}` is not in the pack")));
+                None
+            }
+            Some(record) => {
+                fit(id, &record.applies_to, issues);
+                Some(BasisClass::Assumption)
+            }
+        },
+    };
+    if gate
+        && let Some(BasisClass::Fact(grade)) = class.filter(|c| *c != BasisClass::Fact(Grade::A))
+    {
+        issues.push(issue(
+            at,
+            format!(
+                "geometry rests on a grade {grade:?} fact; it takes grade A, testimony, or an assumption that says so"
+            ),
+        ));
     }
+    if issues.len() == before { class } else { None }
+}
 
-    /// Refuses a record whose conditions leave this site out: another industry,
-    /// or a fleet size outside its band.
-    fn check_fit(&self, at: &str, id: &str, applies_to: &AppliesTo, issues: &mut Vec<PackIssue>) {
-        if !applies_to.industry.is_empty() && !applies_to.industry.contains(&self.industry) {
-            issues.push(issue(
-                at,
-                format!(
-                    "`{id}` holds for {:?}, not `{}`",
-                    applies_to.industry, self.industry
-                ),
-            ));
-        }
-        if let Some(scale) = applies_to.robots
-            && !(scale.min..=scale.max).contains(&self.robots)
-        {
-            issues.push(issue(
-                at,
-                format!(
-                    "`{id}` holds for {} – {} robots, not {}",
-                    scale.min, scale.max, self.robots
-                ),
-            ));
-        }
+/// Refuses a record whose conditions leave the site out: another industry, or
+/// a fleet size outside its band.
+fn check_fit(
+    at: &str,
+    id: &str,
+    applies_to: &AppliesTo,
+    site: &Site<'_>,
+    issues: &mut Vec<PackIssue>,
+) {
+    if !applies_to.industry.is_empty() && !applies_to.industry.iter().any(|i| i == site.industry) {
+        issues.push(issue(
+            at,
+            format!(
+                "`{id}` holds for {:?}, not `{}`",
+                applies_to.industry, site.industry
+            ),
+        ));
+    }
+    if let Some(scale) = applies_to.robots
+        && !(scale.min..=scale.max).contains(&site.robots)
+    {
+        issues.push(issue(
+            at,
+            format!(
+                "`{id}` holds for {} – {} robots, not {}",
+                scale.min, scale.max, site.robots
+            ),
+        ));
     }
 }
 
-/// A spec value always has a number or a range, and its unit.
+/// A value always has a number or a range, and its unit.
 fn check_spec_quantity(
     at: &str,
     value: Option<f64>,

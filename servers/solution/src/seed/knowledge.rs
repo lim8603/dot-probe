@@ -11,6 +11,7 @@
 //! | `facts.toml` | facts (`F-####`) with a grade and the sources they rest on |
 //! | `assumptions.toml` | assumptions (`A-###`) with where their basis is to be found |
 //! | `testimony.toml` | first-hand testimony (`M-##`) with its date |
+//! | `robots.toml` · `equipment.toml` · `site_types.toml` · `test_elements.toml` | the catalogue ([`super::catalog`]) |
 //!
 //! Every record reads on its own: a sentence, a value or a range with its unit,
 //! the conditions it holds under, and how far it is to be trusted. Conditions
@@ -29,6 +30,11 @@ use std::path::Path;
 
 use probe_fleet_interface::capability;
 use serde::Deserialize;
+
+use super::catalog::{
+    EquipmentArchetype, EquipmentFile, RobotArchetype, RobotsFile, SiteType, SiteTypesFile,
+    TestElementKind, TestElementsFile, check_catalogue,
+};
 use toml::value::Datetime;
 
 /// The pack schema this build reads.
@@ -297,9 +303,13 @@ pub struct KnowledgePack {
     pub facts: BTreeMap<String, Fact>,
     pub assumptions: BTreeMap<String, Assumption>,
     pub testimony: BTreeMap<String, Testimony>,
+    pub robots: BTreeMap<String, RobotArchetype>,
+    pub equipment: BTreeMap<String, EquipmentArchetype>,
+    pub site_types: BTreeMap<String, SiteType>,
+    pub test_elements: BTreeMap<String, TestElementKind>,
 }
 
-/// The six files' text, as [`KnowledgePack::parse`] takes them. A file that is
+/// The pack's files' text, as [`KnowledgePack::parse`] takes them. A file that is
 /// absent reads as empty, except `pack.toml`, which must say its schema.
 #[derive(Debug, Clone, Default)]
 pub struct PackText {
@@ -309,6 +319,10 @@ pub struct PackText {
     pub facts: String,
     pub assumptions: String,
     pub testimony: String,
+    pub robots: String,
+    pub equipment: String,
+    pub site_types: String,
+    pub test_elements: String,
 }
 
 impl PackText {
@@ -338,6 +352,10 @@ impl PackText {
             facts: read("facts.toml").unwrap_or_default(),
             assumptions: read("assumptions.toml").unwrap_or_default(),
             testimony: read("testimony.toml").unwrap_or_default(),
+            robots: read("robots.toml").unwrap_or_default(),
+            equipment: read("equipment.toml").unwrap_or_default(),
+            site_types: read("site_types.toml").unwrap_or_default(),
+            test_elements: read("test_elements.toml").unwrap_or_default(),
         };
         if issues.is_empty() {
             Ok(text)
@@ -445,12 +463,58 @@ impl KnowledgePack {
                 &mut issues,
             );
         }
+        pack.parse_catalogue(text, &mut issues);
 
         pack.check_records(&mut issues);
+        check_catalogue(&pack, &mut issues);
         if issues.is_empty() {
             Ok(pack)
         } else {
             Err(issues)
+        }
+    }
+
+    /// Parses the catalogue files into the pack; [`check_catalogue`] checks
+    /// them once every record is in.
+    fn parse_catalogue(&mut self, text: &PackText, issues: &mut Vec<PackIssue>) {
+        let robots =
+            parse_file::<RobotsFile>("robots.toml", &text.robots, issues).unwrap_or_default();
+        let equipment = parse_file::<EquipmentFile>("equipment.toml", &text.equipment, issues)
+            .unwrap_or_default();
+        let site_types = parse_file::<SiteTypesFile>("site_types.toml", &text.site_types, issues)
+            .unwrap_or_default();
+        let test_elements =
+            parse_file::<TestElementsFile>("test_elements.toml", &text.test_elements, issues)
+                .unwrap_or_default();
+        for robot in robots.robot {
+            insert_unique("robot", robot.id.clone(), robot, &mut self.robots, issues);
+        }
+        for record in equipment.equipment {
+            insert_unique(
+                "equipment",
+                record.id.clone(),
+                record,
+                &mut self.equipment,
+                issues,
+            );
+        }
+        for record in site_types.site_type {
+            insert_unique(
+                "site type",
+                record.id.clone(),
+                record,
+                &mut self.site_types,
+                issues,
+            );
+        }
+        for record in test_elements.test_element {
+            insert_unique(
+                "test element",
+                record.id.clone(),
+                record,
+                &mut self.test_elements,
+                issues,
+            );
         }
     }
 

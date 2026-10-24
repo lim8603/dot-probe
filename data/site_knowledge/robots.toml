@@ -1,0 +1,14 @@
+# Robot archetypes: one body and payload kind within a size class (small |
+# medium | large | forklift). `length` and `width` are required (m); they and
+# `turning_radius` feed the promotion gate's geometry, so they rest on grade A
+# facts, testimony or an assumption. Other values (`payload` in kg, speeds)
+# may rest on any record. Format: `servers/solution/src/seed/catalog.rs`.
+#
+# [[robot]]
+# id = "roll_lift"
+# name = "..."
+# size_class = "large"
+# statement = "..."
+# industry = ["secondary_battery"]          # empty = any
+# values.length = { value = 2.0, unit = "m", basis = { testimony = "M-01" } }
+# values.width = { value = 1.4, unit = "m", basis = { assumption = "A-001" } }
