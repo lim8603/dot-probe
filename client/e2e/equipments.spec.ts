@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { apiToken, rowByName } from './helpers';
+import { apiToken, genericRowByName, rowByName } from './helpers';
 import { SEED } from './seed-data';
 
 /**
@@ -31,13 +31,13 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   await expect(page.getByRole('heading', { name: '설비', exact: true })).toBeVisible();
 
   // Generic seed: one per kind, each with the generic badge.
-  await expect(rowByName(page, 'Charger')).toBeVisible();
-  await expect(rowByName(page, 'Charger').getByText('범용')).toBeVisible();
+  await expect(genericRowByName(page, '충전기')).toBeVisible();
+  await expect(genericRowByName(page, '충전기').getByText('범용')).toBeVisible();
   // A generic type's card locks editing and shows the reason; its row has no edit icon.
-  await expect(rowByName(page, 'Charger').getByRole('button', { name: '편집' })).toHaveCount(0);
-  await rowByName(page, 'Charger').click();
+  await expect(genericRowByName(page, '충전기').getByRole('button', { name: '편집' })).toHaveCount(0);
+  await genericRowByName(page, '충전기').click();
   await expect(page.getByTestId('detail-edit-locked')).toHaveAttribute('aria-label', '범용(시스템 제공) 타입은 고칠 수 없습니다');
-  await rowByName(page, 'Charger').click();
+  await genericRowByName(page, '충전기').click();
 
   // Adding a type takes the required three (name, kind, manufacturer); specs, dimensions and ports are edited on the card.
   await page.getByRole('button', { name: '추가' }).first().click();

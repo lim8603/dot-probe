@@ -53,7 +53,7 @@ import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { MONO_FONT } from '../../theme/theme';
 import { withUnit } from '../../components/master/withUnit';
 import { fs } from '../../theme/tokens';
-import { systemName } from '../../lib/systemNames';
+import { systemName, withNameSearch } from '../../lib/systemNames';
 import { formatDate } from '../../lib/dateFormat';
 import { apiClient } from '../../api/client';
 import RobotDrivePanel from './RobotDrivePanel';
@@ -295,9 +295,9 @@ export default function RobotsView() {
   const edit = useCrudEditDialog<RobotModel, UpsertRobotModel>(crud, resetForm);
 
   const capabilityOptions = useCapabilityOptions('robot');
-  const { patchFilter } = crud;
+  const { setFilters } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
-    patchFilter('name', value);
+    setFilters((prev) => withNameSearch(t, prev, value));
   });
 
   // The list carries only what is needed to pick: name (with a kind sub-line), capabilities and instance count.

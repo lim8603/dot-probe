@@ -2735,7 +2735,14 @@
     "Generic AGV": "Generic AGV",
     "Generic AMR": "Generic AMR",
     "Generic payload (tracked)": "Generic payload (tracked)",
-    "Generic payload (untracked)": "Generic payload (untracked)"
+    "Generic payload (untracked)": "Generic payload (untracked)",
+    "Charger": "Charger",
+    "Conveyor": "Conveyor",
+    "Door": "Door",
+    "Elevator": "Elevator",
+    "Shutter": "Shutter",
+    "SwapStation": "Swap station",
+    "Workstation": "Workstation"
   },
   "systemStages": {
     "Open request": "Open request",

@@ -655,6 +655,16 @@
           "organization_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "stage_names": {
+            "type": "object",
+            "description": "The caller's labels for a standard template's stage and branch names,\nstored name → label. A standard template keeps English names and the\nconsole shows them by locale label; the copy is the organization's own\ndata and is not looked up again, so it takes the names its author read.\nIgnored when the source is not a standard template; a name it does not\nlist is copied as it is.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },

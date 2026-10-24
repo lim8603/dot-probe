@@ -106,6 +106,21 @@ export function localStageNames(body: ProtocolBody, label: (name: string) => str
   };
 }
 
+/** The stage and branch names of `body` whose label differs, stored name → label: a clone's `stage_names`. */
+export function stageLabels(body: ProtocolBody, label: (name: string) => string): Record<string, string> {
+  const labels: Record<string, string> = {};
+  const add = (name: string) => {
+    const text = label(name);
+    if (text !== name) labels[name] = text;
+  };
+  body.stages.forEach((stage) => add(stage.name));
+  body.branches?.forEach((branch) => {
+    add(branch.name);
+    branch.stages.forEach((stage) => add(stage.name));
+  });
+  return labels;
+}
+
 export interface ProtocolCatalog {
   protocols: Protocol[];
   loading: boolean;

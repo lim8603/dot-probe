@@ -51,6 +51,7 @@ import { type CellArray, listGeometryOf } from '../../components/master/cellArra
 import { directionOf, type StageTimeout } from '../../components/master/equipmentPortList';
 import PortLayout from '../../components/master/PortLayout';
 import { PortDirectionField, PortOffsetField } from '../../components/master/portFields';
+import { equipmentTypeName } from '../../lib/systemNames';
 import {
   type EditorCommand,
   type LinkEnd,
@@ -1372,7 +1373,7 @@ export function PortCard({
                 {doc.equipments.map((equipment) => (
                   <MenuItem key={equipment.id} value={equipment.id}>
                     {t('layoutEditor.properties.portOwnerOption', {
-                      name: equipment.label ?? equipment.type_name ?? equipment.equipment_type,
+                      name: equipment.label ?? equipmentTypeName(t, equipment),
                       count: doc.ports.filter((p) => p.equip_id === equipment.id).length,
                     })}
                   </MenuItem>

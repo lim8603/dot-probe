@@ -59,6 +59,7 @@ import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
 import { withUnit } from '../../components/master/withUnit';
 import { formatDate } from '../../lib/dateFormat';
+import { systemName, withNameSearch } from '../../lib/systemNames';
 import { formatSpecValue, specLabel } from './equipmentSpec';
 import { useElementWidth } from './useElementWidth';
 
@@ -392,9 +393,9 @@ export default function EquipmentsView() {
     }
   });
 
-  const { patchFilter } = crud;
+  const { setFilters } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
-    patchFilter('name', value);
+    setFilters((prev) => withNameSearch(t, prev, value));
   });
 
   const currentKind = useWatch({ control: form.control, name: 'kind' });
@@ -417,7 +418,13 @@ export default function EquipmentsView() {
   const columns: GridColDef[] = useMemo(
     () => [
       // The action column must fit in 452 px too, so the generic chip shares the kind cell instead of an untitled column.
-      { field: 'name', headerName: t('equipments.columns.name'), flex: 1, minWidth: 140 },
+      {
+        field: 'name',
+        headerName: t('equipments.columns.name'),
+        flex: 1,
+        minWidth: 140,
+        valueGetter: (_v, row) => systemName(t, (row as EquipmentType).name, (row as EquipmentType).is_system),
+      },
       {
         field: 'kind',
         headerName: t('equipments.columns.kind'),
@@ -638,7 +645,7 @@ export default function EquipmentsView() {
         detail={
           selected ? (
             <MasterDetailShell
-              title={selected.name}
+              title={systemName(t, selected.name, selected.is_system)}
               headerEditor={
                 editing ? (
                   <Controller

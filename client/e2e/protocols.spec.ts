@@ -48,7 +48,10 @@ test('protocol master-detail - read-only standard templates, create from templat
   await expect(page.getByRole('heading', { name: '규약', exact: true })).toBeVisible();
 
   // ── Standard templates: seeded, read-only ──────────────────────────────
-  // The list searches the stored name: a standard template keeps an English one and shows translated.
+  // A standard template keeps an English name and shows translated; the search finds it by either.
+  await page.getByPlaceholder('이름으로 검색…').fill('이재 RF');
+  await expect(rowByName(page, '프로브 표준 이재 RF')).toBeVisible();
+  await expect(rowByName(page, '프로브 표준 적재 IR')).toHaveCount(0);
   await page.getByPlaceholder('이름으로 검색…').fill('Probe standard');
   await expect(rowByName(page, '프로브 표준 이재 RF')).toBeVisible();
   await expect(rowByName(page, '프로브 표준 적재 IR')).toBeVisible();

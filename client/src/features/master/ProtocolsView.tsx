@@ -49,6 +49,7 @@ import {
   PROTOCOL_MEDIA,
   cloneBody,
   localStageNames,
+  stageLabels,
   useProtocolCatalog,
   useProtocolReferences,
   type Protocol,
@@ -57,7 +58,7 @@ import {
 } from './useProtocols';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
-import { systemName, systemStageName } from '../../lib/systemNames';
+import { systemName, systemStageName, withNameSearch } from '../../lib/systemNames';
 
 type UpsertProtocol = components['schemas']['UpsertProtocol'];
 type CloneProtocol = components['schemas']['CloneProtocol'];
@@ -299,8 +300,8 @@ export default function ProtocolsView() {
     }
   });
 
-  const { patchFilter } = crud;
-  const onNameFilterChange = useDebouncedCallback((value: string) => patchFilter('name', value));
+  const { patchFilter, setFilters } = crud;
+  const onNameFilterChange = useDebouncedCallback((value: string) => setFilters((prev) => withNameSearch(t, prev, value)));
 
   // Clone dialog: a standard template into an organization protocol, or a branch of any protocol.
   const [cloneOf, setCloneOf] = useState<Protocol | null>(null);
@@ -318,6 +319,8 @@ export default function ProtocolsView() {
         name: cloneForm.name.trim(),
         organization_id: cloneForm.organization_id,
         medium: cloneForm.medium,
+        // The copy is the organization's own and keeps the stage names its author read.
+        ...(cloneOf.is_system ? { stage_names: stageLabels(cloneOf.body, (name) => systemStageName(t, name, true)) } : {}),
       };
       await apiClient.post<Protocol>(`/protocols/${cloneOf.id}/clone`, request);
       dispatch(notificationEnqueued(t('protocols.clone.done'), 'success'));

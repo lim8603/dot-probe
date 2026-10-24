@@ -85,6 +85,55 @@ async fn system_protocol(app: &Router, name: &str) -> Value {
         .unwrap_or_else(|| panic!("seed row {name} missing from {page}"))
 }
 
+/// A list search also finds the seeded rows `filter[name_in]` names, though
+/// their stored English name does not match the search: the console sends the
+/// names whose label in the viewer's language matched. A list without seeded
+/// rows refuses the key.
+#[tokio::test]
+async fn a_name_search_finds_the_seeded_rows_its_labels_name() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let unmatched = Uuid::new_v4().simple().to_string();
+    let seeded = "%5B%22Probe%20standard%20transfer%20IR%22%5D";
+
+    let (status, page) = send(
+        app,
+        "GET",
+        &format!("/api/v1/protocols?filter[name]={unmatched}&filter[name_in]={seeded}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {page}");
+    assert_eq!(page["total"], 1, "body = {page}");
+    assert_eq!(page["items"][0]["name"], "Probe standard transfer IR");
+    assert_eq!(page["items"][0]["is_system"], true);
+
+    let (status, page) = send(
+        app,
+        "GET",
+        &format!("/api/v1/protocols?filter[name]={unmatched}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {page}");
+    assert_eq!(page["total"], 0, "body = {page}");
+
+    let (status, body) = send(
+        app,
+        "GET",
+        &format!("/api/v1/organizations?filter[name]={unmatched}&filter[name_in]={seeded}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body = {body}");
+}
+
 /// A small but complete body: two robot signals, one equipment signal, two
 /// stages.
 fn custom_body() -> Value {
@@ -421,6 +470,57 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     assert_eq!(ir_clone["medium"], "IR");
     let ir_clone_id = ir_clone["id"].as_str().unwrap().to_owned();
 
+    // The caller's stage labels name the copy's stages; an unlisted stage keeps
+    // its stored name, and a blank label is refused like a blank stage name.
+    let first_stage = transfer["body"]["stages"][0]["name"].as_str().unwrap();
+    let (status, labelled) = send(
+        app,
+        "POST",
+        &format!("{path}/clone"),
+        Some(json!({
+            "name": name("clone-labelled"),
+            "organization_id": org,
+            "stage_names": { first_stage: "  Labelled opening  " },
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {labelled}");
+    let mut expected = transfer["body"].clone();
+    expected["stages"][0]["name"] = json!("Labelled opening");
+    assert_eq!(labelled["body"], expected);
+    let labelled_id = labelled["id"].as_str().unwrap().to_owned();
+    let (status, body) = send(
+        app,
+        "POST",
+        &format!("{path}/clone"),
+        Some(json!({
+            "name": name("clone-blank"),
+            "organization_id": org,
+            "stage_names": { first_stage: " " },
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+
+    // Labels do not rename an organization's own protocol when it is cloned.
+    let (status, fork) = send(
+        app,
+        "POST",
+        &format!("/api/v1/protocols/{labelled_id}/clone"),
+        Some(json!({
+            "name": name("clone-fork"),
+            "organization_id": org,
+            "stage_names": { "Labelled opening": "Renamed" },
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {fork}");
+    assert_eq!(fork["body"], expected);
+    let fork_id = fork["id"].as_str().unwrap().to_owned();
+
     // The clone's v1 snapshot exists and matches.
     let (status, versions) = send(
         app,
@@ -445,9 +545,9 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(page["total"], 2);
+    assert_eq!(page["total"], 4);
 
-    for id in [clone_id, ir_clone_id] {
+    for id in [clone_id, ir_clone_id, labelled_id, fork_id] {
         let (status, _) = send(
             app,
             "DELETE",

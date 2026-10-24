@@ -2735,7 +2735,14 @@
     "Generic AGV": "通用 AGV",
     "Generic AMR": "通用 AMR",
     "Generic payload (tracked)": "通用载荷（追踪个体）",
-    "Generic payload (untracked)": "通用载荷（不追踪）"
+    "Generic payload (untracked)": "通用载荷（不追踪）",
+    "Charger": "充电器",
+    "Conveyor": "输送机",
+    "Door": "门",
+    "Elevator": "电梯",
+    "Shutter": "卷帘门",
+    "SwapStation": "换电站",
+    "Workstation": "工作站"
   },
   "systemStages": {
     "Open request": "开门请求",

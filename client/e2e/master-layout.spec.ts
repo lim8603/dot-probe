@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { rowByName } from './helpers';
+import { genericRowByName, rowByName } from './helpers';
 import { SEED } from './seed-data';
 
 /**
@@ -38,7 +38,7 @@ const VIEWS = [
   // Equipment also uses pattern B (ADR-062): the list holds types, and instances live in
   // the right detail. The seeded instances sit under the generic Charger type (a system row
   // named after its kind), so pick that type's row.
-  { path: '/master/equipments', label: '설비', seeded: 'Charger' },
+  { path: '/master/equipments', label: '설비', seeded: '충전기', generic: true },
   { path: '/master/backgrounds', label: '배경', seeded: SEED.map },
   { path: '/master/job-templates', label: '작업양식', seeded: SEED.jobTemplate },
 ];
@@ -50,7 +50,7 @@ for (const view of VIEWS) {
     // Pick the seeded row, not the first row. The first row depends on what one machine's dev
     // DB holds, so whether the guard passed depended on data rather than layout: an empty view
     // quietly skipped and missed regressions, and another machine measured a different row.
-    const row = rowByName(page, view.seeded);
+    const row = 'generic' in view ? genericRowByName(page, view.seeded) : rowByName(page, view.seeded);
     await expect(
       row,
       `${view.label}: seeded row "${view.seeded}" is missing; check that the seed project ran`,

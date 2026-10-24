@@ -10,6 +10,13 @@
 //! (an uppercase UUID matches; a malformed one is a 400, not a silent empty
 //! result).
 //!
+//! A list holding seeded rows also takes `filter[name_in]` beside
+//! `filter[name]`: the English names of the seeded rows whose label in the
+//! viewer's language matches the search, which the search then matches too. A
+//! seeded row is stored in English and shown by its locale label, so the
+//! stored name alone would hide it from a search in another language. See
+//! ADR-076.
+//!
 //! Optimistic locking: `GET /{id}` (and update responses) carry an `ETag`
 //! derived from `updated_at` micros — or from the `version` counter where the
 //! table has one. Writes enforce `If-Match` **atomically**: the parsed
@@ -143,13 +150,48 @@ pub struct ListSpec {
     pub filter_like: &'static [&'static str],
 }
 
+/// `filter[name_in]` — a JSON array of seeded names `filter[name]` also matches.
+const SEEDED_NAMES_KEY: &str = "name_in";
+
 impl ListSpec {
+    /// A list holds seeded rows when it filters on `is_system` and searches by `name`.
+    fn holds_seeded_rows(&self) -> bool {
+        self.filter_like.contains(&"name")
+            && self
+                .filter_exact
+                .iter()
+                .any(|(col, kind)| *col == "is_system" && matches!(kind, ExactKind::Bool))
+    }
+
+    /// The seeded names `filter[name_in]` adds to the name search, if given.
+    fn seeded_names(&self, params: &PageParams) -> ApiResult<Option<Vec<String>>> {
+        let Some((_, raw)) = params.filters.iter().find(|(k, _)| k == SEEDED_NAMES_KEY) else {
+            return Ok(None);
+        };
+        if !self.holds_seeded_rows() {
+            return Err(ApiError::BadRequest(format!(
+                "unknown filter field: {SEEDED_NAMES_KEY}"
+            )));
+        }
+        if !params.filters.iter().any(|(k, _)| k == "name") {
+            return Err(ApiError::BadRequest(format!(
+                "filter[{SEEDED_NAMES_KEY}] widens filter[name] and is not given without it"
+            )));
+        }
+        serde_json::from_str(raw).map(Some).map_err(|_| {
+            ApiError::BadRequest(format!(
+                "filter[{SEEDED_NAMES_KEY}] must be a JSON array of names: {raw}"
+            ))
+        })
+    }
+
     fn push_where(
         &self,
         qb: &mut QueryBuilder<'_, Postgres>,
         params: &PageParams,
         scope: Option<(&'static str, Uuid)>,
     ) -> ApiResult<()> {
+        let seeded_names = self.seeded_names(params)?;
         let mut first = true;
         let mut sep = |qb: &mut QueryBuilder<'_, Postgres>| {
             qb.push(if first { " WHERE " } else { " AND " });
@@ -160,6 +202,10 @@ impl ListSpec {
             qb.push(col).push(" = ").push_bind(id);
         }
         for (key, value) in &params.filters {
+            if key == SEEDED_NAMES_KEY {
+                // Read above and joined to the name search below.
+                continue;
+            }
             // Resolve against the whitelist to get the &'static column name —
             // never interpolate the user-supplied key itself.
             if let Some((col, kind)) = self.filter_exact.iter().find(|(c, _)| *c == key.as_str()) {
@@ -190,9 +236,19 @@ impl ListSpec {
                 }
             } else if let Some(col) = self.filter_like.iter().find(|c| **c == key.as_str()) {
                 sep(qb);
-                qb.push(*col)
-                    .push(" ILIKE ")
-                    .push_bind(format!("%{}%", escape_like(value)));
+                let pattern = format!("%{}%", escape_like(value));
+                match seeded_names.as_ref().filter(|_| *col == "name") {
+                    Some(names) => {
+                        qb.push("(name ILIKE ")
+                            .push_bind(pattern)
+                            .push(" OR (is_system AND name = ANY(")
+                            .push_bind(names.clone())
+                            .push(")))");
+                    }
+                    None => {
+                        qb.push(*col).push(" ILIKE ").push_bind(pattern);
+                    }
+                }
             } else {
                 return Err(ApiError::BadRequest(format!("unknown filter field: {key}")));
             }
@@ -502,6 +558,51 @@ mod tests {
         assert!(try_filter("active", "TRUE").is_ok());
         assert!(try_filter("active", "yes").is_err());
         assert!(try_filter("state", "Active").is_ok());
+    }
+
+    const SEEDED_SPEC: ListSpec = ListSpec {
+        table: "t",
+        sortable: &["name"],
+        filter_exact: &[("is_system", ExactKind::Bool)],
+        filter_like: &["name"],
+    };
+
+    fn seeded_where(spec: &ListSpec, filters: &[(&str, &str)]) -> ApiResult<String> {
+        let mut qb = QueryBuilder::<Postgres>::new("SELECT 1 FROM t");
+        let params = PageParams {
+            filters: filters
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            ..PageParams::default()
+        };
+        spec.push_where(&mut qb, &params, None)?;
+        Ok(qb.sql().to_owned())
+    }
+
+    /// `filter[name_in]` joins the name search with an OR limited to seeded
+    /// rows; a list without seeded rows, a missing `filter[name]` or a value
+    /// that is not a JSON array of names is a 400.
+    #[test]
+    fn seeded_names_widen_the_name_search() {
+        let sql = seeded_where(
+            &SEEDED_SPEC,
+            &[
+                ("name", "label"),
+                ("name_in", r#"["Probe standard transfer IR"]"#),
+            ],
+        )
+        .unwrap();
+        assert!(
+            sql.ends_with(" WHERE (name ILIKE $1 OR (is_system AND name = ANY($2)))"),
+            "{sql}"
+        );
+        let sql = seeded_where(&SEEDED_SPEC, &[("name", "amr")]).unwrap();
+        assert!(sql.ends_with(" WHERE name ILIKE $1"), "{sql}");
+
+        assert!(seeded_where(&TEST_SPEC, &[("name", "a"), ("name_in", "[]")]).is_err());
+        assert!(seeded_where(&SEEDED_SPEC, &[("name_in", r#"["a"]"#)]).is_err());
+        assert!(seeded_where(&SEEDED_SPEC, &[("name", "a"), ("name_in", "a")]).is_err());
     }
 
     /// A page value near `i64::MAX` must be rejected, not overflow the OFFSET.
