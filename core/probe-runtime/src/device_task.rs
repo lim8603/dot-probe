@@ -20,10 +20,13 @@
 //!   up to request_retries times within the cycle before it counts as failed
 //! connect_failures ≥ max_connect_retries → one reset(), then Error
 //! cycle_failures ≥ max_cycle_failures → one reset(), then Error
+//! Error ──every error_retry_interval_ms──→ Connecting ──ok──→ Running
 //! ShutdownSignal → ShuttingDown → exit
 //! ```
 //!
-//! The single `reset()` is shared by both counters. See ADR-006.
+//! The single `reset()` is shared by both counters. Error is no end state: a device
+//! that comes back runs again, so the alarm its silence raised clears by its source.
+//! See ADR-006.
 //!
 //! # Real time
 //!
@@ -154,7 +157,16 @@ pub struct ReconnectConfig {
     pub connect_timeout_ms: u64,
     /// Timeout for `disconnect()` calls in milliseconds.
     pub disconnect_timeout_ms: u64,
+    /// How often a device in error tries to connect again, in milliseconds. Error is
+    /// no end state: a device that comes back runs again, and the communication
+    /// alarm its silence raised clears as its catalog entry says.
+    pub error_retry_interval_ms: u64,
 }
+
+/// [`ReconnectConfig::error_retry_interval_ms`] by default: one connect every five
+/// seconds keeps a dead device from costing anything while a returning one is used
+/// again soon.
+pub const ERROR_RETRY_INTERVAL_MS: u64 = 5_000;
 
 impl Default for ReconnectConfig {
     fn default() -> Self {
@@ -165,6 +177,7 @@ impl Default for ReconnectConfig {
             retry_interval_ms: 1000,
             connect_timeout_ms: 5000,
             disconnect_timeout_ms: 3000,
+            error_retry_interval_ms: ERROR_RETRY_INTERVAL_MS,
         }
     }
 }
@@ -543,8 +556,10 @@ fn device_task_loop<D: Connectable + ?Sized>(
                 continue;
             }
 
-            state.set(DeviceState::Connecting);
-
+            // A device in error stays in error until a connect succeeds.
+            if state.get() != DeviceState::Error {
+                state.set(DeviceState::Connecting);
+            }
             match driver.connect(connect_timeout) {
                 Ok(()) => {
                     connect_failures = 0;
@@ -554,17 +569,9 @@ fn device_task_loop<D: Connectable + ?Sized>(
                     timer.restart();
                 }
                 Err(e) => {
-                    match connect_failed(
-                        driver,
-                        config,
-                        state,
-                        &mut connect_failures,
-                        &mut reset_attempted,
-                        &e,
-                    ) {
-                        Retry::Again => continue,
-                        Retry::GiveUp => break,
-                    }
+                    let counts = (&mut connect_failures, &mut reset_attempted);
+                    connect_failed(driver, config, state, counts, &e, shutdown);
+                    continue;
                 }
             }
         }
@@ -600,16 +607,12 @@ fn device_task_loop<D: Connectable + ?Sized>(
             );
 
             if cycle_failures >= config.reconnect.max_cycle_failures {
-                if out_of_retries(
-                    driver,
-                    config,
-                    state,
-                    &mut reset_attempted,
-                    "cycle failures",
-                ) {
-                    break;
+                // Once in error the count stays at its limit: until a cycle succeeds,
+                // each failed one sends the device back to the slow retry.
+                let what = "cycle failures";
+                if !out_of_retries(driver, config, state, &mut reset_attempted, what, shutdown) {
+                    cycle_failures = 0;
                 }
-                cycle_failures = 0;
                 continue;
             }
             state.set(DeviceState::Disconnected);
@@ -652,14 +655,8 @@ fn request(
     }
 }
 
-/// What the cycle loop does after a failed attempt.
-enum Retry {
-    Again,
-    GiveUp,
-}
-
 /// A failed connect: count it and wait before the next try, or past the limit reset
-/// the device once and give up if that did not help.
+/// the device once, and once that is spent wait in error before the next.
 #[expect(
     clippy::disallowed_methods,
     reason = "the retry back-off sleeps off real time: the thread steps down before it connects"
@@ -668,10 +665,10 @@ fn connect_failed<D: Connectable + ?Sized>(
     driver: &mut D,
     config: &DeviceTaskConfig,
     state: &SharedDeviceState,
-    failures: &mut u32,
-    reset_attempted: &mut bool,
+    (failures, reset_attempted): (&mut u32, &mut bool),
     error: &DeviceError,
-) -> Retry {
+    shutdown: &ShutdownSignal,
+) {
     *failures += 1;
     tracing::warn!(
         device = %config.device_id,
@@ -681,36 +678,61 @@ fn connect_failed<D: Connectable + ?Sized>(
         "connect failed",
     );
     if *failures >= config.reconnect.max_connect_retries {
-        if out_of_retries(driver, config, state, reset_attempted, "connect retries") {
-            return Retry::GiveUp;
+        let what = "connect retries";
+        if !out_of_retries(driver, config, state, reset_attempted, what, shutdown) {
+            *failures = 0;
         }
-        *failures = 0;
-        return Retry::Again;
+        return;
     }
     state.set(DeviceState::Disconnected);
     std::thread::sleep(Duration::from_millis(config.reconnect.retry_interval_ms));
-    Retry::Again
 }
 
-/// A device out of retries: reset it once, then give up. Returns whether the task
-/// gives up, with the device in error.
+/// Waits [`ReconnectConfig::error_retry_interval_ms`] in error before the next connect,
+/// in steps of `retry_interval_ms` so a shutdown is heard meanwhile. The thread is off
+/// real time already: it stepped down before the failure that brought it here.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the slow retry in error sleeps off real time"
+)]
+fn wait_in_error(config: &DeviceTaskConfig, shutdown: &ShutdownSignal) {
+    let step = Duration::from_millis(config.reconnect.retry_interval_ms.max(1));
+    let until =
+        std::time::Instant::now() + Duration::from_millis(config.reconnect.error_retry_interval_ms);
+    while !shutdown.is_triggered() {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        std::thread::sleep(left.min(step));
+    }
+}
+
+/// A device out of retries: reset it once, then give up. Returns whether it gave up:
+/// the device is then in error, and this waits out `error_retry_interval_ms` before
+/// the next connect. Only the way into error is logged, not each slow retry after it.
 fn out_of_retries<D: Connectable + ?Sized>(
     driver: &mut D,
     config: &DeviceTaskConfig,
     state: &SharedDeviceState,
     reset_attempted: &mut bool,
     what: &str,
+    shutdown: &ShutdownSignal,
 ) -> bool {
     if !*reset_attempted && try_reset(driver, &config.device_id) {
         *reset_attempted = true;
         state.set(DeviceState::Disconnected);
         return false;
     }
+    if state.get() != DeviceState::Error {
+        tracing::error!(
+            device = %config.device_id,
+            "max {what} exceeded — entering error state, connecting again every {} ms",
+            config.reconnect.error_retry_interval_ms,
+        );
+    }
     state.set(DeviceState::Error);
-    tracing::error!(
-        device = %config.device_id,
-        "max {what} exceeded — entering error state",
-    );
+    wait_in_error(config, shutdown);
     true
 }
 
@@ -741,7 +763,8 @@ fn last_write<D: Connectable + ?Sized>(
     }
 }
 
-/// After the cycle loop: an errored device idles until shutdown, then the driver is
+/// After the cycle loop: a device left in error because its thread could not step
+/// down off real time idles until shutdown, then the driver is
 /// disconnected — unless the thread is still on real time, where the disconnect's
 /// timeout would delay the threads below it; the process exit closes the link.
 #[expect(
@@ -1019,6 +1042,7 @@ mod tests {
                     retry_interval_ms: 10,
                     connect_timeout_ms: 5000,
                     disconnect_timeout_ms: 3000,
+                    error_retry_interval_ms: ERROR_RETRY_INTERVAL_MS,
                 },
                 auto_connect: true,
             },
@@ -1051,6 +1075,7 @@ mod tests {
                     retry_interval_ms: 10,
                     connect_timeout_ms: 5000,
                     disconnect_timeout_ms: 3000,
+                    error_retry_interval_ms: ERROR_RETRY_INTERVAL_MS,
                 },
                 auto_connect: true,
             },
@@ -1092,6 +1117,7 @@ mod tests {
                     retry_interval_ms: 10,
                     connect_timeout_ms: 5000,
                     disconnect_timeout_ms: 3000,
+                    error_retry_interval_ms: ERROR_RETRY_INTERVAL_MS,
                 },
                 auto_connect: true,
             },
@@ -1176,6 +1202,7 @@ mod tests {
                     retry_interval_ms: 10,
                     connect_timeout_ms: 5000,
                     disconnect_timeout_ms: 3000,
+                    error_retry_interval_ms: ERROR_RETRY_INTERVAL_MS,
                 },
                 auto_connect: true,
             },
@@ -1188,6 +1215,124 @@ mod tests {
 
         shutdown.trigger();
         handle.join().unwrap();
+    }
+
+    /// A device whose link is down while `down` holds: every connect fails.
+    struct UnpluggedDriver {
+        down: Arc<AtomicBool>,
+        connected: bool,
+    }
+
+    impl DeviceInfo for UnpluggedDriver {
+        #[allow(clippy::unnecessary_literal_bound)]
+        fn device_id(&self) -> &str {
+            "unplugged"
+        }
+        fn update_rate_hz(&self) -> f64 {
+            10.0
+        }
+        fn health(&self) -> SensorHealth {
+            SensorHealth {
+                status: SensorStatus::Ok,
+                last_update_ms: 0,
+                error_count: 0,
+            }
+        }
+    }
+
+    impl DeviceDriver for UnpluggedDriver {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl Connectable for UnpluggedDriver {
+        fn connect(&mut self, _timeout: Duration) -> Result<(), DeviceError> {
+            if self.down.load(Ordering::Acquire) {
+                return Err(DeviceError::Transport("no link".into()));
+            }
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_device_in_error_connects_again_once_its_link_is_back() {
+        let down = Arc::new(AtomicBool::new(true));
+        let shutdown = ShutdownSignal::new();
+        let mut handle = spawn_connectable(
+            Box::new(UnpluggedDriver {
+                down: down.clone(),
+                connected: false,
+            }),
+            DeviceTaskConfig {
+                device_id: "unplugged".into(),
+                cycle_interval_ms: 5,
+                reconnect: ReconnectConfig {
+                    max_connect_retries: 2,
+                    retry_interval_ms: 5,
+                    error_retry_interval_ms: 50,
+                    ..ReconnectConfig::default()
+                },
+                auto_connect: true,
+            },
+            shutdown.clone(),
+        );
+        assert!(wait_for(|| handle.state(), DeviceState::Error, 1000));
+        // Past the reset and into error well before the link comes back.
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(handle.state(), DeviceState::Error);
+
+        down.store(false, Ordering::Release);
+        assert!(wait_for(|| handle.state(), DeviceState::Running, 1000));
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn a_device_in_error_hears_a_shutdown_during_its_slow_retry() {
+        let shutdown = ShutdownSignal::new();
+        let mut handle = spawn_connectable(
+            Box::new(UnpluggedDriver {
+                down: Arc::new(AtomicBool::new(true)),
+                connected: false,
+            }),
+            DeviceTaskConfig {
+                device_id: "unplugged".into(),
+                cycle_interval_ms: 5,
+                reconnect: ReconnectConfig {
+                    max_connect_retries: 1,
+                    retry_interval_ms: 5,
+                    error_retry_interval_ms: 60_000,
+                    ..ReconnectConfig::default()
+                },
+                auto_connect: true,
+            },
+            shutdown.clone(),
+        );
+        assert!(wait_for(|| handle.state(), DeviceState::Error, 1000));
+        let asked = std::time::Instant::now();
+        shutdown.trigger();
+        handle.join().unwrap();
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "not the whole minute"
+        );
     }
 
     // ── auto_connect option tests ────────────────────────────

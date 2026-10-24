@@ -483,7 +483,8 @@ pub fn spawn(
     // Watch channels for algorithm outputs
     let (loc_tx, loc_rx) = watch_channel::<LocalizationEstimate>();
     let (nav_tx, nav_rx) = watch_channel::<NavigationOutput>();
-    let (per_tx, per_rx) = watch_channel::<PerceptionOutput>();
+    let (per_tx, per_rx) = watch_channel::<PerceptionSample>();
+    let perception_watch = PerceptionWatch::new(per_rx, perception.interval_ms());
 
     // Nav goal queue: ControlThread → NavigationThread
     let (nav_goal_tx, nav_goal_rx) =
@@ -542,7 +543,7 @@ pub fn spawn(
                 ends,
                 loc_rx,
                 nav_rx,
-                per_rx,
+                perception_watch,
                 nav_goal_tx,
                 pose_timeout_ms,
             );
@@ -641,7 +642,7 @@ fn control_loop(
     mut ends: LoopEnds,
     mut loc_rx: WatchReceiver<LocalizationEstimate>,
     mut nav_rx: WatchReceiver<NavigationOutput>,
-    mut per_rx: WatchReceiver<PerceptionOutput>,
+    mut perception: PerceptionWatch,
     mut nav_goal_tx: rtrb::Producer<NavGoalCommand>,
     pose_timeout_ms: Option<u64>,
 ) {
@@ -750,10 +751,7 @@ fn control_loop(
             let first_pose = (pose.found(), awaiting_start);
             check.publish(&mut ends, &runtime, first_pose, pose_timeout_ms);
             safety_alarms.set(codes::LOCALIZATION_INIT_TIMEOUT, init_overdue);
-            safety_alarms.set(
-                codes::PERCEPTION_TARGET_DETECTED,
-                sees_target(per_rx.latest()),
-            );
+            perception.raise_into(&mut safety_alarms, delta_ms);
             runtime.set_field_report(health.field_set, health.field_warnings);
             runtime.set_brake_report(safety_inputs.brake_report());
             runtime.tick_into(delta_ms, verdict.envelope, &safety_alarms, |event| {
@@ -799,6 +797,66 @@ fn sees_target(out: Option<&PerceptionOutput>) -> bool {
         let nothing_in_sight = out.nearest_obstacle.is_infinite() && out.nearest_obstacle > 0.0;
         out.path_blocked || !nothing_in_sight
     })
+}
+
+/// What the perception thread publishes each cycle: its latest output, and how many
+/// cycles have completed so far. A failed cycle leaves the output as it was and the
+/// count where it was.
+#[derive(Debug, Clone, Copy)]
+struct PerceptionSample {
+    output: PerceptionOutput,
+    completed: u64,
+}
+
+/// Perception goes unresponsive after this many of its intervals without a completed
+/// cycle, and never sooner than [`PERCEPTION_SILENT_FLOOR_MS`].
+const PERCEPTION_SILENT_CYCLES: u64 = 5;
+const PERCEPTION_SILENT_FLOOR_MS: u64 = 1_000;
+
+/// The control loop's reading of perception: a target in its latest output, and
+/// whether it has stopped completing cycles.
+///
+/// Silence is timed on the control loop's own clock, so a perception thread that keeps
+/// failing, hangs inside a cycle, died, or never started all read the same: no
+/// completed cycle for longer than the limit raises `PERCEPTION_UNRESPONSIVE`, a
+/// Warning the robot drives on under, as its safety scanners still guard it. The
+/// target verdict stays as perception last read it meanwhile. See ADR-079.
+struct PerceptionWatch {
+    rx: WatchReceiver<PerceptionSample>,
+    completed_seen: u64,
+    silent_ms: u64,
+    silent_limit_ms: u64,
+}
+
+impl PerceptionWatch {
+    fn new(rx: WatchReceiver<PerceptionSample>, interval_ms: u64) -> Self {
+        Self {
+            rx,
+            completed_seen: 0,
+            silent_ms: 0,
+            silent_limit_ms: interval_ms
+                .saturating_mul(PERCEPTION_SILENT_CYCLES)
+                .max(PERCEPTION_SILENT_FLOOR_MS),
+        }
+    }
+
+    /// Sets the perception alarms for a tick `delta_ms` after the last one.
+    fn raise_into(&mut self, alarms: &mut ActiveAlarms, delta_ms: u64) {
+        let sample = self.rx.latest().copied();
+        let completed = sample.map_or(0, |s| s.completed);
+        if completed == self.completed_seen {
+            self.silent_ms = self.silent_ms.saturating_add(delta_ms);
+        } else {
+            self.completed_seen = completed;
+            self.silent_ms = 0;
+        }
+        let output = sample.as_ref().map(|s| &s.output);
+        alarms.set(codes::PERCEPTION_TARGET_DETECTED, sees_target(output));
+        alarms.set(
+            codes::PERCEPTION_UNRESPONSIVE,
+            self.silent_ms > self.silent_limit_ms,
+        );
+    }
 }
 
 /// Whether start-up is over: the devices passed the start-up check and the first pose
@@ -1257,10 +1315,11 @@ fn navigation_loop(
 #[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn perception_loop(
     mut port: Box<dyn PerceptionPort>,
-    mut tx: WatchSender<PerceptionOutput>,
+    mut tx: WatchSender<PerceptionSample>,
     shutdown: ShutdownSignal,
 ) {
     let mut timer = TickTimer::from_ms(port.interval_ms());
+    let mut completed = 0_u64;
     let epoch = std::time::Instant::now();
 
     tracing::info!(
@@ -1282,6 +1341,7 @@ fn perception_loop(
         };
         match port.update(&input) {
             Ok(()) => {
+                completed = completed.wrapping_add(1);
                 if last_err.take().is_some() {
                     tracing::info!("PerceptionThread: {} recovered", port.name());
                 }
@@ -1294,7 +1354,10 @@ fn perception_loop(
                 }
             }
         }
-        tx.send_latest(port.output());
+        tx.send_latest(PerceptionSample {
+            output: port.output(),
+            completed,
+        });
         timer.wait(started);
     }
 
@@ -2304,6 +2367,122 @@ mod tests {
         assert!(eventually(|| {
             safety_inputs.indicator_mode() == IndicatorMode::Active
         }));
+        shutdown.trigger();
+        robot.join().unwrap();
+    }
+
+    /// Ticks `watch` by `ms` in 20 ms steps and returns the alarms the last one left.
+    fn watch_for(watch: &mut PerceptionWatch, ms: u64) -> ActiveAlarms {
+        let mut alarms = ActiveAlarms::NONE;
+        for _ in 0..ms / 20 {
+            watch.raise_into(&mut alarms, 20);
+        }
+        alarms
+    }
+
+    #[test]
+    fn perception_goes_unresponsive_without_a_completed_cycle_and_back_with_one() {
+        use probe_robot::alarm::codes::{PERCEPTION_TARGET_DETECTED, PERCEPTION_UNRESPONSIVE};
+
+        let (mut tx, rx) = watch_channel::<PerceptionSample>();
+        // 100 ms intervals: five of them fall under the one-second floor.
+        let mut watch = PerceptionWatch::new(rx, 100);
+        assert!(
+            watch_for(&mut watch, 1_100).contains(PERCEPTION_UNRESPONSIVE),
+            "a perception that never published"
+        );
+
+        let sample = |completed| PerceptionSample {
+            output: perceived(2.0, false),
+            completed,
+        };
+        tx.send_latest(sample(1));
+        let alarms = watch_for(&mut watch, 20);
+        assert!(!alarms.contains(PERCEPTION_UNRESPONSIVE));
+        assert!(alarms.contains(PERCEPTION_TARGET_DETECTED));
+
+        assert!(!watch_for(&mut watch, 960).contains(PERCEPTION_UNRESPONSIVE));
+        let alarms = watch_for(&mut watch, 60);
+        assert!(alarms.contains(PERCEPTION_UNRESPONSIVE), "past the floor");
+        assert!(
+            alarms.contains(PERCEPTION_TARGET_DETECTED),
+            "the target it last saw stands"
+        );
+
+        tx.send_latest(sample(2));
+        assert!(!watch_for(&mut watch, 20).contains(PERCEPTION_UNRESPONSIVE));
+    }
+
+    #[test]
+    fn a_slow_perception_is_given_five_of_its_intervals() {
+        use probe_robot::alarm::codes::PERCEPTION_UNRESPONSIVE;
+
+        let (_tx, rx) = watch_channel::<PerceptionSample>();
+        let mut watch = PerceptionWatch::new(rx, 400);
+        assert!(!watch_for(&mut watch, 2_000).contains(PERCEPTION_UNRESPONSIVE));
+        assert!(watch_for(&mut watch, 40).contains(PERCEPTION_UNRESPONSIVE));
+    }
+
+    /// Fails every cycle.
+    struct FailingPerception;
+
+    impl PerceptionPort for FailingPerception {
+        #[allow(clippy::unnecessary_literal_bound)]
+        fn name(&self) -> &str {
+            "FailingPerception"
+        }
+        fn interval_ms(&self) -> u64 {
+            10
+        }
+        fn update(&mut self, _: &PerceptionInput) -> Result<(), probe_perception::PerceptionError> {
+            Err(probe_perception::PerceptionError::MissingInput { what: "scan" })
+        }
+        fn output(&self) -> PerceptionOutput {
+            perceived(f64::INFINITY, false)
+        }
+    }
+
+    #[test]
+    fn a_perception_that_keeps_failing_raises_its_alarm_and_the_robot_drives_on() {
+        let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        // No safety loop runs here to make the start-up check's verdict.
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
+        let mut robot = spawn(
+            test_config(),
+            std::sync::Arc::new(safety_inputs),
+            safety_feeds,
+            crate::thread::health_channel().1,
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(FailingPerception),
+            crate::imu_feed::imu_channel().1,
+        );
+        send(&mut robot, ControlCommand::Initialize);
+        send(
+            &mut robot,
+            ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![Waypoint::new(100.0, 0.0)],
+            },
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let raised = loop {
+            let raised = link(&mut robot)
+                .alarms
+                .latest()
+                .is_some_and(|a| a.contains(probe_robot::alarm::codes::PERCEPTION_UNRESPONSIVE));
+            if raised || std::time::Instant::now() > deadline {
+                break raised;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(raised);
+        assert!(
+            peak_speed(&mut robot, 2_000, |peak| peak > 0.0) > 0.0,
+            "a Warning drives on"
+        );
         shutdown.trigger();
         robot.join().unwrap();
     }
