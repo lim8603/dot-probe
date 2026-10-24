@@ -74,6 +74,28 @@ pub struct AlarmSpec {
     pub grade: AlarmGrade,
     /// How long the source must hold the alarm before it counts.
     pub debounce_ms: u32,
+    /// What shows its cause is gone. The catalog cannot take a code without it.
+    pub clears: Clears,
+}
+
+/// What shows an alarm's cause is gone (ADR-079 Amendment 10): something the robot
+/// observes, never a time that runs out. A one-off happening the robot cannot see
+/// end is no alarm but an event on the timeline.
+///
+/// Whether the alarm also waits for a person once its cause is gone is its grade's
+/// to say (ADR-079 D4): a latching grade holds it for a reset, or a restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clears {
+    /// The reading or input that raises it reads normal again.
+    Source,
+    /// What the robot sees in its normal running, as written: what clears a warning
+    /// that something is not yet confirmed, or the cause of a step that failed.
+    Observed(&'static str),
+    /// Nothing the robot reads can tell the cause was dealt with, such as a payload
+    /// lost on a transfer or a check that failed: a person sees to it and resets.
+    Reset,
+    /// Never raised: the code stays only so its name is never reused (ADR-079 D7).
+    Retired,
 }
 
 /// How a pausing alarm brings the robot to rest (ADR-079 Amendment 2).
@@ -121,7 +143,10 @@ pub const WARNING_FIELDS: [AlarmCode; 4] = [
 ];
 
 macro_rules! catalog {
-    ($( $(#[$doc:meta])* $name:ident = $grade:ident, $category:ident; )*) => {
+    ($(
+        $(#[$doc:meta])*
+        $name:ident = $grade:ident, $category:ident, $clears:ident $(($evidence:literal))?;
+    )*) => {
         /// Catalog codes, numbered in declaration order. Append only: a released code
         /// keeps its number and meaning (ADR-079 D7).
         pub mod codes {
@@ -149,6 +174,7 @@ macro_rules! catalog {
                 category: AlarmCategory::$category,
                 grade: AlarmGrade::$grade,
                 debounce_ms: 0,
+                clears: Clears::$clears $(($evidence))?,
             }, )*
         ];
     };
@@ -156,277 +182,277 @@ macro_rules! catalog {
 
 catalog! {
     /// `SoC` in the caution band.
-    BATTERY_SOC_CAUTION = Caution, Power;
+    BATTERY_SOC_CAUTION = Caution, Power, Source;
     /// `SoC` in the warning band.
-    BATTERY_SOC_WARNING = Warning, Power;
+    BATTERY_SOC_WARNING = Warning, Power, Source;
     /// `SoC` in the danger band.
-    BATTERY_SOC_DANGER = Danger, Power;
+    BATTERY_SOC_DANGER = Danger, Power, Source;
     /// `SoC` below the emergency threshold.
-    BATTERY_SOC_EMERGENCY = Emergency, Power;
+    BATTERY_SOC_EMERGENCY = Emergency, Power, Source;
     /// `SoC` reading is NaN or infinite.
-    BATTERY_SOC_INVALID = Emergency, SafetySensor;
+    BATTERY_SOC_INVALID = Emergency, SafetySensor, Source;
     /// Cell temperature in the warning band.
-    BATTERY_TEMP_WARNING = Warning, Power;
+    BATTERY_TEMP_WARNING = Warning, Power, Source;
     /// Cell temperature in the danger band.
-    BATTERY_TEMP_DANGER = Danger, Power;
+    BATTERY_TEMP_DANGER = Danger, Power, Source;
     /// Cell temperature at or above the high emergency threshold.
-    BATTERY_TEMP_HIGH_EMERGENCY = Emergency, Power;
+    BATTERY_TEMP_HIGH_EMERGENCY = Emergency, Power, Source;
     /// Cell temperature at or below the low emergency threshold.
-    BATTERY_TEMP_LOW_EMERGENCY = Emergency, Power;
+    BATTERY_TEMP_LOW_EMERGENCY = Emergency, Power, Source;
     /// Temperature reading is NaN or infinite.
-    BATTERY_TEMP_INVALID = Emergency, SafetySensor;
-    BMS_THERMAL_RUNAWAY = Critical, Power;
-    BMS_INTERNAL_FAULT = Critical, Power;
-    BMS_SHORT_CIRCUIT_DISCHARGE = Critical, Power;
-    BMS_CELL_OVERVOLTAGE = Emergency, Power;
-    BMS_CELL_UNDERVOLTAGE = Emergency, Power;
-    BMS_CELL_OVERTEMP_CHARGE = Emergency, Power;
-    BMS_CELL_OVERTEMP_DISCHARGE = Emergency, Power;
-    BMS_CELL_UNDERTEMP_CHARGE = Emergency, Power;
-    BMS_CELL_UNDERTEMP_DISCHARGE = Emergency, Power;
-    BMS_DISCHARGE_OVERCURRENT = Emergency, Power;
-    BMS_PACK_OVERVOLTAGE = Emergency, Power;
-    BMS_PACK_UNDERVOLTAGE = Emergency, Power;
+    BATTERY_TEMP_INVALID = Emergency, SafetySensor, Source;
+    BMS_THERMAL_RUNAWAY = Critical, Power, Source;
+    BMS_INTERNAL_FAULT = Critical, Power, Source;
+    BMS_SHORT_CIRCUIT_DISCHARGE = Critical, Power, Source;
+    BMS_CELL_OVERVOLTAGE = Emergency, Power, Source;
+    BMS_CELL_UNDERVOLTAGE = Emergency, Power, Source;
+    BMS_CELL_OVERTEMP_CHARGE = Emergency, Power, Source;
+    BMS_CELL_OVERTEMP_DISCHARGE = Emergency, Power, Source;
+    BMS_CELL_UNDERTEMP_CHARGE = Emergency, Power, Source;
+    BMS_CELL_UNDERTEMP_DISCHARGE = Emergency, Power, Source;
+    BMS_DISCHARGE_OVERCURRENT = Emergency, Power, Source;
+    BMS_PACK_OVERVOLTAGE = Emergency, Power, Source;
+    BMS_PACK_UNDERVOLTAGE = Emergency, Power, Source;
     /// Warnings slow the robot; the matching trips stop it until a person resets it.
-    BMS_CELL_OV_WARNING = Warning, Power;
-    BMS_CELL_UV_WARNING = Warning, Power;
+    BMS_CELL_OV_WARNING = Warning, Power, Source;
+    BMS_CELL_UV_WARNING = Warning, Power, Source;
     /// The charge-overcurrent trip.
-    BMS_CHARGE_OVERCURRENT = Emergency, Power;
+    BMS_CHARGE_OVERCURRENT = Emergency, Power, Source;
     /// The cell-imbalance trip.
-    BMS_CELL_IMBALANCE = Emergency, Power;
+    BMS_CELL_IMBALANCE = Emergency, Power, Source;
     /// Stale BMS data is assumed worst-case.
-    BMS_COMMUNICATION_LOST = Danger, Communication;
-    BMS_CALIBRATION_INVALID = Warning, Power;
-    BMS_SENSOR_FAULT = Warning, SafetySensor;
+    BMS_COMMUNICATION_LOST = Danger, Communication, Source;
+    BMS_CALIBRATION_INVALID = Warning, Power, Source;
+    BMS_SENSOR_FAULT = Warning, SafetySensor, Source;
     /// Raised by the bank flag or by any contactor reporting welded.
-    CONTACTOR_WELD_DETECTED = Critical, Power;
+    CONTACTOR_WELD_DETECTED = Critical, Power, Source;
     /// Raised by the bank's debounced flag, or by the check after a charge finding
     /// the charge contactor not open with its auxiliary contact agreeing: that one
     /// stands until a person resets, and the robot stays on the charger. See
     /// ADR-090.
-    CONTACTOR_AUX_FEEDBACK_MISMATCH = Emergency, Power;
-    CONTACTOR_PRECHARGE_TIMEOUT = Emergency, Power;
-    CONTACTOR_PRECHARGE_VOLTAGE_LOW = Emergency, Power;
-    CONTACTOR_COMMAND_TIMEOUT = Emergency, Power;
-    CONTACTOR_CONTROLLER_FIRMWARE_FAULT = Emergency, Power;
-    CONTACTOR_COIL_OPEN_CIRCUIT = Danger, Power;
-    CONTACTOR_COIL_OVER_TEMPERATURE = Danger, Power;
-    CONTACTOR_COIL_OVERCURRENT = Danger, Power;
-    CONTACTOR_CONTROLLER_COMM_LOSS = Danger, Communication;
-    CONTACTOR_CONTROLLER_SUPPLY_LOW = Danger, Power;
-    CONTACTOR_CONTROLLER_SUPPLY_HIGH = Danger, Power;
+    CONTACTOR_AUX_FEEDBACK_MISMATCH = Emergency, Power, Reset;
+    CONTACTOR_PRECHARGE_TIMEOUT = Emergency, Power, Source;
+    CONTACTOR_PRECHARGE_VOLTAGE_LOW = Emergency, Power, Source;
+    CONTACTOR_COMMAND_TIMEOUT = Emergency, Power, Source;
+    CONTACTOR_CONTROLLER_FIRMWARE_FAULT = Emergency, Power, Source;
+    CONTACTOR_COIL_OPEN_CIRCUIT = Danger, Power, Source;
+    CONTACTOR_COIL_OVER_TEMPERATURE = Danger, Power, Source;
+    CONTACTOR_COIL_OVERCURRENT = Danger, Power, Source;
+    CONTACTOR_CONTROLLER_COMM_LOSS = Danger, Communication, Source;
+    CONTACTOR_CONTROLLER_SUPPLY_LOW = Danger, Power, Source;
+    CONTACTOR_CONTROLLER_SUPPLY_HIGH = Danger, Power, Source;
     /// The charge contactor conducts: no motion while coupled to a charger.
-    INTERLOCK_CHARGE_CONTACTOR_CONDUCTING = Emergency, Power;
+    INTERLOCK_CHARGE_CONTACTOR_CONDUCTING = Emergency, Power, Source;
     /// The contactor bank or a protective-stop device reports its wired E-Stop input asserted.
     /// Standing at Emergency, the fleet reads it by this name as the robot's emergency
     /// stop and stops every robot (ADR-054).
-    INTERLOCK_ESTOP_INPUT = Emergency, SafetySensor;
+    INTERLOCK_ESTOP_INPUT = Emergency, SafetySensor, Source;
     /// The battery is in a charge-state transient that does not permit motion.
-    INTERLOCK_BATTERY_STATE = Emergency, Power;
+    INTERLOCK_BATTERY_STATE = Emergency, Power, Source;
     /// A software E-Stop was requested and not yet cleared. Standing at Emergency, the
     /// fleet reads it by this name as the robot's emergency stop and stops every robot
     /// (ADR-054).
-    ESTOP_REQUESTED = Emergency, SafetySensor;
+    ESTOP_REQUESTED = Emergency, SafetySensor, Source;
     /// The runtime latched an emergency stop (an E-Stop or an Emergency alarm) and waits
     /// for a person's reset.
-    STOP_LATCHED = Emergency, System;
+    STOP_LATCHED = Emergency, System, Reset;
     /// A Critical alarm or a reported hardware fault latched a fault. A reset does not
     /// clear it; only a restart does.
-    CRITICAL_FAULT = Critical, System;
+    CRITICAL_FAULT = Critical, System, Reset;
     /// `SoC` failed to rise while charging.
-    CHARGE_SOC_STAGNANT = Warning, Power;
+    CHARGE_SOC_STAGNANT = Warning, Power, Source;
     /// No charge current flowed while charging.
-    CHARGE_NO_CURRENT = Warning, Power;
+    CHARGE_NO_CURRENT = Warning, Power, Source;
     /// A brake told to engage did not.
-    BRAKE_ENGAGE_TIMEOUT = Critical, Drive;
+    BRAKE_ENGAGE_TIMEOUT = Critical, Drive, Source;
     /// A brake reports a fault but still holds.
-    BRAKE_FAULT = Danger, Drive;
+    BRAKE_FAULT = Danger, Drive, Source;
     /// The safety loop panicked: motion is capped at a full stop and the process shuts
     /// down. Nothing is left to act on a person's reset, so only a restart clears it.
-    SAFETY_LOOP_STOPPED = Critical, System;
+    SAFETY_LOOP_STOPPED = Critical, System, Reset;
     /// The pose estimate is degraded. The control loop holds speed to 40 % of the command
     /// (ADR-011) and this grade's own reduction applies on top.
-    LOCALIZATION_DEGRADED = Caution, Localization;
+    LOCALIZATION_DEGRADED = Caution, Localization, Source;
     /// The pose estimate was lost after the robot had found its pose; it pauses until
     /// the estimate comes back (ADR-011).
-    LOCALIZATION_LOST = Danger, Localization;
+    LOCALIZATION_LOST = Danger, Localization, Source;
     /// The search for the first pose ran past its timeout; the robot stays in start-up
     /// and the alarm clears once the pose is found (ADR-011).
-    LOCALIZATION_INIT_TIMEOUT = Danger, Localization;
+    LOCALIZATION_INIT_TIMEOUT = Danger, Localization, Source;
     /// Charge current approaching its limit, before the trip.
-    BMS_CHARGE_OVERCURRENT_WARNING = Warning, Power;
+    BMS_CHARGE_OVERCURRENT_WARNING = Warning, Power, Source;
     /// Cell voltage spread approaching the imbalance threshold, before the trip.
-    BMS_CELL_IMBALANCE_WARNING = Warning, Power;
+    BMS_CELL_IMBALANCE_WARNING = Warning, Power, Source;
     /// A safety scanner reports its hardware protective field breached: its outputs
     /// cut the drive, and a person resets it.
-    SAFETY_FIELD_HW_PROTECTIVE = Emergency, SafetySensor;
+    SAFETY_FIELD_HW_PROTECTIVE = Emergency, SafetySensor, Source;
     /// A safety scanner reports its software protective field breached: the robot stops
     /// at once and moves on when the field has stayed clear.
-    SAFETY_FIELD_SW_PROTECTIVE = Danger, SafetySensor;
+    SAFETY_FIELD_SW_PROTECTIVE = Danger, SafetySensor, Source;
     /// Warning field 1, the nearest; each warning field slows the robot by its own factor.
-    SAFETY_FIELD_WARNING_1 = Warning, SafetySensor;
-    SAFETY_FIELD_WARNING_2 = Warning, SafetySensor;
-    SAFETY_FIELD_WARNING_3 = Warning, SafetySensor;
+    SAFETY_FIELD_WARNING_1 = Warning, SafetySensor, Source;
+    SAFETY_FIELD_WARNING_2 = Warning, SafetySensor, Source;
+    SAFETY_FIELD_WARNING_3 = Warning, SafetySensor, Source;
     /// Warning field 4, and any field beyond it.
-    SAFETY_FIELD_WARNING_4 = Warning, SafetySensor;
+    SAFETY_FIELD_WARNING_4 = Warning, SafetySensor, Source;
     /// The safety scanner has not confirmed the field set the robot selected; the
     /// fields it watches may be shorter than the speed needs.
-    SAFETY_FIELD_SET_UNCONFIRMED = Danger, SafetySensor;
+    SAFETY_FIELD_SET_UNCONFIRMED = Danger, SafetySensor, Source;
     /// Stale safety-scanner data: its fields are unknown.
-    SAFETY_SCANNER_COMM_LOSS = Danger, Communication;
+    SAFETY_SCANNER_COMM_LOSS = Danger, Communication, Source;
     /// The robot is faster than the confirmed field set's top speed: its fields may be too
     /// short to stop in. Raised by the robot's own check.
-    SAFETY_FIELD_OVERSPEED = Emergency, SafetySensor;
+    SAFETY_FIELD_OVERSPEED = Emergency, SafetySensor, Source;
     /// The safety controller's speed monitoring cut the drive: the robot was faster than
     /// the active field set allows.
-    SAFETY_SPEED_MONITOR_TRIP = Emergency, SafetySensor;
+    SAFETY_SPEED_MONITOR_TRIP = Emergency, SafetySensor, Source;
     /// Stale operating-switch data: the mode a person selected is unknown.
-    OPERATING_SWITCH_COMM_LOSS = Danger, Communication;
+    OPERATING_SWITCH_COMM_LOSS = Danger, Communication, Source;
     /// Stale brake-controller data: whether the brakes hold, and whether a hold demanded
     /// reached them, is unknown.
-    BRAKE_CONTROLLER_COMM_LOSS = Danger, Communication;
+    BRAKE_CONTROLLER_COMM_LOSS = Danger, Communication, Source;
     /// The main contactor does not conduct: the drive has no power. The PLC closes it
     /// when a person presses the reset button. Not latched, so it clears once the
     /// contactor closes; the cause of a cut latches instead. See ADR-079.
-    CONTACTOR_MAIN_OPEN = Danger, Power;
+    CONTACTOR_MAIN_OPEN = Danger, Power, Source;
     /// Stale indicator data: the robot cannot give the start warning, so it does not
     /// start.
-    INDICATOR_COMM_LOSS = Danger, Communication;
+    INDICATOR_COMM_LOSS = Danger, Communication, Source;
     /// Never raised: each stage has its own timeout code, `PIO_TIMEOUT_RECEIVE_00` and
     /// on. The code stays so its name is never reused. See ADR-085 and ADR-079.
-    PIO_TIMEOUT = Warning, Payload;
+    PIO_TIMEOUT = Warning, Payload, Retired;
     /// The payload was moving when the handshake failed: a step timed out, the
     /// equipment raised its error, or the PIO link dropped. An emergency stop that a
     /// person resets. See ADR-085.
-    PIO_TRANSFER_FAULT = Emergency, Payload;
+    PIO_TRANSFER_FAULT = Emergency, Payload, Reset;
     /// Stale PIO-module data: no handshake can run. While a payload moves, the transfer
     /// fault rises with it.
-    PIO_DEVICE_COMM_LOSS = Warning, Communication;
+    PIO_DEVICE_COMM_LOSS = Warning, Communication, Source;
     /// The host runs short of memory, as the agent reads it: memory in use, swap in use
     /// or memory pressure past its Caution threshold. The drive server grades the
     /// agent's reading and the safety loop raises one of these three at a time; each
     /// slows or pauses the robot by its grade, as any alarm does.
-    HOST_MEMORY_CAUTION = Caution, System;
+    HOST_MEMORY_CAUTION = Caution, System, Source;
     /// See [`HOST_MEMORY_CAUTION`]: past the Warning thresholds.
-    HOST_MEMORY_WARNING = Warning, System;
+    HOST_MEMORY_WARNING = Warning, System, Source;
     /// See [`HOST_MEMORY_CAUTION`]: past the Danger thresholds.
-    HOST_MEMORY_DANGER = Danger, System;
+    HOST_MEMORY_DANGER = Danger, System, Source;
     /// A device never answered within its first-answer time after the robot started:
     /// wiring, power or the device itself, for a person to look at. A late answer does
     /// not clear it, nor does a reset; a restart runs the start-up check again. A
     /// device that answered once and then fell silent raises its own communication
     /// code instead. See ADR-090.
-    DEVICE_NO_ANSWER_AT_BOOT = Critical, Communication;
+    DEVICE_NO_ANSWER_AT_BOOT = Critical, Communication, Reset;
     /// The robot cannot keep what it must on its own disk: its lifetime counters or
     /// the mark that it stands docked. That means trouble with the host's disk or file
     /// system, so the robot slows for a person to look, and goes on working. It clears
     /// once a write succeeds again. See ADR-091.
-    ROBOT_DATA_STORE_FAILED = Warning, System;
+    ROBOT_DATA_STORE_FAILED = Warning, System, Observed("a write to the robot's store succeeds again");
     /// Stale system panel data: a person at the robot cannot reset it.
-    SYSTEM_PANEL_COMM_LOSS = Danger, Communication;
+    SYSTEM_PANEL_COMM_LOSS = Danger, Communication, Source;
     /// The lift stood short of the height the robot works a port at as it reached
     /// the contact node, or stopped short of the height it works to on the
     /// transfer: a lift sensor out of true or a sagging lift, which trying
     /// again would most likely repeat. The robot stops where it stands, drive and
     /// lift, for a person to lower the lift and inspect it; the handshake ends there
     /// without backing out. See ADR-094.
-    LIFT_HEIGHT_NOT_REACHED = Critical, Payload;
+    LIFT_HEIGHT_NOT_REACHED = Critical, Payload, Reset;
     /// After a transfer without signals, the payload sensor on the fork says
     /// otherwise than the upstream: a pick left the fork empty, or a drop left the
     /// payload on it. Where the payload is is not known, so the robot stops where
     /// it stands for a person to find it. See ADR-085.
-    TRANSFER_LOAD_MISMATCH = Critical, Payload;
+    TRANSFER_LOAD_MISMATCH = Critical, Payload, Reset;
     /// A payload sensor is silent: the robot cannot tell, ahead of a transfer without
     /// signals, whether the port holds a payload.
-    PAYLOAD_SENSOR_COMM_LOSS = Warning, Communication;
+    PAYLOAD_SENSOR_COMM_LOSS = Warning, Communication, Source;
     /// The IMU is silent: the robot cannot tell how it stands, and its localization
     /// goes on without it. What reads the IMU treats silence as not knowing.
-    IMU_COMM_LOSS = Warning, Communication;
+    IMU_COMM_LOSS = Warning, Communication, Source;
     /// A stage of a pick outlasted its time: the cause, standing beside whatever
     /// alarm stops the robot where it stood. The number is the stage a handshake
     /// failure reports, `_00` to `_15`. It clears once the robot has dropped every
     /// PIO line at the entry node, or on a reset. See ADR-085.
-    PIO_TIMEOUT_RECEIVE_00 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_01 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_02 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_03 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_04 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_05 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_06 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_07 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_08 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_09 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_10 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_11 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_12 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_13 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_14 = Warning, Payload;
-    PIO_TIMEOUT_RECEIVE_15 = Warning, Payload;
+    PIO_TIMEOUT_RECEIVE_00 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_01 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_02 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_03 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_04 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_05 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_06 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_07 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_08 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_09 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_10 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_11 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_12 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_13 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_14 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_RECEIVE_15 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
     /// A stage of a drop outlasted its time: the cause, standing beside whatever
     /// alarm stops the robot where it stood. The number is the stage a handshake
     /// failure reports, `_00` to `_15`. It clears once the robot has dropped every
     /// PIO line at the entry node, or on a reset. See ADR-085.
-    PIO_TIMEOUT_DELIVER_00 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_01 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_02 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_03 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_04 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_05 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_06 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_07 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_08 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_09 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_10 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_11 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_12 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_13 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_14 = Warning, Payload;
-    PIO_TIMEOUT_DELIVER_15 = Warning, Payload;
+    PIO_TIMEOUT_DELIVER_00 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_01 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_02 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_03 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_04 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_05 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_06 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_07 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_08 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_09 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_10 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_11 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_12 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_13 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_14 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_DELIVER_15 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
     /// A stage of a charge outlasted its time: the cause, standing beside whatever
     /// alarm stops the robot where it stood. The number is the stage a handshake
     /// failure reports, `_00` to `_15`. It clears once the robot has dropped every
     /// PIO line at the entry node, or on a reset. See ADR-085.
-    PIO_TIMEOUT_CHARGE_00 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_01 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_02 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_03 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_04 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_05 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_06 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_07 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_08 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_09 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_10 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_11 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_12 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_13 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_14 = Warning, Payload;
-    PIO_TIMEOUT_CHARGE_15 = Warning, Payload;
+    PIO_TIMEOUT_CHARGE_00 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_01 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_02 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_03 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_04 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_05 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_06 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_07 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_08 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_09 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_10 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_11 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_12 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_13 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_14 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
+    PIO_TIMEOUT_CHARGE_15 = Warning, Payload, Observed("the robot has dropped every PIO line at the entry node");
     /// A step timed out and the handshake ended with the robot still in the dock,
     /// its PIO lines perhaps as they were: the equipment may hold its light curtain
     /// muted for it. An emergency stop that a person resets once they have seen to
     /// the robot and the equipment. See ADR-085.
-    PIO_HALTED_IN_DOCK = Emergency, Payload;
+    PIO_HALTED_IN_DOCK = Emergency, Payload, Reset;
     /// The robot cannot drive a leg of its path: its kinematics cannot keep the
     /// heading the leg asks for, or it starts off heading wrong where it may not
     /// turn. An emergency stop that a person resets. See ADR-085.
-    PATH_LEG_UNDRIVABLE = Emergency, Drive;
+    PATH_LEG_UNDRIVABLE = Emergency, Drive, Reset;
     /// The robot stopped at the end of a precise leg with its heading out of the
     /// leg's tolerance. An emergency stop that a person resets. See ADR-085.
-    PRECISE_LEG_MISSED = Emergency, Drive;
+    PRECISE_LEG_MISSED = Emergency, Drive, Reset;
     /// The robot strayed from its path while driving: farther from the line, or
     /// heading further off it, than the model allows. An emergency stop that a
     /// person resets. See ADR-085.
-    PATH_DEVIATION = Emergency, Drive;
+    PATH_DEVIATION = Emergency, Drive, Reset;
     /// A pick at equipment that trades no signals found no payload at the port, by
     /// the robot's own sensors before it drove in or before it lifted: the payload
     /// the order named is not there. The order fails; the alarm clears once the
     /// robot stands at the entry node again, or on a reset. See ADR-085.
-    PAYLOAD_ABSENT_AT_PORT = Warning, Payload;
+    PAYLOAD_ABSENT_AT_PORT = Warning, Payload, Observed("the robot stands at the entry node again");
     /// The equipment pauses the stage of the handshake under way, which stops the
     /// stage's clock. It clears as the pause ends; a pause that lasts past its limit
     /// times the stage out with that stage's own alarm. See ADR-085.
-    EQUIPMENT_PAUSED = Caution, Payload;
+    EQUIPMENT_PAUSED = Caution, Payload, Source;
     /// The start-up brake release test did not run, or did not see the brakes
     /// release: on a slope, with a payload on, with something in the safety fields,
     /// where the robot may stand docked, or with what tells any of that unread. That
@@ -435,49 +461,49 @@ catalog! {
     /// release switches report them engaged again, as the first drive away and stop
     /// does; an engage that does not come is `BRAKE_ENGAGE_TIMEOUT`. See ADR-090 and
     /// ADR-079.
-    BRAKE_REENGAGE_UNCONFIRMED = Warning, Drive;
+    BRAKE_REENGAGE_UNCONFIRMED = Warning, Drive, Observed("the brakes release and their switches report them engaged again, as the first drive away and stop does");
     /// A protective-stop device (a safety scanner, or the safety controller in front
     /// of several) reports its own self test failed: the robot cannot trust it to
     /// stop it. A later pass does not clear it, nor does a reset; a restart reads the
     /// device again. One that reports no result in its time raises
     /// `SAFETY_SELF_TEST_NO_RESULT` instead. See ADR-090.
-    SAFETY_SELF_TEST_FAILED = Critical, SafetySensor;
+    SAFETY_SELF_TEST_FAILED = Critical, SafetySensor, Reset;
     /// The check after a charge could not see the charge contactor open: its
     /// auxiliary contact said nothing within the check's time, or the contactor bank
     /// fell silent. Nothing is known to be wrong, and work goes on. It clears once a later check sees the contactor
     /// open. See ADR-090.
-    CONTACTOR_OPEN_UNCONFIRMED = Warning, Power;
+    CONTACTOR_OPEN_UNCONFIRMED = Warning, Power, Observed("a later check after a charge sees the charge contactor open");
     /// A protective-stop device that tests itself answers but reported no result
     /// within its self-test time after its first answer: the robot cannot tell the
     /// device will stop it. Its communication works, so the wiring is not to blame. A
     /// late pass does not clear it, nor does a reset; a restart runs the start-up
     /// check again. See ADR-090.
-    SAFETY_SELF_TEST_NO_RESULT = Critical, SafetySensor;
+    SAFETY_SELF_TEST_NO_RESULT = Critical, SafetySensor, Reset;
     /// The battery takes back too little current for the robot to slow down as gently
     /// as its warning fields were drawn for, and the speed those fields still slow it
     /// from has fallen into the nearest field's creep band while it drives: it moves on,
     /// too slowly to work. It clears once the battery takes back enough again. A drive code, not a
     /// power one: a full pack takes back least, and a power code would end its charge.
     /// See ADR-099.
-    SPEED_HELD_BY_BATTERY_REGEN = Warning, Drive;
+    SPEED_HELD_BY_BATTERY_REGEN = Warning, Drive, Source;
     /// What the robot carries lets it slow down too gently for its warning fields,
     /// and the speed those fields still slow it from has fallen into the nearest
     /// field's creep band while it drives: it moves on, too slowly to work. A payload
     /// the robot cannot identify drives by the strictest it may carry, which no screen
     /// shows beforehand. It clears once the limits it drives by rise again. Which
     /// payload set them is in the robot's drive limits. See ADR-099.
-    SPEED_HELD_BY_PAYLOAD = Warning, Drive;
+    SPEED_HELD_BY_PAYLOAD = Warning, Drive, Source;
     /// The check of the steering after a charge found a steering wheel turning the
     /// other way, settling off the angle asked, too slow or not turning, or a limit
     /// or home switch reading otherwise than where its cam is: the robot stays on
     /// the charger until a person has seen to it and resets. Which wheel and what
     /// it read is in the robot's log. See ADR-090.
-    STEER_CHECK_FAILED = Critical, Drive;
+    STEER_CHECK_FAILED = Critical, Drive, Reset;
     /// The check of the steering after a charge could not be done or finished: the
     /// robot was stopped, paused or taken out of automatic, or its drive reports no
     /// switches its model fits. Nothing is known to be wrong, and work goes on. A
     /// reset does not clear it; a later check that passes does. See ADR-090.
-    STEER_CHECK_UNCONFIRMED = Warning, Drive;
+    STEER_CHECK_UNCONFIRMED = Warning, Drive, Observed("a later check of the steering after a charge passes");
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
@@ -1031,6 +1057,29 @@ mod tests {
                 "{}",
                 spec.name
             );
+        }
+    }
+
+    /// Every code says what clears it: a warning or a caution clears itself, by its
+    /// source or by what the robot observes, never by a person; a warning that
+    /// something is not confirmed says what confirms it; written evidence is never
+    /// empty. See ADR-079 Amendment 10.
+    #[test]
+    fn every_code_says_what_clears_it() {
+        for spec in CATALOG {
+            if let Clears::Observed(evidence) = spec.clears {
+                assert!(!evidence.trim().is_empty(), "{}", spec.name);
+            }
+            if spec.grade <= AlarmGrade::Warning {
+                assert_ne!(spec.clears, Clears::Reset, "{} clears itself", spec.name);
+            }
+            if spec.name.ends_with("_UNCONFIRMED") && spec.grade <= AlarmGrade::Warning {
+                assert!(
+                    matches!(spec.clears, Clears::Observed(_)),
+                    "{} says what confirms it",
+                    spec.name
+                );
+            }
         }
     }
 

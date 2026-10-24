@@ -181,6 +181,25 @@ pub enum AlarmRecovery {
     None,
 }
 
+/// What an alarm is about: the closed classification the fleet imposes on every
+/// robot, whatever codes it raises (ADR-079 D5). A robot that does not say is filed
+/// under [`Other`](Self::Other).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AlarmCategory {
+    Power,
+    Drive,
+    SafetySensor,
+    Communication,
+    /// Localization and navigation.
+    Localization,
+    /// The payload and the PIO handshake.
+    Payload,
+    System,
+    Other,
+}
+
 /// One active alarm a robot reports (ADR-054): the detail behind the
 /// one-bit [`RobotFaultState`] summary.
 ///
@@ -204,6 +223,9 @@ pub struct ReportedAlarm {
     /// [`refuses_work`](Self::refuses_work).
     #[serde(default)]
     pub blocks_work: Option<bool>,
+    /// What the alarm is about; `None` when the robot does not say.
+    #[serde(default)]
+    pub category: Option<AlarmCategory>,
 }
 
 impl ReportedAlarm {
@@ -678,6 +700,7 @@ mod tests {
             message: "emergency stop pressed".into(),
             recovery: AlarmRecovery::Manual,
             blocks_work: Some(true),
+            category: None,
         }];
         state.extra = Some(serde_json::json!({"vendor": "x"}));
         let json = serde_json::to_string(&state).unwrap();
@@ -770,6 +793,7 @@ mod tests {
             message: String::new(),
             recovery: AlarmRecovery::Auto,
             blocks_work,
+            category: None,
         };
         assert!(!alarm(AlarmGrade::Warning, None).refuses_work());
         assert!(alarm(AlarmGrade::Danger, None).refuses_work());

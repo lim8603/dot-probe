@@ -3813,6 +3813,21 @@ mod tests {
         }
     }
 
+    /// What a work fault asks of people the robot cannot read back, so the catalog
+    /// says a person clears it.
+    #[test]
+    fn a_work_faults_code_is_cleared_by_a_person() {
+        for fault in WorkFault::ALL {
+            let spec = &probe_robot::alarm::CATALOG[fault.code().index()];
+            assert_eq!(
+                spec.clears,
+                probe_robot::alarm::Clears::Reset,
+                "{}",
+                spec.name
+            );
+        }
+    }
+
     #[test]
     fn a_work_fault_raises_its_alarm_until_a_person_resets_after_it() {
         let (inputs, _feeds) = SafetyInputs::new(1.0);

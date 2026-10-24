@@ -89,6 +89,7 @@ fn alarm_from_env() -> Vec<pb::Alarm> {
                 message: parts.next().unwrap_or("").trim().to_owned(),
                 recovery: parts.next().unwrap_or("None").trim().to_owned(),
                 blocks_work: None,
+                category: pb::AlarmCategory::Unspecified.into(),
             };
             eprintln!(
                 "raising standing alarm: code={} grade={} recovery={}",

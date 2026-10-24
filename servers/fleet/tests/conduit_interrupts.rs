@@ -238,6 +238,7 @@ async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_stops_with_the
             message: "pressed on the vehicle".to_owned(),
             recovery: "Manual".to_owned(),
             blocks_work: None,
+            category: pb::AlarmCategory::Unspecified.into(),
         }])
     })
     .await;
@@ -289,6 +290,7 @@ async fn an_emergency_stop_does_not_wait_for_a_robot_slow_to_answer_its_dispatch
             message: "pressed on the vehicle".to_owned(),
             recovery: "Manual".to_owned(),
             blocks_work: None,
+            category: pb::AlarmCategory::Unspecified.into(),
         }])
     })
     .await;

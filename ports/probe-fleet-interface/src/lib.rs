@@ -31,7 +31,7 @@ pub use handover::{
 };
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
-    AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
+    AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
     RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent,
 };
 pub use types::{

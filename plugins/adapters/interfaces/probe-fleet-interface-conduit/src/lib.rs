@@ -30,8 +30,8 @@ use std::sync::{Mutex, mpsc};
 
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{
-    AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState, RobotRunState,
-    RobotStateUpdated, RobotTaskEvent,
+    AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
+    RobotRunState, RobotStateUpdated, RobotTaskEvent,
 };
 use probe_fleet_interface::types::{
     AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec, capability,
@@ -450,6 +450,7 @@ fn estop_alarm() -> pb::Alarm {
         message: "emergency stop from the fleet".to_owned(),
         recovery: "Manual".to_owned(),
         blocks_work: None,
+        category: pb::AlarmCategory::SafetySensor.into(),
     }
 }
 
@@ -472,12 +473,24 @@ fn alarm_from_pb(a: &pb::Alarm) -> ReportedAlarm {
         "None" => AlarmRecovery::None,
         _ => AlarmRecovery::Auto,
     };
+    let category = match a.category() {
+        pb::AlarmCategory::Unspecified => None,
+        pb::AlarmCategory::Power => Some(AlarmCategory::Power),
+        pb::AlarmCategory::Drive => Some(AlarmCategory::Drive),
+        pb::AlarmCategory::SafetySensor => Some(AlarmCategory::SafetySensor),
+        pb::AlarmCategory::Communication => Some(AlarmCategory::Communication),
+        pb::AlarmCategory::Localization => Some(AlarmCategory::Localization),
+        pb::AlarmCategory::Payload => Some(AlarmCategory::Payload),
+        pb::AlarmCategory::System => Some(AlarmCategory::System),
+        pb::AlarmCategory::Other => Some(AlarmCategory::Other),
+    };
     ReportedAlarm {
         code: a.code.clone(),
         grade,
         message: a.message.clone(),
         recovery,
         blocks_work: a.blocks_work,
+        category,
     }
 }
 
@@ -2567,6 +2580,7 @@ mod tracer {
                     message: String::new(),
                     recovery: "Manual".into(),
                     blocks_work: None,
+                    category: pb::AlarmCategory::Unspecified.into(),
                 }],
                 ..Default::default()
             })
@@ -2593,8 +2607,10 @@ mod tracer {
         }
     }
 
-    /// The robot's run state and its word on which alarms keep work away reach the
-    /// fleet; a robot that says neither reads as before, from its task and grades.
+    /// The robot's run state, its word on which alarms keep work away and each
+    /// alarm's classification reach the fleet; a robot that says none of them reads
+    /// as before, from its task and grades, and a class this build does not know
+    /// reads as unsaid.
     #[test]
     fn the_robots_run_state_and_alarm_word_reach_the_fleet() {
         let lost = |blocks_work| pb::Alarm {
@@ -2603,6 +2619,7 @@ mod tracer {
             message: String::new(),
             recovery: "Auto".into(),
             blocks_work,
+            category: pb::AlarmCategory::Unspecified.into(),
         };
         let task = Uuid::new_v4().to_string();
         let said = from_pb_state(&pb::RobotState {
@@ -2613,6 +2630,24 @@ mod tracer {
         });
         assert_eq!(said.run_state, RobotRunState::Working);
         assert!(!said.alarms[0].refuses_work(), "the robot's table wins");
+        assert_eq!(said.alarms[0].category, None, "the robot does not say");
+
+        let filed = |category: i32| {
+            from_pb_state(&pb::RobotState {
+                alarms: vec![pb::Alarm {
+                    category,
+                    ..lost(None)
+                }],
+                ..Default::default()
+            })
+            .alarms[0]
+                .category
+        };
+        assert_eq!(
+            filed(pb::AlarmCategory::Localization.into()),
+            Some(AlarmCategory::Localization)
+        );
+        assert_eq!(filed(99), None, "a newer robot's class reads as unsaid");
 
         let unsaid = from_pb_state(&pb::RobotState {
             executing_task: task,
@@ -3477,6 +3512,7 @@ mod mqtt_tracer {
                     message: "emergency stop latched on the vehicle".to_owned(),
                     recovery: "Manual".to_owned(),
                     blocks_work: None,
+                    category: pb::AlarmCategory::Unspecified.into(),
                 }])
                 .serve("127.0.0.1".to_owned(), port)
                 .await
