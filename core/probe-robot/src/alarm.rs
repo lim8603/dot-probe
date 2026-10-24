@@ -516,6 +516,12 @@ catalog! {
     /// switches its model fits. Nothing is known to be wrong, and work goes on. A
     /// reset does not clear it; a later check that passes does. See ADR-090.
     STEER_CHECK_UNCONFIRMED = Warning, Drive, Observed("a later check of the steering after a charge passes");
+    /// Perception sees a target: something on the robot's path, or anything it reports
+    /// at a distance. The robot slows, its indicators warn, and it goes on. Perception
+    /// is no safety device, so it only makes the robot more careful and never eases
+    /// what a safety scanner decides. It clears once perception reports nothing in
+    /// sight; perception that falls silent leaves it as it last read. See ADR-079.
+    PERCEPTION_TARGET_DETECTED = Caution, Localization, Source;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

@@ -14,7 +14,7 @@ use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPo
 use probe_navigation::{NavigationInput, NavigationOutput, NavigationPort};
 use probe_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
 use probe_robot::MotionEnvelope;
-use probe_robot::alarm::ActiveAlarms;
+use probe_robot::alarm::{ActiveAlarms, codes};
 use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 use probe_robot::self_check::{CheckItem, CheckOccasion, CheckStep, SelfCheck, StepState};
 use probe_robot::types::{Pose, RobotVelocity, Waypoint};
@@ -735,14 +735,11 @@ fn control_loop(
             //    clear no longer carries the E-Stop request.
             let mut safety_alarms = health.alarms;
             if health.estop_clears < clears_seen {
-                safety_alarms.set(probe_robot::alarm::codes::ESTOP_REQUESTED, false);
+                safety_alarms.set(codes::ESTOP_REQUESTED, false);
             }
             let verdict = pose.verdict(loc_rx.latest(), health.envelope);
-            safety_alarms.set(
-                probe_robot::alarm::codes::LOCALIZATION_DEGRADED,
-                verdict.degraded,
-            );
-            safety_alarms.set(probe_robot::alarm::codes::LOCALIZATION_LOST, verdict.lost);
+            safety_alarms.set(codes::LOCALIZATION_DEGRADED, verdict.degraded);
+            safety_alarms.set(codes::LOCALIZATION_LOST, verdict.lost);
             let init_overdue = wait_for_start(
                 &mut runtime,
                 &mut awaiting_start,
@@ -752,9 +749,10 @@ fn control_loop(
             );
             let first_pose = (pose.found(), awaiting_start);
             check.publish(&mut ends, &runtime, first_pose, pose_timeout_ms);
+            safety_alarms.set(codes::LOCALIZATION_INIT_TIMEOUT, init_overdue);
             safety_alarms.set(
-                probe_robot::alarm::codes::LOCALIZATION_INIT_TIMEOUT,
-                init_overdue,
+                codes::PERCEPTION_TARGET_DETECTED,
+                sees_target(per_rx.latest()),
             );
             runtime.set_field_report(health.field_set, health.field_warnings);
             runtime.set_brake_report(safety_inputs.brake_report());
@@ -778,9 +776,8 @@ fn control_loop(
             let battery = safety_inputs.battery_status().preferred_soc;
             publish_state(&mut ends, &runtime, &safety_inputs, (localized, battery));
 
-            // 7. Read latest algorithm outputs (not consumed yet)
+            // 7. Read the navigation output (not consumed yet)
             let _nav = nav_rx.latest();
-            let _per = per_rx.latest();
         });
 
         heartbeat.beat();
@@ -791,6 +788,17 @@ fn control_loop(
         tracing::warn!("ControlThread: {dropped_events} RuntimeEvents dropped on a full queue");
     }
     tracing::info!("ControlThread shutting down");
+}
+
+/// Whether perception's latest output shows a target, which raises
+/// `PERCEPTION_TARGET_DETECTED`: the path blocked, or any distance but the infinite
+/// one that reports nothing in sight. A distance that is no number shows no target
+/// gone. No output yet shows none. See ADR-079.
+fn sees_target(out: Option<&PerceptionOutput>) -> bool {
+    out.is_some_and(|out| {
+        let nothing_in_sight = out.nearest_obstacle.is_infinite() && out.nearest_obstacle > 0.0;
+        out.path_blocked || !nothing_in_sight
+    })
 }
 
 /// Whether start-up is over: the devices passed the start-up check and the first pose
@@ -2188,6 +2196,116 @@ mod tests {
         );
         shutdown.trigger();
         tracking.join().unwrap();
+    }
+
+    fn perceived(nearest_obstacle: f64, path_blocked: bool) -> PerceptionOutput {
+        PerceptionOutput {
+            nearest_obstacle,
+            obstacle_bearing: 0.0,
+            path_blocked,
+            timestamp_ms: 0,
+        }
+    }
+
+    #[test]
+    fn a_target_is_a_blocked_path_or_any_distance_short_of_infinity() {
+        assert!(!sees_target(None), "no output yet");
+        assert!(!sees_target(Some(&perceived(f64::INFINITY, false))));
+        assert!(sees_target(Some(&perceived(f64::INFINITY, true))));
+        assert!(sees_target(Some(&perceived(3.5, false))));
+        assert!(
+            sees_target(Some(&perceived(f64::NAN, false))),
+            "no distance"
+        );
+        assert!(sees_target(Some(&perceived(f64::NEG_INFINITY, false))));
+    }
+
+    /// Sees a target 2 m ahead while `seen` holds, and nothing otherwise.
+    struct SwitchedPerception {
+        seen: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        out: PerceptionOutput,
+    }
+
+    impl PerceptionPort for SwitchedPerception {
+        #[allow(clippy::unnecessary_literal_bound)]
+        fn name(&self) -> &str {
+            "SwitchedPerception"
+        }
+        fn interval_ms(&self) -> u64 {
+            10
+        }
+        fn update(
+            &mut self,
+            input: &PerceptionInput,
+        ) -> Result<(), probe_perception::PerceptionError> {
+            let seen = self.seen.load(std::sync::atomic::Ordering::Relaxed);
+            self.out = PerceptionOutput {
+                timestamp_ms: input.timestamp_ms,
+                ..perceived(if seen { 2.0 } else { f64::INFINITY }, false)
+            };
+            Ok(())
+        }
+        fn output(&self) -> PerceptionOutput {
+            self.out
+        }
+    }
+
+    /// A target slows the robot to Caution and warns on its indicators while it drives
+    /// on; the alarm clears once perception reports nothing in sight.
+    #[test]
+    fn a_perception_target_raises_caution_until_nothing_is_in_sight() {
+        use probe_device::IndicatorMode;
+        use probe_robot::alarm::codes::PERCEPTION_TARGET_DETECTED;
+
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        // No safety loop runs here to make the start-up check's verdict.
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
+        let safety_inputs = std::sync::Arc::new(safety_inputs);
+        let mut robot = spawn(
+            test_config(),
+            safety_inputs.clone(),
+            safety_feeds,
+            crate::thread::health_channel().1,
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(SwitchedPerception {
+                seen: seen.clone(),
+                out: perceived(f64::INFINITY, false),
+            }),
+            crate::imu_feed::imu_channel().1,
+        );
+        send(&mut robot, ControlCommand::Initialize);
+        send(
+            &mut robot,
+            ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![Waypoint::new(100.0, 0.0)],
+            },
+        );
+        let raised = |robot: &mut ControlThreadHandle| {
+            link(robot)
+                .alarms
+                .latest()
+                .is_some_and(|a| a.contains(PERCEPTION_TARGET_DETECTED))
+        };
+
+        assert!(eventually(|| raised(&mut robot)));
+        assert_eq!(safety_inputs.indicator_mode(), IndicatorMode::Warning);
+        assert!(
+            peak_speed(&mut robot, 2_000, |peak| peak > 0.0) > 0.0,
+            "a Caution drives on"
+        );
+
+        seen.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(eventually(|| !raised(&mut robot)));
+        assert!(eventually(|| {
+            safety_inputs.indicator_mode() == IndicatorMode::Active
+        }));
+        shutdown.trigger();
+        robot.join().unwrap();
     }
 
     /// Start-up lasts until the first pose: past the timeout the alarm is raised and the

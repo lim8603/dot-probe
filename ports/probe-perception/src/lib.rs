@@ -37,6 +37,10 @@ pub enum PerceptionError {
 }
 
 /// Obstacle map update — output of perception algorithms.
+///
+/// The robot slows to its Caution grade while an output shows a target: the path
+/// blocked, or any `nearest_obstacle` short of infinity. An algorithm therefore reports
+/// only what should make the robot careful, not every surface in its sight. See ADR-079.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PerceptionOutput {
     /// Nearest obstacle distance in meters. `f64::INFINITY` if none detected.
