@@ -1366,8 +1366,9 @@ impl SafetyInputs {
     /// since what it asks of people, such as lowering and inspecting a lift or
     /// finding a payload, is nothing the robot reads can tell has been done. A
     /// reset sent before the report and carried out after it leaves it standing.
-    /// At the default Critical grade the robot's latched fault outlasts the reset
-    /// and only a restart clears it. Wait-free.
+    /// A fault whose code is Critical, as the steering check's is, also latches the
+    /// robot's fault, which outlasts the reset; only a restart clears that.
+    /// Wait-free.
     pub fn report_work_fault(&self, fault: WorkFault) {
         let report = self
             .work_reports
@@ -3893,14 +3894,13 @@ mod tests {
         );
         inputs.clear_estop();
         assert_eq!(raised(), [false; 8]);
+        assert_eq!(
+            WorkFault::SteerCheckFailed.code().spec().grade,
+            probe_robot::AlarmGrade::Critical
+        );
         for fault in [
             WorkFault::LiftShort,
             WorkFault::LoadMismatch,
-            WorkFault::SteerCheckFailed,
-        ] {
-            assert_eq!(fault.code().spec().grade, probe_robot::AlarmGrade::Critical);
-        }
-        for fault in [
             WorkFault::HaltedInDock,
             WorkFault::LegUndrivable,
             WorkFault::LegMissed,

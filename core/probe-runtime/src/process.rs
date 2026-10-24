@@ -4320,6 +4320,55 @@ mod tests {
         process.shutdown().await.unwrap();
     }
 
+    /// A transfer gone wrong stops the robot until a person resets, and that reset
+    /// clears it; the steering check's Critical outlasts the reset for a restart.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_transfer_fault_clears_on_a_reset_and_a_failed_steering_check_does_not() {
+        use crate::safety_thread::WorkFault;
+        use probe_robot::RobotFaultState;
+        let process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        assert!(duty_until(&process, |d| d.fault == RobotFaultState::None).await);
+        let sender = process.async_handle.sender();
+        for fault in [WorkFault::LiftShort, WorkFault::LoadMismatch] {
+            sender.report_work_fault(fault);
+            assert!(
+                duty_until(&process, |d| d.fault == RobotFaultState::EmergencyStop).await,
+                "{fault:?} stops the robot"
+            );
+            process
+                .send_command(ControlCommand::ClearEmergencyStop { through: None })
+                .await
+                .unwrap();
+            assert!(
+                duty_until(&process, |d| d.fault == RobotFaultState::None).await,
+                "{fault:?}: the reset clears it"
+            );
+        }
+
+        sender.report_work_fault(WorkFault::SteerCheckFailed);
+        assert!(duty_until(&process, |d| d.fault == RobotFaultState::Fault).await);
+        process
+            .send_command(ControlCommand::ClearEmergencyStop { through: None })
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(
+            process.async_handle.duty_rx.borrow().fault,
+            RobotFaultState::Fault,
+            "a Critical outlasts the reset"
+        );
+        process.shutdown().await.unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_fitted_switch_sets_the_mode_and_refuses_the_software_switch() {
         use probe_device::SwitchPosition;
