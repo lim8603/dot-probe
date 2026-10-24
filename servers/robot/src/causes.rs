@@ -1,0 +1,901 @@
+//! The causes a simulation puts inside a virtual robot's body, and the person's reset
+//! at its panel. See ADR-101.
+//!
+//! A cause goes in only as the input of a virtual device: the scanner reports its
+//! E-Stop pressed, the BMS a fault, a device stops answering. The runtime and the
+//! fleet see what the devices report and nothing else, so what a cause leads to is
+//! the real alarm, safety state and recovery. Fixing a cause takes it away, and the
+//! devices report normal again; whether an alarm goes down then is its catalog
+//! entry's to say. A stop that latches waits for the reset, which is a separate
+//! act: a press of the panel's reset button.
+//!
+//! [`Causes`] holds one robot's handles on its devices, as the factory fits them.
+//! [`CauseBoard`] keeps the causes standing on the robot, each until it is fixed.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use probe_device::SwitchPosition;
+use probe_device_bms_virtual::{BmsCause, BmsFault};
+use probe_device_brake_virtual::BrakeCause;
+use probe_device_contactor_virtual::ContactorCause;
+use probe_device_imu_virtual::Tilt;
+use probe_device_link_virtual::{LinkCause, LinkState};
+use probe_device_operating_switch_virtual::SwitchLever;
+use probe_device_safety_scanner_virtual::{Field, ScannerCause};
+use probe_device_system_panel_virtual::PanelButton;
+use serde_json::{Map, Value, json};
+
+use crate::factory::DeviceRole;
+
+/// How long a reset holds the panel's button down: several of the panel's cycles,
+/// and well short of the long press that would ask for a system reset.
+pub const RESET_PRESS: Duration = Duration::from_millis(300);
+
+/// A cause inside a robot's body.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cause {
+    /// The E-Stop input wired to the protective-stop device is pressed.
+    EstopPressed,
+    /// A field of the protective-stop device reports a breach with nothing in it.
+    FieldBreach(Field),
+    /// The brakes do not hold, whatever they are sent.
+    BrakeStuckReleased,
+    /// The main contactor's contacts are welded: a cut leaves it closed.
+    ContactorWelded,
+    /// The BMS reports a fault.
+    BmsFault(BmsFault),
+    /// The BMS sends no frames.
+    BmsSilent,
+    /// The device of this id answers no request.
+    DeviceSilent(String),
+    /// The device of this id has no link: it drops off and every connect fails.
+    DeviceDisconnected(String),
+    /// The operating switch is turned to this position.
+    SwitchPosition(SwitchPosition),
+    /// The robot leans by this roll, in degrees.
+    Tilt(f64),
+}
+
+/// Every cause name, in the order a robot lists the ones it takes.
+pub const CAUSE_NAMES: [&str; 10] = [
+    "estop_pressed",
+    "field_breach",
+    "brake_stuck_released",
+    "contactor_welded",
+    "bms_fault",
+    "bms_silent",
+    "device_silent",
+    "device_disconnected",
+    "switch_position",
+    "tilt",
+];
+
+/// Why a cause was not put on a robot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CauseError {
+    /// No such cause name.
+    Unknown(String),
+    /// Its parameters are missing, unknown or out of range.
+    Params(String),
+    /// The robot's model has no device the cause acts on.
+    NoDevice(String),
+}
+
+impl std::fmt::Display for CauseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown(name) => write!(f, "no cause `{name}`"),
+            Self::Params(why) | Self::NoDevice(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for CauseError {}
+
+impl Cause {
+    /// The cause `name` with the parameters in `params`, a JSON object (`null` for
+    /// none). Keys it does not know are refused.
+    ///
+    /// # Errors
+    /// [`CauseError::Unknown`] for a name not in [`CAUSE_NAMES`], and
+    /// [`CauseError::Params`] for parameters it cannot take.
+    pub fn parse(name: &str, params: &Value) -> Result<Self, CauseError> {
+        let empty = Map::new();
+        let params = match params {
+            Value::Null => &empty,
+            Value::Object(map) => map,
+            _ => return Err(CauseError::Params("parameters are a JSON object".into())),
+        };
+        let cause = match name {
+            "estop_pressed" => Self::EstopPressed,
+            "field_breach" => Self::FieldBreach(match text(params, "field")? {
+                "protective" => Field::Protective,
+                "warning" => Field::Warning,
+                other => return Err(bad("field", other, "protective or warning")),
+            }),
+            "brake_stuck_released" => Self::BrakeStuckReleased,
+            "contactor_welded" => Self::ContactorWelded,
+            "bms_fault" => Self::BmsFault(match text(params, "kind")? {
+                "over_temperature" => BmsFault::OverTemperature,
+                "cell_voltage" => BmsFault::CellVoltage,
+                "sensor_fault" => BmsFault::SensorFault,
+                other => {
+                    return Err(bad(
+                        "kind",
+                        other,
+                        "over_temperature, cell_voltage or sensor_fault",
+                    ));
+                }
+            }),
+            "bms_silent" => Self::BmsSilent,
+            "device_silent" => Self::DeviceSilent(text(params, "device")?.to_owned()),
+            "device_disconnected" => Self::DeviceDisconnected(text(params, "device")?.to_owned()),
+            "switch_position" => Self::SwitchPosition(match text(params, "position")? {
+                "auto" => SwitchPosition::Automatic,
+                "manual" => SwitchPosition::Manual,
+                "maintenance" => SwitchPosition::Maintenance,
+                other => return Err(bad("position", other, "auto, manual or maintenance")),
+            }),
+            "tilt" => {
+                let roll = params
+                    .get("roll_deg")
+                    .and_then(Value::as_f64)
+                    .filter(|roll| roll.is_finite() && roll.abs() <= 90.0)
+                    .ok_or_else(|| {
+                        CauseError::Params("roll_deg is a number of degrees within ±90".into())
+                    })?;
+                Self::Tilt(roll)
+            }
+            other => return Err(CauseError::Unknown(other.to_owned())),
+        };
+        let known = cause.param_keys();
+        if let Some(key) = params.keys().find(|key| !known.contains(&key.as_str())) {
+            return Err(CauseError::Params(format!("`{name}` takes no `{key}`")));
+        }
+        Ok(cause)
+    }
+
+    /// Its name, as [`CAUSE_NAMES`] lists it.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::EstopPressed => "estop_pressed",
+            Self::FieldBreach(_) => "field_breach",
+            Self::BrakeStuckReleased => "brake_stuck_released",
+            Self::ContactorWelded => "contactor_welded",
+            Self::BmsFault(_) => "bms_fault",
+            Self::BmsSilent => "bms_silent",
+            Self::DeviceSilent(_) => "device_silent",
+            Self::DeviceDisconnected(_) => "device_disconnected",
+            Self::SwitchPosition(_) => "switch_position",
+            Self::Tilt(_) => "tilt",
+        }
+    }
+
+    /// Its parameters as [`Cause::parse`] takes them.
+    #[must_use]
+    pub fn params(&self) -> Value {
+        match self {
+            Self::EstopPressed
+            | Self::BrakeStuckReleased
+            | Self::ContactorWelded
+            | Self::BmsSilent => json!({}),
+            Self::FieldBreach(field) => json!({ "field": match field {
+                Field::Protective => "protective",
+                Field::Warning => "warning",
+            }}),
+            Self::BmsFault(kind) => json!({ "kind": match kind {
+                BmsFault::OverTemperature => "over_temperature",
+                BmsFault::CellVoltage => "cell_voltage",
+                BmsFault::SensorFault => "sensor_fault",
+            }}),
+            Self::DeviceSilent(device) | Self::DeviceDisconnected(device) => {
+                json!({ "device": device })
+            }
+            Self::SwitchPosition(position) => json!({ "position": match position {
+                SwitchPosition::Automatic => "auto",
+                SwitchPosition::Manual => "manual",
+                SwitchPosition::Maintenance => "maintenance",
+            }}),
+            Self::Tilt(roll) => json!({ "roll_deg": roll }),
+        }
+    }
+
+    fn param_keys(&self) -> &'static [&'static str] {
+        match self {
+            Self::FieldBreach(_) => &["field"],
+            Self::BmsFault(_) => &["kind"],
+            Self::DeviceSilent(_) | Self::DeviceDisconnected(_) => &["device"],
+            Self::SwitchPosition(_) => &["position"],
+            Self::Tilt(_) => &["roll_deg"],
+            _ => &[],
+        }
+    }
+}
+
+fn text<'a>(params: &'a Map<String, Value>, key: &str) -> Result<&'a str, CauseError> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| CauseError::Params(format!("`{key}` is a string")))
+}
+
+fn bad(key: &str, value: &str, expected: &str) -> CauseError {
+    CauseError::Params(format!("`{key}` = `{value}`: expected {expected}"))
+}
+
+/// A device's link, as the factory fitted it.
+#[derive(Debug, Clone)]
+struct DeviceLink {
+    id: String,
+    role: DeviceRole,
+    link: LinkCause,
+}
+
+/// One robot's handles on its virtual devices, as the factory fits them. A device
+/// the model does not have leaves its handle out.
+#[derive(Debug, Clone, Default)]
+pub struct Causes {
+    links: Vec<DeviceLink>,
+    pub(crate) scanner: Option<ScannerCause>,
+    pub(crate) brake: Option<BrakeCause>,
+    pub(crate) contactor: Option<ContactorCause>,
+    pub(crate) bms: Option<BmsCause>,
+    /// The lever, and the position the model built the switch at.
+    pub(crate) switch: Option<(SwitchLever, SwitchPosition)>,
+    pub(crate) panel: Option<PanelButton>,
+    pub(crate) tilt: Option<Tilt>,
+}
+
+impl Causes {
+    /// A new link for the device `id` fitted as `role`, kept here.
+    pub(crate) fn link(&mut self, id: &str, role: DeviceRole) -> LinkCause {
+        let link = LinkCause::default();
+        self.links.push(DeviceLink {
+            id: id.to_owned(),
+            role,
+            link: link.clone(),
+        });
+        link
+    }
+
+    /// The ids of the devices a link cause can name, in declaration order.
+    pub fn devices(&self) -> impl Iterator<Item = &str> {
+        self.links.iter().map(|d| d.id.as_str())
+    }
+
+    /// The cause names this robot takes: those whose device its model has.
+    #[must_use]
+    pub fn accepts(&self) -> Vec<&'static str> {
+        CAUSE_NAMES
+            .into_iter()
+            .filter(|name| self.missing(name).is_none())
+            .collect()
+    }
+
+    /// Why the cause `name` finds no device on this robot, `None` when it does.
+    fn missing(&self, name: &str) -> Option<&'static str> {
+        let has = match name {
+            "estop_pressed" | "field_breach" => self.scanner.is_some(),
+            "brake_stuck_released" => self.brake.is_some(),
+            "contactor_welded" => self.contactor.is_some(),
+            "bms_fault" => self.bms.is_some(),
+            "bms_silent" => self.links.iter().any(|d| d.role == DeviceRole::Bms),
+            "device_silent" | "device_disconnected" => !self.links.is_empty(),
+            "switch_position" => self.switch.is_some(),
+            "tilt" => self.tilt.is_some(),
+            _ => true,
+        };
+        (!has).then_some(match name {
+            "estop_pressed" | "field_breach" => "a protective-stop device",
+            "brake_stuck_released" => "a brake",
+            "contactor_welded" => "a contactor bank",
+            "bms_fault" | "bms_silent" => "a BMS",
+            "switch_position" => "an operating switch",
+            "tilt" => "an IMU",
+            _ => "a device",
+        })
+    }
+
+    /// Checks `cause` finds its device here.
+    fn check(&self, cause: &Cause) -> Result<(), CauseError> {
+        if let Some(device) = self.missing(cause.name()) {
+            return Err(CauseError::NoDevice(format!(
+                "the robot's model has no {device} for `{}`",
+                cause.name()
+            )));
+        }
+        if let Cause::DeviceSilent(id) | Cause::DeviceDisconnected(id) = cause
+            && !self.links.iter().any(|d| d.id == *id)
+        {
+            return Err(CauseError::NoDevice(format!(
+                "the robot's model has no device `{id}`"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Puts `cause` on the devices (`on`) or takes it off. A link cause is left to
+    /// [`Causes::relink`], which sees every cause standing on a link at once.
+    fn set(&self, cause: &Cause, on: bool) {
+        match cause {
+            Cause::EstopPressed => {
+                if let Some(scanner) = &self.scanner {
+                    scanner.press_estop(on);
+                }
+            }
+            Cause::FieldBreach(field) => {
+                if let Some(scanner) = &self.scanner {
+                    scanner.breach(*field, on);
+                }
+            }
+            Cause::BrakeStuckReleased => {
+                if let Some(brake) = &self.brake {
+                    brake.stick_released(on);
+                }
+            }
+            Cause::ContactorWelded => {
+                if let Some(contactor) = &self.contactor {
+                    contactor.weld_main(on);
+                }
+            }
+            Cause::BmsFault(kind) => {
+                if let Some(bms) = &self.bms {
+                    bms.set(on.then_some(*kind));
+                }
+            }
+            Cause::SwitchPosition(position) => {
+                if let Some((lever, built)) = &self.switch {
+                    lever.turn(if on { *position } else { *built });
+                }
+            }
+            Cause::Tilt(roll_deg) => {
+                if let Some(tilt) = &self.tilt {
+                    tilt.set(if on { roll_deg.to_radians() } else { 0.0 });
+                }
+            }
+            Cause::BmsSilent | Cause::DeviceSilent(_) | Cause::DeviceDisconnected(_) => {}
+        }
+    }
+
+    /// Sets every link from the causes `standing`: a lost link over a silent one,
+    /// and up where none names it.
+    fn relink(&self, standing: &[Standing]) {
+        for device in &self.links {
+            let mut state = LinkState::Up;
+            for cause in standing.iter().map(|s| &s.cause) {
+                let named = match cause {
+                    Cause::BmsSilent => device.role == DeviceRole::Bms,
+                    Cause::DeviceSilent(id) | Cause::DeviceDisconnected(id) => *id == device.id,
+                    _ => false,
+                };
+                if !named {
+                    continue;
+                }
+                state = match (cause, state) {
+                    (Cause::DeviceDisconnected(_), _) | (_, LinkState::Disconnected) => {
+                        LinkState::Disconnected
+                    }
+                    _ => LinkState::Silent,
+                };
+            }
+            device.link.set(state);
+        }
+    }
+}
+
+/// A cause standing on a robot, since `since_ms`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Standing {
+    pub cause: Cause,
+    /// The simulator's wall clock when it was put on, in milliseconds.
+    pub since_ms: u64,
+}
+
+/// The causes standing on one robot, each until it is fixed, over the robot's
+/// [`Causes`]. A cause stays until it is fixed: nothing takes it off with time.
+#[derive(Debug, Default)]
+pub struct CauseBoard {
+    causes: Causes,
+    standing: Mutex<Vec<Standing>>,
+}
+
+impl CauseBoard {
+    /// A board over `causes`, with nothing standing.
+    #[must_use]
+    pub fn new(causes: Causes) -> Self {
+        Self {
+            causes,
+            standing: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The robot's handles.
+    #[must_use]
+    pub fn causes(&self) -> &Causes {
+        &self.causes
+    }
+
+    /// Puts `cause` on at `now_ms`. A cause of the same name already standing is
+    /// replaced: taken off, and this one put on in its place.
+    ///
+    /// # Errors
+    /// [`CauseError::NoDevice`] when the robot's model has no device it acts on;
+    /// nothing changes then.
+    pub fn put(&self, cause: Cause, now_ms: u64) -> Result<(), CauseError> {
+        self.causes.check(&cause)?;
+        let mut standing = self.lock();
+        if let Some(i) = standing.iter().position(|s| s.cause.name() == cause.name()) {
+            let old = standing.remove(i);
+            self.causes.set(&old.cause, false);
+        }
+        self.causes.set(&cause, true);
+        standing.push(Standing {
+            cause,
+            since_ms: now_ms,
+        });
+        self.causes.relink(&standing);
+        Ok(())
+    }
+
+    /// Fixes the cause `name`: takes it off, the devices reporting normal again.
+    /// Nothing happens when it does not stand.
+    pub fn fix(&self, name: &str) {
+        let mut standing = self.lock();
+        if let Some(i) = standing.iter().position(|s| s.cause.name() == name) {
+            let old = standing.remove(i);
+            self.causes.set(&old.cause, false);
+            self.causes.relink(&standing);
+        }
+    }
+
+    /// The causes standing now, oldest first.
+    #[must_use]
+    pub fn standing(&self) -> Vec<Standing> {
+        self.lock().clone()
+    }
+
+    /// A person's reset: holds the panel's reset button down for [`RESET_PRESS`]
+    /// and lets it go.
+    ///
+    /// # Errors
+    /// [`CauseError::NoDevice`] when the robot's model has no system panel.
+    pub async fn reset(&self) -> Result<(), CauseError> {
+        let button = self.causes.panel.as_ref().ok_or_else(|| {
+            CauseError::NoDevice("the robot's model has no system panel to reset at".into())
+        })?;
+        button.press();
+        tokio::time::sleep(RESET_PRESS).await;
+        button.release();
+        Ok(())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Standing>> {
+        self.standing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(name: &str, params: &Value) -> Result<Cause, CauseError> {
+        Cause::parse(name, params)
+    }
+
+    #[test]
+    fn every_name_parses_and_says_its_parameters_back() {
+        let samples = [
+            ("estop_pressed", json!({})),
+            ("field_breach", json!({ "field": "protective" })),
+            ("brake_stuck_released", json!(null)),
+            ("contactor_welded", json!({})),
+            ("bms_fault", json!({ "kind": "sensor_fault" })),
+            ("bms_silent", json!({})),
+            ("device_silent", json!({ "device": "bms" })),
+            ("device_disconnected", json!({ "device": "scanner" })),
+            ("switch_position", json!({ "position": "manual" })),
+            ("tilt", json!({ "roll_deg": 4.5 })),
+        ];
+        assert_eq!(samples.len(), CAUSE_NAMES.len());
+        for (name, params) in samples {
+            let cause = parse(name, &params).unwrap();
+            assert_eq!(cause.name(), name);
+            assert_eq!(Cause::parse(name, &cause.params()).unwrap(), cause);
+        }
+    }
+
+    #[test]
+    fn unknown_names_keys_and_values_are_refused() {
+        assert!(matches!(
+            parse("fleet_link_lost", &json!({})),
+            Err(CauseError::Unknown(_))
+        ));
+        assert!(matches!(
+            parse("estop_pressed", &json!({ "hard": true })),
+            Err(CauseError::Params(_))
+        ));
+        assert!(matches!(
+            parse("field_breach", &json!({ "field": "hardware" })),
+            Err(CauseError::Params(_))
+        ));
+        assert!(matches!(
+            parse("field_breach", &json!({})),
+            Err(CauseError::Params(_))
+        ));
+        assert!(matches!(
+            parse("tilt", &json!({ "roll_deg": 120.0 })),
+            Err(CauseError::Params(_))
+        ));
+        assert!(matches!(
+            parse("tilt", &json!([])),
+            Err(CauseError::Params(_))
+        ));
+    }
+
+    fn fitted() -> Causes {
+        let mut causes = Causes {
+            scanner: Some(ScannerCause::default()),
+            ..Causes::default()
+        };
+        causes.link("bms", DeviceRole::Bms);
+        causes.link("scanner", DeviceRole::ProtectiveStop);
+        causes
+    }
+
+    #[test]
+    fn a_robot_takes_only_the_causes_its_devices_can_carry() {
+        let board = CauseBoard::new(fitted());
+        assert_eq!(
+            board.causes().accepts(),
+            [
+                "estop_pressed",
+                "field_breach",
+                "bms_silent",
+                "device_silent",
+                "device_disconnected"
+            ]
+        );
+        assert!(matches!(
+            board.put(Cause::BrakeStuckReleased, 0),
+            Err(CauseError::NoDevice(_))
+        ));
+        assert!(matches!(
+            board.put(Cause::DeviceSilent("imu".into()), 0),
+            Err(CauseError::NoDevice(_))
+        ));
+        assert!(board.standing().is_empty(), "nothing changed");
+    }
+
+    #[test]
+    fn putting_a_cause_again_replaces_it_and_fixing_takes_it_off() {
+        let board = CauseBoard::new(fitted());
+        let link = |id: &str| {
+            board
+                .causes()
+                .links
+                .iter()
+                .find(|d| d.id == id)
+                .unwrap()
+                .link
+                .state()
+        };
+        board.put(Cause::DeviceSilent("bms".into()), 1).unwrap();
+        assert_eq!(link("bms"), LinkState::Silent);
+        board.put(Cause::DeviceSilent("scanner".into()), 2).unwrap();
+        assert_eq!(link("bms"), LinkState::Up, "replaced");
+        assert_eq!(link("scanner"), LinkState::Silent);
+        assert_eq!(board.standing().len(), 1);
+        assert_eq!(board.standing()[0].since_ms, 2);
+
+        board.put(Cause::BmsSilent, 3).unwrap();
+        board
+            .put(Cause::DeviceDisconnected("bms".into()), 4)
+            .unwrap();
+        assert_eq!(link("bms"), LinkState::Disconnected, "a lost link wins");
+        board.fix("device_disconnected");
+        assert_eq!(link("bms"), LinkState::Silent, "the BMS is still silent");
+        board.fix("bms_silent");
+        board.fix("device_silent");
+        board.fix("device_silent");
+        assert_eq!(link("bms"), LinkState::Up);
+        assert_eq!(link("scanner"), LinkState::Up);
+        assert!(board.standing().is_empty());
+    }
+}
+
+/// Each cause on an assembled robot: put on, the alarm the catalog gives it; fixed,
+/// what clears by its source clears; reset, what latched clears.
+#[cfg(test)]
+mod on_a_robot {
+    use std::time::Duration;
+
+    use probe_robot::alarm::{AlarmCode, codes};
+    use probe_runtime::RobotProcess;
+    use probe_runtime::config::ModelConfig;
+
+    use super::*;
+
+    /// A robot with every virtual device the causes act on, nothing tested at start.
+    const MODEL: &str = r#"
+[robot]
+name = "every-device"
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+[[devices]]
+id = "bms"
+type = "virtual_battery"
+
+[[devices]]
+id = "mc"
+type = "virtual_contactor"
+
+[[devices]]
+id = "scan"
+type = "virtual_safety_scanner"
+
+[[devices]]
+id = "switch"
+type = "virtual_operating_switch"
+
+[[devices]]
+id = "brake"
+type = "virtual_brake"
+
+[[devices]]
+id = "panel"
+type = "virtual_system_panel"
+
+[[devices]]
+id = "imu"
+type = "virtual_imu"
+
+[[devices]]
+id = "lamp"
+type = "virtual_indicator"
+"#;
+
+    fn robot() -> (RobotProcess, CauseBoard) {
+        let config = ModelConfig::from_toml_str(MODEL).unwrap();
+        let (mut process, _) =
+            crate::assembly::spawn_robot(&config, uuid::Uuid::new_v4(), false).unwrap();
+        let fitted = crate::assembly::attach_devices(&mut process, &config).unwrap();
+        (process, CauseBoard::new(fitted.causes))
+    }
+
+    fn raised(process: &RobotProcess, code: AlarmCode) -> bool {
+        process.async_handle.alarms_rx.borrow().contains(code)
+    }
+
+    /// Waits up to `seconds` for `holds`.
+    async fn within(seconds: u64, mut holds: impl FnMut() -> bool) -> bool {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+        while tokio::time::Instant::now() < deadline {
+            if holds() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        holds()
+    }
+
+    /// Waits until every device has answered once: before that, a device's silence
+    /// counts against its first-answer time, not against the watch on a device that
+    /// fell silent.
+    async fn settled(process: &RobotProcess) {
+        use probe_robot::self_check::{CheckItem, StepState};
+
+        let answered = || {
+            process
+                .async_handle
+                .self_check_rx
+                .borrow()
+                .step(CheckItem::DevicesAnswer)
+                .is_some_and(|step| step.state == StepState::Passed)
+        };
+        assert!(within(10, answered).await, "every device answers");
+        assert!(
+            !raised(process, codes::STOP_LATCHED),
+            "the robot starts clear"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pressed_estop_latches_and_waits_for_the_reset_after_it_is_fixed() {
+        let (process, board) = robot();
+        settled(&process).await;
+        board.put(Cause::EstopPressed, 0).unwrap();
+        assert!(within(5, || raised(&process, codes::INTERLOCK_ESTOP_INPUT)).await);
+        assert!(within(5, || raised(&process, codes::STOP_LATCHED)).await);
+
+        board.fix("estop_pressed");
+        assert!(within(5, || !raised(&process, codes::INTERLOCK_ESTOP_INPUT)).await);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(raised(&process, codes::STOP_LATCHED), "fixed is not reset");
+
+        board.reset().await.unwrap();
+        assert!(within(5, || !raised(&process, codes::STOP_LATCHED)).await);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reset_with_the_estop_still_pressed_latches_again() {
+        let (process, board) = robot();
+        settled(&process).await;
+        board.put(Cause::EstopPressed, 0).unwrap();
+        assert!(within(5, || raised(&process, codes::STOP_LATCHED)).await);
+        board.reset().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            raised(&process, codes::STOP_LATCHED),
+            "its source raises it again"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_breached_field_stops_or_slows_the_robot_until_it_is_fixed() {
+        let (process, board) = robot();
+        settled(&process).await;
+        board.put(Cause::FieldBreach(Field::Protective), 0).unwrap();
+        assert!(within(5, || raised(&process, codes::SAFETY_FIELD_SW_PROTECTIVE)).await);
+        board.put(Cause::FieldBreach(Field::Warning), 1).unwrap();
+        assert!(within(5, || raised(&process, codes::SAFETY_FIELD_WARNING_1)).await);
+        assert!(within(5, || !raised(&process, codes::SAFETY_FIELD_SW_PROTECTIVE)).await);
+        board.fix("field_breach");
+        assert!(within(5, || !raised(&process, codes::SAFETY_FIELD_WARNING_1)).await);
+        assert!(!raised(&process, codes::STOP_LATCHED), "neither latches");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bms_fault_is_an_emergency_stop_that_clears_with_a_reset_once_fixed() {
+        for (kind, code) in [
+            (
+                BmsFault::OverTemperature,
+                codes::BMS_CELL_OVERTEMP_DISCHARGE,
+            ),
+            (BmsFault::CellVoltage, codes::BMS_CELL_UNDERVOLTAGE),
+            (BmsFault::SensorFault, codes::BMS_SENSOR_FAULT),
+        ] {
+            let (process, board) = robot();
+            settled(&process).await;
+            board.put(Cause::BmsFault(kind), 0).unwrap();
+            assert!(within(5, || raised(&process, code)).await, "{code:?}");
+            assert!(within(5, || raised(&process, codes::STOP_LATCHED)).await);
+            board.fix("bms_fault");
+            assert!(within(5, || !raised(&process, code)).await, "{code:?}");
+            board.reset().await.unwrap();
+            assert!(within(5, || !raised(&process, codes::STOP_LATCHED)).await);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_silent_bms_raises_its_communication_loss_until_it_answers() {
+        let (process, board) = robot();
+        settled(&process).await;
+        board.put(Cause::BmsSilent, 0).unwrap();
+        assert!(within(5, || raised(&process, codes::BMS_COMMUNICATION_LOST)).await);
+        board.fix("bms_silent");
+        assert!(within(10, || !raised(&process, codes::BMS_COMMUNICATION_LOST)).await);
+    }
+
+    /// Every device's silence raises its own code, and every one clears once the
+    /// device answers again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_silent_device_raises_its_own_code_until_it_answers() {
+        let (process, board) = robot();
+        settled(&process).await;
+        let silences = [
+            ("bms", codes::BMS_COMMUNICATION_LOST),
+            ("mc", codes::CONTACTOR_CONTROLLER_COMM_LOSS),
+            ("scan", codes::SAFETY_SCANNER_COMM_LOSS),
+            ("switch", codes::OPERATING_SWITCH_COMM_LOSS),
+            ("brake", codes::BRAKE_CONTROLLER_COMM_LOSS),
+            ("panel", codes::SYSTEM_PANEL_COMM_LOSS),
+            ("imu", codes::IMU_COMM_LOSS),
+            ("lamp", codes::INDICATOR_COMM_LOSS),
+        ];
+        assert_eq!(
+            board.causes().devices().collect::<Vec<_>>(),
+            silences.map(|(id, _)| id)
+        );
+        for device in &board.causes().links {
+            device.link.set(LinkState::Silent);
+        }
+        for (id, code) in silences {
+            assert!(within(5, || raised(&process, code)).await, "{id}: {code:?}");
+        }
+        for device in &board.causes().links {
+            device.link.set(LinkState::Up);
+        }
+        for (id, code) in silences {
+            assert!(
+                within(10, || !raised(&process, code)).await,
+                "{id}: {code:?}"
+            );
+        }
+    }
+
+    /// A device whose link stays down past its retries goes into error, and still
+    /// comes back once the link is fixed: its alarm clears by its source.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_device_lost_past_its_retries_comes_back_once_fixed() {
+        let (mut process, board) = robot();
+        settled(&process).await;
+        board
+            .put(Cause::DeviceDisconnected("imu".into()), 0)
+            .unwrap();
+        assert!(within(5, || raised(&process, codes::IMU_COMM_LOSS)).await);
+        // Five failed connects a second apart, one reset, five more: in error.
+        let in_error = || {
+            use probe_runtime::device_task::DeviceState;
+            process
+                .device_manager()
+                .device_states()
+                .into_iter()
+                .any(|(id, state)| id == "imu" && state == DeviceState::Error)
+        };
+        assert!(within(15, in_error).await, "past its retries");
+        board.fix("device_disconnected");
+        assert!(within(15, || !raised(&process, codes::IMU_COMM_LOSS)).await);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_switch_sets_the_mode_and_fixing_turns_it_back() {
+        use probe_robot::RobotModeState;
+
+        let (process, board) = robot();
+        settled(&process).await;
+        let mode = || process.async_handle.duty_rx.borrow().mode;
+        assert!(within(5, || mode() == RobotModeState::Automatic).await);
+        board
+            .put(Cause::SwitchPosition(SwitchPosition::Manual), 0)
+            .unwrap();
+        assert!(within(5, || mode() == RobotModeState::Manual).await);
+        board.fix("switch_position");
+        assert!(within(5, || mode() == RobotModeState::Automatic).await);
+    }
+    /// Brakes that do not engage are Critical: fixing them clears the code, and the
+    /// fault it latched waits for a restart.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stuck_brakes_latch_a_fault_that_outlasts_the_fix() {
+        let (process, board) = robot();
+        settled(&process).await;
+        board.put(Cause::BrakeStuckReleased, 0).unwrap();
+        assert!(within(5, || raised(&process, codes::BRAKE_ENGAGE_TIMEOUT)).await);
+        assert!(within(5, || raised(&process, codes::CRITICAL_FAULT)).await);
+        board.fix("brake_stuck_released");
+        assert!(within(5, || !raised(&process, codes::BRAKE_ENGAGE_TIMEOUT)).await);
+        board.reset().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            raised(&process, codes::CRITICAL_FAULT),
+            "only a restart clears it"
+        );
+    }
+
+    /// A welded main contactor stays closed through the cut a full stop asks for,
+    /// and drops out once the weld is fixed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_welded_main_contactor_holds_through_the_cut_until_it_is_fixed() {
+        let (process, board) = robot();
+        settled(&process).await;
+        board.put(Cause::ContactorWelded, 0).unwrap();
+        process
+            .send_command(probe_runtime::ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        assert!(within(5, || raised(&process, codes::STOP_LATCHED)).await);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(
+            !raised(&process, codes::CONTACTOR_MAIN_OPEN),
+            "welded closed"
+        );
+        board.fix("contactor_welded");
+        assert!(within(5, || raised(&process, codes::CONTACTOR_MAIN_OPEN)).await);
+    }
+}

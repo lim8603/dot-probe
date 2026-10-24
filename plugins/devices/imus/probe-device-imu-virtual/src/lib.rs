@@ -4,6 +4,8 @@
 //! the orientation it stands at, level unless a [`Tilt`] leans it, from outside the
 //! device thread. It declares no gyroscope: no simulated world turns it, and a
 //! yaw rate of zero while the robot turns would mislead whatever fuses it.
+//!
+//! Its [`LinkCause`] makes it go silent or drop off. See ADR-101.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,6 +14,7 @@ use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, ImuCapability, ImuData, ImuPort,
     SensorHealth, SensorStatus,
 };
+use probe_device_link_virtual::LinkCause;
 
 /// Standard gravity, in m/s².
 const GRAVITY: f64 = 9.806_65;
@@ -42,6 +45,7 @@ pub struct VirtualImu {
     /// Cycles read, which stamp each reading in place of a clock.
     reads: u64,
     connected: bool,
+    link: LinkCause,
 }
 
 impl VirtualImu {
@@ -54,7 +58,15 @@ impl VirtualImu {
             reading: None,
             reads: 0,
             connected: false,
+            link: LinkCause::default(),
         }
+    }
+
+    /// The IMU with its link `link`.
+    #[must_use]
+    pub fn with_link(mut self, link: LinkCause) -> Self {
+        self.link = link;
+        self
     }
 
     /// The reading of a robot standing still, rolled by `roll` radians.
@@ -96,6 +108,7 @@ impl DeviceDriver for VirtualImu {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         self.reads += 1;
         self.reading = Some(Self::standing(self.tilt.get(), self.reads * 20));
         Ok(())
@@ -108,6 +121,7 @@ impl DeviceDriver for VirtualImu {
 
 impl Connectable for VirtualImu {
     fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.link.connect()?;
         self.connected = true;
         Ok(())
     }

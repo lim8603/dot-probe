@@ -25,6 +25,7 @@ use probe_device::{
     SensorStatus,
 };
 use probe_device_bms_virtual::ChargeSupply;
+use probe_device_link_virtual::LinkCause;
 use probe_device_pio_virtual::world::{ChargerLink, EquipmentWorld, Facing, PortSpec, WorldPio};
 use probe_device_pio_virtual::{PioResponder, PioResponse};
 use probe_fleet_interface::equipment::{EquipmentStep, TransferDirection};
@@ -114,6 +115,7 @@ impl SimulatedEquipment {
             station: Arc::clone(&self.station),
             payload: None,
             connected: false,
+            link: LinkCause::default(),
         }
     }
 
@@ -168,13 +170,24 @@ impl SimulatedEquipment {
 /// faces, the port set up last, holds a payload. A sensor looking from the entry
 /// node and one at the fork's root read alike here; when each is read is the
 /// work's to say. The device thread does not wait for the station: while a set-up
-/// holds it, the sensor keeps what it read last.
+/// holds it, the sensor keeps what it read last. Its [`LinkCause`] makes it go silent
+/// or drop off. See ADR-101.
 #[derive(Debug)]
 pub struct VirtualPayloadSensor {
     id: String,
     station: Arc<Mutex<Station>>,
     payload: Option<bool>,
     connected: bool,
+    link: LinkCause,
+}
+
+impl VirtualPayloadSensor {
+    /// The sensor with its link `link`.
+    #[must_use]
+    pub fn with_link(mut self, link: LinkCause) -> Self {
+        self.link = link;
+        self
+    }
 }
 
 impl DeviceInfo for VirtualPayloadSensor {
@@ -202,6 +215,7 @@ impl DeviceDriver for VirtualPayloadSensor {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         if let Ok(station) = self.station.try_lock() {
             self.payload = station
                 .facing
@@ -219,6 +233,7 @@ impl DeviceDriver for VirtualPayloadSensor {
 
 impl Connectable for VirtualPayloadSensor {
     fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.link.connect()?;
         self.connected = true;
         Ok(())
     }

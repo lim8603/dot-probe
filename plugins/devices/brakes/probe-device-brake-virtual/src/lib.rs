@@ -8,10 +8,14 @@
 //! reports released. See ADR-079.
 //!
 //! Its release switches report each brake once it is there, so the start-up check
-//! reads them as a real bank's. Built [`stuck_released`](VirtualBrakeBank::stuck_released)
-//! it is a bank whose brakes do not hold: released from the start and through every
-//! engage, which it flags as an engage timeout once [`ENGAGE_BUDGET_READS`] reads have
-//! passed. See ADR-090.
+//! reads them as a real bank's. Built [`stuck_released`](VirtualBrakeBank::stuck_released),
+//! or while its [`BrakeCause`] says so, it is a bank whose brakes do not hold:
+//! released, and through every engage, which it flags as an engage timeout once
+//! [`ENGAGE_BUDGET_READS`] reads have passed. Lifting the cause lets the brakes move
+//! to the next state they are sent and clears the flag. See ADR-090 and ADR-101.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use probe_device::brake::{
     BrakeCapability, BrakeCommandError, BrakeId, BrakePort, BrakeProtectionFlags, BrakeSnapshot,
@@ -20,10 +24,27 @@ use probe_device::brake::{
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus,
 };
+use probe_device_link_virtual::LinkCause;
 
 /// How many reads a brake told to engage may go on reporting released before the
 /// bank flags the engage timeout: a second at its rate.
 pub const ENGAGE_BUDGET_READS: u32 = 20;
+
+/// What a simulation does to a [`VirtualBrakeBank`] from outside its device thread:
+/// leaves its brakes released whatever they are sent. A clone acts on the same bank.
+#[derive(Debug, Clone, Default)]
+pub struct BrakeCause(Arc<AtomicBool>);
+
+impl BrakeCause {
+    /// Sticks the brakes released, or frees them.
+    pub fn stick_released(&self, stuck: bool) {
+        self.0.store(stuck, Ordering::Release);
+    }
+
+    fn stuck(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
 
 /// Behavioural virtual brake bank.
 #[derive(Debug)]
@@ -39,10 +60,15 @@ pub struct VirtualBrakeBank {
     telemetry: BrakeTelemetry,
     epoch: std::time::Instant,
     connected: bool,
-    /// Its brakes do not hold, whatever they are sent.
+    /// Built with brakes that never hold.
     stuck_released: bool,
+    cause: BrakeCause,
+    /// Its brakes do not hold now, whatever they are sent: built so, or the cause
+    /// as the last read found it.
+    stuck: bool,
     /// Reads since each stuck brake was sent `Engaged`.
     engaging: Vec<u32>,
+    link: LinkCause,
 }
 
 impl VirtualBrakeBank {
@@ -78,6 +104,9 @@ impl VirtualBrakeBank {
             epoch: std::time::Instant::now(),
             connected: false,
             stuck_released: false,
+            cause: BrakeCause::default(),
+            stuck: false,
+            link: LinkCause::default(),
         }
     }
 
@@ -87,8 +116,36 @@ impl VirtualBrakeBank {
     #[must_use]
     pub fn stuck_released(mut self) -> Self {
         self.stuck_released = true;
-        self.release_all();
+        self.set_stuck(true);
         self
+    }
+
+    /// A bank that reads `cause` each cycle.
+    #[must_use]
+    pub fn with_cause(mut self, cause: BrakeCause) -> Self {
+        self.cause = cause;
+        self
+    }
+
+    /// A bank whose link is `link`.
+    #[must_use]
+    pub fn with_link(mut self, link: LinkCause) -> Self {
+        self.link = link;
+        self
+    }
+
+    /// Sticks the brakes released, or frees them to move to the next state they are
+    /// sent, the engage timeout cleared.
+    fn set_stuck(&mut self, stuck: bool) {
+        self.stuck = stuck;
+        if stuck {
+            self.release_all();
+            self.remaining.fill(0);
+        } else {
+            self.engaging.fill(0);
+            self.telemetry.protection_flags =
+                self.telemetry.protection_flags - BrakeProtectionFlags::ENGAGE_TIMEOUT;
+        }
     }
 
     /// Every brake released, as one that does not hold reports itself.
@@ -160,7 +217,12 @@ impl DeviceDriver for VirtualBrakeBank {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
-        if self.stuck_released {
+        self.link.request(&mut self.connected)?;
+        let stuck = self.stuck_released || self.cause.stuck();
+        if stuck != self.stuck {
+            self.set_stuck(stuck);
+        }
+        if self.stuck {
             self.read_stuck();
             self.stamp();
             return Ok(());
@@ -185,11 +247,12 @@ impl DeviceDriver for VirtualBrakeBank {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        self.link.request(&mut self.connected)?;
         for i in 0..self.ids.len() {
             let Some(desired) = self.desired[i] else {
                 continue;
             };
-            if self.stuck_released {
+            if self.stuck {
                 continue;
             }
             let snapshot = &mut self.telemetry.snapshots[i];
@@ -212,6 +275,7 @@ impl DeviceDriver for VirtualBrakeBank {
 
 impl Connectable for VirtualBrakeBank {
     fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.link.connect()?;
         self.connected = true;
         Ok(())
     }
@@ -234,7 +298,7 @@ impl Connectable for VirtualBrakeBank {
             snapshot.last_transition_result = None;
         }
         self.telemetry.protection_flags = BrakeProtectionFlags::empty();
-        if self.stuck_released {
+        if self.stuck {
             self.release_all();
         }
         Ok(())
@@ -440,5 +504,48 @@ mod tests {
             [BrakeState::Released; 2],
             "and still does not hold"
         );
+    }
+
+    #[test]
+    fn a_cause_sticks_the_brakes_and_lifting_it_lets_them_engage() {
+        let cause = BrakeCause::default();
+        let mut b = connected_bank(1).with_cause(cause.clone());
+        let flagged = |b: &VirtualBrakeBank| {
+            b.latest_telemetry()
+                .unwrap()
+                .protection_flags
+                .contains(BrakeProtectionFlags::ENGAGE_TIMEOUT)
+        };
+        send(&mut b, RequestableBrakeState::Engaged);
+        cause.stick_released(true);
+        b.read().unwrap();
+        assert_eq!(states(&b), [BrakeState::Released; 2], "from the next read");
+        for _ in 0..=ENGAGE_BUDGET_READS {
+            b.write().unwrap();
+            b.read().unwrap();
+        }
+        assert!(flagged(&b));
+
+        cause.stick_released(false);
+        b.read().unwrap();
+        assert!(!flagged(&b), "the flag goes with the cause");
+        b.write().unwrap();
+        b.read().unwrap();
+        assert_eq!(
+            states(&b),
+            [BrakeState::Engaged; 2],
+            "the engage sent holds"
+        );
+    }
+
+    #[test]
+    fn a_silent_bank_times_out_each_request() {
+        let link = LinkCause::default();
+        let mut b = connected_bank(1).with_link(link.clone());
+        link.set(probe_device_link_virtual::LinkState::Silent);
+        assert_eq!(b.read().unwrap_err(), DeviceError::Timeout);
+        assert_eq!(b.write().unwrap_err(), DeviceError::Timeout);
+        link.set(probe_device_link_virtual::LinkState::Up);
+        b.read().unwrap();
     }
 }

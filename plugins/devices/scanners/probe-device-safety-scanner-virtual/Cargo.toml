@@ -9,6 +9,7 @@ description = "Virtual safety scanner: behavioural (not physical) ProtectiveStop
 
 [dependencies]
 probe-device = { path = "../../../../ports/probe-device" }
+probe-device-link-virtual = { path = "../../links/probe-device-link-virtual" }
 
 [lints]
 workspace = true

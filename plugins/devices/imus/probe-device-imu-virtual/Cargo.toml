@@ -9,6 +9,7 @@ description = "Virtual IMU: behavioural (not physical) ImuPort of a robot standi
 
 [dependencies]
 probe-device = { path = "../../../../ports/probe-device" }
+probe-device-link-virtual = { path = "../../links/probe-device-link-virtual" }
 
 [lints]
 workspace = true

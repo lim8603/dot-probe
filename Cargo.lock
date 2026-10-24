@@ -2859,6 +2859,7 @@ name = "probe-device-bms-virtual"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-device-link-virtual",
 ]
 
 [[package]]
@@ -2866,6 +2867,7 @@ name = "probe-device-brake-virtual"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-device-link-virtual",
 ]
 
 [[package]]
@@ -2873,6 +2875,7 @@ name = "probe-device-contactor-virtual"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-device-link-virtual",
 ]
 
 [[package]]
@@ -2889,10 +2892,19 @@ name = "probe-device-imu-virtual"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-device-link-virtual",
 ]
 
 [[package]]
 name = "probe-device-indicator-virtual"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+ "probe-device-link-virtual",
+]
+
+[[package]]
+name = "probe-device-link-virtual"
 version = "0.1.0"
 dependencies = [
  "probe-device",
@@ -2903,6 +2915,7 @@ name = "probe-device-operating-switch-virtual"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-device-link-virtual",
 ]
 
 [[package]]
@@ -2910,6 +2923,7 @@ name = "probe-device-pio-virtual"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-device-link-virtual",
  "probe-handshake",
  "probe-world",
  "serde_json",
@@ -2921,6 +2935,7 @@ name = "probe-device-safety-scanner-virtual"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-device-link-virtual",
 ]
 
 [[package]]
@@ -2928,6 +2943,7 @@ name = "probe-device-system-panel-virtual"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-device-link-virtual",
 ]
 
 [[package]]
@@ -3295,6 +3311,7 @@ dependencies = [
  "probe-device-contactor-virtual",
  "probe-device-imu-virtual",
  "probe-device-indicator-virtual",
+ "probe-device-link-virtual",
  "probe-device-operating-switch-virtual",
  "probe-device-pio-virtual",
  "probe-device-safety-scanner-virtual",
