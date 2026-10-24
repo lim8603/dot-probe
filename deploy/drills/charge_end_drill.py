@@ -22,9 +22,11 @@ the stack and the seed set up for it beforehand:
                                                     it stays; run down, it charges
                                                     again where it stands and the
                                                     checks pass again
-           CONDUIT-02 dev-amr-charge-reversed.toml  scene D: the contactor check
-                                                    passes, the steering one fails,
-                                                    it stays on the charger
+           CONDUIT-02 dev-amr-charge-reversed.toml  scene D: starting on its
+                                                    charger, it charges there; the
+                                                    contactor check passes, the
+                                                    steering one fails, it stays
+                                                    on the charger
 
 The drill neither starts nor stops the stack, nor seeds it: it watches the
 fleet's frames (the Redis event stream) from the stack's start, so start it
