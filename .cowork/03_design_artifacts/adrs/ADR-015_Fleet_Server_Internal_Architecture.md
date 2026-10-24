@@ -297,6 +297,12 @@ Fleet 레벨에서 로봇 위치를 보간하는 기법. 로봇의 state 보고 
 - **확인**: 단위(2 s 늦는 로봇 다섯 = 한 틱 < 120 ms · 비상정지 < 100 ms · 배차 한 번 · 늦은 수락 확정) · 실제 MQTT(내장 브로커 + 답이 5 s 늦는 시험 로봇 = 비상정지가 곧바로 닿음 · 막혀 기다리는 옛 액터로는 10.7 s 로 실패) · 실제 스택 드릴(배차가 끝까지 돎).
 - **대안(기각)**: 포트를 `&self` 로 바꾸고 어댑터 안에서 잠금 — 어댑터 셋이 내부 동기화를 새로 가져야 하고, 배차가 잠금을 쥔 동안 인터럽트가 같은 잠금에 걸리면 같은 기아가 남는다.
 
+**Amendment 2026-10-24 (#350 · Master 「절대 로봇 하나로 라인 전체를 세우면 안됩니다」 · 도메인 원칙 P17) — 로봇 한 대의 비상정지는 그 로봇만 세운다.**
+
+- **결함**: §1 Fast Path 가 로봇 하나의 비상정지(`RobotFaultState::EmergencyStop` — 버튼 · 범퍼 · 보호 정지 포함)를 받으면 함대 걸쇠(`LatchCause::RobotEmergencyStop`)를 걸고 모든 액터에 `EmergencyStop` 을 방송했다 → 범퍼 한 번에 현장 전체가 서고 콘솔 해제까지 걸렸다. 범위를 함대로 정한 결정은 없었다(이 절 첫 문단 = 「별도 논의」 · ADR-088 D6 = 걸쇠라는 성질이지 범위가 아님) — 잠정 구현이 계약처럼 굳은 자리.
+- **결정**: Fast Path 는 로봇의 안전 사건을 안전 기록에 남기기만 한다. 그 로봇은 스스로 서 있고(로봇 쪽 Emergency = 래치 · 사람 해제) 고장 상태로 배차에서 빠지며, 주변 로봇은 교통 판정 아래 계속 일한다. 함대 전체 정지 · 걸쇠는 범위가 함대인 입력 = 솔루션 즉시 정지(`LatchCause::ImmediateStop`)에만 남는다. `LatchCause::RobotEmergencyStop` 은 옛 빌드가 관제 DB 에 남긴 걸쇠를 읽기 위해서만 남는다.
+- **확인**: `one_robots_estop_stops_only_that_robot`(다른 로봇 정상 · 걸쇠 없음) · `the_fleet_latch_stops_a_robot_that_joins_later`(즉시 정지 걸쇠) · conduit 실제 MQTT 둘(한 로봇 비상정지에 주변 conduit 로봇 계속 · 즉시 정지는 답이 늦은 로봇에도 바로 닿음).
+
 ### 12. Scalability — Zone Partitioning (대규모 Fleet 용, 미래 확장)
 
 ```
