@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#290)** — 이월 B99 승격 |
+| 상태 | **In Progress (#352)** — Master 「권고대로」 = MS-006 은 213 먼저(211 · 212 는 TASK-220 S1 뒤) · **S1a Pulse**(인지 출력 → Caution · 계약 없이) · S0 계약 = 메인 · 〔#290〕 이월 B99 승격 |
 | 담당 | 계약 = Forge + Sage(메인) · 가상 장치 입력 = Pulse · 화면 = Lux(TASK-163) |
 | Milestone | MS-006 |
 | Intent | INT-003 |
