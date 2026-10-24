@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#293) — S1 – S5 Done · 남음 S6** |
+| 상태 | **Done (#352)** — S6 = 해제 증거 칸(Pulse `48bab215`) · 만료 = ADR-079 Am.12 로 걷음(#348) · 분류 칸 = 관제 `Alarm.category` → `AlarmLive.category` → 등급 배지 툴팁(`a839ddda`) · 〔#293〕 S1 – S5 Done |
 | 담당 | Forge + Lux(콘솔) + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 · MS-010 |
 | Intent | INT-003 |
