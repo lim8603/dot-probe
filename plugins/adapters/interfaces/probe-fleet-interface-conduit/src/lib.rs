@@ -30,8 +30,8 @@ use std::sync::{Mutex, mpsc};
 
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{
-    AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState, RobotRunState,
-    RobotStateUpdated, RobotTaskEvent,
+    AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
+    RobotRunState, RobotStateUpdated, RobotTaskEvent,
 };
 use probe_fleet_interface::types::{
     AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec, capability,
@@ -450,6 +450,7 @@ fn estop_alarm() -> pb::Alarm {
         message: "emergency stop from the fleet".to_owned(),
         recovery: "Manual".to_owned(),
         blocks_work: None,
+        category: pb::AlarmCategory::SafetySensor.into(),
     }
 }
 
@@ -472,12 +473,24 @@ fn alarm_from_pb(a: &pb::Alarm) -> ReportedAlarm {
         "None" => AlarmRecovery::None,
         _ => AlarmRecovery::Auto,
     };
+    let category = match a.category() {
+        pb::AlarmCategory::Unspecified => None,
+        pb::AlarmCategory::Power => Some(AlarmCategory::Power),
+        pb::AlarmCategory::Drive => Some(AlarmCategory::Drive),
+        pb::AlarmCategory::SafetySensor => Some(AlarmCategory::SafetySensor),
+        pb::AlarmCategory::Communication => Some(AlarmCategory::Communication),
+        pb::AlarmCategory::Localization => Some(AlarmCategory::Localization),
+        pb::AlarmCategory::Payload => Some(AlarmCategory::Payload),
+        pb::AlarmCategory::System => Some(AlarmCategory::System),
+        pb::AlarmCategory::Other => Some(AlarmCategory::Other),
+    };
     ReportedAlarm {
         code: a.code.clone(),
         grade,
         message: a.message.clone(),
         recovery,
         blocks_work: a.blocks_work,
+        category,
     }
 }
 
@@ -2567,6 +2580,7 @@ mod tracer {
                     message: String::new(),
                     recovery: "Manual".into(),
                     blocks_work: None,
+                    category: pb::AlarmCategory::Unspecified.into(),
                 }],
                 ..Default::default()
             })
@@ -2603,6 +2617,7 @@ mod tracer {
             message: String::new(),
             recovery: "Auto".into(),
             blocks_work,
+            category: pb::AlarmCategory::Unspecified.into(),
         };
         let task = Uuid::new_v4().to_string();
         let said = from_pb_state(&pb::RobotState {
@@ -3477,6 +3492,7 @@ mod mqtt_tracer {
                     message: "emergency stop latched on the vehicle".to_owned(),
                     recovery: "Manual".to_owned(),
                     blocks_work: None,
+                    category: pb::AlarmCategory::Unspecified.into(),
                 }])
                 .serve("127.0.0.1".to_owned(), port)
                 .await

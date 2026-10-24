@@ -487,6 +487,7 @@ mod tests {
             message: String::new(),
             recovery: probe_fleet_interface::AlarmRecovery::Auto,
             blocks_work: None,
+            category: None,
         }
     }
 
@@ -818,6 +819,7 @@ mod tests {
             message: String::new(),
             recovery: probe_fleet_interface::AlarmRecovery::Auto,
             blocks_work,
+            category: None,
         }
     }
 

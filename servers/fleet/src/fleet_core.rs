@@ -11480,6 +11480,7 @@ mod tests {
             message: "E-stop".into(),
             recovery: WireAlarmRecovery::Manual,
             blocks_work: None,
+            category: None,
         };
         let mut core = core_with_world();
         let robot = Uuid::new_v4();
@@ -14226,6 +14227,7 @@ mod tests {
             message: "timed out".to_owned(),
             recovery: WireAlarmRecovery::Manual,
             blocks_work: None,
+            category: None,
         }];
         core.begin_tick(std::slice::from_ref(&held));
         let alarm = standing(&core, CHARGE_FAILED_CODE, robot).expect("raised");
@@ -22441,6 +22443,7 @@ mod tests {
             message: String::new(),
             recovery: WireAlarmRecovery::Manual,
             blocks_work: Some(true),
+            category: None,
         };
         let excluded: [fn(RobotInput, &ReportedAlarm) -> RobotInput; 4] = [
             |i, _| RobotInput {

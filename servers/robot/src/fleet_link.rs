@@ -1099,7 +1099,23 @@ impl Link {
             message: String::new(),
             recovery: recovery.to_owned(),
             blocks_work: Some(self.table.blocks_work(code)),
+            category: category_to_pb(probe_robot::alarm::CATALOG[code.index()].category).into(),
         }
+    }
+}
+
+/// The classification the fleet files an alarm under (ADR-079 D5).
+fn category_to_pb(category: probe_robot::alarm::AlarmCategory) -> pb::AlarmCategory {
+    use probe_robot::alarm::AlarmCategory as C;
+    match category {
+        C::Power => pb::AlarmCategory::Power,
+        C::Drive => pb::AlarmCategory::Drive,
+        C::SafetySensor => pb::AlarmCategory::SafetySensor,
+        C::Communication => pb::AlarmCategory::Communication,
+        C::Localization => pb::AlarmCategory::Localization,
+        C::Payload => pb::AlarmCategory::Payload,
+        C::System => pb::AlarmCategory::System,
+        C::Other => pb::AlarmCategory::Other,
     }
 }
 

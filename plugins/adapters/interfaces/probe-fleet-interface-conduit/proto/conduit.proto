@@ -641,6 +641,22 @@ message Alarm {
   // alarm table (ADR-079 Amendment 8). Absent: the fleet judges by the grade,
   // Danger and above refusing.
   optional bool blocks_work = 5;
+  // What the alarm is about, in the closed classification the fleet imposes on
+  // every robot (ADR-079 D5). UNSPECIFIED: the robot does not say, and the fleet
+  // files it under other.
+  AlarmCategory category = 6;
+}
+
+enum AlarmCategory {
+  ALARM_CATEGORY_UNSPECIFIED = 0;
+  ALARM_CATEGORY_POWER = 1;
+  ALARM_CATEGORY_DRIVE = 2;
+  ALARM_CATEGORY_SAFETY_SENSOR = 3;
+  ALARM_CATEGORY_COMMUNICATION = 4;
+  ALARM_CATEGORY_LOCALIZATION = 5;  // localization and navigation
+  ALARM_CATEGORY_PAYLOAD = 6;       // the payload and the PIO handshake
+  ALARM_CATEGORY_SYSTEM = 7;
+  ALARM_CATEGORY_OTHER = 8;
 }
 
 message InterruptRequest {

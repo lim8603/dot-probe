@@ -592,6 +592,7 @@ mod tests {
             message: String::new(),
             recovery: probe_fleet_interface::AlarmRecovery::Auto,
             blocks_work: None,
+            category: None,
         };
         states.send(report(vec![alarm.clone()])).unwrap();
         states.send(report(Vec::new())).unwrap();
