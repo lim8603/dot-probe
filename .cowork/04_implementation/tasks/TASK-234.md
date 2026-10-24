@@ -13,7 +13,7 @@
 
 | 조각 | 내용 | 몫 | 상태 |
 |---|---|---|---|
-| **S1** 계약 | `TaskSpec.doors` · `DoorPass` · `TaskFailed.door` · `DoorLeftOpen` · conduit 계약 버전 3(`ACCEPTED_CONTRACTS = 2..=3`) · 규약 v2 마이그레이션(`0002_*` · `protocols` 판 2 + `protocol_versions`) · Solution 저장 검증(`pass` 정확히 하나 · 역할 둘) · 편집기 · 도움말 | 메인 | Planned |
+| **S1** 계약 | `TaskSpec.doors` · `DoorPass` · `TaskFailed.door` · `DoorLeftOpen` · conduit 계약 버전 3(`ACCEPTED_CONTRACTS = 2..=3`) · 규약 v2 마이그레이션(`0002_*` · `protocols` 판 2 + `protocol_versions`) · IR · RF 쌍둥이 · Solution 저장 검증(문 템플릿 = `pass` 하나뿐 · `pass` 는 문 템플릿에만) · 편집기는 동작 · 역할을 그대로 나름(문만의 일 아님) | 메인 | 진행 #357 |
 | **S2** 로봇 실행기 | `StageAction::Pass` · `SignalRole::{DoorOpen, DoorClosed}` · `Plan` 문 실행 · 실행기 자리별 실패 · 취소 · `SimDoor` · `DoorCause` · 시험 12 | Pulse | merge #357 |
 | **S3** 로봇 서버 | 경로 나누기 · 거절 사유 · `Working` · 알람 셋(`PIO_TIMEOUT_DOOR_*` · `DOOR_NOT_OPEN_ON_PASS` · `PIO_HALTED_IN_DOOR`) · `DoorLeftOpen` · `DoorWorld` + `PUT/DELETE /world/doors/{equipment_id}/causes/{name}` · 드릴(한 대 · 원인 여섯 · 두 대 차례로) | Pulse | S1 뒤 |
 | **S4** 관제 | 경로에 `DoorPass` · 문 구역(한 대) · 닫힌 링크(계약 2 · 매체 없음 — `WorldContext::closed_for`) · 배정 판정 · `door_left_open` · 문 앞 실패 처분 · 취소한 로봇은 `cancelled` 전까지 새 일 없음 확인 | 메인 | S1 뒤 |

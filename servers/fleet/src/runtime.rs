@@ -4454,6 +4454,7 @@ mod tests {
             reports
                 .send(if fails {
                     RobotTaskEvent::TaskFailed {
+                        door: None,
                         robot_id,
                         task_id: task,
                         error: "navigation_failed".into(),

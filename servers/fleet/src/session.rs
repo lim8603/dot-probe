@@ -498,6 +498,7 @@ mod tests {
         let (mut s, events, _states) = session();
         let (old, current) = (Uuid::new_v4(), Uuid::new_v4());
         let failed = RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: s.robot_id(),
             task_id: old,
             error: "navigation_failed".into(),
@@ -549,6 +550,7 @@ mod tests {
         );
         let robot_id = session.robot_id();
         let failed = |attempt| RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id,
             task_id: task,
             error: "handshake failed".into(),
@@ -619,6 +621,7 @@ mod tests {
             (
                 failed,
                 RobotTaskEvent::TaskFailed {
+                    door: None,
                     robot_id,
                     task_id: failed,
                     error: "navigation_failed".into(),
@@ -661,6 +664,7 @@ mod tests {
         let robot_id = session.robot_id();
         let task = Uuid::new_v4();
         let failed = |attempt| RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id,
             task_id: task,
             error: "handshake failed".into(),
@@ -704,6 +708,7 @@ mod tests {
         }
         events
             .send(RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: session.robot_id(),
                 task_id,
                 error: error.to_owned(),
@@ -762,6 +767,7 @@ mod tests {
         );
         events
             .send(RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: robot,
                 task_id: task,
                 error: "cancelled".to_owned(),

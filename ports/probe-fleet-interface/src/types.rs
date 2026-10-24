@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::equipment::EquipmentStep;
+use crate::equipment::{DoorPass, EquipmentStep};
 pub use probe_world::TaskBinding;
 
 // ── CapabilityId ────────────────────────────────────────────────────────
@@ -407,6 +407,11 @@ pub struct TaskSpec {
     /// that works no port. A VDA5050 adapter maps it to its standard actions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equipment: Option<EquipmentStep>,
+    /// The doors on [`route`](Self::route), in the order the robot meets them.
+    /// Sent only to a robot that speaks
+    /// [`DOORS_CONTRACT`](crate::handover::DOORS_CONTRACT) or later. See ADR-102.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub doors: Vec<DoorPass>,
     /// Task-specific parameters.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub parameters: HashMap<String, serde_json::Value>,
@@ -484,6 +489,7 @@ impl TaskSpec {
             mission_source: None,
             external_id: None,
             equipment: None,
+            doors: Vec::new(),
             parameters: HashMap::new(),
             attempt: 0,
             route: Vec::new(),
@@ -522,6 +528,13 @@ impl TaskSpec {
     #[must_use]
     pub fn with_equipment(mut self, equipment: EquipmentStep) -> Self {
         self.equipment = Some(equipment);
+        self
+    }
+
+    /// Attach the doors on the route.
+    #[must_use]
+    pub fn with_doors(mut self, doors: Vec<DoorPass>) -> Self {
+        self.doors = doors;
         self
     }
 

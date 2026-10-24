@@ -224,6 +224,7 @@ impl StubAdapter {
                 }
                 SimEvent::TaskFailed { task_id, error } => {
                     let _ = self.event_tx.send(RobotTaskEvent::TaskFailed {
+                        door: None,
                         robot_id: self.robot.robot_id,
                         task_id,
                         error,

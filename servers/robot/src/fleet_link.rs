@@ -405,6 +405,7 @@ impl Link {
     #[must_use]
     pub fn state(&self, seen: &Observed<'_>, wall_ms: i64) -> pb::RobotState {
         pb::RobotState {
+            doors_left_open: Vec::new(),
             robot_id: self.identity.robot_id.to_string(),
             x: seen.pose.x,
             y: seen.pose.y,
@@ -1054,6 +1055,7 @@ impl Link {
             return None;
         }
         let ended = pb::TaskFailed {
+            door: None,
             task_id: std::mem::take(&mut self.frontier).task,
             error: error.to_owned(),
             handshake: None,

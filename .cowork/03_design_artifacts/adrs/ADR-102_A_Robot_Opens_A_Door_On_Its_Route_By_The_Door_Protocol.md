@@ -43,8 +43,10 @@
 ### D2. 디스패치는 문을 싣고, 문을 읽는 로봇은 계약 버전 3 을 알린다
 - `TaskSpec.doors: Vec<DoorPass>`(비면 직렬화하지 않음) · `DoorPass { equipment_id, port, before, after, protocol: PinnedProtocol, comm_id, retries }`
   — `port` = 들어오는 쪽 포트 · `protocol` = 포트 시한 덮어쓰기를 반영해 고정한 본문(`EquipmentStep::protocol` 과 같은 꼴) · `retries` = 문 앞
-  실패에서 0 단계부터 다시 하는 횟수(기본 0).
-- **conduit 계약 버전 3** = `doors` 를 읽는 로봇. 관제는 `ACCEPTED_CONTRACTS` 를 `2..=3` 으로 넓히고, 계약 2 로봇에게는 문의 통과 링크를 닫는다(D7).
+  실패에서 다시 하는 횟수(기본 0 · ADR-085 D7 관용구 — 문 앞에서 신호가 모두 내려간 것을 0 단계의 답으로 보고 1 단계부터).
+- **conduit 계약 버전 3** = `doors` 를 읽는 로봇(`DOORS_CONTRACT`). 관제는 `ACCEPTED_CONTRACTS` 를 `2..=3` 으로 넓히고, 계약 2 로봇에게는 문의
+  통과 링크를 닫는다(D7). 로봇이 알리는 `CONTRACT_VERSION` 은 로봇 서버가 `doors` 를 실제로 읽게 되는 조각(TASK-234 S3)에서 3 으로 오른다 — 먼저
+  올리면 문을 읽지 못하는 로봇이 3 을 알린다.
   옛 로봇은 `doors` 를 모르고 무시하므로, 문을 실은 경로를 받으면 닫힌 문으로 그대로 달린다 — 그래서 문을 아는지는 로봇이 스스로 말해야 한다.
 - **#355 판정 정정**: Pulse 설계안은 능력 `door_pass` 를 제안했고 #355 가 받았다. 그러나 `RobotAnnounce.capabilities` 는 「실제로 달린 것」을 말하는
   칸이고(`capability::FITTED` · ADR-088), 로스터와 대조하는 장치가 그 뜻에 기대어 있다. 디스패치의 새 칸을 읽는지는 계약 버전이 말하는 사실이므로
@@ -53,14 +55,17 @@
 - 경로가 문 구간 안에서 시작하면(재시작 · 링크 위 출발) 로봇은 그 자리에서 0 단계부터 돌고 남은 구간을 지난다.
 
 ### D3. 표준 도어 규약 v2
-- **새 마이그레이션**(`0002_*`)이 시스템 규약 「프로브 표준 도어」를 판 2 로 올린다(`protocols` 행 + `protocol_versions` 판 2). 기준판
+- **새 마이그레이션**(`0002_standard_door_v2.sql`)이 시스템 규약 「프로브 표준 도어」를 판 2 로 올리며 이름을 「… IR」로 바꾸고(`protocols` 행 +
+  `protocol_versions` 판 2), 같은 본문의 RF 쌍둥이 「프로브 표준 도어 RF」(판 1)를 더한다 — 이재 · 적재 · 양방향과 같은 IR · RF 쌍둥이 관용구. 기준판
   `0001_baseline.sql` 은 적용된 DB 의 체크섬 때문에 고치지 않는다. 매체 = 현장이 고른다 · 시드의 스피드 도어 = RF(통과 내내 같은 링크).
 - 본문: 4 단계 「통과」에 새 단계 동작 `pass`(규약 한 번의 실행에 정확히 하나 · 앞 단계는 `before`, 뒤 단계는 `after` 에서 돈다) · 설비 신호 역할 둘
   `door_open`(`OPENED`) · `door_closed`(`CLOSED`) — 이름으로 찾으면 현장이 이름을 바꿀 때 깨진다(ADR-085 D8 `material` 과 같은 이유) · ERROR 비트
   양쪽(`role: error` · 로봇 E-Stop 을 문에 알리고 문 고장이 즉시 실패) · `READY` = 2 – 6 단계 내내 기대(문 사용 가능 — v1 은 3 단계에서 꺼짐을
   요구했는데 의도가 아닌 초안의 빈틈이다).
 - 실행 종류 셋째 = 문(짐 없음 · 충전 없음 · `pass` 하나 · 갈래 없음). 포트 작업 디스패치에 문 규약이 오면 거절한다(`DoorAtPort`).
-- Solution 저장 검증(D13 동작 목록) · 편집기 · 도움말에 `pass` 와 두 역할을 더한다. 문 템플릿 규약은 `pass` 가 정확히 하나여야 저장된다.
+- Solution 저장 검증(D13 동작 목록)에 `pass` 와 두 역할을 더한다. 문 템플릿 규약은 `pass` 가 정확히 하나이고 다른 동작이 없어야 저장되고, `pass` 는
+  문 템플릿에만 있을 수 있다. 콘솔 규약 편집기는 지금 단계 동작 · 신호 역할을 어떤 종류도 보이지 않고 저장 때 그대로 나르므로 `pass` 도 같다(동작 ·
+  역할 표시는 문만의 일이 아니다).
 
 ### D4. 통과 절차와 신호를 내리는 자리
 | 단계 | 자리 | 로봇 |
@@ -78,8 +83,8 @@
 ### D5. 실패와 알람
 | 자리 | 사건 | 알람(등급 · 해제) | 로봇 | 보고 |
 |---|---|---|---|---|
-| `before` · 0 – 3 | 단계 시한 · 설비 ERROR | `PIO_TIMEOUT_DOOR_NN`(Warning · 원인 · 해제 = `before` 에서 신호를 모두 내림) | 신호 내림 → 재시도가 남으면 0 단계부터 · 아니면 `before` 에 서서 끝 | `TaskFailed` + `door { place: before }` |
-| 통과 · 4 | `door_open` 꺼짐 또는 `door_closed` 켜짐(링크는 답하는 중) | `DOOR_NOT_OPEN_ON_PASS`(Danger · 해제 = 다시 열림) | 그 자리 일시정지 · `HOLD` 유지 · 다시 열리면 이어서 | 없음(조건형) |
+| `before` · 0 – 3 | 단계 시한 · 설비 ERROR | `PIO_TIMEOUT_DOOR_NN`(Warning · 원인 · 해제 = `before` 에서 신호를 모두 내림) | 신호 내림 → 재시도가 남으면 다시(D2) · 아니면 `before` 에 서서 끝 | `TaskFailed` + `door { place: before }` |
+| 통과 · 4 | 통과 단계의 기대 신호(v2 = `READY` · `OPENED`)가 빠짐 또는 `door_closed` 켜짐(링크는 답하는 중) | `DOOR_NOT_OPEN_ON_PASS`(Danger · 해제 = 다시 열림) | 그 자리 일시정지 · `HOLD` 유지 · 다시 열리면 이어서 | 없음(조건형) |
 | 통과 · 4 | PIO 침묵 | 없음(장치 고장이면 `PIO_DEVICE_COMM_LOSS`) | 마지막 판정으로 계속 | — |
 | 통과 · 4 | 단계 시한 · 주행 실패(§#310 T7) | `PIO_TIMEOUT_DOOR_04`(원인) + `PIO_HALTED_IN_DOOR`(Emergency · 사람 리셋) [+ 주행 실패 알람] | 그 자리 · `HOLD` 유지 · 리셋 때 신호 내림 | `TaskFailed` + `door { place: inside }` |
 | `after` · 5 – 7 | 단계 시한 · 설비 ERROR | `PIO_TIMEOUT_DOOR_NN`(Warning · 해제 = 신호 내림) | 신호 내리고 **경로 계속** | 로봇 사건 `DoorLeftOpen { task_id, equipment_id, stage }` · 작업은 계속 |
@@ -88,7 +93,8 @@
   원인(Warning)이고 로봇을 세우는 것은 상태 알람이다(§#310 「등급의 주인」). `PIO_HALTED_IN_DOCK` 을 쓰지 않는다 — 운영자가 「도크」로 읽어 다른 곳을 찾는다.
 - **한 대가 라인을 세우지 않음** — 문이 닫히지 않는 것은 문의 고장이다. 로봇은 이미 지났으므로 알리고 제 길을 간다. 관제는 `DoorLeftOpen` 을 받아
   **문의 서 있는 알람** `door_left_open`(Warning · 대상 = 문 설비 · 해제 = 그 문의 다음 닫힘 확인 또는 사람)을 세운다. 다음 로봇은 그 문을 그대로
-  쓴다(열린 문은 열림 확인을 통과한다).
+  쓴다(열린 문은 열림 확인을 통과한다). `DoorLeftOpen` 은 작업 이벤트 스트림(끝난 작업만 나름)이 아니라 **상태 프레임에 한 번** 싣는다
+  (`RobotState.doors_left_open` — §#311 의 「프레임 사이에 섰다 내려간 알람은 다음 프레임에 한 번」과 같은 장치).
 - `TaskFailed.door: DoorFailure { equipment_id, stage, place: before | inside | after, cause: HandshakeCause, retries_used }` — 짐 기준인
   `HandshakeFailure.phase` 와 뜻이 달라 칸을 나눈다. 관제 처분 = 문 앞 실패는 빈 이동 실패와 같다(주문은 그 문을 피할 수 있으면 다시 계획 · 아니면
   주문 실패와 원인 보고) · 문 안 실패는 로봇 Emergency 가 이미 세운다.
@@ -123,7 +129,7 @@
 ### D9. 가상 문
 - 문의 원인은 가상 환경 축이 맡는다(ADR-101 D1) — 로봇 몸의 원인판이 아니라 `robot-sim-serve` 프로세스 하나의 **문 세계**(`DoorWorld` · 설비 id 로
   찾음)에 두어, 한 문을 여러 로봇이 진짜로 나눠 쓴다. 문 정의는 TASK-164 S0 세계 계약 전까지 디스패치의 `DoorPass` 를 처음 볼 때 만든다.
-- `SimDoor`(`probe-handshake` · `SimCharger` 꼴): 닫힘 → 열리는 중 → 열림 → 닫히는 중 → 닫힘 · 역할 비트를 물리 상태대로 · 한 번에 한 로봇.
+- `SimDoor`(`probe-handshake` · `SimCharger` 꼴): 닫힘 → 열리는 중 → 열림 → 닫히는 중 → 닫힘 · 역할 비트를 물리 상태대로. 한 번에 한 로봇은 `SimDoor` 가 아니라 그것을 쥐는 `DoorWorld` 가 지킨다.
 - 원인 = `stuck_closed` · `stuck_open` · `closes_on_pass` · `slow` · `error` · `silent` · 입구 = `PUT` / `DELETE /world/doors/{equipment_id}/causes/{name}`
   (ADR-101 D5 의 토큰 규칙) · TASK-164 S0 세계 계약이 뒤에 흡수한다.
 

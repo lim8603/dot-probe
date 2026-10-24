@@ -10,6 +10,7 @@
 
 use probe_world::protocol::PinnedProtocol;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// Which way the payload moves, from the robot's side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +178,76 @@ pub struct HandshakeFailure {
     pub payload: PayloadHolder,
 }
 
+/// A door on a task's route, resolved for the robot. See ADR-102.
+///
+/// The robot runs the protocol's stages before its pass standing on `before`,
+/// drives the route from `before` to `after` with its lines held up through
+/// the door, and runs the stages after the pass standing on `after`. Both
+/// nodes lie on the task's route, `before` first. A robot drops its lines only
+/// on these two nodes: dropped inside, the door would close on it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DoorPass {
+    /// The door's placement id in the world.
+    pub equipment_id: String,
+    /// The door's port on the side the robot comes from.
+    pub port: String,
+    /// The route node in front of the door, where the robot asks it open.
+    pub before: String,
+    /// The route node past the door and clear of its sweep, where the robot
+    /// asks it closed.
+    pub after: String,
+    /// The door's protocol, with the port's stage timeout overrides written in,
+    /// as [`EquipmentStep::protocol`].
+    pub protocol: PinnedProtocol,
+    /// The port's PIO radio address. `None` for an infrared door.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comm_id: Option<String>,
+    /// How many times a failure in front of the door may start over. 0 = never.
+    #[serde(default)]
+    pub retries: u8,
+}
+
+/// Where the robot stood at a door when its run there failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoorPlace {
+    /// In front of the door: the robot has not entered it.
+    Before,
+    /// In the door: the robot stands still with its lines held up, so the door
+    /// stays open over it.
+    Inside,
+    /// Past the door. A door that will not close is no failure of the task
+    /// ([`DoorLeftOpen`]); a task that ends here for another reason names the
+    /// door it was closing.
+    After,
+}
+
+/// A failed run at a door, reported with the task's failure. See ADR-102.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoorFailure {
+    pub equipment_id: String,
+    /// The stage that failed, from 0.
+    pub stage: u32,
+    pub place: DoorPlace,
+    /// `None` when the robot named a cause this side does not know: a newer
+    /// contract.
+    pub cause: Option<HandshakeCause>,
+    pub retries_used: u8,
+}
+
+/// A door the robot drove through and could not get closed behind it.
+///
+/// Not a failure of the task: the robot is past the door and drives on, and a
+/// door that stays open is the door's fault, which the fleet raises against
+/// the door. A robot carries one on its next state frame only. See ADR-102.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoorLeftOpen {
+    pub task_id: Uuid,
+    pub equipment_id: String,
+    /// The closing stage that failed, from 0.
+    pub stage: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +273,7 @@ mod tests {
         ));
 
         let failed = RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: id,
             task_id: id,
             error: "handshake".to_owned(),

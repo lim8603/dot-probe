@@ -58,7 +58,10 @@ pub const STATE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(
 mod drive_report;
 pub use drive_report::{drive_limits_from_pb, drive_limits_to_pb};
 mod equipment;
-pub use equipment::{equipment_from_pb, equipment_to_pb, handshake_to_pb, load_to_pb};
+pub use equipment::{
+    door_failure_to_pb, doors_from_pb, doors_left_open_to_pb, doors_to_pb, equipment_from_pb,
+    equipment_to_pb, handshake_to_pb, load_to_pb,
+};
 mod handover;
 pub use handover::{
     CONTRACT_VERSION, announce_from_pb, announce_to_pb, init_from_pb, init_to_pb, layout_from_pb,
@@ -238,6 +241,7 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
         layout: task.layout.as_ref().map(layout_to_pb),
         stay_docked: task.stay_docked,
         starts_on_link: task.starts_on_link,
+        doors: equipment::doors_to_pb(&task.doors),
         load: load_aboard_to_pb(&task.load),
     }
 }
@@ -360,6 +364,7 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     // A paused robot keeps its run state: it is still on the task.
     state.paused = msg.paused;
     state.load = equipment::load_from_pb(msg.load);
+    state.doors_left_open = equipment::doors_left_open_from_pb(&msg.doors_left_open);
     // A frame that does not say keeps the port's defaults, as before the handover.
     if let Some(mode) = mode_from_pb(msg.mode) {
         state.mode = mode;
@@ -414,6 +419,10 @@ fn task_failed_from_pb(robot_id: Uuid, msg: &pb::TaskFailed) -> Option<RobotTask
             task_id,
             error: msg.error.clone(),
             handshake: msg.handshake.as_ref().map(equipment::handshake_from_pb),
+            door: msg
+                .door
+                .as_ref()
+                .map(|failure| Box::new(equipment::door_failure_from_pb(failure))),
             attempt: msg.attempt,
         })
 }
@@ -719,6 +728,7 @@ impl ConduitRobotServer {
             task_id: task.to_string(),
             error: error.to_owned(),
             handshake: None,
+            door: None,
             attempt: self.attempt.load(std::sync::atomic::Ordering::Relaxed),
         });
     }
@@ -1756,6 +1766,7 @@ impl Live {
             task_id: std::mem::take(&mut self.frontier).executing_task,
             error: error.to_owned(),
             handshake: None,
+            door: None,
             attempt: self.attempt,
         }
     }

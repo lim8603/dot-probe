@@ -354,7 +354,7 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
             if last.is_some_and(|l| l >= action) {
                 return Err(validation(format!(
                     "{at}.action: a run does each of dock, transfer, transfer_done, \
-                     charge_connect, charge_disconnect and undock at most once and in that \
+                     charge_connect, charge_disconnect, undock and pass at most once and in that \
                      order"
                 )));
             }
@@ -640,7 +640,37 @@ fn validate(body: &UpsertProtocol) -> ApiResult<()> {
         return Err(validation("branches are only for direction `both`"));
     }
     validate_medium_fits(&body.medium, &body.body)?;
-    validate_body(&body.body)
+    validate_body(&body.body)?;
+    validate_door_template(&body.template, &body.body)
+}
+
+/// A door's protocol drives the robot through it, and only a door's does: the
+/// robot runs the stages before the pass in front of the door and the ones
+/// after it past the door, so a door template without one has no place to
+/// open from, and a pass anywhere else has no door. Passing a door is all a
+/// door's run does: once, with no other action. See ADR-102.
+fn validate_door_template(template: &str, body: &ProtocolBody) -> ApiResult<()> {
+    let actions: Vec<StageAction> = body
+        .stages
+        .iter()
+        .chain(body.branches.iter().flat_map(|b| &b.stages))
+        .filter_map(|st| st.action)
+        .collect();
+    let passes = actions.iter().filter(|a| **a == StageAction::Pass).count();
+    match (template == "door", passes) {
+        (true, 1) if actions.len() == 1 => Ok(()),
+        (false, 0) => Ok(()),
+        (true, 1) => Err(validation(
+            "stages: a door's run passes the door and does nothing else — no other action",
+        )),
+        (true, _) => Err(validation(
+            "stages: a door's protocol has exactly one stage with the pass action — \
+             the robot opens the door before it and closes it after it",
+        )),
+        (false, _) => Err(validation(
+            "stages: only a door's protocol has a stage with the pass action",
+        )),
+    }
 }
 
 async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Option<Protocol>> {
@@ -1512,5 +1542,38 @@ mod tests {
         assert!(validate(&none(signalled.clone())).is_err());
         assert!(validate_medium_fits("RF", &signalled).is_ok());
         assert!(validate_medium_fits("RF", &seeded).is_ok());
+    }
+
+    /// The standard door as the migration after the baseline writes it passes
+    /// the rules: one pass and nothing else, which only a door's protocol
+    /// carries.
+    #[test]
+    fn a_door_passes_once_and_only_a_door_passes() {
+        const DOOR: &str = include_str!("../../migrations/0002_standard_door_v2.sql");
+        let door = probe_world::protocol::seeded_body(DOOR, "프로브 표준 도어 RF").unwrap();
+        let as_template = |template: &str, protocol_body: ProtocolBody| UpsertProtocol {
+            template: template.to_owned(),
+            ..upsert(None, protocol_body)
+        };
+        validate(&as_template("door", door.clone())).unwrap();
+        let actions: Vec<_> = door.stages.iter().filter_map(|st| st.action).collect();
+        assert_eq!(actions, [StageAction::Pass]);
+
+        assert!(validate(&as_template("custom", door.clone())).is_err());
+        let mut no_pass = door.clone();
+        no_pass.stages[4].action = None;
+        assert!(validate(&as_template("door", no_pass)).is_err());
+
+        let refused =
+            |protocol_body: ProtocolBody| match validate(&as_template("door", protocol_body)) {
+                Err(ApiError::Validation(message)) => message,
+                other => panic!("expected a validation refusal, got {other:?}"),
+            };
+        let mut docked = door.clone();
+        docked.stages[1].action = Some(StageAction::Dock);
+        assert!(refused(docked).contains("does nothing else"));
+        let mut twice = door;
+        twice.stages[6].action = Some(StageAction::Pass);
+        assert!(refused(twice).contains("at most once"));
     }
 }

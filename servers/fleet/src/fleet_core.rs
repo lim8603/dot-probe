@@ -13490,6 +13490,7 @@ pub(crate) mod tests {
             true,
             0.95,
             vec![RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: robot,
                 task_id: charge_task,
                 error: "cancelled".into(),
@@ -13669,6 +13670,7 @@ pub(crate) mod tests {
         }
 
         let ended = RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: charge,
             error: probe_fleet_interface::CANCELLED.to_owned(),
@@ -13725,6 +13727,7 @@ pub(crate) mod tests {
         );
 
         let let_go = RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: wait,
             error: probe_fleet_interface::CANCELLED.to_owned(),
@@ -14233,6 +14236,7 @@ pub(crate) mod tests {
             charge_core().with_charger(Box::new(StubCharger::new("dock-2", (10.0, 0.0), 7_000.0)));
         let robot = Uuid::new_v4();
         let stopped = |task: Uuid| RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: task,
             error: probe_fleet_interface::CHARGE_STOPPED.to_owned(),
@@ -14302,6 +14306,7 @@ pub(crate) mod tests {
             charge_core().with_charger(Box::new(StubCharger::new("dock-2", (10.0, 0.0), 7_000.0)));
         let robot = Uuid::new_v4();
         let failed = |task: Uuid, error: &str| RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: task,
             error: error.to_owned(),
@@ -14376,6 +14381,7 @@ pub(crate) mod tests {
         let robot = Uuid::new_v4();
         let (_, charge) = charging_at_any(&mut core, robot);
         let failed = RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: charge,
             error: probe_fleet_interface::HANDSHAKE.to_owned(),
@@ -14424,6 +14430,7 @@ pub(crate) mod tests {
         let (_, charge) = charging_at_any(&mut core, robot);
         core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.95, vec![])]);
         let stopped = RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: charge,
             error: "cancelled".to_owned(),
@@ -14447,6 +14454,7 @@ pub(crate) mod tests {
             let robot = Uuid::new_v4();
             let charge = charging_at_direct_charger(&mut core, robot);
             let pulled = RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: robot,
                 task_id: charge.task_id,
                 error: probe_fleet_interface::HANDSHAKE.to_owned(),
@@ -14496,6 +14504,7 @@ pub(crate) mod tests {
         let robot = Uuid::new_v4();
         let charge = charging_at_direct_charger(&mut core, robot);
         let missed = RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: charge.task_id,
             error: probe_fleet_interface::HANDSHAKE.to_owned(),
@@ -14560,6 +14569,7 @@ pub(crate) mod tests {
                 true,
                 0.95,
                 vec![RobotTaskEvent::TaskFailed {
+                    door: None,
                     robot_id: a,
                     task_id: charge,
                     error: "cancelled".into(),
@@ -14618,6 +14628,7 @@ pub(crate) mod tests {
             true,
             0.9,
             vec![RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: robot,
                 task_id: task,
                 error: "refused".into(),
@@ -14848,6 +14859,7 @@ pub(crate) mod tests {
                     task_id: delivery,
                 },
                 RobotTaskEvent::TaskFailed {
+                    door: None,
                     robot_id: carrier,
                     task_id: delivery,
                     error: "blocked".into(),
@@ -14878,6 +14890,7 @@ pub(crate) mod tests {
             &mut core,
             carrier,
             vec![RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: carrier,
                 task_id: delivery,
                 error: "refused".into(),
@@ -14940,6 +14953,7 @@ pub(crate) mod tests {
             &mut core,
             carrier,
             vec![RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: carrier,
                 task_id: pickup,
                 error: "blocked".into(),
@@ -14964,6 +14978,7 @@ pub(crate) mod tests {
                 task_id: delivery,
             },
             RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: carrier,
                 task_id: delivery,
                 error: "emergency stop".into(),
@@ -15050,6 +15065,7 @@ pub(crate) mod tests {
             &mut core,
             carrier,
             vec![RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: carrier,
                 task_id: delivery,
                 error: "blocked".into(),
@@ -15075,6 +15091,7 @@ pub(crate) mod tests {
                     task_id: delivery,
                 },
                 RobotTaskEvent::TaskFailed {
+                    door: None,
                     robot_id: carrier,
                     task_id: delivery,
                     error: "blocked".into(),
@@ -15272,6 +15289,7 @@ pub(crate) mod tests {
                 }
             } else {
                 RobotTaskEvent::TaskFailed {
+                    door: None,
                     robot_id: carrier,
                     task_id,
                     error: "blocked".into(),
@@ -15332,6 +15350,7 @@ pub(crate) mod tests {
             &mut core,
             carrier2,
             vec![RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: carrier2,
                 task_id,
                 error: "blocked".into(),
@@ -15369,6 +15388,7 @@ pub(crate) mod tests {
                     task_id: delivery,
                 },
                 RobotTaskEvent::TaskFailed {
+                    door: None,
                     robot_id: carrier,
                     task_id: delivery,
                     error: "blocked".into(),
@@ -15529,6 +15549,7 @@ pub(crate) mod tests {
                     task_id: pickup,
                 },
                 RobotTaskEvent::TaskFailed {
+                    door: None,
                     robot_id: carrier,
                     task_id: pickup,
                     error: "blocked".into(),
@@ -15609,7 +15630,7 @@ pub(crate) mod tests {
         let (mut core, _host, carrier, _order) = held_transport();
         let unsupported = handed_over(
             input(carrier, 20.0, 0.0, true),
-            probe_fleet_interface::CONTRACT_VERSION + 1,
+            probe_fleet_interface::ACCEPTED_CONTRACTS.end() + 1,
             &[],
         );
         core.begin_tick(&[unsupported]);
@@ -17533,7 +17554,6 @@ pub(crate) mod tests {
     /// move pinned to another robot held back the same way waits.
     #[test]
     fn a_software_update_reaches_a_robot_held_back_for_its_contract() {
-        use probe_fleet_interface::CONTRACT_VERSION;
         use probe_host_interface::{HostOrder, OrderIntent};
         let mut core = core_with_service_points();
         let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
@@ -17550,7 +17570,11 @@ pub(crate) mod tests {
         let r2 = Uuid::new_v4();
         let behind = |robot, x, serial| {
             with_serial(
-                handed_over(input(robot, x, 0.0, true), CONTRACT_VERSION + 1, &[]),
+                handed_over(
+                    input(robot, x, 0.0, true),
+                    probe_fleet_interface::ACCEPTED_CONTRACTS.end() + 1,
+                    &[],
+                ),
                 serial,
             )
         };
@@ -17760,6 +17784,7 @@ pub(crate) mod tests {
                         task_id: update_task,
                     },
                     RobotTaskEvent::TaskFailed {
+                        door: None,
                         robot_id: r1,
                         task_id: update_task,
                         error: "install failed".into(),
@@ -18022,6 +18047,7 @@ pub(crate) mod tests {
     fn cancelled_by_robot(robot: Uuid, task: Uuid) -> RobotInput {
         let mut report = with_serial(input(robot, -10.0, 0.0, true), "AMR-1");
         report.task_events.push(RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: task,
             error: probe_fleet_interface::CANCELLED.into(),
@@ -19094,6 +19120,7 @@ pub(crate) mod tests {
             &mut core1,
             carrier,
             vec![RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: carrier,
                 task_id: delivery,
                 error: "blocked".into(),
@@ -20228,6 +20255,7 @@ pub(crate) mod tests {
             task_id: leg1,
         });
         failed.task_events.push(RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: leg1,
             error: "boom".into(),
@@ -20622,6 +20650,7 @@ pub(crate) mod tests {
                 });
                 if is_step {
                     pending.push(RobotTaskEvent::TaskFailed {
+                        door: None,
                         robot_id: robot,
                         task_id,
                         error: "handshake failed".into(),
@@ -20799,6 +20828,7 @@ pub(crate) mod tests {
         core.finish_tick();
 
         let failure = |attempt| RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: task,
             error: "handshake failed".into(),
@@ -20837,6 +20867,7 @@ pub(crate) mod tests {
 
         let mut failed = loader(robot, 0.0);
         failed.task_events.push(RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: task,
             error: "device failed".into(),
@@ -20956,6 +20987,7 @@ pub(crate) mod tests {
 
         let mut replay = loader(robot, 0.0);
         replay.task_events.push(RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: task,
             error: "handshake failed".into(),
@@ -20981,6 +21013,7 @@ pub(crate) mod tests {
                 task_id: task,
             },
             RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: robot,
                 task_id: task,
                 error: "device failed".into(),
@@ -21186,6 +21219,7 @@ pub(crate) mod tests {
         let (mut core, host, robot, drop) = withdrawn_mid("drop");
         let mut stopped = loader(robot, 0.0);
         stopped.task_events = vec![RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: drop,
             error: probe_fleet_interface::CANCELLED.into(),
@@ -21243,6 +21277,7 @@ pub(crate) mod tests {
     fn failed_before_transfer(robot: Uuid, task: Uuid, attempt: u32) -> RobotTaskEvent {
         use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
         RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: task,
             error: probe_fleet_interface::HANDSHAKE.into(),
@@ -21353,6 +21388,7 @@ pub(crate) mod tests {
             &mut core,
             robot,
             vec![RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: robot,
                 task_id: pick,
                 error: probe_fleet_interface::HANDSHAKE.into(),
@@ -21387,6 +21423,7 @@ pub(crate) mod tests {
             &mut core,
             robot,
             vec![RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: robot,
                 task_id: drop,
                 error: probe_fleet_interface::HANDSHAKE.into(),
@@ -21413,6 +21450,7 @@ pub(crate) mod tests {
             &mut core,
             robot,
             vec![RobotTaskEvent::TaskFailed {
+                door: None,
                 robot_id: robot,
                 task_id: pick,
                 error: probe_fleet_interface::CANCELLED.into(),
@@ -21620,7 +21658,11 @@ pub(crate) mod tests {
         let newer = Uuid::new_v4();
         let current = Uuid::new_v4();
         let robots = [
-            handed_over(input(newer, 0.0, 0.0, true), CONTRACT_VERSION + 1, &[]),
+            handed_over(
+                input(newer, 0.0, 0.0, true),
+                probe_fleet_interface::ACCEPTED_CONTRACTS.end() + 1,
+                &[],
+            ),
             handed_over(input(current, 5.0, 0.0, true), CONTRACT_VERSION, &[]),
         ];
         let decision = core.begin_tick(&robots);
@@ -21636,7 +21678,10 @@ pub(crate) mod tests {
         assert!(init(current).not_ready.is_empty());
         let alarm = standing(&core, CONTRACT_UNSUPPORTED_CODE, newer).expect("raised");
         assert_eq!(alarm.grade, AlarmGrade::Warning);
-        assert_eq!(alarm.params["contract"], (CONTRACT_VERSION + 1).to_string());
+        assert_eq!(
+            alarm.params["contract"],
+            (probe_fleet_interface::ACCEPTED_CONTRACTS.end() + 1).to_string()
+        );
         assert!(standing(&core, CONTRACT_UNSUPPORTED_CODE, current).is_none());
 
         let updated = handed_over(input(newer, 0.0, 0.0, true), CONTRACT_VERSION, &[]);
@@ -22297,6 +22342,7 @@ pub(crate) mod tests {
         let robot = Uuid::new_v4();
         let idle = input(robot, 0.0, 0.0, true);
         let failed = |task| RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: task,
             error: "navigation_failed".into(),
@@ -23547,6 +23593,7 @@ pub(crate) mod tests {
         core.finish_tick();
         let mut failed = with_serial(loader(robot, 12.0), "R-1");
         failed.task_events = vec![RobotTaskEvent::TaskFailed {
+            door: None,
             robot_id: robot,
             task_id: leg,
             error: "blocked".into(),

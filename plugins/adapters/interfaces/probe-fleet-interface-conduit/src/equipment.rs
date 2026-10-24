@@ -1,6 +1,7 @@
 //! The equipment half of the conduit contract, both ways: the fleet writes a
-//! port's work into a dispatch and reads a failed handshake back; the robot reads
-//! the dispatch and writes the failure. See ADR-085.
+//! port's work and the doors on the route into a dispatch and reads a failed
+//! handshake back; the robot reads the dispatch and writes the failure. See
+//! ADR-085 and ADR-102.
 //!
 //! A robot that cannot read an equipment block refuses the task rather than
 //! guess at it: a wrong direction or a lost protocol body would send it into the
@@ -9,8 +10,8 @@
 //! transfer, an unreadable payload holder as unknown.
 
 use probe_fleet_interface::equipment::{
-    ContactOffset, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder,
-    TransferDirection, TransferPhase,
+    ContactOffset, DockTolerance, DoorFailure, DoorLeftOpen, DoorPass, DoorPlace, EquipmentStep,
+    HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection, TransferPhase,
 };
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 
@@ -34,16 +35,7 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
             None => pb::TransferDirection::None,
         }
         .into(),
-        protocol: step.protocol.as_ref().map(|p| pb::ResolvedProtocol {
-            id: p.id.clone(),
-            version: p.version,
-            digest: p.digest.clone(),
-            medium: p.medium.clone(),
-            active_low: p.active_low,
-            // An empty body cannot be read back, so a robot refuses the task
-            // rather than run a handshake it was not given.
-            body: serde_json::to_string(&p.body).unwrap_or_default(),
-        }),
+        protocol: step.protocol.as_ref().map(protocol_to_pb),
         comm_id: step.comm_id.clone().unwrap_or_default(),
         retries: u32::from(step.retries),
         contact_offset: step.contact_offset.map(|o| pb::ContactOffset {
@@ -74,18 +66,7 @@ pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, Stri
     let protocol = step
         .protocol
         .as_ref()
-        .map(|p| {
-            let body: ProtocolBody = serde_json::from_str(&p.body)
-                .map_err(|e| format!("equipment.protocol.body: {e}"))?;
-            Ok::<_, String>(PinnedProtocol {
-                id: p.id.clone(),
-                version: p.version,
-                medium: p.medium.clone(),
-                active_low: p.active_low,
-                body,
-                digest: p.digest.clone(),
-            })
-        })
+        .map(|p| protocol_from_pb(p, "equipment.protocol"))
         .transpose()?;
     Ok(EquipmentStep {
         equipment_id: step.equipment_id.clone(),
@@ -108,12 +89,183 @@ pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, Stri
     })
 }
 
-/// Why a robot refuses `request`, if its equipment block cannot be run.
+/// Why a robot refuses `request`, if its equipment block or its doors cannot be
+/// run.
 pub(crate) fn unreadable_equipment(request: &pb::DispatchRequest) -> Option<String> {
     request
         .equipment
         .as_ref()
         .and_then(|step| equipment_from_pb(step).err())
+        .or_else(|| doors_from_pb(&request.doors).err())
+}
+
+fn protocol_to_pb(protocol: &PinnedProtocol) -> pb::ResolvedProtocol {
+    pb::ResolvedProtocol {
+        id: protocol.id.clone(),
+        version: protocol.version,
+        digest: protocol.digest.clone(),
+        medium: protocol.medium.clone(),
+        active_low: protocol.active_low,
+        // An empty body cannot be read back, so a robot refuses the task rather
+        // than run a handshake it was not given.
+        body: serde_json::to_string(&protocol.body).unwrap_or_default(),
+    }
+}
+
+/// `at` names the field in a refusal.
+fn protocol_from_pb(protocol: &pb::ResolvedProtocol, at: &str) -> Result<PinnedProtocol, String> {
+    let body: ProtocolBody =
+        serde_json::from_str(&protocol.body).map_err(|e| format!("{at}.body: {e}"))?;
+    Ok(PinnedProtocol {
+        id: protocol.id.clone(),
+        version: protocol.version,
+        medium: protocol.medium.clone(),
+        active_low: protocol.active_low,
+        body,
+        digest: protocol.digest.clone(),
+    })
+}
+
+/// The wire form of the doors on a task's route. See ADR-102.
+#[must_use]
+pub fn doors_to_pb(doors: &[DoorPass]) -> Vec<pb::DoorPass> {
+    doors
+        .iter()
+        .map(|door| pb::DoorPass {
+            equipment_id: door.equipment_id.clone(),
+            port: door.port.clone(),
+            before: door.before.clone(),
+            after: door.after.clone(),
+            protocol: Some(protocol_to_pb(&door.protocol)),
+            comm_id: door.comm_id.clone().unwrap_or_default(),
+            retries: u32::from(door.retries),
+        })
+        .collect()
+}
+
+/// A robot's reading of the doors on a dispatch's route.
+///
+/// # Errors
+/// Why a door cannot be run: no protocol, a protocol body that does not
+/// parse, or more retries than the contract allows. Where the nodes lie on the
+/// route is the robot's own judgement against the route it was given.
+pub fn doors_from_pb(doors: &[pb::DoorPass]) -> Result<Vec<DoorPass>, String> {
+    doors
+        .iter()
+        .enumerate()
+        .map(|(i, door)| {
+            let at = format!("doors[{i}]");
+            let protocol = door
+                .protocol
+                .as_ref()
+                .ok_or_else(|| format!("{at}.protocol: the door's protocol is not given"))
+                .and_then(|p| protocol_from_pb(p, &format!("{at}.protocol")))?;
+            let retries = u8::try_from(door.retries)
+                .map_err(|_| format!("{at}.retries: {} is more than 255", door.retries))?;
+            Ok(DoorPass {
+                equipment_id: door.equipment_id.clone(),
+                port: door.port.clone(),
+                before: door.before.clone(),
+                after: door.after.clone(),
+                protocol,
+                comm_id: (!door.comm_id.is_empty()).then(|| door.comm_id.clone()),
+                retries,
+            })
+        })
+        .collect()
+}
+
+/// The wire form of a failed run at a door, as a robot reports it.
+#[must_use]
+pub fn door_failure_to_pb(failure: &DoorFailure) -> pb::DoorFailure {
+    pb::DoorFailure {
+        equipment_id: failure.equipment_id.clone(),
+        stage: failure.stage,
+        place: match failure.place {
+            DoorPlace::Before => pb::DoorPlace::Before,
+            DoorPlace::Inside => pb::DoorPlace::Inside,
+            DoorPlace::After => pb::DoorPlace::After,
+        }
+        .into(),
+        cause: cause_to_pb(failure.cause).into(),
+        retries_used: u32::from(failure.retries_used),
+    }
+}
+
+/// The fleet's reading of a robot's failed run at a door. A place this fleet
+/// cannot read counts as inside the door, where the robot stands holding it
+/// open.
+pub(crate) fn door_failure_from_pb(failure: &pb::DoorFailure) -> DoorFailure {
+    DoorFailure {
+        equipment_id: failure.equipment_id.clone(),
+        stage: failure.stage,
+        place: match pb::DoorPlace::try_from(failure.place) {
+            Ok(pb::DoorPlace::Before) => DoorPlace::Before,
+            Ok(pb::DoorPlace::After) => DoorPlace::After,
+            Ok(pb::DoorPlace::Inside | pb::DoorPlace::Unspecified) | Err(_) => DoorPlace::Inside,
+        },
+        cause: cause_from_pb(failure.cause),
+        retries_used: u8::try_from(failure.retries_used).unwrap_or(u8::MAX),
+    }
+}
+
+/// The wire form of the doors a robot left open since its last frame.
+#[must_use]
+pub fn doors_left_open_to_pb(doors: &[DoorLeftOpen]) -> Vec<pb::DoorLeftOpen> {
+    doors
+        .iter()
+        .map(|door| pb::DoorLeftOpen {
+            task_id: door.task_id.to_string(),
+            equipment_id: door.equipment_id.clone(),
+            stage: door.stage,
+        })
+        .collect()
+}
+
+/// The fleet's reading of the doors a robot left open. One naming no task the
+/// fleet could know is still a door left open, and counts against the door.
+pub(crate) fn doors_left_open_from_pb(doors: &[pb::DoorLeftOpen]) -> Vec<DoorLeftOpen> {
+    doors
+        .iter()
+        .map(|door| DoorLeftOpen {
+            task_id: door.task_id.parse().unwrap_or_default(),
+            equipment_id: door.equipment_id.clone(),
+            stage: door.stage,
+        })
+        .collect()
+}
+
+fn cause_to_pb(cause: Option<HandshakeCause>) -> pb::HandshakeCause {
+    cause.map_or(pb::HandshakeCause::Unspecified, |cause| match cause {
+        HandshakeCause::NoSignal => pb::HandshakeCause::NoSignal,
+        HandshakeCause::EquipmentDelay => pb::HandshakeCause::EquipmentDelay,
+        HandshakeCause::PoseTolerance => pb::HandshakeCause::PoseTolerance,
+        HandshakeCause::Interlock => pb::HandshakeCause::Interlock,
+        HandshakeCause::RobotAction => pb::HandshakeCause::RobotAction,
+        HandshakeCause::LiftHeight => pb::HandshakeCause::LiftHeight,
+        HandshakeCause::PayloadAbsent => pb::HandshakeCause::PayloadAbsent,
+        HandshakeCause::PlaceOccupied => pb::HandshakeCause::PlaceOccupied,
+        HandshakeCause::LoadMismatch => pb::HandshakeCause::LoadMismatch,
+        HandshakeCause::DirectionMismatch => pb::HandshakeCause::DirectionMismatch,
+        HandshakeCause::MovedOff => pb::HandshakeCause::MovedOff,
+    })
+}
+
+fn cause_from_pb(cause: i32) -> Option<HandshakeCause> {
+    match pb::HandshakeCause::try_from(cause) {
+        Ok(pb::HandshakeCause::NoSignal) => Some(HandshakeCause::NoSignal),
+        Ok(pb::HandshakeCause::EquipmentDelay) => Some(HandshakeCause::EquipmentDelay),
+        Ok(pb::HandshakeCause::PoseTolerance) => Some(HandshakeCause::PoseTolerance),
+        Ok(pb::HandshakeCause::Interlock) => Some(HandshakeCause::Interlock),
+        Ok(pb::HandshakeCause::RobotAction) => Some(HandshakeCause::RobotAction),
+        Ok(pb::HandshakeCause::LiftHeight) => Some(HandshakeCause::LiftHeight),
+        Ok(pb::HandshakeCause::PayloadAbsent) => Some(HandshakeCause::PayloadAbsent),
+        Ok(pb::HandshakeCause::PlaceOccupied) => Some(HandshakeCause::PlaceOccupied),
+        Ok(pb::HandshakeCause::LoadMismatch) => Some(HandshakeCause::LoadMismatch),
+        Ok(pb::HandshakeCause::DirectionMismatch) => Some(HandshakeCause::DirectionMismatch),
+        Ok(pb::HandshakeCause::MovedOff) => Some(HandshakeCause::MovedOff),
+        Ok(pb::HandshakeCause::Unspecified) | Err(_) => None,
+    }
 }
 
 /// The wire form of a failed handshake, as a robot reports it.
@@ -128,22 +280,7 @@ pub fn handshake_to_pb(failure: &HandshakeFailure) -> pb::HandshakeFailure {
         .into(),
         stage: failure.stage,
         branch: failure.branch.clone().unwrap_or_default(),
-        cause: failure
-            .cause
-            .map_or(pb::HandshakeCause::Unspecified, |cause| match cause {
-                HandshakeCause::NoSignal => pb::HandshakeCause::NoSignal,
-                HandshakeCause::EquipmentDelay => pb::HandshakeCause::EquipmentDelay,
-                HandshakeCause::PoseTolerance => pb::HandshakeCause::PoseTolerance,
-                HandshakeCause::Interlock => pb::HandshakeCause::Interlock,
-                HandshakeCause::RobotAction => pb::HandshakeCause::RobotAction,
-                HandshakeCause::LiftHeight => pb::HandshakeCause::LiftHeight,
-                HandshakeCause::PayloadAbsent => pb::HandshakeCause::PayloadAbsent,
-                HandshakeCause::PlaceOccupied => pb::HandshakeCause::PlaceOccupied,
-                HandshakeCause::LoadMismatch => pb::HandshakeCause::LoadMismatch,
-                HandshakeCause::DirectionMismatch => pb::HandshakeCause::DirectionMismatch,
-                HandshakeCause::MovedOff => pb::HandshakeCause::MovedOff,
-            })
-            .into(),
+        cause: cause_to_pb(failure.cause).into(),
         retries_used: u32::from(failure.retries_used),
         payload: match failure.payload {
             PayloadHolder::Robot => pb::PayloadHolder::Robot,
@@ -166,20 +303,7 @@ pub(crate) fn handshake_from_pb(failure: &pb::HandshakeFailure) -> HandshakeFail
         },
         stage: failure.stage,
         branch: (!failure.branch.is_empty()).then(|| failure.branch.clone()),
-        cause: match pb::HandshakeCause::try_from(failure.cause) {
-            Ok(pb::HandshakeCause::NoSignal) => Some(HandshakeCause::NoSignal),
-            Ok(pb::HandshakeCause::EquipmentDelay) => Some(HandshakeCause::EquipmentDelay),
-            Ok(pb::HandshakeCause::PoseTolerance) => Some(HandshakeCause::PoseTolerance),
-            Ok(pb::HandshakeCause::Interlock) => Some(HandshakeCause::Interlock),
-            Ok(pb::HandshakeCause::RobotAction) => Some(HandshakeCause::RobotAction),
-            Ok(pb::HandshakeCause::LiftHeight) => Some(HandshakeCause::LiftHeight),
-            Ok(pb::HandshakeCause::PayloadAbsent) => Some(HandshakeCause::PayloadAbsent),
-            Ok(pb::HandshakeCause::PlaceOccupied) => Some(HandshakeCause::PlaceOccupied),
-            Ok(pb::HandshakeCause::LoadMismatch) => Some(HandshakeCause::LoadMismatch),
-            Ok(pb::HandshakeCause::DirectionMismatch) => Some(HandshakeCause::DirectionMismatch),
-            Ok(pb::HandshakeCause::MovedOff) => Some(HandshakeCause::MovedOff),
-            Ok(pb::HandshakeCause::Unspecified) | Err(_) => None,
-        },
+        cause: cause_from_pb(failure.cause),
         retries_used: u8::try_from(failure.retries_used).unwrap_or(u8::MAX),
         payload: match pb::PayloadHolder::try_from(failure.payload) {
             Ok(pb::PayloadHolder::Robot) => PayloadHolder::Robot,
@@ -366,6 +490,102 @@ pub(crate) mod tests {
 
         let unspecified = handshake_from_pb(&pb::HandshakeFailure::default());
         assert_eq!(unspecified.phase, TransferPhase::During);
+    }
+
+    /// A door on a route, over each medium.
+    fn door(medium: &str, comm_id: Option<&str>) -> DoorPass {
+        let migration =
+            include_str!("../../../../../servers/solution/migrations/0002_standard_door_v2.sql");
+        let body = probe_world::protocol::seeded_body(migration, "프로브 표준 도어 RF").unwrap();
+        DoorPass {
+            equipment_id: "door-3".to_owned(),
+            port: "west".to_owned(),
+            before: "n-40".to_owned(),
+            after: "n-42".to_owned(),
+            protocol: PinnedProtocol::new("p-9".to_owned(), 2, medium.to_owned(), false, body),
+            comm_id: comm_id.map(str::to_owned),
+            retries: 1,
+        }
+    }
+
+    /// The doors on a route reach the robot as the fleet wrote them, and doors
+    /// the robot cannot run are refused with the reason.
+    #[test]
+    fn the_doors_on_a_route_survive_the_wire() {
+        let doors = vec![door("RF", Some("RF-0100")), door("IR", None)];
+        let wire: Vec<_> = doors_to_pb(&doors)
+            .iter()
+            .map(|d| pb::DoorPass::decode(d.encode_to_vec().as_slice()).unwrap())
+            .collect();
+        assert_eq!(doors_from_pb(&wire), Ok(doors));
+        assert_eq!(doors_from_pb(&[]), Ok(Vec::new()));
+
+        let refusal = |edit: fn(&mut pb::DoorPass)| {
+            let mut wire = doors_to_pb(&[door("RF", None), door("RF", None)]);
+            edit(&mut wire[1]);
+            doors_from_pb(&wire).unwrap_err()
+        };
+        assert!(refusal(|d| d.protocol = None).starts_with("doors[1].protocol"));
+        assert!(
+            refusal(|d| d.protocol.as_mut().unwrap().body.clear())
+                .starts_with("doors[1].protocol.body")
+        );
+        assert!(refusal(|d| d.retries = 256).starts_with("doors[1].retries"));
+
+        let request = pb::DispatchRequest {
+            doors: vec![pb::DoorPass::default()],
+            ..pb::DispatchRequest::default()
+        };
+        assert!(unreadable_equipment(&request).is_some());
+    }
+
+    /// Every place and cause a robot reports at a door reaches the fleet as it
+    /// was sent, and a place this fleet cannot read counts as inside the door.
+    #[test]
+    fn a_door_failure_survives_the_wire() {
+        for (place, cause) in [
+            (DoorPlace::Before, Some(HandshakeCause::EquipmentDelay)),
+            (DoorPlace::Inside, Some(HandshakeCause::RobotAction)),
+            (DoorPlace::After, Some(HandshakeCause::Interlock)),
+            (DoorPlace::Before, None),
+        ] {
+            let failure = DoorFailure {
+                equipment_id: "door-3".to_owned(),
+                stage: 3,
+                place,
+                cause,
+                retries_used: 1,
+            };
+            let wire = door_failure_to_pb(&failure).encode_to_vec();
+            let read = door_failure_from_pb(&pb::DoorFailure::decode(wire.as_slice()).unwrap());
+            assert_eq!(read, failure);
+        }
+        for place in [0, 9] {
+            let read = door_failure_from_pb(&pb::DoorFailure {
+                place,
+                ..pb::DoorFailure::default()
+            });
+            assert_eq!(read.place, DoorPlace::Inside, "{place}");
+        }
+    }
+
+    /// A door left open reaches the fleet; one naming no task still counts
+    /// against the door.
+    #[test]
+    fn a_door_left_open_survives_the_wire() {
+        let left = vec![DoorLeftOpen {
+            task_id: uuid::Uuid::from_u128(7),
+            equipment_id: "door-3".to_owned(),
+            stage: 6,
+        }];
+        assert_eq!(doors_left_open_from_pb(&doors_left_open_to_pb(&left)), left);
+        let unnamed = doors_left_open_from_pb(&[pb::DoorLeftOpen {
+            task_id: "not a uuid".to_owned(),
+            equipment_id: "door-3".to_owned(),
+            stage: 6,
+        }]);
+        assert_eq!(unnamed[0].task_id, uuid::Uuid::nil());
+        assert_eq!(unnamed[0].equipment_id, "door-3");
     }
 
     #[test]

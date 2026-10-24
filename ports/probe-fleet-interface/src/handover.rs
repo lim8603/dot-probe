@@ -13,10 +13,16 @@ use uuid::Uuid;
 /// speaks; 2 is the first with the handover.
 pub const CONTRACT_VERSION: u32 = 2;
 
+/// The first conduit contract version whose robots read a dispatch's doors
+/// ([`TaskSpec::doors`](crate::TaskSpec::doors)). A robot that speaks an older
+/// one ignores them and would drive into a closed door, so the fleet routes it
+/// through none. See ADR-102.
+pub const DOORS_CONTRACT: u32 = 3;
+
 /// The conduit contract versions a fleet of this build gives work to: from the
-/// first with the handover up to its own. A robot announcing another is not
-/// given work. See ADR-088.
-pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=CONTRACT_VERSION;
+/// first with the handover up to the newest it knows. A robot announcing
+/// another is not given work. See ADR-088.
+pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=DOORS_CONTRACT;
 
 /// The reason a robot refuses a dispatch planned on a layout other than the one
 /// it has switched on, naming a route node its layout lacks, or naming no

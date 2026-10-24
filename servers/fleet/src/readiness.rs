@@ -218,7 +218,7 @@ pub fn judge_payload(expected: Option<bool>, sensed: Option<bool>) -> Option<Unr
 #[cfg(test)]
 mod tests {
     use probe_fleet_interface::{
-        CONTRACT_VERSION, HandoverReport, LayoutRef, LayoutSlot, RobotAnnounce,
+        CONTRACT_VERSION, DOORS_CONTRACT, HandoverReport, LayoutRef, LayoutSlot, RobotAnnounce,
         capability::{LOAD_HANDLING, NAVIGATION, PIO_RF},
     };
     use uuid::Uuid;
@@ -283,12 +283,14 @@ mod tests {
         assert!(readiness.takes_work());
     }
 
-    /// The contract this build speaks is taken; one past it, or one before the
-    /// handover existed, is not.
+    /// The contract this build speaks and the one whose robots read doors are
+    /// taken; one past the newest, or one before the handover existed, is not.
     #[test]
     fn a_contract_outside_the_accepted_range_holds_the_robot_back() {
-        assert!(judged(&announced(CONTRACT_VERSION, &[])).takes_work());
-        for version in [1, CONTRACT_VERSION + 1] {
+        for version in [CONTRACT_VERSION, DOORS_CONTRACT] {
+            assert!(judged(&announced(version, &[])).takes_work(), "{version}");
+        }
+        for version in [1, DOORS_CONTRACT + 1] {
             let readiness = judged(&announced(version, &[]));
             assert_eq!(readiness.unready, [Unready::Contract(version)]);
             assert_eq!(readiness.unready[0].code(), CONTRACT_UNSUPPORTED);
