@@ -229,6 +229,10 @@ fn timeout_of(secs: u32) -> Result<Duration, ExecError> {
     Ok(asked)
 }
 
+/// Most bytes the file to run may inflate to. It is held in memory, and the archive's claim
+/// of its size is not to be trusted.
+const MAX_FILE_BYTES: u64 = 512 << 20;
+
 /// The bytes of `relative` in the release archive. Archive names use `/`; one written with
 /// `\` on Windows matches too, the same leniency as unpacking.
 fn archive_entry(artifact: &[u8], relative: &Path) -> Result<Vec<u8>, String> {
@@ -239,7 +243,7 @@ fn archive_entry(artifact: &[u8], relative: &Path) -> Result<Vec<u8>, String> {
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect();
     for index in 0..archive.len() {
-        let mut file = archive.by_index(index).map_err(|e| e.to_string())?;
+        let file = archive.by_index(index).map_err(|e| e.to_string())?;
         if file.is_dir() {
             continue;
         }
@@ -250,7 +254,12 @@ fn archive_entry(artifact: &[u8], relative: &Path) -> Result<Vec<u8>, String> {
             .collect();
         if parts == wanted {
             let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            file.take(MAX_FILE_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            if bytes.len() as u64 > MAX_FILE_BYTES {
+                return Err(format!("the file inflates past {MAX_FILE_BYTES} bytes"));
+            }
             return Ok(bytes);
         }
     }

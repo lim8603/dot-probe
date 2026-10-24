@@ -1,8 +1,9 @@
-//! Only a Solution server's certificate enrolls a host over mutual TLS. See ADR-047.
+//! Only a Solution server's certificate enrolls or commands a host over mutual TLS. See
+//! ADR-047.
 //!
-//! Every site service holds a certificate from the site's CA, and a take-over needs no token,
-//! so the CA signature alone would let a robot or a fleet move a host to a server of its
-//! choosing. A plaintext suite cannot see the certificate, which is why this one stands up the
+//! Every site service holds a certificate from the site's CA, and neither a take-over nor a
+//! host waiting for approval asks for a token, so the CA signature alone would let a robot or
+//! a fleet move a host to a server of its choosing, or install and run on it. A plaintext suite cannot see the certificate, which is why this one stands up the
 //! control surface the way the agent binary does over TLS.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
 // not the fixture helpers they call, and a panic in setup is this suite failing.
@@ -19,7 +20,7 @@ use probe_agent_server::supervise::{Registry, Supervisor};
 use probe_proto::agent as pb;
 use probe_proto::agent::agent_control_service_client::AgentControlServiceClient;
 use probe_proto::agent::agent_control_service_server::AgentControlServiceServer;
-use probe_tls::issue::{Issued, LeafKind, new_ca, new_leaf};
+use probe_tls::issue::{Issued, LeafKind, new_ca, new_leaf, new_robot_leaf};
 use tonic::transport::{
     Certificate, Channel, ClientTlsConfig, Endpoint, Identity, Server, ServerTlsConfig,
 };
@@ -73,6 +74,10 @@ async fn serve_agent() -> Site {
 
 async fn client(site: &Site, kind: LeafKind) -> AgentControlServiceClient<Channel> {
     let leaf = new_leaf(&site.ca.cert_pem, &site.ca.key_pem, kind, &[], 7).expect("client leaf");
+    client_with(site, &leaf).await
+}
+
+async fn client_with(site: &Site, leaf: &Issued) -> AgentControlServiceClient<Channel> {
     let tls = ClientTlsConfig::new()
         .ca_certificate(Certificate::from_pem(&site.ca.cert_pem))
         .identity(Identity::from_pem(&leaf.cert_pem, &leaf.key_pem))
@@ -125,5 +130,50 @@ async fn a_service_certificate_without_the_solution_role_cannot_take_a_host_over
     assert_eq!(
         site.enrollment.owner().map(|o| o.server_id),
         Some("b".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_host_waiting_for_approval_takes_commands_only_from_a_solution_server() {
+    let site = serve_agent().await;
+    assert_eq!(site.enrollment.owner(), None);
+    let robot = new_robot_leaf(
+        &site.ca.cert_pem,
+        &site.ca.key_pem,
+        &Uuid::new_v4().to_string(),
+        7,
+    )
+    .expect("robot leaf");
+    let service = new_leaf(
+        &site.ca.cert_pem,
+        &site.ca.key_pem,
+        LeafKind::Client,
+        &[],
+        7,
+    )
+    .expect("service leaf");
+    for (who, leaf) in [("a robot", &robot), ("a service", &service)] {
+        let refused = client_with(&site, leaf)
+            .await
+            .resync_time(pb::ResyncTimeRequest { envelope: None })
+            .await
+            .expect_err(who);
+        assert_eq!(
+            refused.code(),
+            tonic::Code::PermissionDenied,
+            "{who}: {refused}"
+        );
+    }
+
+    let solution = client(&site, LeafKind::SolutionClient)
+        .await
+        .resync_time(pb::ResyncTimeRequest { envelope: None })
+        .await;
+    assert!(
+        solution
+            .as_ref()
+            .err()
+            .is_none_or(|e| e.code() != tonic::Code::PermissionDenied),
+        "a Solution server passes the certificate check: {solution:?}"
     );
 }

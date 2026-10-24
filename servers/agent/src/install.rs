@@ -542,14 +542,31 @@ fn read_manifest(artifact: &[u8]) -> Result<Manifest, InstallError> {
     let cursor = std::io::Cursor::new(artifact);
     let mut archive =
         zip::ZipArchive::new(cursor).map_err(|e| InstallError::Unpack(e.to_string()))?;
-    let mut file = archive
+    let file = archive
         .by_name(crate::manifest::MANIFEST_FILE)
         .map_err(|_| ManifestError::NoManifest(crate::manifest::MANIFEST_FILE))?;
     let mut raw = Vec::new();
-    file.read_to_end(&mut raw)
+    file.take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut raw)
         .map_err(|e| InstallError::Unpack(e.to_string()))?;
+    if raw.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(InstallError::Unpack(format!(
+            "{} inflates past {MAX_MANIFEST_BYTES} bytes",
+            crate::manifest::MANIFEST_FILE
+        )));
+    }
     Ok(Manifest::parse(&raw)?)
 }
+
+/// Most bytes the manifest may inflate to; a real one is a few kilobytes.
+const MAX_MANIFEST_BYTES: u64 = 1 << 20;
+
+/// Most bytes a release may unpack to, all entries together.
+///
+/// The archive itself is bounded by Solution's upload limit, but an entry's inflated size is
+/// whatever the archive claims, so a damaged or hostile one could fill the host's disk. Each
+/// entry is streamed to its file, never held whole in memory.
+const MAX_UNPACKED_BYTES: u64 = 4 << 30;
 
 /// Refuses when the artifact and the command disagree, the same rule as the hash
 /// comparison when staging.
@@ -630,6 +647,11 @@ fn refuse_current_version(
 
 /// Unpacks the archive. Every entry is checked to stay inside the install folder.
 fn unpack(artifact: &[u8], version_dir: &Path) -> Result<(), InstallError> {
+    unpack_within(artifact, version_dir, MAX_UNPACKED_BYTES)
+}
+
+/// [`unpack`] with the most bytes the release may inflate to.
+fn unpack_within(artifact: &[u8], version_dir: &Path, limit: u64) -> Result<(), InstallError> {
     use std::io::Read as _;
 
     // The same version can be installed again (say, after an install failed to start).
@@ -642,6 +664,7 @@ fn unpack(artifact: &[u8], version_dir: &Path) -> Result<(), InstallError> {
     let mut archive =
         zip::ZipArchive::new(cursor).map_err(|e| InstallError::Unpack(e.to_string()))?;
 
+    let mut left = limit;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -656,12 +679,17 @@ fn unpack(artifact: &[u8], version_dir: &Path) -> Result<(), InstallError> {
             std::fs::create_dir_all(parent)
                 .map_err(|e| InstallError::Io(format!("{}: {e}", parent.display())))?;
         }
-        let mut bytes = Vec::new();
-        entry
-            .read_to_end(&mut bytes)
-            .map_err(|e| InstallError::Unpack(format!("{name}: {e}")))?;
-        std::fs::write(&target, bytes)
+        let mut file = std::fs::File::create(&target)
             .map_err(|e| InstallError::Io(format!("{}: {e}", target.display())))?;
+        let written = std::io::copy(&mut (&mut entry).take(left + 1), &mut file)
+            .map_err(|e| InstallError::Unpack(format!("{name}: {e}")))?;
+        if written > left {
+            return Err(InstallError::Unpack(format!(
+                "the release inflates past {limit} bytes (at {name})"
+            )));
+        }
+        left -= written;
+        drop(file);
         set_executable_bit(&target, entry.unix_mode());
     }
     Ok(())
@@ -825,6 +853,35 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    /// A zip of `(name, bytes)` entries, deflated so zeros shrink as a bomb's would.
+    fn zipped(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, bytes) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    /// The bound holds across entries, and an archive within it unpacks whole.
+    #[test]
+    fn a_release_that_inflates_past_the_bound_is_refused() {
+        let dir = std::env::temp_dir().join(format!("probe-unpack-{}", uuid::Uuid::new_v4()));
+        let zeros = vec![0_u8; 3000];
+        let bomb = zipped(&[("a.bin", &zeros), ("b.bin", &zeros)]);
+        assert!(bomb.len() < 1000, "zeros deflate small: {}", bomb.len());
+
+        let refused = unpack_within(&bomb, &dir, 5000).expect_err("6000 bytes past 5000");
+        assert!(refused.to_string().contains("b.bin"), "{refused}");
+
+        unpack_within(&bomb, &dir, 6000).expect("6000 bytes within 6000");
+        assert_eq!(std::fs::read(dir.join("b.bin")).unwrap().len(), 3000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A hold the software gave a code for reaches the stream with it and its retry hint.
     #[test]

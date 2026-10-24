@@ -95,6 +95,35 @@ impl ServerTransport {
     }
 }
 
+/// Refuses a service listener the network can reach that would take callers without a
+/// client certificate.
+///
+/// A service surface's callers are services, and the only identity they present is a
+/// certificate, so TLS without a client CA takes anyone who trusts the site's CA. Loopback
+/// is left to the warning the listener logs. `surface` names the listener's address
+/// variable and `client_ca_env` the variable that would fix it.
+///
+/// # Errors
+/// TLS without a client CA on an address other than loopback.
+pub fn require_client_ca(
+    surface: &str,
+    addr: std::net::SocketAddr,
+    transport: &ServerTransport,
+    client_ca_env: &str,
+) -> Result<(), String> {
+    match transport {
+        ServerTransport::Tls(material)
+            if material.client_ca_pem.is_none() && !addr.ip().is_loopback() =>
+        {
+            Err(format!(
+                "{surface} `{addr}` is reachable from the network, so it must require client \
+                 certificates — set {client_ca_env}"
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn read_pem(var: &str, path: &Path) -> anyhow::Result<Vec<u8>> {
     std::fs::read(path).with_context(|| format!("{var}: cannot read {}", path.display()))
 }

@@ -1503,6 +1503,7 @@ use probe_proto::order::{
     RejectionReason as ProtoRejectionReason, StreamOrderStatusRequest, SubmitOrderRequest,
     SubmitOrderResponse,
 };
+use tonic::service::interceptor::InterceptedService;
 use tonic::{Request, Response, Status};
 
 use crate::order::OrderIntent;
@@ -5680,15 +5681,19 @@ pub async fn serve(
         builder = builder.tls_config(grpc_tls)?;
     }
 
+    // Only Solution drives the fleet; orders come from any service but a robot.
     let grpc = builder
-        .add_service(FleetGrpc::server(
-            handle.commands.clone(),
-            handle.conduit.clone(),
+        .add_service(InterceptedService::new(
+            FleetGrpc::server(handle.commands.clone(), handle.conduit.clone()),
+            probe_tls::caller::admit(probe_tls::caller::Callers::Solution),
         ))
-        .add_service(OrderServiceServer::new(
-            OrderGrpc::new(orders.queue, orders.intake.clone())
-                .with_epoch(orders.epoch)
-                .with_status(handle.status.clone()),
+        .add_service(InterceptedService::new(
+            OrderServiceServer::new(
+                OrderGrpc::new(orders.queue, orders.intake.clone())
+                    .with_epoch(orders.epoch)
+                    .with_status(handle.status.clone()),
+            ),
+            probe_tls::caller::admit(probe_tls::caller::Callers::Services),
         ))
         .serve(grpc_addr);
 

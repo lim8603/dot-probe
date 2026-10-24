@@ -29,6 +29,8 @@
 //! behind that feature. The match arm still compiles everywhere, so servers carry
 //! no `cfg`, yet no misconfiguration can fall back to plaintext.
 
+#[cfg(feature = "grpc")]
+pub mod caller;
 pub mod expiry;
 #[cfg(feature = "grpc")]
 pub mod grpc;
@@ -43,7 +45,7 @@ pub use listener::{PeerAddr, TlsListener, TlsPeer};
 pub use material::{
     ClientTlsMaterial, ENV_AGENT_CLIENT_CA, ENV_CA, ENV_CERT, ENV_CLIENT_CA, ENV_CLIENT_CERT,
     ENV_CLIENT_KEY, ENV_KEY, ServerTlsMaterial, ServerTransport, client_material, env_path,
-    rustls_client_config, rustls_server_config, server_transport, server_transport_from_paths,
-    server_transport_with_client_ca,
+    require_client_ca, rustls_client_config, rustls_server_config, server_transport,
+    server_transport_from_paths, server_transport_with_client_ca,
 };
 pub use role::{ROLE_SOLUTION, carries_role, robot_tenant_of};

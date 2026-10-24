@@ -735,9 +735,21 @@ Solution 은 세 표면을 연다: 브라우저가 붙는 **HTTP API**(8080, bea
 PROBE_TLS_AGENT_CLIENT_CA=deploy/certs/ca.crt   # agent(27420)·fleet-signal(27421) 만 클라 인증서 요구
 ```
 
-설정하지 않으면 그 표면은 서버 TLS 로만 떠 기동 시 경고를 낸다("anything that
-trusts our CA could write host state into the ledger"). `run-local-stack.ps1` 은
-mTLS 기동(비-`-Plaintext`)에서 이 값을 자동으로 넣는다.
+TLS 로 띄우면서 이 값을 빼면, 주소가 루프백이 아닌 한 Solution 은 **기동을 거부한다**
+(관제 gRPC · 에이전트와 같은 규칙 — 네트워크가 닿는 서비스 표면은 호출자를 안다).
+루프백 주소에서만 서버 TLS 로 뜨고 경고를 낸다. `run-local-stack.ps1` 은 mTLS
+기동(비-`-Plaintext`)에서 이 값을 자동으로 넣는다.
+
+### 누가 어느 표면을 부르나 — 인증서로 가른다
+
+같은 CA 의 인증서라도 표면마다 받는 호출자가 다르다. mTLS 연결에서 제시된 인증서로
+판정하고, 아니면 `PERMISSION_DENIED` 로 거절한다(평문 개발 빌드는 판정할 인증서가 없다).
+
+| 표면 | 받는 호출자 |
+|------|-------------|
+| 에이전트 제어(`AgentControlService` — 등록 · 설치 · 실행 · 시간 설정 …) | **Solution 인증서만**(`solution-client.crt`). 승인 대기 중인 호스트도 마찬가지다. 상태를 읽기만 하는 호출은 열려 있다 |
+| 관제 `FleetService`(21061 — 시작 · 동기화 · 정지) | **Solution 인증서만** |
+| 관제 `OrderService`(21061) · 짝 박동(21063) · Solution agent-reporting(27420) · fleet-signal · 증인(27421) | 서비스 인증서(`client.crt` · `solution-client.crt`). **로봇 인증서는 거절** — 로봇은 브로커와 번들 파일로만 말한다 |
 
 ### 웹 클라이언트도 함께 옮겨야 한다 (#130)
 

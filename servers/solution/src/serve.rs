@@ -200,6 +200,8 @@ fn mount_console(app: axum::Router) -> axum::Router {
 fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     use probe_proto::agent::agent_reporting_service_server::AgentReportingServiceServer;
     use probe_proto::agent::release_delivery_service_server::ReleaseDeliveryServiceServer;
+    use probe_tls::caller::{Callers, admit};
+    use tonic::service::interceptor::InterceptedService;
 
     let addr = std::env::var("SOLUTION_AGENT_GRPC_ADDR")
         .unwrap_or_else(|_| crate::agent_reporting::DEFAULT_REPORTING_ADDR.to_owned());
@@ -211,6 +213,13 @@ fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     // PROBE_TLS_AGENT_CLIENT_CA is set, without pulling the browser-facing HTTP
     // API (same server cert/key, bearer auth) into mTLS.
     let transport = probe_tls::server_transport_with_client_ca(probe_tls::ENV_AGENT_CLIENT_CA)?;
+    probe_tls::require_client_ca(
+        "SOLUTION_AGENT_GRPC_ADDR",
+        socket,
+        &transport,
+        probe_tls::ENV_AGENT_CLIENT_CA,
+    )
+    .map_err(anyhow::Error::msg)?;
     let mut builder = tonic::transport::Server::builder();
     if let probe_tls::ServerTransport::Tls(material) = &transport {
         let identity = tonic::transport::Identity::from_pem(&material.cert_pem, &material.key_pem);
@@ -236,8 +245,14 @@ fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     let delivery = crate::release_delivery::ReleaseDelivery::new(pool);
     tokio::spawn(async move {
         if let Err(e) = builder
-            .add_service(AgentReportingServiceServer::new(reporting))
-            .add_service(ReleaseDeliveryServiceServer::new(delivery))
+            .add_service(InterceptedService::new(
+                AgentReportingServiceServer::new(reporting),
+                admit(Callers::Services),
+            ))
+            .add_service(InterceptedService::new(
+                ReleaseDeliveryServiceServer::new(delivery),
+                admit(Callers::Services),
+            ))
             .serve(socket)
             .await
         {
@@ -261,6 +276,8 @@ fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
 fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     use probe_proto::fleetsignal::fleet_signal_service_server::FleetSignalServiceServer;
     use probe_proto::fleetsignal::fleet_witness_service_server::FleetWitnessServiceServer;
+    use probe_tls::caller::{Callers, admit};
+    use tonic::service::interceptor::InterceptedService;
 
     let addr = std::env::var("SOLUTION_FLEET_GRPC_ADDR")
         .unwrap_or_else(|_| crate::fleet_signal::DEFAULT_FLEET_SIGNAL_ADDR.to_owned());
@@ -271,6 +288,13 @@ fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     // Dedicated client CA — same as the agent surface: require client certs
     // via PROBE_TLS_AGENT_CLIENT_CA without forcing mTLS on the HTTP API.
     let transport = probe_tls::server_transport_with_client_ca(probe_tls::ENV_AGENT_CLIENT_CA)?;
+    probe_tls::require_client_ca(
+        "SOLUTION_FLEET_GRPC_ADDR",
+        socket,
+        &transport,
+        probe_tls::ENV_AGENT_CLIENT_CA,
+    )
+    .map_err(anyhow::Error::msg)?;
     // The witness decides which fleet of a pair is active: over TLS it is served
     // only to client certificates, or a caller without one could hold a pair's
     // lease and keep both fleets standing by.
@@ -304,12 +328,18 @@ fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     );
 
     let witness = witnessed.then(|| {
-        FleetWitnessServiceServer::new(crate::fleet_witness::FleetWitness::new(pool.clone()))
+        InterceptedService::new(
+            FleetWitnessServiceServer::new(crate::fleet_witness::FleetWitness::new(pool.clone())),
+            admit(Callers::Services),
+        )
     });
     let signal = crate::fleet_signal::FleetSignal::new(pool);
     tokio::spawn(async move {
         if let Err(e) = builder
-            .add_service(FleetSignalServiceServer::new(signal))
+            .add_service(InterceptedService::new(
+                FleetSignalServiceServer::new(signal),
+                admit(Callers::Services),
+            ))
             .add_optional_service(witness)
             .serve(socket)
             .await

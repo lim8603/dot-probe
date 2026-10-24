@@ -339,6 +339,17 @@ fn validate(body: &UpsertSwInstance) -> ApiResult<()> {
     if body.host_name.trim().is_empty() {
         return Err(ApiError::Validation("host_name must not be empty".into()));
     }
+    // The address reaches other hosts' time settings and connection strings; a space or a
+    // line break there would smuggle in words of the caller's choosing.
+    if body
+        .host_address
+        .as_deref()
+        .is_some_and(|a| a.chars().any(|c| c.is_whitespace() || c.is_control()))
+    {
+        return Err(ApiError::Validation(
+            "host_address must be a host and port with no spaces or line breaks".into(),
+        ));
+    }
     // An install binds to at most one machine. The CHECK constraint is the last line, but
     // rejecting here tells the caller what is wrong instead of a constraint name.
     if body.robot_instance_id.is_some() && body.equipment_id.is_some() {

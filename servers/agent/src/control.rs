@@ -144,9 +144,17 @@ impl AgentControl {
         self
     }
 
-    /// Refuses a command that does not carry the owner's token. A host enrolled with nobody
-    /// takes commands from anyone.
+    /// Refuses a command from anything but a Solution server, or one that does not carry the
+    /// owner's token. A host enrolled with nobody takes commands from any Solution server.
+    ///
+    /// The certificate is judged first: every site service and robot holds one from the
+    /// same CA, and a host waiting for approval has no token to tell them apart.
     fn refusal_for<T>(&self, request: &Request<T>) -> Option<Status> {
+        if let Some(refusal) =
+            probe_tls::caller::refusal(request, probe_tls::caller::Callers::Solution)
+        {
+            return Some(refusal);
+        }
         let owner = self.enrollment.check(owner_token(request)).err()?;
         Some(Status::permission_denied(format!(
             "this host is enrolled with another server ('{}')",
@@ -376,30 +384,6 @@ fn owner_token<T>(request: &Request<T>) -> Option<&str> {
         .metadata()
         .get(OWNER_TOKEN_HEADER)
         .and_then(|v| v.to_str().ok())
-}
-
-/// Refuses an enrollment whose caller's certificate does not name the Solution role.
-///
-/// Every site service holds a certificate from the same CA — robots and fleets too — and a
-/// take-over needs no token, so without this any of them could move the host. Over plaintext
-/// (a development build) there is no certificate to judge.
-fn enroller_refusal<T>(request: &Request<T>) -> Option<Status> {
-    use tonic::transport::server::{TcpConnectInfo, TlsConnectInfo};
-    let tls = request
-        .extensions()
-        .get::<TlsConnectInfo<TcpConnectInfo>>()?;
-    let solution = tls.peer_certs().is_some_and(|certs| {
-        certs
-            .first()
-            .is_some_and(|c| probe_tls::carries_role(c, probe_tls::ROLE_SOLUTION))
-    });
-    (!solution).then(|| {
-        Status::permission_denied(format!(
-            "only a Solution server enrolls this host: the caller's certificate does not name \
-             {}",
-            probe_tls::ROLE_SOLUTION
-        ))
-    })
 }
 
 /// What the time service must show after a change for the change to count.
@@ -754,7 +738,11 @@ impl AgentControlService for AgentControl {
         &self,
         request: Request<pb::EnrollRequest>,
     ) -> Result<Response<pb::EnrollReply>, Status> {
-        if let Some(refusal) = enroller_refusal(&request) {
+        // A take-over needs no token, so the certificate alone keeps a robot or a fleet from
+        // moving the host to a server of its choosing.
+        if let Some(refusal) =
+            probe_tls::caller::refusal(&request, probe_tls::caller::Callers::Solution)
+        {
             return Err(refusal);
         }
         let same_host = same_host(request.remote_addr(), request.local_addr());
@@ -799,6 +787,11 @@ impl AgentControlService for AgentControl {
         &self,
         request: Request<pb::LeaveRequest>,
     ) -> Result<Response<pb::ControlAck>, Status> {
+        if let Some(refusal) =
+            probe_tls::caller::refusal(&request, probe_tls::caller::Callers::Solution)
+        {
+            return Err(refusal);
+        }
         let left = self
             .enrollment
             .leave(owner_token(&request))
@@ -829,6 +822,7 @@ impl AgentControlService for AgentControl {
         } else {
             timesvc::Role::Follow { server: req.server }
         };
+        role.check_hosts().map_err(Status::invalid_argument)?;
         let want = Settled::after(&role);
         let time = std::sync::Arc::clone(&self.time);
         Ok(Response::new(

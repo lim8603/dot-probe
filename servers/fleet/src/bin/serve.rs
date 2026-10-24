@@ -99,26 +99,13 @@ fn bind_addr(
     let raw = value.unwrap_or(default);
     raw.parse().map_err(|e| format!("{name} `{raw}`: {e}"))
 }
-/// A gRPC surface the network can reach must know who calls it. Its callers are
-/// services, and the only identity they present is a certificate (ADR-041), so TLS
-/// without a client CA would take anyone who trusts our CA. Loopback keeps the
-/// warning `serve` logs.
+/// A gRPC surface the network can reach must know who calls it (ADR-041). Loopback
+/// keeps the warning `serve` logs.
 fn require_client_auth(
     addr: std::net::SocketAddr,
     transport: &probe_tls::ServerTransport,
 ) -> Result<(), String> {
-    match transport {
-        probe_tls::ServerTransport::Tls(material)
-            if material.client_ca_pem.is_none() && !addr.ip().is_loopback() =>
-        {
-            Err(format!(
-                "FLEET_GRPC_ADDR `{addr}` is reachable from the network, so gRPC must require \
-                 client certificates — set {}",
-                probe_tls::ENV_CLIENT_CA
-            ))
-        }
-        _ => Ok(()),
-    }
+    probe_tls::require_client_ca("FLEET_GRPC_ADDR", addr, transport, probe_tls::ENV_CLIENT_CA)
 }
 
 /// Redis Stream key for the event/rewind buffer. Kept across restarts.
@@ -1987,11 +1974,12 @@ fn spawn_pair_surface(
     let service = PairService(votes.clone());
     tokio::spawn(async move {
         let served = builder
-            .add_service(
+            .add_service(tonic::service::interceptor::InterceptedService::new(
                 probe_proto::fleetsignal::fleet_pair_service_server::FleetPairServiceServer::new(
                     service,
                 ),
-            )
+                probe_tls::caller::admit(probe_tls::caller::Callers::Services),
+            ))
             .serve_with_incoming(incoming)
             .await;
         if let Err(e) = served {

@@ -26,6 +26,39 @@ pub enum Role {
     },
 }
 
+impl Role {
+    /// Refuses a host that is not a bare name or address.
+    ///
+    /// Hosts are written into chrony's configuration one per line and handed to `w32tm` as
+    /// one space-separated list, so a newline or a space would add directives or peers of the
+    /// caller's choosing to a file the time service runs as root.
+    ///
+    /// # Errors
+    ///
+    /// The first host that is empty, too long for a DNS name, or holds anything but ASCII
+    /// letters, digits, `.`, `-`, `_` and `:` (an IPv6 literal).
+    pub fn check_hosts(&self) -> Result<(), String> {
+        let hosts: &[String] = match self {
+            Self::Serve { upstream } => upstream,
+            Self::Follow { server } => std::slice::from_ref(server),
+        };
+        for host in hosts {
+            let bare = !host.is_empty()
+                && host.len() <= 253
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':'));
+            if !bare {
+                return Err(format!(
+                    "`{}` is not a host name or address",
+                    host.escape_debug()
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The OS time service's view.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
@@ -598,6 +631,33 @@ pub fn status() -> Result<Status, TimeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_that_would_add_a_line_or_a_peer_is_refused() {
+        for bad in [
+            "10.0.0.1\ncmdallow all",
+            "10.0.0.1 iburst",
+            "a\rb",
+            "",
+            "ntp;x",
+        ] {
+            let follow = Role::Follow {
+                server: bad.to_owned(),
+            };
+            assert!(follow.check_hosts().is_err(), "{bad:?}");
+            let serve = Role::Serve {
+                upstream: vec!["ntp.site.local".to_owned(), bad.to_owned()],
+            };
+            assert!(serve.check_hosts().is_err(), "{bad:?}");
+        }
+        for good in ["10.0.0.1", "fd00::1", "ntp-1.site.local", "time_server"] {
+            let follow = Role::Follow {
+                server: good.to_owned(),
+            };
+            assert_eq!(follow.check_hosts(), Ok(()), "{good}");
+        }
+        assert_eq!(Role::Serve { upstream: vec![] }.check_hosts(), Ok(()));
+    }
 
     #[test]
     fn a_follower_follows_only_the_server() {
