@@ -121,8 +121,8 @@ starts, its certificate — and each robot keeps its lifetime counters under
 `-Conduit` runs the broker over **mTLS** by default (ADR-053): the embedded broker
 requires a client certificate and keeps each robot to the topics of the robot its
 certificate names (`/tenants/<robot id>/…`). Each robot presents its own
-certificate, `deploy/certs/robot-<id without hyphens>.crt` — the shared
-`client.crt` names no robot and is refused. Issue them once under the existing CA:
+certificate, `deploy/certs/robot-<id without hyphens>.crt` — a service
+certificate names no robot and is refused. Issue them once under the existing CA:
 
 ```powershell
 cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot 11111111-1111-1111-1111-111111111111
@@ -664,7 +664,7 @@ cargo run -p probe-tls --bin probe-cert-issue -- \
 | `PROBE_TLS_CERT` / `PROBE_TLS_KEY` | 수신하는 모든 프로세스 | 이 서버의 신원 |
 | `PROBE_TLS_CLIENT_CA` | **Fleet** | 있으면 gRPC 가 **클라이언트 인증서를 요구**한다(mTLS, B30) |
 | `PROBE_TLS_CA` | Solution · order-sim | 상대 서버를 검증할 CA |
-| `PROBE_TLS_CLIENT_CERT` / `PROBE_TLS_CLIENT_KEY` | Solution · order-sim · 로봇 | 우리가 제시할 서비스 신원 — **Solution 은 `solution-client.crt`** · **로봇은 저마다 `robot-<id>.crt`**(아래) |
+| `PROBE_TLS_CLIENT_CERT` / `PROBE_TLS_CLIENT_KEY` | Solution · Fleet · 에이전트 · order-sim · 로봇 | 우리가 제시할 신원 — 호출자 종류마다 따로(아래 표) · **로봇은 저마다 `robot-<id>.crt`** |
 
 Fleet 의 **WebSocket** 은 클라이언트 인증서를 요구하지 않는다 — 브라우저가 닿는
 표면이고, 운영자 신원은 서브프로토콜의 액세스 토큰(ADR-029)이 진다. TLS 는 바로
@@ -693,18 +693,22 @@ FLEET_GRPC_URL=https://127.0.0.1:21061 \
 cargo run -p probe-solution-server --bin solution-serve
 ```
 
-order-sim 은 같은 자리에 `client.crt` / `client.key` 를 준다.
+order-sim 은 같은 자리에 `order-client.crt` / `order-client.key` 를, 관제는
+`fleet-client.crt` / `.key` 를, 에이전트는 `agent-client.crt` / `.key` 를 준다.
 
-**Solution 의 클라이언트 인증서는 따로다.** 사이트의 서비스는 모두 같은 CA 의 인증서를
-쥐므로(관제 · 로봇 포함) CA 서명만으로는 「우리 쪽 누군가」까지만 안다. 에이전트는
-등록(`Enroll` · 가져오기 포함)을 **Solution 역할을 적은 인증서**(`solution-client.crt` —
-URI SAN `urn:probe:role:solution`)에서만 받는다(ADR-047 Am.2). 옛 발급분에는 이 파일이
-없으니 `probe-cert-issue --reissue` 로 잎사귀를 다시 발급한다.
+**클라이언트 인증서는 호출자 종류마다 따로다.** 사이트의 인증서는 모두 같은 CA 에서
+나오므로(로봇 포함) CA 서명만으로는 「우리 쪽 누군가」까지만 안다. 그래서 발급기는
+종류마다 역할을 적은 인증서(URI SAN `urn:probe:role:<종류>`)를 따로 내고, 각 표면은 제
+종류만 받는다(ADR-041 Am.2 · 아래 표). 한 종류의 키가 새도 그 종류의 일만 할 수 있다 —
+로봇 PC 의 에이전트 키로는 주문을 내거나 관제 짝 박동을 흉내 낼 수 없다. 역할이 없던 옛
+발급분(공용 `client.crt`)은 모든 서비스 표면이 거절하니 `probe-cert-issue --reissue` 로
+다시 발급한다. 자기 인증서가 제 역할을 적지 않았으면 각 프로세스가 기동 때 ERROR 로그로
+알린다.
 
 **로봇의 인증서도 로봇마다 따로다.** 관제의 conduit 브로커는 접속한 인증서의
 Organization 을 읽어 그 로봇의 토픽(`/tenants/<로봇 id>/…`)만 열어 준다(ADR-053).
 남의 토픽을 구독하거나 남의 상태를 발행하면 브로커가 그 연결을 끊고, 로봇 이름이
-없는 공용 `client.crt` 는 접속부터 거절된다. 로봇을 들일 때마다 그 로봇의 인증서를
+없는 서비스 인증서는 접속부터 거절된다. 로봇을 들일 때마다 그 로봇의 인증서를
 발급한다 — 이미 CA 가 있는 폴더에 `--robot` 만 주면 다른 인증서는 건드리지 않는다.
 보관해 둔 `ca.key` 를 그 폴더에 잠시 되돌려 놓고 발급한 뒤 다시 옮긴다. 키가 없으면
 발급기는 아무것도 쓰지 않고 멈춘다(`ca.crt` 만 있는 폴더에 새 CA 를 만들면 그 CA 를
@@ -747,9 +751,14 @@ TLS 로 띄우면서 이 값을 빼면, 주소가 루프백이 아닌 한 Soluti
 
 | 표면 | 받는 호출자 |
 |------|-------------|
-| 에이전트 제어(`AgentControlService` — 등록 · 설치 · 실행 · 시간 설정 …) | **Solution 인증서만**(`solution-client.crt`). 승인 대기 중인 호스트도 마찬가지다. 상태를 읽기만 하는 호출은 열려 있다 |
-| 관제 `FleetService`(21061 — 시작 · 동기화 · 정지) | **Solution 인증서만** |
-| 관제 `OrderService`(21061) · 짝 박동(21063) · Solution agent-reporting(27420) · fleet-signal · 증인(27421) | 서비스 인증서(`client.crt` · `solution-client.crt`). **로봇 인증서는 거절** — 로봇은 브로커와 번들 파일로만 말한다 |
+| 에이전트 제어(`AgentControlService` — 등록 · 설치 · 실행 · 시간 설정 …) | **Solution**(`solution-client.crt`). 승인 대기 중인 호스트도 마찬가지다. 상태를 읽기만 하는 호출은 열려 있다 |
+| 관제 `FleetService`(21061 — 시작 · 동기화 · 정지) | **Solution**(`solution-client.crt`) |
+| 관제 `OrderService`(21061 — 주문 · 취소) | **주문 출처**(`order-client.crt` — order-sim · 상위 시스템) |
+| 관제 짝 박동(21063) · Solution fleet-signal · 증인(27421) | **관제**(`fleet-client.crt`) |
+| Solution agent-reporting · release-delivery(27420) | **에이전트**(`agent-client.crt`) |
+| 관제 번들 파일 | **로봇**(`robot-<id>.crt`)만 |
+
+로봇 인증서 · 역할 없는 인증서 · 다른 종류의 인증서는 위 어느 서비스 표면에서도 거절된다.
 
 ### 웹 클라이언트도 함께 옮겨야 한다 (#130)
 

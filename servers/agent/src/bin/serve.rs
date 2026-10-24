@@ -53,6 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+    probe_tls::check_client_role(probe_tls::ROLE_AGENT);
 
     let data_dir: PathBuf = std::env::var("PROBE_AGENT_DATA_DIR")
         .unwrap_or_else(|_| "./storages/agent".to_owned())

@@ -637,7 +637,7 @@ Ok "solution $solName ($($sol.id)) is live and started"
 
 # --- what to run next -------------------------------------------------------------------------
 $tls = if ($Plaintext) { "-plaintext" } else {
-    "-cacert deploy/certs/ca.crt -cert deploy/certs/client.crt -key deploy/certs/client.key"
+    "-cacert deploy/certs/ca.crt -cert deploy/certs/order-client.crt -key deploy/certs/order-client.key"
 }
 Write-Host ""
 Write-Host "Restart the stack once the solution first goes live (-Stop, then -Conduit again): a"

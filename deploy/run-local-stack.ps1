@@ -249,9 +249,11 @@ Ok "OTA public key: $otaPub"
 # --- TLS material -----------------------------------------------------------
 $certs = Join-Path $repo "deploy\certs"
 if (-not $Plaintext) {
-    foreach ($f in @("ca.crt","server.crt","server.key","client.crt","client.key","solution-client.crt","solution-client.key")) {
+    # One client pair per kind of caller: each surface takes only its own kind.
+    $pairs = @("solution-client","fleet-client","order-client")
+    foreach ($f in @("ca.crt","server.crt","server.key") + ($pairs | ForEach-Object { "$_.crt"; "$_.key" })) {
         if (-not (Test-Path (Join-Path $certs $f))) {
-            Die "missing deploy/certs/$f — issue certs: cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --host localhost --host 127.0.0.1"
+            Die "missing deploy/certs/$f — issue certs: cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --host localhost --host 127.0.0.1 (certs from before roles: add --reissue)"
         }
     }
     if ($Conduit) {
@@ -282,14 +284,18 @@ function Launch($label, $exe, $envMap, $log, $argList = @()) {
 # TLS env blocks (empty when -Plaintext; the insecure-plaintext build ignores them)
 $tlsServer = @{}
 $tlsFleet  = @{}
-$tlsClient = @{}
+$tlsFleetClient = @{}
+$tlsOrderClient = @{}
 $tlsSolutionClient = @{}
 if (-not $Plaintext) {
     $tlsServer = @{ PROBE_TLS_CERT = "$certs\server.crt"; PROBE_TLS_KEY = "$certs\server.key" }
     $tlsFleet  = @{ PROBE_TLS_CERT = "$certs\server.crt"; PROBE_TLS_KEY = "$certs\server.key"; PROBE_TLS_CLIENT_CA = "$certs\ca.crt" }
-    $tlsClient = @{ PROBE_TLS_CA = "$certs\ca.crt"; PROBE_TLS_CLIENT_CERT = "$certs\client.crt"; PROBE_TLS_CLIENT_KEY = "$certs\client.key" }
-    # The Solution's own client identity: agents take an enrollment only from a
-    # certificate that names the Solution role (ADR-047 Am.2).
+    # Each caller presents the certificate of its kind, and each surface takes only
+    # its own kind (ADR-041 Am.2): the fleet's for its pair and Solution's signal
+    # surface, order-sim's for the fleet's OrderService, Solution's for agents and
+    # the fleet's FleetService.
+    $tlsFleetClient = @{ PROBE_TLS_CA = "$certs\ca.crt"; PROBE_TLS_CLIENT_CERT = "$certs\fleet-client.crt"; PROBE_TLS_CLIENT_KEY = "$certs\fleet-client.key" }
+    $tlsOrderClient = @{ PROBE_TLS_CA = "$certs\ca.crt"; PROBE_TLS_CLIENT_CERT = "$certs\order-client.crt"; PROBE_TLS_CLIENT_KEY = "$certs\order-client.key" }
     $tlsSolutionClient = @{ PROBE_TLS_CA = "$certs\ca.crt"; PROBE_TLS_CLIENT_CERT = "$certs\solution-client.crt"; PROBE_TLS_CLIENT_KEY = "$certs\solution-client.key" }
 }
 $scheme = if ($Plaintext) { "http" } else { "https" }
@@ -320,7 +326,7 @@ function Get-FleetEnv {
         FLEET_SOLUTION_SIGNAL_ADDR = "127.0.0.1:27421"
     } + $tlsFleet
     # The signal surface requires a client cert (PROBE_TLS_AGENT_CLIENT_CA below).
-    if (-not $Plaintext) { $e += $tlsClient }
+    if (-not $Plaintext) { $e += $tlsFleetClient }
     if ($Conduit) {
         # Embed the MQTT broker (ADR-053) and expect the out-of-process robot below;
         # 0 stub robots so the real conduit robot is the whole fleet rather than
@@ -438,7 +444,7 @@ if ($Conduit) {
     # the embedded broker (ADR-053). A robot re-dials the broker persistently, so a
     # `-Stop` + restart of the fleet alone lets it rejoin and be tasked again. The
     # roster says where each starts and, under mTLS, which certificate it presents:
-    # the shared client.crt names no robot and is refused. Each robot keeps its
+    # a service certificate names no robot and is refused. Each robot keeps its
     # lifetime counters in its own folder under robot-sim-data.
     # Generated TOML is UTF-8 without a byte order mark, and every path a basic
     # string with its backslashes, quotes and control characters escaped: a
@@ -500,7 +506,7 @@ if ($Conduit) {
         FLEET_GRPC_URL = "$scheme`://127.0.0.1:21061"
         ORDER_SIM_RATE = "$Rate"
         ORDER_SIM_SEED = $Seed
-    } + $tlsServer + $tlsClient
+    } + $tlsServer + $tlsOrderClient
     # -SolutionDriven is the shipping shape (ADR-070): no schedule file, so order-sim
     # boots idle and the *only* way it publishes is a solution start pushing its
     # scenario over SyncSimulation. Without the switch we keep the demo loop, where

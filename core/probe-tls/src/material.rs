@@ -260,6 +260,33 @@ pub fn client_material() -> anyhow::Result<Option<ClientTlsMaterial>> {
     }))
 }
 
+/// Logs an error when the client certificate this process presents does not name `role`.
+///
+/// Each service surface takes only its own kind of caller, so a process given another
+/// kind's certificate, or one issued before roles, is refused by every surface it calls.
+/// Saying so at start points at the cause; the start goes on, as with an expired
+/// certificate (ADR-041 Amendment ⑧), because the refusal is the callee's to make.
+pub fn check_client_role(role: &str) {
+    let Ok(Some(ClientTlsMaterial {
+        identity: Some((cert, _)),
+        ..
+    })) = client_material()
+    else {
+        return;
+    };
+    let named = rustls_pemfile::certs(&mut &cert[..])
+        .next()
+        .and_then(Result::ok)
+        .is_some_and(|leaf| crate::carries_role(&leaf, role));
+    if !named {
+        tracing::error!(
+            "{ENV_CLIENT_CERT} does not name {role}: every surface this process calls will \
+             refuse it — give it the client pair of its kind, or reissue with \
+             probe-cert-issue --reissue"
+        );
+    }
+}
+
 // ── rustls ──────────────────────────────────────────────────────────────
 
 /// Picks the crypto backend explicitly; the process default depends on what other

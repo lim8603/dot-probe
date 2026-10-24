@@ -1621,7 +1621,8 @@ fn event_stream(retention: Duration) -> Option<Arc<dyn EventStream>> {
 /// `fmt::init()` alone falls back to ERROR when `RUST_LOG` is unset, which hides
 /// the "listening WITHOUT TLS" warning and the certificate expiry warnings on a
 /// default start. A warning nobody sees is not a warning, so default to info like
-/// the Solution Server.
+/// the Solution Server. The first thing it says is whether the fleet's client
+/// certificate names the fleet role, which every surface it calls asks for.
 fn init_tracing() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -1629,6 +1630,7 @@ fn init_tracing() {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+    probe_tls::check_client_role(probe_tls::ROLE_FLEET);
 }
 
 /// Install the boot world — the same path a world delivered by `InitFleet`
@@ -1978,7 +1980,7 @@ fn spawn_pair_surface(
                 probe_proto::fleetsignal::fleet_pair_service_server::FleetPairServiceServer::new(
                     service,
                 ),
-                probe_tls::caller::admit(probe_tls::caller::Callers::Services),
+                probe_tls::caller::admit(probe_tls::caller::Callers::Fleet),
             ))
             .serve_with_incoming(incoming)
             .await;

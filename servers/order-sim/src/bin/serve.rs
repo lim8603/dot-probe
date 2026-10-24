@@ -882,6 +882,7 @@ fn init_tracing() {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     init_tracing();
+    probe_tls::check_client_role(probe_tls::ROLE_ORDERS);
 
     let (schedules, config_source, rate, verifier) = configure()?;
     let cancel_rate = cancel_rate()?;

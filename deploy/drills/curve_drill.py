@@ -44,7 +44,7 @@ OPEN = ("ORDER_RECEIVED", "ORDER_PROCESSING")
 def grpc(method: str, body: dict) -> dict:
     out = subprocess.run(
         ["grpcurl", "-max-time", "10",
-         "-cacert", str(CERTS / "ca.crt"), "-cert", str(CERTS / "client.crt"), "-key", str(CERTS / "client.key"),
+         "-cacert", str(CERTS / "ca.crt"), "-cert", str(CERTS / "order-client.crt"), "-key", str(CERTS / "order-client.key"),
          "-import-path", str(REPO / "proto"), "-proto", "order.proto", "-d", json.dumps(body), FLEET,
          f"probe.order.OrderService/{method}"],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,

@@ -38,11 +38,17 @@ impl std::fmt::Debug for Issued {
 pub enum LeafKind {
     /// Identity of a listener (`serverAuth`).
     Server,
-    /// Identity of a service caller (`clientAuth`), e.g. order-sim to Fleet over mTLS.
+    /// A service caller (`clientAuth`) that names no role. No service surface takes it;
+    /// it stays for what only needs the site's signature.
     Client,
-    /// A service caller that is a Solution server: `clientAuth` plus
-    /// [`crate::ROLE_SOLUTION`], which an agent requires before it takes an enrollment.
+    /// A Solution server: `clientAuth` plus [`crate::ROLE_SOLUTION`].
     SolutionClient,
+    /// A fleet server: `clientAuth` plus [`crate::ROLE_FLEET`].
+    FleetClient,
+    /// A host agent: `clientAuth` plus [`crate::ROLE_AGENT`].
+    AgentClient,
+    /// An order source: `clientAuth` plus [`crate::ROLE_ORDERS`].
+    OrderClient,
 }
 
 impl LeafKind {
@@ -51,13 +57,31 @@ impl LeafKind {
             Self::Server => "Probe Server",
             Self::Client => "Probe Service Client",
             Self::SolutionClient => "Probe Solution Client",
+            Self::FleetClient => "Probe Fleet Client",
+            Self::AgentClient => "Probe Agent Client",
+            Self::OrderClient => "Probe Order Client",
+        }
+    }
+
+    /// The role a service caller's certificate names.
+    const fn role(self) -> Option<&'static str> {
+        match self {
+            Self::Server | Self::Client => None,
+            Self::SolutionClient => Some(crate::ROLE_SOLUTION),
+            Self::FleetClient => Some(crate::ROLE_FLEET),
+            Self::AgentClient => Some(crate::ROLE_AGENT),
+            Self::OrderClient => Some(crate::ROLE_ORDERS),
         }
     }
 
     const fn usage(self) -> ExtendedKeyUsagePurpose {
         match self {
             Self::Server => ExtendedKeyUsagePurpose::ServerAuth,
-            Self::Client | Self::SolutionClient => ExtendedKeyUsagePurpose::ClientAuth,
+            Self::Client
+            | Self::SolutionClient
+            | Self::FleetClient
+            | Self::AgentClient
+            | Self::OrderClient => ExtendedKeyUsagePurpose::ClientAuth,
         }
     }
 }
@@ -108,8 +132,8 @@ pub fn new_ca(site: &str, days: u32) -> anyhow::Result<Issued> {
 /// Issues a leaf certificate from an existing CA.
 ///
 /// `hosts` become the SANs of a server certificate (names or IPs; rcgen sorts them).
-/// Client certificates carry no host: their identity is the CA signature, plus the role a
-/// Solution client names.
+/// Client certificates carry no host: their identity is the CA signature plus the role
+/// their kind names.
 ///
 /// # Errors
 /// The CA PEM is malformed, a host is not a valid SAN, or signing fails.
@@ -133,11 +157,9 @@ pub fn new_leaf(
     };
     let mut params = CertificateParams::new(sans)
         .context("a host entry is not usable as a subject alternative name")?;
-    if kind == LeafKind::SolutionClient {
+    if let Some(role) = kind.role() {
         params.subject_alt_names.push(SanType::URI(
-            crate::ROLE_SOLUTION
-                .try_into()
-                .context("the role is not an IA5 string")?,
+            role.try_into().context("the role is not an IA5 string")?,
         ));
     }
     params
@@ -304,26 +326,23 @@ mod tests {
         let roots = std::sync::Arc::new(roots);
         let now = rustls::pki_types::UnixTime::now();
         let end_entity = der(&leaf.cert_pem);
-        match kind {
-            LeafKind::Server => {
-                let verifier =
-                    rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider)
-                        .build()
-                        .expect("server verifier");
-                let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
-                verifier
-                    .verify_server_cert(&end_entity, &[], &name, &[], now)
-                    .map(|_| ())
-            }
-            LeafKind::Client | LeafKind::SolutionClient => {
-                let verifier =
-                    rustls::server::WebPkiClientVerifier::builder_with_provider(roots, provider)
-                        .build()
-                        .expect("client verifier");
-                verifier
-                    .verify_client_cert(&end_entity, &[], now)
-                    .map(|_| ())
-            }
+        if kind == LeafKind::Server {
+            let verifier =
+                rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider)
+                    .build()
+                    .expect("server verifier");
+            let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            verifier
+                .verify_server_cert(&end_entity, &[], &name, &[], now)
+                .map(|_| ())
+        } else {
+            let verifier =
+                rustls::server::WebPkiClientVerifier::builder_with_provider(roots, provider)
+                    .build()
+                    .expect("client verifier");
+            verifier
+                .verify_client_cert(&end_entity, &[], now)
+                .map(|_| ())
         }
     }
 
@@ -332,7 +351,14 @@ mod tests {
         let ca = new_ca("test", 365).unwrap();
         let other = new_ca("other", 365).unwrap();
         let hosts = ["localhost".to_owned()];
-        for kind in [LeafKind::Server, LeafKind::Client, LeafKind::SolutionClient] {
+        for kind in [
+            LeafKind::Server,
+            LeafKind::Client,
+            LeafKind::SolutionClient,
+            LeafKind::FleetClient,
+            LeafKind::AgentClient,
+            LeafKind::OrderClient,
+        ] {
             let leaf = new_leaf(&ca.cert_pem, &ca.key_pem, kind, &hosts, 30).unwrap();
             verify_chain(&ca, &leaf, kind).expect("leaf must chain to its CA");
             assert!(

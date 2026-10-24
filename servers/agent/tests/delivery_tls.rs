@@ -134,7 +134,8 @@ async fn staging_pulls_the_release_through_a_listener_that_requires_client_certi
         7,
     )
     .expect("server leaf");
-    let client = new_leaf(&ca.cert_pem, &ca.key_pem, LeafKind::Client, &[], 7).expect("client");
+    let client =
+        new_leaf(&ca.cert_pem, &ca.key_pem, LeafKind::AgentClient, &[], 7).expect("client");
 
     let tls = ServerTlsConfig::new()
         .identity(Identity::from_pem(&server.cert_pem, &server.key_pem))

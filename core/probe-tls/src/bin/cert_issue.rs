@@ -8,9 +8,9 @@
 //! probe-cert-issue --out deploy/certs --robot <UUID>                      # add a robot
 //! ```
 //!
-//! Output: `ca.crt`, `ca.key`, `server.crt`, `server.key`, `client.crt`, `client.key`,
-//! `solution-client.crt`, `solution-client.key`, and `robot-<id>.crt`, `robot-<id>.key`
-//! for each `--robot`.
+//! Output: `ca.crt`, `ca.key`, `server.crt`, `server.key`, one client pair per kind of
+//! service caller (`solution-client`, `fleet-client`, `agent-client`, `order-client`, each
+//! naming its role), and `robot-<id>.crt`, `robot-<id>.key` for each `--robot`.
 //!
 //! `ca.key` is not a deployment artifact. It lands next to the others, but the
 //! installation must move it away: whoever holds it can mint any identity for the site.
@@ -214,28 +214,18 @@ fn main() -> anyhow::Result<()> {
         args.hosts.join(", ")
     );
 
-    let client = new_leaf(
-        &ca_cert_pem,
-        &ca_key_pem,
-        LeafKind::Client,
-        &[],
-        args.leaf_days,
-    )?;
-    write_pair(&args.out, "client", &client)?;
-    println!("issued client      client.crt  ({} days)", args.leaf_days);
-
-    let solution_client = new_leaf(
-        &ca_cert_pem,
-        &ca_key_pem,
-        LeafKind::SolutionClient,
-        &[],
-        args.leaf_days,
-    )?;
-    write_pair(&args.out, "solution-client", &solution_client)?;
-    println!(
-        "issued solution    solution-client.crt  ({} days)",
-        args.leaf_days
-    );
+    // One certificate per kind of caller, each naming its role: a surface takes only its
+    // own kind, so a key that leaks speaks only for that kind.
+    for (kind, stem) in [
+        (LeafKind::SolutionClient, "solution-client"),
+        (LeafKind::FleetClient, "fleet-client"),
+        (LeafKind::AgentClient, "agent-client"),
+        (LeafKind::OrderClient, "order-client"),
+    ] {
+        let leaf = new_leaf(&ca_cert_pem, &ca_key_pem, kind, &[], args.leaf_days)?;
+        write_pair(&args.out, stem, &leaf)?;
+        println!("issued {stem:<17} {stem}.crt  ({} days)", args.leaf_days);
+    }
 
     let dir = args.out.display();
     println!(
@@ -244,15 +234,13 @@ fn main() -> anyhow::Result<()> {
          \x20 PROBE_TLS_KEY={dir}/server.key\n\
          \nFleet gRPC additionally, to require client certificates (mTLS):\n\
          \x20 PROBE_TLS_CLIENT_CA={dir}/ca.crt\n\
-         \nSolution, to reach Fleet and its agents over mTLS (agents take an\n\
-         enrollment only from this certificate):\n\
-         \x20 PROBE_TLS_CA={dir}/ca.crt\n\
-         \x20 PROBE_TLS_CLIENT_CERT={dir}/solution-client.crt\n\
-         \x20 PROBE_TLS_CLIENT_KEY={dir}/solution-client.key\n\
-         \nOther callers (order-sim):\n\
-         \x20 PROBE_TLS_CLIENT_CERT={dir}/client.crt\n\
-         \x20 PROBE_TLS_CLIENT_KEY={dir}/client.key\n\
-         \nRobots do not use client.crt: issue each its own with --robot <UUID>.\n\
+         \nEvery caller: PROBE_TLS_CA={dir}/ca.crt, and the client pair of its kind as\n\
+         PROBE_TLS_CLIENT_CERT / PROBE_TLS_CLIENT_KEY. Each surface takes only its kind:\n\
+         \x20 Solution             solution-client  (agents' control, Fleet's FleetService)\n\
+         \x20 Fleet                fleet-client     (the pair's beat, Solution's fleet-signal)\n\
+         \x20 agent                agent-client     (Solution's health reports and releases)\n\
+         \x20 order-sim, upstream  order-client     (Fleet's OrderService)\n\
+         \nRobots use none of them: issue each its own with --robot <UUID>.\n\
          \nBrowsers reach the web client over https, so ca.crt must be installed\n\
          as a trusted root on each operator machine. Move ca.key somewhere else —\n\
          whoever holds it can mint any identity for this site.\n"

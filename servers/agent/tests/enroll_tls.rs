@@ -144,15 +144,16 @@ async fn a_host_waiting_for_approval_takes_commands_only_from_a_solution_server(
         7,
     )
     .expect("robot leaf");
-    let service = new_leaf(
-        &site.ca.cert_pem,
-        &site.ca.key_pem,
-        LeafKind::Client,
-        &[],
-        7,
-    )
-    .expect("service leaf");
-    for (who, leaf) in [("a robot", &robot), ("a service", &service)] {
+    let issue =
+        |kind| new_leaf(&site.ca.cert_pem, &site.ca.key_pem, kind, &[], 7).expect("service leaf");
+    let others = [
+        ("a robot", robot),
+        ("a certificate without a role", issue(LeafKind::Client)),
+        ("a fleet", issue(LeafKind::FleetClient)),
+        ("an agent", issue(LeafKind::AgentClient)),
+        ("an order source", issue(LeafKind::OrderClient)),
+    ];
+    for (who, leaf) in &others {
         let refused = client_with(&site, leaf)
             .await
             .resync_time(pb::ResyncTimeRequest { envelope: None })

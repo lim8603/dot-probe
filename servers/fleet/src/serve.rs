@@ -5681,7 +5681,7 @@ pub async fn serve(
         builder = builder.tls_config(grpc_tls)?;
     }
 
-    // Only Solution drives the fleet; orders come from any service but a robot.
+    // Only Solution drives the fleet; only an order source submits orders.
     let grpc = builder
         .add_service(InterceptedService::new(
             FleetGrpc::server(handle.commands.clone(), handle.conduit.clone()),
@@ -5693,7 +5693,7 @@ pub async fn serve(
                     .with_epoch(orders.epoch)
                     .with_status(handle.status.clone()),
             ),
-            probe_tls::caller::admit(probe_tls::caller::Callers::Services),
+            probe_tls::caller::admit(probe_tls::caller::Callers::Orders),
         ))
         .serve(grpc_addr);
 

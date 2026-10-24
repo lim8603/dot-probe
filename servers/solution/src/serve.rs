@@ -36,6 +36,7 @@ pub async fn run() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+    probe_tls::check_client_role(probe_tls::ROLE_SOLUTION);
 
     // A build carrying the test-only forced-delete routes must announce itself.
     // Normally this is `solution-serve-test` and the line is expected; seeing it
@@ -247,11 +248,11 @@ fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
         if let Err(e) = builder
             .add_service(InterceptedService::new(
                 AgentReportingServiceServer::new(reporting),
-                admit(Callers::Services),
+                admit(Callers::Agent),
             ))
             .add_service(InterceptedService::new(
                 ReleaseDeliveryServiceServer::new(delivery),
-                admit(Callers::Services),
+                admit(Callers::Agent),
             ))
             .serve(socket)
             .await
@@ -330,7 +331,7 @@ fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     let witness = witnessed.then(|| {
         InterceptedService::new(
             FleetWitnessServiceServer::new(crate::fleet_witness::FleetWitness::new(pool.clone())),
-            admit(Callers::Services),
+            admit(Callers::Fleet),
         )
     });
     let signal = crate::fleet_signal::FleetSignal::new(pool);
@@ -338,7 +339,7 @@ fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
         if let Err(e) = builder
             .add_service(InterceptedService::new(
                 FleetSignalServiceServer::new(signal),
-                admit(Callers::Services),
+                admit(Callers::Fleet),
             ))
             .add_optional_service(witness)
             .serve(socket)

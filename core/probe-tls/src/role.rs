@@ -7,8 +7,16 @@
 use x509_parser::extensions::GeneralName;
 use x509_parser::prelude::{FromDer as _, X509Certificate};
 
-/// A Solution server: the one caller an agent takes an enrollment from.
+/// A Solution server: the one caller that commands agents and drives fleets.
 pub const ROLE_SOLUTION: &str = "urn:probe:role:solution";
+/// A fleet server: what calls the other fleet of its pair and Solution's fleet-signal
+/// and witness surfaces.
+pub const ROLE_FLEET: &str = "urn:probe:role:fleet";
+/// A host agent: what reports its host's health to Solution and takes releases from it.
+pub const ROLE_AGENT: &str = "urn:probe:role:agent";
+/// An order source, such as the site's upstream system: what submits and cancels orders
+/// at a fleet.
+pub const ROLE_ORDERS: &str = "urn:probe:role:orders";
 
 /// Whether the DER certificate names `role` among its URI subject alternative names.
 /// Anything unparsable carries no role.
@@ -107,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_solution_client_carries_the_solution_role() {
+    fn each_service_client_carries_its_own_role_and_no_other() {
         let ca = new_ca("test", 30).unwrap();
         let issue = |kind| {
             new_leaf(
@@ -118,14 +126,27 @@ mod tests {
                 7,
             )
         };
-        let solution = issue(LeafKind::SolutionClient).unwrap();
-        assert!(carries_role(&der(&solution.cert_pem), ROLE_SOLUTION));
+        let roles = [
+            (LeafKind::SolutionClient, ROLE_SOLUTION),
+            (LeafKind::FleetClient, ROLE_FLEET),
+            (LeafKind::AgentClient, ROLE_AGENT),
+            (LeafKind::OrderClient, ROLE_ORDERS),
+        ];
+        for (kind, role) in roles {
+            let leaf = der(&issue(kind).unwrap().cert_pem);
+            for (_, other) in roles {
+                assert_eq!(
+                    carries_role(&leaf, other),
+                    other == role,
+                    "{kind:?} {other}"
+                );
+            }
+        }
         for kind in [LeafKind::Client, LeafKind::Server] {
-            let other = issue(kind).unwrap();
-            assert!(
-                !carries_role(&der(&other.cert_pem), ROLE_SOLUTION),
-                "{kind:?}"
-            );
+            let other = der(&issue(kind).unwrap().cert_pem);
+            for (_, role) in roles {
+                assert!(!carries_role(&other, role), "{kind:?}");
+            }
         }
         assert!(!carries_role(b"not a certificate", ROLE_SOLUTION));
     }

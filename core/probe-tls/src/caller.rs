@@ -1,22 +1,37 @@
 //! Who a gRPC surface takes calls from, judged by the certificate the caller presented.
 //!
 //! Every site certificate comes from the same CA — robots' too — so a completed mTLS
-//! handshake says only "one of ours". A surface that only some callers may use says which
-//! here, and every surface judges the same way.
+//! handshake says only "one of ours". Each service surface takes one kind of caller, told
+//! apart by the role its certificate names (a URI subject alternative name), and every
+//! surface judges the same way. A leaked key then speaks only for its own kind: a robot
+//! PC's agent key reports health, it does not submit orders or beat for a fleet.
 
 use tonic::transport::server::{TcpConnectInfo, TlsConnectInfo};
 use tonic::{Request, Status};
 
-/// The callers a gRPC surface takes.
+/// The one kind of caller a gRPC surface takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Callers {
-    /// Only a Solution server: its certificate names [`crate::ROLE_SOLUTION`]. For the
-    /// surfaces that command hosts and fleets.
+    /// A Solution server ([`crate::ROLE_SOLUTION`]): what commands hosts and drives fleets.
     Solution,
-    /// Any service, never a robot. A robot speaks through the conduit broker and fetches
-    /// bundles; on a service surface its certificate would let one robot's leaked key
-    /// order the site about.
-    Services,
+    /// A fleet server ([`crate::ROLE_FLEET`]): the other fleet of a pair, and what signals
+    /// Solution and holds its witness lease.
+    Fleet,
+    /// A host agent ([`crate::ROLE_AGENT`]): what reports health and takes releases.
+    Agent,
+    /// An order source ([`crate::ROLE_ORDERS`]): what submits and cancels orders.
+    Orders,
+}
+
+impl Callers {
+    const fn role(self) -> &'static str {
+        match self {
+            Self::Solution => crate::ROLE_SOLUTION,
+            Self::Fleet => crate::ROLE_FLEET,
+            Self::Agent => crate::ROLE_AGENT,
+            Self::Orders => crate::ROLE_ORDERS,
+        }
+    }
 }
 
 /// The certificate a request's caller presented, as the connection saw it.
@@ -31,24 +46,22 @@ enum Presented<'a> {
 
 /// Why `presented` is not among `callers`, or `None` when it is.
 fn judge(presented: &Presented<'_>, callers: Callers) -> Option<String> {
-    match (callers, presented) {
-        (_, Presented::Plaintext) | (Callers::Services, Presented::Nothing) => None,
-        (Callers::Solution, Presented::Nothing) => Some(format!(
-            "only a Solution server calls this surface: the caller presented no certificate \
-             naming {}",
-            crate::ROLE_SOLUTION
+    let role = callers.role();
+    match presented {
+        Presented::Plaintext => None,
+        Presented::Nothing => Some(format!(
+            "this surface takes only a certificate naming {role}: the caller presented none"
         )),
-        (Callers::Solution, Presented::Leaf(leaf)) => {
-            (!crate::carries_role(leaf, crate::ROLE_SOLUTION)).then(|| {
-                format!(
-                    "only a Solution server calls this surface: the caller's certificate does \
-                     not name {}",
-                    crate::ROLE_SOLUTION
-                )
-            })
-        }
-        (Callers::Services, Presented::Leaf(leaf)) => crate::robot_tenant_of(leaf).map(|tenant| {
-            format!("a robot's certificate (tenant {tenant}) does not call service surfaces")
+        Presented::Leaf(leaf) if crate::carries_role(leaf, role) => None,
+        Presented::Leaf(leaf) => Some(match crate::robot_tenant_of(leaf) {
+            Some(tenant) => format!(
+                "this surface takes only a certificate naming {role}: the caller's is robot \
+                 {tenant}'s"
+            ),
+            None => format!(
+                "this surface takes only a certificate naming {role}: the caller's does not \
+                 (a certificate issued before roles is reissued with probe-cert-issue --reissue)"
+            ),
         }),
     }
 }
@@ -103,48 +116,44 @@ mod tests {
             .to_vec()
     }
 
+    /// Each surface takes its own kind of caller and no other: not another role, not a
+    /// certificate without one, not a robot's, not a connection without a certificate.
     #[test]
-    fn solution_surfaces_take_only_the_solution_certificate() {
+    fn each_surface_takes_only_the_role_it_names() {
         let ca = new_ca("test", 30).unwrap();
         let leaf = |kind| {
             der(&new_leaf(&ca.cert_pem, &ca.key_pem, kind, &[], 30)
                 .unwrap()
                 .cert_pem)
         };
-        let solution = leaf(LeafKind::SolutionClient);
-        let client = leaf(LeafKind::Client);
+        let surfaces = [
+            (Callers::Solution, LeafKind::SolutionClient),
+            (Callers::Fleet, LeafKind::FleetClient),
+            (Callers::Agent, LeafKind::AgentClient),
+            (Callers::Orders, LeafKind::OrderClient),
+        ];
         let robot = der(&new_robot_leaf(&ca.cert_pem, &ca.key_pem, ROBOT, 30)
             .unwrap()
             .cert_pem);
-        assert_eq!(judge(&Presented::Leaf(&solution), Callers::Solution), None);
-        assert!(judge(&Presented::Leaf(&client), Callers::Solution).is_some());
-        assert!(judge(&Presented::Leaf(&robot), Callers::Solution).is_some());
-        assert!(judge(&Presented::Nothing, Callers::Solution).is_some());
-        assert_eq!(judge(&Presented::Plaintext, Callers::Solution), None);
-    }
-
-    #[test]
-    fn service_surfaces_refuse_only_robots() {
-        let ca = new_ca("test", 30).unwrap();
-        for kind in [LeafKind::Client, LeafKind::SolutionClient] {
-            let service = der(&new_leaf(&ca.cert_pem, &ca.key_pem, kind, &[], 30)
-                .unwrap()
-                .cert_pem);
-            assert_eq!(
-                judge(&Presented::Leaf(&service), Callers::Services),
-                None,
-                "{kind:?}"
+        let roleless = leaf(LeafKind::Client);
+        for (callers, own) in surfaces {
+            for (_, kind) in surfaces {
+                let presented = leaf(kind);
+                assert_eq!(
+                    judge(&Presented::Leaf(&presented), callers).is_none(),
+                    kind == own,
+                    "{callers:?} given {kind:?}"
+                );
+            }
+            let refused = judge(&Presented::Leaf(&robot), callers).unwrap();
+            assert!(
+                refused.contains("1b4e28ba2fa111d2883f0016d3cca427"),
+                "{refused}"
             );
+            let refused = judge(&Presented::Leaf(&roleless), callers).unwrap();
+            assert!(refused.contains("--reissue"), "{refused}");
+            assert!(judge(&Presented::Nothing, callers).is_some());
+            assert_eq!(judge(&Presented::Plaintext, callers), None);
         }
-        let robot = der(&new_robot_leaf(&ca.cert_pem, &ca.key_pem, ROBOT, 30)
-            .unwrap()
-            .cert_pem);
-        let refused = judge(&Presented::Leaf(&robot), Callers::Services).unwrap();
-        assert!(
-            refused.contains("1b4e28ba2fa111d2883f0016d3cca427"),
-            "{refused}"
-        );
-        assert_eq!(judge(&Presented::Nothing, Callers::Services), None);
-        assert_eq!(judge(&Presented::Plaintext, Callers::Services), None);
     }
 }
