@@ -519,8 +519,10 @@ if ($Conduit) {
     # Not $fork: PowerShell names are case-blind, so that would assign a path to
     # the -Fork switch and stop the script.
     $files = if ($Fork) { @("dev-fork.toml") } else { $robotModelFiles }
-    $roster = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
-    if (-not $Plaintext) { $roster += "ca = $(TomlString "$certs\ca.crt")" }
+    # Not $roster: names are case-blind, so that would assign to the string -Roster
+    # parameter and join the lines into one.
+    $rosterLines = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
+    if (-not $Plaintext) { $rosterLines += "ca = $(TomlString "$certs\ca.crt")" }
     # Whether a model names where it starts in its [simulation] table: the roster
     # then leaves the start to it, as a robot drilled where it stands needs.
     function ModelStarts([string]$path) {
@@ -535,15 +537,15 @@ if ($Conduit) {
         $r = $simRobots[$i]
         $chosen = if ($i -lt $files.Count) { Join-Path $repo "deploy\robot-sim\$($files[$i])" } else { $r.Model }
         $model = SimModel $chosen $i
-        $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)")
-        if ($r.Start -and -not (ModelStarts $model)) { $roster += $r.Start }
+        $rosterLines += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)")
+        if ($r.Start -and -not (ModelStarts $model)) { $rosterLines += $r.Start }
         if (-not $Plaintext) {
-            $roster += @("cert = $(TomlString "$certs\$($r.Cert).crt")",
+            $rosterLines += @("cert = $(TomlString "$certs\$($r.Cert).crt")",
                 "key = $(TomlString "$certs\$($r.Cert).key")")
         }
     }
     $rosterFile = Join-Path $runtime "robot-sim-roster.toml"
-    [IO.File]::WriteAllLines($rosterFile, [string[]]$roster, $utf8)
+    [IO.File]::WriteAllLines($rosterFile, [string[]]$rosterLines, $utf8)
     # The robots' own lines (tasks taken, done and failed) are at info. The entrance for
     # causes inside the robots (ADR-101) listens on 21111 and takes the fleet's token.
     $simEnv = @{ RUST_LOG = "info"; JWT_SECRET = $jwt } + $tlsServer
