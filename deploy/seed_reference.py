@@ -9,24 +9,29 @@ unit's) and the robots assigned. Every row is found by its name before it is
 made, so running again changes nothing; a unit is found by its tag and its type,
 whose name carries the seed's.
 
-`--promote` stops the live solution holding this host's fleet install, promotes
-the seed and prints the gate's checks: the server's promotion is the verdict on
-the seed, the generator's own checks the quick one. A live seed is not drawn
-again; promote it under a fresh draft by deleting the draft first.
+The seed's solution names a fleet install of its own on this host, recorded under
+a package named for the seed: a live fleet belongs to its background, so another
+background's live solution never lends the seed its install. See ADR-082.
 
-Needs the stack up and a fleet install on this host (deploy/seed-protocol-port.ps1
-makes one):
+`--promote` promotes the seed and prints the gate's checks: the server's
+promotion is the verdict on the seed, the generator's own checks the quick one.
+A live seed is not drawn again; promote it under a fresh draft by deleting the
+draft first. `--start` starts the live seed, first stopping whatever solution runs
+on the same fleet address: the installs differ, the fleet process is one.
+
+Needs the stack up and built (the release is signed with the stack's OTA key):
 
   cargo run -p probe-solution-server --bin solution-seed -- \\
       data/reference_seeds/secondary_battery_050.toml --out storages/seeds/secondary_battery_050
-  python deploy/seed_reference.py storages/seeds/secondary_battery_050 --promote
+  python deploy/seed_reference.py storages/seeds/secondary_battery_050 --promote --start
 
-Exit 0 = everything put in (and, with --promote, promoted).
+Exit 0 = everything put in (and promoted, started, as asked).
 """
 
 import argparse
 import json
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -77,11 +82,14 @@ class Api:
         return self.call("POST", path, body)
 
 
-def multipart(field: str, filename: str, payload: bytes) -> tuple[bytes, str]:
+def multipart(field: str, filename: str, payload: bytes,
+              fields: dict | None = None) -> tuple[bytes, str]:
     boundary = uuid.uuid4().hex
-    head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; "
-            f"filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode()
-    return head + payload + f"\r\n--{boundary}--\r\n".encode(), \
+    head = "".join(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n"
+                   for k, v in (fields or {}).items())
+    head += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; "
+             f"filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+    return head.encode() + payload + f"\r\n--{boundary}--\r\n".encode(), \
         f"multipart/form-data; boundary={boundary}"
 
 
@@ -159,15 +167,65 @@ def robots(api: Api, seed: dict) -> list:
     return [{"model_id": m, "instances": ids} for m, ids in by_model.items()]
 
 
-def fleet_install(api: Api) -> dict:
-    """This host's fleet install, which a live solution names."""
+def fleet_install(api: Api, seed: dict, fleet_url: str) -> dict:
+    """The seed's own fleet install on this host, made once under the seed's package
+    and pointed at `fleet_url`."""
     host = socket.gethostname()
+    package_name = f"{seed['seed']}-fleet"
     found = next((i for i in api.items("/sw-instances")
-                  if i.get("host_name", "").lower() == host.lower() and i.get("service_url")),
-                 None)
-    if not found:
-        sys.exit(f"no fleet install on {host}: run deploy/seed-protocol-port.ps1 once to make one")
-    return found
+                  if i.get("host_name", "").lower() == host.lower()
+                  and i.get("package_name") == package_name), None)
+    if found and found.get("service_url") == fleet_url:
+        return found
+    if found:
+        # A stack started again under the other TLS posture. The update replaces
+        # the whole row, so the rest goes back as it was.
+        print(f"  pointing {package_name} at {fleet_url} (was {found.get('service_url')})")
+        keep = ("artifact_id", "host_name", "host_address", "host_kind", "organization_id",
+                "agent_instance_id", "source", "state", "installed_at", "last_seen_at",
+                "console_url")
+        return api.call("PUT", f"/sw-instances/{found['id']}",
+                        {**{k: found.get(k) for k in keep}, "service_url": fleet_url})
+    package = api.ensure("/sw-packages", "name", package_name,
+                         {"name": package_name, "target_device_type": "server"})
+    release = next(iter(api.items("/sw-releases", package_id=package["id"])), None)
+    if not release:
+        release = upload_release(api, package)
+    artifacts = api.call("GET", f"/sw-releases/{release['id']}").get("artifacts") or []
+    if not artifacts:
+        sys.exit(f"release {release['id']} has no artifact")
+    print(f"  making the fleet install {package_name} on {host} -> {fleet_url}")
+    return api.call("POST", "/sw-instances", {
+        "artifact_id": artifacts[0]["id"], "host_name": host, "host_address": "127.0.0.1",
+        "state": "Running", "service_url": fleet_url,
+    })
+
+
+def upload_release(api: Api, package: dict) -> dict:
+    """A stand-in release of `package`, signed with the stack's OTA key: an install
+    stands on a release's artifact."""
+    repo = Path(__file__).resolve().parent.parent
+    key = repo / "storages" / "local-stack" / "ota-signing.key"
+    signer = next((p for p in (repo / "target" / "debug" / "solution-sign-package.exe",
+                               repo / "target" / "debug" / "solution-sign-package")
+                   if p.exists()), None)
+    if not signer or not key.exists():
+        sys.exit("signing the fleet release needs a built stack: run deploy/run-local-stack.ps1 once")
+    stand_in = key.parent / f"{package['name']}.bin"
+    # Solution refuses a second release of the same bytes, so the stand-in names its
+    # package.
+    stand_in.write_bytes(f"a stand-in for the {package['name']} build, so a live solution "
+                         "can name an install\n".encode())
+    signed = subprocess.run([str(signer), "sign", "--key", str(key), str(stand_in)],
+                            capture_output=True, text=True, check=True).stdout
+    signature = next(line.split(":", 1)[1].strip() for line in signed.splitlines()
+                     if line.startswith("signature:"))
+    print(f"  uploading release 0.0.0-dev of {package['name']}")
+    body, content_type = multipart("file", stand_in.name, stand_in.read_bytes(), {
+        "package_id": package["id"], "version": "0.0.0-dev", "os": "windows",
+        "signature": signature})
+    api.call("POST", "/sw-releases", raw=body, content_type=content_type)
+    return next(iter(api.items("/sw-releases", package_id=package["id"])))
 
 
 def solution(api: Api, seed: dict, map_row: dict, overlay: dict, assignments: list,
@@ -178,13 +236,20 @@ def solution(api: Api, seed: dict, map_row: dict, overlay: dict, assignments: li
     if not draft and named:
         print(f"  {seed['solution']} is already {named[0]['lifecycle']}; left as it is")
         return named[0]
+    # A draft never names a live fleet: under an earlier live seed it names none and
+    # takes that one's install over when promoted.
+    owner = live_owner(api, install, None)
     if not draft:
-        owner = live_owner(api, install, None)
         body = {"name": seed["solution"], "map_id": map_row["id"]}
         if not owner:
             body["fleet_sw_instance_id"] = install["id"]
         print(f"  making solution {seed['solution']}")
         draft = api.call("POST", "/solutions", body)
+    elif not owner and draft.get("fleet_sw_instance_id") != install["id"]:
+        print(f"  pointing {seed['solution']} at its fleet install")
+        api.call("PUT", f"/solutions/{draft['id']}/fleet", {
+            "fleet_sw_instance_id": install["id"],
+            "fleet_backup_sw_instance_id": draft.get("fleet_backup_sw_instance_id")})
     api.call("PUT", f"/solutions/{draft['id']}/overlay", {"data": overlay})
     api.call("PUT", f"/solutions/{draft['id']}/robot-assignments",
              {"robot_assignments": assignments})
@@ -197,22 +262,41 @@ def live_owner(api: Api, install: dict, except_id):
                 None)
 
 
+def stop(api: Api, sol: dict, why: str):
+    print(f"  stopping {sol['name']}, {why}")
+    api.call("POST", f"/solutions/{sol['id']}/stop", {})
+    for _ in range(120):
+        if api.call("GET", f"/solutions/{sol['id']}").get("state") == "Stopped":
+            return
+        time.sleep(0.5)
+    sys.exit(f"{sol['name']} did not stop within 60 s")
+
+
 def promote(api: Api, sol: dict, install: dict) -> bool:
+    # An earlier live seed on this background lets go of the install it hands over.
     owner = live_owner(api, install, sol["id"])
     if owner and owner.get("state") != "Stopped":
-        print(f"  stopping {owner['name']}, which holds the fleet")
-        api.call("POST", f"/solutions/{owner['id']}/stop", {})
-        for _ in range(120):
-            if api.call("GET", f"/solutions/{owner['id']}").get("state") == "Stopped":
-                break
-            time.sleep(0.5)
-        else:
-            sys.exit(f"{owner['name']} did not stop within 60 s")
+        stop(api, owner, "which holds the fleet")
     result = api.call("POST", f"/solutions/{sol['id']}/promote", {})
     for check in result.get("gate", {}).get("checks", []):
         detail = f" — {check['detail']}" if check.get("detail") else ""
         print(f"    {check['status']:<8} {check['key']}{detail}")
     return bool(result.get("promoted"))
+
+
+def start(api: Api, sol: dict, install: dict):
+    """Starts `sol` once nothing else runs on its fleet: the server keeps one running
+    solution per install, and another seed's install here names the
+    same fleet process."""
+    addresses = {i["id"]: i.get("service_url") for i in api.items("/sw-instances")}
+    for other in api.items("/solutions"):
+        if other["id"] != sol["id"] and other.get("state") not in (None, "Stopped") \
+                and addresses.get(other.get("fleet_sw_instance_id")) == install["service_url"]:
+            stop(api, other, "which runs on the same fleet")
+    # A live solution runs as `Running(Live)`.
+    if not api.call("GET", f"/solutions/{sol['id']}").get("state", "").startswith("Running"):
+        print(f"  starting {sol['name']}")
+        api.call("POST", f"/solutions/{sol['id']}/start", {})
 
 
 def main() -> int:
@@ -221,7 +305,10 @@ def main() -> int:
     parser.add_argument("--solution", default="http://127.0.0.1:8080")
     parser.add_argument("--user", default="developer")
     parser.add_argument("--password", default="developer")
+    parser.add_argument("--fleet", help="the fleet's gRPC address the seed's install names "
+                        "(default: 127.0.0.1:21061 under the Solution URL's scheme)")
     parser.add_argument("--promote", action="store_true", help="promote the seed when it is in")
+    parser.add_argument("--start", action="store_true", help="start the seed once it is live")
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
 
@@ -231,7 +318,8 @@ def main() -> int:
     overlay = json.loads((args.folder / seed["overlay"]).read_text(encoding="utf-8"))
     api = Api(args.solution, args.user, args.password)
     print(f"putting {seed['seed']} into {args.solution}")
-    install = fleet_install(api)
+    fleet_url = args.fleet or f"{urllib.parse.urlsplit(args.solution).scheme}://127.0.0.1:21061"
+    install = fleet_install(api, seed, fleet_url)
     map_row = background(api, seed, args.folder)
     made = units(api, seed)
     stand_ins = {u["stand_in"]: made[u["placement"]]["id"] for u in seed["equipment"]}
@@ -245,6 +333,12 @@ def main() -> int:
             print("promotion refused")
             return 1
         print("promoted")
+        sol = api.call("GET", f"/solutions/{sol['id']}")
+    if args.start:
+        if sol["lifecycle"] != "live":
+            sys.exit(f"{sol['name']} is {sol['lifecycle']}: promote it before starting")
+        start(api, sol, install)
+        print(f"{sol['name']} started")
     return 0
 
 
