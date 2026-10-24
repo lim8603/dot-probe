@@ -1110,3 +1110,39 @@ statement = "이차전지 레퍼런스 현장의 화성 · 에이징 자동창�
 applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
 where_to_look = "화성 · 에이징 창고 공급사 사양 · 학습용 현장 CAD 도면"
 recorded = 2026-10-24
+
+[[assumption]]
+id = "A-134"
+statement = "이차전지 레퍼런스 현장의 기둥은 건물 길이 방향으로 8 m 마다 선다고 두며, 단층 철골 산업 건물의 프레임 간격(F-0140, 전형 8 m)을 빌린 값이고 배터리 양산 공장의 값은 찾지 못했다."
+value = 8
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "학습용 현장 CAD 도면의 기둥 격자 · 배터리 공장 구조 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-135"
+statement = "이차전지 레퍼런스 현장의 기둥 줄은 건물 폭 방향으로 약 33 m 경간마다 서며(폭을 그 경간에 가장 가까운 등분으로 나눈다), 단층 철골 산업 건물의 경간 범위(F-0139, 25 ~ 40 m)에서 고른 값이다."
+value = 33
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "학습용 현장 CAD 도면의 기둥 격자 · 배터리 공장 구조 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-136"
+statement = "이차전지 레퍼런스 현장의 기둥 단면은 한 변 0.6 m 정사각형으로 둔다."
+value = 0.6
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "학습용 현장 CAD 도면 · 철골 기둥 단면 규격"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-137"
+statement = "이차전지 레퍼런스 현장의 외벽 두께는 0.3 m 로 둔다."
+value = 0.3
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "학습용 현장 CAD 도면 · 공장 외벽(샌드위치 패널 · 조적) 규격"
+recorded = 2026-10-24

@@ -1194,3 +1194,23 @@ applies_to = { industry = ["automotive"] }
 grade = "b"
 sources = [{ source = "S-0053" }]
 collected = 2026-10-13
+
+[[fact]]
+id = "F-0139"
+statement = "영국의 단층 철골 산업 건물(포털 프레임)은 한 경간을 25 ~ 40 m 로 둔다고 강구조 기술 정보 사이트가 적는다."
+range = { min = 25, max = 40 }
+unit = "m"
+applies_to = { universal = true }
+grade = "b"
+sources = [{ source = "S-0054" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0140"
+statement = "영국의 단층 철골 산업 건물(포털 프레임)은 프레임 사이를 6 ~ 10 m, 전형적으로 8 m 로 둔다고 강구조 기술 정보 사이트가 적는다."
+range = { min = 6, typical = 8, max = 10 }
+unit = "m"
+applies_to = { universal = true }
+grade = "b"
+sources = [{ source = "S-0054" }]
+collected = 2026-10-17

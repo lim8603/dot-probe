@@ -22,6 +22,10 @@ segment_margin = { value = 7.0, unit = "m", basis = { assumption = "A-060" } }
 stocker_setback = { value = 4.5, unit = "m", basis = { assumption = "A-066" } }
 uturn_min_gap = { value = 24, unit = "m", basis = { assumption = "A-036" } }
 uturn_clearance = { value = 7, unit = "m", basis = { assumption = "A-129" } }
+column_pitch = { value = 8, unit = "m", basis = { assumption = "A-134" } }
+column_span = { value = 33, unit = "m", basis = { assumption = "A-135" } }
+column_size = { value = 0.6, unit = "m", basis = { assumption = "A-136" } }
+wall_thickness = { value = 0.3, unit = "m", basis = { assumption = "A-137" } }
 
 # --- every other site value ----------------------------------------------------
 [values]

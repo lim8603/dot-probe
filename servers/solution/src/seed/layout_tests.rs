@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
 
+use super::background::draw;
 use super::knowledge::KnowledgePack;
-use super::layout::{Site, lay_out};
+use super::layout::{Params, Site, lay_out};
 use super::overlay::{LAYOUT_CHECKS, judge, overlay};
-use super::render::layout_svg;
+use super::render::{Sheet, layout_svg, sheet_svg};
 use super::spec::SiteSpec;
-use crate::entities::gate_catalog::{self as cat, CheckStatus};
+use crate::entities::gate_catalog::CheckStatus;
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -56,8 +57,9 @@ fn battery_50() -> (SiteSpec, Site, KnowledgePack) {
 /// Set `PROBE_SEED_OUT` to a folder to keep the overlay and the drawing.
 #[test]
 fn the_battery_spec_lays_out_a_site_the_gate_passes() {
-    let (_, site, _) = battery_50();
+    let (spec, site, _) = battery_50();
     let doc = overlay(&site);
+    let background = draw(&site, Params::read(&spec).unwrap().frame()).unwrap();
     if let Some(dir) = std::env::var_os("PROBE_SEED_OUT") {
         let dir = PathBuf::from(dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -71,6 +73,17 @@ fn the_battery_spec_lays_out_a_site_the_gate_passes() {
             layout_svg(&site, "secondary_battery_050"),
         )
         .unwrap();
+        std::fs::write(dir.join("background.dxf"), &background.dxf).unwrap();
+        for (name, sheet) in [
+            ("background.svg", Sheet::Background),
+            ("final.svg", Sheet::Final),
+        ] {
+            std::fs::write(
+                dir.join(name),
+                sheet_svg(&site, "secondary_battery_050", sheet, Some(&background)),
+            )
+            .unwrap();
+        }
         std::fs::write(
             dir.join("notes.txt"),
             site.notes
@@ -82,22 +95,26 @@ fn the_battery_spec_lays_out_a_site_the_gate_passes() {
         )
         .unwrap();
     }
-    let verdict = judge(&site, &doc, 0.3);
+    let verdict = judge(&site, &doc, 0.3, Some(&background.walls));
     assert!(
         verdict.defects().is_empty(),
         "{}",
         verdict.defects().join("\n")
     );
-    // Only the walls wait for a background; every other check judged the layout.
+    // Every layout check judged it: a skipped check would pass unseen.
     assert_eq!(verdict.checks.len(), LAYOUT_CHECKS.len());
     for check in &verdict.checks {
-        let expected = if check.key == cat::LINKS_AVOID_WALLS {
-            CheckStatus::Skipped
-        } else {
-            CheckStatus::Passed
-        };
-        assert_eq!(check.status, expected, "{}: {:?}", check.key, check.detail);
+        assert_eq!(
+            check.status,
+            CheckStatus::Passed,
+            "{}: {:?}",
+            check.key,
+            check.detail
+        );
     }
+    assert!(background.columns > 0, "no column stands");
+    // The outer wall's two faces, four sides each, and four per column.
+    assert_eq!(background.walls.len(), 8 + 4 * background.columns);
     assert!(site.warnings.is_empty(), "{}", site.warnings.join("\n"));
     let robots: usize = site.models.iter().map(|m| m.count).sum();
     assert_eq!(robots, 50);
@@ -114,4 +131,9 @@ fn the_same_spec_lays_out_the_same_bytes() {
         serde_json::to_string(&overlay(&again)).unwrap()
     );
     assert_eq!(layout_svg(&site, "a"), layout_svg(&again, "a"));
+    let frame = Params::read(&spec).unwrap().frame();
+    assert_eq!(
+        draw(&site, frame).unwrap().dxf,
+        draw(&again, frame).unwrap().dxf
+    );
 }

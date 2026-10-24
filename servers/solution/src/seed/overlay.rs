@@ -206,10 +206,15 @@ impl Verdict {
 }
 
 /// Runs the save's structural validation and the gate's layout checks on
-/// `doc`, for the robots `site` was laid out for. Walls are unknown here, so
-/// the wall check is skipped; the background's own check judges them.
+/// `doc`, for the robots `site` was laid out for, against the background's
+/// `walls` (unknown when `None`, and the wall check is skipped).
 #[must_use]
-pub fn judge(site: &Site, doc: &Value, charger_ratio: f64) -> Verdict {
+pub fn judge(
+    site: &Site,
+    doc: &Value,
+    charger_ratio: f64,
+    walls: Option<&[[[f64; 2]; 2]]>,
+) -> Verdict {
     let saved = overlays::validate(doc).map_err(|e| e.to_string());
     let route = overlays::route_graph_defect(doc);
     let assignments = Value::Array(
@@ -241,7 +246,7 @@ pub fn judge(site: &Site, doc: &Value, charger_ratio: f64) -> Verdict {
     checks.extend(gate_geometry::evaluate(&gate_geometry::Inputs {
         overlay,
         robots: &envelopes,
-        walls: None,
+        walls,
     }));
     let checks = LAYOUT_CHECKS
         .iter()

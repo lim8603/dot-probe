@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 
+use super::background::Frame;
 use super::knowledge::{KnowledgePack, PackIssue, issue};
 use super::net::{BranchKind, Graph, LaneKind, Net, Pt, pt, xy};
 use super::site::{Fill, Half, ZoneSpec};
@@ -29,6 +30,10 @@ pub struct Params {
     pub stocker_setback: f64,
     pub uturn_min_gap: f64,
     pub uturn_clearance: f64,
+    pub column_pitch: f64,
+    pub column_span: f64,
+    pub column_size: f64,
+    pub wall_thickness: f64,
     /// m² per robot.
     pub area_per_robot: f64,
     /// Length over width.
@@ -53,7 +58,7 @@ pub struct Params {
     pub charger_ratio: f64,
 }
 
-const GEOMETRY: [&str; 10] = [
+const GEOMETRY: [&str; 14] = [
     "lane_pair_gap",
     "turn_radius",
     "link_step",
@@ -64,6 +69,10 @@ const GEOMETRY: [&str; 10] = [
     "stocker_setback",
     "uturn_min_gap",
     "uturn_clearance",
+    "column_pitch",
+    "column_span",
+    "column_size",
+    "wall_thickness",
 ];
 
 const VALUES: [&str; 18] = [
@@ -148,6 +157,10 @@ impl Params {
             stocker_setback: g("stocker_setback"),
             uturn_min_gap: g("uturn_min_gap"),
             uturn_clearance: g("uturn_clearance"),
+            column_pitch: g("column_pitch"),
+            column_span: g("column_span"),
+            column_size: g("column_size"),
+            wall_thickness: g("wall_thickness"),
             area_per_robot: g("area_per_robot"),
             aspect: g("aspect"),
             band_height: g("band_height"),
@@ -172,6 +185,19 @@ impl Params {
                 .and_then(number)
                 .unwrap_or(DEFAULT_CHARGER_RATIO),
         })
+    }
+}
+
+impl Params {
+    /// The building's frame, for its background drawing.
+    #[must_use]
+    pub const fn frame(&self) -> Frame {
+        Frame {
+            column_pitch: self.column_pitch,
+            column_span: self.column_span,
+            column_size: self.column_size,
+            wall_thickness: self.wall_thickness,
+        }
     }
 }
 
