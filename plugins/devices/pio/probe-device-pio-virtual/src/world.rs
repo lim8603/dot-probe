@@ -8,9 +8,12 @@
 //! over, empty equipment takes one. A port whose protocol charges is a charger
 //! instead, which moves no payload ([`SimCharger`]); its output and the end of its
 //! charge are shared with whatever simulates the battery
-//! ([`EquipmentWorld::charger`]). A port whose protocol trades no signals never
-//! answers: only its payload is there, for the robot's transfer device and
-//! payload sensors.
+//! ([`EquipmentWorld::charger`]). A port whose protocol passes a door is a door
+//! instead ([`SimDoor`]), which robots pass through one at a time and which the
+//! simulation can make misbehave ([`EquipmentWorld::set_door_cause`]); the two
+//! ports of one door share its radio address, so a door is one port here. A port
+//! whose protocol trades no signals never answers: only its payload is there, for
+//! the robot's transfer device and payload sensors.
 //!
 //! A robot reaches the ports through its own [`WorldPio`]. A radio peer is found
 //! by its address. An infrared peer carries no address, so it is the port the robot
@@ -35,7 +38,8 @@ use std::time::Instant;
 
 use probe_device::{PioMedium, PioPeer};
 use probe_handshake::{
-    ConvertError, Direction, Plan, PlanError, Scenario, SimCharger, SimEquipment,
+    ConvertError, Direction, DoorCause, Plan, PlanError, Scenario, SimCharger, SimDoor,
+    SimEquipment,
 };
 use probe_world::protocol::PinnedProtocol;
 
@@ -87,6 +91,11 @@ pub enum WorldError {
     /// Two radio ports share an address, so a robot could not tell them apart.
     #[error("ports {0:?} and {1:?} share a radio address")]
     SharedAddress(String, String),
+    /// The port's protocol passes a door without saying which signals show the
+    /// door open and closed, or without waiting for it open before the pass and
+    /// closed after it.
+    #[error("port {0:?}: the door's protocol does not show where the door stands")]
+    UnreadableDoor(String),
     /// The port's protocol cannot run.
     #[error("port {port:?}: {source}")]
     Protocol {
@@ -134,6 +143,8 @@ struct PortState {
     active: Direction,
     /// The port is a charger, and this answers instead of either side.
     charger: Option<SimCharger>,
+    /// The port is a door, and this answers instead of either side.
+    door: Option<SimDoor>,
     /// The robot the port is talking to.
     holder: Option<u32>,
     /// When the holder last read, by the world's clock.
@@ -234,6 +245,35 @@ impl EquipmentWorld {
         true
     }
 
+    /// Makes door `id` misbehave as `cause` says from its next answer on, or keep
+    /// to its protocol on `None`. Returns `false` for a port the world does not
+    /// have or one that is no door.
+    pub fn set_door_cause(&self, id: &str, cause: Option<DoorCause>) -> bool {
+        self.with_door(id, |door| door.set_cause(cause))
+    }
+
+    /// Has door `id` open in `open_ms` and close in `close_ms` from the next move
+    /// of its leaf. Returns `false` for a port the world does not have or one that
+    /// is no door.
+    pub fn set_door_timing(&self, id: &str, open_ms: u64, close_ms: u64) -> bool {
+        self.with_door(id, |door| door.set_timing(open_ms, close_ms))
+    }
+
+    /// Whether door `id` stands open; `None` for a port the world does not have or
+    /// one that is no door.
+    #[must_use]
+    pub fn door_is_open(&self, id: &str) -> Option<bool> {
+        let port = self.port(id)?;
+        lock(&port.state).door.as_ref().map(SimDoor::is_open)
+    }
+
+    fn with_door(&self, id: &str, change: impl FnOnce(&mut SimDoor)) -> bool {
+        let Some(port) = self.port(id) else {
+            return false;
+        };
+        lock(&port.state).door.as_mut().map(change).is_some()
+    }
+
     fn port(&self, id: &str) -> Option<&Port> {
         self.ports.iter().find(|p| p.id == id)
     }
@@ -248,6 +288,10 @@ impl Port {
         let material = Arc::new(AtomicBool::new(spec.material));
         match Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), None, 0) {
             Ok(plan) => {
+                let door = SimDoor::new(&plan);
+                if plan.pass_index().is_some() && door.is_none() {
+                    return Err(WorldError::UnreadableDoor(spec.id));
+                }
                 return Ok(Self {
                     id: spec.id,
                     peer: plan.peer,
@@ -257,6 +301,7 @@ impl Port {
                         takes: None,
                         active: Direction::Receive,
                         charger: SimCharger::new(&plan),
+                        door,
                         holder: None,
                         heard_ms: 0,
                     }),
@@ -308,6 +353,7 @@ impl Port {
                     Direction::Deliver
                 },
                 charger: None,
+                door: None,
                 holder: None,
                 heard_ms: 0,
             }),
@@ -415,6 +461,8 @@ impl WorldPio {
         }
         let inputs = if let Some(charger) = state.charger.as_mut() {
             charger.respond(outputs)
+        } else if let Some(door) = state.door.as_mut() {
+            door.respond(outputs, now)
         } else {
             let side = match state.active {
                 Direction::Receive => state.hands_over.as_mut(),
