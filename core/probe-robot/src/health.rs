@@ -286,23 +286,25 @@ impl ServiceDemand {
             | BmsProtectionFlags::CHARGE_OVERCURRENT
             | BmsProtectionFlags::PACK_OVERVOLTAGE
             | BmsProtectionFlags::PACK_UNDERVOLTAGE
+            | BmsProtectionFlags::SENSOR_FAULT
     }
 
     /// Protection flags that only degrade trust in estimates (not an
     /// immediate safety concern) — surfaced as
     /// [`ServiceDemand::CalibrationInvalid`] when no higher-severity
-    /// service concern is active.
+    /// service concern is active. A sensor fault is not one of them: it blinds
+    /// the pack's protection and stops the robot as a trip does.
     fn calibration_mask() -> BmsProtectionFlags {
-        BmsProtectionFlags::CALIBRATION_INVALID | BmsProtectionFlags::SENSOR_FAULT
+        BmsProtectionFlags::CALIBRATION_INVALID
     }
 
     /// Derive a service demand from `BMS` protection flags and the
     /// latest charge-progress fault, in priority order:
     ///
-    /// 1. `ProtectionTripped` — any latched protection trip.
+    /// 1. `ProtectionTripped` — any latched protection trip, or a sensor fault.
     /// 2. `ChargerNotProgressing` — the charge-progress monitor
     ///    produced a fault this tick.
-    /// 3. `CalibrationInvalid` — calibration / sensor fault flag set.
+    /// 3. `CalibrationInvalid` — the calibration flag set.
     /// 4. `None` — no service request.
     #[must_use]
     pub fn from_signals(
@@ -537,9 +539,13 @@ mod tests {
             ServiceDemand::from_signals(BmsProtectionFlags::CALIBRATION_INVALID, None),
             ServiceDemand::CalibrationInvalid,
         );
+    }
+
+    #[test]
+    fn service_demand_takes_a_sensor_fault_for_a_trip() {
         assert_eq!(
             ServiceDemand::from_signals(BmsProtectionFlags::SENSOR_FAULT, None),
-            ServiceDemand::CalibrationInvalid,
+            ServiceDemand::ProtectionTripped,
         );
     }
 
