@@ -20,13 +20,13 @@
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
 | 활성 Task | **#350 = 리뷰 2026-10-24 002 처리 · ADR 상식 점검 처리 · Master 결정 아홉** — **TASK-233 신설 Planned**(관제가 로봇을 불변 id 로 · 진행 중 축 뒤 첫 순서) · **TASK-220 S0c Done**(ADR-100 Accepted + Am.1 지식 꾸러미 · 다음 = S0d 사양 · 사실 기록 스키마 → S0g 볼트 자료 반입 `data/site_knowledge/`) · TASK-209 S6 로봇 쪽 merge `48bab215`(남음 = 메인 `ReportedAlarm.category` 소비) · TASK-207 S4(메인 관제 사본) · TASK-222 S5 · S7 · 〔#348 판 = state_archive §#350 하베스트 이관분〕 |
-| 상태 | **Green — #350(2026-10-24)**: 리뷰 002 다섯 실결함 고침 · 서비스 인증서 역할 분리(현장 재발급 필요 · 로컬 `deploy/certs` 재발급함) · 로봇 비상정지 = 그 로봇만(P17) · 게이트(Windows · 마지막 코드 `a03a350f` + Pulse merge 넷) = fmt · clippy 둘 · Solution 574 · 에이전트 190 · 관제 960 · tsc · eslint · vitest 522 / 0 · Pulse ⑨ merge `8cef4f5c` 뒤는 `cargo check` 만(Pulse 게이트 = RT PC 2,052 · Windows 워크스페이스 4,470 / 0). **미확인 = WSL 게이트 · 실제 스택 TLS 기동 · e2e · 콘솔 시리얼 안내 실물** · **미푸시**(CI 판단 = 다음 세션 첫머리) |
+| 상태 | **Green — #352(2026-10-24)**: 리뷰 003 네 건 고침(관제 전용 토큰 = ADR-029 Am.1) · TASK-220 S0d · S0g 첫 몫 · S0e 끝 · ADR-101(시뮬레이션 세 축) · TASK-213 S0 계약 · TASK-209 Done · Pulse ⑩ · ⑪ 앞 두 조각 merge · **푸시 `31e248fb`(`[skip ci]` · CI 마지막 판정 10/5 = 정기 11/1 은 #247 Master 결정 그대로)** · 게이트 = WSL 전체 `c95ce488` 4,531 · Windows 서버 `bf5fbe48`(Solution 620 · 에이전트 190 · 관제 962 · probe-system 43) · e2e `bc729e4f` 167 / 0. **미확인 = 실제 스택 TLS 기동(관제 전용 토큰으로 Solution · 관제 · order-sim 을 함께 갈아야 함)** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-10-24 (#350 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-24_003.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-10-24 (#352 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-24_005.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-10-24_003.md (#350) · session_2026-10-24_004.md (Pulse #351) · session_2026-10-24_001.md (#348) · session_2026-10-24_002.md (Pulse #349) · session_2026-10-23_007.md (#346) · session_2026-10-23_008.md (Pulse #347) |
+| 참조 세션 로그 | session_2026-10-24_005.md (#352) · session_2026-10-24_006.md (Pulse #353) · session_2026-10-24_003.md (#350) · session_2026-10-24_004.md (Pulse #351) · session_2026-10-24_001.md (#348) · session_2026-10-24_002.md (Pulse #349) · session_2026-10-23_007.md (#346) · session_2026-10-23_008.md (Pulse #347) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -49,6 +49,7 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#352** — 메모리 정리 → WSL 게이트 → 리뷰 003 R2 – R4 `4b9d6e2d` → S0d `ce8df533` → Master 「권고대로」 R1 관제 전용 토큰 `bc729e4f` → S0g 첫 몫(에이전트 · 고객 현장 출처 제거 Master 「권고대로」) `3c393362` → Master 「권고대로 진행시켜」 MS-006 = TASK-213 먼저 · Pulse ⑩ → S0e 스키마 · 증언 · 데이터 → Master 논의 「가상 환경」 → ADR-101 `f037db18`(Master 「승인」) → TASK-213 S0 계약 · Pulse ⑪ → TASK-209 Done → Pulse merge 둘 → 푸시. 상세 = session_2026-10-24_005.md.
 - **#350** — 브리핑 → Pulse 지시(⑤ S6) → 리뷰 002 판정 · 고침 `4a56b51c` → Pulse S6 merge `48bab215` → ADR 상식 점검 확인(분석 에이전트 = 유형 4 정정 29 ADR) · 고침 `f14e65cb` · `d1f1ad2d` · `75b84d7c` · Pulse ⑥ merge `cbf92b76` → Master 질문 하나씩: ① 비상정지 범위(「절대 로봇 하나로 라인 전체를 세우면 안 됨 · 이전에도 말했다」 = 메인 잘못 → P17 · `7dbc3b4f`) ② BMS 센서 고장 Emergency(Pulse ⑦ `725ec4f8`) ③ 인증서 역할 분리 `921c1111` · 로컬 재발급 ④ 정지 중 오버라이드 `79b4142a` ⑤ 짐 불일치 · 리프트 Emergency(Pulse ⑧ `0cc818ee`) ⑥ 도킹 헤딩 재시도(Pulse ⑨ `8cef4f5c`) ⑦ 「5초 넘으면 자동 동기화」 `a03a350f` ⑧ TASK-233 · 콘솔 안내 `40f69235` ⑨ ADR-100 개정 · 승인 · Am.1 → Master 「새 세션에서」. 상세 = session_2026-10-24_003.md.
 - **#348** — 브리핑 → Pulse 지시(📨 ① R3 · ② 충전 드릴 · ③ S6 · ④ TASK-207 S3 · ⑤ TASK-209 S6) → 리뷰 001 판정 · R1 · R2 고침 `7de83cb3` · R3 merge `562d70e8` → 볼트 R003 반입 계획(Master 승인) · S0a · S0b → Q3 – Q8(Q3 · Q7 = 메인이 자료 · 출처 확인 없이 물음 → Master 지적) → 충전 드릴(관제 고침 `daa86f58` · TASK-224 · 225 Done) → S6 드릴(관제 고침 `0215d716` · Done) → ADR-100 Proposed `580dbd87` → ADR-079 Am.12(알람 만료 = 오독 정정 · Master) → Master 「상식적으로 이상한 결정 찾아봐」 → ADR 상식 점검 셋(분석 에이전트) → Master 「마무리」. 상세 = session_2026-10-24_001.md.
 - **#346** — 브리핑 → Pulse 조각 18 원인 보고 → 메인 판단 = 「모름」은 이송 시작 때(권고 ④) → 대기 중 리뷰 003(클라이언트 성능) 판정 · 고침 `81109312`(반증 둘 = OpenLayers 10.9 소스) → 조각 18 merge `b7de38c4` · ADR-099 Am.4 · 로봇 게이트 → **S4 드릴 재실행 PASS → TASK-230 Done** → Pulse 지시(이음 허용치 재측정 = 넘는 칸 0 · TASK-225 S3a 착수 · S3b = B139) → **TASK-232 S1** `68bd0f1b` → Master 「권고대로」 → **S2** `699fabc1`(포트 `send_dispatch` · ADR-015 §11 Am.) · **S3** `8642e0ab` · 드릴 재실행 PASS → **TASK-232 Done** → Master 「권고대로 마감」. 상세 = session_2026-10-23_007.md.
@@ -91,7 +92,7 @@
 **🖥 RT PC = Pulse 전용 (#277 Master)** — 메인 게이트는 Windows 만 · RT PC 리눅스 게이트는 Master 에게 먼저 묻는다.
 
 
-**▶ 다음 (#350 · 2026-10-24)** — ⓪ 시작하면 Pulse 세션에 상태 한 줄 · 📨 칸 · **CI 판단**(미푸시 = #350 코드 여럿 · TLS · 압축 해제 · 시계 = 크로스 OS 위험 → 정기 11/1 을 기다리지 않을지 · 10 월 잔여 ≈ 146 추정 · 먼저 **WSL 게이트**를 무료로 한 바퀴) · ① **TASK-220 S0d** 사양 · 지식 기록 스키마(ADR-100 D3 · Am.1 — `statement` · 값/범위 · 단위 · `applies_to` · 등급 · 출처 · 수집일 · 빈 근거 · 없는 id 거절 · Rust 타입 + 시험) → ② **S0g** 볼트 자료 반입(`data/site_knowledge/` · 넣지 않는 것 · 고유명 검사 · `TASK-220_S0_intake.md` §S0g) · ③ TASK-209 S6 메인 몫(`ReportedAlarm.category` 를 `AlarmManager` · 콘솔에서) · ④ TASK-207 S4 관제 사본 · ⑤ TASK-222 S5 · S7 · 뒤 = TASK-233(진행 중 축 뒤 첫 순서).
+**▶ 다음 (#352 · 2026-10-24)** — ⓪ Pulse ⑪ 나머지(가상 장치 원인 핸들 · 새 크레이트 `probe-device-link-virtual` = Cargo.lock 항목 · `robot-sim-serve` 입구) merge · ① **TASK-220 S1 생성기**(모듈 `seed` + 바이너리 · 사양 TOML → 시드 꾸러미 · 50 대 이차전지 한 벌 · REST 넣기 · 실제 승격 · 카탈로그 = `data/site_knowledge/` 원형 · 시험 요소) · ② TASK-164 S0 세계 계약(ADR-101 D3 · D4 — Solution 이 명단 + 세계를 넘김 · TASK-210 S2 와 함께) · ③ TASK-207 S4 관제 사본 · ④ TASK-222 S5 · S7 · 뒤 = TASK-233 · **로컬 스택을 다시 띄울 때 Solution · 관제 · order-sim 을 함께 빌드**(관제 전용 토큰).
 
 **❓ Master 결정 대기** — 없음(#350 아홉 모두 답 · 원문 = state_archive §#350 하베스트 이관분).
 
