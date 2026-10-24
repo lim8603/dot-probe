@@ -1003,3 +1003,110 @@ unit = "count"
 applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
 where_to_look = "고정 로봇 셀 제조사 사양서의 투입 · 배출 위치 · 학습용 현장 CAD 도면"
 recorded = 2026-10-24
+
+[[assumption]]
+id = "A-121"
+statement = "이차전지 레퍼런스 현장의 서쪽 끝 정비 · 대기 구역은 건물 길이의 10 % 를 차지한다고 두며, 반입 · 출하 지게차 구역을 따로 나누기 전까지 반입 구역 자리를 이 구역이 쓴다."
+value = 0.1
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 도면의 정비 · 충전 · 대기 구역 면적 · 현장 경험자에게 정비 구역 배치 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-122"
+statement = "이차전지 레퍼런스 현장의 정비 · 대기 구역은 남북 양쪽 모두 정비 블록과 대기 뱅크로 채운다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 도면의 정비 · 대기 구역 구성 · 현장 경험자에게 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-123"
+statement = "이차전지 레퍼런스 현장의 조립 구역은 한쪽에 라미네이션 · 스태킹과 진입 제한 주입 · 봉입실을, 다른 쪽에 매거진 버퍼 · 셀 트레이 버퍼를 두며, 진공 오븐은 전극 구역과의 경계에 선다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "이차전지 셀 공장의 공개 배치도 · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-124"
+statement = "이차전지 레퍼런스 현장의 모듈 · 팩 구역은 한쪽에 모듈 · 팩 조립 라인을, 다른 쪽에 모듈 · 팩 검사 · 포장 라인을 두며, 완제품 적치는 지게차 구역을 나눌 때 더한다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 공장의 공개 배치도 · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-125"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 30 % 는 전극 구역과 진공 오븐 뒤 조립 구역에서 롤을 나르는 롤 운반 리프트 로봇으로 둔다(공정 구역별 모델이라는 것은 증언이고 몫은 가정이다)."
+value = 0.3
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 공정 구역별 로봇 대수 확인 · 롤 반송 빈도에서 대수 산정"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-126"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 32 % 는 조립 · 활성화 구역에서 매거진 · 트레이를 주고받는 컨베이어 탑 AMR 로 둔다."
+value = 0.32
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 공정 구역별 로봇 대수 확인 · 트레이 반송 빈도에서 대수 산정"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-127"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 16 % 는 모듈 · 팩 구역을 맡는 모듈 · 팩 운반 대형 AMR 로 둔다."
+value = 0.16
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 모듈 · 팩 구역 로봇 대수 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-128"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 22 % 는 전 구역에서 키팅 · 소모품을 나르는 소형 잠입 리프트 AMR 로 두며, 네 모델 몫의 합은 1 이다."
+value = 0.22
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 소형 AMR 대수 확인 · 키팅 반송 빈도"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-129"
+statement = "이차전지 레퍼런스 현장의 U턴 링은 차선 쌍이 다른 통로와 만나는 교차에서 7 m 이상 떨어뜨려 둔다."
+value = 7
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 U턴 길 위치 관행 확인 · 교행 통로 현장 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-130"
+statement = "이차전지 레퍼런스 현장의 컨베이어 이재 설비는 짐을 주고받는 면을 바닥에서 0.7 m 높이에 둔다."
+value = 0.7
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "설비사 이재 높이 사양 · 컨베이어 탑 AMR 의 롤러 높이(벤더 데이터시트)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-131"
+statement = "이차전지 레퍼런스 현장의 롤 걸쇠 거치대는 롤을 거는 높이를 바닥에서 1.0 m 에 둔다."
+value = 1.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode", "cell_assembly"] }
+where_to_look = "전극 설비사의 롤 거치대 사양 · 현장 경험자에게 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-132"
+statement = "이차전지 레퍼런스 현장의 롤 자동창고 블록은 구간 폭을 채워 길이 24 ~ 120 m, 포트 레인에서 4.5 m 뒤부터 반쪽 구역 끝까지의 깊이 10 ~ 40 m 로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "롤 자동창고 공급사 사양 · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-133"
+statement = "이차전지 레퍼런스 현장의 화성 · 에이징 자동창고 블록은 구간 폭을 채워 길이 24 ~ 160 m, 포트 레인에서 4.5 m 뒤부터 반쪽 구역 끝까지의 깊이 10 ~ 40 m 로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+where_to_look = "화성 · 에이징 창고 공급사 사양 · 학습용 현장 CAD 도면"
+recorded = 2026-10-24

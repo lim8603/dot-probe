@@ -21,6 +21,7 @@ use serde::Deserialize;
 use super::knowledge::{
     AppliesTo, Grade, KnowledgePack, PackIssue, Range, check_quantity, is_snake_case, issue,
 };
+use super::site::{BoundarySpec, Composition, EquipmentUse, FleetShare, ZoneSpec};
 
 /// The spec schema this build reads.
 pub const SPEC_SCHEMA: u32 = 1;
@@ -44,6 +45,21 @@ pub struct SiteSpec {
     pub values: BTreeMap<String, Valued>,
     #[serde(default, rename = "test_element")]
     pub test_elements: Vec<TestElement>,
+    /// A site type of the catalogue the layout follows.
+    #[serde(default)]
+    pub site_type: Option<String>,
+    /// Process zones, west to east in flow order.
+    #[serde(default, rename = "zone")]
+    pub zones: Vec<ZoneSpec>,
+    /// Equipment standing across a zone boundary.
+    #[serde(default, rename = "boundary")]
+    pub boundaries: Vec<BoundarySpec>,
+    /// The fleet's robot models by share.
+    #[serde(default)]
+    pub fleet: Vec<FleetShare>,
+    /// How each placed equipment archetype presents its ports, by id.
+    #[serde(default)]
+    pub equipment: BTreeMap<String, EquipmentUse>,
 }
 
 /// A value with the record it rests on: a number or a range, its unit, and
@@ -227,6 +243,21 @@ impl SiteSpec {
             }
             report.test_elements += 1;
         }
+        if let Some(id) = &self.site_type
+            && !pack.site_types.contains_key(id)
+        {
+            issues.push(issue(
+                "spec",
+                format!("site type `{id}` is not in the catalogue"),
+            ));
+        }
+        Composition {
+            zones: &self.zones,
+            boundaries: &self.boundaries,
+            fleet: &self.fleet,
+            equipment: &self.equipment,
+        }
+        .check(pack, &site, &mut report, &mut issues);
         if issues.is_empty() {
             Ok(report)
         } else {
@@ -255,12 +286,29 @@ pub(crate) fn check_valued(
 ) -> Option<BasisClass> {
     let before = issues.len();
     check_spec_quantity(at, value.value, value.range, &value.unit, issues);
+    let class = check_basis(at, &value.basis, gate, pack, site, issues);
+    check_rests_on(at, value, pack, issues);
+    if issues.len() == before { class } else { None }
+}
+
+/// Checks that a basis names records the pack holds, for this site, and of
+/// the strength `gate` asks for; answers its class, or `None` once a defect
+/// is recorded.
+pub(crate) fn check_basis(
+    at: &str,
+    basis: &Basis,
+    gate: bool,
+    pack: &KnowledgePack,
+    site: Option<&Site<'_>>,
+    issues: &mut Vec<PackIssue>,
+) -> Option<BasisClass> {
+    let before = issues.len();
     let fit = |id: &str, applies_to: &AppliesTo, issues: &mut Vec<PackIssue>| {
         if let Some(site) = site {
             check_fit(at, id, applies_to, site, issues);
         }
     };
-    let class = match &value.basis {
+    let class = match basis {
         Basis::Fact(ids) => {
             if ids.is_empty() {
                 issues.push(issue(at, "`basis.fact` lists no fact"));
@@ -305,6 +353,62 @@ pub(crate) fn check_valued(
         ));
     }
     if issues.len() == before { class } else { None }
+}
+
+/// A value lies within the numbers the records it cites hold in its unit: a
+/// spec saying 7.5 m on an assumption of 7.0 m is refused. A record in
+/// another unit, or with no number, is something the value was worked out
+/// from, and is not compared.
+fn check_rests_on(at: &str, value: &Valued, pack: &KnowledgePack, issues: &mut Vec<PackIssue>) {
+    let held = |v: Option<f64>, r: Option<Range>, unit: Option<&String>| {
+        if unit.map(String::as_str) != Some(value.unit.as_str()) {
+            return None;
+        }
+        v.map(|v| (v, v)).or_else(|| r.map(|r| (r.min, r.max)))
+    };
+    let records: Vec<(f64, f64)> = match &value.basis {
+        Basis::Fact(ids) => ids
+            .iter()
+            .filter_map(|id| pack.facts.get(id))
+            .filter_map(|f| held(f.value, f.range, f.unit.as_ref()))
+            .collect(),
+        Basis::Testimony(id) => pack
+            .testimony
+            .get(id)
+            .and_then(|t| held(t.value, t.range, t.unit.as_ref()))
+            .into_iter()
+            .collect(),
+        Basis::Assumption(id) => pack
+            .assumptions
+            .get(id)
+            .and_then(|a| held(a.value, a.range, a.unit.as_ref()))
+            .into_iter()
+            .collect(),
+    };
+    let Some((low, high)) = records
+        .iter()
+        .copied()
+        .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+    else {
+        return;
+    };
+    let Some((from, to)) = value
+        .value
+        .map(|v| (v, v))
+        .or_else(|| value.range.map(|r| (r.min, r.max)))
+    else {
+        return;
+    };
+    let slack = 1e-9 * high.abs().max(1.0);
+    if from < low - slack || to > high + slack {
+        issues.push(issue(
+            at,
+            format!(
+                "{from} – {to} {} lies outside {low} – {high}, what the records it cites hold",
+                value.unit
+            ),
+        ));
+    }
 }
 
 /// Refuses a record whose conditions leave the site out: another industry, or

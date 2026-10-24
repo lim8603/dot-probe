@@ -107,3 +107,4 @@ unit = "h"
 applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
 date = 2026-10-24
 uncertain = true
+

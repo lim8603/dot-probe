@@ -89,6 +89,24 @@ unit = "m"
 applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
 where_to_look = "A plant's own layout drawing, or a vendor's aisle guide."
 recorded = 2026-10-18
+
+[[assumption]]
+id = "A-005"
+statement = "The roll carrier is 1.4 m wide."
+value = 1.4
+unit = "m"
+applies_to = { size_class = ["large"] }
+where_to_look = "The carrier's datasheet."
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-006"
+statement = "A vacuum oven is 3 m wide."
+value = 3.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "The oven maker's drawing."
+recorded = 2026-10-24
 "#;
 
 const TESTIMONY: &str = r#"
@@ -110,7 +128,7 @@ size_class = "large"
 statement = "A lift carrier that sets a roll on a latch rack and backs out."
 industry = ["secondary_battery"]
 values.length = { value = 2.0, unit = "m", basis = { testimony = "M-01" } }
-values.width = { value = 1.4, unit = "m", basis = { assumption = "A-001" } }
+values.width = { value = 1.4, unit = "m", basis = { assumption = "A-005" } }
 values.payload = { value = 1500, unit = "kg", basis = { fact = ["F-0001"] } }
 "#;
 
@@ -121,7 +139,7 @@ name = "Vacuum oven"
 statement = "A pass-through oven a roll goes in at the front of and out at the back."
 industry = ["secondary_battery"]
 process_area = ["electrode"]
-values.width = { value = 3.0, unit = "m", basis = { assumption = "A-001" } }
+values.width = { value = 3.0, unit = "m", basis = { assumption = "A-006" } }
 values.depth = { value = 4.0, unit = "m", basis = { assumption = "A-001" } }
 "#;
 
@@ -230,7 +248,7 @@ fn the_fixture_pack_reads_whole() {
     assert_eq!(pack.process_areas.len(), 2);
     assert_eq!(pack.sources.len(), 2);
     assert_eq!(pack.facts.len(), 4);
-    assert_eq!(pack.assumptions.len(), 1);
+    assert_eq!(pack.assumptions.len(), 3);
     assert!(pack.testimony["M-01"].uncertain);
     assert_eq!(pack.facts["F-0003"].grade, Grade::Estimated);
 }
@@ -792,7 +810,7 @@ fn the_fixture_catalogue_reads_whole() {
 fn an_archetype_carries_its_outline() {
     let issues = pack_issues(
         robots,
-        "values.width = { value = 1.4, unit = \"m\", basis = { assumption = \"A-001\" } }
+        "values.width = { value = 1.4, unit = \"m\", basis = { assumption = \"A-005\" } }
 ",
         "",
     );
@@ -811,8 +829,8 @@ fn an_archetype_carries_its_outline() {
 fn an_archetype_outline_takes_the_geometry_rule() {
     let issues = pack_issues(
         robots,
-        "values.width = { value = 1.4, unit = \"m\", basis = { assumption = \"A-001\" } }",
-        "values.width = { value = 1.4, unit = \"m\", basis = { fact = [\"F-0001\"] } }",
+        "values.width = { value = 1.4, unit = \"m\", basis = { assumption = \"A-005\" } }",
+        "values.width = { value = 2.88, unit = \"m\", basis = { fact = [\"F-0001\"] } }",
     );
     assert_one(
         &issues,
@@ -897,4 +915,18 @@ fn a_spec_places_only_catalogued_test_elements() {
         &spec_issues("element = \"speed_door\"", "element = \"moat\""),
         "`moat` is not a test element of the catalogue",
     );
+}
+
+#[test]
+fn a_value_lies_within_the_records_it_cites() {
+    assert_one(
+        &spec_issues(
+            "[geometry.lane_pair_spacing]\nvalue = 4.0",
+            "[geometry.lane_pair_spacing]\nvalue = 4.5",
+        ),
+        "geometry.lane_pair_spacing: 4.5 – 4.5 m lies outside 4 – 4",
+    );
+    // A record in another unit is something the value was worked out from.
+    let (_, report) = SiteSpec::parse(SPEC, &pack()).unwrap();
+    assert_eq!(report.by_basis[&BasisClass::Fact(Grade::Estimated)], 1);
 }

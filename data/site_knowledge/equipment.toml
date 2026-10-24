@@ -190,3 +190,21 @@ process_area = ["module_pack"]
 values.width = { range = { min = 4.5, max = 7.6 }, unit = "m", basis = { assumption = "A-118" } }
 values.depth = { range = { min = 4.6, max = 7.6 }, unit = "m", basis = { assumption = "A-119" } }
 values.ports = { range = { min = 1, max = 2 }, unit = "count", basis = { assumption = "A-120" } }
+
+[[equipment]]
+id = "roll_stocker"
+name = "롤 자동창고"
+statement = "전극 롤을 공정 사이에 쌓아 두는 자동창고이며, 본선 옆 단방향 포트 레인에서 롤 운반 로봇이 쌍으로 늘어선 포트로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["electrode"]
+values.width = { range = { min = 24, max = 120 }, unit = "m", basis = { assumption = "A-132" } }
+values.depth = { range = { min = 10, max = 40 }, unit = "m", basis = { assumption = "A-132" } }
+
+[[equipment]]
+id = "formation_stocker"
+name = "화성 · 에이징 자동창고"
+statement = "조립을 마친 셀 트레이를 충방전 · 에이징하는 동안 쌓아 두는 자동창고이며, 본선 옆 단방향 포트 레인에서 컨베이어 탑 AMR 이 쌍으로 늘어선 포트로 주고받는다."
+industry = ["secondary_battery"]
+process_area = ["formation"]
+values.width = { range = { min = 24, max = 160 }, unit = "m", basis = { assumption = "A-133" } }
+values.depth = { range = { min = 10, max = 40 }, unit = "m", basis = { assumption = "A-133" } }

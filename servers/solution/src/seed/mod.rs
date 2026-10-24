@@ -3,7 +3,14 @@
 
 pub mod catalog;
 pub mod knowledge;
+pub mod layout;
+pub mod net;
+pub mod overlay;
+pub mod render;
+pub mod site;
 pub mod spec;
 
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod tests;
