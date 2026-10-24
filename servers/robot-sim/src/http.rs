@@ -486,15 +486,21 @@ mod tests {
             ),
             (
                 "PUT",
-                format!("/robots/{id}/causes/fleet_link_lost"),
+                format!("/robots/{id}/causes/warp_core_breach"),
                 "",
                 StatusCode::NOT_FOUND,
             ),
             (
                 "DELETE",
-                format!("/robots/{id}/causes/fleet_link_lost"),
+                format!("/robots/{id}/causes/warp_core_breach"),
                 "",
                 StatusCode::NOT_FOUND,
+            ),
+            (
+                "PUT",
+                format!("/robots/{id}/causes/fleet_link_lost"),
+                "",
+                StatusCode::CONFLICT,
             ),
             (
                 "PUT",

@@ -3356,6 +3356,7 @@ dependencies = [
  "axum 0.8.8",
  "http-body-util",
  "jsonwebtoken",
+ "probe-device-link-virtual",
  "probe-fleet-interface",
  "probe-fleet-interface-conduit",
  "probe-robot-server",

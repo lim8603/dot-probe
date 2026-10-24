@@ -30,6 +30,7 @@
 //! runs without an entrance at all, as measuring a robot's cost does. See ADR-101.
 
 mod http;
+mod relay;
 mod roster;
 
 use std::collections::HashMap;
@@ -37,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use probe_device_link_virtual::LinkCause;
 use probe_robot_server::assembly::{self, AssembledRobot, RobotSpec};
 use probe_robot_server::boot::Boot;
 use probe_robot_server::causes::CauseBoard;
@@ -188,28 +190,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut stop = StopSignals::listen()?;
     let started = Instant::now();
     let linked = planned.iter().filter(|p| p.brokers.is_some()).count();
-    let mut robots = Vec::with_capacity(planned.len());
-    let mut boards = Vec::with_capacity(planned.len());
-    for plan in planned {
-        if let Some(dir) = &plan.data_dir {
-            forget_dock(dir).await?;
-        }
-        let spec = RobotSpec {
-            robot_id: plan.id,
-            brokers: plan.brokers,
-            data_dir: plan.data_dir,
-            boot: Boot::start(),
-            restarted_on_reset: false,
-        };
-        let mut robot = Box::pin(assembly::assemble(&plan.config, spec)).await?;
-        boards.push(http::SimRobot {
-            id: plan.id,
-            model: plan.config.robot.name.clone(),
-            board: Arc::new(CauseBoard::new(std::mem::take(&mut robot.causes))),
-        });
-        Box::pin(robot.start()).await?;
-        robots.push(robot);
-    }
+    let (robots, boards) = Box::pin(start_robots(planned)).await?;
     entrance.serve(boards).await?;
     tracing::info!(
         "{} robots running ({linked} linked to a fleet), started in {} ms",
@@ -330,6 +311,73 @@ fn simulated_model(toml: &str, name: &str) -> Result<ModelConfig, String> {
     }
     config.realtime.mode = RealtimeMode::Off;
     Ok(config)
+}
+
+/// Assembles and starts every robot `planned`, each linked through a relay where it
+/// can be, and returns them with the boards the entrance puts causes on.
+///
+/// # Errors
+/// A robot that does not assemble or start, or a relay that cannot be bound.
+async fn start_robots(
+    planned: Vec<Planned>,
+) -> Result<(Vec<AssembledRobot>, Vec<http::SimRobot>), Box<dyn std::error::Error>> {
+    let mut robots = Vec::with_capacity(planned.len());
+    let mut boards = Vec::with_capacity(planned.len());
+    for plan in planned {
+        if let Some(dir) = &plan.data_dir {
+            forget_dock(dir).await?;
+        }
+        let (brokers, fleet_link) = match plan.brokers {
+            Some(brokers) => {
+                let (brokers, link) = relayed(brokers).await?;
+                (Some(brokers), link)
+            }
+            None => (None, None),
+        };
+        let spec = RobotSpec {
+            robot_id: plan.id,
+            brokers,
+            data_dir: plan.data_dir,
+            boot: Boot::start(),
+            restarted_on_reset: false,
+        };
+        let mut robot = Box::pin(assembly::assemble(&plan.config, spec)).await?;
+        if let Some(link) = fleet_link {
+            robot.causes.set_fleet_link(link);
+        }
+        boards.push(http::SimRobot {
+            id: plan.id,
+            model: plan.config.robot.name.clone(),
+            board: Arc::new(CauseBoard::new(std::mem::take(&mut robot.causes))),
+        });
+        Box::pin(robot.start()).await?;
+        robots.push(robot);
+    }
+    Ok((robots, boards))
+}
+
+/// `brokers` as the robot dials them through a relay the simulator can cut, with the
+/// link that cuts it: each broker on a loopback host gets its own relay on that host.
+/// Brokers elsewhere are dialled directly and the robot takes no `fleet_link_lost`.
+///
+/// # Errors
+/// A relay cannot be bound.
+async fn relayed(mut brokers: Brokers) -> Result<(Brokers, Option<LinkCause>), String> {
+    if !brokers
+        .addrs
+        .iter()
+        .all(|(host, _)| relay::is_loopback(host))
+    {
+        return Ok((brokers, None));
+    }
+    let link = LinkCause::default();
+    for (host, port) in &mut brokers.addrs {
+        let upstream = (host.clone(), *port);
+        *port = relay::start(host, upstream, link.clone())
+            .await
+            .map_err(|e| format!("relay to {host}:{port}: {e}"))?;
+    }
+    Ok((brokers, Some(link)))
 }
 
 /// Where the entrance for causes listens, if anywhere, read before any robot starts
