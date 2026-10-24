@@ -39,6 +39,7 @@ import { SearchField } from '../../components/master/FilterField';
 import { unitAdornment, withUnit } from '../../components/master/withUnit';
 import { formatDate } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
+import { systemName } from '../../lib/systemNames';
 import { AddBandButton, AxisValuesField, BandsField, DriveCell, DriveLimitsTable, DriveSection } from './DriveLimitsParts';
 import {
   type DeclaredDraft,
@@ -336,7 +337,13 @@ export default function PayloadsView() {
   // Material and creation date are read after picking, in the detail property grid.
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('payloads.columns.name'), flex: 1, minWidth: 140 },
+      {
+        field: 'name',
+        headerName: t('payloads.columns.name'),
+        flex: 1,
+        minWidth: 140,
+        valueGetter: (_v, row) => systemName(t, (row as Payload).name, (row as Payload).is_system),
+      },
       // Dimensions and weight are separate columns; the unit sits in the column header, not the value.
       {
         field: '_dims',
@@ -530,7 +537,7 @@ export default function PayloadsView() {
         <DriveLimitsTable
           pickLabel={t('driveLimits.table.pickRobotModel')}
           pickValue={previewModel?.id ?? ''}
-          options={drivingModels.map((m) => ({ value: m.id, label: m.name }))}
+          options={drivingModels.map((m) => ({ value: m.id, label: systemName(t, m.name, m.is_system) }))}
           onPick={setPreviewModelId}
           outcome={previewOutcome}
         />
@@ -575,7 +582,7 @@ export default function PayloadsView() {
         detail={
           selectedPayload ? (
         <MasterDetailShell
-          title={selectedPayload.name}
+          title={systemName(t, selectedPayload.name, selectedPayload.is_system)}
           // Tracking shows as one chip next to the title.
           titleAdornment={
             !editing ? (

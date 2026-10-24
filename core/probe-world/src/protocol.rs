@@ -371,37 +371,47 @@ pub fn digest(body: &ProtocolBody) -> String {
     hex::encode(Sha256::digest(canonical.as_bytes()))
 }
 
-/// The body of the system protocol `name` as the Solution's baseline migration
-/// seeds it, `sql` being that migration's text: what tests run to exercise the
-/// standard protocols as they ship. `None` when `sql` seeds no protocol by that
-/// name or its body does not parse.
+/// The body of the system protocol `name` as the Solution's migrations leave
+/// it, `sql` being their text in order: what tests run to exercise the
+/// standard protocols as they ship. `None` when `sql` writes no protocol by
+/// that name or its body does not parse.
 ///
-/// Reads the `INSERT INTO public.protocols` rows, each body quoted `$j$…$j$`;
-/// the pinned versions in `protocol_versions` are not read.
+/// Reads the `INSERT INTO public.protocols` rows and the
+/// `UPDATE public.protocols SET name = …, body = …` statements that move a
+/// protocol to its next version, each body quoted `$j$…$j$`: an update wins
+/// over the insert, and a later update over an earlier one. The pinned
+/// versions in `protocol_versions` are not read.
 #[must_use]
 pub fn seeded_body(sql: &str, name: &str) -> Option<ProtocolBody> {
-    let head = format!("('{}',", name.replace('\'', "''"));
-    sql.split("INSERT INTO public.protocols (")
-        .skip(1)
-        .find_map(|statement| {
-            let row = statement.split_once("VALUES\n  ")?.1;
-            if !row.starts_with(&head) {
-                return None;
-            }
-            serde_json::from_str(row.split("$j$").nth(1)?).ok()
-        })
+    let quoted = format!("'{}'", name.replace('\'', "''"));
+    let inserted = format!("({quoted},");
+    let renamed = format!("SET name = {quoted},");
+    let mut found = None;
+    for statement in sql.split("INSERT INTO public.protocols (").skip(1) {
+        if let Some((_, row)) = statement.split_once("VALUES\n  ")
+            && row.starts_with(&inserted)
+        {
+            found = row.split("$j$").nth(1);
+        }
+    }
+    for statement in sql.split("UPDATE public.protocols\n").skip(1) {
+        if statement.trim_start().starts_with(&renamed) {
+            found = statement.split("$j$").nth(1);
+        }
+    }
+    serde_json::from_str(found?).ok()
 }
 
 #[cfg(test)]
 mod tests {
 
     fn seeded(name: &str) -> ProtocolBody {
-        const SEED: &str = include_str!("../../../servers/solution/migrations/0001_baseline.sql");
+        const SEED: &str = crate::seeded::SOLUTION_MIGRATIONS;
         let name = match name {
-            "transfer" => "프로브 표준 이재 IR",
-            "load" => "프로브 표준 적재 IR",
-            "both" => "프로브 표준 양방향 IR",
-            "charger" => "프로브 표준 충전기",
+            "transfer" => "Probe standard transfer IR",
+            "load" => "Probe standard load IR",
+            "both" => "Probe standard bidirectional IR",
+            "charger" => "Probe standard charger",
             other => other,
         };
         super::seeded_body(SEED, name).unwrap()

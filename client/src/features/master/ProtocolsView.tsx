@@ -48,6 +48,7 @@ import {
   EMPTY_PROTOCOL_BODY,
   PROTOCOL_MEDIA,
   cloneBody,
+  localStageNames,
   useProtocolCatalog,
   useProtocolReferences,
   type Protocol,
@@ -56,6 +57,7 @@ import {
 } from './useProtocols';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
+import { systemName, systemStageName } from '../../lib/systemNames';
 
 type UpsertProtocol = components['schemas']['UpsertProtocol'];
 type CloneProtocol = components['schemas']['CloneProtocol'];
@@ -269,7 +271,7 @@ export default function ProtocolsView() {
       setOrigin({ template: 'custom', direction: null });
       return;
     }
-    setBody(cloneBody(source.body));
+    setBody(localStageNames(cloneBody(source.body), (name) => systemStageName(t, name, true)));
     setOrigin({ template: source.template, direction: source.direction ?? null });
     form.setValue('medium', source.medium);
     form.setValue('active_low', source.active_low);
@@ -306,7 +308,7 @@ export default function ProtocolsView() {
   const [cloning, setCloning] = useState(false);
   const openClone = (source: Protocol) => {
     setCloneOf(source);
-    setCloneForm({ name: `${source.name} (copy)`, organization_id: source.organization_id ?? '', medium: source.medium });
+    setCloneForm({ name: `${systemName(t, source.name, source.is_system)} (copy)`, organization_id: source.organization_id ?? '', medium: source.medium });
   };
   const submitClone = async () => {
     if (!cloneOf || !cloneForm.name.trim() || !cloneForm.organization_id) return;
@@ -376,7 +378,7 @@ export default function ProtocolsView() {
               data-testid="protocol-name"
               sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600, lineHeight: 1.3 }}
             >
-              {String(params.value)}
+              {systemName(t, String(params.value), params.row.is_system)}
             </Box>
             <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.secondary' }}>
               {[
@@ -477,7 +479,7 @@ export default function ProtocolsView() {
         detail={
           selected && current ? (
             <MasterDetailShell
-              title={selected.name}
+              title={systemName(t, selected.name, selected.is_system)}
               headerEditor={
                 editing ? (
                   <TextField
@@ -641,6 +643,7 @@ export default function ProtocolsView() {
                     key={`${selected.id}@${selected.version}`}
                     body={current.body}
                     onChange={editing ? (next) => patchDraft({ body: next }) : undefined}
+                    system={selected.is_system}
                   />
                   {/*
  * A bidirectional protocol splits into two or more branches after the shared opening (see
@@ -651,7 +654,7 @@ export default function ProtocolsView() {
                     <Stack key={branch.key} spacing={0.5} sx={{ pt: 1 }}>
                       <Stack direction="row" alignItems="baseline" spacing={1}>
                         <Typography variant="subtitle2">
-                          {t('protocols.branch.title', { name: branch.name })}
+                          {t('protocols.branch.title', { name: systemStageName(t, branch.name, selected.is_system) })}
                         </Typography>
                         <Typography variant="caption" color="text.secondary">
                           {t('protocols.branch.when', { signals: branch.when.join(' · ') })}
@@ -660,6 +663,7 @@ export default function ProtocolsView() {
                       <ProtocolBodyEditor
                         key={`${selected.id}@${selected.version}#${branch.key}`}
                         body={{ signals: current.body.signals, stages: branch.stages }}
+                        system={selected.is_system}
                         onChange={
                           editing
                             ? (next) =>
@@ -699,7 +703,7 @@ export default function ProtocolsView() {
               <MenuItem value="custom">{t('protocols.template.custom')}</MenuItem>
               {systemTemplates.map((p) => (
                 <MenuItem key={p.id} value={p.id}>
-                  {p.name}
+                  {systemName(t, p.name, p.is_system)}
                 </MenuItem>
               ))}
             </TextField>
@@ -755,7 +759,7 @@ export default function ProtocolsView() {
       <CrudConfirmDeleteDialog edit={edit} />
 
       <Dialog open={cloneOf !== null} onClose={() => (cloning ? undefined : setCloneOf(null))} fullWidth maxWidth="xs">
-        <DialogTitle>{t('protocols.clone.title', { name: cloneOf?.name ?? '' })}</DialogTitle>
+        <DialogTitle>{t('protocols.clone.title', { name: cloneOf ? systemName(t, cloneOf.name, cloneOf.is_system) : '' })}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
             <TextField

@@ -25,12 +25,11 @@ const GIVE_UP_MS: u64 = 600_000;
 
 /// Transfer, load and bidirectional, as seeded.
 fn seeded_bodies() -> [ProtocolBody; 3] {
-    const SEED: &str =
-        include_str!("../../../../../../servers/solution/migrations/0001_baseline.sql");
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
     [
-        "프로브 표준 이재 IR",
-        "프로브 표준 적재 IR",
-        "프로브 표준 양방향 IR",
+        "Probe standard transfer IR",
+        "Probe standard load IR",
+        "Probe standard bidirectional IR",
     ]
     .map(|name| probe_world::protocol::seeded_body(SEED, name).unwrap())
 }
@@ -437,9 +436,8 @@ fn a_world_refuses_a_repeated_port_or_a_shared_radio_address() {
 
 /// The standard charger as the Solution seeds it.
 fn charger_body() -> ProtocolBody {
-    const SEED: &str =
-        include_str!("../../../../../../servers/solution/migrations/0001_baseline.sql");
-    probe_world::protocol::seeded_body(SEED, "프로브 표준 충전기").unwrap()
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
+    probe_world::protocol::seeded_body(SEED, "Probe standard charger").unwrap()
 }
 
 /// Runs a charge to its end with the robot's module `pio` at the charger `link`
@@ -515,9 +513,9 @@ fn a_transfer_port_is_no_charger() {
 
 #[test]
 fn a_rack_that_trades_no_signals_never_answers_and_still_holds_its_payload() {
-    const SEED: &str =
-        include_str!("../../../../../../servers/solution/migrations/0001_baseline.sql");
-    let body = probe_world::protocol::seeded_body(SEED, "프로브 표준 신호 없는 이재").unwrap();
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
+    let body =
+        probe_world::protocol::seeded_body(SEED, "Probe standard signal-less transfer").unwrap();
     let [transfer, _, _] = seeded_bodies();
     let spec = PortSpec {
         id: "R1".into(),
@@ -554,39 +552,9 @@ fn a_rack_that_trades_no_signals_never_answers_and_still_holds_its_payload() {
     assert!(!material.load(Ordering::Acquire));
 }
 
-/// The standard door's shape with what the robot needs to run it: the pass stage,
-/// the door's open and closed roles and an error signal on each side.
+/// The standard door, as the Solution seeds it.
 fn door_body() -> ProtocolBody {
-    serde_json::from_str(
-        r#"{
-          "signals": {
-            "robot_to_equipment": [
-              {"bit": 0, "name": "VALID",     "behavior": "LEVEL_HOLD"},
-              {"bit": 1, "name": "OPEN_REQ",  "behavior": "LEVEL_HOLD"},
-              {"bit": 2, "name": "HOLD",      "behavior": "LEVEL_HOLD"},
-              {"bit": 3, "name": "CLOSE_REQ", "behavior": "LEVEL_HOLD"},
-              {"bit": 7, "name": "ERROR",     "behavior": "FAULT", "role": "error"}
-            ],
-            "equipment_to_robot": [
-              {"bit": 0, "name": "READY",  "behavior": "LEVEL_HOLD"},
-              {"bit": 1, "name": "OPENED", "behavior": "STATE_MIRROR", "role": "door_open"},
-              {"bit": 2, "name": "CLOSED", "behavior": "STATE_MIRROR", "role": "door_closed"},
-              {"bit": 7, "name": "ERROR",  "behavior": "FAULT", "role": "error"}
-            ]
-          },
-          "stages": [
-            {"name": "init",   "expect": [],                  "output": [],                     "timeout_s": 10},
-            {"name": "start",  "expect": [],                  "output": ["VALID"],              "timeout_s": 60},
-            {"name": "open",   "expect": ["READY"],           "output": ["VALID", "OPEN_REQ"],  "timeout_s": 30},
-            {"name": "opened", "expect": ["READY", "OPENED"], "output": ["VALID", "OPEN_REQ"],  "timeout_s": 30},
-            {"name": "pass",   "expect": ["READY", "OPENED"], "output": ["VALID", "HOLD"],      "timeout_s": 300, "action": "pass"},
-            {"name": "close",  "expect": ["READY", "OPENED"], "output": ["VALID", "CLOSE_REQ"], "timeout_s": 30},
-            {"name": "closed", "expect": ["READY", "CLOSED"], "output": ["VALID"],              "timeout_s": 30},
-            {"name": "end",    "expect": [],                  "output": [],                     "timeout_s": 10}
-          ]
-        }"#,
-    )
-    .unwrap()
+    probe_world::seeded::standard_body("Probe standard door RF")
 }
 
 #[test]

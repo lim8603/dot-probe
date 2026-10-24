@@ -34,7 +34,7 @@ uuid = { version = "1", features = ["v4"] }
 # The fleet's side of the link, and a broker in the test process for both to reach.
 probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit" }
-probe-world = { path = "../../core/probe-world" }
+probe-world = { path = "../../core/probe-world", features = ["seeded-protocols"] }
 rumqttd = { workspace = true }
 # The entrance's router, called in the test process.
 tower = { version = "0.5", features = ["util"] }

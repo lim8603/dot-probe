@@ -17,6 +17,8 @@ default = []
 wasm = ["wasm-bindgen", "serde-wasm-bindgen", "js-sys", "getrandom", "uuid/js", "dep:probe-motion"]
 # OpenAPI schemas for the types a server publishes in its API contract.
 openapi = ["dep:utoipa"]
+# The standard protocols as the Solution's migrations ship them, for tests.
+seeded-protocols = []
 
 [dependencies]
 probe-math = { path = "../probe-math" }

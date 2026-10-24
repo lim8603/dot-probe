@@ -59,6 +59,7 @@ tonic-build = { workspace = true }
 # code below it keeps the workspace lints.
 
 [dev-dependencies]
+probe-world = { path = "../../../../core/probe-world", features = ["seeded-protocols"] }
 # The embeddable MQTT broker the MQTT tests stand up in-process, the way the
 # gRPC tests stand up a loopback tonic server, built as a fleet builds its own.
 rumqttd = { workspace = true, features = ["validate-tenant-prefix"] }

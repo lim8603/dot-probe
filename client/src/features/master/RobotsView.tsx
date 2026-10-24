@@ -53,6 +53,7 @@ import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { MONO_FONT } from '../../theme/theme';
 import { withUnit } from '../../components/master/withUnit';
 import { fs } from '../../theme/tokens';
+import { systemName } from '../../lib/systemNames';
 import { formatDate } from '../../lib/dateFormat';
 import { apiClient } from '../../api/client';
 import RobotDrivePanel from './RobotDrivePanel';
@@ -311,7 +312,7 @@ export default function RobotsView() {
         renderCell: (params) => (
           <Stack sx={{ minWidth: 0 }}>
             <Typography variant="body2" noWrap>
-              {params.value}
+              {systemName(t, String(params.value), params.row.is_system)}
             </Typography>
             <Typography variant="caption" color="text.secondary" noWrap aria-hidden>
               {t(`robots.kind.${robotKindOf(params.row.robot_kind)}`)}
@@ -893,7 +894,7 @@ export default function RobotsView() {
         detail={
           selectedModel ? (
             <MasterDetailShell
-              title={selectedModel.name}
+              title={systemName(t, selectedModel.name, selectedModel.is_system)}
               titleAdornment={
                 <Chip variant="outlined" label={t(`robots.kind.${robotKindOf(selectedModel.robot_kind)}`)} />
               }

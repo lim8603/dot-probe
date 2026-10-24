@@ -31,11 +31,11 @@ use probe_world::{
 use uuid::Uuid;
 
 const MODEL: &str = include_str!("../../../deploy/robot-sim/dev-amr.toml");
-const SEED: &str = include_str!("../../solution/migrations/0001_baseline.sql");
+const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
 
 /// The standard transfer protocol, as seeded.
 fn transfer_body() -> ProtocolBody {
-    probe_world::protocol::seeded_body(SEED, "프로브 표준 이재 IR")
+    probe_world::protocol::seeded_body(SEED, "Probe standard transfer IR")
         .expect("the seeded transfer body")
 }
 

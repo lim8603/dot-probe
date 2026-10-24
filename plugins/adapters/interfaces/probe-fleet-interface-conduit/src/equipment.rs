@@ -340,8 +340,9 @@ pub(crate) mod tests {
     /// The seeded standard bidirectional body: it names roles, `expect_off`,
     /// actions and branches, so a round trip of it covers every part of a body.
     fn bidirectional() -> PinnedProtocol {
-        let seed = include_str!("../../../../../servers/solution/migrations/0001_baseline.sql");
-        let body = probe_world::protocol::seeded_body(seed, "프로브 표준 양방향 IR").unwrap();
+        let seed = probe_world::seeded::SOLUTION_MIGRATIONS;
+        let body =
+            probe_world::protocol::seeded_body(seed, "Probe standard bidirectional IR").unwrap();
         assert!(!body.branches.is_empty());
         PinnedProtocol::new("p-1".to_owned(), 2, "RF".to_owned(), false, body)
     }
@@ -494,9 +495,7 @@ pub(crate) mod tests {
 
     /// A door on a route, over each medium.
     fn door(medium: &str, comm_id: Option<&str>) -> DoorPass {
-        let migration =
-            include_str!("../../../../../servers/solution/migrations/0002_standard_door_v2.sql");
-        let body = probe_world::protocol::seeded_body(migration, "프로브 표준 도어 RF").unwrap();
+        let body = probe_world::seeded::standard_body("Probe standard door RF");
         DoorPass {
             equipment_id: "door-3".to_owned(),
             port: "west".to_owned(),

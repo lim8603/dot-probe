@@ -13,14 +13,14 @@ use probe_fleet_interface::equipment::{ContactOffset, EquipmentStep, TransferDir
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 
 const MODEL: &str = include_str!("../models/virtual_default.toml");
-const SEED: &str = include_str!("../../solution/migrations/0001_baseline.sql");
+const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
 
 /// Transfer, load and bidirectional, as seeded.
 fn seeded_bodies() -> [ProtocolBody; 3] {
     [
-        "프로브 표준 이재 IR",
-        "프로브 표준 적재 IR",
-        "프로브 표준 양방향 IR",
+        "Probe standard transfer IR",
+        "Probe standard load IR",
+        "Probe standard bidirectional IR",
     ]
     .map(|name| probe_world::protocol::seeded_body(SEED, name).unwrap())
 }

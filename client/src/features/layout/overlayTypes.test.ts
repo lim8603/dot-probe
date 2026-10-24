@@ -341,7 +341,7 @@ describe('direct_comm (ADR-063: owned by the port)', () => {
           direct_comm: {
             protocol_id: 'p-1',
             timeout_overrides: { '2': 240 },
-            protocol_name: '프로브 표준 이재 RF',
+            protocol_name: 'Probe standard transfer RF',
             protocol_medium: 'RF',
             protocol_version: 1,
             protocol_stage_count: 11,
@@ -353,7 +353,7 @@ describe('direct_comm (ADR-063: owned by the port)', () => {
     expect(doc.ports[0].direct_comm).toEqual({
       protocol_id: 'p-1',
       timeout_overrides: { '2': 240 },
-      protocol_name: '프로브 표준 이재 RF',
+      protocol_name: 'Probe standard transfer RF',
       protocol_medium: 'RF',
       protocol_version: 1,
       protocol_stage_count: 11,

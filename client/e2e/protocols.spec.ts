@@ -48,7 +48,8 @@ test('protocol master-detail - read-only standard templates, create from templat
   await expect(page.getByRole('heading', { name: '규약', exact: true })).toBeVisible();
 
   // ── Standard templates: seeded, read-only ──────────────────────────────
-  await page.getByPlaceholder('이름으로 검색…').fill('프로브 표준');
+  // The list searches the stored name: a standard template keeps an English one and shows translated.
+  await page.getByPlaceholder('이름으로 검색…').fill('Probe standard');
   await expect(rowByName(page, '프로브 표준 이재 RF')).toBeVisible();
   await expect(rowByName(page, '프로브 표준 적재 IR')).toBeVisible();
   await expect(rowByName(page, '프로브 표준 충전기')).toBeVisible();
@@ -184,7 +185,7 @@ test('bidirectional protocol - common opening plus branch grids, and branches ca
 
   const dialog = page.getByRole('dialog');
   await page.goto('/master/protocols');
-  await page.getByPlaceholder('이름으로 검색…').fill('양방향');
+  await page.getByPlaceholder('이름으로 검색…').fill('bidirectional');
   await rowByName(page, '프로브 표준 양방향 RF').getByTestId('protocol-name').click();
 
   // Direction and source template render as words; the raw `bidirectional` must not leak.
@@ -357,7 +358,7 @@ test('instance port protocol -> read by the editor -> save -> protocol pin row o
 
   // Protocol detail "referencing solutions": this draft appears as planned (dashed).
   await page.goto('/master/protocols');
-  await page.getByPlaceholder('이름으로 검색…').fill('프로브 표준 이재 RF');
+  await page.getByPlaceholder('이름으로 검색…').fill('Probe standard transfer RF');
   await rowByName(page, '프로브 표준 이재 RF').getByTestId('protocol-name').click();
   // The list's reference cell counts the draft too (the view's `total` includes drafts) and
   // states it with a unit when non-zero. Other specs may leave drafts behind, so the count is not pinned.

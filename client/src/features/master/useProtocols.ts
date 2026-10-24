@@ -92,6 +92,20 @@ export function cloneBody(body: ProtocolBody): ProtocolBody {
   };
 }
 
+/**
+ * `body` with every stage and branch named by `label`: a standard template's English names become
+ * the viewer's labels as the template seeds a protocol of their own, which then keeps them as its
+ * own names (ADR-076).
+ */
+export function localStageNames(body: ProtocolBody, label: (name: string) => string): ProtocolBody {
+  const named = <T extends { name: string }>(item: T): T => ({ ...item, name: label(item.name) });
+  return {
+    ...body,
+    stages: body.stages.map(named),
+    ...(body.branches ? { branches: body.branches.map((b) => ({ ...named(b), stages: b.stages.map(named) })) } : {}),
+  };
+}
+
 export interface ProtocolCatalog {
   protocols: Protocol[];
   loading: boolean;

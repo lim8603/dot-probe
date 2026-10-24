@@ -378,13 +378,13 @@ mod tests {
 
     /// The first protocol a seed migration writes.
     fn seeded(name: &str) -> ProtocolBody {
-        const SEED: &str = include_str!("../../../servers/solution/migrations/0001_baseline.sql");
+        const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
         probe_world::protocol::seeded_body(SEED, name).unwrap()
     }
 
     /// The standard charger as the Solution seeds it.
     fn charger_body() -> ProtocolBody {
-        seeded("프로브 표준 충전기")
+        seeded("Probe standard charger")
     }
 
     /// A step at `port` keeping `body`; a charging step names no direction.
@@ -555,7 +555,7 @@ mod tests {
             .unwrap();
         assert!(circuit.terminals.lock().unwrap().charger.is_some());
 
-        let transfer = seeded("프로브 표준 이재 IR");
+        let transfer = seeded("Probe standard transfer IR");
         equipment
             .set_up(&step("stk-1", transfer, Some(TransferDirection::Receive)))
             .unwrap();
@@ -564,12 +564,12 @@ mod tests {
 
     /// The standard transfer protocol as the Solution seeds it.
     fn transfer_body() -> ProtocolBody {
-        seeded("프로브 표준 이재 IR")
+        seeded("Probe standard transfer IR")
     }
 
     /// The standard transfer without signals as the Solution seeds it.
     fn signal_less_body() -> ProtocolBody {
-        seeded("프로브 표준 신호 없는 이재")
+        seeded("Probe standard signal-less transfer")
     }
 
     #[test]

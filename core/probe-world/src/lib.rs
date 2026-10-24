@@ -15,6 +15,8 @@ pub mod types;
 pub mod world_model;
 pub mod world_pack;
 
+#[cfg(any(test, feature = "seeded-protocols"))]
+pub mod seeded;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 

@@ -1252,7 +1252,7 @@ mod tests {
         assert!(validate_body(&body(vec![stage(&["L_REQ"], &["VALID"])])).is_ok());
         assert!(validate_body(&body(vec![acting(Dock), acting(Undock)])).is_ok());
 
-        let mut transfer = seeded("프로브 표준 이재 IR");
+        let mut transfer = seeded("Probe standard transfer IR");
         let awaited = transfer
             .stages
             .iter()
@@ -1349,7 +1349,10 @@ mod tests {
             "{branch}"
         );
 
-        for name in TRANSFERS.iter().chain(&["프로브 표준 신호 없는 이재"]) {
+        for name in TRANSFERS
+            .iter()
+            .chain(&["Probe standard signal-less transfer"])
+        {
             assert!(validate_run_length(&seeded(name)).is_ok(), "{name}");
         }
     }
@@ -1357,14 +1360,14 @@ mod tests {
     /// The standard transfer, load and bidirectional templates; the radio ones
     /// carry the same bodies.
     const TRANSFERS: [&str; 3] = [
-        "프로브 표준 이재 IR",
-        "프로브 표준 적재 IR",
-        "프로브 표준 양방향 IR",
+        "Probe standard transfer IR",
+        "Probe standard load IR",
+        "Probe standard bidirectional IR",
     ];
 
-    /// The system protocol `name` as the baseline migration seeds it.
+    /// The system protocol `name` as the migrations leave it.
     fn seeded(name: &str) -> ProtocolBody {
-        const SEED: &str = include_str!("../../migrations/0001_baseline.sql");
+        const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
         probe_world::protocol::seeded_body(SEED, name).unwrap()
     }
 
@@ -1520,7 +1523,7 @@ mod tests {
     /// signals, and a body that maps any is refused over that medium.
     #[test]
     fn a_protocol_over_no_medium_maps_no_signals() {
-        let seeded = seeded("프로브 표준 신호 없는 이재");
+        let seeded = seeded("Probe standard signal-less transfer");
         let none = |protocol_body: ProtocolBody| UpsertProtocol {
             medium: "NONE".to_owned(),
             template: "custom".to_owned(),
@@ -1549,8 +1552,7 @@ mod tests {
     /// carries.
     #[test]
     fn a_door_passes_once_and_only_a_door_passes() {
-        const DOOR: &str = include_str!("../../migrations/0002_standard_door_v2.sql");
-        let door = probe_world::protocol::seeded_body(DOOR, "프로브 표준 도어 RF").unwrap();
+        let door = probe_world::seeded::standard_body("Probe standard door RF");
         let as_template = |template: &str, protocol_body: ProtocolBody| UpsertProtocol {
             template: template.to_owned(),
             ..upsert(None, protocol_body)

@@ -12,8 +12,6 @@ use uuid::Uuid;
 
 use super::{CYCLE_MS, DoorCommands, DoorSensed, DoorWork};
 
-const SEED: &str = include_str!("../../../solution/migrations/0002_standard_door_v2.sql");
-
 // Robot → door, as the standard door maps them.
 const VALID: u8 = 1 << 0;
 const HOLD: u8 = 1 << 2;
@@ -22,7 +20,7 @@ const HOLD: u8 = 1 << 2;
 const LIMIT_MS: u64 = 1_200_000;
 
 fn door() -> DoorPass {
-    let body = probe_world::protocol::seeded_body(SEED, "프로브 표준 도어 RF").unwrap();
+    let body = probe_world::seeded::standard_body("Probe standard door RF");
     DoorPass {
         equipment_id: "door-1".into(),
         port: "west".into(),

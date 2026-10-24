@@ -29,8 +29,8 @@ use crate::boot::Boot;
 const ROBOT: Uuid = Uuid::from_u128(0x5eed);
 const WALL_MS: i64 = 1_760_000_000_000;
 const MISSION: &str = "00000000-0000-0000-0000-00000000aaaa";
-/// The Solution's baseline migration, which seeds the standard protocols.
-const SEED: &str = include_str!("../../../../servers/solution/migrations/0001_baseline.sql");
+/// The Solution's migrations, which write the standard protocols.
+const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
 
 fn boot() -> Boot {
     Boot {
@@ -300,7 +300,7 @@ fn interrupt(kind: pb::InterruptKind, task_id: &str) -> pb::InterruptRequest {
 
 /// The transfer protocol as the Solution seeds it.
 fn transfer_protocol() -> ProtocolBody {
-    probe_world::protocol::seeded_body(SEED, "프로브 표준 이재 IR").unwrap()
+    probe_world::protocol::seeded_body(SEED, "Probe standard transfer IR").unwrap()
 }
 
 fn pick(task: &str, protocol: Option<PinnedProtocol>, on: &BundleNotice) -> pb::DispatchRequest {
@@ -338,7 +338,7 @@ fn port_task(
 
 /// A charge at the standard charger, worked over the robot's own PIO module.
 fn charge(task: &str, on: &BundleNotice) -> pb::DispatchRequest {
-    let body = probe_world::protocol::seeded_body(SEED, "프로브 표준 충전기").unwrap();
+    let body = probe_world::protocol::seeded_body(SEED, "Probe standard charger").unwrap();
     let mut request = port_task(
         task,
         TransferDirection::Receive,
@@ -364,7 +364,8 @@ fn rf_protocol() -> PinnedProtocol {
 
 /// The standard transfer without signals, as the Solution seeds it.
 fn rack_protocol() -> PinnedProtocol {
-    let body = probe_world::protocol::seeded_body(SEED, "프로브 표준 신호 없는 이재").unwrap();
+    let body =
+        probe_world::protocol::seeded_body(SEED, "Probe standard signal-less transfer").unwrap();
     PinnedProtocol::new("p-2".into(), 1, "NONE".into(), false, body)
 }
 
@@ -1609,7 +1610,7 @@ fn a_step_must_fit_its_task_and_a_charge_needs_a_charge_contactor() {
 /// judged on it.
 #[test]
 fn a_robot_refuses_a_pick_while_laden_and_a_drop_while_empty() {
-    let both = probe_world::protocol::seeded_body(SEED, "프로브 표준 양방향 IR").unwrap();
+    let both = probe_world::protocol::seeded_body(SEED, "Probe standard bidirectional IR").unwrap();
     let both = || {
         Some(PinnedProtocol::new(
             "b-1".into(),
@@ -2062,10 +2063,6 @@ fn the_fleets_deviation_limits_reach_the_path_follower_in_its_units() {
     assert!((deviation.heading_rad - 0.087).abs() < 1e-12);
 }
 
-/// The Solution's migration that seeds the standard door's second version.
-const DOOR_SEED: &str =
-    include_str!("../../../../servers/solution/migrations/0002_standard_door_v2.sql");
-
 /// Five nodes in a row, `A` to `E`, 2 m apart, linked both ways.
 fn row(map: &str) -> (BundleNotice, Vec<u8>) {
     let ids = ["A", "B", "C", "D", "E"];
@@ -2111,7 +2108,7 @@ fn row(map: &str) -> (BundleNotice, Vec<u8>) {
 
 /// A door on the standard door's protocol over `medium`, from `before` to `after`.
 fn door(id: &str, before: &str, after: &str, medium: &str) -> DoorPass {
-    let body = probe_world::protocol::seeded_body(DOOR_SEED, "프로브 표준 도어 RF").unwrap();
+    let body = probe_world::seeded::standard_body("Probe standard door RF");
     DoorPass {
         equipment_id: id.into(),
         port: "west".into(),

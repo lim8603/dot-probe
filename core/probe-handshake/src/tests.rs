@@ -1391,11 +1391,11 @@ fn backing_out_of_a_docking_in_a_branch_has_the_docking_steps_time() {
 /// The standard bodies as the Solution seeds them: transfer, load and
 /// bidirectional. The radio templates carry the same bodies.
 fn seeded_bodies() -> [ProtocolBody; 3] {
-    const SEED: &str = include_str!("../../../servers/solution/migrations/0001_baseline.sql");
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
     [
-        "프로브 표준 이재 IR",
-        "프로브 표준 적재 IR",
-        "프로브 표준 양방향 IR",
+        "Probe standard transfer IR",
+        "Probe standard load IR",
+        "Probe standard bidirectional IR",
     ]
     .map(|name| probe_world::protocol::seeded_body(SEED, name).unwrap())
 }

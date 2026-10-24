@@ -34,8 +34,8 @@ const LIMIT_MS: u64 = 300_000;
 
 /// The standard charger as the Solution seeds it.
 fn charger_body() -> ProtocolBody {
-    const SEED: &str = include_str!("../../../../servers/solution/migrations/0001_baseline.sql");
-    probe_world::protocol::seeded_body(SEED, "프로브 표준 충전기").unwrap()
+    const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
+    probe_world::protocol::seeded_body(SEED, "Probe standard charger").unwrap()
 }
 
 fn plan_of(body: ProtocolBody, direction: Option<TransferDirection>) -> Result<Plan, ConvertError> {
