@@ -122,6 +122,8 @@ pub struct DoorWork {
     equipment_id: String,
     /// The route through the door, from the node before it to the node past it.
     through: Vec<Waypoint>,
+    /// The runtime's id for the first drive through, until it is sent.
+    first_path: Option<Uuid>,
     pass: Option<Pass>,
     /// The module's read count and when it last moved, in ms.
     reads: (u64, u64),
@@ -131,11 +133,16 @@ pub struct DoorWork {
 
 impl DoorWork {
     /// Starts passing `door` at `now_ms`, driving `through` from the node before
-    /// it to the node past it.
+    /// it to the node past it, the first time by the runtime's id `path`.
     ///
     /// # Errors
     /// Why the door's protocol cannot run; nothing has moved then.
-    pub fn start(door: &DoorPass, through: Vec<Waypoint>, now_ms: u64) -> Result<Self, String> {
+    pub fn start(
+        door: &DoorPass,
+        through: Vec<Waypoint>,
+        path: Uuid,
+        now_ms: u64,
+    ) -> Result<Self, String> {
         let plan: Plan = dispatch::door_plan(door)
             .map_err(|e| format!("doors: `{}`: {e}", door.equipment_id))?;
         let executor = Executor::new(plan, now_ms)
@@ -144,6 +151,7 @@ impl DoorWork {
             executor,
             equipment_id: door.equipment_id.clone(),
             through,
+            first_path: Some(path),
             pass: None,
             reads: (0, now_ms),
             events: Vec::new(),
@@ -183,7 +191,7 @@ impl DoorWork {
         match out.drive {
             Some(order) if self.pass.as_ref().is_none_or(|p| p.order != order.id) => {
                 if order.kind == DriveTo::Pass {
-                    let path = Uuid::new_v4();
+                    let path = self.first_path.take().unwrap_or_else(Uuid::new_v4);
                     commands.navigate = Some((path, self.through.clone()));
                     self.pass = Some(Pass {
                         order: order.id,
@@ -376,7 +384,8 @@ fn report_alarms(control: &ControlSender, commands: &DoorCommands) {
 }
 
 /// Passes `door` on `robot`, from where the robot stands now on the node before it,
-/// driving `through` to the node past it. Returns how the run ended.
+/// driving `through` to the node past it, the first time by the runtime's id `path`.
+/// Returns how the run ended.
 ///
 /// A run that halts inside the door returns with the PIO lines as the last cycle
 /// left them, up, so the door stays open over the robot; whoever holds the module
@@ -388,10 +397,11 @@ pub async fn run(
     mut robot: DoorRobot<'_>,
     door: &DoorPass,
     through: Vec<Waypoint>,
+    path: Uuid,
 ) -> Result<Result<(), DoorFailure>, String> {
     let started = tokio::time::Instant::now();
     let now_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let mut work = DoorWork::start(door, through, now_ms())?;
+    let mut work = DoorWork::start(door, through, path, now_ms())?;
     let mut completed = Vec::new();
     let mut dropped = Vec::new();
     let mut called_off = false;

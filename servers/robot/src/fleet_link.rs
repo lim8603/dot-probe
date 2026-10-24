@@ -24,7 +24,7 @@
 //! moment the work arrives ([`probe_robot::admission`]): still starting up, not
 //! automatic, a fault, other work or an alarm that refuses work each refuse it
 //! with a reason, and the fleet offers it again. The fleet filters by the same
-//! rule, but from a report that may be a moment old. See ADR-079 Amendment 8.
+//! rule, but from a report that may be a moment old. See ADR-079.
 //! Work is taken one task at a time. The robot reads the task's route on the
 //! layout switched on and refuses one planned on another layout, on none, or
 //! through a node it lacks (ADR-087). It moves a payload only through its own
@@ -35,6 +35,15 @@
 //! fleet offers a task again when its answer came late. A completion rides the
 //! state frame (the task joins the mission's finished ones); any other ending is
 //! also sent on its own, with the dispatch's attempt.
+//!
+//! A door on the route is passed by the robot's own handshake with it (ADR-102):
+//! the route is driven in pieces, up to the node before each door, through it, and
+//! on from the node past it. The robot refuses doors it cannot pass before it
+//! moves: nodes off the route or the wrong way round, two doors overlapping, a
+//! protocol that passes no door or needs a PIO module it does not carry. A door
+//! is called off rather than refused: a cancel during a door ends the task once
+//! the robot stands clear of it. A door that will not close behind the robot is
+//! no failure of the task; the next state frame names it once.
 //!
 //! A handshake with equipment, once begun, is not cancelled: the robot refuses
 //! the fleet's cancel and keeps the task through a handover that would cancel it,
@@ -47,10 +56,12 @@ pub mod mqtt;
 mod self_check;
 
 use probe_device::PioMedium;
-use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure, TransferDirection};
+use probe_fleet_interface::equipment::{
+    DoorFailure, DoorLeftOpen, DoorPass, EquipmentStep, HandshakeFailure, TransferDirection,
+};
 use probe_fleet_interface::handover::{
-    BundleNotice, DeviationLimits, ReclaimAction, RobotAnnounce, RobotSettings, SyncOrder,
-    SyncScope,
+    BundleNotice, DOORS_CONTRACT, DeviationLimits, ReclaimAction, RobotAnnounce, RobotSettings,
+    SyncOrder, SyncScope,
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -58,8 +69,9 @@ use probe_fleet_interface::{
     NOT_AUTOMATIC, alarm_refusal,
 };
 use probe_fleet_interface_conduit::{
-    CONTRACT_VERSION, announce_to_pb, drive_limits_to_pb, equipment_from_pb, handshake_to_pb,
-    init_from_pb, load_to_pb, pb, self_check_to_pb, sync_from_pb,
+    announce_to_pb, door_failure_to_pb, doors_from_pb, doors_left_open_to_pb, drive_limits_to_pb,
+    equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb, pb, self_check_to_pb,
+    sync_from_pb,
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
@@ -207,6 +219,24 @@ pub struct Job {
     /// stands for: one on out of a dock or along the link the robot stands on, and
     /// the node after a corner for the end of its rounding.
     pub route_of: Vec<u32>,
+    /// The doors on the route, in route order: the path ends at the node before
+    /// the first, and each door carries the route on from it.
+    pub doors: Vec<DoorLeg>,
+}
+
+/// A door on a task's route and the route on from it. See ADR-102.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DoorLeg {
+    pub door: DoorPass,
+    /// The route through the door, from the node before it to the node past it.
+    pub through: Vec<Waypoint>,
+    /// [`Job::route_of`] for `through`.
+    pub through_route_of: Vec<u32>,
+    /// The route on from the node past the door to the node before the next door,
+    /// or to the route's end; empty when the route ends past the door.
+    pub then: Vec<Waypoint>,
+    /// [`Job::route_of`] for `then`.
+    pub then_route_of: Vec<u32>,
 }
 
 /// The robot's answer to a dispatch.
@@ -341,6 +371,11 @@ pub struct Link {
     load: Option<bool>,
     /// How far along the route of the last take the robot has got.
     progress: Option<RouteProgress>,
+    /// The take passing a door now, and what the fleet's cancel sets to call the
+    /// pass off.
+    door: Option<(Run, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    /// Doors left open behind the robot that no state frame has carried yet.
+    left_open: Vec<DoorLeftOpen>,
 }
 
 impl Link {
@@ -366,6 +401,8 @@ impl Link {
             charge_stop: None,
             load: None,
             progress: None,
+            door: None,
+            left_open: Vec::new(),
         }
     }
 
@@ -393,7 +430,7 @@ impl Link {
             robot_id: self.identity.robot_id,
             boot_id: self.boot.id.to_string(),
             software_version: env!("CARGO_PKG_VERSION").to_owned(),
-            contract_version: CONTRACT_VERSION,
+            contract_version: DOORS_CONTRACT,
             model: self.identity.model.clone(),
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,
@@ -405,7 +442,7 @@ impl Link {
     #[must_use]
     pub fn state(&self, seen: &Observed<'_>, wall_ms: i64) -> pb::RobotState {
         pb::RobotState {
-            doors_left_open: Vec::new(),
+            doors_left_open: doors_left_open_to_pb(&self.left_open),
             robot_id: self.identity.robot_id.to_string(),
             x: seen.pose.x,
             y: seen.pose.y,
@@ -449,14 +486,16 @@ impl Link {
 
     /// What the robot is doing, as the fleet's run axis says it: the runtime's run
     /// state, except that between the drives of a task the runtime rests while the
-    /// robot is still on the task — working at the port during a handshake, and
-    /// otherwise on its way.
+    /// robot is still on the task — working at the port or the door during a
+    /// handshake, and otherwise on its way.
     fn run_state(&self, run: RobotRunState) -> pb::RunState {
         match run {
             RobotRunState::Initializing => pb::RunState::Initializing,
             RobotRunState::Navigating | RobotRunState::Avoiding => pb::RunState::Navigating,
             RobotRunState::Working => pb::RunState::Working,
-            RobotRunState::Idle if self.handshake.is_some() => pb::RunState::Working,
+            RobotRunState::Idle if self.handshake.is_some() || self.door.is_some() => {
+                pb::RunState::Working
+            }
             RobotRunState::Idle if !self.frontier.task.is_empty() => pb::RunState::Navigating,
             _ => pb::RunState::Idle,
         }
@@ -676,20 +715,19 @@ impl Link {
             hash: l.hash.clone(),
         });
         let route = self.stopping_short(layout.as_ref(), msg, equipment.as_ref())?;
-        let mut path =
-            self.layouts
-                .path(layout.as_ref(), route)
-                .map_err(|refusal| match refusal {
-                    PathRefusal::LayoutMismatch
-                    | PathRefusal::UnknownNode(_)
-                    | PathRefusal::UnknownLink(..)
-                    | PathRefusal::BadCurve(..)
-                    | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
-                })?;
-        let undocks = self.undocking(layout.as_ref(), route, &mut path)?;
-        let joins =
-            msg.starts_on_link && self.joining(layout.as_ref(), route, undocks, &mut path)?;
-        let (path, route_of) = self.rounded(route, undocks || joins, path)?;
+        let doors = self.doors(msg, route)?;
+        // A route that starts at the node before its first door has nothing to drive
+        // ahead of it: the first piece driven is through that door.
+        let at_door = doors.first().is_some_and(|(_, before, _)| *before == 0);
+        let head = doors
+            .first()
+            .map_or(route, |(_, before, _)| &route[..=*before]);
+        let (path, route_of, undocks, joins) = if at_door {
+            (Vec::new(), Vec::new(), false, false)
+        } else {
+            self.first_piece(layout.as_ref(), head, msg.starts_on_link)?
+        };
+        let legs = self.door_legs(layout.as_ref(), route, doors, at_door && msg.starts_on_link)?;
         let dock = match &equipment {
             Some(step) => Some(self.dock(layout.as_ref(), step)?),
             None => None,
@@ -709,16 +747,174 @@ impl Link {
             undocks,
             joins,
             route_of,
+            doors: legs,
         })
     }
 
+    /// The doors `doors` on `route` as the robot passes them: the route through
+    /// each and on from it. A route that starts at the node before the first door
+    /// drives through it as its first piece, on along the link the robot stands on
+    /// when `joins`.
+    fn door_legs(
+        &self,
+        layout: Option<&BundleRef>,
+        route: &[String],
+        doors: Vec<(DoorPass, usize, usize)>,
+        joins: bool,
+    ) -> Result<Vec<DoorLeg>, String> {
+        if doors.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ends: Vec<usize> = doors
+            .iter()
+            .skip(1)
+            .map(|(_, next, _)| *next)
+            .chain([route.len() - 1])
+            .collect();
+        let mut legs = Vec::with_capacity(doors.len());
+        for ((door, before, after), end) in doors.into_iter().zip(ends) {
+            let (through, through_route_of) = if before == 0 {
+                let (path, route_of, ..) = self.first_piece(layout, &route[..=after], joins)?;
+                (path, route_of)
+            } else {
+                self.route_piece(layout, route, before, after)?
+            };
+            let (then, then_route_of) = if end > after {
+                self.route_piece(layout, route, after, end)?
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            legs.push(DoorLeg {
+                door,
+                through,
+                through_route_of,
+                then,
+                then_route_of,
+            });
+        }
+        Ok(legs)
+    }
+
+    /// The first piece of a route the robot drives, along `route`: out of a dock
+    /// or on along the link it stands on as it starts, its corners rounded. Returns
+    /// the path, its [`Job::route_of`], and whether it undocks and joins.
+    fn first_piece(
+        &self,
+        layout: Option<&BundleRef>,
+        route: &[String],
+        starts_on_link: bool,
+    ) -> Result<(Vec<Waypoint>, Vec<u32>, bool, bool), String> {
+        let mut path = self.path_of(layout, route)?;
+        let undocks = self.undocking(layout, route, &mut path)?;
+        let joins = starts_on_link && self.joining(layout, route, undocks, &mut path)?;
+        let (path, route_of) = self.rounded(route, 0, undocks || joins, path)?;
+        Ok((path, route_of, undocks, joins))
+    }
+
+    /// A later piece of `route`, from its node `from`, where the robot stands still,
+    /// to its node `to`, its corners rounded.
+    fn route_piece(
+        &self,
+        layout: Option<&BundleRef>,
+        route: &[String],
+        from: usize,
+        to: usize,
+    ) -> Result<(Vec<Waypoint>, Vec<u32>), String> {
+        let nodes = &route[from..=to];
+        let path = self.path_of(layout, nodes)?;
+        self.rounded(nodes, from, false, path)
+    }
+
+    /// The path along `route` on `layout`, refused as planned on another layout.
+    fn path_of(
+        &self,
+        layout: Option<&BundleRef>,
+        route: &[String],
+    ) -> Result<Vec<Waypoint>, String> {
+        self.layouts
+            .path(layout, route)
+            .map_err(|refusal| match refusal {
+                PathRefusal::LayoutMismatch
+                | PathRefusal::UnknownNode(_)
+                | PathRefusal::UnknownLink(..)
+                | PathRefusal::BadCurve(..)
+                | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
+            })
+    }
+
+    /// The doors of `msg` on `route` with the route index of each one's node before
+    /// and node past it, in route order; refused before anything moves when a door
+    /// cannot be passed. See ADR-102.
+    fn doors(
+        &self,
+        msg: &pb::DispatchRequest,
+        route: &[String],
+    ) -> Result<Vec<(DoorPass, usize, usize)>, String> {
+        let mut placed = Vec::with_capacity(msg.doors.len());
+        for (i, door) in doors_from_pb(&msg.doors)?.into_iter().enumerate() {
+            let at = |node: &str| route.iter().position(|n| n == node);
+            let (Some(before), Some(after)) = (at(&door.before), at(&door.after)) else {
+                return Err(format!(
+                    "doors[{i}]: `{}` and `{}` are not both on the route",
+                    door.before, door.after
+                ));
+            };
+            if after <= before {
+                return Err(format!(
+                    "doors[{i}]: the route reaches `{}` before `{}`",
+                    door.after, door.before
+                ));
+            }
+            self.check_door(i, &door)?;
+            placed.push((door, before, after));
+        }
+        placed.sort_by_key(|(_, before, _)| *before);
+        if let Some(pair) = placed.windows(2).find(|pair| pair[1].1 < pair[0].2) {
+            return Err(format!(
+                "doors: `{}` and `{}` overlap on the route",
+                pair[0].0.equipment_id, pair[1].0.equipment_id
+            ));
+        }
+        Ok(placed)
+    }
+
+    /// Refuses door `i` when its protocol passes no door, runs past the stages its
+    /// timeout alarms number, or trades signals over a PIO module this robot does
+    /// not carry.
+    fn check_door(&self, i: usize, door: &DoorPass) -> Result<(), String> {
+        let plan = probe_handshake::dispatch::door_plan(door)
+            .map_err(|e| format!("doors[{i}].protocol: {e}"))?;
+        if plan.len(None) > PIO_STAGES {
+            return Err(format!(
+                "doors[{i}].protocol: runs {} steps, past the {PIO_STAGES} that timeout \
+                 alarms number",
+                plan.len(None)
+            ));
+        }
+        let Some(peer) = plan.peer else {
+            return Ok(());
+        };
+        let needs = match peer.medium() {
+            PioMedium::Rf => capability::PIO_RF,
+            PioMedium::Ir => capability::PIO_IR,
+        };
+        if !self.identity.capabilities.iter().any(|c| c == needs) {
+            return Err(format!(
+                "doors[{i}].protocol: needs {needs}, which this robot lacks"
+            ));
+        }
+        Ok(())
+    }
+
     /// `path` along `route` as this robot drives it, with the route index of the
-    /// node each of its waypoints stands for ([`Job::route_of`]): its corners
+    /// node each of its waypoints stands for ([`Job::route_of`]), `route` starting
+    /// at the task route's index `offset`: its corners
     /// rounded off for a robot that cannot turn on the spot, refused with the node
     /// of one too tight. One out of a dock starts past the route's first node.
     fn rounded(
         &self,
         route: &[String],
+        offset: usize,
         undocks: bool,
         path: Vec<Waypoint>,
     ) -> Result<(Vec<Waypoint>, Vec<u32>), String> {
@@ -745,7 +941,7 @@ impl Link {
         };
         let route_of = origin
             .into_iter()
-            .map(|i: usize| u32::try_from(first + i).unwrap_or(u32::MAX))
+            .map(|i: usize| u32::try_from(offset + first + i).unwrap_or(u32::MAX))
             .collect();
         Ok((path, route_of))
     }
@@ -926,6 +1122,14 @@ impl Link {
             Ok(pb::InterruptKind::CancelTask) => {
                 // A task the robot is not on is already gone: nothing to end.
                 if !req.task_id.is_empty() && self.frontier.task == req.task_id {
+                    // Called off, the pass ends with the robot clear of the door,
+                    // and the task with it.
+                    if let Some((run, call_off)) = &self.door
+                        && self.on(*run)
+                    {
+                        call_off.store(true, std::sync::atomic::Ordering::Release);
+                        return Ok(orders);
+                    }
                     if self.in_handshake() {
                         if let Some(stop) = &self.charge_stop {
                             // The charge winds down, and the task ends as cancelled.
@@ -1039,13 +1243,62 @@ impl Link {
         run: Run,
         error: &str,
         handshake: Option<&HandshakeFailure>,
+        door: Option<&DoorFailure>,
     ) -> Option<pb::TaskFailed> {
         if !self.on(run) {
             return None;
         }
         let mut ended = self.abandon(error)?;
         ended.handshake = handshake.map(handshake_to_pb);
+        ended.door = door.map(door_failure_to_pb);
         Some(ended)
+    }
+
+    /// Take `run` begins passing a door. Returns what the fleet's cancel sets to
+    /// call the pass off; `None`, beginning none, when the robot is no longer on
+    /// that take.
+    pub fn begin_door(
+        &mut self,
+        run: Run,
+    ) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        if !self.on(run) {
+            return None;
+        }
+        let call_off = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.door = Some((run, std::sync::Arc::clone(&call_off)));
+        Some(call_off)
+    }
+
+    /// The pass of take `run` through a door is over.
+    pub fn end_door(&mut self, run: Run) {
+        if self.door.as_ref().is_some_and(|(on, _)| *on == run) {
+            self.door = None;
+        }
+    }
+
+    /// Take `run` left door `equipment_id` open behind it, its closing stage `stage`
+    /// failed: the next state frame names it.
+    pub fn left_door_open(&mut self, run: Run, equipment_id: &str, stage: u32) {
+        self.left_open.push(DoorLeftOpen {
+            task_id: run.task,
+            equipment_id: equipment_id.to_owned(),
+            stage,
+        });
+    }
+
+    /// The first `count` doors left open went out on a state frame.
+    pub fn doors_left_open_sent(&mut self, count: usize) {
+        self.left_open.drain(..count.min(self.left_open.len()));
+    }
+
+    /// Take `run` drives a new piece of its route, `path` by the runtime's id, its
+    /// waypoints standing for the route's nodes `route_of`.
+    pub fn piece(&mut self, run: Run, path: Uuid, route_of: Vec<u32>) {
+        if let Some(progress) = self.progress.as_mut().filter(|p| p.run == run) {
+            progress.path_end = route_of.last().map_or(progress.reached, |&last| last + 1);
+            progress.path_id = path;
+            progress.route_of = route_of;
+        }
     }
 
     /// Leaves the task and its mission, back to idle, and names the task ended;

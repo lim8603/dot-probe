@@ -156,7 +156,7 @@ impl Bench {
 }
 
 fn start() -> DoorWork {
-    DoorWork::start(&door(), through(), 0).unwrap()
+    DoorWork::start(&door(), through(), Uuid::new_v4(), 0).unwrap()
 }
 
 #[test]
