@@ -522,6 +522,11 @@ catalog! {
     /// what a safety scanner decides. It clears once perception reports nothing in
     /// sight; perception that falls silent leaves it as it last read. See ADR-079.
     PERCEPTION_TARGET_DETECTED = Caution, Localization, Source;
+    /// Perception has completed no cycle for five of its intervals, and at least a
+    /// second: it keeps failing, hangs, or stopped. The robot drives on, slowed, as its
+    /// safety scanners still guard it; what perception last read stands meanwhile, so a
+    /// target it saw stays raised. See ADR-079.
+    PERCEPTION_UNRESPONSIVE = Warning, Localization, Observed("perception completes a cycle again");
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
