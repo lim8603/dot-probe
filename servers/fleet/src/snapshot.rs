@@ -5,11 +5,20 @@ use probe_fleet_interface::{
     NO_HANDOVER, NOT_AUTOMATIC, ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState,
     RobotStateUpdated, SelfCheck, alarm_refusal,
 };
+use std::time::{Duration, Instant};
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::health::{HealthGrade, RobotHealthSnapshot};
 use crate::robot_handover::HandoverInput;
+
+/// How long an alarm a robot reported and then dropped stays in
+/// [`RobotSnapshot::reported_alarms`]. Reports that come between two ticks
+/// overwrite each other, and a tick reads only the latest snapshot: held longer
+/// than a tick, an alarm a single report carried still reaches the fleet's
+/// alarms once, raised and then cleared.
+pub const BRIEF_ALARM_HOLD: Duration = Duration::from_secs(1);
 
 /// The latest server-side view of a robot, folded from each state report the session drains.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -127,9 +136,18 @@ pub struct RobotSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_next: Option<u32>,
     /// The robot's **current** active-alarm set, the detail behind
-    /// [`fault`](Self::fault). Mirrored verbatim from the report each fold; the
-    /// fleet reconciles it into its `AlarmManager` in `begin_tick`. See ADR-054.
+    /// [`fault`](Self::fault): the latest report's, and for
+    /// [`BRIEF_ALARM_HOLD`] one an earlier report carried that a later one
+    /// dropped. The fleet reconciles it into its `AlarmManager` in `begin_tick`.
+    /// See ADR-054.
     pub reported_alarms: Vec<ReportedAlarm>,
+    /// The alarms the latest report carried.
+    #[serde(skip)]
+    frame_alarms: Vec<ReportedAlarm>,
+    /// Alarms a report carried and a later one dropped, each with when it was
+    /// dropped, held for [`BRIEF_ALARM_HOLD`].
+    #[serde(skip)]
+    brief_alarms: Vec<(ReportedAlarm, Instant)>,
     /// The robot's own load sensor as its latest report gives it: `Some(true)` a
     /// payload on board, `Some(false)` none, `None` not reported. Replaced on
     /// every fold.
@@ -189,6 +207,8 @@ impl RobotSnapshot {
             reported_completed: Vec::new(),
             route_next: None,
             reported_alarms: Vec::new(),
+            frame_alarms: Vec::new(),
+            brief_alarms: Vec::new(),
             load: None,
             self_check: None,
             drive_limits: None,
@@ -257,13 +277,42 @@ impl RobotSnapshot {
         self.load = state.load;
         self.self_check.clone_from(&state.self_check);
         self.drive_limits.clone_from(&state.drive_limits);
-        // The robot's current alarm set, mirrored verbatim like `reported_completed`:
-        // it is the robot's latest assertion of what is active, and the fleet
-        // reconciles it against its `AlarmManager` each tick. An empty list means "no
-        // active alarms now", a real fact the reconcile must see (it clears stale
-        // ones).
-        self.reported_alarms.clone_from(&state.alarms);
+        // The robot's current alarm set is its latest assertion of what is active,
+        // and the fleet reconciles it against its `AlarmManager` each tick. An empty
+        // list means "no active alarms now", a real fact the reconcile must see (it
+        // clears stale ones), once the brief ones are let go.
+        self.fold_alarms(&state.alarms, Instant::now());
         self.handover.report.clone_from(&state.handover);
+    }
+
+    /// Takes `alarms` as the latest report's, holding the ones the report before
+    /// it carried and it drops.
+    fn fold_alarms(&mut self, alarms: &[ReportedAlarm], now: Instant) {
+        let named = |list: &[ReportedAlarm], alarm: &ReportedAlarm| {
+            list.iter().any(|a| a.code == alarm.code)
+        };
+        for gone in &self.frame_alarms {
+            let held = self.brief_alarms.iter().any(|(a, _)| a.code == gone.code);
+            if !named(alarms, gone) && !held {
+                self.brief_alarms.push((gone.clone(), now));
+            }
+        }
+        self.brief_alarms.retain(|(a, _)| !named(alarms, a));
+        self.frame_alarms = alarms.to_vec();
+        self.expire_brief_alarms(now);
+    }
+
+    /// Lets go of the alarms held past [`BRIEF_ALARM_HOLD`] and sets
+    /// [`reported_alarms`](Self::reported_alarms) to the latest report's and the
+    /// held ones. The session calls it on every drain, so a held alarm ends on
+    /// time though no report comes.
+    pub fn expire_brief_alarms(&mut self, now: Instant) {
+        self.brief_alarms
+            .retain(|(_, dropped)| now.saturating_duration_since(*dropped) < BRIEF_ALARM_HOLD);
+        self.reported_alarms.clone_from(&self.frame_alarms);
+        for (alarm, _) in &self.brief_alarms {
+            self.reported_alarms.push(alarm.clone());
+        }
     }
 
     /// Whether the key has just come back to automatic.
@@ -430,6 +479,44 @@ fn grade_for(fault: RobotFaultState, battery: f64) -> HealthGrade {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn warning(code: &str) -> ReportedAlarm {
+        ReportedAlarm {
+            code: code.into(),
+            grade: probe_fleet_interface::AlarmGrade::Warning,
+            message: String::new(),
+            recovery: probe_fleet_interface::AlarmRecovery::Auto,
+            blocks_work: None,
+        }
+    }
+
+    /// An alarm one report carries and the next drops stays in the reported set
+    /// for the hold, so a tick that reads only the later report still sees it,
+    /// and leaves it after; one the robot keeps reporting stays as long.
+    #[test]
+    fn an_alarm_one_report_carried_is_held_for_a_tick_to_see() {
+        let mut s = RobotSnapshot::initial(Uuid::new_v4());
+        let start = Instant::now();
+        s.fold_alarms(&[warning("PIO_TIMEOUT_RECEIVE_09"), warning("KEPT")], start);
+        s.fold_alarms(&[warning("KEPT")], start);
+        let codes = |s: &RobotSnapshot| {
+            let mut codes: Vec<String> = s.reported_alarms.iter().map(|a| a.code.clone()).collect();
+            codes.sort();
+            codes
+        };
+        assert_eq!(codes(&s), ["KEPT", "PIO_TIMEOUT_RECEIVE_09"]);
+
+        s.expire_brief_alarms(start + BRIEF_ALARM_HOLD.saturating_sub(Duration::from_millis(1)));
+        assert_eq!(codes(&s), ["KEPT", "PIO_TIMEOUT_RECEIVE_09"]);
+        s.expire_brief_alarms(start + BRIEF_ALARM_HOLD);
+        assert_eq!(codes(&s), ["KEPT"]);
+
+        // Reported again, it is the report's, not a held copy beside it.
+        s.fold_alarms(&[warning("KEPT"), warning("PIO_TIMEOUT_RECEIVE_09")], start);
+        s.fold_alarms(&[warning("KEPT")], start);
+        s.fold_alarms(&[warning("KEPT"), warning("PIO_TIMEOUT_RECEIVE_09")], start);
+        assert_eq!(codes(&s), ["KEPT", "PIO_TIMEOUT_RECEIVE_09"]);
+    }
 
     /// A normal report: automatic key, no fault, the given run state.
     fn state(run_state: RobotRunState, battery: f64) -> RobotStateUpdated {

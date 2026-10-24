@@ -195,6 +195,7 @@ impl RobotSession {
                 }
             }
         }
+        self.snapshot.expire_brief_alarms(Instant::now());
 
         if let Some(announce_rx) = &self.announce_rx {
             while let Ok(announce) = announce_rx.try_recv() {
@@ -566,6 +567,36 @@ mod tests {
         session.reconcile();
         assert_eq!(session.snapshot().current_task, None);
         assert_eq!(session.consecutive_failures(), 1);
+    }
+
+    /// Two reports drained together, the first carrying an alarm the second
+    /// dropped: the snapshot still names it, so the tick that reads it raises it.
+    #[test]
+    fn an_alarm_only_an_earlier_report_of_a_drain_carried_is_kept() {
+        let (mut session, _events, states) = session();
+        let robot_id = session.robot_id();
+        let report = |alarms: Vec<probe_fleet_interface::ReportedAlarm>| {
+            let mut state = RobotStateUpdated::new(
+                robot_id,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            state.alarms = alarms;
+            state
+        };
+        let alarm = probe_fleet_interface::ReportedAlarm {
+            code: "PIO_TIMEOUT_RECEIVE_09".into(),
+            grade: probe_fleet_interface::AlarmGrade::Warning,
+            message: String::new(),
+            recovery: probe_fleet_interface::AlarmRecovery::Auto,
+            blocks_work: None,
+        };
+        states.send(report(vec![alarm.clone()])).unwrap();
+        states.send(report(Vec::new())).unwrap();
+        session.reconcile();
+        assert_eq!(session.snapshot().reported_alarms, vec![alarm]);
     }
 
     /// A task that ends before its acceptance comes in stays ended: the
