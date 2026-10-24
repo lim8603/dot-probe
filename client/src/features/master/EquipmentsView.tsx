@@ -190,7 +190,11 @@ export default function EquipmentsView() {
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<EquipmentType, UpsertEquipmentType>('equipment-types');
-  const { selected, selectedId, toggle, select } = useMasterDetailSelection(crud.items);
+  const { selected: listSelected, selectedId, toggle, select } = useMasterDetailSelection(crud.items);
+  // A freshly created type opens its card even when it is outside the current filter or page.
+  // Once it shows up in the list, the list row (newer) wins.
+  const [created, setCreated] = useState<EquipmentType | null>(null);
+  const selected = listSelected ?? (created && selectedId === created.id ? created : null);
   const [rootRef, rootWidth] = useElementWidth();
   const asideAsDrawer = rootWidth > 0 && rootWidth - LIST_AND_ASIDE < MIDDLE_MIN;
   // Right column: the picked instance. Picking another type hides the card.
@@ -379,6 +383,7 @@ export default function EquipmentsView() {
     try {
       const row = await crud.create({ name: values.name.trim(), kind: values.kind, manufacturer_id: values.manufacturer_id });
       edit.closeDialog();
+      setCreated(row);
       select(row.id);
       resetForm(row);
       setEditingFor(row.id);
@@ -487,8 +492,9 @@ export default function EquipmentsView() {
         crud.refresh();
         return;
       }
-      await crud.update(selected.id, bodyOf(values), etag);
+      const row = await crud.update(selected.id, bodyOf(values), etag);
       setEditingFor(null);
+      if (created?.id === row.id) setCreated(row);
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
