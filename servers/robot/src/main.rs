@@ -408,10 +408,10 @@ async fn serve(
     );
     let host = HostMemory::default();
     let sender = process.async_handle.sender();
-    tokio::spawn(
-        host.clone()
-            .follow(move |grade| sender.set_host_memory(grade)),
-    );
+    tokio::spawn(host.clone().follow(move |status| {
+        sender.set_host_memory(status.grade);
+        sender.set_host_memory_unreported(status.unreported);
+    }));
     drop(spawn_lower_axis(peer, live, shutdown.clone(), host)?);
     spawn_os_signal(shutdown.clone());
     let system_reset = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

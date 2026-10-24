@@ -403,7 +403,10 @@ impl RobotProcess {
                         max_cell_temp_c: hottest_cell.or(frame.pack_temperature_c),
                     },
                 );
-                feed.publish(probe_robot::snapshot::BatteryStatus::from(frame));
+                feed.publish(probe_robot::snapshot::BatteryStatus::from_frame(
+                    frame,
+                    bms.capabilities(),
+                ));
                 reported.mark();
             }
         };
@@ -1912,6 +1915,8 @@ mod tests {
         charging: bool,
         /// Answers its cycles without ever giving a frame.
         frameless: bool,
+        /// Capabilities it declares beyond what its frames fill.
+        declared: probe_device::bms::BmsCapability,
     }
 
     impl TestBms {
@@ -1936,6 +1941,7 @@ mod tests {
                     at_ms: 0,
                     charging: false,
                     frameless: false,
+                    declared: probe_device::bms::BmsCapability::empty(),
                 },
                 soc,
                 silent,
@@ -2009,7 +2015,7 @@ mod tests {
 
     impl probe_device::bms::BmsPort for TestBms {
         fn capabilities(&self) -> probe_device::bms::BmsCapability {
-            self.inner.capabilities()
+            self.inner.capabilities() | self.declared
         }
         fn cell_count(&self) -> u32 {
             self.inner.cell_count()
@@ -2344,6 +2350,22 @@ mod tests {
                 && d.fault == probe_robot::RobotFaultState::None)
             .await
         );
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bms_that_declares_a_temperature_and_sends_none_raises_the_temperature_fault() {
+        use probe_robot::alarm::codes;
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_battery_from_device(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let (mut bms, _soc, _silent) = TestBms::new();
+        bms.declared = probe_device::bms::BmsCapability::PACK_TEMPERATURE;
+        process.attach_bms(bms, bms_task()).unwrap();
+        assert!(alarms_until(&process, |a| a.contains(codes::BATTERY_TEMP_INVALID)).await);
         process.shutdown().await.unwrap();
     }
 
@@ -4279,8 +4301,21 @@ mod tests {
             "the task is kept"
         );
 
+        host.set_host_memory_unreported(true);
+        assert!(
+            alarms_until(&process, |a| a.contains(codes::HOST_MEMORY_UNREPORTED)
+                && a.contains(codes::HOST_MEMORY_DANGER))
+            .await,
+            "beside the grade that stands"
+        );
+
         host.set_host_memory(None);
-        assert!(alarms_until(&process, |a| !a.contains(codes::HOST_MEMORY_DANGER)).await);
+        host.set_host_memory_unreported(false);
+        assert!(
+            alarms_until(&process, |a| !a.contains(codes::HOST_MEMORY_DANGER)
+                && !a.contains(codes::HOST_MEMORY_UNREPORTED))
+            .await
+        );
         assert!(speed_until(&process, |v| v > 1.0).await, "goes on");
         process.shutdown().await.unwrap();
     }

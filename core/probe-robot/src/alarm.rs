@@ -337,6 +337,11 @@ catalog! {
     HOST_MEMORY_WARNING = Warning, System, Source;
     /// See [`HOST_MEMORY_CAUTION`]: past the Danger thresholds.
     HOST_MEMORY_DANGER = Danger, System, Source;
+    /// The agent reported the host's memory once and then fell quiet: how short the
+    /// host runs is no longer known. A `HOST_MEMORY_*` grade that stood stays, as
+    /// silence does not show the host recovered. The agent may have died or stalled
+    /// for want of memory itself.
+    HOST_MEMORY_UNREPORTED = Caution, System, Observed("a reading from the agent arrives again");
     /// A device never answered within its first-answer time after the robot started:
     /// wiring, power or the device itself, for a person to look at. A late answer does
     /// not clear it, nor does a reset; a restart runs the start-up check again. A

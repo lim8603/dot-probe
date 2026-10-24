@@ -259,6 +259,9 @@ pub struct SafetyInputs {
     /// How short of memory the host runs, encoded by [`encode_host_memory`]: written by
     /// whoever reads the host, read by the safety loop.
     host_memory: std::sync::atomic::AtomicU8,
+    /// Whether the host's memory went unreported: written by whoever reads the host,
+    /// read by the safety loop.
+    host_unreported: std::sync::atomic::AtomicBool,
     /// Which of the robot's own stores failed their last write, one bit each
     /// ([`DataStore`]): written by their writers, read by the safety loop.
     data_store: std::sync::atomic::AtomicU8,
@@ -731,6 +734,7 @@ impl SafetyInputs {
                 stage_settled_through: std::sync::atomic::AtomicU64::new(0),
                 entry_shown: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
                 host_memory: std::sync::atomic::AtomicU8::new(encode_host_memory(None)),
+                host_unreported: std::sync::atomic::AtomicBool::new(false),
                 data_store: std::sync::atomic::AtomicU8::new(0),
                 reset_button: std::sync::atomic::AtomicU8::new(0),
                 panel_fitted: std::sync::atomic::AtomicBool::new(false),
@@ -1411,13 +1415,21 @@ impl SafetyInputs {
     }
 
     /// Says how short of memory the host runs: the grade of its `HOST_MEMORY_*` alarm,
-    /// or `None` when it does not run short or is not known. The alarm slows or pauses
+    /// or `None` when it does not run short. The alarm slows or pauses
     /// the robot by its grade as any other does. Wait-free.
     pub fn set_host_memory(&self, grade: Option<AlarmGrade>) {
         self.host_memory.store(
             encode_host_memory(grade),
             std::sync::atomic::Ordering::Release,
         );
+    }
+
+    /// Says whether the host's memory went unreported, its reader having heard nothing
+    /// for a while after a reading: while it has, the safety loop raises
+    /// `HOST_MEMORY_UNREPORTED`. Wait-free.
+    pub fn set_host_memory_unreported(&self, unreported: bool) {
+        self.host_unreported
+            .store(unreported, std::sync::atomic::Ordering::Release);
     }
 
     /// Says whether `store` failed its last write: while any has, the safety loop raises
@@ -1595,8 +1607,15 @@ impl SafetyInputs {
         }
     }
 
-    /// Raises the `HOST_MEMORY_*` alarm of the grade last set.
+    /// Raises the `HOST_MEMORY_*` alarm of the grade last set, and
+    /// `HOST_MEMORY_UNREPORTED` beside it while the host goes unreported.
     fn raise_host_memory(&self, raw: &mut ActiveAlarms) {
+        if self
+            .host_unreported
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            raw.raise(codes::HOST_MEMORY_UNREPORTED);
+        }
         let code =
             match decode_host_memory(self.host_memory.load(std::sync::atomic::Ordering::Acquire)) {
                 Some(AlarmGrade::Caution) => codes::HOST_MEMORY_CAUTION,
@@ -2405,7 +2424,7 @@ impl DeviceWatch {
 
 impl SafetyFeeds {
     /// Publish a new battery snapshot, typically converted from a fresh `BMS`
-    /// telemetry frame via `BatteryStatus::from(&bms_telemetry)`. Does nothing once
+    /// telemetry frame via [`BatteryStatus::from_frame`]. Does nothing once
     /// the battery end was taken.
     pub fn set_battery_status(&mut self, status: BatteryStatus) {
         if let Some(battery) = &mut self.battery {
