@@ -1074,7 +1074,12 @@ fn overhear(
 /// A robot that keeps lifetime counters publishes the newest row of its report
 /// chain as it connects, retained, its hash over the body it carries, and its
 /// state frames name that row; a row the writer adds later goes out too, linked to
-/// the one before by the body alone. See ADR-091.
+/// the one before by the body alone, and the frames name it next. See ADR-091.
+///
+/// The robot sends a row before the frames that name it, but the broker keeps one
+/// client's order within a topic only: a frame may reach a subscriber ahead of the
+/// row it names. So the test waits for each row and then for a frame naming it,
+/// and never reads which came first.
 #[test]
 fn the_robot_publishes_its_counters_report_chain_and_names_its_head_in_the_frame() {
     use prost::Message as _;
@@ -1117,37 +1122,43 @@ fn the_robot_publishes_its_counters_report_chain_and_names_its_head_in_the_frame
     let counters = probe_fleet_interface_conduit::counters_topic(robot_id);
     let state = probe_fleet_interface_conduit::state_topic(robot_id);
     let hearing = overhear(&runtime, port, &[&counters, &state]);
-    // The head numbered `seq`, and the latest revision a state frame named meanwhile.
-    let mut revision = None;
-    let mut row_numbered = |seq: u64, ask: bool| {
+    // The head numbered `seq` once a state frame has named it too.
+    let row_numbered = |seq: u64, ask: bool| {
         let deadline = Instant::now() + Duration::from_secs(20);
+        let (mut row, mut named): (Option<pb::CounterChainRow>, Option<u64>) = (None, None);
         loop {
             assert!(
                 Instant::now() <= deadline,
-                "no row {seq}; revision {revision:?}"
+                "row {seq}: {} heard, frames last named {named:?}",
+                if row.is_some() { "" } else { "not" }
             );
-            if ask {
+            if let (Some(row), Some(named)) = (&row, named)
+                && named == seq
+            {
+                return row.clone();
+            }
+            if ask && row.is_none() {
                 book.ask_report();
             }
             let Ok((topic, payload)) = hearing.recv_timeout(Duration::from_millis(200)) else {
                 continue;
             };
             if topic == state {
-                revision = pb::RobotState::decode(payload.as_slice())
+                named = pb::RobotState::decode(payload.as_slice())
                     .unwrap()
                     .counters_revision;
             } else if topic == counters {
                 let message = pb::RobotCounters::decode(payload.as_slice()).unwrap();
                 assert_eq!(message.robot_id, robot_id.to_string());
-                let row = message.head.unwrap();
-                if row.seq == seq {
-                    return (row, revision);
+                let head = message.head.unwrap();
+                if head.seq == seq {
+                    row = Some(head);
                 }
             }
         }
     };
 
-    let (first, _) = row_numbered(1, false);
+    let first = row_numbered(1, false);
     assert_eq!(first.kind(), pb::CounterRowKind::Report);
     assert_eq!(sha2::Sha256::digest(&first.body).as_slice(), first.hash);
     let body = pb::CountersBody::decode(first.body.as_slice()).unwrap();
@@ -1165,12 +1176,11 @@ fn the_robot_publishes_its_counters_report_chain_and_names_its_head_in_the_frame
     assert_eq!(starts(&body), Some(1.0));
 
     book.add(items::SERVER_STARTS, 1.0);
-    let (second, named) = row_numbered(2, true);
+    let second = row_numbered(2, true);
     let body = pb::CountersBody::decode(second.body.as_slice()).unwrap();
     assert_eq!(body.prev_hash, first.hash, "linked to the row before");
     assert_eq!(starts(&body), Some(2.0));
     assert_eq!(sha2::Sha256::digest(&second.body).as_slice(), second.hash);
-    assert_eq!(named, Some(1), "the frames named the row before it");
     runtime.block_on(writer.join());
     let _ = std::fs::remove_dir_all(&dir);
 }
