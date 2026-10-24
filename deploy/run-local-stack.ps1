@@ -66,6 +66,11 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotEquipment error:4
 #
+# One value goes to every robot; a comma list gives each robot its own in roster
+# order, a robot past the list keeping the model's.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotEquipment stall:1,stall:4
+#
 # A fork at a dock (ADR-094): -Fork makes the first robot, which starts beside the
 # demo world's two-level north rack, the fork model deploy/robot-sim/dev-fork.toml;
 # the second keeps its conveyor.
@@ -97,7 +102,7 @@ param(
     [switch]$ResetLedger, # full start only: empty the local dev order ledger (probe_fleet on probe-timescale) instead of restoring the previous run's orders
     [switch]$Conduit,     # conduit MQTT robot mode: embedded broker + the drive simulator's two robots, no order-sim
     [switch]$NoPatrol,    # (with -Conduit) no DEMO_PATROL: the robots wait for orders
-    [string]$RobotEquipment = "", # (with -Conduit) the simulated equipment at every port: normal | stall:N | error:N | silent | misplaced
+    [string]$RobotEquipment = "", # (with -Conduit) the simulated equipment at every port: normal | stall:N | error:N | silent | misplaced; comma-separated, one per robot in roster order
     [switch]$Fork,        # (with -Conduit) the first robot is the fork model (deploy/robot-sim/dev-fork.toml)
     [string]$RobotModels = "", # (with -Conduit) a deploy/robot-sim model per robot in roster order, comma-separated
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
@@ -445,19 +450,21 @@ if ($Conduit) {
         $body = [regex]::Replace($body, '[\x00-\x1F\x7F]', { param($m) '\u{0:X4}' -f [int][char]$m.Value })
         '"' + $body + '"'
     }
-    # The equipment's behaviour is the PIO module's `scenario` in each model.
-    function SimModel([string]$file) {
+    # The equipment's behaviour is the PIO module's `scenario` in each model: one
+    # -RobotEquipment value for every robot, or one per robot in roster order.
+    $scenarios = @($RobotEquipment -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    function SimModel([string]$file, [int]$robot) {
         $model = Join-Path $repo "deploy\robot-sim\$file"
-        if (-not $RobotEquipment) { return $model }
-        $text = [IO.File]::ReadAllText($model, $utf8) -replace 'scenario = "normal"', "scenario = `"$RobotEquipment`""
-        $model = Join-Path $runtime "robot-sim-$file"
+        $scenario = if ($scenarios.Count -eq 1) { $scenarios[0] } elseif ($robot -lt $scenarios.Count) { $scenarios[$robot] } else { "" }
+        if (-not $scenario) { return $model }
+        $text = [IO.File]::ReadAllText($model, $utf8) -replace 'scenario = "normal"', "scenario = `"$scenario`""
+        $model = Join-Path $runtime "robot-sim-$($robot + 1)-$file"
         [IO.File]::WriteAllText($model, $text, $utf8)
         return $model
     }
-    $amr = SimModel "dev-amr.toml"
     # Not $fork: PowerShell names are case-blind, so that would assign a path to
     # the -Fork switch and stop the script.
-    $models = if ($Fork) { @(SimModel "dev-fork.toml") } else { @($robotModelFiles | ForEach-Object { SimModel $_ }) }
+    $files = if ($Fork) { @("dev-fork.toml") } else { $robotModelFiles }
     $roster = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
     if (-not $Plaintext) { $roster += "ca = $(TomlString "$certs\ca.crt")" }
     # Whether a model names where it starts in its [simulation] table: the roster
@@ -472,7 +479,7 @@ if ($Conduit) {
     }
     for ($i = 0; $i -lt $simRobots.Count; $i++) {
         $r = $simRobots[$i]
-        $model = if ($i -lt $models.Count) { $models[$i] } else { $amr }
+        $model = SimModel $(if ($i -lt $files.Count) { $files[$i] } else { "dev-amr.toml" }) $i
         $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)")
         if (-not (ModelStarts $model)) { $roster += "start = { x = $($r.X).0, y = $($r.Y).0 }" }
         if (-not $Plaintext) {
