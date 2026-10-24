@@ -159,6 +159,26 @@ pub struct ChainHead {
     pub hash: [u8; 32],
 }
 
+/// Where a new chain row goes: its sequence number and the hash of the row before
+/// it (all zeros before the first). The row's body carries both, so the reader
+/// that checks the chain needs nothing but the bodies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainLink {
+    pub seq: u64,
+    pub prev_hash: [u8; 32],
+}
+
+/// One row of the report chain. `hash` is the SHA-256 of `body`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainRow {
+    pub seq: u64,
+    pub kind: String,
+    pub prev_hash: [u8; 32],
+    pub hash: [u8; 32],
+    pub body: Vec<u8>,
+    pub at_ms: u64,
+}
+
 /// What a store held at start-up.
 ///
 /// `#[non_exhaustive]`: construct via [`new`](Self::new).
@@ -423,6 +443,33 @@ pub trait MaintenanceStore: Send + Sync {
     /// the backing store fails.
     async fn charges(&self, limit: usize) -> Result<Vec<ChargeRecord>, MaintenanceError> {
         let _ = limit;
+        Err(MaintenanceError::Unsupported)
+    }
+
+    /// Appends a report row to the report chain at `at_ms`, its body built by `body`
+    /// from the link it takes, and returns the row. The body is what the robot sends
+    /// and the hash covers.
+    ///
+    /// # Errors
+    /// [`MaintenanceError::Unsupported`] by default, for a store that keeps no chain;
+    /// [`MaintenanceError::Store`] if the backing store fails, in which case no row is
+    /// added.
+    async fn append_report(
+        &self,
+        at_ms: u64,
+        body: Box<dyn FnOnce(ChainLink) -> Vec<u8> + Send>,
+    ) -> Result<ChainRow, MaintenanceError> {
+        let _ = (at_ms, body);
+        Err(MaintenanceError::Unsupported)
+    }
+
+    /// The report chain's rows after `seq`, oldest first.
+    ///
+    /// # Errors
+    /// [`MaintenanceError::Unsupported`] by default; [`MaintenanceError::Store`] if
+    /// the backing store fails.
+    async fn chain_after(&self, seq: u64) -> Result<Vec<ChainRow>, MaintenanceError> {
+        let _ = seq;
         Err(MaintenanceError::Unsupported)
     }
 }

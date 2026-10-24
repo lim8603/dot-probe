@@ -24,7 +24,9 @@ use probe_runtime::{
 };
 
 use crate::boot::Boot;
-use crate::counters::{self, COMMIT_INTERVAL, CounterBook, CounterWriterHandle, items};
+use crate::counters::{
+    self, COMMIT_INTERVAL, CounterBook, CounterWriterHandle, REPORT_INTERVAL, Reporting, items,
+};
 use crate::data_dir::{self, DataDir};
 use crate::dock_marker::DockMarker;
 use crate::factory::{self, DeviceRole, FittedPio, PortSetUp, TransferPeer};
@@ -141,7 +143,7 @@ pub async fn assemble(
         .map(|sim| (sim.set_up, sim.transfer_peer))
         .unzip();
     attach_attachment(&mut process, config, transfer_peer)?;
-    let kept = keep_lifetime(&mut process, spec.data_dir).await;
+    let kept = keep_lifetime(&mut process, spec.data_dir, spec.robot_id).await;
     if let Some(limit) = config.self_test.release_test_limit_rad() {
         // A robot whose transfer device senses no load cannot tell it carries none.
         let load = config
@@ -339,11 +341,16 @@ pub struct Kept {
 }
 
 /// Opens the data directory at `path`, reads the dock marker, counts this start in
-/// the lifetime counters and starts their writer; without a `path`, as in the
+/// the lifetime counters and starts their writer, which reports them as `robot_id`;
+/// without a `path`, as in the
 /// demos, it keeps nothing and the robot does not stand docked. Neither a directory
 /// that cannot be created nor a store that cannot be opened stops the robot: it runs
 /// without what they keep, and is taken to stand docked when it cannot tell.
-pub async fn keep_lifetime(process: &mut RobotProcess, path: Option<PathBuf>) -> Kept {
+pub async fn keep_lifetime(
+    process: &mut RobotProcess,
+    path: Option<PathBuf>,
+    robot_id: uuid::Uuid,
+) -> Kept {
     let Some(path) = path else {
         return Kept {
             dock_marker: None,
@@ -391,10 +398,14 @@ pub async fn keep_lifetime(process: &mut RobotProcess, path: Option<PathBuf>) ->
             };
             let mut sampler = Sampler::new(Arc::clone(&lifetime.book), sources.read(), lifetime.pc)
                 .with_parts(sources.parts());
-            let writer = counters::spawn(
+            let reporting = Reporting {
+                robot_id,
+                every: REPORT_INTERVAL,
+            };
+            let writer = counters::spawn_reporting(
                 Arc::new(lifetime.store.clone()),
                 lifetime.book,
-                COMMIT_INTERVAL,
+                (COMMIT_INTERVAL, Some(reporting)),
                 move |failed| sender.set_data_store_failed(DataStore::Counters, failed),
                 move || sampler.sample(sources.read()),
             );

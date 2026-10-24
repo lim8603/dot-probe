@@ -14,10 +14,12 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use probe_fleet_interface_conduit::pb;
 use probe_recording::{
-    ChargeRecord, CounterSnapshot, CounterValue, MaintenanceError, MaintenanceStore, PartCounters,
-    PartKey, PcBoot, StoredCounters,
+    ChainHead, ChainLink, ChainRow, ChargeRecord, CounterSnapshot, CounterValue, MaintenanceError,
+    MaintenanceStore, PartCounters, PartKey, PcBoot, StoredCounters,
 };
+use prost::Message as _;
 
 /// A counter: its stable name, unit and what produces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +170,12 @@ pub const COMMIT_INTERVAL: Duration = Duration::from_mins(1);
 /// How often the writer samples what the run counted into the book.
 pub const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How often, at most, the writer reports committed values that changed, as a new
+/// row of the report chain. Lifetime values are read by the hour, so a copy ten
+/// minutes behind serves; a row a time keeps the chain, which is never trimmed, at
+/// some 120 MB a year of a robot always on. See ADR-091.
+pub const REPORT_INTERVAL: Duration = Duration::from_mins(10);
+
 /// How many ended charges the store keeps, the newest: some 2 MB, years of charges
 /// even at twenty a day, the span a battery's own life is analysed over.
 pub const CHARGES_KEPT: usize = 20_000;
@@ -212,6 +220,24 @@ pub enum HostBoot {
     Untold,
 }
 
+/// The values the writer last committed, and how many commits this run has made:
+/// a report carries only these.
+#[derive(Debug, Default)]
+struct Committed {
+    snapshot: Option<CounterSnapshot>,
+    commits: u64,
+}
+
+/// The newest row of the report chain, for the fleet link to publish.
+#[derive(Debug)]
+struct Head(tokio::sync::watch::Sender<Option<ChainRow>>);
+
+impl Default for Head {
+    fn default() -> Self {
+        Self(tokio::sync::watch::channel(None).0)
+    }
+}
+
 /// The lifetime counters of one run. See the module documentation.
 #[derive(Debug, Default)]
 pub struct CounterBook {
@@ -219,6 +245,12 @@ pub struct CounterBook {
     charges: Mutex<ChargeLog>,
     /// Nothing from the store had been reported when this run began.
     began_unreported: bool,
+    /// The chain's last link when this run began.
+    chain_head: Option<ChainHead>,
+    committed: Mutex<Committed>,
+    head: Head,
+    /// The fleet link asks for a report as it connects.
+    report_asked: tokio::sync::Notify,
 }
 
 impl CounterBook {
@@ -240,7 +272,35 @@ impl CounterBook {
                 ..ChargeLog::default()
             }),
             began_unreported,
+            chain_head: stored.chain_head,
+            ..Self::default()
         }
+    }
+
+    /// The newest row of the report chain as it changes; `None` while the store holds
+    /// none or this run has not read it yet.
+    #[must_use]
+    pub fn head(&self) -> tokio::sync::watch::Receiver<Option<ChainRow>> {
+        self.head.0.subscribe()
+    }
+
+    /// The number of the newest row of the report chain; `None` while there is none.
+    #[must_use]
+    pub fn head_seq(&self) -> Option<u64> {
+        self.head.0.borrow().as_ref().map(|row| row.seq)
+    }
+
+    /// Asks the writer for a report: the fleet link connected. It reports the values
+    /// committed since its last report at once, without waiting out
+    /// [`REPORT_INTERVAL`]; nothing changed, it reports nothing.
+    pub fn ask_report(&self) {
+        self.report_asked.notify_one();
+    }
+
+    fn committed(&self) -> std::sync::MutexGuard<'_, Committed> {
+        self.committed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Nothing from the store had been reported when this run began: the only kind
@@ -448,27 +508,79 @@ pub fn spawn(
     book: Arc<CounterBook>,
     interval: Duration,
     failed: impl Fn(bool) + Send + 'static,
+    sample: impl FnMut() + Send + 'static,
+) -> CounterWriterHandle {
+    spawn_reporting(store, book, (interval, None), failed, sample)
+}
+
+/// Who the robot reports its counters as, and how often at most.
+#[derive(Debug, Clone, Copy)]
+pub struct Reporting {
+    pub robot_id: uuid::Uuid,
+    pub every: Duration,
+}
+
+/// What a writer does on one turn.
+enum Turn {
+    Sample,
+    Commit,
+    Stop,
+    Report,
+}
+
+/// [`spawn`], reporting too as `reporting` says when it says: after a commit, when
+/// the committed values changed since the last report and its `every` has passed
+/// since; and at once when the fleet link asks ([`CounterBook::ask_report`]) and as
+/// it stops, the values committed meanwhile. A report is a row of the store's chain
+/// over the committed values, its newest the book's [`head`](CounterBook::head),
+/// which it reads from the store as it starts. A failed report is tried again on
+/// the next turn and heard by `failed` as a failed commit is.
+#[must_use]
+pub fn spawn_reporting(
+    store: Arc<dyn MaintenanceStore>,
+    book: Arc<CounterBook>,
+    (interval, reporting): (Duration, Option<Reporting>),
+    failed: impl Fn(bool) + Send + 'static,
     mut sample: impl FnMut() + Send + 'static,
 ) -> CounterWriterHandle {
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
     let kept = Arc::clone(&book);
     let join = tokio::spawn(async move {
+        let mut reporter = reporting.map(Reporter::new);
+        if let Some(reporter) = &mut reporter {
+            reporter.read_head(store.as_ref(), &book).await;
+        }
         let mut ticker = tokio::time::interval(interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut sampler = tokio::time::interval(SAMPLE_INTERVAL);
         sampler.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            let last = tokio::select! {
-                _ = ticker.tick() => Some(false),
-                _ = sampler.tick() => None,
-                _ = stopped.wait_for(|s| *s) => Some(true),
+            let turn = tokio::select! {
+                _ = ticker.tick() => Turn::Commit,
+                _ = sampler.tick() => Turn::Sample,
+                _ = stopped.wait_for(|s| *s) => Turn::Stop,
+                () = book.report_asked.notified(), if reporter.is_some() => Turn::Report,
             };
-            sample();
-            let Some(last) = last else { continue };
-            if let Some(ok) = commit(store.as_ref(), &book).await {
-                failed(!ok);
+            if let Turn::Report = turn {
+                if let Some(ok) = report(reporter.as_mut(), store.as_ref(), &book, true).await {
+                    failed(!ok);
+                }
+                continue;
             }
-            if last {
+            sample();
+            if let Turn::Sample = turn {
+                continue;
+            }
+            let committed = commit(store.as_ref(), &book).await;
+            let stopping = matches!(turn, Turn::Stop);
+            let sent = report(reporter.as_mut(), store.as_ref(), &book, stopping).await;
+            match (committed, sent) {
+                (None, None) => {}
+                (committed, sent) => {
+                    failed(!(committed.unwrap_or(true) && sent.unwrap_or(true)));
+                }
+            }
+            if stopping {
                 break;
             }
         }
@@ -478,6 +590,130 @@ pub fn spawn(
         stop,
         join: Some(join),
     }
+}
+
+/// What the writer has reported this run.
+struct Reporter {
+    to: Reporting,
+    /// The commit of this run the last report carried.
+    reported: Option<u64>,
+    /// When the last report was made.
+    at: Option<std::time::Instant>,
+    /// The store keeps no chain: nothing is reported.
+    off: bool,
+}
+
+impl Reporter {
+    fn new(to: Reporting) -> Self {
+        Self {
+            to,
+            reported: None,
+            at: None,
+            off: false,
+        }
+    }
+
+    /// Reads the chain's newest row into the book's head, for the fleet link to
+    /// publish again as it connects.
+    async fn read_head(&mut self, store: &dyn MaintenanceStore, book: &CounterBook) {
+        let Some(head) = book.chain_head else { return };
+        match store.chain_after(head.seq.saturating_sub(1)).await {
+            Ok(rows) => {
+                if let Some(row) = rows.into_iter().last() {
+                    book.head.0.send_replace(Some(row));
+                }
+            }
+            Err(MaintenanceError::Unsupported) => self.off = true,
+            Err(e) => {
+                tracing::warn!(error = %e, "lifetime counters: reading the last report failed");
+            }
+        }
+    }
+}
+
+/// Reports the values last committed as a new row of the chain, when they changed
+/// since `reporter`'s last report and, unless `now`, its interval has passed since:
+/// `None` when there was nothing to report, else whether the row was added.
+async fn report(
+    reporter: Option<&mut Reporter>,
+    store: &dyn MaintenanceStore,
+    book: &CounterBook,
+    now: bool,
+) -> Option<bool> {
+    let reporter = reporter.filter(|r| !r.off)?;
+    let (snapshot, commits) = {
+        let committed = book.committed();
+        (committed.snapshot.clone()?, committed.commits)
+    };
+    if reporter.reported == Some(commits) {
+        return None;
+    }
+    if !now
+        && reporter
+            .at
+            .is_some_and(|at| at.elapsed() < reporter.to.every)
+    {
+        return None;
+    }
+    let robot_id = reporter.to.robot_id;
+    let body = Box::new(move |link: ChainLink| body(robot_id, link, &snapshot));
+    match store.append_report(wall_ms(), body).await {
+        Ok(row) => {
+            reporter.reported = Some(commits);
+            reporter.at = Some(std::time::Instant::now());
+            book.head.0.send_replace(Some(row));
+            Some(true)
+        }
+        Err(MaintenanceError::Unsupported) => {
+            reporter.off = true;
+            None
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "lifetime counters: a report failed; the next turn tries again");
+            Some(false)
+        }
+    }
+}
+
+/// The body of the chain row at `link` reporting `snapshot` for `robot_id`: the
+/// bytes the hash covers and the fleet keeps as they came. See ADR-091.
+#[must_use]
+pub fn body(robot_id: uuid::Uuid, link: ChainLink, snapshot: &CounterSnapshot) -> Vec<u8> {
+    let values = |values: &[CounterValue]| {
+        values
+            .iter()
+            .map(|v| pb::CounterValue {
+                item: v.item.clone(),
+                value: v.value,
+                unit: v.unit.clone(),
+                source: v.source.clone(),
+            })
+            .collect()
+    };
+    pb::CountersBody {
+        seq: link.seq,
+        prev_hash: link.prev_hash.to_vec(),
+        robot_id: robot_id.to_string(),
+        taken_ms: i64::try_from(snapshot.taken_ms).unwrap_or(i64::MAX),
+        robot: values(&snapshot.robot),
+        parts: snapshot
+            .parts
+            .iter()
+            .map(|p| pb::PartCounters {
+                name: p.part.name.clone(),
+                serial: p.part.serial.clone(),
+                values: values(&p.values),
+            })
+            .collect(),
+    }
+    .encode_to_vec()
+}
+
+/// The robot's wall clock, Unix ms, UTC.
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Commits the book if it changed and saves the charges waiting: `None` when there was
@@ -561,12 +797,14 @@ async fn save_charges(store: &dyn MaintenanceStore, book: &CounterBook) -> Optio
 /// Commits the book if it changed: `None` when there was nothing to commit, else
 /// whether the commit succeeded.
 async fn commit_counters(store: &dyn MaintenanceStore, book: &CounterBook) -> Option<bool> {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-    let snapshot = book.take_changed(now_ms)?;
+    let snapshot = book.take_changed(wall_ms())?;
     match store.commit_counters(&snapshot).await {
-        Ok(()) => Some(true),
+        Ok(()) => {
+            let mut committed = book.committed();
+            committed.snapshot = Some(snapshot);
+            committed.commits += 1;
+            Some(true)
+        }
         Err(e) => {
             book.mark_changed();
             tracing::warn!(error = %e, "lifetime counters: commit failed; the next one carries them");
@@ -807,5 +1045,128 @@ mod tests {
             [(110, ChargeEnd::UnderWay), (10, ChargeEnd::CutShort)]
         );
         assert_eq!(commit(&store, &book).await, None, "closed once");
+    }
+
+    /// Rows of `store`'s chain, oldest first.
+    async fn rows(store: &probe_maintenance_sqlite::SqliteStore) -> Vec<ChainRow> {
+        MaintenanceStore::chain_after(store, 0).await.unwrap()
+    }
+
+    /// Waits until `store`'s chain holds `n` rows.
+    async fn until_rows(store: &probe_maintenance_sqlite::SqliteStore, n: usize) {
+        for _ in 0..400 {
+            if rows(store).await.len() >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("{} rows, not {n}", rows(store).await.len());
+    }
+
+    /// The writer reports what it committed: at its first commit, then only values
+    /// that changed, after its interval or when asked, and as it stops. A writer
+    /// started again on the same store reads the newest row back as its head.
+    #[tokio::test]
+    async fn the_writer_reports_committed_values_that_changed() {
+        let dir = std::env::temp_dir().join(format!("probe-counters-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = probe_maintenance_sqlite::SqliteStore::open(dir.join("robot.sqlite")).unwrap();
+        let robot_id = uuid::Uuid::new_v4();
+        let reporting = Some(Reporting {
+            robot_id,
+            every: Duration::from_hours(1),
+        });
+        let book = Arc::new(CounterBook::default());
+        book.add(items::SERVER_STARTS, 1.0);
+        let writer = spawn_reporting(
+            Arc::new(store.clone()),
+            Arc::clone(&book),
+            (Duration::from_millis(20), reporting),
+            |_| {},
+            || {},
+        );
+        until_rows(&store, 1).await;
+        assert_eq!(book.head_seq(), Some(1), "reported at the first commit");
+
+        book.ask_report();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            rows(&store).await.len(),
+            1,
+            "nothing changed, nothing reported"
+        );
+
+        book.add(items::SERVER_STARTS, 1.0);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            rows(&store).await.len(),
+            1,
+            "committed, within the interval"
+        );
+        book.ask_report();
+        until_rows(&store, 2).await;
+        assert_eq!(book.head_seq(), Some(2), "asked");
+
+        book.add(items::SERVER_STARTS, 1.0);
+        writer.join().await;
+        let chain = rows(&store).await;
+        assert_eq!(chain.len(), 3, "reported as it stopped");
+        let last = pb::CountersBody::decode(chain[2].body.as_slice()).unwrap();
+        assert_eq!(last.prev_hash, chain[1].hash.to_vec());
+        assert_eq!(
+            last.robot
+                .iter()
+                .find(|v| v.item == items::SERVER_STARTS.name)
+                .map(|v| v.value),
+            Some(3.0)
+        );
+
+        let again = Arc::new(CounterBook::new(store.load_counters().await.unwrap()));
+        let writer = spawn_reporting(
+            Arc::new(store.clone()),
+            Arc::clone(&again),
+            (Duration::from_hours(1), reporting),
+            |_| {},
+            || {},
+        );
+        let mut head = again.head();
+        tokio::time::timeout(Duration::from_secs(5), head.wait_for(Option::is_some))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.head_seq(), Some(3), "the newest row, read back");
+        writer.join().await;
+        assert_eq!(
+            rows(&store).await.len(),
+            3,
+            "nothing counted, nothing reported"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A store that keeps no chain reports nothing, and that is no failure.
+    #[tokio::test]
+    async fn a_store_without_a_chain_reports_nothing() {
+        let book = Arc::new(CounterBook::default());
+        book.add(items::SERVER_STARTS, 1.0);
+        let failures = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&failures);
+        let writer = spawn_reporting(
+            Arc::new(MemoryStore::new()),
+            Arc::clone(&book),
+            (
+                Duration::from_millis(20),
+                Some(Reporting {
+                    robot_id: uuid::Uuid::new_v4(),
+                    every: Duration::ZERO,
+                }),
+            ),
+            move |failed| heard.lock().unwrap().push(failed),
+            || {},
+        );
+        book.ask_report();
+        writer.join().await;
+        assert_eq!(book.head_seq(), None);
+        assert!(!failures.lock().unwrap().contains(&true), "{failures:?}");
     }
 }

@@ -37,6 +37,7 @@ use probe_recording::{
     ChainHead, ChargeEnd, ChargeRecord, CounterSnapshot, CounterValue, MaintenanceError,
     MaintenanceRecord, MaintenanceStore, PartCounters, PartKey, PcBoot, StoredCounters,
 };
+pub use probe_recording::{ChainLink, ChainRow};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 
@@ -126,26 +127,6 @@ CREATE TABLE IF NOT EXISTS pc_boot (
     boot   TEXT,
     base_s REAL    NOT NULL
 );";
-
-/// Where a new chain row goes: its sequence number and the hash of the row before
-/// it (all zeros before the first). The row's body carries both, so the reader
-/// that checks the chain needs nothing but the bodies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChainLink {
-    pub seq: u64,
-    pub prev_hash: [u8; 32],
-}
-
-/// One row of the report chain. `hash` is the SHA-256 of `body`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChainRow {
-    pub seq: u64,
-    pub kind: String,
-    pub prev_hash: [u8; 32],
-    pub hash: [u8; 32],
-    pub body: Vec<u8>,
-    pub at_ms: u64,
-}
 
 /// A [`MaintenanceStore`] backed by an embedded `SQLite` database.
 #[derive(Clone)]
@@ -693,6 +674,36 @@ impl MaintenanceStore for SqliteStore {
             rows.collect::<Result<_, _>>().map_err(store_err)
         })
         .await
+    }
+
+    async fn append_report(
+        &self,
+        at_ms: u64,
+        body: Box<dyn FnOnce(ChainLink) -> Vec<u8> + Send>,
+    ) -> Result<ChainRow, MaintenanceError> {
+        self.blocking(move |tx| {
+            let mut built = None;
+            let head = append(tx, KIND_REPORT, at_ms, |link| {
+                let bytes = body(link);
+                built = Some((link, bytes.clone()));
+                bytes
+            })?;
+            let (link, body) = built
+                .ok_or_else(|| MaintenanceError::Store("the report's body was not built".into()))?;
+            Ok(ChainRow {
+                seq: head.seq,
+                kind: KIND_REPORT.to_owned(),
+                prev_hash: link.prev_hash,
+                hash: head.hash,
+                body,
+                at_ms,
+            })
+        })
+        .await
+    }
+
+    async fn chain_after(&self, seq: u64) -> Result<Vec<ChainRow>, MaintenanceError> {
+        SqliteStore::chain_after(self, seq).await
     }
 }
 

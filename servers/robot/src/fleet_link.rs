@@ -121,6 +121,9 @@ pub struct Observed<'a> {
     /// The limits the robot drives by, each axis with what set it; `None` where
     /// nothing limits it but its own control.
     pub drive: Option<&'a probe_fleet_interface::DriveLimitsReport>,
+    /// The number of the newest row of the lifetime counters' report chain; `None`
+    /// while there is none, or the robot keeps no counters.
+    pub counters_revision: Option<u64>,
 }
 
 /// What the robot is to do to itself on the fleet's word.
@@ -439,6 +442,7 @@ impl Link {
                 omega: seen.velocity.omega,
             }),
             drive_limits: seen.drive.map(drive_limits_to_pb),
+            counters_revision: seen.counters_revision,
         }
     }
 

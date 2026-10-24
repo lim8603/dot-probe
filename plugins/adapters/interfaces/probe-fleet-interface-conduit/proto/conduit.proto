@@ -263,8 +263,11 @@ message RobotState {
   // What the robot is doing (ADR-079 Amendment 8). UNSPECIFIED: not reported, and
   // the fleet reads a robot on a task as navigating and any other as idle.
   RunState run_state = 20;
-  // 21 is reserved for the lifetime counters' revision (ADR-091).
-  reserved 21;
+  // The number of the newest row of the robot's lifetime counters' report chain,
+  // the row RobotCounters carries: a fleet that holds an older one has a report
+  // coming. Absent on a robot that has reported nothing, or does not say: no
+  // report, not zero. See ADR-091.
+  optional uint64 counters_revision = 21;
   // What the robot checks of itself and how far it has got: the check running,
   // or the last one finished, until the next one starts. Shown, never judged:
   // the run state and a held-back task end keep work away, and the alarm set
@@ -727,4 +730,61 @@ enum PayloadHolder {
   PAYLOAD_HOLDER_UNKNOWN = 0;  // the sensors do not say, or disagree
   PAYLOAD_HOLDER_ROBOT = 1;
   PAYLOAD_HOLDER_EQUIPMENT = 2;
+}
+
+// Robot -> Fleet: what the robot has counted over its life, as the newest row of
+// its report chain (ADR-091). The robot counts and keeps the values itself; the
+// fleet and the solution hold copies. Published on every connection and, while
+// the committed values change, a new row at most every ten minutes and once more
+// as the robot stops. Over MQTT on the `counters` leaf, retained.
+message RobotCounters {
+  string robot_id = 1;
+  CounterChainRow head = 2;
+}
+
+// One row of the report chain. The chain is checked by the bodies alone: each
+// carries its own number and the hash of the row before it, so changing a row
+// breaks every row after it.
+message CounterChainRow {
+  uint64 seq = 1;
+  CounterRowKind kind = 2;
+  // A CountersBody, as the robot encoded it. `hash` is the SHA-256 of these
+  // bytes: a reader checks and keeps them as they came, never encoded again.
+  bytes body = 3;
+  bytes hash = 4;
+}
+
+enum CounterRowKind {
+  COUNTER_ROW_KIND_UNSPECIFIED = 0;
+  COUNTER_ROW_KIND_REPORT = 1;         // the values as committed
+  COUNTER_ROW_KIND_PART_REPLACED = 2;  // a part was replaced: the old one keeps its count
+  COUNTER_ROW_KIND_BASELINE = 3;       // the values at this moment became the baseline
+}
+
+// The values a row of the chain carries: only values the robot has committed to
+// its store, so a report never runs ahead of what survives a power cut.
+message CountersBody {
+  uint64 seq = 1;
+  bytes prev_hash = 2;  // 32 zero bytes before the first row
+  string robot_id = 3;
+  int64 taken_ms = 4;   // the robot's wall clock when the values were taken, Unix ms; a record only
+  repeated CounterValue robot = 5;
+  repeated PartCounters parts = 6;
+}
+
+// One counter, as the robot names it, with its unit and what produced it (a
+// distance counted from the commanded speed is not one an encoder measured).
+message CounterValue {
+  string item = 1;
+  double value = 2;
+  string unit = 3;
+  string source = 4;
+}
+
+// The counters of a part now fitted, under its configured name and its serial
+// where the device gives one.
+message PartCounters {
+  string name = 1;
+  optional string serial = 2;
+  repeated CounterValue values = 3;
 }
