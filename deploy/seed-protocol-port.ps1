@@ -55,6 +55,19 @@
 #     1    | K1 (12.5, 31.5)     | N1, north-west: the other three ways are taken
 #     2    | K2 (14, 8)          | N3, south
 #
+#   - with -DoorDrill, a door for the door drill (deploy/drills/door_drill.py,
+#     ADR-102): a placement pl-8 of two ports running the standard door protocol,
+#     W on DW1 (19, 25) and E on DW2 (19, 23), one radio address for both, the
+#     links between them the way through the door. A lane DA (19, 27) off cell 1's
+#     start node leads to it and DB (19, 19), linked to cell 2's start node, past
+#     it; a way round it, DA - R1 (21.5, 25) - R2 (21.5, 21) - DB, is longer.
+#
+#     node | where     | links to
+#     DA   | (19, 27)  | N1, DW1, R1
+#     DW1  | (19, 25)  | DA, DW2 (through the door)
+#     DW2  | (19, 23)  | DW1 (through the door), DB
+#     DB   | (19, 19)  | DW2, R2, N3
+#
 #   - solution dev-robot-cells on that background with that install and those
 #     robots, promoted to live. It takes the fleet install over from the live
 #     solution on the same background, which it stops first.
@@ -74,6 +87,7 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -CurveDrill
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -DriveLimits
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -WhenDone stay
+#   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -DoorDrill
 #
 # Starting the solution hands the fleet its world (the ports and their protocol
 # bodies) and its roster (the robots with their PIO modules). A robot server takes
@@ -93,6 +107,7 @@ param(
     [switch]$CurveDrill,                      # add the four corners the curve drill times (below)
     [switch]$DriveLimits,                     # drive facts and the payloads the drive-limits drill carries (below)
     [switch]$ChargeDrill,                     # a charger per cell and the wait node W1 (below)
+    [switch]$DoorDrill,                       # a door on a lane off cell 1, and a way round it (below)
     [ValidateSet("wait_node", "stay")] [string]$WhenDone = "wait_node", # (with -ChargeDrill) where a charged robot goes
     [ValidateSet("RF", "IR")] [string]$Medium = "RF"
 )
@@ -138,6 +153,10 @@ $chargers = @(
     @{ node = "K1"; x = 12.5; y = 31.5; from = "N1"; placement = "pl-6"; unit = "$name-charger" },
     @{ node = "K2"; x = 14; y = 8; from = "N3"; placement = "pl-7"; unit = "$name-charger-2" }
 )
+# The door drill's door (-DoorDrill): a port on each side, both on the door's one
+# radio address, the door standing midway between them.
+$door = @{ placement = "pl-8"; unit = "$name-door"; comm_id = "DEV-D1"
+           sides = @(@{ port = "W"; node = "DW1"; x = 19; y = 25 }, @{ port = "E"; node = "DW2"; x = 19; y = 23 }) }
 
 function Info($m) { Write-Host "[seed] $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "[seed] $m" -ForegroundColor Green }
@@ -417,6 +436,25 @@ if ($ChargeDrill) {
     }
 }
 
+# --- 3d) the door, a port on each side (-DoorDrill) -------------------------------------
+# The standard door type has no port cells, so the seed keeps a two-port type. A door
+# has one radio, so its two ports share the address.
+if ($DoorDrill) {
+    if ($Medium -ne "RF") { Die "-DoorDrill seeds the standard radio door: run it with -Medium RF" }
+    $doorProtocol = StandardProtocol "door"
+    $doorType = Ensure "/equipment-types" "name" "$name-door-type" @{
+        name = "$name-door-type"; kind = "Door"
+        ports = @{ rows = 1; cols = 2; levels = 1; cells = @(
+            @{ id = "W"; row = 0; col = 0; level = 0 },
+            @{ id = "E"; row = 0; col = 1; level = 0 }) }
+    }
+    $doorPorts = foreach ($side in $door.sides) {
+        @{ id = $side.port; direct_comm = @{ protocol_id = $doorProtocol.id }; comm_id = $door.comm_id }
+    }
+    $units[$door.placement] = Ensure "/equipments" "name" $door.unit @{ name = $door.unit; type_id = $doorType.id; ports = @($doorPorts) }
+    Ok "door $($door.unit) ($($units[$door.placement].id)), ports W and E run $($doorProtocol.name)"
+}
+
 # --- 4) the background ------------------------------------------------------------------
 $map = Ensure "/maps" "name" "$name-map" @{ name = "$name-map" }
 $versions = Api GET "/maps/$($map.id)/versions?page=0&page_size=1"
@@ -525,6 +563,25 @@ if ($sol.lifecycle -ne "live") {
             $pose = @{ x = $c.x + 0.7 * [Math]::Cos($heading); y = $c.y + 0.7 * [Math]::Sin($heading); theta = $heading }
             $equipments += @{ id = $c.placement; equipment_id = $units[$c.placement].id; pose = $pose }
         }
+    }
+    if ($DoorDrill) {
+        $point = { param($id, $x, $y) @{ id = $id; position = @{ x = $x; y = $y; theta = 0 } } }
+        $nodes += @(
+            (& $point "DA" 19 27), (& $point "DB" 19 19), (& $point "R1" 21.5 25), (& $point "R2" 21.5 21)
+        )
+        foreach ($side in $door.sides) {
+            $nodes += & $point $side.node $side.x $side.y
+            $ports += @{ id = "$($door.placement)-$($side.port)"; equip_id = $door.placement; equipment_port_id = $side.port; node_id = $side.node }
+        }
+        $links += & $both "N1" "DA"
+        $links += & $both "DA" "DW1"
+        $links += & $both "DW1" "DW2"
+        $links += & $both "DW2" "DB"
+        $links += & $both "DA" "R1"
+        $links += & $both "R1" "R2"
+        $links += & $both "R2" "DB"
+        $links += & $both "DB" "N3"
+        $equipments += @{ id = $door.placement; equipment_id = $units[$door.placement].id; pose = @{ x = 19; y = 24; theta = [Math]::PI / 2 } }
     }
     if ($CurveDrill) {
         $nodes += @{ id = "CH"; position = @{ x = 19; y = 20; theta = 0 } }
