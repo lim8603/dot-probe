@@ -42,6 +42,7 @@ const EXPECTED: &[&str] = &[
     "plugins/strategies/orchestration/probe-traffic-basic",
     // devices — hardware drivers (ADR-016)
     "plugins/devices/joysticks/probe-device-gamepad",
+    "plugins/devices/links/probe-device-link-virtual",
     "plugins/devices/bms/probe-device-bms-virtual",
     "plugins/devices/scanners/probe-device-safety-scanner-virtual",
     "plugins/devices/switches/probe-device-operating-switch-virtual",
