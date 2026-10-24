@@ -1196,3 +1196,31 @@ unit = "m"
 applies_to = { industry = ["secondary_battery"] }
 where_to_look = "키팅 카트 · 거치대 사양 · 소형 잠입 리프트 AMR 의 리프트 행정(벤더 데이터시트)"
 recorded = 2026-10-24
+
+[[assumption]]
+id = "A-144"
+statement = "이차전지 레퍼런스 현장의 전극 롤은 받침에 눕힌 채 길이(축) 1.6 m · 폭 1.0 m · 높이 1.0 m 에 무게 800 kg 으로 두며, 롤 운반 리프트 로봇의 정격 하중(1,500 kg) 안에 든다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "전극 롤 폭 · 외경 · 무게(설비사 · 소재사 사양) · 현장 경험자 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-145"
+statement = "이차전지 레퍼런스 현장의 매거진 · 셀 트레이는 한 번에 길이 0.8 m · 폭 0.6 m · 높이 0.4 m 에 무게 80 kg 으로 옮기며, 소형 컨베이어 탑 AMR 의 정격 하중 안에 든다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "매거진 · 트레이 규격(설비사 사양) · 한 번에 싣는 단수"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-146"
+statement = "이차전지 레퍼런스 현장의 모듈 · 팩은 지그에 얹어 길이 2.0 m · 폭 1.2 m · 높이 0.6 m 에 무게 700 kg 으로 옮기며, 모듈 · 팩 운반 대형 AMR 의 정격 하중 안에 든다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "모듈 · 팩 · 지그 치수와 무게(고객사 제품 사양) · 현장 경험자 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-147"
+statement = "이차전지 레퍼런스 현장의 키팅 카트는 자재를 실은 채 길이 1.0 m · 폭 0.7 m · 높이 1.2 m 에 무게 300 kg 으로 두며, 소형 잠입 리프트 AMR 의 정격 하중 안에 든다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "키팅 카트 규격 · 적재 자재 무게 · 현장 경험자 확인"
+recorded = 2026-10-24
