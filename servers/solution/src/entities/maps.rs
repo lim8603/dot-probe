@@ -30,7 +30,7 @@ use crate::page::{
     stale_or_missing,
 };
 
-// `maps_rows` (migration 0069) is `maps` plus `solution_count`; writes still go to `maps`.
+// `maps_rows` is `maps` plus `solution_count`; writes still go to `maps`.
 const SPEC: ListSpec = ListSpec {
     table: "maps_rows",
     sortable: &[

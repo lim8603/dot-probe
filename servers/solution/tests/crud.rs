@@ -338,7 +338,7 @@ async fn work_instruction_pack_is_a_head_with_snapshots() {
     assert_eq!(v1["pack"]["referenced_by_count"], 0);
     assert!(
         v1["pack"].get("approval_state").is_none(),
-        "approval axis is gone (0053)"
+        "approval axis is gone"
     );
     assert_eq!(v1["steps"].as_array().unwrap().len(), 2);
     assert_eq!(v1["steps"][0]["sequence"], 0);

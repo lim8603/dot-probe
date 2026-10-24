@@ -13,17 +13,16 @@ use probe_fleet_interface::equipment::{ContactOffset, EquipmentStep, TransferDir
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 
 const MODEL: &str = include_str!("../models/virtual_default.toml");
-const SEED: &str = include_str!("../../solution/migrations/0099_standard_protocols_v2.sql");
+const SEED: &str = include_str!("../../solution/migrations/0001_baseline.sql");
 
 /// Transfer, load and bidirectional, as seeded.
 fn seeded_bodies() -> [ProtocolBody; 3] {
-    let bodies: Vec<ProtocolBody> = SEED
-        .split("$j$")
-        .skip(1)
-        .step_by(2)
-        .map(|json| serde_json::from_str(json).unwrap())
-        .collect();
-    bodies.try_into().unwrap()
+    [
+        "프로브 표준 이재 IR",
+        "프로브 표준 적재 IR",
+        "프로브 표준 양방향 IR",
+    ]
+    .map(|name| probe_world::protocol::seeded_body(SEED, name).unwrap())
 }
 
 /// The default model with a conveyor, `loaded` or not, in place of its lift, at its

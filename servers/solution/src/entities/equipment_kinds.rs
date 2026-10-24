@@ -5,9 +5,8 @@
 //! a **type** (`equipment_types` table) is one vendor model of a kind, and an
 //! **instance** (`equipments`) is one installed unit of a type. The kinds are
 //! static — they mirror the `EquipmentType` value object (`domain_model.md`
-//! §3.7) and are seeded as the generic system rows of `equipment_types`
-//! (migration 0039) so an unknown site can register "a charger" before the
-//! vendor is decided.
+//! §3.7) and are seeded as the generic system rows of `equipment_types` so an
+//! unknown site can register "a charger" before the vendor is decided.
 //!
 //! A `null` schema means the kind has no structured spec yet; the client falls
 //! back to its raw-JSON editor for those. Schemas use plain JSON Schema

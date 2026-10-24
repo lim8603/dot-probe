@@ -85,7 +85,7 @@ pub async fn run() -> anyhow::Result<()> {
     // The agent connection carries this server's id on every call; read it before any.
     crate::entities::settings::server_identity(&pool)
         .await
-        .context("this server has no id (migration 0083)")?;
+        .context("this server has no id (the `server.id` setting)")?;
     let app = build_router(AppState {
         pool,
         ota,

@@ -1608,8 +1608,8 @@ mod tests {
         assert!(assigned_instances(&a).is_empty());
     }
 
-    /// A serial where an id belongs is not guessed at (ADR-073: migration 0068
-    /// turned stored serials into ids; a serial still here names nobody).
+    /// A serial where an id belongs is not guessed at: stored references are ids,
+    /// so a serial here names nobody. See ADR-073.
     #[test]
     fn a_serial_is_not_an_instance_id() {
         let a = serde_json::json!([{ "model_id": "m-1", "instances": ["SIM-01", SIM_02] }]);

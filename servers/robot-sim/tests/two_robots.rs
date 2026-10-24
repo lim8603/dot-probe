@@ -31,12 +31,12 @@ use probe_world::{
 use uuid::Uuid;
 
 const MODEL: &str = include_str!("../../../deploy/robot-sim/dev-amr.toml");
-const SEED: &str = include_str!("../../solution/migrations/0099_standard_protocols_v2.sql");
+const SEED: &str = include_str!("../../solution/migrations/0001_baseline.sql");
 
 /// The standard transfer protocol, as seeded.
 fn transfer_body() -> ProtocolBody {
-    let json = SEED.split("$j$").nth(1).expect("the seeded transfer body");
-    serde_json::from_str(json).expect("a protocol body")
+    probe_world::protocol::seeded_body(SEED, "프로브 표준 이재 IR")
+        .expect("the seeded transfer body")
 }
 
 /// A pick at a port worked from the dock at `contact`.

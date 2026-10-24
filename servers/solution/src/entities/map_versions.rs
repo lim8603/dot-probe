@@ -67,7 +67,7 @@ use crate::cad::{CrsParams, Extent, LayerSemantic};
 use crate::error::{ApiError, ApiResult};
 use crate::page::{ExactKind, ListSpec, PageParams, Paged, fetch_page};
 
-/// Reads go through the `map_version_rows` view (migration 0052): the table
+/// Reads go through the `map_version_rows` view: the table
 /// plus the publisher's username, so showing the publisher costs no second query.
 const SPEC: ListSpec = ListSpec {
     table: "map_version_rows",

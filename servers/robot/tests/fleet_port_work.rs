@@ -40,8 +40,7 @@ use probe_world::{
 use uuid::Uuid;
 
 const MODEL: &str = include_str!("../models/virtual_default.toml");
-const SEED: &str = include_str!("../../solution/migrations/0099_standard_protocols_v2.sql");
-const CHARGER_SEED: &str = include_str!("../../solution/migrations/0100_standard_charger_v2.sql");
+const SEED: &str = include_str!("../../solution/migrations/0001_baseline.sql");
 
 /// Kills the child, and removes its model and data directory, if a failed assertion
 /// leaves it running.
@@ -64,13 +63,12 @@ impl Drop for Robot {
 
 /// Transfer, load and bidirectional, as seeded.
 fn seeded_bodies() -> [ProtocolBody; 3] {
-    let bodies: Vec<ProtocolBody> = SEED
-        .split("$j$")
-        .skip(1)
-        .step_by(2)
-        .map(|json| serde_json::from_str(json).unwrap())
-        .collect();
-    bodies.try_into().unwrap()
+    [
+        "프로브 표준 이재 IR",
+        "프로브 표준 적재 IR",
+        "프로브 표준 양방향 IR",
+    ]
+    .map(|name| probe_world::protocol::seeded_body(SEED, name).unwrap())
 }
 
 /// The default model with a conveyor that moves a payload in `transfer_ms`, in
@@ -103,7 +101,7 @@ tolerance_rad = 0.01
 
 /// The standard charger, as seeded.
 fn charger_body() -> ProtocolBody {
-    serde_json::from_str(CHARGER_SEED.split("$j$").nth(1).unwrap()).unwrap()
+    probe_world::protocol::seeded_body(SEED, "프로브 표준 충전기").unwrap()
 }
 
 /// [`model`] with a contactor bank, whose charge contactor lets the battery charge

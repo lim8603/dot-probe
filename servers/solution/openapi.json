@@ -4486,7 +4486,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The drive simulator. One row, not one per robot: the drive simulation\nserver carries N virtual robots. Migration 0059 records why a per-robot split\ndoes not work."
+            "description": "The drive simulator. One row, not one per robot: the drive simulation\nserver carries N virtual robots."
           },
           "state": {
             "type": "string"
