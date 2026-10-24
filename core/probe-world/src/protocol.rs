@@ -276,6 +276,16 @@ impl ProtocolBody {
         }
     }
 
+    /// Whether a run of it takes the robot through a door: a stage drives the
+    /// route through it ([`StageAction::Pass`]). A port running such a protocol
+    /// stands on one side of a door on the route, not at a dock. See ADR-102.
+    #[must_use]
+    pub fn passes_door(&self) -> bool {
+        self.stages
+            .iter()
+            .any(|s| s.action == Some(StageAction::Pass))
+    }
+
     /// The longest one pass of the handshake may take before a stage times
     /// out, in seconds: the shared stages and the slowest branch. Past it the
     /// robot has ended the pass on its own, done or failed.

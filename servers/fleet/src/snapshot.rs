@@ -1,9 +1,9 @@
 //! The Fleet's digital-twin view of a robot. See ADR-015.
 
 use probe_fleet_interface::{
-    BUSY, DriveLimitsReport, EMERGENCY_STOP, EmergencyStopRelease, FAULT, INITIALIZING,
-    NO_HANDOVER, NOT_AUTOMATIC, ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState,
-    RobotStateUpdated, SelfCheck, alarm_refusal,
+    BUSY, DoorLeftOpen, DriveLimitsReport, EMERGENCY_STOP, EmergencyStopRelease, FAULT,
+    INITIALIZING, NO_HANDOVER, NOT_AUTOMATIC, ReportedAlarm, RobotFaultState, RobotModeState,
+    RobotRunState, RobotStateUpdated, SelfCheck, alarm_refusal,
 };
 use std::time::{Duration, Instant};
 
@@ -148,6 +148,15 @@ pub struct RobotSnapshot {
     /// dropped, held for [`BRIEF_ALARM_HOLD`].
     #[serde(skip)]
     brief_alarms: Vec<(ReportedAlarm, Instant)>,
+    /// The doors the robot reported it left open in its reports of the last
+    /// [`BRIEF_ALARM_HOLD`]. A report carries each on one frame only, and
+    /// frames between two ticks overwrite each other: held, one still reaches
+    /// a tick. The fleet takes each once. See ADR-102.
+    #[serde(skip)]
+    pub doors_left_open: Vec<DoorLeftOpen>,
+    /// [`doors_left_open`](Self::doors_left_open), each with when it came.
+    #[serde(skip)]
+    door_reports: Vec<(DoorLeftOpen, Instant)>,
     /// The robot's own load sensor as its latest report gives it: `Some(true)` a
     /// payload on board, `Some(false)` none, `None` not reported. Replaced on
     /// every fold.
@@ -209,6 +218,8 @@ impl RobotSnapshot {
             reported_alarms: Vec::new(),
             frame_alarms: Vec::new(),
             brief_alarms: Vec::new(),
+            doors_left_open: Vec::new(),
+            door_reports: Vec::new(),
             load: None,
             self_check: None,
             drive_limits: None,
@@ -281,7 +292,13 @@ impl RobotSnapshot {
         // and the fleet reconciles it against its `AlarmManager` each tick. An empty
         // list means "no active alarms now", a real fact the reconcile must see (it
         // clears stale ones), once the brief ones are let go.
-        self.fold_alarms(&state.alarms, Instant::now());
+        let now = Instant::now();
+        for door in &state.doors_left_open {
+            if !self.door_reports.iter().any(|(held, _)| held == door) {
+                self.door_reports.push((door.clone(), now));
+            }
+        }
+        self.fold_alarms(&state.alarms, now);
         self.handover.report.clone_from(&state.handover);
     }
 
@@ -302,13 +319,16 @@ impl RobotSnapshot {
         self.expire_brief_alarms(now);
     }
 
-    /// Lets go of the alarms held past [`BRIEF_ALARM_HOLD`] and sets
-    /// [`reported_alarms`](Self::reported_alarms) to the latest report's and the
-    /// held ones. The session calls it on every drain, so a held alarm ends on
-    /// time though no report comes.
+    /// Lets go of the alarms and door reports held past [`BRIEF_ALARM_HOLD`]
+    /// and sets [`reported_alarms`](Self::reported_alarms) to the latest
+    /// report's and the held ones. The session calls it on every drain, so a
+    /// held alarm ends on time though no report comes.
     pub fn expire_brief_alarms(&mut self, now: Instant) {
         self.brief_alarms
             .retain(|(_, dropped)| now.saturating_duration_since(*dropped) < BRIEF_ALARM_HOLD);
+        self.door_reports
+            .retain(|(_, came)| now.saturating_duration_since(*came) < BRIEF_ALARM_HOLD);
+        self.doors_left_open = self.door_reports.iter().map(|(d, _)| d.clone()).collect();
         self.reported_alarms.clone_from(&self.frame_alarms);
         for (alarm, _) in &self.brief_alarms {
             self.reported_alarms.push(alarm.clone());
@@ -517,6 +537,27 @@ mod tests {
         s.fold_alarms(&[warning("KEPT")], start);
         s.fold_alarms(&[warning("KEPT"), warning("PIO_TIMEOUT_RECEIVE_09")], start);
         assert_eq!(codes(&s), ["KEPT", "PIO_TIMEOUT_RECEIVE_09"]);
+    }
+
+    /// A door left open that one frame carried is still there for a tick to
+    /// read after later frames that do not carry it, taken once however many
+    /// frames repeat it, and let go after the hold.
+    #[test]
+    fn a_door_left_open_one_frame_carried_is_held_for_a_tick_to_see() {
+        let mut s = RobotSnapshot::initial(Uuid::new_v4());
+        let left = DoorLeftOpen {
+            task_id: Uuid::new_v4(),
+            equipment_id: "DOOR-1".to_owned(),
+            stage: 5,
+        };
+        let mut frame = state(RobotRunState::Working, 0.9);
+        frame.doors_left_open = vec![left.clone()];
+        s.apply_state(&frame);
+        s.apply_state(&frame);
+        s.apply_state(&state(RobotRunState::Working, 0.9));
+        assert_eq!(s.doors_left_open, vec![left]);
+        s.expire_brief_alarms(Instant::now() + BRIEF_ALARM_HOLD);
+        assert!(s.doors_left_open.is_empty());
     }
 
     /// A normal report: automatic key, no fault, the given run state.
