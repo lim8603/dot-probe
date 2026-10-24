@@ -1832,9 +1832,23 @@ const MAIN_OPEN_TEST_MS: u64 = 2_000;
 /// once. Waiting for the other devices' first answers would not do: one powered
 /// through the main contactor may answer only once it has been cut and closed again.
 /// See ADR-090.
+///
+/// Once start-up has seen it open, the check goes on watching every cut a full stop
+/// asks for: a contactor still conducting [`MAIN_OPEN_TEST_MS`] after the cut was
+/// asked is welded, by the same evidence as at start-up, and raises
+/// `CONTACTOR_WELD_DETECTED` until restarted. A bank that falls silent meanwhile
+/// starts the time again here too. Only a model whose PLC takes the cut request
+/// runs it: on any other, a contactor that stays closed through a full stop is
+/// doing what its PLC was told. See ADR-079.
 #[derive(Debug, Default)]
 struct MainOpenCheck {
     step: MainOpenStep,
+    /// Since when a full stop's cut has been asked with the contactor conducting,
+    /// once start-up has seen it open.
+    cut_since: Option<u64>,
+    /// A cut found the contactor welded after start-up. Never cleared: only a new
+    /// process checks it again.
+    welded_since_start: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -1894,6 +1908,9 @@ impl MainOpenCheck {
             }
             step => step,
         };
+        if self.step == MainOpenStep::Seen {
+            self.watch_cuts(inputs, conducting, now_ms, raw);
+        }
         match self.step {
             MainOpenStep::Seen => before,
             MainOpenStep::Welded => {
@@ -1904,6 +1921,43 @@ impl MainOpenCheck {
                 BootVerdict::Passed => BootVerdict::Pending,
                 verdict => verdict,
             },
+        }
+    }
+
+    /// Times a full stop's cut against a contactor still `conducting` at `now_ms`,
+    /// and raises the weld it finds, or found before, into `raw`.
+    fn watch_cuts(
+        &mut self,
+        inputs: &SafetyInputs,
+        conducting: bool,
+        now_ms: u64,
+        raw: &mut ActiveAlarms,
+    ) {
+        let cut_asked = inputs.main_cut_wanted() == Some(true);
+        self.cut_since = if !(cut_asked && conducting) {
+            None
+        } else if raw.contains(codes::CONTACTOR_CONTROLLER_COMM_LOSS) {
+            Some(now_ms)
+        } else {
+            Some(self.cut_since.unwrap_or(now_ms))
+        };
+        if self
+            .cut_since
+            .is_some_and(|since| now_ms.saturating_sub(since) > MAIN_OPEN_TEST_MS)
+        {
+            if !self.welded_since_start {
+                // Permitted: once, for the person who looks.
+                permit_alloc(|| {
+                    tracing::error!(
+                        "SafetyThread: the main contactor still conducts {MAIN_OPEN_TEST_MS} ms \
+                         after a full stop asked for its cut: welded"
+                    );
+                });
+            }
+            self.welded_since_start = true;
+        }
+        if self.welded_since_start {
+            raw.raise(codes::CONTACTOR_WELD_DETECTED);
         }
     }
 
@@ -3292,6 +3346,127 @@ mod tests {
             ),
             BootVerdict::Failed
         );
+    }
+
+    /// One judgement of `check` at `now_ms` with the contactor `main` and `raw` as the
+    /// cycle raised it so far; returns what it left raised.
+    fn judge_main(
+        check: &mut MainOpenCheck,
+        inputs: &SafetyInputs,
+        main: ContactorState,
+        now_ms: u64,
+        mut raw: ActiveAlarms,
+    ) -> ActiveAlarms {
+        check.judge(
+            BootVerdict::Passed,
+            inputs,
+            (Some(main), true),
+            now_ms,
+            &mut raw,
+        );
+        raw
+    }
+
+    #[test]
+    fn after_start_up_a_full_stop_finds_a_welded_main_contactor_for_good() {
+        let inputs = testing_the_main_contactor();
+        let mut check = MainOpenCheck::default();
+        let quiet = ActiveAlarms::NONE;
+        judge_main(&mut check, &inputs, ContactorState::Open, 0, quiet);
+        assert_eq!(check.step, MainOpenStep::Seen, "start-up saw it open");
+
+        inputs.decide_full_stop(true, inputs.estop_clears());
+        let at = |ms| 1_000 + ms;
+        let raw = judge_main(&mut check, &inputs, ContactorState::Closed, at(0), quiet);
+        assert!(!raw.contains(codes::CONTACTOR_WELD_DETECTED));
+        let raw = judge_main(
+            &mut check,
+            &inputs,
+            ContactorState::Closed,
+            at(MAIN_OPEN_TEST_MS),
+            quiet,
+        );
+        assert!(
+            !raw.contains(codes::CONTACTOR_WELD_DETECTED),
+            "within its time"
+        );
+        let raw = judge_main(
+            &mut check,
+            &inputs,
+            ContactorState::Closed,
+            at(MAIN_OPEN_TEST_MS + 1),
+            quiet,
+        );
+        assert!(raw.contains(codes::CONTACTOR_WELD_DETECTED));
+
+        let raw = judge_main(&mut check, &inputs, ContactorState::Open, at(9_000), quiet);
+        assert!(
+            raw.contains(codes::CONTACTOR_WELD_DETECTED),
+            "a late open does not clear it"
+        );
+    }
+
+    #[test]
+    fn a_main_contactor_that_opens_within_its_time_is_not_welded() {
+        let inputs = testing_the_main_contactor();
+        let mut check = MainOpenCheck::default();
+        let quiet = ActiveAlarms::NONE;
+        judge_main(&mut check, &inputs, ContactorState::Open, 0, quiet);
+        // Standing closed with no cut asked is no weld either.
+        let raw = judge_main(&mut check, &inputs, ContactorState::Closed, 10_000, quiet);
+        assert!(!raw.contains(codes::CONTACTOR_WELD_DETECTED));
+
+        inputs.decide_full_stop(true, inputs.estop_clears());
+        judge_main(&mut check, &inputs, ContactorState::Closed, 11_000, quiet);
+        judge_main(&mut check, &inputs, ContactorState::Opening, 11_500, quiet);
+        let raw = judge_main(&mut check, &inputs, ContactorState::Open, 20_000, quiet);
+        assert!(!raw.contains(codes::CONTACTOR_WELD_DETECTED));
+    }
+
+    #[test]
+    fn a_bank_silent_through_a_cut_times_it_again_from_its_return() {
+        let inputs = testing_the_main_contactor();
+        let mut check = MainOpenCheck::default();
+        let quiet = ActiveAlarms::NONE;
+        judge_main(&mut check, &inputs, ContactorState::Open, 0, quiet);
+        inputs.decide_full_stop(true, inputs.estop_clears());
+        judge_main(&mut check, &inputs, ContactorState::Closed, 1_000, quiet);
+        let mut lost = ActiveAlarms::NONE;
+        lost.raise(codes::CONTACTOR_CONTROLLER_COMM_LOSS);
+        let raw = judge_main(&mut check, &inputs, ContactorState::Closed, 6_000, lost);
+        assert!(
+            !raw.contains(codes::CONTACTOR_WELD_DETECTED),
+            "its last report is old"
+        );
+        let back = 6_000 + MAIN_OPEN_TEST_MS;
+        let raw = judge_main(&mut check, &inputs, ContactorState::Closed, back, quiet);
+        assert!(
+            !raw.contains(codes::CONTACTOR_WELD_DETECTED),
+            "timed from its return"
+        );
+        let raw = judge_main(&mut check, &inputs, ContactorState::Closed, back + 1, quiet);
+        assert!(raw.contains(codes::CONTACTOR_WELD_DETECTED));
+    }
+
+    /// A PLC that does not take the cut request keeps the contactor closed through a
+    /// full stop, as it was told: no weld.
+    #[test]
+    fn a_model_whose_plc_takes_no_cut_request_never_finds_a_weld() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        inputs.fit_contactor();
+        inputs.note_main_contactor(true);
+        let mut check = MainOpenCheck::default();
+        inputs.decide_full_stop(true, inputs.estop_clears());
+        for now in [0, 5_000, 60_000] {
+            let raw = judge_main(
+                &mut check,
+                &inputs,
+                ContactorState::Closed,
+                now,
+                ActiveAlarms::NONE,
+            );
+            assert!(!raw.contains(codes::CONTACTOR_WELD_DETECTED), "{now}");
+        }
     }
 
     #[test]
