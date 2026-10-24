@@ -2142,7 +2142,7 @@ export interface components {
          * @description A signal the executor treats by meaning rather than by stage. See ADR-085.
          * @enum {string}
          */
-        SignalRole: "material" | "pause" | "error" | "charging";
+        SignalRole: "material" | "pause" | "error" | "charging" | "door_open" | "door_closed";
         /** @description A simulation job (scenario) of one solution. */
         SimulationJob: {
             /** @description At most one job per solution is active: the one the push sends. */
@@ -2455,10 +2455,11 @@ export interface components {
         };
         /**
          * @description What the robot does in a stage. A run passes each at most once, in this
-         *     order, and either moves a payload or charges, never both. See ADR-085.
+         *     order, and either moves a payload, charges or passes a door, never two of
+         *     these. See ADR-085.
          * @enum {string}
          */
-        StageAction: "dock" | "transfer" | "transfer_done" | "charge_connect" | "charge_disconnect" | "undock";
+        StageAction: "dock" | "transfer" | "transfer_done" | "charge_connect" | "charge_disconnect" | "undock" | "pass";
         /** @description Step input. The server assigns `sequence` from the array order (0-based). */
         StepInput: {
             parameters: unknown;

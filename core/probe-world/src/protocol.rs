@@ -48,6 +48,12 @@ pub enum SignalRole {
     /// charge contactor only once this is off, so the contactor never breaks a
     /// live current, whether the charge ended normally or was stopped.
     Charging,
+    /// The door stands open (`STATE_MIRROR`). A run called off before its pass
+    /// asks the door closed again only once it has seen it open; otherwise it
+    /// drops its lines and leaves the door to itself.
+    DoorOpen,
+    /// The door stands closed (`STATE_MIRROR`).
+    DoorClosed,
 }
 
 /// The two directions' signal maps — bit layouts differ per direction.
@@ -103,7 +109,8 @@ pub struct Stage {
 }
 
 /// What the robot does in a stage. A run passes each at most once, in this
-/// order, and either moves a payload or charges, never both. See ADR-085.
+/// order, and either moves a payload, charges or passes a door, never two of
+/// these. See ADR-085.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -137,6 +144,12 @@ pub enum StageAction {
     /// Drive the link back out of the contact node to the entry node; the robot
     /// drops its lines there, outside the equipment's light curtain.
     Undock,
+    /// Drive the route through a door, from the node before it to the node past
+    /// it; the stage ends once the robot stands past it. The stages before run
+    /// at the node before the door and those after at the node past it, and the
+    /// robot holds its lines up all the way through: dropped inside, they would
+    /// let the door close on it.
+    Pass,
 }
 
 /// One fork of a bidirectional handshake (ADR-063).

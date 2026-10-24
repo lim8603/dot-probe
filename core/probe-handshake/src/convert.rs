@@ -59,9 +59,13 @@ pub enum ConvertError {
     /// The plan built is refused.
     #[error(transparent)]
     Plan(#[from] PlanError),
-    /// The work moves no payload and its protocol does not charge.
-    #[error("the step moves no payload, and its protocol does not charge")]
+    /// The work moves no payload and its protocol neither charges nor passes a door.
+    #[error("the step moves no payload, and its protocol neither charges nor passes a door")]
     NoTransfer,
+    /// A door's protocol came as the work at a port: it runs on the route, at the
+    /// door, and never at a dock.
+    #[error("the port's protocol passes a door, which runs on the route and not at a port")]
+    DoorAtPort,
 }
 
 /// One direction's signal map.
@@ -131,6 +135,7 @@ impl Builder<'_> {
                 StageAction::ChargeConnect => StepAction::ChargeConnect,
                 StageAction::ChargeDisconnect => StepAction::ChargeDisconnect,
                 StageAction::Undock => StepAction::Undock,
+                StageAction::Pass => StepAction::Pass,
             }),
         })
     }
@@ -162,7 +167,7 @@ impl Builder<'_> {
 
 impl Plan {
     /// The plan for running `protocol` at a port, moving the payload `direction`, or
-    /// charging when the work moves none.
+    /// charging or passing a door when the work moves none.
     ///
     /// `comm_id` is the port's radio address; an infrared protocol and one over no
     /// medium (`NONE`, equipment that trades no signals) ignore it.
@@ -171,7 +176,8 @@ impl Plan {
     /// # Errors
     /// [`ConvertError`] when the medium is unknown, a protocol over no medium names
     /// signals, a radio port has no usable address, the body names a signal its map lacks, a branch's direction cannot
-    /// be read, work that moves no payload meets a protocol that does not charge,
+    /// be read, work that moves no payload meets a protocol that neither charges
+    /// nor passes a door,
     /// or the plan built is refused.
     pub fn from_protocol(
         protocol: &PinnedProtocol,
@@ -204,6 +210,8 @@ impl Plan {
             robot_error: robot.role(SignalRole::Error)?,
             charging: equipment.role(SignalRole::Charging)?,
             robot_mirror: robot.behaving(&["STATE_MIRROR"])?,
+            door_open: equipment.role(SignalRole::DoorOpen)?,
+            door_closed: equipment.role(SignalRole::DoorClosed)?,
         };
         let builder = Builder {
             off_unless_listed: equipment.off_unless_listed()?,
@@ -225,11 +233,13 @@ impl Plan {
                 })
             })
             .collect::<Result<Vec<_>, ConvertError>>()?;
-        let charges = body
-            .stages
-            .iter()
-            .any(|s| s.action == Some(StageAction::ChargeConnect));
-        if direction.is_none() && !charges {
+        let moves_nothing = body.stages.iter().any(|s| {
+            matches!(
+                s.action,
+                Some(StageAction::ChargeConnect | StageAction::Pass)
+            )
+        });
+        if direction.is_none() && !moves_nothing {
             return Err(ConvertError::NoTransfer);
         }
         let plan = Self {

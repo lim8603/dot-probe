@@ -6,7 +6,9 @@
 //! the payload physically is, shared with whatever moves it, so the equipment never
 //! declares a transfer done before the payload has moved. A [`Scenario`] makes it
 //! misbehave the ways a handshake must survive. It answers on the very cycle it
-//! sees the robot's lines, the fastest equipment there is. See ADR-085.
+//! sees the robot's lines, the fastest equipment there is. A charger
+//! ([`SimCharger`]) and a door ([`SimDoor`]) keep courses of their own instead.
+//! See ADR-085.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -280,6 +282,185 @@ impl SimCharger {
             Course::Ended { done: true } => shows(self.disconnect),
             Course::Releasing => shows(self.disconnect + 1),
         };
+        Some(self.plan.to_lines(bits))
+    }
+}
+
+/// How long a simulated door takes to open, in ms, unless told otherwise.
+pub const DOOR_OPEN_MS: u64 = 1_500;
+/// How long a simulated door takes to close, in ms, unless told otherwise.
+pub const DOOR_CLOSE_MS: u64 = 1_500;
+/// How long a door that closes on the robot holds open before it starts to
+/// close, in ms: long enough for the robot to have set off through it.
+pub const DOOR_GIVES_WAY_MS: u64 = 1_000;
+
+/// What a simulated door does wrong. A door that is slow is told its timing
+/// instead ([`SimDoor::set_timing`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoorCause {
+    /// It never opens.
+    StuckClosed,
+    /// Once open, it never closes.
+    StuckOpen,
+    /// It closes [`DOOR_GIVES_WAY_MS`] after the robot starts to hold it, as the
+    /// robot sets off through, and stays closed while the robot holds it.
+    ClosesOnPass,
+    /// It raises its error signal.
+    Error,
+    /// It is out of reach: the robot's module never hears it.
+    Silent,
+}
+
+/// Where a door's leaf is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leaf {
+    Closed,
+    Opening { since: u64 },
+    Open,
+    Closing { since: u64 },
+}
+
+/// A door's side of a door plan, for simulated robots and tests.
+///
+/// A door has a course of its own besides the handshake: its leaf takes time to
+/// open and to close, and shows where it is through the signals of the open and
+/// closed roles, whatever step the robot is in. So it does not follow the robot
+/// step by step as [`SimEquipment`] does; it reads three requests from the plan
+/// instead. The outputs of the first step waiting for the door open ask it open,
+/// the outputs of the pass hold it open, and the outputs of the step before the
+/// first one after the pass waiting for it closed ask it closed. Any other lines
+/// leave the leaf as it goes, except that a door left with every line down closes
+/// by itself. While the robot's lines are up the door also shows every other bit
+/// a step waits for: it is taking part. See ADR-085.
+#[derive(Debug, Clone)]
+pub struct SimDoor {
+    plan: Plan,
+    leaf: Leaf,
+    open_request: u8,
+    hold: u8,
+    close_request: u8,
+    /// The bits a step waits for besides the open and closed ones.
+    taking_part: u8,
+    open_ms: u64,
+    close_ms: u64,
+    cause: Option<DoorCause>,
+    /// Since when the robot holds the door, in ms.
+    held_since: Option<u64>,
+}
+
+impl SimDoor {
+    /// A closed door for `plan`, or `None` when the plan passes no door, has no
+    /// signal for the door open or closed, or does not wait for the door open
+    /// before its pass and closed after it.
+    #[must_use]
+    pub fn new(plan: &Plan) -> Option<Self> {
+        let pass = plan.pass_index()?;
+        let roles = plan.roles;
+        if roles.door_open == 0 || roles.door_closed == 0 {
+            return None;
+        }
+        let opening = plan.steps[..pass]
+            .iter()
+            .position(|s| s.must_on & roles.door_open != 0)?;
+        let closing = pass
+            + 1
+            + plan.steps[pass + 1..]
+                .iter()
+                .position(|s| s.must_on & roles.door_closed != 0)?;
+        // The close request comes from a step of its own past the pass.
+        if closing <= pass + 1 {
+            return None;
+        }
+        let taking_part = plan.steps.iter().fold(0, |bits, s| bits | s.must_on)
+            & !(roles.door_open | roles.door_closed);
+        Some(Self {
+            plan: plan.clone(),
+            leaf: Leaf::Closed,
+            open_request: plan.steps[opening].outputs,
+            hold: plan.steps[pass].outputs,
+            close_request: plan.steps[closing - 1].outputs,
+            taking_part,
+            open_ms: DOOR_OPEN_MS,
+            close_ms: DOOR_CLOSE_MS,
+            cause: None,
+            held_since: None,
+        })
+    }
+
+    /// Opens in `open_ms` and closes in `close_ms`.
+    #[must_use]
+    pub fn with_timing(mut self, open_ms: u64, close_ms: u64) -> Self {
+        self.set_timing(open_ms, close_ms);
+        self
+    }
+
+    /// Opens in `open_ms` and closes in `close_ms` from the next move of its leaf.
+    pub fn set_timing(&mut self, open_ms: u64, close_ms: u64) {
+        self.open_ms = open_ms;
+        self.close_ms = close_ms;
+    }
+
+    /// Misbehaves as `cause` says from now on, or keeps to the protocol on `None`.
+    pub fn set_cause(&mut self, cause: Option<DoorCause>) {
+        self.cause = cause;
+    }
+
+    /// Whether the leaf stands open.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.leaf == Leaf::Open
+    }
+
+    /// The door's lines for the robot's `robot_lines` at `now_ms`, or `None` when it
+    /// is out of reach.
+    pub fn respond(&mut self, robot_lines: u8, now_ms: u64) -> Option<u8> {
+        if self.cause == Some(DoorCause::Silent) {
+            return None;
+        }
+        self.leaf = match self.leaf {
+            Leaf::Opening { since } if now_ms.saturating_sub(since) >= self.open_ms => Leaf::Open,
+            Leaf::Closing { since } if now_ms.saturating_sub(since) >= self.close_ms => {
+                Leaf::Closed
+            }
+            leaf => leaf,
+        };
+        let robot = self.plan.from_lines(robot_lines);
+        let held_since = if robot == self.hold {
+            *self.held_since.get_or_insert(now_ms)
+        } else {
+            self.held_since = None;
+            now_ms
+        };
+        let gives_way = robot == self.hold
+            && self.cause == Some(DoorCause::ClosesOnPass)
+            && now_ms.saturating_sub(held_since) >= DOOR_GIVES_WAY_MS;
+        let wants_open = !gives_way && (robot == self.open_request || robot == self.hold);
+        let wants_closed = gives_way || robot == self.close_request || robot == 0;
+        self.leaf = match self.leaf {
+            Leaf::Closed | Leaf::Closing { .. }
+                if wants_open && self.cause != Some(DoorCause::StuckClosed) =>
+            {
+                Leaf::Opening { since: now_ms }
+            }
+            Leaf::Open | Leaf::Opening { .. }
+                if wants_closed && self.cause != Some(DoorCause::StuckOpen) =>
+            {
+                Leaf::Closing { since: now_ms }
+            }
+            leaf => leaf,
+        };
+        let roles = self.plan.roles;
+        let mut bits = match self.leaf {
+            Leaf::Open => roles.door_open,
+            Leaf::Closed => roles.door_closed,
+            Leaf::Opening { .. } | Leaf::Closing { .. } => 0,
+        };
+        if robot != 0 {
+            bits |= self.taking_part;
+        }
+        if self.cause == Some(DoorCause::Error) {
+            bits |= roles.error;
+        }
         Some(self.plan.to_lines(bits))
     }
 }
