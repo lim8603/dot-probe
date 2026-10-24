@@ -571,7 +571,12 @@ export default function RobotInstancePanel({
               label={t('robots.instances.form.serial')}
               required
               error={!!fieldState.error}
-              helperText={fieldState.error?.message}
+              helperText={
+                fieldState.error?.message ??
+                (editingRow && field.value.trim() !== editingRow.serial_number
+                  ? t('robots.instances.form.serialChangeHint')
+                  : undefined)
+              }
               autoFocus
             />
           )}
