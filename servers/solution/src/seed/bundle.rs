@@ -73,10 +73,11 @@ pub struct Robot {
 /// A unit of equipment and the overlay placement that stands it on the floor.
 #[derive(Debug, Serialize)]
 pub struct Unit {
-    /// Its tag (`EL-CTR-01`); unit names need not be unique, so the loader
-    /// finds a seed's unit by its tag and the seed it records.
+    /// Its tag (`EL-CTR-01`). Unit names are unique only by a site's
+    /// convention, so the loader finds a seed's unit by its tag and its type,
+    /// whose name carries the seed's.
     pub name: String,
-    /// What it is, in the pack's words.
+    /// What it is, in the pack's words, for the report.
     pub description: String,
     pub placement: String,
     /// The id the overlay holds until the unit is made.
