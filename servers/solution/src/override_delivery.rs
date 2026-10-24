@@ -127,9 +127,11 @@ pub struct OverrideDelivery {
     pub failure: Option<String>,
     /// The last send, answered or not.
     pub attempted_at: Option<DateTime<Utc>>,
-    /// The fleet takes overrides now: the solution runs and its start has
-    /// finished (ADR-084). Until then a write is refused `fleet_not_ready`, and
-    /// the console disables the switch saying it waits for the fleet.
+    /// A write is taken now: the solution is stopped, and the write is kept for
+    /// its next start, or it runs and its start has finished (ADR-084). While a
+    /// running solution's start has not finished a write is refused
+    /// `fleet_not_ready`, and the console disables the switch saying it waits
+    /// for the fleet.
     pub fleet_ready: bool,
     /// The solution runs. A solution that does not has no start to wait for,
     /// so the console does not re-read while it is not ready.
@@ -166,7 +168,7 @@ pub async fn status(
         pending,
         failure: failure.filter(|_| pending),
         attempted_at,
-        fleet_ready,
+        fleet_ready: fleet_ready || !running,
         running,
     })
 }

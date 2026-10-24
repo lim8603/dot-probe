@@ -1252,9 +1252,11 @@ export interface components {
              */
             failure?: string | null;
             /**
-             * @description The fleet takes overrides now: the solution runs and its start has
-             *     finished (ADR-084). Until then a write is refused `fleet_not_ready`, and
-             *     the console disables the switch saying it waits for the fleet.
+             * @description A write is taken now: the solution is stopped, and the write is kept for
+             *     its next start, or it runs and its start has finished (ADR-084). While a
+             *     running solution's start has not finished a write is refused
+             *     `fleet_not_ready`, and the console disables the switch saying it waits
+             *     for the fleet.
              */
             fleet_ready: boolean;
             /**

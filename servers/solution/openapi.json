@@ -2377,7 +2377,7 @@
           },
           "fleet_ready": {
             "type": "boolean",
-            "description": "The fleet takes overrides now: the solution runs and its start has\nfinished (ADR-084). Until then a write is refused `fleet_not_ready`, and\nthe console disables the switch saying it waits for the fleet."
+            "description": "A write is taken now: the solution is stopped, and the write is kept for\nits next start, or it runs and its start has finished (ADR-084). While a\nrunning solution's start has not finished a write is refused\n`fleet_not_ready`, and the console disables the switch saying it waits\nfor the fleet."
           },
           "pending": {
             "type": "boolean",

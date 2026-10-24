@@ -18,10 +18,11 @@
 //!    since they are not layout objects).
 //! 6. **A change the fleet missed is shown and sent again** until the fleet
 //!    answers.
-//! 7. **Only while the fleet has taken the start** (ADR-084): a live solution
-//!    that is stopped, or whose start has not finished, is refused
-//!    `fleet_not_ready`; the start opens a session before its `InitFleet`, every
-//!    send carries it, and a send the fleet refuses as stale is not delivery.
+//! 7. **Sent only while the fleet has taken the start** (ADR-084): a running
+//!    solution whose start has not finished is refused `fleet_not_ready`; a
+//!    stopped one keeps the write for its next start and sends nothing; the start
+//!    opens a session before its `InitFleet`, every send carries it, and a send
+//!    the fleet refuses as stale is not delivery.
 //!
 //! Skips without `TEST_DATABASE_URL` (the same gate as `crud.rs`).
 //!
@@ -105,6 +106,17 @@ fn assert_not_ready(status: StatusCode, body: &Value) {
     );
 }
 
+/// Asserts a write to a stopped solution was taken: kept for the next start, the row
+/// written as asked.
+fn assert_kept(status: StatusCode, body: &Value) {
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a stopped solution keeps the write: {body}"
+    );
+    assert_eq!(body["enabled"], json!(false), "body = {body}");
+}
+
 /// Rules 1 and 3: **live only, and deleting restores the design value.**
 ///
 /// A refusal on a draft must say **where the value is changed instead**: "not
@@ -133,8 +145,8 @@ async fn overrides_are_a_live_surface_and_deleting_one_restores_the_design() {
 
     promote(&fx, &id).await;
 
-    // A live solution that is not running has no fleet to take the change: the
-    // write would reach whatever solution its fleet serves now (rule 7).
+    // A live solution that is not running keeps the change for its next start
+    // (rule 7): it is not sent, as its fleet may serve another solution now.
     let (status, body) = send(
         &fx.app,
         "PUT",
@@ -142,7 +154,7 @@ async fn overrides_are_a_live_surface_and_deleting_one_restores_the_design() {
         Some(json!({ "enabled": false })),
     )
     .await;
-    assert_not_ready(status, &body);
+    assert_kept(status, &body);
     run_without_fleet(&fx, &id).await;
 
     // 2. Stands on a live solution. The reason is optional; the server fills in who
@@ -884,12 +896,17 @@ async fn a_save_does_not_wait_on_one_fleet_before_sending_to_the_next() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
-/// Rule 7: **a live solution takes overrides only once its fleet has taken the
-/// start.** Stopped, or running before its start has finished, a write is
-/// refused `fleet_not_ready`, so it never reaches a fleet serving another
-/// solution. The start opens a session before its `InitFleet`, and every send
-/// after it, the stop included, carries that session.
+/// Rule 7: **a running solution takes overrides only once its fleet has taken
+/// the start.** Running before its start has finished, a write is refused
+/// `fleet_not_ready`, so the start's own layer never overtakes it. Stopped, a
+/// write is kept for the next start and sent nowhere, so it never reaches a
+/// fleet serving another solution. The start opens a session before its
+/// `InitFleet`, and every send after it, the stop included, carries that session.
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one solution's stop, start and stop again, in order"
+)]
 async fn overrides_wait_for_the_fleet_to_take_the_start() {
     let Some((fx, _db)) = scratch_fixture().await else {
         return;
@@ -906,10 +923,16 @@ async fn overrides_wait_for_the_fleet_to_take_the_start() {
         .await
     };
 
-    // Stopped: the write is refused, with no race involved.
+    // Stopped: kept for the next start and sent nowhere (its fleet may serve
+    // another solution); the switch is open.
+    assert_eq!(delivery_of(&fx, &id).await["fleet_ready"], json!(true));
     let (status, body) = put().await;
-    assert_not_ready(status, &body);
-    assert_eq!(delivery_of(&fx, &id).await["fleet_ready"], json!(false));
+    assert_kept(status, &body);
+    assert!(
+        fleet.heard().is_empty(),
+        "sent while stopped: {:?}",
+        fleet.heard()
+    );
 
     // Running, but no start has finished: refused too, and so is a start whose
     // InitFleet is still under way.
@@ -1001,8 +1024,14 @@ async fn overrides_wait_for_the_fleet_to_take_the_start() {
         None,
         "the session ended with the stop"
     );
+    let heard = fleet.heard().len();
     let (status, body) = put().await;
-    assert_not_ready(status, &body);
+    assert_kept(status, &body);
+    assert_eq!(
+        fleet.heard().len(),
+        heard,
+        "a stopped solution's write is not sent"
+    );
 }
 
 /// Rule 7: **a send the fleet refuses as stale is not delivery.** The fleet has

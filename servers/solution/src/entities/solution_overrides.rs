@@ -151,7 +151,7 @@ async fn set(
     require_override_write(&user)?;
     let kind = check_kind(&kind)?;
     let object_id = check_object_id(&object_id)?;
-    require_live(&state, id).await?;
+    let send = require_live(&state, id).await?;
     let reason = body.reason.and_then(|r| {
         let trimmed = r.trim().to_owned();
         (!trimmed.is_empty()).then_some(trimmed)
@@ -195,7 +195,9 @@ async fn set(
     tx.commit().await?;
     // Notify after the commit. Whether the fleet accepts it does not decide this
     // write; a send it missed is retried and shown as not yet with the fleet.
-    crate::fleet_client::notify_overrides_changed(&state.pool, id).await;
+    if send {
+        crate::fleet_client::notify_overrides_changed(&state.pool, id).await;
+    }
 
     Ok(Json(read_one(&state, id, kind, &object_id).await?))
 }
@@ -213,7 +215,7 @@ async fn clear(
     require_override_write(&user)?;
     let kind = check_kind(&kind)?;
     let object_id = check_object_id(&object_id)?;
-    require_live(&state, id).await?;
+    let send = require_live(&state, id).await?;
 
     let mut tx = state.pool.begin().await?;
     let removed = sqlx::query(
@@ -243,7 +245,7 @@ async fn clear(
     }
     tx.commit().await?;
     // Nothing removed, nothing to notify: the live layer is unchanged.
-    if removed > 0 {
+    if removed > 0 && send {
         crate::fleet_client::notify_overrides_changed(&state.pool, id).await;
     }
     Ok(StatusCode::NO_CONTENT)
@@ -305,11 +307,14 @@ fn check_object_id(object_id: &str) -> ApiResult<String> {
 /// Overrides are an operating surface, so they exist only where operating
 /// happens. The refusal says where the value is changed instead.
 ///
-/// And only while the fleet takes them (ADR-084 D2): a live solution that is
-/// stopped, or whose start has not finished, is refused `fleet_not_ready`, so
-/// a change never reaches a fleet serving another solution and is never
-/// overtaken by the start's own layer.
-async fn require_live(state: &AppState, id: Uuid) -> ApiResult<()> {
+/// A stopped solution takes them and only keeps them: the next start's
+/// `InitFleet` carries them. That is when a site repairs, and a link closed for
+/// the repair is closed the moment the line starts again. What is refused
+/// `fleet_not_ready` is the time a running solution's start has not finished
+/// (ADR-084 D2), so a change is never overtaken by the start's own layer.
+/// Returns whether the change is to be sent now: only while the solution runs,
+/// so a stopped one's change never reaches a fleet serving another solution.
+async fn require_live(state: &AppState, id: Uuid) -> ApiResult<bool> {
     let solution = fetch_solution(state, id).await?;
     if solution.lifecycle != "live" {
         return Err(ApiError::Conflict(
@@ -318,13 +323,16 @@ async fn require_live(state: &AppState, id: Uuid) -> ApiResult<()> {
                 .to_owned(),
         ));
     }
+    if !solution.state.starts_with("Running") {
+        return Ok(false);
+    }
     if !crate::fleet_client::fleet_ready(&state.pool, id)
         .await
         .map_err(ApiError::Conflict)?
     {
         return Err(fleet_not_ready());
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The refusal while the solution's fleet does not take operating changes:
