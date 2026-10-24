@@ -2206,6 +2206,9 @@ pub struct FleetCore {
     /// an alarm takes two frames in a row, so one frame that waited on its way
     /// raises none.
     clock_frames: HashMap<Uuid, ClockFrame>,
+    /// Per robot, the sim time its clock was first judged past the error
+    /// tolerance in the run of frames that still are.
+    clock_error_since: HashMap<Uuid, u64>,
     /// The boot each dispatched task went out to: a robot that has booted since
     /// cannot hold it, so its loss is known without waiting out the claim
     /// window.
@@ -2415,6 +2418,7 @@ impl FleetCore {
             readiness: HashMap::new(),
             clock_tolerance: ClockTolerance::default(),
             clock_frames: HashMap::new(),
+            clock_error_since: HashMap::new(),
             task_boot: HashMap::new(),
             forgotten: Vec::new(),
             orders: OrderManager::new(),
@@ -5755,6 +5759,9 @@ impl FleetCore {
     fn judge_readiness(&mut self, inputs: &[RobotInput]) {
         let layout = self.layout().cloned();
         let tolerance = self.clock_tolerance;
+        let now = self.clock.sim_time_ms();
+        self.clock_error_since
+            .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot));
         self.readiness = inputs
             .iter()
             .map(|input| {
@@ -5764,6 +5771,7 @@ impl FleetCore {
                     layout.as_ref(),
                     tolerance,
                 );
+                self.hold_clock_error(input.robot_id, &mut judged, now);
                 judged.unready.extend(crate::readiness::judge_payload(
                     self.expected_payload(input),
                     input.reported_load,
@@ -5771,6 +5779,25 @@ impl FleetCore {
                 (input.robot_id, judged)
             })
             .collect();
+    }
+
+    /// Keeps a clock past the error tolerance from holding `robot` back until it
+    /// has been so for [`CLOCK_ERROR_HOLDS_AFTER_MS`]: a frame held up on its way
+    /// reads as a clock that far off, and Solution resyncs a clock that is.
+    fn hold_clock_error(&mut self, robot: Uuid, judged: &mut Readiness, now: u64) {
+        let off = judged
+            .clock
+            .is_some_and(|c| c.level == crate::readiness::ClockLevel::Error);
+        if !off {
+            self.clock_error_since.remove(&robot);
+            return;
+        }
+        let since = *self.clock_error_since.entry(robot).or_insert(now);
+        if now.saturating_sub(since) < crate::readiness::CLOCK_ERROR_HOLDS_AFTER_MS {
+            judged
+                .unready
+                .retain(|u| !matches!(u, crate::readiness::Unready::Clock(_)));
+        }
     }
 
     /// Whether the fleet expects a payload aboard `input`'s robot, to read its
@@ -5932,8 +5959,8 @@ impl FleetCore {
             CLOCK_OFF_CODE,
             grade,
             "the robot's clock stands off the fleet's \
-                 — have its host's time service set it; past the error tolerance it \
-                 is given no new work",
+                 — Solution resyncs its host past the error tolerance; still past it \
+                 after three minutes, it is given no new work",
             source,
             self.clock.sim_time_ms(),
         )
@@ -21548,11 +21575,12 @@ pub(crate) mod tests {
         r
     }
 
-    /// Past the error tolerance a robot takes no new work from its first frame;
-    /// the alarm stands once a second frame agrees, at the level both reach,
-    /// and clears with a frame inside the tolerance.
+    /// A clock past the error tolerance is reported once a second frame agrees,
+    /// at the level both reach, and clears with a frame inside the tolerance.
+    /// It does not hold the robot back at once: a frame held up on its way reads
+    /// as that far off, and Solution resyncs a host that is.
     #[test]
-    fn a_robot_whose_clock_is_off_is_given_no_work_and_reported() {
+    fn a_robot_whose_clock_is_off_is_reported_and_keeps_taking_work_at_first() {
         let mut core = core_with_world();
         let (mission, task) = nav_mission_to("M");
         core.submit_mission(mission).unwrap();
@@ -21560,17 +21588,11 @@ pub(crate) mod tests {
 
         let first = core.begin_tick(&[clocked(robot, 10_000, 6_000)]);
         core.finish_tick();
-        assert!(first.dispatches.is_empty(), "past the error tolerance");
+        assert_eq!(first.dispatches.len(), 1, "not yet held back");
+        assert_eq!(first.dispatches[0].task_uuid, task);
         assert!(
             standing(&core, CLOCK_OFF_CODE, robot).is_none(),
             "one frame"
-        );
-        let same_frame = core.begin_tick(&[clocked(robot, 10_000, 6_000)]);
-        core.finish_tick();
-        assert!(same_frame.dispatches.is_empty());
-        assert!(
-            standing(&core, CLOCK_OFF_CODE, robot).is_none(),
-            "still one frame"
         );
 
         core.begin_tick(&[clocked(robot, 11_000, 6_000)]);
@@ -21580,16 +21602,42 @@ pub(crate) mod tests {
         assert_eq!(alarm.params["variant"], "error");
         assert_eq!(alarm.params["offset_ms"], "6000");
 
-        let warned = core.begin_tick(&[clocked(robot, 12_000, -2_000)]);
+        core.begin_tick(&[clocked(robot, 12_000, -2_000)]);
         core.finish_tick();
-        assert_eq!(warned.dispatches.len(), 1, "inside the error tolerance");
-        assert_eq!(warned.dispatches[0].task_uuid, task);
         let alarm = standing(&core, CLOCK_OFF_CODE, robot).expect("still off");
         assert_eq!(alarm.grade, AlarmGrade::Caution);
         assert_eq!(alarm.params["variant"], "warn");
 
         core.begin_tick(&[clocked(robot, 13_000, 0)]);
         assert!(standing(&core, CLOCK_OFF_CODE, robot).is_none());
+    }
+
+    /// A clock past the error tolerance for the whole hold, which Solution's
+    /// resync did not set right, holds the robot back from new work until a
+    /// frame inside the tolerance comes.
+    #[test]
+    fn a_clock_off_past_the_hold_takes_no_new_work() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let ticks = crate::readiness::CLOCK_ERROR_HOLDS_AFTER_MS / DEFAULT_TICK_DT_MS + 1;
+        let mut heard = 10_000;
+        for _ in 0..ticks {
+            heard += 200;
+            core.begin_tick(&[clocked(robot, heard, 6_000)]);
+            core.finish_tick();
+        }
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        heard += 200;
+        let held = core.begin_tick(&[clocked(robot, heard, 6_000)]);
+        core.finish_tick();
+        assert!(held.dispatches.is_empty(), "off past the hold");
+
+        heard += 200;
+        let set_right = core.begin_tick(&[clocked(robot, heard, 0)]);
+        core.finish_tick();
+        assert_eq!(set_right.dispatches.len(), 1, "inside the tolerance");
+        assert_eq!(set_right.dispatches[0].task_uuid, task);
     }
 
     /// One frame that waited on its way raises nothing: the next one, on time,

@@ -392,7 +392,7 @@ pub async fn sync_all(
     run_by_id(pool, run).await?.ok_or(sqlx::Error::RowNotFound)
 }
 
-async fn resync(address: &str, token: Option<&str>) -> Result<pb::TimeReply, String> {
+pub(crate) async fn resync(address: &str, token: Option<&str>) -> Result<pb::TimeReply, String> {
     let mut client = connect_to(address, token)
         .await
         .ok_or_else(|| "the agent cannot be reached".to_owned())?;

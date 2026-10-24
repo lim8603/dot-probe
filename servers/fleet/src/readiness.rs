@@ -35,11 +35,22 @@ pub const PAYLOAD_MISMATCH: &str = "payload_mismatch";
 pub struct ClockTolerance {
     /// Past this the robot is reported, and keeps its work.
     pub warn_ms: u64,
-    /// Past this the robot is given no new work: what it reports, and the
-    /// times its records carry, cannot be trusted. Driving stays safe, as the
-    /// robot and the fleet decide on monotonic clocks.
+    /// Past this, for [`CLOCK_ERROR_HOLDS_AFTER_MS`] on end, the robot is given
+    /// no new work: what it reports, and the times its records carry, cannot be
+    /// trusted. Driving stays safe, as the robot and the fleet decide on
+    /// monotonic clocks.
     pub error_ms: u64,
 }
+
+/// How long a robot's clock stays past the error tolerance before it is given no
+/// new work, in ms of the fleet's monotonic time.
+///
+/// The fleet's measure takes in the time a frame spent on its way, so a frame
+/// held up on the wireless reads as a clock off by that wait. And Solution reads
+/// every host's clock each minute, without the wire's wait, and resyncs one past
+/// the error tolerance at once. A clock still off after that has a time service
+/// that cannot hold it, which is what holding the robot back is for.
+pub const CLOCK_ERROR_HOLDS_AFTER_MS: u64 = 180_000;
 
 impl Default for ClockTolerance {
     fn default() -> Self {

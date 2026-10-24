@@ -364,13 +364,16 @@ catalog! {
     /// transfer: a lift sensor out of true or a sagging lift, which trying
     /// again would most likely repeat. The robot stops where it stands, drive and
     /// lift, for a person to lower the lift and inspect it; the handshake ends there
-    /// without backing out. See ADR-094.
-    LIFT_HEIGHT_NOT_REACHED = Critical, Payload, Reset;
+    /// without backing out. An emergency stop, not Critical: the person's reset
+    /// after that clears it, with no restart or start-up check. See ADR-094.
+    LIFT_HEIGHT_NOT_REACHED = Emergency, Payload, Reset;
     /// After a transfer without signals, the payload sensor on the fork says
     /// otherwise than the upstream: a pick left the fork empty, or a drop left the
     /// payload on it. Where the payload is is not known, so the robot stops where
-    /// it stands for a person to find it. See ADR-085.
-    TRANSFER_LOAD_MISMATCH = Critical, Payload, Reset;
+    /// it stands for a person to find it. An emergency stop, not Critical: the
+    /// equipment may be at fault rather than the robot, and the person's reset
+    /// clears it, with no restart or start-up check. See ADR-085.
+    TRANSFER_LOAD_MISMATCH = Emergency, Payload, Reset;
     /// A payload sensor is silent: the robot cannot tell, ahead of a transfer without
     /// signals, whether the port holds a payload.
     PAYLOAD_SENSOR_COMM_LOSS = Warning, Communication, Source;
