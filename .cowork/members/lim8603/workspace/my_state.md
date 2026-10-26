@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-26 (#362) |
-| 참조 세션 로그 | session_2026-10-26_003.md (#362) · session_2026-10-26_001.md (#360) · session_2026-10-24_012.md (#359) |
+| 마지막 갱신일 | 2026-10-26 (#364) |
+| 참조 세션 로그 | session_2026-10-26_005.md (#364) · session_2026-10-26_003.md (#362) · session_2026-10-26_001.md (#360) |
 
 ---
 
@@ -25,7 +25,7 @@
 | TASK-231 | 링크 중간에 선 로봇은 돌지 않고 그 링크로 나간다 | **Done (#332)** — 관제 S1 · S2 · Pulse 계약 · 로봇 · 실제 스택(앞으로 · 합류 · B134) | — (후진 · 곡선 · 갈 길 없음 실제 장면 = 시드에 그 링크가 생길 때 · 「역행 허용」 칸 = TASK-134 양보와 함께) |
 | TASK-226 | 곡선 링크 (ADR-096) | **Done (#328)** — S4 드릴(곡선 대 직각 r2 −17 % · r3 −21 % · TASK-226.md §8) | — (곡선 최소 반경을 「그 링크를 달릴 모델」로 = ADR-096 D7 알려진 한계) |
 | **TASK-234** | 경로 위 문 통과 (ADR-102) | In Progress (#362) — S1 – S5 Done · **S5c 사람 해제 · 문 점유 `972f396e` · `24592489`** | e2e 문 시나리오 → Done 판정 |
-| **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#362) — S0 · S1a · S1c · **S1d Done**(주문 규칙 `312dfb2a` · 넘어짐 값 `e2d7ac56`) · **S1e 명단 `ffec57a9`** · Pulse ⑱ 주행 | Pulse ⑱ 측정 · merge → 판정 → S1f 기둥 먼저 → S1b |
+| **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#362) — S0 · S1a · S1c · **S1d Done**(주문 규칙 `312dfb2a` · 넘어짐 값 `e2d7ac56`) · **S1e 명단 `ffec57a9`** · Pulse ⑱ 첫 주행 · 라이브록 고침 `734434ab`(#364) | merge → Pulse ⑱ 재주행 → 판정(교착 = Master · 이재 단계 · Redis) → S1f 기둥 먼저 → S1b |
 | **TASK-233** | 관제가 로봇을 불변 id 로 짝짓는다 (시리얼은 표시) | Planned (#350) — 콘솔 안내 `40f69235` · 오버라이드 행 이동 `f14e65cb`(임시) | 진행 중 축(TASK-207 S4 · TASK-222) 뒤 첫 순서 · S0 실사부터 |
 | TASK-230 | 운반물에 따른 주행 프로파일 (ADR-099) | **Done (#346)** — S0 – S4 · 조각 18 `b7de38c4` · ADR-099 Am.4 · 실제 스택 드릴 PASS(58 · 63 · 70 s) | — (알람 번역 = B20) |
 | TASK-232 | 배차 응답 대기가 틱과 비상정지를 붙잡지 않는다 | **Done (#346)** — S1 `68bd0f1b` · S2 `699fabc1`(포트 `send_dispatch` · ADR-015 §11 Am.) · S3 `8642e0ab` | — (VDA5050 어댑터가 오면 `send_dispatch` 구현) |
@@ -47,8 +47,8 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#362)」 — Pulse ⑱ 결과 · merge → e2e 전체 → WSL.
-- 게이트 = 관제는 `--all-features` + `TEST_FLEET_DATABASE_URL` · e2e 전체 = #360 `2ee35c6b` 167 / 0 · #362 문 시나리오 미실행 · WSL 리눅스 게이트 미실행(#360 · #362 코드)
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#364)」 — Pulse ⑱ 결과 읽기 · merge → ⑱ 재주행 → 판정 셋 → e2e 전체 → WSL.
+- 게이트 = 관제는 `--all-features` + `TEST_FLEET_DATABASE_URL` · e2e 전체 = #360 `2ee35c6b` 167 / 0 · #362 문 시나리오 미실행 · WSL 리눅스 게이트 미실행(#360 · #362 · #364 코드)
 
 ## 이월 항목 (개인)
 
@@ -57,7 +57,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-26_005.md](session_logs/session_2026-10-26_005.md) (#364) — Pulse ⑱ 중간 발견 판정 · 쉬는 로봇 밀기 라이브록 고침(밀기를 배정 뒤로) · 오늘 마감(재주행은 내일 · Master)
 - [session_2026-10-26_003.md](session_logs/session_2026-10-26_003.md) (#362) — 회신 42 반입 · TASK-220 S1d 주문 규칙 · 넘어짐 값 · S1e 명단 · 화살표 크기 · TASK-234 S5c 문 사람 해제 · Pulse ⑱ 지시
 - [session_2026-10-26_001.md](session_logs/session_2026-10-26_001.md) (#360) — TASK-234 S5 게이트 문 검사 넷 · `door_left_open` 번역 · 디자인 요청 42 · Pulse ⑰ 실제 스택 문 드릴 merge · e2e 전체 · TASK-220 S1d 영문 이름 · 출하 컨베이어 · 주문 주기 Master 물음
-- [session_2026-10-24_012.md](session_logs/session_2026-10-24_012.md) (#359) — TASK-235 Done · Pulse TASK-234 S3 merge · TASK-234 S4 관제 다섯 조각 · S5 기준(Master)
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
