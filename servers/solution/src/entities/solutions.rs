@@ -2071,12 +2071,13 @@ async fn field_checks(
     overlay: Option<&Value>,
     job_template_pins: &Value,
 ) -> ApiResult<Vec<CheckResult>> {
-    let (charger_count, swap_stations) = match overlay {
+    let (charger_count, swap_stations, sizes) = match overlay {
         Some(data) => (
             charger_count(state, data).await?,
             swap_stations(state, data).await?,
+            placement_sizes(state, data).await?,
         ),
-        None => (0, Vec::new()),
+        None => (0, Vec::new(), HashMap::new()),
     };
     let skeletons = declared_skeletons(state, job_template_pins).await?;
     let charger_ratio = super::settings::charger_ratio(&state.pool).await?;
@@ -2109,6 +2110,7 @@ async fn field_checks(
             overlay,
             robots: &robots,
             walls: walls.as_deref(),
+            sizes: &sizes,
         },
     ));
     Ok(checks)
@@ -2267,6 +2269,7 @@ async fn assigned_envelopes(
     ]))
     .fetch_all(&state.pool)
     .await?;
+    let pio = pio_modules(state, &instances).await?;
     let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
     let mut envelopes = Vec::with_capacity(rows.len());
     let mut models = Vec::with_capacity(rows.len());
@@ -2303,6 +2306,11 @@ async fn assigned_envelopes(
             slot_rows: slots.rows,
             slot_cols: slots.cols,
             accepts: slots.accepted_payloads(),
+            pio: pio
+                .iter()
+                .filter(|(model, _)| *model == id)
+                .map(|(_, module)| module.clone())
+                .collect(),
         });
         models.push(super::gate_checks::AssignedModel {
             name,
@@ -2320,6 +2328,31 @@ async fn assigned_envelopes(
         });
     }
     Ok((envelopes, models))
+}
+
+/// `(model id, module)` for each PIO module (`pio_rf` · `pio_ir`) one of
+/// `instances` carries, read as the fleet declares a robot's capabilities: the
+/// unit's override, else its model's.
+async fn pio_modules(state: &AppState, instances: &[Uuid]) -> ApiResult<Vec<(Uuid, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT DISTINCT i.model_id, c.capability
+         FROM robot_instances i
+         JOIN robot_models m ON m.id = i.model_id
+         CROSS JOIN LATERAL jsonb_array_elements_text(
+             COALESCE(i.capabilities_override, m.capabilities)) AS c(capability)
+         WHERE i.id = ANY($1) AND c.capability = ANY($2)",
+    )
+    .bind(instances)
+    .bind(
+        [
+            probe_fleet_interface::capability::PIO_RF,
+            probe_fleet_interface::capability::PIO_IR,
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    )
+    .fetch_all(&state.pool)
+    .await?)
 }
 
 /// Enabled charger placements: registered units of the `Charger` kind plus
@@ -2430,6 +2463,54 @@ async fn swap_stations(
             }),
     );
     Ok(out)
+}
+
+/// Each unit-referencing placement's type envelope in metres, by placement id:
+/// how wide a door opens and how far its leaf reaches, for the door checks.
+async fn placement_sizes(
+    state: &AppState,
+    overlay: &Value,
+) -> ApiResult<HashMap<String, super::gate_doors::PlacementSize>> {
+    let placed: Vec<(&str, Uuid)> = overlay
+        .get("equipments")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let id = e.get("id").and_then(Value::as_str)?;
+            let unit = e
+                .get("equipment_id")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())?;
+            Some((id, unit))
+        })
+        .collect();
+    if placed.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let units: Vec<Uuid> = placed.iter().map(|(_, unit)| *unit).collect();
+    let rows: Vec<(Uuid, Option<i32>, Option<i32>)> = sqlx::query_as(
+        "SELECT e.id, t.width_mm, t.depth_mm
+         FROM equipments e JOIN equipment_types t ON t.id = e.type_id
+         WHERE e.id = ANY($1)",
+    )
+    .bind(&units)
+    .fetch_all(&state.pool)
+    .await?;
+    let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
+    Ok(placed
+        .into_iter()
+        .filter_map(|(id, unit)| {
+            let (_, width, depth) = rows.iter().find(|(u, _, _)| *u == unit)?;
+            Some((
+                id.to_owned(),
+                super::gate_doors::PlacementSize {
+                    width_m: metres(*width),
+                    depth_m: metres(*depth),
+                },
+            ))
+        })
+        .collect())
 }
 
 /// The job templates' skeletons by name that the solution will run, whose literal

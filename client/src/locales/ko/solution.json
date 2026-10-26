@@ -1362,12 +1362,16 @@
       "port_reachable": "포트 도달 가능",
       "dock_shape": "도크 모양",
       "wait_nodes_enough": "대기 가능 노드 수",
+      "door_drawn": "문 모양",
+      "door_links_speed_limited": "문 통과 링크 속도 제한",
       "link_fits_two_robots": "링크 길이 vs 로봇 두 대",
       "parallel_links_spaced": "나란한 링크 간격",
       "two_way_link_wide": "양방향 링크 폭",
       "turning_radius_fits": "회전 반경",
       "curves_above_radius_floor": "곡선 하한 반경",
       "links_avoid_walls": "벽 통과 링크 없음",
+      "door_wide_enough": "문 폭 vs 로봇 폭",
+      "door_leaf_clear": "문짝 궤적 vs 멈추는 자리",
       "rf_port_has_protocol": "RF 포트 규약",
       "signal_less_port_evidence": "신호 없는 이재의 근거",
       "instruction_targets_resolve": "작업양식 목적지 해석",
@@ -1441,6 +1445,12 @@
       "wait_nodes_enough": {
         "pass": "배정 로봇 수만큼 대기 가능 노드가 있습니다"
       },
+      "door_drawn": {
+        "pass": "문마다 로봇이 실행하는 포트가 양쪽 노드에 하나씩 있고, 두 노드가 링크로 이어지며, 문이 그 사이에 있습니다"
+      },
+      "door_links_speed_limited": {
+        "pass": "문을 지나는 링크마다 속도 제한이 있습니다"
+      },
       "link_fits_two_robots": {
         "pass": "모든 링크에 가장 큰 로봇 두 대가 설 수 있습니다"
       },
@@ -1458,6 +1468,12 @@
       },
       "links_avoid_walls": {
         "pass": "벽을 가로지르는 링크가 없습니다"
+      },
+      "door_wide_enough": {
+        "pass": "문마다 지나는 로봇이 짐을 싣고도 들어갑니다"
+      },
+      "door_leaf_clear": {
+        "pass": "문 양쪽 노드에 멈춘 로봇이 문짝 궤적 밖에 섭니다"
       },
       "rf_port_has_protocol": {
         "pass": "통신 ID 가 있는 포트마다 규약이 있습니다"
@@ -2713,7 +2729,14 @@
       "live_fleet_missing_inherited": "지금 라이브 {{solution}}에 메인 관제가 없습니다 — 정지 상태에서 「관제 바꾸기」로 고른 뒤 승격하세요",
       "live_fleet_reserved": "{{host}}는 {{background}} 배경의 라이브 관제입니다({{solution}}) — 다른 관제를 고르세요",
       "recorded_ports_changed": "되살릴 팩의 포트 {{count}}개가 그 뒤 설비 기준정보에서 바뀌었습니다: {{ports}} — 롤백은 기록된 팩 그대로 돕니다. 현장 설비를 실제로 옮기거나 바꿨다면 복제해 다시 그리세요",
-      "recorded_ports_unknown": "비교할 기록된 팩이 없어 포트 변경을 확인하지 않았습니다"
+      "recorded_ports_unknown": "비교할 기록된 팩이 없어 포트 변경을 확인하지 않았습니다",
+      "no_doors": "경로 위에 문 규약을 쓰는 설비가 없습니다",
+      "no_door_passers": "문 매체의 PIO 모듈을 가진 로봇 모델이 배정되지 않아, 문을 지나는 로봇이 없습니다",
+      "doors_misdrawn": "문 모양이 아닌 문 {{count}}개: {{doors}} — 로봇이 실행하는 문 포트를 양쪽에 하나씩, 서로 다른 두 노드에 두고 두 노드를 링크로 이으세요. 문 배치는 두 노드 사이에 둡니다. 관제는 이렇게 그린 문만 열고 지나며, 아닌 문은 닫힌 채로 들이받습니다",
+      "door_links_unlimited": "속도 제한이 없는 문 통과 링크 {{count}}개: {{links}} — 로봇의 스캐너 필드가 문 폭 안에 드는 속도를 링크에 적으세요",
+      "door_size_missing": "치수가 없는 문 {{count}}개: {{doors}} — 문 설비 타입에 폭(열림 폭)과 깊이(문짝 궤적)를 입력하세요",
+      "doors_too_narrow": "지나는 로봇보다 좁은 문 {{count}}개: {{doors}} — 문 폭은 짐을 실은 로봇의 폭 이상이어야 합니다. 문 설비 타입의 폭(열림 폭)을 확인하세요",
+      "door_leaf_reaches": "멈춘 로봇이 문짝 궤적에 걸리는 노드 {{count}}개: {{nodes}} — 로봇은 노드에서 도착 반경만큼 앞(문 쪽)에서 멈춥니다. 적힌 거리만큼 노드를 문에서 떼고, 이웃 노드와 너무 가까워지면 그 간격도 조금씩 맞추세요"
     }
   },
   "systemNames": {

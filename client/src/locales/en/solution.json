@@ -1362,12 +1362,16 @@
       "port_reachable": "Ports reachable",
       "dock_shape": "Dock shape",
       "wait_nodes_enough": "Wait-capable nodes",
+      "door_drawn": "Door shape",
+      "door_links_speed_limited": "Speed limit through doors",
       "link_fits_two_robots": "Link length vs two robots",
       "parallel_links_spaced": "Parallel link spacing",
       "two_way_link_wide": "Two-way link width",
       "turning_radius_fits": "Turning radius",
       "curves_above_radius_floor": "Curve radius floor",
       "links_avoid_walls": "No links through walls",
+      "door_wide_enough": "Door width vs robot width",
+      "door_leaf_clear": "Door leaf vs stopping spots",
       "rf_port_has_protocol": "RF port protocol",
       "signal_less_port_evidence": "Signal-less transfer evidence",
       "instruction_targets_resolve": "Job template targets resolve",
@@ -1441,6 +1445,12 @@
       "wait_nodes_enough": {
         "pass": "There are as many wait-capable nodes as assigned robots"
       },
+      "door_drawn": {
+        "pass": "Every door has one robot-run port on each side, on two nodes joined by a link, with the door between them"
+      },
+      "door_links_speed_limited": {
+        "pass": "Every link through a door has a speed limit"
+      },
       "link_fits_two_robots": {
         "pass": "Every link holds two of the largest robot"
       },
@@ -1458,6 +1468,12 @@
       },
       "links_avoid_walls": {
         "pass": "No link crosses a wall"
+      },
+      "door_wide_enough": {
+        "pass": "Every door takes the robots through it, loaded"
+      },
+      "door_leaf_clear": {
+        "pass": "A robot stopped at either side of a door stands clear of its leaf"
       },
       "rf_port_has_protocol": {
         "pass": "Every addressed port has a protocol"
@@ -2713,7 +2729,14 @@
       "live_fleet_missing_inherited": "The live solution {{solution}} has no main fleet — choose one with \"Change fleet\" while it is stopped, then promote",
       "live_fleet_reserved": "{{host}} is the live fleet of background {{background}} ({{solution}}) — choose another fleet",
       "recorded_ports_changed": "{{count}} port(s) of the pack being brought back changed in equipment master data since: {{ports}} — the rollback runs the recorded pack as it is. If the equipment on site was actually moved or replaced, clone and redraw",
-      "recorded_ports_unknown": "No recorded pack to compare the ports with"
+      "recorded_ports_unknown": "No recorded pack to compare the ports with",
+      "no_doors": "No equipment on the route runs a door's protocol",
+      "no_door_passers": "No assigned robot model carries the PIO module of a door's medium, so no robot drives through a door",
+      "doors_misdrawn": "{{count}} door(s) not drawn as a door: {{doors}} — put one robot-run door port on each side, on two different nodes joined by a link, with the door placed between them. The fleet opens and drives through only a door drawn this way, and drives into any other shut",
+      "door_links_unlimited": "{{count}} link(s) through a door without a speed limit: {{links}} — set a speed at which the robot's scanner field stays inside the door's opening",
+      "door_size_missing": "{{count}} door(s) without their size: {{doors}} — enter the width (opening) and depth (leaf reach) on the door's equipment type",
+      "doors_too_narrow": "{{count}} door(s) narrower than a robot through them: {{doors}} — a door must be at least as wide as a loaded robot. Check the door type's width (its opening)",
+      "door_leaf_reaches": "{{count}} node(s) where a stopped robot stands in a door's leaf: {{nodes}} — a robot stops short of a node by its arrival radius, on the door's side. Move each node that much farther from the door, and its neighbours a little if they come too near"
     }
   },
   "systemNames": {

@@ -8,7 +8,7 @@
 //! offset as the enriched overlay the gate reads does: the unit's port holds
 //! it once the seed is in. See ADR-100.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -279,6 +279,7 @@ pub fn judge(
         overlay,
         robots: &envelopes,
         walls,
+        sizes: &HashMap::new(),
     }));
     let checks = LAYOUT_CHECKS
         .iter()
@@ -322,5 +323,6 @@ fn envelope(m: &Model) -> RobotEnvelope {
         slot_rows: 1,
         slot_cols: 1,
         accepts: None,
+        pio: BTreeSet::new(),
     }
 }

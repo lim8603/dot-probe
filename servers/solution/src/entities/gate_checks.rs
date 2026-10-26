@@ -15,6 +15,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::gate_catalog::{self as cat, CheckResult};
+use super::gate_doors::runs_door;
 use super::overlays::port_enabled;
 
 /// What the field checks read. `overlay` is `None` when there is no saved
@@ -1046,7 +1047,9 @@ const DOCK_HEADING_TOLERANCE_DEG: f64 = 0.5;
 /// port says where its load surface sits from the contact node
 /// (`contact_offset`): the robot lifts and reaches by it, and an absent value is
 /// never measured, not zero. A port with no equipment is a floor spot, not a
-/// dock, and is not asked. See ADR-094.
+/// dock, and is not asked; nor is one that runs a door's protocol, which
+/// stands beside a door on the route and is judged by the door checks. See
+/// ADR-094 and ADR-102.
 fn dock_shape(layout: &Layout<'_>) -> CheckResult {
     // Contact node → (every port on it, the ports without an offset).
     let mut by_contact: Vec<(&str, Vec<String>, Vec<String>)> = Vec::new();
@@ -1058,7 +1061,7 @@ fn dock_shape(layout: &Layout<'_>) -> CheckResult {
         let Some(node) = port.get("node_id").and_then(Value::as_str) else {
             continue;
         };
-        if !owned || !layout.nodes.contains_key(node) {
+        if !owned || runs_door(port) || !layout.nodes.contains_key(node) {
             continue;
         }
         let measured = port.get("contact_offset").is_some_and(Value::is_object);
@@ -1341,7 +1344,7 @@ fn instruction_targets_resolve(
 impl<'a> Layout<'a> {
     /// How near a robot must come to `node` to count as there, in metres: the
     /// node's own radius, else the layout's, else the world default. See ADR-094.
-    fn arrival_radius(&self, node: &str) -> f64 {
+    pub(crate) fn arrival_radius(&self, node: &str) -> f64 {
         let positive = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|r| *r > 0.0);
         items(self.design, "nodes")
             .iter()
@@ -1724,6 +1727,19 @@ mod tests {
         global["links"][2]["drive"] = json!({ "orientation": std::f64::consts::PI, "orientation_type": "global", "precise": true });
         global["links"][3]["drive"] = json!({ "orientation": std::f64::consts::PI, "orientation_type": "global", "precise": true });
         assert_eq!(dock_check(&global).status, CheckStatus::Passed);
+
+        // A door's two sides stand on the route, not in a dock: their nodes are
+        // driven through and carry no dock marks, and the dock check leaves them
+        // to the door checks.
+        let mut door = docked();
+        for (port, node) in [("D-W", "a"), ("D-E", "e")] {
+            door["ports"].as_array_mut().unwrap().push(json!({
+                "id": port, "node_id": node, "equip_id": "pl-door",
+                "direct_comm": { "protocol_id": "p", "protocol_medium": "RF",
+                                 "protocol_template": "door" }
+            }));
+        }
+        assert_eq!(dock_check(&door).status, CheckStatus::Passed);
     }
 
     /// One box declared and one slotted AMR in the roster, so the handling check

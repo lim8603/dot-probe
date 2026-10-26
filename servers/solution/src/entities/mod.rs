@@ -15,6 +15,7 @@ pub mod equipments;
 pub mod fleet_pairs;
 pub mod gate_catalog;
 pub mod gate_checks;
+pub mod gate_doors;
 pub mod gate_geometry;
 pub mod host_clocks;
 pub mod job_templates;
