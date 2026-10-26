@@ -679,10 +679,14 @@ if ($sol.lifecycle -ne "live") {
     }
     Info "promoting $solName"
     $promoted = Api POST "/solutions/$($sol.id)/promote" @{}
+    # Only a blocking check holds the promotion; an advisory one is shown and passes.
+    $failed = @($promoted.gate.checks) | Where-Object { $_.status -eq "failed" }
+    foreach ($c in @($failed | Where-Object { $_.severity -ne "blocking" })) {
+        Info "advisory: $($c.key): $($c.detail)"
+    }
     if (-not $promoted.promoted) {
-        $failed = @($promoted.gate.checks) | Where-Object { $_.status -eq "failed" } |
-            ForEach-Object { "$($_.key): $($_.detail)" }
-        Die "promotion gate failed: $($failed -join '; ')"
+        $blocking = @($failed | Where-Object { $_.severity -eq "blocking" } | ForEach-Object { "$($_.key): $($_.detail)" })
+        Die "promotion gate refused on $($blocking.Count) blocking check(s): $($blocking -join '; ')"
     }
     $sol = Api GET "/solutions/$($sol.id)"
 }
