@@ -213,8 +213,10 @@ pub fn bundle(
                 .and_then(|r| r.values.get("payload"))
                 .and_then(top);
             // Every model charges at an IR charger over its PIO; a conveyor
-            // model trades its handshake over the same PIO.
+            // model trades its handshake over the same PIO. The robots run
+            // Probe's robot server, so the fleet reaches them over conduit.
             let mut caps = vec![
+                capability::CONDUIT,
                 capability::NAVIGATION,
                 capability::LOAD_HANDLING,
                 capability::PAYLOAD_PRESENCE_DETECTION,
