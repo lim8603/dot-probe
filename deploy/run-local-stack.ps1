@@ -94,6 +94,14 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -Roster <roster.toml>
 #
+# The fleet's install: Solution hands a fleet the live solution of its host's one
+# fleet install, and refuses one whose host has two installs in use (two seeds
+# promoted on this PC, say) until the fleet names its own. -SwInstanceId names it
+# (PROBE_SW_INSTANCE_ID, which a host agent passes on a site); left out, the fleet
+# names none and takes the host's one install.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -SwInstanceId <install id>
+#
 # NOTE on ports (ADR-057): every listener this stack binds now
 # sits below every OS's dynamic/ephemeral range — Linux 32768-60999, Windows/macOS
 # 49152-65535 — Fleet gRPC 21061, order-sim 21071/21081/21091, Solution agent 27420
@@ -115,6 +123,7 @@ param(
     [switch]$Fork,        # (with -Conduit) the first robot is the fork model (deploy/robot-sim/dev-fork.toml)
     [string]$RobotModels = "", # (with -Conduit) a deploy/robot-sim model per robot in roster order, comma-separated
     [string]$Roster = "",  # (with -Conduit) an outside roster ([[robots]] id, model, start) run instead of the two dev robots
+    [string]$SwInstanceId = "", # the fleet's install on Solution's ledger (PROBE_SW_INSTANCE_ID), for a host with more than one in use
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
@@ -376,6 +385,7 @@ function Get-FleetEnv {
     } + $tlsFleet
     # The signal surface requires a client cert (PROBE_TLS_AGENT_CLIENT_CA below).
     if (-not $Plaintext) { $e += $tlsFleetClient }
+    if ($SwInstanceId) { $e["PROBE_SW_INSTANCE_ID"] = $SwInstanceId }
     if ($Conduit) {
         # Embed the MQTT broker (ADR-053) and expect the out-of-process robot below;
         # 0 stub robots so the real conduit robot is the whole fleet rather than
@@ -519,8 +529,10 @@ if ($Conduit) {
     # Not $fork: PowerShell names are case-blind, so that would assign a path to
     # the -Fork switch and stop the script.
     $files = if ($Fork) { @("dev-fork.toml") } else { $robotModelFiles }
-    $roster = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
-    if (-not $Plaintext) { $roster += "ca = $(TomlString "$certs\ca.crt")" }
+    # Not $roster: names are case-blind, so that would assign to the string -Roster
+    # parameter and join the lines into one.
+    $rosterLines = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
+    if (-not $Plaintext) { $rosterLines += "ca = $(TomlString "$certs\ca.crt")" }
     # Whether a model names where it starts in its [simulation] table: the roster
     # then leaves the start to it, as a robot drilled where it stands needs.
     function ModelStarts([string]$path) {
@@ -535,15 +547,15 @@ if ($Conduit) {
         $r = $simRobots[$i]
         $chosen = if ($i -lt $files.Count) { Join-Path $repo "deploy\robot-sim\$($files[$i])" } else { $r.Model }
         $model = SimModel $chosen $i
-        $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)")
-        if ($r.Start -and -not (ModelStarts $model)) { $roster += $r.Start }
+        $rosterLines += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)")
+        if ($r.Start -and -not (ModelStarts $model)) { $rosterLines += $r.Start }
         if (-not $Plaintext) {
-            $roster += @("cert = $(TomlString "$certs\$($r.Cert).crt")",
+            $rosterLines += @("cert = $(TomlString "$certs\$($r.Cert).crt")",
                 "key = $(TomlString "$certs\$($r.Cert).key")")
         }
     }
     $rosterFile = Join-Path $runtime "robot-sim-roster.toml"
-    [IO.File]::WriteAllLines($rosterFile, [string[]]$roster, $utf8)
+    [IO.File]::WriteAllLines($rosterFile, [string[]]$rosterLines, $utf8)
     # The robots' own lines (tasks taken, done and failed) are at info. The entrance for
     # causes inside the robots (ADR-101) listens on 21111 and takes the fleet's token.
     $simEnv = @{ RUST_LOG = "info"; JWT_SECRET = $jwt } + $tlsServer

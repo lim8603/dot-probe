@@ -74,7 +74,7 @@ ADR-078 Amendment 1 A1 의 「플랫폼 프로필」. 인증이 끝나면 이 �
 
 TPM 끔의 SMI 0 은 이 표의 30 분에 더해 `watch-stalls.sh` 105 분(30 + 75)까지 누적 145 분이다(§6-5).
 
-**인증 기록 `2026-10-10-full2`**(`certify.sh` 한 번 · 단계마다 10 분 · 18:22 – 19:42 · TPM 끔 · 데이터 계층 정지 · 정숙화 · **추적 단계 포함(sudo 사본 · 무인)** · **모든 부하 단계 = 같은 부하**(`load.sh` — CPU · 메모리 · 소켓 + 8 MB/s `fsync` 쓰기) · 주행 서버 = `7dc2cfd0` release 18:20 빌드 · 원자료 = RT PC `~/rt-cert/2026-10-10-full2` · `profile.md`) — **합격**. 이 기록이 앞선 `2026-10-10-full`(주행 서버 단계에 디스크 쓰기 없음 · 추적 건너뜀 · 리셋 · 충전 해제 수정 전 바이너리)을 대신한다:
+**인증 기록 `2026-10-10-full2`**(`certify.sh` 한 번 · 단계마다 10 분 · 18:22 – 19:42 · TPM 끔 · 데이터 계층 정지 · 정숙화 · **추적 단계 포함(sudo 사본 · 무인)** · **모든 부하 단계 = 같은 부하**(`load.sh` — CPU · 메모리 · 소켓 + 8 MB/s `fsync` 쓰기) · 주행 서버 = `7dc2cfd0` release 18:20 빌드 · 원자료 = RT PC `~/src/dot-probe-records/rt-cert/2026-10-10-full2` · `profile.md`) — **합격**. 이 기록이 앞선 `2026-10-10-full`(주행 서버 단계에 디스크 쓰기 없음 · 추적 건너뜀 · 리셋 · 충전 해제 수정 전 바이너리)을 대신한다:
 
 | 측정 | 값 | 판정 |
 |---|---|---|
@@ -100,7 +100,7 @@ TPM 끔의 SMI 0 은 이 표의 30 분에 더해 `watch-stalls.sh` 105 분(30 + 
 | 메모리 | 디스크 스왑 끔 · zram 1/4 상한 4 GiB(zstd) | A3 · `setup-3-memory.sh` |
 | BIOS | Aptio `2.22.1293` · **TPM Support Disabled**(2026-10-03 — 출고 값 Enabled · §6-5) · 나머지 출고 값: Power Mode `Balance` · Fan Mode CPU/SYS `Automatic` · SMT · Core Performance Boost · SVM · IOMMU Enabled · BIOS Hot-Plug Support Enabled · Above 4G Enabled · ReBAR · SR-IOV Disabled · Wake On LAN Enabled · Secure Boot Disabled · Fast Boot Enabled. C-state · USB 레거시 항목은 노출되지 않는다 | §6-5 · 설정 화면 진입 = `sudo systemctl reboot --firmware-setup`(Fast Boot 라 `Del` 이 잘 안 먹는다) |
 | 형제 스레드 사용 | 격리 넷 동시 측정(부하 10 분): R 의 형제 14 최대 58 µs · B 쌍 7 · 15 는 112 · 124 µs — 판정은 SMI 해결 뒤. **TPM 끔 최종 측정(2026-10-05 · 부하 30 분): 격리 넷 최대 41~44 µs** — B 쌍의 꼬리가 사라졌다(이 측정만으로 원인 단정 못 함 · 차이는 TPM 끔) | A2 · §6-3 |
-| 판정 | **출고 BIOS = 미달** — 부하 중 약 30 분에 한 번 SMI 묶음(1 초에 5 회)이 모든 CPU 를 최대 2.3 ms 멈춘다. **BIOS TPM 끔 = 합격**(2026-10-05): SMI 0 누적 145 분(30 + 75 + 40 · 75 분은 전원 차단으로 중단된 2 시간 시험) · 최종 측정 `~/rt-baseline/2026-10-05-final` — 무부하 10 분 전 CPU 최대 39~71 µs · 99.9 % 5~19 µs / 부하 30 분 전 CPU 최대 35~91 µs · 99.9 % 14~16 µs · **격리 CPU 최대 41~44 µs**(안전 예산의 약 9 %) · 범위 밖 표본 0 · 스왑 쓰기는 zram 뿐(SSD 무관). TPM 처리 = 이 PC 는 BIOS 끔 유지(ADR-058 로봇 키 보관 때 재검토) — 다른 플랫폼에 옮기는 규칙이 아니라 이 PC 의 측정 결과(위 머리말) | 예산: 안전 500 µs · 제어 1 ms · §6-5 |
+| 판정 | **출고 BIOS = 미달** — 부하 중 약 30 분에 한 번 SMI 묶음(1 초에 5 회)이 모든 CPU 를 최대 2.3 ms 멈춘다. **BIOS TPM 끔 = 합격**(2026-10-05): SMI 0 누적 145 분(30 + 75 + 40 · 75 분은 전원 차단으로 중단된 2 시간 시험) · 최종 측정 `~/src/dot-probe-records/rt-baseline/2026-10-05-final` — 무부하 10 분 전 CPU 최대 39~71 µs · 99.9 % 5~19 µs / 부하 30 분 전 CPU 최대 35~91 µs · 99.9 % 14~16 µs · **격리 CPU 최대 41~44 µs**(안전 예산의 약 9 %) · 범위 밖 표본 0 · 스왑 쓰기는 zram 뿐(SSD 무관). TPM 처리 = 이 PC 는 BIOS 끔 유지(ADR-058 로봇 키 보관 때 재검토) — 다른 플랫폼에 옮기는 규칙이 아니라 이 PC 의 측정 결과(위 머리말) | 예산: 안전 500 µs · 제어 1 ms · §6-5 |
 
 ---
 
@@ -248,9 +248,8 @@ RT 커널이 기본으로 뜨지 않으면 → GRUB 기본 항목을 RT 로 지�
 TASK-195 P6 의 출발점. 스크립트 = [`deploy/rt-target/measure-latency.sh`](../../deploy/rt-target/measure-latency.sh) — 일반 사용자로 돈다(`realtime` 그룹).
 
 ```bash
-scp deploy/rt-target/measure-latency.sh rtpc:~/
-# 측정 중 SSH 가 끊겨도 계속 돌도록 분리해서 띄운다 — 무부하 10 분 + 부하 10 분
-ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건> 10m > ~/rt-baseline/<날짜>-<조건>.log 2>&1 < /dev/null &'
+# 측정 중 SSH 가 끊겨도 계속 돌도록 분리해서 띄운다 — 무부하 10 분 + 부하 10 분 · 결과는 작업 파일 자리(§7)에
+ssh rtpc 'nohup setsid bash ~/src/dot-probe/deploy/rt-target/measure-latency.sh ~/src/dot-probe-records/rt-baseline/<날짜>-<조건> 10m > ~/src/dot-probe-records/rt-baseline/<날짜>-<조건>.log 2>&1 < /dev/null &'
 # 끝나면 <출력 폴더>/done 이 생긴다. 요약 = idle.summary · load.summary
 ```
 
@@ -268,7 +267,7 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 
 > ⚠ 첫 본 측정은 PC 에서 Firefox 를 쓰는 중에 시작되어 버리고 다시 쟀다. **측정 전에 데스크톱 프로그램을 모두 닫는다.**
 
-**본 측정 (2026-10-03 09:26 · 무부하 10 분 + 부하 10 분 · 튜닝 전).** 원자료 = PC 의 `~/rt-baseline/2026-10-03-untuned/`(`*.hist` · `*.summary`). 각 조건 약 960 만 표본(16 CPU × 1 kHz × 600 s).
+**본 측정 (2026-10-03 09:26 · 무부하 10 분 + 부하 10 분 · 튜닝 전).** 원자료 = PC 의 `~/src/dot-probe-records/rt-baseline/2026-10-03-untuned/`(`*.hist` · `*.summary`). 각 조건 약 960 만 표본(16 CPU × 1 kHz × 600 s).
 
 | 조건 | 평균 | 99.9 % (CPU 별) | 최대 (CPU 별) | 50 µs 초과 | 1 ms 초과 |
 |---|---|---|---|---|---|
@@ -279,7 +278,7 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 - **부하에서는 99.9 % 까지 좋지만 꼬리가 예산을 넘는다.** 200 µs 를 넘은 표본은 CPU 마다 약 3 개로 거의 같다 — **10 분 동안 약 세 번, 모든 CPU 가 동시에 0.5~2 ms 멈췄다**는 뜻이다. 한 코어의 문제가 아니라 시스템 전체가 멈추는 사건이다. 후보 = 펌웨어 · 하드웨어 개입(SMI 등) · 전원 · 클럭 전환 · 부하 도구 자체의 시작과 끝(대용량 메모리 매핑 · 해제). 원인은 §6 에서 추적한다.
 - 판정: 튜닝 전 상태로는 **안전 주기 예산(500 µs)을 넘는다.** §6 의 첫 일은 이 동시 정지의 원인 찾기다.
 
-**비교 측정 — Deskflow 를 끄고 부하만 10 분 (2026-10-03 09:56).** 첫 본 측정 동안 Windows 에서 쓰는 Deskflow(키보드 · 마우스 공유) 포인터가 이 PC 로 한두 번 넘어왔다(Master). 원자료 = `~/rt-baseline/2026-10-03-load-no-deskflow/`.
+**비교 측정 — Deskflow 를 끄고 부하만 10 분 (2026-10-03 09:56).** 첫 본 측정 동안 Windows 에서 쓰는 Deskflow(키보드 · 마우스 공유) 포인터가 이 PC 로 한두 번 넘어왔다(Master). 원자료 = `~/src/dot-probe-records/rt-baseline/2026-10-03-load-no-deskflow/`.
 
 | 조건 | 99.9 % (CPU 별) | 최대 (CPU 별) | 200 µs 초과 |
 |---|---|---|---|
@@ -342,12 +341,12 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 | ④ | `rtla timerlat top -a <문턱>` · 부하 | 문턱(기본 300 µs)을 넘는 첫 사건에서 멈추고 원인(IRQ · 스레드 · 스택)을 적는다 — 일찍 잡히면 일찍 끝난다 |
 
 ```powershell
-ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/trace-latency.sh ~/rt-baseline/<날짜>-trace [단계 길이 10m] [문턱 300] [단계 1,2,3,4]"
+ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/trace-latency.sh ~/src/dot-probe-records/rt-baseline/<날짜>-trace [단계 길이 10m] [문턱 300] [단계 1,2,3,4]"
 ```
 
 요약 파서 = [`deploy/rt-target/summarize-timerlat.py`](../../deploy/rt-target/summarize-timerlat.py). `rtla` 7.0 은 기본으로 사용자 공간 스레드를 쓰므로 표의 「깨어남」 열은 `Usr`(사용자 공간으로 돌아온 시각 — `cyclictest` 가 재는 것과 같다)다. 첫 실행은 파서가 출력 끝의 전체 합계(`ALL:`)를 CPU 값으로 읽다 멈췄다 — 고친 뒤 ③④ 만 다시 돌렸다(마지막 인자 `3,4`).
 
-**추적 결과 (2026-10-03 10:13~10:45 · 튜닝 전 · 포인터 넘기지 않음).** 원자료 = PC 의 `~/rt-baseline/2026-10-03-trace/`(`timerlat_trace.txt` 44 MB 포함).
+**추적 결과 (2026-10-03 10:13~10:45 · 튜닝 전 · 포인터 넘기지 않음).** 원자료 = PC 의 `~/src/dot-probe-records/rt-baseline/2026-10-03-trace/`(`timerlat_trace.txt` 44 MB 포함).
 
 | 단계 | 결과 |
 |---|---|
@@ -394,7 +393,7 @@ ssh -t rtpc "sudo reboot"
 
 ⚠ **격리 뒤에는 로그인 셸이 잡무 CPU 에서만 돈다**(PID 1 의 허용 CPU = `0-5,8-13`). 그래서 `cyclictest --smp` 는 격리 CPU 를 조용히 빼고 12 CPU 만 쟀다 — `measure-latency.sh` 는 이제 `taskset -c <온라인 전부>` 로 띄우고, 요약은 열을 실제 CPU 번호로 옮기며 열 수가 다르면 거절한다.
 
-**격리 측정 (2026-10-03 18:11 · 무부하 10 분 + 부하 10 분 · 데스크톱 켬 · 측정 중 접속 없음).** 원자료 = `~/rt-baseline/2026-10-03-isolated-2/`. CPU 마다 약 60 만 표본.
+**격리 측정 (2026-10-03 18:11 · 무부하 10 분 + 부하 10 분 · 데스크톱 켬 · 측정 중 접속 없음).** 원자료 = `~/src/dot-probe-records/rt-baseline/2026-10-03-isolated-2/`. CPU 마다 약 60 만 표본.
 
 | CPU | 역할 | 무부하 최대 | 부하 99.9 % | 부하 최대 | 부하 100 µs 초과 |
 |---|---|---|---|---|---|
@@ -414,7 +413,7 @@ ssh -t rtpc "sudo reboot"
 
 **조용한 측정.** 측정 조건을 로봇에 가깝게 하려고 [`quiet-for-measure.sh`](../../deploy/rt-target/quiet-for-measure.sh)(sudo)로 데스크톱 · 백그라운드 서비스 · 타이머를 재부팅 전까지 멈추고 잰다 — 남는 것 = SSH · 무선 · 시간 동기화 · 로그 등 서비스 15 개. 무선 비밀번호가 시스템에 저장돼 있어야 데스크톱 없이 다시 붙는다(`nmcli` 의 `psk-flags` 0). 같은 스크립트가 측정 사용자의 perf 계수(SMI)를 허용한다.
 
-**실측 (2026-10-03 · 무부하 10 분 + 부하 30 분 · 조용한 상태 · 측정 중 접속 없음).** 원자료 = `~/rt-baseline/2026-10-03-isolated-quiet/`(적용 전) · `-memory-quiet/`(적용 뒤).
+**실측 (2026-10-03 · 무부하 10 분 + 부하 30 분 · 조용한 상태 · 측정 중 접속 없음).** 원자료 = `~/src/dot-probe-records/rt-baseline/2026-10-03-isolated-quiet/`(적용 전) · `-memory-quiet/`(적용 뒤).
 
 | 조건 | 무부하 최대 | 부하 99.9 % | 부하 최대 | 부하 500 µs 초과 | 부하 중 SMI · 스왑 쓰기 |
 |---|---|---|---|---|---|
@@ -452,11 +451,13 @@ SMI(System Management Interrupt) = 펌웨어가 모든 코어를 동시에 멈�
 |---|---|---|
 | 남은 측정 프로세스 확인 | `ssh rtpc 'pgrep -a -f "cyclictest\|stress-ng\|perf \|watch-stalls\|measure-latency"'` — 아무것도 안 찍혀야 한다 | — |
 | 홈에 복사한 스크립트 지우기 · 작업 사본을 `develop` 으로 · 끝난 시험 브랜치 지우기 | `ssh rtpc "rm ~/<복사한 스크립트>.sh; cd ~/src/dot-probe && git checkout develop && git branch -D pulse/<끝난 작업>"` | 진행 중인 `pulse/*` 브랜치 |
-| 재부팅 — 조용한 상태 · perf 허용이 풀린다 | `ssh -t rtpc "sudo reboot"` | — |
-| 확인 | `ssh rtpc 'systemctl is-active display-manager; cat /proc/sys/kernel/perf_event_paranoid; uname -r; cat /sys/devices/system/cpu/isolated; swapon --show'` — `active` · `4` · `*-realtime` · `6-7,14-15` · `zram0` | — |
+| 격리 해제 · 재부팅 — 조용한 상태 · perf 허용도 함께 풀린다 | `ssh -t rtpc "mkdir -p ~/src/dot-probe-temp && sudo -v && sudo bash ~/src/dot-probe/deploy/rt-target/setup-2-unisolate.sh > ~/src/dot-probe-temp/unisolate.log 2>&1; cat ~/src/dot-probe-temp/unisolate.log; grep -q '^Done' ~/src/dot-probe-temp/unisolate.log && sudo reboot"` | — |
+| 확인 | `ssh rtpc 'systemctl is-active display-manager; cat /proc/sys/kernel/perf_event_paranoid; uname -r; cat /sys/devices/system/cpu/isolated; swapon --show'` — `active` · `4` · `*-realtime` · (빈 줄) · `zram0` | — |
 
-- **남기는 것**: `~/rt-baseline/`(판정의 원자료 — §0-4 · §6 표의 근거) · `/data/build/target`(빌드 캐시 · 시험 잔여물 아님).
-- AI 세션은 PC 에 쓰는 원격 명령을 자동 권한이 막는다 — 정리 명령은 Master 가 실행하고, AI 는 읽기로 확인한다.
+**평소 = 격리 해제 · 측정 · 인증 때만 격리**(Master 2026-10-25 — 측정이 없는 동안 RT PC 는 빌드 · 게이트 · 개발에 16 CPU 를 다 쓴다). 측정 전에 §6-3 의 `setup-2-isolate.sh` + 재부팅으로 되돌리고, 끝나면 위 표대로 푼다. 잊어도 잘못된 기록은 남지 않는다 — `certify.sh` 는 격리 CPU 가 없으면 거절한다. 격리가 없으면 주행 서버는 실시간 스레드를 고정하지 않고 돈다(`auto`). 2026-10-25 해제 확인: `isolated` · `nohz_full` 빔 · IRQ 기본 배정 `ffff` · RT 커널 유지 · `nproc` 16.
+
+- **남기는 것**: `~/src/dot-probe-records/rt-baseline/`(판정의 원자료 — §0-4 · §6 표의 근거) · `/data/build/target`(빌드 캐시 · 시험 잔여물 아님).
+- sudo 가 필요한 명령(격리 · 재부팅)은 Master 가 실행하고, AI 는 읽기로 확인한다. 일반 사용자 권한의 정리(작업 파일 옮기기 · 지우기)는 AI 가 한다.
 
 **실측 (2026-10-05 19:43 재부팅).** 복사본 스크립트 2 개 삭제 · 작업 사본 `develop` · `pulse/task-195` 삭제 → 확인: 데스크톱 `active` · paranoid `4` · `7.0.0-38-realtime` · 격리 `6-7,14-15` · zram 4 G · TPM 장치 없음 · 실패한 서비스 없음.
 
@@ -467,9 +468,13 @@ SMI(System Management Interrupt) = 펌웨어가 모든 코어를 동시에 멈�
 | 무엇 | 어디 |
 |---|---|
 | 소스 (작업 사본) | `~/src/dot-probe` — 메인 디스크 |
-| 빌드 산출물 | `/data/build/target` — `CARGO_TARGET_DIR` 로 지정 |
+| 빌드 산출물 | `/data/build/target` — `CARGO_TARGET_DIR` 로 지정 · `/data/build` 에는 산출물(과 메인 게이트 작업 사본 `gate` · `gate-target`)만 |
+| 보존할 기록 · 도구 | **`~/src/dot-probe-records`**(Master 2026-10-25 · 지우지 않는다) — 측정 · 인증 원자료(`rt-baseline/` · `rt-cert/` — 이 PC 에만 있다) · 게이트 스크립트(`bin/pulse-gate.sh` · `bin/gate-run.sh`) |
+| 일회용 파일 | **`~/src/dot-probe-temp`**(Master 2026-10-25 · 폴더째 지워도 된다) — 게이트 로그 · 임시 하네스 · 일회용 출력. 게이트 스크립트가 로그 폴더를 다시 만든다 |
 | 로봇 PC 데이터 (SQLite · InfluxDB) | `/data/db` 아래 |
 | Rust 도구 | `~/.cargo` · `~/.rustup` — rustup 이 `rust-toolchain.toml` 의 판을 설치 |
+
+홈 · `/data/build` · `/data/db` 에 작업 파일을 두지 않는다(두 `/data` 는 각각 별도 SSD 로 빌드 산출물 · DB 데이터 자리 — §0-1). 배치 = 두 폴더의 `README.md`.
 
 ### 7-1. 동기화 (Master 승인 2026-10-03)
 
