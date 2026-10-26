@@ -6771,6 +6771,7 @@ impl FleetCore {
         // after work had its turn: one called back for work takes the work, not
         // another move.
         let given: HashSet<Uuid> = dispatches.iter().map(|d| d.robot_id).collect();
+        self.push_idle_blockers(inputs, &given);
         dispatches.extend(self.send_charged_to_wait(inputs, &given));
         interrupts.extend(self.call_back_from_wait(inputs, &left));
         self.pace_refused(&mut dispatches);
@@ -8456,7 +8457,6 @@ impl FleetCore {
             }
         }
         self.record_traffic_waits(&occupancy, &held);
-        self.push_idle_blockers(inputs, &occupancy, &held);
         interrupts
     }
 
@@ -8491,36 +8491,38 @@ impl FleetCore {
     /// never picked, so the row ends. With no such node the robot stays and
     /// the held one waits. See ADR-097.
     ///
+    /// Runs after allocation and leaves out the robots `given` work this tick:
+    /// a robot that just let a move go, called back for work, stands where it
+    /// stopped, often still in the way. Moved aside before allocation, it
+    /// would be busy whenever work is handed out, and so be called back and
+    /// moved aside again for good. The work it takes moves it as well.
+    ///
     /// None is moved while a swap is reserved, the fleet stops or a hand-over
     /// is awaited, as with the wait move after a charge.
-    fn push_idle_blockers(
-        &mut self,
-        inputs: &[RobotInput],
-        occupancy: &[ZoneOccupancy],
-        held: &[(Uuid, Vec<String>)],
-    ) {
-        if held.is_empty()
+    fn push_idle_blockers(&mut self, inputs: &[RobotInput], given: &HashSet<Uuid>) {
+        if self.traffic_waits.is_empty()
             || self.reserved_world.is_some()
             || self.stopping
             || self.awaiting_handover
         {
             return;
         }
-        for (waiting, zones) in held {
-            let mut blockers: Vec<Uuid> = occupancy
-                .iter()
-                .filter(|o| o.robot_id != *waiting && zones.contains(&o.zone_id))
-                .map(|o| o.robot_id)
-                .collect();
+        let mut held: Vec<Uuid> = self.traffic_waits.keys().copied().collect();
+        held.sort_unstable();
+        for waiting in held {
+            let waits = self.traffic_waits[&waiting].clone();
+            let zones: Vec<String> = waits.iter().map(|(zone, _)| zone.clone()).collect();
+            let mut blockers: Vec<Uuid> =
+                waits.into_iter().flat_map(|(_, holders)| holders).collect();
             blockers.sort_unstable();
             blockers.dedup();
-            let route: Vec<String> = self.routes.get(waiting).cloned().unwrap_or_default();
+            let route: Vec<String> = self.routes.get(&waiting).cloned().unwrap_or_default();
             for blocker in blockers {
                 let busy = self.busy_robots();
                 let Some(input) = inputs.iter().find(|i| i.robot_id == blocker) else {
                     continue;
                 };
-                if !Self::park_candidate(input, &busy) {
+                if !Self::park_candidate(input, &busy) || given.contains(&blocker) {
                     continue;
                 }
                 let Some(node) = self.free_wait_node_where(input, inputs, |world, n| {
@@ -13274,6 +13276,46 @@ pub(crate) mod tests {
                 .iter()
                 .any(|i| i.robot_id == going && matches!(i.interrupt, Interrupt::Pause))
         );
+    }
+
+    /// A robot moved aside and called back for work takes the work once it lets
+    /// the move go, though it still stands in the way: the work moves it too.
+    /// Moved aside again first, it would be busy at every allocation, called
+    /// back and moved aside for good.
+    #[test]
+    fn a_robot_moved_aside_and_called_back_takes_the_work() {
+        let (mut core, going) = on_its_way(push_core(), "B");
+        let idle = Uuid::new_v4();
+        let d = core.begin_tick(&[input(going, 0.0, 0.0, false), input(idle, 10.0, 0.0, true)]);
+        let aside = d.dispatches.iter().find(|d| d.robot_id == idle).unwrap();
+        let aside = aside.task_uuid;
+        core.confirm_dispatch(aside, idle);
+
+        let (mission, _) = nav_mission_to("A");
+        core.submit_mission(mission).unwrap();
+        let d = core.begin_tick(&[input(going, 0.0, 0.0, false), input(idle, 10.0, 0.0, false)]);
+        assert!(
+            sent_to(&d, idle, &Interrupt::CancelTask { task_id: aside }),
+            "{:?}",
+            d.interrupts
+        );
+
+        let let_go = RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: idle,
+            task_id: aside,
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        let d = core.begin_tick(&[
+            input(going, 0.0, 0.0, false),
+            RobotInput {
+                task_events: vec![let_go],
+                ..input(idle, 10.0, 0.0, true)
+            },
+        ]);
+        assert_eq!(moves_sent(&d, idle), ["A"]);
     }
 
     /// Two robots routed into ZM from opposite ends, after the tick that held the
