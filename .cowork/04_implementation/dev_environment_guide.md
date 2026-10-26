@@ -334,6 +334,7 @@ wasm-pack build core/probe-world --target web --features wasm && wasm-pack build
 | CI 결과 읽기 | 같은 브랜치 연속 푸시가 앞 실행을 `cancelled` 로 만들고 `gh run watch --exit-status` 는 exit 1 | `gh run view --json conclusion,jobs` 로 cancelled 와 failure 를 가른다. 잡 하나만 새 커밋으로 = `gh workflow run ci.yml --ref develop -f only=<job>` |
 | 미푸시 세기 | `develop` 에 업스트림이 없어 `@{u}..HEAD` 가 실패 → stderr 를 세면 0 | `git log origin/develop..HEAD` |
 | `target/` 크기 재기 | Git Bash `du -sh` 가 5 분 넘게 걸린다 | Sysinternals `du64 -nobanner -q -c target`(전체 경로 · 다른 점검과 한 명령에 묶지 않는다) |
+| AI 자동 모드의 `-ExecutionPolicy Bypass` | 권한 판정이 실행 정책 우회를 막아 `deploy/*.ps1` 이 돌지 않음(#361) | 이 PC 의 CurrentUser 정책 = RemoteSigned 라 로컬 스크립트는 `powershell -NoProfile -File deploy/<스크립트>.ps1` 로 돈다 |
 
 ---
 

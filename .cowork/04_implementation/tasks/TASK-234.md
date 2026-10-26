@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#359)** — ADR-102 Accepted(Master 「승인」) · S1 · S2 · S3(Pulse merge `4c909a12`) · S4 Done · 남음 S5 · Pulse ⑰ 실제 스택 문 드릴 |
+| 상태 | **In Progress (#360)** — ADR-102 Accepted(Master 「승인」) · S1 · S2 · S3(Pulse merge `4c909a12`) · S4 Done · S5 게이트 · 번역 Done · Pulse ⑰ 실제 스택 문 드릴 PASS(merge `2ee35c6b`) · 남음 S5c 사람 해제 · 문 점유(디자인 요청 42) |
 | 담당 | Forge + Sage · 로봇 쪽 Pulse |
 | Milestone | MS-006 |
 | Intent | INT-002 · INT-003 |
@@ -17,7 +17,7 @@
 | **S2** 로봇 실행기 | `StageAction::Pass` · `SignalRole::{DoorOpen, DoorClosed}` · `Plan` 문 실행 · 실행기 자리별 실패 · 취소 · `SimDoor` · `DoorCause` · 시험 12 | Pulse | merge #357 |
 | **S3** 로봇 서버 | 경로 나누기 · 거절 사유 · `Working` · 알람 셋(`PIO_TIMEOUT_DOOR_*` · `DOOR_NOT_OPEN_ON_PASS` · `PIO_HALTED_IN_DOOR`) · `DoorLeftOpen` · `DoorWorld` + `PUT/DELETE /world/doors/{equipment_id}/causes/{name}` · 드릴(한 대 · 원인 여섯 · 두 대 차례로) | Pulse | S1 뒤 |
 | **S4** 관제 | 경로에 `DoorPass` · 문 구역(한 대) · 닫힌 링크(계약 2 · 매체 없음 — `WorldContext::closed_for`) · 배정 판정 · `door_left_open` · 문 앞 실패 처분 · 취소한 로봇은 `cancelled` 전까지 새 일 없음 확인 | 메인 | **Done #359** — §2 |
-| **S5** 게이트 · 마감 | `dock_shape` 문 제외 · 문 검사(폭 · 포트 노드 거리 · 통과 링크 속도) · 콘솔 번역 · ADR-102 구현 기록 | 메인 | **게이트 · 번역 진행 #360** — §3 · 남음 = 사람 해제 · 문 점유 표시(디자인 요청 42 회신 뒤) |
+| **S5** 게이트 · 마감 | `dock_shape` 문 제외 · 문 검사(폭 · 포트 노드 거리 · 통과 링크 속도) · 콘솔 번역 · ADR-102 구현 기록 | 메인 | **게이트 · 번역 Done #360** `1ff05935` — §3 · Pulse ⑰ 실제 스택 드릴 PASS(merge `2ee35c6b` · waiver 없이 재승격) · 남음 = S5c 사람 해제 · 문 점유 표시(디자인 요청 42 회신 뒤) |
 
 - 시드 스피드 도어(RF) · 50 대 주행에서 문 통과 = TASK-220 S1b.
 - 결정 대기 없음. `door_left_open` 등급 = Warning(AI 판단 · ADR-102 승인에 포함).
