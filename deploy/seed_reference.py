@@ -177,15 +177,22 @@ def payloads(api: Api, seed: dict) -> dict:
     return made
 
 
-def robots(api: Api, seed: dict, payload_ids: dict) -> list:
+def robots(api: Api, seed: dict, payload_ids: dict, updated: list) -> list:
     """The robot assignments: each model's robots, made when missing. A model's
-    slots take the payloads the bundle names for it."""
+    slots take the payloads the bundle names for it; a model that differs from the
+    bundle is updated to it, and its name added to `updated`."""
     models = {}
     for m in seed["robot_models"]:
         body = json.loads(json.dumps(m["body"]))
         for cell in body["payload_slots"]["cells"]:
             cell["payload_ids"] = [payload_ids[name] for name in m["payloads"]]
-        models[m["name"]] = api.ensure("/robot-models", "name", m["name"], body)
+        row = api.ensure("/robot-models", "name", m["name"], body)
+        if not within(body, row):
+            print(f"  updating /robot-models {m['name']}")
+            api.call("PUT", f"/robot-models/{row['id']}", body)
+            row = api.call("GET", f"/robot-models/{row['id']}")
+            updated.append(m["name"])
+        models[m["name"]] = row
     by_model: dict[str, list] = {}
     for robot in seed["robots"]:
         model = models[robot["model"]]
@@ -260,18 +267,19 @@ def upload_release(api: Api, package: dict) -> dict:
 
 
 def solution(api: Api, seed: dict, map_row: dict, overlay: dict, assignments: list,
-             install: dict, declared: list) -> dict:
+             install: dict, declared: list, models_changed: bool = False) -> dict:
     """The seed's solution: a draft made or found, pinned to the newest background and
     given the overlay, the robots and the payloads it declares. A live one that holds
-    all of these is left as it is; one that differs is copied into a fresh draft of
-    the same name, which takes over when promoted."""
+    all of these is left as it is; one that differs, or whose robot models were just
+    updated, is copied into a fresh draft of the same name, which takes over when
+    promoted: promotion judges the models again and the fleet takes them at start."""
     named = [s for s in api.items("/solutions", name=seed["solution"])
              if s["name"] == seed["solution"] and s["lifecycle"] != "retired"]
     draft = next((s for s in named if s["lifecycle"] == "draft"), None)
     newest = newest_version(api, map_row)
     if not draft and named:
         held = named[0]
-        if holds(api, held, newest, overlay, assignments, declared):
+        if not models_changed and holds(api, held, newest, overlay, assignments, declared):
             print(f"  {seed['solution']} is already {held['lifecycle']} as the bundle has it;"
                   " left as it is")
             return held
@@ -414,9 +422,10 @@ def main() -> int:
     for placement in overlay["equipments"]:
         placement["equipment_id"] = stand_ins[placement["equipment_id"]]
     payload_ids = payloads(api, seed)
-    assignments = robots(api, seed, payload_ids)
+    updated: list = []
+    assignments = robots(api, seed, payload_ids, updated)
     sol = solution(api, seed, map_row, overlay, assignments, install,
-                   list(payload_ids.values()))
+                   list(payload_ids.values()), models_changed=bool(updated))
     print(f"solution {sol['name']} ({sol['id']}) is {sol['lifecycle']}")
     if args.promote and sol["lifecycle"] == "draft":
         if not promote(api, sol, install):

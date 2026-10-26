@@ -149,6 +149,11 @@ pub struct FleetShare {
     pub zones: Vec<String>,
     /// How it takes and gives its payload.
     pub handover: Handover,
+    /// Where a load sits above the floor (m): the transfer height of the ports
+    /// it works, which with the body's track and centre of gravity sets how fast
+    /// it may corner and brake loaded. See ADR-099.
+    #[serde(default)]
+    pub deck_height: Option<Valued>,
 }
 
 /// How a robot and equipment pass a payload, and so the protocol a port runs.
@@ -418,6 +423,16 @@ impl Composition<'_> {
                 issues,
             ));
             fleet += share.share.value.unwrap_or(0.0);
+            if let Some(deck) = &share.deck_height {
+                count(check_valued(
+                    &format!("{at}.deck_height"),
+                    deck,
+                    false,
+                    pack,
+                    Some(site),
+                    issues,
+                ));
+            }
         }
         if !self.fleet.is_empty() && (fleet - 1.0).abs() > SHARE_SUM_TOLERANCE {
             issues.push(issue(

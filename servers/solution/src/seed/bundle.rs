@@ -159,6 +159,8 @@ pub fn bundle(
     };
     let path_deviation = read("path_deviation");
     let heading_deviation = read("heading_deviation");
+    let support_width_ratio = read("support_width_ratio");
+    let body_cog_height = read("body_cog_height");
     if !issues.is_empty() {
         return Err(issues);
     }
@@ -217,6 +219,15 @@ pub fn bundle(
                 capability::CHARGE_CONTACTOR,
             ];
             caps.sort_unstable();
+            // The stance the tipping limit is worked out from: the track as a
+            // share of the body's width, the deck at the ports it works, and the
+            // empty body's centre of gravity.
+            let deck = spec
+                .fleet
+                .iter()
+                .find(|f| f.robot == m.robot)
+                .and_then(|f| f.deck_height.as_ref())
+                .and_then(number);
             ModelRow {
                 payloads: spec
                     .payloads
@@ -240,6 +251,9 @@ pub fn bundle(
                     },
                     "path_deviation_mm": rounded(path_deviation),
                     "heading_deviation_deg": rounded(heading_deviation),
+                    "support_width_mm": millimetres(m.width * support_width_ratio),
+                    "deck_height_mm": deck.map(millimetres),
+                    "body_cog_height_mm": millimetres(body_cog_height),
                 }),
             }
         })

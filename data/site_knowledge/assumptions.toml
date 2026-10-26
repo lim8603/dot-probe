@@ -1272,3 +1272,21 @@ statement = "이차전지 레퍼런스 현장의 팩 조립 라인이 낸 팩은
 applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
 where_to_look = "모듈 · 팩 공정 흐름(공장 물류 다이어그램 · 학습용 현장 CAD 도면)"
 recorded = 2026-10-26
+
+[[assumption]]
+id = "A-154"
+statement = "이차전지 레퍼런스 현장의 AMR 은 바깥 지지 바퀴 사이 거리(지지 폭)를 차체 폭의 80 % 로 두며, 차체 가장자리 안쪽에 캐스터 · 구동륜이 서는 흔한 꼴을 본뜬 시험용 채택값이다."
+value = 0.8
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "AMR 제원표의 윤거 · 바퀴 배치 도면(로봇 제원 조사)"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-155"
+statement = "이차전지 레퍼런스 현장의 AMR 은 짐 없는 차체의 무게 중심을 바닥에서 0.3 m 로 두며, 배터리를 바닥에 깔아 무게 중심이 낮은 차체를 본뜬 시험용 채택값이다."
+value = 0.3
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "AMR 제원표의 차체 무게 · 무게 중심 높이(로봇 제원 조사)"
+recorded = 2026-10-26

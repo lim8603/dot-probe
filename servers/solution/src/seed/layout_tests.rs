@@ -235,6 +235,25 @@ fn every_payload_has_a_model_that_takes_it() {
     }
 }
 
+/// Every model carries the stance its tipping limit is worked out from, so the
+/// gate's `model_tipping_computable` passes and a loaded robot drives by it.
+#[test]
+fn every_model_carries_its_stance() {
+    let (spec, site, pack) = battery_50();
+    let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    for m in &seed.robot_models {
+        let mm = |key: &str| m.body[key].as_i64().unwrap_or(0);
+        assert!(mm("support_width_mm") > 0, "{}", m.name);
+        assert!(
+            mm("support_width_mm") < mm("width_mm"),
+            "{}: the track stands inside the body",
+            m.name
+        );
+        assert!(mm("deck_height_mm") > 0, "{}", m.name);
+        assert!(mm("body_cog_height_mm") > 0, "{}", m.name);
+    }
+}
+
 /// Every rule picks up and sets down at a port the overlay places, names a
 /// payload the solution declares that a model takes, and fires about every
 /// period; the two flow steps no model carries at both ends are left out.
