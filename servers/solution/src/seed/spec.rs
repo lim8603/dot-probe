@@ -22,7 +22,7 @@ use super::knowledge::{
     AppliesTo, Grade, KnowledgePack, PackIssue, Range, check_quantity, is_snake_case, issue,
 };
 use super::site::{
-    BoundarySpec, Composition, EquipmentUse, ExitSpec, FleetShare, PayloadSpec, ZoneSpec,
+    BoundarySpec, Composition, EquipmentUse, ExitSpec, FleetShare, FlowSpec, PayloadSpec, ZoneSpec,
 };
 
 /// The spec schema this build reads.
@@ -68,6 +68,9 @@ pub struct SiteSpec {
     /// The kinds of payload the site moves.
     #[serde(default, rename = "payload")]
     pub payloads: Vec<PayloadSpec>,
+    /// Steps of the process flow the seed's order rules come from.
+    #[serde(default, rename = "flow")]
+    pub flows: Vec<FlowSpec>,
 }
 
 /// A value with the record it rests on: a number or a range, its unit, and
@@ -266,6 +269,7 @@ impl SiteSpec {
             fleet: &self.fleet,
             equipment: &self.equipment,
             payloads: &self.payloads,
+            flows: &self.flows,
         }
         .check(pack, &site, &mut report, &mut issues);
         if issues.is_empty() {

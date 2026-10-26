@@ -1,7 +1,8 @@
 //! What a spec composes the site of: process zones along the flow and what
 //! fills each half of them, equipment standing across a zone boundary, the
-//! exit the goods leave by at the east end, the fleet's models by zone, and
-//! how each kind of equipment presents its ports.
+//! exit the goods leave by at the east end, the fleet's models by zone, how
+//! each kind of equipment presents its ports, and the flow of work between
+//! kinds of equipment.
 //!
 //! Composition is a choice made for the site, so a zone, a boundary, an exit
 //! and a fleet share each name the record they rest on like any other spec
@@ -203,6 +204,21 @@ pub struct PayloadSpec {
     pub height: Valued,
 }
 
+/// A step of the process flow: work leaves equipment of one archetype for
+/// equipment of another, carried as one payload. Every unit of `from` feeds
+/// every unit of `to`; the seed's order rules come from these.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlowSpec {
+    /// An equipment archetype placed on the site.
+    pub from: String,
+    /// An equipment archetype placed on the site.
+    pub to: String,
+    /// A payload id of the spec.
+    pub payload: String,
+    pub basis: Basis,
+}
+
 /// The composition a spec carries beside `geometry` and `values`.
 pub(crate) struct Composition<'a> {
     pub zones: &'a [ZoneSpec],
@@ -211,6 +227,7 @@ pub(crate) struct Composition<'a> {
     pub fleet: &'a [FleetShare],
     pub equipment: &'a BTreeMap<String, EquipmentUse>,
     pub payloads: &'a [PayloadSpec],
+    pub flows: &'a [FlowSpec],
 }
 
 /// Shares that sum to one within this.
@@ -440,6 +457,31 @@ impl Composition<'_> {
                     ));
                 }
             }
+        }
+        for (i, flow) in self.flows.iter().enumerate() {
+            let at = format!("flow[{i}]");
+            for end in [&flow.from, &flow.to] {
+                if !used.contains(end.as_str()) {
+                    issues.push(issue(&at, format!("`{end}` is not placed on this site")));
+                }
+            }
+            if flow.from == flow.to {
+                issues.push(issue(&at, "`from` and `to` name the same equipment"));
+            }
+            if !self.payloads.iter().any(|p| p.id == flow.payload) {
+                issues.push(issue(
+                    &at,
+                    format!("payload `{}` is not in the spec", flow.payload),
+                ));
+            }
+            count(check_basis(
+                &format!("{at}.basis"),
+                &flow.basis,
+                false,
+                pack,
+                Some(site),
+                issues,
+            ));
         }
         for id in used {
             if !self.equipment.contains_key(id) {

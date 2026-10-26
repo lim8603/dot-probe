@@ -50,6 +50,9 @@ bank_pitch = { value = 10, unit = "m", basis = { assumption = "A-071" } }
 bank_clearance = { value = 2.8, unit = "m", basis = { assumption = "A-071" } }
 path_deviation = { value = 500, unit = "mm", basis = { assumption = "A-139" } }
 heading_deviation = { value = 45, unit = "deg", basis = { assumption = "A-140" } }
+order_utilization = { value = 0.7, unit = "ratio", basis = { assumption = "A-150" } }
+order_duration = { value = 300, unit = "s", basis = { assumption = "A-151" } }
+order_jitter = { value = 0.2, unit = "ratio", basis = { assumption = "A-152" } }
 
 # --- process zones, west to east in flow order ---------------------------------
 [[zone]]
@@ -184,6 +187,137 @@ weight = { value = 300, unit = "kg", basis = { assumption = "A-147" } }
 length = { value = 1.0, unit = "m", basis = { assumption = "A-147" } }
 width = { value = 0.7, unit = "m", basis = { assumption = "A-147" } }
 height = { value = 1.2, unit = "m", basis = { assumption = "A-147" } }
+
+# --- the process flow the order rules come from ---------------------------------
+# Every unit of `from` feeds every unit of `to`. Receiving, floor storage and
+# finished goods wait for the forklift zones; a step no model carries at both
+# ends is left out and named in the report.
+[[flow]]
+from = "coating_dryer_line"
+to = "roll_stocker"
+payload = "electrode_roll"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "roll_stocker"
+to = "calender"
+payload = "electrode_roll"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "calender"
+to = "slitter"
+payload = "electrode_roll"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "slitter"
+to = "vacuum_oven"
+payload = "electrode_roll"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "vacuum_oven"
+to = "magazine_buffer_rack"
+payload = "electrode_roll"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "magazine_buffer_rack"
+to = "stacking"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "magazine_buffer_rack"
+to = "lamination"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "stacking"
+to = "electrolyte_fill_room"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "lamination"
+to = "electrolyte_fill_room"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "electrolyte_fill_room"
+to = "cell_tray_buffer_rack"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "cell_tray_buffer_rack"
+to = "formation_stocker"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "formation_stocker"
+to = "degas"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "degas"
+to = "ocv_tester"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "ocv_tester"
+to = "module_assembly_line"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "module_assembly_line"
+to = "module_inspection_line"
+payload = "module_pack"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "module_assembly_line"
+to = "pack_assembly_line"
+payload = "module_pack"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "pack_assembly_line"
+to = "pack_inspection_line"
+payload = "module_pack"
+basis = { assumption = "A-153" }
+
+[[flow]]
+from = "module_inspection_line"
+to = "shipping_conveyor"
+payload = "module_pack"
+basis = { assumption = "A-149" }
+
+[[flow]]
+from = "pack_inspection_line"
+to = "shipping_conveyor"
+payload = "module_pack"
+basis = { assumption = "A-149" }
+
+# Kitting: full carts out to the stations, empty carts back.
+[[flow]]
+from = "kit_supermarket"
+to = "kit_station"
+payload = "kit_cart"
+basis = { assumption = "A-141" }
+
+[[flow]]
+from = "kit_station"
+to = "kit_supermarket"
+payload = "kit_cart"
+basis = { assumption = "A-141" }
 
 # --- how each equipment presents its ports here ---------------------------------
 [equipment.coating_dryer_line]

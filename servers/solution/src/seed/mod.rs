@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod knowledge;
 pub mod layout;
 pub mod net;
+pub mod orders;
 pub mod overlay;
 pub mod render;
 pub mod site;

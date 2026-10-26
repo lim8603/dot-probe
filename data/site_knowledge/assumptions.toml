@@ -1238,3 +1238,37 @@ statement = "이차전지 레퍼런스 현장의 완제품은 모듈 · 팩 구�
 applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
 where_to_look = "완제품 창고 · 출하 도크(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
 recorded = 2026-10-26
+
+[[assumption]]
+id = "A-150"
+statement = "이차전지 레퍼런스 현장의 주문 규칙은 모델마다 로봇의 70 % 가 늘 주문을 수행하도록 주기를 잡으며, 공정별 반송 빈도가 없는 동안 쓰는 시험용 채택값이다."
+value = 0.7
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "반송 수요 조사(공정별 반송 빈도 · 대수 산정식) · 현장 로봇 가동률 기록"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-151"
+statement = "이차전지 레퍼런스 현장의 주문 한 건은 배차부터 내려놓기까지 평균 300 초(5 분)가 걸린다고 두며, 50 대 주행 실측이 이 값을 바꾼다."
+value = 300
+unit = "s"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "레퍼런스 시드 50 대 주행 실측(주문 한 건의 배차 · 주행 · 이재 시간 분포)"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-152"
+statement = "이차전지 레퍼런스 현장의 주문 규칙은 주기의 앞뒤 20 % 안에서 흔들려 발행되며, 설비 작업 주기가 들쭉날쭉한 것을 흉내 내는 시험용 채택값이다."
+value = 0.2
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "반송 수요 조사(공정별 작업 주기의 흩어짐 · 시간대 분포)"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-153"
+statement = "이차전지 레퍼런스 현장의 팩 조립 라인이 낸 팩은 팩 검사 · 포장 라인을 거쳐 출하되며, 공정 흐름(A-055)의 「팩 → 완제품」을 모듈 · 팩 구역의 라인 구성(A-124)에 맞춰 푼 것이다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 공정 흐름(공장 물류 다이어그램 · 학습용 현장 CAD 도면)"
+recorded = 2026-10-26

@@ -19,6 +19,7 @@ use super::background::{Background, SEMANTICS};
 use super::knowledge::{KnowledgePack, PackIssue, issue};
 use super::layout::{PlacedKind, Site, number, top};
 use super::net::{NodeRole, xy};
+use super::orders::Orders;
 use super::overlay::stand_in;
 use super::site::Handover;
 use super::spec::SiteSpec;
@@ -407,7 +408,8 @@ const fn semantic_word(s: crate::cad::LayerSemantic) -> &'static str {
 }
 
 /// The report of a seed: what it rests on, what it holds, what the layout
-/// and gate checks said, and what the generator adjusted or could not do.
+/// and gate checks said, the orders it publishes, and what the generator
+/// adjusted or could not do.
 #[must_use]
 pub fn report(
     name: &str,
@@ -415,6 +417,7 @@ pub fn report(
     site: &Site,
     background: &Background,
     checks: &[(String, String)],
+    orders: &Orders,
 ) -> String {
     let mut out = format!("# Reference seed `{name}`\n\n");
     let robots: usize = site.models.iter().map(|m| m.count).sum();
@@ -453,15 +456,24 @@ pub fn report(
     for (key, status) in checks {
         let _ = writeln!(out, "- {key}: {status}");
     }
+    out.push_str("\n## Orders\n\n");
+    let _ = writeln!(out, "- rules {}", orders.rules.len());
+    for load in &orders.loads {
+        let _ = writeln!(
+            out,
+            "- {}: {} robots · {} rules · every {} s",
+            load.robot, load.robots, load.rules, load.period_secs
+        );
+    }
     out.push_str("\n## Adjusted\n\n");
     for note in &site.notes {
         let _ = writeln!(out, "- {note}");
     }
     out.push_str("\n## Could not\n\n");
-    if site.warnings.is_empty() {
+    if site.warnings.is_empty() && orders.left_out.is_empty() {
         out.push_str("- nothing\n");
     }
-    for warning in &site.warnings {
+    for warning in site.warnings.iter().chain(&orders.left_out) {
         let _ = writeln!(out, "- {warning}");
     }
     out

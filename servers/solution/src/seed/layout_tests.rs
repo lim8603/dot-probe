@@ -5,6 +5,7 @@ use super::background::draw;
 use super::bundle::bundle;
 use super::knowledge::KnowledgePack;
 use super::layout::{Params, PlacedKind, Site, lay_out};
+use super::orders::{ScheduleFile, orders};
 use super::overlay::{LAYOUT_CHECKS, judge, overlay};
 use super::render::{Sheet, layout_svg, sheet_svg};
 use super::spec::SiteSpec;
@@ -232,4 +233,148 @@ fn every_payload_has_a_model_that_takes_it() {
             assert!(declared.contains(name.as_str()), "{}: {name}", m.name);
         }
     }
+}
+
+/// Every rule picks up and sets down at a port the overlay places, names a
+/// payload the solution declares that a model takes, and fires about every
+/// period; the two flow steps no model carries at both ends are left out.
+#[test]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "periods of minutes"
+)]
+fn the_orders_run_between_ports_the_overlay_places() {
+    let (spec, site, pack) = battery_50();
+    let doc = overlay(&site);
+    let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    let found = orders("battery", &spec, &site).unwrap();
+    let ports: BTreeSet<&str> = doc["ports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(found.rules.len(), 32);
+    let names: BTreeSet<&str> = found.rules.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names.len(), found.rules.len(), "one rule per pair of units");
+    for rule in &found.rules {
+        assert!(ports.contains(rule.origin.as_str()), "{}", rule.name);
+        assert!(ports.contains(rule.destination.as_str()), "{}", rule.name);
+        assert_ne!(rule.origin, rule.destination, "{}", rule.name);
+        assert!(
+            seed.robot_models
+                .iter()
+                .any(|m| m.payloads.contains(&rule.payload_type)),
+            "{}: no model takes {}",
+            rule.name,
+            rule.payload_type
+        );
+        assert!(rule.period_secs > 0, "{}", rule.name);
+        assert_eq!(
+            rule.jitter_secs,
+            (rule.period_secs as f64 * 0.2).round() as u64,
+            "{}",
+            rule.name
+        );
+    }
+    assert_eq!(found.left_out.len(), 2, "{}", found.left_out.join("\n"));
+    for step in [
+        "vacuum_oven -> magazine_buffer_rack",
+        "ocv_tester -> module_assembly_line",
+    ] {
+        assert!(
+            found.left_out.iter().any(|l| l.contains(step)),
+            "{step} is not left out"
+        );
+    }
+}
+
+/// A model's rules fire often enough to keep its share of robots busy, each
+/// order taking the assumed time: `period = rules · duration / (robots · utilization)`.
+#[test]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "periods of minutes and fleets of a few hundred robots"
+)]
+fn a_models_rules_keep_its_share_of_robots_busy() {
+    let (spec, site, _) = battery_50();
+    let found = orders("battery", &spec, &site).unwrap();
+    assert_eq!(found.loads.len(), site.models.len(), "every model has work");
+    let mut rules = 0;
+    for load in &found.loads {
+        let expected = load.rules as f64 * 300.0 / (load.robots as f64 * 0.7);
+        assert!(
+            (load.period_secs as f64 - expected).abs() <= 0.5,
+            "{}: {} s against {expected:.1} s",
+            load.robot,
+            load.period_secs
+        );
+        rules += load.rules;
+    }
+    assert_eq!(rules, found.rules.len());
+}
+
+/// The rules serialise with the fields the order simulator's schedule file
+/// reads, and nothing it would refuse.
+#[test]
+fn the_orders_read_as_the_order_simulators_schedule() {
+    let (spec, site, _) = battery_50();
+    let found = orders("battery", &spec, &site).unwrap();
+    let file = serde_json::to_value(ScheduleFile {
+        orders: found.rules,
+    })
+    .unwrap();
+    for rule in file["orders"].as_array().unwrap() {
+        let keys: BTreeSet<&str> = rule
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            BTreeSet::from([
+                "name",
+                "origin",
+                "destination",
+                "payload_type",
+                "period_secs",
+                "jitter_secs"
+            ])
+        );
+    }
+}
+
+/// A flow step names equipment placed on the site and a payload of the spec.
+#[test]
+fn a_flow_names_placed_equipment_and_a_spec_payload() {
+    let pack = pack();
+    let text = std::fs::read_to_string(
+        repository().join("data/reference_seeds/secondary_battery_050.toml"),
+    )
+    .unwrap();
+    let issues = |from: &str, to: &str| -> Vec<String> {
+        assert!(text.contains(from), "the spec has no `{from}`");
+        SiteSpec::parse(&text.replacen(from, to, 1), &pack)
+            .unwrap_err()
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    let unplaced = issues("to = \"roll_stocker\"", "to = \"floor_storage_block\"");
+    assert!(
+        unplaced
+            .iter()
+            .any(|i| i.contains("`floor_storage_block` is not placed on this site")),
+        "{unplaced:?}"
+    );
+    let unknown = issues("payload = \"kit_cart\"\nbasis", "payload = \"drum\"\nbasis");
+    assert!(
+        unknown
+            .iter()
+            .any(|i| i.contains("payload `drum` is not in the spec")),
+        "{unknown:?}"
+    );
 }

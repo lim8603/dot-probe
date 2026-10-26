@@ -3,8 +3,8 @@
 //! Reads the spec against the site knowledge pack, lays the site out, draws
 //! its background, judges the layout with the editor's save and the
 //! promotion gate's layout checks in this process, and writes what goes into
-//! Solution beside a report and three drawings. The same spec writes the same
-//! bytes. Putting the seed in is `deploy/seed_reference.py`; the server's own
+//! Solution beside the order simulator's schedule file (`orders.json`), a
+//! report and three drawings. The same spec writes the same bytes. Putting the seed in is `deploy/seed_reference.py`; the server's own
 //! promotion is the verdict, this process's checks the quick one. See ADR-100.
 //!
 //! ```text
@@ -20,6 +20,7 @@ use probe_solution_server::seed::background::draw;
 use probe_solution_server::seed::bundle::{bundle, report};
 use probe_solution_server::seed::knowledge::{KnowledgePack, PackIssue};
 use probe_solution_server::seed::layout::{Params, lay_out};
+use probe_solution_server::seed::orders::{ScheduleFile, orders};
 use probe_solution_server::seed::overlay::{judge, overlay};
 use probe_solution_server::seed::render::{Sheet, sheet_svg};
 use probe_solution_server::seed::spec::{BasisClass, SiteSpec};
@@ -93,6 +94,7 @@ fn main() -> anyhow::Result<()> {
     );
     let seed = bundle(&name, &spec, &pack, &site, (OVERLAY, BACKGROUND))
         .map_err(|i| issues("the bundle", &i))?;
+    let orders = orders(&name, &spec, &site).map_err(|i| issues("the orders", &i))?;
 
     let mut by_basis = String::new();
     for (class, n) in &spec_report.by_basis {
@@ -151,6 +153,14 @@ fn main() -> anyhow::Result<()> {
         serde_json::to_string_pretty(&doc)?.as_bytes(),
     )?;
     write(&out, BACKGROUND, &background.dxf)?;
+    let schedule = ScheduleFile {
+        orders: orders.rules.clone(),
+    };
+    write(
+        &out,
+        "orders.json",
+        serde_json::to_string_pretty(&schedule)?.as_bytes(),
+    )?;
     for (file, sheet) in [
         ("background.svg", Sheet::Background),
         ("layout.svg", Sheet::Layout),
@@ -165,7 +175,7 @@ fn main() -> anyhow::Result<()> {
     write(
         &out,
         "report.md",
-        report(&name, &by_basis, &site, &background, &checks).as_bytes(),
+        report(&name, &by_basis, &site, &background, &checks, &orders).as_bytes(),
     )?;
 
     let defects = verdict.defects();
