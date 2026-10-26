@@ -8,7 +8,10 @@ equipment types and units with each port's standard protocol, then a solution on
 that background with the overlay (each placement's stand-in id swapped for its
 unit's) and the robots assigned. Every row is found by its name before it is
 made, so running again changes nothing; a unit is found by its tag and its type,
-whose name carries the seed's.
+whose name carries the seed's. A seed drawn again after it went live publishes its
+changed drawing as the background's newest version, and when the live solution
+differs from the bundle it is copied into a fresh draft pinned to that version,
+which `--promote` puts live in its place.
 
 The seed's solution names a fleet install of its own on this host, recorded under
 a package named for the seed: a live fleet belongs to its background, so another
@@ -16,8 +19,7 @@ background's live solution never lends the seed its install. See ADR-082.
 
 `--promote` promotes the seed and prints the gate's checks: the server's
 promotion is the verdict on the seed, the generator's own checks the quick one.
-A live seed is not drawn again; promote it under a fresh draft by deleting the
-draft first. `--start` starts the live seed, first stopping whatever solution runs
+`--start` starts the live seed, first stopping whatever solution runs
 on the same fleet address: the installs differ, the fleet process is one.
 
 Needs the stack up and built (the release is signed with the stack's OTA key):
@@ -54,7 +56,9 @@ class Api:
             "access_token"]
 
     def call(self, method: str, path: str, body=None, raw: bytes | None = None,
-             content_type: str = "application/json"):
+             content_type: str = "application/json", allow: tuple = ()):
+        """The answer's JSON; `None` for a status in `allow`, an exit for any other
+        failure."""
         data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
         request = urllib.request.Request(self.base + path, data=data, method=method)
         request.add_header("content-type", content_type)
@@ -64,6 +68,8 @@ class Api:
             with urllib.request.urlopen(request, timeout=60) as response:
                 return json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as error:
+            if error.code in allow:
+                return None
             detail = error.read().decode(errors="replace")
             sys.exit(f"{method} {path} failed: {error.code} {detail}")
 
@@ -95,21 +101,26 @@ def multipart(field: str, filename: str, payload: bytes,
 
 
 def background(api: Api, seed: dict, folder: Path) -> dict:
-    """The seed's map, its drawing published once."""
+    """The seed's map, its drawing published as a new version when it changed.
+
+    The server refuses a drawing this map already holds (409), so the same drawing
+    publishes once; a seed drawn again on the same map is published once more and
+    becomes its newest version. The newest version is the one the seed's solution
+    pins."""
     map_row = api.ensure("/maps", "name", seed["map"], {"name": seed["map"]})
-    if api.call("GET", f"/maps/{map_row['id']}/versions?page=0&page_size=1").get("items"):
-        return map_row
     drawing = seed["background"]
     body, content_type = multipart("file", drawing["file"], (folder / drawing["file"]).read_bytes())
     staged = api.call("POST", "/map-imports", raw=body, content_type=content_type)
-    print(f"  publishing the background ({len(staged['layers'])} layers)")
     job = api.call("POST", f"/maps/{map_row['id']}/versions", {
         "import_id": staged["import_id"],
         "source_filename": drawing["file"],
         "layer_mapping": [{"layer": k, "semantic": v} for k, v in drawing["layers"].items()],
         "crs": {"unit_scale": drawing["unit_scale"], "origin_x": 0.0, "origin_y": 0.0,
                 "y_axis_down": False, "rotation_deg": 0.0},
-    })
+    }, allow=(409,))
+    if job is None:
+        return map_row
+    print(f"  publishing the background ({len(staged['layers'])} layers)")
     for _ in range(240):
         state = api.call("GET", f"/maps/{map_row['id']}/version-jobs/{job['id']}")
         if state["status"] == "completed":
@@ -250,14 +261,23 @@ def upload_release(api: Api, package: dict) -> dict:
 
 def solution(api: Api, seed: dict, map_row: dict, overlay: dict, assignments: list,
              install: dict, declared: list) -> dict:
-    """The seed's solution: a draft made or found, given the overlay, the robots and
-    the payloads it declares; a live one is left as it is."""
+    """The seed's solution: a draft made or found, pinned to the newest background and
+    given the overlay, the robots and the payloads it declares. A live one that holds
+    all of these is left as it is; one that differs is copied into a fresh draft of
+    the same name, which takes over when promoted."""
     named = [s for s in api.items("/solutions", name=seed["solution"])
              if s["name"] == seed["solution"] and s["lifecycle"] != "retired"]
     draft = next((s for s in named if s["lifecycle"] == "draft"), None)
+    newest = newest_version(api, map_row)
     if not draft and named:
-        print(f"  {seed['solution']} is already {named[0]['lifecycle']}; left as it is")
-        return named[0]
+        held = named[0]
+        if holds(api, held, newest, overlay, assignments, declared):
+            print(f"  {seed['solution']} is already {held['lifecycle']} as the bundle has it;"
+                  " left as it is")
+            return held
+        print(f"  {seed['solution']} is {held['lifecycle']} and the bundle differs:"
+              " drawing a fresh draft from it")
+        draft = api.call("POST", f"/solutions/{held['id']}/clone", {"name": seed["solution"]})
     # A draft never names a live fleet: under an earlier live seed it names none and
     # takes that one's install over when promoted.
     owner = live_owner(api, install, None)
@@ -272,18 +292,56 @@ def solution(api: Api, seed: dict, map_row: dict, overlay: dict, assignments: li
         api.call("PUT", f"/solutions/{draft['id']}/fleet", {
             "fleet_sw_instance_id": install["id"],
             "fleet_backup_sw_instance_id": draft.get("fleet_backup_sw_instance_id")})
-    if sorted(draft.get("payload_ids") or []) != sorted(declared):
+    stale_pin = draft.get("map_version_id") != newest
+    if sorted(draft.get("payload_ids") or []) != sorted(declared) or stale_pin:
         # The update replaces the definition, so the rest goes back as it was.
-        print(f"  declaring {len(declared)} payloads on {seed['solution']}")
+        print(f"  declaring {len(declared)} payloads on {seed['solution']}"
+              + (" and pinning the newest background" if stale_pin else ""))
         keep = ("name", "robot_assignments", "policy_json", "sw_package_ids",
                 "work_instruction_ids", "job_template_ids", "organization_id",
                 "sim_order_sw_instance_id", "sim_robot_sw_instance_id")
         api.call("PUT", f"/solutions/{draft['id']}",
-                 {**{k: draft.get(k) for k in keep}, "payload_ids": declared})
+                 {**{k: draft.get(k) for k in keep}, "payload_ids": declared,
+                  "map_version_id": newest})
     api.call("PUT", f"/solutions/{draft['id']}/overlay", {"data": overlay})
     api.call("PUT", f"/solutions/{draft['id']}/robot-assignments",
              {"robot_assignments": assignments})
     return api.call("GET", f"/solutions/{draft['id']}")
+
+
+def newest_version(api: Api, map_row: dict):
+    """The id of the map's newest background version."""
+    items = api.call("GET", f"/maps/{map_row['id']}/versions?page=0&page_size=1"
+                            "&sort=version_no:desc").get("items", [])
+    return items[0]["id"] if items else None
+
+
+def holds(api: Api, sol: dict, newest, overlay: dict, assignments: list,
+          declared: list) -> bool:
+    """Whether `sol` already pins the newest background and holds the bundle's
+    overlay, robots and payloads."""
+    if sol.get("map_version_id") != newest:
+        return False
+    if sorted(sol.get("payload_ids") or []) != sorted(declared):
+        return False
+    if not within(assignments, sol.get("robot_assignments")):
+        return False
+    return within(overlay, api.call("GET", f"/solutions/{sol['id']}/overlay").get("data"))
+
+
+def within(ours, theirs) -> bool:
+    """Whether every value `ours` holds is in `theirs`: the server dresses what it reads
+    back (a placement carries its unit's and type's facts), so keys it adds are not a
+    difference."""
+    if isinstance(ours, dict):
+        return isinstance(theirs, dict) and all(
+            k in theirs and within(v, theirs[k]) for k, v in ours.items())
+    if isinstance(ours, list):
+        return isinstance(theirs, list) and len(ours) == len(theirs) and all(
+            within(a, b) for a, b in zip(ours, theirs))
+    if isinstance(ours, float) or isinstance(theirs, float):
+        return isinstance(theirs, (int, float)) and abs(ours - theirs) < 1e-9
+    return ours == theirs
 
 
 def live_owner(api: Api, install: dict, except_id):
