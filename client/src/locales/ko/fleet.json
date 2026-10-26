@@ -419,7 +419,8 @@
       "available": "가용",
       "reserved": "예약",
       "fault": "고장",
-      "offline": "오프라인"
+      "offline": "오프라인",
+      "leftOpen": "열린 채"
     },
     "layer": {
       "zones": "영역",
@@ -500,6 +501,24 @@
   "zoneState": {
     "occupied": "재실 {{names}}",
     "reserved": "예약 {{names}}"
+  },
+  "door": {
+    "zone": "문 구역",
+    "free": "비어 있음",
+    "leftOpen": "열린 채 남음",
+    "leftOpenTag": "열린 채",
+    "warning": "경고",
+    "robot": "로봇",
+    "task": "작업",
+    "stage": "단계",
+    "raised": "경과",
+    "confirm": "닫힘 확인",
+    "confirmTitle": "문 닫힘 확인",
+    "check": "현장에서 문이 닫힌 것을 확인했다",
+    "checkFirst": "현장 확인 칸을 먼저 체크하십시오",
+    "confirmed": "닫힘 확인 · {{by}} · {{at}}",
+    "blocked": "되감기 중이거나 관제에 연결되지 않아 지금은 확인할 수 없습니다",
+    "failed": "닫힘을 확인하지 못했습니다: {{reason}}"
   },
   "rewind": {
     "windowStart": "{{time}} 부터",

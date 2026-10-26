@@ -154,9 +154,23 @@ export interface ZoneOccupancy {
 
 /**
  * Live equipment state: filled (in use), outlined (available), dashed (reserved), plus fault and
- * offline.
+ * offline. `leftOpen` = a door a robot left open: warning outline, a corner badge and a label word.
  */
-export type EquipmentLiveState = 'inUse' | 'available' | 'reserved' | 'fault' | 'offline';
+export type EquipmentLiveState = 'inUse' | 'available' | 'reserved' | 'fault' | 'offline' | 'leftOpen';
+
+/**
+ * A zone the fleet draws itself rather than the overlay, such as a door's traffic zone (fleet view
+ * only): its outline and who holds it, in the same words as an overlay zone's occupancy (hatched and
+ * solid while a robot is in it, dashed while only reserved, a chip per robot). Never selectable: it
+ * belongs to no overlay object.
+ */
+export interface LiveZoneShape {
+  id: string;
+  polygon: Array<[number, number]>;
+  occupied: boolean;
+  /** One chip per robot, the occupant first; drawn below the outline so the symbol stays clear. */
+  chips: Array<{ kind: 'occupied' | 'reserved'; label: string }>;
+}
 
 /**
  * Live robot marker (fleet view).
@@ -273,6 +287,10 @@ export interface LayoutCanvasProps {
   zoneStates?: Record<string, ZoneOccupancy>;
   /** Equipment id → live state (fleet view only). Equipment without an entry keeps the default look. */
   equipmentStates?: Record<string, EquipmentLiveState>;
+  /** Word appended to a door left open's label, translated by the caller like `offLabel`. */
+  leftOpenLabel?: string;
+  /** Zones the fleet draws itself, such as doors' (fleet view only); see {@link LiveZoneShape}. */
+  liveZones?: LiveZoneShape[];
   /**
    * Planned route polyline of the selected robot (site metres), drawn as a dashed line with
    * direction marks and a destination ring. `null` or empty = hidden (nothing selected, or toggled
@@ -563,6 +581,8 @@ export default function LayoutCanvas({
   offLabel,
   zoneStates,
   equipmentStates,
+  leftOpenLabel,
+  liveZones,
   routeLine = null,
   routeDestLabel = null,
   trailLine = null,
@@ -599,6 +619,8 @@ export default function LayoutCanvas({
     equipments: VectorSource;
     robots: VectorSource;
     route: VectorSource;
+    /** Zones the fleet draws itself (doors'); over the overlay zones, under links and equipment. */
+    liveZones: VectorSource;
     handles: VectorSource;
     /** The selected curved link's control polygon; apart from the handles so `Modify` drags only points. */
     curvePolygon: VectorSource;
@@ -630,6 +652,7 @@ export default function LayoutCanvas({
   const equipmentStatesRef = useRef<Record<string, EquipmentLiveState> | undefined>(
     equipmentStates,
   );
+  const leftOpenLabelRef = useRef(leftOpenLabel);
 
   // Link tool progress (start node). A ref, not React state: only node styles depend on it, so a
   // change repaints just the node layer.
@@ -710,6 +733,7 @@ export default function LayoutCanvas({
       equipments: new VectorSource(),
       robots: new VectorSource(),
       route: new VectorSource(),
+      liveZones: new VectorSource(),
       handles: new VectorSource(),
       curvePolygon: new VectorSource(),
       curveHandles: new VectorSource(),
@@ -792,6 +816,7 @@ export default function LayoutCanvas({
         tileLayer,
         placeholderLayer,
         overlayLayers.zones,
+        new VectorLayer({ source: sources.liveZones }),
         overlayLayers.links,
         overlayLayers.nodes,
         overlayLayers.ports,
@@ -1435,9 +1460,65 @@ export default function LayoutCanvas({
   useEffect(() => {
     zoneStatesRef.current = zoneStates;
     equipmentStatesRef.current = equipmentStates;
+    leftOpenLabelRef.current = leftOpenLabel;
     layersRef.current?.zones.changed();
     layersRef.current?.equipments.changed();
-  }, [zoneStates, equipmentStates, extent]);
+  }, [zoneStates, equipmentStates, leftOpenLabel, extent]);
+
+  // Zones the fleet draws itself (doors'): rebuilt when they change, which the caller keeps rare by
+  // holding the list's identity while its content is the same.
+  useEffect(() => {
+    const source = sourcesRef.current?.liveZones;
+    if (!source) return;
+    source.clear();
+    const paper = theme.palette.background.paper;
+    for (const zone of liveZones ?? []) {
+      if (zone.polygon.length < 3) continue;
+      const color = zone.occupied ? theme.palette.primary.main : ZONE_RESERVED_COLOR;
+      const feature = new Feature(new Polygon([[...zone.polygon, zone.polygon[0]]]));
+      // Chips stand below the outline, one under the other, clear of the door symbol inside it.
+      const lowest = zone.polygon.reduce((low, p) => (p[1] < low[1] ? p : low), zone.polygon[0]);
+      const centreX = zone.polygon.reduce((sum, p) => sum + p[0], 0) / zone.polygon.length;
+      const anchor = new Point([centreX, lowest[1]]);
+      feature.setStyle([
+        new Style({
+          fill: new Fill({
+            color: zone.occupied
+              ? hatchFill(alpha(color, theme.palette.mode === 'dark' ? 0.26 : 0.16))
+              : alpha(color, 0.07),
+          }),
+          stroke: new Stroke({ color, width: 2, ...(zone.occupied ? {} : { lineDash: [6, 4] }) }),
+        }),
+        ...zone.chips.map(
+          (chip, i) =>
+            new Style({
+              geometry: anchor,
+              text: new Text({
+                text: chip.label,
+                font: SMALL_LABEL_FONT,
+                offsetY: 14 + i * 19,
+                ...(chip.kind === 'occupied'
+                  ? {
+                      fill: new Fill({ color: theme.palette.common.white }),
+                      backgroundFill: new Fill({ color: theme.palette.primary.main }),
+                    }
+                  : {
+                      fill: new Fill({ color: ZONE_RESERVED_COLOR }),
+                      backgroundFill: new Fill({ color: paper }),
+                      backgroundStroke: new Stroke({
+                        color: ZONE_RESERVED_COLOR,
+                        width: 1.5,
+                        lineDash: [3, 2],
+                      }),
+                    }),
+                padding: [2, 5, 1, 5],
+              }),
+            }),
+        ),
+      ]);
+      source.addFeature(feature);
+    }
+  }, [liveZones, theme, extent]);
 
   // The effective enabled verdict is held in a ref too (ADR-068), so style functions read the latest
   // one, and a repaint is requested only when the verdict function changes. Callers memoize it: a
@@ -1787,7 +1868,39 @@ export default function LayoutCanvas({
 
       // Live equipment state (fleet view): filled (in use), outlined (available), dashed (reserved).
       const live = equipmentStatesRef.current?.[equipment.id];
-      if (live && !selected) {
+      // A door left open: warning outline, a corner badge like a robot's payload mismatch, and the
+      // word under the symbol, so colour is never the only cue.
+      if (live === 'leftOpen' && !selected) {
+        const warn = theme.palette.warning.main;
+        return [
+          new Style({
+            image: new RegularShape({
+              declutterMode: 'none',
+              points: 4,
+              radius: 9,
+              angle: Math.PI / 4,
+              rotation: -equipment.pose.theta,
+              fill: new Fill({ color: alpha(theme.palette.background.paper, 0.94) }),
+              stroke: new Stroke({ color: warn, width: 2.5 }),
+            }),
+            text: pointLabel(
+              offText(equipment.label ?? equipment.equipment_type, leftOpenLabelRef.current),
+              warn,
+            ),
+          }),
+          new Style({
+            image: new RegularShape({
+              declutterMode: 'none',
+              points: 3,
+              radius: 5,
+              displacement: [9, 9],
+              fill: new Fill({ color: warn }),
+              stroke: new Stroke({ color: theme.palette.background.paper, width: 1 }),
+            }),
+          }),
+        ];
+      }
+      if (live && live !== 'leftOpen' && !selected) {
         const liveColor = {
           inUse: theme.palette.secondary.main,
           available: theme.palette.success.main,

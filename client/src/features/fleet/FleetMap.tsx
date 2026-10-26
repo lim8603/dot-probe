@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Box,
   Button,
@@ -34,6 +34,7 @@ import { equipmentTypeName } from '../../lib/systemNames';
 import EmptyState from '../../components/EmptyState';
 import LayoutCanvas, {
   type EquipmentLiveState,
+  type LiveZoneShape,
   type MapViewApi,
   type RobotMarker,
   type ZoneOccupancy,
@@ -47,7 +48,7 @@ import {
   overrideOf,
   useSolutionOverrides,
 } from './useSolutionOverrides';
-import MapObjectPopup, { type MapObjectKind } from './MapObjectPopup';
+import MapObjectPopup, { type DoorCard, type MapObjectKind } from './MapObjectPopup';
 import OffObjectsBadge from './OffObjectsBadge';
 import { usePermission } from '../auth/usePermission';
 import { portEnabled } from '../layout/overlayTypes';
@@ -60,7 +61,10 @@ import RobotPopup from './RobotPopup';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import type { HeldMission } from './heldApi';
-import type { AlarmLive, Robot } from './fleetTypes';
+import type { AlarmLive, Robot, ZoneLive } from './fleetTypes';
+import { doorHolders, doorLeftOpen, isDoor } from './doors';
+import { formatElapsed } from './alarmText';
+import { useAppSelector } from '../../app/hooks';
 
 export interface FleetMapProps {
   /** Live solution being monitored; null shows the empty state. */
@@ -95,6 +99,16 @@ export interface FleetMapProps {
   zoneStates?: Record<string, ZoneOccupancy>;
   /** Equipment id to live state (chargers, mainly). */
   equipmentStates?: Record<string, EquipmentLiveState>;
+  /** Zones the fleet draws itself (doors'); see `LiveZoneShape`. */
+  liveZones?: LiveZoneShape[];
+  /** The frame's zones, where a door's popup reads who holds the door. */
+  zones?: readonly ZoneLive[];
+  /** A person saw a door closed on site; absent while that cannot be said (rewind, no live fleet). */
+  onConfirmDoorClosed?: (doorId: string) => Promise<'confirmed' | 'notOpen'>;
+  /** Picks a door on the map and moves the view to it, as an alarm row about it asks. */
+  doorRequest?: { doorId: string; at: number } | null;
+  /** Display time in sim ms (live = latest frame, rewind = playhead), for how long an alarm stood. */
+  nowMs?: number | null;
   onSelectRobot: (robotId: string | null) => void;
   /**
    * Initial pose placement in progress: clicks place coordinates instead of selecting, and the
@@ -147,6 +161,7 @@ const SEARCH_WIDTH = 238;
 
 /** One empty list for an absent prop, so the popup's props keep their identity between renders. */
 const NO_ALARMS: readonly AlarmLive[] = [];
+const NO_ZONES: readonly ZoneLive[] = [];
 
 // Port count badges hide robot labels in monitoring, so they start off and are enabled in display options.
 const DEFAULT_VISIBLE: Record<FleetLayerKey, boolean> = {
@@ -240,6 +255,11 @@ export default function FleetMap({
   onOpenOrders,
   zoneStates,
   equipmentStates,
+  liveZones,
+  zones = NO_ZONES,
+  onConfirmDoorClosed,
+  doorRequest = null,
+  nowMs = null,
   onSelectRobot,
   seeding = null,
   onSeedPoint,
@@ -277,9 +297,23 @@ export default function FleetMap({
    */
   const [objectPick, setObjectPick] = useState<{
     solution: string | null;
-    sel: EditorSelection;
+    sel: EditorSelection | null;
+    /** When it was picked (`performance.now()`), against a door the alarm lane asks for. */
+    at: number;
   } | null>(null);
-  const picked = objectPick && objectPick.solution === solutionId ? objectPick.sel : null;
+  const pickObject = useCallback(
+    (sel: EditorSelection | null) => setObjectPick({ solution: solutionId, sel, at: performance.now() }),
+    [solutionId],
+  );
+  // A door the alarm lane asked for and a pick on the map compete like any two picks: the later
+  // one wins, decided here rather than reset in an effect.
+  const picked = useMemo<EditorSelection | null>(() => {
+    const mapPick = objectPick && objectPick.solution === solutionId ? objectPick : null;
+    if (doorRequest !== null && (mapPick === null || doorRequest.at > mapPick.at)) {
+      return { kind: 'equipment', id: doorRequest.doorId };
+    }
+    return mapPick?.sel ?? null;
+  }, [objectPick, solutionId, doorRequest]);
   const canOverride = usePermission('fleet:override');
   // Permission first, then Fleet having taken the start (ADR-084): a state, so the switch stays
   // visible and says why it is disabled.
@@ -406,6 +440,63 @@ export default function FleetMap({
         return null;
     }
   }, [picked, doc, t, ts]);
+
+  // A door the alarm lane asked for comes into view; moving the view is the only thing done here.
+  const requestedDoor = doorRequest?.doorId ?? null;
+  const requestedAt = doorRequest?.at ?? null;
+  useEffect(() => {
+    if (requestedDoor === null || requestedAt === null) return;
+    const eq = doc?.equipments.find((e) => e.id === requestedDoor);
+    if (eq) view?.centerOn(eq.pose.x, eq.pose.y);
+  }, [requestedDoor, requestedAt, doc, view]);
+
+  // Doors this console confirmed closed, with who and when: the popup's line once the alarm is gone.
+  const userName = useAppSelector((s) => s.auth.user?.name ?? null);
+  const [doorConfirmed, setDoorConfirmed] = useState<Record<string, { by: string; at: string }>>({});
+  const robotNames = useMemo(() => new Map(robots.map((r) => [r.robotId, r.label])), [robots]);
+
+  /** A picked door's live facts: who holds its zone, a left-open alarm, and the confirmation. */
+  const doorCard = useMemo<DoorCard | null>(() => {
+    if (!objectCard || objectCard.kind !== 'equipment' || !doc) return null;
+    const eq = doc.equipments.find((e) => e.id === objectCard.id);
+    if (!eq || !isDoor(eq)) return null;
+    const nameOf = (id: string) => robotNames.get(id) ?? id.slice(0, 8);
+    const holders = doorHolders(zones, eq.id);
+    const alarm = doorLeftOpen(alarms, eq.id);
+    const params = alarm?.params ?? {};
+    return {
+      name: objectCard.name ?? eq.id,
+      holders: [
+        ...holders.occupants.map((id) => ({ kind: 'occupied' as const, name: nameOf(id) })),
+        ...holders.reserved.map((id) => ({ kind: 'reserved' as const, name: nameOf(id) })),
+      ],
+      leftOpen: alarm
+        ? {
+            robot: params.robot ? nameOf(params.robot) : '—',
+            task: params.task ? params.task.slice(0, 8) : '—',
+            stage: params.stage ?? '—',
+            elapsed: formatElapsed(nowMs, alarm.raised_at_ms),
+          }
+        : null,
+      confirmed: doorConfirmed[eq.id] ?? null,
+      onConfirm: onConfirmDoorClosed
+        ? async () => {
+            const result = await onConfirmDoorClosed(eq.id);
+            if (result === 'confirmed') {
+              setDoorConfirmed((prev) => ({
+                ...prev,
+                [eq.id]: {
+                  by: userName ?? '—',
+                  at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                },
+              }));
+            }
+            return result;
+          }
+        : undefined,
+      confirmBlocked: onConfirmDoorClosed ? undefined : t('door.blocked'),
+    };
+  }, [objectCard, doc, robotNames, zones, alarms, nowMs, doorConfirmed, onConfirmDoorClosed, userName, t]);
 
   /**
    * Popup anchor for a robot whose position is unknown.
@@ -557,14 +648,14 @@ export default function FleetMap({
       setQuery('');
       if (hit.at) view?.centerOn(hit.at[0], hit.at[1]);
       if (hit.kind === 'robot') {
-        setObjectPick(null);
+        pickObject(null);
         onSelectRobot(hit.id);
         return;
       }
       onSelectRobot(null);
-      setObjectPick({ solution: solutionId, sel: { kind: hit.kind, id: hit.id } });
+      pickObject({ kind: hit.kind, id: hit.id });
     },
-    [view, solutionId, onSelectRobot],
+    [view, pickObject, onSelectRobot],
   );
 
   // Legend glyphs. They use theme colors to match what the canvas actually draws; static constants
@@ -705,16 +796,18 @@ export default function FleetMap({
         }}
         zoneStates={zoneStates}
         equipmentStates={equipmentStates}
+        leftOpenLabel={t('door.leftOpenTag')}
+        liveZones={liveZones}
         routeLine={routeLine}
         routeDestLabel={routeDestLabel}
         trailLine={trailLine}
         onSelect={(sel) => {
           // Competes with the robot: picking an object drops the robot selection.
-          setObjectPick(sel ? { solution: solutionId, sel } : null);
+          pickObject(sel);
           if (sel) onSelectRobot(null);
         }}
         onSelectRobot={(robotId) => {
-          if (robotId) setObjectPick(null);
+          if (robotId) pickObject(null);
           onSelectRobot(robotId);
         }}
         pickPoint={Boolean(seeding)}
@@ -740,7 +833,8 @@ export default function FleetMap({
               canWrite={overrideBlock === null}
               blockedReason={overrideBlock ? t(overrideBlock) : undefined}
               busy={isOverridePending(overrides.pending, objectCard.kind, objectCard.id)}
-              onClose={() => setObjectPick(null)}
+              door={doorCard}
+              onClose={() => pickObject(null)}
               onToggle={(next) => void overrides.set(objectCard.kind, objectCard.id, next)}
               onSetReason={(reason) =>
                 void overrides.set(
@@ -834,12 +928,12 @@ export default function FleetMap({
           // the "read paired" rule.
           if (kind === 'robot') {
             const match = robots.find((r) => r.label === objectId);
-            setObjectPick(null);
+            pickObject(null);
             onSelectRobot(match ? match.robotId : null);
             return;
           }
           onSelectRobot(null);
-          setObjectPick({ solution: solutionId, sel: { kind, id: objectId } });
+          pickObject({ kind, id: objectId });
         }}
       />
       {/*

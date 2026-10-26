@@ -17,7 +17,8 @@ import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { currentFleetToken } from '../../api/client';
 import { WarningAmber as WarningAmberIcon } from '../../components/icons';
 import { sameRecord, useStableValue } from '../../hooks/useStableValue';
-import type { EquipmentLiveState, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
+import type { EquipmentLiveState, LiveZoneShape, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
+import { DOOR_LEFT_OPEN_CODE, confirmDoorClosed } from './doors';
 import FleetMap from './FleetMap';
 import OperationsPanel from './OperationsPanel';
 import OrderDialog from './OrderDialog';
@@ -121,6 +122,17 @@ const sameZoneStates = (a: Record<string, ZoneOccupancy>, b: Record<string, Zone
   sameRecord(a, b, (p, q) => p.kind === q.kind && p.label === q.label);
 const sameEquipmentStates = (a: Record<string, EquipmentLiveState>, b: Record<string, EquipmentLiveState>) =>
   sameRecord(a, b);
+/** Door zones as drawn: the same outline and chips need no rebuild. */
+const sameLiveZones = (a: LiveZoneShape[], b: LiveZoneShape[]) =>
+  a.length === b.length &&
+  a.every(
+    (z, i) =>
+      z.id === b[i].id &&
+      z.occupied === b[i].occupied &&
+      z.chips.map((c) => `${c.kind}:${c.label}`).join('|') ===
+        b[i].chips.map((c) => `${c.kind}:${c.label}`).join('|') &&
+      z.polygon.flat().join(',') === b[i].polygon.flat().join(','),
+  );
 
 const CONN_DOT: Record<ConnectionStatus, string> = {
   connected: 'success.main',
@@ -682,9 +694,47 @@ export default function FleetView() {
     for (const charger of displayChargers) {
       out[charger.charger_id] = kind[charger.status] ?? 'offline';
     }
+    // A door left open: its alarm stands against the door placement.
+    for (const alarm of displayAlarms) {
+      if (alarm.code === DOOR_LEFT_OPEN_CODE) out[alarm.source] = 'leftOpen';
+    }
     return out;
-  }, [displayChargers]);
+  }, [displayChargers, displayAlarms]);
   const equipmentStates = useStableValue(equipmentStatesNow, sameEquipmentStates);
+
+  // Door zones the fleet draws itself: the outline rides on the frame, and each robot holding the
+  // zone gets a chip, the one in it first. See ADR-102.
+  const doorZonesNow = useMemo<LiveZoneShape[]>(() => {
+    const nameOf = (id: string) => robotSerialById.get(id) ?? id.slice(0, 8);
+    return displayZones.flatMap((zone) => {
+      if (!zone.polygon || zone.polygon.length < 3) return [];
+      return [
+        {
+          id: zone.zone_id,
+          polygon: zone.polygon.map(([x, y]) => [x, y] as [number, number]),
+          occupied: zone.occupants.length > 0,
+          chips: [
+            ...zone.occupants.map((id) => ({
+              kind: 'occupied' as const,
+              label: t('zoneState.occupied', { names: nameOf(id) }),
+            })),
+            ...zone.reserved.map((id) => ({
+              kind: 'reserved' as const,
+              label: t('zoneState.reserved', { names: nameOf(id) }),
+            })),
+          ],
+        },
+      ];
+    });
+  }, [displayZones, robotSerialById, t]);
+  const doorZones = useStableValue(doorZonesNow, sameLiveZones);
+
+  // A person saw a door closed on site; the alarm going from the next frame says it took.
+  const confirmDoor = useCallback(async (doorId: string) => {
+    const token = currentFleetToken();
+    if (!token) throw new Error('no session');
+    return confirmDoorClosed(doorId, token);
+  }, []);
 
   const visibleEvents = useMemo(
     () => filterTimeline(displayTimeline, feedFilter, statusFilter),
@@ -796,6 +846,15 @@ export default function FleetView() {
 
   const handleSelectRobot = useCallback(
     (robotId: string | null) => dispatch(robotSelected(robotId)),
+    [dispatch],
+  );
+  // A door an alarm row asks for: the map picks it, its popup taking the place of a robot's.
+  const [doorRequest, setDoorRequest] = useState<{ doorId: string; at: number } | null>(null);
+  const handleSelectDoor = useCallback(
+    (doorId: string) => {
+      dispatch(robotSelected(null));
+      setDoorRequest({ doorId, at: performance.now() });
+    },
     [dispatch],
   );
   const handleStatusFilter = useCallback(
@@ -1081,6 +1140,12 @@ export default function FleetView() {
             onOpenOrders={openOrders}
             zoneStates={zoneStates}
             equipmentStates={equipmentStates}
+            liveZones={doorZones}
+            zones={displayZones}
+            // A door is confirmed closed now, not at a moment of the past.
+            onConfirmDoorClosed={live && !frame ? confirmDoor : undefined}
+            doorRequest={doorRequest}
+            nowMs={stripNowMs}
             onSelectRobot={handleSelectRobot}
             seeding={
               seeding ? { label: seeding.label, stage: seeding.anchor ? 'heading' : 'position' } : null
@@ -1153,6 +1218,7 @@ export default function FleetView() {
             moreLoading={opsMore.loading}
             selectedRobotId={selectedRobotId}
             onSelectRobot={handleSelectRobot}
+            onSelectDoor={handleSelectDoor}
             onAcknowledge={() => dispatch(alarmsAcknowledged())}
             onClear={() => dispatch(timelineCleared())}
             onAddOrder={() => setOrderOpen(true)}

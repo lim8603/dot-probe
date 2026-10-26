@@ -48,13 +48,14 @@ import {
 import type { OpsSeverityCounts } from './fleetOpsHistory';
 import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
-import { alarmSentence, alarmSubject, eventDetail, eventHeadline } from './alarmText';
+import { alarmSentence, alarmSubject, eventDetail, eventHeadline, formatElapsed } from './alarmText';
 import { HeldList } from './HeldMissions';
 import type { HeldMission, SettleOutcome } from './heldApi';
 import PayloadChip from './PayloadChip';
 import { payloadMark, robotPayload } from './payloadMemory';
 import RosterChip from './RosterChip';
 import { isSelfChecking } from './selfCheck';
+import { DOOR_LEFT_OPEN_CODE } from './doors';
 
 /** Chip order: all, orders, missions, robots, alarms. */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
@@ -140,6 +141,8 @@ export interface OperationsPanelProps {
   unreadAlarms: number;
   selectedRobotId: string | null;
   onSelectRobot: (robotId: string | null) => void;
+  /** An alarm row about a door picks the door on the map, where its popup clears it (ADR-102). */
+  onSelectDoor?: (doorId: string) => void;
   onAcknowledge: () => void;
   onClear: () => void;
   /**
@@ -202,6 +205,7 @@ export default function OperationsPanel({
   unreadAlarms,
   selectedRobotId,
   onSelectRobot,
+  onSelectDoor,
   onAcknowledge,
   onClear,
   onAddOrder,
@@ -622,6 +626,7 @@ export default function OperationsPanel({
             robotName={robotName}
             selectedRobotId={selectedRobotId}
             onSelectRobot={onSelectRobot}
+            onSelectDoor={onSelectDoor}
           />
         ) : (
           <>
@@ -709,16 +714,6 @@ export default function OperationsPanel({
   );
 }
 
-/** Elapsed time as `m:ss`; `—` when nowMs or raised_at is missing or the difference is negative. */
-function formatElapsed(nowMs: number | null, raisedAtMs: number): string {
-  if (nowMs === null) return '—';
-  const secs = Math.floor((nowMs - raisedAtMs) / 1000);
-  if (secs < 0) return '—';
-  const m = Math.floor(secs / 60);
-  const s = secs % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
 /**
  * Standing active alarm list (ADR-054), drawn by the alarm tab's "active" filter.
  *
@@ -727,7 +722,8 @@ function formatElapsed(nowMs: number | null, raisedAtMs: number): string {
  * that stay until resolved: "what is on now").
  *
  * No acknowledgement: there is no confirm button and no X. An alarm leaves by itself in the next
- * frame once its condition clears. Clicking a row only selects that robot (map and roster follow).
+ * frame once its condition clears. Clicking a row selects that robot (map and roster follow), or,
+ * for a door, picks the door and opens its popup.
  */
 function ActiveAlarmList({
   alarms,
@@ -735,12 +731,14 @@ function ActiveAlarmList({
   robotName,
   selectedRobotId,
   onSelectRobot,
+  onSelectDoor,
 }: {
   alarms: AlarmLive[];
   nowMs: number | null;
   robotName: (robotId: string) => string | null;
   selectedRobotId: string | null;
   onSelectRobot: (robotId: string | null) => void;
+  onSelectDoor?: (doorId: string) => void;
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
@@ -779,7 +777,11 @@ function ActiveAlarmList({
             key={`${alarm.code}@${alarm.source}@${i}`}
             role="listitem"
             spacing={0.5}
-            onClick={() => onSelectRobot(selected ? null : alarm.source)}
+            onClick={() =>
+              alarm.code === DOOR_LEFT_OPEN_CODE && onSelectDoor
+                ? onSelectDoor(alarm.source)
+                : onSelectRobot(selected ? null : alarm.source)
+            }
             sx={{
               px: 1.25,
               py: 1,

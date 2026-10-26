@@ -77,3 +77,13 @@ export function alarmSubject(
   if (alarm.params?.order) return t('alarm.subject.order', { order: alarm.params.order });
   return alarm.source.slice(0, 8);
 }
+
+/** Elapsed time as `m:ss`; `—` when nowMs or raised_at is missing or the difference is negative. */
+export function formatElapsed(nowMs: number | null, raisedAtMs: number): string {
+  if (nowMs === null) return '—';
+  const secs = Math.floor((nowMs - raisedAtMs) / 1000);
+  if (secs < 0) return '—';
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}

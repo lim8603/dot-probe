@@ -4,19 +4,38 @@
  * It follows the robot popup so picking anything on the map follows one rule; a card per kind
  * would add a screen with every new kind. Only the kind and name in the header differ.
  *
- * The only control is the enabled switch. The live layout cannot be edited from monitoring
- * (ADR-020: live is immutable; to change it, copy and promote).
+ * The only control is the enabled switch, and on a door left open the person's confirmation that
+ * it is closed (ADR-102). The live layout cannot be edited from monitoring (ADR-020: live is
+ * immutable; to change it, copy and promote).
  */
-import { Box, IconButton, Paper, Stack, Typography } from '@mui/material';
+import { useState } from 'react';
+import { Box, Button, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
 import { useTranslation } from 'react-i18next';
 
-import { Close as CloseIcon } from '../../components/icons';
+import { Close as CloseIcon, WarningAmber as WarningIcon } from '../../components/icons';
+import DoorConfirmDialog, { type DoorLeftOpenFacts } from './DoorConfirmDialog';
 import OverrideSwitch from './OverrideSwitch';
 import type { OverrideKind, SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
 
 /** Kinds this popup handles; robots have their own popup. */
 export type MapObjectKind = Exclude<OverrideKind, 'robot'>;
+
+/** A door's live facts for its popup (ADR-102); absent for any other object. */
+export interface DoorCard {
+  /** Display name of the door. */
+  name: string;
+  /** Who holds the door's zone, the robot in it first; empty = free. */
+  holders: Array<{ kind: 'occupied' | 'reserved'; name: string }>;
+  /** The left-open alarm standing against it, or `null`. */
+  leftOpen: DoorLeftOpenFacts | null;
+  /** Once this console confirmed it closed: who and when. */
+  confirmed: { by: string; at: string } | null;
+  /** Absent while it cannot be confirmed now: the button stays visible and says why. */
+  onConfirm?: () => Promise<'confirmed' | 'notOpen'>;
+  confirmBlocked?: string;
+}
 
 export interface MapObjectPopupProps {
   kind: MapObjectKind;
@@ -32,6 +51,8 @@ export interface MapObjectPopupProps {
   /** Why the switch cannot be used, when `canWrite` is false; see `OverrideSwitch`. */
   blockedReason?: string;
   busy?: boolean;
+  /** A door's live facts; see {@link DoorCard}. */
+  door?: DoorCard | null;
   onClose: () => void;
   onToggle: (enabled: boolean) => void;
   onSetReason: (reason: string) => void;
@@ -49,6 +70,7 @@ export default function MapObjectPopup({
   canWrite,
   blockedReason,
   busy = false,
+  door = null,
   onClose,
   onToggle,
   onSetReason,
@@ -114,6 +136,7 @@ export default function MapObjectPopup({
         {detail && (
           <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>{detail}</Typography>
         )}
+        {door && <DoorSection door={door} />}
         <OverrideSwitch
           enabled={enabled}
           design={design}
@@ -127,5 +150,139 @@ export default function MapObjectPopup({
         />
       </Stack>
     </Paper>
+  );
+}
+
+/** Chip shape shared by the door's holders and its grade, as the map draws its zone chips. */
+const CHIP = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  height: 18,
+  px: 0.75,
+  borderRadius: 2,
+  fontSize: fs.badge,
+  fontWeight: 700,
+  whiteSpace: 'nowrap',
+} as const;
+
+/**
+ * A door's live section: who holds its zone, in the chips the map draws, and a door left open with
+ * what the alarm says and the one way to clear it by hand. The alarm row in the alarm lane brings
+ * the person here rather than carrying the control itself: one act, one place.
+ */
+function DoorSection({ door }: { door: DoorCard }) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+  const [confirming, setConfirming] = useState(false);
+  const facts = door.leftOpen
+    ? ([
+        [t('door.robot'), door.leftOpen.robot],
+        [t('door.task'), door.leftOpen.task],
+        [t('door.stage'), door.leftOpen.stage],
+        [t('door.raised'), door.leftOpen.elapsed],
+      ] as const)
+    : [];
+  return (
+    <Stack spacing={1} data-door-section>
+      <Stack direction="row" alignItems="center" spacing={1}>
+        <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', flex: 'none' }}>
+          {t('door.zone')}
+        </Typography>
+        <Stack
+          direction="row"
+          spacing={0.5}
+          useFlexGap
+          flexWrap="wrap"
+          justifyContent="flex-end"
+          sx={{ flex: 1, minWidth: 0 }}
+        >
+          {door.holders.length === 0 ? (
+            <Typography sx={{ fontSize: fs.caption, fontWeight: 600, color: 'text.secondary' }}>
+              {t('door.free')}
+            </Typography>
+          ) : (
+            door.holders.map((h) => (
+              <Box
+                key={`${h.kind}:${h.name}`}
+                component="span"
+                data-door-holder={h.kind}
+                sx={
+                  h.kind === 'occupied'
+                    ? { ...CHIP, color: 'primary.contrastText', bgcolor: 'primary.main' }
+                    : { ...CHIP, color: 'warning.dark', border: '1.5px dashed', borderColor: 'warning.main' }
+                }
+              >
+                {t(h.kind === 'occupied' ? 'zoneState.occupied' : 'zoneState.reserved', { names: h.name })}
+              </Box>
+            ))
+          )}
+        </Stack>
+      </Stack>
+      {door.leftOpen && (
+        <Stack
+          spacing={0.75}
+          data-door-left-open
+          sx={{
+            px: 1.1,
+            py: 1,
+            mx: -0.25,
+            borderRadius: 1.5,
+            border: 1,
+            borderColor: 'warning.dark',
+            bgcolor: alpha(theme.palette.warning.main, theme.palette.mode === 'dark' ? 0.12 : 0.07),
+          }}
+        >
+          <Stack direction="row" alignItems="center" spacing={0.75}>
+            <WarningIcon sx={{ fontSize: 15, color: 'warning.dark' }} />
+            <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'warning.dark', flex: 1 }}>
+              {t('door.leftOpen')}
+            </Typography>
+            <Box component="span" sx={{ ...CHIP, color: 'warning.contrastText', bgcolor: 'warning.main' }}>
+              {t('door.warning')}
+            </Box>
+          </Stack>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 1.25, rowGap: 0.375 }}>
+            {facts.map(([key, value]) => (
+              <Box key={key} sx={{ display: 'contents' }}>
+                <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{key}</Typography>
+                <Typography
+                  sx={{ fontSize: fs.caption, fontWeight: 600, textAlign: 'right', overflowWrap: 'anywhere' }}
+                >
+                  {value}
+                </Typography>
+              </Box>
+            ))}
+          </Box>
+          <Tooltip title={door.onConfirm ? '' : (door.confirmBlocked ?? '')}>
+            <span>
+              <Button
+                variant="outlined"
+                color="warning"
+                size="small"
+                disabled={!door.onConfirm}
+                onClick={() => setConfirming(true)}
+                data-door-confirm
+                sx={{ fontSize: fs.help, whiteSpace: 'nowrap' }}
+              >
+                {t('door.confirm')}
+              </Button>
+            </span>
+          </Tooltip>
+        </Stack>
+      )}
+      {!door.leftOpen && door.confirmed && (
+        <Typography data-door-confirmed sx={{ fontSize: fs.help, color: 'text.secondary' }}>
+          {t('door.confirmed', door.confirmed)}
+        </Typography>
+      )}
+      {confirming && door.leftOpen && door.onConfirm && (
+        <DoorConfirmDialog
+          door={door.name}
+          facts={door.leftOpen}
+          onConfirm={door.onConfirm}
+          onClose={() => setConfirming(false)}
+        />
+      )}
+    </Stack>
   );
 }

@@ -419,7 +419,8 @@
       "available": "Available",
       "reserved": "Reserved",
       "fault": "Fault",
-      "offline": "Offline"
+      "offline": "Offline",
+      "leftOpen": "Left open"
     },
     "layer": {
       "zones": "Zones",
@@ -500,6 +501,24 @@
   "zoneState": {
     "occupied": "Occupied {{names}}",
     "reserved": "Reserved {{names}}"
+  },
+  "door": {
+    "zone": "Door zone",
+    "free": "Free",
+    "leftOpen": "Left open",
+    "leftOpenTag": "left open",
+    "warning": "Warning",
+    "robot": "Robot",
+    "task": "Task",
+    "stage": "Stage",
+    "raised": "Elapsed",
+    "confirm": "Confirm closed",
+    "confirmTitle": "Confirm door closed",
+    "check": "I checked on site that the door is closed",
+    "checkFirst": "Tick the on-site check first",
+    "confirmed": "Confirmed closed · {{by}} · {{at}}",
+    "blocked": "Cannot be confirmed now: rewinding, or no live fleet connected",
+    "failed": "Could not confirm the door closed: {{reason}}"
   },
   "rewind": {
     "windowStart": "from {{time}}",

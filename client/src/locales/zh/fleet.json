@@ -419,7 +419,8 @@
       "available": "可用",
       "reserved": "已预约",
       "fault": "故障",
-      "offline": "离线"
+      "offline": "离线",
+      "leftOpen": "未关闭"
     },
     "layer": {
       "zones": "区域",
@@ -500,6 +501,24 @@
   "zoneState": {
     "occupied": "在场 {{names}}",
     "reserved": "预约 {{names}}"
+  },
+  "door": {
+    "zone": "门区域",
+    "free": "空闲",
+    "leftOpen": "门未关闭",
+    "leftOpenTag": "未关闭",
+    "warning": "警告",
+    "robot": "机器人",
+    "task": "任务",
+    "stage": "阶段",
+    "raised": "已持续",
+    "confirm": "确认已关闭",
+    "confirmTitle": "确认门已关闭",
+    "check": "已在现场确认门已关闭",
+    "checkFirst": "请先勾选现场确认",
+    "confirmed": "已确认关闭 · {{by}} · {{at}}",
+    "blocked": "正在回放或未连接调度系统，现在无法确认",
+    "failed": "无法确认门已关闭：{{reason}}"
   },
   "rewind": {
     "windowStart": "{{time}} 起",

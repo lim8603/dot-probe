@@ -439,7 +439,11 @@ test('monitor view - a serial deep link resolves to the runtime robot', async ({
  * canvas path only with a live solution, so checking only the empty state would never run
  * the canvas render.
  */
-async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
+async function seedLiveSolution(
+  request: APIRequestContext,
+  cleanup: Cleanup,
+  equipments: unknown[] = [],
+) {
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
 
@@ -525,7 +529,7 @@ async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
           { id: 'l1~r', from: 'n2', to: 'n1' },
         ],
         ports: [],
-        equipments: [],
+        equipments,
       },
     },
   });
@@ -2216,4 +2220,75 @@ test('fleet database stalled - a banner says orders wait and adding an order is 
   await expect(banner).toContainText(ko.live.ledgerStalled);
   await expect(banner.locator('svg')).toBeVisible();
   await expect(page.locator('[data-primary-action]')).toBeDisabled();
+});
+
+// ── Doors (ADR-102) ────────────────────────────────────────────────────
+
+test('monitor - a door left open: the alarm row opens the door, which a person confirms closed', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup, [
+    { id: 'dr1', equipment_type: 'Door', pose: { x: 5, y: 1.5, theta: 0 } },
+  ]);
+  const leftOpen = {
+    code: 'door_left_open',
+    grade: 'Warning',
+    message: 'a robot drove through the door and could not get it closed',
+    raised_at_ms: 1000,
+    recovery: 'Auto',
+    origin: 'Control',
+    source: 'dr1',
+    params: { robot: READY_ROBOT.robot_id, task: '33333333-3333-3333-3333-333333333333', stage: '5' },
+  };
+  const doorZone = {
+    zone_id: 'door:dr1',
+    occupants: [READY_ROBOT.robot_id],
+    reserved: [FAULT_ROBOT.robot_id],
+    polygon: [[4, 1], [6, 1], [6, 2], [4, 2]],
+  };
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ alarms: [leftOpen], zones: [doorZone] }));
+  });
+  let confirmed = 0;
+  await page.route('**/doors/dr1/closed', async (route) => {
+    confirmed += 1;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ door: 'dr1' }) });
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  // The alarm row brings the person to the door's popup; it carries no control itself.
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await page.locator('[data-chip="alarm"]').click();
+  await opsPanel.locator('[data-stat="active"]').click();
+  await opsPanel.getByRole('list', { name: ko.stats.active }).getByRole('listitem').first().click();
+
+  const popup = page.locator('[data-object-popup="equipment"]');
+  await expect(popup.locator('[data-door-section]')).toBeVisible();
+  // Who holds the door zone, in words: the robot in it and the one reserved.
+  await expect(popup.locator('[data-door-holder="occupied"]')).toContainText('E2E-AMR-001');
+  await expect(popup.locator('[data-door-holder="reserved"]')).toContainText('E2E-AMR-002');
+  const panel = popup.locator('[data-door-left-open]');
+  await expect(panel).toContainText(ko.door.leftOpen);
+  await expect(panel).toContainText('E2E-AMR-001');
+
+  // The dialog asks for the on-site check before it lets the person confirm.
+  await panel.locator('[data-door-confirm]').click();
+  const dialog = page.getByRole('dialog', { name: ko.door.confirmTitle });
+  const submit = dialog.getByRole('button', { name: ko.door.confirm });
+  await expect(submit).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: ko.door.check }).check();
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  expect(confirmed).toBe(1);
+
+  // The fleet clears the alarm; the popup then says who confirmed it and when.
+  socket!.send(frame({ alarms: [], zones: [] }));
+  await expect(panel).toHaveCount(0);
+  await expect(popup.locator('[data-door-confirmed]')).toBeVisible();
+  await expect(popup.locator('[data-door-section]')).toContainText(ko.door.free);
 });
