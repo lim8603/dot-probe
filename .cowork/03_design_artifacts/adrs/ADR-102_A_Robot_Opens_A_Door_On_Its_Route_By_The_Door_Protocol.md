@@ -95,6 +95,10 @@
   **문의 서 있는 알람** `door_left_open`(Warning · 대상 = 문 설비 · 해제 = 그 문의 다음 닫힘 확인 또는 사람)을 세운다. 다음 로봇은 그 문을 그대로
   쓴다(열린 문은 열림 확인을 통과한다). `DoorLeftOpen` 은 작업 이벤트 스트림(끝난 작업만 나름)이 아니라 **상태 프레임에 한 번** 싣는다
   (`RobotState.doors_left_open` — §#311 의 「프레임 사이에 섰다 내려간 알람은 다음 프레임에 한 번」과 같은 장치).
+  - **구현 기록 (#362 · TASK-234 S5c · 디자인 회신 42)**: 사람 몫 = 관제 `POST /doors/{배치 id}/closed`(역할 넷 모두 — 설정이 아니라 현장에서 본 사실 ·
+    선 알람이 없으면 409 · 관제 DB `ledger.door_closures` 에 누가 · 언제 · DB 가 받지 못하면 202) · 콘솔 = 지도의 문 구역 띠(관제가 만든 구역이라
+    오버레이에 없으므로 라이브 프레임 `ZoneLive.polygon` 에 문 구역만 외곽을 싣는다) · 「열린 채」 배지 · 알람 행 → 문 팝업(행 자체에 조작 없음) ·
+    팝업 「닫힘 확인」 → 확인 대화(현장 확인 체크 뒤에만 제출).
 - `TaskFailed.door: DoorFailure { equipment_id, stage, place: before | inside | after, cause: HandshakeCause, retries_used }` — 짐 기준인
   `HandshakeFailure.phase` 와 뜻이 달라 칸을 나눈다. 관제 처분 = 문 앞 실패는 빈 이동 실패와 같다(주문은 그 문을 피할 수 있으면 다시 계획 · 아니면
   주문 실패와 원인 보고) · 문 안 실패는 로봇 Emergency 가 이미 세운다.
