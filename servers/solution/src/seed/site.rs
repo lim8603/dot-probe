@@ -154,6 +154,9 @@ pub struct FleetShare {
     /// it may corner and brake loaded. See ADR-099.
     #[serde(default)]
     pub deck_height: Option<Valued>,
+    /// The drive simulator's model its robots run, a file under `deploy/robot-sim`.
+    #[serde(default)]
+    pub sim_model: Option<String>,
 }
 
 /// How a robot and equipment pass a payload, and so the protocol a port runs.

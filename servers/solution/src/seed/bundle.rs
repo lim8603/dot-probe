@@ -77,6 +77,9 @@ pub struct ModelRow {
 pub struct Robot {
     pub serial: String,
     pub model: String,
+    /// The drive simulator's model it runs, when the spec names one; the loader
+    /// writes it into the simulator's roster beside the id Solution gave the robot.
+    pub sim_model: Option<String>,
     /// The wait spot it starts on.
     pub node: String,
     /// `[x, y, theta]`, metres and radians.
@@ -259,7 +262,7 @@ pub fn bundle(
         })
         .collect();
 
-    let robots = starts(name, site);
+    let robots = starts(name, spec, site);
 
     let mut types: BTreeMap<String, Named> = BTreeMap::new();
     let mut equipment = Vec::new();
@@ -342,7 +345,7 @@ pub fn bundle(
 /// Every robot on a wait spot, facing the way it drove in: each model takes
 /// the spots in its zones first, in the order the layout numbered them, then
 /// any left.
-fn starts(name: &str, site: &Site) -> Vec<Robot> {
+fn starts(name: &str, spec: &SiteSpec, site: &Site) -> Vec<Robot> {
     let waits: Vec<(String, [f64; 3])> = site
         .graph
         .nodes
@@ -369,6 +372,11 @@ fn starts(name: &str, site: &Site) -> Vec<Robot> {
     let mut taken = vec![false; sorted.len()];
     let mut robots = Vec::new();
     for m in &site.models {
+        let sim_model = spec
+            .fleet
+            .iter()
+            .find(|f| f.robot == m.robot)
+            .and_then(|f| f.sim_model.clone());
         for k in 0..m.count {
             let own = |id: &str| {
                 m.zones.is_empty()
@@ -389,6 +397,7 @@ fn starts(name: &str, site: &Site) -> Vec<Robot> {
             robots.push(Robot {
                 serial: format!("{name}-{}-{:03}", m.robot, k + 1),
                 model: format!("{name}-{}", m.robot),
+                sim_model: sim_model.clone(),
                 node: node.clone(),
                 pose: *pose,
             });

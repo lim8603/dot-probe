@@ -235,6 +235,25 @@ fn every_payload_has_a_model_that_takes_it() {
     }
 }
 
+/// Every robot names a drive simulator model that is there, so the roster the
+/// loader writes runs the whole fleet.
+#[test]
+fn every_robot_runs_a_simulator_model_that_exists() {
+    let (spec, site, pack) = battery_50();
+    let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    for r in &seed.robots {
+        let file = r
+            .sim_model
+            .as_deref()
+            .unwrap_or_else(|| panic!("{}", r.serial));
+        assert!(
+            repository().join("deploy/robot-sim").join(file).is_file(),
+            "{}: no deploy/robot-sim/{file}",
+            r.serial
+        );
+    }
+}
+
 /// Every model carries the stance its tipping limit is worked out from, so the
 /// gate's `model_tipping_computable` passes and a loaded robot drives by it.
 #[test]

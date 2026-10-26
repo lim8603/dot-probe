@@ -11,7 +11,8 @@ made, so running again changes nothing; a unit is found by its tag and its type,
 whose name carries the seed's. A seed drawn again after it went live publishes its
 changed drawing as the background's newest version, and when the live solution
 differs from the bundle it is copied into a fresh draft pinned to that version,
-which `--promote` puts live in its place.
+which `--promote` puts live in its place. Once the robots are in, it writes the drive
+simulator's roster (`roster.toml` beside the bundle) by the ids Solution gave them.
 
 The seed's solution names a fleet install of its own on this host, recorded under
 a package named for the seed: a live fleet belongs to its background, so another
@@ -201,8 +202,27 @@ def robots(api: Api, seed: dict, payload_ids: dict, updated: list) -> list:
         if row["model_id"] != model["id"]:
             sys.exit(f"robot {robot['serial']} exists under another model")
         by_model.setdefault(model["id"], []).append(row["id"])
+        robot["id"] = row["id"]
     print(f"  {sum(len(v) for v in by_model.values())} robots of {len(models)} models")
     return [{"model_id": m, "instances": ids} for m, ids in by_model.items()]
+
+
+def roster(seed: dict, folder: Path):
+    """The drive simulator's roster of the seed's robots, `roster.toml` in `folder`:
+    each robot by the id Solution gave it, with its simulated model and its start.
+    The stack adds the fleet's broker, a data folder and the certificates
+    (`run-local-stack.ps1 -Conduit -Roster`)."""
+    lines = [f"# The {seed['seed']} robots for robot-sim, written by deploy/seed_reference.py.\n"]
+    for robot in seed["robots"]:
+        x, y, theta = robot["pose"]
+        lines.append(f"\n# {robot['serial']} at {robot['node']}\n[[robots]]\n"
+                     f"id = \"{robot['id']}\"\n")
+        if robot.get("sim_model"):
+            lines.append(f"model = \"{robot['sim_model']}\"\n")
+        lines.append(f"start = {{ x = {x!r}, y = {y!r}, theta = {theta!r} }}\n")
+    path = folder / "roster.toml"
+    path.write_text("".join(lines), encoding="utf-8", newline="\n")
+    print(f"  wrote the roster of {len(seed['robots'])} robots to {path}")
 
 
 def fleet_install(api: Api, seed: dict, fleet_url: str) -> dict:
@@ -424,6 +444,7 @@ def main() -> int:
     payload_ids = payloads(api, seed)
     updated: list = []
     assignments = robots(api, seed, payload_ids, updated)
+    roster(seed, args.folder)
     sol = solution(api, seed, map_row, overlay, assignments, install,
                    list(payload_ids.values()), models_changed=bool(updated))
     print(f"solution {sol['name']} ({sol['id']}) is {sol['lifecycle']}")
