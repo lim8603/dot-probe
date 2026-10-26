@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **#362 = TASK-234 S5c 사람 해제 · 문 점유 `972f396e` · `24592489`(e2e 대기 — Pulse ⑱ 주행 뒤) · Pulse ⑱ 50 대 정식 경로 주행 중** · 디자인 회신 42 반입 `938d4377`(→ TASK-234 S5c) · TASK-220 S1d 주문 규칙 `312dfb2a`(주문 주기 = Master 「권고대로」 · 규칙 32 · `orders.json`) · 넣기 도구 바뀐 시드 승격 `2a13f5d6` · 개발 DB 실제 승격 · 시작 · 스크린샷** · 남은 S1d = Advisory `model_tipping_computable`(Master 물음) · 〔#360〕 **TASK-234 S5 게이트 · 번역 Done(남음 = 사람 해제 · 문 점유 표시 — 디자인 요청 42 회신 대기) · Pulse ⑰ 실제 스택 문 드릴 다섯 장면 PASS · merge `2ee35c6b` · TASK-220 S1d 영문 이름 · 출하 컨베이어 `194a4d3f`** — 문 검사 넷(`door_drawn` · `door_links_speed_limited` · `door_wide_enough` · `door_leaf_clear` · 차단) · `dock_shape` 문 포트 제외 · `door_left_open` 번역 · 남은 S1d = 흐름 · 주문 규칙(**Master 결정 대기 = 주문 주기**) · 넣기 도구 실행 · 스크린샷 · 〔#359 판 = state_archive §#360 하베스트 이관분〕 |
-| 상태 | **Green — #360(2026-10-26)**: S5 `1ff05935` = fmt · clippy 둘 · Solution 638 / 0(DB) · vitest 532 / 0 · tsc · eslint · 시드 `194a4d3f` = clippy 둘 · Solution 639 / 0 · 시드 54 · **e2e 전체 `2ee35c6b` 167 / 1 건너뜀(환경 조건부) / 0** · Pulse ⑰ = waiver 없이 재승격(문 검사 넷 + `dock_shape` 통과) · 드릴 2 · 3회차 다섯 장면 PASS · **미확인 = WSL 리눅스 게이트(#360 코드 = Solution · client · deploy) · TLS 스택 문 드릴 · 계약 2 로봇 우회 · 새 시드(출하 컨베이어 · 영문 이름)의 실제 승격(넣기 도구 미실행)** · 푸시 = 마감(`[skip ci]` · CI 정기 11/1) |
+| 활성 Task | **#362 = TASK-220 S1d Done(주문 규칙 `312dfb2a` · 넘어짐 값 `e2d7ac56` · 넣기 도구 = 바뀐 시드 새 초안 승격 `2a13f5d6`) · S1e 명단 `ffec57a9` · TASK-234 S5c 사람 해제 · 문 점유 `972f396e` · `24592489`(e2e 대기) · 링크 화살표 크기 `3fb5d2f6` · 디자인 회신 42 반입 `938d4377` · Pulse ⑱ 50 대 정식 경로 주행 중(`pulse/seed-drive` `9e1b4d46`)** |
+| 상태 | **Green — #362(2026-10-26)**: 시드 = clippy 둘 · Solution 645 / 0(DB) · 시드 시험 58 · 관제 = clippy 둘 · 980 / 0(DB) · 콘솔 = tsc · eslint · vitest 542 / 0 · 개발 DB 실제 승격 · 시작(막는 검사 · `model_tipping_computable` 통과) · 명단 50 대 온라인 · order-sim 라이브러리로 `orders.json` 읽기(첫 한 시간 402 건) · **미확인 = e2e 문 시나리오(Pulse ⑱ 이 8080 을 쓰는 동안 미룸) · WSL 리눅스 게이트(#360 · #362 코드)** · 푸시 = 마감(`[skip ci]` · CI 정기 11/1) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-10-26 (#360 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-26_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-10-26 (#362 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-26_003.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-10-26_001.md (#360) · session_2026-10-26_002.md (Pulse #361) · session_2026-10-24_012.md (#359) · session_2026-10-24_010.md (#357) |
+| 참조 세션 로그 | session_2026-10-26_003.md (#362) · session_2026-10-26_002.md (Pulse #361) · session_2026-10-26_001.md (#360) · session_2026-10-24_012.md (#359) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,15 +43,15 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #360(2026-10-26): 승격 게이트가 길 위의 문을 판정한다 — 관제가 문으로 읽는 모양인지, 통과 링크에 속도 제한이 있는지, 지나는 로봇이 들어가는지, 멈춘 로봇이 문짝 궤적 밖인지(ADR-102 D7). 실제 스택에서 로봇이 문을 열고 지나며 차례를 지키고 취소 뒤 문을 닫는다(Pulse ⑰). 50 대 시드는 제품에 영문 이름을 넣고, 완제품은 출하 컨베이어로 동쪽 벽을 지나 나간다.**
+**Build Phase — #362(2026-10-26): 50 대 시드가 상위 시스템의 주문 규칙(공정 쌍마다 · 모델의 로봇 70 % 가동)을 내고, 넘어짐 한계 값을 갖춘 채 개발 DB 에 다시 승격돼 로봇 50 대가 정식 경로로 붙어 주문을 달린다. 사람이 현장에서 문이 닫힌 것을 보면 콘솔에서 열린 채 남은 문의 알람을 거두고, 관제가 누가 했는지 남긴다.**
 
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#362** — 브리핑 → 회신 42 반입 `938d4377` → Master 「권고대로」 주문 주기 → TASK-220 S1d 주문 규칙 `312dfb2a` · 넣기 도구 바뀐 시드 `2a13f5d6` · 실제 승격 → Master 「권고대로 · 화살표 지저분」 → 넘어짐 값 `e2d7ac56` · 화살표 `3fb5d2f6` → 「이어서」 S1e 명단 `ffec57a9` · Pulse ⑱ 지시 → 「진행」 TASK-234 S5c `972f396e` · `24592489` → Master 「세션 스위치」. 상세 = session_2026-10-26_003.md.
 - **#360** — 브리핑 → Master 「권고대로」 → Pulse ⑰ 재개 지시(판정 정정 = Advisory 둘은 막지 않음) → TASK-234 S5 문 검사 넷 `1ff05935` · 문서 `cafe9147` · 디자인 요청 42 → Pulse ⑰ merge `2ee35c6b` → TASK-220 S1d 영문 이름 · 출하 컨베이어 `194a4d3f` → e2e 전체 → 주문 주기 Master 물음 → Master 「다음 세션에서」 마감. 상세 = session_2026-10-26_001.md.
 - **#359** — 브리핑 → TASK-235 결정 셋 「권고대로」 → WSL 게이트 → S4 `d0b8cd2f`(검색 `filter[name_in]` · 복제 `stage_names` · 설비 종류 라벨) · e2e 두 번 → Pulse S3 merge `4c909a12` → TASK-234 S4 다섯 조각 `25c53999` · `e0ae0ac8` · `69c026c9`(+ wasm 해시 `3fc0c806`) → S5 기준 Master 「권고대로」 → Master 「세션 리밋」 마감. 상세 = session_2026-10-24_012.md.
-- **#357** — 브리핑 → WSL 게이트(wasm 해시 결함 `2f3d34d2`) → ADR-102 초안(Pulse 설계안 + 판정 정정 = 능력 `door_pass` → 계약 3) → Master 「승인」 `7476106e` · B140 → TASK-234 → Pulse S2 merge `d3ca3cf1` → S1 계약 `7a73835b`(`DoorLeftOpen` = 상태 프레임 한 번) → Master 물음 「시험의 한글」 → ADR-076 D4 미완 구현 → 「그렇게 가자」 TASK-235 `087df4a6` → e2e 고침 둘 `7d9471e1` · `5828c0f4` → Master 「세션 스위치」. 상세 = session_2026-10-24_010.md.
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
 ---
@@ -92,9 +92,8 @@
 **🖥 RT PC = Pulse 전용 (#277 Master)** — 메인 게이트는 Windows 만 · RT PC 리눅스 게이트는 Master 에게 먼저 묻는다.
 
 
-**▶ 다음 (#360 · 2026-10-26)** — ① **TASK-220 S1d 흐름 · 주문 규칙** — Master 결정 먼저 = **주문 주기**(권고 = 모델마다 로봇 70 % 가동 · 주문 한 건 5 분 가정 → 그 모델이 맡은 규칙 수로 나눠 규칙마다 주기 · 흔들림 ±20 % · 새 가정 둘 · S1e 실측이 5 분을 바꿈 · 대안 = 규칙마다 고정 주기) → 사양 `[[flow]]`(A-055 공정 쌍 · 키팅 공급처 → 정차 자리 · 포장 라인 → 출하 컨베이어) → 꾸러미 `orders.json`(order-sim `Schedule` 꼴 · origin / destination = 포트 id · 운반물 = 시드 운반물 이름) · 한 모델이 양 끝을 맡지 못하는 쌍은 내지 않고 보고서에(진공건조 → 매거진 버퍼 · OCV → 모듈 · 반입 · 출하 도크) · Solution 시뮬레이션 예약에는 넣지 않음(ADR-093 D6 = 리허설 현장의 주문은 상위 입구) → ② 넣기 도구 실행(개발 DB · 새 시드 실제 승격 · 시작) · 콘솔 스크린샷 → ③ S1e 명단 · 50 대 주행 · 측정(Pulse = robot-sim 쪽 · order-sim 이 `orders.json` 을 상위 입구로) → ④ TASK-234 S5c(디자인 요청 42 회신 뒤 사람 해제 · 문 점유 · 관제 입구) → ⑤ WSL 리눅스 게이트(#360 코드). 알아 둘 것: 지식 꾸러미 원형에 영문 `label` 필수(`check_label`) · 사양 `[[exit]]` = 마지막 구역 · 한 반쪽에 하나 · 2 m 보다 좁은 면의 포트는 가운데 고정 · `servers/solution/src/entities/` 에 하위 폴더 금지(`authz_sweep`).
 
-**▶ 다음 (#362 · 2026-10-26)** — ~~① 넘어짐 한계 값 셋~~ ✅ `e2d7ac56`(Master 「권고대로」) · 링크 화살표 크기 `3fb5d2f6`(Master 「지저분하네」 → 화면 길이에 비례 · 짧으면 생략 · 선택 링크는 그대로) ② TASK-220 S1e 명단(넣은 뒤 개체 id → `robot-sim-roster`) · Pulse 지시(robot-sim 50 대 + order-sim `ORDER_SIM_SCHEDULE=storages/seeds/secondary_battery_050/orders.json` · 개발 빌드) ③ TASK-234 S5c(회신 42 반입됨) ④ WSL 리눅스 게이트(#360 · #362 코드). 아래 #360 판의 ① · ② 는 끝남.
+**▶ 다음 (#362 · 2026-10-26)** — ① **Pulse ⑱ 결과**: 주행(22:27 – 23:27 무렵) 끝 `-Stop` 알림을 받으면 → 측정 분포 읽기(Pulse 세션 로그) · `pulse/seed-drive` merge(시드 모델 능력에 `conduit` · `-Roster` 때 덮어쓰기 안 만듦) → ② **e2e 전체**(문 시나리오 `fleet-monitor.spec.ts` 끝 · 8080 = `solution-serve-test` · Pulse 스택이 내려간 뒤) → TASK-234 Done 판정 ③ WSL 리눅스 게이트(#360 · #362 코드) ④ TASK-220 다음 = 측정에서 나온 것 판정 → S1f 기둥 먼저 · S1b 시험 요소. 알아 둘 것: 넣기 도구는 이제 바뀐 시드(배경 · 오버레이 · 배정 · 운반물 · 로봇 모델)를 같은 이름 새 초안으로 승격하고 `roster.toml` 을 쓴다 · 관제 재기동 뒤 Solution 상태는 Running 으로 남아 도구가 시작을 건너뛴다(설치본 id 기동 인계로 받거나 정지 · 시작) · 개발 DB 라이브 시드 = Pulse 재승격 `b7a26cb7`.
 
 **❓ Master 결정 대기** — 없음(#362 넘어짐 값 = 「권고대로」 답).
 
