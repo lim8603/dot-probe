@@ -58,9 +58,11 @@
 #   - with -DoorDrill, a door for the door drill (deploy/drills/door_drill.py,
 #     ADR-102): a placement pl-8 of two ports running the standard door protocol,
 #     W on DW1 (19, 25) and E on DW2 (19, 23), one radio address for both, the
-#     links between them the way through the door. A lane DA (19, 27) off cell 1's
-#     start node leads to it and DB (19, 19), linked to cell 2's start node, past
-#     it; a way round it, DA - R1 (21.5, 25) - R2 (21.5, 21) - DB, is longer.
+#     links between them the way through the door, driven at 0.3 m/s at most; the
+#     door's type opens 1.5 m wide, its leaf 0.2 m deep. A lane DA (19, 27) off
+#     cell 1's start node leads to it and DB (19, 19), linked to cell 2's start
+#     node, past it; a way round it, DA - R1 (21.5, 25) - R2 (21.5, 21) - DB, is
+#     longer.
 #
 #     node | where     | links to
 #     DA   | (19, 27)  | N1, DW1, R1
@@ -438,15 +440,23 @@ if ($ChargeDrill) {
 
 # --- 3d) the door, a port on each side (-DoorDrill) -------------------------------------
 # The standard door type has no port cells, so the seed keeps a two-port type. A door
-# has one radio, so its two ports share the address.
+# has one radio, so its two ports share the address. The gate fits the robots to the
+# type's envelope: the opening (width) takes the model's 0.6 m, and a robot stopping
+# at either side's node, short of it by its arrival radius, stands clear of the leaf
+# (depth) by more than half its length.
 if ($DoorDrill) {
     if ($Medium -ne "RF") { Die "-DoorDrill seeds the standard radio door: run it with -Medium RF" }
     $doorProtocol = StandardProtocol "door"
-    $doorType = Ensure "/equipment-types" "name" "$name-door-type" @{
-        name = "$name-door-type"; kind = "Door"
+    $doorTypeBody = @{
+        name = "$name-door-type"; kind = "Door"; width_mm = 1500; depth_mm = 200
         ports = @{ rows = 1; cols = 2; levels = 1; cells = @(
             @{ id = "W"; row = 0; col = 0; level = 0 },
             @{ id = "E"; row = 0; col = 1; level = 0 }) }
+    }
+    $doorType = Ensure "/equipment-types" "name" "$name-door-type" $doorTypeBody
+    if ($doorType.width_mm -ne $doorTypeBody.width_mm -or $doorType.depth_mm -ne $doorTypeBody.depth_mm) {
+        Info "giving $($doorType.name) its opening and leaf"
+        $doorType = Api PUT "/equipment-types/$($doorType.id)" $doorTypeBody
     }
     $doorPorts = foreach ($side in $door.sides) {
         @{ id = $side.port; direct_comm = @{ protocol_id = $doorProtocol.id }; comm_id = $door.comm_id }
@@ -575,7 +585,8 @@ if ($sol.lifecycle -ne "live") {
         }
         $links += & $both "N1" "DA"
         $links += & $both "DA" "DW1"
-        $links += & $both "DW1" "DW2"
+        # The gate asks the way through a door to say how fast it is driven (m/s).
+        $links += & $both "DW1" "DW2" | ForEach-Object { $_.speed_limit = 0.3; $_ }
         $links += & $both "DW2" "DB"
         $links += & $both "DA" "R1"
         $links += & $both "R1" "R2"
