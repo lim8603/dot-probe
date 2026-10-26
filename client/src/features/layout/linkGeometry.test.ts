@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { ARROW_BACK_PX, PAIR_OFFSET_PX, linkDrawing } from './linkGeometry';
+import {
+  ARROW_BACK_PX,
+  ARROW_MIN_RADIUS_PX,
+  ARROW_RADIUS_PX,
+  PAIR_OFFSET_PX,
+  arrowRadius,
+  linkDrawing,
+} from './linkGeometry';
 
 describe('linkDrawing', () => {
   it('joins the node centres when the link has no reverse partner', () => {
@@ -50,5 +57,23 @@ describe('linkDrawing', () => {
     expect(Math.hypot(...d.arrow)).toBeCloseTo(100 + PAIR_OFFSET_PX, 0);
     expect(Math.atan2(d.arrow[1], d.arrow[0])).toBeCloseTo(Math.PI / 2 - back, 2);
     expect(d.angle).toBeCloseTo(Math.PI - back, 1);
+  });
+});
+
+describe('arrowRadius', () => {
+  it('grows with the link on screen up to the largest head', () => {
+    expect(arrowRadius(30)).toBeCloseTo(5);
+    expect(arrowRadius(600)).toBe(ARROW_RADIUS_PX);
+  });
+
+  it('draws no head on a link too short on screen to show a direction', () => {
+    expect(arrowRadius(ARROW_MIN_RADIUS_PX * 6 - 1)).toBeNull();
+    expect(arrowRadius(0)).toBeNull();
+  });
+
+  it('reads the link length on screen from the resolution', () => {
+    // A 4 m link seen at 0.25 m/px is 16 px: too short for a head. Zoomed to 0.05 m/px it has one.
+    expect(arrowRadius(linkDrawing([[0, 0], [4, 0]], false, 0.25).screenLength)).toBeNull();
+    expect(arrowRadius(linkDrawing([[0, 0], [4, 0]], false, 0.05).screenLength)).toBe(ARROW_RADIUS_PX);
   });
 });

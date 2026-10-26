@@ -59,7 +59,7 @@ import { type EditorSelection, type SelectionKind, selectionHas } from './editor
 import { portEnabled } from './overlayTypes';
 import { curveFactsOf, curvePoints } from './linkCurves';
 import type { OverlayTrajectory } from './overlayTypes';
-import { linkDrawing } from './linkGeometry';
+import { ARROW_RADIUS_PX, arrowRadius, linkDrawing } from './linkGeometry';
 import { layoutIndex } from './layoutIndex';
 import { fs } from '../../theme/tokens';
 
@@ -1635,13 +1635,17 @@ export default function LayoutCanvas({
       // and routes.
       const base = subdued ? alpha(theme.palette.info.main, 0.3) : theme.palette.info.main;
       const color = selected ? selectedColor : base;
+      const lineStyle = new Style({ geometry: line, stroke: new Stroke({ color, width: selected ? 4 : 2.5 }) });
+      // The head follows the link's length on screen; a selected link always shows its direction.
+      const radius = selected ? ARROW_RADIUS_PX : arrowRadius(drawing.screenLength);
+      if (radius === null) return lineStyle;
       return [
-        new Style({ geometry: line, stroke: new Stroke({ color, width: selected ? 4 : 2.5 }) }),
+        lineStyle,
         new Style({
           geometry: new Point(drawing.arrow),
           image: new RegularShape({
             points: 3,
-            radius: 7,
+            radius,
             // RegularShape rotation is clockwise and the coordinate angle counterclockwise; the triangle's tip
             // points up (+90°), so both are corrected together.
             rotation: Math.PI / 2 - drawing.angle,
