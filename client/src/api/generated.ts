@@ -1241,8 +1241,8 @@ export interface components {
              *
              *     `direct_comm` is the protocol reference the **port** carries (read-only on a
              *     placement): on read it gains `protocol_name`, `protocol_medium`,
-             *     `protocol_version`, `protocol_stage_count` and `protocol_is_system`, which are
-             *     stripped on save.
+             *     `protocol_template`, `protocol_version`, `protocol_stage_count` and
+             *     `protocol_is_system`, which are stripped on save.
              */
             data: unknown;
             /** Format: uuid */

@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::gate_catalog::{self as cat, CheckResult};
 use super::gate_checks::{DeclaredPayload, FORK_STACKED, FORKLIFT, Layout, Link};
+use super::gate_doors::{self, PlacementSize};
 
 /// One assigned robot model, in metres.
 pub(crate) struct RobotEnvelope {
@@ -36,6 +37,9 @@ pub(crate) struct RobotEnvelope {
     pub slot_cols: u32,
     /// Payload ids its slots take; `None` = any declared payload.
     pub accepts: Option<BTreeSet<Uuid>>,
+    /// PIO modules (`pio_rf` · `pio_ir`) an assigned unit of this model
+    /// carries, its own list or else the model's: the doors it drives through.
+    pub pio: BTreeSet<String>,
 }
 
 /// The envelopes once loaded with the declared payload that gives each model
@@ -100,10 +104,13 @@ pub(crate) struct Inputs<'a> {
     /// Structure segments of the pinned background in site metres. `None` means
     /// the background could not be read: walls unknown, not absent.
     pub walls: Option<&'a [[[f64; 2]; 2]]>,
+    /// Placement id → its unit's type envelope; a placement with no unit is
+    /// absent.
+    pub sizes: &'a HashMap<String, PlacementSize>,
 }
 
 const NO_OVERLAY: &str = "오버레이가 먼저 구조 검증을 통과해야 합니다";
-const NO_DIMENSIONS: &str =
+pub(crate) const NO_DIMENSIONS: &str =
     "배정 로봇 모델에 폭 · 깊이 치수가 없습니다 — 로봇 모델 기준정보에 입력하세요";
 const IDS_SHOWN: usize = 5;
 /// Links within this angle of each other count as parallel lanes.
@@ -124,6 +131,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             cat::LINKS_AVOID_WALLS,
         ]
         .into_iter()
+        .chain(gate_doors::KEYS)
         .map(|key| CheckResult::skipped(key, NO_OVERLAY))
         .collect();
     };
@@ -137,14 +145,21 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             Some(Seg::new(link, a, b))
         })
         .collect();
-    vec![
+    let mut out = vec![
         link_fits_two_robots(&segments, inputs.robots),
         parallel_links_spaced(&segments, inputs.robots),
         two_way_link_wide(&segments, inputs.robots, inputs.walls),
         turning_radius_fits(&segments, inputs.robots),
         curves_above_radius_floor(&segments, inputs.robots),
         links_avoid_walls(&segments, inputs.walls),
-    ]
+    ];
+    out.extend(gate_doors::evaluate(
+        obj,
+        &layout,
+        inputs.robots,
+        inputs.sizes,
+    ));
+    out
 }
 
 /// A curved link that bends tighter than an assigned model can follow anywhere
@@ -774,6 +789,7 @@ mod tests {
             slot_rows: 1,
             slot_cols: 1,
             accepts: None,
+            pio: BTreeSet::new(),
         }
     }
 
@@ -959,6 +975,7 @@ mod tests {
             overlay: Some(overlay),
             robots,
             walls,
+            sizes: &HashMap::new(),
         })
     }
 
@@ -1077,6 +1094,7 @@ mod tests {
             slot_rows: 0,
             slot_cols: 0,
             accepts: None,
+            pio: BTreeSet::new(),
         }];
         let checks_none = run(&overlay, &robots_without, None);
         for key in [

@@ -1362,12 +1362,16 @@
       "port_reachable": "端口可达",
       "dock_shape": "停靠位形状",
       "wait_nodes_enough": "可等待节点数",
+      "door_drawn": "门的形状",
+      "door_links_speed_limited": "过门链路限速",
       "link_fits_two_robots": "链路长度 vs 两台机器人",
       "parallel_links_spaced": "平行链路间距",
       "two_way_link_wide": "双向链路宽度",
       "turning_radius_fits": "转弯半径",
       "curves_above_radius_floor": "曲线最小半径",
       "links_avoid_walls": "无穿墙链路",
+      "door_wide_enough": "门宽 vs 机器人宽",
+      "door_leaf_clear": "门扇轨迹 vs 停车位置",
       "rf_port_has_protocol": "RF 端口协议",
       "signal_less_port_evidence": "无信号移载的依据",
       "instruction_targets_resolve": "作业模板目的地解析",
@@ -1441,6 +1445,12 @@
       "wait_nodes_enough": {
         "pass": "可等待节点数不少于分配的机器人数"
       },
+      "door_drawn": {
+        "pass": "每扇门两侧各有一个由机器人执行的端口，位于由链路相连的两个节点上，门位于两者之间"
+      },
+      "door_links_speed_limited": {
+        "pass": "每条过门链路都有限速"
+      },
       "link_fits_two_robots": {
         "pass": "每条链路都能容纳两台最大的机器人"
       },
@@ -1458,6 +1468,12 @@
       },
       "links_avoid_walls": {
         "pass": "没有链路穿过墙体"
+      },
+      "door_wide_enough": {
+        "pass": "每扇门都能让载货的通行机器人通过"
+      },
+      "door_leaf_clear": {
+        "pass": "停在门两侧节点的机器人位于门扇轨迹之外"
       },
       "rf_port_has_protocol": {
         "pass": "每个有通信 ID 的端口都有协议"
@@ -2713,7 +2729,14 @@
       "live_fleet_missing_inherited": "当前实机解决方案 {{solution}} 没有主调度 — 请在停止状态下用「更改调度」选择后再升级",
       "live_fleet_reserved": "{{host}} 是背景 {{background}} 的实机调度（{{solution}}）— 请选择其他调度",
       "recorded_ports_changed": "要恢复的包中有 {{count}} 个端口此后在设备主数据中被更改：{{ports}} — 回滚按记录的包原样运行。如果现场设备确实被移动或更换，请复制后重新绘制",
-      "recorded_ports_unknown": "没有可比较的记录包，未检查端口变化"
+      "recorded_ports_unknown": "没有可比较的记录包，未检查端口变化",
+      "no_doors": "路线上没有使用门协议的设备",
+      "no_door_passers": "未分配带有门介质 PIO 模块的机器人型号，没有机器人通过门",
+      "doors_misdrawn": "未按门绘制的门 {{count}} 个：{{doors}} — 在两侧各放一个由机器人执行的门端口，位于两个不同节点上并用链路相连，门放在两节点之间。调度只会打开并通过这样绘制的门，其他门会在关闭状态下被撞上",
+      "door_links_unlimited": "无限速的过门链路 {{count}} 条：{{links}} — 请为链路设置使机器人扫描区域保持在门宽之内的速度",
+      "door_size_missing": "缺少尺寸的门 {{count}} 个：{{doors}} — 请在门的设备类型中输入宽度（开口宽度）和深度（门扇轨迹）",
+      "doors_too_narrow": "比通行机器人窄的门 {{count}} 个：{{doors}} — 门宽必须不小于载货机器人的宽度。请检查门设备类型的宽度（开口宽度）",
+      "door_leaf_reaches": "停下的机器人落在门扇轨迹内的节点 {{count}} 个：{{nodes}} — 机器人在距节点到达半径处（门的一侧）停下。请将节点按所示距离移离门，若与相邻节点过近，也请稍微调整其间距"
     }
   },
   "systemNames": {

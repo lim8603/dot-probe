@@ -96,8 +96,8 @@ pub struct Overlay {
     ///
     /// `direct_comm` is the protocol reference the **port** carries (read-only on a
     /// placement): on read it gains `protocol_name`, `protocol_medium`,
-    /// `protocol_version`, `protocol_stage_count` and `protocol_is_system`, which are
-    /// stripped on save.
+    /// `protocol_template`, `protocol_version`, `protocol_stage_count` and
+    /// `protocol_is_system`, which are stripped on save.
     pub data: Value,
     pub version: i32,
 }
@@ -1173,13 +1173,14 @@ struct ProtocolFacts {
     name: String,
     is_system: bool,
     medium: String,
+    template: String,
     version: i32,
     stage_count: i32,
 }
 
 async fn protocol_facts(pool: &sqlx::PgPool, ids: &[Uuid]) -> ApiResult<Vec<ProtocolFacts>> {
     Ok(sqlx::query_as::<_, ProtocolFacts>(
-        "SELECT id, name, is_system, medium, version,
+        "SELECT id, name, is_system, medium, template, version,
                 protocol_stage_count(body) AS stage_count
          FROM protocols WHERE id = ANY($1)",
     )
@@ -1189,8 +1190,9 @@ async fn protocol_facts(pool: &sqlx::PgPool, ids: &[Uuid]) -> ApiResult<Vec<Prot
 }
 
 /// After reading: fills each protocol reference with the protocol's facts (name,
-/// medium, head version, stage count, whether it is a system protocol), so the
-/// editor can show a summary while the body is edited only in master data.
+/// medium, template, head version, stage count, whether it is a system
+/// protocol), so the editor can show a summary while the body is edited only in
+/// master data, and the promotion gate can tell a door's ports from a dock's.
 /// `apply_unit_ports` must first put the unit ports' `direct_comm` in place, or
 /// there is nothing to fill.
 async fn enrich_protocols(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()> {
@@ -1213,6 +1215,10 @@ async fn enrich_protocols(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()
         };
         dc.insert("protocol_name".into(), Value::String(f.name.clone()));
         dc.insert("protocol_medium".into(), Value::String(f.medium.clone()));
+        dc.insert(
+            "protocol_template".into(),
+            Value::String(f.template.clone()),
+        );
         dc.insert("protocol_version".into(), json!(f.version));
         dc.insert("protocol_stage_count".into(), json!(f.stage_count));
         dc.insert("protocol_is_system".into(), Value::Bool(f.is_system));

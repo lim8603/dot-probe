@@ -76,12 +76,16 @@ pub const LINKS_NOT_CROSSING: &str = "links_not_crossing";
 pub const PORT_REACHABLE: &str = "port_reachable";
 pub const DOCK_SHAPE: &str = "dock_shape";
 pub const WAIT_NODES_ENOUGH: &str = "wait_nodes_enough";
+pub const DOOR_DRAWN: &str = "door_drawn";
+pub const DOOR_LINKS_SPEED_LIMITED: &str = "door_links_speed_limited";
 pub const LINK_FITS_TWO_ROBOTS: &str = "link_fits_two_robots";
 pub const PARALLEL_LINKS_SPACED: &str = "parallel_links_spaced";
 pub const TWO_WAY_LINK_WIDE: &str = "two_way_link_wide";
 pub const TURNING_RADIUS_FITS: &str = "turning_radius_fits";
 pub const CURVES_ABOVE_RADIUS_FLOOR: &str = "curves_above_radius_floor";
 pub const LINKS_AVOID_WALLS: &str = "links_avoid_walls";
+pub const DOOR_WIDE_ENOUGH: &str = "door_wide_enough";
+pub const DOOR_LEAF_CLEAR: &str = "door_leaf_clear";
 pub const RF_PORT_HAS_PROTOCOL: &str = "rf_port_has_protocol";
 pub const SIGNAL_LESS_PORT_EVIDENCE: &str = "signal_less_port_evidence";
 pub const INSTRUCTION_TARGETS_RESOLVE: &str = "instruction_targets_resolve";
@@ -173,6 +177,12 @@ pub const CATALOG: &[CheckSpec] = &[
         GateGroup::RouteGraph,
         GateSeverity::Advisory,
     ),
+    spec_of(DOOR_DRAWN, GateGroup::RouteGraph, GateSeverity::Blocking),
+    spec_of(
+        DOOR_LINKS_SPEED_LIMITED,
+        GateGroup::RouteGraph,
+        GateSeverity::Blocking,
+    ),
     spec_of(
         LINK_FITS_TWO_ROBOTS,
         GateGroup::Geometry,
@@ -203,6 +213,12 @@ pub const CATALOG: &[CheckSpec] = &[
         GateGroup::Geometry,
         GateSeverity::Blocking,
     ),
+    spec_of(
+        DOOR_WIDE_ENOUGH,
+        GateGroup::Geometry,
+        GateSeverity::Blocking,
+    ),
+    spec_of(DOOR_LEAF_CLEAR, GateGroup::Geometry, GateSeverity::Blocking),
     spec_of(
         RF_PORT_HAS_PROTOCOL,
         GateGroup::PortsInstructions,
@@ -316,6 +332,33 @@ pub mod detail_codes {
     /// board.
     pub const NO_CARRYING_MODEL: &str = "gate.no_carrying_model";
 
+    /// A skipped door check: no equipment runs a door's protocol.
+    pub const NO_DOORS: &str = "gate.no_doors";
+
+    /// A skipped door size check: no assigned model carries the PIO module of
+    /// any door's medium, so no robot drives through one.
+    pub const NO_DOOR_PASSERS: &str = "gate.no_door_passers";
+
+    /// A failed `door_drawn`: placements whose door ports do not make a door the
+    /// fleet routes through. Params: `count`, `doors`.
+    pub const DOORS_MISDRAWN: &str = "gate.doors_misdrawn";
+
+    /// A failed `door_links_speed_limited`: links through a door with no speed
+    /// limit. Params: `count`, `links`.
+    pub const DOOR_LINKS_UNLIMITED: &str = "gate.door_links_unlimited";
+
+    /// A failed door size check: door types without the width or depth it reads.
+    /// Params: `count`, `doors`.
+    pub const DOOR_SIZE_MISSING: &str = "gate.door_size_missing";
+
+    /// A failed `door_wide_enough`. Params: `count`, `doors` (each with its width
+    /// and the widest model through it).
+    pub const DOORS_TOO_NARROW: &str = "gate.doors_too_narrow";
+
+    /// A failed `door_leaf_clear`. Params: `count`, `nodes` (each with its door
+    /// and how much farther from the door it must stand).
+    pub const DOOR_LEAF_REACHES: &str = "gate.door_leaf_reaches";
+
     /// Every code above.
     pub const ALL: &[&str] = &[
         PAYLOAD_WEIGHT_MISSING,
@@ -332,6 +375,13 @@ pub mod detail_codes {
         LIVE_FLEET_RESERVED,
         RECORDED_PORTS_CHANGED,
         RECORDED_PORTS_UNKNOWN,
+        NO_DOORS,
+        NO_DOOR_PASSERS,
+        DOORS_MISDRAWN,
+        DOOR_LINKS_UNLIMITED,
+        DOOR_SIZE_MISSING,
+        DOORS_TOO_NARROW,
+        DOOR_LEAF_REACHES,
     ];
 }
 
