@@ -17,7 +17,7 @@
 | **S2** 로봇 실행기 | `StageAction::Pass` · `SignalRole::{DoorOpen, DoorClosed}` · `Plan` 문 실행 · 실행기 자리별 실패 · 취소 · `SimDoor` · `DoorCause` · 시험 12 | Pulse | merge #357 |
 | **S3** 로봇 서버 | 경로 나누기 · 거절 사유 · `Working` · 알람 셋(`PIO_TIMEOUT_DOOR_*` · `DOOR_NOT_OPEN_ON_PASS` · `PIO_HALTED_IN_DOOR`) · `DoorLeftOpen` · `DoorWorld` + `PUT/DELETE /world/doors/{equipment_id}/causes/{name}` · 드릴(한 대 · 원인 여섯 · 두 대 차례로) | Pulse | S1 뒤 |
 | **S4** 관제 | 경로에 `DoorPass` · 문 구역(한 대) · 닫힌 링크(계약 2 · 매체 없음 — `WorldContext::closed_for`) · 배정 판정 · `door_left_open` · 문 앞 실패 처분 · 취소한 로봇은 `cancelled` 전까지 새 일 없음 확인 | 메인 | **Done #359** — §2 |
-| **S5** 게이트 · 마감 | `dock_shape` 문 제외 · 문 검사(폭 · 포트 노드 거리 · 통과 링크 속도) · 콘솔 번역 · ADR-102 구현 기록 | 메인 | S4 뒤 |
+| **S5** 게이트 · 마감 | `dock_shape` 문 제외 · 문 검사(폭 · 포트 노드 거리 · 통과 링크 속도) · 콘솔 번역 · ADR-102 구현 기록 | 메인 | **게이트 · 번역 진행 #360** — §3 · 남음 = 사람 해제 · 문 점유 표시(디자인 요청 42 회신 뒤) |
 
 - 시드 스피드 도어(RF) · 50 대 주행에서 문 통과 = TASK-220 S1b.
 - 결정 대기 없음. `door_left_open` 등급 = Warning(AI 판단 · ADR-102 승인에 포함).
@@ -38,3 +38,13 @@
 - **S5 로 넘기는 것**: ① `door_left_open` 콘솔 번역 · 사람 해제(ADR D5 「해제 = 다음 닫힘 확인 **또는 사람**」의 사람 몫 = 콘솔 조작 + 관제 입구) ② 교통 구역 상태(`zone_states`)에 `door:<id>` 가 나온다 — 콘솔이 모르는 구역 id 를 어떻게 보일지 ③ 게이트 문 검사(멈추는 자리 기준 · Master #359 판정) · `dock_shape` 문 제외.
 - Pulse ⑰ = 관제 + robot-sim 실제 스택 문 드릴(이 S4 뒤).
 - **S5 문 검사 기준 = Master 「권고대로」(#359)**: ① 문 폭 = 설비 타입 `width_mm`(열림 폭) ≥ 지나는 모델의 실은 외곽 폭(여유 없음 · 교행 검사와 같은 꼴) ② 문짝 궤적 = 설비 타입 `depth_mm` — 양쪽 노드의 멈추는 자리(도착 반경만큼 앞) + 로봇 반 길이가 그 깊이 밖 · 실패 안내 = 노드 이동 ③ 통과 링크 = 속도 제한이 적혀 있는지만(값은 현장).
+
+## 3. S5 게이트 · 번역 (#360 · Master 「권고대로 진행하자」)
+
+| 조각 | 내용 |
+|---|---|
+| S5a 문 검사 | `gate_doors.rs` 검사 넷(`door_drawn` · `door_links_speed_limited` = 경로 그래프 · `door_wide_enough` · `door_leaf_clear` = 기하 · 모두 차단 · 문구 코드 일곱) · `dock_shape` 문 포트 제외 · 오버레이 보강 `protocol_template` · 배정 모델의 PIO 모듈(`RobotEnvelope.pio`) · 배치별 설비 타입 치수(`placement_sizes`) · 로캘 ko · en · zh. 규칙 = ADR-102 D7 구현 기록 |
+| S5b 번역 | 관제 알람 `door_left_open`(값 robot · task · stage) 콘솔 문구 ko · en · zh |
+| S5c 사람 해제 · 문 점유 | **디자인 요청 42**(#360) — 알람 행에 조작을 붙인 선례가 없고 문 구역(`door:<id>`)은 레이아웃 구역이 아니라 지금 화면에 안 나온다(날 id 가 새지는 않음). 관제 입구(사람 해제)는 회신과 함께 |
+
+- 판단: 한 검사에 여러 사유를 담으면 문구 코드 하나로 번역할 수 없어(콘솔은 값을 이어 붙이기만 한다) 규칙마다 검사를 갈랐다. 시드 생성기 판정 목록(`LAYOUT_CHECKS`)에는 넣지 않음 — 시드에 문이 없으면 넷 다 「건너뜀」이고 그 시험은 전부 통과를 요구한다 → TASK-220 S1b(시드 스피드 도어)에서 함께.
