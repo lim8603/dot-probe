@@ -1613,6 +1613,17 @@ impl FleetRuntime {
             .map_err(SettlePayloadError::Busy)
     }
 
+    /// A person saw `door` closed on site. See [`FleetCore::confirm_door_closed`].
+    ///
+    /// # Errors
+    /// [`crate::fleet_core::DoorNotLeftOpen`] when nothing stands against it.
+    pub fn confirm_door_closed(
+        &mut self,
+        door: &str,
+    ) -> Result<(), crate::fleet_core::DoorNotLeftOpen> {
+        self.core.confirm_door_closed(door)
+    }
+
     /// Settle a held mission the way a person found it and clear the robot's
     /// circuit breaker, as resuming does: the person has seen to what held it,
     /// and a breaker left tripped would keep the robot from work with nothing

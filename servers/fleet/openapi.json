@@ -269,6 +269,55 @@
         }
       }
     },
+    "/doors/{id}/closed": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /doors/{id}/closed` — a person saw a door a robot left open closed on\nsite; its `door_left_open` alarm clears (ADR-102). Any access token.",
+        "operationId": "confirm_door_closed_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The door's placement id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cleared and recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DoorClosed"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Cleared, but the fleet database has not recorded who did it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DoorClosed"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "409": {
+            "description": "No door_left_open alarm stands against the door"
+          },
+          "503": {
+            "description": "The fleet loop is not running"
+          }
+        }
+      }
+    },
     "/estop/release": {
       "post": {
         "tags": [],
@@ -1246,6 +1295,19 @@
             "format": "int64",
             "description": "New offline threshold in seconds, within the range the `GET` reports.",
             "minimum": 0
+          }
+        }
+      },
+      "DoorClosed": {
+        "type": "object",
+        "description": "Answer to `POST /doors/{id}/closed`: the door whose left-open alarm a person\ncleared.",
+        "required": [
+          "door"
+        ],
+        "properties": {
+          "door": {
+            "type": "string",
+            "description": "The door's placement id."
           }
         }
       },
@@ -2760,6 +2822,20 @@
               "format": "uuid"
             },
             "description": "Robots physically inside the zone polygon."
+          },
+          "polygon": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "Outline `[x, y]` (m) of a zone the fleet draws itself, a door's\n(`door:<placement id>`), which no overlay holds; absent for the\noverlay's own zones."
           },
           "reserved": {
             "type": "array",

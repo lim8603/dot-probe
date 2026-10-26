@@ -770,6 +770,19 @@ pub struct ZoneLive {
     pub occupants: Vec<Uuid>,
     /// Robots granted entry by traffic that have not physically crossed yet.
     pub reserved: Vec<Uuid>,
+    /// Outline `[x, y]` (m) of a zone the fleet draws itself, a door's
+    /// (`door:<placement id>`), which no overlay holds; absent for the
+    /// overlay's own zones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub polygon: Option<Vec<[f64; 2]>>,
+}
+
+/// Answer to `POST /doors/{id}/closed`: the door whose left-open alarm a person
+/// cleared.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct DoorClosed {
+    /// The door's placement id.
+    pub door: String,
 }
 
 /// One charge station's live state for the console's equipment status colouring.

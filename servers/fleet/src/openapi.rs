@@ -365,6 +365,23 @@ fn settle_held_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn settle_payload_doc() {}
 
+/// `POST /doors/{id}/closed` — a person saw a door a robot left open closed on
+/// site; its `door_left_open` alarm clears (ADR-102). Any access token.
+#[utoipa::path(
+    post,
+    path = "/doors/{id}/closed",
+    params(("id" = String, Path, description = "The door's placement id")),
+    responses(
+        (status = 200, description = "Cleared and recorded.", body = wire::DoorClosed),
+        (status = 202, description = "Cleared, but the fleet database has not recorded who did it", body = wire::DoorClosed),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 409, description = "No door_left_open alarm stands against the door"),
+        (status = 503, description = "The fleet loop is not running")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn confirm_door_closed_doc() {}
+
 /// `GET /robots/{id}/drive-limits` — the limits the robot drives by now, each
 /// axis with what set it, as the robot reports them (ADR-099). Any access
 /// token.
@@ -512,6 +529,7 @@ fn estop_release_doc() {}
         resume_held_doc,
         settle_held_doc,
         settle_payload_doc,
+        confirm_door_closed_doc,
         drive_limits_doc,
         redirect_held_doc,
         order_endings_doc,
@@ -565,6 +583,7 @@ fn estop_release_doc() {}
         wire::HeldMissionSettled,
         wire::RobotPayloadSettled,
         wire::PayloadSettleRefused,
+        wire::DoorClosed,
         wire::HeldMissionResumed,
         wire::UnreadableOrder,
         wire::BootPhase,
@@ -627,6 +646,7 @@ mod tests {
             "HeldMissionSettled",
             "RobotPayloadSettled",
             "PayloadSettleRefused",
+            "DoorClosed",
             "HeldMissionResumed",
             "UnreadableOrder",
             "BootPhase",

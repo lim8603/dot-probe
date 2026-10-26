@@ -106,6 +106,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/doors/{id}/closed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /doors/{id}/closed` — a person saw a door a robot left open closed on
+         *     site; its `door_left_open` alarm clears (ADR-102). Any access token.
+         */
+        post: operations["confirm_door_closed_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/estop/release": {
         parameters: {
             query?: never;
@@ -639,6 +659,14 @@ export interface components {
              * @description New offline threshold in seconds, within the range the `GET` reports.
              */
             offline_after_secs: number;
+        };
+        /**
+         * @description Answer to `POST /doors/{id}/closed`: the door whose left-open alarm a person
+         *     cleared.
+         */
+        DoorClosed: {
+            /** @description The door's placement id. */
+            door: string;
         };
         /** @description A robot's drive limits as the console shows them. */
         DriveLimitsLive: {
@@ -1612,6 +1640,12 @@ export interface components {
         ZoneLive: {
             /** @description Robots physically inside the zone polygon. */
             occupants: string[];
+            /**
+             * @description Outline `[x, y]` (m) of a zone the fleet draws itself, a door's
+             *     (`door:<placement id>`), which no overlay holds; absent for the
+             *     overlay's own zones.
+             */
+            polygon?: number[][] | null;
             /** @description Robots granted entry by traffic that have not physically crossed yet. */
             reserved: string[];
             /**
@@ -1972,6 +2006,59 @@ export interface operations {
                 content?: never;
             };
             /** @description The fleet database is configured but not reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    confirm_door_closed_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The door's placement id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cleared and recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DoorClosed"];
+                };
+            };
+            /** @description Cleared, but the fleet database has not recorded who did it */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DoorClosed"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No door_left_open alarm stands against the door */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
             503: {
                 headers: {
                     [name: string]: unknown;

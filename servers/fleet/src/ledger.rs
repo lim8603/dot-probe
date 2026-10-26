@@ -680,6 +680,24 @@ impl Ledger {
         insert_act(&mut conn, order_id, kind, body, actor).await
     }
 
+    /// Records that a person saw `door` closed on site, clearing the alarm a
+    /// robot raised by leaving it open, with who did it. See ADR-102.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn record_door_closure(&self, door: &str, actor: &Actor) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO ledger.door_closures (door_id, actor_sub, actor_role) VALUES ($1, $2, $3)",
+        )
+        .bind(door)
+        .bind(&actor.sub)
+        .bind(&actor.role)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Writes a newly submitted order (`orders` row in `received` plus its
     /// `OrderReceived` event, one transaction) under the id `order` carries, or
     /// a fresh one when it carries none.

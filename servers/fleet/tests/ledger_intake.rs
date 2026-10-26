@@ -840,6 +840,30 @@ async fn a_persons_act_on_an_order_is_written_with_who() {
     assert!(sent, "not a status the upstream is owed");
 }
 
+/// A person who saw a door closed is written with the door and who said so
+/// (ADR-102).
+#[tokio::test]
+async fn a_door_closure_is_written_with_who() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let door = format!("DOOR-{}", Uuid::new_v4());
+    let actor = probe_fleet_server::ledger::Actor {
+        sub: "u-8".to_owned(),
+        role: "Operator".to_owned(),
+    };
+    ledger.record_door_closure(&door, &actor).await.unwrap();
+    let (sub, role): (String, String) =
+        sqlx::query_as("SELECT actor_sub, actor_role FROM ledger.door_closures WHERE door_id = $1")
+            .bind(&door)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(sub, "u-8");
+    assert_eq!(role, "Operator");
+}
+
 /// A TCP forwarder to the database that can be cut and restored, or muted:
 /// connections stay open and the database's answers are dropped.
 struct Proxy {

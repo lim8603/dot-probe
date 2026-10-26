@@ -275,6 +275,13 @@ pub enum ServerCommand {
         /// Done, or why not.
         reply: oneshot::Sender<Result<(), crate::runtime::SettlePayloadError>>,
     },
+    /// A person saw a door closed on site (ADR-102).
+    ConfirmDoorClosed {
+        /// The door's placement id.
+        door: String,
+        /// Done, or why not.
+        reply: oneshot::Sender<Result<(), crate::fleet_core::DoorNotLeftOpen>>,
+    },
     /// Settle by hand an order the ledger kept but this fleet cannot read.
     SettleUnreadable {
         /// Its order id.
@@ -890,6 +897,7 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
             zone_id: z.zone_id,
             occupants: z.occupants,
             reserved: z.reserved,
+            polygon: z.polygon,
         })
         .collect();
     let occupants = runtime.charger_occupants();
@@ -1061,8 +1069,9 @@ async fn apply_hold_command(
     }
 }
 
-/// A person settling where a payload is: on a held mission, on an order this
-/// fleet cannot read, or aboard a robot between orders.
+/// A person settling what they found on site: where a payload is, on a held
+/// mission, on an order this fleet cannot read, or aboard a robot between
+/// orders, and that a door a robot left open is closed.
 fn apply_settle_command(
     runtime: &mut FleetRuntime,
     command: ServerCommand,
@@ -1134,6 +1143,9 @@ fn apply_settle_command(
                 });
             }
             let _ = reply.send(done);
+        }
+        ServerCommand::ConfirmDoorClosed { door, reply } => {
+            let _ = reply.send(runtime.confirm_door_closed(&door));
         }
         _ => {}
     }
@@ -1351,7 +1363,8 @@ async fn apply_command(
         }
         command @ (ServerCommand::SettleHeld { .. }
         | ServerCommand::SettleUnreadable { .. }
-        | ServerCommand::SettlePayload { .. }) => {
+        | ServerCommand::SettlePayload { .. }
+        | ServerCommand::ConfirmDoorClosed { .. }) => {
             apply_settle_command(runtime, command, outbox);
         }
         command @ (ServerCommand::UnconnectedChannels { .. }
@@ -3545,6 +3558,10 @@ pub fn ws_router(
             get(drive_limits_handler).options(world_preflight),
         )
         .route(
+            "/doors/{id}/closed",
+            post(confirm_door_closed_handler).options(orders_preflight),
+        )
+        .route(
             "/missions/{id}/redirect",
             post(redirect_held_handler).options(orders_preflight),
         )
@@ -4117,6 +4134,68 @@ async fn settle_payload_handler(
             )
                 .into_response(),
         ),
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
+}
+
+/// `POST /doors/{id}/closed` — a person saw the door closed on site: the
+/// `door_left_open` alarm against it clears. Every role may say so: it is a fact
+/// seen at the door, not a setting, and who said it goes into the fleet
+/// database. 409 when no such alarm stands; 202 when the alarm cleared but the
+/// record is not written (no database, or it did not take it). See ADR-102.
+async fn confirm_door_closed_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(door): axum::extract::Path<String>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+    };
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::ConfirmDoorClosed {
+            door: door.clone(),
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(Ok(())) => {
+            tracing::warn!(door = %door, sub = %claims.sub, role = %claims.role, "a person confirmed a door left open is closed");
+            let actor = crate::ledger::Actor {
+                sub: claims.sub.to_string(),
+                role: claims.role.clone(),
+            };
+            let recorded = match state.intake.current() {
+                crate::ledger::Intake::Ledger(ledger) => {
+                    match ledger.record_door_closure(&door, &actor).await {
+                        Ok(()) => true,
+                        Err(e) => {
+                            tracing::warn!(door = %door, error = %e, "the door's closure is not recorded");
+                            false
+                        }
+                    }
+                }
+                _ => false,
+            };
+            let status = if recorded {
+                StatusCode::OK
+            } else {
+                StatusCode::ACCEPTED
+            };
+            with_cors((status, axum::Json(crate::wire::DoorClosed { door })).into_response())
+        }
+        Ok(Err(e)) => with_cors((StatusCode::CONFLICT, e.to_string()).into_response()),
         Err(_) => with_cors(
             (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
         ),

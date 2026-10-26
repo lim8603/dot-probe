@@ -1468,7 +1468,9 @@ fn distance(a: &[f64; 2], b: &[f64; 2]) -> f64 {
 /// One zone's live occupancy and reservation, as [`FleetCore::zone_states`]
 /// reports it for the fanout. Domain-side shape; [`crate::wire::ZoneLive`] is the
 /// client-facing mirror assembled in `serve`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// No `Eq`: a door zone carries its outline in metres.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ZoneState {
     /// World/overlay zone id.
     pub zone_id: String,
@@ -1476,6 +1478,9 @@ pub struct ZoneState {
     pub occupants: Vec<Uuid>,
     /// Robots granted entry that have not crossed in yet.
     pub reserved: Vec<Uuid>,
+    /// The outline of a zone the fleet draws itself (a door's), which no
+    /// overlay holds for the console to draw; `None` for the site's own zones.
+    pub polygon: Option<Vec<[f64; 2]>>,
 }
 
 /// Producer label for emitted events.
@@ -1613,8 +1618,15 @@ pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 /// A robot drove through a door and could not get it closed behind it. Raised
 /// against the door, not the robot, which drives on: the door is out of order,
 /// and the next robot through it still uses it, an open door answering as one
-/// opened. It clears once a robot gets the door closed behind it. See ADR-102.
+/// opened. It clears once a robot gets the door closed behind it, or a person
+/// says they saw it closed ([`FleetCore::confirm_door_closed`]). See ADR-102.
 pub const DOOR_LEFT_OPEN_CODE: &str = "door_left_open";
+
+/// A person said a door is closed, and no [`DOOR_LEFT_OPEN_CODE`] stands
+/// against it: there is nothing to confirm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("no door_left_open alarm stands against this door")]
+pub struct DoorNotLeftOpen;
 
 /// How many doors left open the fleet remembers having taken, so a report a
 /// robot's frames repeat is taken once. A robot repeats one only for
@@ -3818,6 +3830,7 @@ impl FleetCore {
                         zone_id: zone_id.to_string(),
                         occupants: Vec::new(),
                         reserved: Vec::new(),
+                        polygon: None,
                     });
                     states.len() - 1
                 });
@@ -3838,6 +3851,13 @@ impl FleetCore {
                     push(granted, robot_id, true);
                 }
             }
+        }
+        for state in &mut states {
+            state.polygon = world
+                .door_zones
+                .iter()
+                .find(|z| z.id == state.zone_id)
+                .map(|z| z.polygon.vertices.clone());
         }
         states
     }
@@ -6591,6 +6611,26 @@ impl FleetCore {
     /// `FleetUpdate.alarms`. See ADR-054.
     pub fn active_alarms(&self) -> impl Iterator<Item = &Alarm> {
         self.alarms.active_alarms()
+    }
+
+    /// A person saw `door` closed on site: the [`DOOR_LEFT_OPEN_CODE`] against
+    /// it clears, as if a robot had got it closed. A record of a fact, not a
+    /// setting: the next robot that leaves it open raises the alarm again. See
+    /// ADR-102.
+    ///
+    /// # Errors
+    ///
+    /// [`DoorNotLeftOpen`] when no such alarm stands against `door`.
+    pub fn confirm_door_closed(&mut self, door: &str) -> Result<(), DoorNotLeftOpen> {
+        let standing = self
+            .alarms
+            .active_alarms()
+            .any(|a| a.code.as_str() == DOOR_LEFT_OPEN_CODE && a.source == door);
+        if !standing {
+            return Err(DoorNotLeftOpen);
+        }
+        self.stand_alarm(DOOR_LEFT_OPEN_CODE, door, None);
+        Ok(())
     }
 
     /// The highest active alarm grade for one robot, or `None` if it has none —
@@ -24620,6 +24660,70 @@ pub(crate) mod tests {
         core.finish_tick();
         assert_eq!(standing(&core), 0, "the next robot through closed it");
         assert!(cleared(&core, DOOR_LEFT_OPEN_CODE));
+    }
+
+    /// A person who saw the door closed clears its alarm; with nothing standing
+    /// there is nothing to confirm, and the next robot that leaves it open
+    /// raises it again.
+    #[test]
+    fn a_person_who_saw_a_door_closed_clears_its_alarm() {
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(door_graph())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        core.install_world(door_world("RF"));
+        let robot_id = Uuid::new_v4();
+        let standing = |core: &FleetCore| {
+            core.active_alarms()
+                .filter(|a| a.code.as_str() == DOOR_LEFT_OPEN_CODE && a.source == "DOOR-1")
+                .count()
+        };
+        let leave_open = |core: &mut FleetCore| {
+            let mut robot = input(robot_id, 14.0, 0.0, true);
+            robot.doors_left_open = vec![probe_fleet_interface::DoorLeftOpen {
+                task_id: Uuid::new_v4(),
+                equipment_id: "DOOR-1".to_owned(),
+                stage: 5,
+            }];
+            core.begin_tick(&[robot]);
+            core.finish_tick();
+        };
+
+        assert_eq!(core.confirm_door_closed("DOOR-1"), Err(DoorNotLeftOpen));
+        leave_open(&mut core);
+        assert_eq!(standing(&core), 1);
+        assert_eq!(core.confirm_door_closed("DOOR-1"), Ok(()));
+        assert_eq!(standing(&core), 0);
+        assert!(cleared(&core, DOOR_LEFT_OPEN_CODE));
+        assert_eq!(core.confirm_door_closed("DOOR-1"), Err(DoorNotLeftOpen));
+        leave_open(&mut core);
+        assert_eq!(standing(&core), 1, "left open again, it stands again");
+    }
+
+    /// A door's zone carries its outline for the console, which has no overlay
+    /// zone to draw it from; the site's own zones do not.
+    #[test]
+    fn a_door_zone_carries_its_outline() {
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(door_graph())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        core.install_world(door_world("RF"));
+        let states = core.zone_states(&[(Uuid::new_v4(), 11.0, 0.0)]);
+        let door = states
+            .iter()
+            .find(|s| s.zone_id == "door:DOOR-1")
+            .expect("the robot holds the door");
+        let outline = door.polygon.as_ref().expect("an outline");
+        assert_eq!(outline.len(), 4);
+        assert!(
+            states
+                .iter()
+                .filter(|s| !s.zone_id.starts_with("door:"))
+                .all(|s| s.polygon.is_none())
+        );
     }
 
     /// A core on `graph` carrying door `DOOR-1`, with one navigate mission to B
