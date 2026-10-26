@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use super::background::draw;
 use super::bundle::bundle;
 use super::knowledge::KnowledgePack;
-use super::layout::{Params, Site, lay_out};
+use super::layout::{Params, PlacedKind, Site, lay_out};
 use super::overlay::{LAYOUT_CHECKS, judge, overlay};
 use super::render::{Sheet, layout_svg, sheet_svg};
 use super::spec::SiteSpec;
@@ -115,8 +115,19 @@ fn the_battery_spec_lays_out_a_site_the_gate_passes() {
         );
     }
     assert!(background.columns > 0, "no column stands");
-    // The outer wall's two faces, four sides each, and four per column.
-    assert_eq!(background.walls.len(), 8 + 4 * background.columns);
+    // The outer wall's two faces, four sides each, and four per column. The
+    // shipping conveyor opens the east side: each face's east side splits in
+    // two, and the opening has a jamb at each edge.
+    let exits = site
+        .equipment
+        .iter()
+        .filter(|e| e.kind == PlacedKind::Exit)
+        .count();
+    assert_eq!(exits, 1);
+    assert_eq!(
+        background.walls.len(),
+        8 + 4 * exits + 4 * background.columns
+    );
     assert!(site.warnings.is_empty(), "{}", site.warnings.join("\n"));
     let robots: usize = site.models.iter().map(|m| m.count).sum();
     assert_eq!(robots, 50);

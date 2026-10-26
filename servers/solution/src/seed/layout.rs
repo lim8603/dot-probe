@@ -233,6 +233,8 @@ pub enum PlacedKind {
     Process,
     Stocker,
     Charger,
+    /// Takes the goods out through the east wall, which opens where it passes.
+    Exit,
 }
 
 /// A port of a placement: its contact node and the heading a robot docks with.
@@ -603,7 +605,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
             .map_or(0.0, |u| number(&u.transfer_height).unwrap_or(0.0))
     };
     let restricted_of = |id: &str| spec.equipment.get(id).is_some_and(|u| u.restricted);
-    let name_of = |id: &str| catalogue(id).map_or_else(|| id.to_owned(), |e| e.name.clone());
+    let name_of = |id: &str| catalogue(id).map_or_else(|| id.to_owned(), |e| e.label.clone());
 
     // Equipment across a boundary: a column along it, entered from the west
     // zone's aisle at the front and the east zone's at the back.
@@ -623,7 +625,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
             if fits < 1.0 {
                 warnings.push(format!(
                     "{}: no room across the {} / {} boundary",
-                    arch.name, b.west, b.east
+                    arch.label, b.west, b.east
                 ));
                 continue;
             }
@@ -645,7 +647,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
                 equipment.push(Placed {
                     id,
                     archetype: b.equipment.clone(),
-                    name: arch.name.clone(),
+                    name: arch.label.clone(),
                     zone: b.west.clone(),
                     kind: PlacedKind::Process,
                     rect: [x - depth / 2.0, y0, x + depth / 2.0, y0 + face_w],
@@ -894,6 +896,63 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
 
     // 7 Junction arcs, before anything that keeps its distance from them; then ports.
     net.junctions();
+
+    // Exits: past the last cross aisle, docked into from its east lane where
+    // the port keeps its distance from the aisle's stops, nearest the half's
+    // middle, and running out through the east wall, which moves east to hold
+    // them.
+    let east_lane = xs[xs.len() - 1] + h;
+    for exit in &spec.exits {
+        let Some(arch) = catalogue(&exit.equipment) else {
+            continue;
+        };
+        let face_w = arch.values.get("width").and_then(bottom).unwrap_or(0.0);
+        let depth = arch.values.get("depth").and_then(top).unwrap_or(0.0);
+        let (hy0, hy1) = halves(exit.half);
+        let middle = half_m(f64::midpoint(hy0, hy1));
+        let Some(yc) = search(middle, (hy1 - hy0 - face_w) / 2.0)
+            .into_iter()
+            .find(|&y| net.free(pt(east_lane, y), stop_gap, None))
+        else {
+            warnings.push(format!(
+                "{}: no place on the east aisle keeps its distance",
+                arch.label
+            ));
+            continue;
+        };
+        let x0 = east_lane + clear;
+        let wall = ((x0 + depth - p.wall_thickness) * 2.0).ceil() / 2.0;
+        if wall > width {
+            notes.push(format!(
+                "{} at the east end: the building grows from {width} m to {wall} m long",
+                arch.label
+            ));
+            width = wall;
+        }
+        let id = next_id(&strips[strips.len() - 1].code, &arch.code);
+        equipment.push(Placed {
+            id,
+            archetype: exit.equipment.clone(),
+            name: arch.label.clone(),
+            zone: exit.zone.clone(),
+            kind: PlacedKind::Exit,
+            // To the wall's outer face: at least its own depth, past the wall.
+            rect: [
+                x0,
+                yc - face_w / 2.0,
+                width + p.wall_thickness,
+                yc + face_w / 2.0,
+            ],
+            ports: Vec::new(),
+            restricted: restricted_of(&exit.equipment),
+            transfer_height: height_of(&exit.equipment),
+        });
+        pending.push(PendingPort {
+            equipment: equipment.len() - 1,
+            root: [east_lane, yc],
+            end: [x0 + p.dock_inset, yc],
+        });
+    }
     for pp in pending {
         place_port(
             &mut net,
@@ -1121,7 +1180,7 @@ fn fleet(spec: &SiteSpec, pack: &KnowledgePack, n: usize) -> Result<Vec<Model>, 
         let count = (share.share.value.unwrap_or(0.0) * n as f64).round() as usize;
         models.push(Model {
             robot: share.robot.clone(),
-            name: robot.name.clone(),
+            name: robot.label.clone(),
             count,
             zones: share.zones.clone(),
             width,
@@ -1396,7 +1455,7 @@ fn fill_row(
         equipment.push(Placed {
             id,
             archetype: k.clone(),
-            name: arch.name.clone(),
+            name: arch.label.clone(),
             zone: zone.id.clone(),
             kind: PlacedKind::Process,
             rect,
@@ -1466,12 +1525,16 @@ fn place_port(
 ) {
     let e = &equipment[pp.equipment];
     let [x0, y0, x1, y1] = e.rect;
-    // A port entered from a horizontal lane slides along x, else along y.
+    // A port entered from a horizontal lane slides along x, else along y,
+    // a metre short of the face's ends; a face narrower than that keeps it
+    // at its middle.
     let along_x = (pp.root[1] - pp.end[1]).abs() > 1e-6;
-    let (lo, hi) = if along_x {
-        (x0 + 1.0, x1 - 1.0)
+    let (a, b) = if along_x { (x0, x1) } else { (y0, y1) };
+    let (lo, hi) = if b - a > 2.0 {
+        (a + 1.0, b - 1.0)
     } else {
-        (y0 + 1.0, y1 - 1.0)
+        let mid = f64::midpoint(a, b);
+        (mid, mid)
     };
     let base = if along_x { pp.root[0] } else { pp.root[1] };
     let root_pt = pt(pp.root[0], pp.root[1]);

@@ -1,9 +1,11 @@
 //! What a spec composes the site of: process zones along the flow and what
 //! fills each half of them, equipment standing across a zone boundary, the
-//! fleet's models by zone, and how each kind of equipment presents its ports.
+//! exit the goods leave by at the east end, the fleet's models by zone, and
+//! how each kind of equipment presents its ports.
 //!
-//! Composition is a choice made for the site, so a zone, a boundary and a
-//! fleet share each name the record they rest on like any other spec value.
+//! Composition is a choice made for the site, so a zone, a boundary, an exit
+//! and a fleet share each name the record they rest on like any other spec
+//! value.
 //! Names refer to the pack: process areas, robot and equipment archetypes.
 //! See ADR-100.
 
@@ -120,6 +122,19 @@ pub struct BoundarySpec {
     pub basis: Basis,
 }
 
+/// Equipment at the east end of the flow that takes the finished goods out
+/// through the east wall (a shipping conveyor), in one half of the last zone.
+/// Robots set the goods down on it from the east aisle; the building's east end
+/// grows to hold it, and the wall opens where it passes.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExitSpec {
+    pub zone: String,
+    pub half: Half,
+    pub equipment: String,
+    pub basis: Basis,
+}
+
 /// A robot model's share of the fleet and the zones it works.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -192,6 +207,7 @@ pub struct PayloadSpec {
 pub(crate) struct Composition<'a> {
     pub zones: &'a [ZoneSpec],
     pub boundaries: &'a [BoundarySpec],
+    pub exits: &'a [ExitSpec],
     pub fleet: &'a [FleetShare],
     pub equipment: &'a BTreeMap<String, EquipmentUse>,
     pub payloads: &'a [PayloadSpec],
@@ -320,6 +336,29 @@ impl Composition<'_> {
             count(check_basis(
                 &format!("{at}.basis"),
                 &boundary.basis,
+                false,
+                pack,
+                Some(site),
+                issues,
+            ));
+        }
+        let mut exit_halves = BTreeSet::new();
+        for (i, exit) in self.exits.iter().enumerate() {
+            let at = format!("exit[{i}]");
+            if self.zones.last().is_none_or(|z| z.id != exit.zone) {
+                issues.push(issue(
+                    &at,
+                    "`zone` is not the last zone: goods leave at the east end of the flow",
+                ));
+            }
+            if !exit_halves.insert(exit.half) {
+                issues.push(issue(&at, "a second exit in the same half"));
+            }
+            check_equipment(&at, &exit.equipment, pack, site, issues);
+            used.insert(exit.equipment.as_str());
+            count(check_basis(
+                &format!("{at}.basis"),
+                &exit.basis,
                 false,
                 pack,
                 Some(site),

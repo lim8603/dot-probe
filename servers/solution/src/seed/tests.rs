@@ -124,6 +124,7 @@ const ROBOTS: &str = r#"
 [[robot]]
 id = "roll_lift"
 name = "Roll lift carrier"
+label = "Roll lift carrier"
 size_class = "large"
 statement = "A lift carrier that sets a roll on a latch rack and backs out."
 industry = ["secondary_battery"]
@@ -137,6 +138,7 @@ const EQUIPMENT: &str = r#"
 id = "vacuum_oven"
 code = "OVN"
 name = "Vacuum oven"
+label = "Vacuum oven"
 statement = "A pass-through oven a roll goes in at the front of and out at the back."
 industry = ["secondary_battery"]
 process_area = ["electrode"]
@@ -874,6 +876,24 @@ fn a_catalogue_id_is_snake_case() {
     assert_one(
         &pack_issues(robots, "id = \"roll_lift\"", "id = \"RollLift\""),
         "robot RollLift: the id is not snake_case ASCII",
+    );
+}
+
+/// What a seed names in the product is English; the pack's own word stays
+/// in `name`.
+#[test]
+fn an_archetype_label_is_printable_ascii() {
+    assert_one(
+        &pack_issues(
+            robots,
+            "label = \"Roll lift carrier\"",
+            "label = \"롤 운반 리프트\"",
+        ),
+        "robot roll_lift: `label` is not printable ASCII",
+    );
+    assert_one(
+        &pack_issues(equipment, "label = \"Vacuum oven\"", "label = \" \""),
+        "equipment vacuum_oven: `label` is empty",
     );
 }
 

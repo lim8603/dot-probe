@@ -142,6 +142,7 @@ pub fn sheet_svg(
                 PlacedKind::Process => ("#cfd8dc", "#455a64"),
                 PlacedKind::Stocker => ("#d1c4e9", "#4527a0"),
                 PlacedKind::Charger => ("#c8e6c9", "#2e7d32"),
+                PlacedKind::Exit => ("#ffe0b2", "#e65100"),
             };
             let _ = writeln!(
                 s,

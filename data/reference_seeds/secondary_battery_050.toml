@@ -55,7 +55,7 @@ heading_deviation = { value = 45, unit = "deg", basis = { assumption = "A-140" }
 [[zone]]
 id = "service"
 code = "SV"
-name = "정비 · 대기"
+name = "Service and waiting"
 share = { value = 0.1, unit = "ratio", basis = { assumption = "A-121" } }
 composition = { assumption = "A-122" }
 north = [{ fill = "service" }]
@@ -64,7 +64,7 @@ south = [{ fill = "service" }]
 [[zone]]
 id = "electrode"
 code = "EL"
-name = "전극"
+name = "Electrode"
 process_area = "electrode"
 share = { value = 0.26, unit = "ratio", basis = { assumption = "A-007" } }
 composition = { assumption = "A-013" }
@@ -78,7 +78,7 @@ south = [
 [[zone]]
 id = "cell_assembly"
 code = "AS"
-name = "조립"
+name = "Cell assembly"
 process_area = "cell_assembly"
 share = { value = 0.23, unit = "ratio", basis = { assumption = "A-008" } }
 composition = { assumption = "A-123" }
@@ -88,7 +88,7 @@ south = [{ fill = "rows", rows = [["magazine_buffer_rack"], ["cell_tray_buffer_r
 [[zone]]
 id = "formation"
 code = "FM"
-name = "활성화"
+name = "Formation"
 process_area = "formation"
 share = { value = 0.23, unit = "ratio", basis = { assumption = "A-009" } }
 composition = { assumption = "A-015" }
@@ -101,7 +101,7 @@ south = [
 [[zone]]
 id = "module_pack"
 code = "MP"
-name = "모듈 · 팩"
+name = "Module and pack"
 process_area = "module_pack"
 share = { value = 0.18, unit = "ratio", basis = { assumption = "A-010" } }
 composition = { assumption = "A-124" }
@@ -115,6 +115,14 @@ east = "cell_assembly"
 half = "south"
 equipment = "vacuum_oven"
 basis = { testimony = "M-21" }
+
+# Packed modules and packs leave through the east wall on a conveyor at the
+# end of the packing lines.
+[[exit]]
+zone = "module_pack"
+half = "south"
+equipment = "shipping_conveyor"
+basis = { assumption = "A-149" }
 
 # --- the fleet: a model per process area, kitting everywhere -------------------
 [[fleet]]
@@ -254,6 +262,10 @@ handover = "lift"
 
 [equipment.pack_inspection_line]
 port_spacing = { value = 12, unit = "m", basis = { assumption = "A-052" } }
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "lift"
+
+[equipment.shipping_conveyor]
 transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
 handover = "lift"
 

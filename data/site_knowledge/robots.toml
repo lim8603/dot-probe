@@ -7,6 +7,7 @@
 # [[robot]]
 # id = "roll_lift"
 # name = "..."
+# label = "..."                           # English: the name a seed gives a model
 # size_class = "large"
 # statement = "..."
 # industry = ["secondary_battery"]          # empty = any
@@ -16,6 +17,7 @@
 [[robot]]
 id = "small_lift"
 name = "소형 잠입 리프트 AMR"
+label = "Small under-ride lift AMR"
 size_class = "small"
 statement = "카트 · 랙 · 소형 팔레트 밑으로 들어가 리프트로 들어 올려 나르는 1 m 급 AMR 이다."
 values.length = { range = { min = 0.948, max = 1.152 }, unit = "m", basis = { fact = ["F-0093", "F-0097", "F-0100", "F-0103"] } }
@@ -26,6 +28,7 @@ values.payload = { range = { min = 600, max = 1500 }, unit = "kg", basis = { fac
 [[robot]]
 id = "small_conveyor_top"
 name = "소형 컨베이어 탑 AMR"
+label = "Small conveyor-top AMR"
 size_class = "small"
 statement = "차체 위 롤러 · 벨트 컨베이어로 라인 설비와 트레이 · 매거진을 주고받는 1 m 급 AMR 이며, 설비 포트에 거의 닿게 붙어 이재한다."
 values.length = { range = { min = 0.95, max = 1.45 }, unit = "m", basis = { fact = ["F-0106"] } }
@@ -36,6 +39,7 @@ values.payload = { range = { min = 100, max = 400 }, unit = "kg", basis = { fact
 [[robot]]
 id = "medium_lift"
 name = "중형 리프트 AMR"
+label = "Medium lift AMR"
 size_class = "medium"
 statement = "2 t 급 짐 밑으로 들어가 리프트로 들어 올려 나르는 1.5 m 급 AMR 이다."
 values.length = { value = 1.523, unit = "m", basis = { fact = ["F-0110"] } }
@@ -46,6 +50,7 @@ values.payload = { value = 2000, unit = "kg", basis = { fact = ["F-0113"] } }
 [[robot]]
 id = "roll_lift"
 name = "롤 운반 리프트 로봇"
+label = "Roll lift robot"
 size_class = "large"
 statement = "이차전지 전극 롤을 축을 좌우로 눕혀 차체 위 받침에 싣고, 리프트를 올린 채 롤 축과 나란한 긴 면을 앞세워 설비에 들어가 리프트를 내려 걸쇠에 걸어 두고 뒤로 빠지는 리프트형 로봇이다(캔틸레버형이 아니다). 롤 길이가 차체 좌우 폭을 정해 폭이 앞뒤 길이보다 크다."
 industry = ["secondary_battery"]
@@ -56,6 +61,7 @@ values.payload = { value = 1000, unit = "kg", basis = { fact = ["F-0143"] } }
 [[robot]]
 id = "module_pack_carrier"
 name = "모듈 · 팩 운반 대형 AMR"
+label = "Module and pack carrier AMR"
 size_class = "large"
 statement = "이차전지 모듈 · 팩 구역에서 모듈 · 팩과 그 지그를 리프트나 적재판에 싣고 나르는 2 m 급 AMR 이다."
 industry = ["secondary_battery"]
@@ -66,6 +72,7 @@ values.payload = { range = { min = 1000, max = 2500 }, unit = "kg", basis = { fa
 [[robot]]
 id = "pallet_forklift"
 name = "팔레트 무인 지게차"
+label = "Autonomous pallet forklift"
 size_class = "forklift"
 statement = "반입 · 출하 구역에서 팔레트를 포크로 떠서 나르는 1.5 t 급 무인 지게차이며, 보통 공정 구역과 따로 나눈 구역에서 다닌다. 길이는 포크를 포함한다."
 values.length = { range = { min = 2.543, max = 2.63 }, unit = "m", basis = { fact = ["F-0120", "F-0122"] } }

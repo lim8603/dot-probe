@@ -21,7 +21,9 @@ use serde::Deserialize;
 use super::knowledge::{
     AppliesTo, Grade, KnowledgePack, PackIssue, Range, check_quantity, is_snake_case, issue,
 };
-use super::site::{BoundarySpec, Composition, EquipmentUse, FleetShare, PayloadSpec, ZoneSpec};
+use super::site::{
+    BoundarySpec, Composition, EquipmentUse, ExitSpec, FleetShare, PayloadSpec, ZoneSpec,
+};
 
 /// The spec schema this build reads.
 pub const SPEC_SCHEMA: u32 = 1;
@@ -54,6 +56,9 @@ pub struct SiteSpec {
     /// Equipment standing across a zone boundary.
     #[serde(default, rename = "boundary")]
     pub boundaries: Vec<BoundarySpec>,
+    /// Equipment the goods leave by at the east end.
+    #[serde(default, rename = "exit")]
+    pub exits: Vec<ExitSpec>,
     /// The fleet's robot models by share.
     #[serde(default)]
     pub fleet: Vec<FleetShare>,
@@ -257,6 +262,7 @@ impl SiteSpec {
         Composition {
             zones: &self.zones,
             boundaries: &self.boundaries,
+            exits: &self.exits,
             fleet: &self.fleet,
             equipment: &self.equipment,
             payloads: &self.payloads,

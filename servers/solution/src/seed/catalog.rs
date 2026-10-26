@@ -36,6 +36,10 @@ pub const EQUIPMENT_GEOMETRY: [&str; 2] = ["width", "depth"];
 pub struct RobotArchetype {
     pub id: String,
     pub name: String,
+    /// The name a seed gives the models it puts into the product. English, as
+    /// the product stores the names it seeds; `name` is the pack's own word.
+    /// See ADR-076.
+    pub label: String,
     pub size_class: SizeClass,
     pub statement: String,
     /// Industries it serves; empty = any.
@@ -53,6 +57,9 @@ pub struct EquipmentArchetype {
     /// Three capitals or digits: the kind's part of a unit's tag (`EL-CTR-01`).
     pub code: String,
     pub name: String,
+    /// The name a seed gives the units it puts into the product, in English
+    /// like [`RobotArchetype::label`].
+    pub label: String,
     pub statement: String,
     pub industry: Vec<String>,
     /// Process areas it stands in; one standing between two joins them.
@@ -135,6 +142,7 @@ pub(crate) fn check_catalogue(pack: &KnowledgePack, issues: &mut Vec<PackIssue>)
     for robot in pack.robots.values() {
         let at = format!("robot {}", robot.id);
         check_head(&at, &robot.id, &robot.name, &robot.statement, issues);
+        check_label(&at, &robot.label, issues);
         check_industries(&at, &robot.industry, pack, issues);
         check_values(
             &at,
@@ -164,6 +172,7 @@ pub(crate) fn check_catalogue(pack: &KnowledgePack, issues: &mut Vec<PackIssue>)
             &equipment.statement,
             issues,
         );
+        check_label(&at, &equipment.label, issues);
         if equipment.industry.is_empty() {
             issues.push(issue(
                 &at,
@@ -171,28 +180,7 @@ pub(crate) fn check_catalogue(pack: &KnowledgePack, issues: &mut Vec<PackIssue>)
             ));
         }
         check_industries(&at, &equipment.industry, pack, issues);
-        for id in &equipment.process_area {
-            match pack.process_areas.get(id) {
-                None => issues.push(issue(
-                    &at,
-                    format!("process area `{id}` is not in the vocabulary"),
-                )),
-                // With no industry named, that defect is reported once above.
-                Some(area)
-                    if !equipment.industry.is_empty()
-                        && !equipment.industry.contains(&area.industry) =>
-                {
-                    issues.push(issue(
-                        &at,
-                        format!(
-                            "process area `{id}` belongs to `{}`, not a listed industry",
-                            area.industry
-                        ),
-                    ));
-                }
-                Some(_) => {}
-            }
-        }
+        check_process_areas(&at, equipment, pack, issues);
         check_values(
             &at,
             &equipment.values,
@@ -234,6 +222,38 @@ pub(crate) fn check_catalogue(pack: &KnowledgePack, issues: &mut Vec<PackIssue>)
     }
 }
 
+/// Each process area an equipment archetype stands in is in the vocabulary,
+/// under one of its industries.
+fn check_process_areas(
+    at: &str,
+    equipment: &EquipmentArchetype,
+    pack: &KnowledgePack,
+    issues: &mut Vec<PackIssue>,
+) {
+    for id in &equipment.process_area {
+        match pack.process_areas.get(id) {
+            None => issues.push(issue(
+                at,
+                format!("process area `{id}` is not in the vocabulary"),
+            )),
+            // With no industry named, that defect is reported once by the caller.
+            Some(area)
+                if !equipment.industry.is_empty()
+                    && !equipment.industry.contains(&area.industry) =>
+            {
+                issues.push(issue(
+                    at,
+                    format!(
+                        "process area `{id}` belongs to `{}`, not a listed industry",
+                        area.industry
+                    ),
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+}
+
 /// Whether `code` is `len` ASCII capitals or digits, starting with a capital.
 pub(crate) fn is_tag_code(code: &str, len: usize) -> bool {
     code.len() == len
@@ -251,6 +271,15 @@ fn check_head(at: &str, id: &str, name: &str, statement: &str, issues: &mut Vec<
         if value.trim().is_empty() {
             issues.push(issue(at, format!("`{field}` is empty")));
         }
+    }
+}
+
+/// A label goes into the product as a name, so it is printable ASCII.
+fn check_label(at: &str, label: &str, issues: &mut Vec<PackIssue>) {
+    if label.trim().is_empty() {
+        issues.push(issue(at, "`label` is empty"));
+    } else if !label.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
+        issues.push(issue(at, "`label` is not printable ASCII"));
     }
 }
 

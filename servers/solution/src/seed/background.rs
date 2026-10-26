@@ -98,8 +98,19 @@ pub fn draw(site: &Site, frame: Frame) -> Result<Background, String> {
     drawing.header.version_guid = uuid::Uuid::from_u128(FINGERPRINT);
     let (w, h) = (site.width, site.height);
     let t = frame.wall_thickness;
-    rect(&mut drawing, WALL, [0.0, 0.0, w, h]);
-    rect(&mut drawing, WALL, [-t, -t, w + t, h + t]);
+    let mut openings: Vec<[f64; 2]> = site
+        .equipment
+        .iter()
+        .filter(|e| e.kind == PlacedKind::Exit)
+        .map(|e| [e.rect[1], e.rect[3]])
+        .collect();
+    openings.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    wall(&mut drawing, [0.0, 0.0, w, h], &openings);
+    wall(&mut drawing, [-t, -t, w + t, h + t], &openings);
+    for &[y0, y1] in &openings {
+        line(&mut drawing, WALL, [w, y0], [w + t, y0]);
+        line(&mut drawing, WALL, [w, y1], [w + t, y1]);
+    }
 
     // A robot's body reaches half the widest model's width from a link.
     let reach = site.models.iter().map(|m| m.width).fold(0.0, f64::max) / 2.0;
@@ -254,6 +265,47 @@ fn rect(drawing: &mut Drawing, layer: &str, r: [f64; 4]) {
         });
     }
     polyline.set_is_closed(true);
+    add(drawing, layer, EntityType::LwPolyline(polyline));
+}
+
+/// One face of the building's wall around `r`, open on its east side across
+/// each of `openings` (`[y0, y1]`, sorted): closed when there are none.
+fn wall(drawing: &mut Drawing, r: [f64; 4], openings: &[[f64; 2]]) {
+    let (Some(first), Some(last)) = (openings.first(), openings.last()) else {
+        rect(drawing, WALL, r);
+        return;
+    };
+    let mut polyline = LwPolyline::default();
+    for (x, y) in [
+        (r[2], last[1]),
+        (r[2], r[3]),
+        (r[0], r[3]),
+        (r[0], r[1]),
+        (r[2], r[1]),
+        (r[2], first[0]),
+    ] {
+        polyline.vertices.push(LwPolylineVertex {
+            x,
+            y,
+            ..Default::default()
+        });
+    }
+    add(drawing, WALL, EntityType::LwPolyline(polyline));
+    for pair in openings.windows(2) {
+        line(drawing, WALL, [r[2], pair[0][1]], [r[2], pair[1][0]]);
+    }
+}
+
+/// An open two-point polyline from `a` to `b`.
+fn line(drawing: &mut Drawing, layer: &str, a: [f64; 2], b: [f64; 2]) {
+    let mut polyline = LwPolyline::default();
+    for [x, y] in [a, b] {
+        polyline.vertices.push(LwPolylineVertex {
+            x,
+            y,
+            ..Default::default()
+        });
+    }
     add(drawing, layer, EntityType::LwPolyline(polyline));
 }
 

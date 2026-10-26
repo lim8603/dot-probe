@@ -253,7 +253,7 @@ pub fn bundle(
         let (w, d) = (millimetres(x1 - x0), millimetres(y1 - y0));
         let (kind, base, protocol) = match e.kind {
             PlacedKind::Charger => ("Charger", "charger".to_owned(), CHARGER),
-            PlacedKind::Process | PlacedKind::Stocker => {
+            PlacedKind::Process | PlacedKind::Stocker | PlacedKind::Exit => {
                 let handover = spec
                     .equipment
                     .get(&e.archetype)

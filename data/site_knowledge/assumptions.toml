@@ -1224,3 +1224,17 @@ statement = "이차전지 레퍼런스 현장의 키팅 카트는 자재를 실�
 applies_to = { industry = ["secondary_battery"] }
 where_to_look = "키팅 카트 규격 · 적재 자재 무게 · 현장 경험자 확인"
 recorded = 2026-10-24
+
+[[assumption]]
+id = "A-148"
+statement = "이차전지 레퍼런스 현장의 출하 컨베이어는 폭 1.6 m · 길이 4.0 m 로 두며, 모듈 · 팩 운반 대형 AMR 이 모듈 · 팩(길이 2.0 m · 폭 1.2 m)을 리프트로 내려놓는 이재대 하나와 벽까지의 이송 구간을 담는다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "출하 컨베이어 · 이재대 규격(설비사 자료) · 완제품 출하 동선(학습용 현장 CAD 도면)"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-149"
+statement = "이차전지 레퍼런스 현장의 완제품은 모듈 · 팩 구역 남쪽 반쪽(검사 · 포장 라인 쪽) 동쪽 끝의 출하 컨베이어 하나로 동쪽 벽을 관통해 나가며, 반입 · 출하 지게차 구역을 따로 나누기 전까지 출하 도크 자리를 이 컨베이어가 대신한다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "완제품 창고 · 출하 도크(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-26
