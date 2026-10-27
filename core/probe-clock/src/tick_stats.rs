@@ -82,6 +82,17 @@ impl TickStats {
         }
     }
 
+    /// Forgets every tick recorded, keeping the period, so what follows is
+    /// measured on its own. A tick recorded while this runs may be half
+    /// kept: a count without its sample, or the reverse.
+    pub fn reset(&self) {
+        self.ticks.store(0, Ordering::Relaxed);
+        self.overruns.store(0, Ordering::Relaxed);
+        self.wake.reset();
+        self.exec.reset();
+        self.response.reset();
+    }
+
     /// What the thread has recorded so far.
     #[must_use]
     pub fn summary(&self) -> TickSummary {
@@ -147,6 +158,13 @@ impl Histogram {
         let us = micros(value);
         self.max_us.fetch_max(us, Ordering::Relaxed);
         self.buckets[bucket(us)].fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn reset(&self) {
+        self.max_us.store(0, Ordering::Relaxed);
+        for count in &self.buckets {
+            count.store(0, Ordering::Relaxed);
+        }
     }
 
     fn summary(&self) -> Spread {

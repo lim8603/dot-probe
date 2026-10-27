@@ -455,6 +455,18 @@ impl FleetServerHandle {
     }
 }
 
+/// The deadline the tick loop sleeps to next: one `period` after the `last`, so
+/// the work between passes does not stretch the period and the sim clock keeps
+/// pace with the wall; or `now`, when the loop has fallen more than a period
+/// behind, so it does not run passes back to back to catch up.
+fn next_deadline(
+    last: tokio::time::Instant,
+    period: Duration,
+    now: tokio::time::Instant,
+) -> tokio::time::Instant {
+    (last + period).max(now)
+}
+
 /// Spawn the tick task that owns `runtime`, applying queued commands before each
 /// tick and broadcasting a [`FleetUpdate`] after it. Returns the control handle.
 ///
@@ -531,6 +543,7 @@ pub fn spawn_fleet_loop(
         let mut index_stalled = false;
 
         let mut closed_reply: Option<oneshot::Sender<()>> = None;
+        let mut deadline = tokio::time::Instant::now();
         'run: loop {
             // Pace wall-time by the sim-clock rate (rate > 1 = accelerated).
             // `base_ms` is a tick period (~hundreds of ms) and the result is a positive
@@ -551,10 +564,13 @@ pub fn spawn_fleet_loop(
             if let Some(beat) = &beat {
                 beat.beat(quiet);
             }
-            let asleep = tick_times.is_some().then(Instant::now);
-            tokio::time::sleep(quiet).await;
+            deadline = next_deadline(deadline, quiet, tokio::time::Instant::now());
+            tokio::time::sleep_until(deadline).await;
             // How late the sleep ended, and when the pass's work began.
-            let awake = asleep.map(|at| (at.elapsed().saturating_sub(quiet), Instant::now()));
+            let awake = tick_times.is_some().then(|| {
+                let late = tokio::time::Instant::now().saturating_duration_since(deadline);
+                (late, Instant::now())
+            });
             #[cfg(feature = "test-support")]
             hang_if_asked().await;
 
@@ -6666,6 +6682,19 @@ mod tests {
             .await
             .unwrap();
         assert!(rx.await.unwrap().is_err());
+    }
+
+    /// The loop sleeps to one period after its last deadline, however long the
+    /// pass's work took, and starts the count afresh once it falls a period
+    /// behind.
+    #[test]
+    fn the_loop_keeps_its_period_through_its_work_and_restarts_when_behind() {
+        let period = Duration::from_millis(200);
+        let start = tokio::time::Instant::now();
+        let after_work = start + Duration::from_millis(40);
+        assert_eq!(next_deadline(start, period, after_work), start + period);
+        let far_behind = start + Duration::from_millis(500);
+        assert_eq!(next_deadline(start, period, far_behind), far_behind);
     }
 
     /// Asked to, every pass of the loop times each of its phases, the core's

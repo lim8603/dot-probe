@@ -3,13 +3,20 @@
 //! every [`PERIOD`].
 //!
 //! The file is one JSON object, `{"phases": [{"name": …, "interval_us": …,
-//! "ticks": …, "overruns": …, "wake": {…}, "exec": {…}, "response": {…}}]}`, each
-//! spread in µs with its sample count, maximum and percentiles. `loop` is one
-//! pass of the loop: its wake is how late the sleep ended, its exec the pass's
-//! work, its response the two together, and an overrun a pass whose work
-//! outlasted the period. Every other phase is one part of a pass and fills exec
-//! alone. `tick` and the core's phases run more than once in a pass when the
-//! clock runs fast, so their tick counts can exceed the loop's.
+//! "ticks": …, "overruns": …, "wake": {…}, "exec": {…}, "response": {…}}],
+//! "window_secs": …, "window": {"index": …, "phases": […]}}`, each spread in µs
+//! with its sample count, maximum and percentiles. `phases` holds everything
+//! since the start. `window` holds the last whole [`WINDOW`] alone, numbered from
+//! 1, and is `null` until the first one closes: percentiles since the start
+//! cannot be taken apart, so a run that changes its load part way (a deadlock,
+//! a held intake) is read window by window.
+//!
+//! `loop` is one pass of the loop: its wake is how late it woke past the
+//! deadline it slept to, its exec the pass's work, its response the two
+//! together, and an overrun a pass whose work outlasted the period. Every other
+//! phase is one part of a pass and fills exec alone. `tick` and the core's
+//! phases run more than once in a pass when the clock runs fast, so their tick
+//! counts can exceed the loop's.
 //!
 //! With no report asked for, nothing is timed: a [`Lap`] started without
 //! [`TickTimes`] reads no clock.
@@ -18,13 +25,16 @@
 //! half of one.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use probe_clock::tick_stats::{TickStats, TickSummary};
 
 /// How often the file is rewritten while the fleet runs.
 pub const PERIOD: Duration = Duration::from_secs(1);
+
+/// How long each window the file reports on its own lasts.
+pub const WINDOW: Duration = Duration::from_mins(1);
 
 /// The environment variable naming the file. It differs from the robot's
 /// `PROBE_TICK_REPORT` so a stack that hands one environment to every process
@@ -104,10 +114,15 @@ impl Phase {
 /// documentation.
 #[derive(Debug)]
 pub struct TickTimes {
-    /// One per [`Phase::ALL`], on the heap: a dozen histograms are over a
-    /// hundred KB, and built as an array they overflow the main thread's stack
-    /// in a debug build.
+    /// Everything since the start, one per [`Phase::ALL`]. On the heap: a dozen
+    /// histograms are over a hundred KB, and built as an array they overflow
+    /// the main thread's stack in a debug build.
     phases: Box<[TickStats]>,
+    /// The window still open, one per [`Phase::ALL`].
+    open: Box<[TickStats]>,
+    /// The last window closed, by its number from 1, and what each phase
+    /// recorded in it.
+    closed: Mutex<Option<(u64, Vec<TickSummary>)>>,
 }
 
 impl TickTimes {
@@ -115,36 +130,56 @@ impl TickTimes {
     /// the clock's normal rate.
     #[must_use]
     pub fn new(interval: Duration) -> Self {
-        Self {
-            phases: Phase::ALL
+        let stats = || {
+            Phase::ALL
                 .iter()
                 .map(|_| {
                     let stats = TickStats::new();
                     stats.set_interval(interval);
                     stats
                 })
-                .collect(),
+                .collect()
+        };
+        Self {
+            phases: stats(),
+            open: stats(),
+            closed: Mutex::new(None),
         }
     }
 
     /// Records one run of `phase` that took `took`.
     pub fn record(&self, phase: Phase, took: Duration) {
-        self.phases[phase as usize].ticked(took, None, false);
+        for stats in [&self.phases, &self.open] {
+            stats[phase as usize].ticked(took, None, false);
+        }
     }
 
-    /// Records one pass of the loop that woke `late` past the end of its sleep
-    /// and whose work took `work`, against the `period` it sleeps between
-    /// passes.
+    /// Records one pass of the loop that woke `late` past the deadline it slept
+    /// to and whose work took `work`, against the `period` between deadlines.
     pub fn pass(&self, late: Duration, work: Duration, period: Duration) {
-        let stats = &self.phases[Phase::Loop as usize];
-        stats.woke(late);
-        stats.ticked(work, Some(late + work), work > period);
+        for stats in [&self.phases, &self.open] {
+            let stats = &stats[Phase::Loop as usize];
+            stats.woke(late);
+            stats.ticked(work, Some(late + work), work > period);
+        }
     }
 
-    /// What `phase` has recorded so far.
+    /// What `phase` has recorded since the start.
     #[must_use]
     pub fn summary(&self, phase: Phase) -> TickSummary {
         self.phases[phase as usize].summary()
+    }
+
+    /// Closes the open window: what it recorded becomes the last window, and a
+    /// new one opens empty.
+    pub fn close_window(&self) {
+        let phases = self.open.iter().map(TickStats::summary).collect();
+        for stats in &self.open {
+            stats.reset();
+        }
+        let mut closed = self.closed.lock().unwrap_or_else(PoisonError::into_inner);
+        let index = closed.as_ref().map_or(1, |(index, _)| index + 1);
+        *closed = Some((index, phases));
     }
 
     /// Writes what every phase has recorded to `path`.
@@ -152,17 +187,36 @@ impl TickTimes {
     /// # Errors
     /// The file or the one beside it cannot be written or renamed.
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
-        let phases = Phase::ALL
-            .iter()
-            .map(|phase| {
-                let mut entry = serde_json::to_value(self.summary(*phase))?;
-                entry["name"] = phase.name().into();
-                Ok(entry)
+        let named = |summaries: &mut dyn Iterator<Item = TickSummary>| {
+            Phase::ALL
+                .iter()
+                .zip(summaries)
+                .map(|(phase, summary)| {
+                    let mut entry = serde_json::to_value(summary)?;
+                    entry["name"] = phase.name().into();
+                    Ok(entry)
+                })
+                .collect::<Result<Vec<_>, serde_json::Error>>()
+        };
+        let phases = named(&mut self.phases.iter().map(TickStats::summary))
+            .map_err(std::io::Error::other)?;
+        let window = self
+            .closed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .map(|(index, summaries)| {
+                named(&mut summaries.into_iter())
+                    .map(|phases| serde_json::json!({ "index": index, "phases": phases }))
             })
-            .collect::<Result<Vec<_>, serde_json::Error>>()
+            .transpose()
             .map_err(std::io::Error::other)?;
-        let json = serde_json::to_vec_pretty(&serde_json::json!({ "phases": phases }))
-            .map_err(std::io::Error::other)?;
+        let json = serde_json::to_vec_pretty(&serde_json::json!({
+            "phases": phases,
+            "window_secs": WINDOW.as_secs(),
+            "window": window,
+        }))
+        .map_err(std::io::Error::other)?;
         let mut next = path.as_os_str().to_owned();
         next.push(".next");
         let next = PathBuf::from(next);
@@ -198,15 +252,23 @@ pub fn path_from_env() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Rewrites `path` every [`PERIOD`] until the task is dropped. A write that fails
-/// is logged once, and the task keeps trying.
+/// Rewrites `path` every [`PERIOD`], closing a window every [`WINDOW`], until
+/// the task is dropped. A write that fails is logged once, and the task keeps
+/// trying.
 #[must_use = "dropping the handle leaves the task running; abort it to stop the writes"]
 pub fn spawn(path: PathBuf, times: Arc<TickTimes>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(PERIOD);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let per_window = (WINDOW.as_secs() / PERIOD.as_secs()).max(1);
         let mut failed = false;
-        loop {
+        // The first tick of an interval fires at once.
+        ticker.tick().await;
+        for written in 1_u64.. {
             ticker.tick().await;
+            if written % per_window == 0 {
+                times.close_window();
+            }
             match times.write(&path) {
                 Ok(()) => failed = false,
                 Err(e) if !failed => {
@@ -252,7 +314,43 @@ mod tests {
         let traffic = phases.iter().find(|p| p["name"] == "core.traffic").unwrap();
         assert_eq!(traffic["ticks"], 1);
         assert_eq!(traffic["wake"]["samples"], 0);
+        assert!(read["window"].is_null(), "no window has closed");
         assert!(!dir.join("ticks.json.next").exists(), "replaced whole");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A closed window holds only what it recorded, and the total keeps all.
+    #[test]
+    fn a_window_holds_only_its_own_ticks() {
+        let times = TickTimes::new(Duration::from_millis(200));
+        times.record(Phase::Core, Duration::from_millis(5));
+        times.close_window();
+        times.record(Phase::Core, Duration::from_millis(80));
+        times.record(Phase::Core, Duration::from_millis(90));
+        times.close_window();
+        let dir = std::env::temp_dir().join(format!("fleet-tick-window-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ticks.json");
+
+        times.write(&path).unwrap();
+        let read: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let core = |phases: &serde_json::Value| {
+            phases
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == "core")
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(read["window_secs"], 60);
+        assert_eq!(read["window"]["index"], 2);
+        let window = core(&read["window"]["phases"]);
+        assert_eq!(window["ticks"], 2);
+        assert_eq!(window["exec"]["max_us"], 90_000);
+        assert!(window["exec"]["p50_us"].as_u64().unwrap() >= 75_000);
+        assert_eq!(core(&read["phases"])["ticks"], 3);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
