@@ -26,6 +26,8 @@
 pub mod bundle_files;
 pub mod bundle_shelf;
 pub mod comms_config;
+#[cfg(feature = "serve")]
+pub mod conduit_broker;
 pub mod dock_fit;
 pub mod drive_settings;
 pub mod drive_stall_config;

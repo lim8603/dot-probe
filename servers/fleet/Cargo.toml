@@ -141,6 +141,10 @@ futures-util = { workspace = true }
 # The bundle listener test dials it over real mTLS with certificates it issues.
 probe-tls = { path = "../../core/probe-tls", features = ["issue"] }
 tokio-rustls = { workspace = true }
+# The steady-heap test counts the bytes the fleet keeps allocated, and stands
+# a stream that keeps nothing in for Redis.
+stats_alloc = "0.1"
+async-trait = { workspace = true }
 
 [[bin]]
 name = "fleet-serve"

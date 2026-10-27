@@ -452,15 +452,7 @@ fn start_broker(
         .map_err(|e| format!("conduit MQTT broker cannot listen on {addr}: {e}"))?;
     let dial = broker_dial_addr(addr);
 
-    // Same v4 broker shape the conduit crate's tests stand up, but on the
-    // configured listen address rather than a free port.
-    let router = rumqttd::RouterConfig {
-        max_connections: 100,
-        max_outgoing_packet_count: 200,
-        max_segment_size: 104_857_600,
-        max_segment_count: 10,
-        ..Default::default()
-    };
+    let router = probe_fleet_server::conduit_broker::router_config();
     let connections = rumqttd::ConnectionSettings {
         connection_timeout_ms: 10_000,
         max_payload_size: 1024 * 1024,
