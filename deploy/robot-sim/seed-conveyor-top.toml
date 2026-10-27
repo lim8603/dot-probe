@@ -44,6 +44,12 @@ drain_per_cycle = 0.00001
 idle_drain_per_cycle = 0.000001
 full_draw_mps = 1.5
 
+# The seed fits every model a charge contactor: it charges at an IR charger over
+# the PIO below.
+[[devices]]
+id = "contactor"
+type = "virtual_contactor"
+
 # The equipment at a port answers the handshake as `scenario` says (run-local-stack
 # -RobotEquipment sets it).
 [[devices]]
