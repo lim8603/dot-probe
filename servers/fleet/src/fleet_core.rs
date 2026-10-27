@@ -16,6 +16,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use probe_alarm::{
     Alarm, AlarmCode, AlarmGrade, AlarmManager, AlarmOrigin, AlarmRecovery, AlarmTransition,
@@ -72,6 +73,7 @@ use crate::robot_handover::{HandoverInput, HandoverTracker, InitIntent};
 use crate::site_policy::{ChargeDone, ExceptionReport, HeldOnStop, SitePolicy, TargetNaming};
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
+use crate::tick_times::{Lap, Phase, TickTimes};
 
 /// Default Fleet tick period: 5 Hz. See ADR-015.
 pub const DEFAULT_TICK_DT_MS: u64 = 200;
@@ -2332,6 +2334,18 @@ struct ChargeWait {
     next_ms: u64,
 }
 
+/// A zone a robot traffic holds waits for, and the robots it waits on there.
+#[derive(Debug, Clone)]
+struct ZoneWait {
+    zone: String,
+    /// The other robots standing in the zone.
+    standing: Vec<Uuid>,
+    /// The other robots let into the zone this tick that have not entered it.
+    /// A robot let in asks again every tick until it crosses, so this tick's
+    /// grants name every one still on its way.
+    granted: Vec<Uuid>,
+}
+
 /// Why an order ended and where its payload is. No reason on a
 /// plain completion.
 #[derive(Debug, Clone)]
@@ -2491,9 +2505,8 @@ pub struct FleetCore {
     sw_update_timeout_ms: u64,
     /// Where each watched robot last made progress, and since when.
     drive_watch: HashMap<Uuid, DriveWatch>,
-    /// The robots traffic holds this tick, each with the zones it waits for
-    /// and the robots standing in them.
-    traffic_waits: HashMap<Uuid, Vec<(String, Vec<Uuid>)>>,
+    /// The robots traffic holds this tick, each with the zones it waits for.
+    traffic_waits: HashMap<Uuid, Vec<ZoneWait>>,
     /// How long (sim ms) a robot holding a move may make no progress before
     /// [`DRIVE_STALLED_CODE`] stands.
     drive_stall_timeout_ms: u64,
@@ -2602,6 +2615,9 @@ pub struct FleetCore {
     /// `FleetUpdate.alarms` and each robot's roster grade. Order alarms stay events
     /// (ADR-050); this holds only standing conditions.
     alarms: AlarmManager,
+    /// Where the tick's steps are timed, when someone measures the fleet. The
+    /// decisions never read it.
+    tick_times: Option<Arc<TickTimes>>,
 }
 
 /// An alarm about the fleet itself: its code, the fallback sentence and the
@@ -2789,6 +2805,7 @@ impl FleetCore {
             ended_tasks: (std::collections::VecDeque::new(), HashSet::new()),
             ended_stops: HashMap::new(),
             alarms: AlarmManager::new(),
+            tick_times: None,
         }
     }
 
@@ -3956,6 +3973,11 @@ impl FleetCore {
     #[must_use]
     pub fn rate(&self) -> f64 {
         self.clock.rate()
+    }
+
+    /// Times the tick's steps into `times` from now on.
+    pub fn set_tick_times(&mut self, times: Arc<TickTimes>) {
+        self.tick_times = Some(times);
     }
 
     /// Whether the sim clock is paused (the runtime loop freezes ticking).
@@ -6749,7 +6771,9 @@ impl FleetCore {
         // Per-hop traffic gating for robots already moving along a route, after
         // the routes a restart lost are taken back.
         let (mut interrupts, unroutable) = self.restore_routes(inputs);
+        let lap = Lap::start(self.tick_times.as_ref());
         interrupts.extend(self.traffic(inputs));
+        lap.end(Phase::Traffic);
         interrupts.extend(self.release_ended_pauses());
         interrupts.extend(report_stops);
         interrupts.extend(cancel_interrupts);
@@ -6758,7 +6782,9 @@ impl FleetCore {
         // Energy policy: advance in-flight charge cycles and start new ones for
         // idle low-`SoC` robots. Runs before allocation so a robot just sent to
         // charge is excluded from operator work this tick.
+        let lap = Lap::start(self.tick_times.as_ref());
         let (mut dispatches, energy_interrupts) = self.energy_tick(inputs);
+        lap.end(Phase::Energy);
         self.signal_charge_held(inputs);
         self.signal_charge_trouble(inputs);
         interrupts.extend(energy_interrupts);
@@ -6766,13 +6792,17 @@ impl FleetCore {
         // graph are moved onto it, and the swap waits for them.
         dispatches.extend(self.park_for_swap(inputs));
 
+        let lap = Lap::start(self.tick_times.as_ref());
         let (allocations, mut signals, left) = self.allocate(inputs, &mut dispatches, unroutable);
+        lap.end(Phase::Allocate);
         // A robot charged and idle on its charger leaves it, as the site says,
         // after work had its turn: one called back for work takes the work, not
         // another move.
         let given: HashSet<Uuid> = dispatches.iter().map(|d| d.robot_id).collect();
+        let lap = Lap::start(self.tick_times.as_ref());
         self.push_idle_blockers(inputs, &given);
         dispatches.extend(self.send_charged_to_wait(inputs, &given));
+        lap.end(Phase::WaitNodes);
         interrupts.extend(self.call_back_from_wait(inputs, &left));
         self.pace_refused(&mut dispatches);
         signals.extend(self.watch_software_updates());
@@ -8251,20 +8281,28 @@ impl FleetCore {
 
     /// The [`DRIVE_STALLED_CODE`] alarm for `robot`, naming what traffic holds
     /// it for when it does: the zones it waits for and the robots, by `names`,
-    /// standing in them.
+    /// standing in them, or, when none stands there, the robots let into them.
+    /// Either way the holders are named, so the waits can be followed from one
+    /// alarm to the next round a deadlock.
     fn drive_stall_alarm(&self, robot: Uuid, names: &HashMap<Uuid, String>, now_ms: u64) -> Alarm {
         let limit_s = (self.drive_stall_timeout_ms / 1000).to_string();
         let name = |id: &Uuid| names.get(id).cloned().unwrap_or_else(|| id.to_string());
         let (message, params) = match self.traffic_waits.get(&robot) {
             Some(waits) => {
-                let zones: Vec<&str> = waits.iter().map(|(zone, _)| zone.as_str()).collect();
-                let mut holders: Vec<String> = waits
-                    .iter()
-                    .flat_map(|(_, held)| held.iter().map(name))
-                    .collect();
+                let zones: Vec<&str> = waits.iter().map(|w| w.zone.as_str()).collect();
+                let standing: Vec<&Uuid> = waits.iter().flat_map(|w| &w.standing).collect();
+                let reserved = standing.is_empty();
+                let mut holders: Vec<String> = if reserved {
+                    waits
+                        .iter()
+                        .flat_map(|w| w.granted.iter().map(name))
+                        .collect()
+                } else {
+                    standing.into_iter().map(name).collect()
+                };
                 holders.dedup();
                 // No robot stands there: one granted entry has yet to cross.
-                let (variant, message) = if holders.is_empty() {
+                let (variant, message) = if reserved {
                     (
                         "traffic_reserved",
                         "the robot holds a move but has not moved past the drive-stall limit: traffic holds it for zones another robot was let into and has not entered — check that robot",
@@ -8456,25 +8494,43 @@ impl FleetCore {
                 });
             }
         }
-        self.record_traffic_waits(&occupancy, &held);
+        self.record_traffic_waits(&occupancy, &granted, &held);
         interrupts
     }
 
     /// Keep, for each robot traffic holds this tick, the zones it waits for and
-    /// the robots standing in each, for the stall alarm to name.
-    fn record_traffic_waits(&mut self, occupancy: &[ZoneOccupancy], held: &[(Uuid, Vec<String>)]) {
+    /// the robots standing in each or let into it, for the stall alarm to name
+    /// and the idle robots in the way to be moved.
+    fn record_traffic_waits(
+        &mut self,
+        occupancy: &[ZoneOccupancy],
+        granted: &HashMap<Uuid, Vec<String>>,
+        held: &[(Uuid, Vec<String>)],
+    ) {
         for (robot, zones) in held {
             let waits = zones
                 .iter()
                 .map(|zone| {
-                    let mut holders: Vec<Uuid> = occupancy
+                    let mut standing: Vec<Uuid> = occupancy
                         .iter()
                         .filter(|o| o.zone_id == *zone && o.robot_id != *robot)
                         .map(|o| o.robot_id)
                         .collect();
-                    holders.sort_unstable();
-                    holders.dedup();
-                    (zone.clone(), holders)
+                    standing.sort_unstable();
+                    standing.dedup();
+                    let mut let_in: Vec<Uuid> = granted
+                        .iter()
+                        .filter(|(other, got)| {
+                            *other != robot && !standing.contains(other) && got.contains(zone)
+                        })
+                        .map(|(other, _)| *other)
+                        .collect();
+                    let_in.sort_unstable();
+                    ZoneWait {
+                        zone: zone.clone(),
+                        standing,
+                        granted: let_in,
+                    }
                 })
                 .collect();
             self.traffic_waits.insert(*robot, waits);
@@ -8511,9 +8567,8 @@ impl FleetCore {
         held.sort_unstable();
         for waiting in held {
             let waits = self.traffic_waits[&waiting].clone();
-            let zones: Vec<String> = waits.iter().map(|(zone, _)| zone.clone()).collect();
-            let mut blockers: Vec<Uuid> =
-                waits.into_iter().flat_map(|(_, holders)| holders).collect();
+            let zones: Vec<String> = waits.iter().map(|w| w.zone.clone()).collect();
+            let mut blockers: Vec<Uuid> = waits.into_iter().flat_map(|w| w.standing).collect();
             blockers.sort_unstable();
             blockers.dedup();
             let route: Vec<String> = self.routes.get(&waiting).cloned().unwrap_or_default();
@@ -23391,6 +23446,42 @@ pub(crate) mod tests {
         assert_eq!(
             alarm.params.get("variant").map(String::as_str),
             Some("traffic")
+        );
+        assert_eq!(alarm.params.get("zones").map(String::as_str), Some("Z"));
+        assert_eq!(
+            alarm.params.get("holders").map(String::as_str),
+            Some("AMR-2")
+        );
+    }
+
+    /// Held for a zone no one stands in but another robot was let into, a
+    /// robot's stall alarm names that robot, so a deadlock's waits can be
+    /// followed through it.
+    #[test]
+    fn a_robot_held_for_a_zone_another_was_let_into_names_that_robot() {
+        let (mut core, robot) = stall_core();
+        let let_in = Uuid::new_v4();
+        core.take_route(
+            let_in,
+            Uuid::new_v4(),
+            vec!["A".into(), "B".into()],
+            (0.0, 0.0),
+        );
+        // First asked, first let in; neither moves.
+        let inputs = [
+            with_serial(input(let_in, 3.0, 0.0, false), "AMR-2"),
+            input(robot, 3.0, 0.0, false),
+        ];
+        stall_ticks(&mut core, &inputs, ticks_in_limit() + 1);
+        assert!(core.paused.contains(&robot), "traffic holds it");
+        assert!(!core.paused.contains(&let_in), "the other was let in");
+        let alarm = core
+            .active_alarms()
+            .find(|a| a.code.as_str() == DRIVE_STALLED_CODE && a.source == robot.to_string())
+            .expect("the alarm");
+        assert_eq!(
+            alarm.params.get("variant").map(String::as_str),
+            Some("traffic_reserved")
         );
         assert_eq!(alarm.params.get("zones").map(String::as_str), Some("Z"));
         assert_eq!(

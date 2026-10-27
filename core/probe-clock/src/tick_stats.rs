@@ -1,5 +1,5 @@
-//! How a periodic thread keeps its deadlines: the timing of every tick, kept for
-//! whoever measures the robot.
+//! How a periodic loop keeps its deadlines: the timing of every tick, kept for
+//! whoever measures the robot or the fleet.
 //!
 //! Each tick has three times. **Wake** is how late the thread woke after the
 //! deadline it slept to. **Exec** is how long its work took. **Response** is how

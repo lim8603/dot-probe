@@ -70,6 +70,7 @@ use probe_fleet_server::serve::{
 };
 use probe_fleet_server::session::RobotSession;
 use probe_fleet_server::task::{Task, TaskDag};
+use probe_fleet_server::tick_times::{self, TickTimes};
 use probe_fleet_server::wire::BootPhase;
 use probe_fleet_server::witness::{self, HaDb, Witness};
 use probe_fleet_server::world_install::{BOOT_WORLD_MAP, world_install};
@@ -2170,6 +2171,38 @@ fn wire_max_live_orders(
     Ok(())
 }
 
+/// Times the fleet loop's phases into the file `FLEET_TICK_REPORT` names, when
+/// it names one; otherwise nothing is timed.
+fn wire_tick_report(runtime: &mut FleetRuntime) {
+    let Some(path) = tick_times::path_from_env() else {
+        return;
+    };
+    let times = Arc::new(TickTimes::new(Duration::from_millis(
+        probe_fleet_server::DEFAULT_TICK_DT_MS,
+    )));
+    runtime.set_tick_times(Arc::clone(&times));
+    println!(
+        "tick report: every {:?} to {} ({})",
+        tick_times::PERIOD,
+        path.display(),
+        tick_times::ENV
+    );
+    // Detached: it writes for the life of the process.
+    drop(tick_times::spawn(path, times));
+}
+
+/// The fleet loop's options the environment sets, read once the ledger has
+/// restored the work: the live-order guard, the tick report, the off-graph
+/// judgement and the stop policy.
+fn wire_runtime_options(
+    runtime: &mut FleetRuntime,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    wire_max_live_orders(runtime)?;
+    wire_tick_report(runtime);
+    wire_off_graph(runtime)?;
+    wire_stop_policy(runtime)
+}
+
 /// A replicated pair's active fleet raises its alarms: while it runs unprotected,
 /// and for what the witness records about the pair's databases.
 fn spawn_replication_alarms(handle: &FleetServerHandle) {
@@ -2236,10 +2269,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let last_solution = restore_from_ledger(&mut runtime, &intake, &order_host, epoch).await?;
     spawn_retention_sweep(&intake, &order_host);
 
-    wire_max_live_orders(&mut runtime)?;
-
-    wire_off_graph(&mut runtime)?;
-    wire_stop_policy(&mut runtime)?;
+    wire_runtime_options(&mut runtime)?;
 
     reject_retired_rewind_window()?;
     let segment_secs = env_positive_u64(

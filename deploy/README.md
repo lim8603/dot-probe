@@ -458,6 +458,14 @@ on its own.
 부하를 거부한다 — 300대급이면 로봇 수 × 2 안팎으로. 기동 배너의
 `order intake: up to N live orders` 가 적용값을 말한다.
 
+`FLEET_TICK_REPORT=<path>` 는 관제 루프의 틱 시간을 단계별로(루프 한 바퀴 ·
+명령 · 틱 · 코어와 그 안의 교통 · 충전 · 배정 · 대기 노드 찾기 · 원장 보류 ·
+로봇 응답 · 원장 제공 · 팬아웃) 그 파일에 1 초마다 통째로 다시 쓴다
+(`{"phases": [{"name", "interval_us", "ticks", "overruns", "wake", "exec",
+"response"}]}` · µs 분포). 로봇의 `PROBE_TICK_REPORT` 와 같은 꼴이고 이름만
+다르다 — 한 환경을 모든 프로세스에 넘기는 스택에서 둘이 같은 파일을 쓰지 않게.
+비워 두면 시계를 읽지 않는다.
+
 ### Order Simulation server (TASK-066 ①·②-a)
 
 The Fleet always listens for orders on the gRPC `OrderService`

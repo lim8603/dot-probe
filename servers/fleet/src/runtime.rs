@@ -58,6 +58,7 @@ use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
 use crate::supervisor::DEFAULT_CIRCUIT_BREAKER_THRESHOLD;
+use crate::tick_times::{Lap, Phase, TickTimes};
 
 /// Default Actor poll period — how often each Actor drains its port's sync
 /// channels and republishes (sub-tick: 5 polls per 200 ms tick).
@@ -723,6 +724,8 @@ pub struct FleetRuntime {
     world_hash: Option<String>,
     /// Content hash of the world reserved to replace it, while one is.
     reserved_hash: Option<String>,
+    /// Where the tick's phases are timed, when someone measures the fleet.
+    tick_times: Option<Arc<TickTimes>>,
     _fast_path: JoinHandle<()>,
 }
 
@@ -1025,6 +1028,7 @@ impl FleetRuntime {
             closing: false,
             world_hash: None,
             reserved_hash: None,
+            tick_times: None,
             _fast_path: fast_path,
         }
     }
@@ -2304,6 +2308,19 @@ impl FleetRuntime {
         Arc::clone(&self.estop_latch)
     }
 
+    /// Times the fleet loop's phases, the core's included, into `times` from
+    /// now on.
+    pub fn set_tick_times(&mut self, times: Arc<TickTimes>) {
+        self.core.set_tick_times(Arc::clone(&times));
+        self.tick_times = Some(times);
+    }
+
+    /// Where the fleet loop's phases are timed, if anywhere.
+    #[must_use]
+    pub fn tick_times(&self) -> Option<Arc<TickTimes>> {
+        self.tick_times.clone()
+    }
+
     /// The live software-update time limit every tick applies; the REST surface
     /// writes it.
     #[must_use]
@@ -2677,6 +2694,7 @@ impl FleetRuntime {
     /// fleet's own tasks (charging, parking) do not wait: they carry out no
     /// order.
     pub async fn tick_gated<G: DispatchGate>(&mut self, ledger: Option<&mut G>) -> TickReport {
+        let tick_lap = Lap::start(self.tick_times.as_ref());
         // Drain task events accumulated since the last tick, grouped per robot:
         // first those held for an answer that has come, then the new ones. A
         // report on a task whose answer is still to come waits with it.
@@ -2709,7 +2727,9 @@ impl FleetRuntime {
             .set_sw_update_timeout_ms(self.sw_update.timeout_ms());
         self.core
             .set_drive_stall_timeout_ms(self.drive_stall.timeout_ms());
+        let lap = Lap::start(self.tick_times.as_ref());
         let decision = self.core.begin_tick(&inputs);
+        lap.end(Phase::Core);
         self.settle_world_swap();
         for robot in &decision.resumed {
             self.reset_breaker(*robot).await;
@@ -2737,7 +2757,9 @@ impl FleetRuntime {
         self.send_settings();
 
         let ledger_down = ledger.as_deref().is_some_and(DispatchGate::ledger_down);
+        let lap = Lap::start(self.tick_times.as_ref());
         let held = self.held_back(ledger, &decision.dispatches).await;
+        lap.end(Phase::LedgerHold);
         self.ledger_stalled = ledger_down || self.dispatch_held;
         self.core.judge_ledger(self.ledger_stalled);
         let latched = self.hold_for_latch(!decision.dispatches.is_empty());
@@ -2773,9 +2795,12 @@ impl FleetRuntime {
                 sent.push((intent, answer));
             }
         }
+        let lap = Lap::start(self.tick_times.as_ref());
         dispatched += self.await_answers(sent).await;
+        lap.end(Phase::Answers);
 
         let missions_completed = self.core.finish_tick();
+        tick_lap.end(Phase::Tick);
 
         TickReport {
             sim_time_ms: decision.sim_time_ms,

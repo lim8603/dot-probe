@@ -5,6 +5,7 @@
 pub mod clock;
 pub mod error;
 pub mod rng;
+pub mod tick_stats;
 pub mod types;
 
 pub use clock::SimClock;

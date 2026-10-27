@@ -88,6 +88,7 @@ pub mod supervisor;
 pub mod sw_update_config;
 pub mod task;
 pub mod template;
+pub mod tick_times;
 #[cfg(feature = "serve")]
 pub mod timeline_index;
 pub mod wire;

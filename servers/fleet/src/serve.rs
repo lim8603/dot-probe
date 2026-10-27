@@ -28,7 +28,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
@@ -39,6 +39,7 @@ use probe_event_stream::{EventStream, StreamEvent};
 use crate::mission::Mission;
 use crate::runtime::{FleetRuntime, HeldAct};
 use crate::snapshot::RobotSnapshot;
+use crate::tick_times::{Lap, Phase};
 
 const COMMAND_BUFFER: usize = 64;
 const UPDATE_BUFFER: usize = 256;
@@ -505,6 +506,7 @@ pub fn spawn_fleet_loop(
         runtime.retire_on_commit();
     }
     let beat = runtime.take_loop_beat();
+    let tick_times = runtime.tick_times();
 
     // Decoupled publisher: own the stream in a separate task fed by a bounded
     // mpsc, so the tick loop only does a non-blocking `try_send`.
@@ -549,10 +551,14 @@ pub fn spawn_fleet_loop(
             if let Some(beat) = &beat {
                 beat.beat(quiet);
             }
+            let asleep = tick_times.is_some().then(Instant::now);
             tokio::time::sleep(quiet).await;
+            // How late the sleep ended, and when the pass's work began.
+            let awake = asleep.map(|at| (at.elapsed().saturating_sub(quiet), Instant::now()));
             #[cfg(feature = "test-support")]
             hang_if_asked().await;
 
+            let lap = Lap::start(tick_times.as_ref());
             loop {
                 match cmd_rx.try_recv() {
                     // Between ticks, so the last tick is whole.
@@ -571,6 +577,7 @@ pub fn spawn_fleet_loop(
                     Err(mpsc::error::TryRecvError::Disconnected) => break 'run,
                 }
             }
+            lap.end(Phase::Commands);
             publish_status(&runtime);
 
             // Before the ticks: the last iteration has described its events.
@@ -592,13 +599,16 @@ pub fn spawn_fleet_loop(
             for _ in 1..ticks {
                 report = runtime.tick_gated(outbox.as_mut()).await;
             }
+            let lap = Lap::start(tick_times.as_ref());
             match &mut outbox {
                 Some(outbox) => offer_tick(outbox, &mut runtime),
                 // No ledger: the payload memory lives in the core alone.
                 None => drop(runtime.take_payload_marks()),
             }
+            lap.end(Phase::LedgerOffer);
             publish_status(&runtime);
 
+            let lap = Lap::start(tick_times.as_ref());
             // Taken, not read: the fan-out is the log's only reader here, and a
             // log kept whole would grow for the life of the process.
             let fresh_events = runtime.take_events();
@@ -706,6 +716,10 @@ pub fn spawn_fleet_loop(
             let _ = updates.send(update);
             if let Some(json) = json {
                 let _ = frames.send(json);
+            }
+            lap.end(Phase::Fanout);
+            if let (Some(times), Some((late, at))) = (&tick_times, awake) {
+                times.pass(late, at.elapsed(), quiet);
             }
         }
 
@@ -6652,6 +6666,30 @@ mod tests {
             .await
             .unwrap();
         assert!(rx.await.unwrap().is_err());
+    }
+
+    /// Asked to, every pass of the loop times each of its phases, the core's
+    /// steps among them.
+    #[tokio::test]
+    async fn the_loop_times_every_phase_when_asked() {
+        use crate::tick_times::{Phase, TickTimes};
+
+        let mut runtime = runtime();
+        let times = Arc::new(TickTimes::new(Duration::from_millis(20)));
+        runtime.set_tick_times(Arc::clone(&times));
+        let _handle = spawn_fleet_loop(runtime, Duration::from_millis(20), None, None, None, None);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while times.summary(Phase::Loop).ticks < 3 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the loop never passed"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for phase in Phase::ALL {
+            assert!(times.summary(phase).ticks > 0, "{} untimed", phase.name());
+        }
     }
 
     fn sync_request(
