@@ -254,6 +254,18 @@ fn every_robot_runs_a_simulator_model_that_exists() {
     }
 }
 
+/// Every model declares the conduit channel, so the fleet connects the seed's
+/// robots from the roster Solution hands it rather than from a dev override.
+#[test]
+fn every_model_declares_the_conduit_channel() {
+    let (spec, site, pack) = battery_50();
+    let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    for m in &seed.robot_models {
+        let caps = m.body["capabilities"].as_array().unwrap();
+        assert!(caps.iter().any(|c| c == "conduit"), "{}: {caps:?}", m.name);
+    }
+}
+
 /// Every model carries the stance its tipping limit is worked out from, so the
 /// gate's `model_tipping_computable` passes and a loaded robot drives by it.
 #[test]

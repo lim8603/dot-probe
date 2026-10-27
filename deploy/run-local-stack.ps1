@@ -391,7 +391,10 @@ function Get-FleetEnv {
         # 0 stub robots so the real conduit robot is the whole fleet rather than
         # competing with simulated ones for the DEMO_PATROL missions.
         $e["CONDUIT_MQTT_LISTEN"] = "127.0.0.1:1883"
-        $e["CONDUIT_MQTT_ROBOTS"] = ($simRobots | ForEach-Object { $_.Id }) -join ","
+        # An outside roster's robots are Solution's: the fleet connects each one
+        # its handed roster declares conduit for, under the serial Solution gave
+        # it, once the handed world is in. The two dev robots are on no roster.
+        if (-not $Roster) { $e["CONDUIT_MQTT_ROBOTS"] = ($simRobots | ForEach-Object { $_.Id }) -join "," }
         # The listener robots fetch their layout bundle from (ADR-087); the
         # handover names https://127.0.0.1:8443/files/v1/layout/<hash>.
         $e["CONDUIT_FILES_LISTEN"] = "127.0.0.1:8443"
