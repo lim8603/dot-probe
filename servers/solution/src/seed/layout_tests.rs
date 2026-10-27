@@ -266,6 +266,23 @@ fn every_model_declares_the_conduit_channel() {
     }
 }
 
+/// No two zones lie on one square: a robot standing there would hold both and
+/// wait for both.
+#[test]
+fn no_two_zones_lie_on_one_square() {
+    let (_, site, _) = battery_50();
+    for (i, a) in site.zones.iter().enumerate() {
+        for b in &site.zones[i + 1..] {
+            let same = a
+                .rect
+                .iter()
+                .zip(&b.rect)
+                .all(|(x, y)| (x - y).abs() < 1e-6);
+            assert!(!same, "{} and {} lie on one square", a.id, b.id);
+        }
+    }
+}
+
 /// Every model carries the stance its tipping limit is worked out from, so the
 /// gate's `model_tipping_computable` passes and a loaded robot drives by it.
 #[test]

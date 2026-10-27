@@ -1101,7 +1101,10 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
         ));
     }
 
-    // Junction zones: one robot at a time where two pairs cross.
+    // Junction zones: one robot at a time where two pairs cross. Two runs on
+    // one centre line can meet a crossing run at the same point; the crossing
+    // gets one zone, since two zones on one square make a robot standing there
+    // hold both and wait for both.
     let jz = p.junction_zone / 2.0;
     for rh in &net.runs_h {
         for rv in &net.runs_v {
@@ -1110,17 +1113,23 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
                 && rv.lo - 1e-6 <= rh.centre
                 && rh.centre <= rv.hi + 1e-6
             {
+                let rect = [
+                    rv.centre - jz,
+                    rh.centre - jz,
+                    rv.centre + jz,
+                    rh.centre + jz,
+                ];
+                let same =
+                    |z: &AreaZone| z.rect.iter().zip(&rect).all(|(a, b)| (a - b).abs() < 1e-6);
+                if area_zones.iter().any(same) {
+                    continue;
+                }
                 let n = area_zones.len() + 1;
                 area_zones.push(AreaZone {
                     id: format!("junction-{n:03}"),
                     name: format!("junction {n}"),
                     taxonomy: "route",
-                    rect: [
-                        rv.centre - jz,
-                        rh.centre - jz,
-                        rv.centre + jz,
-                        rh.centre + jz,
-                    ],
+                    rect,
                 });
             }
         }
