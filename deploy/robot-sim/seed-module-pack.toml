@@ -43,6 +43,17 @@ drain_per_cycle = 0.00001
 idle_drain_per_cycle = 0.000001
 full_draw_mps = 1.5
 
+# The seed fits every model a charge contactor and an IR PIO: it charges at an IR
+# charger over its PIO.
+[[devices]]
+id = "contactor"
+type = "virtual_contactor"
+
+[[devices]]
+id = "pio"
+type = "virtual_pio"
+scenario = "normal"
+
 # The deck's lift, with a load sensor: the fleet reads whether a load is on.
 [attachment]
 id = "deck-lift"

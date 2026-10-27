@@ -1007,7 +1007,8 @@ after_charge = [\"contactor\"]
     /// The seed archetypes' models assemble, the conveyor top over a PIO module and
     /// the three lifts working ports with their lift, each lift's travel covering the
     /// height of the ports the reference site gives it: 1.0 m roll latches for the
-    /// roll lift, 0.7 m line ports for the others.
+    /// roll lift, 0.7 m line ports for the others. Each announces the IR PIO and the
+    /// charge contactor the seed fits every model with.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_seed_models_assemble_and_their_lifts_reach_their_ports() {
         let models = [
@@ -1049,12 +1050,28 @@ after_charge = [\"contactor\"]
             }
             let spec = RobotSpec {
                 robot_id: uuid::Uuid::new_v4(),
-                brokers: None,
+                brokers: Some(Brokers {
+                    addrs: vec![("127.0.0.1".to_owned(), 1883)],
+                    tls: None,
+                }),
                 data_dir: None,
                 boot: crate::boot::Boot::start(),
                 restarted_on_reset: false,
             };
             let robot = Box::pin(assemble(&config, spec)).await.unwrap();
+            let announced = robot
+                .fleet
+                .as_ref()
+                .unwrap()
+                .link
+                .announcement(0)
+                .capabilities;
+            for fitted in [capability::PIO_IR, capability::CHARGE_CONTACTOR] {
+                assert!(
+                    announced.iter().any(|c| c == fitted),
+                    "{name} announces {fitted}: {announced:?}"
+                );
+            }
             robot.process.shutdown().await.unwrap();
         }
     }
