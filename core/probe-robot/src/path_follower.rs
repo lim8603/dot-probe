@@ -146,6 +146,9 @@ pub struct PathFollower {
     /// The robot's velocity as this cycle begins, in its own frame (m/s); `None`
     /// until set. See [`Self::set_velocity_now`].
     velocity_now: Option<(f64, f64)>,
+    /// How many of the path's waypoints, from its first, the robot may drive to;
+    /// `None` = all of them. See [`Self::set_released`].
+    released: Option<usize>,
 }
 
 /// The speed, m/s, below which a sliding robot's way of travel is not turned at a
@@ -811,6 +814,7 @@ impl PathFollower {
             slide_rate: f64::INFINITY,
             slide_turn: None,
             velocity_now: None,
+            released: None,
         }
     }
 
@@ -853,6 +857,39 @@ impl PathFollower {
     pub fn replace_waypoints(&mut self, waypoints: Vec<Waypoint>) -> Vec<Waypoint> {
         self.reset_progress();
         std::mem::replace(&mut self.waypoints, waypoints)
+    }
+
+    /// Lets the robot drive to the path's first `count` waypoints only: it slows
+    /// to stand on the last of them, as at any stop, and takes the leg past it
+    /// once [`Self::release_to`] lets it on. Released before it gets there, it
+    /// drives on without stopping. `None` releases the whole path; 0 holds the
+    /// robot where it stands. A new path releases all of itself until set. See
+    /// ADR-103.
+    pub fn set_released(&mut self, count: Option<usize>) {
+        self.released = count;
+    }
+
+    /// Lets the robot drive to the path's first `count` waypoints, where it held
+    /// fewer: a release only grows.
+    pub fn release_to(&mut self, count: usize) {
+        if let Some(held) = self.released {
+            self.released = Some(held.max(count));
+        }
+    }
+
+    /// How many of the path's waypoints the robot may drive to; `None` = all.
+    #[must_use]
+    pub fn released(&self) -> Option<usize> {
+        self.released
+    }
+
+    /// Whether the robot stands at the end of what is released of its path, the
+    /// rest of the path still to drive.
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        self.released
+            .is_some_and(|count| self.current_index >= count)
+            && self.current_index < self.waypoints.len()
     }
 
     /// Enable physics-based arrival deceleration using the given profile.
@@ -1291,7 +1328,7 @@ impl PathFollower {
         let Some(wp) = self.current_waypoint() else {
             return VelocityCommand::ZERO;
         };
-        if self.fault.is_some() {
+        if self.fault.is_some() || self.waits() {
             return VelocityCommand::ZERO;
         }
         let origin = self
@@ -1329,7 +1366,8 @@ impl PathFollower {
         let Some(wp) = self.waypoints.get(self.current_index) else {
             return true;
         };
-        if self.fault.is_some() {
+        // Standing at the end of what is released, the leg past it is not taken up.
+        if self.fault.is_some() || self.waits() {
             return false;
         }
         let origin = *self
@@ -2205,7 +2243,8 @@ impl PathFollower {
     }
 
     /// Whether the robot must stop at the waypoint `index`, the end of the path's
-    /// leg `index`: the path ends there, the leg is precise, a leg without a rule
+    /// leg `index`: the path ends there, or what is released of it
+    /// ([`Self::set_released`]), the leg is precise, a leg without a rule
     /// names a heading to turn to there, the leg after cannot be found drivable,
     /// or the two legs do not join smoothly. They join smoothly where the heading
     /// one leg ends with is the one the next starts with, within the angle the
@@ -2214,6 +2253,9 @@ impl PathFollower {
     /// no rule. A leg without a rule runs along its chord. The leg starts at
     /// `from`.
     fn stops_after(&self, index: usize, from: (f64, f64)) -> bool {
+        if self.released.is_some_and(|count| index + 1 >= count) {
+            return true;
+        }
         let (Some(wp), Some(next)) = (self.waypoints.get(index), self.waypoints.get(index + 1))
         else {
             return true;
@@ -2309,6 +2351,7 @@ impl PathFollower {
         self.aligned = false;
         self.fault = None;
         self.progress_s = 0.0;
+        self.released = None;
     }
 
     /// The track the leg from `from` to `wp` follows, or `None` for a straight

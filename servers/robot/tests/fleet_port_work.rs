@@ -29,7 +29,7 @@ use probe_fleet_interface::types::{
 };
 use probe_fleet_interface::{
     AlarmCategory, CANCELLED, FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot,
-    RobotStateUpdated, RobotTaskEvent, alarm_refusal,
+    RobotRunState, RobotStateUpdated, RobotTaskEvent, alarm_refusal,
 };
 use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
@@ -914,6 +914,43 @@ fn a_route_into_a_dock_is_reported_up_to_its_contact_node() {
     assert_eq!(picked.load, Some(true), "the pick went through");
 }
 
+/// Released only up to a dock's entry node, the robot stands there on its task,
+/// on its way and not working: the handshake has not begun, so none of its stages
+/// can time out while traffic holds the robot. Released up to the contact node, it
+/// docks and the pick goes through.
+#[test]
+fn a_dock_handshake_waits_until_the_route_is_released_to_the_contact_node() {
+    let [transfer, _, _] = seeded_bodies();
+    let mut linked = Linked::start("release-dock", &model(400, "normal"));
+    let route = ["N0", "N1"].map(String::from).to_vec();
+    let mut task = TaskSpec::new(Uuid::new_v4(), "pick")
+        .with_equipment(step(transfer, TransferDirection::Receive))
+        .with_route(route, linked.layout.clone());
+    task.released_until = Some(0);
+    let pick = linked.work_on(&task);
+    linked.await_state("on the pick", |s| s.executing_task == Some(pick));
+    std::thread::sleep(Duration::from_secs(3));
+    let held = std::iter::from_fn(|| linked.states.try_recv().ok())
+        .last()
+        .expect("states while held");
+    assert_eq!(held.executing_task, Some(pick), "still on the pick");
+    assert!(held.x < 0.1, "short of the dock: {}", held.x);
+    assert_eq!(held.run_state, RobotRunState::Navigating, "not working");
+    assert!(!linked.stands_docked(), "no docking began");
+
+    linked
+        .fleet
+        .interrupt(&Interrupt::Release {
+            task_id: pick,
+            attempt: task.attempt,
+            revision: 1,
+            released_until: 1,
+        })
+        .unwrap();
+    let picked = linked.done(pick);
+    assert_eq!(picked.load, Some(true), "the pick went through");
+}
+
 #[test]
 fn a_cancel_while_the_robot_is_in_a_handshake_is_refused_and_the_handshake_ends() {
     let [transfer, _, _] = seeded_bodies();
@@ -1633,4 +1670,57 @@ fn a_simulated_robot_passes_a_door_on_its_route() {
         last - first
     );
     assert!(reached(done.x, 3.0), "at the end: {}", done.x);
+}
+
+/// The route through a door released a node at a time: released none of it, the
+/// robot stays where it starts though the piece to the door lies ahead; released
+/// up to the node before the door, it stands there on its way, the door's stages
+/// not begun; released past the door, it passes it and drives on to the end.
+#[test]
+fn a_door_is_passed_only_once_the_route_is_released_past_it() {
+    let mut linked = Linked::start_on("release-door", &model(400, "normal"), false, door_layout());
+    let route = ["N0", "N1", "N2", "N3"].map(String::from).to_vec();
+    let mut task = TaskSpec::new(Uuid::new_v4(), "navigate")
+        .with_route(route, linked.layout.clone())
+        .with_doors(vec![door()]);
+    task.released_until = Some(0);
+    let id = linked.work_on(&task);
+    linked.await_state("on the route", |s| s.executing_task == Some(id));
+    let held = |linked: &mut Linked| {
+        std::thread::sleep(Duration::from_secs(3));
+        let state = std::iter::from_fn(|| linked.states.try_recv().ok())
+            .last()
+            .expect("states while held");
+        assert_eq!(state.executing_task, Some(id), "still on the route");
+        assert_eq!(state.run_state, RobotRunState::Navigating, "on its way");
+        state
+    };
+    let release = |linked: &mut Linked, revision: u32, until: u32| {
+        linked
+            .fleet
+            .interrupt(&Interrupt::Release {
+                task_id: id,
+                attempt: task.attempt,
+                revision,
+                released_until: until,
+            })
+            .unwrap();
+    };
+
+    let start = held(&mut linked);
+    assert!(start.x.abs() < 0.05, "where it starts: {}", start.x);
+    release(&mut linked, 1, 1);
+    let front = held(&mut linked);
+    assert!(
+        (front.x - 1.0).abs() <= probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M + 0.01,
+        "in front of the door: {}",
+        front.x
+    );
+    release(&mut linked, 2, 3);
+    let done = linked.done(id);
+    assert!(
+        (done.x - 3.0).abs() <= probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M + 0.01,
+        "at the end: {}",
+        done.x
+    );
 }

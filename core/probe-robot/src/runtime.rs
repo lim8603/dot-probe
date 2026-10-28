@@ -345,6 +345,9 @@ pub struct RobotRuntime {
     /// The task whose path the follower holds: kept once the path is driven, so
     /// its end stays readable until the next path starts.
     path_task_id: Option<Uuid>,
+    /// A release that came for a path before the path started, `(task, count)`:
+    /// taken up when that path starts. See [`Self::release_path`].
+    early_release: Option<(Uuid, usize)>,
     pub(crate) pending_events: Vec<RuntimeEvent>,
     /// A person's alarm reset waits for the first safety cycle sampled after it.
     pub(crate) reset: ResetPhase,
@@ -505,6 +508,7 @@ impl RobotRuntime {
             measured_velocity: RobotVelocity::ZERO,
             current_task_id: None,
             path_task_id: None,
+            early_release: None,
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
             reset: ResetPhase::Settled,
             alarm_table: config.alarm_table,
@@ -986,11 +990,19 @@ impl RobotRuntime {
     /// freed here. The buffer this runtime does not keep comes back — the previous path
     /// on success, `waypoints` itself on refusal — for the caller to free off the
     /// real-time path.
+    ///
+    /// The path is driven only as far as a release that came for `task_id` ahead
+    /// of it lets the robot ([`Self::release_path`]), else whole.
     pub fn start_path(
         &mut self,
         task_id: Uuid,
         waypoints: Vec<Waypoint>,
     ) -> (Result<(), RobotError>, Vec<Waypoint>) {
+        let released = self
+            .early_release
+            .take()
+            .filter(|&(task, _)| task == task_id)
+            .map(|(_, count)| count);
         let refused = if !self.can_dispatch() {
             Some(RobotError::NotDispatchable {
                 mode: self.mode,
@@ -1018,9 +1030,27 @@ impl RobotRuntime {
         // Reset shaper to avoid stale velocity/accel from a prior navigation.
         self.shaper.stop();
         let previous = self.path_follower.replace_waypoints(waypoints);
+        self.path_follower.set_released(released);
         self.current_task_id = Some(task_id);
         self.path_task_id = Some(task_id);
         (self.transition(RobotRunState::Navigating), previous)
+    }
+
+    /// Lets the robot drive the first `count` waypoints of task `task_id`'s path,
+    /// standing on the last until more are released: of the path it drives, or of
+    /// the next path when that is `task_id`'s, which then starts with it. A path's
+    /// release only grows. A release may reach the robot ahead of its path, so it
+    /// is held for that path rather than dropped: dropped, the robot would stand at
+    /// the end of a smaller one that was sent earlier. See ADR-103.
+    pub fn release_path(&mut self, task_id: Uuid, count: usize) {
+        if self.path_task_id == Some(task_id) {
+            self.path_follower.release_to(count);
+            return;
+        }
+        self.early_release = Some(match self.early_release {
+            Some((task, held)) if task == task_id => (task, held.max(count)),
+            _ => (task_id, count),
+        });
     }
 
     /// Trigger emergency stop from any state.
@@ -2613,6 +2643,42 @@ mod tests {
         let (result, previous) = rt.start_path(Uuid::nil(), vec![Waypoint::new(3.0, 0.0)]);
         result.unwrap();
         assert!(previous.capacity() >= 1);
+    }
+
+    /// A release that reaches the runtime ahead of its path holds for that path
+    /// from its start: the robot stands at the end of it, the path not done, and
+    /// drives on once released further. A release for another path holds nothing.
+    #[test]
+    fn a_release_ahead_of_its_path_holds_from_the_path_start() {
+        let mut rt = make_runtime();
+        let path = Uuid::new_v4();
+        let line = || vec![Waypoint::new(2.0, 0.0), Waypoint::new(4.0, 0.0)];
+        rt.release_path(path, 1);
+        rt.release_path(path, 0);
+        let (result, _) = rt.start_path(path, line());
+        result.unwrap();
+        assert_eq!(rt.path_follower.released(), Some(1), "the larger held");
+        for _ in 0..300 {
+            let _ = rt.tick(100);
+        }
+        assert!(
+            (rt.x() - 2.0).abs() < 0.2,
+            "stands at the first: {}",
+            rt.x()
+        );
+        assert_eq!(rt.run_state(), RobotRunState::Navigating, "not done");
+
+        rt.release_path(path, 2);
+        for _ in 0..300 {
+            let _ = rt.tick(100);
+        }
+        assert!((rt.x() - 4.0).abs() < 0.2, "driven to the end: {}", rt.x());
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
+
+        rt.release_path(Uuid::new_v4(), 1);
+        let (result, _) = rt.start_path(Uuid::new_v4(), line());
+        result.unwrap();
+        assert_eq!(rt.path_follower.released(), None, "another path's release");
     }
 
     #[test]
