@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
-| 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-27 (#365) |
-| 참조 세션 로그 | session_2026-10-27_001.md (#365) · session_2026-10-26_005.md (#364) · session_2026-10-26_003.md (#362) |
+| 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
+| 마지막 갱신일 | 2026-10-28 (#367) |
+| 참조 세션 로그 | session_2026-10-28_001.md (#367) · session_2026-10-27_001.md (#365) · session_2026-10-26_005.md (#364) |
 
 ---
 
@@ -43,11 +43,11 @@
 | TASK-206 · 207 | 부팅 자가 검증 · 누적 데이터 | In Progress (#322) — 206 S2 · S3 · S4 · **S4b**(자체 시험 시한 · merge `7bbe0202`) Done · 207 S2 전부 Done | 메인 = 206 S1c(에이전트 종료 코드 75) · S5 번역(`SAFETY_SELF_TEST_NO_RESULT` 포함) · **207 S3 Done #349**(Pulse · merge `fad42d55`) → 메인 207 S4 관제 사본 · S5 · S6 |
 | TASK-223 | 충전 규격으로 충전기 ↔ 로봇 모델 짝짓기 | Planned (#311) | S0 ADR(판정 규칙 · `connector_type` 거취 · 백필) — 착수 시점 = Master |
 | TASK-216 · 217 | 설비 규약 후속 · 운반물 판정 사다리 | Planned (#291) | 217 = TASK-216 N5 뒤 |
-| **TASK-134 · 135** | 교통 막힘 | **In Progress (#365) — 보류 해제**(Master · 50 대 교착 = 이웃한 두 교차로 구역 · 반대 흐름 · 각자 제 구역에 선 채 상대 요청) · 다음 = 설계 §6 Q1 부터 · 〔#233〕 **T2 밀기(push) 구현 #328**(ADR-097 `9b64ad1c`) · **push 드릴 성공 #332**(시드 W1) | 양보 때 「역행 허용」 칸(B136 검토 · Master Q1 – Q3) · 나머지는 노드 · 링크 운영을 체계적으로 여쭐 자리 |
+| **TASK-134 · 135** | 교통 정책 (ADR-103 · MS-015) | **In Progress (#367)** — 결정 · T1a 관제 + 로봇 merge · ⑱-5 정체 없음 · 같은 노드 겹침 퇴행 | T1b-1 노드 · 링크 배타 + 맞댄 교차로 → ⑱-6 → 계약 4..=4 |
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#365)」 — 시드 재승격 → Pulse ⑱-4 짧은 주행 → TASK-134 Q1 논의 → R5 → e2e 전체 → WSL.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#367 마감)」 — T1b-1 → ⑱-6 → 계약 4..=4 · Pause 걷기 → wait_nodes 튐 · R5 → VDA5050 매퍼 → e2e · WSL.
 - 게이트 = 관제는 `--all-features` + `TEST_FLEET_DATABASE_URL` · e2e 전체 = #360 `2ee35c6b` 167 / 0 · #362 문 시나리오 미실행 · WSL 리눅스 게이트 미실행(#360 · #362 · #364 · #365 코드 · `Cargo.lock` 바뀜 · CI 잔여 없음)
 
 ## 이월 항목 (개인)
@@ -57,6 +57,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-28_002.md](session_logs/session_2026-10-28_002.md) (Pulse #368) — ⑱-4 짧은 주행(5 Hz · sim 1.000 · 메모리 +0.33 MB/분 · 교착 = 맞댄 교차로) · ⑳ T1a 로봇 쪽 경로 창 `cf0d9135`(merge `b4fa51e5`) · ⑱-5(교착 고리 4 → 1 · 완료 2 → 98 · RELEASE 3,984 · Pause 0 · 대기 노드 겹침 · `wait_nodes` 튐) · 다음 = ⑱-6(T1b-1 뒤)
 - [session_2026-10-27_001.md](session_logs/session_2026-10-27_001.md) (#365) — Pulse ⑱ merge · ⑱-2 · ⑱-3 짧은 주행 · 관제 틱 보고(단계 · 60 s 창) · 루프 5 Hz · holders · Redis 공식 · 시드 구역 겹침 · 메모리 누수 · TASK-134 · 135 보류 해제
 - [session_2026-10-26_005.md](session_logs/session_2026-10-26_005.md) (#364) — Pulse ⑱ 중간 발견 판정 · 쉬는 로봇 밀기 라이브록 고침(밀기를 배정 뒤로) · 오늘 마감(재주행은 내일 · Master)
 - [session_2026-10-26_003.md](session_logs/session_2026-10-26_003.md) (#362) — 회신 42 반입 · TASK-220 S1d 주문 규칙 · 넘어짐 값 · S1e 명단 · 화살표 크기 · TASK-234 S5c 문 사람 해제 · Pulse ⑱ 지시
