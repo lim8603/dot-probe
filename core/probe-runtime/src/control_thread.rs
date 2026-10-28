@@ -75,6 +75,11 @@ pub enum ControlCommand {
         task_id: uuid::Uuid,
         waypoints: Vec<probe_robot::types::Waypoint>,
     },
+    /// Let the robot drive only the first `count` waypoints of task `task_id`'s
+    /// path, or more of it where it held fewer. Sent ahead of the path's
+    /// `StartNavigation`, it holds for that path from its start. See
+    /// [`probe_robot::RobotRuntime::release_path`].
+    ReleasePath { task_id: uuid::Uuid, count: usize },
     /// Emergency stop. [`crate::async_bridge::AsyncHandle::send`] raises it on
     /// the safety inputs before queueing, so a full queue cannot hold it back.
     EmergencyStop,
@@ -87,7 +92,7 @@ pub enum ControlCommand {
     },
     /// Cancel current task.
     CancelTask,
-    /// The fleet holds the robot still for traffic (`true`) or lets it go on.
+    /// The fleet holds the robot still (`true`) or lets it go on: its pause.
     Hold(bool),
     /// The robot's own work at equipment holds it still on its path (`true`) or
     /// lets it go on; apart from the fleet's hold, so neither lifts the other.
@@ -1144,6 +1149,7 @@ fn handle_command(
                 permit_alloc(|| tracing::warn!("StartNavigation failed: {e}"));
             }
         }
+        ControlCommand::ReleasePath { task_id, count } => runtime.release_path(task_id, count),
         ControlCommand::EmergencyStop => {
             // Already raised when it came through the async handle.
             if !safety_inputs.is_estop_requested() {

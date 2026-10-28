@@ -60,8 +60,8 @@ use probe_fleet_interface::equipment::{
     DoorFailure, DoorLeftOpen, DoorPass, EquipmentStep, HandshakeFailure, TransferDirection,
 };
 use probe_fleet_interface::handover::{
-    BundleNotice, DOORS_CONTRACT, DeviationLimits, ReclaimAction, RobotAnnounce, RobotSettings,
-    SyncOrder, SyncScope,
+    BundleNotice, DeviationLimits, ROUTE_WINDOW_CONTRACT, ReclaimAction, RobotAnnounce,
+    RobotSettings, SyncOrder, SyncScope,
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -146,10 +146,13 @@ pub enum RobotOrder {
     /// Raise the robot's own emergency stop, which a person releases at the
     /// robot (ADR-079).
     EmergencyStop,
-    /// Hold still for traffic, or go on.
+    /// Hold still on the fleet's pause, or go on.
     Hold(bool),
     /// Watch its legs with these limits, as the fleet set them from its model.
     SetDeviation(DeviationLimits),
+    /// Drive the first `count` waypoints of the piece the runtime knows by `path`.
+    /// See ADR-103.
+    Release { path: Uuid, count: usize },
 }
 
 /// What a message from the fleet asks the robot to do now.
@@ -222,11 +225,22 @@ pub struct Job {
     /// The doors on the route, in route order: the path ends at the node before
     /// the first, and each door carries the route on from it.
     pub doors: Vec<DoorLeg>,
+    /// The route index the dispatch released the robot up to; `None` = the whole
+    /// route. See ADR-103.
+    pub released: Option<u32>,
+    /// The route index of the route's last node: the contact node of a dock the
+    /// route ends in.
+    pub last_node: u32,
 }
 
 /// A door on a task's route and the route on from it. See ADR-102.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DoorLeg {
+    /// The route indices of the node before the door and the node past it. The
+    /// robot begins the door's stages only once the route is released up to the
+    /// node past it, and takes no release that ends between the two.
+    pub before: u32,
+    pub after: u32,
     pub door: DoorPass,
     /// The route through the door, from the node before it to the node past it.
     pub through: Vec<Waypoint>,
@@ -307,6 +321,67 @@ impl RouteProgress {
     }
 }
 
+/// How far along a take's route the fleet lets the robot drive. See ADR-103.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Released {
+    /// The route index of the last node released: the robot stands on it until
+    /// more is released.
+    until: u32,
+    /// The release's number within the try; 0 for what the dispatch released.
+    revision: u32,
+}
+
+/// How many waypoints of a piece, whose waypoints stand for the route's nodes
+/// `route_of` ([`Job::route_of`]), lie within a release up to the route's node
+/// `until`. The waypoints run in route order, and a corner's rounding starts short
+/// of its node, so a release that ends on a rounded corner stands the robot where
+/// the rounding starts, short of the node.
+fn released_count(route_of: &[u32], until: u32) -> usize {
+    route_of.iter().take_while(|&&node| node <= until).count()
+}
+
+/// Why the robot takes no release up to the route index `until` on a route of
+/// `nodes` nodes whose doors span the route indices `spans` (node before, node
+/// past): one past the route's end, or one that ends inside a door's pass, where
+/// the door would close on the robot standing in it. The fleet never sends one;
+/// the robot does not rely on that.
+fn release_refused(until: u32, nodes: usize, spans: &[(u32, u32)]) -> Option<String> {
+    if usize::try_from(until).map_or(true, |until| until >= nodes) {
+        return Some(format!(
+            "released_until: {until} is past the route's last node"
+        ));
+    }
+    spans
+        .iter()
+        .any(|&(before, after)| before < until && until < after)
+        .then(|| format!("released_until: {until} ends inside a door's pass"))
+}
+
+/// Refuses a dispatch whose first release the robot cannot drive by: one that
+/// holds it behind the link it stands on, or one [`release_refused`] refuses on
+/// its route through `doors` (each with its node before and node past).
+fn check_dispatch_release(
+    msg: &pb::DispatchRequest,
+    doors: &[(DoorPass, usize, usize)],
+) -> Result<(), String> {
+    let Some(until) = msg.released_until else {
+        return Ok(());
+    };
+    if msg.starts_on_link && until == 0 {
+        return Err("released_until: 0 holds the robot behind the link it stands on".to_owned());
+    }
+    let spans: Vec<(u32, u32)> = doors
+        .iter()
+        .map(|&(_, before, after)| {
+            (
+                u32::try_from(before).unwrap_or(u32::MAX),
+                u32::try_from(after).unwrap_or(u32::MAX),
+            )
+        })
+        .collect();
+    release_refused(until, msg.route.len(), &spans).map_or(Ok(()), Err)
+}
+
 /// The robot's live execution frontier (ADR-051): the task and mission it is on
 /// and the tasks of that mission it finished. Empty strings when idle, as the
 /// wire carries them.
@@ -376,6 +451,12 @@ pub struct Link {
     door: Option<(Run, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     /// Doors left open behind the robot that no state frame has carried yet.
     left_open: Vec<DoorLeftOpen>,
+    /// How far along the route of the take it is on the fleet lets the robot drive;
+    /// `None` = the whole route, as a fleet that does not release sends it.
+    released: Option<Released>,
+    /// The route indices of the node before and the node past each door on the
+    /// route of the take it is on: no release may end between them.
+    door_spans: Vec<(u32, u32)>,
 }
 
 impl Link {
@@ -403,6 +484,8 @@ impl Link {
             progress: None,
             door: None,
             left_open: Vec::new(),
+            released: None,
+            door_spans: Vec::new(),
         }
     }
 
@@ -430,7 +513,7 @@ impl Link {
             robot_id: self.identity.robot_id,
             boot_id: self.boot.id.to_string(),
             software_version: env!("CARGO_PKG_VERSION").to_owned(),
-            contract_version: DOORS_CONTRACT,
+            contract_version: ROUTE_WINDOW_CONTRACT,
             model: self.identity.model.clone(),
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,
@@ -443,8 +526,10 @@ impl Link {
     pub fn state(&self, seen: &Observed<'_>, wall_ms: i64) -> pb::RobotState {
         pb::RobotState {
             doors_left_open: doors_left_open_to_pb(&self.left_open),
-            // The robot takes no release yet, so it says nothing of one.
-            released_until: None,
+            released_until: self
+                .released
+                .filter(|_| self.progress.as_ref().is_some_and(|p| self.on(p.run)))
+                .map(|released| released.until),
             robot_id: self.identity.robot_id.to_string(),
             x: seen.pose.x,
             y: seen.pose.y,
@@ -645,6 +730,12 @@ impl Link {
                 self.frontier
                     .take(msg.task_id.clone(), msg.mission_id.clone());
                 self.attempt = msg.attempt;
+                self.released = job.released.map(|until| Released { until, revision: 0 });
+                self.door_spans = job
+                    .doors
+                    .iter()
+                    .map(|leg| (leg.before, leg.after))
+                    .collect();
                 self.takes += 1;
                 job.run.number = self.takes;
                 let first = u32::from(job.undocks || job.joins);
@@ -718,6 +809,7 @@ impl Link {
         });
         let route = self.stopping_short(layout.as_ref(), msg, equipment.as_ref())?;
         let doors = self.doors(msg, route)?;
+        check_dispatch_release(msg, &doors)?;
         // A route that starts at the node before its first door has nothing to drive
         // ahead of it: the first piece driven is through that door.
         let at_door = doors.first().is_some_and(|(_, before, _)| *before == 0);
@@ -750,6 +842,8 @@ impl Link {
             joins,
             route_of,
             doors: legs,
+            released: msg.released_until,
+            last_node: u32::try_from(msg.route.len().saturating_sub(1)).unwrap_or(u32::MAX),
         })
     }
 
@@ -787,6 +881,8 @@ impl Link {
                 (Vec::new(), Vec::new())
             };
             legs.push(DoorLeg {
+                before: u32::try_from(before).unwrap_or(u32::MAX),
+                after: u32::try_from(after).unwrap_or(u32::MAX),
                 door,
                 through,
                 through_route_of,
@@ -1150,16 +1246,70 @@ impl Link {
             }
             Ok(pb::InterruptKind::Pause) => orders.robot.push(RobotOrder::Hold(true)),
             Ok(pb::InterruptKind::Resume) => orders.robot.push(RobotOrder::Hold(false)),
-            // The robot drives a dispatch's whole route and announces no contract
-            // that takes a release, so it turns one down as a kind it does not run.
-            Ok(pb::InterruptKind::Release) => {
-                return Err("release not taken by this robot".to_owned());
-            }
+            Ok(pb::InterruptKind::Release) => return self.take_release(req),
             Ok(pb::InterruptKind::Unspecified) | Err(_) => {
                 return Err("unknown interrupt kind".to_owned());
             }
         }
         Ok(orders)
+    }
+
+    /// Takes the fleet's release of more of the route, a RELEASE interrupt: the
+    /// robot drives the piece it is on further, and later pieces start released as
+    /// far. A release for another task or another try of this one is refused, so
+    /// a late one of an earlier try lets no new one on. One no further than the
+    /// robot holds is dropped without a word: MQTT may repeat a release, and the
+    /// fleet sends the latest again while the state frame says less. See ADR-103.
+    ///
+    /// # Errors
+    /// The release is for a task or try the robot is not on, goes past the route's
+    /// end, or ends inside a door's pass.
+    fn take_release(&mut self, req: &pb::InterruptRequest) -> Result<Orders, String> {
+        let mut orders = Orders::default();
+        if req.task_id.is_empty()
+            || self.frontier.task != req.task_id
+            || req.attempt != self.attempt
+        {
+            return Err("release: not for the task and try the robot is on".to_owned());
+        }
+        // A route dispatched whole has nothing left to release.
+        let Some(held) = self.released else {
+            return Ok(orders);
+        };
+        if req.released_until <= held.until || req.revision <= held.revision {
+            return Ok(orders);
+        }
+        let nodes = self.progress.as_ref().map_or(0, |p| p.nodes as usize);
+        if let Some(refused) = release_refused(req.released_until, nodes, &self.door_spans) {
+            return Err(refused);
+        }
+        self.released = Some(Released {
+            until: req.released_until,
+            revision: req.revision,
+        });
+        if let Some(progress) = &self.progress {
+            orders.robot.push(RobotOrder::Release {
+                path: progress.path_id,
+                count: released_count(&progress.route_of, req.released_until),
+            });
+        }
+        Ok(orders)
+    }
+
+    /// Whether the route of the take the robot is on is released up to its node
+    /// `node`: a door's stages and a dock's handshake begin only once it reaches
+    /// the node past the door and the dock's contact node.
+    #[must_use]
+    pub fn released_through(&self, node: u32) -> bool {
+        self.released.is_none_or(|released| released.until >= node)
+    }
+
+    /// How many waypoints of a piece whose waypoints stand for the route's nodes
+    /// `route_of` the robot may drive to now; `None` = all of them.
+    #[must_use]
+    pub fn released_of(&self, route_of: &[u32]) -> Option<usize> {
+        self.released
+            .map(|released| released_count(route_of, released.until))
     }
 
     /// Whether the robot is still on take `run`.

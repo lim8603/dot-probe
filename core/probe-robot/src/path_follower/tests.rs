@@ -1976,3 +1976,115 @@ fn plant_table() {
         }
     }
 }
+
+/// A straight line of three waypoints that join smoothly, 5 m apart, slowed down
+/// for at 0.5 m/s²: nothing on it makes the robot stop short of its end.
+fn line_of_three() -> PathFollower {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_slow_down(0.5, 0.01);
+    p.set_waypoints(vec![
+        Waypoint::new(5.0, 0.0),
+        Waypoint::new(10.0, 0.0),
+        Waypoint::new(15.0, 0.0),
+    ]);
+    p
+}
+
+/// Released up to a waypoint the legs drive through, the robot slows to stand on
+/// it, does not go on past it, and does not take the path for done. Released
+/// further, it drives the rest to the path's end.
+#[test]
+fn a_released_path_stands_on_its_last_released_waypoint() {
+    let mut p = line_of_three();
+    p.set_released(Some(2));
+    let held = drive_through(&mut p, (0.0, 0.0, 0.0), 40.0, Plant::IDEAL, 0.01);
+    let farthest = held
+        .trace
+        .iter()
+        .map(|(_, pose, _)| pose.0)
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        (held.rest.0 - 10.0).abs() <= p.arrival_threshold,
+        "stands on the second waypoint: {:?}",
+        held.rest
+    );
+    assert!(farthest <= 10.0 + 1e-6, "never past it: {farthest}");
+    assert!(p.waits() && !p.is_complete(), "the rest is still to drive");
+    assert_eq!(p.leg_index(), 2, "the leg past it is the next");
+    assert!(
+        p.compute_velocity(held.rest.0, held.rest.1, held.rest.2)
+            .is_stopped()
+    );
+
+    p.release_to(3);
+    assert!(!p.waits());
+    let on = drive(&mut p, held.rest, 40.0);
+    assert!(p.is_complete(), "driven to the end");
+    assert!(
+        (last(&on).0 - 15.0).abs() <= p.arrival_threshold,
+        "{:?}",
+        last(&on)
+    );
+}
+
+/// Released further before it reaches the end of what it held, the robot drives on
+/// through that waypoint without slowing for it.
+#[test]
+fn a_release_ahead_of_the_stop_drives_on_without_stopping() {
+    let mut p = line_of_three();
+    p.set_released(Some(2));
+    let mut pose = (0.0, 0.0, 0.0);
+    let mut released = false;
+    let mut slowest = f64::INFINITY;
+    for _ in 0..4000 {
+        p.advance_if_arrived(pose.0, pose.1, pose.2);
+        if p.is_complete() {
+            break;
+        }
+        if !released && pose.0 >= 6.0 {
+            p.release_to(3);
+            released = true;
+        }
+        let c = p.compute_velocity(pose.0, pose.1, pose.2);
+        if (8.0..12.0).contains(&pose.0) {
+            slowest = slowest.min(c.linear);
+        }
+        pose = moved(pose, c, 0.01);
+    }
+    assert!(p.is_complete(), "driven to the end: {pose:?}");
+    assert!(
+        slowest > 1.4,
+        "no slowing at the waypoint released past: {slowest}"
+    );
+}
+
+/// Released none of its path, the robot stays where it stands.
+#[test]
+fn a_path_released_none_of_holds_the_robot_where_it_stands() {
+    let mut p = line_of_three();
+    p.set_released(Some(0));
+    assert!(p.waits());
+    assert!(!p.advance_if_arrived(0.0, 0.0, 0.0));
+    assert!(p.compute_velocity(0.0, 0.0, 0.0).is_stopped());
+    assert_eq!(p.leg_index(), 0);
+}
+
+/// A release only grows, a path released whole stays so, and a new path is
+/// released whole until told otherwise.
+#[test]
+fn a_release_only_grows() {
+    let mut p = line_of_three();
+    p.set_released(Some(2));
+    p.release_to(1);
+    assert_eq!(p.released(), Some(2));
+    p.release_to(3);
+    assert_eq!(p.released(), Some(3));
+
+    p.set_released(None);
+    p.release_to(1);
+    assert_eq!(p.released(), None, "a whole path stays whole");
+
+    p.set_released(Some(1));
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0)]);
+    assert_eq!(p.released(), None, "a new path starts whole");
+}

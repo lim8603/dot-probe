@@ -282,15 +282,20 @@ impl Ending {
 
 /// What starts `job`'s path on the runtime, in order: out of a dock, the undocking
 /// stage ahead of the path it covers, so the robot leaves on the dock's own safety
-/// fields; nothing for work without a path.
-pub(super) fn path_commands(job: &Job) -> [Option<ControlCommand>; 2] {
+/// fields; the dispatch's release ahead of the path, so the robot drives no
+/// farther from its first cycle; nothing for work without a path.
+pub(super) fn path_commands(job: &Job) -> [Option<ControlCommand>; 3] {
     if job.path.is_empty() {
-        return [None, None];
+        return [None, None, None];
     }
     [
         job.undocks.then_some(ControlCommand::SetWorkStage(Some(
             probe_robot::WorkStage::Undocking,
         ))),
+        job.released.map(|until| ControlCommand::ReleasePath {
+            task_id: job.path_id,
+            count: super::released_count(&job.route_of, until),
+        }),
         Some(ControlCommand::StartNavigation {
             task_id: job.path_id,
             waypoints: job.path.clone(),
@@ -518,6 +523,10 @@ impl Seat {
                 RobotOrder::SetDeviation(limits) => {
                     ControlCommand::SetLegDeviation(super::leg_deviation(limits))
                 }
+                RobotOrder::Release { path, count } => ControlCommand::ReleasePath {
+                    task_id: path,
+                    count,
+                },
             };
             if self.feed.control.send(command).await.is_err() {
                 tracing::error!("fleet link: the robot's runtime is gone");
@@ -742,7 +751,14 @@ impl Seat {
             driven => driven,
         };
         let ended = match (driven, job.equipment.as_ref().zip(job.dock.as_ref())) {
-            (Ok(()), Some((step, dock))) => self.work_at_port(run, step, dock, job.stays).await,
+            // A robot that left the take while it waited has no work to do there.
+            (Ok(()), Some((step, dock))) => {
+                if self.wait_released(run, job.last_node).await {
+                    self.work_at_port(run, step, dock, job.stays).await
+                } else {
+                    Ok(())
+                }
+            }
             (driven, _) => driven,
         };
         match ended {
@@ -781,6 +797,26 @@ impl Seat {
         }
     }
 
+    /// Waits, standing, until the route of take `run` is released up to its node
+    /// `node`: a door's stages and a dock's handshake begin only then, so no stage
+    /// times out while traffic holds the robot short of them. Returns `false` once
+    /// the robot left the take instead. See ADR-103.
+    async fn wait_released(&self, run: Run, node: u32) -> bool {
+        let mut cycle = tokio::time::interval(DRIVE_CYCLE);
+        loop {
+            {
+                let link = self.link();
+                if !link.on(run) {
+                    return false;
+                }
+                if link.released_through(node) {
+                    return true;
+                }
+            }
+            cycle.tick().await;
+        }
+    }
+
     /// Passes the doors on take `run`'s route in turn, driving the route on from
     /// each. A door left open behind the robot is named on the next state frame and
     /// the robot drives on; a pass called off ends the task as cancelled once the
@@ -788,6 +824,9 @@ impl Seat {
     /// failure. Returns `Ok` early when the robot left the take. See ADR-102.
     async fn pass_doors(self: &Arc<Self>, run: Run, job: &Job) -> Result<(), Ending> {
         for leg in &job.doors {
+            if !self.wait_released(run, leg.after).await {
+                return Ok(());
+            }
             let Some(port) = &self.feed.port else {
                 return Err(Ending::of(
                     "a door on the route needs the robot's PIO module",
@@ -851,16 +890,26 @@ impl Seat {
                 continue;
             }
             let path = Uuid::new_v4();
-            self.link().piece(run, path, leg.then_route_of.clone());
+            let released = {
+                let mut link = self.link();
+                link.piece(run, path, leg.then_route_of.clone());
+                link.released_of(&leg.then_route_of)
+            };
             // Subscribed before the path starts: a path the runtime ends at once ends
             // before the watcher first looks.
             let events = self.feed.events.resubscribe();
-            let command = ControlCommand::StartNavigation {
+            let release = released.map(|count| ControlCommand::ReleasePath {
+                task_id: path,
+                count,
+            });
+            let start = ControlCommand::StartNavigation {
                 task_id: path,
                 waypoints: leg.then.clone(),
             };
-            if self.feed.control.send(command).await.is_err() {
-                return Err(Ending::of(PATH_REFUSED));
+            for command in release.into_iter().chain([start]) {
+                if self.feed.control.send(command).await.is_err() {
+                    return Err(Ending::of(PATH_REFUSED));
+                }
             }
             self.report();
             let marker = self.feed.dock_marker.as_ref();

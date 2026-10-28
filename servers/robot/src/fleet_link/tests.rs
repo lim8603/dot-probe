@@ -1,7 +1,7 @@
 use chrono::FixedOffset;
-use probe_fleet_interface::DOORS_CONTRACT;
 use probe_fleet_interface::equipment::{DoorPass, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
+use probe_fleet_interface::handover::ROUTE_WINDOW_CONTRACT;
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
     PATH_FAILED, PATH_REFUSED,
@@ -376,8 +376,8 @@ fn the_announcement_names_this_boot_and_the_contract() {
     assert_eq!(announced.robot_id, ROBOT.to_string());
     assert_eq!(announced.boot_id, boot().id.to_string());
     assert_eq!(
-        announced.contract_version, DOORS_CONTRACT,
-        "it reads the doors on a route"
+        announced.contract_version, ROUTE_WINDOW_CONTRACT,
+        "it drives a route only as far as released"
     );
     assert_eq!(announced.model, "virtual-amr");
     assert_eq!(announced.capabilities, ["navigation", "pio_rf"]);
@@ -1325,7 +1325,11 @@ fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
     assert_eq!(job.path.len(), 1, "from where the robot stands");
     assert!(job.path[0].leg.precise);
     assert_eq!(job.leaves.as_deref(), Some("B"));
-    let [stage, path] = super::mqtt::path_commands(&job);
+    let [stage, release, path] = super::mqtt::path_commands(&job);
+    assert!(
+        release.is_none(),
+        "a whole route takes no release: {release:?}"
+    );
     assert!(
         matches!(
             stage,
@@ -1344,7 +1348,11 @@ fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
     };
     assert!(!job.undocks, "into the dock is no undocking");
     assert_eq!(job.path.len(), 2);
-    let [stage, path] = super::mqtt::path_commands(&job);
+    let [stage, release, path] = super::mqtt::path_commands(&job);
+    assert!(
+        release.is_none(),
+        "a whole route takes no release: {release:?}"
+    );
     assert!(stage.is_none(), "no stage: {stage:?}");
     assert!(matches!(path, Some(ControlCommand::StartNavigation { .. })));
 }
@@ -2259,4 +2267,164 @@ fn a_door_left_open_rides_the_next_frame_out_once() {
     assert_eq!(state(&link).doors_left_open.len(), 1, "until one goes out");
     link.doors_left_open_sent(frame.doors_left_open.len());
     assert!(state(&link).doors_left_open.is_empty());
+}
+
+/// A release of more of task `task`'s route, up to its node `until`, numbered
+/// `revision` within try `attempt`.
+fn release(task: &str, attempt: u32, revision: u32, until: u32) -> pb::InterruptRequest {
+    pb::InterruptRequest {
+        attempt,
+        revision,
+        released_until: until,
+        ..interrupt(pb::InterruptKind::Release, task)
+    }
+}
+
+/// `msg` released up to the route's node `until`.
+fn released(msg: pb::DispatchRequest, until: u32) -> pb::DispatchRequest {
+    pb::DispatchRequest {
+        released_until: Some(until),
+        ..msg
+    }
+}
+
+/// A dispatch released part of its route starts the path released that far, the
+/// release sent ahead of the path, and says what it holds on the state frame.
+#[test]
+fn a_windowed_dispatch_releases_its_first_piece_ahead_of_the_path() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let route = ["A", "B", "C", "D", "E"];
+    let job = job(
+        &mut link,
+        &released(navigate(&task(1), MISSION, &route, &on.0), 2),
+    );
+    assert_eq!(job.released, Some(2));
+    assert_eq!(job.last_node, 4);
+    let [stage, release, path] = super::mqtt::path_commands(&job);
+    assert!(stage.is_none());
+    assert!(
+        matches!(release, Some(ControlCommand::ReleasePath { task_id, count: 3 }) if task_id == job.path_id),
+        "up to C, ahead of the path: {release:?}"
+    );
+    assert!(matches!(path, Some(ControlCommand::StartNavigation { .. })));
+    assert_eq!(state(&link).released_until, Some(2));
+}
+
+/// A release lets the robot on only for the task and try it is on, only further
+/// than it holds, and only within the route; the robot drives the piece it is on
+/// as far, and says so.
+#[test]
+fn a_release_lets_the_robot_on_only_for_its_try_and_only_further() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let route = ["A", "B", "C", "D", "E"];
+    let job = job(
+        &mut link,
+        &released(navigate(&task(1), MISSION, &route, &on.0), 1),
+    );
+    let id = task(1);
+
+    assert!(
+        link.take_interrupt(&release(&task(9), 2, 1, 3)).is_err(),
+        "another task"
+    );
+    assert!(
+        link.take_interrupt(&release(&id, 1, 1, 3)).is_err(),
+        "an earlier try"
+    );
+    assert_eq!(state(&link).released_until, Some(1));
+
+    let orders = link.take_interrupt(&release(&id, 2, 1, 3)).unwrap();
+    assert_eq!(
+        orders.robot,
+        [RobotOrder::Release {
+            path: job.path_id,
+            count: 4
+        }]
+    );
+    assert_eq!(state(&link).released_until, Some(3));
+    assert!(link.released_through(3) && !link.released_through(4));
+
+    for (again, why) in [
+        (release(&id, 2, 1, 3), "a repeat"),
+        (release(&id, 2, 2, 2), "a smaller one"),
+        (release(&id, 2, 1, 4), "an older number"),
+    ] {
+        let orders = link.take_interrupt(&again).unwrap();
+        assert!(orders.robot.is_empty(), "{why} is dropped: {orders:?}");
+    }
+    assert_eq!(state(&link).released_until, Some(3));
+    assert!(
+        link.take_interrupt(&release(&id, 2, 3, 5))
+            .unwrap_err()
+            .contains("past the route's last node")
+    );
+}
+
+/// No release ends inside a door's pass, where the door would close on the robot:
+/// a dispatch released so is refused, and so is such a release; the robot begins
+/// the door's stages only once the route is released past it.
+#[test]
+fn a_release_never_ends_inside_a_door_pass() {
+    let on = row("f1");
+    let route = ["A", "B", "C", "D", "E"];
+    let through = |until| {
+        released(
+            through_doors(&route, &[door("door-1", "B", "D", "RF")], &on.0),
+            until,
+        )
+    };
+    let mut link = ready(&on);
+    assert!(refusal(&mut link, &through(2)).contains("inside a door's pass"));
+
+    let job = job(&mut link, &through(1));
+    assert_eq!((job.doors[0].before, job.doors[0].after), (1, 3));
+    let id = task(1);
+    assert!(
+        link.take_interrupt(&release(&id, 2, 1, 2))
+            .unwrap_err()
+            .contains("inside a door's pass")
+    );
+    assert!(!link.released_through(3), "the door's stages wait");
+    link.take_interrupt(&release(&id, 2, 1, 3)).unwrap();
+    assert!(link.released_through(3), "released past the door");
+}
+
+/// A dispatch released behind the link the robot stands on, or past its route's
+/// end, is refused before the robot moves.
+#[test]
+fn a_dispatch_released_behind_its_first_link_or_past_its_end_is_refused() {
+    let on = row("f1");
+    let route = ["A", "B", "C", "D", "E"];
+    let mut link = ready(&on);
+    let joined = pb::DispatchRequest {
+        starts_on_link: true,
+        ..released(navigate(&task(1), MISSION, &route, &on.0), 0)
+    };
+    assert!(refusal(&mut link, &joined).contains("behind the link it stands on"));
+    assert!(
+        refusal(
+            &mut link,
+            &released(navigate(&task(1), MISSION, &route, &on.0), 5)
+        )
+        .contains("past the route's last node")
+    );
+}
+
+/// A route dispatched whole, as a fleet that does not release sends it, has
+/// nothing left to release, and the state frame says nothing of a release.
+#[test]
+fn a_route_dispatched_whole_takes_no_release() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = job(
+        &mut link,
+        &navigate(&task(1), MISSION, &["A", "B", "C"], &on.0),
+    );
+    assert_eq!(job.released, None);
+    let orders = link.take_interrupt(&release(&task(1), 2, 1, 2)).unwrap();
+    assert!(orders.robot.is_empty());
+    assert_eq!(state(&link).released_until, None);
+    assert!(link.released_through(2));
 }
