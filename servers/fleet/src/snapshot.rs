@@ -135,6 +135,10 @@ pub struct RobotSnapshot {
     /// it drives to next. `None` when it does not say. See ADR-051.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_next: Option<u32>,
+    /// How far along that route the robot says it holds a release, replaced on
+    /// every fold. `None` when it does not say. See ADR-103.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released_until: Option<u32>,
     /// The robot's **current** active-alarm set, the detail behind
     /// [`fault`](Self::fault): the latest report's, and for
     /// [`BRIEF_ALARM_HOLD`] one an earlier report carried that a later one
@@ -215,6 +219,7 @@ impl RobotSnapshot {
             reported_executing: None,
             reported_completed: Vec::new(),
             route_next: None,
+            released_until: None,
             reported_alarms: Vec::new(),
             frame_alarms: Vec::new(),
             brief_alarms: Vec::new(),
@@ -285,6 +290,7 @@ impl RobotSnapshot {
         self.reported_executing = state.executing_task;
         self.reported_completed.clone_from(&state.completed_tasks);
         self.route_next = state.route_next;
+        self.released_until = state.released_until;
         self.load = state.load;
         self.self_check.clone_from(&state.self_check);
         self.drive_limits.clone_from(&state.drive_limits);

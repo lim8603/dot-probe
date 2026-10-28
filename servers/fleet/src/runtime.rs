@@ -2624,6 +2624,10 @@ impl FleetRuntime {
                         .snapshot
                         .route_next
                         .and_then(|n| usize::try_from(n).ok()),
+                    released_until: report
+                        .snapshot
+                        .released_until
+                        .and_then(|n| usize::try_from(n).ok()),
                     theta: report.snapshot.theta,
                     run_state: report.snapshot.run_state,
                     reported_mission: report.snapshot.reported_mission,
@@ -3417,6 +3421,7 @@ mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            released_until: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
             reported_mission: None,
@@ -3508,6 +3513,7 @@ mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            released_until: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
             reported_mission: None,

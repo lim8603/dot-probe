@@ -28,7 +28,7 @@ pub const ROUTE_WINDOW_CONTRACT: u32 = 4;
 /// The conduit contract versions a fleet of this build gives work to: from the
 /// first with the handover up to the newest it knows. A robot announcing
 /// another is not given work. See ADR-088.
-pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=DOORS_CONTRACT;
+pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=ROUTE_WINDOW_CONTRACT;
 
 /// The reason a robot refuses a dispatch planned on a layout other than the one
 /// it has switched on, naming a route node its layout lacks, or naming no

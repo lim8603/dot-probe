@@ -57,6 +57,7 @@ fn input_with_alarms(
         reported_task: None,
         reported_executing: None,
         route_next: None,
+        released_until: None,
         theta: 0.0,
         run_state: RobotRunState::Idle,
         reported_mission: None,

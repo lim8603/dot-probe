@@ -357,6 +357,11 @@ pub struct RobotStateUpdated {
     /// reports cannot tell a robot short of that node from one past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_next: Option<u32>,
+    /// How far along that route the robot holds a release: the index of the
+    /// node it may drive up to. `None` on a robot that does not say. See
+    /// ADR-103.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released_until: Option<u32>,
     /// The robot's **current** active-alarm set (ADR-054): the detail behind
     /// [`fault`](Self::fault).
     ///
@@ -433,6 +438,7 @@ impl RobotStateUpdated {
             executing_mission: None,
             completed_tasks: Vec::new(),
             route_next: None,
+            released_until: None,
             alarms: Vec::new(),
             doors_left_open: Vec::new(),
             load: None,

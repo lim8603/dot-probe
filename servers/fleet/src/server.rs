@@ -19,7 +19,7 @@ use std::time::Instant;
 
 use uuid::Uuid;
 
-use probe_fleet_interface::{AdapterAck, TaskSpec};
+use probe_fleet_interface::{AdapterAck, RobotTaskEvent, TaskSpec};
 use probe_orchestration::{ExecutionPlan, PlanError, PlanRequest, TrafficContext, TrafficDecision};
 
 use crate::bundle_shelf::BundleShelf;
@@ -189,33 +189,7 @@ impl FleetServer {
             .map(|session| {
                 let task_events = session.reconcile();
                 session.judge_silence(Instant::now(), offline_after);
-                let snapshot = session.snapshot();
-                RobotInput {
-                    robot_id: session.robot_id(),
-                    serial_number: session.serial_number().map(str::to_string),
-                    capabilities: session.capabilities().clone(),
-                    available: snapshot.is_available(),
-                    silent: snapshot.silent,
-                    tripped: session.consecutive_failures() >= threshold,
-                    battery: snapshot.known_battery(),
-                    position: (snapshot.x, snapshot.y),
-                    localized: snapshot.localized,
-                    paused: snapshot.paused,
-                    task_events,
-                    reported_task: snapshot.current_task,
-                    reported_executing: snapshot.reported_executing,
-                    route_next: snapshot.route_next.and_then(|n| usize::try_from(n).ok()),
-                    theta: snapshot.theta,
-                    run_state: snapshot.run_state,
-                    reported_mission: snapshot.reported_mission,
-                    reported_completed: snapshot.reported_completed.clone(),
-                    reported_alarms: snapshot.reported_alarms.clone(),
-                    reported_fault: snapshot.fault,
-                    reported_load: snapshot.load,
-                    doors_left_open: snapshot.doors_left_open.clone(),
-                    longer_side_m: None,
-                    handover: snapshot.handover.clone(),
-                }
+                robot_input(session, task_events, threshold)
             })
             .collect();
 
@@ -296,6 +270,45 @@ impl FleetServer {
         self.supervisor
             .session_mut(robot_uuid)
             .and_then(|session| session.dispatch_answer(spec).ok())
+    }
+}
+
+/// What the core reads of one robot this tick: its session's latest report,
+/// with the endings reconciled from it.
+fn robot_input(
+    session: &RobotSession,
+    task_events: Vec<RobotTaskEvent>,
+    threshold: u32,
+) -> RobotInput {
+    let snapshot = session.snapshot();
+    RobotInput {
+        robot_id: session.robot_id(),
+        serial_number: session.serial_number().map(str::to_string),
+        capabilities: session.capabilities().clone(),
+        available: snapshot.is_available(),
+        silent: snapshot.silent,
+        tripped: session.consecutive_failures() >= threshold,
+        battery: snapshot.known_battery(),
+        position: (snapshot.x, snapshot.y),
+        localized: snapshot.localized,
+        paused: snapshot.paused,
+        task_events,
+        reported_task: snapshot.current_task,
+        reported_executing: snapshot.reported_executing,
+        route_next: snapshot.route_next.and_then(|n| usize::try_from(n).ok()),
+        released_until: snapshot
+            .released_until
+            .and_then(|n| usize::try_from(n).ok()),
+        theta: snapshot.theta,
+        run_state: snapshot.run_state,
+        reported_mission: snapshot.reported_mission,
+        reported_completed: snapshot.reported_completed.clone(),
+        reported_alarms: snapshot.reported_alarms.clone(),
+        reported_fault: snapshot.fault,
+        reported_load: snapshot.load,
+        doors_left_open: snapshot.doors_left_open.clone(),
+        longer_side_m: None,
+        handover: snapshot.handover.clone(),
     }
 }
 

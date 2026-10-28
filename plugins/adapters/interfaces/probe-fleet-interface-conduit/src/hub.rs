@@ -21,10 +21,10 @@ use rumqttd::{Broker, Notification};
 use uuid::Uuid;
 
 use crate::{
-    DispatchAcks, ack_topic, announce_from_pb, announce_topic, await_interrupt_ack, cmd_topic,
-    event_topic, from_pb_state, init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic,
-    not_in_contract, pb, state_topic, sync_to_pb, sync_topic, task_failed_from_pb, tenant,
-    to_pb_dispatch, to_pb_interrupt,
+    DispatchAcks, ack_topic, announce_from_pb, announce_topic, await_interrupt_ack, awaits_ack,
+    cmd_topic, drop_unawaited_acks, event_topic, from_pb_state, init_to_pb, init_topic,
+    interrupt_ack_topic, interrupt_topic, not_in_contract, pb, state_topic, sync_to_pb, sync_topic,
+    task_failed_from_pb, tenant, to_pb_dispatch, to_pb_interrupt,
 };
 
 /// The client id of the fleet's link, as the broker's logs name it.
@@ -342,14 +342,16 @@ impl FleetInterfacePort for HubConduitAdapter {
             return Ok(not_in_contract(interrupt));
         };
         let request_id = req.request_id.clone();
+        let acks = self.interrupt_ack_rx.lock().expect("poisoned");
+        drop_unawaited_acks(&acks);
         self.hub
             .tx()
             .publish(interrupt_topic(self.robot_id), req.encode_to_vec())
             .map_err(link_lost)?;
-        await_interrupt_ack(
-            &self.interrupt_ack_rx.lock().expect("poisoned"),
-            &request_id,
-        )
+        if !awaits_ack(interrupt) {
+            return Ok(AdapterAck::Accepted);
+        }
+        await_interrupt_ack(&acks, &request_id)
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {

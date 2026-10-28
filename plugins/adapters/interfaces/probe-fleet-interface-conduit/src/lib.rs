@@ -330,6 +330,7 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
         .filter_map(|s| Uuid::parse_str(s).ok())
         .collect();
     state.route_next = msg.route_next;
+    state.released_until = msg.released_until;
     if let Some(v) = &msg.velocity {
         state.velocity = v.vx.hypot(v.vy);
     }
@@ -1260,6 +1261,21 @@ impl DispatchAcks {
     }
 }
 
+/// Whether the fleet waits for the robot's answer to `interrupt` over MQTT. It
+/// does not for a release: one goes out at every node a robot passes, and the
+/// robot's state frame says what it holds, so the fleet reads that and sends the
+/// latest again while the robot holds less (ADR-103).
+fn awaits_ack(interrupt: &Interrupt) -> bool {
+    !matches!(interrupt, Interrupt::Release { .. })
+}
+
+/// Drops the answers no one waits for any more: those to releases, and late ones
+/// past a wait that gave up. Interrupts go out one at a time, so none of them is
+/// still awaited here.
+fn drop_unawaited_acks(rx: &mpsc::Receiver<pb::InterruptAck>) {
+    while rx.try_recv().is_ok() {}
+}
+
 /// Waits for the robot's answer to the interrupt `request_id`.
 fn await_interrupt_ack(
     rx: &mpsc::Receiver<pb::InterruptAck>,
@@ -1595,6 +1611,8 @@ impl FleetInterfacePort for MqttConduitAdapter {
             return Ok(not_in_contract(interrupt));
         };
         let request_id = req.request_id.clone();
+        let acks = self.interrupt_ack_rx.lock().expect("poisoned");
+        drop_unawaited_acks(&acks);
         self.client
             .try_publish(
                 interrupt_topic(self.robot_id),
@@ -1603,10 +1621,10 @@ impl FleetInterfacePort for MqttConduitAdapter {
                 req.encode_to_vec(),
             )
             .map_err(|e| AdapterError::NotConnected(format!("interrupt: {e}")))?;
-        await_interrupt_ack(
-            &self.interrupt_ack_rx.lock().expect("poisoned"),
-            &request_id,
-        )
+        if !awaits_ack(interrupt) {
+            return Ok(AdapterAck::Accepted);
+        }
+        await_interrupt_ack(&acks, &request_id)
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {

@@ -29,9 +29,9 @@ use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure, Transfe
 use probe_fleet_interface::{
     AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
     AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DOORS_CONTRACT,
-    DoorPass, EquipmentStep, Interrupt, LoadAboard, ReclaimAction, ReclaimVerdict, ReportedAlarm,
-    RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection,
-    capability,
+    DoorPass, EquipmentStep, Interrupt, LoadAboard, ROUTE_WINDOW_CONTRACT, ReclaimAction,
+    ReclaimVerdict, ReportedAlarm, RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding,
+    TaskSpec, TransferDirection, capability,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
@@ -1411,6 +1411,178 @@ impl WorldContext {
             .map(|(_, zone)| zone.id.clone())
             .collect()
     }
+
+    /// The zones `route` enters ahead of a robot at `(x, y)` that drives to the
+    /// route node at index `next` (0 = it heads for the first, straight from
+    /// where it stands), each with the route node it stands on to stay out of
+    /// them: the start of the link on which the route first meets them. Zones
+    /// in `current` are left out and each zone is listed once, where the route
+    /// first enters it; zones first met on one link go together. A zone met on
+    /// the way to `next` is listed at `next - 1` (0 on the way to the first
+    /// node): the robot is past that node already and cannot stop short of it.
+    ///
+    /// Empty where a route node is unknown to the graph: no link of such a
+    /// route can be laid out.
+    fn route_entries(
+        &self,
+        route: &[String],
+        x: f64,
+        y: f64,
+        current: &[&str],
+        next: usize,
+    ) -> Vec<(usize, Vec<String>)> {
+        let nodes: Vec<&RouteNode> = route
+            .iter()
+            .filter_map(|id| self.graph.get_node(id))
+            .collect();
+        if nodes.len() != route.len() {
+            return Vec::new();
+        }
+        let point = |n: &RouteNode| [n.position.x, n.position.y];
+        let leg = |i: usize| -> Option<Cow<'_, LinkShape>> {
+            let (from, to) = (nodes.get(i)?, nodes.get(i + 1)?);
+            Some(self.graph.shape(&from.id, &to.id).map_or_else(
+                || {
+                    Cow::Owned(LinkShape {
+                        points: vec![point(from), point(to)],
+                        length: distance(&point(from), &point(to)),
+                    })
+                },
+                Cow::Borrowed,
+            ))
+        };
+        let here = [x, y];
+        let mut ways: Vec<(usize, Vec<[f64; 2]>)> = Vec::new();
+        if next == 0 {
+            ways.extend(nodes.first().map(|first| (0, vec![here, point(first)])));
+        } else if let Some(shape) = leg(next - 1) {
+            let mut way = vec![here];
+            way.extend(shape.ahead_of(x, y).into_iter().skip(1));
+            ways.push((next - 1, way));
+        }
+        for i in next..nodes.len().saturating_sub(1) {
+            if let Some(shape) = leg(i) {
+                ways.push((i, shape.points.clone()));
+            }
+        }
+        let mut seen: Vec<&str> = current.to_vec();
+        let mut entries = Vec::new();
+        for (stop, way) in &ways {
+            let met: Vec<&Zone> = self
+                .traffic_zones()
+                .filter(|z| !seen.contains(&z.id.as_str()))
+                .filter(|z| z.polygon.entry_along_path(way).is_some())
+                .collect();
+            if met.is_empty() {
+                continue;
+            }
+            seen.extend(met.iter().map(|z| z.id.as_str()));
+            entries.push((*stop, met.iter().map(|z| z.id.clone()).collect()));
+        }
+        entries
+    }
+
+    /// The last route index a robot driving to `next` is let drive to where no
+    /// zone stops it: [`RELEASE_WINDOW_NODES`] nodes from `next` on, or further
+    /// while the way from `next` is shorter than the robot needs to stop from
+    /// the top speed of the links it drives, a release arriving late. See
+    /// ADR-103.
+    fn release_window(&self, route: &[String], next: usize) -> usize {
+        let last = route.len().saturating_sub(1);
+        let by_nodes = (next + RELEASE_WINDOW_NODES - 1).min(last);
+        let (mut covered, mut need) = (0.0_f64, 0.0_f64);
+        let mut reach = next.min(last);
+        while reach < last && covered < need.max(f64::MIN_POSITIVE) {
+            let (from, to) = (&route[reach], &route[reach + 1]);
+            need = need.max(stopping_way(self.link_speed(from, to)));
+            covered += self.graph.shape(from, to).map_or_else(
+                || match (self.graph.get_node(from), self.graph.get_node(to)) {
+                    (Some(a), Some(b)) => {
+                        (a.position.x - b.position.x).hypot(a.position.y - b.position.y)
+                    }
+                    _ => 0.0,
+                },
+                |shape| shape.length,
+            );
+            reach += 1;
+        }
+        by_nodes.max(reach)
+    }
+
+    /// One robot's way ahead this tick, as it drives `route` by `release`: the
+    /// zones the release already reaches into, which are the robot's (a release
+    /// is never taken back, so no other robot may be let in), the window it may
+    /// have where nothing stops it, and the zones ahead in that window it asks
+    /// for next. See ADR-103.
+    fn release_step(
+        &self,
+        input: &RobotInput,
+        route: &[String],
+        release: &RouteRelease,
+        progress: RouteProgress,
+        current: &[&str],
+    ) -> ReleaseStep {
+        let (x, y) = input.position;
+        let next = match progress {
+            RouteProgress::Next(next) => next,
+            RouteProgress::Unsaid { .. } => release.floor,
+        };
+        let entries = self.route_entries(route, x, y, current, next);
+        let held = entries
+            .iter()
+            .filter(|(stop, _)| *stop < release.until)
+            .flat_map(|(_, zones)| zones.iter().cloned())
+            .collect();
+        let window = self.release_window(route, next).max(release.until);
+        let mut ahead = entries
+            .into_iter()
+            .filter(|(stop, _)| *stop >= release.until && *stop < window);
+        let first = ahead.next();
+        let beyond = ahead.next().map(|(stop, _)| stop);
+        ReleaseStep {
+            robot: input.robot_id,
+            held,
+            window,
+            first,
+            beyond,
+        }
+    }
+
+    /// What a drive to `input`'s robot lets it drive of `route` at first: as far
+    /// as no zone stops it, traffic not having judged the zones ahead yet, and
+    /// never inside a door pass. See ADR-103.
+    fn first_release(&self, input: &RobotInput, spec: &TaskSpec, route: &[String]) -> RouteRelease {
+        let floor = usize::from(spec.starts_on_link);
+        let doors = door_spans(route, &spec.doors);
+        let (x, y) = input.position;
+        let current = self.zones_of(x, y);
+        let entries = self.route_entries(route, x, y, &current, floor);
+        let window = self.release_window(route, floor);
+        let end = entries
+            .first()
+            .map_or(window, |(stop, _)| (*stop).min(window));
+        RouteRelease {
+            task: spec.task_id,
+            attempt: spec.attempt,
+            until: keep_out_of_doors(end, &doors).max(floor),
+            revision: 0,
+            floor,
+            doors,
+            short_since: None,
+        }
+    }
+
+    /// The top speed (m/s) of the link from `from` to `to`; links with none,
+    /// and pairs the graph has no link for, are taken at
+    /// [`UNLIMITED_LINK_SPEED_MPS`].
+    fn link_speed(&self, from: &str, to: &str) -> f64 {
+        self.graph
+            .links()
+            .iter()
+            .find(|link| link.from == from && link.to == to)
+            .and_then(|link| link.speed_limit)
+            .unwrap_or(UNLIMITED_LINK_SPEED_MPS)
+    }
 }
 
 /// How far along its route the fleet knows a robot to be, for reading the
@@ -1424,6 +1596,100 @@ enum RouteProgress {
     /// route's first node, which its position cannot tell from driving the
     /// first link.
     Unsaid { approaching: bool },
+}
+
+/// What the fleet has let a robot that drives by releases drive of its route:
+/// the try of the task it is for, the furthest route index let go, the number
+/// of the release that last moved it, the least it may hold, the door passes
+/// it must not stop inside, and since when (sim ms) the robot has said it holds
+/// less. It only ever grows. See ADR-103.
+#[derive(Debug, Clone)]
+struct RouteRelease {
+    task: Uuid,
+    attempt: u32,
+    until: usize,
+    revision: u32,
+    floor: usize,
+    doors: Vec<(usize, usize)>,
+    short_since: Option<u64>,
+}
+
+/// One robot's way ahead this tick, for growing its release once traffic has
+/// judged: the zones it holds by its release, the window it may have where
+/// nothing stops it, the first zones ahead it asked for and the node short of
+/// them, and the node short of the zones after those.
+#[derive(Debug)]
+struct ReleaseStep {
+    robot: Uuid,
+    held: Vec<String>,
+    window: usize,
+    first: Option<(usize, Vec<String>)>,
+    beyond: Option<usize>,
+}
+
+impl ReleaseStep {
+    /// The zones the robot holds by its release, as traffic reads occupancy.
+    fn holds(&self) -> impl Iterator<Item = ZoneOccupancy> + '_ {
+        self.held.iter().map(|zone_id| ZoneOccupancy {
+            zone_id: zone_id.clone(),
+            robot_id: self.robot,
+        })
+    }
+
+    /// The zones ahead the robot asks for this tick.
+    fn asks(&self) -> impl Iterator<Item = ZoneRequest> + '_ {
+        self.first.iter().flat_map(|(_, zones)| {
+            zones.iter().map(|zone_id| ZoneRequest {
+                robot_id: self.robot,
+                zone_id: zone_id.clone(),
+            })
+        })
+    }
+}
+
+/// Whether `input`'s robot drives a route only as far as released
+/// ([`ROUTE_WINDOW_CONTRACT`]); one that has not announced itself is taken not
+/// to.
+fn drives_by_release(input: &RobotInput) -> bool {
+    input
+        .handover
+        .announce
+        .as_ref()
+        .is_some_and(|announce| announce.contract_version >= ROUTE_WINDOW_CONTRACT)
+}
+
+/// The route indices of each door pass's two nodes, the node in front and the
+/// node past the door, where both lie on `route` in that order.
+fn door_spans(route: &[String], doors: &[DoorPass]) -> Vec<(usize, usize)> {
+    doors
+        .iter()
+        .filter_map(|door| {
+            let before = route.iter().position(|id| *id == door.before)?;
+            let after = before + route[before..].iter().position(|id| *id == door.after)?;
+            Some((before, after))
+        })
+        .collect()
+}
+
+/// `end` pulled back to the node in front of a door when it falls between that
+/// node and the node past the door: a robot stood inside a door pass would hold
+/// the door open with no way through.
+fn keep_out_of_doors(end: usize, doors: &[(usize, usize)]) -> usize {
+    doors
+        .iter()
+        .find(|(before, after)| end > *before && end < *after)
+        .map_or(end, |(before, _)| *before)
+}
+
+/// How far (m) a robot at `speed` (m/s) drives before it stands, a release
+/// arriving [`RELEASE_LATENCY_MS`] late.
+fn stopping_way(speed: f64) -> f64 {
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a latency of a few hundred ms is exact in f64"
+    )]
+    let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
+    speed * speed / (2.0 * RELEASE_DECEL_MPS2) + speed * late_s
 }
 
 /// Where a robot holding a move last made progress, and since when (sim ms).
@@ -1567,6 +1833,20 @@ pub const ENDED_TASK_GRACE_MS: u64 = 5_000;
 /// the frame that may still precede a Pause or Resume just sent, sparse enough
 /// not to flood the log. See ADR-088 D5.
 const HOLD_RESEND_EVERY_MS: u64 = 1_000;
+
+/// How many route nodes from the one a robot drives to next it is let drive to
+/// where no zone stops it, at the least. See ADR-103.
+const RELEASE_WINDOW_NODES: usize = 3;
+
+/// The braking a release window allows for (m/s²): the fleet does not hear
+/// a robot's own, so it takes a gentle one.
+const RELEASE_DECEL_MPS2: f64 = 0.5;
+
+/// How late a release may reach a robot (ms): two fleet ticks and the radio.
+const RELEASE_LATENCY_MS: u64 = 2 * DEFAULT_TICK_DT_MS + 200;
+
+/// The top speed a release window allows for on a link that names none (m/s).
+const UNLIMITED_LINK_SPEED_MPS: f64 = 2.0;
 
 /// Docking and undocking around a handshake a robot runs to its end after it
 /// was told to stop (sim ms), on top of the handshake's own longest run.
@@ -2046,6 +2326,10 @@ pub struct RobotInput {
     /// the robot says it has got: the index of the route node it drives to next.
     /// `None` when it does not say. See ADR-051.
     pub route_next: Option<usize>,
+    /// How far along that route the robot says it holds a release: the index
+    /// of the node it may drive up to. `None` when it does not say. See
+    /// ADR-103.
+    pub released_until: Option<usize>,
     /// The robot's latest heading (rad): turning on the spot is progress too.
     pub theta: f64,
     /// What the robot reports it is doing. One working at a place stands
@@ -2445,6 +2729,9 @@ pub struct FleetCore {
     /// where it crosses into several at one point), so a `Grant` is recorded
     /// once per zone entry rather than every tick it re-requests.
     last_grant: HashMap<Uuid, Vec<String>>,
+    /// What each robot that drives by releases has been let drive of its
+    /// route: set with the route, grown by traffic, dropped with the route.
+    releases: HashMap<Uuid, RouteRelease>,
     /// Which robot each in-flight task was dispatched to (task uuid → robot
     /// uuid), so a hard cancel can interrupt the executing robot.
     task_robot: HashMap<Uuid, Uuid>,
@@ -2752,6 +3039,7 @@ impl FleetCore {
             released: BTreeSet::new(),
             hold_mismatch_since: HashMap::new(),
             last_grant: HashMap::new(),
+            releases: HashMap::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
             held: BTreeMap::new(),
@@ -8178,6 +8466,8 @@ impl FleetCore {
         let mut interrupts = self.gate_traffic(inputs);
         let again = self.reassert_holds(inputs, &interrupts);
         interrupts.extend(again);
+        let resent = self.resend_releases(inputs, &interrupts);
+        interrupts.extend(resent);
         self.watch_drive_stalls(inputs);
         interrupts
     }
@@ -8366,7 +8656,7 @@ impl FleetCore {
                     i.robot_id == robot
                         && matches!(i.interrupt, Interrupt::Pause | Interrupt::Resume)
                 });
-            if held == input.paused || input.silent || changing {
+            if held == input.paused || input.silent || changing || drives_by_release(input) {
                 self.hold_mismatch_since.remove(&robot);
                 continue;
             }
@@ -8395,6 +8685,7 @@ impl FleetCore {
 
     fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         self.traffic_waits.clear();
+        self.recover_releases(inputs);
         let progress: HashMap<Uuid, RouteProgress> = inputs
             .iter()
             .filter_map(|input| Some((input.robot_id, self.route_progress(input)?)))
@@ -8402,13 +8693,14 @@ impl FleetCore {
         // Phase 1 — build occupancy + per-hop requests (immutable world borrow).
         // The guard and the borrow are the same statement, so there is no gap
         // between "we checked" and "we took it" for an edit to slip into.
-        let (occupancy, requests, clear_ahead) = {
+        let (occupancy, requests, clear_ahead, steps) = {
             let Some(world) = self.world.as_ref() else {
                 return Vec::new();
             };
             let mut occupancy = Vec::new();
             let mut requests = Vec::new();
             let mut clear_ahead = Vec::new();
+            let mut steps = Vec::new();
             for input in inputs {
                 let (x, y) = input.position;
                 let current = world.zones_of(x, y);
@@ -8416,6 +8708,19 @@ impl FleetCore {
                     zone_id: (*zone_id).to_string(),
                     robot_id: input.robot_id,
                 }));
+                if let (Some(route), Some(&progress), Some(release)) = (
+                    self.routes.get(&input.robot_id),
+                    progress.get(&input.robot_id),
+                    self.releases
+                        .get(&input.robot_id)
+                        .filter(|_| drives_by_release(input)),
+                ) {
+                    let step = world.release_step(input, route, release, progress, &current);
+                    occupancy.extend(step.holds());
+                    requests.extend(step.asks());
+                    steps.push(step);
+                    continue;
+                }
                 if let (Some(route), Some(&progress)) = (
                     self.routes.get(&input.robot_id),
                     progress.get(&input.robot_id),
@@ -8430,15 +8735,12 @@ impl FleetCore {
                     }));
                 }
             }
-            (occupancy, requests, clear_ahead)
+            (occupancy, requests, clear_ahead, steps)
         };
 
-        // Before the early return below: a tick with no requests at all is the
-        // one where the last held robot runs out of zones.
+        // A tick with no requests at all is the one where the last held robot
+        // runs out of zones: its resume goes out all the same.
         let mut interrupts = self.resume_clear_ahead(clear_ahead);
-        if requests.is_empty() {
-            return interrupts;
-        }
 
         // Phase 2 — arbitrate and turn verdicts into Pause/Resume edges + events.
         // A robot about to cross into several zones at one point (their edges
@@ -8463,8 +8765,11 @@ impl FleetCore {
             let all_granted = granted
                 .get(&robot_id)
                 .is_some_and(|got| zones.iter().all(|zone| got.contains(zone)));
+            // A robot that drives by releases stands at the end of its release
+            // instead: traffic neither pauses nor resumes it.
+            let by_release = steps.iter().any(|step| step.robot == robot_id);
             if !all_granted {
-                if self.paused.insert(robot_id) {
+                if !by_release && self.paused.insert(robot_id) {
                     interrupts.push(InterruptIntent {
                         robot_id,
                         interrupt: Interrupt::Pause,
@@ -8487,15 +8792,154 @@ impl FleetCore {
                 }
                 self.last_grant.insert(robot_id, zones);
             }
-            if self.paused.remove(&robot_id) {
+            if !by_release && self.paused.remove(&robot_id) {
                 interrupts.push(InterruptIntent {
                     robot_id,
                     interrupt: Interrupt::Resume,
                 });
             }
         }
+        interrupts.extend(self.grow_releases(&steps, &granted));
         self.record_traffic_waits(&occupancy, &granted, &held);
         interrupts
+    }
+
+    /// Lets each robot that drives by releases on as far as this tick's
+    /// traffic allows: to the end of its window where no zone lies ahead in it,
+    /// short of the first zones ahead until traffic grants them, and once it
+    /// does, up to short of the zones after those. Never back, never inside a
+    /// door pass, never short of the least the robot may hold. A release that
+    /// grows goes out with the next number. See ADR-103.
+    fn grow_releases(
+        &mut self,
+        steps: &[ReleaseStep],
+        granted: &HashMap<Uuid, Vec<String>>,
+    ) -> Vec<InterruptIntent> {
+        let mut releases = Vec::new();
+        for step in steps {
+            let Some(release) = self.releases.get_mut(&step.robot) else {
+                continue;
+            };
+            let end = match &step.first {
+                None => step.window,
+                Some((stop, zones)) => {
+                    let let_in = granted
+                        .get(&step.robot)
+                        .is_some_and(|got| zones.iter().all(|zone| got.contains(zone)));
+                    if let_in {
+                        step.beyond.unwrap_or(step.window)
+                    } else {
+                        *stop
+                    }
+                }
+            };
+            let end = keep_out_of_doors(end, &release.doors).max(release.floor);
+            if end <= release.until {
+                continue;
+            }
+            release.until = end;
+            release.revision += 1;
+            release.short_since = None;
+            releases.push(InterruptIntent {
+                robot_id: step.robot,
+                interrupt: Interrupt::Release {
+                    task_id: release.task,
+                    attempt: release.attempt,
+                    revision: release.revision,
+                    released_until: u32::try_from(end).unwrap_or(u32::MAX),
+                },
+            });
+        }
+        releases
+    }
+
+    /// Sends the latest release again to a robot on its task that says it
+    /// holds less, once it has said so for [`HOLD_RESEND_EVERY_MS`] and at that
+    /// pace after: a release rides MQTT, which may drop one, and the robot drops
+    /// a repeated one. The frame that may still precede a release just sent is
+    /// not taken for a loss. A silent robot is left to the offline path.
+    fn resend_releases(
+        &mut self,
+        inputs: &[RobotInput],
+        sent: &[InterruptIntent],
+    ) -> Vec<InterruptIntent> {
+        let now_ms = self.clock.sim_time_ms();
+        let mut again = Vec::new();
+        for input in inputs {
+            let Some(release) = self.releases.get_mut(&input.robot_id) else {
+                continue;
+            };
+            let just_sent = sent.iter().any(|i| {
+                i.robot_id == input.robot_id && matches!(i.interrupt, Interrupt::Release { .. })
+            });
+            let short = !input.silent
+                && release.revision > 0
+                && input.reported_executing == Some(release.task)
+                && input.released_until.is_none_or(|held| held < release.until);
+            if !short || just_sent {
+                release.short_since = None;
+                continue;
+            }
+            match release.short_since {
+                None => release.short_since = Some(now_ms),
+                Some(since) if now_ms.saturating_sub(since) >= HOLD_RESEND_EVERY_MS => {
+                    release.short_since = Some(now_ms);
+                    tracing::warn!(robot = %input.robot_id, until = release.until, "a robot holds less of its route than released: sent again");
+                    again.push(InterruptIntent {
+                        robot_id: input.robot_id,
+                        interrupt: Interrupt::Release {
+                            task_id: release.task,
+                            attempt: release.attempt,
+                            revision: release.revision,
+                            released_until: u32::try_from(release.until).unwrap_or(u32::MAX),
+                        },
+                    });
+                }
+                Some(_) => {}
+            }
+        }
+        again
+    }
+
+    /// Takes up, for a robot that drives by releases and has a route but no
+    /// release the fleet knows of, as after a fleet restart, what the robot
+    /// says it holds of that route's task: a release is never taken back, so
+    /// that much is the robot's. Numbering goes on from the index held, which
+    /// no earlier release number can exceed: each one moved the index on.
+    fn recover_releases(&mut self, inputs: &[RobotInput]) {
+        for input in inputs {
+            if self.releases.contains_key(&input.robot_id) || !drives_by_release(input) {
+                continue;
+            }
+            let Some(task) = self.route_heads.get(&input.robot_id).map(|head| head.task) else {
+                continue;
+            };
+            let Some(held) = input
+                .released_until
+                .filter(|_| input.reported_executing == Some(task))
+            else {
+                continue;
+            };
+            let Some(attempt) = self.find_task_mut(task).map(|t| t.attempt()) else {
+                continue;
+            };
+            let doors = match (self.routes.get(&input.robot_id), self.world.as_ref()) {
+                (Some(route), Some(world)) => door_spans(route, &world.door_passes(route)),
+                _ => Vec::new(),
+            };
+            self.releases.insert(
+                input.robot_id,
+                RouteRelease {
+                    task,
+                    attempt,
+                    until: held,
+                    revision: u32::try_from(held).unwrap_or(u32::MAX),
+                    floor: 0,
+                    doors,
+                    short_since: None,
+                },
+            );
+        }
     }
 
     /// Keep, for each robot traffic holds this tick, the zones it waits for and
@@ -9127,6 +9571,21 @@ impl FleetCore {
                 spec.task_id,
                 spec.doors.iter().map(|d| d.equipment_id.clone()).collect(),
             );
+        }
+        // A robot that drives by releases is let go at first only as far as no
+        // zone stops it: traffic has not judged the zones ahead yet. See ADR-103.
+        let release = inputs
+            .iter()
+            .find(|input| input.robot_id == robot_id && drives_by_release(input))
+            .zip(self.world.as_ref())
+            .map(|(input, world)| world.first_release(input, &spec, &plan.waypoints));
+        spec.released_until = release
+            .as_ref()
+            .map(|r| u32::try_from(r.until).unwrap_or(u32::MAX));
+        if let Some(release) = release {
+            self.releases.insert(robot_id, release);
+        } else {
+            self.releases.remove(&robot_id);
         }
         // A robot refuses a route without the layout it was planned on. See ADR-087.
         spec.layout = self.layout_ref();
@@ -11403,6 +11862,7 @@ impl FleetCore {
     fn clear_route(&mut self, robot_id: Uuid) {
         self.routes.remove(&robot_id);
         self.route_heads.remove(&robot_id);
+        self.releases.remove(&robot_id);
         if self.paused.remove(&robot_id) {
             self.released.insert(robot_id);
         }
@@ -12164,6 +12624,7 @@ pub(crate) mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            released_until: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
             reported_mission: None,
@@ -13918,6 +14379,7 @@ pub(crate) mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            released_until: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
             reported_mission: None,
@@ -25018,5 +25480,293 @@ pub(crate) mod tests {
             tick.dispatches.iter().any(|d| d.task_uuid == next_task),
             "the next work goes out once it is done"
         );
+    }
+
+    // ── A robot that drives by releases (ADR-103) ──
+
+    /// A straight line of `n` nodes one metre apart, `N0` at the origin, each
+    /// link at `speed` m/s.
+    fn line_graph(n: u32, speed: Option<f64>) -> RouteGraph {
+        let nodes = (0..n)
+            .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+            .collect();
+        let links: Vec<RouteLink> = (1..n)
+            .map(|i| RouteLink {
+                speed_limit: speed,
+                ..link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}"))
+            })
+            .collect();
+        RouteGraph::from_nodes_and_links(nodes, &links)
+    }
+
+    fn line_route(n: u32) -> Vec<String> {
+        (0..n).map(|i| format!("N{i}")).collect()
+    }
+
+    fn core_on_line(graph: &RouteGraph, zones: Vec<Zone>) -> FleetCore {
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph.clone(), zones)
+    }
+
+    /// `robot` at `x` on the line, driving `task` by releases toward the route
+    /// node at `next`.
+    fn releasing(robot: Uuid, x: f64, next: usize, task: Uuid) -> RobotInput {
+        let mut robot = handed_over(input(robot, x, 0.0, false), ROUTE_WINDOW_CONTRACT, &[]);
+        robot.route_next = Some(next);
+        robot.reported_executing = Some(task);
+        robot
+    }
+
+    /// Gives `robot` the line route for `task`, released up to `until`.
+    fn hold_release(
+        core: &mut FleetCore,
+        robot: Uuid,
+        task: Uuid,
+        route: Vec<String>,
+        until: usize,
+    ) {
+        core.take_route(robot, task, route, (0.0, 0.0));
+        core.releases.insert(
+            robot,
+            RouteRelease {
+                task,
+                attempt: 1,
+                until,
+                revision: 0,
+                floor: 0,
+                doors: Vec::new(),
+                short_since: None,
+            },
+        );
+    }
+
+    /// The releases sent to `robot`, as (number, index).
+    fn released(verdicts: &[InterruptIntent], robot: Uuid) -> Vec<(u32, u32)> {
+        verdicts
+            .iter()
+            .filter(|v| v.robot_id == robot)
+            .filter_map(|v| match v.interrupt {
+                Interrupt::Release {
+                    revision,
+                    released_until,
+                    ..
+                } => Some((revision, released_until)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn holds_still(verdicts: &[InterruptIntent], robot: Uuid) -> bool {
+        verdicts.iter().any(|v| {
+            v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause | Interrupt::Resume)
+        })
+    }
+
+    /// A robot that drives by releases is let go up to the node short of a
+    /// zone another robot holds, and on through it once the zone is free, each
+    /// release with the next number, never paused. Released into the zone, it
+    /// holds it: another robot asking for it is held out.
+    #[test]
+    fn a_release_stops_short_of_a_held_zone_and_grows_once_it_is_free() {
+        let graph = line_graph(10, None);
+        let mut core = core_on_line(&graph, vec![square_zone("Z", 6.5, 7.5)]);
+        let (robot, holder, other, task) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        hold_release(&mut core, robot, task, line_route(10), 1);
+        let at = releasing(robot, 0.5, 1, task);
+
+        let verdicts = core.gate_traffic(&[at.clone(), input(holder, 7.0, 0.0, false)]);
+        assert_eq!(
+            released(&verdicts, robot),
+            [(1, 6)],
+            "short of the held zone"
+        );
+        assert!(!holds_still(&verdicts, robot), "traffic does not pause it");
+
+        let verdicts = core.gate_traffic(std::slice::from_ref(&at));
+        assert_eq!(released(&verdicts, robot), [(2, 7)], "through it once free");
+
+        let verdicts = core.gate_traffic(std::slice::from_ref(&at));
+        assert!(
+            released(&verdicts, robot).is_empty(),
+            "nothing more to let go"
+        );
+
+        core.routes
+            .insert(other, (5..10).map(|i| format!("N{i}")).collect());
+        let verdicts = core.gate_traffic(&[at, input(other, 5.0, 0.0, false)]);
+        assert!(
+            verdicts
+                .iter()
+                .any(|v| v.robot_id == other && matches!(v.interrupt, Interrupt::Pause)),
+            "the zone released into is the robot's: {verdicts:?}"
+        );
+    }
+
+    /// A robot on a contract older than releases is paused as before and sent
+    /// none.
+    #[test]
+    fn a_robot_on_an_older_contract_is_paused_as_before() {
+        let graph = line_graph(10, None);
+        let mut core = core_on_line(&graph, vec![square_zone("Z", 6.5, 7.5)]);
+        let (robot, holder, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        core.take_route(robot, task, line_route(10), (0.0, 0.0));
+        let mut older = handed_over(input(robot, 5.5, 0.0, false), DOORS_CONTRACT, &[]);
+        older.route_next = Some(6);
+        older.reported_executing = Some(task);
+
+        let verdicts = core.gate_traffic(&[older, input(holder, 7.0, 0.0, false)]);
+        assert!(
+            verdicts
+                .iter()
+                .any(|v| v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause)),
+            "{verdicts:?}"
+        );
+        assert!(released(&verdicts, robot).is_empty());
+    }
+
+    /// With nothing in the way a robot is let go three nodes on at the least,
+    /// and further where the links are fast enough to need more way to stop.
+    #[test]
+    fn a_release_window_is_three_nodes_at_the_least() {
+        let slow = line_graph(10, Some(0.5));
+        let mut core = core_on_line(&slow, Vec::new());
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        hold_release(&mut core, robot, task, line_route(10), 1);
+        let verdicts = core.gate_traffic(&[releasing(robot, 0.5, 1, task)]);
+        assert_eq!(released(&verdicts, robot), [(1, 3)], "three nodes from N1");
+
+        let fast = line_graph(10, None);
+        let core = core_on_line(&fast, Vec::new());
+        let world = core.world.as_ref().expect("a world");
+        assert_eq!(
+            world.release_window(&line_route(10), 1),
+            7,
+            "the way to stop from 2 m/s, a release arriving late"
+        );
+    }
+
+    /// A release never ends between the node in front of a door and the node
+    /// past it: it is pulled back to the node in front.
+    #[test]
+    fn a_release_never_ends_inside_a_door_pass() {
+        let world = door_world("RF");
+        let route: Vec<String> = ["A", "D1", "D2", "B"].map(str::to_owned).to_vec();
+        assert_eq!(door_spans(&route, &world.door_passes(&route)), [(1, 2)]);
+        let spans = [(2, 4)];
+        assert_eq!(keep_out_of_doors(3, &spans), 2, "inside");
+        assert_eq!(keep_out_of_doors(2, &spans), 2, "in front");
+        assert_eq!(keep_out_of_doors(4, &spans), 4, "past");
+        assert_eq!(keep_out_of_doors(1, &spans), 1);
+    }
+
+    /// A robot that says it holds less than released is sent the latest again,
+    /// a second after it first says so and once a second after, not before;
+    /// once it holds it, no more.
+    #[test]
+    fn a_release_the_robot_did_not_get_is_sent_again() {
+        let graph = line_graph(10, None);
+        let mut core = core_on_line(&graph, Vec::new());
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        hold_release(&mut core, robot, task, line_route(10), 7);
+        core.releases.get_mut(&robot).expect("held").revision = 2;
+        let mut short = releasing(robot, 0.5, 1, task);
+        short.released_until = Some(3);
+
+        assert!(
+            core.resend_releases(std::slice::from_ref(&short), &[])
+                .is_empty()
+        );
+        core.clock.advance(HOLD_RESEND_EVERY_MS - 1).unwrap();
+        assert!(
+            core.resend_releases(std::slice::from_ref(&short), &[])
+                .is_empty()
+        );
+        core.clock.advance(1).unwrap();
+        let again = core.resend_releases(std::slice::from_ref(&short), &[]);
+        assert_eq!(
+            released(&again, robot),
+            [(2, 7)],
+            "the latest, its number kept"
+        );
+        assert!(
+            core.resend_releases(std::slice::from_ref(&short), &[])
+                .is_empty()
+        );
+
+        let mut holding = short;
+        holding.released_until = Some(7);
+        core.clock.advance(HOLD_RESEND_EVERY_MS).unwrap();
+        assert!(core.resend_releases(&[holding], &[]).is_empty());
+    }
+
+    /// After a fleet restart the fleet takes what the robot says it holds as
+    /// released, numbers on past it, and only grows it.
+    #[test]
+    fn a_restarted_fleet_takes_up_what_the_robot_holds() {
+        let graph = line_graph(10, None);
+        let mut core = core_on_line(&graph, Vec::new());
+        let (mission, task) = nav_mission_to("N9");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        core.take_route(robot, task, line_route(10), (0.0, 0.0));
+
+        let mut silent_on_it = releasing(robot, 2.5, 3, task);
+        silent_on_it.released_until = None;
+        let verdicts = core.gate_traffic(&[silent_on_it]);
+        assert!(
+            released(&verdicts, robot).is_empty(),
+            "nothing said, nothing taken up"
+        );
+        assert!(!core.releases.contains_key(&robot));
+
+        let mut holding = releasing(robot, 2.5, 3, task);
+        holding.released_until = Some(4);
+        let verdicts = core.gate_traffic(&[holding]);
+        assert_eq!(
+            released(&verdicts, robot),
+            [(5, 9)],
+            "numbered past the index held"
+        );
+    }
+
+    /// A drive to a robot that drives by releases goes out released only short
+    /// of the first zone ahead, traffic not having judged it yet; to an older
+    /// robot it goes out whole.
+    #[test]
+    fn a_drive_goes_out_released_short_of_the_first_zone() {
+        let dispatch_to = |contract: u32| {
+            let graph = door_graph();
+            let mut core = FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(graph.clone())),
+                Box::new(BasicTrafficManager::new()),
+            );
+            core.install_world(door_world("RF"));
+            let (mission, task) = nav_mission_to("B");
+            core.submit_mission(mission).unwrap();
+            let mut robot = input(Uuid::new_v4(), 0.0, 0.0, true);
+            robot.capabilities.add(capability::PIO_RF);
+            let mut robot = announcing(robot, "b1");
+            robot.handover.announce.as_mut().unwrap().contract_version = contract;
+            let tick = core.begin_tick(&[robot]);
+            tick.dispatches
+                .into_iter()
+                .find(|d| d.task_uuid == task)
+                .expect("the drive goes out")
+                .spec
+        };
+        let spec = dispatch_to(ROUTE_WINDOW_CONTRACT);
+        assert_eq!(spec.route, vec!["A", "D1", "D2", "B"]);
+        assert_eq!(spec.released_until, Some(0), "short of the door's zone");
+        assert_eq!(dispatch_to(DOORS_CONTRACT).released_until, None, "whole");
     }
 }

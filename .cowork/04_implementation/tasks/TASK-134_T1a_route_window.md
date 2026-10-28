@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **계약 초안 (#367)** — 메인이 정하고 관제 쪽 구현 · 로봇 쪽 = Pulse |
+| 상태 | **진행 (#367)** — 1단계 계약 배선 `768a7327` · 2단계 관제 창 계산 · 로봇 쪽 = Pulse ⑳ · 남음 = VDA5050 매퍼 · `ACCEPTED_CONTRACTS` 4..=4 로 닫고 Pause 경로 걷기 · 실제 스택 확인 |
 | 근거 | [ADR-103](../../03_design_artifacts/adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md) D2 · D3 ① · [MS-015](../milestones/MS-015_Traffic_Policy.md) T1a |
 
 ## 1. 지금 있는 것 (실사)
@@ -53,6 +53,7 @@
 - 경로를 노드 · 엣지 열로 싣는다(노드 = 월드 좌표 `nodePosition` · 엣지 = 링크 · `maxSpeed` = 링크 속도 상한) · `released` = base 안이면 true.
 - base 가 늘면 order update(`orderUpdateId` + 1) — 마지막 base 노드에서 이어 붙이고(같은 `nodeId` · `sequenceId`), 새로 내준 노드 · 엣지 + horizon.
 - 목적지 노드에 작업 동작(지금 `actions`)을 단다.
+- **주의**: `interrupt_to_instant_actions` 의 와일드카드는 모르는 인터럽트를 `startPause` 로 바꾼다(안전 쪽 기본값) — `Interrupt::Release` 가 여기 닿으면 로봇은 서고 관제는 달리는 줄 안다(무언정지). 지금은 VDA 어댑터가 인터럽트를 보내는 런타임 경로가 없고 VDA 로봇은 계약 4 를 알리지 않아 닿지 않지만, 이 단계에서 Release 를 order update 로 따로 처리한다(#367 2단계 검토).
 
 ## 5. 관제 쪽 (메인)
 
