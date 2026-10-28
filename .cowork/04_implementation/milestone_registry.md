@@ -41,6 +41,7 @@ Milestone은 `Phase`와 다르다.
 | MS-011 | External Integration Framework | INT-001~007 | Build | Planned · **TASK-152 Done(#291)** — ⑤ = 이월 B1 · 생성자 감사 = B2 | TASK-090~098 + 111~112 + 128 + 152 | MS-005 | `milestones/MS-011_External_Integration_Framework.md` | 통신/서비스 Port(ports/), plugins/adapters/, 시설, 알고리즘 SDK, 영상 (ADR-016/006). **TASK-128 core 완료로 unblock (#061)** |
 | MS-012 | Advanced Localization Algorithms | INT-008 | Build | Planned | TASK-042~043 + 113~116 + 156 | MS-004 | `milestones/MS-012_Advanced_Localization.md` | FAST-LIO2, Voxel-SLAM, Relocalization (MS-004에서 이관) + **로봇↔CAD 프레임 정합(TASK-156, ADR-027, #106)** |
 | MS-014 | 운영 준비 (관측성 · 백업/복구 · 설정 통합) | INT-001~007 | Verify | **Planned (#218)** — 트리거 = **#290 축별 재걸기**(관측성 = TASK-211 S5 전 · 되돌리기 = TASK-211 S6 · 설치 절차 · 설정 = 첫 출시 준비 · ADR-093) | 트리거 뒤 실사로 분해 | — | `milestones/MS-014_Operational_Readiness.md` | PROP-004 Approved(#218) · B31 흡수 · 원장 복제 = TASK-193 R11 · Fleet 헬스 = TASK-193 R2 |
+| MS-015 | 교통 정책 (노드 · 링크 자원 · 창 갱신 · 교차로 · 주행 그림자 · 양보 · 링크 회피) | INT-004 | Build | **In Progress (#367)** — Master 「스케줄은 권고대로」 | TASK-134 · TASK-135 | MS-005 | `milestones/MS-015_Traffic_Policy.md` | ADR-103 · RSK-013 · B15 흡수 · 50 대 주행 교착 넷 |
 | MS-013 | Sensor Simulation & Tier 3 | INT-008 | Build | Planned | TASK-117~121 | MS-012 | `milestones/MS-013_Sensor_Simulation_Tier3.md` | SensorSimPlugin, 레이캐스팅, Neural Sensor Model |
 
 - `주 Phase`: `Define` / `Design` / `Build` / `Verify` / `Evolve` / `Deliver`
