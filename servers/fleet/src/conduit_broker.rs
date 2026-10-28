@@ -23,12 +23,25 @@ pub const SEGMENT_BYTES: usize = 256 * 1024;
 /// [`SEGMENT_BYTES`] this bounds a filter at about half a megabyte.
 pub const SEGMENT_COUNT: usize = 2;
 
+/// Connections the broker holds at once. Each robot holds one, and a second for
+/// a while when it reconnects before the broker has dropped the first; the
+/// fleet's own in-process link holds one more. A connection past the bound is
+/// turned away with no answer, so its robot stays offline however often it
+/// dials: the bound leaves room for several hundred robots all reconnecting at
+/// once.
+pub const MAX_CONNECTIONS: usize = 1024;
+
+/// Messages read from a filter's log in one pass for a subscriber that takes
+/// them at most once. A batch, not a bound: what is left is read on the next
+/// pass.
+pub const READ_BATCH: u64 = 200;
+
 /// The router settings of the fleet's embedded broker.
 #[must_use]
 pub fn router_config() -> rumqttd::RouterConfig {
     rumqttd::RouterConfig {
-        max_connections: 100,
-        max_outgoing_packet_count: 200,
+        max_connections: MAX_CONNECTIONS,
+        max_outgoing_packet_count: READ_BATCH,
         max_segment_size: SEGMENT_BYTES,
         max_segment_count: SEGMENT_COUNT,
         ..Default::default()

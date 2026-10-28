@@ -254,7 +254,8 @@ pub fn path_from_env() -> Option<PathBuf> {
 
 /// Rewrites `path` every [`PERIOD`], closing a window every [`WINDOW`], until
 /// the task is dropped. A write that fails is logged once, and the task keeps
-/// trying.
+/// trying. Each write runs on a blocking thread: a disk that stalls must not
+/// hold up a runtime worker the fleet loop and its links share.
 #[must_use = "dropping the handle leaves the task running; abort it to stop the writes"]
 pub fn spawn(path: PathBuf, times: Arc<TickTimes>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -269,7 +270,11 @@ pub fn spawn(path: PathBuf, times: Arc<TickTimes>) -> tokio::task::JoinHandle<()
             if written % per_window == 0 {
                 times.close_window();
             }
-            match times.write(&path) {
+            let (writer, to) = (Arc::clone(&times), path.clone());
+            let written = tokio::task::spawn_blocking(move || writer.write(&to))
+                .await
+                .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+            match written {
                 Ok(()) => failed = false,
                 Err(e) if !failed => {
                     failed = true;
@@ -284,6 +289,15 @@ pub fn spawn(path: PathBuf, times: Arc<TickTimes>) -> tokio::task::JoinHandle<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stats are kept by `phase as usize` and written in the order of
+    /// [`Phase::ALL`], so each phase must sit in `ALL` at its own index.
+    #[test]
+    fn every_phase_sits_in_the_list_at_its_own_index() {
+        for (index, phase) in Phase::ALL.iter().enumerate() {
+            assert_eq!(*phase as usize, index, "{}", phase.name());
+        }
+    }
 
     #[test]
     fn the_report_names_each_phase_with_its_spreads() {
