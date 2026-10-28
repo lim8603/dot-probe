@@ -412,6 +412,13 @@ pub struct TaskSpec {
     /// [`DOORS_CONTRACT`](crate::handover::DOORS_CONTRACT) or later. See ADR-102.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub doors: Vec<DoorPass>,
+    /// How far along [`route`](Self::route) the robot may drive at first: the
+    /// index of the node it stops at until an [`Interrupt::Release`] lets it
+    /// on. `None` = the whole route, for a robot that speaks no
+    /// [`ROUTE_WINDOW_CONTRACT`](crate::handover::ROUTE_WINDOW_CONTRACT). See
+    /// ADR-103.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released_until: Option<u32>,
     /// Task-specific parameters.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub parameters: HashMap<String, serde_json::Value>,
@@ -490,6 +497,7 @@ impl TaskSpec {
             external_id: None,
             equipment: None,
             doors: Vec::new(),
+            released_until: None,
             parameters: HashMap::new(),
             attempt: 0,
             route: Vec::new(),
@@ -593,10 +601,23 @@ impl AdapterAck {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Interrupt {
-    CancelTask { task_id: Uuid },
+    CancelTask {
+        task_id: Uuid,
+    },
     EmergencyStop,
     Pause,
     Resume,
+    /// Lets the robot drive `task_id`'s route on up to the node at index
+    /// `released_until`. It only ever grows: a robot drops a release for
+    /// another try of the task or one no further than it holds, so a lost or
+    /// repeated one does no harm and the fleet sends the latest again until
+    /// the robot reports it. See ADR-103.
+    Release {
+        task_id: Uuid,
+        attempt: u32,
+        revision: u32,
+        released_until: u32,
+    },
 }
 
 #[cfg(test)]

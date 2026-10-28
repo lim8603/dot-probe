@@ -221,6 +221,7 @@ impl Task {
     pub fn to_task_spec(&self, bind: impl FnOnce(&str) -> TaskBinding) -> TaskSpec {
         TaskSpec {
             doors: Vec::new(),
+            released_until: None,
             task_id: self.id.as_uuid(),
             task_type: self.task_type.clone(),
             target: self.target.as_deref().map(bind),

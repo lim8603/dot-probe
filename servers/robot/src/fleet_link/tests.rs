@@ -295,6 +295,7 @@ fn interrupt(kind: pb::InterruptKind, task_id: &str) -> pb::InterruptRequest {
         request_id: "r".into(),
         kind: kind.into(),
         task_id: task_id.into(),
+        ..Default::default()
     }
 }
 

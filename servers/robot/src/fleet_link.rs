@@ -443,6 +443,8 @@ impl Link {
     pub fn state(&self, seen: &Observed<'_>, wall_ms: i64) -> pb::RobotState {
         pb::RobotState {
             doors_left_open: doors_left_open_to_pb(&self.left_open),
+            // The robot takes no release yet, so it says nothing of one.
+            released_until: None,
             robot_id: self.identity.robot_id.to_string(),
             x: seen.pose.x,
             y: seen.pose.y,
@@ -1148,6 +1150,11 @@ impl Link {
             }
             Ok(pb::InterruptKind::Pause) => orders.robot.push(RobotOrder::Hold(true)),
             Ok(pb::InterruptKind::Resume) => orders.robot.push(RobotOrder::Hold(false)),
+            // The robot drives a dispatch's whole route and announces no contract
+            // that takes a release, so it turns one down as a kind it does not run.
+            Ok(pb::InterruptKind::Release) => {
+                return Err("release not taken by this robot".to_owned());
+            }
             Ok(pb::InterruptKind::Unspecified) | Err(_) => {
                 return Err("unknown interrupt kind".to_owned());
             }

@@ -24,11 +24,26 @@
 
 ## 3. conduit 계약 (버전 4 = `ROUTE_WINDOW_CONTRACT`)
 
+**release 는 새 RPC 가 아니라 인터럽트 종류 하나로 싣는다**(#367 — 설계 자료 §4.1 「작업 도중 경로를 바꾸는 명령은 인터럽트 통로에 함께 싣는다」 · gRPC · MQTT 토픽 · 포트 `Interrupt` · 런타임 배선을 그대로 쓴다).
+
 | 자리 | 추가 | 뜻 |
 |---|---|---|
 | `DispatchRequest` | `optional uint32 released_until` | 처음 내주는 base 의 끝 = `route` 안 번호(그 노드까지 가도 됨). 버전 4 로봇에게 관제는 늘 채운다 |
-| 새 RPC `Release(RouteRelease) returns (ReleaseAck)` | `RouteRelease { robot_id, task_id, revision, released_until }` | base 를 늘린다 · `revision` = 그 작업 안에서 1 부터 늘어남 · `released_until` 은 앞의 값보다 크다(같거나 작으면 로봇이 무시하고 Ack 에 그대로 알림) |
-| `RobotState` | `optional uint32 released_until` | 로봇이 지금 쥔 base 끝(관제가 갱신이 닿았는지 확인) |
+| `InterruptKind` | `RELEASE = 5` | base 를 늘린다 |
+| `InterruptRequest` | `task_id`(기존) · `uint32 attempt` · `uint32 revision` · `uint32 released_until` | RELEASE 일 때만 채움 · `revision` = 그 시도 안에서 1 부터 늘어남 |
+| 포트 `Interrupt` | `Release { task_id, attempt, revision, released_until }` | VDA5050 어댑터는 이것을 order update 로 옮긴다 |
+| `RobotState` | `optional uint32 released_until` | 로봇이 지금 쥔 base 끝 — **확인이자 관제 재시작 회복 기준**(Pulse ④) |
+
+로봇 규칙(Pulse 의견 #367 반영):
+- `task_id` + `attempt` 가 지금 실행 중인 것과 다르면 무시한다 — 앞 시도의 늦은 release 가 새 시도의 base 를 늘리지 않게(①).
+- 같거나 낮은 `released_until`(또는 `revision`)은 무시한다 = 멱등(②).
+- `released_until` = 0 허용(출발 노드에서 대기) · `starts_on_link` 이면 최소 1(⑤).
+- base 끝이 `DoorPass.before` 이면 거기서 서되 문 단계(열림 요청)는 시작하지 않고, base 가 `after` 까지 덮을 때 시작한다. 도크도 진입 노드의 핸드셰이크는 base 가 도크(접촉) 노드까지 덮을 때 시작한다 — 교통 대기 동안 PIO 단계 시한(TASK-222)이 서지 않게(③). 로봇 쪽 방어: base 끝이 문 구간 한가운데인 release 는 받지 않고 앞 base 를 유지 · 그런 dispatch 는 거절 사유.
+- base 끝에서 기다리는 동안 `run_state` 는 `Navigating` 그대로(새 상태 없음) — 관제가 「교통 대기」(섰고 `route_next` > `released_until`)와 「막힘」(base 끝 전에 섬)을 `route_next` · `released_until` 로 가른다(⑥).
+
+관제 규칙:
+- **RELEASE 는 응답을 기다리지 않는다**(MQTT = 비보존 · QoS 1 · 유실 · 중복 가능) — 확인은 상태 프레임의 `released_until`. 그것이 관제가 내준 값보다 낮으면 최신 release 를 다시 보낸다(②) · gRPC 는 RPC 응답 그대로.
+- 관제가 다시 시작하면 로봇이 알린 `released_until` 까지의 자원을 그 로봇이 쥔 것으로 다시 잡는다(④).
 
 - `ACCEPTED_CONTRACTS` = 4..=4 — 관제와 로봇이 한 저장소라 함께 들어간다(메인 관제 쪽 + Pulse 로봇 쪽을 같은 merge 순서로). 「경로 통째」 경로는 남기지 않는다(ADR-103 D2).
 - `TaskFailed` 에 새 사유 없음 — base 끝에서 오래 서는 것은 관제 정체 알람(`robot_drive_stalled` · holders)이 알린다.
@@ -41,13 +56,13 @@
 
 ## 5. 관제 쪽 (메인)
 
-- 로봇별 base 상태(`released_until` · `revision`) · 틱마다 base 끝 계산(§2-3 · 2-4) → 늘었으면 `Release`.
+- 로봇별 base 상태(`released_until` · `revision`) · 틱마다 base 끝 계산(§2-3 · 2-4) → 늘었으면 RELEASE · 상태 프레임이 낮으면 다시 보냄 · 재시작 회복.
 - 구역 요청을 창 안으로 제한 · 버전 4 로봇은 Pause 대신 base 를 멈춤.
 - `FleetInterfacePort` 에 release 를 보내는 길(conduit · VDA5050 · stub).
 - 시험: 결정론(창 끝 = 진입 직전 노드 · 문 · 도크 구간을 끊지 않음 · 늘기만 · 개정 증가) + 실제 스택(Pulse 쪽 merge 뒤).
 
 ## 6. 로봇 쪽 (Pulse)
 
-- `released_until` 을 읽어 그 노드에서 선다(감속 포함) · `Release` RPC 를 받아 늘린다 · 낮은 개정 무시 · `RobotState.released_until` 을 알린다 · 계약 버전 4 알림.
+- `released_until` 을 읽어 그 노드에서 선다(감속 포함) · RELEASE 인터럽트로 늘린다 · §3 로봇 규칙 · `RobotState.released_until` 을 알린다 · 계약 버전 4 알림.
 - robot-sim(가상) · robot-serve(실물 서버) 모두.
 - 시험: base 끝 정지 위치 · 이어 달리기에서 멈추지 않음 · 문 · 도크 구간.

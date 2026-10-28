@@ -242,6 +242,7 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
         stay_docked: task.stay_docked,
         starts_on_link: task.starts_on_link,
         doors: equipment::doors_to_pb(&task.doors),
+        released_until: task.released_until,
         load: load_aboard_to_pb(&task.load),
     }
 }
@@ -388,18 +389,34 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
 /// the port gained before the wire did. The adapter refuses that one rather than
 /// claim the robot took it.
 fn to_pb_interrupt(interrupt: &Interrupt) -> Option<pb::InterruptRequest> {
-    let (kind, task_id) = match interrupt {
-        Interrupt::CancelTask { task_id } => (pb::InterruptKind::CancelTask, task_id.to_string()),
-        Interrupt::EmergencyStop => (pb::InterruptKind::EmergencyStop, String::new()),
-        Interrupt::Pause => (pb::InterruptKind::Pause, String::new()),
-        Interrupt::Resume => (pb::InterruptKind::Resume, String::new()),
+    let mut req = pb::InterruptRequest {
+        request_id: Uuid::new_v4().to_string(),
+        ..Default::default()
+    };
+    let kind = match interrupt {
+        Interrupt::CancelTask { task_id } => {
+            req.task_id = task_id.to_string();
+            pb::InterruptKind::CancelTask
+        }
+        Interrupt::EmergencyStop => pb::InterruptKind::EmergencyStop,
+        Interrupt::Pause => pb::InterruptKind::Pause,
+        Interrupt::Resume => pb::InterruptKind::Resume,
+        Interrupt::Release {
+            task_id,
+            attempt,
+            revision,
+            released_until,
+        } => {
+            req.task_id = task_id.to_string();
+            req.attempt = *attempt;
+            req.revision = *revision;
+            req.released_until = *released_until;
+            pb::InterruptKind::Release
+        }
         _ => return None,
     };
-    Some(pb::InterruptRequest {
-        request_id: Uuid::new_v4().to_string(),
-        kind: kind.into(),
-        task_id,
-    })
+    req.kind = kind.into();
+    Some(req)
 }
 
 /// The answer to an interrupt the conduit contract cannot carry.
@@ -876,7 +893,8 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
                 self.executing.send_modify(|_| {});
                 true
             }
-            Ok(pb::InterruptKind::Unspecified) | Err(_) => false,
+            // This stand-in robot drives no route, so it holds no release to grow.
+            Ok(pb::InterruptKind::Release | pb::InterruptKind::Unspecified) | Err(_) => false,
         };
         Ok(tonic::Response::new(pb::InterruptAck {
             request_id: req.request_id,
@@ -1754,6 +1772,8 @@ impl Live {
                 self.paused = false;
                 Ok(None)
             }
+            // This stand-in robot drives no route, so it holds no release to grow.
+            Ok(pb::InterruptKind::Release) => Err("release not taken by this robot".to_owned()),
             Ok(pb::InterruptKind::Unspecified) | Err(_) => Err("unknown interrupt kind".to_owned()),
         }
     }
@@ -4536,7 +4556,7 @@ mod interrupt_tracer {
             let req = pb::InterruptRequest {
                 request_id: Uuid::new_v4().to_string(),
                 kind,
-                task_id: String::new(),
+                ..Default::default()
             };
             assert!(live.interrupt(&req).is_err(), "kind {kind}");
         }

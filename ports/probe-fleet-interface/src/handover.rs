@@ -19,6 +19,12 @@ pub const CONTRACT_VERSION: u32 = 2;
 /// through none. See ADR-102.
 pub const DOORS_CONTRACT: u32 = 3;
 
+/// The first conduit contract version whose robots drive a route only as far
+/// as released ([`TaskSpec::released_until`](crate::TaskSpec::released_until))
+/// and take [`Interrupt::Release`](crate::Interrupt::Release) to go on. See
+/// ADR-103.
+pub const ROUTE_WINDOW_CONTRACT: u32 = 4;
+
 /// The conduit contract versions a fleet of this build gives work to: from the
 /// first with the handover up to the newest it knows. A robot announcing
 /// another is not given work. See ADR-088.

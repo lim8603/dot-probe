@@ -89,6 +89,14 @@ message DispatchRequest {
   // ignore them and drive into a closed door. A robot refuses a dispatch whose
   // doors it cannot run rather than drive through them unasked.
   repeated DoorPass doors = 15;
+  // How far along `route` the robot may drive at first: the index of the node it
+  // stops at, slowing to stand on it, until a RELEASE interrupt lets it on (ADR-103).
+  // 0 = it waits at route[0]; at least 1 with starts_on_link. Never inside a door
+  // pass or a dock approach: the robot starts a door's or a dock's handshake only
+  // once the release covers the node past the door or the dock node, and refuses a
+  // dispatch whose release ends inside a door pass. Sent to a robot that announces
+  // contract 4 or later; absent = the whole route.
+  optional uint32 released_until = 16;
 }
 
 // A door on a task's route, resolved for the robot (ADR-102). The robot runs the
@@ -318,6 +326,11 @@ message RobotState {
   // frames does: an event, not state. Not a failure of the task, which goes on:
   // the fleet raises it against the door.
   repeated DoorLeftOpen doors_left_open = 27;
+  // How far along the executing task's route the robot holds a release: the index
+  // it may drive up to (ADR-103). The fleet reads it to know a release arrived and,
+  // after a restart, as what the robot holds. Absent on a robot that does not say,
+  // or with no route.
+  optional uint32 released_until = 28;
 }
 
 // A door the robot left open behind it.
@@ -694,10 +707,23 @@ enum AlarmCategory {
 
 message InterruptRequest {
   // uuid, fresh per interrupt — correlates the reply over MQTT's pub/sub (gRPC
-  // replies synchronously). Only a cancel names a task, so the task id cannot.
+  // replies synchronously). Only a cancel and a release name a task, so the task
+  // id cannot.
   string request_id = 1;
   InterruptKind kind = 2;
-  string task_id = 3;  // uuid — the task to cancel; empty for the other kinds
+  string task_id = 3;  // uuid — the task to cancel or release; empty for the other kinds
+  // RELEASE only: the try of the task the release is for. A robot on another try
+  // drops it, so a late release of an earlier try does not let a new one on.
+  uint32 attempt = 4;
+  // RELEASE only: numbered from 1 within the try, and only ever growing.
+  uint32 revision = 5;
+  // RELEASE only: the index in the dispatch's `route` the robot may now drive up
+  // to. A robot drops one no further than it holds, so a lost or repeated release
+  // does no harm: MQTT may drop or repeat one, and a release may overtake its own
+  // dispatch there, since the two ride other topics. The fleet does not wait for
+  // the reply; it reads RobotState.released_until and sends the latest again while
+  // that is short of it.
+  uint32 released_until = 6;
 }
 
 enum InterruptKind {
@@ -710,10 +736,13 @@ enum InterruptKind {
   // Stop now and abandon any task (TaskFailed{error: "emergency_stop"}). The robot
   // reports an Emergency-grade alarm until it is released at the vehicle.
   EMERGENCY_STOP = 2;
-  // Hold still without leaving the task (traffic: wait for a zone).
+  // Hold still without leaving the task (an operator's pause; traffic holds a
+  // robot by the release instead).
   PAUSE = 3;
   // Carry on after a PAUSE.
   RESUME = 4;
+  // Let the robot drive `task_id`'s route on, up to `released_until` (ADR-103).
+  RELEASE = 5;
 }
 
 message InterruptAck {
