@@ -75,12 +75,20 @@ describe('alarmSentence', () => {
       const plain = alarmSentence(tOf(lng), 'robot_drive_stalled', stalled, 'x');
       const traffic = alarmSentence(tOf(lng), 'robot_drive_stalled', { ...stalled, variant: 'traffic' }, 'x');
       const reserved = alarmSentence(tOf(lng), 'robot_drive_stalled', { ...stalled, variant: 'traffic_reserved' }, 'x');
+      const node = alarmSentence(
+        tOf(lng),
+        'robot_drive_stalled',
+        { limit_s: '30', nodes: 'N-7', holders: 'R-2', variant: 'traffic_node' },
+        'x',
+      );
       expect(plain).toContain('30');
       expect(traffic).toContain('Z-1');
       expect(traffic).toContain('R-2');
       expect(reserved).toContain('Z-1');
       expect(reserved).not.toContain('R-2');
-      expect(new Set([plain, traffic, reserved]).size).toBe(3);
+      expect(node).toContain('N-7');
+      expect(node).toContain('R-2');
+      expect(new Set([plain, traffic, reserved, node]).size).toBe(4);
     }
     expect(alarmSentence(tOf('ko'), 'robot_drive_stalled', { ...stalled, variant: 'traffic' }, 'x')).toContain(
       '구역 Z-1',

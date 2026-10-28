@@ -152,6 +152,8 @@
       "robot_drive_stalled": "The robot holds a move but has not moved for over {{limit_s}} s — check on site and in its alarms what stops it. Clears by itself once it moves again or the work ends",
       "robot_drive_stalled_traffic": "The robot has stood for over {{limit_s}} s waiting for zone {{zones}}, where {{holders}} stands — move that robot or the work that keeps it there. Clears by itself once the robot moves again",
       "robot_drive_stalled_traffic_reserved": "The robot has stood for over {{limit_s}} s waiting for zone {{zones}}, which another robot was let into and has not entered — check that robot. Clears by itself once the robot moves again",
+      "robot_drive_stalled_traffic_lane": "The robot has stood for over {{limit_s}} s short of node {{nodes}}, where a two-way lane starts that {{holders}} drives the other way — check that robot. Clears by itself once the robot moves again",
+      "robot_drive_stalled_traffic_node":"The robot has stood for over {{limit_s}} s short of node {{nodes}}, which {{holders}} stands at or was let drive to — move that robot or the work that keeps it there. Clears by itself once the robot moves again",
       "robot_stranded_on_link": "The robot stands on a link, off any node, facing no way a link it stands on drives (nearest node {{nearest}}) — it does not turn mid-link. Turn it or move it to a node; clears by itself then"
     },
     "subject": {
