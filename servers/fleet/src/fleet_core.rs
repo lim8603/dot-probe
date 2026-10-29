@@ -1514,6 +1514,34 @@ impl WorldContext {
             .any(|z| z.polygon.contains_point(point[0], point[1]))
     }
 
+    /// Whether a robot driving `route` is clear of the zones `ids` at the
+    /// route node at index `i`: the node lies outside them and the link on from
+    /// it does not enter them. A node on a zone's edge can read as outside, so
+    /// the node where a route first touches a zone is no way out of it.
+    fn clear_of(&self, route: &[String], i: usize, ids: &[String]) -> bool {
+        let Some(node) = self.graph.get_node(&route[i]) else {
+            return false;
+        };
+        if self.any_contains(ids, [node.position.x, node.position.y]) {
+            return false;
+        }
+        let Some(to) = route.get(i + 1).and_then(|id| self.graph.get_node(id)) else {
+            return true;
+        };
+        let straight = [
+            [node.position.x, node.position.y],
+            [to.position.x, to.position.y],
+        ];
+        let way: &[[f64; 2]] = self
+            .graph
+            .shape(&node.id, &to.id)
+            .map_or(&straight, |shape| &shape.points);
+        !self
+            .traffic_zones()
+            .filter(|z| ids.contains(&z.id))
+            .any(|z| z.polygon.entry_along_path(way).is_some())
+    }
+
     /// The last route index a robot driving to `next` is let drive to where no
     /// zone stops it: [`RELEASE_WINDOW_NODES`] nodes from `next` on, or further
     /// while the way from `next` is shorter than the robot needs to stop from
@@ -1574,11 +1602,7 @@ impl WorldContext {
         let exit = first.as_ref().map_or(0, |(stop, zones)| {
             let last = route.len().saturating_sub(1);
             (stop + 1..=last)
-                .find(|&i| {
-                    self.graph
-                        .get_node(&route[i])
-                        .is_some_and(|n| !self.any_contains(zones, [n.position.x, n.position.y]))
-                })
+                .find(|&i| self.clear_of(route, i, zones))
                 .unwrap_or(last)
         });
         ReleaseStep {
@@ -1690,14 +1714,31 @@ impl ReleaseStep {
         })
     }
 
-    /// The zones ahead the robot asks for this tick.
-    fn asks(&self) -> impl Iterator<Item = ZoneRequest> + '_ {
-        self.first.iter().flat_map(|(_, zones)| {
-            zones.iter().map(|zone_id| ZoneRequest {
-                robot_id: self.robot,
-                zone_id: zone_id.clone(),
+    /// The zones ahead the robot asks for this tick: none while another robot
+    /// holds the way from `until`, the end of its release, to the node short of
+    /// them. Granted, it would hold them while the robot on that node waits to
+    /// come in, as a robot behind another at a zone's edge would.
+    fn asks<'a>(
+        &'a self,
+        route: &[String],
+        until: usize,
+        holds: &NodeHolds,
+        lanes: &Lanes,
+    ) -> impl Iterator<Item = ZoneRequest> + 'a {
+        let reaches = self.first.as_ref().is_none_or(|(stop, _)| {
+            holds
+                .first_held(route, until, *stop, self.robot, lanes)
+                .is_none()
+        });
+        self.first
+            .iter()
+            .filter(move |_| reaches)
+            .flat_map(|(_, zones)| {
+                zones.iter().map(|zone_id| ZoneRequest {
+                    robot_id: self.robot,
+                    zone_id: zone_id.clone(),
+                })
             })
-        })
     }
 }
 
@@ -9005,13 +9046,24 @@ impl FleetCore {
         self.node_waits.clear();
     }
 
-    fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
-        self.clear_traffic_waits();
-        self.recover_releases(inputs);
+    /// How far along its route each robot in `inputs` is, and what each holds
+    /// as the tick begins (see [`Self::node_holds`]).
+    fn progress_and_holds(
+        &mut self,
+        inputs: &[RobotInput],
+    ) -> (HashMap<Uuid, RouteProgress>, NodeHolds) {
         let progress: HashMap<Uuid, RouteProgress> = inputs
             .iter()
             .filter_map(|input| Some((input.robot_id, self.route_progress(input)?)))
             .collect();
+        let holds = self.node_holds(inputs, &progress);
+        (progress, holds)
+    }
+
+    fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        self.clear_traffic_waits();
+        self.recover_releases(inputs);
+        let (progress, holds) = self.progress_and_holds(inputs);
         // Phase 1 — build occupancy + per-hop requests (immutable world borrow).
         // The guard and the borrow are the same statement, so there is no gap
         // between "we checked" and "we took it" for an edit to slip into.
@@ -9039,7 +9091,7 @@ impl FleetCore {
                 ) {
                     let step = world.release_step(input, route, release, progress, &current);
                     occupancy.extend(step.holds());
-                    requests.extend(step.asks());
+                    requests.extend(step.asks(route, release.until, &holds, &world.lanes));
                     steps.push(step);
                     continue;
                 }
@@ -9121,7 +9173,7 @@ impl FleetCore {
                 });
             }
         }
-        interrupts.extend(self.grow_releases(&steps, &granted, inputs, &progress));
+        interrupts.extend(self.grow_releases(&steps, &granted, holds));
         self.record_traffic_waits(&occupancy, &granted, &held);
         interrupts
     }
@@ -9205,15 +9257,14 @@ impl FleetCore {
     /// never inside a door pass, never short of the least the robot may hold.
     /// A release that grows goes out with the next number. A robot held short
     /// of another's node is kept with that node for the stall alarm and for
-    /// moving an idle holder aside. See ADR-103.
+    /// moving an idle holder aside. `holds` is what every robot held as the
+    /// tick began (see [`Self::node_holds`]). See ADR-103.
     fn grow_releases(
         &mut self,
         steps: &[ReleaseStep],
         granted: &HashMap<Uuid, Vec<String>>,
-        inputs: &[RobotInput],
-        progress: &HashMap<Uuid, RouteProgress>,
+        mut holds: NodeHolds,
     ) -> Vec<InterruptIntent> {
-        let mut holds = self.node_holds(inputs, progress);
         let no_lanes = Lanes::default();
         let lanes = self.world.as_ref().map_or(&no_lanes, |world| &world.lanes);
         let mut releases = Vec::new();
@@ -26365,6 +26416,66 @@ pub(crate) mod tests {
         let verdicts = core.gate_traffic(std::slice::from_ref(&at));
         assert_eq!(released(&verdicts, robot), [(2, 7)], "through, past N6");
         assert!(core.node_waits.is_empty());
+    }
+
+    /// Of two robots in a row at a zone's edge, the one behind does not ask for
+    /// the zone, whichever is judged first: it cannot drive to the node short of
+    /// it, where the one ahead stands, and granted it would hold the zone while
+    /// that one waits to come in.
+    #[test]
+    fn a_robot_behind_another_at_a_zone_does_not_ask_for_it() {
+        let graph = line_graph(10, None);
+        let mut core = core_on_line(&graph, vec![square_zone("Z", 3.5, 5.5)]);
+        let (behind, ahead, behind_task, ahead_task) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        hold_release(&mut core, behind, behind_task, line_route(10), 2);
+        hold_release(&mut core, ahead, ahead_task, line_route(10), 3);
+        let verdicts = core.gate_traffic(&[
+            releasing(behind, 1.5, 2, behind_task),
+            releasing(ahead, 3.0, 4, ahead_task),
+        ]);
+        assert_eq!(released(&verdicts, ahead), [(1, 9)], "into the zone and on");
+        assert!(released(&verdicts, behind).is_empty(), "{verdicts:?}");
+        assert!(
+            !core.traffic_waits.contains_key(&behind),
+            "it asked for nothing"
+        );
+        let wait = core.node_waits.get(&behind).expect("kept with the node");
+        assert_eq!(wait.node, "N3");
+        assert_eq!(wait.holders, [ahead]);
+    }
+
+    /// A route that first touches a zone at a node on its edge leaves the zone
+    /// past the nodes inside, not at that node: a robot is not let in while
+    /// another holds the node it truly leaves by, so it never waits inside.
+    #[test]
+    fn a_zone_entered_at_a_node_on_its_edge_is_left_past_its_inner_nodes() {
+        let nodes: Vec<RouteNode> = (0..10)
+            .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+            .collect();
+        let links: Vec<RouteLink> = (1..10)
+            .map(|i| link(&format!("L{i}"), &format!("N{i}"), &format!("N{}", i - 1)))
+            .collect();
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        // N6 lies on the zone's far edge, which reads as outside it.
+        let mut core = core_on_line(&graph, vec![square_zone("Z", 3.0, 6.0)]);
+        let route: Vec<String> = (0..10).rev().map(|i| format!("N{i}")).collect();
+        let (robot, idle, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        hold_release(&mut core, robot, task, route, 1);
+        let verdicts =
+            core.gate_traffic(&[releasing(robot, 8.5, 1, task), input(idle, 2.0, 0.0, true)]);
+        assert_eq!(
+            released(&verdicts, robot),
+            [(1, 2)],
+            "short of the zone at N7"
+        );
+        let wait = core.node_waits.get(&robot).expect("kept with the node");
+        assert_eq!(wait.node, "N2", "the way out");
+        assert_eq!(wait.holders, [idle]);
     }
 
     /// A line `N0` – `N12` of links driven both ways, one metre apart, and `S`
