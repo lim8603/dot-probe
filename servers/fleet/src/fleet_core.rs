@@ -1820,8 +1820,9 @@ impl NodeHolds {
 
     /// The first route index past `from`, up to `end`, that `robot` may not be
     /// let drive to: a node another robot holds, or the node a lane starts at
-    /// that another robot holds the other way, as a robot let stand there with
-    /// the lane next holds it. A lane starting at `from` itself stops the robot
+    /// that another robot holds the other way, or whose far end another robot
+    /// holds (see [`Self::at_lane_end`]), as a robot let stand there with the
+    /// lane next holds it. A lane starting at `from` itself stops the robot
     /// where it is.
     fn first_held(
         &self,
@@ -1865,6 +1866,9 @@ impl NodeHolds {
                 .map(|(r, _)| *r)
                 .collect();
             against.dedup();
+            if against.is_empty() && lanes.inner.get(&route[i]) != Some(&lane) {
+                against = self.at_lane_end(route, i, lane, way, robot, lanes);
+            }
             if !against.is_empty() {
                 return Some(Held {
                     index: i.max(from + 1),
@@ -1874,6 +1878,45 @@ impl NodeHolds {
             }
         }
         None
+    }
+
+    /// The robots other than `robot` holding the node where `route` leaves
+    /// `lane`, entered at route index `i` driving it `way`, that do not hold the
+    /// lane that way themselves. A robot let stand at a lane's start with the
+    /// lane next could not get through while one of them stands at the far end,
+    /// and should that one come back through the lane, each would wait at its
+    /// end for the node the other stands on. A robot ahead driving the lane the
+    /// same way is followed in.
+    fn at_lane_end(
+        &self,
+        route: &[String],
+        i: usize,
+        lane: usize,
+        way: bool,
+        robot: Uuid,
+        lanes: &Lanes,
+    ) -> Vec<Uuid> {
+        let Some(far) = (i + 1..route.len())
+            .find(|&j| lanes.inner.get(&route[j]) != Some(&lane))
+            .or_else(|| route.len().checked_sub(1))
+        else {
+            return Vec::new();
+        };
+        let same_way = |r: &Uuid| {
+            self.lanes
+                .get(&lane)
+                .is_some_and(|held| held.contains(&(*r, Some(way))))
+        };
+        let mut holders: Vec<Uuid> = self
+            .nodes
+            .get(&route[far])
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|r| *r != robot && !same_way(r))
+            .collect();
+        holders.dedup();
+        holders
     }
 }
 
@@ -26542,6 +26585,47 @@ pub(crate) mod tests {
         assert!(wait.lane);
         assert_eq!(wait.node, "N12");
         assert!(wait.holders.contains(&a));
+    }
+
+    /// A robot is not let onto the node a lane starts at, the lane next, while
+    /// another robot stands at the lane's far end: should that one come back
+    /// through the lane, each would wait at its end for the other's node. It
+    /// waits short of the lane with that robot named instead.
+    #[test]
+    fn a_lane_is_entered_only_while_its_far_end_is_clear() {
+        let mut nodes: Vec<RouteNode> = (0..13)
+            .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+            .collect();
+        nodes.push(node("P0", -2.0, 0.0));
+        nodes.push(node("P1", -1.0, 0.0));
+        let mut links: Vec<RouteLink> = (1..13)
+            .flat_map(|i| two_way(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
+            .collect();
+        links.push(link("LP0", "P0", "P1"));
+        links.push(link("LP1", "P1", "N0"));
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let route: Vec<String> = ["P0", "P1"]
+            .into_iter()
+            .map(str::to_owned)
+            .chain((0..13).map(|i| format!("N{i}")))
+            .collect();
+        let (robot, idle, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+
+        let mut core = core_on_line(&graph, Vec::new());
+        hold_release(&mut core, robot, task, route.clone(), 0);
+        let mut at = releasing(robot, 0.0, 1, task);
+        at.position = (-2.0, 0.0);
+        let verdicts = core.gate_traffic(&[at.clone(), input(idle, 12.0, 0.0, true)]);
+        assert_eq!(released(&verdicts, robot), [(1, 1)], "short of N0");
+        let wait = core.node_waits.get(&robot).expect("kept with the lane");
+        assert!(wait.lane);
+        assert_eq!(wait.node, "N0");
+        assert_eq!(wait.holders, [idle]);
+
+        let mut core = core_on_line(&graph, Vec::new());
+        hold_release(&mut core, robot, task, route, 0);
+        let verdicts = core.gate_traffic(std::slice::from_ref(&at));
+        assert_eq!(released(&verdicts, robot), [(1, 7)], "into the lane");
     }
 
     /// A robot held short of another's node stalls with the node and that
