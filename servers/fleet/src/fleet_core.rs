@@ -1715,9 +1715,10 @@ impl ReleaseStep {
     }
 
     /// The zones ahead the robot asks for this tick: none while another robot
-    /// holds the way from `until`, the end of its release, to the node short of
-    /// them. Granted, it would hold them while the robot on that node waits to
-    /// come in, as a robot behind another at a zone's edge would.
+    /// holds the way from `until`, the end of its release, through them to the
+    /// node it leaves them by. Granted, it would hold them while it could not
+    /// go in, and so keep out a robot that could: one behind another at a
+    /// zone's edge, or one whose way out another robot stands on.
     fn asks<'a>(
         &'a self,
         route: &[String],
@@ -1725,11 +1726,10 @@ impl ReleaseStep {
         holds: &NodeHolds,
         lanes: &Lanes,
     ) -> impl Iterator<Item = ZoneRequest> + 'a {
-        let reaches = self.first.as_ref().is_none_or(|(stop, _)| {
-            holds
-                .first_held(route, until, *stop, self.robot, lanes)
-                .is_none()
-        });
+        let reaches = self.first.is_none()
+            || holds
+                .first_held(route, until, self.exit, self.robot, lanes)
+                .is_none();
         self.first
             .iter()
             .filter(move |_| reaches)
@@ -9326,18 +9326,15 @@ impl FleetCore {
                     let let_in = granted
                         .get(&step.robot)
                         .is_some_and(|got| zones.iter().all(|zone| got.contains(zone)));
-                    let way_out = if let_in {
-                        holds.first_held(route, release.until, step.exit, step.robot, lanes)
-                    } else {
-                        None
-                    };
+                    let way_out =
+                        holds.first_held(route, release.until, step.exit, step.robot, lanes);
                     match (let_in, way_out) {
                         (true, None) => step.beyond.unwrap_or(step.window).max(step.exit),
-                        (true, Some(held)) => {
+                        (_, Some(held)) => {
                             short_of = Some(held);
                             *stop
                         }
-                        (false, _) => *stop,
+                        (false, None) => *stop,
                     }
                 }
             };
@@ -26490,6 +26487,42 @@ pub(crate) mod tests {
         let wait = core.node_waits.get(&behind).expect("kept with the node");
         assert_eq!(wait.node, "N3");
         assert_eq!(wait.holders, [ahead]);
+    }
+
+    /// A robot whose way out of a zone another robot stands on does not ask
+    /// for the zone, whichever is judged first: granted, it would hold the zone
+    /// while it could not go in, and keep out one whose way out is clear.
+    #[test]
+    fn a_robot_with_its_way_out_held_does_not_ask_for_the_zone() {
+        let mut nodes: Vec<RouteNode> = (0..10)
+            .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+            .collect();
+        nodes.push(node("S0", 4.0, -6.0));
+        nodes.push(node("S1", 4.0, 6.0));
+        let mut links: Vec<RouteLink> = (1..10)
+            .map(|i| link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
+            .collect();
+        links.push(link("LS0", "S0", "N4"));
+        links.push(link("LS1", "N4", "S1"));
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let mut core = core_on_line(&graph, vec![square_zone("Z", 3.5, 5.5)]);
+        let (held, across, idle) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let (held_task, across_task) = (Uuid::new_v4(), Uuid::new_v4());
+        hold_release(&mut core, held, held_task, line_route(10), 1);
+        let across_route = ["S0", "N4", "S1"].map(str::to_owned).to_vec();
+        hold_release(&mut core, across, across_task, across_route, 0);
+        let mut across_at = releasing(across, 4.0, 1, across_task);
+        across_at.position = (4.0, -6.0);
+        let verdicts = core.gate_traffic(&[
+            releasing(held, 0.5, 1, held_task),
+            across_at,
+            input(idle, 6.0, 0.0, true),
+        ]);
+        assert_eq!(released(&verdicts, across), [(1, 2)], "through the zone");
+        assert_eq!(released(&verdicts, held), [(1, 3)], "short of the zone");
+        let wait = core.node_waits.get(&held).expect("kept with its way out");
+        assert_eq!(wait.node, "N6");
+        assert_eq!(wait.holders, [idle]);
     }
 
     /// A route that first touches a zone at a node on its edge leaves the zone
