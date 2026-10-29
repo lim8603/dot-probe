@@ -125,14 +125,17 @@ const sameEquipmentStates = (a: Record<string, EquipmentLiveState>, b: Record<st
 /** Door zones as drawn: the same outline and chips need no rebuild. */
 const sameLiveZones = (a: LiveZoneShape[], b: LiveZoneShape[]) =>
   a.length === b.length &&
-  a.every(
-    (z, i) =>
-      z.id === b[i].id &&
-      z.occupied === b[i].occupied &&
-      z.chips.map((c) => `${c.kind}:${c.label}`).join('|') ===
-        b[i].chips.map((c) => `${c.kind}:${c.label}`).join('|') &&
-      z.polygon.flat().join(',') === b[i].polygon.flat().join(','),
-  );
+  a.every((z, i) => {
+    const w = b[i];
+    return (
+      z.id === w.id &&
+      z.occupied === w.occupied &&
+      z.chips.length === w.chips.length &&
+      z.chips.every((c, j) => c.kind === w.chips[j].kind && c.label === w.chips[j].label) &&
+      z.polygon.length === w.polygon.length &&
+      z.polygon.every(([x, y], j) => x === w.polygon[j][0] && y === w.polygon[j][1])
+    );
+  });
 
 const CONN_DOT: Record<ConnectionStatus, string> = {
   connected: 'success.main',

@@ -1,4 +1,4 @@
-import { fetchWithSession } from '../../api/sessionFetch';
+import { fetchWithSession, type SessionRequestInit } from '../../api/sessionFetch';
 import { fleetHttpBase } from './orderApi';
 
 /** A non-2xx answer from Fleet: the server's text as the message, with the status beside it. */
@@ -23,7 +23,7 @@ export class FleetRequestError extends Error {
 export async function fleetRequest(
   path: string,
   token: string,
-  init: RequestInit = {},
+  init: SessionRequestInit = {},
   base: string = fleetHttpBase(),
 ): Promise<Response> {
   const response = await fetchWithSession(`${base}${path}`, token, init);

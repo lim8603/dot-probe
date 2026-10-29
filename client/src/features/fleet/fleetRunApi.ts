@@ -1,4 +1,5 @@
 import type { components } from '../../api/generatedFleet';
+import type { SessionRequestInit } from '../../api/sessionFetch';
 import { fleetRequest } from './fleetRest';
 import { fleetHttpBase } from './orderApi';
 
@@ -14,7 +15,7 @@ export type FleetRunStatus = components['schemas']['FleetRunStatus'];
 export async function fetchFleetRunStatus(
   token: string,
   wsUrl?: string,
-  init: RequestInit = {},
+  init: SessionRequestInit = {},
 ): Promise<FleetRunStatus> {
   const base = wsUrl === undefined ? undefined : fleetHttpBase(wsUrl);
   return (await (await fleetRequest('/status', token, init, base)).json()) as FleetRunStatus;

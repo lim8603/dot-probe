@@ -772,16 +772,24 @@ function ActiveAlarmList({
         const label = mark ? t(mark.labelKey) : alarm.grade;
         const selected = alarm.source === selectedRobotId;
         const name = alarmSubject(t, alarm, robotName);
+        const pick = () =>
+          alarm.code === DOOR_LEFT_OPEN_CODE && onSelectDoor
+            ? onSelectDoor(alarm.source)
+            : onSelectRobot(selected ? null : alarm.source);
         return (
           <Stack
             key={`${alarm.code}@${alarm.source}@${i}`}
             role="listitem"
             spacing={0.5}
-            onClick={() =>
-              alarm.code === DOOR_LEFT_OPEN_CODE && onSelectDoor
-                ? onSelectDoor(alarm.source)
-                : onSelectRobot(selected ? null : alarm.source)
-            }
+            tabIndex={0}
+            onClick={pick}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                pick();
+              }
+            }}
             sx={{
               px: 1.25,
               py: 1,
