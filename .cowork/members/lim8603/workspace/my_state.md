@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-28 (#369) |
-| 참조 세션 로그 | session_2026-10-28_003.md (#369) · session_2026-10-28_004.md (Pulse #370) · session_2026-10-28_001.md (#367) |
+| 마지막 갱신일 | 2026-10-29 (#371) |
+| 참조 세션 로그 | session_2026-10-29_001.md (#371) · session_2026-10-29_002.md (Pulse #372) · session_2026-10-28_003.md (#369) |
 
 ---
 
@@ -43,12 +43,13 @@
 | TASK-206 · 207 | 부팅 자가 검증 · 누적 데이터 | In Progress (#322) — 206 S2 · S3 · S4 · **S4b**(자체 시험 시한 · merge `7bbe0202`) Done · 207 S2 전부 Done | 메인 = 206 S1c(에이전트 종료 코드 75) · S5 번역(`SAFETY_SELF_TEST_NO_RESULT` 포함) · **207 S3 Done #349**(Pulse · merge `fad42d55`) → 메인 207 S4 관제 사본 · S5 · S6 |
 | TASK-223 | 충전 규격으로 충전기 ↔ 로봇 모델 짝짓기 | Planned (#311) | S0 ADR(판정 규칙 · `connector_type` 거취 · 백필) — 착수 시점 = Master |
 | TASK-216 · 217 | 설비 규약 후속 · 운반물 판정 사다리 | Planned (#291) | 217 = TASK-216 N5 뒤 |
-| **TASK-134 · 135** | 교통 정책 (ADR-103 · MS-015) | **In Progress (#369)** — T1a · T1b-1 `801fb76e` · ⑱-6 겹침 0 · 전체 정체(마주 봄) → Am.1 `31a1c709`(통로 방향 잠금 · 출구 확인 · 노드 대기 알람) | ⑱-7 → 상태 판정 → `core.traffic` 비용 · 계약 4..=4 |
+| **TASK-134 · 135** | 교통 정책 (ADR-103 · MS-015) | **In Progress (#371)** — T1a · T1b-1 · Am.1 `31a1c709` + 보강 셋(뒤 로봇 요청 · 경계 출구 `1197aae1` · 통로 끝 `bd15e355` · 출구까지 요청 `fa174f12`) · ⑱-9 = 완료 87 · 고리 하나 | ⑱-10 → 상태 판정 → 계약 4..=4 · `wait_nodes` 튐 |
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#369 마감)」 — ⑱-7 → 상태 판정 · `core.traffic` 비용 → 계약 4..=4 · Pause 걷기 → wait_nodes 튐 · R5 → T1b 나머지 · T3 → VDA5050 매퍼 → e2e · WSL.
-- 게이트 = 관제는 `--all-features` + `TEST_FLEET_DATABASE_URL` · e2e 전체 = #360 `2ee35c6b` 167 / 0 · #362 문 시나리오 미실행 · WSL 리눅스 게이트 미실행(#360 · #362 · #364 · #365 코드 · `Cargo.lock` 바뀜 · CI 잔여 없음)
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#371 마감)」 — ⑱-10 → 상태 판정 → 계약 4..=4 · Pause 걷기 → wait_nodes 튐 · R5 → T1b 나머지 · T3 → VDA5050 매퍼 → e2e · WSL.
+- 게이트 = 관제는 `--all-features` + `TEST_FLEET_DATABASE_URL` · e2e 전체 = #360 `2ee35c6b` 167 / 0 · #362 문 시나리오 미실행 · WSL 리눅스 게이트 미실행(#360 – #371 코드 · `Cargo.lock` 바뀜) · 정기 CI = 11/1
+- 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371) — Pulse 주행 전에 데이터 티어 확인.
 
 ## 이월 항목 (개인)
 
@@ -57,8 +58,8 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-29_001.md](session_logs/session_2026-10-29_001.md) (#371) — 리뷰 2026-10-28_002 처리 `ad96ced9` · Docker 데이터 티어 기동 · ⑱-7 · ⑱-8 · ⑱-9 판정 · ADR-103 Am.1 보강 셋 = 뒤 로봇 요청 · 경계 출구 `1197aae1` · 통로 끝 `bd15e355` · 출구까지 요청 `fa174f12` · 다음 = ⑱-10
+- [session_2026-10-29_002.md](session_logs/session_2026-10-29_002.md) (Pulse #372) — ⑱-7(완료 65 · 뒤집힌 예약 고리 둘) · ⑱-8(완료 64 · 통로 양 끝 맞바꾸기 둘 · 끝 전체 정체) · ⑱-9(완료 87 · 주문 멈춘 뒤 +9 · 출구 막힌 허가 독점 고리 하나) · 004 진행 보고 확인 · 대기 그래프 도구 프레임 알람
 - [session_2026-10-28_003.md](session_logs/session_2026-10-28_003.md) (#369) — T1b-1 노드 배타 · 맞댄 구역 `801fb76e` · 리뷰 2026-10-28_001 처리(브로커 연결 상한 `cb7102d6`) · ⑱-6 판정(겹침 0 · 전체 정체 · 마주 봄) · ADR-103 Am.1 통로 방향 잠금 · 출구 확인 · 노드 · 통로 대기 알람 `31a1c709` · 다음 = ⑱-7
 - [session_2026-10-28_004.md](session_logs/session_2026-10-28_004.md) (Pulse #370) — ⑱-6 50 대 짧은 주행(겹침 0 · 21 분 전체 정체 · 고리 여섯 = 양방향 링크 정면 대치 2 · 구역 진입 노드 대기 4 · 완료 27 · `core.traffic` p50 10.2 ms) · 대기 그래프 도구
-- [session_2026-10-28_001.md](session_logs/session_2026-10-28_001.md) (#367) — 시드 재승격 · ⑱-4 · 교통 정책 결정(ADR-103 · MS-015) · T1a 경로 창 · ⑱-5
-- [session_2026-10-28_002.md](session_logs/session_2026-10-28_002.md) (Pulse #368) — ⑱-4 짧은 주행(5 Hz · sim 1.000 · 메모리 +0.33 MB/분 · 교착 = 맞댄 교차로) · ⑳ T1a 로봇 쪽 경로 창 `cf0d9135`(merge `b4fa51e5`) · ⑱-5(교착 고리 4 → 1 · 완료 2 → 98 · RELEASE 3,984 · Pause 0 · 대기 노드 겹침 · `wait_nodes` 튐) · 다음 = ⑱-6(T1b-1 뒤)
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
