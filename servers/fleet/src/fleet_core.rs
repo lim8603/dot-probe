@@ -1157,6 +1157,26 @@ impl WorldContext {
             .collect()
     }
 
+    /// The links onto a two-way lane that lead to its end at one of `standing`:
+    /// the last link of the lane, driven toward that end. A robot routed along
+    /// one would wait at the lane's start until the robot standing at the far
+    /// end leaves, and should that one's next route come back through the lane,
+    /// each would wait at its end for the node the other stands on. See ADR-103.
+    fn lane_links_toward(&self, standing: &HashSet<String>) -> Vec<String> {
+        self.graph
+            .links()
+            .iter()
+            .filter(|link| {
+                standing.contains(&link.to)
+                    && self
+                        .lanes
+                        .link(&link.from, &link.to)
+                        .is_some_and(|(lane, _)| self.lanes.inner.get(&link.to) != Some(&lane))
+            })
+            .map(|link| link.id.clone())
+            .collect()
+    }
+
     /// Whether `input`'s robot can reach `place` from where it stands as it may
     /// drive, keeping round the doors `avoid` names by placement id.
     fn reaches_round(&self, input: &RobotInput, place: &str, avoid: &BTreeSet<String>) -> bool {
@@ -9288,6 +9308,33 @@ impl FleetCore {
         self.node_holds(inputs, &progress)
     }
 
+    /// The nodes robots other than `robot` stand at and are not let past: the
+    /// node each is at where it holds no route, or where its route or its
+    /// release ends. A robot driving through a node is not counted.
+    fn standing_nodes(&self, robot: Uuid, inputs: &[RobotInput]) -> HashSet<String> {
+        let Some(world) = self.world.as_ref() else {
+            return HashSet::new();
+        };
+        inputs
+            .iter()
+            .filter(|input| input.robot_id != robot && input.localized)
+            .filter_map(|input| {
+                let (x, y) = input.position;
+                let at = world.node_at(x, y)?;
+                let stays = self.routes.get(&input.robot_id).is_none_or(|route| {
+                    route.last().is_some_and(|last| last == at)
+                        || self
+                            .releases
+                            .get(&input.robot_id)
+                            .filter(|_| drives_by_release(input))
+                            .and_then(|release| route.get(release.until))
+                            .is_some_and(|until| until == at)
+                });
+                stays.then(|| at.to_owned())
+            })
+            .collect()
+    }
+
     /// Lets each robot that drives by releases on as far as this tick's
     /// traffic allows: to the end of its window where no zone lies ahead in it,
     /// short of the first zones ahead until traffic grants them, and once it
@@ -10041,13 +10088,14 @@ impl FleetCore {
                 req.closed_links.sort();
                 req.closed_links.dedup();
             }
-            Some((req, input.position, joined))
+            let toward = world.lane_links_toward(&self.standing_nodes(robot_id, inputs));
+            Some((req, toward, input.position, joined))
         };
-        let Some((req, from, joined)) = req else {
+        let Some((req, toward, from, joined)) = req else {
             return (spec, None);
         };
 
-        let mut plan = match self.planner.plan(&req) {
+        let mut plan = match self.plan_round_lanes(&req, toward) {
             Ok(plan) => plan,
             Err(why) => return (spec, Some(why)),
         };
@@ -10131,6 +10179,26 @@ impl FleetCore {
         spec.parameters
             .insert("route_points".to_string(), serde_json::json!(points));
         (spec, None)
+    }
+
+    /// Plans `req` keeping round the lane links `toward` (see
+    /// [`World::lane_links_toward`]) where there is a way round, and through
+    /// them, to wait at the lane's start, where there is none.
+    fn plan_round_lanes(
+        &mut self,
+        req: &PlanRequest,
+        toward: Vec<String>,
+    ) -> Result<ExecutionPlan, PlanError> {
+        if !toward.is_empty() {
+            let mut round = req.clone();
+            round.closed_links.extend(toward);
+            round.closed_links.sort();
+            round.closed_links.dedup();
+            if let Ok(plan) = self.planner.plan(&round) {
+                return Ok(plan);
+            }
+        }
+        self.planner.plan(req)
     }
 
     /// Confirm a dispatched task was accepted: move it `Pending → Assigned →
@@ -26659,6 +26727,74 @@ pub(crate) mod tests {
         hold_release(&mut core, robot, task, route, 0);
         let verdicts = core.gate_traffic(std::slice::from_ref(&at));
         assert_eq!(released(&verdicts, robot), [(1, 7)], "into the lane");
+    }
+
+    /// Two docks' entry nodes `E1` and `E2` at either end of a one-link lane,
+    /// each with its own one-way way out: `E2` on to `G`, `E1` round by `O1`
+    /// and `P` to `G` when `round` is set.
+    fn entry_pair_graph(round: bool) -> RouteGraph {
+        let mut nodes = vec![
+            node("E1", 0.0, 0.0),
+            node("E2", 4.0, 0.0),
+            node("G", 8.0, 0.0),
+        ];
+        let mut links: Vec<RouteLink> = two_way("L", "E1", "E2").into();
+        links.push(link("E2G", "E2", "G"));
+        if round {
+            nodes.push(node("O1", 0.0, -4.0));
+            nodes.push(node("P", 8.0, -4.0));
+            links.push(link("E1O1", "E1", "O1"));
+            links.push(link("O1P", "O1", "P"));
+            links.push(link("PG", "P", "G"));
+        }
+        RouteGraph::from_nodes_and_links(nodes, &links)
+    }
+
+    /// The route planned for `robot` at `E1` to `G`, with `other` in `inputs`.
+    fn route_from_e1(core: &mut FleetCore, robot: Uuid, other: RobotInput) -> Vec<String> {
+        let spec = TaskSpec::new(Uuid::new_v4(), "navigate").with_target(TaskBinding::node("G"));
+        let inputs = [input(robot, 0.0, 0.0, true), other];
+        core.plan_and_attach_route(robot, spec, &inputs).route
+    }
+
+    /// A dispatch keeps round a lane whose far end another robot stands at,
+    /// where there is a way round: routed through it, the robot would wait at
+    /// the lane's start, and the two finishing work at either end with the
+    /// other's node next would each wait for the other. With no way round it is
+    /// routed through the lane to wait there. A robot driving through the far
+    /// end does not stand there.
+    #[test]
+    fn a_dispatch_keeps_round_a_lane_whose_far_end_a_robot_stands_at() {
+        let (robot, other, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+
+        let mut core = core_on_line(&entry_pair_graph(true), Vec::new());
+        assert_eq!(
+            route_from_e1(&mut core, robot, input(other, 9.0, 9.0, true)),
+            ["E1", "E2", "G"],
+            "the lane, nobody at its far end"
+        );
+
+        let mut core = core_on_line(&entry_pair_graph(true), Vec::new());
+        assert_eq!(
+            route_from_e1(&mut core, robot, input(other, 4.0, 0.0, true)),
+            ["E1", "O1", "P", "G"],
+            "round the lane"
+        );
+
+        let mut core = core_on_line(&entry_pair_graph(false), Vec::new());
+        assert_eq!(
+            route_from_e1(&mut core, robot, input(other, 4.0, 0.0, true)),
+            ["E1", "E2", "G"],
+            "no way round"
+        );
+
+        let mut core = core_on_line(&entry_pair_graph(true), Vec::new());
+        hold_release(&mut core, other, task, vec!["E2".into(), "G".into()], 1);
+        assert_eq!(
+            route_from_e1(&mut core, robot, releasing(other, 4.0, 1, task)),
+            ["E1", "E2", "G"],
+            "driving through"
+        );
     }
 
     /// A robot held short of another's node stalls with the node and that
