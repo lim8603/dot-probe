@@ -684,6 +684,7 @@ mod tests {
             position: Pose::new(x, y, 0.0),
             constraints: vec![],
             service_point: false,
+            wait_models: Vec::new(),
             arrival_radius: None,
         }
     }
@@ -1049,6 +1050,7 @@ mod tests {
     fn sp_node(id: &str, x: f64, y: f64) -> RouteNode {
         RouteNode {
             service_point: true,
+            wait_models: Vec::new(),
             ..make_node(id, x, y)
         }
     }

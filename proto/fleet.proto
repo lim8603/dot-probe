@@ -308,6 +308,11 @@ message RobotConfig {
   // Absent = a Solution that does not send it.
   DriveProfile drive = 12;
   repeated PayloadPairLimits pair_limits = 13;
+  // The robot's model (Solution `robot_models.id`). The fleet sends a robot to
+  // wait only where its model may (a wait node's or wait zone's `wait_models`).
+  // Empty = a Solution that does not send it: the robot waits only where every
+  // model may. See ADR-104.
+  string model_id = 14;
 }
 
 // One job template: its id and ordered steps. A step `target` may hold a `{slot}`

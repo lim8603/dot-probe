@@ -67,6 +67,24 @@ struct Charge {
     when_done: ChargeDone,
 }
 
+/// Where a robot goes once its work is done and it has none left. See ADR-104.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkDone {
+    /// It leaves for the nearest free wait node its model may use, so it does
+    /// not stand at a dock entry or a lane's end in the way of the next robot.
+    #[default]
+    WaitNode,
+    /// It waits where its work ended.
+    Stay,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Work {
+    when_done: WorkDone,
+}
+
 /// The site's options the fleet acts on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -84,6 +102,9 @@ pub struct SitePolicy {
     /// See [`ChargeDone`]. `when_done` of the document's `charge` object.
     #[serde(skip)]
     pub charge_done: ChargeDone,
+    /// See [`WorkDone`]. `when_done` of the document's `work` object.
+    #[serde(skip)]
+    pub work_done: WorkDone,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +115,8 @@ struct Document {
     order_targets: TargetNaming,
     #[serde(default)]
     charge: Charge,
+    #[serde(default)]
+    work: Work,
 }
 
 impl SitePolicy {
@@ -111,6 +134,7 @@ impl SitePolicy {
             .map(|doc| SitePolicy {
                 order_targets: doc.order_targets,
                 charge_done: doc.charge.when_done,
+                work_done: doc.work.when_done,
                 ..doc.payload_hold
             })
             .map_err(|e| format!("policy_json: {e}"))
@@ -129,11 +153,12 @@ mod tests {
             on_stop: HeldOnStop::Inherit,
             order_targets: TargetNaming::Auto,
             charge_done: ChargeDone::WaitNode,
+            work_done: WorkDone::WaitNode,
         };
         assert_eq!(SitePolicy::parse("").unwrap(), defaults);
         assert_eq!(SitePolicy::parse("{}").unwrap(), defaults);
         assert_eq!(
-            SitePolicy::parse(r#"{"payload_hold": {}, "charge": {}}"#).unwrap(),
+            SitePolicy::parse(r#"{"payload_hold": {}, "charge": {}, "work": {}}"#).unwrap(),
             defaults
         );
     }
@@ -145,6 +170,7 @@ mod tests {
                 "planner": "astar",
                 "order_targets": "id",
                 "charge": {"when_done": "stay", "low_soc": 0.2},
+                "work": {"when_done": "stay"},
                 "payload_hold": {
                     "min_grade": "L3",
                     "exception_report": "notify",
@@ -162,6 +188,7 @@ mod tests {
                 on_stop: HeldOnStop::Wait,
                 order_targets: TargetNaming::Id,
                 charge_done: ChargeDone::Stay,
+                work_done: WorkDone::Stay,
             }
         );
     }
@@ -173,6 +200,7 @@ mod tests {
         assert!(SitePolicy::parse(r#"{"payload_hold": {"on_stop": "linger"}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"order_targets": "label"}"#).is_err());
         assert!(SitePolicy::parse(r#"{"charge": {"when_done": "home"}}"#).is_err());
+        assert!(SitePolicy::parse(r#"{"work": {"when_done": "home"}}"#).is_err());
         assert!(SitePolicy::parse("[1, 2]").is_err());
     }
 }

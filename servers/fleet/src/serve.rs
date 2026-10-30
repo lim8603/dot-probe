@@ -2738,6 +2738,7 @@ fn roster_from_configs(
             longer_side_m: (longer_mm > 0).then(|| f64::from(longer_mm) / 1000.0),
             deviation: deviation_limits(config.path_deviation_mm, config.heading_deviation_deg),
             drive,
+            model_id: (!config.model_id.is_empty()).then_some(config.model_id),
         });
     }
     Ok(roster)
@@ -7477,6 +7478,7 @@ mod tests {
             position: probe_world::Pose::new(0.0, 0.0, 0.0),
             constraints: vec![],
             service_point: false,
+            wait_models: Vec::new(),
             arrival_radius: None,
         };
         let graph = RouteGraph::from_nodes_and_links(vec![node], &[]);

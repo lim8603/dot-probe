@@ -77,6 +77,7 @@ mod tests {
             position: Pose::new(x, y, 0.0),
             constraints: vec![],
             service_point: false,
+            wait_models: Vec::new(),
             arrival_radius: None,
         }
     }

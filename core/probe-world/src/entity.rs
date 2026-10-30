@@ -20,6 +20,11 @@ pub struct Zone {
     /// Reference to work instruction pack.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work_instruction_ref: Option<String>,
+    /// For a [`ZoneTaxonomy::Wait`] zone, the robot models (Solution
+    /// `robot_models.id`) that may wait on its nodes; a node's own list comes
+    /// first. Empty = every model. See ADR-104.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wait_models: Vec<String>,
     /// Design-time switch (ADR-066, ADR-068): `false` = drawn but not in use;
     /// the zone's rules do not apply, the area stays. Absent on the wire means enabled; the live
     /// override layer (ADR-068) sits on top of this value, never inside it.
@@ -254,6 +259,11 @@ pub struct RouteNode {
     /// omitted from serialization when unset so existing IR round-trips unchanged.
     #[serde(default, skip_serializing_if = "is_false")]
     pub service_point: bool,
+    /// The robot models (Solution `robot_models.id`) that may wait here when
+    /// this is a wait node. Empty = the list of the wait zone the node stands
+    /// in, or every model when that is empty too. See ADR-104.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wait_models: Vec<String>,
     /// Metres from this node within which a robot counts as having reached it.
     /// `None` takes the network's
     /// [`node_arrival_radius`](crate::NavigationLayer::node_arrival_radius). See
@@ -529,6 +539,7 @@ mod tests {
             tags: vec![ZoneTaxonomy::Work, ZoneTaxonomy::Safety],
             rules_ref: Some("speed-limit-5".into()),
             work_instruction_ref: None,
+            wait_models: Vec::new(),
             enabled: true,
         };
         let json = serde_json::to_string(&zone).unwrap();
@@ -727,6 +738,7 @@ mod tests {
             position: Pose::new(1.0, 2.0, 0.0),
             constraints: vec!["charging-only".into()],
             service_point: false,
+            wait_models: Vec::new(),
             enabled: true,
             arrival_radius: None,
         };

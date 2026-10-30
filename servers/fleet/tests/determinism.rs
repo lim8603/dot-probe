@@ -57,6 +57,7 @@ fn node_at(id: &str, x: f64, y: f64) -> RouteNode {
         position: Pose::new(x, y, 0.0),
         constraints: vec![],
         service_point: false,
+        wait_models: Vec::new(),
         arrival_radius: None,
     }
 }
@@ -88,6 +89,7 @@ fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
         tags: vec![],
         rules_ref: None,
         work_instruction_ref: None,
+        wait_models: Vec::new(),
     }
 }
 
@@ -120,6 +122,7 @@ fn line_world() -> (RouteGraph, Vec<Zone>) {
             tags: vec![],
             rules_ref: None,
             work_instruction_ref: None,
+            wait_models: Vec::new(),
         },
     ];
     (graph, zones)

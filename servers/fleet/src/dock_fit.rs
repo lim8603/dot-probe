@@ -292,6 +292,7 @@ mod tests {
             position: Pose::new(x, y, 0.0),
             constraints: constraints.iter().map(|c| (*c).to_owned()).collect(),
             service_point: false,
+            wait_models: Vec::new(),
             arrival_radius: None,
         };
         let link = |id: &str, from: &str, to: &str, rule: Option<LinkDrive>| RouteLink {

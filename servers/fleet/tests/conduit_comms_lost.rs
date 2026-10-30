@@ -78,6 +78,7 @@ fn node(id: &str, x: f64) -> RouteNode {
         position: Pose::new(x, 0.0, 0.0),
         constraints: vec![],
         service_point: false,
+        wait_models: Vec::new(),
         arrival_radius: None,
     }
 }
@@ -108,6 +109,7 @@ fn zone(id: &str, x0: f64, x1: f64) -> Zone {
         tags: vec![],
         rules_ref: None,
         work_instruction_ref: None,
+        wait_models: Vec::new(),
     }
 }
 

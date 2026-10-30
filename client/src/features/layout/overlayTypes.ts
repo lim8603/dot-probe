@@ -68,6 +68,11 @@ export interface OverlayZone extends Switchable {
   taxonomy: ZoneTaxonomy;
   /** At least 3 vertices (same rule as the server's 422 check); the closing point is not repeated. */
   polygon: Vertex[];
+  /**
+   * For a `wait` zone, the robot model ids that may wait on its nodes; a node's own list comes
+   * first. Absent = every model. See ADR-104.
+   */
+  wait_models?: string[];
 }
 
 /** probe-world `RouteNode`; `position` is a pose, including the node's heading. */
@@ -82,6 +87,11 @@ export interface OverlayNode extends Switchable {
    * gate check `wait_nodes_enough`.
    */
   service_point?: boolean;
+  /**
+   * The robot model ids that may wait here when this is a wait node. Absent = the list of the wait
+   * zone the node stands in, else every model. See ADR-104.
+   */
+  wait_models?: string[];
   /**
    * Metres from this node within which a robot counts as having reached it. Absent = the
    * overlay's top-level `node_arrival_radius`, else 0.2 m. See ADR-094.
@@ -396,8 +406,23 @@ function parseZone(raw: unknown): OverlayZone[] {
   );
   if (polygon.length < 3) return [];
   return [
-    { id: z.id, name: typeof z.name === 'string' ? z.name : '', taxonomy: z.taxonomy, polygon, ...parseEnabled(z.enabled) },
+    {
+      ...unreadKeys(z, ZONE_KEYS),
+      id: z.id,
+      name: typeof z.name === 'string' ? z.name : '',
+      taxonomy: z.taxonomy,
+      polygon,
+      ...parseWaitModels(z.wait_models),
+      ...parseEnabled(z.enabled),
+    },
   ];
+}
+
+/** A wait node's or wait zone's model list; kept only when it names at least one model. */
+function parseWaitModels(raw: unknown): { wait_models?: string[] } {
+  if (!Array.isArray(raw)) return {};
+  const models = raw.filter((m): m is string => typeof m === 'string' && m !== '');
+  return models.length > 0 ? { wait_models: models } : {};
 }
 
 function parsePose(raw: unknown): OverlayPose | null {
@@ -424,7 +449,9 @@ function unreadKeys(item: Record<string, unknown>, read: readonly string[]): Rec
   return Object.fromEntries(Object.entries(item).filter(([key]) => !read.includes(key)));
 }
 
-const NODE_KEYS = ['id', 'label', 'position', 'constraints', 'service_point', 'arrival_radius', 'enabled'];
+const ZONE_KEYS = ['id', 'name', 'taxonomy', 'polygon', 'wait_models', 'enabled'];
+
+const NODE_KEYS = ['id', 'label', 'position', 'constraints', 'service_point', 'wait_models', 'arrival_radius', 'enabled'];
 
 /** `direction` is retired (ADR-072) and the server refuses it, so it is read here only to drop it. */
 const LINK_KEYS = ['id', 'from', 'to', 'speed_limit', 'cost', 'width', 'drive', 'trajectory', 'enabled', 'direction'];
@@ -464,6 +491,7 @@ function parseNode(raw: unknown): OverlayNode[] {
       position,
       constraints,
       ...(n.service_point === true ? { service_point: true } : {}),
+      ...parseWaitModels(n.wait_models),
       ...(typeof n.arrival_radius === 'number' ? { arrival_radius: n.arrival_radius } : {}),
       ...parseEnabled(n.enabled),
     },

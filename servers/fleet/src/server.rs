@@ -310,6 +310,7 @@ fn robot_input(
         reported_load: snapshot.load,
         doors_left_open: snapshot.doors_left_open.clone(),
         longer_side_m: None,
+        model_id: None,
         handover: snapshot.handover.clone(),
     }
 }
@@ -595,6 +596,7 @@ mod tests {
                 position: Pose::new(0.0, 0.0, 0.0),
                 constraints: vec![],
                 service_point: false,
+                wait_models: Vec::new(),
                 arrival_radius: None,
             },
             RouteNode {
@@ -604,6 +606,7 @@ mod tests {
                 position: Pose::new(1.0, 0.0, 0.0),
                 constraints: vec![],
                 service_point: false,
+                wait_models: Vec::new(),
                 arrival_radius: None,
             },
         ];

@@ -59,9 +59,10 @@ pub struct Overlay {
     pub solution_id: Uuid,
     /// The overlay document:
     ///
-    /// `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...], enabled? } ],
-    ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints?, service_point?,
+    /// `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...], wait_models?,
     ///                 enabled? } ],
+    ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints?, service_point?,
+    ///                 wait_models?, enabled? } ],
     ///    "links": [ { id, from, to, speed_limit?, cost?, width?, enabled? } ],
     ///    "ports": [ { id, equip_id?, equipment_port_id?, node_id?, workspace?,
     ///                 label?, level?, comm_id?, direction?, contact_offset?, senses_payload?,
@@ -69,6 +70,8 @@ pub struct Overlay {
     ///    "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
     ///                      enabled? } ] }`
     ///
+    /// `wait_models` lists the robot model ids that may wait on a wait node or in a wait
+    /// zone; a node's list comes before its zone's, and none means every model (ADR-104).
     /// Coordinates are site metres and `theta` is radians; a link's `speed_limit` is
     /// m/s and `width` metres; a port's `contact_offset` is mm from its contact node.
     /// A port has no position of its own: it sits at its contact node (ADR-094), and a
@@ -543,6 +546,14 @@ fn validate_zones(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> 
                 "zone[{i}].taxonomy `{taxonomy}` is not one of {ZONE_TAXONOMY:?}"
             )));
         }
+        if let Some(models) = z.get("wait_models") {
+            if taxonomy != "wait" {
+                return Err(ApiError::Validation(format!(
+                    "zone[{i}].wait_models is only for a wait zone"
+                )));
+            }
+            validate_wait_models(models, &format!("zone[{i}].wait_models"))?;
+        }
 
         let polygon = z
             .get("polygon")
@@ -568,6 +579,28 @@ fn validate_zones(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> 
     Ok(())
 }
 
+/// Validates a wait node's or wait zone's list of the robot models that may
+/// wait there: distinct `robot_models.id` UUIDs. Whether each names a model in
+/// the master data is the promotion gate's to judge, as models can be removed
+/// after the overlay is saved. See ADR-104.
+fn validate_wait_models(models: &Value, ctx: &str) -> Result<(), ApiError> {
+    let ids = models
+        .as_array()
+        .ok_or_else(|| ApiError::Validation(format!("{ctx} must be an array of model ids")))?;
+    let mut seen: Vec<&str> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let id = id
+            .as_str()
+            .filter(|s| uuid::Uuid::parse_str(s).is_ok())
+            .ok_or_else(|| ApiError::Validation(format!("{ctx} must hold model ids (UUIDs)")))?;
+        if seen.contains(&id) {
+            return Err(ApiError::Validation(format!("{ctx} names `{id}` twice")));
+        }
+        seen.push(id);
+    }
+    Ok(())
+}
+
 /// Validates nodes and returns their ids for the link cross-reference.
 fn validate_nodes(obj: &serde_json::Map<String, Value>) -> Result<Vec<String>, ApiError> {
     let nodes = collection(obj, "nodes")?;
@@ -585,6 +618,9 @@ fn validate_nodes(obj: &serde_json::Map<String, Value>) -> Result<Vec<String>, A
             return Err(ApiError::Validation(format!(
                 "{ctx}.service_point must be a boolean"
             )));
+        }
+        if let Some(models) = n.get("wait_models") {
+            validate_wait_models(models, &format!("{ctx}.wait_models"))?;
         }
         if let Some(radius) = n.get("arrival_radius") {
             validate_radius(radius, &format!("{ctx}.arrival_radius"))?;
@@ -1606,6 +1642,45 @@ mod tests {
             }),
             ("negative network radius", |d| {
                 d["node_arrival_radius"] = serde_json::json!(-0.2);
+            }),
+        ];
+        for (what, spoil) in refused {
+            let mut doc = good();
+            spoil(&mut doc);
+            assert!(super::validate(&doc).is_err(), "{what}");
+        }
+    }
+
+    /// A wait node's and a wait zone's model lists hold distinct model ids, and
+    /// only a wait zone carries one. See ADR-104.
+    #[test]
+    fn the_models_that_may_wait_are_checked_on_save() {
+        const MODEL: &str = "00000000-0000-0000-0000-000000000001";
+        let good = || {
+            let mut doc = graph(&["a", "b"], &[("a", "b"), ("b", "a")]);
+            doc["nodes"][0]["service_point"] = serde_json::json!(true);
+            doc["nodes"][0]["wait_models"] = serde_json::json!([MODEL]);
+            doc["zones"] = serde_json::json!([{
+                "id": "bank", "name": "bank", "taxonomy": "wait",
+                "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+                "wait_models": [MODEL]
+            }]);
+            doc
+        };
+        assert!(super::validate(&good()).is_ok());
+
+        let refused: [Spoil; 4] = [
+            ("not an array", |d| {
+                d["nodes"][0]["wait_models"] = serde_json::json!(MODEL);
+            }),
+            ("not a model id", |d| {
+                d["nodes"][0]["wait_models"] = serde_json::json!(["small lift"]);
+            }),
+            ("named twice", |d| {
+                d["zones"][0]["wait_models"] = serde_json::json!([MODEL, MODEL]);
+            }),
+            ("on a zone that is not a wait zone", |d| {
+                d["zones"][0]["taxonomy"] = serde_json::json!("work");
             }),
         ];
         for (what, spoil) in refused {

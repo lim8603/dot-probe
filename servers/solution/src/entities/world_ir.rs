@@ -154,12 +154,13 @@ pub fn assemble(
     })
 }
 
-const NODE_KEYS: [&str; 7] = [
+const NODE_KEYS: [&str; 8] = [
     "id",
     "label",
     "position",
     "constraints",
     "service_point",
+    "wait_models",
     "arrival_radius",
     "enabled",
 ];
@@ -240,6 +241,9 @@ fn zones_of(obj: &Map<String, Value>) -> Vec<Value> {
                         .unwrap_or_default()
                 ),
             );
+            if let Some(models) = z.get("wait_models") {
+                out.insert("wait_models".into(), models.clone());
+            }
             if let Some(enabled) = z.get("enabled") {
                 out.insert("enabled".into(), enabled.clone());
             }
@@ -641,6 +645,21 @@ mod tests {
         assert_ne!(a.hash, plain.hash);
         let world = WorldModel::from_json(&a.world_ir.to_string()).unwrap();
         assert_eq!(world.navigation.route_links[0].trajectory, Some(curve));
+    }
+
+    /// The models that may wait on a wait node or in a wait zone reach the
+    /// world the fleet picks wait nodes from. See ADR-104.
+    #[test]
+    fn the_models_that_may_wait_reach_the_world() {
+        let mut drawn = overlay();
+        drawn["nodes"][0]["service_point"] = json!(true);
+        drawn["nodes"][0]["wait_models"] = json!(["model-a"]);
+        drawn["zones"][0]["taxonomy"] = json!("wait");
+        drawn["zones"][0]["wait_models"] = json!(["model-b"]);
+        let a = assemble(&background(), &drawn, &[unit()], &[]).unwrap();
+        let world = WorldModel::from_json(&a.world_ir.to_string()).unwrap();
+        assert_eq!(world.navigation.route_nodes[0].wait_models, ["model-a"]);
+        assert_eq!(world.semantic.zones[0].wait_models, ["model-b"]);
     }
 
     #[test]

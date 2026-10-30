@@ -105,8 +105,8 @@ fn assigned_instances(assignments: &Value) -> Vec<Uuid> {
 /// Content hash of a roster — what lets the fleet answer "same as before" and
 /// makes re-sending free (ADR-039).
 ///
-/// Covers the serial, the capability ids, the footprint, the deviation limits
-/// and the drive facts, in a fixed order. Position must not matter: two rosters
+/// Covers the serial, the capability ids, the footprint, the deviation limits,
+/// the drive facts and the model, in a fixed order. Position must not matter: two rosters
 /// that declare the same thing have to hash the same, or the no-op never fires
 /// and every save re-applies. The drive facts come in query order (slots as the
 /// deck lists them, pair overrides by payload name), so their text is stable.
@@ -117,7 +117,7 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
             let mut caps: Vec<&str> = c.capabilities.iter().map(String::as_str).collect();
             caps.sort_unstable();
             format!(
-                "{}\u{1f}{}\u{1f}{}x{}\u{1f}{}/{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}",
+                "{}\u{1f}{}\u{1f}{}x{}\u{1f}{}/{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{}",
                 c.serial_number,
                 caps.join("\u{1e}"),
                 c.width_mm,
@@ -127,7 +127,8 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
                 c.max_payload_kg,
                 c.slots,
                 c.drive,
-                c.pair_limits
+                c.pair_limits,
+                c.model_id
             )
         })
         .collect();
@@ -229,6 +230,7 @@ pub async fn own_roster(
                     slots: drive.slots,
                     drive: drive.drive,
                     pair_limits: drive.pair_limits,
+                    model_id: row.model_id.to_string(),
                 }
             })
             .collect(),
@@ -1743,6 +1745,20 @@ mod tests {
         let hash = roster_hash(std::slice::from_ref(&before));
         assert_ne!(hash, roster_hash(&[farther]));
         assert_ne!(hash, roster_hash(&[wider]));
+    }
+
+    /// Where a robot may wait follows its model, so moving a unit to another
+    /// model must reach the fleet.
+    #[test]
+    fn changing_the_model_changes_the_hash() {
+        let mut before = config("SIM-01", &["navigation"]);
+        before.model_id = "00000000-0000-0000-0000-000000000001".to_owned();
+        let mut swapped = before.clone();
+        swapped.model_id = "00000000-0000-0000-0000-000000000002".to_owned();
+        assert_ne!(
+            roster_hash(std::slice::from_ref(&before)),
+            roster_hash(&[swapped])
+        );
     }
 
     /// Withdrawing the last robot must not hash like "nothing changed" — an

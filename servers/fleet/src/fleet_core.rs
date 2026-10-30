@@ -70,7 +70,9 @@ use crate::payload_hold::{
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
 use crate::readiness::{ClockFrame, ClockLevel, ClockTolerance, Readiness, Unready};
 use crate::robot_handover::{HandoverInput, HandoverTracker, InitIntent};
-use crate::site_policy::{ChargeDone, ExceptionReport, HeldOnStop, SitePolicy, TargetNaming};
+use crate::site_policy::{
+    ChargeDone, ExceptionReport, HeldOnStop, SitePolicy, TargetNaming, WorkDone,
+};
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
 use crate::tick_times::{Lap, Phase, TickTimes};
@@ -209,6 +211,17 @@ impl Reach {
     }
 }
 
+/// How a wait node stands to a robot's model, in the order a robot is sent to
+/// one: a node set aside for its model before one any model may use. See
+/// ADR-104.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WaitTier {
+    /// The node's model list names the robot's model.
+    Own,
+    /// No model list limits the node.
+    Open,
+}
+
 /// A door on the route network: an equipment placement whose ports have the
 /// robot run a protocol that passes a door, one on each side, and the links
 /// between the two sides' nodes the robot drives through holding its lines up.
@@ -266,6 +279,7 @@ impl DoorSpan {
             tags: Vec::new(),
             rules_ref: None,
             work_instruction_ref: None,
+            wait_models: Vec::new(),
         })
     }
 }
@@ -981,6 +995,37 @@ impl WorldContext {
             .collect();
         nodes.sort_by(|a, b| a.id.cmp(&b.id));
         nodes
+    }
+
+    /// Whether a robot of `model` may wait on wait node `node`, and how near
+    /// the node is to its own: [`WaitTier::Own`] where the node's model list
+    /// names the model, [`WaitTier::Open`] where no list limits the node, and
+    /// `None` where a list leaves the model out.
+    ///
+    /// The list is the node's own, or else the union of the wait zones in force
+    /// it stands in. A robot whose model is not known waits only on open nodes.
+    /// See ADR-104.
+    #[must_use]
+    pub fn wait_tier(&self, node: &RouteNode, model: Option<&str>) -> Option<WaitTier> {
+        let list: Vec<&String> = if node.wait_models.is_empty() {
+            self.zones
+                .iter()
+                .filter(|z| {
+                    z.tags.contains(&ZoneTaxonomy::Wait)
+                        && z.polygon.contains_point(node.position.x, node.position.y)
+                })
+                .flat_map(|z| z.wait_models.iter())
+                .collect()
+        } else {
+            node.wait_models.iter().collect()
+        };
+        if list.is_empty() {
+            Some(WaitTier::Open)
+        } else if model.is_some_and(|model| list.iter().any(|m| m.as_str() == model)) {
+            Some(WaitTier::Own)
+        } else {
+            None
+        }
     }
 
     /// The entry node of the dock around `contact`, read as [`dock_at`](Self::dock_at)
@@ -2212,6 +2257,11 @@ pub const ENDED_TASK_GRACE_MS: u64 = 5_000;
 /// not to flood the log. See ADR-088 D5.
 const HOLD_RESEND_EVERY_MS: u64 = 1_000;
 
+/// How long an idle robot that found no free wait node it may use stays where
+/// it is before it looks again: a site short of wait nodes would otherwise
+/// cost a route search to every wait node, per such robot, every tick.
+const WAIT_RETRY_MS: u64 = 5_000;
+
 /// How many route nodes from the one a robot drives to next it is let drive to
 /// where no zone stops it, at the least. See ADR-103.
 const RELEASE_WINDOW_NODES: usize = 3;
@@ -2750,6 +2800,10 @@ pub struct RobotInput {
     /// The robot model's longer footprint side (m), from the declaration; `None`
     /// when not entered. Sets the off-graph tolerance.
     pub longer_side_m: Option<f64>,
+    /// The robot's model (Solution `robot_models.id`), from the declaration;
+    /// `None` when the Solution did not send it. Says where the robot may wait.
+    /// See ADR-104.
+    pub model_id: Option<String>,
     /// The robot's side of the handover. See ADR-088.
     pub handover: HandoverInput,
 }
@@ -3058,9 +3112,13 @@ pub struct FleetCore {
     off_graph_factor: f64,
     /// Idle robots being moved onto the new route network before a swap, by robot.
     park_moves: HashMap<Uuid, ParkMove>,
-    /// Charged robots being moved off their chargers to a wait node, by robot
-    /// (ADR-095).
+    /// Robots being moved to a wait node, by robot: charged robots off their
+    /// chargers (ADR-095), idle robots out of a held robot's way (ADR-097) and
+    /// robots done with their work (ADR-104).
     wait_moves: HashMap<Uuid, ParkMove>,
+    /// Idle robots found no free wait node, by robot, with the sim time at
+    /// which they are tried again. See [`WAIT_RETRY_MS`].
+    wait_retry: HashMap<Uuid, u64>,
     /// See [`set_park_limit_m`](Self::set_park_limit_m).
     park_limit_m: f64,
     /// Stopping for the solution it serves: no order is taken and
@@ -3412,6 +3470,7 @@ impl FleetCore {
             off_graph_factor: DEFAULT_OFF_GRAPH_SIZE_FACTOR,
             park_moves: HashMap::new(),
             wait_moves: HashMap::new(),
+            wait_retry: HashMap::new(),
             park_limit_m: DEFAULT_PARK_LIMIT_M,
             stopping: false,
             awaiting_handover: false,
@@ -6654,9 +6713,12 @@ impl FleetCore {
         })
     }
 
-    /// The wait node nearest `input`'s robot by route that no other robot stands
-    /// on or is being sent to, if any. A charger's own place is never one: the
-    /// move is there to clear the charger. Another robot is being sent to a node
+    /// The wait node nearest `input`'s robot by route that its model may wait on
+    /// and no other robot stands on or is being sent to, if any. A node set
+    /// aside for its model comes before one any model may use, however much
+    /// nearer that one is, so a robot waits by the work of its kind (see
+    /// [`WaitTier`] and ADR-104). A charger's own place is never one: the move
+    /// is there to clear the charger. Another robot is being sent to a node
     /// when its route, of whatever work, ends there.
     fn free_wait_node(&self, input: &RobotInput, inputs: &[RobotInput]) -> Option<String> {
         self.free_wait_node_where(input, inputs, |_, _| true)
@@ -6682,42 +6744,56 @@ impl FleetCore {
                 self.charger_stand(c.id(), step.as_ref()).0
             })
             .collect();
-        world
+        let free: Vec<(WaitTier, &RouteNode)> = world
             .wait_nodes()
             .into_iter()
             .filter(|n| !chargers.contains(&n.id) && allowed(world, n))
-            .filter(|n| {
+            .filter_map(|n| {
+                world
+                    .wait_tier(n, input.model_id.as_deref())
+                    .map(|tier| (tier, n))
+            })
+            .filter(|(_, n)| {
                 !inputs.iter().any(|other| {
                     other.robot_id != input.robot_id
                         && self.keeps(other, Some(&n.id), (n.position.x, n.position.y))
                 })
             })
-            .filter(|n| !self.wait_moves.values().any(|wait| wait.node == n.id))
-            .filter(|n| {
+            .filter(|(_, n)| !self.wait_moves.values().any(|wait| wait.node == n.id))
+            .filter(|(_, n)| {
                 !self
                     .routes
                     .iter()
                     .any(|(robot, route)| *robot != input.robot_id && route.last() == Some(&n.id))
             })
-            .filter_map(|n| {
-                let cost = starts
-                    .iter()
-                    .filter_map(|(start, lead)| {
-                        let route = if *start == n.id {
-                            0.0
-                        } else {
-                            world
-                                .route_for(start, &n.id, &Reach::of(input))
-                                .ok()?
-                                .total_cost
-                        };
-                        Some(lead + route)
+            .collect();
+        // Routes are costed one tier at a time: a robot with a free node of its
+        // own never pays for routes to the open ones.
+        [WaitTier::Own, WaitTier::Open]
+            .into_iter()
+            .find_map(|tier| {
+                free.iter()
+                    .filter(|(t, _)| *t == tier)
+                    .filter_map(|(_, n)| {
+                        let cost = starts
+                            .iter()
+                            .filter_map(|(start, lead)| {
+                                let route = if *start == n.id {
+                                    0.0
+                                } else {
+                                    world
+                                        .route_for(start, &n.id, &Reach::of(input))
+                                        .ok()?
+                                        .total_cost
+                                };
+                                Some(lead + route)
+                            })
+                            .min_by(f64::total_cmp)?;
+                        Some((cost, n.id.clone()))
                     })
-                    .min_by(f64::total_cmp)?;
-                Some((cost, n.id.clone()))
+                    .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+                    .map(|(_, id)| id)
             })
-            .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
-            .map(|(_, id)| id)
     }
 
     /// Judge each localized robot's distance from the route network and raise or
@@ -7482,6 +7558,7 @@ impl FleetCore {
         let given: HashSet<Uuid> = dispatches.iter().map(|d| d.robot_id).collect();
         let lap = Lap::start(self.tick_times.as_ref());
         self.push_idle_blockers(inputs, &given);
+        self.send_idle_to_wait(inputs, &given);
         dispatches.extend(self.send_charged_to_wait(inputs, &given));
         lap.end(Phase::WaitNodes);
         interrupts.extend(self.call_back_from_wait(inputs, &left));
@@ -9627,6 +9704,72 @@ impl FleetCore {
                 );
             }
         }
+    }
+
+    /// Sends each idle robot that stands where its model may not wait (a dock
+    /// entry, a lane's end, wherever its work ended) to the nearest free wait
+    /// node it may use, when the site says so, so it is not left in the way of
+    /// the next robot. The move is the wait move a charged robot makes: it is
+    /// called back at once when work comes on its way.
+    ///
+    /// Left where they are: a robot `given` work this tick, one on a charger
+    /// (what follows a charge is the charge option's), one carrying a payload
+    /// (the payload hold decides where it goes), one already on a wait node its
+    /// model may use, and one not localized. With no free node the robot stays
+    /// and looks again after [`WAIT_RETRY_MS`].
+    ///
+    /// None is moved while a swap is reserved, the fleet stops or a hand-over
+    /// is awaited, as with the wait move after a charge. See ADR-104.
+    fn send_idle_to_wait(&mut self, inputs: &[RobotInput], given: &HashSet<Uuid>) {
+        if self.site.work_done != WorkDone::WaitNode
+            || self.reserved_world.is_some()
+            || self.stopping
+            || self.awaiting_handover
+        {
+            return;
+        }
+        let now = self.clock.sim_time_ms();
+        self.wait_retry.retain(|_, at| now < *at);
+        let mut sorted: Vec<&RobotInput> = inputs.iter().collect();
+        sorted.sort_unstable_by_key(|i| i.robot_id);
+        for input in sorted {
+            let busy = self.busy_robots();
+            if !Self::park_candidate(input, &busy)
+                || given.contains(&input.robot_id)
+                || !input.localized
+                || input.reported_load == Some(true)
+                || self.laden.contains(&input.robot_id)
+                || self.wait_retry.contains_key(&input.robot_id)
+                || self.on_a_charger(input)
+                || self.on_a_wait_node(input)
+            {
+                continue;
+            }
+            let Some(node) = self.free_wait_node(input, inputs) else {
+                self.wait_retry.insert(input.robot_id, now + WAIT_RETRY_MS);
+                continue;
+            };
+            tracing::info!(robot = %input.robot_id, node = %node, "sending a robot done with its work to a wait node");
+            self.wait_moves.insert(
+                input.robot_id,
+                ParkMove {
+                    task: Uuid::new_v4(),
+                    node,
+                    accepted: false,
+                },
+            );
+        }
+    }
+
+    /// Whether `input`'s robot stands on a wait node its model may wait on.
+    fn on_a_wait_node(&self, input: &RobotInput) -> bool {
+        let Some(world) = self.world.as_ref() else {
+            return false;
+        };
+        world.wait_nodes().into_iter().any(|n| {
+            world.wait_tier(n, input.model_id.as_deref()).is_some()
+                && self.stands_on(input, Some(&n.id), (n.position.x, n.position.y))
+        })
     }
 
     /// Judges the zones each robot asks for as one bundle, so that no robot
@@ -13016,6 +13159,7 @@ pub(crate) mod tests {
             position: Pose::new(x, y, 0.0),
             constraints: vec![],
             service_point: false,
+            wait_models: Vec::new(),
             arrival_radius: None,
         }
     }
@@ -13047,6 +13191,7 @@ pub(crate) mod tests {
             tags: vec![],
             rules_ref: None,
             work_instruction_ref: None,
+            wait_models: Vec::new(),
         }
     }
 
@@ -13271,6 +13416,7 @@ pub(crate) mod tests {
             reported_load: None,
             doors_left_open: Vec::new(),
             longer_side_m: None,
+            model_id: None,
             handover: HandoverInput::default(),
         }
     }
@@ -14376,6 +14522,7 @@ pub(crate) mod tests {
         for (id, x, y) in [("W1", 10.0, 10.0), ("W2", 10.0, 20.0), ("W3", 20.0, 10.0)] {
             nodes.push(RouteNode {
                 service_point: true,
+                wait_models: Vec::new(),
                 ..node(id, x, y)
             });
         }
@@ -15087,6 +15234,7 @@ pub(crate) mod tests {
             reported_load: None,
             doors_left_open: Vec::new(),
             longer_side_m: None,
+            model_id: None,
             handover: HandoverInput::default(),
         }
     }
@@ -15536,6 +15684,161 @@ pub(crate) mod tests {
         let robot = Uuid::new_v4();
         let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.95, vec![])]);
         assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+    }
+
+    /// A line A(0)—M(10)—B(20)—C(35) with no charger: `A` and `C` service
+    /// points, `M` inside the wait zone `ZM`, `B` where work ends. `A` waits
+    /// only `lift` robots; `M` and `C` any model.
+    fn work_wait_core() -> FleetCore {
+        let mut nodes = vec![
+            node("A", 0.0, 0.0),
+            node("M", 10.0, 0.0),
+            node("B", 20.0, 0.0),
+            node("C", 35.0, 0.0),
+        ];
+        for n in &mut nodes {
+            n.service_point = n.id == "A" || n.id == "C";
+            if n.id == "A" {
+                n.wait_models = vec!["lift".into()];
+            }
+        }
+        let graph = RouteGraph::from_nodes_and_links(
+            nodes,
+            &[
+                two_way("AM", "A", "M"),
+                two_way("MB", "M", "B"),
+                two_way("BC", "B", "C"),
+            ]
+            .concat(),
+        );
+        let mut wait = square_zone("ZM", 5.0, 15.0);
+        wait.tags = vec![probe_world::ZoneTaxonomy::Wait];
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![wait])
+    }
+
+    fn of_model(model: Option<&str>, input: RobotInput) -> RobotInput {
+        RobotInput {
+            model_id: model.map(str::to_owned),
+            ..input
+        }
+    }
+
+    fn wait_target(d: &TickDecision, robot: Uuid) -> Option<String> {
+        d.dispatches
+            .iter()
+            .find(|d| d.robot_id == robot)
+            .and_then(|d| d.spec.target.as_ref())
+            .map(|t| t.place().to_owned())
+    }
+
+    /// A robot done with its work goes to a wait node: the one set aside for
+    /// its model before a nearer one any model may use, and a robot whose model
+    /// a node's list leaves out, or whose model is not known, only to open
+    /// nodes. A robot already on a wait node it may use stays. See ADR-104.
+    #[test]
+    fn a_robot_done_with_its_work_goes_to_a_wait_node_its_model_may_use() {
+        let mut core = work_wait_core();
+        let (lift, other, unknown) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let d = core.begin_tick(&[of_model(Some("lift"), input(lift, 20.0, 0.0, true))]);
+        assert_eq!(
+            wait_target(&d, lift).as_deref(),
+            Some("A"),
+            "its own, though M is nearer"
+        );
+        let d = core.begin_tick(&[of_model(Some("other"), input(other, 20.0, 0.0, true))]);
+        assert_eq!(wait_target(&d, other).as_deref(), Some("M"));
+        let d = core.begin_tick(&[input(unknown, 20.0, 0.0, true)]);
+        assert_eq!(
+            wait_target(&d, unknown).as_deref(),
+            Some("C"),
+            "M is being sent to"
+        );
+
+        let mut core = work_wait_core();
+        let d = core.begin_tick(&[of_model(Some("other"), input(other, 10.0, 0.0, true))]);
+        assert!(d.dispatches.is_empty(), "on M already: {:?}", d.dispatches);
+        let d = core.begin_tick(&[of_model(Some("other"), input(other, 0.0, 0.0, true))]);
+        assert_eq!(
+            wait_target(&d, other).as_deref(),
+            Some("M"),
+            "A is not its model's to wait on"
+        );
+    }
+
+    /// A wait node's own model list comes before the list of the wait zone it
+    /// stands in. See ADR-104.
+    #[test]
+    fn a_wait_nodes_own_list_comes_before_its_zones() {
+        let mut core = work_wait_core();
+        let world = core.world.as_mut().unwrap();
+        for zone in &mut world.zones {
+            zone.wait_models = vec!["other".into()];
+        }
+        let m = world.graph.nodes().find(|n| n.id == "M").unwrap().clone();
+        assert_eq!(world.wait_tier(&m, Some("other")), Some(WaitTier::Own));
+        assert_eq!(world.wait_tier(&m, Some("lift")), None);
+        let mut listed = m.clone();
+        listed.wait_models = vec!["lift".into()];
+        assert_eq!(world.wait_tier(&listed, Some("lift")), Some(WaitTier::Own));
+        assert_eq!(world.wait_tier(&listed, Some("other")), None);
+        assert_eq!(world.wait_tier(&listed, None), None);
+    }
+
+    /// A site that keeps robots where their work ended sends none to wait, and
+    /// a robot carrying a payload is not sent: the payload hold decides where
+    /// it goes. See ADR-104.
+    #[test]
+    fn a_robot_done_with_its_work_stays_on_a_staying_site_or_with_a_payload() {
+        let robot = Uuid::new_v4();
+        let mut core = work_wait_core();
+        core.set_site_policy(SitePolicy {
+            work_done: WorkDone::Stay,
+            ..SitePolicy::default()
+        });
+        let d = core.begin_tick(&[input(robot, 20.0, 0.0, true)]);
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+
+        let mut core = work_wait_core();
+        let laden = RobotInput {
+            reported_load: Some(true),
+            ..input(robot, 20.0, 0.0, true)
+        };
+        let d = core.begin_tick(&[laden]);
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+    }
+
+    /// A robot that finds no free wait node stays, and looks again only after
+    /// the retry spell, not every tick. See ADR-104.
+    #[test]
+    fn a_robot_with_no_free_wait_node_looks_again_after_a_spell() {
+        let mut core = work_wait_core();
+        let (robot, on_m, on_c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let robot_at_b = || of_model(Some("other"), input(robot, 20.0, 0.0, true));
+        let d = core.begin_tick(&[
+            robot_at_b(),
+            input(on_m, 10.0, 0.0, true),
+            input(on_c, 35.0, 0.0, true),
+        ]);
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+
+        // `on_c` takes work away: C is free, yet the robot waits out its spell.
+        let ticks = WAIT_RETRY_MS / DEFAULT_TICK_DT_MS;
+        let mut sent = None;
+        for tick in 1..=ticks + 1 {
+            let d = core.begin_tick(&[robot_at_b(), input(on_m, 10.0, 0.0, true)]);
+            if let Some(node) = wait_target(&d, robot) {
+                sent = Some((tick, node));
+                break;
+            }
+        }
+        let (tick, node) = sent.expect("sent once the spell is over");
+        assert_eq!(node, "C");
+        assert!(tick >= ticks - 1, "looked again too soon, at tick {tick}");
     }
 
     /// A wait node another robot stands on is passed over for the next nearest;
@@ -19373,6 +19676,7 @@ pub(crate) mod tests {
     fn sp_node(id: &str, x: f64, y: f64) -> RouteNode {
         RouteNode {
             service_point: true,
+            wait_models: Vec::new(),
             ..node(id, x, y)
         }
     }

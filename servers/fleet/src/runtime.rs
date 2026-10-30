@@ -676,6 +676,9 @@ pub struct FleetRuntime {
     /// Serial → the model's longer footprint side (m), for the robots whose model
     /// has a size. Derived from [`rosters`](Self::rosters) like the capabilities.
     declared_sizes: HashMap<String, f64>,
+    /// Serial → the robot's model id, which says where it may wait. Derived
+    /// from [`rosters`](Self::rosters) like the capabilities.
+    declared_models: HashMap<String, String>,
     /// Serial → the settings the fleet sets on the robot from its model, for
     /// every robot a roster declares. Derived from [`rosters`](Self::rosters)
     /// like the capabilities. A robot no roster declares is handed no settings.
@@ -898,6 +901,8 @@ struct OwnedRoster {
     deviations: HashMap<String, probe_fleet_interface::DeviationLimits>,
     /// Serial → the model's drive facts, for every robot declared.
     drives: HashMap<String, crate::drive_settings::ModelDrive>,
+    /// Serial → the robot's model id, for the robots the roster names one for.
+    models: HashMap<String, String>,
 }
 
 /// One robot's commissioned identity, as `InitFleet` delivers it (ADR-038).
@@ -918,6 +923,9 @@ pub struct RobotDeclaration {
     /// The model's drive facts. Joined with the payloads the owner declares,
     /// they are the robot's drive settings. See ADR-099.
     pub drive: crate::drive_settings::ModelDrive,
+    /// The robot's model (Solution `robot_models.id`), which says where it may
+    /// wait. `None` from a Solution that does not send it. See ADR-104.
+    pub model_id: Option<String>,
 }
 
 /// A declared channel with no registered robot behind it yet. The
@@ -1011,6 +1019,7 @@ impl FleetRuntime {
             ledger_stalled: false,
             declared_capabilities: HashMap::new(),
             declared_sizes: HashMap::new(),
+            declared_models: HashMap::new(),
             declared_settings: HashMap::new(),
             settings_generation: 0,
             settings_syncs: SettingsTracker::default(),
@@ -1165,6 +1174,7 @@ impl FleetRuntime {
             HashMap::new();
         let mut next_drives: HashMap<String, crate::drive_settings::ModelDrive> =
             HashMap::with_capacity(roster.len());
+        let mut next_models: HashMap<String, String> = HashMap::with_capacity(roster.len());
         let mut unsized_serials: Vec<String> = Vec::new();
         let mut outcome = RosterOutcome {
             applied: true,
@@ -1191,6 +1201,9 @@ impl FleetRuntime {
                 next_deviations.insert(declaration.serial_number.clone(), limits);
             }
             next_drives.insert(declaration.serial_number.clone(), declaration.drive);
+            if let Some(model) = declaration.model_id {
+                next_models.insert(declaration.serial_number.clone(), model);
+            }
             next.insert(declaration.serial_number, capabilities);
         }
         outcome.removed = previous
@@ -1203,6 +1216,7 @@ impl FleetRuntime {
         previous.sizes = next_sizes;
         previous.deviations = next_deviations;
         previous.drives = next_drives;
+        previous.models = next_models;
         previous.hash = hash.map(str::to_owned);
         if !unsized_serials.is_empty() {
             unsized_serials.sort_unstable();
@@ -1212,24 +1226,7 @@ impl FleetRuntime {
             );
         }
 
-        // A serial that left the roster is no longer that solution's to
-        // declare, so its commissioned truth goes with it — unless another
-        // owner still declares it. It is *not* deregistered: a robot can be
-        // absent from every roster and still work here (a unit lent from
-        // another floor), so absence cannot mean "stop commanding"
-        // (ADR-039).
-        self.declared_capabilities = self
-            .rosters
-            .values()
-            .flat_map(|r| r.declarations.iter())
-            .map(|(serial, caps)| (serial.clone(), caps.clone()))
-            .collect();
-        self.declared_sizes = self
-            .rosters
-            .values()
-            .flat_map(|r| r.sizes.iter())
-            .map(|(serial, side)| (serial.clone(), *side))
-            .collect();
+        self.rebuild_declared();
         self.rebuild_settings();
         for handle in &mut self.handles {
             let Some(serial) = handle.serial_number.as_deref() else {
@@ -1247,6 +1244,35 @@ impl FleetRuntime {
 
         outcome.deferred = self.active_mission_count();
         outcome
+    }
+
+    /// Rebuilds the capabilities, sizes and models declared by serial from
+    /// every owner's roster.
+    ///
+    /// A serial that left one roster is no longer that solution's to declare,
+    /// so its commissioned truth goes with it, unless another owner still
+    /// declares it. It is *not* deregistered: a robot can be absent from every
+    /// roster and still work here (a unit lent from another floor), so absence
+    /// cannot mean "stop commanding" (ADR-039).
+    fn rebuild_declared(&mut self) {
+        self.declared_capabilities = self
+            .rosters
+            .values()
+            .flat_map(|r| r.declarations.iter())
+            .map(|(serial, caps)| (serial.clone(), caps.clone()))
+            .collect();
+        self.declared_sizes = self
+            .rosters
+            .values()
+            .flat_map(|r| r.sizes.iter())
+            .map(|(serial, side)| (serial.clone(), *side))
+            .collect();
+        self.declared_models = self
+            .rosters
+            .values()
+            .flat_map(|r| r.models.iter())
+            .map(|(serial, model)| (serial.clone(), model.clone()))
+            .collect();
     }
 
     /// Rebuilds the settings each declared robot is handed from the rosters and
@@ -2660,6 +2686,10 @@ impl FleetRuntime {
                         .serial_number()
                         .and_then(|serial| self.declared_sizes.get(serial))
                         .copied(),
+                    model_id: handle
+                        .serial_number()
+                        .and_then(|serial| self.declared_models.get(serial))
+                        .cloned(),
                     handover: report.snapshot.handover.clone(),
                 }
             })
@@ -3488,6 +3518,7 @@ mod tests {
             reported_load: None,
             doors_left_open: Vec::new(),
             longer_side_m: None,
+            model_id: None,
             handover: crate::robot_handover::HandoverInput::default(),
         }]);
         rt.core
@@ -3528,6 +3559,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }],
             None,
         );
@@ -3580,6 +3612,7 @@ mod tests {
             reported_load: None,
             doors_left_open: Vec::new(),
             longer_side_m: None,
+            model_id: None,
             handover: crate::robot_handover::HandoverInput::default(),
         };
         let task = rt
@@ -3642,6 +3675,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }]
         };
         rt.apply_robot_roster("sol-a", declare("SIM-A"), None);
@@ -3698,6 +3732,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }]
         };
         let session = || {
@@ -3753,6 +3788,7 @@ mod tests {
             longer_side_m: None,
             deviation: None,
             drive: crate::drive_settings::ModelDrive::default(),
+            model_id: None,
         }]
     }
 
@@ -3880,6 +3916,7 @@ mod tests {
                 longer_side_m: side,
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }]
         };
 
@@ -3908,6 +3945,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }],
             None,
         );
@@ -3944,6 +3982,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }],
             None,
         );
@@ -3980,6 +4019,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }]
         };
 
@@ -4011,6 +4051,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }]
         };
         assert!(
@@ -4045,6 +4086,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }]
         };
 
@@ -4086,6 +4128,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }]
         };
 
@@ -4922,6 +4965,7 @@ mod tests {
             position: probe_world::Pose::new(x, 0.0, 0.0),
             constraints: vec![],
             service_point: false,
+            wait_models: Vec::new(),
             arrival_radius: None,
         };
         let link = |id: &str, from: &str, to: &str| probe_world::RouteLink {
@@ -6000,6 +6044,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: settings.deviation,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }]
         };
         let inits = Arc::new(Mutex::new(Vec::new()));
@@ -6088,6 +6133,7 @@ mod tests {
                     accepts: Some(std::collections::BTreeSet::from(["tote".to_owned()])),
                     ..ModelDrive::default()
                 },
+                model_id: None,
             }],
             None,
         );
@@ -6160,6 +6206,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: None,
                 drive: model.clone(),
+                model_id: None,
             }],
             None,
         );
@@ -6259,6 +6306,7 @@ mod tests {
                 longer_side_m: None,
                 deviation: settings.deviation,
                 drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
             }]
         };
         let inits = Arc::new(Mutex::new(Vec::new()));

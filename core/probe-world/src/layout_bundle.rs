@@ -221,6 +221,7 @@ mod tests {
             position: Pose::new(x, y, 0.0),
             constraints: Vec::new(),
             service_point: false,
+            wait_models: Vec::new(),
             arrival_radius: None,
             enabled: true,
         }
@@ -402,6 +403,21 @@ mod tests {
         renamed[0].position.map_id = Some("floor-2".into());
 
         assert_eq!(hash_of("m1", renamed, &links), base);
+    }
+
+    /// Which models may wait on a node is the fleet's to read when it picks a
+    /// wait node; the robot drives the same either way.
+    #[test]
+    fn the_models_that_may_wait_on_a_node_do_not_change_the_hash() {
+        let (nodes, links) = triangle();
+        let base = hash_of("m1", nodes.clone(), &links);
+        let mut limited = nodes;
+        limited[0].service_point = true;
+        let with_point = hash_of("m1", limited.clone(), &links);
+        limited[0].wait_models = vec!["model-a".into()];
+
+        assert_ne!(with_point, base);
+        assert_eq!(hash_of("m1", limited, &links), with_point);
     }
 
     #[test]

@@ -1204,9 +1204,10 @@ export interface components {
             /**
              * @description The overlay document:
              *
-             *     `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...], enabled? } ],
-             *        "nodes": [ { id, label?, position: { x, y, theta }, constraints?, service_point?,
+             *     `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...], wait_models?,
              *                     enabled? } ],
+             *        "nodes": [ { id, label?, position: { x, y, theta }, constraints?, service_point?,
+             *                     wait_models?, enabled? } ],
              *        "links": [ { id, from, to, speed_limit?, cost?, width?, enabled? } ],
              *        "ports": [ { id, equip_id?, equipment_port_id?, node_id?, workspace?,
              *                     label?, level?, comm_id?, direction?, contact_offset?, senses_payload?,
@@ -1214,6 +1215,8 @@ export interface components {
              *        "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
              *                          enabled? } ] }`
              *
+             *     `wait_models` lists the robot model ids that may wait on a wait node or in a wait
+             *     zone; a node's list comes before its zone's, and none means every model (ADR-104).
              *     Coordinates are site metres and `theta` is radians; a link's `speed_limit` is
              *     m/s and `width` metres; a port's `contact_offset` is mm from its contact node.
              *     A port has no position of its own: it sits at its contact node (ADR-094), and a

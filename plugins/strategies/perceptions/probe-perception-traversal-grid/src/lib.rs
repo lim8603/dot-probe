@@ -909,6 +909,7 @@ mod tests {
                 tags: vec![ZoneTaxonomy::Safety],
                 rules_ref: None,
                 work_instruction_ref: None,
+                wait_models: Vec::new(),
             }],
             equipments: vec![],
             ports: vec![],

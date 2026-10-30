@@ -213,6 +213,29 @@ describe('serializeOverlay', () => {
     expect((out.ports as Record<string, unknown>[])[0].workspace).toBe('cell-1');
   });
 
+  it('a roundtrip keeps the models that may wait on a node or in a zone, and a zone key it does not read (ADR-104)', () => {
+    const square: [number, number][] = [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+    ];
+    const original = {
+      zones: [{ id: 'bank', name: 'bank', taxonomy: 'wait', polygon: square, wait_models: ['m-1'], from_generator: 'cell-2' }],
+      nodes: [
+        { id: 'a', position: pose(0, 0), service_point: true, wait_models: ['m-2'] },
+        { id: 'b', position: pose(2, 2), wait_models: [] },
+      ],
+    };
+    const out = serializeOverlay(parseOverlay(original));
+    const zone = (out.zones as Record<string, unknown>[])[0];
+    expect(zone.wait_models).toEqual(['m-1']);
+    expect(zone.from_generator).toBe('cell-2');
+    const nodes = out.nodes as Record<string, unknown>[];
+    expect(nodes[0].wait_models).toEqual(['m-2']);
+    // An empty list means every model, which is what an absent one says.
+    expect(nodes[1].wait_models).toBeUndefined();
+  });
+
   it('a roundtrip keeps a curved link and drops a malformed curve (ADR-096)', () => {
     const trajectory = {
       degree: 2,

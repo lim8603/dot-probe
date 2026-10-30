@@ -165,6 +165,7 @@ mod tests {
                 tags: vec![],
                 rules_ref: None,
                 work_instruction_ref: None,
+                wait_models: Vec::new(),
             }],
             equipments: vec![],
             ports: vec![],
@@ -212,6 +213,7 @@ mod tests {
                 position: Pose::new(0.0, 0.0, 0.0),
                 constraints: vec![],
                 service_point: false,
+                wait_models: Vec::new(),
                 arrival_radius: None,
             }],
             route_links: vec![RouteLink {
