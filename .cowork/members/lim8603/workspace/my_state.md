@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-30 (#373) |
-| 참조 세션 로그 | session_2026-10-30_001.md (#373) · session_2026-10-30_002.md (Pulse #374) · session_2026-10-29_001.md (#371) |
+| 마지막 갱신일 | 2026-10-31 (#375) |
+| 참조 세션 로그 | session_2026-10-30_003.md (#375) · session_2026-10-30_004.md (Pulse #376) · session_2026-10-30_001.md (#373) |
 
 ---
 
@@ -44,12 +44,13 @@
 | TASK-223 | 충전 규격으로 충전기 ↔ 로봇 모델 짝짓기 | Planned (#311) | S0 ADR(판정 규칙 · `connector_type` 거취 · 백필) — 착수 시점 = Master |
 | TASK-216 · 217 | 설비 규약 후속 · 운반물 판정 사다리 | Planned (#291) | 217 = TASK-216 N5 뒤 |
 | **TASK-134 · 135** | 교통 정책 (ADR-103 · MS-015) | **In Progress (#373)** — T1a · T1b-1 · Am.1 + 보강 넷(⑱-10 통로 우회 `35e4d92a`) · ⑱-13 = 완료 114 · TC-13 고리 하나 · 관제 작업 관리 결함 넷 고침 `ce8a9594` · `d9aa66ca` | TASK-236 S0 → TASK-237 → P2 · P3 판정 모으기 → 합격 주행 |
-| **TASK-236 · 237** | 교통 케이스 카탈로그 · 빠른 교통 시험대 | **236 In Progress (#373)** — §1A 「케이스 = 공통 정책의 사례」 · S0 초안 TC-01 – TC-13 · P1 – P3 · 237 Planned | 236 S0 Master 확정 → 237 S0 · S1 |
+| **TASK-236 · 237** | 교통 케이스 카탈로그 · 빠른 교통 시험대 | **236 In Progress (#375) — S0 Done**(P1 통로 문장 · P2 「안쪽」 · TC-07 · TC-13 → P1 · 이름 13) · 237 Planned | 237 S0 · S1 → P1 · P2 · P3 판정 모으기 |
+| **TASK-239** | 작업을 마친 로봇의 대기 노드 이동 · 기종별 대기 자리 (ADR-104) | **In Progress (#375) — S1 – S3 Done** `8dd637f9` · `9ac61338` | 재승격 = ⑱-14 기동 때 Pulse · S4 편집기 = 디자인 요청 43 회신 뒤 · TASK-229 S3 와 꼴 맞춤 |
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#373 마감)」 — TASK-236 S0 확정(Master) → TASK-237 시험대 → P2 · P3 판정 모으기(TC-13) → 합격 주행 ⑱-14 → T0 · T3 · 확인 거리 = e2e · WSL · `wait_nodes` 튐.
-- 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · e2e 전체 = #360 `2ee35c6b` 167 / 0 · #362 문 시나리오 · #373 G3 복구 정책 미실행 · WSL 리눅스 게이트 미실행(#360 – #373 코드) · 정기 CI = 11/1
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#375 마감)」 — TASK-237 시험대 → P1 통로 · P2 · P3 판정 모으기(TC-13) → ⑱-14(시드 재승격 먼저) → Pulse 리뷰 R3 – R8 · REQ-097 보고서 → TASK-239 S4.
+- 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #375 코드) · 정기 CI = 11/1
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
 ## 이월 항목 (개인)
@@ -59,8 +60,8 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-30_003.md](session_logs/session_2026-10-30_003.md) (#375) — TC-13 확인 · TASK-236 S0 확정 · ADR-104 · TASK-239 S1 – S3 · Pulse ⑲ · 리뷰 R1 고침 `6d4511e6` · R2 merge · REQ-097
+- [session_2026-10-30_004.md](session_logs/session_2026-10-30_004.md) (Pulse #376) — ⑲ 모델 넷 집기 · 놓기 PASS · 자체 코드 리뷰 R1 – R8 · R2 고침 `2c8fc94c`
 - [session_2026-10-30_001.md](session_logs/session_2026-10-30_001.md) (#373) — ⑱-10 – ⑱-13 판정 · 배정 경로 통로 우회 `35e4d92a` · 관제 작업 관리 결함 넷(G1 경로 주인 · G2 답 대기 · G3 채널 충실도 `ce8a9594` · G2′ 내보낸 작업 · G4 나가지 않은 결정 `d9aa66ca`) · Master 「사건 특화 고침 금지」 → TASK-236 §1A · S0 초안 · TC-13 · 다음 = TASK-236 S0 확정
 - [session_2026-10-30_002.md](session_logs/session_2026-10-30_002.md) (Pulse #374) — ⑱-10(완료 128) · ⑱-11(134 · 끝 4 분 정체) · ⑱-12(119 · 007 정지) · ⑱-13(114 · 결함 0 · TC-13 고리) · 로봇 `Held` 사실 · `route_vs_ledger.py`
-- [session_2026-10-29_001.md](session_logs/session_2026-10-29_001.md) (#371) — 리뷰 2026-10-28_002 처리 `ad96ced9` · Docker 데이터 티어 기동 · ⑱-7 · ⑱-8 · ⑱-9 판정 · ADR-103 Am.1 보강 셋 = 뒤 로봇 요청 · 경계 출구 `1197aae1` · 통로 끝 `bd15e355` · 출구까지 요청 `fa174f12` · 다음 = ⑱-10
-- [session_2026-10-29_002.md](session_logs/session_2026-10-29_002.md) (Pulse #372) — ⑱-7(완료 65 · 뒤집힌 예약 고리 둘) · ⑱-8(완료 64 · 통로 양 끝 맞바꾸기 둘 · 끝 전체 정체) · ⑱-9(완료 87 · 주문 멈춘 뒤 +9 · 출구 막힌 허가 독점 고리 하나) · 004 진행 보고 확인 · 대기 그래프 도구 프레임 알람
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
