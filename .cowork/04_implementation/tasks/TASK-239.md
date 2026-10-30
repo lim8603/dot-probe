@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#375)** — Master 「제안대로 진행하자」 · ADR-104 Accepted |
+| 상태 | **In Progress (#375) — S1 · S2 Done `8dd637f9`** — Master 「제안대로 진행하자」 · ADR-104 Accepted · 「시작」 · 다음 = S3 |
 | Milestone | MS-015 교통 정책 |
 | 담당 | Forge + Lux + Sage |
 | 결정 | [ADR-104](../../03_design_artifacts/adrs/ADR-104_A_Robot_Done_With_Its_Work_Goes_To_The_Nearest_Wait_Node_Its_Model_May_Use.md) · ADR-095 · ADR-097 |
@@ -27,3 +27,7 @@
   도크 진입 노드에 남은 쉬는 로봇 0.
 
 순서 = S1 → S2 → S3 → ⑱-14 앞. S4 는 시드가 데이터를 쓰므로 ⑱-14 를 막지 않는다.
+
+## 3. 진행
+
+- **S1 · S2 Done (#375 · `8dd637f9`)** — 레이아웃 꾸러미(`LayoutNode`)에는 `wait_models` 를 넣지 않음(로봇 주행과 무관 · 꾸러미 해시 불변 · 시험) · 기종 존재 여부는 S3 승격 검사 몫 · 클라이언트 파서가 구역의 모르는 키도 보존(이월 B88 구역 몫) · 자기 기종 노드가 있으면 열린 노드 경로 비용을 구하지 않음 · 빈 노드 없음 = 5 s 뒤 다시(`WAIT_RETRY_MS`). 게이트 = fmt · clippy 둘 · wasm clippy · Solution 650 · 에이전트 190 · 관제 1,019 · 워크스페이스 · tsc · eslint · vitest 543 · 변이(작업 뒤 이동 끄기 · 층 순서 뒤집기). 미확인 = e2e · WSL · 실제 스택(S3 재승격 뒤).
