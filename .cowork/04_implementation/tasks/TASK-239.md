@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#375) — S1 · S2 Done `8dd637f9`** — Master 「제안대로 진행하자」 · ADR-104 Accepted · 「시작」 · 다음 = S3 |
+| 상태 | **In Progress (#375) — S1 · S2 Done `8dd637f9` · S3 Done `9ac61338`(재승격 = ⑱-14 기동 때 Pulse)** — Master 「제안대로 진행하자」 · ADR-104 Accepted · 「시작」 · 「진행」 · 다음 = S4(디자인 요청 43 회신 뒤) · S5(⑱-14) |
 | Milestone | MS-015 교통 정책 |
 | 담당 | Forge + Lux + Sage |
 | 결정 | [ADR-104](../../03_design_artifacts/adrs/ADR-104_A_Robot_Done_With_Its_Work_Goes_To_The_Nearest_Wait_Node_Its_Model_May_Use.md) · ADR-095 · ADR-097 |
@@ -31,3 +31,4 @@
 ## 3. 진행
 
 - **S1 · S2 Done (#375 · `8dd637f9`)** — 레이아웃 꾸러미(`LayoutNode`)에는 `wait_models` 를 넣지 않음(로봇 주행과 무관 · 꾸러미 해시 불변 · 시험) · 기종 존재 여부는 S3 승격 검사 몫 · 클라이언트 파서가 구역의 모르는 키도 보존(이월 B88 구역 몫) · 자기 기종 노드가 있으면 열린 노드 경로 비용을 구하지 않음 · 빈 노드 없음 = 5 s 뒤 다시(`WAIT_RETRY_MS`). 게이트 = fmt · clippy 둘 · wasm clippy · Solution 650 · 에이전트 190 · 관제 1,019 · 워크스페이스 · tsc · eslint · vitest 543 · 변이(작업 뒤 이동 끄기 · 층 순서 뒤집기). 미확인 = e2e · WSL · 실제 스택(S3 재승격 뒤).
+- **S3 Done (#375 · `9ac61338`)** — 승격 검사 `wait_nodes_enough` 기종별(노드 목록 → 구역 목록 합 → 전부 · 상세 코드 `gate.wait_nodes_short_for_model` · 로캘 셋) · 기종 존재 여부는 따로 검사하지 않음(배정되지 않은 · 지워진 기종 id 는 세는 데 영향 없음) · 시드 = 대기 자리마다 그 구역을 맡는 기종의 대리 id(`model_stand_in`) → `seed_reference.py` 가 저장 전에 실제 id 로 바꿈 · 시작 자리 = 자기 구역 첫 빈자리 → 남은 로봇만 증가 경로(옛 시드에서 다른 구역에서 시작하던 다섯이 자기 구역으로 · 28 대가 같은 구역 안에서 몇 칸 밀림) · 50 대 시드 파일 재생성(`orders.json` 바이트 같음 · 오버레이 = 대기 자리 50 곳에 `wait_models` 만 더함) · **재승격은 스택이 필요 → ⑱-14 기동 때 Pulse 가 `seed_reference.py --promote --start`**.
