@@ -9200,6 +9200,22 @@ impl FleetCore {
         (progress, holds)
     }
 
+    /// Resumes each robot stepped by its release this tick that traffic still
+    /// counts as paused. A robot that drives by releases stands at the end of
+    /// its release, and traffic never pauses it; one left paused from before it
+    /// had a release (held for want of a route while lost, or a Resume that
+    /// never landed) would otherwise be let go by no other edge. See ADR-103.
+    fn resume_release_drivers(&mut self, steps: &[ReleaseStep]) -> Vec<InterruptIntent> {
+        steps
+            .iter()
+            .filter(|step| self.paused.remove(&step.robot))
+            .map(|step| InterruptIntent {
+                robot_id: step.robot,
+                interrupt: Interrupt::Resume,
+            })
+            .collect()
+    }
+
     fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         self.clear_traffic_waits();
         self.recover_releases(inputs);
@@ -9252,9 +9268,10 @@ impl FleetCore {
             (occupancy, requests, clear_ahead, steps)
         };
 
+        let mut interrupts = self.resume_release_drivers(&steps);
         // A tick with no requests at all is the one where the last held robot
         // runs out of zones: its resume goes out all the same.
-        let mut interrupts = self.resume_clear_ahead(clear_ahead);
+        interrupts.extend(self.resume_clear_ahead(clear_ahead));
 
         // Phase 2 — arbitrate and turn verdicts into Pause/Resume edges + events.
         // A robot about to cross into several zones at one point (their edges
@@ -21462,6 +21479,67 @@ pub(crate) mod tests {
             .count();
         assert_eq!(resumes, 1, "one Resume, not one per way it was let go");
         assert!(!core.paused.contains(&robot));
+    }
+
+    /// A robot that drives by releases, held for want of a route while it was
+    /// lost, is resumed once it is routed again and stands within a release:
+    /// traffic neither pauses nor resumes such a robot, so no other edge would
+    /// let it go. See ADR-103.
+    #[test]
+    fn a_robot_driving_by_releases_held_for_want_of_a_route_is_let_go() {
+        let robot = Uuid::new_v4();
+        let (mut core, task, route) = held_for_want_of_a_route(robot);
+        let mut found = handed_over(
+            driving(robot, x_of(&route[0]), task),
+            ROUTE_WINDOW_CONTRACT,
+            &[],
+        );
+        found.paused = true;
+        found.route_next = Some(1);
+        found.released_until = Some(0);
+        found.reported_executing = Some(task);
+
+        let mut resumes = 0;
+        for _ in 0..3 {
+            let d = core.begin_tick(std::slice::from_ref(&found));
+            resumes += d
+                .interrupts
+                .iter()
+                .filter(|i| i.robot_id == robot && i.interrupt == Interrupt::Resume)
+                .count();
+        }
+
+        assert!(core.route_of(robot).is_some(), "routed again");
+        assert_eq!(resumes, 1, "resumed once");
+        assert!(!core.paused.contains(&robot));
+    }
+
+    /// A Resume lost on its way to a robot that drives by releases is sent
+    /// again on the next tick. See ADR-103.
+    #[test]
+    fn a_lost_resume_to_a_robot_driving_by_releases_is_sent_again() {
+        let robot = Uuid::new_v4();
+        let (mut core, task, route) = held_for_want_of_a_route(robot);
+        let mut found = handed_over(
+            driving(robot, x_of(&route[0]), task),
+            ROUTE_WINDOW_CONTRACT,
+            &[],
+        );
+        found.paused = true;
+        found.route_next = Some(1);
+        found.released_until = Some(0);
+        found.reported_executing = Some(task);
+        assert!(sent_to(
+            &core.begin_tick(std::slice::from_ref(&found)),
+            robot,
+            &Interrupt::Resume
+        ));
+        core.interrupt_undelivered(robot, &Interrupt::Resume);
+        assert!(sent_to(
+            &core.begin_tick(std::slice::from_ref(&found)),
+            robot,
+            &Interrupt::Resume
+        ));
     }
 
     /// The robot may report it is not paused while the Pause is still on its
