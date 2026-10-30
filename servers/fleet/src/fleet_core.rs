@@ -12347,6 +12347,7 @@ impl FleetCore {
                     && !input.tripped
                     && self.robot_in_service(input)
             }) && !self.charge_assignments.contains_key(&robot_id)
+                && !self.has_work_out(robot_id)
                 && claimed.insert(robot_id);
             if free {
                 allocations.push(Allocation {
@@ -12500,6 +12501,14 @@ impl FleetCore {
                 .is_none_or(|serial| self.overrides.robot_available(serial))
     }
 
+    /// Whether the fleet has work out with `robot`: a task it accepted that
+    /// has not ended. Such a robot is not free, whatever its last report says:
+    /// a report a frame behind the acceptance still reads idle, and work
+    /// decided for it then would take over the route it drives.
+    fn has_work_out(&self, robot: Uuid) -> bool {
+        self.task_robot.values().any(|bound| *bound == robot)
+    }
+
     fn gather_robot_views(&self, inputs: &[RobotInput]) -> Vec<RobotView> {
         self.robot_views(inputs, false)
     }
@@ -12530,6 +12539,7 @@ impl FleetCore {
                     && !self.park_moves.contains_key(&input.robot_id)
                     && (waiting || !self.wait_moves.contains_key(&input.robot_id))
                     && !locked.contains(&input.robot_id)
+                    && !self.has_work_out(input.robot_id)
                     && self.robot_in_service(input)
                     && self.takes_work(input.robot_id)
             })
@@ -12853,6 +12863,22 @@ impl FleetCore {
         }
     }
 
+    /// Notes that the dispatch of `task_uuid` this tick decided for `robot_id`
+    /// did not reach it, or was refused: the route and release the decision
+    /// took for it are let go while still that task's. They stand for a robot
+    /// only once it has taken the work; kept, they would hold nodes no robot
+    /// drives to, or stand in for the route of work the robot is running. The
+    /// task stays as it was and is offered again.
+    pub fn dispatch_not_taken(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        if self
+            .route_heads
+            .get(&robot_id)
+            .is_some_and(|head| head.task == task_uuid)
+        {
+            self.clear_route(robot_id);
+        }
+    }
+
     /// Notes that `robot_id` refused the dispatch of `task_uuid`, giving
     /// `reason`. The work stays as it was, its order open: it is offered again
     /// once the wait is over, the wait doubling with each refusal, and a robot
@@ -12860,6 +12886,7 @@ impl FleetCore {
     /// what it cannot run as sent, so sending again at once only repeats the
     /// refusal.
     pub fn refuse_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid, reason: &str) {
+        self.dispatch_not_taken(task_uuid, robot_id);
         let now = self.clock.sim_time_ms();
         let refusal = match self.refusals.get(&task_uuid) {
             Some(r) if r.robot == robot_id => Refusal {
@@ -13407,6 +13434,67 @@ pub(crate) mod tests {
         core.active_alarms()
             .find(|a| a.code.as_str() == DISPATCH_REFUSED_CODE && a.source == robot.to_string())
             .map(|a| a.params.get("reason").cloned().unwrap_or_default())
+    }
+
+    /// A robot with work out is not free, whatever its last report says: a
+    /// report a frame behind the acceptance still reads idle, and work decided
+    /// for it then took over the route it drives.
+    #[test]
+    fn a_robot_with_work_out_takes_no_other_work() {
+        let mut core = core_with_world();
+        let (first, first_task) = nav_mission_to("B");
+        let (second, _) = nav_mission_to("B");
+        core.submit_mission(first).unwrap();
+        let robot = Uuid::new_v4();
+        let reads_idle = input(robot, 0.0, 0.0, true);
+        let decision = core.begin_tick(std::slice::from_ref(&reads_idle));
+        assert!(
+            decision
+                .dispatches
+                .iter()
+                .any(|d| d.task_uuid == first_task)
+        );
+        core.confirm_dispatch(first_task, robot);
+        core.finish_tick();
+        let route = core.route_of(robot).map(<[String]>::to_vec);
+        assert!(route.is_some());
+
+        core.submit_mission(second).unwrap();
+        let decision = core.begin_tick(std::slice::from_ref(&reads_idle));
+        assert!(
+            decision.dispatches.iter().all(|d| d.robot_id != robot),
+            "other work for a robot with work out"
+        );
+        assert_eq!(core.route_of(robot).map(<[String]>::to_vec), route);
+        core.finish_tick();
+    }
+
+    /// The route the fleet took for work a robot refused or never got goes,
+    /// while it is still that work's: kept, it holds nodes no robot drives to,
+    /// or stands in for the route of work the robot runs.
+    #[test]
+    fn a_route_taken_for_work_not_taken_goes() {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let idle = input(robot, 0.0, 0.0, true);
+        let decision = core.begin_tick(std::slice::from_ref(&idle));
+        assert!(decision.dispatches.iter().any(|d| d.task_uuid == task));
+        assert!(core.route_of(robot).is_some());
+        core.refuse_dispatch(task, robot, "busy");
+        assert_eq!(core.route_of(robot), None, "refused");
+        core.finish_tick();
+
+        let running = Uuid::new_v4();
+        let route: Vec<String> = ["A", "M", "B"].map(str::to_owned).to_vec();
+        core.take_route(robot, running, route.clone(), (0.0, 0.0));
+        core.dispatch_not_taken(task, robot);
+        assert_eq!(
+            core.route_of(robot),
+            Some(route.as_slice()),
+            "another task's route"
+        );
     }
 
     /// Work a robot refuses is offered to it again only once a wait is over, the

@@ -252,7 +252,9 @@ impl FleetServer {
                     self.core
                         .refuse_dispatch(intent.task_uuid, intent.robot_id, &reason);
                 }
-                _ => {}
+                _ => self
+                    .core
+                    .dispatch_not_taken(intent.task_uuid, intent.robot_id),
             }
         }
 

@@ -2799,34 +2799,7 @@ impl FleetRuntime {
         // all the same. The core offered their tasks again this tick; those are
         // not sent.
         let (answered, mut dispatched) = self.take_late_answers();
-        let mut sent = Vec::new();
-        for (intent, held) in decision.dispatches.iter().zip(held) {
-            // Held back, not lost: the task stays unconfirmed and is offered again.
-            if held || latched {
-                continue;
-            }
-            if answered.contains(&intent.task_uuid) || self.awaited.contains_key(&intent.task_uuid)
-            {
-                continue;
-            }
-            // Clone the sender out so we don't hold a borrow of `self.handles`
-            // across the `self.core` mutation below.
-            let command_tx = self
-                .handles
-                .iter()
-                .find(|h| h.robot_id == intent.robot_id)
-                .map(|h| h.command_tx.clone());
-            let Some(command_tx) = command_tx else {
-                continue;
-            };
-            if wedged.contains(&intent.robot_id) {
-                continue;
-            }
-
-            if let Some(answer) = Self::send_dispatch(intent, &command_tx, &mut wedged) {
-                sent.push((intent, answer));
-            }
-        }
+        let sent = self.send_decided(&decision.dispatches, held, latched, &answered, &mut wedged);
         let lap = Lap::start(self.tick_times.as_ref());
         dispatched += self.await_answers(sent).await;
         lap.end(Phase::Answers);
@@ -2840,6 +2813,55 @@ impl FleetRuntime {
             dispatched,
             missions_completed,
         }
+    }
+
+    /// Sends this tick's dispatches that may go out and returns where each
+    /// one's answer will come. One held back by the ledger or a latch, or that
+    /// its robot's Actor did not take, is not lost: its task stays unconfirmed
+    /// and is offered again, and the route the core took for it goes (see
+    /// [`FleetCore::dispatch_not_taken`]). A task whose answer has come or is
+    /// awaited is not sent again; the route the core took for it is kept for
+    /// the robot that answers, which drives it once it accepts.
+    ///
+    /// [`FleetCore::dispatch_not_taken`]: crate::fleet_core::FleetCore::dispatch_not_taken
+    fn send_decided<'a>(
+        &mut self,
+        dispatches: &'a [crate::fleet_core::DispatchIntent],
+        held: Vec<bool>,
+        latched: bool,
+        answered: &HashSet<Uuid>,
+        wedged: &mut Vec<Uuid>,
+    ) -> Vec<(
+        &'a crate::fleet_core::DispatchIntent,
+        oneshot::Receiver<Option<AdapterAck>>,
+    )> {
+        let mut sent = Vec::new();
+        for (intent, held) in dispatches.iter().zip(held) {
+            let (task, robot) = (intent.task_uuid, intent.robot_id);
+            if answered.contains(&task) || self.awaited.contains_key(&task) {
+                let theirs = self.core.robot_of_task(task) == Some(robot)
+                    || self.awaited.get(&task).is_some_and(|w| w.robot_id == robot);
+                if !theirs {
+                    self.core.dispatch_not_taken(task, robot);
+                }
+                continue;
+            }
+            // Clone the sender out so we don't hold a borrow of `self.handles`
+            // across the `self.core` mutation below.
+            let command_tx = (!held && !latched && !wedged.contains(&robot))
+                .then(|| {
+                    self.handles
+                        .iter()
+                        .find(|h| h.robot_id == robot)
+                        .map(|h| h.command_tx.clone())
+                })
+                .flatten();
+            match command_tx.and_then(|tx| Self::send_dispatch(intent, &tx, wedged)) {
+                Some(answer) => sent.push((intent, answer)),
+                None => self.core.dispatch_not_taken(task, robot),
+            }
+        }
+        sent
     }
 
     /// Hands one dispatch to its robot's Actor and returns where its answer will
@@ -2911,7 +2933,10 @@ impl FleetRuntime {
                     }
                 }
                 // The Actor ended without answering: the work is offered again.
-                Ok(Err(_)) => {}
+                Ok(Err(_)) => {
+                    self.core
+                        .dispatch_not_taken(intent.task_uuid, intent.robot_id);
+                }
                 Err(_) => {
                     self.awaited.insert(
                         intent.task_uuid,
@@ -2953,6 +2978,7 @@ impl FleetRuntime {
                 }
                 // The Actor ended without answering: the work is offered again.
                 Err(oneshot::error::TryRecvError::Closed) => {
+                    self.core.dispatch_not_taken(task, waiting.robot_id);
                     self.answered_reports.append(&mut waiting.reports);
                 }
                 Err(oneshot::error::TryRecvError::Empty) => {
@@ -2984,7 +3010,10 @@ impl FleetRuntime {
                 self.core.refuse_dispatch(task, robot, &reason);
                 false
             }
-            _ => false,
+            _ => {
+                self.core.dispatch_not_taken(task, robot);
+                false
+            }
         }
     }
 
