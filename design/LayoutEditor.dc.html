@@ -558,6 +558,30 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                 </div>
               </div>
               <div style="{{ fRow }}">
+                <span style="{{ fLabel }}">정비 · 대기 지점</span>
+                <span style="{{ fReadDim }}"></span>
+                <div style="{{ nodeServToggle }}" onClick="{{ onNodeServ }}">
+                  <span style="{{ tglKnob }}"></span>
+                </div>
+              </div>
+              <sc-if value="{{ nodeWaitShow }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabelWrap }}">기다릴 수 있는 기종</span>
+                  <div style="{{ chipsRight }}">
+                    <sc-for list="{{ nodeWmChips }}" as="wc" hint-placeholder-count="5">
+                      <div style="{{ wc._style }}" onClick="{{ wc._onClick }}">{{ wc.label }}</div>
+                    </sc-for>
+                  </div>
+                </div>
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">따르는 값</span>
+                  <span style="{{ fRead }}">{{ nodeWaitEff }}</span>
+                  <sc-if value="{{ nodeWaitSrcShow }}" hint-placeholder-val="{{ false }}">
+                    <span style="{{ srcTag }}">{{ nodeWaitSrc }}</span>
+                  </sc-if>
+                </div>
+              </sc-if>
+              <div style="{{ fRow }}">
                 <span style="{{ fLabel }}">인식 거리 · m</span>
                 <input style="{{ fInput }}" value="{{ nodeArrVal }}" onChange="{{ onNodeArr }}" placeholder="{{ nodeArrPh }}" disabled="{{ isReadonly }}"></input>
               </div>
@@ -665,6 +689,23 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                   </select>
                 </div>
               </div>
+              <sc-if value="{{ zoneWaitShow }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabelWrap }}">기다릴 수 있는 기종</span>
+                  <div style="{{ chipsRight }}">
+                    <sc-for list="{{ zoneWmChips }}" as="zc" hint-placeholder-count="5">
+                      <div style="{{ zc._style }}" onClick="{{ zc._onClick }}">{{ zc.label }}</div>
+                    </sc-for>
+                  </div>
+                </div>
+                <sc-if value="{{ zoneOwnShow }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ fRow }}">
+                    <span style="{{ fLabel }}">따로 정한 노드</span>
+                    <span style="{{ fRead }}">{{ zoneOwnText }}</span>
+                    <button style="{{ linkRevBtn }}" onClick="{{ onZoneOwnPick }}">고르기</button>
+                  </div>
+                </sc-if>
+              </sc-if>
               <sc-if value="{{ objSingle }}" hint-placeholder-val="{{ true }}">
                 <div style="{{ fRow }}">
                   <span style="{{ fLabel }}">꼭짓점</span>
@@ -773,7 +814,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
 </div>
 
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;dock&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;bottom&quot;,&quot;options&quot;:[&quot;bottom&quot;,&quot;top&quot;,&quot;left&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;state&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;editing&quot;,&quot;options&quot;:[&quot;editing&quot;,&quot;readonly&quot;,&quot;conflict&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dirty&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dense&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;dock&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;bottom&quot;,&quot;options&quot;:[&quot;bottom&quot;,&quot;top&quot;,&quot;left&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;state&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;editing&quot;,&quot;options&quot;:[&quot;editing&quot;,&quot;readonly&quot;,&quot;conflict&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dirty&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dense&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;waitView&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;off&quot;,&quot;options&quot;:[&quot;off&quot;,&quot;node-zone&quot;,&quot;node-own&quot;,&quot;node-solo&quot;,&quot;zone&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -785,14 +826,17 @@ class Component extends DCLogic {
       { id: "z1", key: "work", name: "픽 영역 A", points: "100,90 220,80 260,150 230,230 120,240 80,160", labelX: 152, labelY: 168, vcount: 6, area: "124.5 ㎡" },
       { id: "z2", key: "route", name: "통로 1", points: "320,60 700,60 700,120 320,120", labelX: 470, labelY: 97, vcount: 4, area: "212.0 ㎡" },
       { id: "z3", key: "restricted", name: "적재 금지구역", points: "500,300 680,300 680,420 500,420", labelX: 508, labelY: 366, vcount: 4, area: "216.0 ㎡" },
+      { id: "z4", key: "wait", name: "대기 1", points: "160,395 440,395 440,515 160,515", labelX: 300, labelY: 508, vcount: 4, area: "201.6 ㎡", waitModels: ["LFT-300", "LFT-320"] },
     ];
+    // 기종 = 기준정보 로봇 모델(저장 = 불변 id · 화면 = 이름) · 비움 = 모든 기종(ADR-104)
+    this.WAIT_MODELS = [{ id: "LFT-300", name: "AMR-Lift 300" }, { id: "LFT-320", name: "AMR-Lift 320" }, { id: "TOW-500", name: "AMR-Tow 500" }, { id: "FLT-200", name: "AGV-Flat 200" }, { id: "BIN-150", name: "AMR-Bin 150" }];
     this.NODES = [
       { id: "1000", label: "", x: 19, y: 54, constraints: [] },
       { id: "2000", label: "피킹 A", x: 30, y: 46, constraints: ["no-stop"] },
       { id: "1010", label: "", x: 58, y: 40, constraints: [] },
-      { id: "2010", label: "피킹 B", x: 44, y: 62, constraints: ["no-rotate"] },
+      { id: "2010", label: "피킹 B", x: 44, y: 62, constraints: ["no-rotate"], servicePoint: true },
       { id: "1011", label: "", x: 52, y: 22, constraints: ["dock", "no-rotate"], arrival: "0.05" },
-      { id: "1020", label: "충전 대기", x: 25, y: 70, constraints: ["charging-only"] },
+      { id: "1020", label: "충전 대기", x: 25, y: 70, constraints: ["charging-only"], servicePoint: true, waitModels: ["FLT-200"] },
       { id: "1030", label: "", x: 50, y: 80, constraints: [] },
     ];
     // 링크 하나 = 방향 하나(ADR-072) — 양방향은 시작 · 도착을 뒤집은 링크가 하나 더 선다(5001 ↔ 5006)
@@ -1122,6 +1166,18 @@ class Component extends DCLogic {
     // 끌어서 영역 선택 — 버튼을 놓는 곳은 격자 밖일 수 있다
     this._onUp = () => { if (this.state.cellDrag) this.setState({ cellDrag: null }); };
     window.addEventListener("mouseup", this._onUp);
+    this.applyWaitView(this.props.waitView);
+  }
+
+  componentDidUpdate(prev) {
+    if (prev.waitView !== this.props.waitView) this.applyWaitView(this.props.waitView);
+  }
+
+  applyWaitView(v) {
+    const pick = { "node-zone": ["node", this.NODES, "1030"], "node-own": ["node", this.NODES, "1020"], "node-solo": ["node", this.NODES, "2010"], "zone": ["zone", this.ZONE_DEFS, "z4"] }[v];
+    if (!pick) return;
+    const data = pick[1].filter(o => o.id === pick[2])[0];
+    this.setState({ rightTab: "overlay", multi: null, selection: { kind: pick[0], data: data } });
   }
 
   componentWillUnmount() {
@@ -1808,6 +1864,30 @@ class Component extends DCLogic {
     const layoutR = (() => { const v = parseFloat(s.layoutRadius); return s.layoutRadius == null || isNaN(v) ? 0.2 : v; })();
     const nodeArrV = commonV(nodesSel, n => n.arrival == null ? "" : String(n.arrival));
     const overrideCount = NODES_EFF.filter(n => n.arrival != null && n.arrival !== "").length;
+    // 기다릴 수 있는 기종(ADR-104) — 노드 값 → 그 노드가 든 대기 구역 값 → 모든 기종
+    const WM = this.WAIT_MODELS;
+    const wmName = id => (WM.filter(m => m.id === id)[0] || {}).name || id;
+    const ptIn = (x, y, pts) => { const P = pts.split(" ").map(p => p.split(",").map(Number)); let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; } return c; };
+    const waitZoneOf = n => ZONES_EFF.filter(z => z.key === "wait" && ptIn(n.x * 8, n.y * 6, z.points))[0] || null;
+    const ownWm = o => o.waitModels && o.waitModels.length ? o.waitModels : null;
+    const isWaitNode = n => !!n.servicePoint || !!waitZoneOf(n);
+    const effWait = n => { if (ownWm(n)) return { list: n.waitModels, src: "노드" }; const z = waitZoneOf(n); if (z && ownWm(z)) return { list: z.waitModels, src: "구역 · " + z.name }; return { list: [], src: "" }; };
+    const nodeServV = commonV(nodesSel, n => !!n.servicePoint);
+    const nodeWaitShow = nodesSel.length > 0 && nodesSel.every(isWaitNode);
+    const effKey = n => { const e = effWait(n); return e.src + "|" + e.list.join(","); };
+    const effMixed = commonV(nodesSel, effKey) === "__mixed";
+    const eff0 = nodesSel.length ? effWait(nodesSel[0]) : { list: [], src: "" };
+    const zoneWaitShow = zonesSel.length > 0 && zonesSel.every(z => z.key === "wait");
+    const zoneOwnNodes = zoneWaitShow && zonesSel.length === 1 ? NODES_EFF.filter(n => ownWm(n) && waitZoneOf(n) && waitZoneOf(n).id === zonesSel[0].id) : [];
+    const wmChips = (arr, patch) => WM.map(m => {
+      const have = arr.filter(o => (o.waitModels || []).indexOf(m.id) !== -1).length;
+      const all = arr.length > 0 && have === arr.length, some = have > 0 && !all;
+      return {
+        label: m.name,
+        _style: "display:inline-flex; align-items:center; height:24px; padding:0 9px; border-radius:12px; font-size:11px; font-weight:700; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px " + (some ? "dashed " + t.primary : "solid " + (all ? t.primary : t.border)) + "; background:" + (all ? t.primary : "transparent") + "; color:" + (all ? "#fff" : (some ? t.primary : t.textMute)) + ";",
+        _onClick: () => { if (isReadonly) return; arr.forEach(o => { const cur = o.waitModels || []; const next = all ? cur.filter(x => x !== m.id) : (cur.indexOf(m.id) === -1 ? cur.concat([m.id]) : cur); patch(o.id, { waitModels: next.length ? next : null }); }); },
+      };
+    });
     const deleteSel = () => {
       if (isReadonly) return;
       const kind = objKind || (s.selection && s.selection.kind === "equip" ? "equip" : "");
@@ -2144,6 +2224,20 @@ class Component extends DCLogic {
       onPickFrom: () => { if (!isReadonly) this.setState(p => ({ pickEnd: p.pickEnd === "from" ? null : "from" })); },
       onPickTo: () => { if (!isReadonly) this.setState(p => ({ pickEnd: p.pickEnd === "to" ? null : "to" })); },
       mixedPh: objMulti ? "여러 값" : "",
+      fLabelWrap: "flex:none; width:84px; align-self:flex-start; padding-top:3px; font-size:11.5px; font-weight:600; line-height:1.35; color:" + t.textMute + "; white-space:normal; word-break:keep-all;",
+      nodeServToggle: tglStyle(nodeServV === true, nodeServV === "__mixed"),
+      onNodeServ: () => { if (isReadonly) return; const on = nodeServV !== true; nodesSel.forEach(n => patchNode(n.id, { servicePoint: on })); },
+      nodeWaitShow: nodeWaitShow,
+      nodeWmChips: wmChips(nodesSel, patchNode),
+      nodeWaitEff: effMixed ? "여러 값" : (eff0.list.length ? eff0.list.map(wmName).join(" · ") : "모든 기종"),
+      nodeWaitSrcShow: !effMixed && !!eff0.src,
+      nodeWaitSrc: eff0.src,
+      srcTag: "flex:none; display:inline-flex; align-items:center; height:20px; padding:0 7px; border-radius:4px; border:1px solid " + t.border + "; font-size:11px; font-weight:700; color:" + t.textMute + "; white-space:nowrap;",
+      zoneWaitShow: zoneWaitShow,
+      zoneWmChips: wmChips(zonesSel, patchZone),
+      zoneOwnShow: zoneOwnNodes.length > 0,
+      zoneOwnText: zoneOwnNodes.length + "곳",
+      onZoneOwnPick: () => { const ids = zoneOwnNodes.map(n => n.id); this.setState(ids.length > 1 ? { multi: { kind: "node", ids: ids }, selection: { kind: "node", data: zoneOwnNodes[0] } } : { multi: null, selection: { kind: "node", data: zoneOwnNodes[0] } }); },
       nodeArrVal: nodeArrV === null || nodeArrV === "__mixed" ? "" : nodeArrV,
       nodeArrPh: nodeArrV === "__mixed" ? "여러 값" : "기본 " + layoutR.toFixed(2),
       onNodeArr: (ev) => { const raw = ev.target.value.trim(); nodesSel.forEach(n => patchNode(n.id, { arrival: raw === "" ? null : raw })); },

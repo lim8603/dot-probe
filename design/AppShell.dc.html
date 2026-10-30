@@ -1534,7 +1534,7 @@ class Component extends DCLogic {
     // 문 구역(요청 42 · door:DR1) = 포트 둘(DA · DB)과 그 사이 · 라이브 zones 의 occupants · reserved
     this.DOOR_ZONE = { equip: "DR1", x: 59.5, y: 40.5, w: 10, h: 11 };
     // door_left_open 값 = 로봇 · 작업 · 단계
-    this.DOOR_OPEN = { robot: "R-014", job: "TRN-0412", step: "문 닫기 · DB", stepEn: "Close door · DB", at: "14:51", min: 3 };
+    this.DOOR_OPEN = { robot: "R-014", job: "TRN-0412", step: "문 닫기 · DB", stepEn: "Close door · DB", at: "14:51", elapsed: "3:12", min: 3 };
     // 주행 한계(#342 · GET /robots/{id}/drive-limits) — 로봇이 보고한 축만. 숫자는 자리표시
     this.DRIVE_REPORT = {
       "R-021": [ { a: "max_speed", v: "0.90 m/s", src: "tag", tag: "보냉 박스" }, { a: "decel", v: "0.60 m/s²", src: "gross" }, { a: "lat_accel", v: "0.45 m/s²", src: "battery" } ],
@@ -3645,7 +3645,7 @@ class Component extends DCLogic {
           doorGrid: "display:grid; grid-template-columns:auto 1fr; column-gap:10px; row-gap:3px; align-items:baseline;",
           doorK: "font-size:11px; color:" + t.textFaint + "; white-space:nowrap;",
           doorV: "min-width:0; font-size:11.5px; font-weight:600; color:" + t.text + "; font-variant-numeric:tabular-nums; overflow-wrap:anywhere;",
-          doorFacts: [ { k: T("로봇", "Robot"), v: o.robot }, { k: T("작업", "Job"), v: o.job }, { k: T("단계", "Step"), v: T(o.step, o.stepEn) }, { k: T("선 때", "Raised"), v: o.at } ],
+          doorFacts: [ { k: T("로봇", "Robot"), v: o.robot }, { k: T("작업", "Job"), v: o.job }, { k: T("단계", "Step"), v: T(o.step, o.stepEn) }, { k: T("경과", "Elapsed"), v: o.elapsed } ],
           txDoorAck: T("닫힘 확인", "Confirm closed"),
           doorAckBtn: "align-self:flex-start; height:28px; padding:0 11px; border-radius:6px; border:1px solid " + t.warnInk + "; background:" + t.shell + "; color:" + t.warnInk + "; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap;",
           openDoorDlg: () => this.setState({ doorDlg: true, doorChecked: false }),
