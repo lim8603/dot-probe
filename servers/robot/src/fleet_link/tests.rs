@@ -1325,11 +1325,7 @@ fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
     assert_eq!(job.path.len(), 1, "from where the robot stands");
     assert!(job.path[0].leg.precise);
     assert_eq!(job.leaves.as_deref(), Some("B"));
-    let [stage, release, path] = super::mqtt::path_commands(&job);
-    assert!(
-        release.is_none(),
-        "a whole route takes no release: {release:?}"
-    );
+    let [stage, path] = super::mqtt::path_commands(&job);
     assert!(
         matches!(
             stage,
@@ -1338,8 +1334,8 @@ fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
         "the undocking stage first: {stage:?}"
     );
     assert!(
-        matches!(path, Some(ControlCommand::StartNavigation { task_id, .. }) if task_id == job.path_id),
-        "then the path: {path:?}"
+        matches!(path, Some(ControlCommand::StartNavigation { task_id, released: None, .. }) if task_id == job.path_id),
+        "then the path, whole: {path:?}"
     );
 
     let mut link = ready(&on);
@@ -1348,13 +1344,15 @@ fn a_path_from_a_contact_node_leaves_the_dock_as_an_undocking() {
     };
     assert!(!job.undocks, "into the dock is no undocking");
     assert_eq!(job.path.len(), 2);
-    let [stage, release, path] = super::mqtt::path_commands(&job);
-    assert!(
-        release.is_none(),
-        "a whole route takes no release: {release:?}"
-    );
+    let [stage, path] = super::mqtt::path_commands(&job);
     assert!(stage.is_none(), "no stage: {stage:?}");
-    assert!(matches!(path, Some(ControlCommand::StartNavigation { .. })));
+    assert!(
+        matches!(
+            path,
+            Some(ControlCommand::StartNavigation { released: None, .. })
+        ),
+        "a whole route takes no release: {path:?}"
+    );
 }
 
 /// A dispatch that says the robot stands on its route's first link starts the
@@ -2289,7 +2287,7 @@ fn released(msg: pb::DispatchRequest, until: u32) -> pb::DispatchRequest {
 }
 
 /// A dispatch released part of its route starts the path released that far, the
-/// release sent ahead of the path, and says what it holds on the state frame.
+/// release on the path's start, and says what it holds on the state frame.
 #[test]
 fn a_windowed_dispatch_releases_its_first_piece_ahead_of_the_path() {
     let on = row("f1");
@@ -2301,13 +2299,12 @@ fn a_windowed_dispatch_releases_its_first_piece_ahead_of_the_path() {
     );
     assert_eq!(job.released, Some(2));
     assert_eq!(job.last_node, 4);
-    let [stage, release, path] = super::mqtt::path_commands(&job);
+    let [stage, path] = super::mqtt::path_commands(&job);
     assert!(stage.is_none());
     assert!(
-        matches!(release, Some(ControlCommand::ReleasePath { task_id, count: 3 }) if task_id == job.path_id),
-        "up to C, ahead of the path: {release:?}"
+        matches!(path, Some(ControlCommand::StartNavigation { task_id, released: Some(3), .. }) if task_id == job.path_id),
+        "up to C, on the path's start: {path:?}"
     );
-    assert!(matches!(path, Some(ControlCommand::StartNavigation { .. })));
     assert_eq!(state(&link).released_until, Some(2));
 }
 

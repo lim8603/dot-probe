@@ -2802,6 +2802,7 @@ mod tests {
             .send_command(ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
                 waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+                released: None,
             })
             .await
             .unwrap();
@@ -3338,6 +3339,7 @@ mod tests {
                 .send_command(ControlCommand::StartNavigation {
                     task_id: uuid::Uuid::new_v4(),
                     waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+                    released: None,
                 })
                 .await
                 .unwrap();
@@ -3360,6 +3362,7 @@ mod tests {
             .send_command(ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
                 waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+                released: None,
             })
             .await
             .unwrap();
@@ -4227,6 +4230,7 @@ mod tests {
             .send_command(ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
                 waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+                released: None,
             })
             .await
             .unwrap();
