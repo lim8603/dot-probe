@@ -1466,6 +1466,7 @@ situations = ["forward"]
             .send_command(probe_runtime::ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
                 waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+                released: None,
             })
             .await
             .unwrap();
@@ -1529,6 +1530,7 @@ situations = ["forward"]
             .send_command(probe_runtime::ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
                 waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+                released: None,
             })
             .await
             .unwrap();

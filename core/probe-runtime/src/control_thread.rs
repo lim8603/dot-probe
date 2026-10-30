@@ -70,15 +70,23 @@ pub fn watch_channel<T: Copy + Send>() -> (WatchSender<T>, WatchReceiver<T>) {
 pub enum ControlCommand {
     /// Initialize the robot (Initializing → Idle).
     Initialize,
-    /// Start navigation with waypoints.
+    /// Start navigation with waypoints, driven only as far as the first
+    /// `released` of them when `Some`, or more where a release for this path
+    /// came ahead of it; `None` drives the path whole.
+    ///
+    /// The release rides on the start rather than a [`Self::ReleasePath`] sent
+    /// just before it: a release for another path could land between the two
+    /// and take the runtime's one slot for an early release, and the path would
+    /// start unreleased and be driven whole, onto nodes the fleet gave to others.
     StartNavigation {
         task_id: uuid::Uuid,
         waypoints: Vec<probe_robot::types::Waypoint>,
+        released: Option<usize>,
     },
     /// Let the robot drive only the first `count` waypoints of task `task_id`'s
-    /// path, or more of it where it held fewer. Sent ahead of the path's
-    /// `StartNavigation`, it holds for that path from its start. See
-    /// [`probe_robot::RobotRuntime::release_path`].
+    /// path, or more of it where it held fewer. One that reaches the runtime
+    /// ahead of the path's `StartNavigation` holds for that path from its start.
+    /// See [`probe_robot::RobotRuntime::release_path`].
     ReleasePath { task_id: uuid::Uuid, count: usize },
     /// Emergency stop. [`crate::async_bridge::AsyncHandle::send`] raises it on
     /// the safety inputs before queueing, so a full queue cannot hold it back.
@@ -1136,7 +1144,14 @@ fn handle_command(
                 permit_alloc(|| tracing::warn!("Initialize failed: {e}"));
             }
         }
-        ControlCommand::StartNavigation { task_id, waypoints } => {
+        ControlCommand::StartNavigation {
+            task_id,
+            waypoints,
+            released,
+        } => {
+            if let Some(count) = released {
+                runtime.release_path(task_id, count);
+            }
             let (result, unused) = runtime.start_path(task_id, waypoints);
             // An empty buffer owns no memory; anything else is freed off this thread.
             if unused.capacity() > 0
@@ -1490,6 +1505,46 @@ mod tests {
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
     }
 
+    /// A path started with its release holds to it from its first cycle, though a
+    /// release for another path reached the runtime just before it.
+    #[test]
+    fn a_path_started_with_its_release_holds_to_it_past_a_release_for_another() {
+        use probe_robot::types::Waypoint;
+        let mut rt = RobotRuntime::new(test_config().robot_config);
+        rt.initialize().unwrap();
+        let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let (mut goals, _goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut retire, _retired_reader) = rtrb::RingBuffer::new(8);
+        let mut clears = inputs.estop_clears();
+        let piece = uuid::Uuid::new_v4();
+        for cmd in [
+            ControlCommand::ReleasePath {
+                task_id: uuid::Uuid::new_v4(),
+                count: 5,
+            },
+            ControlCommand::StartNavigation {
+                task_id: piece,
+                waypoints: vec![Waypoint::new(2.0, 0.0), Waypoint::new(4.0, 0.0)],
+                released: Some(1),
+            },
+        ] {
+            handle_command(&mut rt, cmd, &mut goals, &mut retire, &inputs, &mut clears);
+        }
+        for _ in 0..300 {
+            let _ = rt.tick(100);
+        }
+        assert!(
+            (rt.x() - 2.0).abs() < 0.2,
+            "stands at the first: {}",
+            rt.x()
+        );
+        assert_eq!(
+            rt.run_state(),
+            probe_robot::RobotRunState::Navigating,
+            "not done"
+        );
+    }
+
     /// An alarm the control loop raises for one tick and drops is still in the
     /// raised-since set the fleet's next frame takes, once.
     #[test]
@@ -1605,6 +1660,7 @@ mod tests {
             ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
                 waypoints: path,
+                released: None,
             },
         );
         for _ in 0..50 {
@@ -1829,6 +1885,7 @@ mod tests {
                 ControlCommand::StartNavigation {
                     task_id: uuid::Uuid::new_v4(),
                     waypoints: vec![Waypoint::new(50.0, 0.0)],
+                    released: None,
                 },
             );
         }
@@ -1907,6 +1964,7 @@ mod tests {
             ControlCommand::StartNavigation {
                 task_id: dock,
                 waypoints: vec![Waypoint::new(0.05, 0.0).with_leg(leg(0.0, true))],
+                released: None,
             },
         );
         let end = task_end(&mut handle, dock);
@@ -1926,6 +1984,7 @@ mod tests {
                     Waypoint::new(0.4, 0.0),
                     Waypoint::new(0.4, 0.3).with_leg(leg(std::f64::consts::FRAC_PI_2, false)),
                 ],
+                released: None,
             },
         );
         let end = task_end(&mut handle, stuck);
@@ -2218,6 +2277,7 @@ mod tests {
             ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
                 waypoints: vec![Waypoint::new(100.0, 0.0)],
+                released: None,
             },
         );
         (handle, shutdown)
@@ -2352,6 +2412,7 @@ mod tests {
             ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
                 waypoints: vec![Waypoint::new(100.0, 0.0)],
+                released: None,
             },
         );
         let raised = |robot: &mut ControlThreadHandle| {
@@ -2471,6 +2532,7 @@ mod tests {
             ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
                 waypoints: vec![Waypoint::new(100.0, 0.0)],
+                released: None,
             },
         );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -2801,6 +2863,7 @@ mod tests {
             ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
                 waypoints: vec![Waypoint::new(10.0, 0.0)],
+                released: None,
             },
         );
 

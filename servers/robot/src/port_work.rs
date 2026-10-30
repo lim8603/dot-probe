@@ -2427,7 +2427,11 @@ pub async fn run(
         if let Some((task_id, waypoints)) = commands.navigate
             && robot
                 .control
-                .send(ControlCommand::StartNavigation { task_id, waypoints })
+                .send(ControlCommand::StartNavigation {
+                    task_id,
+                    waypoints,
+                    released: None,
+                })
                 .await
                 .is_err()
         {

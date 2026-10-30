@@ -282,23 +282,22 @@ impl Ending {
 
 /// What starts `job`'s path on the runtime, in order: out of a dock, the undocking
 /// stage ahead of the path it covers, so the robot leaves on the dock's own safety
-/// fields; the dispatch's release ahead of the path, so the robot drives no
+/// fields; the path with the dispatch's release on it, so the robot drives no
 /// farther from its first cycle; nothing for work without a path.
-pub(super) fn path_commands(job: &Job) -> [Option<ControlCommand>; 3] {
+pub(super) fn path_commands(job: &Job) -> [Option<ControlCommand>; 2] {
     if job.path.is_empty() {
-        return [None, None, None];
+        return [None, None];
     }
     [
         job.undocks.then_some(ControlCommand::SetWorkStage(Some(
             probe_robot::WorkStage::Undocking,
         ))),
-        job.released.map(|until| ControlCommand::ReleasePath {
-            task_id: job.path_id,
-            count: super::released_count(&job.route_of, until),
-        }),
         Some(ControlCommand::StartNavigation {
             task_id: job.path_id,
             waypoints: job.path.clone(),
+            released: job
+                .released
+                .map(|until| super::released_count(&job.route_of, until)),
         }),
     ]
 }
@@ -898,18 +897,13 @@ impl Seat {
             // Subscribed before the path starts: a path the runtime ends at once ends
             // before the watcher first looks.
             let events = self.feed.events.resubscribe();
-            let release = released.map(|count| ControlCommand::ReleasePath {
-                task_id: path,
-                count,
-            });
             let start = ControlCommand::StartNavigation {
                 task_id: path,
                 waypoints: leg.then.clone(),
+                released,
             };
-            for command in release.into_iter().chain([start]) {
-                if self.feed.control.send(command).await.is_err() {
-                    return Err(Ending::of(PATH_REFUSED));
-                }
+            if self.feed.control.send(start).await.is_err() {
+                return Err(Ending::of(PATH_REFUSED));
             }
             self.report();
             let marker = self.feed.dock_marker.as_ref();
