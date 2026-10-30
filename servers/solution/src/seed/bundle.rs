@@ -20,7 +20,7 @@ use super::knowledge::{KnowledgePack, PackIssue, issue};
 use super::layout::{PlacedKind, Site, number, top};
 use super::net::{NodeRole, xy};
 use super::orders::Orders;
-use super::overlay::stand_in;
+use super::overlay::{model_stand_in, stand_in};
 use super::site::Handover;
 use super::spec::SiteSpec;
 
@@ -68,6 +68,9 @@ pub struct Named {
 #[derive(Debug, Serialize)]
 pub struct ModelRow {
     pub name: String,
+    /// The id the overlay's wait spots name the model by until the loader
+    /// swaps in the id Solution gives it. See [`super::overlay::model_stand_in`].
+    pub stand_in: String,
     pub body: Value,
     pub payloads: Vec<String>,
 }
@@ -206,7 +209,8 @@ pub fn bundle(
     let robot_models: Vec<ModelRow> = site
         .models
         .iter()
-        .map(|m| {
+        .enumerate()
+        .map(|(i, m)| {
             let payload = pack
                 .robots
                 .get(&m.robot)
@@ -234,6 +238,7 @@ pub fn bundle(
                 .and_then(|f| f.deck_height.as_ref())
                 .and_then(number);
             ModelRow {
+                stand_in: model_stand_in(i).to_string(),
                 payloads: spec
                     .payloads
                     .iter()
@@ -371,41 +376,95 @@ fn starts(name: &str, spec: &SiteSpec, site: &Site) -> Vec<Robot> {
         .collect();
     let mut sorted = waits;
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut taken = vec![false; sorted.len()];
-    let mut robots = Vec::new();
-    for m in &site.models {
-        let sim_model = spec
-            .fleet
-            .iter()
-            .find(|f| f.robot == m.robot)
-            .and_then(|f| f.sim_model.clone());
-        for k in 0..m.count {
-            let own = |id: &str| {
-                m.zones.is_empty()
-                    || site
-                        .strips
-                        .iter()
-                        .filter(|s| m.zones.contains(&s.id))
-                        .any(|s| id.starts_with(&format!("{}-", s.code)))
-            };
-            let pick = (0..sorted.len())
-                .find(|&i| !taken[i] && own(&sorted[i].0))
-                .or_else(|| (0..sorted.len()).find(|&i| !taken[i]));
-            let Some(i) = pick else {
-                break;
-            };
-            taken[i] = true;
-            let (node, pose) = &sorted[i];
-            robots.push(Robot {
-                serial: format!("{name}-{}-{:03}", m.robot, k + 1),
-                model: format!("{name}-{}", m.robot),
-                sim_model: sim_model.clone(),
-                node: node.clone(),
-                pose: *pose,
-            });
+    // One entry per robot, by model in order: the spots in the zones its model
+    // works. Each takes the first free one; a robot left without moves robots
+    // already seated along to others of their own (an augmenting path), so as
+    // many robots as can start in their own zone, where the fleet would send
+    // them to wait anyway, and the others keep the spots they took. The rest
+    // take any spot left.
+    let wanted: Vec<(usize, usize, Vec<usize>)> = site
+        .models
+        .iter()
+        .enumerate()
+        .flat_map(|(mi, m)| {
+            let own: Vec<usize> = (0..sorted.len())
+                .filter(|&i| {
+                    m.zones.is_empty()
+                        || site
+                            .strips
+                            .iter()
+                            .filter(|s| m.zones.contains(&s.id))
+                            .any(|s| sorted[i].0.starts_with(&format!("{}-", s.code)))
+                })
+                .collect();
+            (0..m.count).map(move |k| (mi, k, own.clone()))
+        })
+        .collect();
+    let mut spot_of: Vec<Option<usize>> = vec![None; wanted.len()];
+    let mut robot_on: Vec<Option<usize>> = vec![None; sorted.len()];
+    for (r, (_, _, own)) in wanted.iter().enumerate() {
+        if let Some(&i) = own.iter().find(|&&i| robot_on[i].is_none()) {
+            spot_of[r] = Some(i);
+            robot_on[i] = Some(r);
         }
     }
-    robots
+    for r in 0..wanted.len() {
+        if spot_of[r].is_none() {
+            let mut seen = vec![false; sorted.len()];
+            seat(r, &wanted, &mut seen, &mut spot_of, &mut robot_on);
+        }
+    }
+    for (r, spot) in spot_of.iter_mut().enumerate() {
+        if spot.is_none()
+            && let Some(i) = (0..sorted.len()).find(|&i| robot_on[i].is_none())
+        {
+            *spot = Some(i);
+            robot_on[i] = Some(r);
+        }
+    }
+    wanted
+        .iter()
+        .zip(&spot_of)
+        .filter_map(|((mi, k, _), spot)| {
+            let m = &site.models[*mi];
+            let (node, pose) = &sorted[(*spot)?];
+            Some(Robot {
+                serial: format!("{name}-{}-{:03}", m.robot, k + 1),
+                model: format!("{name}-{}", m.robot),
+                sim_model: spec
+                    .fleet
+                    .iter()
+                    .find(|f| f.robot == m.robot)
+                    .and_then(|f| f.sim_model.clone()),
+                node: node.clone(),
+                pose: *pose,
+            })
+        })
+        .collect()
+}
+
+/// Seats robot `r` on one of its own spots, moving a robot already seated to
+/// another of its own where that frees one (an augmenting path). Returns
+/// whether it found one.
+fn seat(
+    r: usize,
+    wanted: &[(usize, usize, Vec<usize>)],
+    seen: &mut [bool],
+    spot_of: &mut [Option<usize>],
+    robot_on: &mut [Option<usize>],
+) -> bool {
+    for &i in &wanted[r].2 {
+        if seen[i] {
+            continue;
+        }
+        seen[i] = true;
+        if robot_on[i].is_none_or(|other| seat(other, wanted, seen, spot_of, robot_on)) {
+            spot_of[r] = Some(i);
+            robot_on[i] = Some(r);
+            return true;
+        }
+    }
+    false
 }
 
 #[allow(

@@ -359,8 +359,14 @@ pub mod detail_codes {
     /// and how much farther from the door it must stand).
     pub const DOOR_LEAF_REACHES: &str = "gate.door_leaf_reaches";
 
+    /// A failed `wait_nodes_enough` with enough wait nodes in all: models with
+    /// fewer wait nodes they may use than robots. Params: `count`, `names`
+    /// (each with its wait nodes and robots).
+    pub const WAIT_NODES_SHORT_FOR_MODEL: &str = "gate.wait_nodes_short_for_model";
+
     /// Every code above.
     pub const ALL: &[&str] = &[
+        WAIT_NODES_SHORT_FOR_MODEL,
         PAYLOAD_WEIGHT_MISSING,
         PAYLOADS_NOT_DECLARED,
         PAYLOAD_SIZE_MISSING,

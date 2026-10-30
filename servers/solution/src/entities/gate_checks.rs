@@ -64,6 +64,8 @@ pub(crate) struct DeclaredPayload {
 /// One assigned robot model's handling facts and battery cycle.
 #[derive(Debug, Clone)]
 pub(crate) struct AssignedModel {
+    /// The model's id as a wait node's or wait zone's `wait_models` names it.
+    pub id: String,
     pub name: String,
     /// `robot_kind` (`forklift` carries pallets on its forks).
     pub kind: String,
@@ -150,7 +152,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             out.push(links_not_crossing(&layout));
             out.push(port_reachable(&layout));
             out.push(dock_shape(&layout));
-            out.push(wait_nodes_enough(&layout, robots));
+            out.push(wait_nodes_enough(&layout, robots, inputs.models));
             out.push(rf_port_has_protocol(&layout));
             out.push(signal_less_port_evidence(&layout, inputs.models));
             out.push(instruction_targets_resolve(
@@ -279,6 +281,11 @@ pub(crate) struct Layout<'a> {
     pub no_stand: HashSet<&'a str>,
     /// Polygons of enabled `wait` zones.
     pub wait_zones: Vec<Vec<[f64; 2]>>,
+    /// The `wait_models` of each of [`wait_zones`](Self::wait_zones), in the
+    /// same order; empty = every model.
+    pub wait_zone_models: Vec<Vec<&'a str>>,
+    /// Enabled node id → its own `wait_models`, for the nodes that list any.
+    pub node_wait_models: HashMap<&'a str, Vec<&'a str>>,
     /// Polygons of enabled `restricted` and `safety` zones: routes keep out of
     /// them and no robot is left waiting inside.
     pub keep_out_zones: Vec<Vec<[f64; 2]>>,
@@ -384,6 +391,19 @@ impl<'a> Layout<'a> {
                 .collect()
         };
         let wait_zones = rings(&["wait"]);
+        let wait_zone_models = items(obj, "zones")
+            .iter()
+            .filter(|z| is_enabled(z))
+            .filter(|z| z.get("taxonomy").and_then(Value::as_str) == Some("wait"))
+            .filter(|z| z.get("polygon").and_then(Value::as_array).is_some())
+            .map(|z| model_ids(z))
+            .collect();
+        let node_wait_models = items(obj, "nodes")
+            .iter()
+            .filter(|n| is_enabled(n))
+            .filter_map(|n| Some((n.get("id").and_then(Value::as_str)?, model_ids(n))))
+            .filter(|(_, models)| !models.is_empty())
+            .collect();
         let keep_out_zones = rings(&["restricted", "safety"]);
         let mut layout = Self {
             nodes,
@@ -394,6 +414,8 @@ impl<'a> Layout<'a> {
             no_rotation,
             no_stand,
             wait_zones,
+            wait_zone_models,
+            node_wait_models,
             keep_out_zones,
             design: obj,
         };
@@ -746,8 +768,13 @@ fn payload_handling_covered(
 /// nodes inside an enabled `wait` zone, leaving out the nodes the fleet never
 /// sends an idle robot to: a dock's contact node, a no-stop node, one kept for
 /// charging and one inside an enabled `restricted` or `safety` zone. Advisory: a site may park on chargers or work nodes on purpose.
-fn wait_nodes_enough(layout: &Layout<'_>, robots: usize) -> CheckResult {
-    let capable = layout
+///
+/// Each model's robots are counted against the wait nodes that model may use:
+/// a node's own `wait_models`, else the union of the wait zones it stands in,
+/// and none means every model. A node open to every model counts for each, so
+/// enough per model does not prove a seat for every robot at once (ADR-104).
+fn wait_nodes_enough(layout: &Layout<'_>, robots: usize, models: &[AssignedModel]) -> CheckResult {
+    let capable: Vec<(&str, Option<[f64; 2]>)> = layout
         .nodes
         .iter()
         .filter(|(id, _)| !layout.docks.contains(*id) && !layout.no_stand.contains(*id))
@@ -758,17 +785,62 @@ fn wait_nodes_enough(layout: &Layout<'_>, robots: usize) -> CheckResult {
             layout.service_points.contains(id)
                 || pos.is_some_and(|p| layout.wait_zones.iter().any(|ring| inside(p, ring)))
         })
-        .count();
-    if capable < robots {
-        CheckResult::failed(
+        .map(|(id, pos)| (*id, *pos))
+        .collect();
+    if capable.len() < robots {
+        return CheckResult::failed(
             cat::WAIT_NODES_ENOUGH,
             format!(
-                "대기 가능 노드 {capable}개 < 배정 로봇 {robots}대 — 노드 카드에서 「정비 · 대기 지점」을 켜거나 대기 영역을 그리세요"
+                "대기 가능 노드 {}개 < 배정 로봇 {robots}대 — 노드 카드에서 「정비 · 대기 지점」을 켜거나 대기 영역을 그리세요",
+                capable.len()
             ),
-        )
-    } else {
-        CheckResult::passed(cat::WAIT_NODES_ENOUGH)
+        );
     }
+    let lists: Vec<Vec<&str>> = capable
+        .iter()
+        .map(|(id, pos)| match layout.node_wait_models.get(id) {
+            Some(own) => own.clone(),
+            None => layout
+                .wait_zones
+                .iter()
+                .zip(&layout.wait_zone_models)
+                .filter(|(ring, _)| pos.is_some_and(|p| inside(p, ring)))
+                .flat_map(|(_, models)| models.iter().copied())
+                .collect(),
+        })
+        .collect();
+    let short: Vec<String> = models
+        .iter()
+        .filter(|m| m.units > 0)
+        .filter_map(|m| {
+            let seats = lists
+                .iter()
+                .filter(|list| list.is_empty() || list.contains(&m.id.as_str()))
+                .count();
+            (seats < m.units).then(|| format!("{} {seats}/{}", m.name, m.units))
+        })
+        .collect();
+    if short.is_empty() {
+        return CheckResult::passed(cat::WAIT_NODES_ENOUGH);
+    }
+    CheckResult::failed_with_code(
+        cat::WAIT_NODES_ENOUGH,
+        cat::detail_codes::WAIT_NODES_SHORT_FOR_MODEL,
+        serde_json::json!({ "count": short.len(), "names": short }),
+        format!(
+            "{} robot model(s) with fewer wait nodes they may use than robots (wait nodes/robots): {} — list the model on more wait nodes or wait zones",
+            short.len(),
+            short.join(", ")
+        ),
+    )
+}
+
+/// The `wait_models` an overlay node or zone lists.
+fn model_ids(item: &Value) -> Vec<&str> {
+    item.get("wait_models")
+        .and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
 }
 
 /// Ray casting; the boundary is not worth a rule of its own here.
@@ -1776,6 +1848,7 @@ mod tests {
     /// 500 mm / 45° deviation limits and a 500 mm stance under a 300 mm deck.
     fn model(kind: &str, slots: usize) -> AssignedModel {
         AssignedModel {
+            id: kind.to_owned(),
             name: kind.to_owned(),
             kind: kind.to_owned(),
             slots,
@@ -1795,6 +1868,7 @@ mod tests {
     /// `charge` minutes.
     fn cycle(units: usize, runtime: i32, charge: i32) -> AssignedModel {
         AssignedModel {
+            id: "amr".to_owned(),
             name: "amr".to_owned(),
             kind: "amr".to_owned(),
             slots: 0,
@@ -2400,6 +2474,49 @@ mod tests {
         overlay["zones"][0]["enabled"] = json!(false);
         let c = run(&roster(2), Some(&overlay));
         assert_eq!(status(&c, cat::WAIT_NODES_ENOUGH), CheckStatus::Failed);
+    }
+
+    /// Each model's robots are counted against the wait nodes it may use: a
+    /// node's own list, else its wait zone's, none meaning every model. See
+    /// ADR-104.
+    #[test]
+    fn wait_nodes_are_counted_per_model_where_lists_limit_them() {
+        let mut overlay = square();
+        for n in 0..4 {
+            overlay["nodes"][n]["service_point"] = json!(true);
+        }
+        overlay["nodes"][0]["wait_models"] = json!(["lift"]);
+        overlay["nodes"][1]["wait_models"] = json!(["lift"]);
+        overlay["zones"] = json!([{ "id": "w", "taxonomy": "wait", "wait_models": ["roll"],
+            "polygon": [[0.9, 0.9], [1.1, 0.9], [1.1, 1.1], [0.9, 1.1]] }]);
+        let judge = |lifts: usize, rolls: usize| {
+            let models = [
+                AssignedModel {
+                    units: lifts,
+                    ..model("lift", 1)
+                },
+                AssignedModel {
+                    units: rolls,
+                    ..model("roll", 1)
+                },
+            ];
+            let layout = Layout::read(overlay.as_object().unwrap());
+            wait_nodes_enough(&layout, lifts + rolls, &models)
+        };
+        // `lift` waits on the two nodes listing it and the one open node;
+        // `roll` on the zone's node and the open one.
+        assert_eq!(judge(3, 1).status, CheckStatus::Passed);
+        assert_eq!(judge(2, 2).status, CheckStatus::Passed);
+        let short = judge(1, 3);
+        assert_eq!(short.status, CheckStatus::Failed);
+        assert_eq!(
+            short.detail_code.as_deref(),
+            Some(cat::detail_codes::WAIT_NODES_SHORT_FOR_MODEL)
+        );
+        assert_eq!(
+            short.detail_params,
+            Some(json!({ "count": 1, "names": ["roll 2/3"] }))
+        );
     }
 
     #[test]

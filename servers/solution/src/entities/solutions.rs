@@ -2313,6 +2313,7 @@ async fn assigned_envelopes(
                 .collect(),
         });
         models.push(super::gate_checks::AssignedModel {
+            id: id.to_string(),
             name,
             kind,
             slots: slots.enabled_count(),

@@ -30,6 +30,36 @@ pub fn stand_in(i: usize) -> Uuid {
     Uuid::from_u128(STAND_IN_BASE + i as u128)
 }
 
+/// Robot model stand-ins count up from here, apart from the placements'.
+const MODEL_STAND_IN_BASE: u128 = 0x5eed_0000_0000_4000_9000_0000_0000_0000;
+
+/// The stand-in model id of the site's `i`th model, which the wait spots' model
+/// lists name until the loader swaps in the id Solution gives the model.
+#[must_use]
+pub fn model_stand_in(i: usize) -> Uuid {
+    Uuid::from_u128(MODEL_STAND_IN_BASE + i as u128)
+}
+
+/// The stand-in ids of the models that work the zone wait spot `spot` stands
+/// in (its id starts with the zone's code); a model that works every zone is
+/// among them. A robot done with its work then waits by work of its kind. See
+/// ADR-104.
+fn spot_models(site: &Site, spot: &str) -> Vec<String> {
+    let Some(strip) = site
+        .strips
+        .iter()
+        .find(|s| spot.starts_with(&format!("{}-", s.code)))
+    else {
+        return Vec::new();
+    };
+    site.models
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.zones.is_empty() || m.zones.contains(&strip.id))
+        .map(|(i, _)| model_stand_in(i).to_string())
+        .collect()
+}
+
 /// The overlay document of `site`.
 #[must_use]
 pub fn overlay(site: &Site) -> Value {
@@ -48,8 +78,12 @@ pub fn overlay(site: &Site) -> Value {
                     node["constraints"] = json!(["dock", "no-rotation"]);
                     node["position"]["theta"] = json!(dock_heading(site, *p));
                 }
-                NodeRole::Wait(_) => {
+                NodeRole::Wait(spot) => {
                     node["service_point"] = json!(true);
+                    let models = spot_models(site, spot);
+                    if !models.is_empty() {
+                        node["wait_models"] = json!(models);
+                    }
                 }
             }
             node
@@ -226,7 +260,12 @@ pub fn judge(
             .map(|m| json!({ "model_id": m.robot, "instances": vec![Value::Null; m.count] }))
             .collect(),
     );
-    let assigned: Vec<AssignedModel> = site.models.iter().map(assigned).collect();
+    let assigned: Vec<AssignedModel> = site
+        .models
+        .iter()
+        .enumerate()
+        .map(|(i, m)| assigned(i, m))
+        .collect();
     let charger_count = site
         .equipment
         .iter()
@@ -292,8 +331,9 @@ pub fn judge(
     }
 }
 
-fn assigned(m: &Model) -> AssignedModel {
+fn assigned(i: usize, m: &Model) -> AssignedModel {
     AssignedModel {
+        id: model_stand_in(i).to_string(),
         name: m.name.clone(),
         kind: "amr".to_owned(),
         slots: 1,

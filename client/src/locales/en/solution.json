@@ -2736,7 +2736,8 @@
       "door_links_unlimited": "{{count}} link(s) through a door without a speed limit: {{links}} — set a speed at which the robot's scanner field stays inside the door's opening",
       "door_size_missing": "{{count}} door(s) without their size: {{doors}} — enter the width (opening) and depth (leaf reach) on the door's equipment type",
       "doors_too_narrow": "{{count}} door(s) narrower than a robot through them: {{doors}} — a door must be at least as wide as a loaded robot. Check the door type's width (its opening)",
-      "door_leaf_reaches": "{{count}} node(s) where a stopped robot stands in a door's leaf: {{nodes}} — a robot stops short of a node by its arrival radius, on the door's side. Move each node that much farther from the door, and its neighbours a little if they come too near"
+      "door_leaf_reaches": "{{count}} node(s) where a stopped robot stands in a door's leaf: {{nodes}} — a robot stops short of a node by its arrival radius, on the door's side. Move each node that much farther from the door, and its neighbours a little if they come too near",
+      "wait_nodes_short_for_model": "{{count}} robot model(s) with fewer wait nodes they may use than robots: {{names}} (wait nodes/robots) — list the model on more wait nodes or wait zones"
     }
   },
   "systemNames": {

@@ -208,6 +208,55 @@ fn the_bundle_puts_in_what_the_overlay_places() {
     }
 }
 
+/// Every wait spot lists the models that work its zone by their stand-ins, and
+/// every robot starts on a spot that lists its model, so no robot is sent to
+/// another wait node as the seed starts. See ADR-104.
+#[test]
+fn every_wait_spot_lists_the_models_of_its_zone() {
+    let (spec, site, pack) = battery_50();
+    let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    let doc = overlay(&site);
+    let lists: BTreeMap<&str, Vec<&str>> = doc["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["service_point"] == true)
+        .map(|n| {
+            let models = n["wait_models"]
+                .as_array()
+                .map(|ids| ids.iter().filter_map(|id| id.as_str()).collect())
+                .unwrap_or_default();
+            (n["id"].as_str().unwrap(), models)
+        })
+        .collect();
+    assert_eq!(lists.len(), 50);
+    let stand_ins: BTreeSet<&str> = seed
+        .robot_models
+        .iter()
+        .map(|m| m.stand_in.as_str())
+        .collect();
+    for (spot, models) in &lists {
+        assert!(!models.is_empty(), "{spot} lists no model");
+        assert!(
+            models.iter().all(|m| stand_ins.contains(m)),
+            "{spot}: {models:?}"
+        );
+    }
+    for r in &seed.robots {
+        let model = seed
+            .robot_models
+            .iter()
+            .find(|m| m.name == r.model)
+            .unwrap();
+        assert!(
+            lists[r.node.as_str()].contains(&model.stand_in.as_str()),
+            "{} starts on {}, which does not list its model",
+            r.serial,
+            r.node
+        );
+    }
+}
+
 /// Every payload the seed declares has a weight and a model whose slot takes
 /// it, and every model's slot names only declared payloads: the fleet gives a
 /// payload's work only to a robot whose slot takes it.

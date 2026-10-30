@@ -178,6 +178,16 @@ def payloads(api: Api, seed: dict) -> dict:
     return made
 
 
+def swap_model_stand_ins(overlay: dict, seed: dict) -> None:
+    """Names each model in the wait spots' and wait zones' model lists by the id
+    Solution gave it, in place of the stand-in the generator wrote (ADR-104). A
+    bundle from before the lists carries no stand-ins and is left as it is."""
+    ids = {m["stand_in"]: m["id"] for m in seed["robot_models"] if "stand_in" in m}
+    for item in overlay.get("nodes", []) + overlay.get("zones", []):
+        if "wait_models" in item:
+            item["wait_models"] = [ids.get(model, model) for model in item["wait_models"]]
+
+
 def robots(api: Api, seed: dict, payload_ids: dict, updated: list) -> list:
     """The robot assignments: each model's robots, made when missing. A model's
     slots take the payloads the bundle names for it; a model that differs from the
@@ -194,6 +204,7 @@ def robots(api: Api, seed: dict, payload_ids: dict, updated: list) -> list:
             row = api.call("GET", f"/robot-models/{row['id']}")
             updated.append(m["name"])
         models[m["name"]] = row
+        m["id"] = row["id"]
     by_model: dict[str, list] = {}
     for robot in seed["robots"]:
         model = models[robot["model"]]
@@ -444,6 +455,7 @@ def main() -> int:
     payload_ids = payloads(api, seed)
     updated: list = []
     assignments = robots(api, seed, payload_ids, updated)
+    swap_model_stand_ins(overlay, seed)
     roster(seed, args.folder)
     sol = solution(api, seed, map_row, overlay, assignments, install,
                    list(payload_ids.values()), models_changed=bool(updated))
