@@ -1237,7 +1237,8 @@ impl FleetRuntime {
             };
             match self.declared_capabilities.get(serial) {
                 Some(declared) => {
-                    handle.capabilities = declared.clone();
+                    handle.capabilities =
+                        Self::declared_on_channel(declared, &handle.reported_capabilities);
                     outcome.reached += 1;
                 }
                 None => handle.capabilities = handle.reported_capabilities.clone(),
@@ -2234,6 +2235,23 @@ impl FleetRuntime {
         self.core.charger_readouts()
     }
 
+    /// What a robot with a roster declaration may exercise: the declaration,
+    /// plus the channel fidelity the adapter carrying the robot reports.
+    /// Fidelity is the (robot, adapter) pair's, not the model's, so a
+    /// declaration that names none does not take it away; the fleet's watch
+    /// on lost work and its recovery key on it. See ADR-052.
+    fn declared_on_channel(declared: &Capabilities, reported: &Capabilities) -> Capabilities {
+        let mut caps = declared.clone();
+        for id in &reported.entries {
+            if capability::definition(id.as_str())
+                .is_some_and(|def| def.grain == capability::Grain::Fidelity)
+            {
+                caps.add(id.as_str());
+            }
+        }
+        capability::within_channel(caps)
+    }
+
     /// Register a robot, spawning its Actor task. Returns the robot id.
     ///
     /// An id already registered keeps its actor: the new session is dropped.
@@ -2248,8 +2266,10 @@ impl FleetRuntime {
         let capabilities = serial_number
             .as_deref()
             .and_then(|s| self.declared_capabilities.get(s))
-            .cloned()
-            .unwrap_or_else(|| reported_capabilities.clone());
+            .map_or_else(
+                || reported_capabilities.clone(),
+                |declared| Self::declared_on_channel(declared, &reported_capabilities),
+            );
         let initial = RobotReport {
             snapshot: session.snapshot().clone(),
             consecutive_failures: session.consecutive_failures(),
@@ -2719,8 +2739,16 @@ impl FleetRuntime {
         // `robot_states` without this second step — it must not steal the tick's
         // events).
         let mut inputs = self.robot_states();
+        // A robot whose answer to work sent it is still to come is not free.
+        // Work decided for it would go out behind the first, and a robot that
+        // finished the first at once and took up another mission would start
+        // its finished list over before any tick read the first as done.
+        let answering: HashSet<Uuid> = self.awaited.values().map(|w| w.robot_id).collect();
         for input in &mut inputs {
             input.task_events = events_by_robot.remove(&input.robot_id).unwrap_or_default();
+            if answering.contains(&input.robot_id) {
+                input.available = false;
+            }
         }
         while let Ok((robot, interrupt)) = self.undelivered_rx.try_recv() {
             self.core.interrupt_undelivered(robot, &interrupt);
@@ -4411,6 +4439,49 @@ mod tests {
             };
             (port, sent, event_tx)
         }
+
+        /// A port whose state reports the test sends: the port, its robot,
+        /// where its dispatches land and the sender of its state.
+        fn reporting() -> (
+            Self,
+            Uuid,
+            HeldDispatches,
+            std::sync::mpsc::Sender<probe_fleet_interface::RobotStateUpdated>,
+        ) {
+            let robot_id = Uuid::new_v4();
+            let (state_tx, state_rx) = std::sync::mpsc::channel();
+            let (_event_tx, event_rx) = std::sync::mpsc::channel();
+            let sent = Arc::default();
+            let port = Self {
+                robot_id,
+                caps: nav_caps(),
+                sent: Arc::clone(&sent),
+                state_rx: Mutex::new(Some(state_rx)),
+                event_rx: Mutex::new(Some(event_rx)),
+                _state_tx: state_tx.clone(),
+            };
+            (port, robot_id, sent, state_tx)
+        }
+    }
+
+    /// `robot`'s state report: on `executing` of `mission` when it names one,
+    /// idle otherwise, having finished `completed` of that mission.
+    fn state_report(
+        robot: Uuid,
+        executing: Option<Uuid>,
+        mission: Option<Uuid>,
+        completed: Vec<Uuid>,
+    ) -> probe_fleet_interface::RobotStateUpdated {
+        let run = if executing.is_some() {
+            RobotRunState::Navigating
+        } else {
+            RobotRunState::Idle
+        };
+        let mut state = probe_fleet_interface::RobotStateUpdated::new(robot, 0.0, 0.0, 0.0, run);
+        state.executing_task = executing;
+        state.executing_mission = mission;
+        state.completed_tasks = completed;
+        state
     }
 
     impl FleetInterfacePort for HeldAnswerPort {
@@ -4467,6 +4538,130 @@ mod tests {
             assert!(Instant::now() < deadline, "{what}");
             tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS)).await;
         }
+    }
+
+    /// A robot whose answer to a dispatch is still to come gets no other work
+    /// while another robot is free: a second mission's task queued behind the
+    /// first could reach a robot that finished the first at once, and the
+    /// robot, taking up the new mission, would start its finished list over
+    /// before any tick read the first as done. The first then ends on the
+    /// robot's report once its acceptance comes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_robot_whose_answer_is_still_to_come_gets_no_other_work() {
+        let (busy_port, busy, busy_sent, busy_state) = HeldAnswerPort::reporting();
+        let (port, robot, sent, state) = HeldAnswerPort::reporting();
+        let elsewhere = Uuid::new_v4();
+        busy_state
+            .send(state_report(busy, Some(elsewhere), None, vec![]))
+            .unwrap();
+        state.send(state_report(robot, None, None, vec![])).unwrap();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(busy_port)));
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+        runtime.submit_mission(nav_mission()).unwrap();
+        runtime.submit_mission(nav_mission()).unwrap();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        tick_until(&mut runtime, "no work reached the robot", |_, _| {
+            !sent.lock().unwrap().is_empty()
+        })
+        .await;
+        let first = sent.lock().unwrap()[0].0;
+
+        // The other robot comes free; a tick runs before the answer comes.
+        busy_state
+            .send(state_report(busy, None, None, vec![elsewhere]))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 2)).await;
+        runtime.tick().await;
+        assert!(
+            !runtime
+                .awaited
+                .iter()
+                .any(|(task, w)| *task != first && w.robot_id == robot),
+            "a second task was decided for the robot still to answer"
+        );
+
+        // The robot takes the first and finishes it at once.
+        let (_, answer) = sent.lock().unwrap().remove(0);
+        answer
+            .send(Ok(probe_fleet_interface::AdapterAck::Accepted))
+            .unwrap();
+        let mission = runtime
+            .core
+            .missions()
+            .iter()
+            .find(|m| m.dag().task(crate::TaskId::from_uuid(first)).is_some())
+            .map(|m| m.id().as_uuid());
+        state
+            .send(state_report(robot, None, mission, vec![first]))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 2)).await;
+        tick_until(&mut runtime, "the finished task never ended", |rt, _| {
+            rt.core.missions().iter().any(|m| {
+                m.dag()
+                    .task(crate::TaskId::from_uuid(first))
+                    .is_some_and(|t| t.state() == crate::task::TaskState::Completed)
+            })
+        })
+        .await;
+
+        // Answers still held would keep the actors waiting out their receipts.
+        busy_sent.lock().unwrap().clear();
+        sent.lock().unwrap().clear();
+        runtime.shutdown().await;
+    }
+
+    /// A roster declaration does not take away the channel fidelity the
+    /// adapter carrying the robot reports: the watch on lost work and the
+    /// recovery key on it.
+    #[tokio::test]
+    async fn a_declaration_keeps_the_channel_fidelity_the_adapter_reports() {
+        let mut reported = nav_caps();
+        reported.add(capability::CONDUIT);
+        reported.add(capability::FULL_FIDELITY_STATE);
+        let mut runtime = runtime();
+        runtime.apply_robot_roster(
+            "sol-1",
+            declare(
+                "SL-002",
+                None,
+                &[capability::NAVIGATION, capability::CONDUIT],
+            ),
+            None,
+        );
+        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), reported, 1));
+        runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SL-002"));
+        assert!(
+            runtime.robot_states()[0]
+                .capabilities
+                .has(capability::FULL_FIDELITY_STATE),
+            "registered after the roster"
+        );
+
+        runtime.apply_robot_roster(
+            "sol-1",
+            declare(
+                "SL-002",
+                None,
+                &[
+                    capability::NAVIGATION,
+                    capability::CONDUIT,
+                    capability::LOAD_HANDLING,
+                ],
+            ),
+            None,
+        );
+        let input = &runtime.robot_states()[0];
+        assert!(
+            input.capabilities.has(capability::FULL_FIDELITY_STATE),
+            "a roster applied after"
+        );
+        assert!(
+            input.capabilities.has(capability::LOAD_HANDLING),
+            "the declaration in force"
+        );
+
+        runtime.shutdown().await;
     }
 
     /// A robot's report that its task ended, overtaking the acceptance of that

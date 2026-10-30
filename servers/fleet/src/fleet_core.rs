@@ -12396,14 +12396,19 @@ impl FleetCore {
             .collect()
     }
 
-    /// Drops a robot's route as its `task` ends, unless the robot is bound to
-    /// other work now: then the route is that work's, and the report is a late
-    /// copy of an earlier ending (MQTT delivers at least once).
+    /// Drops a robot's route as its `task` ends, unless the route was planned
+    /// for another task: then the report is a late copy of an earlier ending
+    /// (MQTT delivers at least once) and the route is the newer work's.
+    ///
+    /// Judged by whose the route is, not by what else the robot is bound to: a
+    /// binding left behind by work that never ran would otherwise keep a robot
+    /// that finished holding the route it drove, and every robot behind it
+    /// waiting.
     fn end_route(&mut self, robot_id: Uuid, task: Uuid) {
         if self
-            .task_robot
-            .iter()
-            .any(|(other, robot)| *robot == robot_id && *other != task)
+            .route_heads
+            .get(&robot_id)
+            .is_some_and(|head| head.task != task)
         {
             return;
         }
@@ -26794,6 +26799,34 @@ pub(crate) mod tests {
             route_from_e1(&mut core, robot, releasing(other, 4.0, 1, task)),
             ["E1", "E2", "G"],
             "driving through"
+        );
+    }
+
+    /// A route goes with the task it was planned for: the robot that finishes
+    /// it lets it go though a binding of other work is left behind, and a late
+    /// copy of an earlier task's ending leaves the route of the task now out.
+    #[test]
+    fn a_route_ends_with_the_task_it_was_planned_for() {
+        let graph = line_graph(10, None);
+        let (robot, left_behind, done) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let completed = |task_id| RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id,
+        };
+
+        let mut core = core_on_line(&graph, Vec::new());
+        core.task_robot.insert(left_behind, robot);
+        core.take_route(robot, done, line_route(10), (0.0, 0.0));
+        core.apply_robot_event(&completed(done));
+        assert!(!core.routes.contains_key(&robot), "its own task ended");
+
+        let mut core = core_on_line(&graph, Vec::new());
+        core.take_route(robot, done, line_route(10), (0.0, 0.0));
+        core.apply_robot_event(&completed(left_behind));
+        assert_eq!(
+            core.route_of(robot),
+            Some(line_route(10).as_slice()),
+            "a late copy"
         );
     }
 
