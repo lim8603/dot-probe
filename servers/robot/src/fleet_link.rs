@@ -942,36 +942,35 @@ impl Link {
 
     /// The doors of `msg` on `route` with the route index of each one's node before
     /// and node past it, in route order; refused before anything moves when a door
-    /// cannot be passed. See ADR-102.
+    /// cannot be passed.
+    ///
+    /// A pass is where the route runs straight from the node before to the node
+    /// past, the first such place past the door before it, so passes never
+    /// overlap. A door node the route meets elsewhere is no pass: a route that
+    /// starts on the link beside a door may come back over its node first. See
+    /// ADR-102.
     fn doors(
         &self,
         msg: &pb::DispatchRequest,
         route: &[String],
     ) -> Result<Vec<(DoorPass, usize, usize)>, String> {
         let mut placed = Vec::with_capacity(msg.doors.len());
+        let mut from = 0;
         for (i, door) in doors_from_pb(&msg.doors)?.into_iter().enumerate() {
-            let at = |node: &str| route.iter().position(|n| n == node);
-            let (Some(before), Some(after)) = (at(&door.before), at(&door.after)) else {
+            let Some(before) = route.get(from..).and_then(|rest| {
+                rest.windows(2)
+                    .position(|pair| pair[0] == door.before && pair[1] == door.after)
+                    .map(|at| from + at)
+            }) else {
                 return Err(format!(
-                    "doors[{i}]: `{}` and `{}` are not both on the route",
+                    "doors[{i}]: the route runs nowhere from `{}` straight to `{}` past \
+                     the doors before it",
                     door.before, door.after
                 ));
             };
-            if after <= before {
-                return Err(format!(
-                    "doors[{i}]: the route reaches `{}` before `{}`",
-                    door.after, door.before
-                ));
-            }
             self.check_door(i, &door)?;
-            placed.push((door, before, after));
-        }
-        placed.sort_by_key(|(_, before, _)| *before);
-        if let Some(pair) = placed.windows(2).find(|pair| pair[1].1 < pair[0].2) {
-            return Err(format!(
-                "doors: `{}` and `{}` overlap on the route",
-                pair[0].0.equipment_id, pair[1].0.equipment_id
-            ));
+            from = before + 1;
+            placed.push((door, before, before + 1));
         }
         Ok(placed)
     }

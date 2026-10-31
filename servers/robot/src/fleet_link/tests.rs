@@ -2201,13 +2201,18 @@ fn doors_the_robot_cannot_pass_are_refused_before_it_moves() {
     let mut link = ready(&on);
     let mut refused = |doors: &[DoorPass]| refusal(&mut link, &through_doors(&route, doors, &on.0));
 
-    assert!(refused(&[door("door-1", "B", "X", "RF")]).contains("not both on the route"));
-    assert!(refused(&[door("door-1", "C", "B", "RF")]).contains("reaches `B` before `C`"));
-    let both = [
-        door("door-1", "B", "D", "RF"),
-        door("door-2", "C", "E", "RF"),
+    let no_pass = "the route runs nowhere from";
+    assert!(refused(&[door("door-1", "B", "X", "RF")]).contains(no_pass));
+    assert!(refused(&[door("door-1", "C", "B", "RF")]).contains(no_pass));
+    assert!(
+        refused(&[door("door-1", "B", "D", "RF")]).contains(no_pass),
+        "not straight"
+    );
+    let out_of_order = [
+        door("door-2", "C", "D", "RF"),
+        door("door-1", "A", "B", "RF"),
     ];
-    assert!(refused(&both).contains("overlap"));
+    assert!(refused(&out_of_order).contains("doors[1]"));
     let mut transfer = door("door-1", "B", "C", "RF");
     transfer.protocol = rf_protocol();
     assert!(refused(&[transfer]).contains("passes no door"));
@@ -2359,33 +2364,64 @@ fn a_release_lets_the_robot_on_only_for_its_try_and_only_further() {
     );
 }
 
-/// No release ends inside a door's pass, where the door would close on the robot:
-/// a dispatch released so is refused, and so is such a release; the robot begins
-/// the door's stages only once the route is released past it.
+/// No release ends inside a door's pass, where the door would close on the robot;
+/// the robot begins the door's stages only once the route is released past it.
 #[test]
 fn a_release_never_ends_inside_a_door_pass() {
+    assert!(
+        super::release_refused(2, 5, &[(1, 3)])
+            .is_some_and(|why| why.contains("inside a door's pass"))
+    );
+    assert_eq!(super::release_refused(3, 5, &[(1, 3)]), None);
+
     let on = row("f1");
     let route = ["A", "B", "C", "D", "E"];
-    let through = |until| {
-        released(
-            through_doors(&route, &[door("door-1", "B", "D", "RF")], &on.0),
-            until,
+    let mut link = ready(&on);
+    let job = job(
+        &mut link,
+        &released(
+            through_doors(&route, &[door("door-1", "B", "C", "RF")], &on.0),
+            1,
+        ),
+    );
+    assert_eq!((job.doors[0].before, job.doors[0].after), (1, 2));
+    assert!(!link.released_through(2), "the door's stages wait");
+    link.take_interrupt(&release(&task(1), 2, 1, 2)).unwrap();
+    assert!(link.released_through(2), "released past the door");
+}
+
+/// A door's pass is where the route runs straight from the node before it to the
+/// node past it, not where the route first meets either: a robot on the link
+/// beside a door, routed back over the door's node first, is released up to that
+/// node and drives on, and a route that meets the node past the door first is
+/// still taken.
+#[test]
+fn a_door_pass_is_read_where_the_route_runs_through_it() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let back_over = pb::DispatchRequest {
+        starts_on_link: true,
+        ..released(
+            through_doors(
+                &["B", "A", "B", "C", "D"],
+                &[door("door-1", "B", "C", "RF")],
+                &on.0,
+            ),
+            1,
         )
     };
-    let mut link = ready(&on);
-    assert!(refusal(&mut link, &through(2)).contains("inside a door's pass"));
+    let taken = job(&mut link, &back_over);
+    assert_eq!((taken.doors[0].before, taken.doors[0].after), (2, 3));
+    assert_eq!(taken.released, Some(1));
 
-    let job = job(&mut link, &through(1));
-    assert_eq!((job.doors[0].before, job.doors[0].after), (1, 3));
-    let id = task(1);
-    assert!(
-        link.take_interrupt(&release(&id, 2, 1, 2))
-            .unwrap_err()
-            .contains("inside a door's pass")
+    let mut link = ready(&on);
+    let past_first = through_doors(
+        &["C", "B", "A", "B", "C"],
+        &[door("door-1", "B", "C", "RF")],
+        &on.0,
     );
-    assert!(!link.released_through(3), "the door's stages wait");
-    link.take_interrupt(&release(&id, 2, 1, 3)).unwrap();
-    assert!(link.released_through(3), "released past the door");
+    let job = job(&mut link, &past_first);
+    assert_eq!((job.doors[0].before, job.doors[0].after), (3, 4));
 }
 
 /// A dispatch released behind the link the robot stands on, or past its route's
