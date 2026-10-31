@@ -1745,7 +1745,7 @@ impl WorldContext {
         let end = entries
             .first()
             .map_or(window, |(stop, _)| (*stop).min(window));
-        let end = holds.short_of_others(route, floor, end, input.robot_id, &self.lanes);
+        let end = holds.short_of_others(route, floor, end, input.robot_id, self);
         RouteRelease {
             task: spec.task_id,
             attempt: spec.attempt,
@@ -1834,10 +1834,10 @@ impl ReleaseStep {
         route: &[String],
         until: usize,
         holds: &NodeHolds,
-        lanes: &Lanes,
+        world: &WorldContext,
     ) -> Option<Held> {
         self.first.as_ref()?;
-        holds.first_held(route, until, self.exit, self.robot, lanes)
+        holds.first_held(route, until, self.exit, self.robot, world)
     }
 
     /// The zones ahead the robot asks for this tick: none while its way out of
@@ -1947,6 +1947,18 @@ impl NodeHolds {
         }
     }
 
+    /// Takes for `robot`, to stand at `node` with no way on, what it holds
+    /// there (see [`Self::take_around`]). A robot let into a dock comes back
+    /// out to its entry node, where its work ends, and stands there with no
+    /// way on: it holds the node from then, and through its way back out.
+    fn take_standing(&mut self, node: &str, robot: Uuid, world: &WorldContext) {
+        self.take_around(node, robot, &world.lanes);
+        if let Some(entry) = world.dock_entry(node) {
+            self.take(entry, robot);
+            self.take_around(entry, robot, &world.lanes);
+        }
+    }
+
     /// `end` pulled back to short of where `route` past `from`, up to `end`, is
     /// first held by another robot (see [`Self::first_held`]). Never below
     /// `from`: a robot is not let go less than it already may drive.
@@ -1956,9 +1968,9 @@ impl NodeHolds {
         from: usize,
         end: usize,
         robot: Uuid,
-        lanes: &Lanes,
+        world: &WorldContext,
     ) -> usize {
-        self.first_held(route, from, end, robot, lanes)
+        self.first_held(route, from, end, robot, world)
             .map_or(end, |held| held.index - 1)
     }
 
@@ -1966,7 +1978,8 @@ impl NodeHolds {
     /// let drive to: a node another robot holds, the node a lane starts at
     /// that another robot holds the other way, as a robot let stand there with
     /// the lane next holds it, or the route's last node where another robot
-    /// holds a lane the way toward it. A robot let drive to the end of its
+    /// holds a lane the way toward it, or toward the entry node of the dock
+    /// the route ends in. A robot let drive to the end of its
     /// route holds the lanes there both ways, and the other robot would wait
     /// for its node with its way on through the lane, while this one's next
     /// way may come back through it. A lane starting at `from` itself stops
@@ -1977,7 +1990,7 @@ impl NodeHolds {
         from: usize,
         end: usize,
         robot: Uuid,
-        lanes: &Lanes,
+        world: &WorldContext,
     ) -> Option<Held> {
         let last = end.min(route.len().saturating_sub(1));
         for i in from..=last {
@@ -1998,33 +2011,31 @@ impl NodeHolds {
                     });
                 }
                 if i + 1 == route.len() {
-                    let mut others: Vec<Uuid> =
-                        lanes
-                            .toward(&route[i])
-                            .flat_map(|(lane, toward)| {
-                                self.lanes.get(&lane).into_iter().flatten().filter(
-                                    move |(_, held)| {
-                                        held.is_some_and(|way| toward.is_none_or(|t| t == way))
-                                    },
-                                )
-                            })
-                            .map(|(r, _)| *r)
-                            .filter(|r| *r != robot)
-                            .collect();
-                    others.sort_unstable();
-                    others.dedup();
-                    if !others.is_empty() {
-                        return Some(Held {
-                            index: i,
-                            holders: others,
-                            lane: true,
-                        });
+                    // A route into a dock ends at its contact node, but the
+                    // robot comes back out to stand at the entry node: it is
+                    // held short of that node, not at it, as there it would
+                    // hold the node the other robot waits for while waiting
+                    // for it. A robot already at the entry node is not held.
+                    let entry = world.dock_entry(&route[i]).and_then(|entry| {
+                        let at = route[..i].iter().rposition(|node| node == entry)?;
+                        (at > from).then_some((at, entry))
+                    });
+                    let stands = std::iter::once((i, route[i].as_str())).chain(entry);
+                    for (index, node) in stands {
+                        let others = self.driving_toward(node, robot, &world.lanes);
+                        if !others.is_empty() {
+                            return Some(Held {
+                                index,
+                                holders: others,
+                                lane: true,
+                            });
+                        }
                     }
                 }
             }
             let Some((lane, way)) = route
                 .get(i + 1)
-                .and_then(|next| lanes.link(&route[i], next))
+                .and_then(|next| world.lanes.link(&route[i], next))
             else {
                 continue;
             };
@@ -2046,6 +2057,29 @@ impl NodeHolds {
             }
         }
         None
+    }
+
+    /// The robots other than `robot` that hold a lane the way toward `node`,
+    /// as each drives on through it; one holding a lane both ways stands with
+    /// no way on and is not counted.
+    fn driving_toward(&self, node: &str, robot: Uuid, lanes: &Lanes) -> Vec<Uuid> {
+        let mut others: Vec<Uuid> = lanes
+            .toward(node)
+            .flat_map(|(lane, toward)| {
+                self.lanes
+                    .get(&lane)
+                    .into_iter()
+                    .flatten()
+                    .filter(move |(_, held)| {
+                        held.is_some_and(|way| toward.is_none_or(|t| t == way))
+                    })
+            })
+            .map(|(r, _)| *r)
+            .filter(|r| *r != robot)
+            .collect();
+        others.sort_unstable();
+        others.dedup();
+        others
     }
 }
 
@@ -9643,8 +9677,7 @@ impl FleetCore {
     fn way_out(&self, step: &ReleaseStep, holds: &NodeHolds) -> Option<Held> {
         let route = self.routes.get(&step.robot)?;
         let release = self.releases.get(&step.robot)?;
-        let lanes = &self.world.as_ref()?.lanes;
-        step.way_out(route, release.until, holds, lanes)
+        step.way_out(route, release.until, holds, self.world.as_ref()?)
     }
 
     /// What each robot in `inputs` holds now (see [`NodeHolds`]). A robot that
@@ -9700,14 +9733,7 @@ impl FleetCore {
                 _ => at,
             };
             if let Some(node) = no_way_on {
-                holds.take_around(node, robot, &world.lanes);
-                // A robot let into a dock comes back out to its entry node,
-                // where its work ends, and stands there with no way on: it
-                // holds the node from then, and through its way back out.
-                if let Some(entry) = world.dock_entry(node) {
-                    holds.take(entry, robot);
-                    holds.take_around(entry, robot, &world.lanes);
-                }
+                holds.take_standing(node, robot, world);
             }
         }
         holds
@@ -9794,8 +9820,7 @@ impl FleetCore {
         way_out: Option<Held>,
         holds: &mut NodeHolds,
     ) -> Option<InterruptIntent> {
-        let no_lanes = Lanes::default();
-        let lanes = self.world.as_ref().map_or(&no_lanes, |world| &world.lanes);
+        let world = self.world.as_ref()?;
         let (Some(release), Some(route)) = (
             self.releases.get_mut(&step.robot),
             self.routes.get(&step.robot),
@@ -9817,7 +9842,7 @@ impl FleetCore {
                 }
             }
         };
-        let end = match holds.first_held(route, release.until, end, step.robot, lanes) {
+        let end = match holds.first_held(route, release.until, end, step.robot, world) {
             Some(held) => {
                 let cut = held.index - 1;
                 short_of.get_or_insert(held);
@@ -9839,11 +9864,11 @@ impl FleetCore {
         if end <= release.until {
             return None;
         }
-        holds.take_route(route, release.until + 1, end, step.robot, lanes);
-        // Let drive to the end of its route, it holds the lanes there from
-        // now, for the robots judged after it this tick as for the next.
+        holds.take_route(route, release.until + 1, end, step.robot, &world.lanes);
+        // Let drive to the end of its route, it holds what it stands at there
+        // from now, for the robots judged after it this tick as for the next.
         if end + 1 == route.len() {
-            holds.take_around(&route[end], step.robot, lanes);
+            holds.take_standing(&route[end], step.robot, world);
         }
         release.until = end;
         release.revision += 1;
