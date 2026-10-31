@@ -1220,6 +1220,110 @@ fn aside_through_the_waiter() {
     }
 }
 
+/// Two robots at either end of the lane, each with the other's node next: the
+/// one at `E1` has a way round by `O` and `K`, the one at `E2` none. The one
+/// with a way is sent round, whichever comes first in the fleet's order, and
+/// whether the two stand on their nodes or on the edge of the arrival radius,
+/// where a robot halts on arriving.
+#[test]
+fn of_two_facing_the_one_with_a_way_round_is_sent_round() {
+    let (nodes, links) = entry_pair_with_a_way_round();
+    let mut ids = [Uuid::new_v4(), Uuid::new_v4()];
+    ids.sort_unstable();
+    let orders = [(ids[0], ids[1]), (ids[1], ids[0])];
+    for ((round, stuck), off) in orders.into_iter().flat_map(|o| [(o, false), (o, true)]) {
+        let mut core = Scene::new(nodes.clone(), &links, Vec::new()).core();
+        // Stopped as each came within the arrival radius, each stands a hair
+        // past it from its node.
+        let edge = if off {
+            core.world
+                .as_ref()
+                .expect("a world")
+                .graph
+                .node_arrival_radius()
+                + 1e-9
+        } else {
+            0.0
+        };
+        let mut tasks = Vec::new();
+        for (robot, route, target, place) in [
+            (round, ["E1", "E2", "G"], "G", (0.0, 0.0)),
+            (stuck, ["E2", "E1", "O"], "O", (STEP, 0.0)),
+        ] {
+            let (mission, task) = nav_mission_to(target);
+            core.submit_mission(mission).expect("an order");
+            core.take_route(robot, task, route.map(str::to_owned).to_vec(), place);
+            core.confirm_dispatch(task, robot);
+            tasks.push(task);
+        }
+        for (waiting, node, holder) in [(round, "E2", stuck), (stuck, "E1", round)] {
+            core.node_waits.insert(
+                waiting,
+                NodeWait {
+                    node: node.to_owned(),
+                    holders: vec![holder],
+                    lane: true,
+                },
+            );
+        }
+        core.find_wait_rings();
+        let inputs = [
+            input(round, -edge, 0.0, false),
+            input(stuck, STEP + edge, 0.0, false),
+        ];
+        let sent = core.reroute_blocked(&inputs);
+        let cancel = Interrupt::CancelTask { task_id: tasks[0] };
+        assert!(
+            sent.iter()
+                .any(|i| i.robot_id == round && i.interrupt == cancel),
+            "{sent:?}"
+        );
+    }
+}
+
+/// TC-17: a robot at `E1` held by one standing at `E2` with no way on was sent
+/// round a robot at `O` before, on the same task; that one has gone since. The
+/// only way round `E2` lies by `O`: kept off still, the robot would have no way
+/// round and wait for good, so it is sent round by `O`, keeping off `E2` alone.
+#[test]
+fn stale_way_round() {
+    let (nodes, links) = entry_pair_with_a_way_round();
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let (robot, blocker) = (Uuid::new_v4(), Uuid::new_v4());
+    let (mission, task) = nav_mission_to("G");
+    core.submit_mission(mission).expect("an order");
+    core.take_route(
+        robot,
+        task,
+        ["E1", "E2", "G"].map(str::to_owned).to_vec(),
+        (0.0, 0.0),
+    );
+    core.confirm_dispatch(task, robot);
+    core.reroutes.insert(task, BTreeSet::from(["O".to_owned()]));
+    core.node_waits.insert(
+        robot,
+        NodeWait {
+            node: "E2".to_owned(),
+            holders: vec![blocker],
+            lane: true,
+        },
+    );
+    let inputs = [
+        input(robot, 0.0, 0.0, false),
+        input(blocker, STEP, 0.0, true),
+    ];
+    let sent = core.reroute_blocked(&inputs);
+    assert!(
+        sent.iter()
+            .any(|i| i.robot_id == robot && i.interrupt == Interrupt::CancelTask { task_id: task }),
+        "{sent:?}"
+    );
+    assert_eq!(
+        core.reroute_cancels.get(&task),
+        Some(&BTreeSet::from(["E2".to_owned()]))
+    );
+}
+
 /// A line `P` to `E` to `G`, and a dock off `E`: its contact node `D`, with a
 /// link in from `E` and one back out to it.
 fn dock_off_a_line() -> (Vec<RouteNode>, Vec<RouteLink>) {

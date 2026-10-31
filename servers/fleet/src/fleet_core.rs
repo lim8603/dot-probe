@@ -1395,7 +1395,7 @@ impl WorldContext {
     }
 
     /// The node a robot at `(x, y)` stands at: the one nearest it, where it
-    /// stands within that node's arrival radius.
+    /// stands within that node's arrival radius and [`NODE_AT_SLACK_M`] more.
     fn node_at(&self, x: f64, y: f64) -> Option<&str> {
         self.graph
             .nearest_node(x, y)
@@ -1403,7 +1403,7 @@ impl WorldContext {
                 let radius = n
                     .arrival_radius
                     .unwrap_or_else(|| self.graph.node_arrival_radius());
-                (n.position.x - x).hypot(n.position.y - y) <= radius
+                (n.position.x - x).hypot(n.position.y - y) <= radius + NODE_AT_SLACK_M
             })
             .map(|n| n.id.as_str())
     }
@@ -2261,6 +2261,13 @@ struct RouteHead {
 /// metres: a robot heading for a point keeps within a few centimetres of the
 /// line to it, so a quarter of a metre off it, it has left that node behind.
 const APPROACH_SLACK_M: f64 = 0.25;
+
+/// How far past a node's arrival radius a robot still stands at the node, in
+/// metres. A robot halts as it comes within the radius, so a robot that has
+/// arrived stands on the circle's edge, its reported pose a hair either side
+/// of it: judged on the radius alone, a robot stopped at a node may stand at
+/// none, and what it holds or blocks goes unread.
+const NODE_AT_SLACK_M: f64 = 0.05;
 
 /// How close two zone entries along a robot's way are taken as one crossing,
 /// in metres: edges drawn to meet, apart only by rounding.
@@ -13408,7 +13415,8 @@ impl FleetCore {
     /// stand there with no way on, or wait for it in turn round a ring, and are
     /// not being moved aside (see [`Self::standing_in_the_way`]), once it has
     /// waited there [`SitePolicy::reroute_after_ms`], where it can reach its
-    /// task's place keeping off their nodes: its task is cancelled, to go out
+    /// task's place keeping off their nodes, and off those its earlier tries
+    /// were sent round that a robot still stands on: its task is cancelled, to go out
     /// again on such a route once its robot lets it go, and the cancel goes
     /// out again should it not reach the robot (see
     /// [`Self::interrupt_undelivered`]). Those robots have
@@ -13430,6 +13438,17 @@ impl FleetCore {
         }
         let mut held: Vec<Uuid> = self.node_waits.keys().copied().collect();
         held.sort_unstable();
+        let stood_on: HashSet<String> = self
+            .world
+            .as_ref()
+            .map(|world| {
+                inputs
+                    .iter()
+                    .filter_map(|i| world.node_at(i.position.0, i.position.1))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut cancels = Vec::new();
         for robot in held {
             let Some(off) = self.standing_in_the_way(robot, inputs) else {
@@ -13473,7 +13492,14 @@ impl FleetCore {
             let Some((target, _)) = self.driving_task(task) else {
                 continue;
             };
-            let mut keep_off = sent.cloned().unwrap_or_default();
+            // Of the nodes earlier tries kept off, only those a robot still
+            // stands on: a way one closed opens again once that robot has gone.
+            let mut keep_off: BTreeSet<String> = sent
+                .into_iter()
+                .flatten()
+                .filter(|node| stood_on.contains(node.as_str()))
+                .cloned()
+                .collect();
             keep_off.extend(off);
             let doors = self.door_detours.get(&task).cloned().unwrap_or_default();
             let way_round = inputs
