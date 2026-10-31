@@ -156,6 +156,10 @@ pub struct WorldContext {
     /// Derived: the two-way lanes of the graph above, which traffic lets be
     /// driven one way at a time.
     lanes: Lanes,
+    /// Derived: the ids of the wait nodes ([`Self::wait_nodes`]), sorted. Each
+    /// idle robot asks every tick whether it stands on one, so they are not
+    /// sifted out of the whole graph each time.
+    wait_nodes: Vec<String>,
 }
 
 /// What of the network a robot's routes may take beyond what every robot may:
@@ -664,7 +668,7 @@ impl WorldContext {
         let keep_outs = KeepOut::of(&graph, &zones);
         let door_zones = doors.iter().filter_map(|d| d.zone(&graph)).collect();
         let lanes = Lanes::of(&graph);
-        Self {
+        let mut world = Self {
             design,
             overrides,
             graph,
@@ -677,7 +681,10 @@ impl WorldContext {
             door_zones,
             keep_outs,
             lanes,
-        }
+            wait_nodes: Vec::new(),
+        };
+        world.wait_nodes = world.sift_wait_nodes();
+        world
     }
 
     /// The nodes and links a route from `origin` to `destination` may not use,
@@ -980,7 +987,15 @@ impl WorldContext {
     /// every run. See ADR-095.
     #[must_use]
     pub fn wait_nodes(&self) -> Vec<&RouteNode> {
-        let mut nodes: Vec<&RouteNode> = self
+        self.wait_nodes
+            .iter()
+            .filter_map(|id| self.graph.get_node(id))
+            .collect()
+    }
+
+    /// The ids of [`Self::wait_nodes`], sifted out of the graph, sorted.
+    fn sift_wait_nodes(&self) -> Vec<String> {
+        let mut nodes: Vec<String> = self
             .graph
             .nodes()
             .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
@@ -992,8 +1007,9 @@ impl WorldContext {
                             && z.polygon.contains_point(n.position.x, n.position.y)
                     })
             })
+            .map(|n| n.id.clone())
             .collect();
-        nodes.sort_by(|a, b| a.id.cmp(&b.id));
+        nodes.sort();
         nodes
     }
 
@@ -6827,6 +6843,12 @@ impl FleetCore {
                 self.charger_stand(c.id(), step.as_ref()).0
             })
             .collect();
+        // The nodes other robots keep, as `keeps` judges it, each found once.
+        let kept: HashSet<&str> = inputs
+            .iter()
+            .filter(|other| other.robot_id != input.robot_id && other.localized)
+            .filter_map(|other| world.nearest_node_id(other.position.0, other.position.1))
+            .collect();
         let free: Vec<(WaitTier, &RouteNode)> = world
             .wait_nodes()
             .into_iter()
@@ -6836,12 +6858,7 @@ impl FleetCore {
                     .wait_tier(n, input.model_id.as_deref())
                     .map(|tier| (tier, n))
             })
-            .filter(|(_, n)| {
-                !inputs.iter().any(|other| {
-                    other.robot_id != input.robot_id
-                        && self.keeps(other, Some(&n.id), (n.position.x, n.position.y))
-                })
-            })
+            .filter(|(_, n)| !kept.contains(n.id.as_str()))
             .filter(|(_, n)| !self.wait_moves.values().any(|wait| wait.node == n.id))
             .filter(|(_, n)| {
                 !self
@@ -9933,10 +9950,22 @@ impl FleetCore {
         let Some(world) = self.world.as_ref() else {
             return false;
         };
-        world.wait_nodes().into_iter().any(|n| {
-            world.wait_tier(n, input.model_id.as_deref()).is_some()
-                && self.stands_on(input, Some(&n.id), (n.position.x, n.position.y))
-        })
+        if !input.localized {
+            return false;
+        }
+        // Standing on a node is having reached it, and a robot has reached only
+        // the node it stands at.
+        let (x, y) = input.position;
+        world
+            .node_at(x, y)
+            .filter(|at| {
+                world
+                    .wait_nodes
+                    .binary_search_by(|id| id.as_str().cmp(at))
+                    .is_ok()
+            })
+            .and_then(|at| world.graph.get_node(at))
+            .is_some_and(|n| world.wait_tier(n, input.model_id.as_deref()).is_some())
     }
 
     /// Judges the zones `robot` asks for as one bundle, so that no robot keeps
