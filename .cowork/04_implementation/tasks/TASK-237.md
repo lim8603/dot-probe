@@ -99,6 +99,10 @@
 | S1 (#382) | 앞 시도의 피할 노드는 지금 로봇이 선 것만 이어 피함(`reroute_blocked` `stood_on`) — 다 이어 피하면 | TC-17 `stale_way_round` | P3 |
 | N1 (#382) | 「노드에 섬」 = 도착 반경 + 5 cm(`node_at` `NODE_AT_SLACK_M`) — 반경만 보면 | TC-18 `of_two_facing_the_one_with_a_way_round_is_sent_round`(반경 가장자리 변형) | P3 |
 | B1 (#382) | 불러오기는 선 자리에서 출발할 수 있는 로봇만(`call_back_from_wait` `starts`) — 어디서든 불러오면 | TC-19 `a_robot_that_could_set_off_by_no_node_is_not_called_back`(링크 위 · 링크와 직각) · 첫 꼴(링크 밖 y = 3)은 변이가 살아남음(그래프 밖 로봇은 배정에서 먼저 빠짐) → 링크 위 직각 자세로 바꿈 | P3 |
+| R3 (#384 · 리뷰 003) | 같은 틱에 도크 접촉 노드까지 늘린 release 도 진입 노드와 그 둘레 통로를 곧바로 쥠(`grow_release` → `take_standing` · `node_holds` 와 한 판정) — 접촉 노드 둘레만 쥐면 | 단위 `a_robot_let_into_a_dock_and_one_into_the_lane_at_its_entry`(도크 로봇이 먼저 판정 · 통과 로봇이 통로 안 X 까지 허가받음) | P1 |
+| D2 (#384) | 경로 끝이 도크 접촉 노드면 `first_held` 끝 노드 판정이 진입 노드 쪽 통로도 봄(`driving_toward` · D1 의 반대 순서) — 접촉 노드만 보면 | 같은 단위(통과 로봇이 먼저 판정 · 도크 로봇이 D 까지 허가받음) | P1 |
+| D3 (#384) | 그때 진입 노드 **앞**에 세움 — 진입 노드에 세우면(그 노드를 통로 로봇이 기다리는 동안 통로를 기다리는 고리) | 같은 단위(도크 로봇이 E 까지 허가받음) | P1 |
+| D4 (#384) | 이미 진입 노드에 선 로봇은 붙잡지 않음(`at > from`) — 붙잡으면 | 같은 단위 진입 노드 출발 변형(`index - 1` 이 0 아래로 · 패닉) | P1 |
 
 **찾은 것**
 
