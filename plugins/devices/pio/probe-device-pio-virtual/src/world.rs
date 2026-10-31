@@ -245,6 +245,24 @@ impl EquipmentWorld {
         true
     }
 
+    /// Has port `id`'s equipment show each change of its lines `response_ms` after
+    /// deciding on it, from its next answer on; `0` answers at once. A charger and
+    /// a door keep their own courses. Returns `false` for a port the world does not
+    /// have.
+    pub fn set_response_ms(&self, id: &str, response_ms: u64) -> bool {
+        let Some(port) = self.port(id) else {
+            return false;
+        };
+        let mut guard = lock(&port.state);
+        let state = &mut *guard;
+        for side in [&mut state.hands_over, &mut state.takes] {
+            if let Some(equipment) = side.take() {
+                *side = Some(equipment.with_response_ms(response_ms));
+            }
+        }
+        true
+    }
+
     /// Makes door `id` misbehave as `cause` says from its next answer on, or keep
     /// to its protocol on `None`. Returns `false` for a port the world does not
     /// have or one that is no door.
@@ -470,7 +488,7 @@ impl WorldPio {
             };
             // A port whose protocol never moves the payload this way stands idle with
             // its lines down, as equipment with nothing to do.
-            side.map_or(Some(0), |equipment| equipment.respond(outputs))
+            side.map_or(Some(0), |equipment| equipment.respond_at(outputs, now))
         };
         inputs.map_or(OUT_OF_REACH, |inputs| PioResponse {
             inputs,

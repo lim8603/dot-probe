@@ -405,6 +405,34 @@ fn a_port_set_to_raise_its_error_fails_the_handshake_with_the_payload_still_on_i
     assert!(!loaded);
 }
 
+/// A port given a response time shows each change of its equipment's lines that
+/// long after deciding on it, by the world's clock; a port without one answers at
+/// once.
+#[test]
+fn a_port_given_a_response_time_answers_a_robot_that_long_after_deciding() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = radio("A1", transfer, "STK02A", true);
+    let (late, now) = clocked([spec.clone()]);
+    let (prompt, _) = clocked([spec.clone()]);
+    assert!(late.set_response_ms("A1", 200));
+    assert!(!late.set_response_ms("nowhere", 200));
+    let (mut slow, mut fast) = (late.robot(), prompt.robot());
+    let peer = rf("STK02A");
+    let asked =
+        plan(&spec, Direction::Receive).to_lines(plan(&spec, Direction::Receive).steps[1].outputs);
+
+    let standing = fast.respond(&peer, 0).inputs;
+    assert_eq!(slow.respond(&peer, 0).inputs, standing);
+    let decided = fast.respond(&peer, asked).inputs;
+    assert_ne!(decided, standing, "the step changes the port's lines");
+    for (at, shows) in [(20, standing), (200, standing), (220, decided)] {
+        now.store(at, Ordering::Relaxed);
+        let answer = slow.respond(&peer, asked);
+        assert!(answer.reachable);
+        assert_eq!(answer.inputs, shows, "at {at} ms");
+    }
+}
+
 #[test]
 fn a_world_refuses_a_repeated_port_or_a_shared_radio_address() {
     let [transfer, load, _] = seeded_bodies();

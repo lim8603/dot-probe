@@ -6,7 +6,10 @@
 //! the payload physically is, shared with whatever moves it, so the equipment never
 //! declares a transfer done before the payload has moved. A [`Scenario`] makes it
 //! misbehave the ways a handshake must survive. It answers on the very cycle it
-//! sees the robot's lines, the fastest equipment there is. A charger
+//! sees the robot's lines, the fastest equipment there is, unless it is given a
+//! response time ([`SimEquipment::with_response_ms`]): then each change of its
+//! lines shows that long after it decided on it, as equipment reading its inputs
+//! on a control cycle of its own answers no sooner than that cycle. A charger
 //! ([`SimCharger`]) and a door ([`SimDoor`]) keep courses of their own instead.
 //! See ADR-085.
 
@@ -69,6 +72,12 @@ pub struct SimEquipment {
     at: usize,
     /// The payload is on the equipment.
     material: Arc<AtomicBool>,
+    /// How long each change of its lines takes to show, in ms.
+    response_ms: u64,
+    /// The lines the robot is shown, once the equipment has answered.
+    shown: Option<u8>,
+    /// Lines decided on but not yet shown, and since when.
+    pending: Option<(u8, u64)>,
 }
 
 impl SimEquipment {
@@ -82,7 +91,18 @@ impl SimEquipment {
             scenario: Scenario::Normal,
             at: 0,
             material,
+            response_ms: 0,
+            shown: None,
+            pending: None,
         }
+    }
+
+    /// Shows each change of its lines `response_ms` after deciding on it, when
+    /// answered through [`SimEquipment::respond_at`]; `0` answers at once.
+    #[must_use]
+    pub fn with_response_ms(mut self, response_ms: u64) -> Self {
+        self.response_ms = response_ms;
+        self
     }
 
     /// Takes branch `branch` after the shared steps.
@@ -132,6 +152,38 @@ impl SimEquipment {
             bits |= roles.error;
         }
         Some(self.plan.to_lines(bits))
+    }
+
+    /// [`SimEquipment::respond`] at `now_ms` on a monotonic clock, keeping the
+    /// response time: lines it decides on show once they have stood for
+    /// `response_ms`, and until then the robot is shown the lines before. Its
+    /// first answer shows at once, as the lines equipment stands with before any
+    /// robot comes. Lines that change again before showing start their wait
+    /// over.
+    pub fn respond_at(&mut self, robot_lines: u8, now_ms: u64) -> Option<u8> {
+        let decided = self.respond(robot_lines)?;
+        if self.response_ms == 0 {
+            return Some(decided);
+        }
+        let shown = *self.shown.get_or_insert(decided);
+        if decided == shown {
+            self.pending = None;
+            return Some(shown);
+        }
+        match self.pending {
+            Some((lines, since))
+                if lines == decided && now_ms.saturating_sub(since) >= self.response_ms =>
+            {
+                self.shown = Some(decided);
+                self.pending = None;
+                Some(decided)
+            }
+            Some((lines, _)) if lines == decided => Some(shown),
+            _ => {
+                self.pending = Some((decided, now_ms));
+                Some(shown)
+            }
+        }
     }
 
     /// The first step ahead whose lines the robot shows, or where the equipment

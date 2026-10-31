@@ -786,11 +786,24 @@ fn run_sim_on(
     scenario: Scenario,
     branch: Option<usize>,
 ) -> (Vec<Event>, Outputs, bool) {
+    run_sim_timed(plan, scenario, branch, 0)
+}
+
+/// [`run_sim_on`] against equipment showing each change of its lines
+/// `response_ms` after deciding on it.
+fn run_sim_timed(
+    plan: &Plan,
+    scenario: Scenario,
+    branch: Option<usize>,
+    response_ms: u64,
+) -> (Vec<Event>, Outputs, bool) {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let material = Arc::new(AtomicBool::new(plan.direction == Some(Direction::Receive)));
-    let mut equipment = SimEquipment::new(plan, material.clone()).with_scenario(scenario);
+    let mut equipment = SimEquipment::new(plan, material.clone())
+        .with_scenario(scenario)
+        .with_response_ms(response_ms);
     if let Some(branch) = branch {
         equipment = equipment.with_branch(branch);
     }
@@ -804,7 +817,7 @@ fn run_sim_on(
     let mut lines = 0;
     let mut now = 0;
     loop {
-        let pio = Some(match equipment.respond(lines) {
+        let pio = Some(match equipment.respond_at(lines, now) {
             Some(bits) => PioSample {
                 inputs: bits,
                 link: PioLink::Connected,
@@ -896,6 +909,74 @@ fn the_standard_protocols_run_to_the_end_against_their_simulated_equipment() {
     let (events, _, on_equipment) = run_sim(&deliver_plan(), Scenario::Normal);
     assert_eq!(finished(&events), Some(Ok(())), "{events:?}");
     assert!(on_equipment, "the payload is on the equipment");
+}
+
+/// Equipment that answers each step a control cycle late, as real equipment
+/// does, still takes a standard pick and drop to their ends.
+#[test]
+fn the_standard_protocols_run_to_the_end_against_equipment_answering_late() {
+    let (events, _, on_equipment) = run_sim_timed(&receive_plan(0), Scenario::Normal, None, 200);
+    assert_eq!(finished(&events), Some(Ok(())), "{events:?}");
+    assert!(!on_equipment, "the payload is on the robot");
+
+    let (events, _, on_equipment) = run_sim_timed(&deliver_plan(), Scenario::Normal, None, 200);
+    assert_eq!(finished(&events), Some(Ok(())), "{events:?}");
+    assert!(on_equipment, "the payload is on the equipment");
+}
+
+/// A response time holds each change of the equipment's lines back that long and
+/// changes nothing else: once shown, the lines are those the equipment decided on.
+/// Its first answer, the lines it stands with, shows at once.
+#[test]
+fn simulated_equipment_shows_a_change_of_its_lines_once_its_response_time_is_over() {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    let plan = receive_plan(0);
+    let mut late = SimEquipment::new(&plan, Arc::new(AtomicBool::new(true))).with_response_ms(200);
+    let mut prompt = SimEquipment::new(&plan, Arc::new(AtomicBool::new(true)));
+
+    let standing = prompt.respond(0);
+    assert_eq!(
+        late.respond_at(0, 1_000),
+        standing,
+        "the first answer shows at once"
+    );
+
+    let asked = plan.to_lines(plan.steps[1].outputs);
+    let decided = prompt.respond(asked);
+    assert_ne!(decided, standing, "the step changes the equipment's lines");
+    assert_eq!(late.respond_at(asked, 1_020), standing);
+    assert_eq!(
+        late.respond_at(asked, 1_200),
+        standing,
+        "180 ms after deciding"
+    );
+    assert_eq!(
+        late.respond_at(asked, 1_220),
+        decided,
+        "200 ms after deciding"
+    );
+    assert_eq!(late.respond_at(asked, 1_240), decided);
+}
+
+/// Without a response time the equipment answers at the clock as it does without
+/// one.
+#[test]
+fn simulated_equipment_without_a_response_time_answers_on_the_cycle_it_reads() {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    let plan = receive_plan(0);
+    let mut timed = SimEquipment::new(&plan, Arc::new(AtomicBool::new(true)));
+    let mut untimed = SimEquipment::new(&plan, Arc::new(AtomicBool::new(true)));
+    for (k, step) in plan.steps.iter().enumerate().take(4) {
+        let lines = plan.to_lines(step.outputs);
+        let now = u64::try_from(k).unwrap() * TICK_MS;
+        assert_eq!(
+            timed.respond_at(lines, now),
+            untimed.respond(lines),
+            "step {k}"
+        );
+    }
 }
 
 #[test]

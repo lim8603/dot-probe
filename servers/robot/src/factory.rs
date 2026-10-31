@@ -466,10 +466,13 @@ const FORK_SEAT: &str = "virtual_fork_seat";
 /// The equipment a simulated robot works at: one for a model with a virtual PIO
 /// module, payload sensor or transfer device, whose ports behave as the PIO
 /// module's `scenario` says (`"normal"` when absent, or `"stall:N"`, `"error:N"`,
-/// `"silent"`). A charger set up for a charging step is wired into `circuit`.
+/// `"silent"`) and show each change of their lines the module's `response_ms`
+/// after deciding on it (`0`, at once, when absent). A charger set up for a
+/// charging step is wired into `circuit`.
 ///
 /// # Errors
-/// [`FactoryError::InvalidParam`] for a `scenario` it cannot read.
+/// [`FactoryError::InvalidParam`] for a `scenario` or `response_ms` it cannot
+/// read.
 #[cfg(feature = "virtual")]
 fn simulated_equipment(
     config: &ModelConfig,
@@ -498,7 +501,15 @@ fn simulated_equipment(
             }
         })?,
     };
-    Ok(Some(Equipment::new(scenario).charging(circuit.clone())))
+    let response_ms = match pio {
+        Some(device) => int_param(device, "response_ms", 0, 0..=60_000)?,
+        None => 0,
+    };
+    Ok(Some(
+        Equipment::new(scenario)
+            .with_response_ms(response_ms.unsigned_abs())
+            .charging(circuit.clone()),
+    ))
 }
 
 /// Nothing is simulated without virtual devices.
@@ -1792,6 +1803,20 @@ situations = ["forward"]
             attach(&format!("{BRAKE}brakes = 0\n"), None).unwrap_err(),
             FactoryError::InvalidParam { key: "brakes", .. }
         ));
+        let pio = "[[devices]]\nid = \"pio\"\ntype = \"virtual_pio\"\n";
+        for bad in ["-1", "60001", "\"200\""] {
+            assert!(
+                matches!(
+                    attach(&format!("{pio}response_ms = {bad}\n"), None).unwrap_err(),
+                    FactoryError::InvalidParam {
+                        key: "response_ms",
+                        ..
+                    }
+                ),
+                "{bad}"
+            );
+        }
+        assert!(attach(&format!("{pio}response_ms = 200\n"), None).is_ok());
         assert!(matches!(
             attach(&format!("{BRAKE}request_retries = 11\n"), None).unwrap_err(),
             FactoryError::InvalidParam {

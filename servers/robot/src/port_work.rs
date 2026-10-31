@@ -78,7 +78,8 @@ use probe_fleet_interface::equipment::{
 };
 use probe_fleet_interface::{AnnouncedDrive, Kinematics};
 use probe_handshake::{
-    ActionFailure, DriveTo, Event, Executor, Inputs, Progress, Report, TransferCommand, dispatch,
+    ActionFailure, DriveTo, Event, Executor, Inputs, Progress, Report, StepAction, TransferCommand,
+    dispatch,
 };
 use probe_math::angle::delta_theta;
 use probe_robot::alarm::PioRun;
@@ -1093,6 +1094,15 @@ impl PortWork {
         } else {
             PioRun::Deliver
         }
+    }
+
+    /// The steps the handshake entered on the last cycle, in order, each with what
+    /// the robot does in it.
+    pub fn steps_entered(&self) -> impl Iterator<Item = (u16, Option<StepAction>)> + '_ {
+        self.events.iter().filter_map(|event| match event {
+            Event::StepEntered(number) => Some((*number, self.executor.action_of(*number))),
+            _ => None,
+        })
     }
 
     /// The robot may stand on the dock: from the start of the drive in, or of the
@@ -2351,6 +2361,26 @@ fn hold_until_taken_over(charge: ChargeContactor, mut duty: watch::Receiver<Duty
     });
 }
 
+/// Shows what `work`'s last cycle did, `now` ms into the handshake: the steps it
+/// entered in the log, and the check after the charge on `shown`.
+fn show_cycle(shown: Option<&watch::Sender<Option<SelfCheck>>>, work: &PortWork, now: u64) {
+    log_steps(work, now);
+    show_check(shown, work, now);
+}
+
+/// Logs each step `work` entered on its last cycle, `now` ms into the handshake:
+/// once a step, not once a cycle, so many robots in one process stay readable.
+/// The caller's span names the robot and the task.
+fn log_steps(work: &PortWork, now: u64) {
+    for (number, action) in work.steps_entered() {
+        if let Some(action) = action {
+            tracing::info!("handshake: step {number} ({action:?}), {now} ms in");
+        } else {
+            tracing::info!("handshake: step {number}, {now} ms in");
+        }
+    }
+}
+
 /// Runs the handshake `step` asks for on `robot`, from where the robot stands now
 /// near the contact node at `contact`, to its end. Returns `Ok(None)` when the robot runs no handshake at the port.
 ///
@@ -2398,7 +2428,7 @@ pub async fn run(
         drain_paths(&mut robot.events, &mut completed, &mut dropped, &mut missed);
         let now = now_ms();
         let commands = work.cycle(&sense(&mut robot, now, &completed, &dropped, &missed));
-        show_check(robot.after_charge, &work, now);
+        show_cycle(robot.after_charge, &work, now);
         mark_docked(robot.docked.as_deref(), &work);
         apply_charger(robot.charge.as_ref(), commands.charger);
         if let Some(pio) = robot.pio.as_mut() {
