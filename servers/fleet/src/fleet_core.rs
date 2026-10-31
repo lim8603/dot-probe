@@ -770,12 +770,15 @@ impl WorldContext {
     }
 
     /// The nodes `input`'s robot can set off for from where it stands, each
-    /// with the metres it drives to reach it: the node it has reached, else the
-    /// far ends of the links it stands on that it can drive without turning
-    /// ([`RouteGraph::departure`]). A link counts as stood on within its far
-    /// node's arrival radius, as the robot itself judges it: one farther off
-    /// would have to cross open ground to reach it. Empty where it can set off
-    /// for none: turning mid-link is not done, so such a robot waits for a
+    /// with the metres it drives to reach it: the node it stands at, as
+    /// [`Self::node_at`] reads it, else the far ends of the links it stands on
+    /// that it can drive without turning ([`RouteGraph::departure`]). A robot
+    /// on the edge of a node's arrival radius, turned there for its next link,
+    /// sets off from the node: read as on the link it came along, it would face
+    /// across it and could set off for none. A link counts as stood on within
+    /// its far node's arrival radius, as the robot itself judges it: one farther
+    /// off would have to cross open ground to reach it. Empty where it can set
+    /// off for none: turning mid-link is not done, so such a robot waits for a
     /// person.
     ///
     /// A robot that does not join links ([`joins_links`]) drives the first leg
@@ -802,6 +805,9 @@ impl WorldContext {
     /// reached.
     fn exits(&self, input: &RobotInput, bound: Bound<'_>) -> Vec<(String, f64, Option<String>)> {
         let (x, y) = input.position;
+        if let Some(node) = self.node_at(x, y) {
+            return vec![(node.to_owned(), 0.0, None)];
+        }
         match self.graph.departure(
             x,
             y,
@@ -9576,7 +9582,7 @@ impl FleetCore {
             asked,
             granted,
             releases,
-        } = self.take_turns(&turns, &occupancy, holds);
+        } = self.take_turns(&turns, &occupancy, holds, &progress);
         let mut held = Vec::new();
         // Fail-closed floor: motion needs no grant — only a Pause stops a
         // robot — so a robot goes only when every zone it asked for was
@@ -9640,6 +9646,7 @@ impl FleetCore {
         turns: &[TrafficTurn],
         occupancy: &[ZoneOccupancy],
         mut holds: NodeHolds,
+        progress: &HashMap<Uuid, RouteProgress>,
     ) -> TurnsTaken {
         let mut taken = Vec::new();
         let TurnsTaken {
@@ -9650,7 +9657,7 @@ impl FleetCore {
         for turn in turns {
             let (robot, zones, way_out) = match turn {
                 TrafficTurn::Release(step) => {
-                    let way_out = self.way_out(step, &holds);
+                    let way_out = self.way_out(step, &holds, progress);
                     (step.robot, step.asks(way_out.as_ref()), way_out)
                 }
                 TrafficTurn::Hop(robot, zones) => (*robot, zones.clone(), None),
@@ -9674,10 +9681,56 @@ impl FleetCore {
 
     /// `step`'s way out of the zones ahead as `holds` stand (see
     /// [`ReleaseStep::way_out`]); `None` for a robot with no route or release.
-    fn way_out(&self, step: &ReleaseStep, holds: &NodeHolds) -> Option<Held> {
+    ///
+    /// A way out held only by robots that drive on past the node clear of the
+    /// zones (see [`Self::drives_on_clear`]) is no bar: let in, the robot
+    /// waits inside, short of the node, for robots that need nothing it holds.
+    /// Kept out, it would stand where it is, as on the node such a robot waits
+    /// for. A robot that may stay on the node or turn into the zones still bars
+    /// it, as it may wait for the zones the robot would hold.
+    fn way_out(
+        &self,
+        step: &ReleaseStep,
+        holds: &NodeHolds,
+        progress: &HashMap<Uuid, RouteProgress>,
+    ) -> Option<Held> {
         let route = self.routes.get(&step.robot)?;
         let release = self.releases.get(&step.robot)?;
-        step.way_out(route, release.until, holds, self.world.as_ref()?)
+        let world = self.world.as_ref()?;
+        let held = step.way_out(route, release.until, holds, world)?;
+        let zones = &step.first.as_ref()?.1;
+        let node = &route[held.index];
+        let leaving = held
+            .holders
+            .iter()
+            .all(|holder| self.drives_on_clear(*holder, node, zones, progress, world));
+        (!leaving).then_some(held)
+    }
+
+    /// Whether `robot` drives on from `node` clear of the zones `zones`: it does
+    /// not stand there once done (at the end of its route, or at the entry node
+    /// of the dock it ends in), and nothing of the rest of its route lies in or
+    /// enters those zones. A robot with no route, or that does not say how far
+    /// along it is, may stay or turn into them.
+    fn drives_on_clear(
+        &self,
+        robot: Uuid,
+        node: &str,
+        zones: &[String],
+        progress: &HashMap<Uuid, RouteProgress>,
+        world: &WorldContext,
+    ) -> bool {
+        let (Some(route), Some(RouteProgress::Next(next))) =
+            (self.routes.get(&robot), progress.get(&robot))
+        else {
+            return false;
+        };
+        let ahead = route.get(next.saturating_sub(1)..).unwrap_or_default();
+        let Some(last) = ahead.last() else {
+            return false;
+        };
+        let stands = world.dock_entry(last).unwrap_or(last);
+        stands != node && (0..ahead.len()).all(|i| world.clear_of(ahead, i, zones))
     }
 
     /// What each robot in `inputs` holds now (see [`NodeHolds`]). A robot that
@@ -16302,6 +16355,22 @@ pub(crate) mod tests {
             "{:?}",
             d.interrupts
         );
+    }
+
+    /// A robot stopped on the edge of a node's arrival radius, a hair outside
+    /// it and turned across the link it came along for its next one, sets off
+    /// from that node, as one standing at it: read as on the link, it would face
+    /// across it and could set off for none. Halfway along the link, turned the
+    /// same, it still can set off for none.
+    #[test]
+    fn a_robot_turned_on_the_edge_of_a_node_sets_off_from_it() {
+        let core = wait_core();
+        let world = core.world.as_ref().expect("a world");
+        let mut robot = charge_input(Uuid::new_v4(), 10.0 - 0.21, 0.0, false, 0.95, vec![]);
+        robot.theta = std::f64::consts::FRAC_PI_2;
+        assert_eq!(world.starts(&robot), vec![("M".to_owned(), 0.0)]);
+        robot.position = (15.0, 0.0);
+        assert!(world.starts(&robot).is_empty());
     }
 
     /// A site that keeps charged robots on their chargers sends none away.
@@ -27785,8 +27854,9 @@ pub(crate) mod tests {
 
     /// A robot's way out of a zone is judged once a tick, with what the robots
     /// judged before it were let drive to that tick: one whose way out another
-    /// was just let onto neither asks for the zone nor is granted it, and one
-    /// let in first keeps its way out from the robot after it.
+    /// was just let onto, to stand there once done, neither asks for the zone
+    /// nor is granted it, and one let in first keeps its way out from the robot
+    /// after it.
     #[test]
     fn a_way_out_let_to_another_robot_this_tick_holds_the_zone_back() {
         let mut nodes: Vec<RouteNode> = (0..10)
@@ -27802,7 +27872,7 @@ pub(crate) mod tests {
         let graph = RouteGraph::from_nodes_and_links(nodes, &links);
         let (into, past) = (Uuid::new_v4(), Uuid::new_v4());
         let (into_task, past_task) = (Uuid::new_v4(), Uuid::new_v4());
-        let past_route = ["R", "N6", "S"].map(str::to_owned).to_vec();
+        let past_route = ["R", "N6"].map(str::to_owned).to_vec();
         let past_at = || {
             let mut at = releasing(past, 6.0, 1, past_task);
             at.position = (6.0, -6.0);
@@ -27817,7 +27887,7 @@ pub(crate) mod tests {
 
         let mut core = core_with_both();
         let verdicts = core.gate_traffic(&[past_at(), releasing(into, 0.5, 1, into_task)]);
-        assert_eq!(released(&verdicts, past), [(1, 2)], "on past N6");
+        assert_eq!(released(&verdicts, past), [(1, 1)], "onto N6");
         assert_eq!(released(&verdicts, into), [(1, 3)], "short of the zone");
         assert!(!core.last_grant.contains_key(&into), "not granted the zone");
         let wait = core.node_waits.get(&into).expect("kept with its way out");

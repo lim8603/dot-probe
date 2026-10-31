@@ -794,6 +794,91 @@ fn zone_exit_held() {
     }
 }
 
+/// TC-20: a robot comes to a zone whose way out is the node of a robot that
+/// waits for the first robot's own node, and drives on from there clear of the
+/// zone. Kept out of the zone, the first would stand on the node the other
+/// waits for while waiting for that one's node. Let in, it waits inside, short
+/// of the way out, and the other goes. `Q` to `Z1` and `Z2` in the zone, out
+/// at `X`, on to `W`; `X` and `Q` joined both ways, `D` off `Q`.
+#[test]
+fn zone_exit_held_by_one_driving_on() {
+    let nodes = vec![
+        at("Q", 0.0, 0.0),
+        at("Z1", 1.0, 0.0),
+        at("Z2", 1.0, 1.0),
+        at("X", 0.0, 1.0),
+        at("W", -1.0, 1.0),
+        at("D", -1.0, 0.0),
+    ];
+    let mut links = vec![
+        link("QZ1", "Q", "Z1"),
+        link("Z1Z2", "Z1", "Z2"),
+        link("Z2X", "Z2", "X"),
+        link("XW", "X", "W"),
+        link("QD", "Q", "D"),
+    ];
+    links.extend(two_way("XQ", "X", "Q"));
+    let scene = Scene::new(nodes, &links, vec![columns("Z", 0.5, 1.5)])
+        .robot("A", &["Q", "Z1", "Z2", "X", "W"])
+        .robot("B", &["X", "Q", "D"]);
+    assert_clear(&scene);
+}
+
+/// Which robot on a zone's way out `X` drives on from it clear of the zone:
+/// one whose route goes past `X` and keeps out of the zone, not one that ends
+/// there, comes back out to it from a dock it is let into, turns into the
+/// zone, or does not say how far along it is.
+#[test]
+fn a_robot_drives_on_from_a_way_out_only_past_it_and_clear_of_the_zone() {
+    let nodes = vec![
+        at("Q", 0.0, 0.0),
+        at("Z1", 1.0, 0.0),
+        at("X", 0.0, 1.0),
+        at("W", -1.0, 1.0),
+        RouteNode {
+            constraints: vec![node_constraint::DOCK.to_owned()],
+            ..at("K", 0.0, 2.0)
+        },
+    ];
+    let mut links = vec![
+        link("QZ1", "Q", "Z1"),
+        link("XW", "X", "W"),
+        link("XK", "X", "K"),
+        link("KX", "K", "X"),
+    ];
+    links.extend(two_way("XQ", "X", "Q"));
+    links.extend(two_way("XZ1", "X", "Z1"));
+    let mut core = Scene::new(nodes, &links, vec![columns("Z", 0.5, 1.5)]).core();
+    let zones = ["Z".to_owned()];
+    for (why, route, says, on) in [
+        ("past it, clear of the zone", &["X", "Q"][..], true, true),
+        ("ends there", &["W", "X"], true, false),
+        ("into a dock off it", &["X", "K"], true, false),
+        ("into the zone", &["X", "Z1"], true, false),
+        ("not saying how far along", &["X", "Q"], false, false),
+    ] {
+        let robot = Uuid::new_v4();
+        let route: Vec<String> = route.iter().map(|n| (*n).to_owned()).collect();
+        core.take_route(robot, Uuid::new_v4(), route.clone(), (0.0, 0.0));
+        let next = route.iter().position(|n| n == "X").expect("X") + 1;
+        let progress: HashMap<Uuid, RouteProgress> = [(
+            robot,
+            if says {
+                RouteProgress::Next(next)
+            } else {
+                RouteProgress::Unsaid { approaching: false }
+            },
+        )]
+        .into();
+        let world = core.world.as_ref().expect("a world");
+        assert_eq!(
+            core.drives_on_clear(robot, "X", &zones, &progress, world),
+            on,
+            "{why}"
+        );
+    }
+}
+
 /// TC-05: two robots in a row at a zone's edge. Granted the zone, the one
 /// behind would hold it while the one ahead, at the edge, waits for it.
 #[test]
