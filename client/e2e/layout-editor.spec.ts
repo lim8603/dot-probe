@@ -12,6 +12,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 
 import { apiToken, selectTool, waitForNodeHitTestable } from './helpers';
 import { forceDeletePath } from './fixtures';
+import { SEED } from './seed-data';
 
 interface SeedZone {
   id: string;
@@ -492,6 +493,80 @@ test('layout editor - place nodes -> connect a link -> save -> stored on the ser
   await page.getByRole('button', { name: '되돌리기' }).click();
   await expect(nodeCount).toHaveText('2');
   await expect(linkCount).toHaveText('1');
+});
+
+test('layout editor - wait models: a node in a wait zone follows the zone, sets its own list, and the zone picks it', async ({
+  page,
+  request,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const params = new URLSearchParams({ page: '0', page_size: '100', 'filter[name]': SEED.robotModel });
+  const models = (await (await request.get(`/api/v1/robot-models?${params.toString()}`, auth)).json()) as {
+    items: { id: string; name: string }[];
+  };
+  const modelId = models.items.find((m) => m.name === SEED.robotModel)?.id;
+  expect(modelId, 'seeded robot model').toBeTruthy();
+  // A wait zone over the whole canvas, so a node placed anywhere stands in it.
+  const zone = {
+    id: 'wait-e2e',
+    name: 'wait-e2e',
+    taxonomy: 'wait',
+    polygon: [
+      [-1000, -1000],
+      [1000, -1000],
+      [1000, 1000],
+      [-1000, 1000],
+    ],
+    wait_models: [modelId!],
+  };
+  const seed = await seedSolution(request, auth, 'wait', [zone]);
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  const p1: [number, number] = [box.x + box.width * 0.4, box.y + box.height * 0.4];
+  const empty: [number, number] = [box.x + box.width * 0.7, box.y + box.height * 0.7];
+
+  await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
+  await page.mouse.click(...p1);
+  await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
+  await selectTool(page, '선택', '위 오버레이 편집');
+  await page.mouse.click(...p1);
+  await expect(page.getByText(/선택: 노드/)).toBeVisible();
+
+  // Inside the wait zone the node follows the zone's list.
+  const inForce = page.getByTestId('node-wait-in-force');
+  await expect(inForce).toContainText(SEED.robotModel);
+  await expect(inForce).toContainText('구역 · wait-e2e');
+
+  // Its own list takes over.
+  const chip = page.getByTestId('node-wait-models').getByRole('button', { name: SEED.robotModel });
+  await expect(chip).toHaveAttribute('aria-pressed', 'false');
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(inForce).toContainText('노드');
+  await expect(inForce).not.toContainText('구역 · wait-e2e');
+
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+  const saved = await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth);
+  expect(saved.ok()).toBeTruthy();
+  const doc = (await saved.json()) as {
+    data: { nodes: { id: string; wait_models?: string[] }[]; zones: { id: string; wait_models?: string[] }[] };
+  };
+  expect(doc.data.nodes).toHaveLength(1);
+  expect(doc.data.nodes[0].wait_models).toEqual([modelId]);
+  expect(doc.data.zones.find((z) => z.id === 'wait-e2e')?.wait_models).toEqual([modelId]);
+
+  // The zone counts the node set apart and selects it.
+  await page.mouse.click(...empty);
+  const own = page.getByTestId('zone-wait-own-nodes');
+  await expect(own).toContainText('1곳');
+  await own.getByRole('button', { name: '고르기' }).click();
+  await expect(page.getByText(/선택: 노드/)).toBeVisible();
+  await expect(page.getByTestId('node-wait-models')).toBeVisible();
 });
 
 test('layout editor - place ports and equipment -> save -> stored on the server', async ({ page, request }) => {
