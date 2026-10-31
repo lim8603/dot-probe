@@ -1259,11 +1259,17 @@ export default function LayoutEditorView() {
           {selectedZones.length > 0 && (
             <ZoneCard
               zones={selectedZones}
+              doc={doc}
               readOnly={readOnly}
               run={history.run}
               onRename={renameSelected}
               idTaken={(candidate) => isIdTaken(doc, 'zones', candidate)}
               onDelete={handleDelete}
+              onSelectNodes={(ids) => {
+                if (ids.length === 0) return;
+                setPickEnd(null);
+                setSelection(ids.length === 1 ? { kind: 'node', id: ids[0] } : { kind: 'node', id: ids[0], ids });
+              }}
             />
           )}
           {selectedPort && (

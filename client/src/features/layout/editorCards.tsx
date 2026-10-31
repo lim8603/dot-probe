@@ -78,6 +78,8 @@ import {
   isUnitPort,
   portEnabled,
 } from './overlayTypes';
+import { useRobotModels } from './useRobotModels';
+import { isWaitNode, nodesWithOwnWaitModels, type WaitModelsInForce, waitModelsInForce } from './waitModels';
 import { MONO_FONT } from '../../theme/theme';
 
 /** Label column width, in px. */
@@ -451,6 +453,129 @@ function AlignRow({ readOnly, onAlign }: { readOnly: boolean; onAlign: (how: Ali
   );
 }
 
+/* ───────────────────────── Wait models ───────────────────────── */
+
+/**
+ * The robot models that may wait on the selected wait nodes or wait zones, one chip per model:
+ * filled where every item lists it, dashed where some do. `onToggle` adds the model to every item
+ * or takes it from every item. Empty is not "every model ticked": a list left empty follows what
+ * lies under it, and a model added later is let in too. Ids stored but missing from the master
+ * data show as they are. See ADR-104.
+ */
+function WaitModelsRow({
+  lists,
+  readOnly,
+  hint,
+  testId,
+  onToggle,
+}: {
+  lists: readonly (readonly string[] | undefined)[];
+  readOnly: boolean;
+  hint: string;
+  testId: string;
+  onToggle: (model: string, on: boolean) => void;
+}) {
+  const { t } = useTranslation('solution');
+  const models = useRobotModels();
+  const names = new Map(models.map((m) => [m.id, m.name]));
+  const ids = [...new Set([...models.map((m) => m.id), ...lists.flatMap((list) => list ?? [])])];
+  return (
+    <Row
+      label={
+        <Tooltip title={hint}>
+          <span>{t('layoutEditor.properties.waitModels')}</span>
+        </Tooltip>
+      }
+      testId={testId}
+    >
+      <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" justifyContent="flex-end">
+        {ids.map((id) => {
+          const count = lists.filter((list) => list?.includes(id)).length;
+          const all = count === lists.length;
+          const some = count > 0 && !all;
+          return (
+            <Chip
+              key={id}
+              clickable
+              disabled={readOnly}
+              label={names.get(id) ?? id}
+              color={all ? 'primary' : 'default'}
+              variant={all ? 'filled' : 'outlined'}
+              aria-pressed={all ? 'true' : some ? 'mixed' : 'false'}
+              onClick={() => onToggle(id, !all)}
+              sx={some ? { borderStyle: 'dashed' } : undefined}
+            />
+          );
+        })}
+      </Stack>
+    </Row>
+  );
+}
+
+/**
+ * The command that adds `model` to or takes it from each item's list, an emptied list dropped;
+ * `null` where no list changes.
+ */
+function waitModelsCommand(
+  collection: 'zones' | 'nodes',
+  items: readonly { id: string; wait_models?: string[] }[],
+  model: string,
+  on: boolean,
+): EditorCommand | null {
+  const commands = items.flatMap((item) => {
+    const list = item.wait_models ?? [];
+    if (list.includes(model) === on) return [];
+    const next = on ? [...list, model] : list.filter((m) => m !== model);
+    return [
+      // Collection and item type match at the call site; the cast narrows the union.
+      {
+        kind: 'edit',
+        collection,
+        id: item.id,
+        before: { wait_models: item.wait_models },
+        after: { wait_models: next.length > 0 ? next : undefined },
+      } as EditorCommand,
+    ];
+  });
+  if (commands.length === 0) return null;
+  return commands.length === 1 ? commands[0] : { kind: 'batch', commands };
+}
+
+/**
+ * The model list the selected wait nodes follow, as the fleet reads it, with where it comes from:
+ * the node, or the wait zones it stands in. No list = every model, with no source.
+ */
+function WaitInForceRow({ doc, nodes }: { doc: OverlayDocument; nodes: OverlayNode[] }) {
+  const { t } = useTranslation('solution');
+  const models = useRobotModels();
+  const name = (id: string) => models.find((m) => m.id === id)?.name ?? id;
+  const inForce = nodes.map((node) => waitModelsInForce(doc, node));
+  const keyOf = (w: WaitModelsInForce) =>
+    w.source === 'all' ? 'all' : `${w.source}|${w.source === 'zones' ? w.zones.map((z) => z.id).join(',') : ''}|${w.models.join(',')}`;
+  const shared = commonValue(inForce.map(keyOf));
+  const first = inForce[0];
+  const source =
+    shared.mixed || first.source === 'all'
+      ? null
+      : first.source === 'node'
+        ? t('layoutEditor.properties.waitSourceNode')
+        : t('layoutEditor.properties.waitSourceZone', { names: first.zones.map((z) => z.name || z.id).join(', ') });
+  return (
+    <Row label={t('layoutEditor.properties.waitModelsInForce')} testId="node-wait-in-force">
+      <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end" sx={{ minWidth: 0 }}>
+        <CardValue>
+          {shared.mixed
+            ? t('layoutEditor.properties.mixed')
+            : first.source === 'all'
+              ? t('layoutEditor.properties.waitModelsAll')
+              : first.models.map(name).join(' · ')}
+        </CardValue>
+        {source && <Chip size="small" variant="outlined" label={source} />}
+      </Stack>
+    </Row>
+  );
+}
+
 /* ───────────────────────── Node ───────────────────────── */
 
 export function NodeCard({
@@ -646,6 +771,32 @@ export function NodeCard({
        * Service point: a node flag the editor must round-trip, or a save would drop it. With several
        * nodes, mixed shows as off.
        */}
+      <Row label={t('layoutEditor.properties.servicePoint')} testId="node-service-point">
+        <Tooltip title={t('layoutEditor.properties.servicePointHint')}>
+          <Switch
+            checked={!servicePoint.mixed && servicePoint.value}
+            disabled={readOnly}
+            onChange={(event) => setServicePoint(event.target.checked)}
+            slotProps={{ input: { role: 'switch', 'aria-label': t('layoutEditor.properties.servicePoint') } }}
+          />
+        </Tooltip>
+      </Row>
+      {/* Only where every selected node is a wait node: elsewhere no robot waits, whatever the list. */}
+      {nodes.every((node) => isWaitNode(doc, node)) && (
+        <>
+          <WaitModelsRow
+            lists={nodes.map((n) => n.wait_models)}
+            readOnly={readOnly}
+            hint={t('layoutEditor.properties.waitModelsNodeHint')}
+            testId="node-wait-models"
+            onToggle={(model, on) => {
+              const command = waitModelsCommand('nodes', nodes, model, on);
+              if (command) run(command);
+            }}
+          />
+          <WaitInForceRow doc={doc} nodes={nodes} />
+        </>
+      )}
       {/* Empty = the layout's radius, shown as the placeholder (a global default with a per-node override). */}
       <Row label={t('layoutEditor.properties.arrivalRadius')}>
         <Tooltip title={t('layoutEditor.properties.arrivalRadiusHint')}>
@@ -666,16 +817,6 @@ export function NodeCard({
               onCommit={setRadius}
             />
           </span>
-        </Tooltip>
-      </Row>
-      <Row label={t('layoutEditor.properties.servicePoint')} testId="node-service-point">
-        <Tooltip title={t('layoutEditor.properties.servicePointHint')}>
-          <Switch
-            checked={!servicePoint.mixed && servicePoint.value}
-            disabled={readOnly}
-            onChange={(event) => setServicePoint(event.target.checked)}
-            slotProps={{ input: { role: 'switch', 'aria-label': t('layoutEditor.properties.servicePoint') } }}
-          />
         </Tooltip>
       </Row>
       <UseRow
@@ -1091,23 +1232,30 @@ export function LinkCard({
 
 export function ZoneCard({
   zones,
+  doc,
   readOnly,
   run,
   onRename,
   idTaken,
   onDelete,
+  onSelectNodes,
 }: {
   zones: OverlayZone[];
+  doc: OverlayDocument;
   readOnly: boolean;
   run: Run;
   onRename: (next: string) => boolean;
   idTaken: (candidate: string) => boolean;
   onDelete: () => void;
+  /** Selects these nodes together, as the nodes of a wait zone set apart from its list. */
+  onSelectNodes: (ids: string[]) => void;
 }) {
   const { t } = useTranslation('solution');
   const single = zones.length === 1 ? zones[0] : null;
   const enabled = commonValue(zones.map((z) => z.enabled !== false));
   const taxonomy = commonValue(zones.map((z) => z.taxonomy));
+  const waitZones = zones.every((z) => z.taxonomy === 'wait');
+  const setApart = single && waitZones ? nodesWithOwnWaitModels(doc, single) : [];
 
   return (
     <CardFrame
@@ -1172,6 +1320,28 @@ export function ZoneCard({
           ))}
         </TextField>
       </Row>
+      {waitZones && (
+        <WaitModelsRow
+          lists={zones.map((z) => z.wait_models)}
+          readOnly={readOnly}
+          hint={t('layoutEditor.properties.waitModelsZoneHint')}
+          testId="zone-wait-models"
+          onToggle={(model, on) => {
+            const command = waitModelsCommand('zones', zones, model, on);
+            if (command) run(command);
+          }}
+        />
+      )}
+      {setApart.length > 0 && (
+        <Row label={t('layoutEditor.properties.waitOwnNodes')} testId="zone-wait-own-nodes">
+          <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end">
+            <CardValue>{t('layoutEditor.properties.waitOwnNodesCount', { count: setApart.length })}</CardValue>
+            <Button size="small" variant="outlined" color="inherit" onClick={() => onSelectNodes(setApart.map((n) => n.id))}>
+              {t('layoutEditor.properties.waitOwnNodesPick')}
+            </Button>
+          </Stack>
+        </Row>
+      )}
       {single && (
         <Row label={t('layoutEditor.properties.vertices')}>
           <CardValue>{String(single.polygon.length)}</CardValue>
