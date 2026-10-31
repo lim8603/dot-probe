@@ -5,7 +5,7 @@ use super::background::draw;
 use super::bundle::bundle;
 use super::knowledge::KnowledgePack;
 use super::layout::{Params, PlacedKind, Site, lay_out};
-use super::orders::{ScheduleFile, orders};
+use super::orders::{OrderRule, ScheduleFile, orders, with_transfers};
 use super::overlay::{LAYOUT_CHECKS, judge, overlay};
 use super::render::{Sheet, layout_svg, sheet_svg};
 use super::spec::SiteSpec;
@@ -458,6 +458,34 @@ fn the_orders_read_as_the_order_simulators_schedule() {
                 "payload_type",
                 "period_secs",
                 "jitter_secs"
+            ])
+        );
+    }
+}
+
+/// The transfer schedule is the same rules in the same order at the same pace,
+/// each picking up at its origin and setting down at its destination.
+#[test]
+fn the_transfer_orders_pick_at_the_origin_and_drop_at_the_destination() {
+    let (spec, site, _) = battery_50();
+    let found = orders("battery", &spec, &site).unwrap();
+    let transfers = with_transfers(&found.rules);
+    assert_eq!(transfers.len(), found.rules.len());
+    for (moves, transfer) in found.rules.iter().zip(&transfers) {
+        assert!(moves.steps.is_empty());
+        assert_eq!(
+            OrderRule {
+                steps: Vec::new(),
+                ..transfer.clone()
+            },
+            *moves
+        );
+        let steps = serde_json::to_value(&transfer.steps).unwrap();
+        assert_eq!(
+            steps,
+            serde_json::json!([
+                {"kind": "pick", "target": moves.origin},
+                {"kind": "drop", "target": moves.destination},
             ])
         );
     }

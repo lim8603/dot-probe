@@ -13,7 +13,9 @@
 //! time: with `n` robots, `k` rules and one order taking `d` seconds,
 //! `period = k · d / (n · utilization)`. The rules go into the order
 //! simulator's schedule file as an upstream system's orders, not into
-//! Solution's simulation reservations. See ADR-093 and ADR-100.
+//! Solution's simulation reservations: once as moves only, and once more with
+//! the transfer at each end dictated ([`with_transfers`]). See ADR-093 and
+//! ADR-100.
 
 use std::collections::BTreeMap;
 
@@ -36,6 +38,41 @@ pub struct OrderRule {
     pub period_secs: u64,
     /// Spread around the period either way.
     pub jitter_secs: u64,
+    /// The steps the station dictates; none, and the fleet only drives to the
+    /// origin and on to the destination (ADR-037). Left out of the file when
+    /// empty, so a seed's moves-only schedule keeps its bytes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<OrderStep>,
+}
+
+/// One dictated step, by its VDA5050 action name and the port it works.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OrderStep {
+    pub kind: &'static str,
+    pub target: String,
+}
+
+/// `rules` with each picking its payload up at its origin and setting it down
+/// at its destination, rather than only driving there: the same orders at the
+/// same pace, the transfers worked at both ports.
+#[must_use]
+pub fn with_transfers(rules: &[OrderRule]) -> Vec<OrderRule> {
+    rules
+        .iter()
+        .map(|rule| OrderRule {
+            steps: vec![
+                OrderStep {
+                    kind: "pick",
+                    target: rule.origin.clone(),
+                },
+                OrderStep {
+                    kind: "drop",
+                    target: rule.destination.clone(),
+                },
+            ],
+            ..rule.clone()
+        })
+        .collect()
 }
 
 /// The schedule file the order simulator reads.
@@ -140,6 +177,7 @@ pub fn orders(name: &str, spec: &SiteSpec, site: &Site) -> Result<Orders, Vec<Pa
             payload_type: format!("{name}-{}", pair.payload),
             period_secs: period,
             jitter_secs: (period as f64 * jitter).round() as u64,
+            steps: Vec::new(),
         });
     }
     Ok(found)

@@ -3,8 +3,9 @@
 //! Reads the spec against the site knowledge pack, lays the site out, draws
 //! its background, judges the layout with the editor's save and the
 //! promotion gate's layout checks in this process, and writes what goes into
-//! Solution beside the order simulator's schedule file (`orders.json`), a
-//! report and three drawings. The same spec writes the same bytes. Putting the seed in is `deploy/seed_reference.py`; the server's own
+//! Solution beside the order simulator's schedule files (`orders.json` with
+//! moves only, `orders-transfer.json` with the transfers dictated), a report
+//! and three drawings. The same spec writes the same bytes. Putting the seed in is `deploy/seed_reference.py`; the server's own
 //! promotion is the verdict, this process's checks the quick one. See ADR-100.
 //!
 //! ```text
@@ -20,7 +21,7 @@ use probe_solution_server::seed::background::draw;
 use probe_solution_server::seed::bundle::{bundle, report};
 use probe_solution_server::seed::knowledge::{KnowledgePack, PackIssue};
 use probe_solution_server::seed::layout::{Params, lay_out};
-use probe_solution_server::seed::orders::{ScheduleFile, orders};
+use probe_solution_server::seed::orders::{ScheduleFile, orders, with_transfers};
 use probe_solution_server::seed::overlay::{judge, overlay};
 use probe_solution_server::seed::render::{Sheet, sheet_svg};
 use probe_solution_server::seed::spec::{BasisClass, SiteSpec};
@@ -160,6 +161,14 @@ fn main() -> anyhow::Result<()> {
         &out,
         "orders.json",
         serde_json::to_string_pretty(&schedule)?.as_bytes(),
+    )?;
+    let transfers = ScheduleFile {
+        orders: with_transfers(&orders.rules),
+    };
+    write(
+        &out,
+        "orders-transfer.json",
+        serde_json::to_string_pretty(&transfers)?.as_bytes(),
     )?;
     for (file, sheet) in [
         ("background.svg", Sheet::Background),
