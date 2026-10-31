@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#375) — S1 · S2 Done `8dd637f9` · S3 Done `9ac61338`(재승격 = ⑱-14 기동 때 Pulse)** — Master 「제안대로 진행하자」 · ADR-104 Accepted · 「시작」 · 「진행」 · **S4 코드 Done `25e19032`(#384)** · 다음 = S4 화면 확인(스택 · e2e) · S5(⑱ 주행) |
+| 상태 | **In Progress (#375) — S1 · S2 Done `8dd637f9` · S3 Done `9ac61338`(재승격 = ⑱-14 기동 때 Pulse)** — Master 「제안대로 진행하자」 · ADR-104 Accepted · 「시작」 · 「진행」 · **S4 Done `25e19032` · e2e(#384)** · 다음 = S5(⑱ 주행) |
 | Milestone | MS-015 교통 정책 |
 | 담당 | Forge + Lux + Sage |
 | 결정 | [ADR-104](../../03_design_artifacts/adrs/ADR-104_A_Robot_Done_With_Its_Work_Goes_To_The_Nearest_Wait_Node_Its_Model_May_Use.md) · ADR-095 · ADR-097 |
@@ -38,4 +38,5 @@
   - 구역 카드 — 고른 구역이 모두 「대기」일 때 같은 칩 · 한 구역이면 「따로 정한 노드 n곳」 + 「고르기」(0 곳이면 행 없음 · 고르기 = 그 노드들을 여러 개 고르기로 · 노드 카드가 열림 → `LayoutEditorView` 에 여러 노드 고르기 입구 하나).
   - 곁가지 — `NodeCard` 의 「정비 · 대기 지점」 주석이 인식 거리 행 위로 밀려 있음 → 제자리로.
   - 로캘 셋(ko · en · zh) · 시험 = `waitModels.test.ts`(노드 값 · 구역 합 · 꺼진 구역 · 구역 밖 · 따로 정한 노드).
+- **S4 확인 (#384)** — e2e `layout editor - wait models …`(대기 구역 안에 둔 노드가 구역 값을 따름 · 출처 「구역 · 〈이름〉」 → 칩으로 자기 목록 · 출처 「노드」 → 저장 = 노드 `wait_models` · 구역 목록 그대로 → 구역 카드 「따로 정한 노드 1곳」 → 「고르기」로 노드 카드) · e2e 전체 169 통과 · 화면 다듬기는 하지 않음(Master: UI 는 따로 MS).
 - **S3 Done (#375 · `9ac61338`)** — 승격 검사 `wait_nodes_enough` 기종별(노드 목록 → 구역 목록 합 → 전부 · 상세 코드 `gate.wait_nodes_short_for_model` · 로캘 셋) · 기종 존재 여부는 따로 검사하지 않음(배정되지 않은 · 지워진 기종 id 는 세는 데 영향 없음) · 시드 = 대기 자리마다 그 구역을 맡는 기종의 대리 id(`model_stand_in`) → `seed_reference.py` 가 저장 전에 실제 id 로 바꿈 · 시작 자리 = 자기 구역 첫 빈자리 → 남은 로봇만 증가 경로(옛 시드에서 다른 구역에서 시작하던 다섯이 자기 구역으로 · 28 대가 같은 구역 안에서 몇 칸 밀림) · 50 대 시드 파일 재생성(`orders.json` 바이트 같음 · 오버레이 = 대기 자리 50 곳에 `wait_models` 만 더함) · **재승격은 스택이 필요 → ⑱-14 기동 때 Pulse 가 `seed_reference.py --promote --start`**.
