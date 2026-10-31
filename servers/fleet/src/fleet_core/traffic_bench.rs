@@ -1617,7 +1617,9 @@ fn dock_at_a_lane_end() -> (Vec<RouteNode>, Vec<RouteLink>) {
 /// dock, a robot holds the lanes round the entry node it comes back out to
 /// for the robots judged after it; held short of it while another drives the
 /// lane toward it, it waits short of the entry node, not on it; one already
-/// there is let in, as the other waits for the node it stands on.
+/// there is let in, and holds the lanes round it from before, so the other
+/// waits short of the lane, not in it for the node the robot comes back out
+/// to.
 #[test]
 fn a_robot_let_into_a_dock_and_one_into_the_lane_at_its_entry() {
     let (nodes, links) = dock_at_a_lane_end();
@@ -1629,7 +1631,7 @@ fn a_robot_let_into_a_dock_and_one_into_the_lane_at_its_entry() {
         .robot("passing", &["Z", "Y", "X", "E"]);
     // How far each of the docked and the passing robot is let go, with the
     // docked one judged first and then last.
-    for (scene, docked_first, docked_last) in [(scene, (2, 0), (0, 2)), (at_entry, (1, 0), (1, 2))]
+    for (scene, docked_first, docked_last) in [(scene, (2, 0), (0, 2)), (at_entry, (1, 0), (1, 0))]
     {
         let places = scene.places();
         for reversed in [false, true] {
@@ -1652,6 +1654,60 @@ fn a_robot_let_into_a_dock_and_one_into_the_lane_at_its_entry() {
                     .find(|bot| bot.name == "docked")
                     .expect("a robot")
                     .at,
+                bots[0].name
+            );
+        }
+    }
+}
+
+/// As [`a_robot_let_into_a_dock_and_one_into_the_lane_at_its_entry`], with
+/// the docked robot coming from further off: its first window ends at the
+/// entry node `E`, short of the contact node, and the next reaches the contact
+/// node with the robot not yet at `E`. The entry node is judged when the
+/// window first reaches it, so whichever is judged first, the other is held,
+/// and still so the next tick.
+#[test]
+fn a_dock_entry_is_judged_before_the_window_reaches_its_contact_node() {
+    let (mut nodes, mut links) = dock_at_a_lane_end();
+    nodes.extend([at("Q0", -3.0, 0.0), at("Q1", -2.0, 0.0)]);
+    links.extend([link("Q0Q1", "Q0", "Q1"), link("Q1Q", "Q1", "Q")]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .robot("docked", &["Q0", "Q1", "Q", "E", "D"])
+        .robot("passing", &["Z", "Y", "X"]);
+    let places = scene.places();
+    // How far each of the docked and the passing robot is let go on the first
+    // tick and then on the next, with the docked one judged first and last.
+    let docked_first = [(3, 0), (4, 0)];
+    let docked_last = [(2, 2), (2, 2)];
+    for reversed in [false, true] {
+        let mut core = scene.core();
+        let mut bots = scene.bots(reversed);
+        for bot in &mut bots {
+            assert!(bot.start(&mut core, &places, 0));
+        }
+        let id = |name: &str| {
+            bots.iter()
+                .find(|bot| bot.name == name)
+                .expect("a robot")
+                .id
+        };
+        let (docked, passing) = (id("docked"), id("passing"));
+        let mut inputs: Vec<_> = bots.iter().map(|bot| bot.report(&places)).collect();
+        let want = if reversed { docked_last } else { docked_first };
+        for (tick, want) in want.into_iter().enumerate() {
+            if tick == 1 {
+                let input = inputs
+                    .iter_mut()
+                    .find(|input| input.robot_id == docked)
+                    .expect("an input");
+                input.position = places["Q1"];
+                input.route_next = Some(2);
+            }
+            core.gate_traffic(&inputs);
+            assert_eq!(
+                (core.releases[&docked].until, core.releases[&passing].until),
+                want,
+                "tick {tick}, judged first: {}",
                 bots[0].name
             );
         }

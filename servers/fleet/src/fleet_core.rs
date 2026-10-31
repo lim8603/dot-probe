@@ -1078,6 +1078,28 @@ impl WorldContext {
             .map(|l| l.from.as_str())
     }
 
+    /// The index on `route` of the entry node of the dock the route ends in,
+    /// the last time the route passes it before the contact node. `None` where
+    /// the route ends in no dock.
+    fn dock_entry_index(&self, route: &[String]) -> Option<usize> {
+        let (contact, before) = route.split_last()?;
+        let entry = self.dock_entry(contact)?;
+        before.iter().rposition(|node| node == entry)
+    }
+
+    /// The node a robot let drive on `route` up to index `to` stands at with no
+    /// way on, from then: the route's last node once let drive to it, and on a
+    /// route into a dock, the dock's entry node once let drive to it, as the
+    /// robot comes back out there when its work ends.
+    fn standing_ahead<'r>(&self, route: &'r [String], to: usize) -> Option<&'r str> {
+        if to + 1 >= route.len() {
+            return route.last().map(String::as_str);
+        }
+        self.dock_entry_index(route)
+            .filter(|entry| *entry <= to)
+            .map(|entry| route[entry].as_str())
+    }
+
     /// What kind of place `place` is, as the site is designed: a port, with the
     /// equipment placement it belongs to, or else a route node. A port switched
     /// off is still a port; whether it can be worked now is another question.
@@ -2015,13 +2037,17 @@ impl NodeHolds {
     /// The first route index past `from`, up to `end`, that `robot` may not be
     /// let drive to: a node another robot holds, the node a lane starts at
     /// that another robot holds the other way, as a robot let stand there with
-    /// the lane next holds it, or the route's last node where another robot
-    /// holds a lane the way toward it, or toward the entry node of the dock
-    /// the route ends in. A robot let drive to the end of its
-    /// route holds the lanes there both ways, and the other robot would wait
-    /// for its node with its way on through the lane, while this one's next
-    /// way may come back through it. A lane starting at `from` itself stops
-    /// the robot where it is.
+    /// the lane next holds it, or a node the robot is to stand at with no way
+    /// on (the route's last node, or the entry node of the dock the route ends
+    /// in) where another robot holds a lane the way toward it. A robot let
+    /// drive to such a node holds the lanes there both ways, and the other
+    /// robot would wait for its node with its way on through the lane, while
+    /// this one's next way may come back through it. A lane starting at `from`
+    /// itself stops the robot where it is.
+    ///
+    /// The entry node is judged when the window first reaches it, not once it
+    /// reaches the contact node: by then the release is past the entry node,
+    /// and a release is never taken back.
     fn first_held(
         &self,
         route: &[String],
@@ -2031,6 +2057,7 @@ impl NodeHolds {
         world: &WorldContext,
     ) -> Option<Held> {
         let last = end.min(route.len().saturating_sub(1));
+        let entry = world.dock_entry_index(route);
         for i in from..=last {
             if i > from {
                 let others: Vec<Uuid> = self
@@ -2048,26 +2075,18 @@ impl NodeHolds {
                         lane: false,
                     });
                 }
-                if i + 1 == route.len() {
-                    // A route into a dock ends at its contact node, but the
-                    // robot comes back out to stand at the entry node: it is
-                    // held short of that node, not at it, as there it would
-                    // hold the node the other robot waits for while waiting
-                    // for it. A robot already at the entry node is not held.
-                    let entry = world.dock_entry(&route[i]).and_then(|entry| {
-                        let at = route[..i].iter().rposition(|node| node == entry)?;
-                        (at > from).then_some((at, entry))
-                    });
-                    let stands = std::iter::once((i, route[i].as_str())).chain(entry);
-                    for (index, node) in stands {
-                        let others = self.driving_toward(node, robot, &world.lanes);
-                        if !others.is_empty() {
-                            return Some(Held {
-                                index,
-                                holders: others,
-                                lane: true,
-                            });
-                        }
+                // A robot on its way into a dock is held short of the entry
+                // node, not at it, as there it would hold the node the other
+                // robot waits for while waiting for it. One already at the
+                // entry node (`from`) is not held.
+                if i + 1 == route.len() || entry == Some(i) {
+                    let others = self.driving_toward(&route[i], robot, &world.lanes);
+                    if !others.is_empty() {
+                        return Some(Held {
+                            index: i,
+                            holders: others,
+                            lane: true,
+                        });
                     }
                 }
             }
@@ -9870,15 +9889,20 @@ impl FleetCore {
                 (Some(RouteProgress::Unsaid { .. }), Some(until)) => Some((0, until)),
                 _ => None,
             };
-            // A robot let drive to the end of its route will stand there with
-            // no way on, so it holds the lanes there from then, not once it
-            // arrives: let wait at a lane's other end in the meantime, another
-            // robot would hold the lane the way this one may next come back.
+            // A robot let drive to the end of its route, or to the entry node
+            // of the dock it ends in, will stand there with no way on, so it
+            // holds the lanes there from then, not once it arrives: let wait at
+            // a lane's other end in the meantime, another robot would hold the
+            // lane the way this one may next come back.
             let no_way_on = match (route, range) {
                 (Some(route), Some((from, to))) => {
                     holds.take_route(route, from, to, robot, &world.lanes);
                     let end = route.last().map(String::as_str);
-                    if to >= last || end == at { end } else { None }
+                    if end == at {
+                        end
+                    } else {
+                        world.standing_ahead(route, to)
+                    }
                 }
                 _ => at,
             };
@@ -10021,10 +10045,11 @@ impl FleetCore {
             return None;
         }
         holds.take_route(route, release.until + 1, end, step.robot, &world.lanes);
-        // Let drive to the end of its route, it holds what it stands at there
-        // from now, for the robots judged after it this tick as for the next.
-        if end + 1 == route.len() {
-            holds.take_standing(&route[end], step.robot, world);
+        // Let drive to where it stands with no way on, it holds what it stands
+        // at there from now, for the robots judged after it this tick as for
+        // the next.
+        if let Some(node) = world.standing_ahead(route, end) {
+            holds.take_standing(node, step.robot, world);
         }
         release.until = end;
         release.revision += 1;
