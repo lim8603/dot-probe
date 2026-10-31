@@ -45,6 +45,7 @@ use probe_world::BundleRef;
 use prost::Message as _;
 use rumqttc::{AsyncClient, Event, Packet, QoS};
 use tokio::sync::{broadcast, mpsc, watch};
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref};
@@ -975,13 +976,15 @@ impl Seat {
                 self.drive_by().await;
             }
         };
-        let handshake = self.handshake(
-            port,
-            pio.as_mut(),
-            (step, dock),
-            (charge_stop, docked, tell),
-            stays,
-        );
+        let handshake = self
+            .handshake(
+                port,
+                pio.as_mut(),
+                (step, dock),
+                (charge_stop, docked, tell),
+                stays,
+            )
+            .instrument(tracing::info_span!("port", robot = %self.robot(), task = %run.task));
         let (ended, ()) = tokio::join!(handshake, once_moved);
         self.link().end_handshake(run);
         if let Some(book) = &self.feed.counters {

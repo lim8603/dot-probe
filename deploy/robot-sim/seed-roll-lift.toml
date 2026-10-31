@@ -53,6 +53,9 @@ type = "virtual_contactor"
 id = "pio"
 type = "virtual_pio"
 scenario = "normal"
+# The equipment shows each step 200 ms after it reads the robot's lines: an
+# answer comes no sooner than the slowest control cycle on the way.
+response_ms = 200
 
 # The cradle's lift, with a load sensor: the fleet reads whether a roll is on.
 [attachment]

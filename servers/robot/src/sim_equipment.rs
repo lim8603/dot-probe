@@ -64,6 +64,8 @@ struct Station {
 pub struct SimulatedEquipment {
     station: Arc<Mutex<Station>>,
     scenario: Scenario,
+    /// How long a port's equipment takes to show each change of its lines, in ms.
+    response_ms: u64,
     /// Where a charger set up for a charging step is wired.
     circuit: Option<ChargeCircuit>,
     /// The doors on its routes.
@@ -78,9 +80,19 @@ impl SimulatedEquipment {
         Self {
             station: Arc::new(Mutex::new(Station::default())),
             scenario,
+            response_ms: 0,
             circuit: None,
             doors: DoorWorld::process(),
         }
+    }
+
+    /// Has the equipment of each port it sets up show each change of its lines
+    /// `response_ms` after deciding on it; `0`, as without it, answers on the
+    /// cycle it reads the robot's lines. Chargers and doors keep their own courses.
+    #[must_use]
+    pub fn with_response_ms(mut self, response_ms: u64) -> Self {
+        self.response_ms = response_ms;
+        self
     }
 
     /// Passes the doors of `doors` in place of the process's.
@@ -165,6 +177,7 @@ impl SimulatedEquipment {
             .map_err(|e| e.to_string())?,
         );
         world.set_scenario(&step.port, scenario);
+        world.set_response_ms(&step.port, self.response_ms);
         let pio = world.robot();
         let facing = pio.facing();
         if !facing.face(Some(&step.port)) {

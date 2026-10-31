@@ -576,6 +576,16 @@ impl Executor {
         }
     }
 
+    /// What the robot does in step `number`, as [`Event::StepEntered`] numbers it,
+    /// on the branch the run has taken; `None` for a step with no action or one
+    /// the plan does not have.
+    #[must_use]
+    pub fn action_of(&self, number: u16) -> Option<StepAction> {
+        self.plan
+            .step(usize::from(number), self.branch)
+            .and_then(|step| step.action)
+    }
+
     /// Whether the handshake is over or halted for people.
     #[must_use]
     pub fn is_over(&self) -> bool {
