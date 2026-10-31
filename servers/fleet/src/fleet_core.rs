@@ -1922,6 +1922,16 @@ impl NodeHolds {
         }
     }
 
+    /// Takes for `robot`, standing at `node` with no way on to read or let
+    /// drive to it at the end of its route, every lane it is in or at the end
+    /// of, both ways: which way it goes next is not known, and it may come back
+    /// through any of them.
+    fn take_around(&mut self, node: &str, robot: Uuid, lanes: &Lanes) {
+        for lane in lanes.around(node) {
+            self.take_lane(lane, robot, None);
+        }
+    }
+
     /// `end` pulled back to short of where `route` past `from`, up to `end`, is
     /// first held by another robot (see [`Self::first_held`]). Never below
     /// `from`: a robot is not let go less than it already may drive.
@@ -3305,9 +3315,14 @@ pub struct FleetCore {
     /// task's next route keeps round them. See ADR-102.
     door_detours: HashMap<Uuid, BTreeSet<String>>,
     /// The nodes a task was sent round, by task id: robots stood on them with
-    /// no way on while the task's robot waited for them. Its cancel is out
-    /// until its robot answers, and its next route keeps off them. See ADR-103.
+    /// no way on while the task's robot waited for them. Its robot let the
+    /// task go for it, and its next route keeps off them. See ADR-103.
     reroutes: HashMap<Uuid, BTreeSet<String>>,
+    /// The cancels out to send a task round, by task id, each with the nodes
+    /// the task is to keep off once its robot answers. One that did not reach
+    /// the robot is dropped, so the next tick's judgement sends it again: kept,
+    /// it would stand for a cancel the robot never got, and none would follow.
+    reroute_cancels: HashMap<Uuid, BTreeSet<String>>,
     /// Since when (sim ms) each robot held short of another's node or lane has
     /// waited at that node.
     node_wait_since: HashMap<Uuid, (String, u64)>,
@@ -3598,6 +3613,7 @@ impl FleetCore {
             task_doors: HashMap::new(),
             door_detours: HashMap::new(),
             reroutes: HashMap::new(),
+            reroute_cancels: HashMap::new(),
             node_wait_since: HashMap::new(),
             doors_left_seen: std::collections::VecDeque::new(),
             failed_unstarted: HashSet::new(),
@@ -6450,6 +6466,7 @@ impl FleetCore {
             for task in done.collect::<Vec<_>>() {
                 self.door_detours.remove(&task);
                 self.reroutes.remove(&task);
+                self.reroute_cancels.remove(&task);
                 for door in self.task_doors.remove(&task).unwrap_or_default() {
                     if !self.doors_left_seen.contains(&(task, door.clone())) {
                         self.stand_alarm(DOOR_LEFT_OPEN_CODE, &door, None);
@@ -9548,13 +9565,8 @@ impl FleetCore {
                 }
                 _ => at,
             };
-            // Which way a robot that stands with no way on to read goes next
-            // is not known: it may come back through any lane it stands in or
-            // at the end of, so it holds each of them both ways.
             if let Some(node) = no_way_on {
-                for lane in world.lanes.around(node) {
-                    holds.take_lane(lane, robot, None);
-                }
+                holds.take_around(node, robot, &world.lanes);
             }
         }
         holds
@@ -9665,6 +9677,11 @@ impl FleetCore {
             return None;
         }
         holds.take_route(route, release.until + 1, end, step.robot, lanes);
+        // Let drive to the end of its route, it holds the lanes there from
+        // now, for the robots judged after it this tick as for the next.
+        if end + 1 == route.len() {
+            holds.take_around(&route[end], step.robot, lanes);
+        }
         release.until = end;
         release.revision += 1;
         release.short_since = None;
@@ -11137,6 +11154,7 @@ impl FleetCore {
                 self.failed_unstarted.remove(task);
                 self.door_detours.remove(task);
                 self.reroutes.remove(task);
+                self.reroute_cancels.remove(task);
             }
             if !held {
                 // Read by the ending's place and its equipment failure.
@@ -12711,11 +12729,16 @@ impl FleetCore {
     /// leave the robot driving into a zone the fleet believes it is holding it out
     /// of; a lost Resume would leave it held after the zone was granted, with no
     /// edge left to send another. A Resume lost after the robot's route ended is
-    /// a release and goes out again as one. Other interrupts are not traffic's: an
-    /// ended task the robot keeps reporting is cancelled again by the reconnect
-    /// check.
+    /// a release and goes out again as one. A cancel that sends a task round
+    /// robots in its way is dropped, so the next tick judges the robot again and
+    /// sends another while it still waits for them. Other interrupts are not
+    /// traffic's: an ended task the robot keeps reporting is cancelled again by
+    /// the reconnect check.
     pub fn interrupt_undelivered(&mut self, robot_id: Uuid, interrupt: &Interrupt) {
         match interrupt {
+            Interrupt::CancelTask { task_id } => {
+                self.reroute_cancels.remove(task_id);
+            }
             Interrupt::Pause => {
                 self.paused.remove(&robot_id);
             }
@@ -13200,7 +13223,7 @@ impl FleetCore {
             return false;
         };
         if error != probe_fleet_interface::CANCELLED
-            || !self.reroutes.contains_key(task_id)
+            || !self.reroute_cancels.contains_key(task_id)
             || !self
                 .find_task_mut(*task_id)
                 .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
@@ -13208,6 +13231,9 @@ impl FleetCore {
             return false;
         }
         tracing::info!(robot = %input.robot_id, task = %task_id, "the robot let its task go to be sent round robots standing in its way");
+        if let Some(off) = self.reroute_cancels.remove(task_id) {
+            self.reroutes.insert(*task_id, off);
+        }
         if let Some(task) = self.find_task_mut(*task_id) {
             task.go_again();
         }
@@ -13221,7 +13247,9 @@ impl FleetCore {
     /// not being moved aside (see [`Self::standing_in_the_way`]), once it has
     /// waited there [`SitePolicy::reroute_after_ms`], where it can reach its
     /// task's place keeping off their nodes: its task is cancelled, to go out
-    /// again on such a route once its robot lets it go. Those robots have
+    /// again on such a route once its robot lets it go, and the cancel goes
+    /// out again should it not reach the robot (see
+    /// [`Self::interrupt_undelivered`]). Those robots have
     /// nothing to move them, so waiting would only hold it for good. Of two
     /// robots held short by each other, one is sent round a tick: the other
     /// then waits behind a robot that drives on. One held by a robot that
@@ -13261,7 +13289,10 @@ impl FleetCore {
                 continue;
             };
             let sent = self.reroutes.get(&task);
-            if waited < self.site.reroute_after_ms || sent.is_some_and(|s| off.is_subset(s)) {
+            if waited < self.site.reroute_after_ms
+                || self.reroute_cancels.contains_key(&task)
+                || sent.is_some_and(|s| off.is_subset(s))
+            {
                 continue;
             }
             let Some((target, _)) = self.driving_task(task) else {
@@ -13281,7 +13312,7 @@ impl FleetCore {
                 continue;
             }
             tracing::warn!(%robot, %task, off = ?keep_off, "robots stand in a robot's way with no way on: its task is sent round them");
-            self.reroutes.insert(task, keep_off);
+            self.reroute_cancels.insert(task, keep_off);
             cancels.push(InterruptIntent {
                 robot_id: robot,
                 interrupt: Interrupt::CancelTask { task_id: task },

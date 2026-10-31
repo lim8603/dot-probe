@@ -857,14 +857,18 @@ fn entry_pair() -> (Vec<RouteNode>, Vec<RouteLink>) {
 /// TC-07: a robot finishes its work at one end of a short lane while another
 /// comes to the other end with the lane next; the first is then sent through
 /// the lane. Let stand at its end, the second would wait for the first's node
-/// and the first for the second's.
+/// and the first for the second's. The second sets off once the first stands
+/// there, or at any tick from the one the first sets off at, the same tick
+/// included, when both are let go in one traffic step.
 #[test]
 fn lane_end_swap() {
     let (nodes, links) = entry_pair();
-    let scene = Scene::new(nodes, &links, Vec::new())
-        .legs("B", &[(0, &["Q", "E2"]), (20, &["E2", "E1", "O"])])
-        .legs("A", &[(4, &["P", "E1", "E2", "G"])]);
-    assert_clear(&scene);
+    for comes in 0..6 {
+        let scene = Scene::new(nodes.clone(), &links, Vec::new())
+            .legs("B", &[(0, &["Q", "E2"]), (20, &["E2", "E1", "O"])])
+            .legs("A", &[(comes, &["P", "E1", "E2", "G"])]);
+        assert_clear(&scene);
+    }
 }
 
 /// TC-08: a robot whose way out of the zone stands taken comes to the zone
@@ -1021,6 +1025,50 @@ fn lane_end_swap_on_the_way() {
             assert_whole_clear(&scene);
         }
     }
+}
+
+/// A robot at `E1` held by one standing at `E2` with no way on is sent round
+/// by `O` once; the cancel is not sent twice while it is out, and is sent
+/// again once it comes back undelivered, the robot still waiting there.
+#[test]
+fn an_undelivered_reroute_cancel_is_sent_again() {
+    let (nodes, links) = entry_pair_with_a_way_round();
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let (robot, blocker) = (Uuid::new_v4(), Uuid::new_v4());
+    let (mission, task) = nav_mission_to("G");
+    core.submit_mission(mission).expect("an order");
+    core.take_route(
+        robot,
+        task,
+        ["E1", "E2", "G"].map(str::to_owned).to_vec(),
+        (0.0, 0.0),
+    );
+    core.confirm_dispatch(task, robot);
+    core.node_waits.insert(
+        robot,
+        NodeWait {
+            node: "E2".to_owned(),
+            holders: vec![blocker],
+            lane: true,
+        },
+    );
+    let inputs = [
+        input(robot, 0.0, 0.0, false),
+        input(blocker, STEP, 0.0, true),
+    ];
+    let cancel = Interrupt::CancelTask { task_id: task };
+    let cancels = |sent: &[InterruptIntent]| {
+        sent.iter()
+            .filter(|i| i.robot_id == robot && i.interrupt == cancel)
+            .count()
+    };
+    let first = core.reroute_blocked(&inputs);
+    assert_eq!(cancels(&first), 1, "{first:?}");
+    let out = core.reroute_blocked(&inputs);
+    assert_eq!(cancels(&out), 0, "not again while out: {out:?}");
+    core.interrupt_undelivered(robot, &cancel);
+    let again = core.reroute_blocked(&inputs);
+    assert_eq!(cancels(&again), 1, "again once undelivered: {again:?}");
 }
 
 /// A wait node any robot may wait at.
