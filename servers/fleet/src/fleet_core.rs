@@ -7797,6 +7797,10 @@ impl FleetCore {
     /// The fit is judged on capabilities, as the scheduler judges it, rather
     /// than by asking the scheduler: allocation may keep state, and a robot
     /// called back may still be passed over for another when it stops.
+    ///
+    /// A robot that could set off by no node from where it stands, as on a
+    /// link it cannot turn on, drives on to its wait node instead: stopped
+    /// there, it could take no work and be moved by no one but a person.
     fn call_back_from_wait(
         &self,
         inputs: &[RobotInput],
@@ -7809,6 +7813,14 @@ impl FleetCore {
             .robot_views(inputs, true)
             .into_iter()
             .filter(|r| self.wait_moves.get(&r.robot_id).is_some_and(|w| w.accepted))
+            .filter(|r| {
+                let input = inputs.iter().find(|i| i.robot_id == r.robot_id);
+                match (input, self.world.as_ref()) {
+                    (Some(input), Some(world)) => !world.starts(input).is_empty(),
+                    (input, None) => input.is_some(),
+                    (None, Some(_)) => false,
+                }
+            })
             .collect();
         waiting.sort_unstable_by_key(|r| r.robot_id);
         let mut called = Vec::new();
@@ -16241,6 +16253,29 @@ pub(crate) mod tests {
         assert_eq!(
             d.dispatches[0].spec.target.as_ref().map(TaskBinding::place),
             Some("A")
+        );
+    }
+
+    /// A robot on its way to a wait node that could set off by no node from
+    /// where it stands is not called back for work: halfway along a link,
+    /// facing across it, it cannot leave the link without turning, so stopped
+    /// there it could take none. It drives on to the wait node.
+    #[test]
+    fn a_robot_that_could_set_off_by_no_node_is_not_called_back() {
+        let mut core = wait_core();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.95, vec![])]);
+        let wait = d.dispatches[0].task_uuid;
+        core.confirm_dispatch(wait, robot);
+        let (mission, _) = nav_mission_to("A");
+        core.submit_mission(mission).unwrap();
+        let mut across = charge_input(robot, 15.0, 0.0, false, 0.95, vec![]);
+        across.theta = std::f64::consts::FRAC_PI_2;
+        let d = core.begin_tick(std::slice::from_ref(&across));
+        assert!(
+            !sent_to(&d, robot, &Interrupt::CancelTask { task_id: wait }),
+            "{:?}",
+            d.interrupts
         );
     }
 
