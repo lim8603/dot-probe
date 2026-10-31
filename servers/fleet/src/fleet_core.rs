@@ -1816,11 +1816,15 @@ impl ReleaseStep {
 /// node; the links between held nodes are held with them.
 ///
 /// Lanes, by [`Lanes`] index, each with the way it is held: by every robot
-/// whose held nodes take in a link onto the lane, or that stands at the end of
-/// its release with the lane next, the way that link runs; both ways by a
-/// robot with no route to read standing inside it. A lane held one way is let
-/// go the same way only, so robots follow one another through it and none
-/// meets another head-on where neither can pass. See ADR-103.
+/// that drives it next, its held nodes taking in a link onto the lane or the
+/// lane next past the end of its release, the way that link runs; both ways by
+/// a robot standing inside it or at one of its ends with no way on to read (at
+/// the end of its route, or with no route), which may come back through it. A
+/// robot passing a lane's end by another way does not hold the lane. A lane
+/// held one way is let go the same way only, so robots follow one another
+/// through it and none meets another head-on where neither can pass, nor
+/// waits at one end for the node of a robot at the other that comes back
+/// through it. See ADR-103.
 #[derive(Debug, Default)]
 struct NodeHolds {
     nodes: HashMap<String, Vec<Uuid>>,
@@ -1885,9 +1889,8 @@ impl NodeHolds {
 
     /// The first route index past `from`, up to `end`, that `robot` may not be
     /// let drive to: a node another robot holds, or the node a lane starts at
-    /// that another robot holds the other way, or whose far end another robot
-    /// holds (see [`Self::at_lane_end`]), as a robot let stand there with the
-    /// lane next holds it. A lane starting at `from` itself stops the robot
+    /// that another robot holds the other way, as a robot let stand there with
+    /// the lane next holds it. A lane starting at `from` itself stops the robot
     /// where it is.
     fn first_held(
         &self,
@@ -1931,9 +1934,6 @@ impl NodeHolds {
                 .map(|(r, _)| *r)
                 .collect();
             against.dedup();
-            if against.is_empty() && lanes.inner.get(&route[i]) != Some(&lane) {
-                against = self.at_lane_end(route, i, lane, way, robot, lanes);
-            }
             if !against.is_empty() {
                 return Some(Held {
                     index: i.max(from + 1),
@@ -1943,45 +1943,6 @@ impl NodeHolds {
             }
         }
         None
-    }
-
-    /// The robots other than `robot` holding the node where `route` leaves
-    /// `lane`, entered at route index `i` driving it `way`, that do not hold the
-    /// lane that way themselves. A robot let stand at a lane's start with the
-    /// lane next could not get through while one of them stands at the far end,
-    /// and should that one come back through the lane, each would wait at its
-    /// end for the node the other stands on. A robot ahead driving the lane the
-    /// same way is followed in.
-    fn at_lane_end(
-        &self,
-        route: &[String],
-        i: usize,
-        lane: usize,
-        way: bool,
-        robot: Uuid,
-        lanes: &Lanes,
-    ) -> Vec<Uuid> {
-        let Some(far) = (i + 1..route.len())
-            .find(|&j| lanes.inner.get(&route[j]) != Some(&lane))
-            .or_else(|| route.len().checked_sub(1))
-        else {
-            return Vec::new();
-        };
-        let same_way = |r: &Uuid| {
-            self.lanes
-                .get(&lane)
-                .is_some_and(|held| held.contains(&(*r, Some(way))))
-        };
-        let mut holders: Vec<Uuid> = self
-            .nodes
-            .get(&route[far])
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(|r| *r != robot && !same_way(r))
-            .collect();
-        holders.dedup();
-        holders
     }
 }
 
@@ -1995,6 +1956,8 @@ struct Lanes {
     links: HashMap<String, HashMap<String, (usize, bool)>>,
     /// Per inner node of a lane, that lane.
     inner: HashMap<String, usize>,
+    /// Per node a lane ends at, those lanes.
+    ends: HashMap<String, Vec<usize>>,
 }
 
 impl Lanes {
@@ -2058,6 +2021,11 @@ impl Lanes {
                 for node in &run[1..run.len() - 1] {
                     lanes.inner.insert((*node).to_owned(), id);
                 }
+                for end in [run[0], run[run.len() - 1]] {
+                    if !inner(end) {
+                        lanes.ends.entry(end.to_owned()).or_default().push(id);
+                    }
+                }
             }
         }
         lanes
@@ -2067,6 +2035,16 @@ impl Lanes {
     /// lane's own way; `None` off every lane.
     fn link(&self, from: &str, to: &str) -> Option<(usize, bool)> {
         self.links.get(from)?.get(to).copied()
+    }
+
+    /// The lanes a robot standing at `node` could drive next: the lane it is
+    /// inside, or every lane that ends there.
+    fn around<'a>(&'a self, node: &str) -> impl Iterator<Item = usize> + 'a {
+        self.inner
+            .get(node)
+            .copied()
+            .into_iter()
+            .chain(self.ends.get(node).into_iter().flatten().copied())
     }
 }
 
@@ -9375,16 +9353,19 @@ impl FleetCore {
                 (Some(RouteProgress::Unsaid { .. }), Some(until)) => Some((0, until)),
                 _ => None,
             };
-            match (route, range) {
+            let way_on_known = match (route, range) {
                 (Some(route), Some((from, to))) => {
                     holds.take_route(route, from, to, robot, &world.lanes);
+                    route.last().map(String::as_str) != at
                 }
-                // Which way a robot whose route cannot be read goes in a lane
-                // is not known, so it holds the lane both ways.
-                _ => {
-                    if let Some(&lane) = at.and_then(|node| world.lanes.inner.get(node)) {
-                        holds.take_lane(lane, robot, None);
-                    }
+                _ => false,
+            };
+            // Which way a robot that stands with no way on to read goes next
+            // is not known: it may come back through any lane it stands in or
+            // at the end of, so it holds each of them both ways.
+            if !way_on_known && let Some(node) = at {
+                for lane in world.lanes.around(node) {
+                    holds.take_lane(lane, robot, None);
                 }
             }
         }

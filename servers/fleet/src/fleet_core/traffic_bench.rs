@@ -643,11 +643,11 @@ fn facing_no_way_round() {
 
 /// TC-13: a ring of four nodes, two one-link lanes joined by two one-way
 /// links, with three robots on it each driving two nodes on round the ring.
-/// The robot at `d` with `a` free next is held because the robot at `b`, the
-/// far end of the lane past `a`, stands there, though that one drives on by
-/// the other way and never through the lane.
+/// The robot at `d` has `a` free next and the lane on from `a` to `b`, where a
+/// robot stands that drives on by the other way: that one does not hold the
+/// lane, so the first goes to `a` and the ring turns. Held short of `a` for
+/// the robot at the lane's far end, each would wait for the next.
 #[test]
-#[ignore = "stuck until a lane is held only by the robots driving it next or standing at its end with no way on"]
 fn ring_held_by_lane_end() {
     let nodes = vec![
         at("a", 0.0, 0.0),
