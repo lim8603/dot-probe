@@ -3373,6 +3373,9 @@ pub struct FleetCore {
     /// Each robot in a ring of this tick's waits, with the ring's robots in id
     /// order (see [`FleetCore::find_wait_rings`]).
     traffic_rings: HashMap<Uuid, Vec<Uuid>>,
+    /// The idle robots in a held robot's way last tick that no wait node
+    /// cleared it for, so each is logged once when it comes to stand so.
+    unpushed: HashSet<Uuid>,
     /// How long (sim ms) a robot holding a move may make no progress before
     /// [`DRIVE_STALLED_CODE`] stands.
     drive_stall_timeout_ms: u64,
@@ -3645,6 +3648,7 @@ impl FleetCore {
             traffic_waits: HashMap::new(),
             node_waits: HashMap::new(),
             traffic_rings: HashMap::new(),
+            unpushed: HashSet::new(),
             drive_stall_timeout_ms: DEFAULT_DRIVE_STALL_TIMEOUT_MS,
             unroutable: HashSet::new(),
             unworkable: HashSet::new(),
@@ -9999,8 +10003,10 @@ impl FleetCore {
             || self.stopping
             || self.awaiting_handover
         {
+            self.unpushed.clear();
             return;
         }
+        let mut unpushed = HashSet::new();
         let mut held: Vec<(Uuid, Vec<String>, Vec<Uuid>)> = self
             .traffic_waits
             .iter()
@@ -10040,6 +10046,10 @@ impl FleetCore {
                                 && z.polygon.contains_point(n.position.x, n.position.y)
                         })
                 }) else {
+                    if !self.unpushed.contains(&blocker) {
+                        tracing::info!(robot = %blocker, waiting = %waiting, "an idle robot in the way has no wait node to be moved aside to that clears it");
+                    }
+                    unpushed.insert(blocker);
                     continue;
                 };
                 tracing::info!(robot = %blocker, waiting = %waiting, node = %node, "moving an idle robot out of the way");
@@ -10055,6 +10065,7 @@ impl FleetCore {
                 );
             }
         }
+        self.unpushed = unpushed;
     }
 
     /// Sends each idle robot that stands where its model may not wait (a dock
