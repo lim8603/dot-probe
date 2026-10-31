@@ -73,6 +73,9 @@ struct Bot {
     drive: Option<Drive>,
     /// How its work ended since it last reported.
     events: Vec<RobotTaskEvent>,
+    /// The tick it comes in at, as a robot that connects late: a whole-tick
+    /// run neither hears from it nor counts it before.
+    from: u32,
 }
 
 /// Where a robot is: at a node, or on the link from one node to another.
@@ -293,6 +296,10 @@ struct Scene {
     robots: Vec<(&'static str, Plan)>,
     /// Each order's name, the tick it comes in at, and the node it drives to.
     orders: Vec<(&'static str, u32, &'static str)>,
+    /// The robots that come in late, each with its tick.
+    late: Vec<(&'static str, u32)>,
+    /// Where the site sends a robot done with its work.
+    work_done: WorkDone,
 }
 
 impl Scene {
@@ -302,7 +309,24 @@ impl Scene {
             zones,
             robots: Vec::new(),
             orders: Vec::new(),
+            late: Vec::new(),
+            work_done: WorkDone::WaitNode,
         }
+    }
+
+    /// A site where a robot waits where its work ended, so an idle robot is
+    /// moved only out of a waiting robot's way.
+    fn staying(mut self) -> Self {
+        self.work_done = WorkDone::Stay;
+        self
+    }
+
+    /// A robot that comes in at `tick` and stands idle at `node`; whole-tick
+    /// runs only.
+    fn idle_from(self, name: &'static str, node: &'static str, tick: u32) -> Self {
+        let mut scene = self.idle(name, node);
+        scene.late.push((name, tick));
+        scene
     }
 
     /// An order named `name` that comes in at `tick`, for a robot to drive to
@@ -313,12 +337,14 @@ impl Scene {
     }
 
     fn core(&self) -> FleetCore {
-        FleetCore::new(
+        let mut core = FleetCore::new(
             Box::new(GreedyScheduler::new()),
             Box::new(AstarRouter::new(self.graph.clone())),
             Box::new(BasicTrafficManager::new()),
         )
-        .with_world(self.graph.clone(), self.zones.clone())
+        .with_world(self.graph.clone(), self.zones.clone());
+        core.site.work_done = self.work_done;
+        core
     }
 
     fn places(&self) -> HashMap<String, (f64, f64)> {
@@ -345,6 +371,11 @@ impl Scene {
                     .collect(),
                 drive: None,
                 events: Vec::new(),
+                from: self
+                    .late
+                    .iter()
+                    .find(|(late, _)| late == name)
+                    .map_or(0, |(_, tick)| *tick),
             })
             .collect();
         if reversed {
@@ -407,7 +438,8 @@ impl Scene {
                 }
             }
             let world = core.world.as_ref().expect("a world");
-            if let Some(clash) = clash(&bots).or_else(|| sharing_a_zone(world, &bots, &places)) {
+            let all: Vec<&Bot> = bots.iter().collect();
+            if let Some(clash) = clash(&all).or_else(|| sharing_a_zone(world, &all, &places)) {
                 outcome.clash = Some(format!("tick {tick}: {clash}"));
                 break;
             }
@@ -449,6 +481,7 @@ impl Scene {
             }
             let inputs: Vec<RobotInput> = bots
                 .iter_mut()
+                .filter(|bot| bot.from <= tick)
                 .map(|bot| bot.report_whole(&places))
                 .collect();
             let decision = core.begin_tick(&inputs);
@@ -492,12 +525,15 @@ impl Scene {
                 }
             }
             let world = core.world.as_ref().expect("a world");
-            if let Some(clash) = clash(&bots).or_else(|| sharing_a_zone(world, &bots, &places)) {
+            let present: Vec<&Bot> = bots.iter().filter(|bot| bot.from <= tick).collect();
+            if let Some(clash) =
+                clash(&present).or_else(|| sharing_a_zone(world, &present, &places))
+            {
                 outcome.clash = Some(format!("tick {tick}: {clash}"));
                 break;
             }
             quiet = if moved { 0 } else { quiet + 1 };
-            let all_in = orders.is_empty();
+            let all_in = orders.is_empty() && bots.iter().all(|bot| bot.from <= tick);
             let standing = bots.iter().all(|bot| bot.drive.is_none());
             if all_in && ((waiting.is_empty() && standing) || quiet >= PATIENCE) {
                 break;
@@ -515,7 +551,7 @@ impl Scene {
 }
 
 /// Two robots that meet: on one node, or head-on on one link.
-fn clash(bots: &[Bot]) -> Option<String> {
+fn clash(bots: &[&Bot]) -> Option<String> {
     for (i, a) in bots.iter().enumerate() {
         for b in &bots[i + 1..] {
             match (a.place(), b.place()) {
@@ -537,7 +573,7 @@ fn clash(bots: &[Bot]) -> Option<String> {
 /// Two robots inside one traffic zone at once, which takes one robot at a time.
 fn sharing_a_zone(
     world: &WorldContext,
-    bots: &[Bot],
+    bots: &[&Bot],
     places: &HashMap<String, (f64, f64)>,
 ) -> Option<String> {
     let mut inside: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -948,7 +984,8 @@ fn wait_at(id: &str, x: f64, y: f64) -> RouteNode {
 
 /// TC-10: a robot finishes its work at `M2` on a one-way line while another
 /// is already sent past it; the first goes to the wait node `W` beside the
-/// line, off the other's way, and the other drives on.
+/// line, off the other's way, and the other drives on. On a site where a robot
+/// waits where its work ended, it is moved there once the other waits for it.
 #[test]
 fn idle_blocker() {
     let (mut nodes, mut links) = one_way_line("M", 4, 0.0, false);
@@ -961,4 +998,28 @@ fn idle_blocker() {
         .order("B to M2", 0, "M2")
         .order("A to M3", 1, "M3");
     assert_whole_clear(&scene);
+    assert_whole_clear(&scene.staying());
+}
+
+/// TC-11: on a site where a robot waits where its work ended, a robot comes
+/// in idle at `M5`, on the way of one already sent down the line, and is
+/// moved aside to the wait node `W` once that one waits for it; work for it
+/// comes in at any tick about then, the tick it would be moved aside
+/// included. Given the work, it takes it rather than being moved aside again,
+/// tick after tick.
+#[test]
+fn push_livelock() {
+    let (mut nodes, mut links) = one_way_line("M", 9, 0.0, false);
+    nodes.extend([wait_at("W", 5.0, -1.0), at("X", 6.0, 1.0)]);
+    links.extend(two_way("M5W", "M5", "W"));
+    links.push(link("M6X", "M6", "X"));
+    for work in 2..16 {
+        let scene = Scene::new(nodes.clone(), &links, Vec::new())
+            .staying()
+            .idle("A", "M0")
+            .idle_from("I", "M5", 1)
+            .order("A to M8", 0, "M8")
+            .order("I to X", work, "X");
+        assert_whole_clear(&scene);
+    }
 }
