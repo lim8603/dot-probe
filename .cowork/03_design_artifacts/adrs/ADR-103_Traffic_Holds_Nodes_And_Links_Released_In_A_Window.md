@@ -221,7 +221,9 @@ TASK-237 시험대(TC-13 풀림 · TC-07 유지 · 쥠을 끄면 TC-07 이 다�
 - **P3** 쥔 로봇이 **기다리는 로봇에게 막혀 있으면**(서로의 노드 · 통로를 기다림) 그 로봇은 앞차가 아니다 — 다음 길 없이 선 로봇처럼 돌아가기 판정에 넘긴다. 두 대가
   서로를 기다리면 한 틱에 한 대만 돌려보내고(남은 로봇은 다음 길을 가는 로봇 뒤에서 기다림), 둘 다 돌아갈 길이 없으면 그대로 T3 양보(D5 · TC-12) 몫. 세 대 이상의
   고리는 T0(고리 탐지) 몫.
-구현 = `node_holds`(①) · `NodeHolds::first_held` · `Lanes::toward`(②) · `standing_in_the_way` · `reroute_blocked`(P3). 확인 = TASK-237 시험대 TC-07 전체 틱 변형
+구현 = `node_holds` · `grow_release` → `NodeHolds::take_around`(① · 틱 시작의 점유와 같은 틱에 늘린 release 모두 — 리뷰 2026-10-31 002 R1) · `NodeHolds::first_held` ·
+`Lanes::toward`(②) · `standing_in_the_way` · `reroute_blocked`(P3). 돌아가기 취소가 로봇에 닿지 않고 돌아오면 다음 틱에 같은 판정이 다시 보낸다(답을 기다리는 취소 =
+`reroute_cancels` · 피할 노드는 로봇이 답할 때 확정 — 리뷰 002 R2). 확인 = TASK-237 시험대 TC-07 전체 틱 변형
 (`lane_end_swap_on_the_way` · 앞 로봇이 가는 중에 다음 일 · 돌아갈 길 없는 지도 · 있는 지도) 통과 · ① 또는 ②를 하나씩 끄면 돌아갈 길 없는 지도가 막힘 · ①②를 함께
 끄면 P3 가 돌아갈 길 있는 지도에서 고리를 풂 · 셋을 끄면 막힘 · TC-13 유지 · ⑱-15.
 

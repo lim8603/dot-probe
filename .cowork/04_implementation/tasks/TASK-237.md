@@ -81,6 +81,8 @@
 | M7 | 경계 노드는 출구가 아님(`clear_of` 링크 검사) | TC-06 | P2 |
 | E (#381) | 경로 끝까지 허가받은 로봇이 그때부터 끝 노드의 통로를 양방향으로 쥠(`node_holds` `to >= last`) | TC-07 전체 틱 변형(돌아갈 길 없는 지도 · 앞 로봇이 먼저 판정될 때) | P1 |
 | F (#381) | 경로 끝 노드로 가는 통로를 다른 로봇이 그 끝 쪽으로 쥐면 끝까지 들이지 않음(`first_held` 마지막 노드 · `Lanes::toward`) | TC-07 전체 틱 변형(돌아갈 길 없는 지도 · 뒤 로봇이 먼저 판정될 때) | P1 |
+| R1 (#381 · 리뷰 002) | 같은 틱에 경로 끝까지 늘린 release 가 끝 노드 통로를 곧바로 양방향으로 쥠(`grow_release` → `take_around`) | TC-07 `lane_end_swap`(두 로봇이 같은 틱에 출발 · 출발 틱 0 – 5 훑기) | P1 |
+| R2 (#381 · 리뷰 002) | 전달되지 않은 돌아가기 취소를 다음 틱에 다시 보냄(`interrupt_undelivered` → `reroute_cancels`) | 단위 `an_undelivered_reroute_cancel_is_sent_again` | P3 |
 | C (#381) | 기다리는 로봇에게 막힌 holder 는 앞차가 아님(`standing_in_the_way` `waits_for_it`) | 혼자 끄면 아무것도 안 깨짐(E · F 가 고리를 먼저 막음) · **E + F 를 끈 채 돌아갈 길 있는 지도에서만 답함**(E + F 끔 = 통과 · E + F + C 끔 = 막힘) | P3 |
 
 **찾은 것**
