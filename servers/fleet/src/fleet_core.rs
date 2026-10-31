@@ -13461,7 +13461,7 @@ pub(crate) mod tests {
         .with_world(graph, zones)
     }
 
-    fn nav_mission_to(target: &str) -> (Mission, Uuid) {
+    pub(super) fn nav_mission_to(target: &str) -> (Mission, Uuid) {
         let task = Task::new("navigate")
             .with_capability(capability::NAVIGATION)
             .with_target(target);
