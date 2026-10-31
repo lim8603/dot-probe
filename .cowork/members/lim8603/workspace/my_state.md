@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-31 (#381) |
-| 참조 세션 로그 | session_2026-10-31_005.md (#381) · session_2026-10-31_003.md (#379) · session_2026-10-31_001.md (#377) |
+| 마지막 갱신일 | 2026-10-31 (#382) |
+| 참조 세션 로그 | session_2026-10-31_006.md (#382) · session_2026-10-31_005.md (#381) · session_2026-10-31_003.md (#379) |
 
 ---
 
@@ -43,13 +43,13 @@
 | TASK-206 · 207 | 부팅 자가 검증 · 누적 데이터 | In Progress (#322) — 206 S2 · S3 · S4 · **S4b**(자체 시험 시한 · merge `7bbe0202`) Done · 207 S2 전부 Done | 메인 = 206 S1c(에이전트 종료 코드 75) · S5 번역(`SAFETY_SELF_TEST_NO_RESULT` 포함) · **207 S3 Done #349**(Pulse · merge `fad42d55`) → 메인 207 S4 관제 사본 · S5 · S6 |
 | TASK-223 | 충전 규격으로 충전기 ↔ 로봇 모델 짝짓기 | Planned (#311) | S0 ADR(판정 규칙 · `connector_type` 거취 · 백필) — 착수 시점 = Master |
 | TASK-216 · 217 | 설비 규약 후속 · 운반물 판정 사다리 | Planned (#291) | 217 = TASK-216 N5 뒤 |
-| **TASK-134 · 135** | 교통 정책 (ADR-103 · MS-015) | **In Progress (#381)** — T1a · T1b-1 · Am.1 + 보강 · P1 · P2 모음 · P3 돌아가기 · #381 P1 · P3 고침 `62800cb4` · R6 `80b28df3` · 리뷰 002 `5ccfd2e6` · ⑱-15 합격 | **⑱-16 이재 주문 변형 주행**(새 세션 첫 작업 · Pulse 신호) → 다음 = AI 판단(T0 · T3 · R6 나머지 · T1a 남은 정리) |
-| **TASK-236 · 237** | 교통 케이스 카탈로그 · 빠른 교통 시험대 | **236 In Progress — S0 Done · P1 · P2 · P3 · #381 TC-07 시각 변형** · **237 In Progress — S0 · S1 · S1b Done · #381 장면 둘 · 변이 다섯** | ⑱-16 결과로 새 케이스 → 237 S2 · 236 S1 |
+| **TASK-134 · 135** | 교통 정책 (ADR-103 · MS-015) | **In Progress (#382)** — T1a · T1b-1 · Am.1 + 보강 · P1 · P2 모음 · P3 돌아가기 · #382 T0 고리 탐지 · TC-15 – TC-19 고침 · ⑱-19 남은 고리 0 · 다음 = ⑱-20 · #381 P1 · P3 고침 `62800cb4` · R6 `80b28df3` · 리뷰 002 `5ccfd2e6` · ⑱-15 합격 | **⑱-16 이재 주문 변형 주행**(새 세션 첫 작업 · Pulse 신호) → 다음 = AI 판단(T0 · T3 · R6 나머지 · T1a 남은 정리) |
+| **TASK-236 · 237** | 교통 케이스 카탈로그 · 빠른 교통 시험대 | **236 In Progress — S0 Done · P1 · P2 · P3 · #381 TC-07 시각 변형 · #382 TC-14 – TC-19** · **237 In Progress — S0 · S1 · S1b Done · #381 장면 둘 · #382 TC-14 장면 + 단위 TC-15 – TC-19 · 변이 열** | ⑱-16 결과로 새 케이스 → 237 S2 · 236 S1 |
 | **TASK-239** | 작업을 마친 로봇의 대기 노드 이동 · 기종별 대기 자리 (ADR-104) | **In Progress — S1 – S3 Done** `8dd637f9` · `9ac61338` · 디자인 회신 43 반입 #377 `59e6331a` | 재승격 = ⑱-14 기동 때 Pulse · **S4 편집기 착수 가능** · TASK-229 S3 와 꼴 맞춤 |
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#381 마감)」 — ⑱-16 이재 주문 변형(Pulse 신호) → 결과로 다음을 고름(교통 우선순위 = AI 판단 위임) → TASK-239 S4.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#382 마감)」 — ⑱-20 확인 주행(TC-19 · 묶어서 · 주행 판단 = 메인) → 결과로 다음(교통 = AI 위임 · 교통 밖 기능도) → 정기 CI 11/1 · 리뷰 REQ-098 · 099.
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #381 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
@@ -60,7 +60,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-31_006.md](session_logs/session_2026-10-31_006.md) (#382) — 이재 주문 ⑱-16 – ⑱-19 · T0 `a761c9bd` · TC-15 – TC-19 고침 `45f28ddd` · `22ec05d1` · `86d946d0` · Pulse #383 merge `e8a7fd14` · REQ-098 · REQ-099 · ⑱-19 남은 고리 0
 - [session_2026-10-31_005.md](session_logs/session_2026-10-31_005.md) (#381) — ⑱-14 판정 · P1 · P3 고침 `62800cb4` · R6 `80b28df3` · 리뷰 002 `5ccfd2e6` · ⑱-15 합격 · 이재 주문 변형 `208d8049` · 교통 우선순위 AI 위임
 - [session_2026-10-31_003.md](session_logs/session_2026-10-31_003.md) (#379) — P2 출구 판정 한 자리 `d4a4f434` · 리뷰 REQ-097 처리 `b4f6bcbe` · ㉑ merge `61d1e60b` · TASK-237 S1b `2ca86259` · `6e63b792` · P3 돌아가기 `d2a04de8` · ADR-103 #379 개정 둘
-- [session_2026-10-31_001.md](session_logs/session_2026-10-31_001.md) (#377) — 디자인 회신 43 반입 `59e6331a` · TASK-237 S0 · S1 시험대 `bc247707`(장면 열 · 변이 일곱 · 구역 동시 점유 판정) · P1 통로 판정 모음 `e58e07e5`(TC-13 풀림 · `at_lane_end` 걷음 · ADR-103 #377 개정)
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
