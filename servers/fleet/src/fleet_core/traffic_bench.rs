@@ -1,0 +1,666 @@
+//! A fast traffic bench: robots that drive by releases, stepped tick by tick
+//! through the fleet's own traffic step on a small graph.
+//!
+//! Each scene is one case of the traffic case catalogue, named by its code. A
+//! robot is let go by the releases the traffic step sends; it drives half a
+//! link a tick up to the end of its release, reports its task done at the end
+//! of its route, and stands there until its next leg. A scene runs twice, the
+//! robots handed to the traffic step in one order and then in the other, as the
+//! step judges them in the order it gets them. A run ends when every robot has
+//! driven every leg, when two robots meet (on one node, head-on on one link, or
+//! inside one traffic zone), or when nobody has moved for [`PATIENCE`] ticks
+//! with no leg still to start.
+//!
+//! The bench leaves out what happens outside the traffic step: no order,
+//! dispatch or push. A robot's legs are given, and a robot with no leg under
+//! way stands still.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+
+use probe_router_astar::AstarRouter;
+use probe_scheduler_greedy::GreedyScheduler;
+use probe_traffic_basic::BasicTrafficManager;
+use probe_world::RouteLink;
+
+use super::tests::{handed_over, input, link, node, square_zone, two_way};
+use super::*;
+
+/// Ticks with nobody moving after which a run counts as stuck.
+const PATIENCE: u32 = 40;
+/// Ticks after which a run is cut off, stuck or not.
+const LIMIT: u32 = 2_000;
+/// The distance between neighbouring scene nodes (m), far past a node's
+/// arrival radius, so a robot halfway along a link stands at no node.
+const STEP: f64 = 4.0;
+
+/// A place on a scene's grid, `STEP` apart.
+fn at(id: &str, x: f64, y: f64) -> RouteNode {
+    node(id, x * STEP, y * STEP)
+}
+
+/// A leg of a robot's work: the tick it may start from and the route it drives.
+type Leg = (u32, Vec<String>);
+
+/// A leg under way: its task, its route, the index of the route node last
+/// reached, whether the robot is on the link past it, and the index it is let
+/// drive up to.
+#[derive(Debug)]
+struct Drive {
+    task: Uuid,
+    route: Vec<String>,
+    at: usize,
+    moving: bool,
+    released: usize,
+}
+
+/// A robot of a scene and the legs it has still to drive.
+#[derive(Debug)]
+struct Bot {
+    name: &'static str,
+    id: Uuid,
+    /// The node it stands at, or last left.
+    at: String,
+    legs: VecDeque<Leg>,
+    drive: Option<Drive>,
+}
+
+/// Where a robot is: at a node, or on the link from one node to another.
+#[derive(Debug, PartialEq, Eq)]
+enum Place<'a> {
+    Node(&'a str),
+    Link(&'a str, &'a str),
+}
+
+impl Bot {
+    fn place(&self) -> Place<'_> {
+        match &self.drive {
+            Some(drive) if drive.moving => {
+                Place::Link(&drive.route[drive.at], &drive.route[drive.at + 1])
+            }
+            _ => Place::Node(&self.at),
+        }
+    }
+
+    /// Its point on the grid: the node it stands at, or halfway along its link.
+    fn position(&self, places: &HashMap<String, (f64, f64)>) -> (f64, f64) {
+        match self.place() {
+            Place::Link(from, to) => {
+                let (a, b) = (places[from], places[to]);
+                (f64::midpoint(a.0, b.0), f64::midpoint(a.1, b.1))
+            }
+            Place::Node(at) => places[at],
+        }
+    }
+
+    fn finished(&self) -> bool {
+        self.drive.is_none() && self.legs.is_empty()
+    }
+
+    /// Takes up its next leg once its tick has come, as a dispatch would: the
+    /// fleet holds the route and has let none of it go yet.
+    fn start(
+        &mut self,
+        core: &mut FleetCore,
+        places: &HashMap<String, (f64, f64)>,
+        tick: u32,
+    ) -> bool {
+        if self.drive.is_some() || self.legs.front().is_none_or(|(from, _)| *from > tick) {
+            return false;
+        }
+        let (_, route) = self.legs.pop_front().expect("a leg");
+        assert_eq!(
+            route[0], self.at,
+            "{} starts a leg where it stands",
+            self.name
+        );
+        let task = Uuid::new_v4();
+        core.take_route(self.id, task, route.clone(), places[&self.at]);
+        core.releases.insert(
+            self.id,
+            RouteRelease {
+                task,
+                attempt: 1,
+                until: 0,
+                revision: 0,
+                floor: 0,
+                doors: Vec::new(),
+                short_since: None,
+            },
+        );
+        self.drive = Some(Drive {
+            task,
+            route,
+            at: 0,
+            moving: false,
+            released: 0,
+        });
+        true
+    }
+
+    /// What the robot reports this tick: a robot under way drives by
+    /// releases and says how far it is; one with no leg under way is idle.
+    fn report(&self, places: &HashMap<String, (f64, f64)>) -> RobotInput {
+        let (x, y) = self.position(places);
+        let Some(drive) = &self.drive else {
+            return input(self.id, x, y, true);
+        };
+        let mut robot = handed_over(input(self.id, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+        robot.route_next = Some(drive.at + 1);
+        robot.reported_executing = Some(drive.task);
+        robot.released_until = Some(drive.released);
+        robot
+    }
+
+    fn let_go(&mut self, until: usize) {
+        if let Some(drive) = self.drive.as_mut() {
+            drive.released = drive.released.max(until);
+        }
+    }
+
+    /// Drives half a link: onto the link past the node it stands at where its
+    /// release reaches further, or on to the node at the link's end. Arrived at
+    /// the end of its route, it reports its task done.
+    fn drive_on(&mut self, core: &mut FleetCore) -> bool {
+        let Some(drive) = self.drive.as_mut() else {
+            return false;
+        };
+        if !drive.moving {
+            drive.moving = drive.released > drive.at && drive.at + 1 < drive.route.len();
+            return drive.moving;
+        }
+        drive.at += 1;
+        drive.moving = false;
+        self.at.clone_from(&drive.route[drive.at]);
+        if drive.at + 1 == drive.route.len() {
+            core.apply_robot_event(&RobotTaskEvent::TaskCompleted {
+                robot_id: self.id,
+                task_id: drive.task,
+            });
+            self.drive = None;
+        }
+        true
+    }
+}
+
+/// A robot's legs as a scene gives them: each start tick with its route.
+type Plan = Vec<(u32, Vec<&'static str>)>;
+
+/// A scene: a route graph, its zones, and its robots.
+struct Scene {
+    graph: RouteGraph,
+    zones: Vec<Zone>,
+    robots: Vec<(&'static str, Plan)>,
+}
+
+impl Scene {
+    fn new(nodes: Vec<RouteNode>, links: &[RouteLink], zones: Vec<Zone>) -> Self {
+        Self {
+            graph: RouteGraph::from_nodes_and_links(nodes, links),
+            zones,
+            robots: Vec::new(),
+        }
+    }
+
+    /// A robot that drives `route` from tick 0.
+    fn robot(self, name: &'static str, route: &[&'static str]) -> Self {
+        self.legs(name, &[(0, route)])
+    }
+
+    /// A robot that drives each leg in turn, none before its tick; it stands
+    /// at the first leg's start until then.
+    fn legs(mut self, name: &'static str, legs: &[(u32, &[&'static str])]) -> Self {
+        self.robots.push((
+            name,
+            legs.iter()
+                .map(|(from, route)| (*from, route.to_vec()))
+                .collect(),
+        ));
+        self
+    }
+
+    /// A robot that stands at `node` throughout.
+    fn idle(mut self, name: &'static str, node: &'static str) -> Self {
+        self.robots.push((name, vec![(LIMIT, vec![node])]));
+        self
+    }
+
+    fn run(&self, reversed: bool) -> Outcome {
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(self.graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(self.graph.clone(), self.zones.clone());
+        let places: HashMap<String, (f64, f64)> = self
+            .graph
+            .nodes()
+            .map(|n| (n.id.clone(), (n.position.x, n.position.y)))
+            .collect();
+        let mut bots: Vec<Bot> = self
+            .robots
+            .iter()
+            .map(|(name, legs)| Bot {
+                name,
+                id: Uuid::new_v4(),
+                at: legs[0].1[0].to_owned(),
+                legs: legs
+                    .iter()
+                    .filter(|(from, _)| *from < LIMIT)
+                    .map(|(from, route)| (*from, route.iter().map(|n| (*n).to_owned()).collect()))
+                    .collect(),
+                drive: None,
+            })
+            .collect();
+        if reversed {
+            bots.reverse();
+        }
+        let mut outcome = Outcome::default();
+        let mut quiet = 0;
+        for tick in 0..LIMIT {
+            outcome.ticks = tick;
+            let mut moved = false;
+            for bot in &mut bots {
+                moved |= bot.start(&mut core, &places, tick);
+            }
+            let inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+            for verdict in core.gate_traffic(&inputs) {
+                if let Interrupt::Release { released_until, .. } = verdict.interrupt
+                    && let Some(bot) = bots.iter_mut().find(|bot| bot.id == verdict.robot_id)
+                {
+                    bot.let_go(released_until as usize);
+                }
+            }
+            for bot in &mut bots {
+                let done = bot.drive.is_some();
+                moved |= bot.drive_on(&mut core);
+                if done && bot.finished() {
+                    outcome.finished.insert(bot.name, tick);
+                }
+            }
+            let world = core.world.as_ref().expect("a world");
+            if let Some(clash) = clash(&bots).or_else(|| sharing_a_zone(world, &bots, &places)) {
+                outcome.clash = Some(format!("tick {tick}: {clash}"));
+                break;
+            }
+            quiet = if moved { 0 } else { quiet + 1 };
+            let to_start = bots
+                .iter()
+                .any(|bot| bot.legs.front().is_some_and(|(from, _)| *from > tick));
+            if bots.iter().all(Bot::finished) || (quiet >= PATIENCE && !to_start) {
+                break;
+            }
+        }
+        let names: HashMap<Uuid, &str> = bots.iter().map(|bot| (bot.id, bot.name)).collect();
+        for bot in bots.iter().filter(|bot| !bot.finished()) {
+            outcome.stuck.insert(bot.name, stuck_at(&core, bot, &names));
+        }
+        outcome
+    }
+}
+
+/// Two robots that meet: on one node, or head-on on one link.
+fn clash(bots: &[Bot]) -> Option<String> {
+    for (i, a) in bots.iter().enumerate() {
+        for b in &bots[i + 1..] {
+            match (a.place(), b.place()) {
+                (Place::Node(x), Place::Node(y)) if x == y => {
+                    return Some(format!("{} and {} at {x}", a.name, b.name));
+                }
+                (Place::Link(from, to), Place::Link(back, ahead))
+                    if from == ahead && to == back =>
+                {
+                    return Some(format!("{} and {} head-on on {from}-{to}", a.name, b.name));
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// Two robots inside one traffic zone at once, which takes one robot at a time.
+fn sharing_a_zone(
+    world: &WorldContext,
+    bots: &[Bot],
+    places: &HashMap<String, (f64, f64)>,
+) -> Option<String> {
+    let mut inside: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for bot in bots {
+        let (x, y) = bot.position(places);
+        for zone in world.zones_of(x, y) {
+            inside.entry(zone).or_default().push(bot.name);
+        }
+    }
+    inside
+        .into_iter()
+        .find(|(_, names)| names.len() > 1)
+        .map(|(zone, names)| format!("{} in zone {zone} together", names.join(" and ")))
+}
+
+/// Where a stuck robot stands and what the fleet says holds it.
+fn stuck_at(core: &FleetCore, bot: &Bot, names: &HashMap<Uuid, &str>) -> String {
+    use std::fmt::Write as _;
+    let holder_names = |ids: &[Uuid]| ids.iter().map(|id| names[id]).collect::<Vec<_>>().join(",");
+    let mut out = format!("at {}", bot.at);
+    if let Some(drive) = &bot.drive {
+        let _ = write!(out, " let go to {}", drive.route[drive.released]);
+    }
+    if let Some(wait) = core.node_waits.get(&bot.id) {
+        let what = if wait.lane { "lane at" } else { "node" };
+        let _ = write!(
+            out,
+            ", short of {what} {} held by {}",
+            wait.node,
+            holder_names(&wait.holders)
+        );
+    }
+    for wait in core.traffic_waits.get(&bot.id).into_iter().flatten() {
+        let holders: Vec<Uuid> = wait.standing.iter().chain(&wait.granted).copied().collect();
+        let _ = write!(
+            out,
+            ", waits for zone {} held by {}",
+            wait.zone,
+            holder_names(&holders)
+        );
+    }
+    out
+}
+
+/// How a run ended.
+#[derive(Debug, Default)]
+struct Outcome {
+    /// The tick each robot finished its last leg at.
+    finished: BTreeMap<&'static str, u32>,
+    /// The robots left with a leg to drive, each with where it stands and what
+    /// holds it.
+    stuck: BTreeMap<&'static str, String>,
+    /// Two robots that met, and when.
+    clash: Option<String>,
+    ticks: u32,
+}
+
+/// Runs `scene` both ways round and asserts every robot drives every leg.
+fn assert_clear(scene: &Scene) {
+    for reversed in [false, true] {
+        let outcome = scene.run(reversed);
+        assert!(
+            outcome.clash.is_none() && outcome.stuck.is_empty(),
+            "judged {}: {outcome:#?}",
+            if reversed {
+                "last to first"
+            } else {
+                "first to last"
+            }
+        );
+    }
+}
+
+/// A one-way line of `count` nodes `{prefix}0`, `{prefix}1`, … in grid row
+/// `row`, driven toward higher numbers, or toward lower with `back`.
+fn one_way_line(
+    prefix: &str,
+    count: u32,
+    row: f64,
+    back: bool,
+) -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let nodes = (0..count)
+        .map(|i| at(&format!("{prefix}{i}"), f64::from(i), row))
+        .collect();
+    let links = (1..count)
+        .map(|i| {
+            let (lower, upper) = (format!("{prefix}{}", i - 1), format!("{prefix}{i}"));
+            let id = format!("{prefix}L{i}");
+            if back {
+                link(&id, &upper, &lower)
+            } else {
+                link(&id, &lower, &upper)
+            }
+        })
+        .collect();
+    (nodes, links)
+}
+
+/// A zone over the grid columns `x0` to `x1`.
+fn columns(id: &str, x0: f64, x1: f64) -> Zone {
+    square_zone(id, x0 * STEP, x1 * STEP)
+}
+
+/// TC-01: two robots crossing abutting zones from either side. Asked for one
+/// at a time, each would get its first zone and wait inside it for the other.
+#[test]
+fn abutting_zones() {
+    let (mut nodes, mut links) = one_way_line("T", 10, 0.0, false);
+    let (back_nodes, back_links) = one_way_line("B", 10, 0.5, true);
+    nodes.extend(back_nodes);
+    links.extend(back_links);
+    let zones = vec![columns("Z1", 3.5, 5.5), columns("Z2", 5.5, 7.5)];
+    let scene = Scene::new(nodes, &links, zones)
+        .robot("A", &["T3", "T4", "T5", "T6", "T7", "T8", "T9"])
+        .robot("B", &["B8", "B7", "B6", "B5", "B4", "B3", "B2"]);
+    assert_clear(&scene);
+}
+
+/// TC-02: two routes merging at a node, the robots due there together.
+#[test]
+fn shared_node() {
+    let (mut nodes, mut links) = one_way_line("N", 10, 0.0, false);
+    nodes.extend([at("S", 4.0, -1.0), at("X", 6.0, 1.0)]);
+    links.extend([link("SN4", "S", "N4"), link("N6X", "N6", "X")]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .robot(
+            "A",
+            &["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9"],
+        )
+        .legs("B", &[(6, &["S", "N4", "N5", "N6", "X"])]);
+    assert_clear(&scene);
+}
+
+/// A two-way lane `L0` – `L6` with a one-way way in and out at either end:
+/// `P` onto `L0` and `L0` off to `PX`, `Q` onto `L6` and `L6` off to `QX`.
+fn lane_with_ends() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let mut nodes: Vec<RouteNode> = (0..7)
+        .map(|i| at(&format!("L{i}"), f64::from(i), 0.0))
+        .collect();
+    nodes.extend([
+        at("P", -1.0, 0.0),
+        at("PX", -1.0, -1.0),
+        at("Q", 7.0, 0.0),
+        at("QX", 7.0, -1.0),
+    ]);
+    let mut links: Vec<RouteLink> = (1..7)
+        .flat_map(|i| two_way(&format!("LL{i}"), &format!("L{}", i - 1), &format!("L{i}")))
+        .collect();
+    links.extend([
+        link("PL0", "P", "L0"),
+        link("L0PX", "L0", "PX"),
+        link("QL6", "Q", "L6"),
+        link("L6QX", "L6", "QX"),
+    ]);
+    (nodes, links)
+}
+
+/// TC-03: two robots into a two-way lane from either end at once.
+#[test]
+fn lane_head_on() {
+    let (nodes, links) = lane_with_ends();
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .robot("A", &["P", "L0", "L1", "L2", "L3", "L4", "L5", "L6", "QX"])
+        .robot("B", &["Q", "L6", "L5", "L4", "L3", "L2", "L1", "L0", "PX"]);
+    assert_clear(&scene);
+}
+
+/// A one-way line `N0` – `N9` through a zone over `N4` and `N5`, with a way
+/// across the zone at `N4`: `U` below onto it, on to `V` above.
+fn zone_on_a_line() -> (Vec<RouteNode>, Vec<RouteLink>, Vec<Zone>) {
+    let (mut nodes, mut links) = one_way_line("N", 10, 0.0, false);
+    nodes.extend([at("U", 4.0, -3.0), at("V", 4.0, 3.0)]);
+    links.extend([link("UN4", "U", "N4"), link("N4V", "N4", "V")]);
+    (nodes, links, vec![columns("Z", 3.5, 5.5)])
+}
+
+/// TC-04: a robot comes to the zone while the node it would leave it by is
+/// where a robot stands that goes into the zone next. Let in, it would wait
+/// inside for that robot, which waits for the zone. The robot at the way out
+/// stands there from the start, or comes to it from `R` at any tick about the
+/// one the first robot asks for the zone, the same tick included.
+#[test]
+fn zone_exit_held() {
+    let (mut nodes, mut links, zones) = zone_on_a_line();
+    nodes.extend([at("S", 5.0, 0.75), at("T", 5.0, 3.0), at("R", 6.0, -1.0)]);
+    links.extend([
+        link("N6S", "N6", "S"),
+        link("ST", "S", "T"),
+        link("RN6", "R", "N6"),
+    ]);
+    let line = ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9"];
+    let standing = Scene::new(nodes.clone(), &links, zones.clone())
+        .robot("A", &line)
+        .legs("B", &[(10, &["N6", "S", "T"])]);
+    assert_clear(&standing);
+    for comes in 0..12 {
+        let coming = Scene::new(nodes.clone(), &links, zones.clone())
+            .robot("A", &line)
+            .legs("B", &[(comes, &["R", "N6"]), (30, &["N6", "S", "T"])]);
+        assert_clear(&coming);
+    }
+}
+
+/// TC-05: two robots in a row at a zone's edge. Granted the zone, the one
+/// behind would hold it while the one ahead, at the edge, waits for it.
+#[test]
+fn zone_granted_behind() {
+    let (nodes, links, zones) = zone_on_a_line();
+    let scene = Scene::new(nodes, &links, zones)
+        .robot("behind", &["N2", "N3", "N4", "N5", "N6", "N7", "N8"])
+        .robot("ahead", &["N3", "N4", "N5", "N6", "N7", "N8", "N9"]);
+    assert_clear(&scene);
+}
+
+/// TC-06: a route driven down the line toward `N0` first touches the zone at
+/// `N6`, on its far edge, and leaves it at `N2`, where a robot stands for a
+/// while. Taking `N6` for the way out, the robot would be let in and wait
+/// inside for `N2`, holding the zone from a robot that crosses it at `N4`.
+#[test]
+fn zone_boundary_exit() {
+    let (mut nodes, mut links) = one_way_line("N", 10, 0.0, true);
+    nodes.extend([at("U", 4.0, -3.0), at("V", 4.0, 3.0), at("Q", 2.0, 3.0)]);
+    links.extend([
+        link("UN4", "U", "N4"),
+        link("N4V", "N4", "V"),
+        link("N2Q", "N2", "Q"),
+    ]);
+    let scene = Scene::new(nodes, &links, vec![columns("Z", 3.0, 6.0)])
+        .robot(
+            "A",
+            &["N9", "N8", "N7", "N6", "N5", "N4", "N3", "N2", "N1", "N0"],
+        )
+        .legs("I", &[(60, &["N2", "Q"])])
+        .legs("C", &[(14, &["U", "N4", "V"])]);
+    for reversed in [false, true] {
+        let outcome = scene.run(reversed);
+        assert!(
+            outcome.stuck.is_empty() && outcome.clash.is_none(),
+            "{outcome:#?}"
+        );
+        assert!(
+            outcome.finished["C"] < 60,
+            "C crosses before I leaves: {outcome:#?}"
+        );
+    }
+}
+
+/// A one-link lane between two docks' entry nodes `E1` and `E2`: `P` onto
+/// `E1` and `E1` off to `O`, `Q` onto `E2` and `E2` off to `G`.
+fn entry_pair() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let nodes = vec![
+        at("E1", 0.0, 0.0),
+        at("E2", 1.0, 0.0),
+        at("P", -1.0, 0.0),
+        at("O", 0.0, -1.0),
+        at("Q", 1.0, 1.0),
+        at("G", 2.0, 0.0),
+    ];
+    let mut links: Vec<RouteLink> = two_way("E", "E1", "E2").into();
+    links.extend([
+        link("PE1", "P", "E1"),
+        link("E1O", "E1", "O"),
+        link("QE2", "Q", "E2"),
+        link("E2G", "E2", "G"),
+    ]);
+    (nodes, links)
+}
+
+/// TC-07: a robot finishes its work at one end of a short lane while another
+/// comes to the other end with the lane next; the first is then sent through
+/// the lane. Let stand at its end, the second would wait for the first's node
+/// and the first for the second's.
+#[test]
+fn lane_end_swap() {
+    let (nodes, links) = entry_pair();
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .legs("B", &[(0, &["Q", "E2"]), (20, &["E2", "E1", "O"])])
+        .legs("A", &[(4, &["P", "E1", "E2", "G"])]);
+    assert_clear(&scene);
+}
+
+/// TC-08: a robot whose way out of the zone stands taken comes to the zone
+/// first, and a robot that can cross it comes after. Asking for the zone
+/// though it cannot go in, the first would be granted it every tick and keep
+/// the second out.
+#[test]
+fn zone_granted_no_exit() {
+    let (nodes, links, zones) = zone_on_a_line();
+    let scene = Scene::new(nodes, &links, zones)
+        .robot("X", &["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7"])
+        .idle("I", "N6")
+        .legs("Y", &[(10, &["U", "N4", "V"])]);
+    for reversed in [false, true] {
+        let outcome = scene.run(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(
+            outcome.finished.contains_key("Y"),
+            "Y crosses: {outcome:#?}"
+        );
+        assert_eq!(
+            outcome.stuck.keys().copied().collect::<Vec<_>>(),
+            ["X"],
+            "X waits for its way out: {outcome:#?}"
+        );
+    }
+}
+
+/// TC-12: two robots already standing at either end of a short lane, each
+/// with the other's node next and no way round.
+#[test]
+#[ignore = "unsolved: neither robot can yield until robots working at each other give way"]
+fn facing_no_way_round() {
+    let (nodes, links) = entry_pair();
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .robot("A", &["E1", "E2", "G"])
+        .robot("B", &["E2", "E1", "O"]);
+    assert_clear(&scene);
+}
+
+/// TC-13: a ring of four nodes, two one-link lanes joined by two one-way
+/// links, with three robots on it each driving two nodes on round the ring.
+/// The robot at `d` with `a` free next is held because the robot at `b`, the
+/// far end of the lane past `a`, stands there, though that one drives on by
+/// the other way and never through the lane.
+#[test]
+#[ignore = "stuck until a lane is held only by the robots driving it next or standing at its end with no way on"]
+fn ring_held_by_lane_end() {
+    let nodes = vec![
+        at("a", 0.0, 0.0),
+        at("b", 2.0, 0.0),
+        at("c", 2.0, 2.0),
+        at("d", 0.0, 2.0),
+    ];
+    let mut links: Vec<RouteLink> = two_way("ab", "a", "b").into();
+    links.extend(two_way("cd", "c", "d"));
+    links.extend([link("bc", "b", "c"), link("da", "d", "a")]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .robot("Rb", &["b", "c", "d"])
+        .robot("Rc", &["c", "d", "a"])
+        .robot("Rd", &["d", "a", "b"]);
+    assert_clear(&scene);
+}

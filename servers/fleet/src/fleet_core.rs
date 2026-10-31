@@ -13154,6 +13154,9 @@ impl FleetCore {
 }
 
 #[cfg(test)]
+mod traffic_bench;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use probe_fleet_interface::{Capabilities, capability};
@@ -13168,7 +13171,7 @@ pub(crate) mod tests {
     use crate::mission::{Mission, MissionSpec};
     use crate::task::{Task, TaskDag};
 
-    fn node(id: &str, x: f64, y: f64) -> RouteNode {
+    pub(super) fn node(id: &str, x: f64, y: f64) -> RouteNode {
         RouteNode {
             enabled: true,
             id: id.to_string(),
@@ -13181,7 +13184,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn link(id: &str, from: &str, to: &str) -> RouteLink {
+    pub(super) fn link(id: &str, from: &str, to: &str) -> RouteLink {
         RouteLink {
             trajectory: None,
             enabled: true,
@@ -13195,11 +13198,11 @@ pub(crate) mod tests {
     }
 
     /// A two-way corridor = two one-way links (ADR-072).
-    fn two_way(id: &str, a: &str, b: &str) -> [RouteLink; 2] {
+    pub(super) fn two_way(id: &str, a: &str, b: &str) -> [RouteLink; 2] {
         [link(id, a, b), link(&format!("{id}~r"), b, a)]
     }
 
-    fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
+    pub(super) fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
         Zone {
             enabled: true,
             id: id.to_string(),
@@ -13407,7 +13410,7 @@ pub(crate) mod tests {
         (Mission::new(MissionSpec::new("m"), dag), task_uuid)
     }
 
-    fn input(robot_id: Uuid, x: f64, y: f64, available: bool) -> RobotInput {
+    pub(super) fn input(robot_id: Uuid, x: f64, y: f64, available: bool) -> RobotInput {
         RobotInput {
             robot_id,
             serial_number: None,
@@ -23798,7 +23801,7 @@ pub(crate) mod tests {
 
     /// `robot` announced on `contract` with `fitted` attachments, having taken
     /// the handover of its boot.
-    fn handed_over(robot: RobotInput, contract: u32, fitted: &[&str]) -> RobotInput {
+    pub(super) fn handed_over(robot: RobotInput, contract: u32, fitted: &[&str]) -> RobotInput {
         let mut robot = announcing(on_boot(robot, "b1", Some("b1")), "b1");
         let announce = robot.handover.announce.as_mut().expect("announced");
         announce.contract_version = contract;
