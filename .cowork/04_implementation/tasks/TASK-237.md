@@ -113,6 +113,8 @@
 | Q1 (#384 · ⑱-22) | 구역을 기다리는 로봇끼리 기다린 차례대로 판정(`by_zone_wait`) — 정렬을 빼면 | TC-23 `zone_kept_from_a_robot_by_a_stream` | P2 |
 | Q2 (#384) | 같은 구역을 요청하는 동안 차례 유지 — 허가 때 지우면(허가받은 로봇이 다음 틱 뒤로 밀려 허가가 뒤집힘) | `an_undelivered_pause_is_sent_again` · `a_robot_held_for_a_zone_another_was_let_into_names_that_robot` | P2 |
 | L1 (#384 · 안전) | 경로 없이 노드 밖에 있는 로봇은 걸친 링크의 두 끝 · 통로를 쥠(`take_links_under`) — 끄면 | TC-24 `a_robot_on_a_link_with_no_route_holds_its_ends` | P1 |
+| R4 (#386 · 리뷰 2026-11-01 001) | 도크 진입 노드 판정은 release 창이 **처음 그 노드에 닿을 때**(`first_held` `entry == Some(i)`) — 창이 접촉 노드까지 닿을 때만 보면(고치기 전 거동) | 단위 `a_dock_entry_is_judged_before_the_window_reaches_its_contact_node`(도크 로봇이 나중 판정 · 첫 창 = 진입 노드에서 끊김) | P1 |
+| R5 (#386 · 리뷰 2026-11-01 001) | 진입 노드까지 허가받으면 그때부터 진입 노드 둘레 통로를 쥠(`WorldContext::standing_ahead`) — 접촉 노드까지 허가받을 때만 쥐면 | 같은 단위(도크 로봇이 먼저 판정) + `a_robot_let_into_a_dock_and_one_into_the_lane_at_its_entry`(진입 노드에 선 도크 로봇 · 기대값 (1, 2) → (1, 0) 으로 바꿈 = 통로 로봇이 통로 안에서 진입 노드를 기다리던 고리 모양) | P1 |
 
 **찾은 것**
 
