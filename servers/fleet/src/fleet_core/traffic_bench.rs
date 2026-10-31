@@ -857,6 +857,76 @@ fn zone_granted_behind_one_turning_off() {
     }
 }
 
+/// TC-23: a robot that crosses a zone from below, from `U` to `V`, while a
+/// stream of robots drives through it along a line. Each time the zone frees,
+/// the crossing robot and the next of the stream ask for it in the same tick;
+/// taken as they came, the crossing robot, judged last, would lose each time
+/// and go only once the stream had passed. The stream's robots set off one
+/// after another, after it began to wait; having waited longer, it goes
+/// before the third of them.
+#[test]
+fn zone_kept_from_a_robot_by_a_stream() {
+    let (mut nodes, mut links) = one_way_line("N", 16, 0.0, false);
+    nodes.extend([at("U", 10.0, -3.0), at("V", 10.0, 3.0)]);
+    links.extend([link("UN10", "U", "N10"), link("N10V", "N10", "V")]);
+    let zones = vec![columns("Z", 9.5, 11.5)];
+    let line = |from: usize, to: usize| -> Vec<&'static str> {
+        const NAMES: [&str; 16] = [
+            "N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10", "N11", "N12", "N13",
+            "N14", "N15",
+        ];
+        NAMES[from..=to].to_vec()
+    };
+    let (f1, f2, f3, f4) = (line(9, 15), line(8, 14), line(7, 13), line(6, 12));
+    let scene = Scene::new(nodes, &links, zones)
+        .robot("f1", &f1)
+        .legs("f2", &[(3, &f2)])
+        .legs("f3", &[(6, &f3)])
+        .legs("f4", &[(9, &f4)])
+        .robot("cross", &["U", "N10", "V"]);
+    for reversed in [false, true] {
+        let outcome = scene.run(reversed);
+        assert!(
+            outcome.clash.is_none() && outcome.stuck.is_empty(),
+            "judged reversed = {reversed}: {outcome:#?}"
+        );
+        assert!(
+            outcome.finished["cross"] < outcome.finished["f3"],
+            "judged reversed = {reversed}: the crossing robot waits out the stream: {outcome:#?}"
+        );
+    }
+}
+
+/// TC-24: a robot with no route that stands on a link, off both its nodes:
+/// stopped there, or with its task taken back mid-link and still stopping.
+/// Holding nothing, another robot would be let drive to either end and through
+/// it. It holds both ends of the link it is on, and only those.
+#[test]
+fn a_robot_on_a_link_with_no_route_holds_its_ends() {
+    let (nodes, links) = one_way_line("N", 4, 0.0, false);
+    let core = Scene::new(nodes, &links, Vec::new()).core();
+    let robot = Uuid::new_v4();
+    for (why, x, held) in [
+        ("halfway along a link", 1.5 * STEP, &["N1", "N2"][..]),
+        (
+            "just off a node's arrival radius",
+            STEP + 0.44,
+            &["N1", "N2"],
+        ),
+        ("at a node", STEP + 0.1, &["N1"]),
+    ] {
+        let holds = core.node_holds(&[input(robot, x, 0.0, false)], &HashMap::new());
+        let mut nodes: Vec<&str> = holds
+            .nodes
+            .iter()
+            .filter(|(_, holders)| holders.contains(&robot))
+            .map(|(node, _)| node.as_str())
+            .collect();
+        nodes.sort_unstable();
+        assert_eq!(nodes, held, "{why}");
+    }
+}
+
 /// Which robot on a zone's way out `X` drives on from it clear of the zone:
 /// one whose route goes past `X` and keeps out of the zone, not one that ends
 /// there, comes back out to it from a dock it is let into, turns into the

@@ -1859,13 +1859,23 @@ impl ReleaseStep {
     }
 }
 
-/// One robot's turn in this tick's traffic, taken in the order the robots
-/// came: one that drives by releases, with its way ahead, or one stopped and
-/// let go by Pause and Resume, with the zones its next hop asks for.
+/// One robot's turn in this tick's traffic, taken in the order
+/// [`FleetCore::by_zone_wait`] puts them: one that drives by releases, with its
+/// way ahead, or one stopped and let go by Pause and Resume, with the zones its
+/// next hop asks for.
 #[derive(Debug)]
 enum TrafficTurn {
     Release(ReleaseStep),
     Hop(Uuid, Vec<String>),
+}
+
+impl TrafficTurn {
+    fn robot(&self) -> Uuid {
+        match self {
+            Self::Release(step) => step.robot,
+            Self::Hop(robot, _) => *robot,
+        }
+    }
 }
 
 /// What a tick's traffic turns came to: the zones each robot asked for, those
@@ -1926,6 +1936,28 @@ impl NodeHolds {
         let holders = self.lanes.entry(lane).or_default();
         if !holders.contains(&(robot, way)) {
             holders.push((robot, way));
+        }
+    }
+
+    /// Takes for `robot`, standing at `(x, y)` off every node, both ends of each
+    /// enabled link it is on, within a node's arrival radius as
+    /// [`WorldContext::node_at`] reads it, and the lanes of those links both
+    /// ways: stopped there or still stopping, it may yet drive to either end.
+    fn take_links_under(&mut self, x: f64, y: f64, robot: Uuid, world: &WorldContext) {
+        let reach = world.graph.node_arrival_radius() + NODE_AT_SLACK_M;
+        for link in world.graph.links().iter().filter(|link| link.enabled) {
+            let on = world
+                .graph
+                .shape(&link.from, &link.to)
+                .is_some_and(|shape| shape.distance_to(x, y) <= reach);
+            if !on {
+                continue;
+            }
+            self.take(&link.from, robot);
+            self.take(&link.to, robot);
+            if let Some((lane, _)) = world.lanes.link(&link.from, &link.to) {
+                self.take_lane(lane, robot, None);
+            }
         }
     }
 
@@ -3337,6 +3369,15 @@ pub struct FleetCore {
     /// where it crosses into several at one point), so a `Grant` is recorded
     /// once per zone entry rather than every tick it re-requests.
     last_grant: HashMap<Uuid, Vec<String>>,
+    /// The first zones ahead each robot waits for, and where it began to wait
+    /// for them in the order robots began to: traffic takes the robots that
+    /// have waited longest first (see [`Self::by_zone_wait`]). Kept while the
+    /// robot asks for the same zones, granted or not, so a robot let in keeps
+    /// its turn until it is in. An order, not a time, so robots that began in
+    /// one tick keep the order they came in.
+    zone_wait_since: HashMap<Uuid, (Vec<String>, u64)>,
+    /// The next place in that order.
+    zone_wait_next: u64,
     /// What each robot that drives by releases has been let drive of its
     /// route: set with the route, grown by traffic, dropped with the route.
     releases: HashMap<Uuid, RouteRelease>,
@@ -3626,6 +3667,7 @@ impl std::fmt::Debug for FleetCore {
 impl FleetCore {
     /// Build a decision core from its three orchestration plugins.
     #[must_use]
+    #[allow(clippy::too_many_lines)] // RATIONALE: one linear initializer, a line per field
     pub fn new(
         scheduler: Box<dyn SchedulerPort>,
         planner: Box<dyn PlannerPort>,
@@ -3669,6 +3711,8 @@ impl FleetCore {
             released: BTreeSet::new(),
             hold_mismatch_since: HashMap::new(),
             last_grant: HashMap::new(),
+            zone_wait_since: HashMap::new(),
+            zone_wait_next: 0,
             releases: HashMap::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
@@ -9568,6 +9612,7 @@ impl FleetCore {
             }
             (occupancy, turns, clear_ahead)
         };
+        let turns = self.by_zone_wait(turns);
 
         let mut interrupts = self.resume_release_drivers(&turns);
         // A tick with no requests at all is the one where the last held robot
@@ -9633,14 +9678,62 @@ impl FleetCore {
         interrupts
     }
 
+    /// Puts this tick's traffic turns in the order they are taken: the robots
+    /// that wait for zones ahead take the places they came in among themselves,
+    /// those that have waited longest first; the rest keep theirs. A zone two
+    /// robots ask for in one tick goes to the one taken first,
+    /// so taken as they came alone, a robot late in that order loses every
+    /// such tick, and one that meets a steady stream of robots from another way
+    /// at a zone waits for as long as the stream lasts. See ADR-103.
+    fn by_zone_wait(&mut self, turns: Vec<TrafficTurn>) -> Vec<TrafficTurn> {
+        let waiting: Vec<(Uuid, &[String])> = turns
+            .iter()
+            .filter_map(|turn| match turn {
+                TrafficTurn::Release(step) => step
+                    .first
+                    .as_ref()
+                    .map(|(_, zones)| (step.robot, zones.as_slice())),
+                TrafficTurn::Hop(robot, zones) => Some((*robot, zones.as_slice())),
+            })
+            .collect();
+        self.zone_wait_since.retain(|robot, (zones, _)| {
+            waiting
+                .iter()
+                .any(|(other, now)| other == robot && *now == zones.as_slice())
+        });
+        for (robot, zones) in waiting {
+            if !self.zone_wait_since.contains_key(&robot) {
+                self.zone_wait_since
+                    .insert(robot, (zones.to_vec(), self.zone_wait_next));
+                self.zone_wait_next += 1;
+            }
+        }
+        let since = &self.zone_wait_since;
+        let place = |turn: &TrafficTurn| since.get(&turn.robot()).map(|(_, place)| *place);
+        let (mut waiters, mut placed): (Vec<_>, Vec<_>) = turns
+            .into_iter()
+            .enumerate()
+            .partition(|(_, turn)| place(turn).is_some());
+        let slots: Vec<usize> = waiters.iter().map(|(slot, _)| *slot).collect();
+        waiters.sort_by_key(|(_, turn)| place(turn));
+        placed.extend(
+            slots
+                .into_iter()
+                .zip(waiters.into_iter().map(|(_, turn)| turn)),
+        );
+        placed.sort_by_key(|(slot, _)| *slot);
+        placed.into_iter().map(|(_, turn)| turn).collect()
+    }
+
     /// Takes the robots of this tick's traffic one at a time, in the order
-    /// they came (see [`TrafficTurn`]). A robot that drives by releases has its
-    /// way out of the zones ahead judged once (see [`ReleaseStep::way_out`]),
-    /// against what the robots taken before it were let drive to this tick, and
-    /// asks for the zones only where it is clear; the zones a robot asks for
-    /// are judged as one bundle with those of the robots before it (see
-    /// [`Self::arbitrate_bundle`]); and a release then grows as far as that
-    /// allows, holding what it is let drive to for the robots after it.
+    /// [`Self::by_zone_wait`] puts them (see [`TrafficTurn`]). A robot that
+    /// drives by releases has its way out of the zones ahead judged once (see
+    /// [`ReleaseStep::way_out`]), against what the robots taken before it were
+    /// let drive to this tick, and asks for the zones only where it is clear;
+    /// the zones a robot asks for are judged as one bundle with those of the
+    /// robots before it (see [`Self::arbitrate_bundle`]); and a release then
+    /// grows as far as that allows, holding what it is let drive to for the
+    /// robots after it.
     fn take_turns(
         &mut self,
         turns: &[TrafficTurn],
@@ -9791,6 +9884,12 @@ impl FleetCore {
             };
             if let Some(node) = no_way_on {
                 holds.take_standing(node, robot, world);
+            }
+            // With no route to read, a robot at no node is on a link: one stopped
+            // there, or one whose task was taken back mid-link and still drives
+            // on to stop. Holding nothing, it would be driven through.
+            if range.is_none() && at.is_none() {
+                holds.take_links_under(x, y, robot, world);
             }
         }
         holds
