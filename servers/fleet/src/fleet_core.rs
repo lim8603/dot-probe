@@ -2079,14 +2079,23 @@ fn drives_by_release(input: &RobotInput) -> bool {
 }
 
 /// The route indices of each door pass's two nodes, the node in front and the
-/// node past the door, where both lie on `route` in that order.
+/// node past the door: each pass, in route order, is the first place past the
+/// pass before it where `route` runs straight from its node in front to its
+/// node past (see [`WorldContext::door_passes`]). A door node met elsewhere on
+/// the route is no pass: a route may come back over it first, as one that
+/// starts on the link beside it does. See ADR-102.
 fn door_spans(route: &[String], doors: &[DoorPass]) -> Vec<(usize, usize)> {
+    let mut from = 0;
     doors
         .iter()
         .filter_map(|door| {
-            let before = route.iter().position(|id| *id == door.before)?;
-            let after = before + route[before..].iter().position(|id| *id == door.after)?;
-            Some((before, after))
+            let before = from
+                + route
+                    .get(from..)?
+                    .windows(2)
+                    .position(|pair| pair[0] == door.before && pair[1] == door.after)?;
+            from = before + 1;
+            Some((before, before + 1))
         })
         .collect()
 }
@@ -9131,7 +9140,11 @@ impl FleetCore {
     /// kept out of, or standing for good. It is sent once the robot has
     /// disagreed for [`HOLD_RESEND_EVERY_MS`], and again at that pace, so the
     /// frame that may still precede a hold just sent is not taken for a
-    /// refusal. A silent robot is left to the offline path: it cannot hear.
+    /// refusal. A silent robot is left to the offline path: it cannot hear. A
+    /// robot that drives by releases is only resumed again: traffic stops it
+    /// at the end of its release, never by a Pause, and one that still holds
+    /// still once let go stands on a Pause of the fleet's own that did not
+    /// lift. See ADR-103.
     fn reassert_holds(
         &mut self,
         inputs: &[RobotInput],
@@ -9149,7 +9162,11 @@ impl FleetCore {
                     i.robot_id == robot
                         && matches!(i.interrupt, Interrupt::Pause | Interrupt::Resume)
                 });
-            if held == input.paused || input.silent || changing || drives_by_release(input) {
+            if held == input.paused
+                || input.silent
+                || changing
+                || (held && drives_by_release(input))
+            {
                 self.hold_mismatch_since.remove(&robot);
                 continue;
             }
@@ -9613,7 +9630,10 @@ impl FleetCore {
     /// release the fleet knows of, as after a fleet restart, what the robot
     /// says it holds of that route's task: a release is never taken back, so
     /// that much is the robot's. Numbering goes on from the index held, which
-    /// no earlier release number can exceed: each one moved the index on.
+    /// no earlier release number can exceed: each one moved the index on. An
+    /// index past the route's last node, read off a longer route than the one
+    /// taken back, is taken as the whole route: the fleet may hold more of
+    /// its nodes for the robot than it drives, never less.
     fn recover_releases(&mut self, inputs: &[RobotInput]) {
         for input in inputs {
             if self.releases.contains_key(&input.robot_id) || !drives_by_release(input) {
@@ -9635,12 +9655,16 @@ impl FleetCore {
                 (Some(route), Some(world)) => door_spans(route, &world.door_passes(route)),
                 _ => Vec::new(),
             };
+            let last = self
+                .routes
+                .get(&input.robot_id)
+                .map_or(held, |route| route.len().saturating_sub(1));
             self.releases.insert(
                 input.robot_id,
                 RouteRelease {
                     task,
                     attempt,
-                    until: held,
+                    until: held.min(last),
                     revision: u32::try_from(held).unwrap_or(u32::MAX),
                     floor: 0,
                     doors,
@@ -10429,28 +10453,23 @@ impl FleetCore {
                 return;
             }
         }
-        let planned = self.routes.get(&robot_id).cloned();
-        // A drive to a dock's contact node with no pick or drop there is sent to
-        // the dock's entry node instead (see `pending_task_spec`).
-        let task_id = TaskId::from_uuid(task_uuid);
-        let entry = self
-            .missions
-            .iter()
-            .find_map(|m| m.dag().task(task_id))
-            .and_then(Task::target)
-            .and_then(|target| self.world.as_ref()?.dock_entry(target))
-            .map(str::to_owned);
+        // The route held for the robot, where it was planned for this task: kept
+        // on the task, a restart takes back the very route the robot drives, and
+        // the robot's word on how far it has got reads the same nodes.
+        let planned = self
+            .routes
+            .get(&robot_id)
+            .filter(|_| {
+                self.route_heads
+                    .get(&robot_id)
+                    .is_some_and(|head| head.task == task_uuid)
+            })
+            .cloned();
         if let Some(task) = self.find_task_mut(task_uuid)
             && task.assign().is_ok()
         {
             let _ = task.dispatch();
-            // The route held for the robot is this task's when it ends where the
-            // task was sent; it is kept on the task so a restart takes back the
-            // same one.
-            if let Some(route) = planned
-                && let Some(end) = route.last().map(String::as_str)
-                && (task.target() == Some(end) || entry.as_deref() == Some(end))
-            {
+            if let Some(route) = planned.filter(|route| !route.is_empty()) {
                 task.record_route(route);
             }
             self.task_robot.insert(task_uuid, robot_id);
@@ -21586,6 +21605,60 @@ pub(crate) mod tests {
         ));
     }
 
+    /// A drive to a node keeps the route planned for it, so a restart takes
+    /// back the route the robot drives. A drive routed again from where its
+    /// robot stands, with none recorded, takes up a release index past the new
+    /// route's end as the whole route, never past it.
+    #[test]
+    fn a_release_taken_back_never_reaches_past_the_route() {
+        let robot = Uuid::new_v4();
+        let (mut core, task, route) = restarted_while_driving(robot);
+        assert_eq!(route, ["A", "M"]);
+        assert_eq!(core.find_task_mut(task).unwrap().route(), route.as_slice());
+        core.find_task_mut(task).unwrap().record_route(Vec::new());
+        let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+        on_the_way.route_next = Some(1);
+        on_the_way.released_until = Some(1);
+        on_the_way.reported_executing = Some(task);
+        core.begin_tick(std::slice::from_ref(&on_the_way));
+        assert_eq!(core.route_of(robot), Some(["M".to_owned()].as_slice()));
+        assert_eq!(core.releases.get(&robot).map(|r| r.until), Some(0));
+    }
+
+    /// A robot that drives by releases and still reports holding still after
+    /// its Resume landed is resumed again, once a second, as any robot traffic
+    /// let go: it holds still on the fleet's own Pause. See ADR-088 and
+    /// ADR-103.
+    #[test]
+    fn a_robot_driving_by_releases_still_held_after_its_resume_is_resumed_again() {
+        let robot = Uuid::new_v4();
+        let (mut core, task, route) = held_for_want_of_a_route(robot);
+        let mut still = handed_over(
+            driving(robot, x_of(&route[0]), task),
+            ROUTE_WINDOW_CONTRACT,
+            &[],
+        );
+        still.paused = true;
+        still.route_next = Some(1);
+        still.released_until = Some(0);
+        still.reported_executing = Some(task);
+        assert!(sent_to(
+            &core.begin_tick(std::slice::from_ref(&still)),
+            robot,
+            &Interrupt::Resume
+        ));
+        core.finish_tick();
+        let mut again = 0;
+        for _ in 0..3 {
+            core.clock.advance(HOLD_RESEND_EVERY_MS).unwrap();
+            let d = core.begin_tick(std::slice::from_ref(&still));
+            core.finish_tick();
+            assert!(!sent_to(&d, robot, &Interrupt::Pause));
+            again += usize::from(sent_to(&d, robot, &Interrupt::Resume));
+        }
+        assert!(again >= 2, "resumed again: {again}");
+    }
+
     /// The robot may report it is not paused while the Pause is still on its
     /// way; it is resumed all the same, so the Pause does not hold it for good.
     #[test]
@@ -26789,11 +26862,58 @@ pub(crate) mod tests {
         let world = door_world("RF");
         let route: Vec<String> = ["A", "D1", "D2", "B"].map(str::to_owned).to_vec();
         assert_eq!(door_spans(&route, &world.door_passes(&route)), [(1, 2)]);
+        let back_over: Vec<String> = ["D1", "A", "D1", "D2", "B"].map(str::to_owned).to_vec();
+        assert_eq!(
+            door_spans(&back_over, &world.door_passes(&back_over)),
+            [(2, 3)],
+            "the pass, not the door node met first"
+        );
         let spans = [(2, 4)];
         assert_eq!(keep_out_of_doors(3, &spans), 2, "inside");
         assert_eq!(keep_out_of_doors(2, &spans), 2, "in front");
         assert_eq!(keep_out_of_doors(4, &spans), 4, "past");
         assert_eq!(keep_out_of_doors(1, &spans), 1);
+    }
+
+    /// A robot standing on the link beside a door, facing away from it, is
+    /// routed back over the door node before it goes through the door; its
+    /// first release reads the door pass where the route runs through the
+    /// door, so it is not refused for ending inside one. See ADR-102.
+    #[test]
+    fn a_drive_back_over_a_door_node_is_released_by_the_pass_itself() {
+        let graph = door_graph();
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        core.install_world(door_world("RF"));
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let mut robot = with_drive_said(input(Uuid::new_v4(), 5.0, 0.0, true), true, true);
+        robot.theta = std::f64::consts::PI;
+        robot.capabilities.add(capability::PIO_RF);
+        robot
+            .handover
+            .announce
+            .as_mut()
+            .expect("announced")
+            .contract_version = ROUTE_WINDOW_CONTRACT;
+        let tick = core.begin_tick(&[robot]);
+        let spec = &tick
+            .dispatches
+            .iter()
+            .find(|d| d.task_uuid == task)
+            .expect("the drive goes out")
+            .spec;
+        assert_eq!(spec.route, ["D1", "A", "D1", "D2", "B"]);
+        assert!(spec.starts_on_link);
+        assert_eq!(door_spans(&spec.route, &spec.doors), [(2, 3)]);
+        assert_eq!(
+            spec.released_until,
+            Some(1),
+            "at A, short of the door's zone the route comes back into"
+        );
     }
 
     /// A robot that says it holds less than released is sent the latest again,

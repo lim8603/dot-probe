@@ -265,9 +265,9 @@ pub fn spawn(path: PathBuf, times: Arc<TickTimes>) -> tokio::task::JoinHandle<()
         let mut failed = false;
         // The first tick of an interval fires at once.
         ticker.tick().await;
-        for written in 1_u64.. {
+        for round in 1_u64.. {
             ticker.tick().await;
-            if written % per_window == 0 {
+            if round % per_window == 0 {
                 times.close_window();
             }
             let (writer, to) = (Arc::clone(&times), path.clone());

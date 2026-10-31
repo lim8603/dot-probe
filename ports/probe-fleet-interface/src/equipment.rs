@@ -182,9 +182,12 @@ pub struct HandshakeFailure {
 ///
 /// The robot runs the protocol's stages before its pass standing on `before`,
 /// drives the route from `before` to `after` with its lines held up through
-/// the door, and runs the stages after the pass standing on `after`. Both
-/// nodes lie on the task's route, `before` first. A robot drops its lines only
-/// on these two nodes: dropped inside, the door would close on it.
+/// the door, and runs the stages after the pass standing on `after`. The pass
+/// is where the task's route runs straight from `before` to `after`; a route's
+/// passes come in route order, each past the one before it. A door node the
+/// route meets elsewhere is no pass: a route that starts on the link beside a
+/// door may come back over its node first. A robot drops its lines only on
+/// these two nodes: dropped inside, the door would close on it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DoorPass {
     /// The door's placement id in the world.

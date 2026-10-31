@@ -102,9 +102,11 @@ message DispatchRequest {
 // A door on a task's route, resolved for the robot (ADR-102). The robot runs the
 // protocol's stages before its pass standing on `before`, drives the route from
 // `before` to `after` holding its lines up through the door, and runs the stages
-// after the pass standing on `after`. Both nodes lie on the route, `before`
-// first; the robot drops its lines only on them, since dropped inside the door
-// would close on it.
+// after the pass standing on `after`. The pass is where the route runs straight
+// from `before` to `after`; a route's passes come in route order, each past the
+// one before it, and a door node the route meets elsewhere (coming back over it
+// from the link beside it, say) is no pass. The robot drops its lines only on
+// the two nodes, since dropped inside the door would close on it.
 message DoorPass {
   string equipment_id = 1;     // the door's placement id in the world
   string port = 2;             // the door's port on the side the robot comes from
