@@ -110,6 +110,9 @@
 | (지움 · #384) | 「노드를 지남」 조건 · 통로 쥠이면 완화 안 함 — 둘 다 변이가 살아남음 → 근거 따짐: 앞은 G2 가 같은 경우를 덮고, 뒤는 위험(출구 로봇이 구역을 기다림)이 쥔 방식과 무관 → 지움 | — | P2 |
 | (바꿈 · #384) | 단위 `a_way_out_let_to_another_robot_this_tick_holds_the_zone_back` — 출구를 지나 구역 밖으로 떠나는 로봇(`[R, N6, S]`)은 이제 출구를 막지 않으므로(TC-20) 「같은 틱 허가를 출구 판정에 반영」을 지키려고 N6 에 서는 로봇(`[R, N6]`)으로 바꿈 | 같은 단위(서버 게이트 첫 판에서 깨짐 → 바꾼 뒤 통과) | P2 |
 | G4 (#384 · ⑱-21) | TC-20 완화는 막힌 노드가 구역에 드는 첫 노드보다 뒤일 때만(`held.index > short + 1`) — 빼면 | TC-22 `zone_granted_behind_one_turning_off` · 경계를 `> short` 로 = 동치 변이(구역 첫 노드에 선 로봇은 `drives_on_clear` 가 이미 거짓) | P2 |
+| Q1 (#384 · ⑱-22) | 구역을 기다리는 로봇끼리 기다린 차례대로 판정(`by_zone_wait`) — 정렬을 빼면 | TC-23 `zone_kept_from_a_robot_by_a_stream` | P2 |
+| Q2 (#384) | 같은 구역을 요청하는 동안 차례 유지 — 허가 때 지우면(허가받은 로봇이 다음 틱 뒤로 밀려 허가가 뒤집힘) | `an_undelivered_pause_is_sent_again` · `a_robot_held_for_a_zone_another_was_let_into_names_that_robot` | P2 |
+| H1 (#384 · 안전) | 경로 없이 노드 밖에 있는 로봇은 걸친 링크의 두 끝 · 통로를 쥠(`take_links_under`) — 끄면 | TC-24 `a_robot_on_a_link_with_no_route_holds_its_ends` | P1 |
 
 **찾은 것**
 
