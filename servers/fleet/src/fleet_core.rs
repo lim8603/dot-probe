@@ -9682,12 +9682,15 @@ impl FleetCore {
     /// `step`'s way out of the zones ahead as `holds` stand (see
     /// [`ReleaseStep::way_out`]); `None` for a robot with no route or release.
     ///
-    /// A way out held only by robots that drive on past the node clear of the
-    /// zones (see [`Self::drives_on_clear`]) is no bar: let in, the robot
-    /// waits inside, short of the node, for robots that need nothing it holds.
-    /// Kept out, it would stand where it is, as on the node such a robot waits
-    /// for. A robot that may stay on the node or turn into the zones still bars
-    /// it, as it may wait for the zones the robot would hold.
+    /// A way out held, past the zones' first node, only by robots that drive on
+    /// past the node clear of the zones (see [`Self::drives_on_clear`]) is no
+    /// bar: let in, the robot waits inside, short of the node, for robots that
+    /// need nothing it holds. Kept out, it would stand where it is, as on the
+    /// node such a robot waits for. A robot that may stay on the node or turn
+    /// into the zones still bars it, as it may wait for the zones the robot
+    /// would hold. So does any robot on the way to the zones or on their first
+    /// node: the robot would wait for it short of the zones, holding them
+    /// against a robot at their edge.
     fn way_out(
         &self,
         step: &ReleaseStep,
@@ -9698,12 +9701,13 @@ impl FleetCore {
         let release = self.releases.get(&step.robot)?;
         let world = self.world.as_ref()?;
         let held = step.way_out(route, release.until, holds, world)?;
-        let zones = &step.first.as_ref()?.1;
+        let (short, zones) = step.first.as_ref()?;
         let node = &route[held.index];
-        let leaving = held
-            .holders
-            .iter()
-            .all(|holder| self.drives_on_clear(*holder, node, zones, progress, world));
+        let leaving = held.index > short + 1
+            && held
+                .holders
+                .iter()
+                .all(|holder| self.drives_on_clear(*holder, node, zones, progress, world));
         (!leaving).then_some(held)
     }
 

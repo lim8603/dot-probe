@@ -824,6 +824,39 @@ fn zone_exit_held_by_one_driving_on() {
     assert_clear(&scene);
 }
 
+/// TC-22: a robot behind another on the way to a zone, where the one ahead
+/// turns off short of the zone, past the node of a third at the zone's edge
+/// that goes into it. Granted the zone, the robot behind would hold it while it
+/// waits for the one ahead, which waits for the third, which waits for the
+/// zone. The third stands there from the start, or comes to it from `S` at any
+/// tick about the one the robot behind asks for the zone. The robot behind
+/// leaves the line at `N6` for `E`, so whichever of it and the third goes into
+/// the zone first, neither ends on the other's way.
+#[test]
+fn zone_granted_behind_one_turning_off() {
+    let (mut nodes, mut links, zones) = zone_on_a_line();
+    nodes.extend([at("T", 3.0, -3.0), at("S", 2.0, 3.0), at("E", 6.0, -3.0)]);
+    links.extend([
+        link("N3T", "N3", "T"),
+        link("SN3", "S", "N3"),
+        link("N6E", "N6", "E"),
+    ]);
+    let behind = ["N1", "N2", "N3", "N4", "N5", "N6", "E"];
+    let into = ["N3", "N4", "N5", "N6", "N7", "N8", "N9"];
+    let standing = Scene::new(nodes.clone(), &links, zones.clone())
+        .robot("behind", &behind)
+        .robot("turning", &["N2", "N3", "T"])
+        .robot("edge", &into);
+    assert_clear(&standing);
+    for comes in 0..12 {
+        let coming = Scene::new(nodes.clone(), &links, zones.clone())
+            .robot("behind", &behind)
+            .robot("turning", &["N2", "N3", "T"])
+            .legs("edge", &[(comes, &["S", "N3"]), (30, &into)]);
+        assert_clear(&coming);
+    }
+}
+
 /// Which robot on a zone's way out `X` drives on from it clear of the zone:
 /// one whose route goes past `X` and keeps out of the zone, not one that ends
 /// there, comes back out to it from a dock it is let into, turns into the
