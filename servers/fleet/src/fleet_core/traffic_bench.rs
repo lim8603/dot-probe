@@ -1220,6 +1220,80 @@ fn aside_through_the_waiter() {
     }
 }
 
+/// A line `P` to `E` to `G`, and a dock off `E`: its contact node `D`, with a
+/// link in from `E` and one back out to it.
+fn dock_off_a_line() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let nodes = vec![
+        at("P", -1.0, 0.0),
+        at("E", 0.0, 0.0),
+        at("G", 1.0, 0.0),
+        RouteNode {
+            constraints: vec![node_constraint::DOCK.to_owned()],
+            ..at("D", 0.0, 1.0)
+        },
+    ];
+    let links = vec![
+        link("PE", "P", "E"),
+        link("EG", "E", "G"),
+        link("ED", "E", "D"),
+        link("DE", "D", "E"),
+    ];
+    (nodes, links)
+}
+
+/// TC-16: a robot let into the dock at `D` holds the dock's entry node `E`,
+/// where its work ends: let drive in, at the contact node, and on its way back
+/// out, when it says it has reached the route's last node and stands at no
+/// node. A robot driving by on the line is held short of `E`, not let onto it
+/// as the first comes back there.
+#[test]
+fn back_out_of_a_dock() {
+    let (nodes, links) = dock_off_a_line();
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let (docked, passing, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    core.take_route(
+        docked,
+        task,
+        ["E", "D"].map(str::to_owned).to_vec(),
+        (0.0, 0.0),
+    );
+    core.releases.insert(
+        docked,
+        RouteRelease {
+            task,
+            attempt: 1,
+            until: 1,
+            revision: 1,
+            floor: 0,
+            doors: Vec::new(),
+            short_since: None,
+        },
+    );
+    let by = ["P", "E", "G"].map(str::to_owned);
+    for (why, (x, y), next) in [
+        ("let drive in", (0.0, STEP / 2.0), 1),
+        ("at the contact node", (0.0, STEP), 2),
+        ("on its way back out", (0.0, STEP / 2.0), 2),
+    ] {
+        let mut robot = handed_over(input(docked, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+        robot.route_next = Some(next);
+        robot.reported_executing = Some(task);
+        let progress: HashMap<Uuid, RouteProgress> = core
+            .route_progress(&robot)
+            .map(|p| (docked, p))
+            .into_iter()
+            .collect();
+        let holds = core.node_holds(&[robot], &progress);
+        let lanes = &core.world.as_ref().expect("a world").lanes;
+        let held = holds.first_held(&by, 0, 2, passing, lanes);
+        assert!(
+            held.as_ref()
+                .is_some_and(|h| h.index == 1 && h.holders == [docked]),
+            "{why}: {held:?}"
+        );
+    }
+}
+
 /// A robot held short of `E2` by one on its way aside that waits in turn for
 /// the robot's own node is sent round by `O`: on its way aside or not, that
 /// one moves only once the robot has gone.

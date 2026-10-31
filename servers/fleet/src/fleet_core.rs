@@ -9678,6 +9678,13 @@ impl FleetCore {
             };
             if let Some(node) = no_way_on {
                 holds.take_around(node, robot, &world.lanes);
+                // A robot let into a dock comes back out to its entry node,
+                // where its work ends, and stands there with no way on: it
+                // holds the node from then, and through its way back out.
+                if let Some(entry) = world.dock_entry(node) {
+                    holds.take(entry, robot);
+                    holds.take_around(entry, robot, &world.lanes);
+                }
             }
         }
         holds
