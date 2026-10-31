@@ -112,7 +112,7 @@
 | G4 (#384 · ⑱-21) | TC-20 완화는 막힌 노드가 구역에 드는 첫 노드보다 뒤일 때만(`held.index > short + 1`) — 빼면 | TC-22 `zone_granted_behind_one_turning_off` · 경계를 `> short` 로 = 동치 변이(구역 첫 노드에 선 로봇은 `drives_on_clear` 가 이미 거짓) | P2 |
 | Q1 (#384 · ⑱-22) | 구역을 기다리는 로봇끼리 기다린 차례대로 판정(`by_zone_wait`) — 정렬을 빼면 | TC-23 `zone_kept_from_a_robot_by_a_stream` | P2 |
 | Q2 (#384) | 같은 구역을 요청하는 동안 차례 유지 — 허가 때 지우면(허가받은 로봇이 다음 틱 뒤로 밀려 허가가 뒤집힘) | `an_undelivered_pause_is_sent_again` · `a_robot_held_for_a_zone_another_was_let_into_names_that_robot` | P2 |
-| H1 (#384 · 안전) | 경로 없이 노드 밖에 있는 로봇은 걸친 링크의 두 끝 · 통로를 쥠(`take_links_under`) — 끄면 | TC-24 `a_robot_on_a_link_with_no_route_holds_its_ends` | P1 |
+| L1 (#384 · 안전) | 경로 없이 노드 밖에 있는 로봇은 걸친 링크의 두 끝 · 통로를 쥠(`take_links_under`) — 끄면 | TC-24 `a_robot_on_a_link_with_no_route_holds_its_ends` | P1 |
 
 **찾은 것**
 
