@@ -111,12 +111,19 @@ fn require_client_auth(
 
 /// Redis Stream key for the event/rewind buffer. Kept across restarts.
 const EVENT_STREAM_KEY: &str = "probe:fleet:events";
-/// How long the event stream keeps an entry (ADR-077 ⑤). Redis holds only the
-/// open segment's tail; sealed history lives in MCAP files (ADR-042). Twice the
-/// segment span covers the moment right after a rotation, when a window may
-/// still stitch across the seam.
-fn stream_retention(segment_secs: u64) -> Duration {
-    Duration::from_secs(segment_secs.saturating_mul(2))
+/// How long the event stream keeps an entry (ADR-077 ⑤):
+/// `REWIND_STREAM_RETENTION_SECS`, never less than twice the segment span.
+/// Redis needs only the open segment's tail, sealed history living in MCAP
+/// files (ADR-042), and twice the span covers the moment right after a
+/// rotation, when a window may still stitch across the seam. Kept longer, a
+/// whole run can be read back from Redis alone; the Redis memory cap
+/// (`REDIS_MAXMEMORY`) has to hold it, as a full stream refuses new entries.
+fn stream_retention(
+    segment_secs: u64,
+) -> Result<Duration, Box<dyn std::error::Error + Send + Sync>> {
+    let span = segment_secs.saturating_mul(2);
+    let wanted = env_positive_u64("REWIND_STREAM_RETENTION_SECS", span, "seconds")?;
+    Ok(Duration::from_secs(wanted.max(span)))
 }
 
 /// Where this run's entries on the event stream begin: its clock now, taken
@@ -2269,7 +2276,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         DEFAULT_REWIND_SEGMENT_SECS,
         "seconds",
     )?;
-    let stream_retention = stream_retention(segment_secs);
+    let stream_retention = stream_retention(segment_secs)?;
     let event_stream = event_stream(stream_retention);
     let live_since_wall_ms = live_since(event_stream.as_deref()).await;
     spawn_ledger_copy(&intake, event_stream.as_ref(), stream_retention);

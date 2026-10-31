@@ -625,7 +625,10 @@ gone — transfer scales with the span watched, never with uptime.
 `REDIS_URL` (optional) backs the **live tail**: the open segment has no index
 yet, so the most recent minutes are served from a Redis Stream
 (`docker compose up -d redis`). Entries are trimmed by age, after twice
-`REWIND_SEGMENT_SECS`, and the key is kept across restarts: Redis stamps each
+`REWIND_SEGMENT_SECS`, or after `REWIND_STREAM_RETENTION_SECS` where that is
+longer: a test run can keep its whole length in Redis, provided
+`REDIS_MAXMEMORY` (1 GB by default, `noeviction`) holds it — about 27 MB a
+minute with fifty robots. The key is kept across restarts: Redis stamps each
 id from its own clock, the sim time travels in the entry, and a window's live
 tail reads only what the current run appended. Order events reach the stream
 only as copies of committed ledger rows (ADR-077 ⑤): a copy carries its ledger
