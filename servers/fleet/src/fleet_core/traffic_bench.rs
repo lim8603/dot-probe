@@ -995,6 +995,34 @@ fn standing_at_lane_end_planned_before() {
     );
 }
 
+/// TC-07 through whole ticks, sent while the other robot is still on its way
+/// to its end of the lane: one robot is sent from `Q` to `E2`, and another
+/// from `S`, by `P`, to `E2` through the lane; the first, at `E2`, is sent to
+/// `O` at any tick from its arrival on, while the second drives toward `E1`.
+/// Let up to `E1`, the second would hold the lane one way and the first, sent
+/// back through it before the second stood at `E1`, the other way, each
+/// waiting for the other's node for good. Neither has a way round, or the
+/// first has one off `E2`, by `G` on to `O`, to be sent round by.
+#[test]
+fn lane_end_swap_on_the_way() {
+    let (mut nodes, mut links) = entry_pair();
+    nodes.push(at("S", -2.0, 0.0));
+    links.push(link("SP", "S", "P"));
+    let mut round = links.clone();
+    round.push(link("GO", "G", "O"));
+    for links in [links, round] {
+        for then in 2..10 {
+            let scene = Scene::new(nodes.clone(), &links, Vec::new())
+                .idle("B", "Q")
+                .idle("A", "S")
+                .order("B to E2", 0, "E2")
+                .order("A to E2", 0, "E2")
+                .order("B to O", then, "O");
+            assert_whole_clear(&scene);
+        }
+    }
+}
+
 /// A wait node any robot may wait at.
 fn wait_at(id: &str, x: f64, y: f64) -> RouteNode {
     RouteNode {

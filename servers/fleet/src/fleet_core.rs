@@ -1852,7 +1852,8 @@ struct TurnsTaken {
 /// that drives it next, its held nodes taking in a link onto the lane or the
 /// lane next past the end of its release, the way that link runs; both ways by
 /// a robot standing inside it or at one of its ends with no way on to read (at
-/// the end of its route, or with no route), which may come back through it. A
+/// the end of its route, or with no route), which may come back through it,
+/// and by one let drive to the end of its route there, from when it is. A
 /// robot passing a lane's end by another way does not hold the lane. A lane
 /// held one way is let go the same way only, so robots follow one another
 /// through it and none meets another head-on where neither can pass, nor
@@ -1921,10 +1922,14 @@ impl NodeHolds {
     }
 
     /// The first route index past `from`, up to `end`, that `robot` may not be
-    /// let drive to: a node another robot holds, or the node a lane starts at
+    /// let drive to: a node another robot holds, the node a lane starts at
     /// that another robot holds the other way, as a robot let stand there with
-    /// the lane next holds it. A lane starting at `from` itself stops the robot
-    /// where it is.
+    /// the lane next holds it, or the route's last node where another robot
+    /// holds a lane the way toward it. A robot let drive to the end of its
+    /// route holds the lanes there both ways, and the other robot would wait
+    /// for its node with its way on through the lane, while this one's next
+    /// way may come back through it. A lane starting at `from` itself stops
+    /// the robot where it is.
     fn first_held(
         &self,
         route: &[String],
@@ -1950,6 +1955,30 @@ impl NodeHolds {
                         holders: others,
                         lane: false,
                     });
+                }
+                if i + 1 == route.len() {
+                    let mut others: Vec<Uuid> =
+                        lanes
+                            .toward(&route[i])
+                            .flat_map(|(lane, toward)| {
+                                self.lanes.get(&lane).into_iter().flatten().filter(
+                                    move |(_, held)| {
+                                        held.is_some_and(|way| toward.is_none_or(|t| t == way))
+                                    },
+                                )
+                            })
+                            .map(|(r, _)| *r)
+                            .filter(|r| *r != robot)
+                            .collect();
+                    others.sort_unstable();
+                    others.dedup();
+                    if !others.is_empty() {
+                        return Some(Held {
+                            index: i,
+                            holders: others,
+                            lane: true,
+                        });
+                    }
                 }
             }
             let Some((lane, way)) = route
@@ -1989,8 +2018,9 @@ struct Lanes {
     links: HashMap<String, HashMap<String, (usize, bool)>>,
     /// Per inner node of a lane, that lane.
     inner: HashMap<String, usize>,
-    /// Per node a lane ends at, those lanes.
-    ends: HashMap<String, Vec<usize>>,
+    /// Per node a lane ends at, those lanes, each with whether the lane's own
+    /// way runs toward that end.
+    ends: HashMap<String, Vec<(usize, bool)>>,
 }
 
 impl Lanes {
@@ -2054,9 +2084,13 @@ impl Lanes {
                 for node in &run[1..run.len() - 1] {
                     lanes.inner.insert((*node).to_owned(), id);
                 }
-                for end in [run[0], run[run.len() - 1]] {
+                for (end, toward) in [(run[0], false), (run[run.len() - 1], true)] {
                     if !inner(end) {
-                        lanes.ends.entry(end.to_owned()).or_default().push(id);
+                        lanes
+                            .ends
+                            .entry(end.to_owned())
+                            .or_default()
+                            .push((id, toward));
                     }
                 }
             }
@@ -2073,11 +2107,30 @@ impl Lanes {
     /// The lanes a robot standing at `node` could drive next: the lane it is
     /// inside, or every lane that ends there.
     fn around<'a>(&'a self, node: &str) -> impl Iterator<Item = usize> + 'a {
+        self.inner.get(node).copied().into_iter().chain(
+            self.ends
+                .get(node)
+                .into_iter()
+                .flatten()
+                .map(|(lane, _)| *lane),
+        )
+    }
+
+    /// The lanes a robot driving on could come to `node` through, each with
+    /// the way that runs toward it: either way into a lane's inner node
+    /// (`None`), or the one way toward a lane's end.
+    fn toward<'a>(&'a self, node: &str) -> impl Iterator<Item = (usize, Option<bool>)> + 'a {
         self.inner
             .get(node)
-            .copied()
+            .map(|lane| (*lane, None))
             .into_iter()
-            .chain(self.ends.get(node).into_iter().flatten().copied())
+            .chain(
+                self.ends
+                    .get(node)
+                    .into_iter()
+                    .flatten()
+                    .map(|(lane, toward)| (*lane, Some(*toward))),
+            )
     }
 }
 
@@ -9466,17 +9519,22 @@ impl FleetCore {
                 (Some(RouteProgress::Unsaid { .. }), Some(until)) => Some((0, until)),
                 _ => None,
             };
-            let way_on_known = match (route, range) {
+            // A robot let drive to the end of its route will stand there with
+            // no way on, so it holds the lanes there from then, not once it
+            // arrives: let wait at a lane's other end in the meantime, another
+            // robot would hold the lane the way this one may next come back.
+            let no_way_on = match (route, range) {
                 (Some(route), Some((from, to))) => {
                     holds.take_route(route, from, to, robot, &world.lanes);
-                    route.last().map(String::as_str) != at
+                    let end = route.last().map(String::as_str);
+                    if to >= last || end == at { end } else { None }
                 }
-                _ => false,
+                _ => at,
             };
             // Which way a robot that stands with no way on to read goes next
             // is not known: it may come back through any lane it stands in or
             // at the end of, so it holds each of them both ways.
-            if !way_on_known && let Some(node) = at {
+            if let Some(node) = no_way_on {
                 for lane in world.lanes.around(node) {
                     holds.take_lane(lane, robot, None);
                 }
@@ -13130,14 +13188,17 @@ impl FleetCore {
     }
 
     /// Sends round each robot held short of other robots' node or lane that
-    /// stand there with no way on and are not being moved aside, once it has
+    /// stand there with no way on, or are held short by it in turn, and are
+    /// not being moved aside (see [`Self::standing_in_the_way`]), once it has
     /// waited there [`SitePolicy::reroute_after_ms`], where it can reach its
     /// task's place keeping off their nodes: its task is cancelled, to go out
     /// again on such a route once its robot lets it go. Those robots have
-    /// nothing to move them, so waiting would only hold it for good. One held
-    /// by a robot that drives on waits, as behind a robot ahead; one with no
-    /// way round waits, and the stall alarm names what holds it. Runs after
-    /// the idle robots in the way were moved aside. See ADR-103.
+    /// nothing to move them, so waiting would only hold it for good. Of two
+    /// robots held short by each other, one is sent round a tick: the other
+    /// then waits behind a robot that drives on. One held by a robot that
+    /// drives on waits, as behind a robot ahead; one with no way round waits,
+    /// and the stall alarm names what holds it. Runs after the idle robots in
+    /// the way were moved aside. See ADR-103.
     fn reroute_blocked(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let now = self.clock.sim_time_ms();
         let waits = &self.node_waits;
@@ -13155,6 +13216,14 @@ impl FleetCore {
             let Some(off) = self.standing_in_the_way(robot, inputs) else {
                 continue;
             };
+            let sent_round_now = |held: &Uuid| {
+                cancels
+                    .iter()
+                    .any(|c: &InterruptIntent| c.robot_id == *held)
+            };
+            if self.node_waits[&robot].holders.iter().any(sent_round_now) {
+                continue;
+            }
             let waited = self
                 .node_wait_since
                 .get(&robot)
@@ -13194,7 +13263,10 @@ impl FleetCore {
 
     /// The nodes robots holding `robot` short of a node or lane stand on, when
     /// every one of them stands with no way on (its route ends there, or it
-    /// has none) and none is on its way aside; `None` otherwise.
+    /// has none) or is held short by `robot` in turn, and none is on its way
+    /// aside; `None` otherwise. One held by `robot` drives on only once `robot`
+    /// has gone, so it is no robot ahead to wait behind: waiting, each would
+    /// wait for the other for good.
     fn standing_in_the_way(&self, robot: Uuid, inputs: &[RobotInput]) -> Option<BTreeSet<String>> {
         let world = self.world.as_ref()?;
         let wait = self.node_waits.get(&robot)?;
@@ -13207,9 +13279,13 @@ impl FleetCore {
                 .routes
                 .get(holder)
                 .is_none_or(|route| route.last().is_some_and(|last| last == at));
+            let waits_for_it = self
+                .node_waits
+                .get(holder)
+                .is_some_and(|w| w.holders.contains(&robot));
             let moving_aside =
                 self.wait_moves.contains_key(holder) || self.park_moves.contains_key(holder);
-            if !no_way_on || moving_aside {
+            if !(no_way_on || waits_for_it) || moving_aside {
                 return None;
             }
             off.insert(at.to_owned());
