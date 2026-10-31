@@ -86,9 +86,16 @@ describe('alarmSentence', () => {
       expect(traffic).toContain('R-2');
       expect(reserved).toContain('Z-1');
       expect(reserved).not.toContain('R-2');
+      const ring = alarmSentence(
+        tOf(lng),
+        'robot_drive_stalled',
+        { limit_s: '30', ring: 'R-1, R-2, R-3', variant: 'traffic_ring' },
+        'x',
+      );
       expect(node).toContain('N-7');
       expect(node).toContain('R-2');
-      expect(new Set([plain, traffic, reserved, node]).size).toBe(4);
+      expect(ring).toContain('R-1, R-2, R-3');
+      expect(new Set([plain, traffic, reserved, node, ring]).size).toBe(5);
     }
     expect(alarmSentence(tOf('ko'), 'robot_drive_stalled', { ...stalled, variant: 'traffic' }, 'x')).toContain(
       '구역 Z-1',

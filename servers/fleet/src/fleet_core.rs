@@ -749,7 +749,22 @@ impl WorldContext {
         destination: &str,
         reach: &Reach,
     ) -> Result<PathResult, WorldError> {
-        let (nodes, links) = self.closed_for(origin, destination, reach);
+        self.route_keeping_off(origin, destination, reach, &BTreeSet::new())
+    }
+
+    /// [`Self::route_for`] keeping off the nodes `off` as well.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    pub fn route_keeping_off(
+        &self,
+        origin: &str,
+        destination: &str,
+        reach: &Reach,
+        off: &BTreeSet<String>,
+    ) -> Result<PathResult, WorldError> {
+        let (mut nodes, links) = self.closed_for(origin, destination, reach);
+        nodes.extend(off.iter().cloned());
         self.graph
             .shortest_path_avoiding(origin, destination, &nodes, &links)
     }
@@ -3355,6 +3370,9 @@ pub struct FleetCore {
     /// The robots whose release was held short of another robot's node this
     /// tick, each with that node.
     node_waits: HashMap<Uuid, NodeWait>,
+    /// Each robot in a ring of this tick's waits, with the ring's robots in id
+    /// order (see [`FleetCore::find_wait_rings`]).
+    traffic_rings: HashMap<Uuid, Vec<Uuid>>,
     /// How long (sim ms) a robot holding a move may make no progress before
     /// [`DRIVE_STALLED_CODE`] stands.
     drive_stall_timeout_ms: u64,
@@ -3626,6 +3644,7 @@ impl FleetCore {
             drive_watch: HashMap::new(),
             traffic_waits: HashMap::new(),
             node_waits: HashMap::new(),
+            traffic_rings: HashMap::new(),
             drive_stall_timeout_ms: DEFAULT_DRIVE_STALL_TIMEOUT_MS,
             unroutable: HashSet::new(),
             unworkable: HashSet::new(),
@@ -6837,14 +6856,16 @@ impl FleetCore {
     /// is there to clear the charger. Another robot is being sent to a node
     /// when its route, of whatever work, ends there.
     fn free_wait_node(&self, input: &RobotInput, inputs: &[RobotInput]) -> Option<String> {
-        self.free_wait_node_where(input, inputs, |_, _| true)
+        self.free_wait_node_where(input, inputs, &BTreeSet::new(), |_, _| true)
     }
 
-    /// [`Self::free_wait_node`] among the wait nodes `allowed` lets through.
+    /// [`Self::free_wait_node`] among the wait nodes `allowed` lets through,
+    /// reached keeping off the nodes `off`.
     fn free_wait_node_where(
         &self,
         input: &RobotInput,
         inputs: &[RobotInput],
+        off: &BTreeSet<String>,
         allowed: impl Fn(&WorldContext, &RouteNode) -> bool,
     ) -> Option<String> {
         let world = self.world.as_ref()?;
@@ -6894,12 +6915,13 @@ impl FleetCore {
                     .filter_map(|(_, n)| {
                         let cost = starts
                             .iter()
+                            .filter(|(start, _)| !off.contains(start))
                             .filter_map(|(start, lead)| {
                                 let route = if *start == n.id {
                                     0.0
                                 } else {
                                     world
-                                        .route_for(start, &n.id, &Reach::of(input))
+                                        .route_keeping_off(start, &n.id, &Reach::of(input), off)
                                         .ok()?
                                         .total_cost
                                 };
@@ -9057,8 +9079,49 @@ impl FleetCore {
         interrupts.extend(again);
         let resent = self.resend_releases(inputs, &interrupts);
         interrupts.extend(resent);
+        self.find_wait_rings();
         self.watch_drive_stalls(inputs);
         interrupts
+    }
+
+    /// Finds the rings among this tick's waits, for the stall alarm and the
+    /// robots sent round to read: a robot held for a zone waits for the robots
+    /// standing in it and those let in, one held short of a node or lane for
+    /// that one's holders. Each ring that forms or ends is logged, so a run can
+    /// count rings and how long each stood. See ADR-103.
+    fn find_wait_rings(&mut self) {
+        let mut waits: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+        for (robot, zones) in &self.traffic_waits {
+            waits.entry(*robot).or_default().extend(
+                zones
+                    .iter()
+                    .flat_map(|w| w.standing.iter().chain(&w.granted)),
+            );
+        }
+        for (robot, wait) in &self.node_waits {
+            waits.entry(*robot).or_default().extend(&wait.holders);
+        }
+        let rings = wait_rings::rings(&waits);
+        let before: BTreeSet<&Vec<Uuid>> = self.traffic_rings.values().collect();
+        let now: BTreeSet<&Vec<Uuid>> = rings.iter().collect();
+        for ring in now.difference(&before) {
+            tracing::warn!(robots = ?ring, "robots wait for each other in a ring");
+        }
+        for ring in before.difference(&now) {
+            tracing::info!(robots = ?ring, "a ring of waiting robots ended");
+        }
+        self.traffic_rings = rings
+            .iter()
+            .flat_map(|ring| ring.iter().map(|robot| (*robot, ring.clone())))
+            .collect();
+    }
+
+    /// Whether `a` and `b` are in one ring of this tick's waits: each waits,
+    /// through any robots between, for the other.
+    fn same_ring(&self, a: Uuid, b: Uuid) -> bool {
+        self.traffic_rings
+            .get(&a)
+            .is_some_and(|ring| ring.contains(&b))
     }
 
     /// How long (sim ms) a robot holding a move may make no progress before
@@ -9163,13 +9226,18 @@ impl FleetCore {
     /// standing in them, or, when none stands there, the robots let into them;
     /// else the node its release is held short of and the robots holding it.
     /// Either way the holders are named, so the waits can be followed from one
-    /// alarm to the next round a deadlock.
+    /// alarm to the next round a deadlock. A robot in a ring of waits says so
+    /// instead (see [`Self::ring_stall_text`]).
     fn drive_stall_alarm(&self, robot: Uuid, names: &HashMap<Uuid, String>, now_ms: u64) -> Alarm {
         let limit_s = (self.drive_stall_timeout_ms / 1000).to_string();
         let name = |id: &Uuid| names.get(id).cloned().unwrap_or_else(|| id.to_string());
-        let (message, params) = match (self.traffic_waits.get(&robot), self.node_waits.get(&robot))
-        {
-            (None, Some(wait)) => (
+        let (message, params) = match (
+            self.traffic_rings.get(&robot),
+            self.traffic_waits.get(&robot),
+            self.node_waits.get(&robot),
+        ) {
+            (Some(ring), ..) => self.ring_stall_text(ring, limit_s, &name),
+            (None, None, Some(wait)) => (
                 if wait.lane {
                     "the robot holds a move but has not moved past the drive-stall limit: traffic holds it short of a two-way lane another robot drives the other way — check that robot"
                 } else {
@@ -9193,7 +9261,7 @@ impl FleetCore {
                     ),
                 ]),
             ),
-            (Some(waits), _) => {
+            (None, Some(waits), _) => {
                 let zones: Vec<&str> = waits.iter().map(|w| w.zone.as_str()).collect();
                 let standing: Vec<&Uuid> = waits.iter().flat_map(|w| &w.standing).collect();
                 let reserved = standing.is_empty();
@@ -9228,7 +9296,7 @@ impl FleetCore {
                     ]),
                 )
             }
-            (None, None) => (
+            (None, None, None) => (
                 "the robot holds a move but has not moved past the drive-stall limit — check what stops it on site and in its alarms",
                 alarm_params([("limit_s", limit_s)]),
             ),
@@ -9243,6 +9311,49 @@ impl FleetCore {
         .with_params(params)
         .with_recovery(AlarmRecovery::Auto)
         .with_origin(AlarmOrigin::Control)
+    }
+
+    /// The stall alarm's message and params for a robot in `ring`, a ring of
+    /// waits: the ring's robots by name, and what each waits for by kind
+    /// (`node`, `lane`, `zone`, or `reserved` = a zone a robot was let into and
+    /// has not entered), name and holders. None of them moves first, so the
+    /// operator moves one or cancels its work.
+    fn ring_stall_text(
+        &self,
+        ring: &[Uuid],
+        limit_s: String,
+        name: &impl Fn(&Uuid) -> String,
+    ) -> (&'static str, BTreeMap<String, String>) {
+        let joined = |ids: Vec<&Uuid>| ids.into_iter().map(name).collect::<Vec<_>>().join(" and ");
+        let mut robots: Vec<String> = ring.iter().map(name).collect();
+        robots.sort_unstable();
+        let mut waits = Vec::new();
+        for robot in ring {
+            if let Some(wait) = self.node_waits.get(robot) {
+                let kind = if wait.lane { "lane" } else { "node" };
+                let holders = joined(wait.holders.iter().collect());
+                waits.push(format!("{} {kind} {} by {holders}", name(robot), wait.node));
+            }
+            for wait in self.traffic_waits.get(robot).into_iter().flatten() {
+                let kind = if wait.standing.is_empty() {
+                    "reserved"
+                } else {
+                    "zone"
+                };
+                let holders = joined(wait.standing.iter().chain(&wait.granted).collect());
+                waits.push(format!("{} {kind} {} by {holders}", name(robot), wait.zone));
+            }
+        }
+        waits.sort_unstable();
+        (
+            "the robot holds a move but has not moved past the drive-stall limit: it waits in a ring of robots each waiting for the next, so none moves first — move one of them or cancel its work",
+            alarm_params([
+                ("limit_s", limit_s),
+                ("variant", "traffic_ring".to_owned()),
+                ("ring", robots.join(", ")),
+                ("waits", waits.join("; ")),
+            ]),
+        )
     }
 
     /// Send the hold again to a robot whose report disagrees with it (ADR-088
@@ -9610,6 +9721,28 @@ impl FleetCore {
             .collect()
     }
 
+    /// The nodes `input`'s robot stands at or is let drive to: the node it is
+    /// at, and for a robot that drives by releases, its route on from its last
+    /// node to the end of its release.
+    fn nodes_held_ahead(&self, input: &RobotInput) -> BTreeSet<String> {
+        let Some(world) = self.world.as_ref() else {
+            return BTreeSet::new();
+        };
+        let (x, y) = input.position;
+        let mut held: BTreeSet<String> =
+            world.node_at(x, y).map(str::to_owned).into_iter().collect();
+        let route = self.routes.get(&input.robot_id);
+        let release = self
+            .releases
+            .get(&input.robot_id)
+            .filter(|_| drives_by_release(input));
+        if let (Some(route), Some(release)) = (route, release) {
+            let from = input.route_next.map_or(0, |next| next.saturating_sub(1));
+            held.extend(route.iter().take(release.until + 1).skip(from).cloned());
+        }
+        held
+    }
+
     /// Lets `step`'s robot on as far as this tick's traffic allows: to the end
     /// of its window where no zone lies ahead in it, short of the first zones
     /// ahead until traffic grants them (`got`), and once it does, up to short
@@ -9834,7 +9967,10 @@ impl FleetCore {
     /// Moves each idle robot standing in a zone a held robot waits for, or at
     /// the node a held robot's release stops short of, to the nearest free
     /// wait node that clears the way: outside every zone the held robot asked
-    /// for and off its route. An idle robot only stands, so the
+    /// for and off its route, reached keeping off the nodes the held robot
+    /// stands at or is let drive to, and planned keeping off them too: a way
+    /// aside through the held robot would hold its lane or node against it,
+    /// each then waiting for the other. An idle robot only stands, so the
     /// held one would otherwise wait for good. The move is an ordinary wait
     /// move, judged by traffic like any other, so an idle robot in its way is
     /// moved in turn and a row of them clears one after another; one already
@@ -9877,6 +10013,11 @@ impl FleetCore {
             blockers.sort_unstable();
             blockers.dedup();
             let route: Vec<String> = self.routes.get(&waiting).cloned().unwrap_or_default();
+            let off = inputs
+                .iter()
+                .find(|i| i.robot_id == waiting)
+                .map(|i| self.nodes_held_ahead(i))
+                .unwrap_or_default();
             for blocker in blockers {
                 let busy = self.busy_robots();
                 let Some(input) = inputs.iter().find(|i| i.robot_id == blocker) else {
@@ -9885,7 +10026,7 @@ impl FleetCore {
                 if !Self::park_candidate(input, &busy) || given.contains(&blocker) {
                     continue;
                 }
-                let Some(node) = self.free_wait_node_where(input, inputs, |world, n| {
+                let Some(node) = self.free_wait_node_where(input, inputs, &off, |world, n| {
                     !route.contains(&n.id)
                         && !world.zones.iter().any(|z| {
                             zones.contains(&z.id)
@@ -9895,10 +10036,12 @@ impl FleetCore {
                     continue;
                 };
                 tracing::info!(robot = %blocker, waiting = %waiting, node = %node, "moving an idle robot out of the way");
+                let task = Uuid::new_v4();
+                self.reroutes.insert(task, off.clone());
                 self.wait_moves.insert(
                     blocker,
                     ParkMove {
-                        task: Uuid::new_v4(),
+                        task,
                         node,
                         accepted: false,
                     },
@@ -12964,6 +13107,7 @@ impl FleetCore {
                 } else {
                     self.wait_moves.remove(&robot_uuid);
                 }
+                self.reroutes.remove(&event.task_id());
                 self.clear_route(robot_uuid);
             }
             return;
@@ -13243,16 +13387,16 @@ impl FleetCore {
     }
 
     /// Sends round each robot held short of other robots' node or lane that
-    /// stand there with no way on, or are held short by it in turn, and are
+    /// stand there with no way on, or wait for it in turn round a ring, and are
     /// not being moved aside (see [`Self::standing_in_the_way`]), once it has
     /// waited there [`SitePolicy::reroute_after_ms`], where it can reach its
     /// task's place keeping off their nodes: its task is cancelled, to go out
     /// again on such a route once its robot lets it go, and the cancel goes
     /// out again should it not reach the robot (see
     /// [`Self::interrupt_undelivered`]). Those robots have
-    /// nothing to move them, so waiting would only hold it for good. Of two
-    /// robots held short by each other, one is sent round a tick: the other
-    /// then waits behind a robot that drives on. One held by a robot that
+    /// nothing to move them, so waiting would only hold it for good. Of the
+    /// robots in one ring, one is sent round at a time: the others then wait
+    /// behind a robot that drives on. One held by a robot that
     /// drives on waits, as behind a robot ahead; one with no way round waits,
     /// and the stall alarm names what holds it. Runs after the idle robots in
     /// the way were moved aside. See ADR-103.
@@ -13273,12 +13417,25 @@ impl FleetCore {
             let Some(off) = self.standing_in_the_way(robot, inputs) else {
                 continue;
             };
-            let sent_round_now = |held: &Uuid| {
+            // A robot it waits for, or one of its ring, already being sent
+            // round, this tick or with the cancel still unanswered, frees the
+            // way once it goes: sending this one too would only stir the ring.
+            let being_sent_round = |other: &Uuid| {
                 cancels
                     .iter()
-                    .any(|c: &InterruptIntent| c.robot_id == *held)
+                    .any(|c: &InterruptIntent| c.robot_id == *other)
+                    || self
+                        .route_heads
+                        .get(other)
+                        .is_some_and(|head| self.reroute_cancels.contains_key(&head.task))
             };
-            if self.node_waits[&robot].holders.iter().any(sent_round_now) {
+            let ring = self.traffic_rings.get(&robot).into_iter().flatten();
+            if self.node_waits[&robot]
+                .holders
+                .iter()
+                .chain(ring.filter(|member| **member != robot))
+                .any(being_sent_round)
+            {
                 continue;
             }
             let waited = self
@@ -13323,10 +13480,11 @@ impl FleetCore {
 
     /// The nodes robots holding `robot` short of a node or lane stand on, when
     /// every one of them stands with no way on (its route ends there, or it
-    /// has none) or is held short by `robot` in turn, and none is on its way
-    /// aside; `None` otherwise. One held by `robot` drives on only once `robot`
-    /// has gone, so it is no robot ahead to wait behind: waiting, each would
-    /// wait for the other for good.
+    /// has none) or waits for `robot` in turn, through any robots between (one
+    /// ring of waits), and none is on its way aside; `None` otherwise. One in
+    /// a ring with `robot` drives on only once `robot` has gone, so it is no
+    /// robot ahead to wait behind: waiting, each in the ring would wait for
+    /// the next for good.
     fn standing_in_the_way(&self, robot: Uuid, inputs: &[RobotInput]) -> Option<BTreeSet<String>> {
         let world = self.world.as_ref()?;
         let wait = self.node_waits.get(&robot)?;
@@ -13339,12 +13497,11 @@ impl FleetCore {
                 .routes
                 .get(holder)
                 .is_none_or(|route| route.last().is_some_and(|last| last == at));
-            let waits_for_it = self
-                .node_waits
-                .get(holder)
-                .is_some_and(|w| w.holders.contains(&robot));
-            let moving_aside =
-                self.wait_moves.contains_key(holder) || self.park_moves.contains_key(holder);
+            let waits_for_it = self.same_ring(*holder, robot);
+            // One on its way aside that waits round a ring with `robot` cannot
+            // get there: it is not moving aside.
+            let moving_aside = !waits_for_it
+                && (self.wait_moves.contains_key(holder) || self.park_moves.contains_key(holder));
             if !(no_way_on || waits_for_it) || moving_aside {
                 return None;
             }
@@ -13500,6 +13657,8 @@ impl FleetCore {
         let _ = self.event_log.append(event);
     }
 }
+
+mod wait_rings;
 
 #[cfg(test)]
 mod traffic_bench;
@@ -15677,7 +15836,7 @@ pub(crate) mod tests {
             },
             vec![],
         );
-        let cases = [
+        let cases = vec![
             ("no-stop", no_stop),
             ("switched off", switched_off),
             ("safety", charge_core_with(|_| {}, vec![safety])),
@@ -27824,6 +27983,45 @@ pub(crate) mod tests {
             assert_eq!(alarm.params["nodes"], "N4");
             assert_eq!(alarm.params["holders"], "R-2");
         }
+    }
+
+    /// Three robots each held short of the next one's node are one ring: each
+    /// stalls with the ring's variant, the ring named and what each waits for.
+    /// The ring gone, the stall names its node again.
+    #[test]
+    fn a_stall_in_a_ring_of_waits_names_the_ring() {
+        let graph = line_graph(10, None);
+        let mut core = core_on_line(&graph, Vec::new());
+        let robots = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+        let names: HashMap<Uuid, String> = robots
+            .iter()
+            .zip(["R-1", "R-2", "R-3"])
+            .map(|(id, name)| (*id, name.to_owned()))
+            .collect();
+        for (i, robot) in robots.iter().enumerate() {
+            core.node_waits.insert(
+                *robot,
+                NodeWait {
+                    node: format!("N{}", i + 1),
+                    holders: vec![robots[(i + 1) % 3]],
+                    lane: false,
+                },
+            );
+        }
+        core.find_wait_rings();
+        let alarm = core.drive_stall_alarm(robots[1], &names, 0);
+        assert_eq!(alarm.params["variant"], "traffic_ring");
+        assert_eq!(alarm.params["ring"], "R-1, R-2, R-3");
+        assert_eq!(
+            alarm.params["waits"],
+            "R-1 node N1 by R-2; R-2 node N2 by R-3; R-3 node N3 by R-1"
+        );
+
+        core.node_waits.remove(&robots[0]);
+        core.find_wait_rings();
+        let alarm = core.drive_stall_alarm(robots[1], &names, 0);
+        assert_eq!(alarm.params["variant"], "traffic_node");
+        assert_eq!(alarm.params["holders"], "R-3");
     }
 
     /// An idle robot at the node a held robot's release stops short of is

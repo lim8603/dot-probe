@@ -627,6 +627,11 @@ fn stuck_at(core: &FleetCore, bot: &Bot, names: &HashMap<Uuid, &str>) -> String 
             holder_names(&holders)
         );
     }
+    if let Some(ring) = core.traffic_rings.get(&bot.id) {
+        let mut members: Vec<&str> = ring.iter().map(|id| names[id]).collect();
+        members.sort_unstable();
+        let _ = write!(out, ", in a ring of {}", members.join(","));
+    }
     out
 }
 
@@ -1120,4 +1125,266 @@ fn push_livelock() {
             .order("I to X", work, "X");
         assert_whole_clear(&scene);
     }
+}
+
+/// [`entry_pair`] with a wait node `W` by `O`, three links from `E2` back
+/// through the lane, and with `long_way`, a longer way to it on from `G`, by
+/// `X` and `Y`.
+fn entry_pair_with_a_wait_node(long_way: bool) -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let (mut nodes, mut links) = entry_pair();
+    nodes.push(wait_at("W", 0.0, -2.0));
+    links.push(link("OW", "O", "W"));
+    if long_way {
+        nodes.extend([at("X", 3.0, 0.0), at("Y", 3.0, -2.0)]);
+        links.extend([
+            link("GX", "G", "X"),
+            link("XY", "X", "Y"),
+            link("YW", "Y", "W"),
+        ]);
+    }
+    (nodes, links)
+}
+
+/// TC-15: a robot on its way from `P` to `E1`, one end of a short lane, let
+/// drive there with the lane next, is held short of `E2` by a robot just back
+/// there idle from work in a dock off `E2`, as a robot ends dock work at the
+/// entry node; its route ended in the dock, so it held no lane while it worked.
+/// The idle one is moved aside to the wait node `W`. Its shortest way there
+/// lies back through the lane past `E1`: on it, it would hold the lane against
+/// the held robot, each waiting for the other. It is sent the longer way, on by
+/// `G`, keeping off `E1`; with no such way it is not moved, and the held robot
+/// is left to be sent round or to wait. A scene cannot stage it: bench robots
+/// do not come back out of a dock.
+#[test]
+fn aside_through_the_waiter() {
+    for long_way in [true, false] {
+        let (nodes, links) = entry_pair_with_a_wait_node(long_way);
+        let mut core = Scene::new(nodes, &links, Vec::new()).core();
+        core.site.work_done = WorkDone::Stay;
+        let (held, idle) = (Uuid::new_v4(), Uuid::new_v4());
+        let (mission, task) = nav_mission_to("G");
+        core.submit_mission(mission).expect("an order");
+        let on_the_way = (-STEP / 2.0, 0.0);
+        core.take_route(
+            held,
+            task,
+            ["P", "E1", "E2", "G"].map(str::to_owned).to_vec(),
+            on_the_way,
+        );
+        core.confirm_dispatch(task, held);
+        core.releases.insert(
+            held,
+            RouteRelease {
+                task,
+                attempt: 1,
+                until: 1,
+                revision: 1,
+                floor: 0,
+                doors: Vec::new(),
+                short_since: None,
+            },
+        );
+        core.node_waits.insert(
+            held,
+            NodeWait {
+                node: "E2".to_owned(),
+                holders: vec![idle],
+                lane: false,
+            },
+        );
+        let mut waiting = handed_over(
+            input(held, on_the_way.0, on_the_way.1, false),
+            ROUTE_WINDOW_CONTRACT,
+            &[],
+        );
+        waiting.route_next = Some(1);
+        let inputs = [
+            waiting,
+            handed_over(input(idle, STEP, 0.0, true), ROUTE_WINDOW_CONTRACT, &[]),
+        ];
+        core.push_idle_blockers(&inputs, &HashSet::new());
+        let Some(aside) = core.wait_moves.get(&idle).cloned() else {
+            assert!(!long_way, "moved aside the longer way");
+            continue;
+        };
+        assert!(long_way, "not moved back through the lane: {aside:?}");
+        assert_eq!(aside.node, "W");
+        let sent = core.send_charged_to_wait(&inputs, &HashSet::new());
+        let route = &sent
+            .iter()
+            .find(|d| d.robot_id == idle)
+            .expect("sent")
+            .spec
+            .route;
+        assert_eq!(route, &["E2", "G", "X", "Y", "W"].map(str::to_owned));
+    }
+}
+
+/// A robot held short of `E2` by one on its way aside that waits in turn for
+/// the robot's own node is sent round by `O`: on its way aside or not, that
+/// one moves only once the robot has gone.
+#[test]
+fn a_robot_held_by_one_moving_aside_round_a_ring_is_sent_round() {
+    let (nodes, links) = entry_pair_with_a_way_round();
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let (robot, aside) = (Uuid::new_v4(), Uuid::new_v4());
+    let (mission, task) = nav_mission_to("G");
+    core.submit_mission(mission).expect("an order");
+    core.take_route(
+        robot,
+        task,
+        ["E1", "E2", "G"].map(str::to_owned).to_vec(),
+        (0.0, 0.0),
+    );
+    core.confirm_dispatch(task, robot);
+    core.wait_moves.insert(
+        aside,
+        ParkMove {
+            task: Uuid::new_v4(),
+            node: "W".to_owned(),
+            accepted: true,
+        },
+    );
+    for (waiting, node, holder) in [(robot, "E2", aside), (aside, "E1", robot)] {
+        core.node_waits.insert(
+            waiting,
+            NodeWait {
+                node: node.to_owned(),
+                holders: vec![holder],
+                lane: true,
+            },
+        );
+    }
+    core.find_wait_rings();
+    let inputs = [
+        input(robot, 0.0, 0.0, false),
+        input(aside, STEP, 0.0, false),
+    ];
+    let sent = core.reroute_blocked(&inputs);
+    assert!(
+        sent.iter()
+            .any(|i| i.robot_id == robot && i.interrupt == Interrupt::CancelTask { task_id: task }),
+        "{sent:?}"
+    );
+}
+
+/// A one-way ring of three nodes, `a` to `b` to `c` and back to `a`, each with
+/// a place off it reached only from the next node: `Ta` from `b`, `Tb` from
+/// `c`, `Tc` from `a`. From each node in `round`, a longer way to its place
+/// keeps off the next node.
+fn ring_of_three(round: &[&str]) -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let mut nodes = vec![
+        at("a", 0.0, 0.0),
+        at("b", 2.0, 0.0),
+        at("c", 1.0, 2.0),
+        at("Ta", 3.0, 0.0),
+        at("Tb", 1.0, 3.0),
+        at("Tc", -1.0, 0.0),
+    ];
+    let mut links = vec![
+        link("ab", "a", "b"),
+        link("bc", "b", "c"),
+        link("ca", "c", "a"),
+        link("bTa", "b", "Ta"),
+        link("cTb", "c", "Tb"),
+        link("aTc", "a", "Tc"),
+    ];
+    for (from, to, x, y) in [
+        ("a", "Ta", 2.0, -1.0),
+        ("b", "Tb", 3.0, 2.0),
+        ("c", "Tc", -1.0, 2.0),
+    ] {
+        if round.contains(&from) {
+            let by = format!("w{from}");
+            nodes.push(at(&by, x, y));
+            links.push(link(&format!("{from}{by}"), from, &by));
+            links.push(link(&format!("{by}{to}"), &by, to));
+        }
+    }
+    (nodes, links)
+}
+
+/// Robots `A`, `B` and `C` idle at `a`, `b` and `c` of [`ring_of_three`], and
+/// an order for each place off the ring.
+fn ring_scene(nodes: Vec<RouteNode>, links: &[RouteLink]) -> Scene {
+    Scene::new(nodes, links, Vec::new())
+        .idle("A", "a")
+        .idle("B", "b")
+        .idle("C", "c")
+        .order("to Ta", 0, "Ta")
+        .order("to Tb", 0, "Tb")
+        .order("to Tc", 0, "Tc")
+}
+
+/// TC-14: three robots on a one-way ring of three nodes, each sent past the
+/// next one's node: each waits for the next, which has its way on, and none
+/// for the one waiting for it, so no two wait for each other. One with a way
+/// round the next node is sent round it and the ring turns, whether one robot
+/// has such a way or all three do. With none, the robots stay held, each
+/// standing in the ring.
+#[test]
+fn waiting_ring() {
+    for round in [&["a"][..], &["a", "b", "c"][..]] {
+        let (nodes, links) = ring_of_three(round);
+        assert_whole_clear(&ring_scene(nodes, &links));
+    }
+    let (nodes, links) = ring_of_three(&[]);
+    let outcome = ring_scene(nodes, &links).run_whole(false);
+    for bot in ["A", "B", "C"] {
+        assert!(
+            outcome
+                .stuck
+                .get(bot)
+                .is_some_and(|at| at.ends_with("in a ring of A,B,C")),
+            "{bot} stands in the ring: {outcome:#?}"
+        );
+    }
+}
+
+/// Of three robots in a ring of waits, each with a way round the next one's
+/// node, one is sent round, and no other while its cancel is out.
+#[test]
+fn one_robot_of_a_ring_is_sent_round_at_a_time() {
+    let (nodes, links) = ring_of_three(&["a", "b", "c"]);
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let legs = [
+        ("a", "b", "Ta", 0.0, 0.0),
+        ("b", "c", "Tb", 2.0, 0.0),
+        ("c", "a", "Tc", 1.0, 2.0),
+    ];
+    let robots = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    let mut inputs = Vec::new();
+    for (robot, (from, next, to, x, y)) in robots.iter().zip(legs) {
+        let (mission, task) = nav_mission_to(to);
+        core.submit_mission(mission).expect("an order");
+        let place = (x * STEP, y * STEP);
+        core.take_route(
+            *robot,
+            task,
+            [from, next, to].map(str::to_owned).to_vec(),
+            place,
+        );
+        core.confirm_dispatch(task, *robot);
+        inputs.push(input(*robot, place.0, place.1, false));
+    }
+    for (i, robot) in robots.iter().enumerate() {
+        core.node_waits.insert(
+            *robot,
+            NodeWait {
+                node: legs[(i + 1) % 3].0.to_owned(),
+                holders: vec![robots[(i + 1) % 3]],
+                lane: false,
+            },
+        );
+    }
+    core.find_wait_rings();
+    let cancels = |sent: &[InterruptIntent]| {
+        sent.iter()
+            .filter(|i| matches!(i.interrupt, Interrupt::CancelTask { .. }))
+            .count()
+    };
+    let first = core.reroute_blocked(&inputs);
+    assert_eq!(cancels(&first), 1, "{first:?}");
+    let next = core.reroute_blocked(&inputs);
+    assert_eq!(cancels(&next), 0, "none while its cancel is out: {next:?}");
 }
