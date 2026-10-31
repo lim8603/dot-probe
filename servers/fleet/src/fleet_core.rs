@@ -1779,32 +1779,51 @@ impl ReleaseStep {
         })
     }
 
-    /// The zones ahead the robot asks for this tick: none while another robot
-    /// holds the way from `until`, the end of its release, through them to the
-    /// node it leaves them by. Granted, it would hold them while it could not
-    /// go in, and so keep out a robot that could: one behind another at a
-    /// zone's edge, or one whose way out another robot stands on.
-    fn asks<'a>(
-        &'a self,
+    /// Where another robot first holds the way from `until`, the end of the
+    /// robot's release, through the first zones ahead to the node it leaves
+    /// them by; `None` with no zones ahead. The one judgement of whether the
+    /// robot may go into them, both to ask for them and to be let in. See
+    /// ADR-103.
+    fn way_out(
+        &self,
         route: &[String],
         until: usize,
         holds: &NodeHolds,
         lanes: &Lanes,
-    ) -> impl Iterator<Item = ZoneRequest> + 'a {
-        let reaches = self.first.is_none()
-            || holds
-                .first_held(route, until, self.exit, self.robot, lanes)
-                .is_none();
-        self.first
-            .iter()
-            .filter(move |_| reaches)
-            .flat_map(|(_, zones)| {
-                zones.iter().map(|zone_id| ZoneRequest {
-                    robot_id: self.robot,
-                    zone_id: zone_id.clone(),
-                })
-            })
+    ) -> Option<Held> {
+        self.first.as_ref()?;
+        holds.first_held(route, until, self.exit, self.robot, lanes)
     }
+
+    /// The zones ahead the robot asks for this tick: none while its way out of
+    /// them is held (`way_out`, see [`Self::way_out`]). Granted, it would hold
+    /// them while it could not go in, and so keep out a robot that could: one
+    /// behind another at a zone's edge, or one whose way out another robot
+    /// stands on or was just let drive to.
+    fn asks(&self, way_out: Option<&Held>) -> Vec<String> {
+        match (&self.first, way_out) {
+            (Some((_, zones)), None) => zones.clone(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// One robot's turn in this tick's traffic, taken in the order the robots
+/// came: one that drives by releases, with its way ahead, or one stopped and
+/// let go by Pause and Resume, with the zones its next hop asks for.
+#[derive(Debug)]
+enum TrafficTurn {
+    Release(ReleaseStep),
+    Hop(Uuid, Vec<String>),
+}
+
+/// What a tick's traffic turns came to: the zones each robot asked for, those
+/// granted, and the releases that grew.
+#[derive(Debug, Default)]
+struct TurnsTaken {
+    asked: Vec<(Uuid, Vec<String>)>,
+    granted: HashMap<Uuid, Vec<String>>,
+    releases: Vec<InterruptIntent>,
 }
 
 /// What each robot holds of the route network this tick.
@@ -9183,12 +9202,16 @@ impl FleetCore {
     /// its release, and traffic never pauses it; one left paused from before it
     /// had a release (held for want of a route while lost, or a Resume that
     /// never landed) would otherwise be let go by no other edge. See ADR-103.
-    fn resume_release_drivers(&mut self, steps: &[ReleaseStep]) -> Vec<InterruptIntent> {
-        steps
+    fn resume_release_drivers(&mut self, turns: &[TrafficTurn]) -> Vec<InterruptIntent> {
+        turns
             .iter()
-            .filter(|step| self.paused.remove(&step.robot))
-            .map(|step| InterruptIntent {
-                robot_id: step.robot,
+            .filter_map(|turn| match turn {
+                TrafficTurn::Release(step) => Some(step.robot),
+                TrafficTurn::Hop(..) => None,
+            })
+            .filter(|robot| self.paused.remove(robot))
+            .map(|robot_id| InterruptIntent {
+                robot_id,
                 interrupt: Interrupt::Resume,
             })
             .collect()
@@ -9201,14 +9224,13 @@ impl FleetCore {
         // Phase 1 — build occupancy + per-hop requests (immutable world borrow).
         // The guard and the borrow are the same statement, so there is no gap
         // between "we checked" and "we took it" for an edit to slip into.
-        let (occupancy, requests, clear_ahead, steps) = {
+        let (occupancy, turns, clear_ahead) = {
             let Some(world) = self.world.as_ref() else {
                 return Vec::new();
             };
             let mut occupancy = Vec::new();
-            let mut requests = Vec::new();
+            let mut turns = Vec::new();
             let mut clear_ahead = Vec::new();
-            let mut steps = Vec::new();
             for input in inputs {
                 let (x, y) = input.position;
                 let current = world.zones_of(x, y);
@@ -9225,8 +9247,7 @@ impl FleetCore {
                 ) {
                     let step = world.release_step(input, route, release, progress, &current);
                     occupancy.extend(step.holds());
-                    requests.extend(step.asks(route, release.until, &holds, &world.lanes));
-                    steps.push(step);
+                    turns.push(TrafficTurn::Release(step));
                     continue;
                 }
                 if let (Some(route), Some(&progress)) = (
@@ -9236,35 +9257,28 @@ impl FleetCore {
                     let ahead = world.next_hop_zones(route, x, y, &current, progress);
                     if ahead.is_empty() {
                         clear_ahead.push(input.robot_id);
+                    } else {
+                        turns.push(TrafficTurn::Hop(input.robot_id, ahead));
                     }
-                    requests.extend(ahead.into_iter().map(|zone_id| ZoneRequest {
-                        robot_id: input.robot_id,
-                        zone_id,
-                    }));
                 }
             }
-            (occupancy, requests, clear_ahead, steps)
+            (occupancy, turns, clear_ahead)
         };
 
-        let mut interrupts = self.resume_release_drivers(&steps);
+        let mut interrupts = self.resume_release_drivers(&turns);
         // A tick with no requests at all is the one where the last held robot
         // runs out of zones: its resume goes out all the same.
         interrupts.extend(self.resume_clear_ahead(clear_ahead));
 
-        // Phase 2 — arbitrate and turn verdicts into Pause/Resume edges + events.
-        // A robot about to cross into several zones at one point (their edges
-        // meet where it crosses) asks for each and goes once all are granted.
-        let mut asked: Vec<(Uuid, Vec<String>)> = Vec::new();
-        for request in &requests {
-            match asked
-                .iter_mut()
-                .find(|(robot, _)| *robot == request.robot_id)
-            {
-                Some((_, zones)) => zones.push(request.zone_id.clone()),
-                None => asked.push((request.robot_id, vec![request.zone_id.clone()])),
-            }
-        }
-        let granted = self.arbitrate_bundles(&occupancy, &asked);
+        // Phase 2 — take each robot in turn, then turn verdicts into
+        // Pause/Resume edges + events. A robot about to cross into several
+        // zones at one point (their edges meet where it crosses) asks for each
+        // and goes once all are granted.
+        let TurnsTaken {
+            asked,
+            granted,
+            releases,
+        } = self.take_turns(&turns, &occupancy, holds);
         let mut held = Vec::new();
         // Fail-closed floor: motion needs no grant — only a Pause stops a
         // robot — so a robot goes only when every zone it asked for was
@@ -9276,7 +9290,9 @@ impl FleetCore {
                 .is_some_and(|got| zones.iter().all(|zone| got.contains(zone)));
             // A robot that drives by releases stands at the end of its release
             // instead: traffic neither pauses nor resumes it.
-            let by_release = steps.iter().any(|step| step.robot == robot_id);
+            let by_release = turns
+                .iter()
+                .any(|turn| matches!(turn, TrafficTurn::Release(step) if step.robot == robot_id));
             if !all_granted {
                 if !by_release && self.paused.insert(robot_id) {
                     interrupts.push(InterruptIntent {
@@ -9308,9 +9324,63 @@ impl FleetCore {
                 });
             }
         }
-        interrupts.extend(self.grow_releases(&steps, &granted, holds));
+        interrupts.extend(releases);
         self.record_traffic_waits(&occupancy, &granted, &held);
         interrupts
+    }
+
+    /// Takes the robots of this tick's traffic one at a time, in the order
+    /// they came (see [`TrafficTurn`]). A robot that drives by releases has its
+    /// way out of the zones ahead judged once (see [`ReleaseStep::way_out`]),
+    /// against what the robots taken before it were let drive to this tick, and
+    /// asks for the zones only where it is clear; the zones a robot asks for
+    /// are judged as one bundle with those of the robots before it (see
+    /// [`Self::arbitrate_bundle`]); and a release then grows as far as that
+    /// allows, holding what it is let drive to for the robots after it.
+    fn take_turns(
+        &mut self,
+        turns: &[TrafficTurn],
+        occupancy: &[ZoneOccupancy],
+        mut holds: NodeHolds,
+    ) -> TurnsTaken {
+        let mut taken = Vec::new();
+        let TurnsTaken {
+            mut asked,
+            mut granted,
+            mut releases,
+        } = TurnsTaken::default();
+        for turn in turns {
+            let (robot, zones, way_out) = match turn {
+                TrafficTurn::Release(step) => {
+                    let way_out = self.way_out(step, &holds);
+                    (step.robot, step.asks(way_out.as_ref()), way_out)
+                }
+                TrafficTurn::Hop(robot, zones) => (*robot, zones.clone(), None),
+            };
+            if !zones.is_empty() {
+                if let Some(got) = self.arbitrate_bundle(occupancy, &mut taken, robot, &zones) {
+                    granted.insert(robot, got);
+                }
+                asked.push((robot, zones));
+            }
+            if let TrafficTurn::Release(step) = turn {
+                releases.extend(self.grow_release(step, granted.get(&robot), way_out, &mut holds));
+            }
+        }
+        TurnsTaken {
+            asked,
+            granted,
+            releases,
+        }
+    }
+
+    /// `step`'s way out of the zones ahead as `holds` stand (see
+    /// [`ReleaseStep::way_out`]); `None` for a robot with no route or release.
+    fn way_out(&self, step: &ReleaseStep, holds: &NodeHolds) -> Option<Held> {
+        let route = self.routes.get(&step.robot)?;
+        let release = self.releases.get(&step.robot)?;
+        let lanes = &self.world.as_ref()?.lanes;
+        step.way_out(route, release.until, holds, lanes)
     }
 
     /// What each robot in `inputs` holds now (see [`NodeHolds`]). A robot that
@@ -9410,94 +9480,85 @@ impl FleetCore {
             .collect()
     }
 
-    /// Lets each robot that drives by releases on as far as this tick's
-    /// traffic allows: to the end of its window where no zone lies ahead in it,
-    /// short of the first zones ahead until traffic grants them, and once it
-    /// does, up to short of the zones after those. Let into zones, a robot is
-    /// let as far as the first node past them at the least, and only while no
-    /// other robot holds the way there: one let in that could not get out would
-    /// hold the zones for good, as when the node it leaves by is where a robot
-    /// waits to come in. Never onto a node another robot holds, which a robot
-    /// taken earlier this tick may just have been let drive to; never back,
-    /// never inside a door pass, never short of the least the robot may hold.
-    /// A release that grows goes out with the next number. A robot held short
-    /// of another's node is kept with that node for the stall alarm and for
-    /// moving an idle holder aside. `holds` is what every robot held as the
-    /// tick began (see [`Self::node_holds`]). See ADR-103.
-    fn grow_releases(
+    /// Lets `step`'s robot on as far as this tick's traffic allows: to the end
+    /// of its window where no zone lies ahead in it, short of the first zones
+    /// ahead until traffic grants them (`got`), and once it does, up to short
+    /// of the zones after those. Let into zones, a robot is let as far as the
+    /// first node past them at the least; it was let ask for them only with
+    /// that way clear (`way_out`, see [`ReleaseStep::way_out`]), as one let in
+    /// that could not get out would hold the zones for good, as when the node
+    /// it leaves by is where a robot waits to come in. Never onto a node
+    /// another robot holds, which a robot taken earlier this tick may just have
+    /// been let drive to; never back, never inside a door pass, never short of
+    /// the least the robot may hold. A release that grows goes out with the
+    /// next number, and what it lets the robot drive to joins `holds`. A robot
+    /// held short of another's node is kept with that node for the stall alarm
+    /// and for moving an idle holder aside. See ADR-103.
+    fn grow_release(
         &mut self,
-        steps: &[ReleaseStep],
-        granted: &HashMap<Uuid, Vec<String>>,
-        mut holds: NodeHolds,
-    ) -> Vec<InterruptIntent> {
+        step: &ReleaseStep,
+        got: Option<&Vec<String>>,
+        way_out: Option<Held>,
+        holds: &mut NodeHolds,
+    ) -> Option<InterruptIntent> {
         let no_lanes = Lanes::default();
         let lanes = self.world.as_ref().map_or(&no_lanes, |world| &world.lanes);
-        let mut releases = Vec::new();
-        let mut node_waits = Vec::new();
-        for step in steps {
-            let (Some(release), Some(route)) = (
-                self.releases.get_mut(&step.robot),
-                self.routes.get(&step.robot),
-            ) else {
-                continue;
-            };
-            let mut short_of = None;
-            let end = match &step.first {
-                None => step.window,
-                Some((stop, zones)) => {
-                    let let_in = granted
-                        .get(&step.robot)
-                        .is_some_and(|got| zones.iter().all(|zone| got.contains(zone)));
-                    let way_out =
-                        holds.first_held(route, release.until, step.exit, step.robot, lanes);
-                    match (let_in, way_out) {
-                        (true, None) => step.beyond.unwrap_or(step.window).max(step.exit),
-                        (_, Some(held)) => {
-                            short_of = Some(held);
-                            *stop
-                        }
-                        (false, None) => *stop,
+        let (Some(release), Some(route)) = (
+            self.releases.get_mut(&step.robot),
+            self.routes.get(&step.robot),
+        ) else {
+            return None;
+        };
+        let mut short_of = None;
+        let end = match &step.first {
+            None => step.window,
+            Some((before, zones)) => {
+                let let_in = got.is_some_and(|got| zones.iter().all(|zone| got.contains(zone)));
+                match (let_in, way_out) {
+                    (true, None) => step.beyond.unwrap_or(step.window).max(step.exit),
+                    (_, Some(held)) => {
+                        short_of = Some(held);
+                        *before
                     }
+                    (false, None) => *before,
                 }
-            };
-            let end = match holds.first_held(route, release.until, end, step.robot, lanes) {
-                Some(held) => {
-                    let cut = held.index - 1;
-                    short_of.get_or_insert(held);
-                    cut
-                }
-                None => end,
-            };
-            if let Some(held) = short_of {
-                node_waits.push((
-                    step.robot,
-                    NodeWait {
-                        node: route[held.index].clone(),
-                        holders: held.holders,
-                        lane: held.lane,
-                    },
-                ));
             }
-            let end = keep_out_of_doors(end, &release.doors).max(release.floor);
-            if end <= release.until {
-                continue;
+        };
+        let end = match holds.first_held(route, release.until, end, step.robot, lanes) {
+            Some(held) => {
+                let cut = held.index - 1;
+                short_of.get_or_insert(held);
+                cut
             }
-            holds.take_route(route, release.until + 1, end, step.robot, lanes);
-            release.until = end;
-            release.revision += 1;
-            release.short_since = None;
-            releases.push(InterruptIntent {
-                robot_id: step.robot,
-                interrupt: Interrupt::Release {
-                    task_id: release.task,
-                    attempt: release.attempt,
-                    revision: release.revision,
-                    released_until: u32::try_from(end).unwrap_or(u32::MAX),
+            None => end,
+        };
+        if let Some(held) = short_of {
+            self.node_waits.insert(
+                step.robot,
+                NodeWait {
+                    node: route[held.index].clone(),
+                    holders: held.holders,
+                    lane: held.lane,
                 },
-            });
+            );
         }
-        self.node_waits.extend(node_waits);
-        releases
+        let end = keep_out_of_doors(end, &release.doors).max(release.floor);
+        if end <= release.until {
+            return None;
+        }
+        holds.take_route(route, release.until + 1, end, step.robot, lanes);
+        release.until = end;
+        release.revision += 1;
+        release.short_since = None;
+        Some(InterruptIntent {
+            robot_id: step.robot,
+            interrupt: Interrupt::Release {
+                task_id: release.task,
+                attempt: release.attempt,
+                revision: release.revision,
+                released_until: u32::try_from(end).unwrap_or(u32::MAX),
+            },
+        })
     }
 
     /// Sends the latest release again to a robot on its task that says it
@@ -9770,73 +9831,72 @@ impl FleetCore {
         })
     }
 
-    /// Judges the zones each robot asks for as one bundle, so that no robot
-    /// keeps part of one.
+    /// Judges the zones `robot` asks for as one bundle, so that no robot keeps
+    /// part of one.
     ///
     /// A strategy may reserve a zone it grants for the rest of the tick. A
     /// robot short of one of its zones does not go, so a zone granted to it
     /// would sit reserved for nobody and could keep the robot standing in
     /// that zone from leaving, every tick alike. So robots are taken in
     /// input order, each judged together with the requests of those taken
-    /// before it: it is taken only when it gets all it asked for and those
-    /// before it keep all theirs, and otherwise its requests are left out.
+    /// before it (`taken`): it is taken only when it gets all it asked for and
+    /// those before it keep all theirs, and otherwise its requests are left
+    /// out.
     ///
-    /// Returns the zones granted, by robot, to the robots taken.
-    fn arbitrate_bundles(
+    /// Returns the zones granted to `robot` where it is taken.
+    fn arbitrate_bundle(
         &mut self,
         occupancy: &[ZoneOccupancy],
-        asked: &[(Uuid, Vec<String>)],
-    ) -> HashMap<Uuid, Vec<String>> {
-        let mut taken: Vec<ZoneRequest> = Vec::new();
-        let mut granted: HashMap<Uuid, Vec<String>> = HashMap::new();
-        for (robot_id, zones) in asked {
-            let mut ctx = TrafficContext {
-                occupancy: occupancy.to_vec(),
-                requests: taken.clone(),
-            };
-            ctx.requests.extend(zones.iter().map(|zone_id| ZoneRequest {
-                robot_id: *robot_id,
-                zone_id: zone_id.clone(),
-            }));
-            let decisions = self.traffic.evaluate(&ctx);
-            let trial = ctx.requests;
-            let mut got: HashMap<Uuid, Vec<String>> = HashMap::new();
-            for decision in decisions {
-                match decision {
-                    TrafficDecision::Grant { robot_id, zone_id } => {
-                        got.entry(robot_id).or_default().push(zone_id);
-                    }
-                    // Only this robot's own: those taken before it were judged in
-                    // their own round.
-                    TrafficDecision::Deny {
-                        robot_id: denied,
+        taken: &mut Vec<ZoneRequest>,
+        robot: Uuid,
+        zones: &[String],
+    ) -> Option<Vec<String>> {
+        let mut ctx = TrafficContext {
+            occupancy: occupancy.to_vec(),
+            requests: taken.clone(),
+        };
+        ctx.requests.extend(zones.iter().map(|zone_id| ZoneRequest {
+            robot_id: robot,
+            zone_id: zone_id.clone(),
+        }));
+        let decisions = self.traffic.evaluate(&ctx);
+        let trial = ctx.requests;
+        let mut got: HashMap<Uuid, Vec<String>> = HashMap::new();
+        for decision in decisions {
+            match decision {
+                TrafficDecision::Grant { robot_id, zone_id } => {
+                    got.entry(robot_id).or_default().push(zone_id);
+                }
+                // Only this robot's own: those taken before it were judged in
+                // their own round.
+                TrafficDecision::Deny {
+                    robot_id: denied,
+                    zone_id,
+                    reason,
+                } if denied == robot => {
+                    let envelope = self.envelope();
+                    self.append(ProbeEvent::ZoneEntryDenied {
+                        envelope,
+                        robot_id: denied.to_string(),
                         zone_id,
                         reason,
-                    } if denied == *robot_id => {
-                        let envelope = self.envelope();
-                        self.append(ProbeEvent::ZoneEntryDenied {
-                            envelope,
-                            robot_id: denied.to_string(),
-                            zone_id,
-                            reason,
-                        });
-                    }
-                    // `TrafficDecision` is `#[non_exhaustive]` (see ADR-019): a
-                    // `Wait`, or a verdict this server does not know, grants
-                    // nothing, and the floor below holds the robot.
-                    _ => {}
+                    });
                 }
-            }
-            let all_kept = trial.iter().all(|r| {
-                got.get(&r.robot_id)
-                    .is_some_and(|zones| zones.contains(&r.zone_id))
-            });
-            if all_kept {
-                taken = trial;
-                granted = got;
+                // `TrafficDecision` is `#[non_exhaustive]` (see ADR-019): a
+                // `Wait`, or a verdict this server does not know, grants
+                // nothing, and the floor below holds the robot.
+                _ => {}
             }
         }
-        granted
+        let all_kept = trial.iter().all(|r| {
+            got.get(&r.robot_id)
+                .is_some_and(|zones| zones.contains(&r.zone_id))
+        });
+        if !all_kept {
+            return None;
+        }
+        *taken = trial;
+        got.remove(&robot)
     }
 
     /// Resumes the held robots among `robots`, whose routes ask for no zone
@@ -27050,6 +27110,56 @@ pub(crate) mod tests {
         let wait = core.node_waits.get(&held).expect("kept with its way out");
         assert_eq!(wait.node, "N6");
         assert_eq!(wait.holders, [idle]);
+    }
+
+    /// A robot's way out of a zone is judged once a tick, with what the robots
+    /// judged before it were let drive to that tick: one whose way out another
+    /// was just let onto neither asks for the zone nor is granted it, and one
+    /// let in first keeps its way out from the robot after it.
+    #[test]
+    fn a_way_out_let_to_another_robot_this_tick_holds_the_zone_back() {
+        let mut nodes: Vec<RouteNode> = (0..10)
+            .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+            .collect();
+        nodes.push(node("R", 6.0, -6.0));
+        nodes.push(node("S", 6.0, 6.0));
+        let mut links: Vec<RouteLink> = (1..10)
+            .map(|i| link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
+            .collect();
+        links.push(link("LR", "R", "N6"));
+        links.push(link("LS", "N6", "S"));
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let (into, past) = (Uuid::new_v4(), Uuid::new_v4());
+        let (into_task, past_task) = (Uuid::new_v4(), Uuid::new_v4());
+        let past_route = ["R", "N6", "S"].map(str::to_owned).to_vec();
+        let past_at = || {
+            let mut at = releasing(past, 6.0, 1, past_task);
+            at.position = (6.0, -6.0);
+            at
+        };
+        let core_with_both = || {
+            let mut core = core_on_line(&graph, vec![square_zone("Z", 3.5, 5.5)]);
+            hold_release(&mut core, into, into_task, line_route(10), 1);
+            hold_release(&mut core, past, past_task, past_route.clone(), 0);
+            core
+        };
+
+        let mut core = core_with_both();
+        let verdicts = core.gate_traffic(&[past_at(), releasing(into, 0.5, 1, into_task)]);
+        assert_eq!(released(&verdicts, past), [(1, 2)], "on past N6");
+        assert_eq!(released(&verdicts, into), [(1, 3)], "short of the zone");
+        assert!(!core.last_grant.contains_key(&into), "not granted the zone");
+        let wait = core.node_waits.get(&into).expect("kept with its way out");
+        assert_eq!(wait.node, "N6");
+        assert_eq!(wait.holders, [past]);
+
+        let mut core = core_with_both();
+        let verdicts = core.gate_traffic(&[releasing(into, 0.5, 1, into_task), past_at()]);
+        assert_eq!(released(&verdicts, into), [(1, 7)], "through, past N6");
+        assert!(released(&verdicts, past).is_empty(), "{verdicts:?}");
+        let wait = core.node_waits.get(&past).expect("kept with the node");
+        assert_eq!(wait.node, "N6");
+        assert_eq!(wait.holders, [into]);
     }
 
     /// A route that first touches a zone at a node on its edge leaves the zone
