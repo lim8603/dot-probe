@@ -98,6 +98,7 @@
 | D1 (#382) | 경로 끝이 도크 접촉 노드면 진입 노드와 주변 통로도 쥠(`node_holds` → `dock_entry`) | TC-16 `back_out_of_a_dock`(접촉 노드에서 · 나오는 길에) | P1 |
 | S1 (#382) | 앞 시도의 피할 노드는 지금 로봇이 선 것만 이어 피함(`reroute_blocked` `stood_on`) — 다 이어 피하면 | TC-17 `stale_way_round` | P3 |
 | N1 (#382) | 「노드에 섬」 = 도착 반경 + 5 cm(`node_at` `NODE_AT_SLACK_M`) — 반경만 보면 | TC-18 `of_two_facing_the_one_with_a_way_round_is_sent_round`(반경 가장자리 변형) | P3 |
+| B1 (#382) | 불러오기는 선 자리에서 출발할 수 있는 로봇만(`call_back_from_wait` `starts`) — 어디서든 불러오면 | TC-19 `a_robot_that_could_set_off_by_no_node_is_not_called_back`(링크 위 · 링크와 직각) · 첫 꼴(링크 밖 y = 3)은 변이가 살아남음(그래프 밖 로봇은 배정에서 먼저 빠짐) → 링크 위 직각 자세로 바꿈 | P3 |
 
 **찾은 것**
 
