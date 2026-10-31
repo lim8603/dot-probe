@@ -1,7 +1,7 @@
 //! The site's options a solution sets in `InitFleet.policy_json`.
 //!
 //! The document is the solution's policy as a whole; this reads the parts the
-//! fleet acts on today, the `payload_hold` and `charge` objects and `order_targets`. Keys it does not know are
+//! fleet acts on today, the `payload_hold`, `charge`, `work` and `traffic` objects and `order_targets`. Keys it does not know are
 //! ignored and a missing key keeps its default, so other consumers can grow the
 //! document without the fleet refusing it. A known key with a value outside its
 //! vocabulary refuses the hand-over: a typo must not quietly run the site on a
@@ -85,6 +85,12 @@ struct Work {
     when_done: WorkDone,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Traffic {
+    reroute_after_s: u64,
+}
+
 /// The site's options the fleet acts on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -105,6 +111,14 @@ pub struct SitePolicy {
     /// See [`WorkDone`]. `when_done` of the document's `work` object.
     #[serde(skip)]
     pub work_done: WorkDone,
+    /// How long (ms) a robot waits for one that stands in its way with no way
+    /// on and cannot be moved aside before it is sent round that robot: 0 =
+    /// at once, the robot standing having nothing to move it. A site whose
+    /// robots stand only briefly where their work ends may wait for them
+    /// instead. `reroute_after_s` of the document's `traffic` object, in whole
+    /// seconds. See ADR-103.
+    #[serde(skip)]
+    pub reroute_after_ms: u64,
 }
 
 #[derive(Deserialize)]
@@ -117,6 +131,8 @@ struct Document {
     charge: Charge,
     #[serde(default)]
     work: Work,
+    #[serde(default)]
+    traffic: Traffic,
 }
 
 impl SitePolicy {
@@ -135,6 +151,7 @@ impl SitePolicy {
                 order_targets: doc.order_targets,
                 charge_done: doc.charge.when_done,
                 work_done: doc.work.when_done,
+                reroute_after_ms: doc.traffic.reroute_after_s.saturating_mul(1_000),
                 ..doc.payload_hold
             })
             .map_err(|e| format!("policy_json: {e}"))
@@ -154,11 +171,13 @@ mod tests {
             order_targets: TargetNaming::Auto,
             charge_done: ChargeDone::WaitNode,
             work_done: WorkDone::WaitNode,
+            reroute_after_ms: 0,
         };
         assert_eq!(SitePolicy::parse("").unwrap(), defaults);
         assert_eq!(SitePolicy::parse("{}").unwrap(), defaults);
         assert_eq!(
-            SitePolicy::parse(r#"{"payload_hold": {}, "charge": {}, "work": {}}"#).unwrap(),
+            SitePolicy::parse(r#"{"payload_hold": {}, "charge": {}, "work": {}, "traffic": {}}"#)
+                .unwrap(),
             defaults
         );
     }
@@ -171,6 +190,7 @@ mod tests {
                 "order_targets": "id",
                 "charge": {"when_done": "stay", "low_soc": 0.2},
                 "work": {"when_done": "stay"},
+                "traffic": {"reroute_after_s": 10},
                 "payload_hold": {
                     "min_grade": "L3",
                     "exception_report": "notify",
@@ -189,6 +209,7 @@ mod tests {
                 order_targets: TargetNaming::Id,
                 charge_done: ChargeDone::Stay,
                 work_done: WorkDone::Stay,
+                reroute_after_ms: 10_000,
             }
         );
     }
@@ -201,6 +222,8 @@ mod tests {
         assert!(SitePolicy::parse(r#"{"order_targets": "label"}"#).is_err());
         assert!(SitePolicy::parse(r#"{"charge": {"when_done": "home"}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"work": {"when_done": "home"}}"#).is_err());
+        assert!(SitePolicy::parse(r#"{"traffic": {"reroute_after_s": -1}}"#).is_err());
+        assert!(SitePolicy::parse(r#"{"traffic": {"reroute_after_s": 2.5}}"#).is_err());
         assert!(SitePolicy::parse("[1, 2]").is_err());
     }
 }

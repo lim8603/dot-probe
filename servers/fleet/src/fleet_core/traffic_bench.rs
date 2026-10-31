@@ -300,6 +300,9 @@ struct Scene {
     late: Vec<(&'static str, u32)>,
     /// Where the site sends a robot done with its work.
     work_done: WorkDone,
+    /// How long (ms) a robot waits for one standing in its way with no way on
+    /// before it is sent round.
+    reroute_after_ms: u64,
 }
 
 impl Scene {
@@ -311,7 +314,15 @@ impl Scene {
             orders: Vec::new(),
             late: Vec::new(),
             work_done: WorkDone::WaitNode,
+            reroute_after_ms: 0,
         }
+    }
+
+    /// A site where a robot waits `ticks` ticks for one standing in its way
+    /// with no way on before it is sent round.
+    fn rerouting_after(mut self, ticks: u64) -> Self {
+        self.reroute_after_ms = ticks * DEFAULT_TICK_DT_MS;
+        self
     }
 
     /// A site where a robot waits where its work ended, so an idle robot is
@@ -344,6 +355,7 @@ impl Scene {
         )
         .with_world(self.graph.clone(), self.zones.clone());
         core.site.work_done = self.work_done;
+        core.site.reroute_after_ms = self.reroute_after_ms;
         core
     }
 
@@ -958,19 +970,29 @@ fn standing_at_lane_end() {
 }
 
 /// TC-09, the robot sent past `E2` while the other is still on its way there:
-/// the lane is clear when its route is planned, and once the first stands at
-/// `E2` with no way on, the second waits at `E1` for it, though it could go
-/// round by `O` from there.
+/// the lane is clear when its route is planned. Once the first stands at `E2`
+/// with no way on and nowhere to be moved aside to, the second is sent round
+/// it by `O`, at once or after the wait the site sets. The second comes in a
+/// tick late, so the first order is the first robot's whichever is judged
+/// first.
 #[test]
-#[ignore = "unsolved: a robot whose way is held by one standing at a lane's end goes round only when it is planned"]
 fn standing_at_lane_end_planned_before() {
     let (nodes, links) = entry_pair_with_a_way_round();
     let scene = Scene::new(nodes, &links, Vec::new())
         .idle("B", "Q")
-        .idle("A", "P")
+        .idle_from("A", "P", 1)
         .order("B to E2", 0, "E2")
         .order("A to G", 1, "G");
     assert_whole_clear(&scene);
+    let scene = scene.rerouting_after(10);
+    assert_whole_clear(&scene);
+    let outcome = scene
+        .rerouting_after(u64::from(PATIENCE) * 2)
+        .run_whole(false);
+    assert!(
+        outcome.stuck.contains_key("A to G"),
+        "still waiting past the bench's patience: {outcome:#?}"
+    );
 }
 
 /// A wait node any robot may wait at.
