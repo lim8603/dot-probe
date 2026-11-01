@@ -294,10 +294,15 @@ mod platform {
 mod tests {
     use super::*;
 
+    /// A directory of its own for each call. The clock alone is not enough:
+    /// tests run in parallel in one process, and on a clock as coarse as
+    /// Windows' two could take one directory and one remove it under the other.
     fn temp_dir() -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "probe-boot-{}-{}",
+            "probe-boot-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos())
