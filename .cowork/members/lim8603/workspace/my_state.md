@@ -49,7 +49,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#384 마감)」 — ⑱-24 A/B(TC-23 끔 · 기동 = Pulse 창 Master 승인) → B145 시뮬 스캐너(안전 · ADR) → 정기 CI(11/1 차례 · 잔여분 먼저 알림) · 리뷰 REQ-098 – 100.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#386 마감)」 — 정기 CI(새 세션 첫 작업 · Master) → ⑱-27 판정(B145) → TASK-241(ADR-105) I1 – I4 → TASK-240 S3b · dev 모델.
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #381 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
