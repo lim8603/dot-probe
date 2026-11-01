@@ -3563,8 +3563,9 @@ pub struct FleetCore {
     /// held short of, and where it began to wait for it in the order robots
     /// began to: traffic takes the robots that have waited longest first (see
     /// [`Self::by_wait`]). Kept while the robot waits for the same, granted or
-    /// not, so a robot let in keeps its turn until it is in. An order, not a
-    /// time, so robots that began in one tick keep the order they came in.
+    /// not, so a robot let in keeps its turn until it is in, and a node until
+    /// the robot is let drive past it. An order, not a time, so robots that
+    /// began in one tick keep the order they came in.
     turn_wait_since: HashMap<Uuid, (WaitedFor, u64)>,
     /// The next place in that order.
     turn_wait_next: u64,
@@ -10097,7 +10098,10 @@ impl FleetCore {
     /// stream of robots from another way at a zone or a merging node waits for
     /// as long as the stream lasts. A robot let drive on with no wait goes
     /// after those that wait, or it would take the node first again and again.
-    /// See ADR-103.
+    /// A robot keeps its place for a node until it is let drive past it or its
+    /// route no longer runs there, through a tick it is not judged waiting, as
+    /// when its report lags: one tick missed would send it to the back of the
+    /// queue it has waited longest in. See ADR-103.
     fn by_wait(
         &mut self,
         turns: Vec<TrafficTurn>,
@@ -10119,10 +10123,20 @@ impl FleetCore {
                 TrafficTurn::Hop(robot, zones) => Some((*robot, WaitedFor::Zones(zones.clone()))),
             })
             .collect();
+        let (routes, releases) = (&self.routes, &self.releases);
         self.turn_wait_since.retain(|robot, (waited, _)| {
-            waiting
-                .iter()
-                .any(|(other, now)| other == robot && now == waited)
+            match waiting.iter().find(|(other, _)| other == robot) {
+                Some((_, now)) => now == waited,
+                None => match waited {
+                    WaitedFor::Node(node) => routes
+                        .get(robot)
+                        .zip(releases.get(robot))
+                        .is_some_and(|(route, release)| {
+                            route.iter().skip(release.until + 1).any(|n| n == node)
+                        }),
+                    WaitedFor::Zones(_) => false,
+                },
+            }
         });
         for (robot, waited) in waiting {
             if !self.turn_wait_since.contains_key(&robot) {
@@ -29048,13 +29062,8 @@ pub(crate) mod tests {
         assert_eq!(wait.holders, [into]);
     }
 
-    /// A robot held short of a merging node `N4` the tick before is taken
-    /// before one coming to it from `B`, whatever order they come in: taken in
-    /// that order alone, the one from `B` would take the node first, and one
-    /// that meets a steady stream there would wait as long as it lasts. With no
-    /// wait before, they are taken as they come. See ADR-103.
-    #[test]
-    fn a_robot_held_short_of_a_merging_node_takes_it_before_one_coming_to_it() {
+    /// A line `N0` to `N9`, and a link from `B` merging into it at `N4`.
+    fn merging_line() -> RouteGraph {
         let mut nodes: Vec<RouteNode> = (0..10)
             .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
             .collect();
@@ -29063,7 +29072,58 @@ pub(crate) mod tests {
             .map(|i| link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
             .collect();
         links.push(link("LB", "B", "N4"));
-        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        RouteGraph::from_nodes_and_links(nodes, &links)
+    }
+
+    /// A robot held short of `N4`, standing at `N3`, and one held short of it
+    /// at `B` after it, while a robot stands on `N4`: the first keeps its place
+    /// through a tick it is not judged waiting, as when its report lags, and
+    /// takes `N4` first once the robot standing there has gone. See ADR-103.
+    #[test]
+    fn a_robot_keeps_its_place_for_a_node_through_a_tick_it_is_not_judged_waiting() {
+        let graph = merging_line();
+        let (held, coming, standing) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let (held_task, coming_task) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut core = core_on_line(&graph, Vec::new());
+        hold_release(&mut core, held, held_task, line_route(10), 3);
+        let coming_route = ["B", "N4", "N5"].map(str::to_owned).to_vec();
+        hold_release(&mut core, coming, coming_task, coming_route, 0);
+        let coming_at = || {
+            let mut at = releasing(coming, 4.0, 1, coming_task);
+            at.position = (4.0, -6.0);
+            at
+        };
+        let tick = |core: &mut FleetCore, standing_at: (f64, f64)| {
+            core.gate_traffic(&[
+                coming_at(),
+                releasing(held, 3.0, 4, held_task),
+                input(standing, standing_at.0, standing_at.1, true),
+            ])
+        };
+        core.node_waits.insert(
+            held,
+            NodeWait {
+                node: "N4".to_owned(),
+                holders: vec![standing],
+                lane: false,
+            },
+        );
+        tick(&mut core, (4.0, 0.0));
+        core.node_waits.remove(&held);
+        tick(&mut core, (4.0, 0.0));
+        let verdicts = tick(&mut core, (20.0, 20.0));
+        assert!(!released(&verdicts, held).is_empty(), "{verdicts:?}");
+        assert!(released(&verdicts, coming).is_empty(), "{verdicts:?}");
+    }
+
+    /// A robot held short of a merging node `N4` the tick before is taken
+    /// before one coming to it from `B`, whatever order they come in: taken in
+    /// that order alone, the one from `B` would take the node first, and one
+    /// that meets a steady stream there would wait as long as it lasts. With no
+    /// wait before, they are taken as they come. See ADR-103.
+    #[test]
+    fn a_robot_held_short_of_a_merging_node_takes_it_before_one_coming_to_it() {
+        let graph = merging_line();
         let (held, coming) = (Uuid::new_v4(), Uuid::new_v4());
         let (held_task, coming_task) = (Uuid::new_v4(), Uuid::new_v4());
         let coming_at = || {
