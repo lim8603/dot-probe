@@ -1008,7 +1008,8 @@ after_charge = [\"contactor\"]
     /// the three lifts working ports with their lift, each lift's travel covering the
     /// height of the ports the reference site gives it: 1.0 m roll latches for the
     /// roll lift, 0.7 m line ports for the others. Each announces the IR PIO and the
-    /// charge contactor the seed fits every model with.
+    /// charge contactor the seed fits every model with, and carries a safety scanner
+    /// with sized field sets.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_seed_models_assemble_and_their_lifts_reach_their_ports() {
         let models = [
@@ -1072,6 +1073,14 @@ after_charge = [\"contactor\"]
                     "{name} announces {fitted}: {announced:?}"
                 );
             }
+            // A drill judges its robots by their scanners: each model carries one,
+            // and field sets drawn long enough to stop from their speed.
+            let sets = config.field_sets().unwrap().expect("field sets");
+            assert!(sets.sizes_warnings(), "{name} sizes its fields");
+            assert!(
+                robot.causes.scanner_world().is_some(),
+                "{name} has a scanner"
+            );
             robot.process.shutdown().await.unwrap();
         }
     }

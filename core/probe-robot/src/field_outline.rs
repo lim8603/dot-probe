@@ -141,6 +141,47 @@ mod tests {
         BODY.at(&Pose { x, y, theta: 0.0 })
     }
 
+    fn sets(curves: bool) -> FieldSetConfig {
+        use crate::field_set::{FieldSet, FieldSetSpec};
+        let spec = |id, situations: &[Situation]| FieldSetSpec {
+            set: FieldSet { id, max_speed: 1.0 },
+            situations: situations.to_vec(),
+            protective_m: Some(1.0),
+        };
+        let mut specs = vec![
+            spec(0, &[Situation::Standing]),
+            spec(1, &[Situation::Forward]),
+            spec(2, &[Situation::Reverse]),
+            spec(3, &[Situation::Rotate]),
+        ];
+        if curves {
+            specs.push(spec(4, &[Situation::CurveLeft]));
+        }
+        FieldSetConfig::new(&specs, None, curves.then_some(0.2), None).unwrap()
+    }
+
+    /// A curve with no set of its own drives inside the forward set's drawing, so
+    /// falling back to it does not widen that drawing to the sides.
+    #[test]
+    fn a_set_is_drawn_for_the_situations_given_it_not_those_falling_back() {
+        let beside = other_at(0.0, 1.4);
+        let forward = set_outline(&sets(false), 1, BODY, 0.3, &ORIGIN).unwrap();
+        assert_eq!(forward.protective.len(), 1, "ahead only");
+        assert!(!forward.protective.iter().any(|r| r.overlaps(&beside)));
+        let curve = set_outline(&sets(true), 4, BODY, 0.3, &ORIGIN).unwrap();
+        assert!(curve.protective.iter().any(|r| r.overlaps(&beside)));
+        assert!(
+            set_outline(&sets(false), 0, BODY, 0.3, &ORIGIN)
+                .unwrap()
+                .protective
+                .is_empty()
+        );
+        assert!(
+            set_outline(&sets(false), 9, BODY, 0.3, &ORIGIN).is_none(),
+            "no such set"
+        );
+    }
+
     fn hits(reach: Reach, other: &OrientedRect) -> bool {
         reach
             .outline(BODY, 0.3, 1.0, &ORIGIN)

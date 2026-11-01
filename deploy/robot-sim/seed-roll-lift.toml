@@ -77,3 +77,52 @@ wait_s = 10
 [docking]
 tolerance_m = 0.005
 tolerance_rad = 0.01
+
+# The safety scanner. The simulated world puts the other robots' bodies in its
+# fields, drawn round this robot's body as the roster gives it (ADR-101).
+[[devices]]
+id = "scanner"
+type = "virtual_safety_scanner"
+
+# Assumed, to be set from a real one: the sets a site draws for a robot of this
+# speed. Forward is drawn for the 1.5 m/s the robot drives at, with room for
+# measurement; reversing into a port is held to 0.5 m/s. Standing draws no field;
+# a curve drives inside the forward set and moving sideways inside the turn.
+[safety_fields]
+speed_guard = "software"
+
+[safety_fields.sizing]
+reaction_s = 0.3
+brake_decel_mps2 = 1.0
+supplement_m = 0.15
+obstacle_speed_mps = 0.0
+warning_reaction_s = 0.15
+normal_decel_mps2 = 0.5
+creep_speed_mps = 0.3
+min_band_m = 0.3
+max_reach_m = 10.0
+max_warnings = 10
+
+[[safety_fields.sets]]
+id = 0
+max_speed_mps = 0.3
+protective_m = 0.3
+situations = ["standing"]
+
+[[safety_fields.sets]]
+id = 1
+max_speed_mps = 1.6
+protective_m = 1.95
+situations = ["forward"]
+
+[[safety_fields.sets]]
+id = 2
+max_speed_mps = 0.5
+protective_m = 0.45
+situations = ["reverse"]
+
+[[safety_fields.sets]]
+id = 3
+max_speed_mps = 0.3
+protective_m = 0.3
+situations = ["rotate"]

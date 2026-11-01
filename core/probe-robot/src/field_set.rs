@@ -219,6 +219,10 @@ pub const DEFAULT_CONFIRM_TIMEOUT_MS: u64 = 200;
 pub struct FieldSetConfig {
     /// `Some` for every situation but a stage the model gives no set.
     by_situation: [Option<FieldSet>; Situation::ALL.len()],
+    /// The set the model gives each situation itself, no fallback taken: the
+    /// scanner draws a set's fields for these, and a situation falling back to it
+    /// drives inside that same drawing.
+    given: [Option<FieldSet>; Situation::ALL.len()],
     sets: Box<[FieldSet]>,
     /// The protective field drawn for each of `sets`, as the model gave it.
     protective_m: Box<[Option<f64>]>,
@@ -305,6 +309,7 @@ impl FieldSetConfig {
         }
         Ok(Self {
             by_situation,
+            given,
             sets: sets.into_boxed_slice(),
             protective_m: protective_m.into_boxed_slice(),
             plans: None,
@@ -410,11 +415,12 @@ impl FieldSetConfig {
         self.plans.as_ref().map(|plans| &plans[index])
     }
 
-    /// The situations set `id` serves: those given it and those that fall back to it.
+    /// The situations the model gives set `id` itself, those its fields are drawn
+    /// for; a situation that only falls back to it is not among them.
     pub fn situations_of(&self, id: u8) -> impl Iterator<Item = Situation> + '_ {
         Situation::ALL
             .into_iter()
-            .filter(move |s| self.by_situation[*s as usize].is_some_and(|set| set.id == id))
+            .filter(move |s| self.given[*s as usize].is_some_and(|set| set.id == id))
     }
 
     /// The protective field drawn for set `id`, m; `None` for a set this model does
