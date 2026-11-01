@@ -207,6 +207,17 @@ pub enum SpeedGuard {
 /// m/s: room for rounding, not for motion.
 pub const OVERSPEED_TOLERANCE: f64 = 0.01;
 
+/// How far below a shorter set's top speed the robot is held while it waits to ask for
+/// that set, m/s; the set is asked for once the robot is half this below the top.
+///
+/// The speed eases onto a ceiling to within twice the ramp's crossing slack of it, so a
+/// robot held exactly at the shorter top could hover a hair above it and never switch,
+/// or switch and then read a hair over the top. Held this far below and switched at half
+/// of it, the switch always comes, and the ease back up to the top after it stays inside
+/// [`OVERSPEED_TOLERANCE`].
+pub const SHORTER_SET_MARGIN: f64 = 0.02;
+const _: () = assert!(2.0 * crate::motion::CROSSING_SLACK_MPS < SHORTER_SET_MARGIN / 2.0);
+
 /// How near the too-slow speed a speed held down by the deceleration counts as at it, m/s.
 const CREEP_TOLERANCE: f64 = 1e-6;
 
@@ -521,6 +532,14 @@ fn threshold(value: Option<f64>, name: &'static str) -> Result<f64, FieldSetErro
 pub struct FieldSetSelector {
     config: FieldSetConfig,
     requested: Option<FieldSet>,
+    /// The lowest top speed of the sets asked for and replaced before the scanner
+    /// confirmed them, m/s. A scanner that read such a request before its replacement
+    /// still switches to it, and a confirmation already on its way says the older set
+    /// meanwhile: by the id alone a late switch and a stale report look the same.
+    in_flight: Option<f64>,
+    /// How long `in_flight` has been held, ms. Once the set asked for now is confirmed
+    /// and the confirm timeout has passed, any older request would have shown.
+    in_flight_ms: u64,
     unconfirmed_ms: u64,
     overspeed: bool,
     /// How fast the robot slows down normally this tick, m/s².
@@ -534,6 +553,8 @@ impl FieldSetSelector {
         Self {
             config,
             requested: None,
+            in_flight: None,
+            in_flight_ms: 0,
             unconfirmed_ms: 0,
             overspeed: false,
             slowing: f64::INFINITY,
@@ -554,11 +575,13 @@ impl FieldSetSelector {
     /// the robot's ground speed, `reported` the set the scanner last confirmed and
     /// `warnings` its breached warning fields.
     ///
-    /// A shorter set (a lower speed) is requested only once `speed` is within it; until
-    /// then the longer set stays requested and the returned speed is the shorter one's,
-    /// so the robot slows first. The returned speed is never above the confirmed set's,
-    /// nor above what both sets' warning fields still slow the robot from at the
-    /// deceleration [`Self::set_slowing`] gave.
+    /// A shorter set (a lower speed) is requested only once `speed` is
+    /// [`SHORTER_SET_MARGIN`] within it; until then the longer set stays requested and
+    /// the returned speed is held that margin below the shorter one's, so the robot slows
+    /// first. The returned speed is never above the confirmed set's, nor above any set
+    /// asked for since the scanner last confirmed the one asked for now, nor above what
+    /// both sets' warning fields still slow the robot from at the deceleration
+    /// [`Self::set_slowing`] gave.
     pub fn step(
         &mut self,
         target: &VelocityCommand,
@@ -576,10 +599,23 @@ impl FieldSetSelector {
                 id: 0,
                 max_speed: 0.0,
             });
+        // A set that allows no motion keeps no margin: the robot must still reach it.
+        let held_to = (wanted.max_speed - SHORTER_SET_MARGIN).max(0.0);
+        let switch_at = (wanted.max_speed - SHORTER_SET_MARGIN / 2.0).max(0.0);
         let still_too_fast = self
             .requested
-            .is_some_and(|held| wanted.max_speed < held.max_speed && speed > wanted.max_speed);
+            .is_some_and(|held| wanted.max_speed < held.max_speed && speed > switch_at);
         if !still_too_fast {
+            if let Some(before) = self
+                .requested
+                .filter(|held| held.id != wanted.id && reported != Some(held.id))
+            {
+                let lowest = self
+                    .in_flight
+                    .map_or(before.max_speed, |l| l.min(before.max_speed));
+                self.in_flight = Some(lowest);
+                self.in_flight_ms = 0;
+            }
             self.requested = Some(wanted);
         }
         let requested = self.requested.map_or(wanted.id, |s| s.id);
@@ -587,6 +623,13 @@ impl FieldSetSelector {
             self.unconfirmed_ms = 0;
         } else {
             self.unconfirmed_ms = self.unconfirmed_ms.saturating_add(delta_ms);
+        }
+        if self.in_flight.is_some() {
+            if reported == Some(requested) && self.in_flight_ms > self.config.confirm_timeout_ms {
+                self.in_flight = None;
+            } else {
+                self.in_flight_ms = self.in_flight_ms.saturating_add(delta_ms);
+            }
         }
         // Faster than the confirmed set's fields were drawn for: they may be too short to
         // stop in. A set the model does not know is the unconfirmed case, not this one.
@@ -597,9 +640,13 @@ impl FieldSetSelector {
         let slowed = self.config.slowed_top(wanted.id, self.slowing);
         self.held_to_creep = slowed < wanted.max_speed
             && slowed <= self.config.too_slow_below(wanted.id) + CREEP_TOLERANCE;
-        wanted
-            .max_speed
-            .min(slowed)
+        let top = if still_too_fast {
+            held_to
+        } else {
+            wanted.max_speed
+        };
+        top.min(slowed)
+            .min(self.in_flight.unwrap_or(f64::INFINITY))
             .min(self.config.max_speed_of(reported, warnings, self.slowing))
     }
 
@@ -803,14 +850,86 @@ mod tests {
         let cap = s.step(&slow, None, 1.4, Some(2), 0, 20);
         assert_eq!(s.requested(), Some(2), "too fast for the forward set");
         assert!(
-            (cap - 0.8).abs() < 1e-12,
-            "slow down to the shorter set: {cap}"
+            (cap - (0.8 - SHORTER_SET_MARGIN)).abs() < 1e-12,
+            "slow down below the shorter set: {cap}"
         );
 
         let cap = s.step(&slow, None, 0.8, Some(2), 0, 20);
+        assert_eq!(
+            s.requested(),
+            Some(2),
+            "at the shorter top is not yet below it"
+        );
+        assert!((cap - (0.8 - SHORTER_SET_MARGIN)).abs() < 1e-12);
+
+        let cap = s.step(&slow, None, 0.8 - SHORTER_SET_MARGIN, Some(2), 0, 20);
         assert_eq!(s.requested(), Some(1), "slow enough: switch");
-        assert!((cap - 0.8).abs() < 1e-12);
+        assert!(
+            (cap - 0.8).abs() < 1e-12,
+            "the shorter top is the cap again"
+        );
         assert!(!s.unconfirmed());
+    }
+
+    #[test]
+    fn a_set_replaced_before_its_confirmation_still_holds_the_speed() {
+        let mut s = FieldSetSelector::new(config());
+        let fast = VelocityCommand::new(1.2, 0.0);
+        let slow = VelocityCommand::new(0.5, 0.0);
+        s.step(&fast, None, 0.7, Some(2), 0, 20);
+        s.step(&slow, None, 0.7, Some(2), 0, 20);
+        assert_eq!(s.requested(), Some(1));
+
+        // The route goes on: the fast set again, while the scanner still says fast.
+        let cap = s.step(&fast, None, 0.7, Some(2), 0, 20);
+        assert_eq!(s.requested(), Some(2));
+        assert!(
+            cap <= 0.8 + 1e-12,
+            "the forward set may yet be switched to: {cap}"
+        );
+        // It was: the late confirmation finds the robot within it.
+        let cap = s.step(&fast, None, 0.8, Some(1), 0, 20);
+        assert!(!s.overspeed());
+        assert!(cap <= 0.8 + 1e-12, "{cap}");
+        // The fast set confirmed, and long enough for any older request to have shown.
+        for _ in 0..=DEFAULT_CONFIRM_TIMEOUT_MS / 20 {
+            s.step(&fast, None, 0.8, Some(2), 0, 20);
+        }
+        let cap = s.step(&fast, None, 0.8, Some(2), 0, 20);
+        assert!((cap - 1.5).abs() < 1e-12, "free again: {cap}");
+    }
+
+    /// A robot slowing to the end of what it may drive, its route then let on as it
+    /// reaches the shorter set, with a scanner that confirms two ticks late: the speed
+    /// follows the cap at 1 m/s² either way, and never exceeds the confirmed set.
+    #[test]
+    fn slowing_into_a_shorter_set_and_away_again_never_overspeeds() {
+        let mut s = FieldSetSelector::new(config());
+        let fast = VelocityCommand::new(1.2, 0.0);
+        let slow = VelocityCommand::new(0.5, 0.0);
+        let mut speed: f64 = 1.4;
+        s.step(&fast, None, speed, Some(2), 0, 20);
+        let mut sent = [Some(2u8); 3];
+        let mut let_on = false;
+        for tick in 0..400 {
+            let target = if let_on { fast } else { slow };
+            let cap = s.step(&target, None, speed, sent[0], 0, 20);
+            assert!(
+                !s.overspeed(),
+                "tick {tick}: {speed} over set {:?}",
+                sent[0]
+            );
+            // The scanner reports what it was asked for two ticks ago.
+            sent = [sent[1], sent[2], s.requested()];
+            let_on |= s.requested() == Some(1);
+            let step = 1.0 * 0.02;
+            speed = if cap > speed {
+                (speed + step).min(cap)
+            } else {
+                (speed - step).max(cap)
+            };
+        }
+        assert!(speed > 1.4, "it sped up again: {speed}");
     }
 
     #[test]
