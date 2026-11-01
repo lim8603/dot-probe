@@ -56,6 +56,7 @@ pub mod ledger_stream;
 #[cfg(feature = "serve")]
 pub mod managed;
 pub mod mission;
+pub mod node_pairs;
 pub mod openapi;
 pub mod order;
 pub mod order_manager;

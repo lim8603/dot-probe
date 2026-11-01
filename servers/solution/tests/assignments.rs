@@ -156,6 +156,20 @@ async fn assignment_rows_must_name_existing_instances_of_their_model() {
         (400, 30)
     );
 
+    // And the margin its safety fields reach past the body's sides: the
+    // default until entered, then what is entered.
+    assert_eq!(limited[0].field_side_margin_mm, Some(300));
+    sqlx::query("UPDATE robot_models SET field_side_margin_mm = 200 WHERE id = $1")
+        .bind(Uuid::parse_str(&model).unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let margined = fleet_client::own_roster(&fx.pool, sol_uuid)
+        .await
+        .unwrap()
+        .expect("still a roster");
+    assert_eq!(margined[0].field_side_margin_mm, Some(200));
+
     // Refused: an instance that does not exist, one of another model, a
     // serial where an id belongs, a model that does not exist, the retired
     // count form (alone or beside instances), a row naming nobody.

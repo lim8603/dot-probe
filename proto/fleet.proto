@@ -313,6 +313,11 @@ message RobotConfig {
   // Empty = a Solution that does not send it: the robot waits only where every
   // model may. See ADR-104.
   string model_id = 14;
+  // How far the model's safety fields reach past the body's sides (mm). With
+  // the footprint it says which nodes traffic holds together. Absent = a
+  // Solution that does not send it: the fleet takes 300, the model's default.
+  // See ADR-105.
+  optional uint32 field_side_margin_mm = 15;
 }
 
 // One job template: its id and ordered steps. A step `target` may hold a `{slot}`

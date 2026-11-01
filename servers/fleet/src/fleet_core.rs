@@ -160,6 +160,9 @@ pub struct WorldContext {
     /// idle robot asks every tick whether it stands on one, so they are not
     /// sifted out of the whole graph each time.
     wait_nodes: Vec<String>,
+    /// Derived with the robots that drive the graph above: the nodes traffic
+    /// holds together. Worked out again for a new graph or new robots.
+    node_pairs: crate::node_pairs::NodePairs,
 }
 
 /// What of the network a robot's routes may take beyond what every robot may:
@@ -682,6 +685,7 @@ impl WorldContext {
             keep_outs,
             lanes,
             wait_nodes: Vec::new(),
+            node_pairs: crate::node_pairs::NodePairs::default(),
         };
         world.wait_nodes = world.sift_wait_nodes();
         world
@@ -1915,7 +1919,9 @@ struct TurnsTaken {
 /// and for a robot that drives by releases every route node from the one it
 /// last left up to the end of its release. A release is let go only up to the
 /// node short of another robot's, so no two robots are ever let drive to one
-/// node; the links between held nodes are held with them.
+/// node; the links between held nodes are held with them. A node held is held
+/// with the nodes that interfere with it ([`partners`](Self::partners)), so no
+/// other robot is let drive to those either. See ADR-105.
 ///
 /// Lanes, by [`Lanes`] index, each with the way it is held: by every robot
 /// that drives it next, its held nodes taking in a link onto the lane or the
@@ -1932,6 +1938,8 @@ struct TurnsTaken {
 struct NodeHolds {
     nodes: HashMap<String, Vec<Uuid>>,
     lanes: HashMap<usize, Vec<(Uuid, Option<bool>)>>,
+    /// Node id → the nodes it interferes with.
+    partners: Arc<HashMap<String, Vec<String>>>,
 }
 
 /// Where a route is first held by another robot: the index to stop short of,
@@ -1945,10 +1953,23 @@ struct Held {
 }
 
 impl NodeHolds {
+    /// No holds yet, with the node pairs `world` holds together.
+    fn of(world: &WorldContext) -> Self {
+        Self {
+            partners: world.node_pairs.partners(),
+            ..Self::default()
+        }
+    }
+
+    /// `robot` holds `node` and the nodes that interfere with it.
     fn take(&mut self, node: &str, robot: Uuid) {
-        let holders = self.nodes.entry(node.to_owned()).or_default();
-        if !holders.contains(&robot) {
-            holders.push(robot);
+        let partners = Arc::clone(&self.partners);
+        let with = partners.get(node).into_iter().flatten().map(String::as_str);
+        for node in std::iter::once(node).chain(with) {
+            let holders = self.nodes.entry(node.to_owned()).or_default();
+            if !holders.contains(&robot) {
+                holders.push(robot);
+            }
         }
     }
 
@@ -3012,6 +3033,10 @@ pub struct RobotInput {
     /// The robot model's longer footprint side (m), from the declaration; `None`
     /// when not entered. Sets the off-graph tolerance.
     pub longer_side_m: Option<f64>,
+    /// The robot model's body and field margin, from the declaration; `None`
+    /// when a side is not entered. Sets which nodes traffic holds together.
+    /// See ADR-105.
+    pub footprint: Option<crate::node_pairs::Footprint>,
     /// The robot's model (Solution `robot_models.id`), from the declaration;
     /// `None` when the Solution did not send it. Says where the robot may wait.
     /// See ADR-104.
@@ -9560,8 +9585,38 @@ impl FleetCore {
             .iter()
             .filter_map(|input| Some((input.robot_id, self.route_progress(input)?)))
             .collect();
+        self.refresh_node_pairs(inputs);
         let holds = self.node_holds(inputs, &progress);
         (progress, holds)
+    }
+
+    /// Works out again which nodes traffic holds together, if the robots in
+    /// `inputs` or the world changed since. A robot whose footprint is not
+    /// entered counts for none. One that has not said how it drives is taken
+    /// to turn on the spot, as its outline is the wider.
+    fn refresh_node_pairs(&mut self, inputs: &[RobotInput]) {
+        use probe_fleet_interface::Kinematics;
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        let outlines = inputs
+            .iter()
+            .filter_map(|input| {
+                let drive = input
+                    .handover
+                    .announce
+                    .as_ref()
+                    .and_then(|announce| announce.drive.as_ref());
+                Some(crate::node_pairs::RobotOutline {
+                    footprint: input.footprint?,
+                    turns_on_spot: drive.is_none_or(|d| {
+                        matches!(d.kinematics, Kinematics::Differential | Kinematics::Mecanum)
+                    }),
+                    follows_curves: follows_curves(input),
+                })
+            })
+            .collect();
+        world.node_pairs.refresh(&world.graph, outlines);
     }
 
     /// Resumes each robot stepped by its release this tick that traffic still
@@ -9858,10 +9913,10 @@ impl FleetCore {
         inputs: &[RobotInput],
         progress: &HashMap<Uuid, RouteProgress>,
     ) -> NodeHolds {
-        let mut holds = NodeHolds::default();
         let Some(world) = self.world.as_ref() else {
-            return holds;
+            return NodeHolds::default();
         };
+        let mut holds = NodeHolds::of(world);
         for input in inputs {
             let robot = input.robot_id;
             let (x, y) = input.position;
@@ -9927,6 +9982,7 @@ impl FleetCore {
             .filter(|input| input.robot_id != robot)
             .filter_map(|input| Some((input.robot_id, self.route_progress(input)?)))
             .collect();
+        self.refresh_node_pairs(inputs);
         self.node_holds(inputs, &progress)
     }
 
@@ -14237,6 +14293,7 @@ pub(crate) mod tests {
             longer_side_m: None,
             model_id: None,
             handover: HandoverInput::default(),
+            footprint: None,
         }
     }
 
@@ -16055,6 +16112,7 @@ pub(crate) mod tests {
             longer_side_m: None,
             model_id: None,
             handover: HandoverInput::default(),
+            footprint: None,
         }
     }
 
@@ -27868,6 +27926,76 @@ pub(crate) mod tests {
             [(1, 1)],
             "short of the idle robot"
         );
+    }
+
+    /// A robot holds with its node the nodes that interfere with it: on a line
+    /// of nodes 1 m apart, robots 2.1 m long with a 0.3 m field margin reach
+    /// two nodes either way, so a release stops two nodes further short of an
+    /// idle robot than the node it stands at. A robot's own partners do not
+    /// hold it back, and a robot whose footprint is not entered holds only its
+    /// node. See ADR-105.
+    #[test]
+    fn a_release_stops_short_of_the_nodes_that_interfere_with_a_held_one() {
+        let carrier = crate::node_pairs::Footprint {
+            length_m: 2.1,
+            width_m: 1.3,
+            field_side_margin_m: 0.3,
+        };
+        let release_past = |footprint: Option<crate::node_pairs::Footprint>,
+                            idle_at: Option<f64>| {
+            let graph = line_graph(10, None);
+            let mut core = core_on_line(&graph, Vec::new());
+            let (robot, idle, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+            hold_release(&mut core, robot, task, line_route(10), 0);
+            let mut inputs = vec![releasing(robot, 0.0, 1, task)];
+            inputs.extend(idle_at.map(|x| input(idle, x, 0.0, true)));
+            for input in &mut inputs {
+                input.footprint = footprint;
+            }
+            released(&core.gate_traffic(&inputs), robot)
+        };
+        assert_eq!(release_past(None, Some(6.0)), [(1, 5)], "short of N6 only");
+        assert_eq!(
+            release_past(Some(carrier), Some(6.0)),
+            [(1, 3)],
+            "short of N4, N6's partner"
+        );
+        assert_eq!(
+            release_past(Some(carrier), None),
+            release_past(None, None),
+            "its own partners hold nobody back"
+        );
+    }
+
+    /// A drive goes out released short of the nodes that interfere with one an
+    /// idle robot stands at, on its first tick as on any later one.
+    #[test]
+    fn a_drive_goes_out_released_short_of_the_partners_of_a_held_node() {
+        let carrier = crate::node_pairs::Footprint {
+            length_m: 2.1,
+            width_m: 1.3,
+            field_side_margin_m: 0.3,
+        };
+        let first_release = |footprint| {
+            let graph = line_graph(10, None);
+            let mut core = core_on_line(&graph, Vec::new());
+            let (mission, task) = nav_mission_to("N9");
+            core.submit_mission(mission).unwrap();
+            let mut robot = announcing(input(Uuid::new_v4(), 0.0, 0.0, true), "b1");
+            robot.handover.announce.as_mut().unwrap().contract_version = ROUTE_WINDOW_CONTRACT;
+            let mut idle = input(Uuid::new_v4(), 6.0, 0.0, false);
+            robot.footprint = footprint;
+            idle.footprint = footprint;
+            core.begin_tick(&[robot, idle])
+                .dispatches
+                .into_iter()
+                .find(|d| d.task_uuid == task)
+                .expect("the drive goes out")
+                .spec
+                .released_until
+        };
+        assert_eq!(first_release(None), Some(5), "short of N6");
+        assert_eq!(first_release(Some(carrier)), Some(3), "short of N4");
     }
 
     /// Two robots whose routes meet at a node are not both let drive to it in

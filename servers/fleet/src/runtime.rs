@@ -679,6 +679,10 @@ pub struct FleetRuntime {
     /// Serial → the robot's model id, which says where it may wait. Derived
     /// from [`rosters`](Self::rosters) like the capabilities.
     declared_models: HashMap<String, String>,
+    /// Serial → the model's body and field margin, for the robots whose model
+    /// has both sides. Derived from [`rosters`](Self::rosters) like the
+    /// capabilities.
+    declared_footprints: HashMap<String, crate::node_pairs::Footprint>,
     /// Serial → the settings the fleet sets on the robot from its model, for
     /// every robot a roster declares. Derived from [`rosters`](Self::rosters)
     /// like the capabilities. A robot no roster declares is handed no settings.
@@ -903,6 +907,9 @@ struct OwnedRoster {
     drives: HashMap<String, crate::drive_settings::ModelDrive>,
     /// Serial → the robot's model id, for the robots the roster names one for.
     models: HashMap<String, String>,
+    /// Serial → the model's body and field margin, for the robots whose model
+    /// has both sides entered.
+    footprints: HashMap<String, crate::node_pairs::Footprint>,
 }
 
 /// One robot's commissioned identity, as `InitFleet` delivers it (ADR-038).
@@ -926,6 +933,9 @@ pub struct RobotDeclaration {
     /// The robot's model (Solution `robot_models.id`), which says where it may
     /// wait. `None` from a Solution that does not send it. See ADR-104.
     pub model_id: Option<String>,
+    /// The model's body and field margin, which say which nodes traffic holds
+    /// together; `None` when a side is not entered. See ADR-105.
+    pub footprint: Option<crate::node_pairs::Footprint>,
 }
 
 /// A declared channel with no registered robot behind it yet. The
@@ -1020,6 +1030,7 @@ impl FleetRuntime {
             declared_capabilities: HashMap::new(),
             declared_sizes: HashMap::new(),
             declared_models: HashMap::new(),
+            declared_footprints: HashMap::new(),
             declared_settings: HashMap::new(),
             settings_generation: 0,
             settings_syncs: SettingsTracker::default(),
@@ -1175,6 +1186,7 @@ impl FleetRuntime {
         let mut next_drives: HashMap<String, crate::drive_settings::ModelDrive> =
             HashMap::with_capacity(roster.len());
         let mut next_models: HashMap<String, String> = HashMap::with_capacity(roster.len());
+        let mut next_footprints: HashMap<String, crate::node_pairs::Footprint> = HashMap::new();
         let mut unsized_serials: Vec<String> = Vec::new();
         let mut outcome = RosterOutcome {
             applied: true,
@@ -1201,6 +1213,9 @@ impl FleetRuntime {
                 next_deviations.insert(declaration.serial_number.clone(), limits);
             }
             next_drives.insert(declaration.serial_number.clone(), declaration.drive);
+            if let Some(footprint) = declaration.footprint {
+                next_footprints.insert(declaration.serial_number.clone(), footprint);
+            }
             if let Some(model) = declaration.model_id {
                 next_models.insert(declaration.serial_number.clone(), model);
             }
@@ -1217,6 +1232,7 @@ impl FleetRuntime {
         previous.deviations = next_deviations;
         previous.drives = next_drives;
         previous.models = next_models;
+        previous.footprints = next_footprints;
         previous.hash = hash.map(str::to_owned);
         if !unsized_serials.is_empty() {
             unsized_serials.sort_unstable();
@@ -1272,6 +1288,12 @@ impl FleetRuntime {
             .values()
             .flat_map(|r| r.models.iter())
             .map(|(serial, model)| (serial.clone(), model.clone()))
+            .collect();
+        self.declared_footprints = self
+            .rosters
+            .values()
+            .flat_map(|r| r.footprints.iter())
+            .map(|(serial, footprint)| (serial.clone(), *footprint))
             .collect();
     }
 
@@ -2686,6 +2708,10 @@ impl FleetRuntime {
                         .serial_number()
                         .and_then(|serial| self.declared_sizes.get(serial))
                         .copied(),
+                    footprint: handle
+                        .serial_number()
+                        .and_then(|serial| self.declared_footprints.get(serial))
+                        .copied(),
                     model_id: handle
                         .serial_number()
                         .and_then(|serial| self.declared_models.get(serial))
@@ -3520,6 +3546,7 @@ mod tests {
             longer_side_m: None,
             model_id: None,
             handover: crate::robot_handover::HandoverInput::default(),
+            footprint: None,
         }]);
         rt.core
             .confirm_dispatch(decision.dispatches[0].task_uuid, robot);
@@ -3560,6 +3587,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }],
             None,
         );
@@ -3614,6 +3642,7 @@ mod tests {
             longer_side_m: None,
             model_id: None,
             handover: crate::robot_handover::HandoverInput::default(),
+            footprint: None,
         };
         let task = rt
             .core
@@ -3676,6 +3705,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }]
         };
         rt.apply_robot_roster("sol-a", declare("SIM-A"), None);
@@ -3733,6 +3763,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }]
         };
         let session = || {
@@ -3789,6 +3820,7 @@ mod tests {
             deviation: None,
             drive: crate::drive_settings::ModelDrive::default(),
             model_id: None,
+            footprint: None,
         }]
     }
 
@@ -3917,6 +3949,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }]
         };
 
@@ -3946,6 +3979,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }],
             None,
         );
@@ -3983,6 +4017,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }],
             None,
         );
@@ -4020,6 +4055,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }]
         };
 
@@ -4052,6 +4088,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }]
         };
         assert!(
@@ -4087,6 +4124,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }]
         };
 
@@ -4129,6 +4167,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }]
         };
 
@@ -6045,6 +6084,7 @@ mod tests {
                 deviation: settings.deviation,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }]
         };
         let inits = Arc::new(Mutex::new(Vec::new()));
@@ -6134,6 +6174,7 @@ mod tests {
                     ..ModelDrive::default()
                 },
                 model_id: None,
+                footprint: None,
             }],
             None,
         );
@@ -6207,6 +6248,7 @@ mod tests {
                 deviation: None,
                 drive: model.clone(),
                 model_id: None,
+                footprint: None,
             }],
             None,
         );
@@ -6307,6 +6349,7 @@ mod tests {
                 deviation: settings.deviation,
                 drive: crate::drive_settings::ModelDrive::default(),
                 model_id: None,
+                footprint: None,
             }]
         };
         let inits = Arc::new(Mutex::new(Vec::new()));

@@ -69,6 +69,7 @@ fn input_with_alarms(
         longer_side_m: None,
         model_id: None,
         handover: probe_fleet_server::robot_handover::HandoverInput::default(),
+        footprint: None,
     }
 }
 

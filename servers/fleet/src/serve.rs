@@ -2730,6 +2730,7 @@ fn roster_from_configs(
         // 0 = not entered; the longer side sets the off-graph tolerance.
         let longer_mm = config.width_mm.max(config.depth_mm);
         let drive = model_drive(&config)?;
+        let body = footprint(&config);
         roster.push(crate::runtime::RobotDeclaration {
             serial_number: config.serial_number,
             // An id that is not a UUID addresses nothing; the robot stays declared.
@@ -2739,9 +2740,24 @@ fn roster_from_configs(
             deviation: deviation_limits(config.path_deviation_mm, config.heading_deviation_deg),
             drive,
             model_id: (!config.model_id.is_empty()).then_some(config.model_id),
+            footprint: body,
         });
     }
     Ok(roster)
+}
+
+/// A model's body off the wire, `depth_mm` along its heading, and its field
+/// margin; `None` when a side is not entered (0).
+fn footprint(config: &RobotConfig) -> Option<crate::node_pairs::Footprint> {
+    (config.width_mm > 0 && config.depth_mm > 0).then(|| crate::node_pairs::Footprint {
+        length_m: f64::from(config.depth_mm) / 1000.0,
+        width_m: f64::from(config.width_mm) / 1000.0,
+        field_side_margin_m: config
+            .field_side_margin_mm
+            .map_or(crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M, |mm| {
+                f64::from(mm) / 1000.0
+            }),
+    })
 }
 
 /// A model's drive facts off the wire. Refused as the robot would refuse them,
@@ -6567,6 +6583,44 @@ mod tests {
                     heading_mrad: 785,
                 }),
                 None,
+                None
+            ]
+        );
+    }
+
+    /// The declaration carries the model's body, its depth along the heading,
+    /// with its field margin, the default margin when the Solution sends none;
+    /// a model missing a side (0 on the wire) declares no footprint.
+    #[test]
+    fn a_roster_declares_the_footprint_and_field_margin_of_the_model() {
+        let config = |width_mm, depth_mm, field_side_margin_mm| RobotConfig {
+            serial_number: "SIM-01".to_string(),
+            width_mm,
+            depth_mm,
+            field_side_margin_mm,
+            ..Default::default()
+        };
+        let footprints: Vec<Option<crate::node_pairs::Footprint>> = roster_from_configs(vec![
+            config(1300, 2100, Some(200)),
+            config(1300, 2100, None),
+            config(0, 2100, Some(200)),
+        ])
+        .expect("valid roster")
+        .iter()
+        .map(|d| d.footprint)
+        .collect();
+        let carrier = |field_side_margin_m| {
+            Some(crate::node_pairs::Footprint {
+                length_m: 2.1,
+                width_m: 1.3,
+                field_side_margin_m,
+            })
+        };
+        assert_eq!(
+            footprints,
+            vec![
+                carrier(0.2),
+                carrier(crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M),
                 None
             ]
         );

@@ -310,6 +310,7 @@ fn robot_input(
         reported_load: snapshot.load,
         doors_left_open: snapshot.doors_left_open.clone(),
         longer_side_m: None,
+        footprint: None,
         model_id: None,
         handover: snapshot.handover.clone(),
     }

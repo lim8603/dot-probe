@@ -106,13 +106,13 @@ pub struct InterferingPair {
 const SAME_HEADING_RAD: f64 = 5.0 * PI / 180.0;
 
 /// The pairs of `nodes` that interfere, in id order, by the `links` each of
-/// `models` drives: `drives(model, i)` says whether it drives `links[i]`. A
-/// link to a node not among `nodes` is not driven.
+/// `models` drives: `drives(m, i)` says whether `models[m]` drives `links[i]`.
+/// A link to a node not among `nodes` is not driven.
 pub fn interfering_pairs(
     nodes: &[SiteNode<'_>],
     links: &[SiteLink<'_>],
     models: &[ModelOutline],
-    drives: impl Fn(&ModelOutline, usize) -> bool,
+    drives: impl Fn(usize, usize) -> bool,
 ) -> Vec<InterferingPair> {
     let at: HashMap<&str, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     let mut ends = vec![Ends::default(); nodes.len()];
@@ -127,8 +127,8 @@ pub fn interfering_pairs(
             OrientationType::Tangential => travel + link.drive.orientation,
             OrientationType::Global => link.drive.orientation,
         };
-        for (m, model) in models.iter().enumerate() {
-            if drives(model, i) {
+        for m in 0..models.len() {
+            if drives(m, i) {
                 ends[from]
                     .leave
                     .push((m, facing(leave), link.drive.rotation_allowed));
@@ -383,7 +383,7 @@ mod tests {
         }
     }
 
-    fn every(_: &ModelOutline, _: usize) -> bool {
+    fn every(_: usize, _: usize) -> bool {
         true
     }
 
@@ -473,7 +473,7 @@ mod tests {
         ];
         let links = [link("a", "b"), link("b", "c")];
         let models = [carrier(), small()];
-        let pairs = interfering_pairs(&nodes, &links, &models, |m, _| m.id == "small");
+        let pairs = interfering_pairs(&nodes, &links, &models, |m, _| models[m].id == "small");
         assert!(
             pairs.is_empty(),
             "two small robots 2 m apart clear: {pairs:?}"
