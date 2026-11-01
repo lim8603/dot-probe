@@ -1009,7 +1009,9 @@ after_charge = [\"contactor\"]
     /// height of the ports the reference site gives it: 1.0 m roll latches for the
     /// roll lift, 0.7 m line ports for the others. Each announces the IR PIO and the
     /// charge contactor the seed fits every model with, and carries a safety scanner
-    /// with sized field sets.
+    /// with sized field sets. Their devices are virtual, so only a build with
+    /// them assembles the models.
+    #[cfg(feature = "virtual")]
     #[tokio::test(flavor = "multi_thread")]
     async fn the_seed_models_assemble_and_their_lifts_reach_their_ports() {
         let models = [

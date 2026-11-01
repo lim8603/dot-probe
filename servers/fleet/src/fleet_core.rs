@@ -6988,7 +6988,9 @@ impl FleetCore {
     }
 
     /// The wait node nearest `input`'s robot by route that its model may wait on
-    /// and no other robot stands on or is being sent to, if any. A node set
+    /// and no other robot stands on or is being sent to, nor any node that
+    /// interferes with it (see [`NodePairs`](crate::node_pairs::NodePairs)), if
+    /// any. A node set
     /// aside for its model comes before one any model may use, however much
     /// nearer that one is, so a robot waits by the work of its kind (see
     /// [`WaitTier`] and ADR-104). A charger's own place is never one: the move
@@ -7026,6 +7028,16 @@ impl FleetCore {
             .filter(|other| other.robot_id != input.robot_id && other.localized)
             .filter_map(|other| world.nearest_node_id(other.position.0, other.position.1))
             .collect();
+        let taken = |id: &str| {
+            kept.contains(id)
+                || self.wait_moves.values().any(|wait| wait.node == id)
+                || self.routes.iter().any(|(robot, route)| {
+                    *robot != input.robot_id && route.last().is_some_and(|last| last == id)
+                })
+        };
+        // A node beside a taken one is no freer: the robot would stand short of
+        // it for as long as the other stays. See ADR-105.
+        let partners = world.node_pairs.partners();
         let free: Vec<(WaitTier, &RouteNode)> = world
             .wait_nodes()
             .into_iter()
@@ -7035,13 +7047,13 @@ impl FleetCore {
                     .wait_tier(n, input.model_id.as_deref())
                     .map(|tier| (tier, n))
             })
-            .filter(|(_, n)| !kept.contains(n.id.as_str()))
-            .filter(|(_, n)| !self.wait_moves.values().any(|wait| wait.node == n.id))
             .filter(|(_, n)| {
-                !self
-                    .routes
-                    .iter()
-                    .any(|(robot, route)| *robot != input.robot_id && route.last() == Some(&n.id))
+                !taken(&n.id)
+                    && !partners
+                        .get(&n.id)
+                        .into_iter()
+                        .flatten()
+                        .any(|partner| taken(partner))
             })
             .collect();
         // Routes are costed one tier at a time: a robot with a free node of its
@@ -8578,7 +8590,8 @@ impl FleetCore {
     /// stopped at is passed over while another is free.
     ///
     /// A charger is free only if it reports assignable, no active assignment
-    /// still references it, **and** no other robot stands on it. A robot in
+    /// still references it, **and** no other robot stands on it or on a node
+    /// that interferes with its stand, nor charges at one. A robot in
     /// `Releasing` has commanded its charger `Idle` but may still be docked, and
     /// one whose cycle has ended may stay on its charger (ADR-095), so a charger
     /// reporting `Idle` is not enough. A charger whose port cannot be worked
@@ -8589,6 +8602,40 @@ impl FleetCore {
         input: &RobotInput,
         inputs: &[RobotInput],
     ) -> Option<(ChargerId, Option<EquipmentStep>)> {
+        // A charger whose stand interferes with a node another robot keeps or
+        // charges at is no freer: the robot would stand short of it for as
+        // long as the other stays. See ADR-105.
+        let partners = self
+            .world
+            .as_ref()
+            .map(|world| world.node_pairs.partners())
+            .unwrap_or_default();
+        let kept: HashSet<&str> = self.world.as_ref().map_or_else(HashSet::new, |world| {
+            inputs
+                .iter()
+                .filter(|other| other.robot_id != input.robot_id && other.localized)
+                .filter_map(|other| world.nearest_node_id(other.position.0, other.position.1))
+                .collect()
+        });
+        let charging_at: HashSet<String> = self
+            .charge_assignments
+            .iter()
+            .filter(|(robot, _)| **robot != input.robot_id)
+            .filter_map(|(_, a)| {
+                let step = self
+                    .world
+                    .as_ref()
+                    .and_then(|w| w.charger_step(a.charger.as_str()).ok().flatten());
+                self.charger_stand(&a.charger, step.as_ref()).0
+            })
+            .collect();
+        let beside_taken = |node: &str| {
+            partners
+                .get(node)
+                .into_iter()
+                .flatten()
+                .any(|p| kept.contains(p.as_str()) || charging_at.contains(p))
+        };
         let mut free: Vec<_> = self
             .chargers
             .iter()
@@ -8609,7 +8656,7 @@ impl FleetCore {
                 let (node, xy) = self.charger_stand(c.id(), step.as_ref());
                 let taken = inputs.iter().any(|other| {
                     other.robot_id != input.robot_id && self.keeps(other, node.as_deref(), xy)
-                });
+                }) || node.as_deref().is_some_and(beside_taken);
                 let here = self.stands_on(input, node.as_deref(), xy);
                 (!taken
                     && self.charger_fits(input, step.as_ref())
@@ -16820,6 +16867,107 @@ pub(crate) mod tests {
                 .as_deref(),
             Some("M"),
             "once the route is done, M is free again"
+        );
+    }
+
+    /// Robots 2.1 m long with a 0.3 m field margin, whose stands interfere 2 m
+    /// apart in line.
+    fn carrier(input: RobotInput) -> RobotInput {
+        RobotInput {
+            footprint: Some(crate::node_pairs::Footprint {
+                length_m: 2.1,
+                width_m: 1.3,
+                field_side_margin_m: 0.3,
+            }),
+            ..input
+        }
+    }
+
+    /// A wait node beside one another robot stands on is no freer than that
+    /// one: the robot would stand short of it while the other stays. Without
+    /// footprints the two do not interfere. See ADR-105.
+    #[test]
+    fn a_wait_node_beside_one_another_robot_stands_on_is_passed_over() {
+        let mut nodes = vec![
+            node("W1", 0.0, 0.0),
+            node("W2", 2.0, 0.0),
+            node("B", 20.0, 0.0),
+            node("C", 45.0, 0.0),
+        ];
+        for n in &mut nodes {
+            n.service_point = n.id != "B";
+        }
+        let graph = RouteGraph::from_nodes_and_links(
+            nodes,
+            &[
+                two_way("W12", "W1", "W2"),
+                two_way("W2B", "W2", "B"),
+                two_way("BC", "B", "C"),
+            ]
+            .concat(),
+        );
+        let mut core = core_on_line(&graph, Vec::new());
+        let (robot, on_w2) = (Uuid::new_v4(), Uuid::new_v4());
+        let free = |core: &mut FleetCore, sized: fn(RobotInput) -> RobotInput| {
+            let inputs = [
+                sized(input(robot, 20.0, 0.0, true)),
+                sized(input(on_w2, 2.0, 0.0, true)),
+            ];
+            core.refresh_node_pairs(&inputs);
+            core.free_wait_node(&inputs[0], &inputs)
+        };
+        assert_eq!(free(&mut core, |i| i).as_deref(), Some("W1"));
+        assert_eq!(
+            free(&mut core, carrier).as_deref(),
+            Some("C"),
+            "W1 stands beside W2"
+        );
+    }
+
+    /// A charger whose stand interferes with one another robot stands on is
+    /// passed over like that one. See ADR-105.
+    #[test]
+    fn a_charger_beside_one_another_robot_stands_on_is_passed_over() {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![
+                node("A", 0.0, 0.0),
+                node("B", 20.0, 0.0),
+                node("B2", 22.0, 0.0),
+            ],
+            &[two_way("AB", "A", "B"), two_way("BB2", "B", "B2")].concat(),
+        );
+        let mut core = core_on_line(&graph, Vec::new())
+            .with_charger(Box::new(StubCharger::new("dock", (20.0, 0.0), 7_000.0)))
+            .with_charger(Box::new(StubCharger::new("dock2", (22.0, 0.0), 7_000.0)));
+        let (low, standing) = (Uuid::new_v4(), Uuid::new_v4());
+        let pick = |core: &mut FleetCore, sized: fn(RobotInput) -> RobotInput| {
+            let inputs = [
+                sized(charge_input(low, 0.0, 0.0, true, 0.1, vec![])),
+                sized(charge_input(standing, 20.0, 0.0, true, 0.95, vec![])),
+            ];
+            core.refresh_node_pairs(&inputs);
+            core.reserve_free_charger(&inputs[0], &inputs)
+                .map(|(charger, _)| charger.as_str().to_owned())
+        };
+        assert_eq!(pick(&mut core, |i| i).as_deref(), Some("dock2"));
+        let mut core = core_on_line(&graph, Vec::new())
+            .with_charger(Box::new(StubCharger::new("dock", (20.0, 0.0), 7_000.0)))
+            .with_charger(Box::new(StubCharger::new("dock2", (22.0, 0.0), 7_000.0)));
+        assert_eq!(pick(&mut core, carrier), None, "dock2 stands beside dock");
+
+        // Nobody stands on `dock` yet, but a robot is on its way to charge there.
+        let mut core = core_on_line(&graph, Vec::new())
+            .with_charger(Box::new(StubCharger::new("dock", (20.0, 0.0), 7_000.0)))
+            .with_charger(Box::new(StubCharger::new("dock2", (22.0, 0.0), 7_000.0)))
+            .with_energy_policy(0.3, 0.9);
+        let going = carrier(charge_input(Uuid::new_v4(), 0.0, 0.0, true, 0.1, vec![]));
+        core.begin_tick(std::slice::from_ref(&going));
+        assert!(core.charge_assignments.contains_key(&going.robot_id));
+        let next = carrier(charge_input(low, 0.0, 0.0, true, 0.1, vec![]));
+        assert!(
+            core.reserve_free_charger(&next, &[going, next.clone()])
+                .is_none(),
+            "dock2 stands beside the dock another robot is sent to"
         );
     }
 
