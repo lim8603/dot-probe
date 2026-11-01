@@ -15,6 +15,7 @@ use super::knowledge::{KnowledgePack, PackIssue, issue};
 use super::net::{BranchKind, Graph, LaneKind, Net, Pt, pt, xy};
 use super::site::{Fill, Half, ZoneSpec};
 use super::spec::{SiteSpec, Valued};
+use crate::entities::robot_models::DEFAULT_FIELD_SIDE_MARGIN_MM;
 use crate::entities::settings::DEFAULT_CHARGER_RATIO;
 
 /// The site values the layout reads, in metres unless named otherwise.
@@ -379,8 +380,11 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
             ),
         )]);
     }
-    // Two of the largest robot stand on a link's ends: the gate's own rule.
-    let min_link = (sweep * 10.0).ceil() / 10.0;
+    // Two of the largest robot turn on a link's ends without either one's
+    // fields reaching the other, the side margin on each: then no two stops
+    // interfere and traffic never holds them as one. See ADR-105.
+    let margin = f64::from(DEFAULT_FIELD_SIDE_MARGIN_MM) / 1000.0;
+    let min_link = (2.0f64.mul_add(margin, sweep) * 10.0).ceil() / 10.0;
     let stop_gap = min_link + STOP_SLACK_M;
     // A pocket is a two-way lane two robots could meet in.
     let pocket_spacing = (2.0 * widest).max(stop_gap);

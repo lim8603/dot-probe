@@ -192,9 +192,7 @@ fn node_ids(site: &Site) -> BTreeMap<Pt, String> {
 
 /// The gate checks that judge the layout alone; the rest read master data
 /// the seed puts in later.
-// TODO: judge `node_pairs_settled` too once the generator spaces interfering
-// nodes apart; the layouts it draws now fail it.
-pub const LAYOUT_CHECKS: [&str; 13] = [
+pub const LAYOUT_CHECKS: [&str; 14] = [
     cat::ROBOTS_FIT_NODES,
     cat::CHARGERS_ENOUGH,
     cat::LINKS_UNIQUE,
@@ -203,6 +201,7 @@ pub const LAYOUT_CHECKS: [&str; 13] = [
     cat::PORT_REACHABLE,
     cat::DOCK_SHAPE,
     cat::WAIT_NODES_ENOUGH,
+    cat::NODE_PAIRS_SETTLED,
     cat::PARALLEL_LINKS_SPACED,
     cat::TWO_WAY_LINK_WIDE,
     cat::TURNING_RADIUS_FITS,
