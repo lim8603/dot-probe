@@ -1236,7 +1236,12 @@ impl Link {
                         return Err(IN_HANDSHAKE.to_owned());
                     }
                     orders.robot.push(RobotOrder::CancelTask);
-                    orders.ended = self.abandon(CANCELLED);
+                    // Driving, the robot finishes a turn on the spot it is in
+                    // before it stands, and the task ends when the runtime says it
+                    // is cancelled. See ADR-106.
+                    if !self.driving() {
+                        orders.ended = self.abandon(CANCELLED);
+                    }
                 }
             }
             Ok(pb::InterruptKind::EmergencyStop) => {
@@ -1376,6 +1381,16 @@ impl Link {
 
     fn in_handshake(&self) -> bool {
         self.handshake.is_some_and(|run| self.on(run))
+    }
+
+    /// Whether the robot drives a piece of its take's route: one not driven to its
+    /// end yet, and not docked.
+    fn driving(&self) -> bool {
+        self.progress.as_ref().is_some_and(|p| {
+            self.on(p.run)
+                && p.reached < p.path_end
+                && !p.docked.load(std::sync::atomic::Ordering::Acquire)
+        })
     }
 
     /// Take `run` completed: its task joins the mission's finished ones, and the

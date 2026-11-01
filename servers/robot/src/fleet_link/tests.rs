@@ -966,6 +966,8 @@ fn an_earlier_take_cannot_end_the_task_taken_again() {
     let old = take(&mut link, &first);
     link.take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
         .unwrap();
+    // The runtime stands the robot, and the take ends cancelled.
+    link.failed(old, CANCELLED, None, None).unwrap();
     let mut second = first.clone();
     second.attempt = 2;
     let new = take(&mut link, &second);
@@ -1021,6 +1023,12 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
             },
             Err(PATH_FAILED),
         ),
+        (
+            RuntimeEvent::NavigationCancelled {
+                task_id: Uuid::nil(),
+            },
+            Err(CANCELLED),
+        ),
     ] {
         let mut link = ready(&on);
         let Dispatch::Take(job) = link.offer(&navigate(&task(1), MISSION, &["B"], &on.0)) else {
@@ -1045,6 +1053,9 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
                 task_id: job.path_id,
             },
             RuntimeEvent::NavigationRefused { .. } => RuntimeEvent::NavigationRefused {
+                task_id: job.path_id,
+            },
+            RuntimeEvent::NavigationCancelled { .. } => RuntimeEvent::NavigationCancelled {
                 task_id: job.path_id,
             },
             _ => RuntimeEvent::NavigationFailed {
@@ -1080,6 +1091,7 @@ async fn a_finished_path_counts_the_marker_writes_only_while_no_later_take_has_b
 
     link.take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
         .unwrap();
+    link.failed(first, CANCELLED, None, None).unwrap();
     assert_eq!(
         super::mqtt::marker_writes(&link, first, Some(&marker)),
         counted,
@@ -1096,11 +1108,40 @@ async fn a_finished_path_counts_the_marker_writes_only_while_no_later_take_has_b
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A cancel while the robot drives its path waits for the runtime to stand the
+/// robot, which finishes a turn on the spot first; standing at the path's end, the
+/// robot ends the task at once. See ADR-106.
+#[test]
+fn a_cancel_ends_the_task_at_once_only_where_the_robot_drives_no_path() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+        .unwrap();
+    assert_eq!(
+        (orders.robot.as_slice(), orders.ended),
+        (&[RobotOrder::CancelTask][..], None)
+    );
+    assert!(link.on(one), "the robot stays on the task until it stands");
+
+    link.path_driven(one);
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+        .unwrap();
+    assert_eq!(
+        orders.ended.map(|ended| ended.error),
+        Some(CANCELLED.to_owned())
+    );
+    assert!(!link.on(one));
+}
+
 #[test]
 fn interrupts_cancel_stop_and_hold() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
-    link.offer(&navigate(&task(1), MISSION, &["B"], &on.0));
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
 
     let orders = link
         .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(9)))
@@ -1115,7 +1156,12 @@ fn interrupts_cancel_stop_and_hold() {
         .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
         .unwrap();
     assert_eq!(orders.robot, [RobotOrder::CancelTask]);
-    let ended = orders.ended.unwrap();
+    assert_eq!(
+        orders.ended, None,
+        "driving, the task ends once the runtime stands the robot"
+    );
+    assert_eq!(state(&link).executing_task, task(1));
+    let ended = link.failed(one, CANCELLED, None, None).unwrap();
     assert_eq!((ended.error.as_str(), ended.attempt), (CANCELLED, 2));
 
     link.offer(&navigate(&task(2), MISSION, &["A"], &on.0));
@@ -1226,6 +1272,7 @@ fn a_task_in_a_handshake_is_not_cancelled_until_the_handshake_ends() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
     let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    link.path_driven(one);
     assert!(link.begin_handshake(one));
 
     assert_eq!(
