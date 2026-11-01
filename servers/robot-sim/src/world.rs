@@ -109,26 +109,27 @@ impl World {
             .zip(&poses)
             .map(|(robot, pose)| pose.map(|pose| robot.body.at(&pose)))
             .collect();
+        // Read once, so the fields are drawn and reported in the same set even if the
+        // scanner switches in the meantime.
+        let sets: Vec<Option<u8>> = self
+            .robots
+            .iter()
+            .map(|robot| robot.scanner.as_ref().and_then(ScannerWorld::active_set))
+            .collect();
         let outlines: Vec<Option<SetOutline>> = self
             .robots
             .iter()
             .zip(&poses)
-            .map(|(robot, pose)| {
-                let (fields, scanner, pose) =
-                    (robot.fields.as_ref()?, robot.scanner.as_ref()?, (*pose)?);
-                set_outline(
-                    fields,
-                    scanner.active_set()?,
-                    robot.body,
-                    robot.side_margin_m,
-                    &pose,
-                )
+            .zip(&sets)
+            .map(|((robot, pose), set)| {
+                let (fields, pose) = (robot.fields.as_ref()?, (*pose)?);
+                set_outline(fields, (*set)?, robot.body, robot.side_margin_m, &pose)
             })
             .collect();
         let (seen, touching) = sightings(&bodies, &outlines);
-        for (robot, seen) in self.robots.iter().zip(&seen) {
+        for ((robot, seen), set) in self.robots.iter().zip(&seen).zip(&sets) {
             if let Some(scanner) = &robot.scanner {
-                scanner.see(seen.protective, seen.warnings, seen.contact);
+                scanner.see(*set, seen.protective, seen.warnings, seen.contact);
             }
         }
         self.record(&touching, &poses, now_ms);

@@ -2,8 +2,10 @@
 //!
 //! Models a safety scanner (or the safety controller in front of several) that
 //! switches field sets the way the device does: a requested set is sent on the
-//! driver's `write` and the device reports it active from then on. It lets a
-//! virtual robot run the real field-set selection and speed limits end to end.
+//! driver's `write` and the device reports it active from then on, or, with a
+//! simulated world, once the world has judged its fields in it, so a report never
+//! pairs one set with another set's fields. It lets a virtual robot run the real
+//! field-set selection and speed limits end to end.
 //! See ADR-079.
 //!
 //! Its fields see what the simulated world puts in them through a [`ScannerWorld`]:
@@ -20,7 +22,7 @@
 //! start-up check a real one does. See ADR-090.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU64, Ordering};
 
 use probe_device::protective_stop::{
     ProtectiveStopCapability, ProtectiveStopPort, SafetyZone, SelfTest,
@@ -83,6 +85,10 @@ impl ScannerCause {
 const SEES_PROTECTIVE: u32 = 1;
 const SEES_CONTACT: u32 = 1 << 1;
 const WARNINGS_SHIFT: u32 = 16;
+/// Where, in the world's word, the set its fields were judged in sits (plus one, 0 for
+/// none), and the bit that says the world has judged at all.
+const JUDGED_SHIFT: u32 = 32;
+const JUDGED: u64 = 1 << 48;
 
 /// What the simulated world sees in a [`VirtualSafetyScanner`]'s fields, and the
 /// set the scanner has active for the world to draw them by. The world writes it
@@ -94,15 +100,18 @@ pub struct ScannerWorld(Arc<WorldShared>);
 
 #[derive(Debug, Default)]
 struct WorldShared {
-    seen: AtomicU32,
+    /// What the world saw and the set it drew the fields of, in one word so a
+    /// reader never pairs one cycle's sightings with another cycle's set.
+    seen: AtomicU64,
     /// The active set plus one; 0 while none is.
     active: AtomicU16,
 }
 
 impl ScannerWorld {
-    /// What the world sees now: a body in the protective field, the warning fields
-    /// a body is in (bit 0 = the nearest), and a body touching the robot's own.
-    pub fn see(&self, protective: bool, warnings: u16, contact: bool) {
+    /// What the world sees now in the fields of `set`, the set it drew them by: a
+    /// body in the protective field, the warning fields a body is in (bit 0 = the
+    /// nearest), and a body touching the robot's own.
+    pub fn see(&self, set: Option<u8>, protective: bool, warnings: u16, contact: bool) {
         let mut seen = u32::from(warnings) << WARNINGS_SHIFT;
         if protective {
             seen |= SEES_PROTECTIVE;
@@ -110,7 +119,11 @@ impl ScannerWorld {
         if contact {
             seen |= SEES_CONTACT;
         }
-        self.0.seen.store(seen, Ordering::Release);
+        let set = set.map_or(0, |set| u64::from(set) + 1);
+        self.0.seen.store(
+            u64::from(seen) | set << JUDGED_SHIFT | JUDGED,
+            Ordering::Release,
+        );
     }
 
     /// The set the scanner reports active, as its last write left it.
@@ -127,9 +140,31 @@ impl ScannerWorld {
         self.0.active.store(plus_one, Ordering::Release);
     }
 
-    fn seen(&self) -> u32 {
-        self.0.seen.load(Ordering::Acquire)
+    /// What the world last saw, with the set it judged in.
+    fn seen(&self) -> (u32, Drawn) {
+        let word = self.0.seen.load(Ordering::Acquire);
+        // The low half is the sightings as `see` packed them.
+        #[expect(clippy::cast_possible_truncation, reason = "the low 32 bits")]
+        let seen = word as u32;
+        let drawn = if word & JUDGED == 0 {
+            Drawn::Unjudged
+        } else {
+            Drawn::In(match (word >> JUDGED_SHIFT) & 0xFFFF {
+                0 => None,
+                plus_one => u8::try_from(plus_one - 1).ok(),
+            })
+        };
+        (seen, drawn)
     }
+}
+
+/// The set a world drew a scanner's fields by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drawn {
+    /// No world has judged: the set last written stands.
+    Unjudged,
+    /// The world judged the fields of this set, `None` for no set.
+    In(Option<u8>),
 }
 
 /// Behavioural virtual safety scanner.
@@ -150,6 +185,10 @@ pub struct VirtualSafetyScanner {
     world: ScannerWorld,
     /// What the world saw as the last cycle read it.
     sampled_world: u32,
+    /// The set the world drew those fields by. A switched set is reported active once
+    /// the world has judged in it, as a device reports its fields with the set that
+    /// drew them.
+    sampled_set: Drawn,
     link: LinkCause,
 }
 
@@ -176,6 +215,7 @@ impl VirtualSafetyScanner {
             sampled: 0,
             world: ScannerWorld::default(),
             sampled_world: 0,
+            sampled_set: Drawn::Unjudged,
             link: LinkCause::default(),
         }
     }
@@ -248,7 +288,7 @@ impl DeviceDriver for VirtualSafetyScanner {
         }
         self.link.request(&mut self.connected)?;
         self.sampled = self.cause.bits();
-        self.sampled_world = self.world.seen();
+        (self.sampled_world, self.sampled_set) = self.world.seen();
         Ok(())
     }
 
@@ -285,6 +325,7 @@ impl Connectable for VirtualSafetyScanner {
         self.active = None;
         self.sampled = 0;
         self.sampled_world = 0;
+        self.sampled_set = Drawn::Unjudged;
         self.world.publish(None);
         Ok(())
     }
@@ -312,7 +353,10 @@ impl ProtectiveStopPort for VirtualSafetyScanner {
         u16::from(self.sampled(WARNING)) | seen
     }
     fn active_field_set(&self) -> Option<u8> {
-        self.active
+        match self.sampled_set {
+            Drawn::In(set) => set,
+            Drawn::Unjudged => self.active,
+        }
     }
     fn select_field_set(&mut self, set: u8) {
         self.requested = Some(set);
@@ -444,7 +488,7 @@ mod tests {
         let mut s = connected_scanner()
             .with_cause(cause.clone())
             .with_world(world.clone());
-        world.see(true, 0b10, false);
+        world.see(None, true, 0b10, false);
         assert!(
             !s.is_zone_violated(SafetyZone::SoftwareProtective),
             "not read yet"
@@ -460,7 +504,7 @@ mod tests {
         assert!(!s.is_zone_violated(SafetyZone::HardwareProtective));
 
         cause.breach(Field::Warning, true);
-        world.see(false, 0, true);
+        world.see(None, false, 0, true);
         s.read().unwrap();
         assert!(!s.is_zone_violated(SafetyZone::SoftwareProtective));
         assert!(
@@ -470,7 +514,7 @@ mod tests {
         assert_eq!(s.warning_fields_violated(), 1, "the cause stays");
 
         cause.breach(Field::Warning, false);
-        world.see(false, 0b1, false);
+        world.see(None, false, 0b1, false);
         s.read().unwrap();
         assert_eq!(
             s.warning_fields_violated(),
@@ -493,6 +537,40 @@ mod tests {
         assert_eq!(world.active_set(), Some(255));
         s.reset().unwrap();
         assert_eq!(world.active_set(), None);
+    }
+
+    /// A switched set is reported active once the world has judged its fields in it,
+    /// never beside the fields of the set before.
+    #[test]
+    fn a_set_is_reported_with_the_fields_it_drew() {
+        let world = ScannerWorld::default();
+        let mut s = connected_scanner().with_world(world.clone());
+        s.select_field_set(1);
+        s.write().unwrap();
+        world.see(Some(1), false, 0b1, false);
+        s.read().unwrap();
+        assert_eq!(s.active_field_set(), Some(1));
+        assert_eq!(s.warning_fields_violated(), 0b1);
+
+        s.select_field_set(4);
+        s.write().unwrap();
+        assert_eq!(
+            world.active_set(),
+            Some(4),
+            "the world draws the new set next"
+        );
+        s.read().unwrap();
+        assert_eq!(
+            s.active_field_set(),
+            Some(1),
+            "its fields are still the old set's"
+        );
+        assert_eq!(s.warning_fields_violated(), 0b1);
+
+        world.see(Some(4), false, 0, false);
+        s.read().unwrap();
+        assert_eq!(s.active_field_set(), Some(4));
+        assert_eq!(s.warning_fields_violated(), 0);
     }
 
     #[test]
