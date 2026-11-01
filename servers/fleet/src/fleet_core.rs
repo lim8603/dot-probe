@@ -7059,6 +7059,13 @@ impl FleetCore {
             .collect()
     }
 
+    /// `robot`'s park move or wait move driven as `task`, if it is one.
+    fn own_move(&self, robot: Uuid, task: Uuid) -> Option<&ParkMove> {
+        [&self.park_moves, &self.wait_moves]
+            .into_iter()
+            .find_map(|moves| moves.get(&robot).filter(|park| park.task == task))
+    }
+
     /// Whether `input`'s robot stands on one of the fleet's chargers.
     fn on_a_charger(&self, input: &RobotInput) -> bool {
         self.chargers.iter().any(|c| {
@@ -13540,13 +13547,32 @@ impl FleetCore {
         // A park move before a swap, or a move to a wait node, ends when the
         // robot arrives or gives up; a robot that gives up a park move is judged
         // off the graph after the swap, one that gives up a wait move is sent
-        // again from where it stands.
+        // again from where it stands. One let go to be sent round robots in its
+        // way goes out again as the same move, its route kept off them.
         let own = |moves: &HashMap<Uuid, ParkMove>| {
             moves
                 .get(&robot_uuid)
                 .is_some_and(|park| park.task == event.task_id())
         };
         let (park, wait) = (own(&self.park_moves), own(&self.wait_moves));
+        if let RobotTaskEvent::TaskFailed { task_id, error, .. } = event
+            && (park || wait)
+            && error == probe_fleet_interface::CANCELLED
+            && let Some(off) = self.reroute_cancels.remove(task_id)
+        {
+            tracing::info!(robot = %robot_uuid, task = %task_id, "the robot let its move go to be sent round robots standing in its way");
+            self.reroutes.insert(*task_id, off);
+            let moves = if park {
+                &mut self.park_moves
+            } else {
+                &mut self.wait_moves
+            };
+            if let Some(again) = moves.get_mut(&robot_uuid) {
+                again.accepted = false;
+            }
+            self.clear_route(robot_uuid);
+            return;
+        }
         if park || wait {
             if matches!(
                 event,
@@ -13849,8 +13875,12 @@ impl FleetCore {
     /// robots in one ring, one is sent round at a time: the others then wait
     /// behind a robot that drives on. One held by a robot that
     /// drives on waits, as behind a robot ahead; one with no way round waits,
-    /// and the stall alarm names what holds it. Runs after the idle robots in
-    /// the way were moved aside. See ADR-103.
+    /// and the stall alarm names what holds it. A move of the fleet's own, to a
+    /// wait node or a park node, is sent round the same way: it carries no
+    /// work, so no new work would come to end it, and two robots on their way
+    /// to wait nodes would wait for each other until some order called one
+    /// away. Runs after the idle robots in the way were moved aside. See
+    /// ADR-103.
     fn reroute_blocked(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let now = self.clock.sim_time_ms();
         let waits = &self.node_waits;
@@ -13914,7 +13944,11 @@ impl FleetCore {
             {
                 continue;
             }
-            let Some((target, _)) = self.driving_task(task) else {
+            let Some(target) = self
+                .driving_task(task)
+                .map(|(target, _)| target)
+                .or_else(|| self.own_move(robot, task).map(|park| park.node.clone()))
+            else {
                 continue;
             };
             // Of the nodes earlier tries kept off, only those a robot still

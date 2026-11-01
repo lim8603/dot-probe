@@ -1882,3 +1882,90 @@ fn one_robot_of_a_ring_is_sent_round_at_a_time() {
     let next = core.reroute_blocked(&inputs);
     assert_eq!(cancels(&next), 0, "none while its cancel is out: {next:?}");
 }
+
+/// TC-25: three robots on their way to wait nodes round the one-way ring of
+/// [`ring_of_three`], each past the next one's node, wait for each other. A
+/// move of the fleet's own carries no work, so no order would end the ring.
+/// One with a way round is sent round it: it lets its move go, and the move
+/// goes out again as the same move, its route kept off the node it waited for.
+#[test]
+fn a_ring_of_moves_to_wait_nodes_is_sent_round() {
+    let (nodes, links) = ring_of_three(&["a", "b", "c"]);
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let legs = [
+        ("a", "b", "Ta", 0.0, 0.0),
+        ("b", "c", "Tb", 2.0, 0.0),
+        ("c", "a", "Tc", 1.0, 2.0),
+    ];
+    let robots = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    let mut inputs = Vec::new();
+    for (robot, (from, next, to, x, y)) in robots.iter().zip(legs) {
+        let task = Uuid::new_v4();
+        core.wait_moves.insert(
+            *robot,
+            ParkMove {
+                task,
+                node: to.to_owned(),
+                accepted: true,
+            },
+        );
+        let place = (x * STEP, y * STEP);
+        core.take_route(
+            *robot,
+            task,
+            [from, next, to].map(str::to_owned).to_vec(),
+            place,
+        );
+        inputs.push(input(*robot, place.0, place.1, false));
+    }
+    for (i, robot) in robots.iter().enumerate() {
+        core.node_waits.insert(
+            *robot,
+            NodeWait {
+                node: legs[(i + 1) % 3].0.to_owned(),
+                holders: vec![robots[(i + 1) % 3]],
+                lane: false,
+            },
+        );
+    }
+    core.find_wait_rings();
+    let sent = core.reroute_blocked(&inputs);
+    let cancels: Vec<(Uuid, Uuid)> = sent
+        .iter()
+        .filter_map(|i| match i.interrupt {
+            Interrupt::CancelTask { task_id } => Some((i.robot_id, task_id)),
+            _ => None,
+        })
+        .collect();
+    let [(robot, task)] = cancels[..] else {
+        panic!("one robot of the ring is sent round: {sent:?}");
+    };
+    let i = robots
+        .iter()
+        .position(|r| *r == robot)
+        .expect("a robot of the ring");
+    assert_eq!(
+        task, core.wait_moves[&robot].task,
+        "its wait move is let go"
+    );
+    core.apply_robot_event(&RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: robot,
+        task_id: task,
+        error: CANCELLED.to_owned(),
+        handshake: None,
+        attempt: 0,
+    });
+    let again = &core.wait_moves[&robot];
+    assert_eq!(again.task, task, "the same move goes out again");
+    assert!(!again.accepted, "not yet taken again");
+    let resent = core.send_charged_to_wait(&inputs, &HashSet::new());
+    let spec = &resent
+        .iter()
+        .find(|d| d.robot_id == robot)
+        .expect("the move is sent again")
+        .spec;
+    let (_, next, to, _, _) = legs[i];
+    assert!(!spec.route.iter().any(|n| n == next), "{:?}", spec.route);
+    assert_eq!(spec.route.last().map(String::as_str), Some(to));
+}
