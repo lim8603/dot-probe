@@ -506,18 +506,29 @@ impl FieldSetConfig {
     /// `wanted` as the [`LookAhead`] lets it be: the fast set only from the forward set
     /// with its look-ahead clear, and kept only while the fast set's nearest warning
     /// field is; the forward set otherwise. Any other set passes unchanged.
+    ///
+    /// `warnings` is `None` while the confirmed set is new: a scanner judges its fields
+    /// in a set it just switched to only after its response time, and the fields read
+    /// meanwhile may still be the set before's. Then the forward set is not left for the
+    /// fast one, and the fast one is not left for the forward one; its own protective
+    /// field guards it.
     fn through_look_ahead(
         &self,
         wanted: FieldSet,
         reported: Option<u8>,
-        warnings: u16,
+        warnings: Option<u16>,
     ) -> FieldSet {
         let Some(look) = self.look_ahead.filter(|l| l.fast == wanted.id) else {
             return wanted;
         };
-        let clear_to = |field: usize| u32::from(warnings) & ((1u32 << field) - 1) == 0;
+        let clear_to =
+            |field: usize| warnings.is_some_and(|w| u32::from(w) & ((1u32 << field) - 1) == 0);
         match reported {
-            Some(id) if id == look.fast && (!look.fast_warns || clear_to(1)) => wanted,
+            Some(id)
+                if id == look.fast && (!look.fast_warns || warnings.is_none() || clear_to(1)) =>
+            {
+                wanted
+            }
             Some(id) if id == look.forward.id && clear_to(look.field) => wanted,
             _ => look.forward,
         }
@@ -654,6 +665,11 @@ pub struct FieldSetSelector {
     /// How long `in_flight` has been held, ms. Once the set asked for now is confirmed
     /// and the confirm timeout has passed, any older request would have shown.
     in_flight_ms: u64,
+    /// The set the scanner confirmed on the last tick, and for how long it has, ms:
+    /// its fields count only once the confirm timeout has passed (see
+    /// [`FieldSetConfig::through_look_ahead`]).
+    reported: Option<u8>,
+    reported_ms: u64,
     unconfirmed_ms: u64,
     overspeed: bool,
     /// How fast the robot slows down normally this tick, m/s².
@@ -669,6 +685,8 @@ impl FieldSetSelector {
             requested: None,
             in_flight: None,
             in_flight_ms: 0,
+            reported: None,
+            reported_ms: 0,
             unconfirmed_ms: 0,
             overspeed: false,
             slowing: f64::INFINITY,
@@ -705,6 +723,12 @@ impl FieldSetSelector {
         warnings: u16,
         delta_ms: u64,
     ) -> f64 {
+        if reported == self.reported {
+            self.reported_ms = self.reported_ms.saturating_add(delta_ms);
+        } else {
+            (self.reported, self.reported_ms) = (reported, 0);
+        }
+        let settled = self.reported_ms >= self.config.confirm_timeout_ms;
         // A motion situation always has a set; no set allows no motion.
         let wanted = self.config.through_look_ahead(
             self.config
@@ -714,7 +738,7 @@ impl FieldSetSelector {
                     max_speed: 0.0,
                 }),
             reported,
-            warnings,
+            settled.then_some(warnings),
         );
         // A set that allows no motion keeps no margin: the robot must still reach it.
         let held_to = (wanted.max_speed - SHORTER_SET_MARGIN).max(0.0);
@@ -1303,11 +1327,41 @@ mod tests {
         assert_eq!(s.requested(), Some(4), "the room clears: up");
     }
 
+    /// A robot behind one standing between where the fast set changes down and where the
+    /// forward set's look-ahead ends, with a scanner that confirms a switched set a
+    /// tick before it judges its fields in it: the fields read right after a switch are
+    /// the set before's. The sets must not flip on those.
+    #[test]
+    fn fields_read_right_after_a_switch_do_not_flip_the_sets() {
+        let mut s = FieldSetSelector::new(creeping_and_fast());
+        let fast = VelocityCommand::new(1.2, 0.0);
+        // What each set's fields see of the robot ahead: the forward set's look-ahead
+        // reaches it, the fast set's nearest warning field does not.
+        let sees = |set: Option<u8>| u16::from(set == Some(1));
+        let (mut active, mut judged) = (Some(0u8), Some(0u8));
+        for tick in 0..100 {
+            let cap = s.step(&fast, None, 0.0, active, sees(judged), 20);
+            assert_ne!(
+                s.requested(),
+                Some(4),
+                "tick {tick}: up into the taken room"
+            );
+            assert!(!s.unconfirmed(), "tick {tick}: the sets flip");
+            assert!(cap <= 0.3 + 1e-12);
+            // The scanner switches on its write and judges the new set a tick later.
+            judged = active;
+            active = s.requested();
+        }
+        assert_eq!(s.requested(), Some(1));
+    }
+
     #[test]
     fn a_robot_coming_up_on_one_in_the_fast_set_changes_down_rather_than_stopping() {
         let mut s = FieldSetSelector::new(creeping_and_fast());
         let fast = VelocityCommand::new(1.2, 0.0);
-        s.step(&fast, None, 1.4, Some(4), 0, 20);
+        for _ in 0..=DEFAULT_CONFIRM_TIMEOUT_MS / 20 {
+            s.step(&fast, None, 1.4, Some(4), 0, 20);
+        }
         assert_eq!(s.requested(), Some(4));
         let cap = s.step(&fast, None, 1.0, Some(4), 0b1, 20);
         assert_eq!(s.requested(), Some(4), "too fast for the forward set yet");
