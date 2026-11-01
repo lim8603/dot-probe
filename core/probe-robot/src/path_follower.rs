@@ -1212,6 +1212,65 @@ impl PathFollower {
         self.fault
     }
 
+    /// [`Self::compute_velocity`] for a robot that only finishes the turn on the
+    /// spot it is in: the turn toward the way the current leg starts, and nothing
+    /// once [`Self::turn_finished`]. The leg itself is not driven. A turn broken
+    /// off leaves the robot facing along no link, where it can set off nowhere
+    /// without turning again, and a second turn at the node adds to the drift the
+    /// first left. See ADR-106.
+    #[must_use]
+    pub fn finish_turn(&self, robot_x: f64, robot_y: f64, robot_theta: f64) -> VelocityCommand {
+        self.planned.set(None);
+        self.ceiling.set(f64::INFINITY);
+        self.goal.set(f64::INFINITY);
+        self.band_blocked.set(f64::INFINITY);
+        self.overran.set(false);
+        match self.turn_error(robot_x, robot_y, robot_theta) {
+            Some(error) if error.abs() + self.winding_down() > self.tuning.align_rad => {
+                VelocityCommand::new(0.0, self.turn_toward(error))
+            }
+            _ => VelocityCommand::ZERO,
+        }
+    }
+
+    /// Whether the turn [`Self::finish_turn`] commands is over: the robot faces
+    /// the way the current leg starts within [`LegTuning::align_rad`] once its
+    /// turn winds down, or the leg asks no turn of it.
+    #[must_use]
+    pub fn turn_finished(&self, robot_x: f64, robot_y: f64, robot_theta: f64) -> bool {
+        self.turn_error(robot_x, robot_y, robot_theta)
+            .is_none_or(|error| error.abs() + self.winding_down() <= self.tuning.align_rad)
+    }
+
+    /// How far, rad, the robot still turns to face the way the current leg
+    /// starts: its track's heading on a leg with an attitude rule, the bearing of
+    /// its waypoint on one without. `None` with no leg, within the waypoint's
+    /// arrival distance, or for an omnidirectional robot on a leg without a rule,
+    /// which drives there without turning first.
+    fn turn_error(&self, robot_x: f64, robot_y: f64, robot_theta: f64) -> Option<f64> {
+        let wp = self.current_waypoint()?;
+        let origin = self
+            .origin
+            .unwrap_or_else(|| self.first_start(wp, robot_x, robot_y));
+        match self.track(origin, wp) {
+            Ok(Some(track)) => {
+                let frame = track.frame(robot_x, robot_y, self.progress_s);
+                Some(kinematics::delta_theta(
+                    robot_theta,
+                    self.aligned_heading(&frame, origin),
+                ))
+            }
+            Ok(None)
+                if self.kinematics != KinematicsModel::Mecanum
+                    && wp.distance_to(robot_x, robot_y) >= self.arrival(wp) =>
+            {
+                let toward = (wp.y - robot_y).atan2(wp.x - robot_x);
+                Some(kinematics::delta_theta(robot_theta, toward))
+            }
+            _ => None,
+        }
+    }
+
     /// Checks before anything moves that every leg of `waypoints` can be driven
     /// from the pose `(x, y, theta)`.
     ///

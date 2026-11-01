@@ -270,6 +270,10 @@ pub enum RuntimeEvent {
     /// The runtime refused to start this navigation task; nothing moved. The error
     /// returned to the caller says why.
     NavigationRefused { task_id: Uuid },
+    /// The current navigation task was cancelled and the robot stands. A cancel
+    /// taken while the robot turned on the spot ends once the turn is finished;
+    /// any other ends at once. See ADR-106.
+    NavigationCancelled { task_id: Uuid },
     /// A pausing alarm stopped the robot; it keeps its task and path (ADR-079
     /// Amendment 2). `code` is the first pausing alarm in catalog order.
     SafetyPaused { code: AlarmCode },
@@ -342,6 +346,9 @@ pub struct RobotRuntime {
     /// what the wheel drives' feedback read, zero on a tick that moved no wheel.
     measured_velocity: RobotVelocity,
     pub(crate) current_task_id: Option<Uuid>,
+    /// The task a cancel came for while the robot turned on the spot: it finishes
+    /// the turn, then drops the task. See [`Self::cancel_task`].
+    cancel_after_turn: Option<Uuid>,
     /// The task whose path the follower holds: kept once the path is driven, so
     /// its end stays readable until the next path starts.
     path_task_id: Option<Uuid>,
@@ -513,6 +520,7 @@ impl RobotRuntime {
             current_velocity: VelocityCommand::ZERO,
             measured_velocity: RobotVelocity::ZERO,
             current_task_id: None,
+            cancel_after_turn: None,
             path_task_id: None,
             early_release: None,
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
@@ -1017,6 +1025,14 @@ impl RobotRuntime {
         task_id: Uuid,
         waypoints: Vec<Waypoint>,
     ) -> (Result<(), RobotError>, Vec<Waypoint>) {
+        // A path that comes while a cancel waits on a turn takes over from it, as
+        // it would from the robot the cancel stood: the cancelled task ends first.
+        // The new path's first leg turns the robot from where it faces.
+        if self.cancel_after_turn.is_some()
+            && admission::axes(RobotRunState::Idle, self.mode, self.fault).is_ok()
+        {
+            self.drop_task();
+        }
         let released = self
             .early_release
             .take()
@@ -1109,7 +1125,12 @@ impl RobotRuntime {
         self.path_follower.clear();
         self.work_stage = None;
         self.holds.work = false;
-        let _task_id = self.current_task_id.take();
+        self.current_task_id = None;
+        // A cancel the robot was finishing a turn for ends with the stop.
+        if let Some(task_id) = self.cancel_after_turn.take() {
+            self.pending_events
+                .push(RuntimeEvent::NavigationCancelled { task_id });
+        }
         // A stop is not a run state. The fault axis carries it and the run axis drops
         // to idle; neither fact hides the other.
         self.set_fault(fault);
@@ -1198,14 +1219,46 @@ impl RobotRuntime {
         }
     }
 
-    /// Cancel current task and return to Idle.
+    /// Cancels the current task: the robot stands, back to Idle, and
+    /// [`RuntimeEvent::NavigationCancelled`] names the task.
+    ///
+    /// A robot turning on the spot finishes the turn first and only then stands, a
+    /// turn a safety pause held up included: stopped mid-turn it faces along no
+    /// link, where it can set off nowhere without turning again. A cancel while it
+    /// drives a link stands it at once, and a full stop is never put off. See
+    /// ADR-106.
     pub fn cancel_task(&mut self) {
+        if self.run == RobotRunState::Navigating
+            && self.turning_on_spot()
+            && let Some(task_id) = self.current_task_id
+        {
+            self.cancel_after_turn = Some(task_id);
+            return;
+        }
+        self.drop_task();
+    }
+
+    /// Whether the follower's last command turned the robot on the spot, moving it
+    /// nowhere. A pause that stopped the turn leaves that command standing.
+    fn turning_on_spot(&self) -> bool {
+        self.path_command
+            .is_some_and(|c| c.linear == 0.0 && c.lateral == 0.0 && c.angular != 0.0)
+    }
+
+    /// Ends the current task where the robot stands, back to Idle, and names it
+    /// cancelled.
+    fn drop_task(&mut self) {
+        self.cancel_after_turn = None;
         self.path_follower.clear();
+        self.path_command = None;
         self.work_stage = None;
         self.holds.work = false;
         self.current_velocity = VelocityCommand::ZERO;
         self.shaper.stop();
-        self.current_task_id = None;
+        if let Some(task_id) = self.current_task_id.take() {
+            self.pending_events
+                .push(RuntimeEvent::NavigationCancelled { task_id });
+        }
         if self.run.is_active() {
             let _ = self.transition(RobotRunState::Idle);
         }
@@ -1600,11 +1653,12 @@ impl RobotRuntime {
         dt: f64,
     ) {
         self.brief_follower((base, envelope), dt);
-        let cmd = self.path_follower.compute_velocity(
-            self.odometry.x(),
-            self.odometry.y(),
-            self.odometry.theta(),
-        );
+        let (x, y, theta) = (self.odometry.x(), self.odometry.y(), self.odometry.theta());
+        let cmd = if self.cancel_after_turn.is_some() {
+            self.path_follower.finish_turn(x, y, theta)
+        } else {
+            self.path_follower.compute_velocity(x, y, theta)
+        };
         self.path_command = Some(cmd);
         // ISO 3691-4: apply proportional factor + absolute cap, then the
         // speed the confirmed field set was drawn for.
@@ -1689,6 +1743,11 @@ impl RobotRuntime {
             if self.stop_rises_to(due) {
                 self.start_warning.stand();
                 self.halt();
+                // A cancel the robot was finishing a turn for ends where the stop
+                // holds it.
+                if self.cancel_after_turn.is_some() {
+                    self.drop_task();
+                }
                 self.latch(due);
                 self.set_fault(due);
                 if self.run.is_active() {
@@ -1788,6 +1847,15 @@ impl RobotRuntime {
         let velocity = self.current_velocity;
         let stands = velocity.linear.hypot(velocity.lateral) < 1e-9;
         self.path_follower.set_turn_now(velocity.angular, stands);
+        if self.cancel_after_turn.is_some() {
+            // A cancel waits only for the turn: no leg is taken up meanwhile.
+            let (x, y, theta) = (self.odometry.x(), self.odometry.y(), self.odometry.theta());
+            if self.path_follower.turn_finished(x, y, theta) {
+                self.drop_task();
+                return true;
+            }
+            return false;
+        }
         self.path_follower.advance_if_arrived(
             self.odometry.x(),
             self.odometry.y(),
@@ -2534,6 +2602,187 @@ mod tests {
         rt.cancel_task();
         assert_eq!(rt.run_state(), RobotRunState::Idle);
         assert!(rt.current_velocity().is_stopped());
+    }
+
+    /// Starts a path behind the robot and ticks until it turns on the spot toward
+    /// it. Returns the task.
+    fn turning(rt: &mut RobotRuntime) -> Uuid {
+        let task_id = Uuid::new_v4();
+        rt.start_navigation(
+            &TaskSpec::new(task_id, "navigate"),
+            vec![Waypoint::new(-10.0, 0.0)],
+        )
+        .unwrap();
+        for _ in 0..100 {
+            rt.tick(20);
+            if rt.current_velocity().angular.abs() > 0.1 {
+                return task_id;
+            }
+        }
+        panic!("no turn on the spot");
+    }
+
+    /// How far, rad, the robot heads off the path behind it.
+    fn off_behind(rt: &RobotRuntime) -> f64 {
+        crate::kinematics::delta_theta(rt.odometry.theta(), std::f64::consts::PI).abs()
+    }
+
+    fn cancelled(events: &[RuntimeEvent], task: Uuid) -> bool {
+        events
+            .iter()
+            .any(|e| matches!(e, RuntimeEvent::NavigationCancelled { task_id } if *task_id == task))
+    }
+
+    /// A cancel taken mid-turn finishes the turn where the robot stands, faced the
+    /// way it turned for, then stands and names the task cancelled: stopped
+    /// mid-turn, it would face along no link. See ADR-106.
+    #[test]
+    fn a_cancel_while_turning_on_the_spot_stands_once_the_turn_is_finished() {
+        let mut rt = make_runtime();
+        let task = turning(&mut rt);
+        let (x, y) = (rt.odometry.x(), rt.odometry.y());
+
+        rt.cancel_task();
+        assert_eq!(rt.run_state(), RobotRunState::Navigating, "still turning");
+        let mut ended = false;
+        for _ in 0..500 {
+            let events = rt.tick(20);
+            if cancelled(&events, task) {
+                ended = true;
+                break;
+            }
+            assert!(
+                rt.current_velocity().linear.abs() < 1e-9,
+                "turns, drives nowhere"
+            );
+        }
+        assert!(ended, "cancelled once the turn is over");
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
+        assert!(rt.current_velocity().is_stopped());
+        assert!(
+            off_behind(&rt) <= crate::path_follower::LegTuning::default().align_rad + 1e-6,
+            "faces the way it turned for, {} rad off",
+            off_behind(&rt)
+        );
+        let moved = (rt.odometry.x() - x).hypot(rt.odometry.y() - y);
+        assert!(moved < 1e-6, "stood where it turned, moved {moved} m");
+    }
+
+    /// A cancel while the robot drives stands it at once.
+    #[test]
+    fn a_cancel_while_driving_stands_the_robot_at_once() {
+        let mut rt = make_runtime();
+        let task_id = Uuid::new_v4();
+        rt.start_navigation(
+            &TaskSpec::new(task_id, "navigate"),
+            vec![Waypoint::new(10.0, 0.0)],
+        )
+        .unwrap();
+        for _ in 0..200 {
+            rt.tick(20);
+            if rt.current_velocity().linear > 0.2 {
+                break;
+            }
+        }
+        assert!(rt.current_velocity().linear > 0.2, "under way");
+
+        rt.cancel_task();
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
+        assert!(rt.current_velocity().is_stopped());
+        assert!(cancelled(&rt.drain_events(), task_id));
+    }
+
+    /// An emergency stop is never put off for a turn a cancel waits on: the robot
+    /// stops mid-turn, and the cancel ends with the stop.
+    #[test]
+    fn an_emergency_stop_while_a_cancel_waits_on_a_turn_stops_at_once() {
+        let mut rt = make_runtime();
+        let task = turning(&mut rt);
+        rt.cancel_task();
+        rt.tick(20);
+        assert_eq!(rt.run_state(), RobotRunState::Navigating);
+
+        rt.emergency_stop();
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
+        assert!(rt.current_velocity().is_stopped());
+        assert!(off_behind(&rt) > 0.1, "stopped mid-turn");
+        assert!(cancelled(&rt.drain_events(), task));
+    }
+
+    /// A full stop a safety input raises while a cancel waits on a turn stops the
+    /// robot where it stands, and the cancel ends with it.
+    #[test]
+    fn a_full_stop_alarm_while_a_cancel_waits_on_a_turn_ends_the_cancel() {
+        let mut rt = make_runtime();
+        let task = turning(&mut rt);
+        rt.cancel_task();
+        let mut estop = ActiveAlarms::NONE;
+        estop.raise(codes::ESTOP_REQUESTED);
+        let mut events = Vec::new();
+        rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &estop, |e| events.push(e));
+
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+        assert!(rt.current_velocity().is_stopped());
+        assert!(off_behind(&rt) > 0.1, "stopped mid-turn");
+        assert!(cancelled(&events, task));
+        assert!(rt.path_follower.is_complete(), "no path left to take up");
+    }
+
+    /// A protective field that stops a turn a cancel waits on holds the robot, the
+    /// cancel still waiting; once the field clears the robot finishes the turn and
+    /// then stands. See ADR-079 Am.14.
+    #[test]
+    fn a_turn_a_protective_field_held_up_is_finished_before_the_cancel() {
+        let mut rt = make_runtime();
+        let task = turning(&mut rt);
+        rt.cancel_task();
+        let mut breach = ActiveAlarms::NONE;
+        breach.raise(codes::SAFETY_FIELD_SW_PROTECTIVE);
+        let mut events = Vec::new();
+        for _ in 0..50 {
+            rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &breach, |e| {
+                events.push(e);
+            });
+        }
+        assert!(
+            rt.current_velocity().is_stopped(),
+            "the field stops the turn"
+        );
+        assert!(!cancelled(&events, task), "the cancel still waits");
+        assert!(off_behind(&rt) > 0.1, "the turn is not over");
+
+        let mut ended = false;
+        for _ in 0..1000 {
+            rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &ActiveAlarms::NONE, |e| {
+                events.push(e);
+            });
+            if cancelled(&events, task) {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended);
+        assert!(off_behind(&rt) <= crate::path_follower::LegTuning::default().align_rad + 1e-6);
+    }
+
+    /// A new path while a cancel waits on a turn ends the cancelled task and takes
+    /// over.
+    #[test]
+    fn a_path_taking_over_ends_the_task_a_cancel_waits_on() {
+        let mut rt = make_runtime();
+        let task = turning(&mut rt);
+        rt.cancel_task();
+
+        let next = Uuid::new_v4();
+        rt.start_navigation(
+            &TaskSpec::new(next, "navigate"),
+            vec![Waypoint::new(10.0, 0.0)],
+        )
+        .unwrap();
+        assert!(cancelled(&rt.drain_events(), task));
+        assert_eq!(rt.current_task_id, Some(next));
+        assert_eq!(rt.run_state(), RobotRunState::Navigating);
     }
 
     #[test]

@@ -1147,6 +1147,10 @@ pub(super) async fn watch_path(
                 Ok(RuntimeEvent::NavigationFailed { task_id, .. }) if task_id == path => {
                     return Err(PATH_FAILED);
                 }
+                // The fleet's cancel, taken by the runtime once the robot stands.
+                Ok(RuntimeEvent::NavigationCancelled { task_id }) if task_id == path => {
+                    return Err(CANCELLED);
+                }
                 Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
                 Err(_) => break,
             }
