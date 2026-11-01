@@ -3611,10 +3611,11 @@ pub struct FleetCore {
     /// once it stands at the end of what it was let drive. See ADR-106 D3.
     calling_back: HashMap<Uuid, Uuid>,
     /// The node at which the fleet last changed each robot's course of its own
-    /// accord, with the sim time it did: it changes it there no more until the
-    /// robot has reached another node, but for a ring of waits, after
-    /// [`SAME_NODE_CHANGE_AFTER_MS`]. See ADR-106 D2.
-    changed_at: HashMap<Uuid, (String, u64)>,
+    /// accord, with the sim time it did and the heading (rad) the robot faced
+    /// then: once the robot has turned there, the fleet changes its course
+    /// there no more until it has reached another node, but for a robot that
+    /// would stand for good, after [`SAME_NODE_CHANGE_AFTER_MS`]. See ADR-106.
+    changed_at: HashMap<Uuid, (String, u64, f64)>,
     /// Since when (sim ms) each robot held short of another's node or lane has
     /// waited at that node.
     node_wait_since: HashMap<Uuid, (String, u64)>,
@@ -8202,19 +8203,26 @@ impl FleetCore {
     }
 
     /// Whether the fleet may change `input`'s robot's course of its own accord
-    /// now: not at the node where it last did, for a second change there would
-    /// turn it twice in a row, and the error turns gather would take it off
-    /// its place, until it has reached another node. One left as it is would
-    /// stand for good (`would_stand`), held in a ring of waits or idle in a
-    /// held robot's way, and is changed there again once it has stood there
-    /// [`SAME_NODE_CHANGE_AFTER_MS`]. See ADR-106 D2.
+    /// now: not at the node where it last did once the robot has turned there
+    /// for that change, for a second change would turn it twice in a row, and
+    /// the error turns gather would take it off its place, until it has reached
+    /// another node. A robot that still faces the way it did when its course
+    /// was changed has not turned: held short of its next link, it never set
+    /// off on the changed course, and changing it again turns it once. One that
+    /// has turned and left as it is would stand for good (`would_stand`), held
+    /// in a ring of waits or idle in a held robot's way, is changed there again
+    /// once it has stood there [`SAME_NODE_CHANGE_AFTER_MS`]. See ADR-106.
     fn may_change_course(&self, input: &RobotInput, would_stand: bool) -> bool {
-        let Some((node, since)) = self.changed_at.get(&input.robot_id) else {
+        let Some((node, since, theta)) = self.changed_at.get(&input.robot_id) else {
             return true;
         };
         let (x, y) = input.position;
         let here = self.world.as_ref().and_then(|world| world.node_at(x, y));
         if here.is_some_and(|here| here != node) {
+            return true;
+        }
+        let turned = input.theta - theta;
+        if turned.sin().atan2(turned.cos()).abs() <= ON_LINK_HEADING_TOLERANCE_RAD {
             return true;
         }
         would_stand && self.clock.sim_time_ms().saturating_sub(*since) >= SAME_NODE_CHANGE_AFTER_MS
@@ -8236,7 +8244,7 @@ impl FleetCore {
             return;
         };
         let now = self.clock.sim_time_ms();
-        if let Some((last, since)) = self.changed_at.get(&input.robot_id)
+        if let Some((last, since, _)) = self.changed_at.get(&input.robot_id)
             && *last == node
         {
             tracing::info!(
@@ -8246,7 +8254,8 @@ impl FleetCore {
                 "the robot's course is changed again at the node where it was last changed"
             );
         }
-        self.changed_at.insert(input.robot_id, (node, now));
+        self.changed_at
+            .insert(input.robot_id, (node, now, input.theta));
     }
 
     /// Forgets, for each robot that has reached a node other than the one
@@ -8256,7 +8265,7 @@ impl FleetCore {
         let Some(world) = self.world.as_ref() else {
             return;
         };
-        self.changed_at.retain(|robot, (node, _)| {
+        self.changed_at.retain(|robot, (node, _, _)| {
             inputs
                 .iter()
                 .find(|i| i.robot_id == *robot)
@@ -14203,16 +14212,22 @@ impl FleetCore {
     /// the entry node of a dock one of them works in, when
     /// every one of them stands with no way on (its route ends there, or it
     /// has none) or waits for `robot` in turn, through any robots between (one
-    /// ring of waits), and none is on its way aside; `None` otherwise. One in
-    /// a ring with `robot` drives on only once `robot` has gone, so it is no
-    /// robot ahead to wait behind: waiting, each in the ring would wait for
-    /// the next for good.
+    /// ring of waits), and none is on its way aside or at work; `None`
+    /// otherwise. One in a ring with `robot` drives on only once `robot` has
+    /// gone, so it is no robot ahead to wait behind: waiting, each in the ring
+    /// would wait for the next for good. One at work at a port (see
+    /// [`Self::at_port_work`]) comes out on its own once the work ends, so it
+    /// is one to wait behind: a way round it is mostly longer than the work,
+    /// and may run head-on into robots coming the other way.
     fn standing_in_the_way(&self, robot: Uuid, inputs: &[RobotInput]) -> Option<BTreeSet<String>> {
         let world = self.world.as_ref()?;
         let wait = self.node_waits.get(&robot)?;
         let mut off = BTreeSet::new();
         for holder in &wait.holders {
             let input = inputs.iter().find(|input| input.robot_id == *holder)?;
+            if self.at_port_work(input) {
+                return None;
+            }
             let (x, y) = input.position;
             let at = world.node_at(x, y)?;
             let no_way_on = self
@@ -14246,6 +14261,30 @@ impl FleetCore {
             }
         }
         (!off.is_empty()).then_some(off)
+    }
+
+    /// Whether `input`'s robot is at work at a port: the fleet holds its task,
+    /// routed to a port, it is not charging, and no fault or alarm stops it.
+    /// The robot reports itself on its way through most of the work at the
+    /// port, so its run state cannot say this. A robot charging may stand for
+    /// an hour, and one stopped needs a person: neither is one to wait behind.
+    fn at_port_work(&self, input: &RobotInput) -> bool {
+        let Some(world) = self.world.as_ref() else {
+            return false;
+        };
+        input.reported_fault == RobotFaultState::None
+            && !input
+                .reported_alarms
+                .iter()
+                .any(ReportedAlarm::refuses_work)
+            && !self.charge_assignments.contains_key(&input.robot_id)
+            && self
+                .route_heads
+                .get(&input.robot_id)
+                .and_then(|head| self.driving_task(head.task))
+                .is_some_and(|(target, _)| {
+                    matches!(world.binding_of(&target), TaskBinding::Port { .. })
+                })
     }
 
     /// Whether `event` is a robot's answer to a cancel of work the fleet no
@@ -15905,12 +15944,12 @@ pub(crate) mod tests {
         );
     }
 
-    /// A robot moved aside is not called back for work at the node it was
-    /// moved aside from, where a second change of course could turn it twice
-    /// in a row (ADR-106 D2); once at another node, it is, and takes the work
-    /// once it lets the move go: the work moves it on. Moved aside again first,
-    /// it would be busy at every allocation, called back and moved aside for
-    /// good.
+    /// A robot moved aside that has turned for the move is not called back for
+    /// work at the node it was moved aside from, where a second change of
+    /// course would turn it twice in a row; once at another node, it is, and
+    /// takes the work once it lets the move go: the work moves it on. Moved
+    /// aside again first, it would be busy at every allocation, called back and
+    /// moved aside for good. See ADR-106.
     #[test]
     fn a_robot_moved_aside_and_called_back_takes_the_work() {
         let (mut core, going) = on_its_way(push_core(), "B");
@@ -15922,7 +15961,11 @@ pub(crate) mod tests {
 
         let (mission, _) = nav_mission_to("A");
         core.submit_mission(mission).unwrap();
-        let d = core.begin_tick(&[input(going, 0.0, 0.0, false), input(idle, 10.0, 0.0, false)]);
+        let turned = RobotInput {
+            theta: 1.0,
+            ..input(idle, 10.0, 0.0, false)
+        };
+        let d = core.begin_tick(&[input(going, 0.0, 0.0, false), turned]);
         assert!(
             !sent_to(&d, idle, &Interrupt::CancelTask { task_id: aside }),
             "not at the node it was moved aside from: {:?}",

@@ -1647,12 +1647,12 @@ fn back_out_of_a_dock() {
 }
 
 /// A robot driving `P`, `E`, `D`, `G` through a dock is held short of its
-/// contact node `D` by one working there with no way on. It is sent round by
-/// `O`, keeping off the dock's entry node `E` as well as `D`: the one working
-/// comes back out at `E` when its work ends, and a way round through `E` would
-/// wait there until it does.
+/// contact node `D` by one standing there with no way on and no port work. It
+/// is sent round by `O`, keeping off the dock's entry node `E` as well as `D`:
+/// the one in the dock comes back out at `E`, and a way round through `E`
+/// would wait there until it does.
 #[test]
-fn a_way_round_a_robot_working_in_a_dock_keeps_off_the_entry_node() {
+fn a_way_round_a_robot_in_a_dock_keeps_off_the_entry_node() {
     let (mut nodes, mut links) = dock_off_a_line();
     nodes.push(at("O", 0.0, -1.0));
     links.extend([
@@ -1701,6 +1701,79 @@ fn a_way_round_a_robot_working_in_a_dock_keeps_off_the_entry_node() {
         core.reroute_cancels.get(&task),
         Some(&BTreeSet::from(["D".to_owned(), "E".to_owned()]))
     );
+}
+
+/// The robot in the dock at `D` of
+/// [`a_way_round_a_robot_in_a_dock_keeps_off_the_entry_node`] works
+/// the port there: it comes back out once its work ends, so the robot held
+/// short of `D` waits behind it rather than going a long way round. Stopped
+/// by a fault, it would stand there for good, and the robot is sent round.
+#[test]
+fn a_robot_at_work_at_a_port_is_waited_behind_not_sent_round() {
+    let (mut nodes, mut links) = dock_off_a_line();
+    nodes.push(at("O", 0.0, -1.0));
+    links.extend([
+        link("DG", "D", "G"),
+        link("PO", "P", "O"),
+        link("OG", "O", "G"),
+    ]);
+    let scene = Scene::new(nodes, &links, Vec::new());
+    let mut core = scene.core();
+    let port = probe_world::Port {
+        enabled: true,
+        id: "PD".to_owned(),
+        label: None,
+        node_id: "D".to_owned(),
+        level: None,
+        direction: probe_world::PortDirection::default(),
+        equip_id: None,
+        direct_comm: None,
+        comm_id: None,
+        workspace: None,
+        contact_offset: None,
+    };
+    core.set_world_with_ports(scene.graph.clone(), Vec::new(), &[port]);
+    let (round, worker) = (Uuid::new_v4(), Uuid::new_v4());
+    let (mission, task) = nav_mission_to("G");
+    core.submit_mission(mission).expect("an order");
+    core.take_route(
+        round,
+        task,
+        ["P", "E", "D", "G"].map(str::to_owned).to_vec(),
+        (-STEP, 0.0),
+    );
+    core.confirm_dispatch(task, round);
+    let (mission, work) = nav_mission_to("PD");
+    core.submit_mission(mission).expect("an order");
+    core.take_route(
+        worker,
+        work,
+        ["E", "D"].map(str::to_owned).to_vec(),
+        (0.0, 0.0),
+    );
+    core.confirm_dispatch(work, worker);
+    core.node_waits.insert(
+        round,
+        NodeWait {
+            node: "D".to_owned(),
+            holders: vec![worker],
+            lane: false,
+        },
+    );
+    let sent_round = |sent: &[InterruptIntent]| {
+        sent.iter()
+            .any(|i| i.robot_id == round && i.interrupt == Interrupt::CancelTask { task_id: task })
+    };
+
+    let at_work = input(worker, 0.0, STEP, false);
+    let sent = core.reroute_blocked(&[input(round, -STEP, 0.0, false), at_work.clone()]);
+    assert!(!sent_round(&sent), "waits behind the work: {sent:?}");
+    let stopped = RobotInput {
+        reported_fault: RobotFaultState::EmergencyStop,
+        ..at_work
+    };
+    let sent = core.reroute_blocked(&[input(round, -STEP, 0.0, false), stopped]);
+    assert!(sent_round(&sent), "sent round one stopped: {sent:?}");
 }
 
 /// A dock off `E` (contact node `D`) that robots come to one way from `Q`,
@@ -2086,26 +2159,47 @@ fn a_ring_of_moves_to_wait_nodes_is_sent_round() {
     assert!(!spec.route.iter().any(|n| n == next), "{:?}", spec.route);
     assert_eq!(spec.route.last().map(String::as_str), Some(to));
 
-    // Held in the ring again at the node where it was sent round, it is not
-    // sent round there a second time, which could turn it twice in a row, until
-    // it has stood there a minute; once at another node, it may be at once.
-    let input = inputs[i].clone();
+    // Held in the ring again at the node where it was sent round, having turned
+    // there for its new route, it is not sent round there a second time, which
+    // would turn it twice in a row (see
+    // `a_robot_turned_for_a_change_at_a_node_is_not_changed_there_again`).
+    let mut turned = inputs.clone();
+    turned[i].theta += 0.5;
     core.find_wait_rings();
-    let again = core.reroute_blocked(&inputs);
+    let again = core.reroute_blocked(&turned);
     assert!(
         !again.iter().any(|sent| sent.robot_id == robot),
         "not twice at one node: {again:?}"
     );
-    assert!(!core.may_change_course(&input, false));
+}
+
+/// A robot whose course the fleet changed at a node may be changed there
+/// again while it still faces the way it did: it never set off on the changed
+/// course, so a second change turns it once. Once it has turned there, it is
+/// not, which would turn it twice in a row, until it has stood there a minute
+/// left as it is for good; once at another node, it may be at once. See
+/// ADR-106.
+#[test]
+fn a_robot_turned_for_a_change_at_a_node_is_not_changed_there_again() {
+    let (nodes, links) = ring_of_three(&["a", "b", "c"]);
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let at_a = input(Uuid::new_v4(), 0.0, 0.0, false);
+    core.note_course_change(&at_a);
+    assert!(core.may_change_course(&at_a, false), "not turned yet");
+    let turned = RobotInput {
+        theta: at_a.theta + 0.5,
+        ..at_a
+    };
+    assert!(!core.may_change_course(&turned, false));
     core.clock.advance(SAME_NODE_CHANGE_AFTER_MS).unwrap();
-    assert!(core.may_change_course(&input, true), "a ring left to stand");
+    assert!(core.may_change_course(&turned, true), "left to stand");
     assert!(
-        !core.may_change_course(&input, false),
+        !core.may_change_course(&turned, false),
         "work waits for another node"
     );
     let elsewhere = RobotInput {
-        position: (legs[(i + 1) % 3].3 * STEP, legs[(i + 1) % 3].4 * STEP),
-        ..input
+        position: (2.0 * STEP, 0.0),
+        ..turned
     };
     core.forget_course_changes(std::slice::from_ref(&elsewhere));
     assert!(core.may_change_course(&elsewhere, false));
