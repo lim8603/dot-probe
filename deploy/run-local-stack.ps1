@@ -122,7 +122,7 @@ param(
     [string]$RobotEquipment = "", # (with -Conduit) the simulated equipment at every port: normal | stall:N | error:N | silent | misplaced; comma-separated, one per robot in roster order
     [switch]$Fork,        # (with -Conduit) the first robot is the fork model (deploy/robot-sim/dev-fork.toml)
     [string]$RobotModels = "", # (with -Conduit) a deploy/robot-sim model per robot in roster order, comma-separated
-    [string]$Roster = "",  # (with -Conduit) an outside roster ([[robots]] id, model, start) run instead of the two dev robots
+    [string]$Roster = "",  # (with -Conduit) an outside roster ([[robots]] id, model, start, body) run instead of the two dev robots
     [string]$SwInstanceId = "", # the fleet's install on Solution's ledger (PROBE_SW_INSTANCE_ID), for a host with more than one in use
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
@@ -161,7 +161,9 @@ $simRobots = @(
 $repo = Split-Path -Parent $PSScriptRoot
 foreach ($r in $simRobots) { $r.Model = Join-Path $repo "deploy\robot-sim\dev-amr.toml"; $r.Start = "start = { x = $($r.X).0, y = $($r.Y).0 }" }
 # An outside roster's robots, read line by line from the shape robot-sim takes: each
-# [[robots]] table's id, model and start, the start kept as written.
+# [[robots]] table's id, model, start and body, the start and body kept as written.
+# The simulated world places only a robot with a body (ADR-101), so dropping it here
+# would run every robot unseen by the others' scanners.
 if ($Roster) {
     if (-not (Test-Path $Roster)) { Write-Host "-Roster: no file $Roster" -ForegroundColor Red; exit 1 }
     $rosterPath = (Resolve-Path $Roster).Path
@@ -175,6 +177,7 @@ if ($Roster) {
         if ($line -match '^\s*id\s*=\s*[''"]([0-9a-fA-F-]{36})[''"]') { $current.Id = $Matches[1].ToLower() }
         elseif ($line -match '^\s*model\s*=\s*[''"](.+)[''"]\s*$') { $current.ModelName = $Matches[1] }
         elseif ($line -match '^\s*start\s*=') { $current.Start = $line.Trim() }
+        elseif ($line -match '^\s*body\s*=') { $current.Body = $line.Trim() }
     }
     if ($simRobots.Count -eq 0) { Write-Host "-Roster: $Roster lists no [[robots]]" -ForegroundColor Red; exit 1 }
     foreach ($r in $simRobots) {
@@ -552,6 +555,7 @@ if ($Conduit) {
         $model = SimModel $chosen $i
         $rosterLines += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)")
         if ($r.Start -and -not (ModelStarts $model)) { $rosterLines += $r.Start }
+        if ($r.Body) { $rosterLines += $r.Body }
         if (-not $Plaintext) {
             $rosterLines += @("cert = $(TomlString "$certs\$($r.Cert).crt")",
                 "key = $(TomlString "$certs\$($r.Cert).key")")
