@@ -1605,6 +1605,37 @@ impl RobotRuntime {
         );
     }
 
+    /// The field-set selection's own codes joined into `active`, judged on the previous
+    /// tick's selection (the set this tick asks for is not sent yet): an unconfirmed
+    /// set, an overspeed, and the confirmed set's look-ahead field taken out of the
+    /// warning codes. A look-ahead only picks the set, and its breach is no warning;
+    /// the other fields raise their codes as the device report does. See ADR-079 Am.13.
+    fn join_field_alarms(&self, active: &mut ActiveAlarms) {
+        let Some(fields) = &self.fields else {
+            return;
+        };
+        if fields.unconfirmed() {
+            active.raise(codes::SAFETY_FIELD_SET_UNCONFIRMED);
+        }
+        if fields.overspeed() {
+            active.raise(codes::SAFETY_FIELD_OVERSPEED);
+        }
+        let (confirmed, warnings) = self.field_report;
+        let silent = fields.silent_warnings(confirmed);
+        if warnings & silent == 0 {
+            return;
+        }
+        for code in WARNING_FIELDS {
+            active.set(code, false);
+        }
+        let last = WARNING_FIELDS.len() - 1;
+        for field in 0..16 {
+            if warnings & !silent & (1 << field) != 0 {
+                active.raise(WARNING_FIELDS[field.min(last)]);
+            }
+        }
+    }
+
     fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope, safety_alarms: &ActiveAlarms) {
         let base = envelope;
         let envelope = self.with_payload(envelope);
@@ -1619,16 +1650,7 @@ impl RobotRuntime {
         // 1. Safety check: this runtime's own signals (a scalar SoC, its stop latch)
         //    joined with the safety thread's, graded by this model's table.
         let mut active = *safety_alarms;
-        // Judged on the previous tick's selection: the set this tick asks for is not
-        // sent yet.
-        if let Some(fields) = &self.fields {
-            if fields.unconfirmed() {
-                active.raise(codes::SAFETY_FIELD_SET_UNCONFIRMED);
-            }
-            if fields.overspeed() {
-                active.raise(codes::SAFETY_FIELD_OVERSPEED);
-            }
-        }
+        self.join_field_alarms(&mut active);
         self.speed_held.raise(&mut active);
         self.safety.check_alarms(
             &self.battery_status(),
@@ -4678,6 +4700,66 @@ mod tests {
         .unwrap()
         .sized(&sizing)
         .unwrap()
+    }
+
+    /// A breach of the forward set's look-ahead raises no warning alarm; the same bit
+    /// in the fast set is its nearest warning field and does. See ADR-079 Am.13.
+    #[test]
+    fn the_look_ahead_field_picks_the_set_and_raises_no_warning() {
+        use crate::field_set::{FieldSet, FieldSetSpec, Situation};
+        use crate::field_sizing::FieldSizing;
+        let sizing = FieldSizing {
+            reaction_s: 0.3,
+            brake_decel: 1.0,
+            supplement_m: 0.15,
+            obstacle_speed: 0.0,
+            warning_reaction_s: 0.15,
+            normal_decel: 0.5,
+            creep_speed: 0.3,
+            min_band_m: 0.3,
+            max_reach_m: 10.0,
+            max_warnings: 10,
+        };
+        let spec = |id, max_speed, protective_m, situations: &[Situation]| FieldSetSpec {
+            set: FieldSet { id, max_speed },
+            situations: situations.to_vec(),
+            protective_m: Some(protective_m),
+        };
+        let sets = FieldSetConfig::new(
+            &[
+                spec(
+                    0,
+                    0.3,
+                    0.3,
+                    &[Situation::Standing, Situation::Reverse, Situation::Rotate],
+                ),
+                spec(1, 0.3, 0.3, &[Situation::Forward]),
+                spec(4, 1.6, 1.95, &[Situation::ForwardFast]),
+            ],
+            Some(0.3),
+            None,
+            None,
+        )
+        .unwrap()
+        .sized(&sizing)
+        .unwrap();
+        let mut rt = RobotRuntime::new(make_config().with_field_sets(sets));
+        rt.initialize().unwrap();
+        let mut device = ActiveAlarms::NONE;
+        device.raise(codes::SAFETY_FIELD_WARNING_1);
+
+        rt.set_field_report(Some(1), 0b1);
+        rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &device, |_| {});
+        assert!(
+            !rt.active_alarms().contains(codes::SAFETY_FIELD_WARNING_1),
+            "the forward set's look-ahead is no warning"
+        );
+        rt.set_field_report(Some(4), 0b1);
+        rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &device, |_| {});
+        assert!(
+            rt.active_alarms().contains(codes::SAFETY_FIELD_WARNING_1),
+            "the fast set's nearest field warns"
+        );
     }
 
     #[test]
