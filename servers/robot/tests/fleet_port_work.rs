@@ -42,6 +42,12 @@ use uuid::Uuid;
 const MODEL: &str = include_str!("../models/virtual_default.toml");
 const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
 
+/// How long a test waits for its robot to finish a piece of work before it counts
+/// the robot as stuck. Every test here runs a robot of its own at once, and a
+/// shared runner that starves their threads took 325 s over this file against 35 s
+/// on a workstation, so the bound only tells a stuck robot from a slow one.
+const WORK_BOUND: Duration = Duration::from_mins(10);
+
 /// Kills the child, and removes its model and data directory, if a failed assertion
 /// leaves it running.
 struct Robot {
@@ -569,7 +575,7 @@ impl Linked {
         what: &str,
         wanted: impl Fn(&RobotStateUpdated) -> bool,
     ) -> RobotStateUpdated {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + WORK_BOUND;
         let mut frames = 0;
         let mut last = None;
         loop {
@@ -625,7 +631,7 @@ impl Linked {
     /// Waits for task `task` to fail, and returns its error and the handshake's
     /// failure.
     fn failed(&mut self, task: Uuid) -> (String, Option<HandshakeFailure>) {
-        let deadline = Instant::now() + Duration::from_mins(2);
+        let deadline = Instant::now() + WORK_BOUND;
         loop {
             assert!(Instant::now() <= deadline, "task {task} did not fail");
             match self.events.recv_timeout(Duration::from_millis(200)) {
@@ -645,7 +651,7 @@ impl Linked {
 
     /// Waits for task `task` to be done, and returns what the robot then reports.
     fn done(&mut self, task: Uuid) -> RobotStateUpdated {
-        let deadline = Instant::now() + Duration::from_mins(1);
+        let deadline = Instant::now() + WORK_BOUND;
         loop {
             assert!(Instant::now() <= deadline, "task {task} was not done");
             if let Ok(RobotTaskEvent::TaskFailed { task_id, error, .. }) = self.events.try_recv() {
@@ -839,17 +845,13 @@ fn named_pick_failing(
         .with_route(Vec::new(), linked.layout.clone());
     pick.load = LoadAboard::Laden(vec!["tote".into()]);
     let pick = linked.work_on(&pick);
-    let deadline = Instant::now() + Duration::from_mins(1);
-    let failure = loop {
-        assert!(Instant::now() <= deadline, "the failure was not reported");
-        if let Ok(RobotTaskEvent::TaskFailed {
-            task_id, handshake, ..
-        }) = linked.events.recv_timeout(Duration::from_millis(200))
-            && task_id == pick
-        {
-            break handshake.expect("the handshake's failure rides with the ending");
-        }
-    };
+    let failure = linked
+        .failed(pick)
+        .1
+        .expect("the handshake's failure rides with the ending");
+    // The frames queued meanwhile go back to before the pick, when the robot stood
+    // idle with no load named: only those sent from here on report after it.
+    while linked.states.try_recv().is_ok() {}
     linked.await_state("idle again", |s| s.executing_task.is_none());
     // A frame sent after that one, not one queued from before the pick began.
     let idle = linked.await_state("a frame on", |s| s.executing_task.is_none());
@@ -989,7 +991,7 @@ fn a_step_timing_out_at_the_entry_node_after_the_transfer_is_reported_once() {
     let [transfer, _, _] = seeded_bodies();
     let mut linked = Linked::start("entry-timeout", &model(400, "stall:8"));
     let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
-    let deadline = Instant::now() + Duration::from_mins(2);
+    let deadline = Instant::now() + WORK_BOUND;
     let (mut carried, mut cleared, mut failed_at) = (false, false, None);
     while !cleared {
         assert!(
@@ -1025,7 +1027,7 @@ fn a_failed_handshake_ends_the_task_with_where_it_failed() {
     let mut linked = Linked::start("error", &model(400, "error:4"));
 
     let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
-    let deadline = Instant::now() + Duration::from_mins(1);
+    let deadline = Instant::now() + WORK_BOUND;
     let (error, handshake) = loop {
         assert!(Instant::now() <= deadline, "the failure was not reported");
         match linked.events.recv_timeout(Duration::from_millis(200)) {
@@ -1189,10 +1191,7 @@ fn a_robot_drives_a_path_along_a_curved_link() {
     let mut along = Vec::new();
     let mut fastest: f64 = 0.0;
     let done = loop {
-        assert!(
-            started.elapsed() < Duration::from_mins(1),
-            "the path did not end"
-        );
+        assert!(started.elapsed() < WORK_BOUND, "the path did not end");
         if let Ok(RobotTaskEvent::TaskFailed { task_id, error, .. }) = linked.events.try_recv() {
             panic!("task {task_id} failed: {error}");
         }
@@ -1629,10 +1628,7 @@ fn a_simulated_robot_passes_a_door_on_its_route() {
     // When the robot was first and last seen at rest in front of the door.
     let mut at_the_door: Option<(Instant, Instant)> = None;
     let done = loop {
-        assert!(
-            started.elapsed() < Duration::from_mins(1),
-            "the pass did not end"
-        );
+        assert!(started.elapsed() < WORK_BOUND, "the pass did not end");
         if let Ok(RobotTaskEvent::TaskFailed {
             task_id,
             error,
@@ -1710,6 +1706,12 @@ fn a_door_is_passed_only_once_the_route_is_released_past_it() {
     let start = held(&mut linked);
     assert!(start.x.abs() < 0.05, "where it starts: {}", start.x);
     release(&mut linked, 1, 1);
+    // Starting takes the start warning, the brake and the set confirmation, so it is
+    // waited for by state, not by a fixed time; then it must stay where it stopped.
+    linked.await_state("at rest in front of the door", |s| {
+        (s.x - 1.0).abs() <= probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M + 0.01
+            && s.velocity.abs() < 1e-3
+    });
     let front = held(&mut linked);
     assert!(
         (front.x - 1.0).abs() <= probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M + 0.01,
