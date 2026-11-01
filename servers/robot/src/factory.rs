@@ -1332,6 +1332,13 @@ situations = ["forward"]
     #[cfg(feature = "virtual")]
     const BRAKE: &str = "[[devices]]\nid = \"brake\"\ntype = \"virtual_brake\"\n";
 
+    /// How long a test waits for a spawned robot to reach a state before it counts the
+    /// robot as stuck. Starting takes a few seconds of wall clock (the start warning
+    /// alone is two), and a shared runner that starves the robot's threads can take
+    /// twice that, so the bound only tells a stuck robot from a slow one.
+    #[cfg(feature = "virtual")]
+    const STUCK_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
     #[cfg(feature = "virtual")]
     const CONTACTOR: &str = "[[devices]]\nid = \"mc\"\ntype = \"virtual_contactor\"\n";
 
@@ -1468,11 +1475,11 @@ situations = ["forward"]
             .unwrap();
         let mut duty = process.async_handle.duty_rx.clone();
         tokio::time::timeout(
-            std::time::Duration::from_secs(5),
+            STUCK_AFTER,
             duty.wait_for(|d| d.run == probe_robot::RobotRunState::Idle),
         )
         .await
-        .unwrap()
+        .expect("never idle")
         .unwrap();
         let asked = std::time::Instant::now();
         process
@@ -1485,13 +1492,11 @@ situations = ["forward"]
             .unwrap();
 
         // Still through the 1.5 s warning, then the brake, then under way.
-        while process.async_handle.motion_rx.borrow().speed < 1e-6 {
-            assert!(
-                asked.elapsed() < std::time::Duration::from_secs(5),
-                "never started"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        let mut motion = process.async_handle.motion_rx.clone();
+        tokio::time::timeout(STUCK_AFTER, motion.wait_for(|m| m.speed >= 1e-6))
+            .await
+            .expect("never started")
+            .unwrap();
         let started = asked.elapsed();
         assert!(
             started >= std::time::Duration::from_millis(1_400),
@@ -1533,11 +1538,11 @@ situations = ["forward"]
             .unwrap();
         let mut duty = process.async_handle.duty_rx.clone();
         tokio::time::timeout(
-            std::time::Duration::from_secs(5),
+            STUCK_AFTER,
             duty.wait_for(|d| d.run == probe_robot::RobotRunState::Idle),
         )
         .await
-        .unwrap()
+        .expect("never idle")
         .unwrap();
         process
             .send_command(probe_runtime::ControlCommand::StartNavigation {
@@ -1550,14 +1555,11 @@ situations = ["forward"]
 
         // Unconfirmed, or on a brake that is not released yet, the robot does not move;
         // the forward set, once confirmed, lets it drive, and no faster than its 0.8 m/s.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while process.async_handle.motion_rx.borrow().speed < 0.5 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "never drove on the forward set"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+        let mut motion = process.async_handle.motion_rx.clone();
+        tokio::time::timeout(STUCK_AFTER, motion.wait_for(|m| m.speed >= 0.5))
+            .await
+            .expect("never drove on the forward set")
+            .unwrap();
         let mut peak = 0.0_f64;
         for _ in 0..25 {
             peak = peak.max(process.async_handle.motion_rx.borrow().speed);
