@@ -1,13 +1,15 @@
-//! Nodes that interfere: two nodes where robots standing or turning on them
-//! would reach into each other's safety fields.
+//! Nodes that interfere: two nodes where a robot standing or turning on one
+//! would reach with its safety fields into a robot on the other.
 //!
 //! A robot stands on any node but one it only passes, facing the way it comes
 //! in or leaves by, and turns on the spot where it leaves on a heading other
-//! than the one it came in with. Its outline there is its body grown by its
-//! fields' side margin, and where it turns also the circle its corners sweep,
-//! grown the same. On each node the outlines are those of the models that
-//! drive a link it is on. Two nodes whose outlines overlap interfere: the
-//! layout spaces them apart, or traffic holds them as one. The fleet and the
+//! than the one it came in with. Its body there is the rectangle it stands in
+//! and, where it turns, the circle its corners sweep; its fields are that body
+//! grown by their side margin. Two nodes interfere for two models when the
+//! fields of one on its node touch the body of the other on the other node,
+//! either way round: what a scanner stops a robot for, the margin counted once.
+//! On each node the models are those that drive a link it is on. The layout
+//! spaces such nodes apart, or traffic holds them as one. The fleet and the
 //! promotion gate read this one table. See ADR-105.
 
 use std::collections::HashMap;
@@ -32,11 +34,10 @@ pub struct ModelOutline {
 }
 
 impl ModelOutline {
-    /// The radius of the circle its corners sweep turning on the spot, grown by
-    /// the margin.
+    /// The radius of the circle its corners sweep turning on the spot.
     #[must_use]
     pub fn sweep_m(&self) -> f64 {
-        (0.5 * self.length_m).hypot(0.5 * self.width_m) + self.side_margin_m
+        (0.5 * self.length_m).hypot(0.5 * self.width_m)
     }
 }
 
@@ -94,9 +95,9 @@ pub struct InterferingPair {
     pub b: String,
     /// Between the two nodes.
     pub distance_m: f64,
-    /// The models whose outlines on `a` and on `b` overlap, the farthest
-    /// reaching such two.
-    pub models: (String, String),
+    /// Each two models, by index, one on `a` and the other on `b`, that
+    /// interfere there, in order.
+    pub models: Vec<(usize, usize)>,
     /// Whether a robot turns on the spot on `a`, on `b`.
     pub turns: (bool, bool),
 }
@@ -142,7 +143,7 @@ pub fn interfering_pairs(
         .filter_map(|(node, ends)| NodeOutline::new(node, ends, models))
         .collect();
     outlines.sort_by(|a, b| a.id.cmp(b.id));
-    pairs(&outlines, models)
+    pairs(&outlines)
 }
 
 /// The headings a robot travelling `link` leaves its `from` node and arrives at
@@ -171,23 +172,23 @@ struct Ends {
     arrive: Vec<(usize, f64)>,
 }
 
-/// What a robot covers on a node: its grown body facing one way, or the grown
-/// circle its corners sweep turning there.
+/// What a robot covers on a node, or its fields do: the rectangle it stands in
+/// facing one way, or the circle its corners sweep turning there.
 #[derive(Debug, Clone, Copy)]
 enum Shape {
-    Body(OrientedRect),
-    Sweep { x: f64, y: f64, r: f64 },
+    Rect(OrientedRect),
+    Circle { x: f64, y: f64, r: f64 },
 }
 
 impl Shape {
     fn overlaps(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Body(a), Self::Body(b)) => a.overlaps(b),
-            (Self::Sweep { x, y, r }, Self::Body(rect))
-            | (Self::Body(rect), Self::Sweep { x, y, r }) => rect_distance(rect, *x, *y) <= *r,
+            (Self::Rect(a), Self::Rect(b)) => a.overlaps(b),
+            (Self::Circle { x, y, r }, Self::Rect(rect))
+            | (Self::Rect(rect), Self::Circle { x, y, r }) => rect_distance(rect, *x, *y) <= *r,
             (
-                Self::Sweep { x, y, r },
-                Self::Sweep {
+                Self::Circle { x, y, r },
+                Self::Circle {
                     x: x2,
                     y: y2,
                     r: r2,
@@ -195,6 +196,14 @@ impl Shape {
             ) => (x2 - x).hypot(y2 - y) <= r + r2,
         }
     }
+}
+
+/// One way a model is on a node: its fields and its body there.
+#[derive(Debug, Clone, Copy)]
+struct Cover {
+    model: usize,
+    fields: Shape,
+    body: Shape,
 }
 
 /// How far `(x, y)` lies from `rect`; 0 inside it.
@@ -206,14 +215,14 @@ fn rect_distance(rect: &OrientedRect, x: f64, y: f64) -> f64 {
     along.max(0.0).hypot(across.max(0.0))
 }
 
-/// The outlines on one node, each with the index of its model.
+/// The ways models are on one node.
 struct NodeOutline<'a> {
     id: &'a str,
     x: f64,
     y: f64,
-    /// The farthest any of its outlines reaches from the node.
+    /// The farthest any of its fields reaches from the node.
     reach: f64,
-    shapes: Vec<(usize, Shape)>,
+    covers: Vec<Cover>,
     turns: bool,
 }
 
@@ -225,7 +234,7 @@ impl<'a> NodeOutline<'a> {
             x,
             y,
             reach: 0.0,
-            shapes: Vec::new(),
+            covers: Vec::new(),
             turns: false,
         };
         for (m, model) in models.iter().enumerate() {
@@ -248,18 +257,24 @@ impl<'a> NodeOutline<'a> {
                         .iter()
                         .any(|(l, may_turn)| *may_turn && angle_between(*a, *l) > SAME_HEADING_RAD)
                 });
+            let margin = model.side_margin_m;
             if turning {
                 let r = model.sweep_m();
-                outline.push(m, Shape::Sweep { x, y, r }, r);
+                outline.push(Cover {
+                    model: m,
+                    fields: Shape::Circle {
+                        x,
+                        y,
+                        r: r + margin,
+                    },
+                    body: Shape::Circle { x, y, r },
+                });
                 outline.turns = true;
             }
             if !node.stands {
                 continue;
             }
-            let (l, w) = (
-                0.5f64.mul_add(model.length_m, model.side_margin_m),
-                0.5f64.mul_add(model.width_m, model.side_margin_m),
-            );
+            let (l, w) = (0.5 * model.length_m, 0.5 * model.width_m);
             let mut faced: Vec<f64> = Vec::new();
             for heading in arrive.iter().copied().chain(leave.iter().map(|e| e.0)) {
                 // A body faced either way round is the same rectangle.
@@ -270,16 +285,34 @@ impl<'a> NodeOutline<'a> {
                     continue;
                 }
                 faced.push(heading);
-                let body = OrientedRect::in_frame(x, y, heading, -l, l, -w, w);
-                outline.push(m, Shape::Body(body), l.hypot(w));
+                let rect = |grow: f64| {
+                    Shape::Rect(OrientedRect::in_frame(
+                        x,
+                        y,
+                        heading,
+                        -(l + grow),
+                        l + grow,
+                        -(w + grow),
+                        w + grow,
+                    ))
+                };
+                outline.push(Cover {
+                    model: m,
+                    fields: rect(margin),
+                    body: rect(0.0),
+                });
             }
         }
-        (!outline.shapes.is_empty()).then_some(outline)
+        (!outline.covers.is_empty()).then_some(outline)
     }
 
-    fn push(&mut self, model: usize, shape: Shape, reach: f64) {
-        self.shapes.push((model, shape));
+    fn push(&mut self, cover: Cover) {
+        let reach = match cover.fields {
+            Shape::Rect(r) => r.half_length.hypot(r.half_width),
+            Shape::Circle { r, .. } => r,
+        };
         self.reach = self.reach.max(reach);
+        self.covers.push(cover);
     }
 }
 
@@ -289,9 +322,9 @@ fn angle_between(a: f64, b: f64) -> f64 {
     d.min(TAU - d)
 }
 
-/// The overlapping pairs of `outlines` (sorted by id), found through a grid of
+/// The interfering pairs of `outlines` (sorted by id), found through a grid of
 /// cells twice the farthest reach wide, so a pair lies in neighbouring cells.
-fn pairs(outlines: &[NodeOutline<'_>], models: &[ModelOutline]) -> Vec<InterferingPair> {
+fn pairs(outlines: &[NodeOutline<'_>]) -> Vec<InterferingPair> {
     let cell = 2.0 * outlines.iter().map(|o| o.reach).fold(0.0, f64::max);
     if cell <= 0.0 {
         return Vec::new();
@@ -315,19 +348,21 @@ fn pairs(outlines: &[NodeOutline<'_>], models: &[ModelOutline]) -> Vec<Interferi
                 if distance > a.reach + b.reach {
                     continue;
                 }
-                let reach = |m: usize, n: usize| models[m].sweep_m() + models[n].sweep_m();
-                let hit = a
-                    .shapes
+                let mut models: Vec<(usize, usize)> = a
+                    .covers
                     .iter()
-                    .flat_map(|sa| b.shapes.iter().map(move |sb| (sa, sb)))
-                    .filter(|(sa, sb)| sa.1.overlaps(&sb.1))
-                    .max_by(|p, q| reach(p.0.0, p.1.0).total_cmp(&reach(q.0.0, q.1.0)));
-                if let Some((sa, sb)) = hit {
+                    .flat_map(|ca| b.covers.iter().map(move |cb| (ca, cb)))
+                    .filter(|(ca, cb)| ca.fields.overlaps(&cb.body) || cb.fields.overlaps(&ca.body))
+                    .map(|(ca, cb)| (ca.model, cb.model))
+                    .collect();
+                models.sort_unstable();
+                models.dedup();
+                if !models.is_empty() {
                     found.push(InterferingPair {
                         a: a.id.to_owned(),
                         b: b.id.to_owned(),
                         distance_m: distance,
-                        models: (models[sa.0].id.clone(), models[sb.0].id.clone()),
+                        models,
                         turns: (a.turns, b.turns),
                     });
                 }
@@ -342,8 +377,8 @@ fn pairs(outlines: &[NodeOutline<'_>], models: &[ModelOutline]) -> Vec<Interferi
 mod tests {
     use super::*;
 
-    /// A body 2.1 m long and 1.3 m wide with a 0.3 m margin: 2.7 × 1.9 m
-    /// standing, a 1.53 m sweep turning.
+    /// A body 2.1 m long and 1.3 m wide with a 0.3 m margin: fields 2.7 ×
+    /// 1.9 m standing, a 1.24 m sweep turning and its fields 1.54 m.
     fn carrier() -> ModelOutline {
         ModelOutline {
             id: "carrier".to_owned(),
@@ -395,11 +430,12 @@ mod tests {
         pairs.iter().find(|p| p.a == a && p.b == b)
     }
 
-    /// One robot behind another on a lane: grown bodies 2.7 m long, so nodes
-    /// 2.5 m apart interfere and 2.8 m apart do not.
+    /// One robot behind another on a lane: fields 1.35 m ahead of one, the body
+    /// of the other 1.05 m back from its node, so nodes 2.3 m apart interfere
+    /// and 2.5 m apart do not; the margin counts once, not on both robots.
     #[test]
-    fn nodes_in_a_row_closer_than_two_grown_half_bodies_interfere() {
-        for (gap, expected) in [(2.5, true), (2.8, false)] {
+    fn nodes_in_a_row_closer_than_fields_and_body_interfere() {
+        for (gap, expected) in [(2.3, true), (2.5, false)] {
             let nodes = [
                 node("a", 0.0, 0.0),
                 node("b", gap, 0.0),
@@ -420,10 +456,11 @@ mod tests {
         }
     }
 
-    /// Lanes side by side, not linked: grown bodies 1.9 m wide.
+    /// Lanes side by side, not linked: fields 0.95 m to the side of one, the
+    /// body of the other 0.65 m.
     #[test]
-    fn nodes_on_lanes_side_by_side_interfere_across_the_grown_width() {
-        for (gap, expected) in [(1.8, true), (2.0, false)] {
+    fn nodes_on_lanes_side_by_side_interfere_across_fields_and_body() {
+        for (gap, expected) in [(1.5, true), (1.7, false)] {
             let nodes = [
                 node("a1", 0.0, 0.0),
                 node("a2", 10.0, 0.0),
@@ -436,34 +473,65 @@ mod tests {
         }
     }
 
-    /// A robot turning at a corner sweeps 1.53 m round it, so a robot standing
-    /// beside the corner clear of the corner robot's body is still inside.
+    /// A robot turning at a corner reaches 1.54 m round it with its fields, so
+    /// a robot standing beside the corner clear of its fields ahead is inside.
     #[test]
     fn a_corner_a_robot_turns_on_reaches_round_to_the_side() {
-        // Corner `c`: in from the west, out to the north. `s` stands 2.4 m east
-        // of it on a lane running north, its grown body 0.95 m to either side.
+        // Corner `c`: in from the west, out to the north. `s` stands 2.1 m east
+        // of it on a lane running north, its body 0.65 m to either side.
         let nodes = [
             node("w", -5.0, 0.0),
             node("c", 0.0, 0.0),
             node("n", 0.0, 5.0),
-            node("s", 2.4, 0.0),
-            node("s2", 2.4, -5.0),
+            node("s", 2.1, 0.0),
+            node("s2", 2.1, -5.0),
         ];
         let links = [link("w", "c"), link("c", "n"), link("s2", "s")];
         let pairs = interfering_pairs(&nodes, &links, &[carrier()], every);
         assert_eq!(pair(&pairs, "c", "s").map(|p| p.turns), Some((true, false)));
 
-        // Neither link lets it turn: 2.4 m apart, the bodies alone (1.35 m
-        // ahead of `c`, 0.95 m beside `s`) do not meet.
+        // Neither link lets it turn: `c`'s fields end 1.35 m ahead of it and
+        // `s`'s 0.95 m beside it, short of the other's body either way.
         let no_turn = links.map(|mut l| {
             l.drive.rotation_allowed = false;
             l
         });
         let pairs = interfering_pairs(&nodes, &no_turn, &[carrier()], every);
         assert!(pair(&pairs, "c", "s").is_none(), "{pairs:?}");
+
+        // 2.3 m off, `s` is clear: past `c`'s fields by its body, and `c`'s
+        // sweep is its body, not grown, against `s`'s fields.
+        let mut far = nodes;
+        far[3].x = 2.3;
+        far[4].x = 2.3;
+        let pairs = interfering_pairs(&far, &links, &[carrier()], every);
+        assert!(pair(&pairs, "c", "s").is_none(), "{pairs:?}");
     }
 
-    /// The outline on a node is of the models that drive a link it is on.
+    /// Each robot's fields reach as far as its own margin: with margins of
+    /// 0.5 and 0.1 m on bodies 1 m square, nodes 1.3 m apart interfere for a
+    /// wide-margined robot on either node, not for two narrow ones.
+    #[test]
+    fn each_robot_reaches_by_its_own_margin() {
+        let square = |id: &str, side_margin_m| ModelOutline {
+            id: id.to_owned(),
+            length_m: 1.0,
+            width_m: 1.0,
+            side_margin_m,
+            turns_on_spot: false,
+        };
+        let models = [square("wide", 0.5), square("narrow", 0.1)];
+        let nodes = [node("a", 0.0, 0.0), node("b", 1.3, 0.0)];
+        let pairs = interfering_pairs(&nodes, &[link("a", "b")], &models, every);
+        assert_eq!(
+            pair(&pairs, "a", "b").map(|p| p.models.clone()),
+            Some(vec![(0, 0), (0, 1), (1, 0)])
+        );
+    }
+
+    /// The models on a node are those that drive a link it is on, and a pair
+    /// names the two models that interfere there: two carriers 2 m apart do,
+    /// a carrier and a small robot do not.
     #[test]
     fn a_node_only_a_small_model_drives_to_takes_the_small_outline() {
         let nodes = [
@@ -480,10 +548,7 @@ mod tests {
         );
         let pairs = interfering_pairs(&nodes, &links, &models, every);
         assert_eq!(ids(&pairs), [("a", "b"), ("b", "c")]);
-        assert_eq!(
-            pairs[0].models,
-            ("carrier".to_owned(), "carrier".to_owned())
-        );
+        assert_eq!(pairs[0].models, [(0, 0)]);
     }
 
     /// Nobody stands on a node it only passes.
@@ -501,8 +566,8 @@ mod tests {
     }
 
     /// A dock's contact, driven into forward and backed out of, faces one way
-    /// and never turns; a dead end left forward is turned on. A lane 1.8 m
-    /// beside the contact meets its grown body either way.
+    /// and never turns; a dead end left forward is turned on. A lane 1.5 m
+    /// beside the contact meets its fields either way.
     #[test]
     fn a_contact_backed_out_of_is_not_turned_on_and_a_dead_end_is() {
         let contact = |turns| {
@@ -512,8 +577,8 @@ mod tests {
                     turns,
                     ..node("k", 0.0, 2.5)
                 },
-                node("l", 1.8, 2.5),
-                node("l2", 1.8, 10.0),
+                node("l", 1.5, 2.5),
+                node("l2", 1.5, 10.0),
             ]
         };
         let out = |orientation| SiteLink {
@@ -552,8 +617,8 @@ mod tests {
             node("w", -5.0, 0.0),
             node("c", 0.0, 0.0),
             node("n", 0.0, 5.0),
-            node("s", 2.4, 0.0),
-            node("s2", 2.4, -5.0),
+            node("s", 2.1, 0.0),
+            node("s2", 2.1, -5.0),
         ];
         let links = [link("w", "c"), link("c", "n"), link("s2", "s")];
         let pairs = interfering_pairs(&nodes, &links, &[steering], every);

@@ -3,8 +3,9 @@
 //!
 //! Which nodes interfere depends on the robots that drive there as well as on
 //! the network, so the table is worked out again when either changes, not each
-//! tick. A robot that holds a node holds its partners with it, and no other
-//! robot is let onto them: none is stood beside a node a robot turns on, none
+//! tick, and it says for which two robots each pair interferes. A robot that
+//! holds a node holds its partners with it against the robots it would
+//! interfere with there: none is stood beside a node a robot turns on, none
 //! turns beside one standing, and none passes either. See ADR-105.
 
 use std::collections::HashMap;
@@ -55,11 +56,34 @@ impl RobotOutline {
     }
 }
 
+/// A node another one interferes with, and for which robots: each two
+/// outlines, by [`NodePairs::index_of`], one on the first node and the other on
+/// this one, that interfere there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Partner {
+    pub node: String,
+    pub outlines: Vec<(usize, usize)>,
+}
+
+impl Partner {
+    /// Whether a robot of outline `here` on the first node interferes with one
+    /// of outline `there` on this one. A robot whose outline is not known
+    /// interferes with any it could.
+    #[must_use]
+    pub fn between(&self, here: Option<usize>, there: Option<usize>) -> bool {
+        self.outlines.iter().any(|(h, t)| {
+            here.is_none_or(|here| here == *h) && there.is_none_or(|there| there == *t)
+        })
+    }
+}
+
 /// Node id → the nodes it interferes with, for the outlines it was worked out
 /// for. Empty until worked out.
 #[derive(Debug, Clone, Default)]
 pub struct NodePairs {
     built_for: Option<Vec<RobotOutline>>,
+    table: Arc<HashMap<String, Vec<Partner>>>,
+    /// The same nodes, for whichever robots.
     partners: Arc<HashMap<String, Vec<String>>>,
 }
 
@@ -89,19 +113,49 @@ impl NodePairs {
         let pairs = interfering_pairs(&nodes, &site_links, &models, |m, i| {
             links[i].trajectory.is_none() || outlines[m].follows_curves
         });
-        let mut partners: HashMap<String, Vec<String>> = HashMap::new();
+        let mut table: HashMap<String, Vec<Partner>> = HashMap::new();
         for pair in pairs {
-            partners
-                .entry(pair.a.clone())
-                .or_default()
-                .push(pair.b.clone());
-            partners.entry(pair.b).or_default().push(pair.a);
+            let back = pair.models.iter().map(|(a, b)| (*b, *a)).collect();
+            table.entry(pair.a.clone()).or_default().push(Partner {
+                node: pair.b.clone(),
+                outlines: pair.models,
+            });
+            table.entry(pair.b).or_default().push(Partner {
+                node: pair.a,
+                outlines: back,
+            });
         }
-        self.partners = Arc::new(partners);
+        self.partners = Arc::new(
+            table
+                .iter()
+                .map(|(node, partners)| {
+                    (
+                        node.clone(),
+                        partners.iter().map(|p| p.node.clone()).collect(),
+                    )
+                })
+                .collect(),
+        );
+        self.table = Arc::new(table);
         self.built_for = Some(outlines);
     }
 
+    /// The index of `outline` among those the table was worked out for, which
+    /// [`Partner::outlines`] name robots by.
+    #[must_use]
+    pub fn index_of(&self, outline: &RobotOutline) -> Option<usize> {
+        self.built_for.as_ref()?.iter().position(|o| o == outline)
+    }
+
     /// The table as it stands.
+    #[must_use]
+    pub fn table(&self) -> Arc<HashMap<String, Vec<Partner>>> {
+        Arc::clone(&self.table)
+    }
+
+    /// The table as it stands, for whichever robots: where it matters which
+    /// robot comes there next is not known, as when choosing a place for one
+    /// to wait at.
     #[must_use]
     pub fn partners(&self) -> Arc<HashMap<String, Vec<String>>> {
         Arc::clone(&self.partners)

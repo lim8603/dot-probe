@@ -365,6 +365,25 @@ impl DoorSpan {
     }
 }
 
+/// What of `input`'s robot sets which nodes interfere for it; `None` when its
+/// footprint is not entered, and it then interferes with any robot it could.
+/// One that has not said how it drives is taken to turn on the spot, as its
+/// outline is the wider. See ADR-105.
+fn robot_outline(input: &RobotInput) -> Option<crate::node_pairs::RobotOutline> {
+    use probe_fleet_interface::Kinematics;
+    let drive = input
+        .handover
+        .announce
+        .as_ref()
+        .and_then(|announce| announce.drive.as_ref());
+    Some(crate::node_pairs::RobotOutline {
+        footprint: input.footprint?,
+        turns_on_spot: drive
+            .is_none_or(|d| matches!(d.kinematics, Kinematics::Differential | Kinematics::Mecanum)),
+        follows_curves: follows_curves(input),
+    })
+}
+
 /// Whether `input`'s robot said it drives a curved link along its curve. One
 /// that did not say, an older robot among them, is taken not to: driven
 /// straight, a curve would cut across whatever lies inside it. See ADR-096.
@@ -1937,9 +1956,15 @@ struct TurnsTaken {
 #[derive(Debug, Default)]
 struct NodeHolds {
     nodes: HashMap<String, Vec<Uuid>>,
+    /// Node id → the robots that hold it beside a node they hold, each with
+    /// that node: they hold it only against the robots they would interfere
+    /// with there.
+    beside: HashMap<String, Vec<(Uuid, String)>>,
     lanes: HashMap<usize, Vec<(Uuid, Option<bool>)>>,
-    /// Node id → the nodes it interferes with.
-    partners: Arc<HashMap<String, Vec<String>>>,
+    /// Node id → the nodes it interferes with, and for which robots.
+    partners: Arc<HashMap<String, Vec<crate::node_pairs::Partner>>>,
+    /// Robot → its outline in `partners`; a robot not here has none known.
+    outlines: HashMap<Uuid, usize>,
 }
 
 /// Where a route is first held by another robot: the index to stop short of,
@@ -1953,24 +1978,63 @@ struct Held {
 }
 
 impl NodeHolds {
-    /// No holds yet, with the node pairs `world` holds together.
-    fn of(world: &WorldContext) -> Self {
+    /// No holds yet, with the node pairs `world` holds together for the robots
+    /// of `inputs`.
+    fn of(world: &WorldContext, inputs: &[RobotInput]) -> Self {
         Self {
-            partners: world.node_pairs.partners(),
+            partners: world.node_pairs.table(),
+            outlines: inputs
+                .iter()
+                .filter_map(|input| {
+                    let outline = robot_outline(input)?;
+                    Some((input.robot_id, world.node_pairs.index_of(&outline)?))
+                })
+                .collect(),
             ..Self::default()
         }
     }
 
-    /// `robot` holds `node` and the nodes that interfere with it.
+    /// `robot` holds `node`, and the nodes that interfere with it against the
+    /// robots it would interfere with there.
     fn take(&mut self, node: &str, robot: Uuid) {
+        let holders = self.nodes.entry(node.to_owned()).or_default();
+        if !holders.contains(&robot) {
+            holders.push(robot);
+        }
         let partners = Arc::clone(&self.partners);
-        let with = partners.get(node).into_iter().flatten().map(String::as_str);
-        for node in std::iter::once(node).chain(with) {
-            let holders = self.nodes.entry(node.to_owned()).or_default();
-            if !holders.contains(&robot) {
-                holders.push(robot);
+        for partner in partners.get(node).into_iter().flatten() {
+            let beside = self.beside.entry(partner.node.clone()).or_default();
+            if !beside.iter().any(|(r, from)| *r == robot && from == node) {
+                beside.push((robot, node.to_owned()));
             }
         }
+    }
+
+    /// The robots other than `robot` that hold `node` against it: on it, or
+    /// beside it where the two would interfere.
+    fn holders_of(&self, node: &str, robot: Uuid) -> Vec<Uuid> {
+        let own = self.outlines.get(&robot).copied();
+        let mut holders: Vec<Uuid> = self
+            .nodes
+            .get(node)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|r| *r != robot)
+            .collect();
+        for (other, from) in self.beside.get(node).into_iter().flatten() {
+            let interferes = self
+                .partners
+                .get(from)
+                .into_iter()
+                .flatten()
+                .find(|p| p.node == node)
+                .is_some_and(|p| p.between(self.outlines.get(other).copied(), own));
+            if *other != robot && interferes && !holders.contains(other) {
+                holders.push(*other);
+            }
+        }
+        holders
     }
 
     /// `robot` holds `lane` its way (`Some(true)` = the lane's own way), or
@@ -2075,7 +2139,7 @@ impl NodeHolds {
             && self
                 .partners
                 .get(&route[end])
-                .is_some_and(|partners| partners.contains(waited))
+                .is_some_and(|partners| partners.iter().any(|p| p.node == *waited))
         {
             end -= 1;
         }
@@ -2108,14 +2172,7 @@ impl NodeHolds {
         let entry = world.dock_entry_index(route);
         for i in from..=last {
             if i > from {
-                let others: Vec<Uuid> = self
-                    .nodes
-                    .get(&route[i])
-                    .into_iter()
-                    .flatten()
-                    .copied()
-                    .filter(|r| *r != robot)
-                    .collect();
+                let others = self.holders_of(&route[i], robot);
                 if !others.is_empty() {
                     return Some(Held {
                         index: i,
@@ -9665,31 +9722,12 @@ impl FleetCore {
     }
 
     /// Works out again which nodes traffic holds together, if the robots in
-    /// `inputs` or the world changed since. A robot whose footprint is not
-    /// entered counts for none. One that has not said how it drives is taken
-    /// to turn on the spot, as its outline is the wider.
+    /// `inputs` or the world changed since (see [`robot_outline`]).
     fn refresh_node_pairs(&mut self, inputs: &[RobotInput]) {
-        use probe_fleet_interface::Kinematics;
         let Some(world) = self.world.as_mut() else {
             return;
         };
-        let outlines = inputs
-            .iter()
-            .filter_map(|input| {
-                let drive = input
-                    .handover
-                    .announce
-                    .as_ref()
-                    .and_then(|announce| announce.drive.as_ref());
-                Some(crate::node_pairs::RobotOutline {
-                    footprint: input.footprint?,
-                    turns_on_spot: drive.is_none_or(|d| {
-                        matches!(d.kinematics, Kinematics::Differential | Kinematics::Mecanum)
-                    }),
-                    follows_curves: follows_curves(input),
-                })
-            })
-            .collect();
+        let outlines = inputs.iter().filter_map(robot_outline).collect();
         world.node_pairs.refresh(&world.graph, outlines);
     }
 
@@ -9990,7 +10028,7 @@ impl FleetCore {
         let Some(world) = self.world.as_ref() else {
             return NodeHolds::default();
         };
-        let mut holds = NodeHolds::of(world);
+        let mut holds = NodeHolds::of(world, inputs);
         for input in inputs {
             let robot = input.robot_id;
             let (x, y) = input.position;
@@ -28162,6 +28200,32 @@ pub(crate) mod tests {
         );
     }
 
+    /// A robot beside a node holds it only against the robots it would
+    /// interfere with there: a carrier standing at N6 reaches another carrier
+    /// at N4, 2 m off, but not a small robot there, so the small one is let on
+    /// to N4 and the carrier only to N3. See ADR-105.
+    #[test]
+    fn a_node_beside_a_robot_is_held_against_the_robots_it_would_reach() {
+        let footprint = |length_m, width_m| crate::node_pairs::Footprint {
+            length_m,
+            width_m,
+            field_side_margin_m: 0.3,
+        };
+        let release_past = |mover: crate::node_pairs::Footprint| {
+            let graph = line_graph(10, None);
+            let mut core = core_on_line(&graph, Vec::new());
+            let (robot, idle, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+            hold_release(&mut core, robot, task, line_route(10), 0);
+            let mut going = releasing(robot, 0.0, 1, task);
+            going.footprint = Some(mover);
+            let mut standing = input(idle, 6.0, 0.0, true);
+            standing.footprint = Some(footprint(2.1, 1.3));
+            released(&core.gate_traffic(&[going, standing]), robot)
+        };
+        assert_eq!(release_past(footprint(2.1, 1.3)), [(1, 3)], "a carrier");
+        assert_eq!(release_past(footprint(0.8, 0.6)), [(1, 4)], "a small robot");
+    }
+
     /// A drive goes out released short of the nodes that interfere with one an
     /// idle robot stands at, on its first tick as on any later one.
     #[test]
@@ -28205,11 +28269,11 @@ pub(crate) mod tests {
         let nodes = vec![
             node("N40", 0.0, 4.0),
             node("N50", 3.0, 4.0),
-            node("N60", 5.833, 4.0),
-            node("N69", 8.667, 4.0),
+            node("N60", 5.5, 4.0),
+            node("N69", 8.0, 4.0),
             node("N39", 0.0, 0.0),
             node("N49", 3.0, 0.0),
-            node("N59", 5.833, 0.0),
+            node("N59", 5.5, 0.0),
         ];
         let mut links = vec![
             link("L69", "N69", "N60"),
@@ -28239,7 +28303,7 @@ pub(crate) mod tests {
                 Uuid::new_v4(),
             );
             hold_release(&mut core, b, b_task, down.clone(), 0);
-            let b_at = sized(at(b, (8.667, 4.0), 1, b_task));
+            let b_at = sized(at(b, (8.0, 4.0), 1, b_task));
             let standing = sized(input(a, 3.0, 0.0, true));
             let b_released = released(&core.gate_traffic(&[standing, b_at.clone()]), b);
             hold_release(&mut core, a, a_task, out.clone(), 0);
@@ -28267,7 +28331,7 @@ pub(crate) mod tests {
         hold_release(&mut core, a, a_task, out.clone(), 0);
         let inputs = [
             carrier(at(a, (3.0, 0.0), 1, a_task)),
-            carrier(at(b, (5.833, 4.0), 2, b_task)),
+            carrier(at(b, (5.5, 4.0), 2, b_task)),
         ];
         core.traffic(&inputs);
         assert!(core.same_ring(a, b), "a ring: {:?}", core.node_waits);
@@ -28282,7 +28346,7 @@ pub(crate) mod tests {
             let mut core = core_on_line(&graph, Vec::new());
             let (mission, task) = nav_mission_to("N59");
             core.submit_mission(mission).unwrap();
-            let mut b_at = announcing(input(b, 8.667, 4.0, true), "b1");
+            let mut b_at = announcing(input(b, 8.0, 4.0, true), "b1");
             b_at.handover.announce.as_mut().unwrap().contract_version = ROUTE_WINDOW_CONTRACT;
             let inputs = [sized(b_at), sized(input(a, 3.0, 0.0, false))];
             let spec = core
