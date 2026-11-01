@@ -1947,8 +1947,18 @@ impl ReleaseStep {
     }
 }
 
+/// What a robot waits for in traffic, which [`FleetCore::by_wait`] orders the
+/// robots' turns by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WaitedFor {
+    /// The first zones ahead it asks for.
+    Zones(Vec<String>),
+    /// The node it was held short of.
+    Node(String),
+}
+
 /// One robot's turn in this tick's traffic, taken in the order
-/// [`FleetCore::by_zone_wait`] puts them: one that drives by releases, with its
+/// [`FleetCore::by_wait`] puts them: one that drives by releases, with its
 /// way ahead, or one stopped and let go by Pause and Resume, with the zones its
 /// next hop asks for.
 #[derive(Debug)]
@@ -3549,15 +3559,15 @@ pub struct FleetCore {
     /// where it crosses into several at one point), so a `Grant` is recorded
     /// once per zone entry rather than every tick it re-requests.
     last_grant: HashMap<Uuid, Vec<String>>,
-    /// The first zones ahead each robot waits for, and where it began to wait
-    /// for them in the order robots began to: traffic takes the robots that
-    /// have waited longest first (see [`Self::by_zone_wait`]). Kept while the
-    /// robot asks for the same zones, granted or not, so a robot let in keeps
-    /// its turn until it is in. An order, not a time, so robots that began in
-    /// one tick keep the order they came in.
-    zone_wait_since: HashMap<Uuid, (Vec<String>, u64)>,
+    /// What each robot waits for, the first zones ahead or the node it was
+    /// held short of, and where it began to wait for it in the order robots
+    /// began to: traffic takes the robots that have waited longest first (see
+    /// [`Self::by_wait`]). Kept while the robot waits for the same, granted or
+    /// not, so a robot let in keeps its turn until it is in. An order, not a
+    /// time, so robots that began in one tick keep the order they came in.
+    turn_wait_since: HashMap<Uuid, (WaitedFor, u64)>,
     /// The next place in that order.
-    zone_wait_next: u64,
+    turn_wait_next: u64,
     /// What each robot that drives by releases has been let drive of its
     /// route: set with the route, grown by traffic, dropped with the route.
     releases: HashMap<Uuid, RouteRelease>,
@@ -3901,8 +3911,8 @@ impl FleetCore {
             released: BTreeSet::new(),
             hold_mismatch_since: HashMap::new(),
             last_grant: HashMap::new(),
-            zone_wait_since: HashMap::new(),
-            zone_wait_next: 0,
+            turn_wait_since: HashMap::new(),
+            turn_wait_next: 0,
             releases: HashMap::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
@@ -9961,6 +9971,11 @@ impl FleetCore {
     }
 
     fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let held_short: HashMap<Uuid, String> = self
+            .node_waits
+            .iter()
+            .map(|(robot, wait)| (*robot, wait.node.clone()))
+            .collect();
         self.clear_traffic_waits();
         self.recover_releases(inputs);
         let (progress, holds) = self.progress_and_holds(inputs);
@@ -10007,7 +10022,7 @@ impl FleetCore {
             }
             (occupancy, turns, clear_ahead)
         };
-        let turns = self.by_zone_wait(turns);
+        let turns = self.by_wait(turns, &held_short);
 
         let mut interrupts = self.resume_release_drivers(&turns);
         // A tick with no requests at all is the one where the last held robot
@@ -10074,54 +10089,59 @@ impl FleetCore {
     }
 
     /// Puts this tick's traffic turns in the order they are taken: the robots
-    /// that wait for zones ahead take the places they came in among themselves,
-    /// those that have waited longest first; the rest keep theirs. A zone two
-    /// robots ask for in one tick goes to the one taken first,
-    /// so taken as they came alone, a robot late in that order loses every
-    /// such tick, and one that meets a steady stream of robots from another way
-    /// at a zone waits for as long as the stream lasts. See ADR-103.
-    fn by_zone_wait(&mut self, turns: Vec<TrafficTurn>) -> Vec<TrafficTurn> {
-        let waiting: Vec<(Uuid, &[String])> = turns
+    /// that wait, for zones ahead or for the node they were held short of last
+    /// tick (`held_short`), come first, those that have waited longest first; the rest follow
+    /// in the order they came. A zone or a node two robots would take in one
+    /// tick goes to the one taken first, so taken as they came alone, a robot
+    /// late in that order loses every such tick, and one that meets a steady
+    /// stream of robots from another way at a zone or a merging node waits for
+    /// as long as the stream lasts. A robot let drive on with no wait goes
+    /// after those that wait, or it would take the node first again and again.
+    /// See ADR-103.
+    fn by_wait(
+        &mut self,
+        turns: Vec<TrafficTurn>,
+        held_short: &HashMap<Uuid, String>,
+    ) -> Vec<TrafficTurn> {
+        let waiting: Vec<(Uuid, WaitedFor)> = turns
             .iter()
             .filter_map(|turn| match turn {
                 TrafficTurn::Release(step) => step
                     .first
                     .as_ref()
-                    .map(|(_, zones)| (step.robot, zones.as_slice())),
-                TrafficTurn::Hop(robot, zones) => Some((*robot, zones.as_slice())),
+                    .map(|(_, zones)| WaitedFor::Zones(zones.clone()))
+                    .or_else(|| {
+                        held_short
+                            .get(&step.robot)
+                            .map(|node| WaitedFor::Node(node.clone()))
+                    })
+                    .map(|waited| (step.robot, waited)),
+                TrafficTurn::Hop(robot, zones) => Some((*robot, WaitedFor::Zones(zones.clone()))),
             })
             .collect();
-        self.zone_wait_since.retain(|robot, (zones, _)| {
+        self.turn_wait_since.retain(|robot, (waited, _)| {
             waiting
                 .iter()
-                .any(|(other, now)| other == robot && *now == zones.as_slice())
+                .any(|(other, now)| other == robot && now == waited)
         });
-        for (robot, zones) in waiting {
-            if !self.zone_wait_since.contains_key(&robot) {
-                self.zone_wait_since
-                    .insert(robot, (zones.to_vec(), self.zone_wait_next));
-                self.zone_wait_next += 1;
+        for (robot, waited) in waiting {
+            if !self.turn_wait_since.contains_key(&robot) {
+                self.turn_wait_since
+                    .insert(robot, (waited, self.turn_wait_next));
+                self.turn_wait_next += 1;
             }
         }
-        let since = &self.zone_wait_since;
+        let since = &self.turn_wait_since;
         let place = |turn: &TrafficTurn| since.get(&turn.robot()).map(|(_, place)| *place);
-        let (mut waiters, mut placed): (Vec<_>, Vec<_>) = turns
-            .into_iter()
-            .enumerate()
-            .partition(|(_, turn)| place(turn).is_some());
-        let slots: Vec<usize> = waiters.iter().map(|(slot, _)| *slot).collect();
-        waiters.sort_by_key(|(_, turn)| place(turn));
-        placed.extend(
-            slots
-                .into_iter()
-                .zip(waiters.into_iter().map(|(_, turn)| turn)),
-        );
-        placed.sort_by_key(|(slot, _)| *slot);
-        placed.into_iter().map(|(_, turn)| turn).collect()
+        let (mut waiters, rest): (Vec<_>, Vec<_>) =
+            turns.into_iter().partition(|turn| place(turn).is_some());
+        waiters.sort_by_key(|turn| place(turn));
+        waiters.extend(rest);
+        waiters
     }
 
     /// Takes the robots of this tick's traffic one at a time, in the order
-    /// [`Self::by_zone_wait`] puts them (see [`TrafficTurn`]). A robot that
+    /// [`Self::by_wait`] puts them (see [`TrafficTurn`]). A robot that
     /// drives by releases has its way out of the zones ahead judged once (see
     /// [`ReleaseStep::way_out`]), against what the robots taken before it were
     /// let drive to this tick, and asks for the zones only where it is clear;
@@ -29000,7 +29020,17 @@ pub(crate) mod tests {
             core
         };
 
+        // Held short of `N6` the tick before, `past` has waited longer and is
+        // taken first.
         let mut core = core_with_both();
+        core.node_waits.insert(
+            past,
+            NodeWait {
+                node: "N6".to_owned(),
+                holders: Vec::new(),
+                lane: false,
+            },
+        );
         let verdicts = core.gate_traffic(&[past_at(), releasing(into, 0.5, 1, into_task)]);
         assert_eq!(released(&verdicts, past), [(1, 1)], "onto N6");
         assert_eq!(released(&verdicts, into), [(1, 3)], "short of the zone");
@@ -29016,6 +29046,59 @@ pub(crate) mod tests {
         let wait = core.node_waits.get(&past).expect("kept with the node");
         assert_eq!(wait.node, "N6");
         assert_eq!(wait.holders, [into]);
+    }
+
+    /// A robot held short of a merging node `N4` the tick before is taken
+    /// before one coming to it from `B`, whatever order they come in: taken in
+    /// that order alone, the one from `B` would take the node first, and one
+    /// that meets a steady stream there would wait as long as it lasts. With no
+    /// wait before, they are taken as they come. See ADR-103.
+    #[test]
+    fn a_robot_held_short_of_a_merging_node_takes_it_before_one_coming_to_it() {
+        let mut nodes: Vec<RouteNode> = (0..10)
+            .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+            .collect();
+        nodes.push(node("B", 4.0, -6.0));
+        let mut links: Vec<RouteLink> = (1..10)
+            .map(|i| link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
+            .collect();
+        links.push(link("LB", "B", "N4"));
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let (held, coming) = (Uuid::new_v4(), Uuid::new_v4());
+        let (held_task, coming_task) = (Uuid::new_v4(), Uuid::new_v4());
+        let coming_at = || {
+            let mut at = releasing(coming, 4.0, 1, coming_task);
+            at.position = (4.0, -6.0);
+            at
+        };
+        let core_with_both = || {
+            let mut core = core_on_line(&graph, Vec::new());
+            hold_release(&mut core, held, held_task, line_route(10), 3);
+            let coming_route = ["B", "N4"].map(str::to_owned).to_vec();
+            hold_release(&mut core, coming, coming_task, coming_route, 0);
+            core
+        };
+
+        let mut core = core_with_both();
+        let verdicts = core.gate_traffic(&[coming_at(), releasing(held, 3.0, 4, held_task)]);
+        assert_eq!(released(&verdicts, coming), [(1, 1)], "as they come");
+        assert!(released(&verdicts, held).is_empty(), "{verdicts:?}");
+
+        let mut core = core_with_both();
+        core.node_waits.insert(
+            held,
+            NodeWait {
+                node: "N4".to_owned(),
+                holders: Vec::new(),
+                lane: false,
+            },
+        );
+        let verdicts = core.gate_traffic(&[coming_at(), releasing(held, 3.0, 4, held_task)]);
+        assert!(!released(&verdicts, held).is_empty(), "{verdicts:?}");
+        assert!(released(&verdicts, coming).is_empty(), "{verdicts:?}");
+        let wait = core.node_waits.get(&coming).expect("held short of N4");
+        assert_eq!(wait.node, "N4");
+        assert_eq!(wait.holders, [held]);
     }
 
     /// A route that first touches a zone at a node on its edge leaves the zone
