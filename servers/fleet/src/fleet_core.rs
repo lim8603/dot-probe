@@ -2611,6 +2611,15 @@ const ENDED_TASK_RETENTION: usize = 4096;
 /// for a person (sim ms).
 pub const ENDED_TASK_GRACE_MS: u64 = 5_000;
 
+/// How long a robot that would otherwise stand for good, held in a ring of
+/// waits or idle in a held robot's way, stands at the node where the fleet
+/// already changed its course before it is changed there again (sim ms). A
+/// second change at one node risks a second turn in a row and the robot's
+/// place with it (ADR-106 D2), but a robot left to stand for good holds the
+/// robots behind it; a minute is long enough for another robot of a ring to
+/// be sent round first.
+const SAME_NODE_CHANGE_AFTER_MS: u64 = 60_000;
+
 /// How long a robot may report holding still otherwise than traffic holds it
 /// before it is sent the hold again, and how often after that (sim ms): past
 /// the frame that may still precede a Pause or Resume just sent, sparse enough
@@ -3597,6 +3606,15 @@ pub struct FleetCore {
     /// the robot is dropped, so the next tick's judgement sends it again: kept,
     /// it would stand for a cancel the robot never got, and none would follow.
     reroute_cancels: HashMap<Uuid, BTreeSet<String>>,
+    /// Robots on their way to a wait node being called back for work, each with
+    /// its move: its release is grown no further, and its move is cancelled
+    /// once it stands at the end of what it was let drive. See ADR-106 D3.
+    calling_back: HashMap<Uuid, Uuid>,
+    /// The node at which the fleet last changed each robot's course of its own
+    /// accord, with the sim time it did: it changes it there no more until the
+    /// robot has reached another node, but for a ring of waits, after
+    /// [`SAME_NODE_CHANGE_AFTER_MS`]. See ADR-106 D2.
+    changed_at: HashMap<Uuid, (String, u64)>,
     /// Since when (sim ms) each robot held short of another's node or lane has
     /// waited at that node.
     node_wait_since: HashMap<Uuid, (String, u64)>,
@@ -3897,6 +3915,8 @@ impl FleetCore {
             door_detours: HashMap::new(),
             reroutes: HashMap::new(),
             reroute_cancels: HashMap::new(),
+            calling_back: HashMap::new(),
+            changed_at: HashMap::new(),
             node_wait_since: HashMap::new(),
             doors_left_seen: std::collections::VecDeque::new(),
             failed_unstarted: HashSet::new(),
@@ -7982,6 +8002,7 @@ impl FleetCore {
         // another move.
         let given: HashSet<Uuid> = dispatches.iter().map(|d| d.robot_id).collect();
         let lap = Lap::start(self.tick_times.as_ref());
+        self.forget_course_changes(inputs);
         self.push_idle_blockers(inputs, &given);
         self.send_idle_to_wait(inputs, &given);
         dispatches.extend(self.send_charged_to_wait(inputs, &given));
@@ -8064,63 +8085,173 @@ impl FleetCore {
     }
 
     /// Calls back robots on their way to a wait node that could take work no
-    /// free robot took this tick: their move is cancelled, and once a robot has
-    /// let it go the work is allocated to it as to any idle robot. One robot is
-    /// called back for each task left. See ADR-095.
+    /// free robot took this tick, one robot for each task left: once a robot
+    /// has let its move go, the work is allocated to it as to any idle robot.
+    /// See ADR-095.
     ///
     /// The fit is judged on capabilities, as the scheduler judges it, rather
     /// than by asking the scheduler: allocation may keep state, and a robot
     /// called back may still be passed over for another when it stops.
     ///
-    /// A robot that could set off by no node from where it stands, as on a
-    /// link it cannot turn on, drives on to its wait node instead: stopped
-    /// there, it could take no work and be moved by no one but a person. So
-    /// does one turning on the spot at a node for as long as it turns, since it
-    /// would stop where the turn left it (see
-    /// [`WorldContext::turning_on_a_node`]); it is called back once it faces
-    /// the link it leaves by.
+    /// A robot that drives by releases is not stopped where it is: its release
+    /// is grown no further, and its move is cancelled once it stands at the end
+    /// of what it was let drive, a node it faces the link it came along on, so
+    /// it never stops on a link or partway through a turn. One let drive to its
+    /// wait node already arrives and takes the work idle. A call no longer
+    /// needed, the work taken by another or the move ended, is withdrawn, and
+    /// the robot drives on. See ADR-106 D3.
+    ///
+    /// One that does not drive by releases is cancelled where it is, and is
+    /// called back only from where it can set off: not where it could set off
+    /// by no node, as on a link it cannot turn on (stopped there, it could take
+    /// no work and be moved by no one but a person), nor while it turns on the
+    /// spot at a node (see [`WorldContext::turning_on_a_node`]). No robot is
+    /// called back at the node where the fleet last changed its course (see
+    /// [`Self::may_change_course`]).
     fn call_back_from_wait(
-        &self,
+        &mut self,
         inputs: &[RobotInput],
         left: &[TaskView],
     ) -> Vec<InterruptIntent> {
-        if left.is_empty() || self.wait_moves.is_empty() {
-            return Vec::new();
+        let mut picked = Vec::new();
+        if !left.is_empty() && !self.wait_moves.is_empty() {
+            let mut waiting: Vec<RobotView> = self
+                .robot_views(inputs, true)
+                .into_iter()
+                .filter(|r| self.wait_moves.get(&r.robot_id).is_some_and(|w| w.accepted))
+                .filter(|r| {
+                    inputs
+                        .iter()
+                        .find(|i| i.robot_id == r.robot_id)
+                        .is_some_and(|input| self.may_be_called_back(input))
+                })
+                .collect();
+            waiting.sort_unstable_by_key(|r| r.robot_id);
+            for task in left {
+                let Some(at) = waiting.iter().position(|r| {
+                    task.required_capabilities
+                        .iter()
+                        .all(|cap| r.capabilities.has(cap.as_str()))
+                }) else {
+                    continue;
+                };
+                picked.push(waiting.swap_remove(at).robot_id);
+            }
         }
-        let mut waiting: Vec<RobotView> = self
-            .robot_views(inputs, true)
-            .into_iter()
-            .filter(|r| self.wait_moves.get(&r.robot_id).is_some_and(|w| w.accepted))
-            .filter(|r| {
-                let input = inputs.iter().find(|i| i.robot_id == r.robot_id);
-                match (input, self.world.as_ref()) {
-                    (Some(input), Some(world)) => {
-                        !world.starts(input).is_empty() && !world.turning_on_a_node(input)
-                    }
-                    (input, None) => input.is_some(),
-                    (None, Some(_)) => false,
-                }
-            })
-            .collect();
-        waiting.sort_unstable_by_key(|r| r.robot_id);
+        self.calling_back.retain(|robot, _| picked.contains(robot));
         let mut called = Vec::new();
-        for task in left {
-            let Some(at) = waiting.iter().position(|r| {
-                task.required_capabilities
-                    .iter()
-                    .all(|cap| r.capabilities.has(cap.as_str()))
-            }) else {
+        for robot in picked {
+            let Some(input) = inputs.iter().find(|i| i.robot_id == robot) else {
                 continue;
             };
-            let robot = waiting.swap_remove(at);
-            called.push(InterruptIntent {
-                robot_id: robot.robot_id,
-                interrupt: Interrupt::CancelTask {
-                    task_id: self.wait_moves[&robot.robot_id].task,
-                },
-            });
+            let task = self.wait_moves[&robot].task;
+            match self.called_back_where(input, task) {
+                Some(true) => {
+                    self.calling_back.remove(&robot);
+                    self.note_course_change(input);
+                    called.push(InterruptIntent {
+                        robot_id: robot,
+                        interrupt: Interrupt::CancelTask { task_id: task },
+                    });
+                }
+                Some(false) => {
+                    self.calling_back.insert(robot, task);
+                }
+                None => {}
+            }
         }
         called
+    }
+
+    /// Whether `input`'s robot, on its way to a wait node, may be called back
+    /// for work from where it is now (see [`Self::call_back_from_wait`]).
+    fn may_be_called_back(&self, input: &RobotInput) -> bool {
+        if !self.may_change_course(input, false) {
+            return false;
+        }
+        if drives_by_release(input) && self.releases.contains_key(&input.robot_id) {
+            return true;
+        }
+        self.world
+            .as_ref()
+            .is_none_or(|world| !world.starts(input).is_empty() && !world.turning_on_a_node(input))
+    }
+
+    /// Where `input`'s robot, called back from its move `task`, stands for the
+    /// call: `Some(true)` to cancel the move now, `Some(false)` to let it drive
+    /// on to the end of its release and stop there, `None` to let it arrive at
+    /// its wait node, its release already reaching it. One that does not drive
+    /// by releases is cancelled now.
+    fn called_back_where(&self, input: &RobotInput, task: Uuid) -> Option<bool> {
+        let release = self
+            .releases
+            .get(&input.robot_id)
+            .filter(|release| release.task == task && drives_by_release(input));
+        let (Some(release), Some(route), Some(world)) = (
+            release,
+            self.routes.get(&input.robot_id),
+            self.world.as_ref(),
+        ) else {
+            return Some(true);
+        };
+        if release.until + 1 >= route.len() {
+            return None;
+        }
+        let (x, y) = input.position;
+        Some(world.node_at(x, y) == route.get(release.until).map(String::as_str))
+    }
+
+    /// Whether the fleet may change `input`'s robot's course of its own accord
+    /// now: not at the node where it last did, for a second change there would
+    /// turn it twice in a row, and the error turns gather would take it off
+    /// its place, until it has reached another node. One left as it is would
+    /// stand for good (`would_stand`), held in a ring of waits or idle in a
+    /// held robot's way, and is changed there again once it has stood there
+    /// [`SAME_NODE_CHANGE_AFTER_MS`]. See ADR-106 D2.
+    fn may_change_course(&self, input: &RobotInput, would_stand: bool) -> bool {
+        let Some((node, since)) = self.changed_at.get(&input.robot_id) else {
+            return true;
+        };
+        let (x, y) = input.position;
+        let here = self.world.as_ref().and_then(|world| world.node_at(x, y));
+        if here.is_some_and(|here| here != node) {
+            return true;
+        }
+        would_stand && self.clock.sim_time_ms().saturating_sub(*since) >= SAME_NODE_CHANGE_AFTER_MS
+    }
+
+    /// Records that the fleet changes `input`'s robot's course now, at the
+    /// node it stands at, or the nearest one if it stands at none.
+    fn note_course_change(&mut self, input: &RobotInput) {
+        let (x, y) = input.position;
+        let Some(node) = self.world.as_ref().and_then(|world| {
+            world
+                .node_at(x, y)
+                .or_else(|| world.nearest_node_id(x, y))
+                .map(str::to_owned)
+        }) else {
+            return;
+        };
+        self.changed_at
+            .insert(input.robot_id, (node, self.clock.sim_time_ms()));
+    }
+
+    /// Forgets, for each robot that has reached a node other than the one
+    /// where the fleet last changed its course, that change: it may be changed
+    /// again (see [`Self::may_change_course`]).
+    fn forget_course_changes(&mut self, inputs: &[RobotInput]) {
+        let Some(world) = self.world.as_ref() else {
+            return;
+        };
+        self.changed_at.retain(|robot, (node, _)| {
+            inputs
+                .iter()
+                .find(|i| i.robot_id == *robot)
+                .is_some_and(|input| {
+                    let (x, y) = input.position;
+                    world.node_at(x, y).is_none_or(|here| here == node)
+                })
+        });
     }
 
     /// Build the update-ready signal for a dispatched `software-update` hold
@@ -10222,7 +10353,9 @@ impl FleetCore {
     /// the least the robot may hold. A release that grows goes out with the
     /// next number, and what it lets the robot drive to joins `holds`. A robot
     /// held short of another's node is kept with that node for the stall alarm
-    /// and for moving an idle holder aside. See ADR-103.
+    /// and for moving an idle holder aside. One being called back for work is
+    /// let no further: it is to stop at the end of what it holds (ADR-106 D3).
+    /// See ADR-103.
     fn grow_release(
         &mut self,
         step: &ReleaseStep,
@@ -10230,6 +10363,9 @@ impl FleetCore {
         way_out: Option<Held>,
         holds: &mut NodeHolds,
     ) -> Option<InterruptIntent> {
+        if self.calling_back.contains_key(&step.robot) {
+            return None;
+        }
         let world = self.world.as_ref()?;
         let (Some(release), Some(route)) = (
             self.releases.get_mut(&step.robot),
@@ -10454,7 +10590,10 @@ impl FleetCore {
     /// moved aside again for good. The work it takes moves it as well.
     ///
     /// None is moved while a swap is reserved, the fleet stops or a hand-over
-    /// is awaited, as with the wait move after a charge.
+    /// is awaited, as with the wait move after a charge. Nor is one at the node
+    /// where the fleet last changed its course, until it has stood there
+    /// [`SAME_NODE_CHANGE_AFTER_MS`]: left idle in the way for good, it would
+    /// hold the robot waiting for good (see [`Self::may_change_course`]).
     fn push_idle_blockers(&mut self, inputs: &[RobotInput], given: &HashSet<Uuid>) {
         if (self.traffic_waits.is_empty() && self.node_waits.is_empty())
             || self.reserved_world.is_some()
@@ -10494,7 +10633,10 @@ impl FleetCore {
                 let Some(input) = inputs.iter().find(|i| i.robot_id == blocker) else {
                     continue;
                 };
-                if !Self::park_candidate(input, &busy) || given.contains(&blocker) {
+                if !Self::park_candidate(input, &busy)
+                    || given.contains(&blocker)
+                    || !self.may_change_course(input, true)
+                {
                     continue;
                 }
                 let Some(node) = self.free_wait_node_where(input, inputs, &off, |world, n| {
@@ -10511,6 +10653,7 @@ impl FleetCore {
                     continue;
                 };
                 tracing::info!(robot = %blocker, waiting = %waiting, node = %node, "moving an idle robot out of the way");
+                self.note_course_change(input);
                 let task = Uuid::new_v4();
                 self.reroutes.insert(task, off.clone());
                 self.wait_moves.insert(
@@ -13380,13 +13523,16 @@ impl FleetCore {
     /// edge left to send another. A Resume lost after the robot's route ended is
     /// a release and goes out again as one. A cancel that sends a task round
     /// robots in its way is dropped, so the next tick judges the robot again and
-    /// sends another while it still waits for them. Other interrupts are not
+    /// sends another while it still waits for them. A cancel that never reached
+    /// the robot changed nothing of its course, so it is no change the fleet
+    /// made there (see [`Self::may_change_course`]). Other interrupts are not
     /// traffic's: an ended task the robot keeps reporting is cancelled again by
     /// the reconnect check.
     pub fn interrupt_undelivered(&mut self, robot_id: Uuid, interrupt: &Interrupt) {
         match interrupt {
             Interrupt::CancelTask { task_id } => {
                 self.reroute_cancels.remove(task_id);
+                self.changed_at.remove(&robot_id);
             }
             Interrupt::Pause => {
                 self.paused.remove(&robot_id);
@@ -13928,8 +14074,10 @@ impl FleetCore {
     /// wait node or a park node, is sent round the same way: it carries no
     /// work, so no new work would come to end it, and two robots on their way
     /// to wait nodes would wait for each other until some order called one
-    /// away. Runs after the idle robots in the way were moved aside. See
-    /// ADR-103.
+    /// away. A robot is not sent round again at the node where the fleet last
+    /// changed its course until it has stood there
+    /// [`SAME_NODE_CHANGE_AFTER_MS`] (see [`Self::may_change_course`]). Runs
+    /// after the idle robots in the way were moved aside. See ADR-103.
     fn reroute_blocked(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let now = self.clock.sim_time_ms();
         let waits = &self.node_waits;
@@ -13986,6 +14134,12 @@ impl FleetCore {
             let Some(task) = self.route_heads.get(&robot).map(|head| head.task) else {
                 continue;
             };
+            let Some(input) = inputs.iter().find(|input| input.robot_id == robot) else {
+                continue;
+            };
+            if !self.may_change_course(input, true) {
+                continue;
+            }
             let sent = self.reroutes.get(&task);
             if waited < self.site.reroute_after_ms
                 || self.reroute_cancels.contains_key(&task)
@@ -14010,18 +14164,16 @@ impl FleetCore {
                 .collect();
             keep_off.extend(off);
             let doors = self.door_detours.get(&task).cloned().unwrap_or_default();
-            let way_round = inputs
-                .iter()
-                .find(|input| input.robot_id == robot)
-                .zip(self.world.as_ref())
-                .is_some_and(|(input, world)| {
-                    world.reaches_round(input, &target, &doors, &keep_off)
-                });
+            let way_round = self
+                .world
+                .as_ref()
+                .is_some_and(|world| world.reaches_round(input, &target, &doors, &keep_off));
             if !way_round {
                 continue;
             }
             tracing::warn!(%robot, %task, off = ?keep_off, "robots stand in a robot's way with no way on: its task is sent round them");
             self.reroute_cancels.insert(task, keep_off);
+            self.note_course_change(input);
             cancels.push(InterruptIntent {
                 robot_id: robot,
                 interrupt: Interrupt::CancelTask { task_id: task },
@@ -15730,10 +15882,12 @@ pub(crate) mod tests {
         );
     }
 
-    /// A robot moved aside and called back for work takes the work once it lets
-    /// the move go, though it still stands in the way: the work moves it too.
-    /// Moved aside again first, it would be busy at every allocation, called
-    /// back and moved aside for good.
+    /// A robot moved aside is not called back for work at the node it was
+    /// moved aside from, where a second change of course could turn it twice
+    /// in a row (ADR-106 D2); once at another node, it is, and takes the work
+    /// once it lets the move go: the work moves it on. Moved aside again first,
+    /// it would be busy at every allocation, called back and moved aside for
+    /// good.
     #[test]
     fn a_robot_moved_aside_and_called_back_takes_the_work() {
         let (mut core, going) = on_its_way(push_core(), "B");
@@ -15746,6 +15900,15 @@ pub(crate) mod tests {
         let (mission, _) = nav_mission_to("A");
         core.submit_mission(mission).unwrap();
         let d = core.begin_tick(&[input(going, 0.0, 0.0, false), input(idle, 10.0, 0.0, false)]);
+        assert!(
+            !sent_to(&d, idle, &Interrupt::CancelTask { task_id: aside }),
+            "not at the node it was moved aside from: {:?}",
+            d.interrupts
+        );
+        let d = core.begin_tick(&[
+            input(going, 0.0, 0.0, false),
+            input(idle, 10.0, 10.0, false),
+        ]);
         assert!(
             sent_to(&d, idle, &Interrupt::CancelTask { task_id: aside }),
             "{:?}",
@@ -16818,6 +16981,85 @@ pub(crate) mod tests {
         assert!(
             sent_to(&d, robot, &Interrupt::CancelTask { task_id: wait }),
             "{:?}",
+            d.interrupts
+        );
+    }
+
+    /// A robot that drives by releases, called back for work on its way to a
+    /// wait node, is not stopped where it is: its release grows no further, and
+    /// its move is cancelled once it stands at the node its release ends at.
+    /// See ADR-106 D3.
+    #[test]
+    fn a_robot_called_back_stops_at_the_end_of_its_release() {
+        let mut nodes: Vec<RouteNode> = (0..7)
+            .map(|i| node(&format!("N{i}"), 4.0 * f64::from(i), 0.0))
+            .collect();
+        nodes[0].service_point = true;
+        let links: Vec<RouteLink> = (0..6)
+            .flat_map(|i| two_way(&format!("L{i}"), &format!("N{i}"), &format!("N{}", i + 1)))
+            .collect();
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new());
+        let robot = Uuid::new_v4();
+        let wait = Uuid::new_v4();
+        core.wait_moves.insert(
+            robot,
+            ParkMove {
+                task: wait,
+                node: "N0".to_owned(),
+                accepted: true,
+            },
+        );
+        let route: Vec<String> = (0..7).rev().map(|i| format!("N{i}")).collect();
+        core.take_route(robot, wait, route.clone(), (22.0, 0.0));
+        core.releases.insert(
+            robot,
+            RouteRelease {
+                task: wait,
+                attempt: 0,
+                until: 1,
+                revision: 1,
+                floor: 0,
+                doors: Vec::new(),
+                short_since: None,
+            },
+        );
+        // Driving `wait` towards route node `next`, holding up to `held`.
+        let at = |x: f64, next: usize, held: usize| RobotInput {
+            reported_task: Some(wait),
+            reported_executing: Some(wait),
+            route_next: Some(next),
+            released_until: Some(held),
+            ..handed_over(input(robot, x, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        };
+        let (mission, _) = nav_mission_to("N6");
+        core.submit_mission(mission).unwrap();
+        let cancelled =
+            |d: &TickDecision| sent_to(d, robot, &Interrupt::CancelTask { task_id: wait });
+        let d = core.begin_tick(&[at(22.0, 1, 1)]);
+        assert!(!cancelled(&d), "not on the link: {:?}", d.interrupts);
+        assert!(core.calling_back.contains_key(&robot));
+        let until = core.releases[&robot].until;
+        let d = core.begin_tick(&[at(19.0, 2, until)]);
+        assert!(!cancelled(&d), "not on the link: {:?}", d.interrupts);
+        assert!(
+            !d.interrupts
+                .iter()
+                .any(|i| i.robot_id == robot && matches!(i.interrupt, Interrupt::Release { .. })),
+            "its release grows no further: {:?}",
+            d.interrupts
+        );
+        assert_eq!(core.releases[&robot].until, until);
+        let end = 4.0 * (6.0 - f64::from(u32::try_from(until).unwrap()));
+        let d = core.begin_tick(&[at(end, until + 1, until)]);
+        assert!(
+            cancelled(&d),
+            "at the node its release ends at: {:?}",
             d.interrupts
         );
     }

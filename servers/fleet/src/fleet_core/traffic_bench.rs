@@ -1968,4 +1968,28 @@ fn a_ring_of_moves_to_wait_nodes_is_sent_round() {
     let (_, next, to, _, _) = legs[i];
     assert!(!spec.route.iter().any(|n| n == next), "{:?}", spec.route);
     assert_eq!(spec.route.last().map(String::as_str), Some(to));
+
+    // Held in the ring again at the node where it was sent round, it is not
+    // sent round there a second time, which could turn it twice in a row, until
+    // it has stood there a minute; once at another node, it may be at once.
+    let input = inputs[i].clone();
+    core.find_wait_rings();
+    let again = core.reroute_blocked(&inputs);
+    assert!(
+        !again.iter().any(|sent| sent.robot_id == robot),
+        "not twice at one node: {again:?}"
+    );
+    assert!(!core.may_change_course(&input, false));
+    core.clock.advance(SAME_NODE_CHANGE_AFTER_MS).unwrap();
+    assert!(core.may_change_course(&input, true), "a ring left to stand");
+    assert!(
+        !core.may_change_course(&input, false),
+        "work waits for another node"
+    );
+    let elsewhere = RobotInput {
+        position: (legs[(i + 1) % 3].3 * STEP, legs[(i + 1) % 3].4 * STEP),
+        ..input
+    };
+    core.forget_course_changes(std::slice::from_ref(&elsewhere));
+    assert!(core.may_change_course(&elsewhere, false));
 }
