@@ -2041,8 +2041,10 @@ impl NodeHolds {
     }
 
     /// `end` pulled back to short of where `route` past `from`, up to `end`, is
-    /// first held by another robot (see [`Self::first_held`]). Never below
-    /// `from`: a robot is not let go less than it already may drive.
+    /// first held by another robot (see [`Self::first_held`]), and off the
+    /// nodes beside a lane held the other way there (see
+    /// [`Self::clear_of_lane`]). Never below `from`: a robot is not let go less
+    /// than it already may drive.
     fn short_of_others(
         &self,
         route: &[String],
@@ -2052,7 +2054,32 @@ impl NodeHolds {
         world: &WorldContext,
     ) -> usize {
         self.first_held(route, from, end, robot, world)
-            .map_or(end, |held| held.index - 1)
+            .map_or(end, |held| {
+                self.clear_of_lane(route, held.index - 1, &held, from)
+            })
+    }
+
+    /// `end` pulled back, never below `floor`, while the route node there
+    /// interferes with the node a lane `held` the other way starts at. No
+    /// robot holds that node as its own, so stood beside it the robot would
+    /// be the one holding the node it waits for, and the robot coming out of
+    /// the lane by it would wait for this one as this one waits for it. Held
+    /// short of a node another robot holds, it is not: that robot holds it.
+    /// See ADR-105.
+    fn clear_of_lane(&self, route: &[String], end: usize, held: &Held, floor: usize) -> usize {
+        let Some(waited) = route.get(held.index).filter(|_| held.lane) else {
+            return end;
+        };
+        let mut end = end;
+        while end > floor
+            && self
+                .partners
+                .get(&route[end])
+                .is_some_and(|partners| partners.contains(waited))
+        {
+            end -= 1;
+        }
+        end
     }
 
     /// The first route index past `from`, up to `end`, that `robot` may not be
@@ -10035,11 +10062,13 @@ impl FleetCore {
 
     /// The nodes robots other than `robot` stand at and are not let past: the
     /// node each is at where it holds no route, or where its route or its
-    /// release ends. A robot driving through a node is not counted.
+    /// release ends, with the nodes that interfere with it, which it holds as
+    /// well. A robot driving through a node is not counted.
     fn standing_nodes(&self, robot: Uuid, inputs: &[RobotInput]) -> HashSet<String> {
         let Some(world) = self.world.as_ref() else {
             return HashSet::new();
         };
+        let partners = world.node_pairs.partners();
         inputs
             .iter()
             .filter(|input| input.robot_id != robot && input.localized)
@@ -10055,7 +10084,11 @@ impl FleetCore {
                             .and_then(|release| route.get(release.until))
                             .is_some_and(|until| until == at)
                 });
-                stays.then(|| at.to_owned())
+                stays.then_some(at)
+            })
+            .flat_map(|at| {
+                std::iter::once(at.to_owned())
+                    .chain(partners.get(at).into_iter().flatten().cloned())
             })
             .collect()
     }
@@ -10133,6 +10166,9 @@ impl FleetCore {
             }
             None => end,
         };
+        let end = short_of.as_ref().map_or(end, |held| {
+            holds.clear_of_lane(route, end, held, release.until)
+        });
         if let Some(held) = short_of {
             self.node_waits.insert(
                 step.robot,
@@ -13901,6 +13937,17 @@ impl FleetCore {
                 return None;
             }
             off.insert(at.to_owned());
+            // It holds the nodes beside it as well (see `NodeHolds::take`): a way
+            // round only it would still run into them.
+            off.extend(
+                world
+                    .node_pairs
+                    .partners()
+                    .get(at)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
         }
         (!off.is_empty()).then_some(off)
     }
@@ -28144,6 +28191,117 @@ pub(crate) mod tests {
         };
         assert_eq!(first_release(None), Some(5), "short of N6");
         assert_eq!(first_release(Some(carrier)), Some(3), "short of N4");
+    }
+
+    /// A robot held short of a node is not let stand beside it either, or it
+    /// would hold the node it waits for: two rows driven opposite ways, joined
+    /// by a two-way lane `N49`–`N50`, and `N60` beside the corner `N50`. With
+    /// `a` standing at `N49`, the lane's other end, `b` coming to go down the
+    /// lane waits at `N69`, not `N60`; once `a` has work through `N50` it is let
+    /// out that way. Stood at `N60`, `b` would hold `N50` while waiting for the
+    /// lane `a` holds to leave by it. See ADR-105.
+    #[test]
+    fn a_robot_held_short_of_a_node_is_not_let_stand_beside_it() {
+        let nodes = vec![
+            node("N40", 0.0, 4.0),
+            node("N50", 3.0, 4.0),
+            node("N60", 5.833, 4.0),
+            node("N69", 8.667, 4.0),
+            node("N39", 0.0, 0.0),
+            node("N49", 3.0, 0.0),
+            node("N59", 5.833, 0.0),
+        ];
+        let mut links = vec![
+            link("L69", "N69", "N60"),
+            link("L60", "N60", "N50"),
+            link("L50", "N50", "N40"),
+            link("L39", "N39", "N49"),
+            link("L49", "N49", "N59"),
+        ];
+        links.extend(two_way("C", "N49", "N50"));
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let down: Vec<String> = ["N69", "N60", "N50", "N49", "N59"]
+            .map(str::to_owned)
+            .to_vec();
+        let out: Vec<String> = ["N49", "N50", "N40"].map(str::to_owned).to_vec();
+        let at = |robot, (x, y): (f64, f64), next, task| {
+            let mut input = handed_over(input(robot, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+            input.route_next = Some(next);
+            input.reported_executing = Some(task);
+            input
+        };
+        let run = |sized: fn(RobotInput) -> RobotInput| {
+            let mut core = core_on_line(&graph, Vec::new());
+            let (a, b, a_task, b_task) = (
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+            );
+            hold_release(&mut core, b, b_task, down.clone(), 0);
+            let b_at = sized(at(b, (8.667, 4.0), 1, b_task));
+            let standing = sized(input(a, 3.0, 0.0, true));
+            let b_released = released(&core.gate_traffic(&[standing, b_at.clone()]), b);
+            hold_release(&mut core, a, a_task, out.clone(), 0);
+            let a_at = sized(at(a, (3.0, 0.0), 1, a_task));
+            let a_released = released(&core.gate_traffic(&[a_at, b_at]), a);
+            (b_released, a_released)
+        };
+        let (b_released, _) = run(|i| i);
+        assert_eq!(b_released, [(1, 1)], "without footprints, to N60");
+        let (b_released, a_released) = run(carrier);
+        assert!(b_released.is_empty(), "held at N69: {b_released:?}");
+        assert_eq!(a_released, [(1, 2)], "a leaves through N50");
+
+        // Already stood at N60 (a release is never taken back), `b` and `a` wait
+        // in a ring; a way round for `a` keeps off N60 and the N50 `b` holds
+        // beside it, not N60 alone, which `a` does not drive through.
+        let mut core = core_on_line(&graph, Vec::new());
+        let (a, b, a_task, b_task) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        hold_release(&mut core, b, b_task, down.clone(), 1);
+        hold_release(&mut core, a, a_task, out.clone(), 0);
+        let inputs = [
+            carrier(at(a, (3.0, 0.0), 1, a_task)),
+            carrier(at(b, (5.833, 4.0), 2, b_task)),
+        ];
+        core.traffic(&inputs);
+        assert!(core.same_ring(a, b), "a ring: {:?}", core.node_waits);
+        let off = core
+            .standing_in_the_way(a, &inputs)
+            .expect("b stands in a's way");
+        assert_eq!(off, BTreeSet::from(["N50".to_owned(), "N60".to_owned()]));
+
+        // A drive for `b` goes out held at N69 as well, and planning counts
+        // N59, beside the corner `a` stands at, among the nodes `a` keeps.
+        let first_release = |sized: fn(RobotInput) -> RobotInput| {
+            let mut core = core_on_line(&graph, Vec::new());
+            let (mission, task) = nav_mission_to("N59");
+            core.submit_mission(mission).unwrap();
+            let mut b_at = announcing(input(b, 8.667, 4.0, true), "b1");
+            b_at.handover.announce.as_mut().unwrap().contract_version = ROUTE_WINDOW_CONTRACT;
+            let inputs = [sized(b_at), sized(input(a, 3.0, 0.0, false))];
+            let spec = core
+                .begin_tick(&inputs)
+                .dispatches
+                .into_iter()
+                .find(|d| d.task_uuid == task)
+                .expect("the drive goes out")
+                .spec;
+            (spec.released_until, core.standing_nodes(b, &inputs))
+        };
+        assert_eq!(
+            first_release(|i| i).0,
+            Some(1),
+            "without footprints, to N60"
+        );
+        let (until, standing) = first_release(carrier);
+        assert_eq!(until, Some(0), "held at N69");
+        assert!(standing.contains("N59"), "{standing:?}");
     }
 
     /// Two robots whose routes meet at a node are not both let drive to it in
