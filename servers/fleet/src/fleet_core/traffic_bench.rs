@@ -1469,6 +1469,66 @@ fn of_two_facing_the_one_with_a_way_round_is_sent_round() {
     }
 }
 
+/// A robot that drives by releases, held short of `E2` by one standing there
+/// with no way on, is sent round once it stands at `E1`, the node its release
+/// ends at, never while it still drives the link from `P`: cancelled there, it
+/// would stand on the link. See ADR-106.
+#[test]
+fn a_robot_driving_to_the_end_of_its_release_is_sent_round_once_it_stands_there() {
+    let (nodes, links) = entry_pair_with_a_way_round();
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let (round, stuck) = (Uuid::new_v4(), Uuid::new_v4());
+    let (mission, task) = nav_mission_to("G");
+    core.submit_mission(mission).expect("an order");
+    core.take_route(
+        round,
+        task,
+        ["P", "E1", "E2", "G"].map(str::to_owned).to_vec(),
+        (-STEP / 2.0, 0.0),
+    );
+    core.confirm_dispatch(task, round);
+    core.releases.insert(
+        round,
+        RouteRelease {
+            task,
+            attempt: 1,
+            until: 1,
+            revision: 1,
+            floor: 0,
+            doors: Vec::new(),
+            short_since: None,
+        },
+    );
+    let (mission, standing) = nav_mission_to("E2");
+    core.submit_mission(mission).expect("an order");
+    core.take_route(stuck, standing, vec!["E2".to_owned()], (STEP, 0.0));
+    core.confirm_dispatch(standing, stuck);
+    core.node_waits.insert(
+        round,
+        NodeWait {
+            node: "E2".to_owned(),
+            holders: vec![stuck],
+            lane: false,
+        },
+    );
+    let at = |x: f64| {
+        let mut robot = handed_over(input(round, x, 0.0, false), ROUTE_WINDOW_CONTRACT, &[]);
+        robot.route_next = Some(1);
+        robot.released_until = Some(1);
+        robot
+    };
+    let cancel = Interrupt::CancelTask { task_id: task };
+    let sent_round = |sent: &[InterruptIntent]| {
+        sent.iter()
+            .any(|i| i.robot_id == round && i.interrupt == cancel)
+    };
+
+    let sent = core.reroute_blocked(&[at(-STEP / 2.0), input(stuck, STEP, 0.0, false)]);
+    assert!(!sent_round(&sent), "not on the link: {sent:?}");
+    let sent = core.reroute_blocked(&[at(0.0), input(stuck, STEP, 0.0, false)]);
+    assert!(sent_round(&sent), "at the end of its release: {sent:?}");
+}
+
 /// TC-17: a robot at `E1` held by one standing at `E2` with no way on was sent
 /// round a robot at `O` before, on the same task; that one has gone since. The
 /// only way round `E2` lies by `O`: kept off still, the robot would have no way
@@ -1584,6 +1644,63 @@ fn back_out_of_a_dock() {
             "{why}: {held:?}"
         );
     }
+}
+
+/// A robot driving `P`, `E`, `D`, `G` through a dock is held short of its
+/// contact node `D` by one working there with no way on. It is sent round by
+/// `O`, keeping off the dock's entry node `E` as well as `D`: the one working
+/// comes back out at `E` when its work ends, and a way round through `E` would
+/// wait there until it does.
+#[test]
+fn a_way_round_a_robot_working_in_a_dock_keeps_off_the_entry_node() {
+    let (mut nodes, mut links) = dock_off_a_line();
+    nodes.push(at("O", 0.0, -1.0));
+    links.extend([
+        link("DG", "D", "G"),
+        link("PO", "P", "O"),
+        link("OG", "O", "G"),
+    ]);
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let (round, worker) = (Uuid::new_v4(), Uuid::new_v4());
+    let (mission, task) = nav_mission_to("G");
+    core.submit_mission(mission).expect("an order");
+    core.take_route(
+        round,
+        task,
+        ["P", "E", "D", "G"].map(str::to_owned).to_vec(),
+        (-STEP, 0.0),
+    );
+    core.confirm_dispatch(task, round);
+    let (mission, work) = nav_mission_to("D");
+    core.submit_mission(mission).expect("an order");
+    core.take_route(
+        worker,
+        work,
+        ["E", "D"].map(str::to_owned).to_vec(),
+        (0.0, 0.0),
+    );
+    core.confirm_dispatch(work, worker);
+    core.node_waits.insert(
+        round,
+        NodeWait {
+            node: "D".to_owned(),
+            holders: vec![worker],
+            lane: false,
+        },
+    );
+    let sent = core.reroute_blocked(&[
+        input(round, -STEP, 0.0, false),
+        input(worker, 0.0, STEP, false),
+    ]);
+    assert!(
+        sent.iter()
+            .any(|i| i.robot_id == round && i.interrupt == Interrupt::CancelTask { task_id: task }),
+        "{sent:?}"
+    );
+    assert_eq!(
+        core.reroute_cancels.get(&task),
+        Some(&BTreeSet::from(["D".to_owned(), "E".to_owned()]))
+    );
 }
 
 /// A dock off `E` (contact node `D`) that robots come to one way from `Q`,

@@ -8145,7 +8145,7 @@ impl FleetCore {
                 continue;
             };
             let task = self.wait_moves[&robot].task;
-            match self.called_back_where(input, task) {
+            match self.where_course_changes(input, task) {
                 Some(true) => {
                     self.calling_back.remove(&robot);
                     self.note_course_change(input);
@@ -8177,12 +8177,12 @@ impl FleetCore {
             .is_none_or(|world| !world.starts(input).is_empty() && !world.turning_on_a_node(input))
     }
 
-    /// Where `input`'s robot, called back from its move `task`, stands for the
-    /// call: `Some(true)` to cancel the move now, `Some(false)` to let it drive
-    /// on to the end of its release and stop there, `None` to let it arrive at
-    /// its wait node, its release already reaching it. One that does not drive
-    /// by releases is cancelled now.
-    fn called_back_where(&self, input: &RobotInput, task: Uuid) -> Option<bool> {
+    /// Where `input`'s robot stands for the fleet to change its course off
+    /// `task`, a call back from its move or a send round: `Some(true)` to cancel
+    /// the task now, `Some(false)` to let it drive on to the end of its release
+    /// and stop there, `None` while its release reaches its route's end. One that
+    /// does not drive by releases is cancelled now. See ADR-106.
+    fn where_course_changes(&self, input: &RobotInput, task: Uuid) -> Option<bool> {
         let release = self
             .releases
             .get(&input.robot_id)
@@ -8221,7 +8221,10 @@ impl FleetCore {
     }
 
     /// Records that the fleet changes `input`'s robot's course now, at the
-    /// node it stands at, or the nearest one if it stands at none.
+    /// node it stands at, or the nearest one if it stands at none. A second
+    /// change at the node of the last one is logged with how long the robot
+    /// stood there first: each is a robot that would have stood for good, and
+    /// their count is what holding changes back at a node costs.
     fn note_course_change(&mut self, input: &RobotInput) {
         let (x, y) = input.position;
         let Some(node) = self.world.as_ref().and_then(|world| {
@@ -8232,8 +8235,18 @@ impl FleetCore {
         }) else {
             return;
         };
-        self.changed_at
-            .insert(input.robot_id, (node, self.clock.sim_time_ms()));
+        let now = self.clock.sim_time_ms();
+        if let Some((last, since)) = self.changed_at.get(&input.robot_id)
+            && *last == node
+        {
+            tracing::info!(
+                robot = %input.robot_id,
+                %node,
+                stood_ms = now.saturating_sub(*since),
+                "the robot's course is changed again at the node where it was last changed"
+            );
+        }
+        self.changed_at.insert(input.robot_id, (node, now));
     }
 
     /// Forgets, for each robot that has reached a node other than the one
@@ -14076,8 +14089,10 @@ impl FleetCore {
     /// to wait nodes would wait for each other until some order called one
     /// away. A robot is not sent round again at the node where the fleet last
     /// changed its course until it has stood there
-    /// [`SAME_NODE_CHANGE_AFTER_MS`] (see [`Self::may_change_course`]). Runs
-    /// after the idle robots in the way were moved aside. See ADR-103.
+    /// [`SAME_NODE_CHANGE_AFTER_MS`] (see [`Self::may_change_course`]), and one
+    /// still driving to the end of its release is sent round once it stands
+    /// there, never on a link (see [`Self::where_course_changes`]). Runs after
+    /// the idle robots in the way were moved aside. See ADR-103 and ADR-106.
     fn reroute_blocked(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let now = self.clock.sim_time_ms();
         let waits = &self.node_waits;
@@ -14137,7 +14152,9 @@ impl FleetCore {
             let Some(input) = inputs.iter().find(|input| input.robot_id == robot) else {
                 continue;
             };
-            if !self.may_change_course(input, true) {
+            if !self.may_change_course(input, true)
+                || self.where_course_changes(input, task) != Some(true)
+            {
                 continue;
             }
             let sent = self.reroutes.get(&task);
@@ -14182,7 +14199,8 @@ impl FleetCore {
         cancels
     }
 
-    /// The nodes robots holding `robot` short of a node or lane stand on, when
+    /// The nodes robots holding `robot` short of a node or lane stand on, with
+    /// the entry node of a dock one of them works in, when
     /// every one of them stands with no way on (its route ends there, or it
     /// has none) or waits for `robot` in turn, through any robots between (one
     /// ring of waits), and none is on its way aside; `None` otherwise. One in
@@ -14209,18 +14227,23 @@ impl FleetCore {
             if !(no_way_on || waits_for_it) || moving_aside {
                 return None;
             }
-            off.insert(at.to_owned());
-            // It holds the nodes beside it as well (see `NodeHolds::take`): a way
-            // round only it would still run into them.
-            off.extend(
-                world
-                    .node_pairs
-                    .partners()
-                    .get(at)
-                    .into_iter()
-                    .flatten()
-                    .cloned(),
-            );
+            // One working in a dock comes back out at the dock's entry node when
+            // its work ends: a way round through that node would wait there for
+            // the work to end.
+            for node in std::iter::once(at).chain(world.dock_entry(at)) {
+                off.insert(node.to_owned());
+                // It holds the nodes beside it as well (see `NodeHolds::take`): a
+                // way round only it would still run into them.
+                off.extend(
+                    world
+                        .node_pairs
+                        .partners()
+                        .get(node)
+                        .into_iter()
+                        .flatten()
+                        .cloned(),
+                );
+            }
         }
         (!off.is_empty()).then_some(off)
     }
