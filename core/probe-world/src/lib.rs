@@ -7,6 +7,7 @@ pub mod binding;
 pub mod cell_array;
 pub mod entity;
 pub mod error;
+pub mod interference;
 pub mod layer;
 pub mod layout_bundle;
 pub mod protocol;
@@ -28,6 +29,7 @@ pub use entity::{
     node_constraint,
 };
 pub use error::WorldError;
+pub use interference::{InterferingPair, ModelOutline, SiteLink, SiteNode, interfering_pairs};
 pub use layer::{
     DEFAULT_NODE_ARRIVAL_RADIUS_M, GeometryLayer, NavigationLayer, Obstacle, OperationalLayer,
     Reservation, SemanticLayer, Structure, WalkableArea,
