@@ -1288,10 +1288,8 @@ mod tests {
         };
         let draw = |id| set_outline(&c, id, body, 0.3, &here).unwrap();
         let (forward, fast) = (draw(1), draw(4));
-        let hits = |field: &[probe_math::OrientedRect], other| {
-            field
-                .iter()
-                .any(|r: &probe_math::OrientedRect| r.overlaps(other))
+        let hits = |field: &[crate::field_outline::FieldPiece], other| {
+            field.iter().any(|r| r.overlaps(other))
         };
         let other = ahead(1.9);
         assert!(hits(&fast.protective, &other), "the fast set stops for it");

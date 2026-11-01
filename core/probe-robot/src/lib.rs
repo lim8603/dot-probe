@@ -56,7 +56,7 @@ pub use drive::{
 };
 pub use envelope::MotionEnvelope;
 pub use error::RobotError;
-pub use field_outline::{Body, SetOutline, set_outline};
+pub use field_outline::{Body, FieldPiece, SetOutline, set_outline};
 pub use field_set::{
     FieldSet, FieldSetConfig, FieldSetError, FieldSetSelector, FieldSetSpec, Situation, SpeedGuard,
     WorkStage,

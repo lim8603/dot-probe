@@ -33,12 +33,39 @@ impl Body {
     }
 }
 
+/// One piece of a field: a rectangle, or the disc a body sweeps turning on the spot.
+///
+/// The turn is a disc and not the square round it: the square turns with the body,
+/// and its corners reach √2 times as far, so a robot traffic planning lets stand
+/// beside a turning one would stop it at some headings and not at others.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FieldPiece {
+    Rect(OrientedRect),
+    /// Centred on `(x, y)`, `r` in radius, m.
+    Disc {
+        x: f64,
+        y: f64,
+        r: f64,
+    },
+}
+
+impl FieldPiece {
+    /// Whether it shares any point with `body`, edges that only touch included.
+    #[must_use]
+    pub fn overlaps(&self, body: &OrientedRect) -> bool {
+        match self {
+            Self::Rect(rect) => rect.overlaps(body),
+            Self::Disc { x, y, r } => body.distance_to(*x, *y) <= *r,
+        }
+    }
+}
+
 /// The fields of one set drawn round a body at a pose.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SetOutline {
-    pub protective: Vec<OrientedRect>,
+    pub protective: Vec<FieldPiece>,
     /// Each warning field, nearest first.
-    pub warnings: Vec<Vec<OrientedRect>>,
+    pub warnings: Vec<Vec<FieldPiece>>,
 }
 
 /// The fields of set `set` of `config` round `body` at `pose`, `side_margin_m`
@@ -97,14 +124,20 @@ impl Reach {
     }
 
     /// The field `length_m` long, in the frame of `body` at `pose`.
-    fn outline(self, body: Body, margin: f64, length_m: f64, pose: &Pose) -> Vec<OrientedRect> {
+    fn outline(self, body: Body, margin: f64, length_m: f64, pose: &Pose) -> Vec<FieldPiece> {
         let (l, w) = (0.5 * body.length_m, 0.5 * body.width_m);
-        let at =
-            |x0, x1, y0, y1| OrientedRect::in_frame(pose.x, pose.y, pose.theta, x0, x1, y0, y1);
+        let at = |x0, x1, y0, y1| {
+            FieldPiece::Rect(OrientedRect::in_frame(
+                pose.x, pose.y, pose.theta, x0, x1, y0, y1,
+            ))
+        };
         let mut rects = Vec::new();
         if self.reaches(Self::ROUND) {
-            let reach = l.hypot(w) + margin;
-            rects.push(at(-reach, reach, -reach, reach));
+            rects.push(FieldPiece::Disc {
+                x: pose.x,
+                y: pose.y,
+                r: l.hypot(w) + margin,
+            });
         }
         if self.reaches(Self::AHEAD) {
             rects.push(at(l, l + length_m, -(w + margin), w + margin));
@@ -227,5 +260,45 @@ mod tests {
         let sweep = 1.0_f64.hypot(0.5) + 0.3;
         assert!(hits(round, &other_at(sweep + 0.99, 0.0)));
         assert!(!hits(round, &other_at(sweep + 1.01, 0.0)));
+    }
+
+    /// The circle holds whichever way the body faces mid-turn: a square of the same
+    /// reach turns with the body and its corners reach farther.
+    #[test]
+    fn a_turn_reaches_the_circle_whichever_way_the_body_faces() {
+        let round = Reach::of([Situation::Rotate]);
+        let sweep = 1.0_f64.hypot(0.5) + 0.3;
+        for theta in [0.0, std::f64::consts::FRAC_PI_4, -0.85, 1.11, 2.0] {
+            let pose = Pose { theta, ..ORIGIN };
+            let reaches = |other: &OrientedRect| {
+                round
+                    .outline(BODY, 0.3, 1.0, &pose)
+                    .iter()
+                    .any(|r| r.overlaps(other))
+            };
+            assert!(reaches(&other_at(sweep + 0.99, 0.0)), "inside at {theta}");
+            assert!(!reaches(&other_at(sweep + 1.01, 0.0)), "outside at {theta}");
+        }
+    }
+
+    /// A carrier turning on the spot, its body 2.1 m by 1.283 m, does not stop for
+    /// one standing square to it 3.2 m away, though a square field turned to -0.85
+    /// rad would reach it with a corner.
+    #[test]
+    fn a_turning_carrier_leaves_one_standing_beyond_its_circle() {
+        let carrier = Body {
+            length_m: 2.1,
+            width_m: 1.283,
+        };
+        let pose = Pose {
+            theta: -0.85,
+            ..ORIGIN
+        };
+        let ahead = carrier.at(&Pose { x: -3.2, ..ORIGIN });
+        let field = Reach::of([Situation::Rotate]).outline(carrier, 0.3, 0.3, &pose);
+        assert!(!field.iter().any(|r| r.overlaps(&ahead)));
+        let reach = 1.05_f64.hypot(0.6415) + 0.3;
+        let square = OrientedRect::in_frame(0.0, 0.0, -0.85, -reach, reach, -reach, reach);
+        assert!(square.overlaps(&ahead), "the corner the circle leaves out");
     }
 }

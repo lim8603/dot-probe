@@ -187,6 +187,16 @@ impl OrientedRect {
                 a_lo <= b_hi && b_lo <= a_hi
             })
     }
+
+    /// How far `(x, y)` lies from it, m; 0 on or inside it.
+    #[must_use]
+    pub fn distance_to(&self, x: f64, y: f64) -> f64 {
+        let (sin, cos) = self.heading.sin_cos();
+        let (dx, dy) = (x - self.cx, y - self.cy);
+        let along = dx.mul_add(cos, dy * sin).abs() - self.half_length;
+        let across = (-dx).mul_add(sin, dy * cos).abs() - self.half_width;
+        along.max(0.0).hypot(across.max(0.0))
+    }
 }
 
 #[cfg(test)]
@@ -194,6 +204,26 @@ mod tests {
     use super::*;
 
     const TOL: f64 = 1e-8;
+
+    #[test]
+    fn a_point_is_as_far_from_a_turned_rectangle_as_from_its_nearest_edge_or_corner() {
+        // 2 m long, 1 m wide, turned to face +y: it spans x -0.5..0.5 and y -1..1.
+        let rect =
+            OrientedRect::in_frame(0.0, 0.0, std::f64::consts::FRAC_PI_2, -1.0, 1.0, -0.5, 0.5);
+        assert!(rect.distance_to(0.2, 0.9).abs() < TOL, "inside");
+        assert!(
+            (rect.distance_to(1.5, 0.0) - 1.0).abs() < TOL,
+            "off its long side"
+        );
+        assert!(
+            (rect.distance_to(0.0, 3.0) - 2.0).abs() < TOL,
+            "off its end"
+        );
+        assert!(
+            (rect.distance_to(3.5, 5.0) - 5.0).abs() < TOL,
+            "off a corner: 3 and 4 from it"
+        );
+    }
 
     #[test]
     fn circle_line_two_intersections() {
