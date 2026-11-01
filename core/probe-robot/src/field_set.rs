@@ -6,7 +6,10 @@
 //! (docking, transferring, undocking) picks the set instead, when the model gives
 //! that stage one, since the equipment itself stands inside the usual fields. A shorter set is requested only once the
 //! robot is already slow enough for it; until then the longer one stays and the robot
-//! slows down to the shorter one's speed. See ADR-079.
+//! slows down to the shorter one's speed. The fast forward set is asked for only while
+//! the forward set's look-ahead field finds the room it needs clear, so a robot behind
+//! another creeps up in the forward set rather than stopping in the fast one's field.
+//! See ADR-079.
 
 use std::fmt;
 
@@ -247,6 +250,30 @@ pub struct FieldSetConfig {
     curve_above: f64,
     confirm_timeout_ms: u64,
     speed_guard: SpeedGuard,
+    /// The forward set's look at the room the fast set's protective field covers, once
+    /// the model gives a fast set and its sizing.
+    look_ahead: Option<LookAhead>,
+}
+
+/// A warning field of the forward set drawn out past where the fast set's nearest
+/// warning field ends, by the scanner's tolerance: the scanner judges the active set
+/// only, so the room the fast set would need is looked at before it is asked for. The
+/// fast set is asked for only while this field and every one inside it are clear, and
+/// left for the forward set once its own nearest warning field is breached; the
+/// tolerance between the two edges keeps one reading near the edge from flipping the
+/// sets back and forth. See ADR-079 Am.13.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LookAhead {
+    forward: FieldSet,
+    fast: u8,
+    /// The look-ahead field's number in the forward set, 1 = nearest.
+    field: usize,
+    /// Drawn for the look alone, not a rung of the forward set's ladder: it neither
+    /// slows the robot nor raises a warning alarm.
+    drawn_for_it: bool,
+    /// Whether the fast set draws a warning field to change down on; without one the
+    /// fast set's protective field stops the robot as before.
+    fast_warns: bool,
 }
 
 impl FieldSetConfig {
@@ -329,6 +356,7 @@ impl FieldSetConfig {
             curve_above,
             confirm_timeout_ms: confirm_timeout_ms.unwrap_or(DEFAULT_CONFIRM_TIMEOUT_MS),
             speed_guard: SpeedGuard::Software,
+            look_ahead: None,
         })
     }
 
@@ -413,9 +441,95 @@ impl FieldSetConfig {
             }
             plans.push(sizing.warning_plan(set.max_speed, protective_m));
         }
+        self.look_ahead = self.draw_look_ahead(&mut plans, sizing);
         self.plans = Some(plans.into_boxed_slice());
         self.sizing = Some(*sizing);
         Ok(self)
+    }
+
+    /// Draws the forward set's [`LookAhead`] into `plans`: an outer warning field of the
+    /// forward set already that far serves, else one more is drawn, the forward ladder
+    /// giving up a rung when the scanner has no field to spare. `None` without a fast
+    /// set of its own, or when the field would reach past the scanner.
+    fn draw_look_ahead(
+        &self,
+        plans: &mut [WarningPlan],
+        sizing: &FieldSizing,
+    ) -> Option<LookAhead> {
+        let forward = self.given[Situation::Forward as usize]?;
+        let fast = self.given[Situation::ForwardFast as usize].filter(|s| s.id != forward.id)?;
+        let index = |id: u8| self.sets.iter().position(|s| s.id == id);
+        let (fi, si) = (index(forward.id)?, index(fast.id)?);
+        let fast_plan = &plans[si];
+        let fast_warns = fast_plan.warnings() > 0;
+        let edge = fast_plan
+            .bounds_m
+            .first()
+            .copied()
+            .unwrap_or(fast_plan.protective_m)
+            + sizing.supplement_m;
+        let plan = &mut plans[fi];
+        // The scanner reports sixteen warning fields at most.
+        if let Some(i) = plan.bounds_m.iter().take(16).position(|&b| b >= edge) {
+            return Some(LookAhead {
+                forward,
+                fast: fast.id,
+                field: i + 1,
+                drawn_for_it: false,
+                fast_warns,
+            });
+        }
+        if edge > sizing.max_reach_m || sizing.max_warnings == 0 {
+            return None;
+        }
+        if plan.warnings() >= usize::from(sizing.max_warnings) {
+            let fewer = FieldSizing {
+                max_warnings: sizing.max_warnings - 1,
+                ..*sizing
+            };
+            *plan = fewer.warning_plan(forward.max_speed, plan.protective_m);
+        }
+        if plan.warnings() >= 16 {
+            return None;
+        }
+        plan.bounds_m.push(edge);
+        plan.speeds.push(forward.max_speed);
+        Some(LookAhead {
+            forward,
+            fast: fast.id,
+            field: plan.warnings(),
+            drawn_for_it: true,
+            fast_warns,
+        })
+    }
+
+    /// `wanted` as the [`LookAhead`] lets it be: the fast set only from the forward set
+    /// with its look-ahead clear, and kept only while the fast set's nearest warning
+    /// field is; the forward set otherwise. Any other set passes unchanged.
+    fn through_look_ahead(
+        &self,
+        wanted: FieldSet,
+        reported: Option<u8>,
+        warnings: u16,
+    ) -> FieldSet {
+        let Some(look) = self.look_ahead.filter(|l| l.fast == wanted.id) else {
+            return wanted;
+        };
+        let clear_to = |field: usize| u32::from(warnings) & ((1u32 << field) - 1) == 0;
+        match reported {
+            Some(id) if id == look.fast && (!look.fast_warns || clear_to(1)) => wanted,
+            Some(id) if id == look.forward.id && clear_to(look.field) => wanted,
+            _ => look.forward,
+        }
+    }
+
+    /// The warning fields of the confirmed set `reported` that raise no alarm: a
+    /// look-ahead drawn for the look alone (bit `i` for field `i + 1`).
+    #[must_use]
+    pub fn silent_warnings(&self, reported: Option<u8>) -> u16 {
+        self.look_ahead
+            .filter(|l| l.drawn_for_it && reported == Some(l.forward.id))
+            .map_or(0, |l| 1 << (l.field - 1))
     }
 
     /// The warning fields planned for set `id`, `None` without sizing or for a set this
@@ -592,13 +706,16 @@ impl FieldSetSelector {
         delta_ms: u64,
     ) -> f64 {
         // A motion situation always has a set; no set allows no motion.
-        let wanted = self
-            .config
-            .set_for(self.config.situation_at(target, stage))
-            .unwrap_or(FieldSet {
-                id: 0,
-                max_speed: 0.0,
-            });
+        let wanted = self.config.through_look_ahead(
+            self.config
+                .set_for(self.config.situation_at(target, stage))
+                .unwrap_or(FieldSet {
+                    id: 0,
+                    max_speed: 0.0,
+                }),
+            reported,
+            warnings,
+        );
         // A set that allows no motion keeps no margin: the robot must still reach it.
         let held_to = (wanted.max_speed - SHORTER_SET_MARGIN).max(0.0);
         let switch_at = (wanted.max_speed - SHORTER_SET_MARGIN / 2.0).max(0.0);
@@ -660,6 +777,13 @@ impl FieldSetSelector {
     #[must_use]
     pub fn sizes_warnings(&self) -> bool {
         self.config.sizes_warnings()
+    }
+
+    /// The warning fields of the confirmed set `reported` that raise no alarm, as
+    /// [`FieldSetConfig::silent_warnings`].
+    #[must_use]
+    pub fn silent_warnings(&self, reported: Option<u8>) -> u16 {
+        self.config.silent_warnings(reported)
     }
 
     /// Whether the robot was faster than the confirmed set's top speed on the last tick.
@@ -1045,5 +1169,153 @@ mod tests {
         let mut s = FieldSetSelector::new(c);
         s.step(&forward, Some(WorkStage::Docking), 0.0, None, 0, 20);
         assert_eq!(s.requested(), Some(5));
+    }
+
+    /// The small lift's sets: standing 0, forward 1 and rotate 3 at the creep speed with
+    /// 0.3 m fields, reverse 2 (0.5 m/s · 0.45 m), fast 4 (1.6 m/s · 1.95 m).
+    fn creeping_and_fast() -> FieldSetConfig {
+        let sizing = FieldSizing {
+            reaction_s: 0.3,
+            brake_decel: 1.0,
+            supplement_m: 0.15,
+            obstacle_speed: 0.0,
+            warning_reaction_s: 0.15,
+            normal_decel: 0.5,
+            creep_speed: 0.3,
+            min_band_m: 0.3,
+            max_reach_m: 10.0,
+            max_warnings: 10,
+        };
+        let spec = |id, max_speed, protective_m, situations: &[Situation]| FieldSetSpec {
+            set: FieldSet { id, max_speed },
+            situations: situations.to_vec(),
+            protective_m: Some(protective_m),
+        };
+        FieldSetConfig::new(
+            &[
+                spec(0, 0.3, 0.3, &[Situation::Standing]),
+                spec(1, 0.3, 0.3, &[Situation::Forward]),
+                spec(4, 1.6, 1.95, &[Situation::ForwardFast]),
+                spec(2, 0.5, 0.45, &[Situation::Reverse]),
+                spec(3, 0.3, 0.3, &[Situation::Rotate]),
+            ],
+            Some(0.3),
+            None,
+            None,
+        )
+        .unwrap()
+        .sized(&sizing)
+        .unwrap()
+    }
+
+    #[test]
+    fn the_forward_set_looks_past_where_the_fast_set_changes_down() {
+        let c = creeping_and_fast();
+        let fast = c.plan(4).unwrap();
+        let forward = c.plan(1).unwrap();
+        assert!(fast.warnings() > 0);
+        assert_eq!(
+            forward.warnings(),
+            1,
+            "the creep set has no ladder, only the look"
+        );
+        let gap = forward.bounds_m[0] - fast.bounds_m[0];
+        assert!(
+            (gap - 0.15).abs() < 1e-12,
+            "a scanner's tolerance past the fast set's nearest warning edge: {gap}"
+        );
+        assert!(
+            (forward.speed_inside(1) - 0.3).abs() < 1e-12,
+            "the look slows nothing"
+        );
+        assert_eq!(c.silent_warnings(Some(1)), 1);
+        assert_eq!(c.silent_warnings(Some(4)), 0, "the fast set's fields warn");
+        assert_eq!(
+            c.plan(0).unwrap().warnings(),
+            0,
+            "only the forward set looks"
+        );
+    }
+
+    /// Drawn round a small lift as the simulated world draws them: a robot standing
+    /// 1.9 m ahead is inside the fast set's protective field and the forward set's
+    /// look-ahead, and outside the forward set's protective field, so the robot behind
+    /// creeps up instead of stopping.
+    #[test]
+    fn a_robot_standing_ahead_takes_the_fast_room_and_leaves_the_creep_room() {
+        use crate::field_outline::{Body, set_outline};
+        use crate::types::Pose;
+        let c = creeping_and_fast();
+        let body = Body {
+            length_m: 1.152,
+            width_m: 0.83,
+        };
+        let here = Pose {
+            x: 0.0,
+            y: 0.0,
+            theta: 0.0,
+        };
+        let ahead = |gap: f64| {
+            body.at(&Pose {
+                x: body.length_m + gap,
+                y: 0.0,
+                theta: 0.0,
+            })
+        };
+        let draw = |id| set_outline(&c, id, body, 0.3, &here).unwrap();
+        let (forward, fast) = (draw(1), draw(4));
+        let hits = |field: &[probe_math::OrientedRect], other| {
+            field
+                .iter()
+                .any(|r: &probe_math::OrientedRect| r.overlaps(other))
+        };
+        let other = ahead(1.9);
+        assert!(hits(&fast.protective, &other), "the fast set stops for it");
+        assert!(
+            !hits(&forward.protective, &other),
+            "the forward set does not"
+        );
+        assert!(hits(&forward.warnings[0], &other), "its look-ahead sees it");
+        let past = ahead(c.plan(1).unwrap().bounds_m[0] + 0.05);
+        assert!(
+            !hits(&forward.warnings[0], &past),
+            "beyond the look the fast set may go"
+        );
+    }
+
+    #[test]
+    fn a_robot_starting_behind_one_standing_creeps_in_the_forward_set() {
+        let mut s = FieldSetSelector::new(creeping_and_fast());
+        let fast = VelocityCommand::new(1.2, 0.0);
+        s.step(&fast, None, 0.0, Some(0), 0, 20);
+        assert_eq!(
+            s.requested(),
+            Some(1),
+            "from standing, through the forward set"
+        );
+        for _ in 0..20 {
+            let cap = s.step(&fast, None, 0.3, Some(1), 0b1, 20);
+            assert_eq!(s.requested(), Some(1), "the fast set's room is taken");
+            assert!((cap - 0.3).abs() < 1e-12, "it creeps on: {cap}");
+            assert!(!s.overspeed());
+        }
+        s.step(&fast, None, 0.3, Some(1), 0, 20);
+        assert_eq!(s.requested(), Some(4), "the room clears: up");
+    }
+
+    #[test]
+    fn a_robot_coming_up_on_one_in_the_fast_set_changes_down_rather_than_stopping() {
+        let mut s = FieldSetSelector::new(creeping_and_fast());
+        let fast = VelocityCommand::new(1.2, 0.0);
+        s.step(&fast, None, 1.4, Some(4), 0, 20);
+        assert_eq!(s.requested(), Some(4));
+        let cap = s.step(&fast, None, 1.0, Some(4), 0b1, 20);
+        assert_eq!(s.requested(), Some(4), "too fast for the forward set yet");
+        assert!(cap <= 0.3, "slowing to it: {cap}");
+        s.step(&fast, None, 0.28, Some(4), 0b1, 20);
+        assert_eq!(s.requested(), Some(1), "slow enough: down");
+        // Down in the forward set, the thing ahead is still inside its look.
+        s.step(&fast, None, 0.28, Some(1), 0b1, 20);
+        assert_eq!(s.requested(), Some(1), "no flip back up");
     }
 }
