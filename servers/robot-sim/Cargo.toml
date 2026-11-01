@@ -19,6 +19,9 @@ insecure-plaintext = ["probe-tls/insecure-plaintext"]
 axum = { workspace = true }
 jsonwebtoken = { workspace = true }
 probe-device-link-virtual = { path = "../../plugins/devices/links/probe-device-link-virtual" }
+probe-device-safety-scanner-virtual = { path = "../../plugins/devices/scanners/probe-device-safety-scanner-virtual" }
+probe-math = { path = "../../core/probe-math" }
+probe-robot = { path = "../../core/probe-robot" }
 probe-robot-server = { path = "../robot" }
 probe-runtime = { path = "../../core/probe-runtime" }
 probe-tls = { path = "../../core/probe-tls", default-features = false }

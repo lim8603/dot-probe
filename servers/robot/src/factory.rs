@@ -778,8 +778,10 @@ fn attach_device(
         }
         "virtual_safety_scanner" => {
             let cause = causes.scanner.get_or_insert_default().clone();
+            let world = causes.scanner_world.get_or_insert_default().clone();
             let scanner = virtual_scanner(section)?
                 .with_cause(cause)
+                .with_world(world)
                 .with_link(causes.link(id, DeviceRole::ProtectiveStop));
             process
                 .attach_safety_scanner(scanner, task)

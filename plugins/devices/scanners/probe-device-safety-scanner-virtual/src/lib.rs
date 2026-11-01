@@ -6,11 +6,13 @@
 //! virtual robot run the real field-set selection and speed limits end to end.
 //! See ADR-079.
 //!
-//! Its fields stay clear and its E-Stop unpressed unless a [`ScannerCause`] says
-//! otherwise: a simulation presses the E-Stop input, or has a field report a breach
-//! with nothing in it, as a faulty sensor does. An obstacle in the world is the
-//! world's to place, not this device's. Its [`LinkCause`] makes it go silent or
-//! drop off. See ADR-101.
+//! Its fields see what the simulated world puts in them through a [`ScannerWorld`]:
+//! another body in the protective or a warning field of the active set, and a body
+//! touching its own, which a bumper wired to the safety controller reports as the
+//! hardware protective zone. The world draws the fields and judges them; this
+//! device only reports. Apart from that, a [`ScannerCause`] presses the E-Stop input
+//! or has a field report a breach with nothing in it, as a faulty sensor does. Its
+//! [`LinkCause`] makes it go silent or drop off. See ADR-101.
 //!
 //! It tests itself as it connects and reports the result, passed unless built with
 //! [`VirtualSafetyScanner::failing_self_test`] or, never reporting one,
@@ -18,7 +20,7 @@
 //! start-up check a real one does. See ADR-090.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use probe_device::protective_stop::{
     ProtectiveStopCapability, ProtectiveStopPort, SafetyZone, SelfTest,
@@ -78,6 +80,58 @@ impl ScannerCause {
     }
 }
 
+const SEES_PROTECTIVE: u32 = 1;
+const SEES_CONTACT: u32 = 1 << 1;
+const WARNINGS_SHIFT: u32 = 16;
+
+/// What the simulated world sees in a [`VirtualSafetyScanner`]'s fields, and the
+/// set the scanner has active for the world to draw them by. The world writes it
+/// each of its cycles and the scanner reads it each of its own. Kept apart from
+/// [`ScannerCause`], so lifting a cause never clears what the world sees, nor the
+/// other way round. A clone acts on the same scanner.
+#[derive(Debug, Clone, Default)]
+pub struct ScannerWorld(Arc<WorldShared>);
+
+#[derive(Debug, Default)]
+struct WorldShared {
+    seen: AtomicU32,
+    /// The active set plus one; 0 while none is.
+    active: AtomicU16,
+}
+
+impl ScannerWorld {
+    /// What the world sees now: a body in the protective field, the warning fields
+    /// a body is in (bit 0 = the nearest), and a body touching the robot's own.
+    pub fn see(&self, protective: bool, warnings: u16, contact: bool) {
+        let mut seen = u32::from(warnings) << WARNINGS_SHIFT;
+        if protective {
+            seen |= SEES_PROTECTIVE;
+        }
+        if contact {
+            seen |= SEES_CONTACT;
+        }
+        self.0.seen.store(seen, Ordering::Release);
+    }
+
+    /// The set the scanner reports active, as its last write left it.
+    #[must_use]
+    pub fn active_set(&self) -> Option<u8> {
+        match self.0.active.load(Ordering::Acquire) {
+            0 => None,
+            plus_one => u8::try_from(plus_one - 1).ok(),
+        }
+    }
+
+    fn publish(&self, active: Option<u8>) {
+        let plus_one = active.map_or(0, |set| u16::from(set) + 1);
+        self.0.active.store(plus_one, Ordering::Release);
+    }
+
+    fn seen(&self) -> u32 {
+        self.0.seen.load(Ordering::Acquire)
+    }
+}
+
 /// Behavioural virtual safety scanner.
 #[derive(Debug)]
 pub struct VirtualSafetyScanner {
@@ -93,6 +147,9 @@ pub struct VirtualSafetyScanner {
     cause: ScannerCause,
     /// The cause as the last cycle read it.
     sampled: u8,
+    world: ScannerWorld,
+    /// What the world saw as the last cycle read it.
+    sampled_world: u32,
     link: LinkCause,
 }
 
@@ -117,8 +174,17 @@ impl VirtualSafetyScanner {
             finds: SelfTest::Passed,
             cause: ScannerCause::default(),
             sampled: 0,
+            world: ScannerWorld::default(),
+            sampled_world: 0,
             link: LinkCause::default(),
         }
+    }
+
+    /// A scanner whose fields see what `world` puts in them.
+    #[must_use]
+    pub fn with_world(mut self, world: ScannerWorld) -> Self {
+        self.world = world;
+        self
     }
 
     /// A scanner that reads `cause` each cycle.
@@ -182,6 +248,7 @@ impl DeviceDriver for VirtualSafetyScanner {
         }
         self.link.request(&mut self.connected)?;
         self.sampled = self.cause.bits();
+        self.sampled_world = self.world.seen();
         Ok(())
     }
 
@@ -193,6 +260,7 @@ impl DeviceDriver for VirtualSafetyScanner {
         if self.requested.is_some() {
             self.active = self.requested;
         }
+        self.world.publish(self.active);
         Ok(())
     }
 }
@@ -216,6 +284,8 @@ impl Connectable for VirtualSafetyScanner {
         self.requested = None;
         self.active = None;
         self.sampled = 0;
+        self.sampled_world = 0;
+        self.world.publish(None);
         Ok(())
     }
 }
@@ -229,13 +299,17 @@ impl ProtectiveStopPort for VirtualSafetyScanner {
     }
     fn is_zone_violated(&self, zone: SafetyZone) -> bool {
         match zone {
-            SafetyZone::SoftwareProtective => self.sampled(PROTECTIVE),
-            SafetyZone::Warning => self.sampled(WARNING),
-            _ => false,
+            SafetyZone::HardwareProtective => self.sampled_world & SEES_CONTACT != 0,
+            SafetyZone::SoftwareProtective => {
+                self.sampled(PROTECTIVE) || self.sampled_world & SEES_PROTECTIVE != 0
+            }
+            SafetyZone::Warning => self.warning_fields_violated() != 0,
+            SafetyZone::Custom(_) => false,
         }
     }
     fn warning_fields_violated(&self) -> u16 {
-        u16::from(self.sampled(WARNING))
+        let seen = u16::try_from(self.sampled_world >> WARNINGS_SHIFT).unwrap_or(u16::MAX);
+        u16::from(self.sampled(WARNING)) | seen
     }
     fn active_field_set(&self) -> Option<u8> {
         self.active
@@ -362,6 +436,63 @@ mod tests {
         link.set(probe_device_link_virtual::LinkState::Up);
         s.connect(Duration::from_millis(1)).unwrap();
         s.read().unwrap();
+    }
+
+    #[test]
+    fn what_the_world_sees_shows_from_the_next_read_apart_from_any_cause() {
+        let (cause, world) = (ScannerCause::default(), ScannerWorld::default());
+        let mut s = connected_scanner()
+            .with_cause(cause.clone())
+            .with_world(world.clone());
+        world.see(true, 0b10, false);
+        assert!(
+            !s.is_zone_violated(SafetyZone::SoftwareProtective),
+            "not read yet"
+        );
+        s.read().unwrap();
+        assert!(s.is_zone_violated(SafetyZone::SoftwareProtective));
+        assert!(s.is_zone_violated(SafetyZone::Warning));
+        assert_eq!(
+            s.warning_fields_violated(),
+            0b10,
+            "the second warning field"
+        );
+        assert!(!s.is_zone_violated(SafetyZone::HardwareProtective));
+
+        cause.breach(Field::Warning, true);
+        world.see(false, 0, true);
+        s.read().unwrap();
+        assert!(!s.is_zone_violated(SafetyZone::SoftwareProtective));
+        assert!(
+            s.is_zone_violated(SafetyZone::HardwareProtective),
+            "a body touching"
+        );
+        assert_eq!(s.warning_fields_violated(), 1, "the cause stays");
+
+        cause.breach(Field::Warning, false);
+        world.see(false, 0b1, false);
+        s.read().unwrap();
+        assert_eq!(
+            s.warning_fields_violated(),
+            1,
+            "lifting the cause leaves the world's"
+        );
+        assert!(!s.is_zone_violated(SafetyZone::HardwareProtective));
+    }
+
+    #[test]
+    fn the_world_reads_the_set_the_scanner_reports_active() {
+        let world = ScannerWorld::default();
+        let mut s = connected_scanner().with_world(world.clone());
+        assert_eq!(world.active_set(), None);
+        s.select_field_set(0);
+        s.write().unwrap();
+        assert_eq!(world.active_set(), Some(0));
+        s.select_field_set(255);
+        s.write().unwrap();
+        assert_eq!(world.active_set(), Some(255));
+        s.reset().unwrap();
+        assert_eq!(world.active_set(), None);
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub mod curve;
 pub mod drive;
 pub mod envelope;
 pub mod error;
+pub mod field_outline;
 pub mod field_set;
 pub mod field_sizing;
 pub mod health;
@@ -55,6 +56,7 @@ pub use drive::{
 };
 pub use envelope::MotionEnvelope;
 pub use error::RobotError;
+pub use field_outline::{Body, SetOutline, set_outline};
 pub use field_set::{
     FieldSet, FieldSetConfig, FieldSetError, FieldSetSelector, FieldSetSpec, Situation, SpeedGuard,
     WorkStage,

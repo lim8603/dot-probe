@@ -22,7 +22,7 @@ use probe_device_contactor_virtual::ContactorCause;
 use probe_device_imu_virtual::Tilt;
 use probe_device_link_virtual::{LinkCause, LinkState};
 use probe_device_operating_switch_virtual::SwitchLever;
-use probe_device_safety_scanner_virtual::{Field, ScannerCause};
+use probe_device_safety_scanner_virtual::{Field, ScannerCause, ScannerWorld};
 use probe_device_system_panel_virtual::PanelButton;
 use serde_json::{Map, Value, json};
 
@@ -245,6 +245,8 @@ struct DeviceLink {
 pub struct Causes {
     links: Vec<DeviceLink>,
     pub(crate) scanner: Option<ScannerCause>,
+    /// What the simulated world puts in the scanner's fields.
+    pub(crate) scanner_world: Option<ScannerWorld>,
     pub(crate) brake: Option<BrakeCause>,
     pub(crate) contactor: Option<ContactorCause>,
     pub(crate) bms: Option<BmsCause>,
@@ -267,6 +269,13 @@ impl Causes {
             link: link.clone(),
         });
         link
+    }
+
+    /// The handle the simulated world puts what it sees in the robot's safety
+    /// fields by, when the model has a virtual scanner. See ADR-101.
+    #[must_use]
+    pub fn scanner_world(&self) -> Option<ScannerWorld> {
+        self.scanner_world.clone()
     }
 
     /// Takes `link` as the robot's link to the fleet's broker: whoever relays that

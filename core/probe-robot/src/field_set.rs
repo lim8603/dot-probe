@@ -410,6 +410,21 @@ impl FieldSetConfig {
         self.plans.as_ref().map(|plans| &plans[index])
     }
 
+    /// The situations set `id` serves: those given it and those that fall back to it.
+    pub fn situations_of(&self, id: u8) -> impl Iterator<Item = Situation> + '_ {
+        Situation::ALL
+            .into_iter()
+            .filter(move |s| self.by_situation[*s as usize].is_some_and(|set| set.id == id))
+    }
+
+    /// The protective field drawn for set `id`, m; `None` for a set this model does
+    /// not declare or gives no length.
+    #[must_use]
+    pub fn protective_of(&self, id: u8) -> Option<f64> {
+        let index = self.sets.iter().position(|s| s.id == id)?;
+        self.protective_m[index]
+    }
+
     /// Whether the warning fields' speeds come from the model's sizing.
     #[must_use]
     pub fn sizes_warnings(&self) -> bool {

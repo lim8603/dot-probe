@@ -220,9 +220,11 @@ def robots(api: Api, seed: dict, payload_ids: dict, updated: list) -> list:
 
 def roster(seed: dict, folder: Path):
     """The drive simulator's roster of the seed's robots, `roster.toml` in `folder`:
-    each robot by the id Solution gave it, with its simulated model and its start.
-    The stack adds the fleet's broker, a data folder and the certificates
-    (`run-local-stack.ps1 -Conduit -Roster`)."""
+    each robot by the id Solution gave it, with its simulated model, its start and
+    its model's body, from the same model Solution is given, for the simulated
+    world to place (ADR-101). The stack adds the fleet's broker, a data folder and
+    the certificates (`run-local-stack.ps1 -Conduit -Roster`)."""
+    bodies = {m["name"]: m["body"] for m in seed["robot_models"]}
     lines = [f"# The {seed['seed']} robots for robot-sim, written by deploy/seed_reference.py.\n"]
     for robot in seed["robots"]:
         x, y, theta = robot["pose"]
@@ -231,6 +233,9 @@ def roster(seed: dict, folder: Path):
         if robot.get("sim_model"):
             lines.append(f"model = \"{robot['sim_model']}\"\n")
         lines.append(f"start = {{ x = {x!r}, y = {y!r}, theta = {theta!r} }}\n")
+        body = bodies[robot["model"]]
+        lines.append(f"body = {{ length_m = {body['depth_mm'] / 1000!r}, "
+                     f"width_m = {body['width_mm'] / 1000!r} }}\n")
     path = folder / "roster.toml"
     path.write_text("".join(lines), encoding="utf-8", newline="\n")
     print(f"  wrote the roster of {len(seed['robots'])} robots to {path}")

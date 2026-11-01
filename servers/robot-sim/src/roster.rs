@@ -60,10 +60,27 @@ struct RobotFile {
     #[serde(default)]
     start: Option<StartPose>,
     #[serde(default)]
+    body: Option<BodyFile>,
+    #[serde(default)]
+    side_margin_m: Option<f64>,
+    #[serde(default)]
     cert: Option<PathBuf>,
     #[serde(default)]
     key: Option<PathBuf>,
 }
+
+/// A robot's body as the roster gives it, m.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BodyFile {
+    length_m: f64,
+    width_m: f64,
+}
+
+/// How far a robot's safety fields reach past its body's sides when the roster
+/// leaves it out, m: the wider end of what sites set, so a drill is not more
+/// lenient than the site. See ADR-101.
+pub const DEFAULT_SIDE_MARGIN_M: f64 = 0.3;
 
 /// One virtual robot, its paths resolved.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +89,10 @@ pub struct RosterRobot {
     /// Its model file; the virtual default when `None`.
     pub model: Option<PathBuf>,
     pub start: Option<StartPose>,
+    /// Its body, for the world to place; without one the world does not see it.
+    pub body: Option<probe_robot::Body>,
+    /// How far its safety fields reach past its body's sides, m.
+    pub side_margin_m: f64,
     /// Its certificate and key.
     pub identity: Option<(PathBuf, PathBuf)>,
     /// Where it keeps what outlasts a run.
@@ -155,10 +176,33 @@ impl Roster {
                         robot.id
                     ));
                 }
+                let positive = |v: f64| v.is_finite() && v > 0.0;
+                let body = robot
+                    .body
+                    .map(|b| {
+                        if positive(b.length_m) && positive(b.width_m) {
+                            Ok(probe_robot::Body {
+                                length_m: b.length_m,
+                                width_m: b.width_m,
+                            })
+                        } else {
+                            Err(format!("robot {}: body sides must be above 0", robot.id))
+                        }
+                    })
+                    .transpose()?;
+                let side_margin_m = robot.side_margin_m.unwrap_or(DEFAULT_SIDE_MARGIN_M);
+                if !(side_margin_m.is_finite() && side_margin_m >= 0.0) {
+                    return Err(format!(
+                        "robot {}: side_margin_m must not be negative",
+                        robot.id
+                    ));
+                }
                 Ok(RosterRobot {
                     id: robot.id,
                     model: robot.model.map(at),
                     start: robot.start,
+                    body,
+                    side_margin_m,
                     identity,
                     data_dir: data_dir.as_ref().map(|d| d.join(robot.id.to_string())),
                 })

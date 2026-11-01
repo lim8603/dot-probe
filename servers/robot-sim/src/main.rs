@@ -33,6 +33,7 @@
 mod http;
 mod relay;
 mod roster;
+mod world;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -49,7 +50,8 @@ use probe_robot_server::{log_queue, tick_report};
 use probe_runtime::config::ModelConfig;
 use probe_runtime::realtime::{RealtimeConfig, RealtimeMode};
 
-use crate::roster::Roster;
+use crate::roster::{DEFAULT_SIDE_MARGIN_M, Roster};
+use crate::world::{Collisions, World, WorldRobot};
 
 /// The robot server's virtual model, used when no model is given.
 const DEFAULT_CONFIG: &str = include_str!("../../robot/models/virtual_default.toml");
@@ -78,6 +80,9 @@ struct Planned {
     id: uuid::Uuid,
     brokers: Option<Brokers>,
     data_dir: Option<PathBuf>,
+    /// Its body for the world to place; without one the world does not see it.
+    body: Option<probe_robot::Body>,
+    side_margin_m: f64,
 }
 
 #[tokio::main]
@@ -175,6 +180,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     id: uuid::Uuid::new_v4(),
                     brokers: None,
                     data_dir: None,
+                    body: None,
+                    side_margin_m: DEFAULT_SIDE_MARGIN_M,
                 })
                 .collect()
         }
@@ -191,8 +198,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut stop = StopSignals::listen()?;
     let started = Instant::now();
     let linked = planned.iter().filter(|p| p.brokers.is_some()).count();
-    let (robots, boards) = Box::pin(start_robots(planned)).await?;
-    entrance.serve(boards).await?;
+    let (robots, boards, placed) = Box::pin(start_robots(planned)).await?;
+    let collisions = Collisions::default();
+    let world = tokio::spawn(
+        World::new(placed, collisions.clone()).run(Duration::from_millis(WORLD_CYCLE_MS)),
+    );
+    entrance.serve(boards, collisions).await?;
     tracing::info!(
         "{} robots running ({linked} linked to a fleet), started in {} ms",
         robots.len(),
@@ -234,6 +245,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("shutting down {} robots", robots.len());
     let stopping = Instant::now();
+    world.abort();
     let stopped = shut_down(robots).await;
     if let Some((path, threads, task)) = tick_report {
         task.abort();
@@ -269,6 +281,8 @@ fn plan_roster(roster: &Roster) -> Result<Vec<Planned>, Box<dyn std::error::Erro
             id: robot.id,
             brokers,
             data_dir: robot.data_dir.clone(),
+            body: robot.body,
+            side_margin_m: robot.side_margin_m,
         });
     }
     Ok(planned)
@@ -336,16 +350,23 @@ async fn shut_down(robots: Vec<AssembledRobot>) -> Result<(), Box<dyn std::error
     first_error.map_or(Ok(()), |e| Err(e.into()))
 }
 
+/// How often the world judges the robots' fields and bodies, ms: as often as a
+/// robot's control loop moves it.
+const WORLD_CYCLE_MS: u64 = 20;
+
 /// Assembles and starts every robot `planned`, each linked through a relay where it
-/// can be, and returns them with the boards the entrance puts causes on.
+/// can be, and returns them with the boards the entrance puts causes on and the
+/// robots the world places, those the roster gives a body.
 ///
 /// # Errors
 /// A robot that does not assemble or start, or a relay that cannot be bound.
 async fn start_robots(
     planned: Vec<Planned>,
-) -> Result<(Vec<AssembledRobot>, Vec<http::SimRobot>), Box<dyn std::error::Error>> {
+) -> Result<(Vec<AssembledRobot>, Vec<http::SimRobot>, Vec<WorldRobot>), Box<dyn std::error::Error>>
+{
     let mut robots = Vec::with_capacity(planned.len());
     let mut boards = Vec::with_capacity(planned.len());
+    let mut placed = Vec::with_capacity(planned.len());
     for plan in planned {
         if let Some(dir) = &plan.data_dir {
             forget_dock(dir).await?;
@@ -368,6 +389,16 @@ async fn start_robots(
         if let Some(link) = fleet_link {
             robot.causes.set_fleet_link(link);
         }
+        if let Some(body) = plan.body {
+            placed.push(WorldRobot {
+                id: plan.id,
+                body,
+                side_margin_m: plan.side_margin_m,
+                fields: plan.config.field_sets()?,
+                scanner: robot.causes.scanner_world(),
+                motion: robot.process.async_handle.motion_rx.clone(),
+            });
+        }
         boards.push(http::SimRobot {
             id: plan.id,
             model: plan.config.robot.name.clone(),
@@ -376,7 +407,7 @@ async fn start_robots(
         Box::pin(robot.start()).await?;
         robots.push(robot);
     }
-    Ok((robots, boards))
+    Ok((robots, boards, placed))
 }
 
 /// `brokers` as the robot dials them through a relay the simulator can cut, with the
@@ -438,7 +469,11 @@ impl Entrance {
     ///
     /// # Errors
     /// The address cannot be bound, or the TLS material is incomplete or refused.
-    async fn serve(self, robots: Vec<http::SimRobot>) -> Result<(), Box<dyn std::error::Error>> {
+    async fn serve(
+        self,
+        robots: Vec<http::SimRobot>,
+        collisions: Collisions,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let Self::On { addr, verifier } = self else {
             tracing::info!("no entrance for causes (ROBOT_SIM_HTTP_ADDR=off)");
             return Ok(());
@@ -447,7 +482,7 @@ impl Entrance {
             .await
             .map_err(|e| format!("ROBOT_SIM_HTTP_ADDR `{addr}`: {e}"))?;
         let doors = probe_robot_server::sim_doors::DoorWorld::process();
-        let router = http::router(Arc::new(robots), doors, verifier);
+        let router = http::router(Arc::new(robots), doors, collisions, verifier);
         let transport = probe_tls::server_transport().map_err(|e| format!("{e:#}"))?;
         tracing::info!(
             "entrance for causes on {}://{addr}/robots",

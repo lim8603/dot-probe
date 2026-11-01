@@ -28,6 +28,8 @@ use probe_robot_server::sim_doors::{DOOR_FAULT_NAMES, DoorFault, DoorFaultError,
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::world::Collisions;
+
 /// Roles allowed to put causes on robots: Administrator and above, the same rung
 /// as order-sim's, spelled as the issuer spells them.
 const SIMULATION_ROLES: [&str; 2] = ["Developer", "Administrator"];
@@ -138,6 +140,7 @@ impl TokenVerifier {
 struct AppState {
     robots: Arc<Vec<SimRobot>>,
     doors: Arc<DoorWorld>,
+    collisions: Collisions,
     verifier: Arc<TokenVerifier>,
 }
 
@@ -150,13 +153,14 @@ impl AppState {
 
 /// The router: `GET /robots`, `GET /robots/{robot_id}/causes`,
 /// `PUT` and `DELETE /robots/{robot_id}/causes/{cause}`, `POST /robots/{robot_id}/reset`,
-/// and for the doors of `doors`, `GET /world/doors` and `PUT` and
-/// `DELETE /world/doors/{equipment_id}/causes/{cause}`.
+/// for the doors of `doors`, `GET /world/doors` and `PUT` and
+/// `DELETE /world/doors/{equipment_id}/causes/{cause}`, and `GET /world/collisions`.
 ///
 /// `verifier` is required, not optional, so no path serves this unauthenticated.
 pub fn router(
     robots: Arc<Vec<SimRobot>>,
     doors: Arc<DoorWorld>,
+    collisions: Collisions,
     verifier: Arc<TokenVerifier>,
 ) -> Router {
     Router::new()
@@ -177,9 +181,11 @@ pub fn router(
                 .delete(fix_door_fault)
                 .options(preflight),
         )
+        .route("/world/collisions", get(list_collisions).options(preflight))
         .with_state(AppState {
             robots,
             doors,
+            collisions,
             verifier,
         })
 }
@@ -371,6 +377,21 @@ async fn list_doors(State(state): State<AppState>, headers: HeaderMap) -> Respon
     with_cors(axum::Json(json!({ "doors": doors, "accepts": DOOR_FAULT_NAMES })).into_response())
 }
 
+/// Every collision of the run, oldest first: the two robots, when their bodies
+/// first touched and came apart, and where each stood. A drill's "no bodies
+/// overlap" is judged by this record. See ADR-101.
+async fn list_collisions(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    let collisions = state
+        .collisions
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    with_cors(axum::Json(json!({ "collisions": collisions })).into_response())
+}
+
 /// Puts the fault on the door, its parameters in the body; putting it again
 /// replaces them. A door no robot has met yet takes it once one does.
 async fn put_door_fault(
@@ -488,7 +509,11 @@ mod tests {
         }];
         let verifier = Arc::new(TokenVerifier::from_secret(SECRET));
         let doors = Arc::new(DoorWorld::default());
-        (router(Arc::new(robots), doors, verifier), id, process)
+        (
+            router(Arc::new(robots), doors, Collisions::default(), verifier),
+            id,
+            process,
+        )
     }
 
     async fn call(
