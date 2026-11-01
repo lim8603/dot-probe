@@ -1369,6 +1369,8 @@
       "door_drawn": "문 모양",
       "door_links_speed_limited": "문 통과 링크 속도 제한",
       "link_fits_two_robots": "링크 길이 vs 로봇 두 대",
+      "node_pairs_settled": "간섭 노드 쌍 해소",
+      "node_pairs_held_together": "함께 잡히는 노드 쌍",
       "parallel_links_spaced": "나란한 링크 간격",
       "two_way_link_wide": "양방향 링크 폭",
       "turning_radius_fits": "회전 반경",
@@ -1457,6 +1459,12 @@
       },
       "link_fits_two_robots": {
         "pass": "모든 링크에 가장 큰 로봇 두 대가 설 수 있습니다"
+      },
+      "node_pairs_settled": {
+        "pass": "서거나 도는 로봇끼리 필드가 닿는 노드 쌍이 없거나, 모두 관제가 함께 잡아 풀 수 있습니다"
+      },
+      "node_pairs_held_together": {
+        "pass": "서거나 도는 로봇끼리 필드가 닿는 노드 쌍이 없습니다"
       },
       "parallel_links_spaced": {
         "pass": "나란한 링크가 로봇 폭 이상 떨어져 있습니다"
@@ -2751,6 +2759,8 @@
       "door_size_missing": "치수가 없는 문 {{count}}개: {{doors}} — 문 설비 타입에 폭(열림 폭)과 깊이(문짝 궤적)를 입력하세요",
       "doors_too_narrow": "지나는 로봇보다 좁은 문 {{count}}개: {{doors}} — 문 폭은 짐을 실은 로봇의 폭 이상이어야 합니다. 문 설비 타입의 폭(열림 폭)을 확인하세요",
       "door_leaf_reaches": "멈춘 로봇이 문짝 궤적에 걸리는 노드 {{count}}개: {{nodes}} — 로봇은 노드에서 도착 반경만큼 앞(문 쪽)에서 멈춥니다. 적힌 거리만큼 노드를 문에서 떼고, 이웃 노드와 너무 가까워지면 그 간격도 조금씩 맞추세요",
+      "node_pairs_unsettled": "관제가 함께 잡아도 풀리지 않는 간섭 노드 쌍 {{count}}개: {{pairs}} (간격 · 두 포트가 함께 일해야 하는 설비, 또는 한쪽에 선 로봇이 끊는 길 출발 ↛ 도착) — 두 노드를 그 링크를 다니는 가장 큰 로봇의 회전 지름과 옆 여유만큼 벌리세요",
+      "node_pairs_held": "관제가 하나로 잡는 간섭 노드 쌍 {{count}}개 — 두 노드를 동시에 쓰지 못해 그만큼 처리량이 줄어듭니다: {{pairs}} (간격 · 모델)",
       "wait_nodes_short_for_model": "기다릴 수 있는 대기 노드가 로봇보다 적은 로봇 모델 {{count}}개: {{names}} (대기 노드/로봇) — 대기 노드나 대기 영역의 「기다릴 수 있는 기종」에 그 모델을 더하세요"
     }
   },

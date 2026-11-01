@@ -568,6 +568,7 @@ mod tests {
             slot_cols: 1,
             accepts: None,
             pio: pio.iter().map(|m| (*m).to_owned()).collect::<BTreeSet<_>>(),
+            side_margin_m: 0.3,
         }
     }
 

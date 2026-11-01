@@ -1369,6 +1369,8 @@
       "door_drawn": "Door shape",
       "door_links_speed_limited": "Speed limit through doors",
       "link_fits_two_robots": "Link length vs two robots",
+      "node_pairs_settled": "Interfering node pairs settled",
+      "node_pairs_held_together": "Node pairs held together",
       "parallel_links_spaced": "Parallel link spacing",
       "two_way_link_wide": "Two-way link width",
       "turning_radius_fits": "Turning radius",
@@ -1457,6 +1459,12 @@
       },
       "link_fits_two_robots": {
         "pass": "Every link holds two of the largest robot"
+      },
+      "node_pairs_settled": {
+        "pass": "No two nodes where robots standing or turning reach each other's fields, or traffic can hold each such pair as one"
+      },
+      "node_pairs_held_together": {
+        "pass": "No two nodes where robots standing or turning reach each other's fields"
       },
       "parallel_links_spaced": {
         "pass": "Parallel links are at least a robot width apart"
@@ -2751,6 +2759,8 @@
       "door_size_missing": "{{count}} door(s) without their size: {{doors}} — enter the width (opening) and depth (leaf reach) on the door's equipment type",
       "doors_too_narrow": "{{count}} door(s) narrower than a robot through them: {{doors}} — a door must be at least as wide as a loaded robot. Check the door type's width (its opening)",
       "door_leaf_reaches": "{{count}} node(s) where a stopped robot stands in a door's leaf: {{nodes}} — a robot stops short of a node by its arrival radius, on the door's side. Move each node that much farther from the door, and its neighbours a little if they come too near",
+      "node_pairs_unsettled": "{{count}} interfering node pair(s) traffic cannot hold as one: {{pairs}} (gap · the equipment whose two ports must work at once, or the route a robot on one cuts, from ↛ to) — space the two nodes apart by the turning circle and side margin of the largest robot on their links",
+      "node_pairs_held": "{{count}} interfering node pair(s) traffic holds as one, so robots never use both nodes at once and throughput drops by that much: {{pairs}} (gap · models)",
       "wait_nodes_short_for_model": "{{count}} robot model(s) with fewer wait nodes they may use than robots: {{names}} (wait nodes/robots) — list the model on more wait nodes or wait zones"
     }
   },

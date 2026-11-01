@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::gate_catalog::{self as cat, CheckResult};
 use super::gate_checks::{DeclaredPayload, FORK_STACKED, FORKLIFT, Layout, Link};
 use super::gate_doors::{self, PlacementSize};
+use super::gate_node_pairs;
 
 /// One assigned robot model, in metres.
 pub(crate) struct RobotEnvelope {
@@ -40,6 +41,8 @@ pub(crate) struct RobotEnvelope {
     /// PIO modules (`pio_rf` · `pio_ir`) an assigned unit of this model
     /// carries, its own list or else the model's: the doors it drives through.
     pub pio: BTreeSet<String>,
+    /// How far its safety fields reach past the body's sides.
+    pub side_margin_m: f64,
 }
 
 /// The envelopes once loaded with the declared payload that gives each model
@@ -117,20 +120,20 @@ const IDS_SHOWN: usize = 5;
 const PARALLEL_DEG: f64 = 15.0;
 /// A bend smaller than this is a straight run.
 const STRAIGHT_DEG: f64 = 5.0;
-const STEERING: &str = "steering";
+pub(crate) const STEERING: &str = "steering";
 
 /// The geometry checks. Without an overlay that passed structural validation
 /// every one records `skipped`.
 pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
     let Some(obj) = inputs.overlay.and_then(Value::as_object) else {
         return [
-            cat::LINK_FITS_TWO_ROBOTS,
             cat::PARALLEL_LINKS_SPACED,
             cat::TWO_WAY_LINK_WIDE,
             cat::TURNING_RADIUS_FITS,
             cat::LINKS_AVOID_WALLS,
         ]
         .into_iter()
+        .chain(gate_node_pairs::KEYS)
         .chain(gate_doors::KEYS)
         .map(|key| CheckResult::skipped(key, NO_OVERLAY))
         .collect();
@@ -145,14 +148,14 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             Some(Seg::new(link, a, b))
         })
         .collect();
-    let mut out = vec![
-        link_fits_two_robots(&segments, inputs.robots),
+    let mut out = gate_node_pairs::evaluate(&layout, inputs.robots);
+    out.extend([
         parallel_links_spaced(&segments, inputs.robots),
         two_way_link_wide(&segments, inputs.robots, inputs.walls),
         turning_radius_fits(&segments, inputs.robots),
         curves_above_radius_floor(&segments, inputs.robots),
         links_avoid_walls(&segments, inputs.walls),
-    ];
+    ]);
     out.extend(gate_doors::evaluate(
         obj,
         &layout,
@@ -379,7 +382,7 @@ fn sub(p: [f64; 2], q: [f64; 2]) -> [f64; 2] {
     [p[0] - q[0], p[1] - q[1]]
 }
 
-fn summarise(items: &[String]) -> String {
+pub(crate) fn summarise(items: &[String]) -> String {
     let head = items
         .iter()
         .take(IDS_SHOWN)
@@ -393,46 +396,11 @@ fn summarise(items: &[String]) -> String {
     }
 }
 
-/// The largest circumscribed radius among the assigned models (what a robot
-/// turning in place at a node sweeps) and whose it is.
-fn widest_radius(robots: &[RobotEnvelope]) -> Option<(f64, &str)> {
-    robots
-        .iter()
-        .filter_map(|r| Some((r.width_m?.hypot(r.depth_m?) / 2.0, r.name.as_str())))
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-}
-
 fn widest_width(robots: &[RobotEnvelope]) -> Option<(f64, &str)> {
     robots
         .iter()
         .filter_map(|r| Some((r.width_m?, r.name.as_str())))
         .max_by(|a, b| a.0.total_cmp(&b.0))
-}
-
-/// Two of the widest robot standing on a link's two nodes must not touch: link
-/// length ≥ 2 × the largest circumscribed radius.
-fn link_fits_two_robots(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
-    let Some((radius, model)) = widest_radius(robots) else {
-        return CheckResult::skipped(cat::LINK_FITS_TWO_ROBOTS, NO_DIMENSIONS);
-    };
-    let need = 2.0 * radius;
-    let short: Vec<String> = segments
-        .iter()
-        .filter(|s| s.len() < need)
-        .map(|s| format!("{} ({:.2} m)", s.link.id, s.len()))
-        .collect();
-    if short.is_empty() {
-        CheckResult::passed(cat::LINK_FITS_TWO_ROBOTS)
-    } else {
-        CheckResult::failed(
-            cat::LINK_FITS_TWO_ROBOTS,
-            format!(
-                "「{model}」 두 대가 양 끝에 서기엔 짧은 링크 {}개 (필요 {need:.2} m): {} — 노드를 벌리거나 예외로 두세요",
-                short.len(),
-                summarise(&short)
-            ),
-        )
-    }
 }
 
 /// Two lanes side by side closer than the widest robot cannot be used at the
@@ -790,6 +758,7 @@ mod tests {
             slot_cols: 1,
             accepts: None,
             pio: BTreeSet::new(),
+            side_margin_m: 0.3,
         }
     }
 
@@ -836,17 +805,6 @@ mod tests {
         let status = |overlay: &Value, robots: &[RobotEnvelope], walls, key| {
             find(&run(overlay, robots, walls), key).status
         };
-        // Circumradius 7.5 m: two need 15 m, more than the chord, less than the curve.
-        let big = [robot("big", 10.6, 10.6, Some("differential"), None)];
-        for (curved, want) in [(true, CheckStatus::Passed), (false, CheckStatus::Failed)] {
-            let mut overlay = bend(curved, [-20.0, 0.0]);
-            overlay["links"][0] = json!({ "id": "za", "from": "z", "to": "a" });
-            assert_eq!(
-                status(&overlay, &big, None, cat::LINK_FITS_TWO_ROBOTS),
-                want,
-                "curved {curved}"
-            );
-        }
         // A wall the curve runs through and the chord passes by.
         let wall: &[[[f64; 2]; 2]] = &[[[5.0, 2.5], [9.0, 2.5]]];
         let small = [robot("small", 0.5, 0.5, Some("differential"), None)];
@@ -1038,43 +996,6 @@ mod tests {
         }
     }
 
-    /// A dock's entry link is held to the two-robot length like any other: robots
-    /// pass behind the entry node while one stands in the dock, so the two must
-    /// not touch. See ADR-094.
-    #[test]
-    fn a_dock_entry_link_must_fit_two_robots() {
-        let docked = |depth: f64| {
-            json!({
-                "nodes": [
-                    node("a", 0.0, 0.0), node("e", 10.0, 0.0),
-                    { "id": "c", "position": { "x": 10.0, "y": depth, "theta": 0.0 },
-                      "constraints": ["dock", "no-rotation"] }
-                ],
-                "links": [
-                    link("ae", "a", "e"), link("ea", "e", "a"),
-                    { "id": "in", "from": "e", "to": "c", "drive": { "precise": true } },
-                    { "id": "out", "from": "c", "to": "e",
-                      "drive": { "orientation": std::f64::consts::PI, "precise": true } }
-                ]
-            })
-        };
-        // Circumscribed diameter of 0.9 × 1.0 m = 1.35 m.
-        let robots = [robot("steer", 0.9, 1.0, Some(STEERING), Some(3.0))];
-        let long = run(&docked(1.5), &robots, Some(&[]));
-        assert_eq!(
-            find(&long, cat::LINK_FITS_TWO_ROBOTS).status,
-            CheckStatus::Passed
-        );
-        let short = run(&docked(1.0), &robots, Some(&[]));
-        let check = find(&short, cat::LINK_FITS_TWO_ROBOTS);
-        assert_eq!(check.status, CheckStatus::Failed);
-        let detail = check.detail.clone().unwrap_or_default();
-        assert!(
-            detail.contains("in (") && detail.contains("out ("),
-            "{detail}"
-        );
-    }
-
     #[test]
     fn without_dimensions_every_geometry_check_is_skipped_not_passed() {
         let overlay = square();
@@ -1095,10 +1016,12 @@ mod tests {
             slot_cols: 0,
             accepts: None,
             pio: BTreeSet::new(),
+            side_margin_m: 0.3,
         }];
         let checks_none = run(&overlay, &robots_without, None);
         for key in [
-            cat::LINK_FITS_TWO_ROBOTS,
+            cat::NODE_PAIRS_SETTLED,
+            cat::NODE_PAIRS_HELD_TOGETHER,
             cat::PARALLEL_LINKS_SPACED,
             cat::TWO_WAY_LINK_WIDE,
         ] {
@@ -1116,28 +1039,6 @@ mod tests {
         assert_eq!(
             find(&checks, cat::TURNING_RADIUS_FITS).status,
             CheckStatus::Passed
-        );
-    }
-
-    #[test]
-    fn a_link_shorter_than_two_robots_fails() {
-        let overlay = square();
-        let small = [robot("s", 0.5, 0.5, Some("differential"), None)];
-        assert_eq!(
-            find(&run(&overlay, &small, None), cat::LINK_FITS_TWO_ROBOTS).status,
-            CheckStatus::Passed
-        );
-        let big = [robot("big", 1.0, 1.0, Some("differential"), None)];
-        let checks = run(&overlay, &big, None);
-        let c = find(&checks, cat::LINK_FITS_TWO_ROBOTS);
-        assert_eq!(c.status, CheckStatus::Failed);
-        assert!(
-            c.detail.as_deref().unwrap_or("").contains("「big」"),
-            "{c:?}"
-        );
-        assert!(
-            c.detail.as_deref().unwrap_or("").contains("필요 1.41 m"),
-            "{c:?}"
         );
     }
 

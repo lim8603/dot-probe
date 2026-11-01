@@ -279,6 +279,8 @@ pub(crate) struct Layout<'a> {
     /// Enabled nodes no move other than a charge may end on (the `no-stop` and
     /// `charging-only` constraints).
     pub no_stand: HashSet<&'a str>,
+    /// Enabled nodes no robot stands on at all (the `no-stop` constraint).
+    pub no_stop: HashSet<&'a str>,
     /// Polygons of enabled `wait` zones.
     pub wait_zones: Vec<Vec<[f64; 2]>>,
     /// The `wait_models` of each of [`wait_zones`](Self::wait_zones), in the
@@ -349,7 +351,8 @@ impl<'a> Layout<'a> {
         };
         let docks = marked(node_constraint::DOCK);
         let no_rotation = marked(node_constraint::NO_ROTATION);
-        let mut no_stand = marked(node_constraint::NO_STOP);
+        let no_stop = marked(node_constraint::NO_STOP);
+        let mut no_stand = no_stop.clone();
         no_stand.extend(marked(node_constraint::CHARGING_ONLY));
         let nodes: HashMap<&str, Option<[f64; 2]>> = items(obj, "nodes")
             .iter()
@@ -413,6 +416,7 @@ impl<'a> Layout<'a> {
             docks,
             no_rotation,
             no_stand,
+            no_stop,
             wait_zones,
             wait_zone_models,
             node_wait_models,

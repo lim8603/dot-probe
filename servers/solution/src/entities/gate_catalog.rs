@@ -78,7 +78,8 @@ pub const DOCK_SHAPE: &str = "dock_shape";
 pub const WAIT_NODES_ENOUGH: &str = "wait_nodes_enough";
 pub const DOOR_DRAWN: &str = "door_drawn";
 pub const DOOR_LINKS_SPEED_LIMITED: &str = "door_links_speed_limited";
-pub const LINK_FITS_TWO_ROBOTS: &str = "link_fits_two_robots";
+pub const NODE_PAIRS_SETTLED: &str = "node_pairs_settled";
+pub const NODE_PAIRS_HELD_TOGETHER: &str = "node_pairs_held_together";
 pub const PARALLEL_LINKS_SPACED: &str = "parallel_links_spaced";
 pub const TWO_WAY_LINK_WIDE: &str = "two_way_link_wide";
 pub const TURNING_RADIUS_FITS: &str = "turning_radius_fits";
@@ -184,9 +185,14 @@ pub const CATALOG: &[CheckSpec] = &[
         GateSeverity::Blocking,
     ),
     spec_of(
-        LINK_FITS_TWO_ROBOTS,
+        NODE_PAIRS_SETTLED,
         GateGroup::Geometry,
         GateSeverity::Blocking,
+    ),
+    spec_of(
+        NODE_PAIRS_HELD_TOGETHER,
+        GateGroup::Geometry,
+        GateSeverity::Advisory,
     ),
     spec_of(
         PARALLEL_LINKS_SPACED,
@@ -364,8 +370,19 @@ pub mod detail_codes {
     /// (each with its wait nodes and robots).
     pub const WAIT_NODES_SHORT_FOR_MODEL: &str = "gate.wait_nodes_short_for_model";
 
+    /// A failed `node_pairs_settled`: interfering node pairs traffic cannot hold
+    /// as one. Params: `count`, `pairs` (each with its gap and the equipment
+    /// whose two ports they are, or the route a robot on one cuts).
+    pub const NODE_PAIRS_UNSETTLED: &str = "gate.node_pairs_unsettled";
+
+    /// A failed `node_pairs_held_together`: interfering node pairs traffic holds
+    /// as one. Params: `count`, `pairs` (each with its gap and models).
+    pub const NODE_PAIRS_HELD: &str = "gate.node_pairs_held";
+
     /// Every code above.
     pub const ALL: &[&str] = &[
+        NODE_PAIRS_UNSETTLED,
+        NODE_PAIRS_HELD,
         WAIT_NODES_SHORT_FOR_MODEL,
         PAYLOAD_WEIGHT_MISSING,
         PAYLOADS_NOT_DECLARED,

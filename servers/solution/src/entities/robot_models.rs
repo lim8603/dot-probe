@@ -323,10 +323,12 @@ const fn default_curve_radius_floor() -> i32 {
     50
 }
 
-/// The wider end of the 0.2 to 0.3 m sites draw, so a drill is not more lenient
-/// than the site.
+/// The side margin a model takes when none is entered, mm: the wider end of the
+/// 0.2 to 0.3 m sites draw, so a drill is not more lenient than the site.
+pub(crate) const DEFAULT_FIELD_SIDE_MARGIN_MM: i32 = 300;
+
 const fn default_field_side_margin() -> i32 {
-    300
+    DEFAULT_FIELD_SIDE_MARGIN_MM
 }
 
 fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
