@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-01 (#384) |
-| 참조 세션 로그 | session_2026-10-31_008.md (#384) · session_2026-10-31_006.md (#382) · session_2026-10-31_005.md (#381) |
+| 마지막 갱신일 | 2026-11-01 (#388) |
+| 참조 세션 로그 | session_2026-11-01_003.md (#388) · session_2026-11-01_001.md (#386) · session_2026-10-31_008.md (#384) |
 
 ---
 
@@ -24,6 +24,7 @@
 |---------|------|------|------|
 | TASK-231 | 링크 중간에 선 로봇은 돌지 않고 그 링크로 나간다 | **Done (#332)** — 관제 S1 · S2 · Pulse 계약 · 로봇 · 실제 스택(앞으로 · 합류 · B134) | — (후진 · 곡선 · 갈 길 없음 실제 장면 = 시드에 그 링크가 생길 때 · 「역행 허용」 칸 = TASK-134 양보와 함께) |
 | TASK-226 | 곡선 링크 (ADR-096) | **Done (#328)** — S4 드릴(곡선 대 직각 r2 −17 % · r3 −21 % · TASK-226.md §8) | — (곡선 최소 반경을 「그 링크를 달릴 모델」로 = ADR-096 D7 알려진 한계) |
+| **TASK-241** | 서거나 도는 노드끼리의 간섭 (ADR-105 · Am.1) | In Progress (#388) — I1 `5aff2641` · I2 `717860a9` · `6705fa64` · `a3e6e1db` · Am.1 `d4a33393` | I3 승격 게이트(설계 = TASK-241.md) → I4 seed 간격 |
 | **TASK-234** | 경로 위 문 통과 (ADR-102) | In Progress (#362) — S1 – S5 Done · **S5c 사람 해제 · 문 점유 `972f396e` · `24592489`** | e2e 문 시나리오 → Done 판정 |
 | **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#365) — **S1e 50 대 주행 셋 → 고침**(틱 보고 · holders · Redis · 시드 구역 겹침 · 루프 주기 · 메모리 누수) · 내일 = 시드 재승격 · ⑱-4 · 〔#362〕 S0 · S1a · S1c · **S1d Done**(주문 규칙 `312dfb2a` · 넘어짐 값 `e2d7ac56`) · **S1e 명단 `ffec57a9`** · Pulse ⑱ 첫 주행 · 라이브록 고침 `734434ab`(#364) | merge → Pulse ⑱ 재주행 → 판정(교착 = Master · 이재 단계 · Redis) → S1f 기둥 먼저 → S1b |
 | **TASK-233** | 관제가 로봇을 불변 id 로 짝짓는다 (시리얼은 표시) | Planned (#350) — 콘솔 안내 `40f69235` · 오버라이드 행 이동 `f14e65cb`(임시) | 진행 중 축(TASK-207 S4 · TASK-222) 뒤 첫 순서 · S0 실사부터 |
@@ -49,7 +50,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#386 마감)」 — 정기 CI(새 세션 첫 작업 · Master) → ⑱-27 판정(B145) → TASK-241(ADR-105) I1 – I4 → TASK-240 S3b · dev 모델.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#388 마감)」 — Pulse `pulse/rotate-disc` merge → ⑱-30 → 교통 새 케이스(⑱-29 작은 로봇 17 대 정리 이동 고리) → TASK-241 I3 · I4 · 정기 CI 11/15 무렵.
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #381 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
@@ -60,7 +61,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-01_003.md](session_logs/session_2026-11-01_003.md) (#388) — 정기 CI 둘(Windows 90 분 · 다음 11/15) · ⑱-27 – ⑱-29 · TASK-241 I1 · I2 · 고리 고침 · ADR-105 Am.1 · Pulse Am.14 merge · 측정 중 `.rs` 금지를 전역 규칙으로
+- [session_2026-11-01_001.md](session_logs/session_2026-11-01_001.md) (#386) — 리뷰 001 R1 · ⑱-24 A/B · ADR-101 Am.1 · TASK-240 · ⑱-25 · ⑱-26 · carrier-006 · ADR-105 승인
 - [session_2026-10-31_008.md](session_logs/session_2026-10-31_008.md) (#384) — 50 대 ⑱-20 – ⑱-23 · TC-20 – TC-24 고침 `611eb9b8` · `20a5b8b7` · `1f24bb06` · 리뷰 003 R1 `01b572ba` · Redis 꼬리 `2c8e1283` · P18 · P19 · TASK-239 S4 `25e19032` · ⑱-23 겹침 0 · ⑱-24 A/B 준비
-- [session_2026-10-31_006.md](session_logs/session_2026-10-31_006.md) (#382) — 이재 주문 ⑱-16 – ⑱-19 · T0 `a761c9bd` · TC-15 – TC-19 고침 `45f28ddd` · `22ec05d1` · `86d946d0` · Pulse #383 merge `e8a7fd14` · REQ-098 · REQ-099 · ⑱-19 남은 고리 0
-- [session_2026-10-31_005.md](session_logs/session_2026-10-31_005.md) (#381) — ⑱-14 판정 · P1 · P3 고침 `62800cb4` · R6 `80b28df3` · 리뷰 002 `5ccfd2e6` · ⑱-15 합격 · 이재 주문 변형 `208d8049` · 교통 우선순위 AI 위임
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
