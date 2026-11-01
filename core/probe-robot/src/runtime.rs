@@ -368,6 +368,12 @@ pub struct RobotRuntime {
     /// The field set the scanner last confirmed and its breached warning fields, as the
     /// control loop passed them in.
     pub(crate) field_report: (Option<u8>, u16),
+    /// The path follower's command on the last tick the robot drove its path; `None`
+    /// before the path's first.
+    path_command: Option<VelocityCommand>,
+    /// Whether a protective field stopped the robot on its path and the pause it
+    /// started still holds, its resume hold included. See ADR-079 Am.14.
+    field_stopped: bool,
     /// Whether the brake is released, as the control loop passed it in; `None` for a
     /// robot without a brake device.
     pub(crate) brake_released: Option<bool>,
@@ -521,6 +527,8 @@ impl RobotRuntime {
             work_stage: None,
             holds: Holds::default(),
             field_report: (None, 0),
+            path_command: None,
+            field_stopped: false,
             brake_released: None,
             brake_release_wanted: false,
             start_warning: StartWarning::new(config.start_warning),
@@ -722,6 +730,17 @@ impl RobotRuntime {
     #[must_use]
     pub fn requested_field_set(&self) -> Option<u8> {
         self.fields.as_ref().and_then(FieldSetSelector::requested)
+    }
+
+    /// Advances the field-set selection toward the motion a protective field stopped
+    /// the robot in, while that stop holds it on its path; returns whether it did.
+    /// See ADR-079 Am.14.
+    fn step_resume_fields(&mut self, envelope: MotionEnvelope, delta_ms: u64) -> bool {
+        let Some(resume) = self.path_command.filter(|_| self.field_stopped) else {
+            return false;
+        };
+        self.step_fields(&resume, envelope, delta_ms);
+        true
     }
 
     /// Advances the field-set selection toward `target` and returns the ground speed
@@ -1029,6 +1048,8 @@ impl RobotRuntime {
         }
         // Reset shaper to avoid stale velocity/accel from a prior navigation.
         self.shaper.stop();
+        // The motion a field stop resumes belongs to the path it was driven on.
+        self.path_command = None;
         let previous = self.path_follower.replace_waypoints(waypoints);
         self.path_follower.set_released(released);
         self.current_task_id = Some(task_id);
@@ -1584,6 +1605,7 @@ impl RobotRuntime {
             self.odometry.y(),
             self.odometry.theta(),
         );
+        self.path_command = Some(cmd);
         // ISO 3691-4: apply proportional factor + absolute cap, then the
         // speed the confirmed field set was drawn for.
         let field_cap = self.step_fields(&cmd, envelope, delta_ms);
@@ -1678,13 +1700,19 @@ impl RobotRuntime {
         }
 
         let pause_hold = self.step_pause(&active, delta_ms);
+        // A protective field that stopped the robot keeps it on the set it resumes in
+        // until the pause ends, its resume hold included: the standing set draws no
+        // field, and its confirmation would read as the breach cleared. See ADR-079 Am.14.
+        self.field_stopped = pause_hold.is_some()
+            && (self.field_stopped || active.contains(codes::SAFETY_FIELD_SW_PROTECTIVE));
         let safety_limit = self.safety_speed_limit(&active);
         // Lossless: `delta_ms` is a control-loop tick (typically <= 10^4 ms), far inside the f64 mantissa.
         #[allow(clippy::cast_precision_loss)]
         let dt = delta_ms as f64 / 1000.0;
 
         // 2. State-specific logic. Every tick advances the field-set selection once;
-        //    standing still, it settles on the standing set.
+        //    standing still, it settles on the standing set, or on the set it resumes
+        //    in while a protective field holds it.
         let mut fields_stepped = false;
         let mut driving = false;
         let mut starting = false;
@@ -1715,6 +1743,7 @@ impl RobotRuntime {
                             );
                         }
                     }
+                    fields_stepped = self.step_resume_fields(envelope, delta_ms);
                 } else if self.start_warning.hold(delta_ms) {
                     // Warned before an automatic start after a long standstill: still,
                     // and the brake held.
@@ -4665,6 +4694,153 @@ mod tests {
             !rt.active_alarms()
                 .contains(codes::SAFETY_FIELD_SET_UNCONFIRMED)
         );
+    }
+
+    /// One tick on a scanner that confirms whatever set the robot asks for, under
+    /// `device` alarms; returns the set asked for after it.
+    fn confirmed_tick(rt: &mut RobotRuntime, device: &ActiveAlarms) -> Option<u8> {
+        let asked = rt.requested_field_set();
+        rt.set_field_report(asked, 0);
+        rt.tick_into(20, MotionEnvelope::UNRESTRICTED, device, |_| {});
+        rt.requested_field_set()
+    }
+
+    fn protective_breach() -> ActiveAlarms {
+        let mut breach = ActiveAlarms::NONE;
+        breach.raise(codes::SAFETY_FIELD_SW_PROTECTIVE);
+        breach
+    }
+
+    /// A protective field that stops a turn on the spot holds the robot on the
+    /// rotate set, not the standing set, whose empty field would read as the breach
+    /// cleared; the turn goes on once the rotate set's field is clear and the resume
+    /// hold is out. See ADR-079 Am.14.
+    #[test]
+    fn a_protective_field_stopping_a_turn_holds_the_rotate_set_until_it_clears() {
+        let (mut rt, _) = field_runtime();
+        rt.cancel_task();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        // Behind the robot: the path starts with a turn on the spot.
+        rt.start_navigation(&task, vec![Waypoint::new(-100.0, 0.0)])
+            .unwrap();
+        let mut turning = false;
+        for _ in 0..50 {
+            confirmed_tick(&mut rt, &ActiveAlarms::NONE);
+            turning |= rt.current_velocity().angular.abs() > 1e-9;
+        }
+        assert!(turning, "under way on the spot");
+
+        let breach = protective_breach();
+        for _ in 0..100 {
+            let asked = confirmed_tick(&mut rt, &breach);
+            assert_eq!(asked, Some(2), "held on the set it resumes in");
+        }
+        assert!(rt.is_safety_paused());
+        assert!(rt.current_velocity().angular.abs() < 1e-9, "stopped");
+
+        let mut turned_at = None;
+        for tick in 0..250_u64 {
+            let asked = confirmed_tick(&mut rt, &ActiveAlarms::NONE);
+            assert_eq!(asked, Some(2), "the hold is waited out on the rotate set");
+            if turned_at.is_none() && rt.current_velocity().angular.abs() > 1e-9 {
+                turned_at = Some(tick * 20);
+            }
+        }
+        let at = turned_at.expect("turns on once the field is clear");
+        assert!(at >= 2_900, "turned {at} ms after the field cleared");
+    }
+
+    /// A protective field that stops the robot driving forward holds it on the
+    /// forward set; cancelled meanwhile, it stands on the standing set and the path
+    /// ends with no failure.
+    #[test]
+    fn a_protective_field_stop_holds_the_forward_set_and_a_cancel_lets_it_stand() {
+        let (mut rt, _) = field_runtime();
+        for _ in 0..50 {
+            confirmed_tick(&mut rt, &ActiveAlarms::NONE);
+        }
+        assert!(rt.current_velocity().speed() > 0.05, "under way");
+
+        let breach = protective_breach();
+        for _ in 0..50 {
+            let asked = confirmed_tick(&mut rt, &breach);
+            assert_eq!(asked, Some(1), "held on the forward set");
+        }
+        assert!(rt.current_velocity().speed().abs() < 1e-9, "stopped");
+
+        rt.cancel_task();
+        let mut events = Vec::new();
+        for _ in 0..5 {
+            let asked = rt.requested_field_set();
+            rt.set_field_report(asked, 0);
+            rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &breach, |e| {
+                events.push(e);
+            });
+        }
+        assert_eq!(rt.requested_field_set(), Some(0), "stands once cancelled");
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, RuntimeEvent::NavigationFailed { .. })),
+            "a cancel is no failure"
+        );
+    }
+
+    /// Once a field stop is over, a pause for any other alarm stands the robot on the
+    /// standing set as before.
+    #[test]
+    fn a_pause_for_another_alarm_after_a_field_stop_takes_the_standing_set() {
+        let (mut rt, _) = field_runtime();
+        for _ in 0..50 {
+            confirmed_tick(&mut rt, &ActiveAlarms::NONE);
+        }
+        let breach = protective_breach();
+        for _ in 0..25 {
+            confirmed_tick(&mut rt, &breach);
+        }
+        for _ in 0..250 {
+            confirmed_tick(&mut rt, &ActiveAlarms::NONE);
+        }
+        assert!(!rt.is_safety_paused(), "the field stop is over");
+        assert!(rt.current_velocity().speed() > 0.05, "under way again");
+
+        let mut danger = ActiveAlarms::NONE;
+        danger.raise(codes::BMS_COMMUNICATION_LOST);
+        for _ in 0..25 {
+            confirmed_tick(&mut rt, &danger);
+        }
+        assert!(rt.is_safety_paused());
+        assert_eq!(
+            rt.requested_field_set(),
+            Some(0),
+            "stands on the standing set"
+        );
+    }
+
+    /// A path given anew while a field stop holds the robot, its task let go to be
+    /// sent round, drops the old path's motion: the robot stands on the standing set
+    /// until it drives the new path.
+    #[test]
+    fn a_path_given_during_a_field_stop_drops_the_old_paths_motion() {
+        let (mut rt, _) = field_runtime();
+        for _ in 0..50 {
+            confirmed_tick(&mut rt, &ActiveAlarms::NONE);
+        }
+        let breach = protective_breach();
+        for _ in 0..25 {
+            assert_eq!(confirmed_tick(&mut rt, &breach), Some(1));
+        }
+
+        rt.cancel_task();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        let (x, y) = (rt.odometry.x(), rt.odometry.y());
+        // Behind the robot: the old path's forward motion is not the new one's.
+        rt.start_navigation(&task, vec![Waypoint::new(x - 100.0, y)])
+            .unwrap();
+        for _ in 0..5 {
+            confirmed_tick(&mut rt, &breach);
+        }
+        assert_eq!(rt.requested_field_set(), Some(0));
     }
 
     /// A model whose forward set of 1 m/s is drawn with four warning fields.
