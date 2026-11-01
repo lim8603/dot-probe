@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-01 (#390) |
-| 참조 세션 로그 | session_2026-11-01_005.md (#390) · session_2026-11-01_003.md (#388) · session_2026-11-01_001.md (#386) |
+| 마지막 갱신일 | 2026-11-02 (#392) |
+| 참조 세션 로그 | session_2026-11-01_007.md (#392) · session_2026-11-01_005.md (#390) · session_2026-11-01_003.md (#388) |
 
 ---
 
@@ -51,7 +51,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#390 세션 스위치)」 — Pulse ADR-106 R1 merge → 범위 게이트 → ⑱-33 · Pulse 설계안(회전 미완료 비스듬한 출발) 대기.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#392 마감)」 — ⑱-36 기동(Master 승인 뒤) → 판정(B145 조건 + 노드 굶음 0 + p50 ≈ 300 이하) → ADR-107 구현은 ⑱ 처리량 판정 뒤.
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #381 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
@@ -62,8 +62,8 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-01_007.md](session_logs/session_2026-11-01_007.md) (#392) — ADR-106 R1 merge · ⑱-33 – ⑱-35 · ADR-107 · ADR-106 Am.1 · 교통 고침 넷(돌려보내기 시점 · 포트 작업 중 · 노드 대기 순서 · 자리 유지) · ⑱-36 준비
 - [session_2026-11-01_005.md](session_logs/session_2026-11-01_005.md) (#390) — Pulse 회전 필드 원 merge · ⑱-30 B145 합격 · TASK-241 I3 · I4 · ⑱-31 새 기준선 · TC-25 · ⑱-32 · ADR-106 F1 · F2
 - [session_2026-11-01_003.md](session_logs/session_2026-11-01_003.md) (#388) — 정기 CI 둘(Windows 90 분 · 다음 11/15) · ⑱-27 – ⑱-29 · TASK-241 I1 · I2 · 고리 고침 · ADR-105 Am.1 · Pulse Am.14 merge · 측정 중 `.rs` 금지를 전역 규칙으로
 - [session_2026-11-01_001.md](session_logs/session_2026-11-01_001.md) (#386) — 리뷰 001 R1 · ⑱-24 A/B · ADR-101 Am.1 · TASK-240 · ⑱-25 · ⑱-26 · carrier-006 · ADR-105 승인
-- [session_2026-10-31_008.md](session_logs/session_2026-10-31_008.md) (#384) — 50 대 ⑱-20 – ⑱-23 · TC-20 – TC-24 고침 `611eb9b8` · `20a5b8b7` · `1f24bb06` · 리뷰 003 R1 `01b572ba` · Redis 꼬리 `2c8e1283` · P18 · P19 · TASK-239 S4 `25e19032` · ⑱-23 겹침 0 · ⑱-24 A/B 준비
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
