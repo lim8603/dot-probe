@@ -511,6 +511,8 @@
       "deviationValue": "{{distance}} mm off the line · {{heading}}° heading",
       "curveFloor": "Curve radius floor",
       "curveFloorValue": "{{mm}} mm",
+      "sideMargin": "Safety field side margin",
+      "sideMarginValue": "{{mm}} mm",
       "drive": "Drive",
       "slots": "Payload slots",
       "noSlots": "No payload slots — this model carries nothing",
@@ -548,6 +550,7 @@
       "pathDeviationMm": "Path deviation (mm)",
       "headingDeviationDeg": "Heading error (°)",
       "curveRadiusFloorMm": "Curve radius floor (mm)",
+      "fieldSideMarginMm": "Safety field side margin (mm)",
       "slots": "Payload slots"
     },
     "validation": {
@@ -555,6 +558,7 @@
       "positive": "Enter an integer above 0",
       "nonNegative": "Enter a number of 0 or more",
       "headingRange": "Enter a whole number from 1 to 180",
+      "sideMarginRange": "Enter a whole number from 0 to 1000",
       "json": "Must be a JSON object"
     },
     "instances": {

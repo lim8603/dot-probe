@@ -98,6 +98,8 @@ interface ModelFormValues {
    * `curves_above_radius_floor` refuses a curve tighter than the largest floor among the assigned models.
    */
   curve_radius_floor_mm: string;
+  /** How far the model's safety fields reach past its body's sides (mm); driving kinds only. */
+  field_side_margin_mm: string;
   comm: string;
   /** Serial prefix for this model; empty falls back to the global setting. */
   serial_prefix: string;
@@ -108,6 +110,9 @@ interface ModelFormValues {
 
 /** The floor a model has unless one is entered, as the server stores it. */
 const DEFAULT_CURVE_RADIUS_FLOOR_MM = 50;
+
+/** The side margin a model has unless one is entered, as the server stores it. */
+const DEFAULT_FIELD_SIDE_MARGIN_MM = 300;
 
 const EMPTY_FORM: ModelFormValues = {
   name: '',
@@ -128,6 +133,7 @@ const EMPTY_FORM: ModelFormValues = {
   path_deviation_mm: '',
   heading_deviation_deg: '',
   curve_radius_floor_mm: String(DEFAULT_CURVE_RADIUS_FLOOR_MM),
+  field_side_margin_mm: String(DEFAULT_FIELD_SIDE_MARGIN_MM),
   comm: '',
   serial_prefix: '',
   payload_slots: EMPTY_CELL_ARRAY,
@@ -205,6 +211,10 @@ export default function RobotsView() {
           t('robots.validation.headingRange'),
         ),
         curve_radius_floor_mm: positiveInt,
+        field_side_margin_mm: z
+          .string()
+          .trim()
+          .refine((v) => v === '' || (/^\d+$/.test(v) && Number(v) <= 1000), t('robots.validation.sideMarginRange')),
         max_payload_kg: z
           .string()
           .trim()
@@ -284,6 +294,7 @@ export default function RobotsView() {
         path_deviation_mm: str(data?.path_deviation_mm),
         heading_deviation_deg: str(data?.heading_deviation_deg),
         curve_radius_floor_mm: str(data?.curve_radius_floor_mm ?? DEFAULT_CURVE_RADIUS_FLOOR_MM),
+        field_side_margin_mm: str(data?.field_side_margin_mm ?? DEFAULT_FIELD_SIDE_MARGIN_MM),
         comm: data?.comm ?? '',
         serial_prefix: data?.serial_prefix ?? '',
         payload_slots: parseCellArray(data?.payload_slots),
@@ -381,6 +392,7 @@ export default function RobotsView() {
       heading_deviation_deg: fixed ? null : optionalInt(values.heading_deviation_deg),
       // Left empty, the server stores its default.
       curve_radius_floor_mm: (fixed ? null : optionalInt(values.curve_radius_floor_mm)) ?? undefined,
+      field_side_margin_mm: (fixed ? null : optionalInt(values.field_side_margin_mm)) ?? undefined,
       comm: values.comm.trim() || null,
       serial_prefix: values.serial_prefix.trim() || null,
       // Multi-load off means one slot, sent as a 1x1x1 cell array.
@@ -774,6 +786,19 @@ export default function RobotsView() {
                 />
               )}
             />
+            <Controller
+              name="field_side_margin_mm"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <TextField
+                  {...field}
+                  {...withUnit(t('robots.form.fieldSideMarginMm'), { htmlInput: { inputMode: 'numeric' } })}
+                  fullWidth
+                  error={!!fieldState.error}
+                  helperText={fieldState.error?.message}
+                />
+              )}
+            />
           </Box>
         )}
         <Controller
@@ -968,6 +993,10 @@ export default function RobotsView() {
                       {
                         label: t('robots.detail.curveFloor'),
                         value: t('robots.detail.curveFloorValue', { mm: selectedModel.curve_radius_floor_mm }),
+                      },
+                      {
+                        label: t('robots.detail.sideMargin'),
+                        value: t('robots.detail.sideMarginValue', { mm: selectedModel.field_side_margin_mm }),
                       },
                     ]),
                 { label: t('robots.detail.comm'), value: selectedModel.comm },

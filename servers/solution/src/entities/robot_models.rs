@@ -182,6 +182,10 @@ pub struct RobotModel {
     /// promotion gate's `curves_above_radius_floor` refuses a curve tighter than
     /// the largest floor among the assigned models. Always set: 50 unless entered.
     pub curve_radius_floor_mm: i32,
+    /// How far the model's safety fields reach past its body's sides, mm: what
+    /// the simulated world draws a virtual scanner's fields with. Always set: 300
+    /// unless entered. See ADR-101.
+    pub field_side_margin_mm: i32,
     /// The site's tuned empty profile per axis, below the hardware's: a
     /// motion-kernel `Axes` (`speed_mps`, `accel_mps2`, …). An absent axis keeps
     /// the hardware's. See ADR-099.
@@ -269,6 +273,9 @@ pub struct UpsertRobotModel {
     /// mm, positive; omitted = 50.
     #[serde(default = "default_curve_radius_floor")]
     pub curve_radius_floor_mm: i32,
+    /// mm, 0 to 1000; omitted = 300.
+    #[serde(default = "default_field_side_margin")]
+    pub field_side_margin_mm: i32,
     /// Omitted = untuned on every axis.
     #[serde(default = "empty_object")]
     #[schema(value_type = Object)]
@@ -316,6 +323,12 @@ const fn default_curve_radius_floor() -> i32 {
     50
 }
 
+/// The wider end of the 0.2 to 0.3 m sites draw, so a drill is not more lenient
+/// than the site.
+const fn default_field_side_margin() -> i32 {
+    300
+}
+
 fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
     if !ROBOT_KINDS.contains(&body.robot_kind.as_str()) {
         return Err(ApiError::Validation(format!(
@@ -358,6 +371,11 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
         if value.is_some_and(|v| v <= 0) {
             return Err(ApiError::Validation(format!("{name} must be positive")));
         }
+    }
+    if !(0..=1000).contains(&body.field_side_margin_mm) {
+        return Err(ApiError::Validation(
+            "field_side_margin_mm must be 0 to 1000".to_owned(),
+        ));
     }
     if body
         .heading_deviation_deg
@@ -553,9 +571,9 @@ async fn create(
              drive, multi_load, serial_prefix, turning_radius_mm, runtime_min, charge_time_min,
              path_deviation_mm, heading_deviation_deg, curve_radius_floor_mm,
              drive_profile, body_mass_kg, support_width_mm, deck_height_mm, body_cog_height_mm,
-             stability_margin)
+             stability_margin, field_side_margin_mm)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-                 $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
+                 $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)
          RETURNING id",
     )
     .bind(&body.name)
@@ -589,6 +607,7 @@ async fn create(
     .bind(body.deck_height_mm)
     .bind(body.body_cog_height_mm)
     .bind(body.stability_margin)
+    .bind(body.field_side_margin_mm)
     .fetch_one(&state.pool)
     .await?;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -617,7 +636,7 @@ async fn update(
             path_deviation_mm = $25, heading_deviation_deg = $26, curve_radius_floor_mm = $27,
             drive_profile = $28, body_mass_kg = $29, support_width_mm = $30,
             deck_height_mm = $31, body_cog_height_mm = $32, stability_margin = $33,
-            updated_at = now()
+            field_side_margin_mm = $34, updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING id",
     )
@@ -654,6 +673,7 @@ async fn update(
     .bind(body.deck_height_mm)
     .bind(body.body_cog_height_mm)
     .bind(body.stability_margin)
+    .bind(body.field_side_margin_mm)
     .fetch_optional(&state.pool)
     .await?;
     if updated.is_none() {

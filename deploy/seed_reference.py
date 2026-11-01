@@ -236,6 +236,9 @@ def roster(seed: dict, folder: Path):
         body = bodies[robot["model"]]
         lines.append(f"body = {{ length_m = {body['depth_mm'] / 1000!r}, "
                      f"width_m = {body['width_mm'] / 1000!r} }}\n")
+        # Left out, robot-sim and Solution both take the same 0.3 m.
+        if "field_side_margin_mm" in body:
+            lines.append(f"side_margin_m = {body['field_side_margin_mm'] / 1000!r}\n")
     path = folder / "roster.toml"
     path.write_text("".join(lines), encoding="utf-8", newline="\n")
     print(f"  wrote the roster of {len(seed['robots'])} robots to {path}")

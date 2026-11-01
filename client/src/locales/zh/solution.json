@@ -511,6 +511,8 @@
       "deviationValue": "离线 {{distance}} mm · 航向 {{heading}}°",
       "curveFloor": "曲线最小半径",
       "curveFloorValue": "{{mm}} mm",
+      "sideMargin": "安全区域侧向余量",
+      "sideMarginValue": "{{mm}} mm",
       "drive": "驱动方式",
       "slots": "载货位",
       "noSlots": "无载货位 — 该型号不承载物料",
@@ -548,6 +550,7 @@
       "pathDeviationMm": "路径偏离距离 (mm)",
       "headingDeviationDeg": "航向误差 (°)",
       "curveRadiusFloorMm": "曲线最小半径 (mm)",
+      "fieldSideMarginMm": "安全区域侧向余量 (mm)",
       "slots": "载货位"
     },
     "validation": {
@@ -555,6 +558,7 @@
       "positive": "请输入大于 0 的整数",
       "nonNegative": "请输入 0 以上的数",
       "headingRange": "请输入 1 – 180 之间的整数",
+      "sideMarginRange": "请输入 0 – 1000 之间的整数",
       "json": "必须为 JSON 对象格式"
     },
     "instances": {

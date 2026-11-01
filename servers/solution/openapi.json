@@ -3422,6 +3422,7 @@
           "capabilities",
           "capability_params",
           "curve_radius_floor_mm",
+          "field_side_margin_mm",
           "drive_profile",
           "robot_kind",
           "multi_load",
@@ -3506,6 +3507,11 @@
           "drive_profile": {
             "type": "object",
             "description": "The site's tuned empty profile per axis, below the hardware's: a\nmotion-kernel `Axes` (`speed_mps`, `accel_mps2`, …). An absent axis keeps\nthe hardware's. See ADR-099."
+          },
+          "field_side_margin_mm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How far the model's safety fields reach past its body's sides, mm: what\nthe simulated world draws a virtual scanner's fields with. Always set: 300\nunless entered. See ADR-101."
           },
           "heading_deviation_deg": {
             "type": [
@@ -6284,6 +6290,11 @@
           "drive_profile": {
             "type": "object",
             "description": "Omitted = untuned on every axis."
+          },
+          "field_side_margin_mm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "mm, 0 to 1000; omitted = 300."
           },
           "heading_deviation_deg": {
             "type": [

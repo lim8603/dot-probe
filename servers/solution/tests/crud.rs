@@ -50,9 +50,11 @@ async fn robot_models_full_lifecycle() {
     let id = created["id"].as_str().expect("id").to_owned();
     assert_eq!(created["name"], "test-amr");
     assert_eq!(created["capabilities"], json!(["navigation", "docking"]));
-    // capability_params defaulted to {}, the curve radius floor to 50 mm.
+    // capability_params defaulted to {}, the curve radius floor to 50 mm and the
+    // safety fields' side margin to 300 mm.
     assert_eq!(created["capability_params"], json!({}));
     assert_eq!(created["curve_radius_floor_mm"], 50);
+    assert_eq!(created["field_side_margin_mm"], 300);
 
     // Get.
     let (status, got) = send(&app, "GET", &format!("/api/v1/robot-models/{id}"), None).await;
@@ -87,6 +89,26 @@ async fn robot_models_full_lifecycle() {
         assert_eq!(status, expected, "floor {floor}: {body}");
         if status == StatusCode::OK {
             assert_eq!(body["curve_radius_floor_mm"], floor);
+        }
+    }
+
+    // A side margin is set as sent, from 0 to 1000 mm.
+    for (margin, expected) in [
+        (0, StatusCode::OK),
+        (200, StatusCode::OK),
+        (1001, StatusCode::UNPROCESSABLE_ENTITY),
+        (-1, StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let (status, body) = send(
+            &app,
+            "PUT",
+            &format!("/api/v1/robot-models/{id}"),
+            Some(json!({ "name": "test-amr-v2", "field_side_margin_mm": margin })),
+        )
+        .await;
+        assert_eq!(status, expected, "margin {margin}: {body}");
+        if status == StatusCode::OK {
+            assert_eq!(body["field_side_margin_mm"], margin);
         }
     }
 

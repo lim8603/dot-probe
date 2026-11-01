@@ -1812,6 +1812,13 @@ export interface components {
             drive_profile: Record<string, never>;
             /**
              * Format: int32
+             * @description How far the model's safety fields reach past its body's sides, mm: what
+             *     the simulated world draws a virtual scanner's fields with. Always set: 300
+             *     unless entered. See ADR-101.
+             */
+            field_side_margin_mm: number;
+            /**
+             * Format: int32
              * @description Largest heading error on a leg that holds a heading, degrees (1 to 180).
              *     `None` = not entered.
              */
@@ -3189,6 +3196,11 @@ export interface components {
             drive?: string | null;
             /** @description Omitted = untuned on every axis. */
             drive_profile?: Record<string, never>;
+            /**
+             * Format: int32
+             * @description mm, 0 to 1000; omitted = 300.
+             */
+            field_side_margin_mm?: number;
             /**
              * Format: int32
              * @description Degrees, 1 to 180.
