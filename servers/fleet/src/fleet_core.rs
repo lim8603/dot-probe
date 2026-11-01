@@ -10788,20 +10788,50 @@ impl FleetCore {
         self.try_plan_route(robot_id, spec, inputs).0
     }
 
-    /// Closes in `req` what `task`'s earlier tries were sent round: the doors its
-    /// robot could not open in front of (ADR-102) and the nodes robots stood on
-    /// with no way on in its way (ADR-103).
-    fn keep_round(&self, world: &WorldContext, task: Uuid, req: &mut PlanRequest) {
+    /// Closes in `req` the doors `task`'s robot could not open in front of on
+    /// earlier tries (ADR-102).
+    fn keep_round_doors(&self, world: &WorldContext, task: Uuid, req: &mut PlanRequest) {
         if let Some(avoid) = self.door_detours.get(&task) {
             req.closed_links.extend(world.door_links(avoid));
             req.closed_links.sort();
             req.closed_links.dedup();
         }
-        if let Some(off) = self.reroutes.get(&task) {
-            req.closed_nodes.extend(off.iter().cloned());
-            req.closed_nodes.sort();
-            req.closed_nodes.dedup();
+    }
+
+    /// Plans `task`'s `req` (see [`Self::plan_round_lanes`]) keeping off the
+    /// nodes it was sent round. Sending a task round robots in its way is to
+    /// wait less, never to leave it no way: where no route keeps off them, as
+    /// where its robot stopped past the turn the way round took, it is planned
+    /// through them and waits behind those robots as any other drive does, and
+    /// is no longer kept off them. See ADR-103.
+    fn plan_sent_round(
+        &mut self,
+        task: Uuid,
+        req: &PlanRequest,
+        toward: Vec<String>,
+    ) -> Result<ExecutionPlan, PlanError> {
+        let Some(round) = self.kept_off_sent_round(task, req) else {
+            return self.plan_round_lanes(req, toward);
+        };
+        if let Ok(plan) = self.plan_round_lanes(&round, toward.clone()) {
+            return Ok(plan);
         }
+        let through = self.plan_round_lanes(req, toward)?;
+        tracing::info!(%task, "no way round the robots it was sent round: planned through them");
+        self.reroutes.remove(&task);
+        Ok(through)
+    }
+
+    /// `req` with the nodes `task` was sent round closed too: robots stood on
+    /// them with no way on in its way (ADR-103). `None` when it was sent round
+    /// none.
+    fn kept_off_sent_round(&self, task: Uuid, req: &PlanRequest) -> Option<PlanRequest> {
+        let off = self.reroutes.get(&task)?;
+        let mut round = req.clone();
+        round.closed_nodes.extend(off.iter().cloned());
+        round.closed_nodes.sort();
+        round.closed_nodes.dedup();
+        Some(round)
     }
 
     /// [`plan_and_attach_route`](Self::plan_and_attach_route), with the planner's
@@ -10839,7 +10869,7 @@ impl FleetCore {
             let joined = link_from.filter(|_| joins_links(input));
             let mut req =
                 world.plan_request(spec.task_id, robot_id, origin, target, &Reach::of(input));
-            self.keep_round(world, spec.task_id, &mut req);
+            self.keep_round_doors(world, spec.task_id, &mut req);
             let toward = world.lane_links_toward(&self.standing_nodes(robot_id, inputs));
             Some((req, toward, input.position, joined))
         };
@@ -10847,7 +10877,7 @@ impl FleetCore {
             return (spec, None);
         };
 
-        let mut plan = match self.plan_round_lanes(&req, toward) {
+        let mut plan = match self.plan_sent_round(spec.task_id, &req, toward) {
             Ok(plan) => plan,
             Err(why) => return (spec, Some(why)),
         };
@@ -19738,6 +19768,40 @@ pub(crate) mod tests {
         assert_eq!(sent.dispatches.len(), 1);
         assert!(sent.dispatches[0].spec.parameters.contains_key("route"));
         assert!(!alarm_up(&core));
+    }
+
+    /// A drive sent round robots standing at `M` whose robot then has no way
+    /// round, as one that stopped past the turn the way round took, is planned
+    /// through `M` to wait behind them, not held for a route that never comes,
+    /// and is no longer kept off `M`.
+    #[test]
+    fn a_drive_sent_round_with_no_way_round_left_goes_through() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-SR",
+            OrderIntent::Move {
+                destination: "B".to_owned(),
+                robot: None,
+            },
+        ));
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+        let task = core.missions()[0].dag().tasks()[0].id().as_uuid();
+        core.reroutes
+            .insert(task, std::iter::once("M".to_owned()).collect());
+
+        let sent = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(sent.dispatches.len(), 1, "held for a way round");
+        assert_eq!(sent.dispatches[0].spec.route, ["A", "M", "B"]);
+        assert!(!core.reroutes.contains_key(&task));
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE)
+        );
     }
 
     /// A held drive whose order is cancelled is no longer waiting, so the alarm

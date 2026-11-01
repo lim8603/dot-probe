@@ -79,11 +79,15 @@ id = "scanner"
 type = "virtual_safety_scanner"
 
 # Assumed, to be set from a real one: the sets a site draws for a robot of this
-# speed. Forward is drawn for the 1.5 m/s the robot drives at, with room for
-# measurement; reversing into a port is held to 0.5 m/s. Standing draws no field;
-# a curve drives inside the forward set and moving sideways inside the turn.
+# speed. Forward is drawn by speed, as a site draws it: fast for the 1.5 m/s the
+# robot drives at, with room for measurement, and short once it creeps, so it
+# draws up to a robot standing ahead instead of stopping 2 m short of it; the
+# short field stays inside the 0.4 m two long robots leave between neighbouring
+# nodes. Reversing into a port is held to 0.5 m/s. Standing draws no field; a
+# curve drives inside the forward sets and moving sideways inside the turn.
 [safety_fields]
 speed_guard = "software"
+fast_above_mps = 0.3
 
 [safety_fields.sizing]
 reaction_s = 0.3
@@ -105,9 +109,15 @@ situations = ["standing"]
 
 [[safety_fields.sets]]
 id = 1
+max_speed_mps = 0.3
+protective_m = 0.3
+situations = ["forward"]
+
+[[safety_fields.sets]]
+id = 4
 max_speed_mps = 1.6
 protective_m = 1.95
-situations = ["forward"]
+situations = ["forward_fast"]
 
 [[safety_fields.sets]]
 id = 2
