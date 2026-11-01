@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use probe_device_safety_scanner_virtual::ScannerWorld;
 use probe_math::OrientedRect;
-use probe_robot::{Body, FieldSetConfig, SetOutline, set_outline};
+use probe_robot::{Body, FieldPiece, FieldSetConfig, SetOutline, set_outline};
 use probe_runtime::control_thread::MotionSample;
 use serde::Serialize;
 use tokio::sync::watch;
@@ -196,7 +196,7 @@ fn sightings(
     }
     for (i, outline) in outlines.iter().enumerate() {
         let Some(outline) = outline else { continue };
-        let in_field = |field: &[OrientedRect]| {
+        let in_field = |field: &[FieldPiece]| {
             placed
                 .iter()
                 .any(|&(j, body)| j != i && field.iter().any(|r| r.overlaps(body)))
@@ -234,12 +234,14 @@ mod tests {
     /// A field ahead of a body at the origin, from 1.0 to 2.0 m, with one warning
     /// field on to 3.0 m.
     fn ahead() -> SetOutline {
-        let rect = |x1: f64| OrientedRect {
-            cx: 0.5 * (1.0 + x1),
-            cy: 0.0,
-            heading: 0.0,
-            half_length: 0.5 * (x1 - 1.0),
-            half_width: 0.8,
+        let rect = |x1: f64| {
+            FieldPiece::Rect(OrientedRect {
+                cx: 0.5 * (1.0 + x1),
+                cy: 0.0,
+                heading: 0.0,
+                half_length: 0.5 * (x1 - 1.0),
+                half_width: 0.8,
+            })
         };
         SetOutline {
             protective: vec![rect(2.0)],
