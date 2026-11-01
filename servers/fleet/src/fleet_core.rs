@@ -823,6 +823,49 @@ impl WorldContext {
         !self.exits(input, Bound::Anywhere).is_empty()
     }
 
+    /// Whether `input`'s robot stands on a node facing along none of the links
+    /// there, as a robot does turning on the spot. Stopped then, it stops
+    /// wherever the turn has carried it: its pose may drift off the node while
+    /// it turns, and a robot off the node facing no link can set off for
+    /// nothing.
+    fn turning_on_a_node(&self, input: &RobotInput) -> bool {
+        let (x, y) = input.position;
+        let Some(node) = self.node_at(x, y) else {
+            return false;
+        };
+        let position = |id: &str| {
+            self.graph
+                .get_node(id)
+                .map(|n| (n.position.x, n.position.y))
+        };
+        let faces = |link: &probe_world::RouteLink, heading: f64| {
+            let drive = link.drive.unwrap_or_default();
+            let facing = match drive.orientation_type {
+                probe_world::OrientationType::Tangential => heading + drive.orientation,
+                probe_world::OrientationType::Global => drive.orientation,
+            };
+            let off = input.theta - facing;
+            off.sin().atan2(off.cos()).abs() <= ON_LINK_HEADING_TOLERANCE_RAD
+        };
+        !self
+            .graph
+            .links()
+            .iter()
+            .filter(|link| link.enabled && (link.from == node || link.to == node))
+            .any(|link| {
+                let straight = || {
+                    let ((x0, y0), (x1, y1)) = (position(&link.from)?, position(&link.to)?);
+                    Some((y1 - y0).atan2(x1 - x0))
+                };
+                let (leave, arrive) = match &link.trajectory {
+                    Some(curve) => (Some(curve.start_heading()), Some(curve.end_heading())),
+                    None => (straight(), straight()),
+                };
+                (link.from == node && leave.is_some_and(|h| faces(link, h)))
+                    || (link.to == node && arrive.is_some_and(|h| faces(link, h)))
+            })
+    }
+
     /// [`Self::starts`] for a move `bound` where it says, each with the start
     /// node of the link the robot leaves by it; `None` for the node it has
     /// reached.
@@ -8031,7 +8074,11 @@ impl FleetCore {
     ///
     /// A robot that could set off by no node from where it stands, as on a
     /// link it cannot turn on, drives on to its wait node instead: stopped
-    /// there, it could take no work and be moved by no one but a person.
+    /// there, it could take no work and be moved by no one but a person. So
+    /// does one turning on the spot at a node for as long as it turns, since it
+    /// would stop where the turn left it (see
+    /// [`WorldContext::turning_on_a_node`]); it is called back once it faces
+    /// the link it leaves by.
     fn call_back_from_wait(
         &self,
         inputs: &[RobotInput],
@@ -8047,7 +8094,9 @@ impl FleetCore {
             .filter(|r| {
                 let input = inputs.iter().find(|i| i.robot_id == r.robot_id);
                 match (input, self.world.as_ref()) {
-                    (Some(input), Some(world)) => !world.starts(input).is_empty(),
+                    (Some(input), Some(world)) => {
+                        !world.starts(input).is_empty() && !world.turning_on_a_node(input)
+                    }
                     (input, None) => input.is_some(),
                     (None, Some(_)) => false,
                 }
@@ -16734,6 +16783,40 @@ pub(crate) mod tests {
         let d = core.begin_tick(std::slice::from_ref(&across));
         assert!(
             !sent_to(&d, robot, &Interrupt::CancelTask { task_id: wait }),
+            "{:?}",
+            d.interrupts
+        );
+    }
+
+    /// A robot on its way to a wait node that is turning on the spot at a node,
+    /// facing along none of its links, is not called back for work until it
+    /// faces one: stopped mid-turn, its pose may have drifted off the node,
+    /// facing no link, where it can set off for nothing.
+    #[test]
+    fn a_robot_turning_on_a_node_is_called_back_once_it_faces_a_link() {
+        let mut core = wait_core();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.95, vec![])]);
+        let wait = d.dispatches[0].task_uuid;
+        core.confirm_dispatch(wait, robot);
+        let (mission, _) = nav_mission_to("A");
+        core.submit_mission(mission).unwrap();
+        let mut turning = charge_input(robot, 10.0, 0.0, false, 0.95, vec![]);
+        turning.theta = 2.0;
+        let world = core.world.as_ref().expect("a world");
+        assert!(world.turning_on_a_node(&turning));
+        assert!(!world.starts(&turning).is_empty(), "it could set off now");
+        let d = core.begin_tick(std::slice::from_ref(&turning));
+        assert!(
+            !sent_to(&d, robot, &Interrupt::CancelTask { task_id: wait }),
+            "{:?}",
+            d.interrupts
+        );
+        let mut facing = turning;
+        facing.theta = std::f64::consts::PI;
+        let d = core.begin_tick(std::slice::from_ref(&facing));
+        assert!(
+            sent_to(&d, robot, &Interrupt::CancelTask { task_id: wait }),
             "{:?}",
             d.interrupts
         );
