@@ -763,6 +763,12 @@ impl Link {
         if self.handover_boot.as_deref() != Some(self.boot.id.to_string().as_str()) {
             return Err(NO_HANDOVER.to_owned());
         }
+        // This robot announces no rejoin contract: read as a plain route, the node a
+        // rejoin goes to would be where it starts, and it would turn there off the
+        // node. See ADR-107.
+        if msg.rejoin {
+            return Err("rejoin: this robot does not drive a rejoin".to_owned());
+        }
         let equipment = match msg.task_type.as_str() {
             "navigate" => None,
             kind @ ("pick" | "drop" | "charge") => {

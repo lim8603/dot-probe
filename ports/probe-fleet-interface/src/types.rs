@@ -448,6 +448,14 @@ pub struct TaskSpec {
     /// `false` = the robot starts from the route's first node.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub starts_on_link: bool,
+    /// The robot stands off the route's one node, within
+    /// [`REJOIN_REACH_M`](crate::handover::REJOIN_REACH_M) of it, and drives onto
+    /// it from there without turning on the spot: the node is where it goes, not
+    /// where it starts. Sent only to a robot that announces
+    /// [`REJOIN_CONTRACT`](crate::handover::REJOIN_CONTRACT) or later. `false` =
+    /// the robot starts from the route's first node. See ADR-107.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rejoin: bool,
     /// What the fleet knows to be aboard the robot as the task starts. The robot
     /// drives by it where its own load sensor says nothing. See ADR-099.
     #[serde(default, skip_serializing_if = "LoadAboard::is_unknown")]
@@ -504,6 +512,7 @@ impl TaskSpec {
             layout: None,
             stay_docked: false,
             starts_on_link: false,
+            rejoin: false,
             load: LoadAboard::Unknown,
         }
     }
