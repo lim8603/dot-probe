@@ -13799,7 +13799,9 @@ impl FleetCore {
         // robot arrives or gives up; a robot that gives up a park move is judged
         // off the graph after the swap, one that gives up a wait move is sent
         // again from where it stands. One let go to be sent round robots in its
-        // way goes out again as the same move, its route kept off them.
+        // way goes out again to the same node, its route kept off them, under a
+        // new task id: a late copy of the cancel (MQTT delivers at least once)
+        // then answers a task that ended, not the move under way again.
         let own = |moves: &HashMap<Uuid, ParkMove>| {
             moves
                 .get(&robot_uuid)
@@ -13812,15 +13814,18 @@ impl FleetCore {
             && let Some(off) = self.reroute_cancels.remove(task_id)
         {
             tracing::info!(robot = %robot_uuid, task = %task_id, "the robot let its move go to be sent round robots standing in its way");
-            self.reroutes.insert(*task_id, off);
+            let task = Uuid::new_v4();
             let moves = if park {
                 &mut self.park_moves
             } else {
                 &mut self.wait_moves
             };
             if let Some(again) = moves.get_mut(&robot_uuid) {
+                again.task = task;
                 again.accepted = false;
             }
+            self.reroutes.insert(task, off);
+            self.note_ended_tasks([*task_id]);
             self.clear_route(robot_uuid);
             return;
         }
@@ -14297,16 +14302,27 @@ impl FleetCore {
         (!off.is_empty()).then_some(off)
     }
 
-    /// Whether `input`'s robot is at work at a port: the fleet holds its task,
-    /// routed to a port, it is not charging, and no fault or alarm stops it.
-    /// The robot reports itself on its way through most of the work at the
-    /// port, so its run state cannot say this. A robot charging may stand for
-    /// an hour, and one stopped needs a person: neither is one to wait behind.
+    /// Whether `input`'s robot is at work at a port: it stands where its route
+    /// ends, the fleet holds its task, routed to a port, it is not charging,
+    /// and no fault or alarm stops it. The robot reports itself on its way
+    /// through most of the work at the port, so its run state cannot say this.
+    /// One still on its way to the port drives as any robot does, and may wait
+    /// round a ring of waits with others on their way. A robot charging may
+    /// stand for an hour, and one stopped needs a person: neither is one to
+    /// wait behind.
     fn at_port_work(&self, input: &RobotInput) -> bool {
         let Some(world) = self.world.as_ref() else {
             return false;
         };
-        input.reported_fault == RobotFaultState::None
+        let at_route_end = world
+            .node_at(input.position.0, input.position.1)
+            .is_some_and(|at| {
+                self.routes
+                    .get(&input.robot_id)
+                    .is_none_or(|route| route.last().is_some_and(|last| last == at))
+            });
+        at_route_end
+            && input.reported_fault == RobotFaultState::None
             && !input
                 .reported_alarms
                 .iter()

@@ -161,9 +161,10 @@ $simRobots = @(
 $repo = Split-Path -Parent $PSScriptRoot
 foreach ($r in $simRobots) { $r.Model = Join-Path $repo "deploy\robot-sim\dev-amr.toml"; $r.Start = "start = { x = $($r.X).0, y = $($r.Y).0 }" }
 # An outside roster's robots, read line by line from the shape robot-sim takes: each
-# [[robots]] table's id, model, start and body, the start and body kept as written.
-# The simulated world places only a robot with a body (ADR-101), so dropping it here
-# would run every robot unseen by the others' scanners.
+# [[robots]] table's id, model, start, body and side margin, the last three kept as
+# written. The simulated world places only a robot with a body (ADR-101), so dropping
+# it here would run every robot unseen by the others' scanners; a dropped side margin
+# would draw its fields at robot-sim's default, not the margin the fleet was given.
 if ($Roster) {
     if (-not (Test-Path $Roster)) { Write-Host "-Roster: no file $Roster" -ForegroundColor Red; exit 1 }
     $rosterPath = (Resolve-Path $Roster).Path
@@ -178,6 +179,7 @@ if ($Roster) {
         elseif ($line -match '^\s*model\s*=\s*[''"](.+)[''"]\s*$') { $current.ModelName = $Matches[1] }
         elseif ($line -match '^\s*start\s*=') { $current.Start = $line.Trim() }
         elseif ($line -match '^\s*body\s*=') { $current.Body = $line.Trim() }
+        elseif ($line -match '^\s*side_margin_m\s*=') { $current.SideMargin = $line.Trim() }
     }
     if ($simRobots.Count -eq 0) { Write-Host "-Roster: $Roster lists no [[robots]]" -ForegroundColor Red; exit 1 }
     foreach ($r in $simRobots) {
@@ -556,6 +558,7 @@ if ($Conduit) {
         $rosterLines += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)")
         if ($r.Start -and -not (ModelStarts $model)) { $rosterLines += $r.Start }
         if ($r.Body) { $rosterLines += $r.Body }
+        if ($r.SideMargin) { $rosterLines += $r.SideMargin }
         if (-not $Plaintext) {
             $rosterLines += @("cert = $(TomlString "$certs\$($r.Cert).crt")",
                 "key = $(TomlString "$certs\$($r.Cert).key")")
