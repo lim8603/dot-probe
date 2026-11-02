@@ -241,6 +241,7 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
         layout: task.layout.as_ref().map(layout_to_pb),
         stay_docked: task.stay_docked,
         starts_on_link: task.starts_on_link,
+        rejoin: task.rejoin,
         doors: equipment::doors_to_pb(&task.doors),
         released_until: task.released_until,
         load: load_aboard_to_pb(&task.load),
@@ -2984,6 +2985,14 @@ mod tracer {
         assert!(!to_pb_dispatch(&task).starts_on_link);
         task.starts_on_link = true;
         assert!(to_pb_dispatch(&task).starts_on_link);
+    }
+
+    #[test]
+    fn a_rejoin_rides_the_dispatch() {
+        let mut task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        assert!(!to_pb_dispatch(&task).rejoin);
+        task.rejoin = true;
+        assert!(to_pb_dispatch(&task).rejoin);
     }
 
     /// The load a task starts with goes out and reads back as it was; unknown

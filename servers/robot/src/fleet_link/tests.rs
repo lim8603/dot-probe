@@ -1444,6 +1444,22 @@ fn a_path_started_on_a_link_drives_on_along_it_from_where_the_robot_stands() {
     assert!(reason.starts_with("starts_on_link"), "{reason}");
 }
 
+/// A robot that announces no rejoin contract refuses a rejoin rather than read its
+/// one node as where it starts and turn there, off the node.
+#[test]
+fn a_robot_without_the_rejoin_contract_refuses_a_rejoin() {
+    let on = layout("f1", 4.0);
+    let mut link = ready(&on);
+    let rejoin = pb::DispatchRequest {
+        rejoin: true,
+        ..navigate(&task(1), "m1", &["B"], &on.0)
+    };
+    let Dispatch::Refuse(reason) = link.offer(&rejoin) else {
+        panic!("a rejoin is refused");
+    };
+    assert!(reason.starts_with("rejoin"), "{reason}");
+}
+
 /// The state frame names the node of the route the robot drives to next: the
 /// runtime's waypoint on the take's own path, one node on for a path leaving the
 /// contact node the robot stands on, the path's end once it is driven, the

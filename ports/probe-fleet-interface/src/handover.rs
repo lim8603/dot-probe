@@ -25,10 +25,41 @@ pub const DOORS_CONTRACT: u32 = 3;
 /// ADR-103.
 pub const ROUTE_WINDOW_CONTRACT: u32 = 4;
 
+/// The first conduit contract version whose robots drive a rejoin
+/// ([`TaskSpec::rejoin`](crate::TaskSpec::rejoin)): from where they stand off a
+/// node onto it, without turning on the spot. An older robot reads the route's
+/// node as where it starts and would turn there, off the node, where the node
+/// spacing does not keep it clear of its neighbours; the fleet sends a rejoin to
+/// none. See ADR-107.
+pub const REJOIN_CONTRACT: u32 = 5;
+
 /// The conduit contract versions a fleet of this build gives work to: from the
 /// first with the handover up to the newest it knows. A robot announcing
 /// another is not given work. See ADR-088.
-pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=ROUTE_WINDOW_CONTRACT;
+pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=REJOIN_CONTRACT;
+
+/// How far from the node a rejoin may start, m: the fleet asks for one no farther,
+/// and the robot refuses one farther from where it stands as it takes it
+/// ([`REJOIN_OUT_OF_REACH`]). The fleet also keeps it within half the way to the
+/// node's nearest other node, so the node is the nearest one. See ADR-107.
+pub const REJOIN_REACH_M: f64 = 1.0;
+
+/// How far off the robot's fore-and-aft axis, either way, the node a rejoin drives
+/// to may lie, rad: within it, an arc tangent to the robot's heading reaches the
+/// node with a radius no shorter than the way there (`d / 2·sin α`); beyond it the
+/// robot would have to turn on the spot first, and refuses
+/// ([`REJOIN_NEEDS_TURN`]). See ADR-107.
+pub const REJOIN_MAX_OFF_AXIS_RAD: f64 = std::f64::consts::FRAC_PI_6;
+
+/// The reason a robot refuses a rejoin whose node is farther than
+/// [`REJOIN_REACH_M`] from where it stands as it takes it. See ADR-107.
+pub const REJOIN_OUT_OF_REACH: &str = "rejoin_out_of_reach";
+
+/// The reason a robot refuses a rejoin whose node lies more than
+/// [`REJOIN_MAX_OFF_AXIS_RAD`] off its fore-and-aft axis, or behind a robot that
+/// does not drive backwards: it would have to turn off the node to reach it. See
+/// ADR-107.
+pub const REJOIN_NEEDS_TURN: &str = "rejoin_needs_turn";
 
 /// The reason a robot refuses a dispatch planned on a layout other than the one
 /// it has switched on, naming a route node its layout lacks, or naming no

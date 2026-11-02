@@ -241,6 +241,7 @@ impl Task {
             layout: None,
             stay_docked: false,
             starts_on_link: false,
+            rejoin: false,
             // The robot's load is the fleet's to know, not the task's.
             load: probe_fleet_interface::LoadAboard::Unknown,
         }
