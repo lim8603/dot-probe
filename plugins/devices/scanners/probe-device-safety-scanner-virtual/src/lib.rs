@@ -105,6 +105,9 @@ struct WorldShared {
     seen: AtomicU64,
     /// The active set plus one; 0 while none is.
     active: AtomicU16,
+    /// The set the scanner last reported active to its robot plus one; 0 for none.
+    /// Read by the world's diagnostics alone: it never changes what the world sees.
+    reported: AtomicU16,
 }
 
 impl ScannerWorld {
@@ -135,9 +138,24 @@ impl ScannerWorld {
         }
     }
 
+    /// The set the scanner last reported active to its robot, as of its last read:
+    /// the set the world last judged in once it has judged, else the one written.
+    #[must_use]
+    pub fn reported_set(&self) -> Option<u8> {
+        match self.0.reported.load(Ordering::Acquire) {
+            0 => None,
+            plus_one => u8::try_from(plus_one - 1).ok(),
+        }
+    }
+
     fn publish(&self, active: Option<u8>) {
         let plus_one = active.map_or(0, |set| u16::from(set) + 1);
         self.0.active.store(plus_one, Ordering::Release);
+    }
+
+    fn report(&self, reported: Option<u8>) {
+        let plus_one = reported.map_or(0, |set| u16::from(set) + 1);
+        self.0.reported.store(plus_one, Ordering::Release);
     }
 
     /// What the world last saw, with the set it judged in.
@@ -289,6 +307,7 @@ impl DeviceDriver for VirtualSafetyScanner {
         self.link.request(&mut self.connected)?;
         self.sampled = self.cause.bits();
         (self.sampled_world, self.sampled_set) = self.world.seen();
+        self.world.report(self.active_field_set());
         Ok(())
     }
 
@@ -327,6 +346,7 @@ impl Connectable for VirtualSafetyScanner {
         self.sampled_world = 0;
         self.sampled_set = Drawn::Unjudged;
         self.world.publish(None);
+        self.world.report(None);
         Ok(())
     }
 }
@@ -566,11 +586,19 @@ mod tests {
             "its fields are still the old set's"
         );
         assert_eq!(s.warning_fields_violated(), 0b1);
+        assert_eq!(
+            world.reported_set(),
+            Some(1),
+            "the world reads what it reports"
+        );
 
         world.see(Some(4), false, 0, false);
         s.read().unwrap();
         assert_eq!(s.active_field_set(), Some(4));
         assert_eq!(s.warning_fields_violated(), 0);
+        assert_eq!(world.reported_set(), Some(4));
+        s.reset().unwrap();
+        assert_eq!(world.reported_set(), None, "a reset device reports none");
     }
 
     #[test]

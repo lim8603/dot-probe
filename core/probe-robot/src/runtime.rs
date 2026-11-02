@@ -6616,5 +6616,6 @@ mod tests {
     }
 
     mod drive_drill;
+    mod field_flip;
     mod steer_check;
 }
