@@ -320,6 +320,10 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     // robot only; read as an emergency stop, it would stop the whole fleet. See
     // ADR-015.
     const EMERGENCY_STOP_CODES: [&str; 2] = ["INTERLOCK_ESTOP_INPUT", "ESTOP_REQUESTED"];
+    // The robot alarm codes of a protective field breached: what VDA5050 reports
+    // as `fieldViolation`, an observation and no fault.
+    const PROTECTIVE_FIELD_CODES: [&str; 2] =
+        ["SAFETY_FIELD_SW_PROTECTIVE", "SAFETY_FIELD_HW_PROTECTIVE"];
     let robot_id = Uuid::parse_str(&msg.robot_id).unwrap_or_default();
     let mut state = RobotStateUpdated::new(robot_id, msg.x, msg.y, msg.theta, RobotRunState::Idle);
     state.executing_task = Uuid::parse_str(&msg.executing_task).ok();
@@ -358,6 +362,10 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     {
         state.fault = RobotFaultState::Fault;
     }
+    state.field_violation = state
+        .alarms
+        .iter()
+        .any(|a| PROTECTIVE_FIELD_CODES.contains(&a.code.as_str()));
     if let Some(run) = run_state_from_pb(msg.run_state) {
         state.run_state = run;
     } else if state.executing_task.is_some() {
@@ -2654,6 +2662,31 @@ mod tracer {
         ] {
             assert_eq!(with(other, "Emergency"), RobotFaultState::Fault, "{other}");
         }
+    }
+
+    /// A protective field breached, software or hardware, reaches the fleet as a
+    /// field violation; a warning field does not, nor does any other alarm.
+    #[test]
+    fn a_protective_field_breached_is_a_field_violation() {
+        let with = |code: &str| {
+            from_pb_state(&pb::RobotState {
+                alarms: vec![pb::Alarm {
+                    code: code.into(),
+                    grade: "Danger".into(),
+                    message: String::new(),
+                    recovery: "Auto".into(),
+                    blocks_work: None,
+                    category: pb::AlarmCategory::SafetySensor.into(),
+                }],
+                ..Default::default()
+            })
+            .field_violation
+        };
+        assert!(with("SAFETY_FIELD_SW_PROTECTIVE"));
+        assert!(with("SAFETY_FIELD_HW_PROTECTIVE"));
+        assert!(!with("SAFETY_FIELD_WARNING_1"));
+        assert!(!with("LOCALIZATION_LOST"));
+        assert!(!from_pb_state(&pb::RobotState::default()).field_violation);
     }
 
     /// The robot's run state, its word on which alarms keep work away and each

@@ -309,6 +309,7 @@ fn robot_input(
         reported_fault: snapshot.fault,
         reported_load: snapshot.load,
         doors_left_open: snapshot.doors_left_open.clone(),
+        field_violation: snapshot.field_violation,
         longer_side_m: None,
         footprint: None,
         model_id: None,

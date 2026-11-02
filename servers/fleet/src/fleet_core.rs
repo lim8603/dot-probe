@@ -384,6 +384,17 @@ fn robot_outline(input: &RobotInput) -> Option<crate::node_pairs::RobotOutline> 
     })
 }
 
+/// How far (m) `input`'s robot's body reaches from its centre, whichever way
+/// it faces: half the diagonal of its footprint, half its longer side when
+/// only that is entered, and none when neither is.
+fn body_reach(input: &RobotInput) -> f64 {
+    input
+        .footprint
+        .map(|f| f.length_m.hypot(f.width_m) / 2.0)
+        .or_else(|| input.longer_side_m.map(|side| side / 2.0))
+        .unwrap_or(0.0)
+}
+
 /// Whether `input`'s robot said it drives a curved link along its curve. One
 /// that did not say, an older robot among them, is taken not to: driven
 /// straight, a curve would cut across whatever lies inside it. See ADR-096.
@@ -2630,6 +2641,18 @@ pub const ENDED_TASK_GRACE_MS: u64 = 5_000;
 /// be sent round first.
 const SAME_NODE_CHANGE_AFTER_MS: u64 = 60_000;
 
+/// How long (sim ms) a robot on its way reports a protective field breached
+/// before the idle robot nearest ahead of it is moved aside. The robot moves
+/// on by itself once the field has stayed clear a few seconds, and a person
+/// walking past clears it in about as long; an idle robot never does.
+const FIELD_STOP_PUSH_AFTER_MS: u64 = 10_000;
+
+/// How far ahead (m) of a robot stopped on its protective field a robot is
+/// taken to stand in the field: past the protective range of the safety
+/// scanners robots carry. Only the nearest robot there is moved, as only the
+/// nearest breaches a scanner's field, so a wide reach costs no more moves.
+const FIELD_REACH_M: f64 = 10.0;
+
 /// How long a robot may report holding still otherwise than traffic holds it
 /// before it is sent the hold again, and how often after that (sim ms): past
 /// the frame that may still precede a Pause or Resume just sent, sparse enough
@@ -3176,6 +3199,9 @@ pub struct RobotInput {
     /// in recent frames: the same report may come on more than one tick. See
     /// ADR-102.
     pub doors_left_open: Vec<probe_fleet_interface::DoorLeftOpen>,
+    /// Whether the robot reports a protective field breached: it stands until
+    /// the field stays clear. An observation, not a fault. See ADR-097.
+    pub field_violation: bool,
     /// The robot model's longer footprint side (m), from the declaration; `None`
     /// when not entered. Sets the off-graph tolerance.
     pub longer_side_m: Option<f64>,
@@ -3456,6 +3482,42 @@ struct NodeWait {
     lane: bool,
 }
 
+/// A robot held this tick and the robots in its way that may be idle: by
+/// traffic, waiting for `zones` or a node, or by its protective field, with
+/// the strip ahead of it (`field`). See ADR-097.
+#[derive(Debug, Clone)]
+struct HeldInTheWay {
+    waiting: Uuid,
+    zones: Vec<String>,
+    blockers: Vec<Uuid>,
+    field: Option<FieldAhead>,
+}
+
+/// The strip ahead of a robot standing on a breached protective field, the
+/// way it drives: as wide as its body and the side margin of its fields, and
+/// [`FIELD_REACH_M`] long. The fleet does not know the fields a robot draws,
+/// only that one is breached; the strip holds whatever of them reaches ahead.
+#[derive(Debug, Clone, Copy)]
+struct FieldAhead {
+    from: (f64, f64),
+    /// Unit vector of the way the robot drives.
+    way: (f64, f64),
+    /// m, either side of the way.
+    half_width: f64,
+}
+
+impl FieldAhead {
+    /// How far ahead (m) a body centred at `at`, reaching `reach` m from its
+    /// centre, stands in the strip, if any of it does.
+    fn ahead(&self, at: (f64, f64), reach: f64) -> Option<f64> {
+        let (dx, dy) = (at.0 - self.from.0, at.1 - self.from.1);
+        let along = dx * self.way.0 + dy * self.way.1;
+        let side = (dx * self.way.1 - dy * self.way.0).abs();
+        (along > 0.0 && along - reach <= FIELD_REACH_M && side - reach <= self.half_width)
+            .then_some(along)
+    }
+}
+
 /// Why an order ended and where its payload is. No reason on a
 /// plain completion.
 #[derive(Debug, Clone)]
@@ -3665,6 +3727,9 @@ pub struct FleetCore {
     /// The idle robots in a held robot's way last tick that no wait node
     /// cleared it for, so each is logged once when it comes to stand so.
     unpushed: HashSet<Uuid>,
+    /// Since when (sim ms) each robot has reported a protective field
+    /// breached, without a break.
+    field_stopped_since: HashMap<Uuid, u64>,
     /// How long (sim ms) a robot holding a move may make no progress before
     /// [`DRIVE_STALLED_CODE`] stands.
     drive_stall_timeout_ms: u64,
@@ -3943,6 +4008,7 @@ impl FleetCore {
             node_waits: HashMap::new(),
             traffic_rings: HashMap::new(),
             unpushed: HashSet::new(),
+            field_stopped_since: HashMap::new(),
             drive_stall_timeout_ms: DEFAULT_DRIVE_STALL_TIMEOUT_MS,
             unroutable: HashSet::new(),
             unworkable: HashSet::new(),
@@ -10650,8 +10716,18 @@ impl FleetCore {
     /// where the fleet last changed its course, until it has stood there
     /// [`SAME_NODE_CHANGE_AFTER_MS`]: left idle in the way for good, it would
     /// hold the robot waiting for good (see [`Self::may_change_course`]).
+    ///
+    /// A robot on its way that has stood on a breached protective field for
+    /// [`FIELD_STOP_PUSH_AFTER_MS`] is held as well, whatever its route: when
+    /// the robot nearest ahead of it, the way it drives, is idle, that robot
+    /// is moved to a wait node out of the strip ahead (see [`FieldAhead`]). It
+    /// is the field, not traffic, that holds the robot, and the robot moves on
+    /// once the field stays clear. A robot nearest ahead with work of its own
+    /// is waited for, and nothing past it is moved: a scanner's field is
+    /// breached by the nearest thing in it.
     fn push_idle_blockers(&mut self, inputs: &[RobotInput], given: &HashSet<Uuid>) {
-        if (self.traffic_waits.is_empty() && self.node_waits.is_empty())
+        let field_stopped = self.field_stopped(inputs);
+        if (self.traffic_waits.is_empty() && self.node_waits.is_empty() && field_stopped.is_empty())
             || self.reserved_world.is_some()
             || self.stopping
             || self.awaiting_handover
@@ -10660,22 +10736,31 @@ impl FleetCore {
             return;
         }
         let mut unpushed = HashSet::new();
-        let mut held: Vec<(Uuid, Vec<String>, Vec<Uuid>)> = self
+        let mut held: Vec<HeldInTheWay> = self
             .traffic_waits
             .iter()
-            .map(|(waiting, waits)| {
-                let zones = waits.iter().map(|w| w.zone.clone()).collect();
-                let standing = waits.iter().flat_map(|w| w.standing.clone()).collect();
-                (*waiting, zones, standing)
+            .map(|(waiting, waits)| HeldInTheWay {
+                waiting: *waiting,
+                zones: waits.iter().map(|w| w.zone.clone()).collect(),
+                blockers: waits.iter().flat_map(|w| w.standing.clone()).collect(),
+                field: None,
             })
             .collect();
-        held.extend(
-            self.node_waits
-                .iter()
-                .map(|(waiting, wait)| (*waiting, Vec::new(), wait.holders.clone())),
-        );
-        held.sort_unstable_by_key(|(waiting, ..)| *waiting);
-        for (waiting, zones, mut blockers) in held {
+        held.extend(self.node_waits.iter().map(|(waiting, wait)| HeldInTheWay {
+            waiting: *waiting,
+            zones: Vec::new(),
+            blockers: wait.holders.clone(),
+            field: None,
+        }));
+        held.extend(field_stopped);
+        held.sort_unstable_by_key(|h| h.waiting);
+        for HeldInTheWay {
+            waiting,
+            zones,
+            mut blockers,
+            field,
+        } in held
+        {
             blockers.sort_unstable();
             blockers.dedup();
             let route: Vec<String> = self.routes.get(&waiting).cloned().unwrap_or_default();
@@ -10695,20 +10780,27 @@ impl FleetCore {
                 {
                     continue;
                 }
+                let reach = body_reach(input);
                 let Some(node) = self.free_wait_node_where(input, inputs, &off, |world, n| {
                     !route.contains(&n.id)
                         && !world.zones.iter().any(|z| {
                             zones.contains(&z.id)
                                 && z.polygon.contains_point(n.position.x, n.position.y)
                         })
+                        && field
+                            .is_none_or(|f| f.ahead((n.position.x, n.position.y), reach).is_none())
                 }) else {
                     if !self.unpushed.contains(&blocker) {
-                        tracing::info!(robot = %blocker, waiting = %waiting, "an idle robot in the way has no wait node to be moved aside to that clears it");
+                        tracing::info!(robot = %blocker, waiting = %waiting, field = field.is_some(), "an idle robot in the way has no wait node to be moved aside to that clears it");
                     }
                     unpushed.insert(blocker);
                     continue;
                 };
-                tracing::info!(robot = %blocker, waiting = %waiting, node = %node, "moving an idle robot out of the way");
+                if field.is_some() {
+                    tracing::info!(robot = %blocker, waiting = %waiting, node = %node, "moving an idle robot out of the protective field of a robot stopped on it");
+                } else {
+                    tracing::info!(robot = %blocker, waiting = %waiting, node = %node, "moving an idle robot out of the way");
+                }
                 self.note_course_change(input);
                 let task = Uuid::new_v4();
                 self.reroutes.insert(task, off.clone());
@@ -10723,6 +10815,85 @@ impl FleetCore {
             }
         }
         self.unpushed = unpushed;
+    }
+
+    /// Each robot on its way that has stood on a breached protective field for
+    /// [`FIELD_STOP_PUSH_AFTER_MS`], with the idle robot nearest ahead of it if
+    /// the nearest robot there is idle, and its strip ahead; keeps since when
+    /// each robot has reported its field breached.
+    fn field_stopped(&mut self, inputs: &[RobotInput]) -> Vec<HeldInTheWay> {
+        let now = self.clock.sim_time_ms();
+        self.field_stopped_since.retain(|robot, _| {
+            inputs
+                .iter()
+                .any(|i| i.robot_id == *robot && i.field_violation)
+        });
+        for input in inputs.iter().filter(|i| i.field_violation) {
+            self.field_stopped_since
+                .entry(input.robot_id)
+                .or_insert(now);
+        }
+        let busy = self.busy_robots();
+        let mut stopped = Vec::new();
+        for input in inputs {
+            let Some(since) = self.field_stopped_since.get(&input.robot_id) else {
+                continue;
+            };
+            if now.saturating_sub(*since) < FIELD_STOP_PUSH_AFTER_MS
+                || !self.routes.contains_key(&input.robot_id)
+            {
+                continue;
+            }
+            let Some(field) = self.field_ahead(input) else {
+                continue;
+            };
+            let nearest = inputs
+                .iter()
+                .filter(|other| other.robot_id != input.robot_id && other.localized)
+                .filter_map(|other| {
+                    field
+                        .ahead(other.position, body_reach(other))
+                        .map(|along| (along, other))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, other)| other)
+                .filter(|other| Self::park_candidate(other, &busy));
+            if let Some(idle) = nearest {
+                stopped.push(HeldInTheWay {
+                    waiting: input.robot_id,
+                    zones: Vec::new(),
+                    blockers: vec![idle.robot_id],
+                    field: Some(field),
+                });
+            }
+        }
+        stopped
+    }
+
+    /// The strip ahead of `input`'s robot (see [`FieldAhead`]): toward the next
+    /// node of its route, as it may drive backwards, or the way it faces when
+    /// it says no next node or stands on it.
+    fn field_ahead(&self, input: &RobotInput) -> Option<FieldAhead> {
+        let world = self.world.as_ref()?;
+        let from = input.position;
+        let (dx, dy) = input
+            .route_next
+            .and_then(|next| self.routes.get(&input.robot_id)?.get(next))
+            .and_then(|id| world.graph.get_node(id))
+            .map(|n| (n.position.x - from.0, n.position.y - from.1))
+            .filter(|(dx, dy)| dx.hypot(*dy) > NODE_AT_SLACK_M)
+            .unwrap_or((input.theta.cos(), input.theta.sin()));
+        let length = dx.hypot(dy);
+        let half_width = match (input.footprint, input.longer_side_m) {
+            (Some(f), _) => f.width_m / 2.0 + f.field_side_margin_m,
+            (None, Some(side)) => side / 2.0 + crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M,
+            (None, None) => crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M,
+        };
+        Some(FieldAhead {
+            from,
+            way: (dx / length, dy / length),
+            half_width,
+        })
     }
 
     /// Sends each idle robot that stands where its model may not wait (a dock
@@ -14769,6 +14940,7 @@ pub(crate) mod tests {
             reported_fault: RobotFaultState::None,
             reported_load: None,
             doors_left_open: Vec::new(),
+            field_violation: false,
             longer_side_m: None,
             model_id: None,
             handover: HandoverInput::default(),
@@ -16603,6 +16775,7 @@ pub(crate) mod tests {
             reported_fault: RobotFaultState::None,
             reported_load: None,
             doors_left_open: Vec::new(),
+            field_violation: false,
             longer_side_m: None,
             model_id: None,
             handover: HandoverInput::default(),
@@ -29499,5 +29672,121 @@ pub(crate) mod tests {
             core.wait_moves.get(&idle).map(|m| m.node.as_str()),
             Some("W1")
         );
+    }
+
+    /// A robot on its way from `A` turns north at `M` (5, 0) for `N` (5, 5);
+    /// past the turn the line goes on to the wait node `B` (9, 0), and from
+    /// there up to the wait node `W` (9, 6). `R` (-4, 0) lies behind `A`.
+    fn field_core() -> FleetCore {
+        let wait = |id, x, y| RouteNode {
+            service_point: true,
+            wait_models: Vec::new(),
+            ..node(id, x, y)
+        };
+        let nodes = vec![
+            node("R", -4.0, 0.0),
+            node("A", 0.0, 0.0),
+            node("M", 5.0, 0.0),
+            node("N", 5.0, 5.0),
+            wait("B", 9.0, 0.0),
+            wait("W", 9.0, 6.0),
+        ];
+        let links = [
+            two_way("RA", "R", "A"),
+            two_way("AM", "A", "M"),
+            two_way("MN", "M", "N"),
+            two_way("MB", "M", "B"),
+            two_way("BW", "B", "W"),
+        ]
+        .concat();
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new())
+    }
+
+    /// The robot on its way at (3, 0), stopped on its protective field with
+    /// its route on through `M` to `N`, facing back the way it came: it
+    /// reverses, and its field reaches the way it drives, not the way it faces.
+    fn stopped_on_its_field(core: &mut FleetCore) -> RobotInput {
+        let stopped = Uuid::new_v4();
+        core.routes
+            .insert(stopped, ["A", "M", "N"].map(str::to_owned).to_vec());
+        let mut input = input(stopped, 3.0, 0.0, false);
+        input.route_next = Some(1);
+        input.theta = std::f64::consts::PI;
+        input.field_violation = true;
+        input
+    }
+
+    /// An idle robot standing ahead of a robot stopped on its protective field
+    /// for long enough, off its route past the turn, is moved to a wait node
+    /// out of the strip ahead of it; not before.
+    #[test]
+    fn an_idle_robot_ahead_of_a_robot_stopped_on_its_field_is_moved_out_of_it() {
+        let mut core = field_core();
+        let stopped = stopped_on_its_field(&mut core);
+        let idle = Uuid::new_v4();
+        let robots = [stopped.clone(), input(idle, 9.0, 0.0, true)];
+        core.push_idle_blockers(&robots, &HashSet::new());
+        core.clock.advance(FIELD_STOP_PUSH_AFTER_MS - 1).unwrap();
+        core.push_idle_blockers(&robots, &HashSet::new());
+        assert!(core.wait_moves.is_empty(), "moved before its time");
+        core.clock.advance(1).unwrap();
+        core.push_idle_blockers(&robots, &HashSet::new());
+        assert_eq!(
+            core.wait_moves.get(&idle).map(|m| m.node.as_str()),
+            Some("W")
+        );
+    }
+
+    /// Left where they are: an idle robot behind the stopped one; one past a
+    /// robot with work that stands nearer ahead, which is waited for; any
+    /// robot ahead of one stopped on its field with no route, or of one whose
+    /// field came clear in between and so has stood on it too short a time.
+    #[test]
+    fn only_the_nearest_robot_ahead_idle_is_moved_out_of_a_field() {
+        let after = |robots: &[RobotInput], clear_between: bool| {
+            let mut core = field_core();
+            let stopped = robots[0].robot_id;
+            core.routes
+                .insert(stopped, ["A", "M", "N"].map(str::to_owned).to_vec());
+            core.push_idle_blockers(robots, &HashSet::new());
+            core.clock.advance(FIELD_STOP_PUSH_AFTER_MS / 2).unwrap();
+            if clear_between {
+                let mut clear = robots.to_vec();
+                clear[0].field_violation = false;
+                core.push_idle_blockers(&clear, &HashSet::new());
+            }
+            core.clock.advance(FIELD_STOP_PUSH_AFTER_MS / 2).unwrap();
+            core.push_idle_blockers(robots, &HashSet::new());
+            core.wait_moves
+        };
+        let stopped = stopped_on_its_field(&mut field_core());
+        let (idle, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let behind = [stopped.clone(), input(idle, -4.0, 0.0, true)];
+        assert!(after(&behind, false).is_empty(), "behind");
+        let past_one_with_work = [
+            stopped.clone(),
+            input(other, 6.0, 0.0, false),
+            input(idle, 9.0, 0.0, true),
+        ];
+        assert!(after(&past_one_with_work, false).is_empty(), "past work");
+        let ahead = [stopped.clone(), input(idle, 9.0, 0.0, true)];
+        assert!(after(&ahead, true).is_empty(), "cleared in between");
+        assert_eq!(after(&ahead, false).len(), 1, "the scene itself");
+
+        // Facing the idle robot, as only its route would turn it the other way.
+        let mut no_route = ahead.clone();
+        no_route[0].theta = 0.0;
+        no_route[0].route_next = None;
+        let mut core = field_core();
+        core.push_idle_blockers(&no_route, &HashSet::new());
+        core.clock.advance(FIELD_STOP_PUSH_AFTER_MS).unwrap();
+        core.push_idle_blockers(&no_route, &HashSet::new());
+        assert!(core.wait_moves.is_empty(), "no route");
     }
 }
