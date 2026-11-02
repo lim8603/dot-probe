@@ -117,6 +117,14 @@
 | N3 (#386) | 그렇게 계획하면 그 작업의 회피 목록을 버림 — 남기면 | 같은 단위 | P3 |
 | R4 (#386 · 리뷰 2026-11-01 001) | 도크 진입 노드 판정은 release 창이 **처음 그 노드에 닿을 때**(`first_held` `entry == Some(i)`) — 창이 접촉 노드까지 닿을 때만 보면(고치기 전 거동) | 단위 `a_dock_entry_is_judged_before_the_window_reaches_its_contact_node`(도크 로봇이 나중 판정 · 첫 창 = 진입 노드에서 끊김) | P1 |
 | R5 (#386 · 리뷰 2026-11-01 001) | 진입 노드까지 허가받으면 그때부터 진입 노드 둘레 통로를 쥠(`WorldContext::standing_ahead`) — 접촉 노드까지 허가받을 때만 쥐면 | 같은 단위(도크 로봇이 먼저 판정) + `a_robot_let_into_a_dock_and_one_into_the_lane_at_its_entry`(진입 노드에 선 도크 로봇 · 기대값 (1, 2) → (1, 0) 으로 바꿈 = 통로 로봇이 통로 안에서 진입 노드를 기다리던 고리 모양) | P1 |
+| V1 (#396 · ⑱-36 · ADR-097 Am.1) | 보호로 선 로봇의 띠는 다음 경로 노드 쪽(`field_ahead`) — 헤딩으로 그리면(후진하는 로봇의 띠가 반대로) | 단위 TC-30 `an_idle_robot_ahead_of_a_robot_stopped_on_its_field_is_moved_out_of_it` · `only_the_nearest_robot_ahead_idle_is_moved_out_of_a_field` | P3 |
+| V2 (#396) | 보호 위반이 10 s 이어진 뒤에 밂(`FIELD_STOP_PUSH_AFTER_MS`) — 기다림을 빼면 | 같은 둘 | P3 |
+| V3 (#396) | 띠 안 가장 가까운 로봇이 쉬는 로봇일 때만 — 쉬는 로봇 가운데 가장 가까운 것을 고르면(일하는 로봇 너머를 밂) | `only_the_nearest_robot_ahead_idle_is_moved_out_of_a_field` | P3 |
+| V4 (#396) | 비킬 대기 노드는 띠 밖 — 띠 안도 허용하면(제 노드 B 로 다시) | TC-30 단위 | P3 |
+| V5 (#396) | 관제 경로가 있는 로봇만 — 빼면(경로 없는 로봇 앞도 밂) | `only_the_nearest_robot_ahead_idle_is_moved_out_of_a_field` | P3 |
+| V6 (#396) | 위반이 끊기면 시간을 다시 셈(`field_stopped_since` 지움) — 이어 세면 | 같은 단위(중간에 풀림) | P3 |
+
+**#388 – #394 고침의 변이**는 세션 로그에 「변이 잡힘」으로만 있고 끈 자리가 기록되지 않아 이 표에 행이 없다(#396 확인 · 다시 돌려야 채움).
 
 **찾은 것**
 
