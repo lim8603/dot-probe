@@ -65,17 +65,32 @@ pub struct World {
     /// The pairs touching as of the last cycle, by index into `robots`, with
     /// their collision's index in `collisions`.
     touching: HashMap<(usize, usize), usize>,
+    /// Per robot, what its field-set diagnostics saw last.
+    watches: Vec<FieldWatch>,
+}
+
+/// What one robot's field-set diagnostics remember between cycles. They only log:
+/// nothing here changes what a scanner sees.
+#[derive(Debug, Clone, Copy, Default)]
+struct FieldWatch {
+    /// The set the scanner reported active to the robot as of the last cycle.
+    reported: Option<u8>,
+    /// Since when (ms since the Unix epoch) the world has judged in a set other than
+    /// the one the scanner reports, with the two; `None` while they agree.
+    apart: Option<(u64, Option<u8>, Option<u8>)>,
 }
 
 impl World {
     #[must_use]
     pub fn new(robots: Vec<WorldRobot>, collisions: Collisions) -> Self {
         let placed = vec![false; robots.len()];
+        let watches = vec![FieldWatch::default(); robots.len()];
         Self {
             robots,
             placed,
             collisions,
             touching: HashMap::new(),
+            watches,
         }
     }
 
@@ -132,7 +147,68 @@ impl World {
                 scanner.see(*set, seen.protective, seen.warnings, seen.contact);
             }
         }
+        self.watch_fields(&sets, &seen, now_ms);
         self.record(&touching, &poses, now_ms);
+    }
+
+    /// Logs, for each robot, a change of the set its scanner reports active, with
+    /// its speed and the nearest warning field breached, and each spell the world
+    /// judged in a set other than the reported one once it ends. Diagnostics alone,
+    /// off the robots' real-time threads.
+    fn watch_fields(&mut self, sets: &[Option<u8>], seen: &[Seen], now_ms: u64) {
+        for (((robot, watch), judged), seen) in self
+            .robots
+            .iter()
+            .zip(&mut self.watches)
+            .zip(sets)
+            .zip(seen)
+        {
+            let Some(scanner) = &robot.scanner else {
+                continue;
+            };
+            let reported = scanner.reported_set();
+            if reported != watch.reported {
+                let speed = robot.motion.borrow().speed;
+                // The nearest field breached in the set judged now, and where it ends.
+                let nearest = (seen.warnings != 0)
+                    .then(|| seen.warnings.trailing_zeros() as usize)
+                    .and_then(|field| {
+                        let bound = robot
+                            .fields
+                            .as_ref()?
+                            .plan((*judged)?)?
+                            .bounds_m
+                            .get(field)
+                            .copied();
+                        Some((field + 1, bound))
+                    });
+                tracing::info!(
+                    robot = %robot.id,
+                    from = ?watch.reported,
+                    to = ?reported,
+                    speed_mps = speed,
+                    judged = ?judged,
+                    nearest_warning = ?nearest,
+                    protective = seen.protective,
+                    "field set: the scanner reports another set active"
+                );
+                watch.reported = reported;
+            }
+            match watch.apart {
+                None if *judged != reported => watch.apart = Some((now_ms, *judged, reported)),
+                Some((since, was_judged, was_reported)) if *judged == reported => {
+                    tracing::info!(
+                        robot = %robot.id,
+                        judged = ?was_judged,
+                        reported = ?was_reported,
+                        ms = now_ms.saturating_sub(since),
+                        "field set: the world judged in another set than the scanner reported"
+                    );
+                    watch.apart = None;
+                }
+                _ => {}
+            }
+        }
     }
 
     fn record(

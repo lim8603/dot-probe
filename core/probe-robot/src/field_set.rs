@@ -512,15 +512,32 @@ impl FieldSetConfig {
     /// meanwhile may still be the set before's. Then the forward set is not left for the
     /// fast one, and the fast one is not left for the forward one; its own protective
     /// field guards it.
+    ///
+    /// Which of the two is not left is the one `asked` for, where it is one of them and
+    /// the new set confirmed is too: the scanner reads the set asked for once a cycle and
+    /// confirms it a cycle on, so a set confirmed now may be one asked for and replaced
+    /// since. Kept by the set confirmed, the request would follow that late confirmation
+    /// back, and the scanner the request, a cycle behind each time for as long as the
+    /// robot drives; each change holds the robot to the slower set until the scanner
+    /// confirms it.
     fn through_look_ahead(
         &self,
         wanted: FieldSet,
+        asked: Option<u8>,
         reported: Option<u8>,
         warnings: Option<u16>,
     ) -> FieldSet {
         let Some(look) = self.look_ahead.filter(|l| l.fast == wanted.id) else {
             return wanted;
         };
+        let paired = |id: Option<u8>| id.is_some_and(|id| id == look.fast || id == look.forward.id);
+        if warnings.is_none() && paired(reported) && paired(asked) {
+            return if asked == Some(look.fast) {
+                wanted
+            } else {
+                look.forward
+            };
+        }
         let clear_to =
             |field: usize| warnings.is_some_and(|w| u32::from(w) & ((1u32 << field) - 1) == 0);
         match reported {
@@ -737,6 +754,7 @@ impl FieldSetSelector {
                     id: 0,
                     max_speed: 0.0,
                 }),
+            self.requested.map(|s| s.id),
             reported,
             settled.then_some(warnings),
         );
@@ -1351,6 +1369,51 @@ mod tests {
             active = s.requested();
         }
         assert_eq!(s.requested(), Some(1));
+    }
+
+    /// A robot in the fast set, slowed onto the creep speed for the end of its window,
+    /// asks for the forward set and is let on the next tick, with a scanner that
+    /// reads the set asked for every 50 ms and reports it a cycle on. The forward
+    /// set the scanner read on the way comes back confirmed after the robot has asked
+    /// for the fast set again; following that late report, the request would chase
+    /// the scanner's own lag from then on, each change holding the robot at the
+    /// creep speed anew.
+    #[test]
+    fn a_report_catching_up_on_an_older_request_leaves_the_set_asked_for() {
+        let mut s = FieldSetSelector::new(creeping_and_fast());
+        let (creep, let_on) = (
+            VelocityCommand::new(0.29, 0.0),
+            VelocityCommand::new(1.5, 0.0),
+        );
+        for _ in 0..=DEFAULT_CONFIRM_TIMEOUT_MS / 20 {
+            s.step(&let_on, None, 1.4, Some(4), 0, 20);
+        }
+        assert_eq!(s.requested(), Some(4));
+        let (mut active, mut reported) = (Some(4u8), Some(4u8));
+        let mut asked = Vec::new();
+        let mut cap = 0.0;
+        for tick in 0..100u64 {
+            // Let on the tick after the scanner read the forward set asked for.
+            let target = if tick == 3 { &creep } else { &let_on };
+            cap = s.step(target, None, 0.28, reported, 0, 20);
+            if asked.last() != Some(&s.requested()) {
+                asked.push(s.requested());
+            }
+            if (tick * 20) % 50 < 20 {
+                reported = active;
+                active = s.requested();
+            }
+        }
+        assert_eq!(
+            asked,
+            [Some(4), Some(1), Some(4)],
+            "down once and back up for good"
+        );
+        assert_eq!(reported, Some(4));
+        assert!(
+            cap > 0.3,
+            "the fast set's speed once it is confirmed: {cap}"
+        );
     }
 
     #[test]
