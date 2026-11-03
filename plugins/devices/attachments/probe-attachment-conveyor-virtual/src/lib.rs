@@ -7,6 +7,12 @@
 //! once. A payload that has nowhere to come from, or nowhere to go, does not move,
 //! and the conveyor runs on until it is stopped, as a real one would.
 //!
+//! The conveyor acts on a command [`RESPONSE_MS`] after it is given
+//! ([`VirtualConveyor::with_response`]), as a real one does on its next cycle, and
+//! reports the run before until then: right after a command it still shows what
+//! it did before it. A command given before the one ahead of it was acted on
+//! replaces it. See ADR-108.
+//!
 //! The other side of a transfer is the equipment's material flag, looked up at the
 //! moment the payload crosses through the `peer` given at construction, so the
 //! conveyor moves the payload to whichever equipment the robot faces then. A
@@ -16,8 +22,8 @@
 //! wall-clock time, so the attachment runtime's periodic queries move it on and no
 //! ticker is needed.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use probe_attachment::{
@@ -26,23 +32,56 @@ use probe_attachment::{
 };
 use probe_device::{DeviceInfo, SensorHealth, SensorStatus};
 
+/// How long the conveyor takes to act on a command, in ms, unless told otherwise:
+/// one cycle of a device at 50 Hz.
+pub const RESPONSE_MS: u64 = 20;
+
 /// The equipment's material flag the payload moves to or from, if the robot faces
 /// any.
 pub type Peer = Box<dyn Fn() -> Option<Arc<AtomicBool>> + Send + Sync>;
+
+/// The run the conveyor acts on.
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    motion: ConveyorMotion,
+    started: Instant,
+    /// The payload has crossed in this run.
+    crossed: bool,
+    /// The run began with the sensor at its goal, so it stops at once.
+    at_goal_from_start: bool,
+}
+
+impl Run {
+    /// A run of `motion` from `started`, the load sensor reading `loaded` then.
+    fn begin(motion: ConveyorMotion, started: Instant, loaded: bool) -> Self {
+        let at_goal_from_start =
+            motion != ConveyorMotion::Stop && loaded == (motion == ConveyorMotion::Forward);
+        Self {
+            motion,
+            started,
+            // A run whose sensor already reads its goal has nothing to move.
+            crossed: at_goal_from_start,
+            at_goal_from_start,
+        }
+    }
+}
+
+/// The run acted on and the command not yet acted on, with when it will be.
+#[derive(Debug)]
+struct Runs {
+    run: Run,
+    next: Option<(ConveyorMotion, Instant)>,
+}
 
 /// Behavioural virtual conveyor.
 pub struct VirtualConveyor {
     id: String,
     transfer: Duration,
+    response: Duration,
     peer: Peer,
     /// The robot's own load sensor.
     loaded: Arc<AtomicBool>,
-    motion: ConveyorMotion,
-    started: Instant,
-    /// The payload has crossed in the current run.
-    crossed: AtomicBool,
-    /// The current run began with the sensor at its goal, so it stops at once.
-    at_goal_from_start: bool,
+    runs: Mutex<Runs>,
 }
 
 impl VirtualConveyor {
@@ -59,32 +98,54 @@ impl VirtualConveyor {
         Self {
             id: id.into(),
             transfer: Duration::from_millis(transfer_ms),
+            response: Duration::from_millis(RESPONSE_MS),
             peer,
             loaded,
-            motion: ConveyorMotion::Stop,
-            started: Instant::now(),
-            crossed: AtomicBool::new(false),
-            at_goal_from_start: false,
+            runs: Mutex::new(Runs {
+                run: Run::begin(ConveyorMotion::Stop, Instant::now(), false),
+                next: None,
+            }),
         }
     }
 
-    /// Moves the run on to now; returns whether the conveyor still runs.
+    /// Acts on each command `response` after it is given, in place of
+    /// [`RESPONSE_MS`]; zero acts on it at once.
+    #[must_use]
+    pub const fn with_response(mut self, response: Duration) -> Self {
+        self.response = response;
+        self
+    }
+
+    fn runs(&self) -> std::sync::MutexGuard<'_, Runs> {
+        self.runs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Moves the run on to now, first taking up a command whose time has come;
+    /// returns whether the conveyor still runs.
     fn settle(&self) -> bool {
-        let forward = match self.motion {
+        let mut runs = self.runs();
+        if let Some((motion, at)) = runs.next
+            && at <= Instant::now()
+        {
+            runs.next = None;
+            runs.run = Run::begin(motion, at, self.loaded.load(Ordering::Acquire));
+        }
+        let run = &mut runs.run;
+        let forward = match run.motion {
             ConveyorMotion::Stop => return false,
             ConveyorMotion::Forward => true,
             ConveyorMotion::Reverse => false,
         };
-        let elapsed = self.started.elapsed();
-        if elapsed >= self.transfer / 2 && !self.crossed.load(Ordering::Acquire) {
-            self.cross(forward);
+        let elapsed = run.started.elapsed();
+        if elapsed >= self.transfer / 2 && !run.crossed {
+            run.crossed = self.cross(forward);
         }
         let at_goal = self.loaded.load(Ordering::Acquire) == forward;
-        !(at_goal && (self.at_goal_from_start || elapsed >= self.transfer))
+        !(at_goal && (run.at_goal_from_start || elapsed >= self.transfer))
     }
 
-    /// Moves the payload across, if it can go.
-    fn cross(&self, forward: bool) {
+    /// Moves the payload across, if it can go; returns whether it went.
+    fn cross(&self, forward: bool) -> bool {
         let loaded = self.loaded.load(Ordering::Acquire);
         let peer = (self.peer)();
         let moved = if forward {
@@ -104,18 +165,18 @@ impl VirtualConveyor {
         };
         if moved {
             self.loaded.store(forward, Ordering::Release);
-            self.crossed.store(true, Ordering::Release);
         }
+        moved
     }
 
+    /// Gives `motion`, acted on [`with_response`](Self::with_response) from now.
     fn command(&mut self, motion: ConveyorMotion) {
-        self.motion = motion;
-        self.started = Instant::now();
-        self.at_goal_from_start = motion != ConveyorMotion::Stop
-            && self.loaded.load(Ordering::Acquire) == (motion == ConveyorMotion::Forward);
-        // A run whose sensor already reads its goal has nothing to move.
-        self.crossed
-            .store(self.at_goal_from_start, Ordering::Release);
+        self.settle();
+        let at = Instant::now() + self.response;
+        self.runs().next = Some((motion, at));
+        if self.response.is_zero() {
+            self.settle();
+        }
     }
 }
 
@@ -123,7 +184,7 @@ impl std::fmt::Debug for VirtualConveyor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VirtualConveyor")
             .field("id", &self.id)
-            .field("motion", &self.motion)
+            .field("runs", &*self.runs())
             .field("loaded", &self.loaded)
             .finish_non_exhaustive()
     }
@@ -163,7 +224,6 @@ impl AttachmentPort for VirtualConveyor {
     }
 
     fn cancel(&mut self) -> Result<(), AttachmentError> {
-        self.settle();
         self.command(ConveyorMotion::Stop);
         Ok(())
     }
@@ -175,7 +235,6 @@ impl ConveyorPort for VirtualConveyor {
     }
 
     fn set_motion(&mut self, motion: ConveyorMotion) -> Result<(), AttachmentError> {
-        self.settle();
         self.command(motion);
         Ok(())
     }

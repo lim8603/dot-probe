@@ -1145,13 +1145,26 @@ pub fn build_attachment(
             .as_bool()
             .ok_or_else(|| invalid("loaded", "true or false"))?,
     };
+    // How late a virtual device acts on a command: its own default when absent,
+    // `0` at once. See ADR-108.
+    #[cfg(feature = "virtual")]
+    let response = |default: u64| match section.params.get("response_ms") {
+        None => Ok(std::time::Duration::from_millis(default)),
+        Some(value) => value
+            .as_integer()
+            .and_then(|ms| u64::try_from(ms).ok())
+            .filter(|ms| *ms <= 60_000)
+            .map(std::time::Duration::from_millis)
+            .ok_or_else(|| invalid("response_ms", "a whole number of ms from 0 to 60000")),
+    };
     match section.kind.as_str() {
         #[cfg(feature = "virtual")]
         "virtual_lift" => {
             let rate = float_param(&section.params, "rate_m_s", 0.1);
             let up = float_param(&section.params, "up_limit_m", 1.0);
             let mut lift =
-                probe_attachment_lift_virtual::VirtualLift::new(section.id.clone(), rate, up);
+                probe_attachment_lift_virtual::VirtualLift::new(section.id.clone(), rate, up)
+                    .with_response(response(probe_attachment_lift_virtual::RESPONSE_MS)?);
             if senses_load(section) {
                 let carried = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(loaded));
                 lift = lift.with_payload(
@@ -1194,7 +1207,8 @@ pub fn build_attachment(
                         Some(peer) => Box::new(move || peer().map(|side| side.material)),
                         None => Box::new(|| None),
                     },
-                ),
+                )
+                .with_response(response(probe_attachment_conveyor_virtual::RESPONSE_MS)?),
             ))
         }
         #[cfg(not(feature = "virtual"))]
@@ -1385,6 +1399,43 @@ situations = ["forward"]
         let att = cfg.attachment.expect("attachment section present");
         let rt = build_attachment(&att, None, None).unwrap();
         assert_eq!(rt.attachment_type(), probe_attachment::AttachmentType::Lift);
+    }
+
+    /// A virtual transfer device acts on its commands `response_ms` late: a whole
+    /// number of ms up to a minute, `0` at once, and its own default when absent.
+    #[cfg(feature = "virtual")]
+    #[test]
+    fn a_virtual_attachment_reads_its_response_time() {
+        let cfg = ModelConfig::from_toml_str(include_str!("../models/virtual_default.toml"))
+            .expect("default model config parses");
+        let lift = cfg.attachment.expect("attachment section present");
+        let mut conveyor = lift.clone();
+        conveyor.kind = "virtual_conveyor".into();
+        for section in [lift, conveyor] {
+            assert!(build_attachment(&section, None, None).is_ok(), "absent");
+            for (ms, fits) in [(0, true), (60_000, true), (-1, false), (60_001, false)] {
+                let mut section = section.clone();
+                section
+                    .params
+                    .insert("response_ms".into(), toml::Value::Integer(ms));
+                match build_attachment(&section, None, None) {
+                    Ok(_) => assert!(fits, "{} took {ms}", section.kind),
+                    Err(e) => {
+                        assert!(!fits, "{} refused {ms}", section.kind);
+                        assert!(
+                            matches!(
+                                e,
+                                FactoryError::InvalidParam {
+                                    key: "response_ms",
+                                    ..
+                                }
+                            ),
+                            "{e:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// A robot works ports through its transfer device whether or not a PIO module
