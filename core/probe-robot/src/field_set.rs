@@ -234,7 +234,7 @@ pub const DEFAULT_CONFIRM_TIMEOUT_MS: u64 = 200;
 /// once asks for two sets inside one confirmation, each confirmed in time. A scanner
 /// that follows no request at all is still caught while the request keeps changing
 /// before any could be confirmed; the robot meanwhile drives no faster than the set
-/// last confirmed allows.
+/// last confirmed allows. See ADR-108.
 pub const UNANSWERED_TIMEOUTS: u64 = 3;
 
 /// A model's field sets, resolved for every situation. Built once at start-up; reading
@@ -864,7 +864,7 @@ impl FieldSetSelector {
 
     /// Whether the scanner has left the set asked for now unconfirmed past the confirm
     /// timeout since it was asked for, or confirmed none of the sets asked for over
-    /// [`UNANSWERED_TIMEOUTS`] of them.
+    /// [`UNANSWERED_TIMEOUTS`] of them. See ADR-108.
     #[must_use]
     pub fn unconfirmed(&self) -> bool {
         let timeout = self.config.confirm_timeout_ms;
