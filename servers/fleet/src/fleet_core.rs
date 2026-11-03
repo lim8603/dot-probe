@@ -29,9 +29,10 @@ use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure, Transfe
 use probe_fleet_interface::{
     AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
     AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DOORS_CONTRACT,
-    DoorPass, EquipmentStep, Interrupt, LoadAboard, ROUTE_WINDOW_CONTRACT, ReclaimAction,
-    ReclaimVerdict, ReportedAlarm, RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding,
-    TaskSpec, TransferDirection, capability,
+    DoorPass, EquipmentStep, Interrupt, Kinematics, LoadAboard, REJOIN_CONTRACT,
+    REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, ROUTE_WINDOW_CONTRACT, ReclaimAction, ReclaimVerdict,
+    ReportedAlarm, RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec,
+    TransferDirection, capability,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
@@ -2647,6 +2648,12 @@ const SAME_NODE_CHANGE_AFTER_MS: u64 = 60_000;
 /// walking past clears it in about as long; an idle robot never does.
 const FIELD_STOP_PUSH_AFTER_MS: u64 = 10_000;
 
+/// How long (sim ms) a robot's key must have been on automatic before the
+/// fleet moves it back onto the network: the person who drove it by hand has
+/// time to step away. A robot first heard on automatic waits as long, as one
+/// just put on the network by hand would. See ADR-107.
+const REJOIN_AFTER_AUTO_MS: u64 = 10_000;
+
 /// How far ahead (m) of a robot stopped on its protective field a robot is
 /// taken to stand in the field: past the protective range of the safety
 /// scanners robots carry. Only the nearest robot there is moved, as only the
@@ -3202,6 +3209,9 @@ pub struct RobotInput {
     /// Whether the robot reports a protective field breached: it stands until
     /// the field stays clear. An observation, not a fault. See ADR-097.
     pub field_violation: bool,
+    /// Whether the robot's key is on automatic. A robot just turned back to it
+    /// is not moved until a person has had time to step away. See ADR-107.
+    pub automatic: bool,
     /// The robot model's longer footprint side (m), from the declaration; `None`
     /// when not entered. Sets the off-graph tolerance.
     pub longer_side_m: Option<f64>,
@@ -3518,6 +3528,16 @@ struct HeldBy {
     field: Option<FieldAhead>,
 }
 
+/// Where a robot off the network is brought back onto it. See ADR-107.
+#[derive(Debug, Clone)]
+struct RejoinTo {
+    node: String,
+    /// m from the robot to the node.
+    distance: f64,
+    /// rad the node lies off the robot's fore-and-aft axis, either way.
+    off_axis: f64,
+}
+
 /// Every hold an idle robot in the way stands in, and the nodes its move
 /// keeps off: those the held robots hold ahead of them.
 #[derive(Debug, Default)]
@@ -3584,6 +3604,18 @@ pub struct FleetCore {
     /// Robots standing on a link they can leave by no way without turning this
     /// tick, held out of assignment. See [`STRANDED_ON_LINK_CODE`].
     stranded: HashSet<Uuid>,
+    /// Robots off the network the fleet brings back onto it this tick, or once
+    /// [`REJOIN_AFTER_AUTO_MS`] has passed: no stranded or off-graph alarm
+    /// stands for them while it does. See ADR-107.
+    rejoining: HashSet<Uuid>,
+    /// Rejoin moves under way, by robot: the node each drives onto.
+    rejoin_moves: HashMap<Uuid, ParkMove>,
+    /// Robots whose rejoin was refused or failed: not tried again until they
+    /// stand where they can set off, and the alarm names them meanwhile.
+    rejoin_refused: HashSet<Uuid>,
+    /// Since when (sim ms) each robot's key has been on automatic, as the fleet
+    /// has seen it.
+    automatic_since: HashMap<Uuid, u64>,
     /// See [`set_off_graph_tolerance`](Self::set_off_graph_tolerance).
     off_graph_default_m: f64,
     /// See [`set_off_graph_tolerance`](Self::set_off_graph_tolerance).
@@ -3988,6 +4020,10 @@ impl FleetCore {
             off_graph_default_m: DEFAULT_OFF_GRAPH_TOLERANCE_M,
             off_graph_factor: DEFAULT_OFF_GRAPH_SIZE_FACTOR,
             park_moves: HashMap::new(),
+            rejoining: HashSet::new(),
+            rejoin_moves: HashMap::new(),
+            rejoin_refused: HashSet::new(),
+            automatic_since: HashMap::new(),
             wait_moves: HashMap::new(),
             wait_retry: HashMap::new(),
             park_limit_m: DEFAULT_PARK_LIMIT_M,
@@ -4879,6 +4915,7 @@ impl FleetCore {
             .park_moves
             .keys()
             .chain(self.wait_moves.keys())
+            .chain(self.rejoin_moves.keys())
             .copied()
             .collect();
         parking.sort_unstable();
@@ -7075,8 +7112,8 @@ impl FleetCore {
             .collect()
     }
 
-    /// Robots with work, a charge cycle, a park move or a move to a wait node:
-    /// not free to be moved.
+    /// Robots with work, a charge cycle, a park move, a move to a wait node or
+    /// a rejoin: not free to be moved.
     fn busy_robots(&self) -> HashSet<Uuid> {
         self.task_robot
             .values()
@@ -7084,6 +7121,7 @@ impl FleetCore {
             .chain(self.charge_assignments.keys())
             .chain(self.park_moves.keys())
             .chain(self.wait_moves.keys())
+            .chain(self.rejoin_moves.keys())
             .copied()
             .collect()
     }
@@ -7394,6 +7432,15 @@ impl FleetCore {
                 continue;
             };
             self.off_graph.insert(robot);
+            if self.rejoining.contains(&robot) {
+                if let Some(t) = self
+                    .alarms
+                    .clear(&AlarmCode::new(OFF_GRAPH_CODE), &source, now_ms)
+                {
+                    self.emit_alarm_transition(t);
+                }
+                continue;
+            }
             let alarm = Alarm::new(OFF_GRAPH_CODE, AlarmGrade::Warning, detail, &source, now_ms)
                 .with_recovery(AlarmRecovery::Auto)
                 .with_origin(AlarmOrigin::Control)
@@ -7441,6 +7488,12 @@ impl FleetCore {
                 continue;
             };
             self.stranded.insert(robot);
+            if self.rejoining.contains(&robot) {
+                if let Some(t) = self.alarms.clear(&code, &source, now_ms) {
+                    self.emit_alarm_transition(t);
+                }
+                continue;
+            }
             let alarm = Alarm::new(
                 STRANDED_ON_LINK_CODE,
                 AlarmGrade::Warning,
@@ -7457,6 +7510,237 @@ impl FleetCore {
                 self.emit_alarm_transition(t);
             }
         }
+    }
+
+    /// Judges which robots stand off the network: those the fleet brings back
+    /// onto it first, then the off-graph and stranded alarms, which leave them
+    /// out. See ADR-107.
+    fn detect_off_network(&mut self, inputs: &[RobotInput]) {
+        self.judge_rejoins(inputs);
+        self.detect_off_graph(inputs);
+        self.detect_stranded(inputs);
+    }
+
+    /// Ends `event`'s rejoin: on its node, or not tried again, the robot left
+    /// to a person and the stranded or off-graph alarm naming it. See ADR-107.
+    fn apply_rejoin_event(&mut self, event: &RobotTaskEvent) {
+        let robot = event.robot_id();
+        match event {
+            RobotTaskEvent::TaskCompleted { .. } => {
+                tracing::info!(%robot, "the robot is back on the network");
+            }
+            RobotTaskEvent::TaskFailed { error, .. } => {
+                tracing::warn!(%robot, %error, "the robot did not get back onto the network: it is left to a person");
+                self.rejoin_refused.insert(robot);
+            }
+            _ => return,
+        }
+        self.rejoin_moves.remove(&robot);
+        self.clear_route(robot);
+    }
+
+    /// Notes since when each robot's key has been on automatic, forgets the
+    /// refused rejoins of robots that can set off again and the rejoins of
+    /// robots no longer on automatic or in service, and finds the robots the
+    /// fleet brings back onto the network (see [`Self::rejoin_to`]). One whose
+    /// node another robot holds, or one beside it, is not: it waits under the
+    /// alarm until the node is free, for its route's one node is where it goes,
+    /// not where it stands, and no release would hold it short of it. See
+    /// ADR-107.
+    fn judge_rejoins(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        self.automatic_since
+            .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot && i.automatic));
+        for input in inputs.iter().filter(|i| i.automatic) {
+            self.automatic_since.entry(input.robot_id).or_insert(now);
+        }
+        let Some(world) = self.world.as_ref() else {
+            self.rejoining.clear();
+            return;
+        };
+        self.rejoin_refused.retain(|robot| {
+            inputs
+                .iter()
+                .any(|i| i.robot_id == *robot && !world.can_set_off(i))
+        });
+        let dropped: Vec<Uuid> = self
+            .rejoin_moves
+            .keys()
+            .filter(|robot| {
+                !inputs
+                    .iter()
+                    .any(|i| i.robot_id == **robot && i.automatic && !i.tripped)
+            })
+            .copied()
+            .collect();
+        for robot in dropped {
+            self.rejoin_moves.remove(&robot);
+            self.clear_route(robot);
+        }
+        let busy = self.busy_robots();
+        let mut rejoining: HashSet<Uuid> = self.rejoin_moves.keys().copied().collect();
+        let candidates: Vec<(Uuid, String)> = inputs
+            .iter()
+            .filter(|i| !rejoining.contains(&i.robot_id))
+            .filter_map(|i| Some((i.robot_id, self.rejoin_to(i, &busy)?.node)))
+            .collect();
+        for (robot, node) in candidates {
+            if self
+                .holds_of_others(robot, inputs)
+                .holders_of(&node, robot)
+                .is_empty()
+            {
+                rejoining.insert(robot);
+            }
+        }
+        self.rejoining = rejoining;
+    }
+
+    /// Where `input`'s robot is brought back onto the network: the node nearest
+    /// it, if it is one the fleet brings back. Not one it holds a route for,
+    /// that works, is `busy`, is not in service on automatic, can set off
+    /// where it stands, does not speak [`REJOIN_CONTRACT`] or was refused a
+    /// rejoin; nor one farther from that node than [`REJOIN_REACH_M`] or than
+    /// half the way to the node's nearest other node, so the node it goes to
+    /// is never in doubt; nor one with the node more than
+    /// [`REJOIN_MAX_OFF_AXIS_RAD`] off its fore-and-aft axis, which it would
+    /// have to turn off the node to reach. A mecanum robot keeps its heading
+    /// whichever way it goes, so no angle stops it. See ADR-107.
+    fn rejoin_to(&self, input: &RobotInput, busy: &HashSet<Uuid>) -> Option<RejoinTo> {
+        let world = self.world.as_ref()?;
+        let announce = input.handover.announce.as_ref();
+        let speaks = announce.is_some_and(|a| a.contract_version >= REJOIN_CONTRACT);
+        if !speaks
+            || !input.localized
+            || !input.automatic
+            || !input.available
+            || input.tripped
+            || input.silent
+            || input.run_state == RobotRunState::Working
+            || self.routes.contains_key(&input.robot_id)
+            || busy.contains(&input.robot_id)
+            || self.rejoin_refused.contains(&input.robot_id)
+            || world.can_set_off(input)
+        {
+            return None;
+        }
+        let (x, y) = input.position;
+        let node = world.graph.nearest_node(x, y)?;
+        let (nx, ny) = (node.position.x, node.position.y);
+        let distance = (nx - x).hypot(ny - y);
+        let spacing = world
+            .graph
+            .nodes()
+            .filter(|n| n.id != node.id)
+            .map(|n| (n.position.x - nx).hypot(n.position.y - ny))
+            .min_by(f64::total_cmp);
+        if distance > REJOIN_REACH_M || spacing.is_some_and(|s| distance > s / 2.0) {
+            return None;
+        }
+        let toward = (ny - y).atan2(nx - x) - input.theta;
+        let off = toward.sin().atan2(toward.cos()).abs();
+        let off_axis = off.min(std::f64::consts::PI - off);
+        let mecanum = announce
+            .and_then(|a| a.drive.as_ref())
+            .is_some_and(|d| d.kinematics == Kinematics::Mecanum);
+        if off_axis > REJOIN_MAX_OFF_AXIS_RAD && !mecanum {
+            return None;
+        }
+        Some(RejoinTo {
+            node: node.id.clone(),
+            distance,
+            off_axis,
+        })
+    }
+
+    /// Sends each robot to be brought back onto the network (see
+    /// [`Self::judge_rejoins`]) a rejoin to its node once its key has been on
+    /// automatic [`REJOIN_AFTER_AUTO_MS`], and sends again the rejoins not yet
+    /// taken. Traffic holds the node as the route's one node. None starts
+    /// while a swap is reserved, the fleet stops or a hand-over is awaited, nor
+    /// for a robot `given` work this tick. See ADR-107.
+    fn send_rejoins(
+        &mut self,
+        inputs: &[RobotInput],
+        given: &HashSet<Uuid>,
+    ) -> Vec<DispatchIntent> {
+        let now = self.clock.sim_time_ms();
+        let mut send: Vec<(Uuid, ParkMove)> = self
+            .rejoin_moves
+            .iter()
+            .filter(|(_, rejoin)| !rejoin.accepted)
+            .map(|(robot, rejoin)| (*robot, rejoin.clone()))
+            .collect();
+        if self.reserved_world.is_none() && !self.stopping && !self.awaiting_handover {
+            let busy = self.busy_robots();
+            let mut robots: Vec<Uuid> = self.rejoining.iter().copied().collect();
+            robots.sort_unstable();
+            for robot in robots {
+                let settled = self
+                    .automatic_since
+                    .get(&robot)
+                    .is_some_and(|since| now.saturating_sub(*since) >= REJOIN_AFTER_AUTO_MS);
+                if !settled || given.contains(&robot) || self.rejoin_moves.contains_key(&robot) {
+                    continue;
+                }
+                let Some(to) = inputs
+                    .iter()
+                    .find(|i| i.robot_id == robot)
+                    .and_then(|input| self.rejoin_to(input, &busy))
+                else {
+                    continue;
+                };
+                tracing::info!(%robot, node = %to.node, distance_m = to.distance, off_axis_deg = to.off_axis.to_degrees(), "bringing a robot off the network back onto its nearest node");
+                let rejoin = ParkMove {
+                    task: Uuid::new_v4(),
+                    node: to.node,
+                    accepted: false,
+                };
+                self.rejoin_moves.insert(robot, rejoin.clone());
+                send.push((robot, rejoin));
+            }
+        }
+        send.sort_unstable_by_key(|(robot, _)| *robot);
+        send.into_iter()
+            .filter_map(|(robot, rejoin)| {
+                let from = inputs.iter().find(|i| i.robot_id == robot)?.position;
+                Some(DispatchIntent {
+                    robot_id: robot,
+                    task_uuid: rejoin.task,
+                    spec: self.rejoin_spec(&rejoin, robot, from, inputs),
+                })
+            })
+            .collect()
+    }
+
+    /// The navigate spec of a rejoin: its route is the one node, driven onto
+    /// from `from`, where the robot stands off it. See ADR-107.
+    fn rejoin_spec(
+        &mut self,
+        rejoin: &ParkMove,
+        robot: Uuid,
+        from: (f64, f64),
+        inputs: &[RobotInput],
+    ) -> TaskSpec {
+        let mut spec = TaskSpec::new(rejoin.task, "navigate")
+            .with_target(TaskBinding::node(rejoin.node.clone()));
+        if let Some(node) = self
+            .world
+            .as_ref()
+            .and_then(|w| w.graph.get_node(&rejoin.node))
+        {
+            spec = spec
+                .with_param("target_x", serde_json::json!(node.position.x))
+                .with_param("target_y", serde_json::json!(node.position.y));
+        }
+        spec.rejoin = true;
+        self.attach_route(
+            robot,
+            spec,
+            std::slice::from_ref(&rejoin.node),
+            from,
+            inputs,
+        )
     }
 
     /// Raises [`LEDGER_STALLED_CODE`] while the order ledger is not taking writes
@@ -8017,8 +8301,7 @@ impl FleetCore {
         // A reserved world goes in before orders enter: they meet the world they
         // run on, and so does the off-graph check.
         self.try_swap_world(inputs);
-        self.detect_off_graph(inputs);
-        self.detect_stranded(inputs);
+        self.detect_off_network(inputs);
         self.detect_comms_lost(inputs);
         self.signal_readiness(inputs);
 
@@ -8116,6 +8399,7 @@ impl FleetCore {
         self.push_idle_blockers(inputs, &given);
         self.send_idle_to_wait(inputs, &given);
         dispatches.extend(self.send_charged_to_wait(inputs, &given));
+        dispatches.extend(self.send_rejoins(inputs, &given));
         lap.end(Phase::WaitNodes);
         interrupts.extend(self.reroute_blocked(inputs));
         interrupts.extend(self.call_back_from_wait(inputs, &left));
@@ -8871,6 +9155,7 @@ impl FleetCore {
                 || self.stranded.contains(&input.robot_id)
                 || self.park_moves.contains_key(&input.robot_id)
                 || self.wait_moves.contains_key(&input.robot_id)
+                || self.rejoin_moves.contains_key(&input.robot_id)
                 // A non-finite SoC reading (NaN/inf from a malformed driver) is
                 // not "low" — `NaN > low_soc` is false, which would otherwise
                 // trigger a spurious charge cycle on an unknown battery.
@@ -9457,11 +9742,11 @@ impl FleetCore {
     }
 
     /// Whether `task` is one the fleet drives `robot_id` with outside any
-    /// mission: a step of its charge cycle, its park move before a swap, or its
-    /// move to a wait node.
+    /// mission: a step of its charge cycle, its park move before a swap, its
+    /// move to a wait node, or its rejoin.
     fn is_own_task(&self, robot_id: Uuid, task: Uuid) -> bool {
         self.is_charge_task(robot_id, task)
-            || [&self.park_moves, &self.wait_moves]
+            || [&self.park_moves, &self.wait_moves, &self.rejoin_moves]
                 .iter()
                 .any(|moves| moves.get(&robot_id).is_some_and(|park| park.task == task))
     }
@@ -11565,7 +11850,25 @@ impl FleetCore {
         if let Some(behind) = joined {
             plan.waypoints.insert(0, behind);
         }
-        self.take_route(robot_id, spec.task_id, plan.waypoints.clone(), from);
+        (
+            self.attach_route(robot_id, spec, &plan.waypoints, from, inputs),
+            None,
+        )
+    }
+
+    /// Stores `waypoints` as the route `robot_id` drives for `spec`, given to it
+    /// where it stands at `from`, and attaches it to `spec` with what goes with
+    /// it: the points to follow, the doors on it, how far the robot is let go
+    /// and the layout it was planned on.
+    fn attach_route(
+        &mut self,
+        robot_id: Uuid,
+        mut spec: TaskSpec,
+        waypoints: &[String],
+        from: (f64, f64),
+        inputs: &[RobotInput],
+    ) -> TaskSpec {
+        self.take_route(robot_id, spec.task_id, waypoints.to_vec(), from);
         if spec.starts_on_link
             && let Some(head) = self.route_heads.get_mut(&robot_id)
         {
@@ -11585,13 +11888,12 @@ impl FleetCore {
         // polyline rather than cut across (ADR-096 D6).
         let points: Vec<[f64; 2]> = self.world.as_ref().map_or_else(Vec::new, |world| {
             let graph = &world.graph;
-            let mut points: Vec<[f64; 2]> = plan
-                .waypoints
+            let mut points: Vec<[f64; 2]> = waypoints
                 .first()
                 .and_then(|id| graph.get_node(id))
                 .map(|n| vec![[n.position.x, n.position.y]])
                 .unwrap_or_default();
-            for pair in plan.waypoints.windows(2) {
+            for pair in waypoints.windows(2) {
                 match graph.shape(&pair[0], &pair[1]) {
                     Some(shape) => points.extend(shape.points.iter().skip(1)),
                     None => points.extend(
@@ -11603,13 +11905,13 @@ impl FleetCore {
             }
             points
         });
-        spec.route.clone_from(&plan.waypoints);
+        spec.route = waypoints.to_vec();
         // The doors on the route go with it: the robot opens each in front and
         // closes it behind. See ADR-102.
         spec.doors = self
             .world
             .as_ref()
-            .map_or_else(Vec::new, |world| world.door_passes(&plan.waypoints));
+            .map_or_else(Vec::new, |world| world.door_passes(waypoints));
         if spec.doors.is_empty() {
             self.task_doors.remove(&spec.task_id);
         } else {
@@ -11625,7 +11927,7 @@ impl FleetCore {
             .iter()
             .find(|input| input.robot_id == robot_id && drives_by_release(input))
             .zip(self.world.as_ref())
-            .map(|(input, world)| world.first_release(input, &spec, &plan.waypoints, &holds));
+            .map(|(input, world)| world.first_release(input, &spec, waypoints, &holds));
         spec.released_until = release
             .as_ref()
             .map(|r| u32::try_from(r.until).unwrap_or(u32::MAX));
@@ -11637,10 +11939,10 @@ impl FleetCore {
         // A robot refuses a route without the layout it was planned on. See ADR-087.
         spec.layout = self.layout_ref();
         spec.parameters
-            .insert("route".to_string(), serde_json::json!(plan.waypoints));
+            .insert("route".to_string(), serde_json::json!(waypoints));
         spec.parameters
             .insert("route_points".to_string(), serde_json::json!(points));
-        (spec, None)
+        spec
     }
 
     /// Plans `req` keeping round the lane links `toward` (see
@@ -11670,7 +11972,11 @@ impl FleetCore {
         if let Some(boot) = self.robot_boot.get(&robot_id) {
             self.task_boot.insert(task_uuid, boot.clone());
         }
-        for moves in [&mut self.park_moves, &mut self.wait_moves] {
+        for moves in [
+            &mut self.park_moves,
+            &mut self.wait_moves,
+            &mut self.rejoin_moves,
+        ] {
             if let Some(park) = moves.get_mut(&robot_id)
                 && park.task == task_uuid
             {
@@ -14014,6 +14320,7 @@ impl FleetCore {
                         .any(|(robot, _)| *robot == input.robot_id)
                     && !self.charge_assignments.contains_key(&input.robot_id)
                     && !self.park_moves.contains_key(&input.robot_id)
+                    && !self.rejoin_moves.contains_key(&input.robot_id)
                     && (waiting || !self.wait_moves.contains_key(&input.robot_id))
                     && !locked.contains(&input.robot_id)
                     && !self.has_work_out(input.robot_id)
@@ -14065,6 +14372,10 @@ impl FleetCore {
                 .get(&robot_uuid)
                 .is_some_and(|park| park.task == event.task_id())
         };
+        if own(&self.rejoin_moves) {
+            self.apply_rejoin_event(event);
+            return;
+        }
         let (park, wait) = (own(&self.park_moves), own(&self.wait_moves));
         if let RobotTaskEvent::TaskFailed { task_id, error, .. } = event
             && (park || wait)
@@ -14635,8 +14946,21 @@ impl FleetCore {
     /// that keeps refusing raises [`DISPATCH_REFUSED_CODE`]. A robot refuses
     /// what it cannot run as sent, so sending again at once only repeats the
     /// refusal.
+    ///
+    /// A refused rejoin is not sent again: the robot judged it out of its reach
+    /// or a turn away, and is left to a person. See ADR-107.
     pub fn refuse_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid, reason: &str) {
         self.dispatch_not_taken(task_uuid, robot_id);
+        if self
+            .rejoin_moves
+            .get(&robot_id)
+            .is_some_and(|rejoin| rejoin.task == task_uuid)
+        {
+            tracing::warn!(robot = %robot_id, task = %task_uuid, %reason, "the robot refused to be brought back onto the network: it is left to a person");
+            self.rejoin_moves.remove(&robot_id);
+            self.rejoin_refused.insert(robot_id);
+            return;
+        }
         let now = self.clock.sim_time_ms();
         let refusal = match self.refusals.get(&task_uuid) {
             Some(r) if r.robot == robot_id => Refusal {
@@ -15028,6 +15352,7 @@ pub(crate) mod tests {
             reported_load: None,
             doors_left_open: Vec::new(),
             field_violation: false,
+            automatic: true,
             longer_side_m: None,
             model_id: None,
             handover: HandoverInput::default(),
@@ -16863,6 +17188,7 @@ pub(crate) mod tests {
             reported_load: None,
             doors_left_open: Vec::new(),
             field_violation: false,
+            automatic: true,
             longer_side_m: None,
             model_id: None,
             handover: HandoverInput::default(),
@@ -29997,5 +30323,217 @@ pub(crate) mod tests {
                 "out of both the zone and the strip, same {same}"
             );
         }
+    }
+
+    /// A one-way link from `A` (0, 0) to `B` (10, 0), with `C` at `c` if
+    /// given.
+    fn rejoin_core(c: Option<(f64, f64)>) -> FleetCore {
+        let mut nodes = vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)];
+        nodes.extend(c.map(|(x, y)| node("C", x, y)));
+        let graph = RouteGraph::from_nodes_and_links(nodes, &[link("AB", "A", "B")]);
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new())
+    }
+
+    /// A robot at `(x, y)` facing back toward `A`, against its link: it cannot
+    /// set off where it stands. It speaks `contract`.
+    fn facing_back(robot: Uuid, (x, y): (f64, f64), contract: u32) -> RobotInput {
+        let mut input = handed_over(input(robot, x, y, true), contract, &[]);
+        input.theta = std::f64::consts::PI;
+        input
+    }
+
+    fn tick(core: &mut FleetCore, robots: &[RobotInput]) -> TickDecision {
+        let decision = core.begin_tick(robots);
+        core.finish_tick();
+        decision
+    }
+
+    /// A robot stranded within reach of a node, the node along its axis, is
+    /// brought back onto it once its key has been on automatic long enough:
+    /// a rejoin whose route is that one node. No alarm stands while it waits or
+    /// drives, and the move ends on the node.
+    #[test]
+    fn a_robot_off_a_node_within_reach_is_brought_back_onto_it() {
+        let mut core = rejoin_core(None);
+        let robot = Uuid::new_v4();
+        let at = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+        let first = tick(&mut core, std::slice::from_ref(&at));
+        assert!(first.dispatches.is_empty(), "{first:?}");
+        assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        let sent = tick(&mut core, std::slice::from_ref(&at));
+        let [dispatch] = sent.dispatches.as_slice() else {
+            panic!("one rejoin: {sent:?}");
+        };
+        assert_eq!(dispatch.robot_id, robot);
+        assert!(dispatch.spec.rejoin);
+        assert_eq!(dispatch.spec.route, vec!["B".to_owned()]);
+        assert_eq!(
+            dispatch.spec.released_until,
+            Some(0),
+            "let go onto the node"
+        );
+        assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+
+        core.confirm_dispatch(dispatch.task_uuid, robot);
+        let driving = tick(&mut core, std::slice::from_ref(&at));
+        assert!(driving.dispatches.is_empty(), "{driving:?}");
+        assert!(
+            !driving.interrupts.iter().any(|i| i.robot_id == robot),
+            "traffic leaves it be: {driving:?}"
+        );
+        assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+
+        core.apply_robot_event(&RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: dispatch.task_uuid,
+        });
+        assert!(core.rejoin_moves.is_empty());
+        assert!(!core.routes.contains_key(&robot));
+        let on_b = facing_back(robot, (10.0, 0.0), REJOIN_CONTRACT);
+        let after = tick(&mut core, std::slice::from_ref(&on_b));
+        assert!(after.dispatches.is_empty(), "{after:?}");
+        assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+    }
+
+    /// Left to a person under the stranded alarm, with no rejoin: a robot that
+    /// does not speak the rejoin contract, one beyond reach, one past half the
+    /// way from the node to its nearest other node, one with the node too far
+    /// off its axis, and one not on automatic.
+    #[test]
+    fn a_robot_the_fleet_does_not_bring_back_waits_under_the_alarm() {
+        let cases = [
+            (
+                "an older contract",
+                None,
+                (9.4, 0.0),
+                REJOIN_CONTRACT - 1,
+                true,
+            ),
+            ("beyond reach", None, (8.8, 0.0), REJOIN_CONTRACT, true),
+            (
+                "past half the way",
+                Some((10.0, 1.0)),
+                (9.4, 0.0),
+                REJOIN_CONTRACT,
+                true,
+            ),
+            ("off its axis", None, (9.5, 0.4), REJOIN_CONTRACT, true),
+            ("not on automatic", None, (9.4, 0.0), REJOIN_CONTRACT, false),
+        ];
+        for (case, c, at, contract, automatic) in cases {
+            let mut core = rejoin_core(c);
+            let robot = Uuid::new_v4();
+            let mut input = facing_back(robot, at, contract);
+            input.automatic = automatic;
+            tick(&mut core, std::slice::from_ref(&input));
+            core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+            let decision = tick(&mut core, std::slice::from_ref(&input));
+            assert!(decision.dispatches.is_empty(), "{case}: {decision:?}");
+            assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot), "{case}");
+        }
+    }
+
+    /// A rejoin is not sent onto a node another robot stands on: the robot
+    /// waits under the alarm, and is brought back once the node is free.
+    #[test]
+    fn a_rejoin_is_not_let_onto_a_node_another_robot_stands_on() {
+        let mut core = rejoin_core(None);
+        let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut robots = [
+            facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT),
+            handed_over(input(other, 10.0, 0.0, true), REJOIN_CONTRACT, &[]),
+        ];
+        tick(&mut core, &robots);
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        let held = tick(&mut core, &robots);
+        assert!(
+            !held.dispatches.iter().any(|d| d.robot_id == robot),
+            "{held:?}"
+        );
+        assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+
+        robots[1].position = (0.0, 0.0);
+        let free = tick(&mut core, &robots);
+        assert!(
+            free.dispatches
+                .iter()
+                .any(|d| d.robot_id == robot && d.spec.rejoin),
+            "{free:?}"
+        );
+        assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+    }
+
+    /// A refused or failed rejoin is not sent again: the alarm stands until a
+    /// person has put the robot where it can set off, and the robot may be
+    /// brought back again after that.
+    #[test]
+    fn a_refused_rejoin_is_left_to_a_person() {
+        for refused in [true, false] {
+            let mut core = rejoin_core(None);
+            let robot = Uuid::new_v4();
+            let at = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+            tick(&mut core, std::slice::from_ref(&at));
+            core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+            let sent = tick(&mut core, std::slice::from_ref(&at));
+            let task = sent.dispatches[0].task_uuid;
+            if refused {
+                core.refuse_dispatch(task, robot, probe_fleet_interface::REJOIN_NEEDS_TURN);
+            } else {
+                core.confirm_dispatch(task, robot);
+                core.apply_robot_event(&RobotTaskEvent::TaskFailed {
+                    robot_id: robot,
+                    task_id: task,
+                    error: "path_deviation".to_owned(),
+                    attempt: 0,
+                    handshake: None,
+                    door: None,
+                });
+            }
+            core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+            let again = tick(&mut core, std::slice::from_ref(&at));
+            assert!(again.dispatches.is_empty(), "refused {refused}: {again:?}");
+            assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+            assert!(!core.routes.contains_key(&robot));
+
+            let on_a = facing_back(robot, (0.0, 0.0), REJOIN_CONTRACT);
+            tick(&mut core, std::slice::from_ref(&on_a));
+            assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+            assert!(core.rejoin_refused.is_empty(), "set off again, it may be");
+        }
+    }
+
+    /// A robot turned back to automatic is moved only once it has been on
+    /// automatic [`REJOIN_AFTER_AUTO_MS`], counted afresh each time.
+    #[test]
+    fn a_rejoin_waits_for_the_key_to_have_been_on_automatic() {
+        let mut core = rejoin_core(None);
+        let robot = Uuid::new_v4();
+        let mut at = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+        // Each tick moves the clock on by one interval before it judges.
+        let step = core.clock.tick_interval_ms();
+        tick(&mut core, std::slice::from_ref(&at));
+        core.clock.advance(REJOIN_AFTER_AUTO_MS - 2 * step).unwrap();
+        at.automatic = false;
+        tick(&mut core, std::slice::from_ref(&at));
+        at.automatic = true;
+        let back = tick(&mut core, std::slice::from_ref(&at));
+        assert!(
+            back.dispatches.is_empty(),
+            "just back on automatic: {back:?}"
+        );
+        core.clock.advance(REJOIN_AFTER_AUTO_MS - 2 * step).unwrap();
+        let short = tick(&mut core, std::slice::from_ref(&at));
+        assert!(short.dispatches.is_empty(), "{short:?}");
+        assert_eq!(
+            tick(&mut core, std::slice::from_ref(&at)).dispatches.len(),
+            1
+        );
     }
 }

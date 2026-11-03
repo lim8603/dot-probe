@@ -2705,6 +2705,7 @@ impl FleetRuntime {
                     reported_load: report.snapshot.load,
                     doors_left_open: report.snapshot.doors_left_open.clone(),
                     field_violation: report.snapshot.field_violation,
+                    automatic: report.snapshot.mode.is_automatic(),
                     longer_side_m: handle
                         .serial_number()
                         .and_then(|serial| self.declared_sizes.get(serial))
@@ -3545,6 +3546,7 @@ mod tests {
             reported_load: None,
             doors_left_open: Vec::new(),
             field_violation: false,
+            automatic: true,
             longer_side_m: None,
             model_id: None,
             handover: crate::robot_handover::HandoverInput::default(),
@@ -3642,6 +3644,7 @@ mod tests {
             reported_load: None,
             doors_left_open: Vec::new(),
             field_violation: false,
+            automatic: true,
             longer_side_m: None,
             model_id: None,
             handover: crate::robot_handover::HandoverInput::default(),
