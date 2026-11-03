@@ -229,13 +229,15 @@ impl VirtualContactorBank {
     }
 
     /// The charge contactor closes or opens as the robot last asked; open until asked.
+    /// One asked open while it pulls in closes first and opens after, as a real
+    /// contactor whose contacts are already on their way does: an open request is
+    /// no sign the circuit never closed. See ADR-108.
     fn sequence_charge(&mut self) {
         let close = self.desired[CHARGE] == Some(RequestableState::Closed);
         match (self.states[CHARGE], close) {
             (ContactorState::Open, true) if self.moves[CHARGE].is_none() => {
                 self.start(CHARGE, ContactorState::Open, ContactorState::Closed);
             }
-            (ContactorState::Open, false) => self.moves[CHARGE] = None,
             (ContactorState::Closed, false) => {
                 self.start(CHARGE, ContactorState::Opening, ContactorState::Open);
             }
@@ -623,6 +625,26 @@ mod tests {
         assert!(states.contains(&ContactorState::Opening), "{states:?}");
         assert_eq!(states.last(), Some(&ContactorState::Open));
         assert_eq!(cycle(&mut b)[MAIN], ContactorState::Closed);
+    }
+
+    /// A charge contactor asked open while it pulls in closes first, then opens.
+    #[test]
+    fn a_charge_contactor_asked_open_while_closing_closes_before_it_opens() {
+        let mut b = connected_bank(2);
+        cycle(&mut b);
+        b.set_desired_state(ContactorId::Charge, RequestableState::Closed)
+            .unwrap();
+        cycle(&mut b);
+        b.set_desired_state(ContactorId::Charge, RequestableState::Open)
+            .unwrap();
+        let states: Vec<_> = (0..8).map(|_| cycle(&mut b)[CHARGE]).collect();
+        let closed = states.iter().position(|&s| s == ContactorState::Closed);
+        let opening = states.iter().position(|&s| s == ContactorState::Opening);
+        assert!(
+            closed.is_some_and(|c| opening.is_some_and(|o| c < o)),
+            "{states:?}"
+        );
+        assert_eq!(states.last(), Some(&ContactorState::Open));
     }
 
     #[test]

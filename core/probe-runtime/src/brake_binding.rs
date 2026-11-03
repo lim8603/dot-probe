@@ -97,44 +97,74 @@ pub(crate) fn engage_demanded(grade: Option<AlarmGrade>, estop: bool) -> bool {
     estop || grade.is_some_and(AlarmGrade::is_full_stop)
 }
 
-/// One brake device cycle, after a good read and write: publish the fault and
-/// whether every brake is released, as the telemetry reports them, and stage the
-/// state for the next write. Returns whether every brake reads released, `None` with
-/// no reading or no brakes. `Released` only when motion control asks for it and
-/// neither safety demands a hold nor the process is shutting down; `Engaged`
-/// otherwise, so a standing robot is held. The device thread writes once more after
-/// shutdown, so the vehicle is left held.
+/// The brake's device thread across its cycles: what it had written before each
+/// read, so a reading counts only as the answer to what was asked before it.
 ///
-/// Safety grades every cycle from its sources and never latches, so after a reset a
-/// cause that is still there demands the hold again on the first cycle; the brake is
-/// never released in between. See ADR-079.
-pub(crate) fn cycle<B: BrakePort + ?Sized>(
-    brake: &mut B,
-    inputs: &SafetyInputs,
-    shutdown: &ShutdownSignal,
-) -> Option<bool> {
-    let telemetry = brake.latest_telemetry();
-    let read = telemetry
-        .filter(|_| !brake.supported_ids().is_empty())
-        .map(all_released);
-    inputs.store_brake_fault(telemetry.map_or(BrakeFault::None, fault_of));
-    inputs.store_brake_held(telemetry.is_some_and(held_by_switches));
-    // A bank with no brakes declares there is nothing to hold, and sends no telemetry.
-    inputs.store_brakes_released(
-        brake.supported_ids().is_empty() || telemetry.is_some_and(all_released),
-    );
-    let release = (inputs.brake_release_wanted() || inputs.brake_test_release_asked())
-        && inputs.run_permitted()
-        && !shutdown.is_triggered();
-    command_all(
-        brake,
-        if release {
+/// The thread reads, writes, then hands over: at a hand-over the state the driver
+/// holds is the one the write just done sent, after the read; the one it held at
+/// the hand-over before went out before that read. A cycle that fails hands
+/// nothing over, and a lost link asks the driver for a hold directly, so the
+/// driver's own word is the one to go by. See ADR-108.
+#[derive(Debug, Default)]
+pub(crate) struct BrakeDevice {
+    /// The state written before the read just done; `None` before any.
+    before_read: Option<RequestableBrakeState>,
+}
+
+impl BrakeDevice {
+    /// One brake device cycle, after a good read and write: publish the fault, and
+    /// whether every brake is released and held, and stage the state for the next
+    /// write. Returns whether every brake reads released, `None` with no reading or
+    /// no brakes. `Released` only when motion control asks for it and neither safety
+    /// demands a hold nor the process is shutting down; `Engaged` otherwise, so a
+    /// standing robot is held. The device thread writes once more after shutdown,
+    /// so the vehicle is left held.
+    ///
+    /// The brakes count as released only on a reading taken after a release was
+    /// written, with no hold written since and a release still asked for: a reading
+    /// taken before shows the brake as it was, a hold on its way out is about to
+    /// change it, and once a hold is decided the robot must not drive on whatever
+    /// the brake last said. They count as held the same way, by a hold. Faults count
+    /// at once: the brake raises them of its own accord.
+    ///
+    /// Safety grades every cycle from its sources and never latches, so after a
+    /// reset a cause that is still there demands the hold again on the first cycle;
+    /// the brake is never released in between. See ADR-079.
+    pub(crate) fn cycle<B: BrakePort + ?Sized>(
+        &mut self,
+        brake: &mut B,
+        inputs: &SafetyInputs,
+        shutdown: &ShutdownSignal,
+    ) -> Option<bool> {
+        let just_written = brake
+            .supported_ids()
+            .first()
+            .and_then(|&id| brake.desired_state(id));
+        let before_read = std::mem::replace(&mut self.before_read, just_written);
+        let release = (inputs.brake_release_wanted() || inputs.brake_test_release_asked())
+            && inputs.run_permitted()
+            && !shutdown.is_triggered();
+        let asked = if release {
             RequestableBrakeState::Released
         } else {
             RequestableBrakeState::Engaged
-        },
-    );
-    read
+        };
+        // The reading answers `asked` alone: written before it, nothing else since.
+        let answers = before_read == Some(asked) && just_written == Some(asked);
+        let telemetry = brake.latest_telemetry();
+        let read = telemetry
+            .filter(|_| !brake.supported_ids().is_empty())
+            .map(all_released);
+        inputs.store_brake_fault(telemetry.map_or(BrakeFault::None, fault_of));
+        inputs.store_brake_held(!release && answers && telemetry.is_some_and(held_by_switches));
+        // A bank with no brakes declares there is nothing to hold, and sends no telemetry.
+        inputs.store_brakes_released(
+            brake.supported_ids().is_empty()
+                || (release && answers && telemetry.is_some_and(all_released)),
+        );
+        command_all(brake, asked);
+        read
+    }
 }
 
 /// The brake on a fieldbus: slave `index` doing the brake device thread's work.
@@ -151,11 +181,12 @@ where
     let held = inputs.clone();
     let mut engaging = crate::tally::BrakeCycles::default();
     let lost = engaging.lost();
+    let mut device = BrakeDevice::default();
     crate::fieldbus::SlaveBinding::holding(
         index,
         codes::BRAKE_CONTROLLER_COMM_LOSS,
         slave,
-        move |brake: &mut S| engaging.see(&tally, cycle(brake, &inputs, &shutdown)),
+        move |brake: &mut S| engaging.see(&tally, device.cycle(brake, &inputs, &shutdown)),
         move |brake: &mut S| {
             lost.mark();
             hold(brake, &held);
@@ -240,8 +271,9 @@ mod tests {
 
     /// The fault one cycle publishes for `stub`, with no hold demanded.
     fn published_fault(mut stub: StubBrake) -> BrakeFault {
+        let mut brake_device = BrakeDevice::default();
         let inputs = inputs();
-        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut stub, &inputs, &ShutdownSignal::new());
         inputs.brake_fault()
     }
 
@@ -295,10 +327,11 @@ mod tests {
 
     #[test]
     fn a_demanded_hold_engages_every_brake() {
+        let mut brake_device = BrakeDevice::default();
         let mut stub = stub_with_idle_frame();
         let inputs = inputs();
         inputs.decide_full_stop(true, inputs.estop_clears());
-        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut stub, &inputs, &ShutdownSignal::new());
         for id in ids() {
             assert_eq!(stub.desired_state(id), Some(RequestableBrakeState::Engaged));
         }
@@ -311,15 +344,16 @@ mod tests {
 
     #[test]
     fn standing_holds_the_brake_and_driving_releases_it() {
+        let mut brake_device = BrakeDevice::default();
         let mut stub = stub_with_idle_frame();
         let inputs = inputs();
-        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut stub, &inputs, &ShutdownSignal::new());
         for id in ids() {
             assert_eq!(stub.desired_state(id), Some(RequestableBrakeState::Engaged));
         }
         inputs.want_brake_released(true);
         inputs.decide_full_stop(false, inputs.estop_clears());
-        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut stub, &inputs, &ShutdownSignal::new());
         for id in ids() {
             assert_eq!(
                 stub.desired_state(id),
@@ -330,13 +364,14 @@ mod tests {
 
     #[test]
     fn a_safety_decision_from_before_a_reset_grants_no_release() {
+        let mut brake_device = BrakeDevice::default();
         let mut brake = stub_with_idle_frame();
         let inputs = inputs();
         inputs.decide_full_stop(false, inputs.estop_clears());
         inputs.request_estop();
         inputs.clear_estop();
         inputs.want_brake_released(true);
-        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut brake, &inputs, &ShutdownSignal::new());
         assert_eq!(
             brake.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged),
@@ -346,13 +381,13 @@ mod tests {
         // A cycle that graded the robot after the clear finds the cause still there:
         // the brake holds, and the cause going away later does not release it.
         inputs.decide_full_stop(true, inputs.estop_clears());
-        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut brake, &inputs, &ShutdownSignal::new());
         assert_eq!(
             brake.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged)
         );
         inputs.decide_full_stop(false, inputs.estop_clears());
-        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut brake, &inputs, &ShutdownSignal::new());
         assert_eq!(
             brake.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged),
@@ -362,7 +397,7 @@ mod tests {
         // Another reset, with the cause gone: the next cycle releases.
         inputs.clear_estop();
         inputs.decide_full_stop(false, inputs.estop_clears());
-        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut brake, &inputs, &ShutdownSignal::new());
         assert_eq!(
             brake.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Released)
@@ -371,10 +406,11 @@ mod tests {
 
     #[test]
     fn no_release_before_the_first_safety_cycle() {
+        let mut brake_device = BrakeDevice::default();
         let mut brake = stub_with_idle_frame();
         let inputs = inputs();
         inputs.want_brake_released(true);
-        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut brake, &inputs, &ShutdownSignal::new());
         assert_eq!(
             brake.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged)
@@ -383,11 +419,12 @@ mod tests {
 
     #[test]
     fn a_hold_demand_or_shutdown_wins_over_a_release() {
+        let mut brake_device = BrakeDevice::default();
         let mut stub = stub_with_idle_frame();
         let inputs = inputs();
         inputs.want_brake_released(true);
         inputs.decide_full_stop(true, inputs.estop_clears());
-        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut stub, &inputs, &ShutdownSignal::new());
         assert_eq!(
             stub.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged)
@@ -396,7 +433,7 @@ mod tests {
         inputs.decide_full_stop(false, inputs.estop_clears());
         let shutdown = ShutdownSignal::new();
         shutdown.trigger();
-        cycle(&mut stub, &inputs, &shutdown);
+        brake_device.cycle(&mut stub, &inputs, &shutdown);
         assert_eq!(
             stub.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged)
@@ -405,33 +442,36 @@ mod tests {
 
     #[test]
     fn the_released_report_follows_the_telemetry() {
+        let mut brake_device = BrakeDevice::default();
         let inputs = inputs();
         assert_eq!(inputs.brake_report(), None, "no brake device");
         assert!(inputs.fit_brake());
 
+        inputs.want_brake_released(true);
+        inputs.decide_full_stop(false, inputs.estop_clears());
         let mut stub = StubBrake::new("brake_main", BrakeCapability::empty(), ids().to_vec(), 50.0);
-        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut stub, &inputs, &ShutdownSignal::new());
         assert_eq!(inputs.brake_report(), Some(false), "no telemetry yet");
 
         let mut frame = StubBrake::idle_frame(BrakeCapability::empty(), &ids(), 0);
         stub.try_set_telemetry(frame.clone()).unwrap();
-        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut stub, &inputs, &ShutdownSignal::new());
         assert_eq!(inputs.brake_report(), Some(false), "engaged");
 
         frame.timestamp_ms = 1;
         frame.snapshots[0].state = BrakeState::Released;
         stub.try_set_telemetry(frame.clone()).unwrap();
-        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut stub, &inputs, &ShutdownSignal::new());
         assert_eq!(inputs.brake_report(), Some(false), "one of two still held");
 
         frame.timestamp_ms = 2;
         frame.snapshots[1].state = BrakeState::Released;
         stub.try_set_telemetry(frame).unwrap();
-        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut stub, &inputs, &ShutdownSignal::new());
         assert_eq!(inputs.brake_report(), Some(true));
 
         let mut empty = StubBrakeNone::new("no_brakes");
-        cycle(&mut empty, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut empty, &inputs, &ShutdownSignal::new());
         assert_eq!(
             inputs.brake_report(),
             Some(true),
@@ -439,12 +479,77 @@ mod tests {
         );
     }
 
+    /// A release counts only on a reading taken after it was written with no hold
+    /// written since: a stop that is over at once still leaves its hold on the wire,
+    /// and the brake read before shows it as it was. See ADR-108.
+    #[test]
+    fn a_short_stop_reads_released_only_once_the_release_after_it_has_been_answered() {
+        let mut brake_device = BrakeDevice::default();
+        let inputs = inputs();
+        assert!(inputs.fit_brake());
+        inputs.decide_full_stop(false, inputs.estop_clears());
+        inputs.want_brake_released(true);
+        let mut stub = stub_with_idle_frame();
+        let mut released = StubBrake::idle_frame(BrakeCapability::empty(), &ids(), 1);
+        for snapshot in &mut released.snapshots {
+            snapshot.state = BrakeState::Released;
+        }
+        stub.try_set_telemetry(released).unwrap();
+        let mut cycle = |stub: &mut StubBrake| {
+            brake_device.cycle(stub, &inputs, &ShutdownSignal::new());
+            inputs.brake_report()
+        };
+        cycle(&mut stub);
+        cycle(&mut stub);
+        assert_eq!(cycle(&mut stub), Some(true), "released, answered");
+
+        inputs.want_brake_released(false);
+        assert_eq!(cycle(&mut stub), Some(false), "a hold is decided");
+        inputs.want_brake_released(true);
+        assert_eq!(cycle(&mut stub), Some(false), "the hold is on its way out");
+        assert_eq!(
+            cycle(&mut stub),
+            Some(false),
+            "read after the hold went out"
+        );
+        assert_eq!(cycle(&mut stub), Some(true), "read after the release again");
+    }
+
+    /// A hold counts only on a reading taken after it was written: a release cut
+    /// short leaves the brakes reading held from before it, which says nothing of
+    /// whether they engage again. See ADR-108.
+    #[test]
+    fn the_brakes_read_held_only_on_a_reading_after_the_hold_went_out() {
+        let mut brake_device = BrakeDevice::default();
+        let inputs = inputs();
+        inputs.decide_full_stop(false, inputs.estop_clears());
+        let caps = BrakeCapability::RELEASE_SWITCH_FEEDBACK;
+        let mut stub = StubBrake::new("brake_main", caps, ids().to_vec(), 50.0);
+        stub.try_set_telemetry(StubBrake::idle_frame(caps, &ids(), 0))
+            .unwrap();
+        let mut cycle = |stub: &mut StubBrake| {
+            brake_device.cycle(stub, &inputs, &ShutdownSignal::new());
+            inputs.brake_held()
+        };
+        cycle(&mut stub);
+        cycle(&mut stub);
+        assert!(cycle(&mut stub), "held, answered");
+
+        inputs.want_brake_released(true);
+        assert!(!cycle(&mut stub), "a release is decided");
+        inputs.want_brake_released(false);
+        assert!(!cycle(&mut stub), "the release is on its way out");
+        assert!(!cycle(&mut stub), "read after the release went out");
+        assert!(cycle(&mut stub), "read after the hold again");
+    }
+
     #[test]
     fn shutdown_engages_without_a_demand() {
+        let mut brake_device = BrakeDevice::default();
         let mut stub = stub_with_idle_frame();
         let shutdown = ShutdownSignal::new();
         shutdown.trigger();
-        cycle(&mut stub, &inputs(), &shutdown);
+        brake_device.cycle(&mut stub, &inputs(), &shutdown);
         assert_eq!(
             stub.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged),
@@ -453,11 +558,12 @@ mod tests {
 
     #[test]
     fn an_empty_bank_is_a_noop() {
+        let mut brake_device = BrakeDevice::default();
         let mut brake = StubBrakeNone::new("no_brakes");
         let inputs = inputs();
         inputs.decide_full_stop(true, inputs.estop_clears());
         // Must not panic or report a fault on a vehicle with no brakes.
-        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        brake_device.cycle(&mut brake, &inputs, &ShutdownSignal::new());
         assert_eq!(inputs.brake_fault(), BrakeFault::None);
     }
 

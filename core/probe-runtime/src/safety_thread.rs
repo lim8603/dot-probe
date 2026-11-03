@@ -1096,7 +1096,7 @@ impl SafetyInputs {
     }
 
     /// Whether every brake last reported engaged by its release switch.
-    fn brake_held(&self) -> bool {
+    pub(crate) fn brake_held(&self) -> bool {
         self.brake_held.load(std::sync::atomic::Ordering::Acquire)
     }
 
@@ -4668,6 +4668,7 @@ mod tests {
     #[test]
     fn an_estop_holds_the_brake_through_its_device_cycle() {
         use probe_device::brake::{BrakeId, BrakePort, RequestableBrakeState};
+        let mut brake_device = brake_binding::BrakeDevice::default();
 
         let shutdown = ShutdownSignal::new();
         let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
@@ -4678,7 +4679,7 @@ mod tests {
         // No E-Stop, healthy pack: the brake follows motion control.
         handle.inputs.want_brake_released(true);
         wait_for_ticks(&handle, 2);
-        brake_binding::cycle(&mut brake, &handle.inputs, &device);
+        brake_device.cycle(&mut brake, &handle.inputs, &device);
         assert_eq!(
             brake.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Released),
@@ -4688,7 +4689,7 @@ mod tests {
         // the flag before it.
         handle.inputs.request_estop();
         wait_for_ticks(&handle, 2);
-        brake_binding::cycle(&mut brake, &handle.inputs, &device);
+        brake_device.cycle(&mut brake, &handle.inputs, &device);
         assert_eq!(
             brake.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged),
@@ -4743,6 +4744,7 @@ mod tests {
         use probe_device::brake::{
             BrakeId, BrakePort, BrakeProtectionFlags, RequestableBrakeState,
         };
+        let mut brake_device = brake_binding::BrakeDevice::default();
 
         let shutdown = ShutdownSignal::new();
         // Healthy pack, no E-Stop: the only alarm source is the brake.
@@ -4753,11 +4755,11 @@ mod tests {
             .unwrap();
         let device = ShutdownSignal::new();
 
-        brake_binding::cycle(&mut brake, &handle.inputs, &device);
+        brake_device.cycle(&mut brake, &handle.inputs, &device);
         wait_for_ticks(&handle, 2);
         assert_eq!(handle.safety_grade(), Some(AlarmGrade::Critical));
         assert!(!handle.inputs.run_permitted());
-        brake_binding::cycle(&mut brake, &handle.inputs, &device);
+        brake_device.cycle(&mut brake, &handle.inputs, &device);
         assert_eq!(
             brake.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged),
