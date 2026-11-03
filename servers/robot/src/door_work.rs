@@ -173,6 +173,7 @@ impl DoorWork {
             now_ms: now,
             pio: self.pio(sensed.pio, now),
             pio_current: !sensed.pio.stale,
+            pio_read: sensed.pio.reads,
             own_load: None,
             drive: self.pass.as_ref().map(|p| Report {
                 id: p.order,

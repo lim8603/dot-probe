@@ -127,6 +127,8 @@ impl PortWork {
             pio: Some(pio),
             // The equipment answers the very lines in force.
             pio_current: true,
+            // The equipment is read once a cycle.
+            pio_read: self.now_ms / CYCLE_MS,
             own_load: Some(self.loaded),
             drive: self.drive_report,
             transfer: self.transfer_report,

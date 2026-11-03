@@ -345,6 +345,7 @@ impl World {
                 }
             }),
             pio_current: true,
+            pio_read: self.now / TICK_MS,
             own_load: Some(self.own_load()),
             drive: self.drive_report,
             transfer: self.transfer_report,
@@ -607,28 +608,38 @@ fn no_link_at_the_contact_node_fails_with_no_signal() {
     assert_eq!(out.peer, None);
 }
 
-/// What the equipment shows before the robot's lines for a step were written, or
-/// within the round trip after, is no answer to the step: the equipment answers
-/// late. See ADR-108.
-#[test]
-fn a_step_takes_its_answer_only_once_a_sample_after_its_lines_has_stood_the_round_trip() {
-    let mut ex = Executor::new(receive_plan(0), 0).unwrap();
-    let mut events = Vec::new();
-    let mut input = Inputs {
+/// The first cycle of a [`receive_plan`] run, on the step's first lines; the
+/// sample shows the equipment ready for it.
+fn first_receive_cycle(ex: &mut Executor, events: &mut Vec<Event>) -> Inputs {
+    let input = Inputs {
         now_ms: 0,
         pio: Some(equipment(MAT)),
         pio_current: true,
+        pio_read: 0,
         own_load: Some(false),
         drive: None,
         transfer: None,
         emergency_stop: false,
         charge_contactor: None,
     };
-    assert_eq!(ex.step(&input, &mut events).step, Some(0));
+    assert_eq!(ex.step(&input, events).step, Some(0));
+    input
+}
+
+/// What the equipment shows before the robot's lines for a step were written, or
+/// within the round trip after, is no answer to the step: the equipment answers
+/// late. The answer is the first sample read once the round trip has passed. See
+/// ADR-108.
+#[test]
+fn a_step_takes_its_answer_only_once_a_sample_after_its_lines_has_stood_the_round_trip() {
+    let mut ex = Executor::new(receive_plan(0), 0).unwrap();
+    let mut events = Vec::new();
+    let mut input = first_receive_cycle(&mut ex, &mut events);
 
     input.pio_current = false;
     for _ in 0..5 {
         input.now_ms += TICK_MS;
+        input.pio_read += 1;
         let out = ex.step(&input, &mut events);
         assert_eq!(
             out.step,
@@ -642,16 +653,56 @@ fn a_step_takes_its_answer_only_once_a_sample_after_its_lines_has_stood_the_roun
     let current_from = input.now_ms + TICK_MS;
     let left_at = loop {
         input.now_ms += TICK_MS;
+        input.pio_read += 1;
         if ex.step(&input, &mut events).step != Some(0) {
             break input.now_ms;
         }
         assert!(input.now_ms < current_from + 10 * ANSWER_ROUND_TRIP_MS);
     };
     assert!(
-        left_at >= current_from + ANSWER_ROUND_TRIP_MS,
-        "answered at {left_at} inside the round trip from {current_from}"
+        left_at > current_from + ANSWER_ROUND_TRIP_MS,
+        "answered at {left_at}, on a read no later than the round trip from {current_from}"
     );
-    assert!(left_at < current_from + ANSWER_ROUND_TRIP_MS + TICK_MS);
+    assert_eq!(left_at, current_from + ANSWER_ROUND_TRIP_MS + TICK_MS);
+}
+
+/// A sample read after the step's lines but before the round trip passed is no
+/// answer however long it is seen again, as when the PIO module's device thread
+/// lags and its last sample stands: only a read after the round trip is. A stale
+/// sample read since answers nothing either. See ADR-108.
+#[test]
+fn a_sample_read_inside_the_round_trip_is_no_answer_when_seen_again_later() {
+    let mut ex = Executor::new(receive_plan(0), 0).unwrap();
+    let mut events = Vec::new();
+    let mut input = first_receive_cycle(&mut ex, &mut events);
+    input.pio_read = 1;
+    for _ in 0..3 * ANSWER_ROUND_TRIP_MS / TICK_MS {
+        input.now_ms += TICK_MS;
+        assert_eq!(
+            ex.step(&input, &mut events).step,
+            Some(0),
+            "the read inside the round trip, seen again at {}",
+            input.now_ms
+        );
+    }
+
+    input.now_ms += TICK_MS;
+    input.pio_read += 1;
+    input.pio_current = false;
+    assert_eq!(
+        ex.step(&input, &mut events).step,
+        Some(0),
+        "a new read that is stale"
+    );
+
+    input.now_ms += TICK_MS;
+    input.pio_read += 1;
+    input.pio_current = true;
+    assert_eq!(
+        ex.step(&input, &mut events).step,
+        Some(1),
+        "a read after the round trip"
+    );
 }
 
 #[test]
@@ -668,6 +719,7 @@ fn an_active_low_plan_inverts_at_the_lines() {
             link: PioLink::Connected,
         }),
         pio_current: true,
+        pio_read: 0,
         own_load: Some(false),
         drive: None,
         transfer: None,
@@ -791,6 +843,7 @@ fn a_request_without_the_rest_of_the_branchs_expectation_is_not_yet_an_answer() 
         now_ms: 0,
         pio: Some(equipment(MAT)),
         pio_current: true,
+        pio_read: 0,
         own_load: Some(false),
         drive: None,
         transfer: None,
@@ -885,6 +938,7 @@ fn run_sim_timed(
             now_ms: now,
             pio,
             pio_current: true,
+            pio_read: now / TICK_MS,
             own_load: Some(!material.load(Ordering::Acquire)),
             drive: drive_report,
             transfer: transfer_report,
@@ -1099,6 +1153,7 @@ fn dock_started(plan: Plan) -> (Executor, Inputs, Outputs, Vec<Event>) {
         now_ms: 0,
         pio: Some(equipment(MAT)),
         pio_current: true,
+        pio_read: 0,
         own_load: Some(false),
         drive: None,
         transfer: None,
@@ -1604,6 +1659,7 @@ fn equipment_asking_for_the_other_way_fails_at_once_and_is_not_retried() {
         now_ms: 0,
         pio: Some(equipment(MAT)),
         pio_current: true,
+        pio_read: 0,
         own_load: Some(true),
         drive: None,
         transfer: None,
@@ -1652,6 +1708,7 @@ fn a_direction_mismatch_is_not_retried_even_with_both_sensors_at_their_start() {
         now_ms: 0,
         pio: Some(equipment(MAT)),
         pio_current: true,
+        pio_read: 0,
         own_load: Some(false),
         drive: None,
         transfer: None,
@@ -1941,6 +1998,7 @@ fn retried_after_a_failed_docking(body: &ProtocolBody, material_after: u8) -> bo
         now_ms: 0,
         pio: Some(equipment(0)),
         pio_current: true,
+        pio_read: 0,
         own_load: Some(true),
         drive: None,
         transfer: None,

@@ -98,6 +98,7 @@ impl Bench {
             now_ms: self.now,
             pio,
             pio_current: true,
+            pio_read: self.now / TICK_MS,
             own_load: None,
             drive: self.drive,
             transfer: None,

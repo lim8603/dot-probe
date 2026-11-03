@@ -909,19 +909,13 @@ impl PortWork {
             || self.steer_check.is_some_and(|s| s.holds())
     }
 
-    /// Runs one cycle. See the module documentation.
-    pub fn cycle(&mut self, sensed: &Sensed<'_>) -> Commands {
-        let now = sensed.now_ms;
-        self.watch_drive(sensed);
-        self.watch_fork(sensed);
-        self.watch_transfer(sensed);
-        self.watch_charge(sensed);
-        let contactor_check = self.judge_contactor(sensed);
-        let (check_steering, steer_check) = self.judge_steer(sensed);
-        let inputs = Inputs {
-            now_ms: now,
-            pio: self.pio(sensed.pio, now),
+    /// What the executor hears this cycle, from what the robot senses.
+    fn inputs(&mut self, sensed: &Sensed<'_>) -> Inputs {
+        Inputs {
+            now_ms: sensed.now_ms,
+            pio: self.pio(sensed.pio, sensed.now_ms),
             pio_current: !sensed.pio.stale,
+            pio_read: sensed.pio.reads,
             own_load: sensed.own_load,
             drive: self.drive.map(|d| Report {
                 id: d.order,
@@ -933,7 +927,19 @@ impl PortWork {
             }),
             emergency_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
             charge_contactor: sensed.charge_contactor,
-        };
+        }
+    }
+
+    /// Runs one cycle. See the module documentation.
+    pub fn cycle(&mut self, sensed: &Sensed<'_>) -> Commands {
+        let now = sensed.now_ms;
+        self.watch_drive(sensed);
+        self.watch_fork(sensed);
+        self.watch_transfer(sensed);
+        self.watch_charge(sensed);
+        let contactor_check = self.judge_contactor(sensed);
+        let (check_steering, steer_check) = self.judge_steer(sensed);
+        let inputs = self.inputs(sensed);
         self.executor.hold_departure(self.holds_departure());
         if let Some(transfer) = &mut self.transfer {
             transfer.reported = true;

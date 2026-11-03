@@ -961,7 +961,12 @@ fn a_cancel_while_the_robot_is_in_a_handshake_is_refused_and_the_handshake_ends(
 
     let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
     linked.await_state("on the pick", |s| s.executing_task == Some(pick));
-    std::thread::sleep(Duration::from_millis(500));
+    // Every step waits for the equipment's round trip, so the docking is a few
+    // hundred ms in; the conveyor's 3 s leaves the transfer running long after.
+    let on_pick = std::time::Instant::now();
+    while !linked.stands_docked() && on_pick.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(
         linked.stands_docked(),
         "the dock marker stands in the handshake"

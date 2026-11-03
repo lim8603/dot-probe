@@ -36,8 +36,10 @@
 //! read after the robot's lines for it were written ([`Inputs::pio_current`]),
 //! and only once [`ANSWER_ROUND_TRIP_MS`] has passed since the first such sample,
 //! the time equipment takes to act on what it reads
-//! ([`Executor::with_answer_round_trip_ms`]). The equipment's error and
-//! pause, which it raises of its own accord, count at once. See ADR-108.
+//! ([`Executor::with_answer_round_trip_ms`]). The answer is then a sample read
+//! after that time ([`Inputs::pio_read`]): one read before it and seen again later
+//! still shows the equipment before it acted. The equipment's error and pause,
+//! which it raises of its own accord, count at once. See ADR-108.
 //!
 //! # A charge
 //!
@@ -255,6 +257,9 @@ pub struct Inputs {
     /// before. A caller that reads the equipment's answer to the very lines it
     /// gives says `true`.
     pub pio_current: bool,
+    /// Which of the PIO module's reads the sample came from: a count that moves on
+    /// with every read, so a sample that keeps it is the same one seen again.
+    pub pio_read: u64,
     /// The robot's own load sensor, or `None` when the robot has none.
     pub own_load: Option<bool>,
     /// The latest report about a drive order.
@@ -307,7 +312,8 @@ pub struct Outputs {
 }
 
 /// How long equipment takes to act on the robot's lines, in ms: a step's answer
-/// counts only this long after the first sample read after its lines were written.
+/// counts only on a sample read this long after the first sample read after its
+/// lines were written.
 /// Two cycles of a PIO module at 50 Hz, a starting value for every port until sites
 /// tell what theirs need. See ADR-108.
 // TODO: take each port's own round trip once the fleet sends one.
@@ -518,10 +524,12 @@ pub struct Executor {
     asked: Option<Ask>,
     /// What the run has seen of a door it passes.
     door: DoorSeen,
-    /// The peer and lines last returned, and since when the samples have answered
-    /// them.
+    /// The peer and lines last returned, since when the samples have answered
+    /// them, and the read seen once the round trip after that had passed: only a
+    /// later read answers them.
     returned: (Option<PioPeer>, u8),
     current_since: Option<u64>,
+    read_at_round_trip: Option<u64>,
     /// See [`ANSWER_ROUND_TRIP_MS`].
     round_trip_ms: u64,
 }
@@ -567,13 +575,14 @@ impl Executor {
             door: DoorSeen::default(),
             returned: (None, 0),
             current_since: None,
+            read_at_round_trip: None,
             round_trip_ms: ANSWER_ROUND_TRIP_MS,
         })
     }
 
-    /// Counts a step's answer `round_trip_ms` after the first sample read after its
-    /// lines were written, in place of [`ANSWER_ROUND_TRIP_MS`]; `0` counts it on
-    /// that sample.
+    /// Counts a step's answer on a sample read once `round_trip_ms` has passed since
+    /// the first sample read after its lines were written, in place of
+    /// [`ANSWER_ROUND_TRIP_MS`]; `0` counts it on that first sample.
     #[must_use]
     pub fn with_answer_round_trip_ms(mut self, round_trip_ms: u64) -> Self {
         self.round_trip_ms = round_trip_ms;
@@ -670,12 +679,18 @@ impl Executor {
     /// Runs one cycle and pushes what happened to `events`.
     pub fn step(&mut self, inputs: &Inputs, events: &mut Vec<Event>) -> Outputs {
         if inputs.pio_current {
-            self.current_since.get_or_insert(inputs.now_ms);
+            let since = *self.current_since.get_or_insert(inputs.now_ms);
+            if self.read_at_round_trip.is_none()
+                && inputs.now_ms >= since.saturating_add(self.round_trip_ms)
+            {
+                self.read_at_round_trip = Some(inputs.pio_read);
+            }
         }
         let out = self.advance(inputs, events);
         if (out.peer, out.lines) != self.returned {
             self.returned = (out.peer, out.lines);
             self.current_since = None;
+            self.read_at_round_trip = None;
         }
         out
     }
@@ -687,9 +702,10 @@ impl Executor {
     fn answers_lines(&self, inputs: &Inputs) -> bool {
         !self.plan.signalled()
             || (self.lines(inputs) == self.returned
+                && inputs.pio_current
                 && self
-                    .current_since
-                    .is_some_and(|since| inputs.now_ms >= since.saturating_add(self.round_trip_ms)))
+                    .read_at_round_trip
+                    .is_some_and(|read| self.round_trip_ms == 0 || inputs.pio_read > read))
     }
 
     /// The peer and the lines the robot shows, as things stand.
