@@ -54,6 +54,8 @@ struct Bench {
     left: bool,
     sent: Vec<Vec<Waypoint>>,
     seen: Vec<DoorCommands>,
+    /// The PIO module never writes the lines the work declares.
+    stale: bool,
 }
 
 impl Bench {
@@ -75,6 +77,7 @@ impl Bench {
             left: false,
             sent: Vec::new(),
             seen: Vec::new(),
+            stale: false,
         }
     }
 
@@ -89,6 +92,8 @@ impl Bench {
                 }),
             reads: self.now / CYCLE_MS + 1,
             refused: false,
+            stale: self.stale,
+            ..PioHeard::default()
         };
         let sensed = DoorSensed {
             now_ms: self.now,
@@ -173,6 +178,19 @@ fn a_robot_opens_the_door_drives_through_and_closes_it() {
             .iter()
             .any(|c| c.door_not_open || c.halted_in_door)
     );
+}
+
+/// Samples read before the work's lines were written answer the lines before:
+/// the robot never takes the door for open and never drives in. See ADR-108.
+#[test]
+fn samples_that_answer_the_lines_before_never_send_the_robot_through() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    bench.stale = true;
+    let end = bench.run_until(&mut work, |_| false);
+
+    assert!(matches!(end.finished, Some(Err(_))), "{:?}", end.finished);
+    assert!(bench.sent.is_empty(), "never drove in");
 }
 
 #[test]

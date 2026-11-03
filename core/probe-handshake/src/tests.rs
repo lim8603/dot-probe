@@ -17,8 +17,8 @@ use probe_fleet_interface::equipment::{
 use crate::convert::ConvertError;
 use crate::dispatch;
 use crate::executor::{
-    ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Order, Outputs, Payload,
-    Phase, Progress, Report, TransferCommand,
+    ANSWER_ROUND_TRIP_MS, ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Order,
+    Outputs, Payload, Phase, Progress, Report, TransferCommand,
 };
 use crate::plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};
 use crate::sim::{Scenario, SimEquipment};
@@ -344,6 +344,7 @@ impl World {
                     link: PioLink::Connecting,
                 }
             }),
+            pio_current: true,
             own_load: Some(self.own_load()),
             drive: self.drive_report,
             transfer: self.transfer_report,
@@ -606,11 +607,58 @@ fn no_link_at_the_contact_node_fails_with_no_signal() {
     assert_eq!(out.peer, None);
 }
 
+/// What the equipment shows before the robot's lines for a step were written, or
+/// within the round trip after, is no answer to the step: the equipment answers
+/// late. See ADR-108.
+#[test]
+fn a_step_takes_its_answer_only_once_a_sample_after_its_lines_has_stood_the_round_trip() {
+    let mut ex = Executor::new(receive_plan(0), 0).unwrap();
+    let mut events = Vec::new();
+    let mut input = Inputs {
+        now_ms: 0,
+        pio: Some(equipment(MAT)),
+        pio_current: true,
+        own_load: Some(false),
+        drive: None,
+        transfer: None,
+        emergency_stop: false,
+        charge_contactor: None,
+    };
+    assert_eq!(ex.step(&input, &mut events).step, Some(0));
+
+    input.pio_current = false;
+    for _ in 0..5 {
+        input.now_ms += TICK_MS;
+        let out = ex.step(&input, &mut events);
+        assert_eq!(
+            out.step,
+            Some(0),
+            "read before the step's lines at {}",
+            input.now_ms
+        );
+    }
+
+    input.pio_current = true;
+    let current_from = input.now_ms + TICK_MS;
+    let left_at = loop {
+        input.now_ms += TICK_MS;
+        if ex.step(&input, &mut events).step != Some(0) {
+            break input.now_ms;
+        }
+        assert!(input.now_ms < current_from + 10 * ANSWER_ROUND_TRIP_MS);
+    };
+    assert!(
+        left_at >= current_from + ANSWER_ROUND_TRIP_MS,
+        "answered at {left_at} inside the round trip from {current_from}"
+    );
+    assert!(left_at < current_from + ANSWER_ROUND_TRIP_MS + TICK_MS);
+}
+
 #[test]
 fn an_active_low_plan_inverts_at_the_lines() {
     let mut plan = receive_plan(0);
     plan.active_low = true;
-    let mut ex = Executor::new(plan, 0).unwrap();
+    let mut ex = Executor::new(plan, 0).unwrap().with_answer_round_trip_ms(0);
     let mut events = Vec::new();
     // Every equipment line high = nothing asserted.
     let inputs = Inputs {
@@ -619,6 +667,7 @@ fn an_active_low_plan_inverts_at_the_lines() {
             inputs: 0xFF,
             link: PioLink::Connected,
         }),
+        pio_current: true,
         own_load: Some(false),
         drive: None,
         transfer: None,
@@ -717,7 +766,9 @@ fn the_equipments_request_after_the_robot_is_ready_picks_the_branch() {
     // that step's answer and the branch's first step's expectation at once.
     for direction in [Direction::Receive, Direction::Deliver] {
         let mut world = World::new(direction, Script::default());
-        let mut ex = Executor::new(bidirectional_plan(direction), 0).unwrap();
+        let mut ex = Executor::new(bidirectional_plan(direction), 0)
+            .unwrap()
+            .with_answer_round_trip_ms(0);
         world.run(&mut ex, HOUR);
         assert_eq!(
             world.finished(),
@@ -732,11 +783,14 @@ fn the_equipments_request_after_the_robot_is_ready_picks_the_branch() {
 
 #[test]
 fn a_request_without_the_rest_of_the_branchs_expectation_is_not_yet_an_answer() {
-    let mut ex = Executor::new(bidirectional_plan(Direction::Receive), 0).unwrap();
+    let mut ex = Executor::new(bidirectional_plan(Direction::Receive), 0)
+        .unwrap()
+        .with_answer_round_trip_ms(0);
     let mut events = Vec::new();
     let mut input = Inputs {
         now_ms: 0,
         pio: Some(equipment(MAT)),
+        pio_current: true,
         own_load: Some(false),
         drive: None,
         transfer: None,
@@ -830,6 +884,7 @@ fn run_sim_timed(
         let inputs = Inputs {
             now_ms: now,
             pio,
+            pio_current: true,
             own_load: Some(!material.load(Ordering::Acquire)),
             drive: drive_report,
             transfer: transfer_report,
@@ -959,14 +1014,14 @@ fn simulated_equipment_shows_a_change_of_its_lines_once_its_response_time_is_ove
     assert_eq!(late.respond_at(asked, 1_240), decided);
 }
 
-/// Without a response time the equipment answers at the clock as it does without
-/// one.
+/// With a response time of zero the equipment answers at the clock as it does
+/// without one.
 #[test]
 fn simulated_equipment_without_a_response_time_answers_on_the_cycle_it_reads() {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     let plan = receive_plan(0);
-    let mut timed = SimEquipment::new(&plan, Arc::new(AtomicBool::new(true)));
+    let mut timed = SimEquipment::new(&plan, Arc::new(AtomicBool::new(true))).with_response_ms(0);
     let mut untimed = SimEquipment::new(&plan, Arc::new(AtomicBool::new(true)));
     for (k, step) in plan.steps.iter().enumerate().take(4) {
         let lines = plan.to_lines(step.outputs);
@@ -1038,11 +1093,12 @@ fn simulated_equipment_with_inverted_lines_keeps_the_protocol() {
 /// Steps a receive `plan` up to the cycle that orders the docking, with the
 /// equipment holding its request and material and the robot reading empty.
 fn dock_started(plan: Plan) -> (Executor, Inputs, Outputs, Vec<Event>) {
-    let mut ex = Executor::new(plan, 0).unwrap();
+    let mut ex = Executor::new(plan, 0).unwrap().with_answer_round_trip_ms(0);
     let mut events = Vec::new();
     let mut input = Inputs {
         now_ms: 0,
         pio: Some(equipment(MAT)),
+        pio_current: true,
         own_load: Some(false),
         drive: None,
         transfer: None,
@@ -1542,11 +1598,12 @@ fn equipment_asking_for_the_other_way_fails_at_once_and_is_not_retried() {
     let [_, _, both] = seeded_bodies();
     // The robot brings a payload; the equipment holds one and asks to hand it over.
     let plan = radio_plan(&both, Direction::Deliver, 2).unwrap();
-    let mut ex = Executor::new(plan, 0).unwrap();
+    let mut ex = Executor::new(plan, 0).unwrap().with_answer_round_trip_ms(0);
     let mut events = Vec::new();
     let mut input = Inputs {
         now_ms: 0,
         pio: Some(equipment(MAT)),
+        pio_current: true,
         own_load: Some(true),
         drive: None,
         transfer: None,
@@ -1589,11 +1646,12 @@ fn a_direction_mismatch_is_not_retried_even_with_both_sensors_at_their_start() {
     plan.retries = 1;
     plan.branches[0].opposite = true;
     plan.branches[0].steps[0].must_off &= !MAT;
-    let mut ex = Executor::new(plan, 0).unwrap();
+    let mut ex = Executor::new(plan, 0).unwrap().with_answer_round_trip_ms(0);
     let mut events = Vec::new();
     let mut input = Inputs {
         now_ms: 0,
         pio: Some(equipment(MAT)),
+        pio_current: true,
         own_load: Some(false),
         drive: None,
         transfer: None,
@@ -1877,11 +1935,12 @@ fn a_run_that_starts_the_transfer_must_await_it() {
 /// entry node; returns whether the executor retried.
 fn retried_after_a_failed_docking(body: &ProtocolBody, material_after: u8) -> bool {
     let plan = radio_plan(body, Direction::Deliver, 1).unwrap();
-    let mut ex = Executor::new(plan, 0).unwrap();
+    let mut ex = Executor::new(plan, 0).unwrap().with_answer_round_trip_ms(0);
     let mut events = Vec::new();
     let mut input = Inputs {
         now_ms: 0,
         pio: Some(equipment(0)),
+        pio_current: true,
         own_load: Some(true),
         drive: None,
         transfer: None,

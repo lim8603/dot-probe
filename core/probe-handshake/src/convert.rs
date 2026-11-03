@@ -246,7 +246,7 @@ impl Plan {
         if direction.is_none() && !moves_nothing {
             return Err(ConvertError::NoTransfer);
         }
-        let plan = Self {
+        let mut plan = Self {
             peer,
             active_low: protocol.active_low,
             direction,
@@ -255,6 +255,7 @@ impl Plan {
             branches,
             retries,
         };
+        plan.hold_close_request();
         plan.check()?;
         Ok(plan)
     }

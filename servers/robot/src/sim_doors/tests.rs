@@ -39,8 +39,13 @@ const FAST: DoorFault = DoorFault::Slow {
     close_ms: 1,
 };
 
-/// Asks the door open twice, a little apart, so a door that can open has.
+/// Asks the door open three times, apart: long enough for the door to take the
+/// request in, then for a door that can open to have opened.
 fn ask_open(pio: &mut WorldPio) {
+    pio.respond(&peer(), VALID | OPEN_REQ);
+    std::thread::sleep(Duration::from_millis(
+        probe_handshake::sim::RESPONSE_MS + 20,
+    ));
     pio.respond(&peer(), VALID | OPEN_REQ);
     std::thread::sleep(Duration::from_millis(20));
     pio.respond(&peer(), VALID | OPEN_REQ);

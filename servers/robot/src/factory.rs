@@ -466,9 +466,9 @@ const FORK_SEAT: &str = "virtual_fork_seat";
 /// The equipment a simulated robot works at: one for a model with a virtual PIO
 /// module, payload sensor or transfer device, whose ports behave as the PIO
 /// module's `scenario` says (`"normal"` when absent, or `"stall:N"`, `"error:N"`,
-/// `"silent"`) and show each change of their lines the module's `response_ms`
-/// after deciding on it (`0`, at once, when absent). A charger set up for a
-/// charging step is wired into `circuit`.
+/// `"silent"`) and answer the module's `response_ms` late
+/// ([`probe_handshake::sim::RESPONSE_MS`] when absent, `0` at once). A charger
+/// set up for a charging step is wired into `circuit`.
 ///
 /// # Errors
 /// [`FactoryError::InvalidParam`] for a `scenario` or `response_ms` it cannot
@@ -501,9 +501,10 @@ fn simulated_equipment(
             }
         })?,
     };
+    let late = i64::try_from(probe_handshake::sim::RESPONSE_MS).unwrap_or(i64::MAX);
     let response_ms = match pio {
-        Some(device) => int_param(device, "response_ms", 0, 0..=60_000)?,
-        None => 0,
+        Some(device) => int_param(device, "response_ms", late, 0..=60_000)?,
+        None => late,
     };
     Ok(Some(
         Equipment::new(scenario)

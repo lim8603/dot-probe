@@ -90,6 +90,7 @@ fn run(direction: TransferDirection, retries: u8, script: Script) -> Run {
         let input = Inputs {
             now_ms: now,
             pio: None,
+            pio_current: true,
             own_load: script.sensor.then_some(loaded),
             drive,
             transfer: transfer.map(|(r, _)| r),

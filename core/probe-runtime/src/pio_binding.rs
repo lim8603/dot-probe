@@ -8,6 +8,10 @@
 //! also says when a payload is moving: from then on the safety thread, at its own
 //! rate, stops the robot if the module's link drops or the module falls silent. See
 //! ADR-085.
+//!
+//! Each change of the declaration takes a new turn, and each sample says the latest
+//! turn written before it was read, so the owner can tell a sample that answers its
+//! lines from one that still shows the equipment before them. See ADR-108.
 
 use std::sync::Arc;
 
@@ -15,6 +19,7 @@ use probe_device::{PioPeer, PioPort, PioSample};
 
 use crate::exchange::{LatestReader, LatestWriter};
 use crate::safety_thread::SafetyInputs;
+use crate::write_turn::{RequestTurns, WriteTurn, WriteTurns};
 
 /// What the handshake wants of the PIO module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -35,24 +40,53 @@ pub struct PioHeard {
     /// The module refused the declared peer (a medium it does not speak, an address it
     /// cannot use); it talks to no one until a different peer is declared.
     pub refused: bool,
+    /// The latest declaration written before the sample was read: the sample answers
+    /// every declaration up to this turn ([`PioHandle::asked`]).
+    pub answers: WriteTurn,
+    /// The sample was read before the latest declaration was written, so it shows
+    /// the equipment's answer to the lines before. [`PioHandle::heard`] tells; the
+    /// module itself cannot, not knowing what was declared since.
+    pub stale: bool,
+}
+
+/// A declaration with its turn, as the device thread takes it.
+#[derive(Debug, Clone, Copy, Default)]
+struct Declared {
+    command: PioCommand,
+    turn: WriteTurn,
 }
 
 /// The handshake owner's end of a PIO module.
 pub struct PioHandle {
-    commands: LatestWriter<PioCommand>,
+    commands: LatestWriter<Declared>,
     heard: LatestReader<PioHeard>,
     inputs: Arc<SafetyInputs>,
+    turns: RequestTurns<PioCommand>,
 }
 
 impl PioHandle {
     /// Declares the peer and the lines; the module takes them on its next cycle.
-    pub fn command(&mut self, command: PioCommand) {
-        self.commands.publish(command);
+    /// Returns the declaration's turn, new when it differs from the last one.
+    pub fn command(&mut self, command: PioCommand) -> WriteTurn {
+        let turn = self.turns.ask(command);
+        self.commands.publish(Declared { command, turn });
+        turn
     }
 
-    /// What the module last heard.
+    /// The turn of the latest declaration: a sample whose [`PioHeard::answers`]
+    /// has reached it was read after the lines in force were written.
+    #[must_use]
+    pub fn asked(&self) -> WriteTurn {
+        self.turns.asked()
+    }
+
+    /// What the module last heard, and whether it answers the latest declaration.
     pub fn heard(&mut self) -> PioHeard {
-        self.heard.read()
+        let heard = self.heard.read();
+        PioHeard {
+            stale: !heard.answers.answers(self.asked()),
+            ..heard
+        }
     }
 
     /// Says whether a payload is moving.
@@ -75,10 +109,11 @@ impl std::fmt::Debug for PioHandle {
 
 /// The device thread's end: the work it does after every read.
 pub(crate) struct PioDevice {
-    commands: LatestReader<PioCommand>,
+    commands: LatestReader<Declared>,
     heard: LatestWriter<PioHeard>,
     inputs: Arc<SafetyInputs>,
     reads: u64,
+    turns: WriteTurns,
     /// The peer last declared, refused or not, so a refused one is not asked again
     /// every cycle.
     declared: Option<PioPeer>,
@@ -87,19 +122,21 @@ pub(crate) struct PioDevice {
 
 /// Both ends of a PIO module, the owner's and the device thread's.
 pub(crate) fn link(inputs: Arc<SafetyInputs>) -> (PioHandle, PioDevice) {
-    let (command_writer, command_reader) = crate::exchange::latest(PioCommand::default());
+    let (command_writer, command_reader) = crate::exchange::latest(Declared::default());
     let (heard_writer, heard_reader) = crate::exchange::latest(PioHeard::default());
     (
         PioHandle {
             commands: command_writer,
             heard: heard_reader,
             inputs: inputs.clone(),
+            turns: RequestTurns::default(),
         },
         PioDevice {
             commands: command_reader,
             heard: heard_writer,
             inputs,
             reads: 0,
+            turns: WriteTurns::default(),
             declared: None,
             refused: false,
         },
@@ -109,7 +146,7 @@ pub(crate) fn link(inputs: Arc<SafetyInputs>) -> (PioHandle, PioDevice) {
 impl PioDevice {
     /// Stages the latest command for the next write and publishes what the read heard.
     pub(crate) fn cycle<D: PioPort + ?Sized>(&mut self, pio: &mut D) {
-        let command = self.commands.read();
+        let Declared { command, turn } = self.commands.read();
         if command.peer != self.declared {
             self.declared = command.peer;
             self.refused = pio.select_peer(command.peer).is_err();
@@ -122,6 +159,8 @@ impl PioDevice {
             sample,
             reads: self.reads,
             refused: self.refused,
+            answers: self.turns.cycle(turn),
+            stale: false,
         });
     }
 }
@@ -181,6 +220,53 @@ mod tests {
         device.cycle(&mut pio);
         assert!(!handle.heard().refused);
         assert_eq!(pio.outputs(), 0b10);
+    }
+
+    #[test]
+    fn a_sample_answers_a_declaration_only_once_read_after_it_was_written() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let (mut handle, mut device) = link(Arc::new(inputs));
+        let mut pio = StubPio::new("pio", PioCapability::RF);
+        let lines = |lines| PioCommand {
+            peer: Some(peer(b"A")),
+            lines,
+        };
+        let open = handle.command(lines(0b01));
+        device.cycle(&mut pio);
+        assert!(
+            !handle.heard().answers.answers(open),
+            "staged for the next write"
+        );
+        device.cycle(&mut pio);
+        assert!(
+            !handle.heard().answers.answers(open),
+            "written after this read"
+        );
+        assert_eq!(
+            handle.command(lines(0b01)),
+            open,
+            "restating keeps its turn"
+        );
+        device.cycle(&mut pio);
+        assert!(
+            handle.heard().answers.answers(open),
+            "read after it was written"
+        );
+
+        let close = handle.command(lines(0b10));
+        assert!(close > open);
+        assert_eq!(handle.asked(), close);
+        device.cycle(&mut pio);
+        let heard = handle.heard();
+        assert!(heard.answers.answers(open));
+        assert!(
+            !heard.answers.answers(close),
+            "the lines before are still shown"
+        );
+        assert!(heard.stale);
+        device.cycle(&mut pio);
+        device.cycle(&mut pio);
+        assert!(!handle.heard().stale);
     }
 
     #[test]

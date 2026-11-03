@@ -3,7 +3,7 @@
 //! conveyor moves the payload in four, crossing halfway.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use probe_device::{Connectable, DeviceDriver, PioCapability, PioPort};
@@ -63,6 +63,16 @@ fn port(body: ProtocolBody, material: bool) -> PortSpec {
     }
 }
 
+/// A world with `spec` on a clock the robots move, in ms: its equipment answers
+/// late by that clock, not the wall's.
+fn clocked(spec: &PortSpec) -> (Arc<EquipmentWorld>, Arc<AtomicU64>) {
+    let now = Arc::new(AtomicU64::new(0));
+    let clock = Arc::clone(&now);
+    let world =
+        EquipmentWorld::with_clock([spec.clone()], move || clock.load(Ordering::Relaxed)).unwrap();
+    (Arc::new(world), now)
+}
+
 fn step(spec: &PortSpec, direction: TransferDirection, retries: u8) -> EquipmentStep {
     EquipmentStep {
         equipment_id: "stocker-1".into(),
@@ -106,6 +116,8 @@ struct SimRobot {
     /// The port's material.
     material: Arc<AtomicBool>,
     world: Arc<EquipmentWorld>,
+    /// The world's clock, which each cycle sets to its time.
+    clock: Arc<AtomicU64>,
     /// The path in progress: its id, goal and cycles left.
     path: Option<(Uuid, Pose, u32)>,
     completed: Vec<Uuid>,
@@ -211,6 +223,9 @@ struct SimRobot {
     seats: bool,
     /// Its payload sensors cannot tell.
     sensors_silent: bool,
+    /// Its PIO module never writes the lines the work declares, so every sample
+    /// answers the lines before.
+    pio_stale: bool,
     /// The transfer device has a load sensor of its own.
     senses_load: bool,
     /// The work reported a load otherwise than the transfer.
@@ -242,12 +257,17 @@ struct SimLift {
 
 impl SimRobot {
     fn new(spec: &PortSpec, loaded: bool) -> Self {
-        let world = Arc::new(EquipmentWorld::new([spec.clone()]).unwrap());
-        Self::in_world(world, spec, loaded)
+        let (world, clock) = clocked(spec);
+        Self::in_world(world, clock, spec, loaded)
     }
 
-    /// A robot working at `spec` in a world other robots share.
-    fn in_world(world: Arc<EquipmentWorld>, spec: &PortSpec, loaded: bool) -> Self {
+    /// A robot working at `spec` in a world other robots share, on its `clock`.
+    fn in_world(
+        world: Arc<EquipmentWorld>,
+        clock: Arc<AtomicU64>,
+        spec: &PortSpec,
+        loaded: bool,
+    ) -> Self {
         let mut pio = VirtualPio::new(
             "pio",
             PioCapability::IR | PioCapability::RF,
@@ -266,6 +286,7 @@ impl SimRobot {
             loaded,
             material: world.material(&spec.id).unwrap(),
             world,
+            clock,
             path: None,
             completed: Vec::new(),
             conveyor: None,
@@ -318,6 +339,7 @@ impl SimRobot {
             scans: false,
             seats: false,
             sensors_silent: false,
+            pio_stale: false,
             senses_load: true,
             load_mismatch: false,
             payload_absent: false,
@@ -391,6 +413,8 @@ impl SimRobot {
                 sample: self.pio.latest_sample(),
                 reads: self.reads,
                 refused: false,
+                stale: self.pio_stale,
+                ..PioHeard::default()
             },
             own_load: self.senses_load.then_some(self.loaded),
             pose: self.pose,
@@ -426,6 +450,7 @@ impl SimRobot {
         faulted: &mut bool,
     ) -> Option<Result<(), HandshakeFailure>> {
         {
+            self.clock.store(now, Ordering::Relaxed);
             self.pio.write().unwrap();
             self.pio.read().unwrap();
             self.reads += 1;
@@ -653,6 +678,26 @@ impl SimRobot {
             self.conveyor = left.checked_sub(1).map(|left| (forward, left));
         }
     }
+}
+
+/// Samples read before the work's lines were written answer the lines before, so
+/// no step takes its answer from them: the robot never docks, and the step times
+/// out with nothing moved. See ADR-108.
+#[test]
+fn samples_that_answer_the_lines_before_answer_no_step() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.pio_stale = true;
+
+    let (result, faulted) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    let failure = result.unwrap_err();
+    assert_eq!(failure.phase, TransferPhase::Before);
+    assert!(failure.stage <= 1, "stage {}", failure.stage);
+    assert!(!faulted);
+    assert!(robot.legs.is_empty(), "never docked");
+    assert!(robot.material.load(Ordering::Acquire), "nothing moved");
 }
 
 #[test]
@@ -1041,9 +1086,9 @@ fn the_handshake_reports_each_stage_of_work_in_turn() {
 fn a_port_another_robot_is_working_answers_nothing_and_the_second_robot_moves_nothing() {
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
-    let world = Arc::new(EquipmentWorld::new([spec.clone()]).unwrap());
-    let mut first = SimRobot::in_world(Arc::clone(&world), &spec, false);
-    let mut second = SimRobot::in_world(Arc::clone(&world), &spec, false);
+    let (world, clock) = clocked(&spec);
+    let mut first = SimRobot::in_world(Arc::clone(&world), Arc::clone(&clock), &spec, false);
+    let mut second = SimRobot::in_world(Arc::clone(&world), clock, &spec, false);
     let step = step(&spec, TransferDirection::Receive, 0);
 
     // The second robot starts while the first holds the port.

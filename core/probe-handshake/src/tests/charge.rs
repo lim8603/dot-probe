@@ -129,6 +129,7 @@ impl Bench {
                 inputs: self.bits(),
                 link: PioLink::Connected,
             }),
+            pio_current: true,
             own_load: Some(false),
             drive: self.drive,
             transfer: None,
@@ -232,8 +233,15 @@ impl Bench {
     }
 }
 
+/// The bench's charger answers the very lines in force, cycle by cycle: its steps
+/// are counted without the round trip.
 fn start() -> (Executor, Bench) {
-    (Executor::new(charge_plan(), 0).unwrap(), Bench::new())
+    (
+        Executor::new(charge_plan(), 0)
+            .unwrap()
+            .with_answer_round_trip_ms(0),
+        Bench::new(),
+    )
 }
 
 #[test]
@@ -596,10 +604,11 @@ fn against_simulated(executor: &mut Executor, charger: &mut SimCharger, stop: bo
     while now < LIMIT_MS {
         let inputs = Inputs {
             now_ms: now,
-            pio: charger.respond(lines).map(|bits| PioSample {
+            pio: charger.respond_at(lines, now).map(|bits| PioSample {
                 inputs: bits,
                 link: PioLink::Connected,
             }),
+            pio_current: true,
             own_load: Some(false),
             drive,
             transfer: None,

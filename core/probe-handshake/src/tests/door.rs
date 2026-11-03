@@ -97,6 +97,7 @@ impl Bench {
         let inputs = Inputs {
             now_ms: self.now,
             pio,
+            pio_current: true,
             own_load: None,
             drive: self.drive,
             transfer: None,
@@ -165,6 +166,18 @@ impl Bench {
     }
 }
 
+/// The seeded protocol drops the close request once the door shows itself still
+/// open, at once; the plan keeps it up until the door reads closed. See ADR-108.
+#[test]
+fn a_door_plan_keeps_the_close_request_up_until_the_door_reads_closed() {
+    let plan = door_plan(0);
+    let closing = usize::from(PASS) + 2;
+    assert_ne!(plan.steps[closing].must_on & CLOSED, 0, "the close check");
+    assert_eq!(plan.steps[closing - 1].outputs, VALID | CLOSE_REQ);
+    assert_eq!(plan.steps[closing].outputs, VALID | CLOSE_REQ);
+    assert_eq!(plan.steps[usize::from(PASS) - 1].outputs, VALID | OPEN_REQ);
+}
+
 #[test]
 fn a_door_body_makes_a_door_plan_that_no_port_runs() {
     let plan = door_plan(0);
@@ -218,8 +231,8 @@ fn a_robot_opens_the_door_drives_through_and_closes_it() {
             VALID,
             VALID | OPEN_REQ,
             VALID | HOLD,
+            // The close request stands until the door reads closed.
             VALID | CLOSE_REQ,
-            VALID,
             0
         ]
     );

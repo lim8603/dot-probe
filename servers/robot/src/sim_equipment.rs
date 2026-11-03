@@ -80,15 +80,17 @@ impl SimulatedEquipment {
         Self {
             station: Arc::new(Mutex::new(Station::default())),
             scenario,
-            response_ms: 0,
+            response_ms: probe_handshake::sim::RESPONSE_MS,
             circuit: None,
             doors: DoorWorld::process(),
         }
     }
 
-    /// Has the equipment of each port it sets up show each change of its lines
-    /// `response_ms` after deciding on it; `0`, as without it, answers on the
-    /// cycle it reads the robot's lines. Chargers and doors keep their own courses.
+    /// Has each port it sets up answer `response_ms` late, in place of
+    /// [`probe_handshake::sim::RESPONSE_MS`]: equipment shows each change of its
+    /// lines that long after deciding on it, a charger acts on a change of the
+    /// robot's lines that long after it; `0` answers on the cycle it reads the
+    /// robot's lines. Doors keep the door world's own.
     #[must_use]
     pub fn with_response_ms(mut self, response_ms: u64) -> Self {
         self.response_ms = response_ms;
@@ -463,7 +465,11 @@ mod tests {
     impl Robot {
         fn new(soc: f32) -> Self {
             let circuit = ChargeCircuit::default();
-            let equipment = SimulatedEquipment::new(Scenario::Normal).charging(circuit.clone());
+            // The handshake runs on a clock of its own, cycles apart, while the
+            // ports answer by the host's: the charger answers at once.
+            let equipment = SimulatedEquipment::new(Scenario::Normal)
+                .with_response_ms(0)
+                .charging(circuit.clone());
             let mut pio = VirtualPio::new(
                 "pio",
                 PioCapability::IR | PioCapability::RF,
@@ -513,6 +519,7 @@ mod tests {
                 let inputs = Inputs {
                     now_ms: now,
                     pio: self.pio.latest_sample(),
+                    pio_current: true,
                     own_load: Some(false),
                     drive,
                     transfer: None,
@@ -646,10 +653,12 @@ mod tests {
         first.set_up_door(&pass).unwrap();
         second.set_up_door(&pass).unwrap();
 
-        // A module shows its lines once paired, from its second read.
+        // A module shows its lines once paired, from its second read, and the door
+        // takes them in once they have stood its response time.
         let raise = |pio: &mut VirtualPio<StationPio>| {
             pio.set_outputs(VALID);
-            for _ in 0..2 {
+            for wait in [0, 0, probe_handshake::sim::RESPONSE_MS + 20] {
+                std::thread::sleep(Duration::from_millis(wait));
                 pio.write().unwrap();
                 pio.read().unwrap();
             }
