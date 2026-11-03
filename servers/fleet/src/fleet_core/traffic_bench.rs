@@ -1290,6 +1290,96 @@ fn facing_the_laden_one_holds() {
     }
 }
 
+/// A ring of three robots at `A0`, `B0` and `C0` on a one-way ring, each
+/// with the next one's node next and no way round, and a dead-end wait node
+/// `W` off `A0`. The robot at `B0` set off from `W` and has driven past `A0`:
+/// `W` is behind it. The robot at `A0` gives way to `W`, the only robot that
+/// can reach it keeping off the others' nodes. With no word from the robot at
+/// `B0` on how far it has got, `W` may still lie ahead of it, and no robot is
+/// asked.
+#[test]
+fn a_wait_node_driven_past_is_no_robot_s_way_ahead() {
+    let nodes = vec![
+        at("A0", 0.0, 0.0),
+        at("B0", 2.0, 0.0),
+        at("C0", 1.0, 2.0),
+        wait_at("W", -1.0, 0.0),
+    ];
+    let mut links = vec![
+        link("A0B0", "A0", "B0"),
+        link("B0C0", "B0", "C0"),
+        link("C0A0", "C0", "A0"),
+    ];
+    links.extend(two_way("WA0", "W", "A0"));
+    for says in [true, false] {
+        let mut core = Scene::new(nodes.clone(), &links, Vec::new()).core();
+        let mut ids = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+        ids.sort_unstable();
+        let [a, b, c] = ids;
+        let robots = [
+            (a, vec!["A0", "B0"], 0, (0.0, 0.0)),
+            (b, vec!["W", "A0", "B0", "C0"], 2, (2.0 * STEP, 0.0)),
+            (c, vec!["C0", "A0"], 0, (STEP, 2.0 * STEP)),
+        ];
+        let mut inputs = Vec::new();
+        for (robot, route, until, place) in &robots {
+            let (mission, task) = nav_mission_to(route.last().expect("a route"));
+            core.submit_mission(mission).expect("an order");
+            core.take_route(
+                *robot,
+                task,
+                route.iter().map(|n| (*n).to_owned()).collect(),
+                *place,
+            );
+            core.confirm_dispatch(task, *robot);
+            core.releases.insert(
+                *robot,
+                RouteRelease {
+                    task,
+                    attempt: 1,
+                    until: *until,
+                    revision: 1,
+                    floor: 0,
+                    doors: Vec::new(),
+                    short_since: None,
+                },
+            );
+            let mut report = handed_over(
+                input(*robot, place.0, place.1, false),
+                ROUTE_WINDOW_CONTRACT,
+                &[],
+            );
+            if says || *robot != b {
+                report.route_next = Some(*until + 1);
+                report.reported_executing = Some(task);
+            }
+            report.released_until = Some(*until);
+            inputs.push(report);
+        }
+        for (waiting, node, holder) in [(a, "B0", b), (b, "C0", c), (c, "A0", a)] {
+            core.node_waits.insert(
+                waiting,
+                NodeWait {
+                    node: node.to_owned(),
+                    holders: vec![holder],
+                    lane: false,
+                },
+            );
+        }
+        core.find_wait_rings();
+        let cancels = core.clear_the_way(&inputs);
+        assert_eq!(core.no_way_round.len(), 3, "says {says}");
+        if says {
+            let [cancel] = cancels.as_slice() else {
+                panic!("one robot gives way: {cancels:?}");
+            };
+            assert_eq!(cancel.robot_id, a);
+        } else {
+            assert!(cancels.is_empty(), "{cancels:?}");
+        }
+    }
+}
+
 /// Of a ring, the first asked to give way: the least urgent order, then one
 /// that carries nothing, then the one that has waited less, then the lowest id.
 #[test]

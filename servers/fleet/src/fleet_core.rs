@@ -3851,6 +3851,10 @@ pub struct FleetCore {
     /// Missions whose robot reports none of their work, with the sim time that
     /// was first seen. See [`watch_lost_work`](Self::watch_lost_work).
     lost_work: HashMap<MissionId, u64>,
+    /// Robots that took a move of the fleet's own and report none of it, with
+    /// the sim time that was first seen. See
+    /// [`watch_lost_moves`](Self::watch_lost_moves).
+    lost_moves: HashMap<Uuid, u64>,
     /// Which announcement each robot was answered for. See ADR-088.
     handovers: HandoverTracker,
     /// The boot each robot last reported running.
@@ -4122,6 +4126,7 @@ impl FleetCore {
             refusing: BTreeSet::new(),
             unequipped: HashSet::new(),
             lost_work: HashMap::new(),
+            lost_moves: HashMap::new(),
             handovers: HandoverTracker::default(),
             robot_boot: HashMap::new(),
             laden: HashSet::new(),
@@ -12288,6 +12293,7 @@ impl FleetCore {
         }
         self.settle_unclaimed_work(inputs);
         self.watch_lost_work(inputs);
+        self.watch_lost_moves(inputs);
         stops
     }
 
@@ -12356,8 +12362,13 @@ impl FleetCore {
             }
         }
         self.lost_work.retain(|mission, _| seen.contains(mission));
+        let own: HashSet<Uuid> = [&self.wait_moves, &self.park_moves, &self.rejoin_moves]
+            .into_iter()
+            .flat_map(|moves| moves.values().map(|m| m.task))
+            .collect();
         let bound = &self.task_robot;
-        self.task_boot.retain(|task, _| bound.contains_key(task));
+        self.task_boot
+            .retain(|task, _| bound.contains_key(task) || own.contains(task));
         lost.sort_unstable_by_key(|(mission, _, _)| mission.as_uuid());
         for (mission, robot, tasks) in lost {
             self.lost_work.remove(&mission);
@@ -12365,6 +12376,71 @@ impl FleetCore {
             self.end_unclaimed_mission(mission, Some(robot), inputs, LOST);
             self.forgotten
                 .extend(tasks.into_iter().map(|task| (robot, task)));
+            self.clear_route(robot);
+        }
+    }
+
+    /// Sends again, under a new id, each move of the fleet's own (to a wait
+    /// node, a park node or back onto the network) a robot took and came back
+    /// without: as [`Self::watch_lost_work`] judges lost work, the robot is
+    /// on none of it and lists it as finished in none of its full-fidelity
+    /// reports for a whole claim window, or reports a boot other than the one
+    /// it took the move on. Left taken, the move would keep the robot busy for
+    /// good, and keep back the work of a robot giving way (see
+    /// [`Self::held_for_giving_way`]). The old id is noted ended, so a late
+    /// report of it is told to stop.
+    fn watch_lost_moves(&mut self, inputs: &[RobotInput]) {
+        if self.awaiting_handover {
+            return;
+        }
+        let now = self.clock.sim_time_ms();
+        let mut seen = HashSet::new();
+        let mut lost = Vec::new();
+        for input in inputs
+            .iter()
+            .filter(|i| !i.silent && i.capabilities.has(capability::FULL_FIDELITY_STATE))
+        {
+            let robot = input.robot_id;
+            let Some(task) = [&self.wait_moves, &self.park_moves, &self.rejoin_moves]
+                .into_iter()
+                .find_map(|moves| moves.get(&robot).filter(|m| m.accepted).map(|m| m.task))
+            else {
+                continue;
+            };
+            if input.reported_executing == Some(task) || input.reported_completed.contains(&task) {
+                continue;
+            }
+            seen.insert(robot);
+            let since = *self.lost_moves.entry(robot).or_insert(now);
+            let booted_since = input
+                .handover
+                .report
+                .boot_id
+                .as_ref()
+                .is_some_and(|boot| self.task_boot.get(&task).is_some_and(|sent| sent != boot));
+            if booted_since || now.saturating_sub(since) >= self.claim_window_ms {
+                lost.push((robot, task));
+            }
+        }
+        self.lost_moves.retain(|robot, _| seen.contains(robot));
+        for (robot, task) in lost {
+            tracing::warn!(%robot, %task, "the robot came back without the fleet's move: it is sent again");
+            self.lost_moves.remove(&robot);
+            let again = Uuid::new_v4();
+            for moves in [
+                &mut self.wait_moves,
+                &mut self.park_moves,
+                &mut self.rejoin_moves,
+            ] {
+                if let Some(m) = moves.get_mut(&robot).filter(|m| m.task == task) {
+                    m.task = again;
+                    m.accepted = false;
+                }
+            }
+            if let Some(off) = self.reroutes.remove(&task) {
+                self.reroutes.insert(again, off);
+            }
+            self.note_ended_tasks([task]);
             self.clear_route(robot);
         }
     }
@@ -15056,7 +15132,8 @@ impl FleetCore {
     /// [`YieldRank`] with a wait node to go to; one with none is passed over
     /// for the next. A laden robot gives way only as the site says (see
     /// [`LadenYield`]). The wait node is one on none of the other robots'
-    /// routes, reached keeping off the nodes they hold, so the move frees their
+    /// routes ahead (see [`Self::route_ahead`]), reached keeping off the nodes
+    /// they hold, so the move frees their
     /// way without crossing it. With none, the ring waits under the stall
     /// alarm for a person.
     ///
@@ -15112,10 +15189,8 @@ impl FleetCore {
                     .iter()
                     .flat_map(|other| self.nodes_held_ahead(other))
                     .collect();
-                let ways: Vec<&Vec<String>> = others
-                    .iter()
-                    .filter_map(|other| self.routes.get(&other.robot_id))
-                    .collect();
+                let ways: Vec<Vec<String>> =
+                    others.iter().map(|other| self.route_ahead(other)).collect();
                 let Some(node) = self.free_wait_node_where(input, inputs, &off, |_, n| {
                     ways.iter().all(|way| !way.contains(&n.id))
                 }) else {
@@ -15136,6 +15211,24 @@ impl FleetCore {
             }
         }
         cancels
+    }
+
+    /// The part of `input`'s robot's route still ahead of it: from the node it
+    /// stands at or last left on, by its word for the route's own task. With
+    /// no such word, the whole route: a node already driven past cannot be told
+    /// from one still to come.
+    fn route_ahead(&mut self, input: &RobotInput) -> Vec<String> {
+        let progress = self.route_progress(input);
+        let Some(route) = self.routes.get(&input.robot_id) else {
+            return Vec::new();
+        };
+        match progress {
+            Some(RouteProgress::Next(next)) => route
+                .get(next.saturating_sub(1)..)
+                .unwrap_or_default()
+                .to_vec(),
+            _ => route.clone(),
+        }
     }
 
     /// Takes `event`, a robot's answer to the cancel that makes it give way
@@ -31014,5 +31107,73 @@ pub(crate) mod tests {
         core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
         let settled = tick(&mut core, std::slice::from_ref(&back));
         assert_eq!(rejoins_to(&settled, robot), 1, "{settled:?}");
+    }
+
+    /// A robot giving way that took its move to the wait node and came back
+    /// without it, as after a restart, is sent the move again under a new id
+    /// once a claim window has passed: the move does not stand taken for good,
+    /// keeping back the work the robot let go. The work goes out again once
+    /// the new move ends.
+    #[test]
+    fn a_lost_give_way_move_is_sent_again() {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        let (mission, work) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let at = full_fidelity(robot, 0.0);
+        tick(&mut core, std::slice::from_ref(&at));
+        core.confirm_dispatch(work, robot);
+        let attempt = core.find_task_mut(work).unwrap().attempt();
+        core.yield_cancels.insert(
+            work,
+            GiveWay {
+                node: "B".to_owned(),
+                off: BTreeSet::new(),
+            },
+        );
+        assert!(core.give_way_answer(
+            &at,
+            &RobotTaskEvent::TaskFailed {
+                robot_id: robot,
+                task_id: work,
+                attempt,
+                error: probe_fleet_interface::CANCELLED.to_owned(),
+                door: None,
+                handshake: None,
+            }
+        ));
+        let aside = core.wait_moves[&robot].task;
+        core.confirm_dispatch(aside, robot);
+        let back = back_without(robot, aside, 0.0);
+        tick(&mut core, std::slice::from_ref(&back));
+        assert_eq!(core.wait_moves[&robot].task, aside, "within the window");
+        core.clock.advance(2_000).unwrap();
+        let mut sent = tick(&mut core, std::slice::from_ref(&back)).dispatches;
+        sent.extend(tick(&mut core, std::slice::from_ref(&back)).dispatches);
+        let again = core.wait_moves[&robot].task;
+        assert_ne!(again, aside, "sent again under a new id");
+        assert!(
+            sent.iter()
+                .any(|d| d.robot_id == robot && d.task_uuid == again),
+            "{sent:?}"
+        );
+        assert!(core.held_for_giving_way(work), "held until the move ends");
+
+        core.confirm_dispatch(again, robot);
+        core.apply_robot_event(&RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: again,
+        });
+        assert!(!core.held_for_giving_way(work));
+        let on_b = full_fidelity(robot, 20.0);
+        let resumed = tick(&mut core, std::slice::from_ref(&on_b));
+        assert!(
+            resumed
+                .dispatches
+                .iter()
+                .any(|d| d.robot_id == robot && d.task_uuid == work),
+            "{resumed:?}"
+        );
     }
 }
