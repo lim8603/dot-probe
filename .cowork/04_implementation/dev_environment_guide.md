@@ -280,9 +280,7 @@ cd ~/src/dot-probe && git fetch win && git checkout -q --detach win/develop
 export TEST_DATABASE_URL=postgresql://probe:probe@127.0.0.1:5432/probe_solution_wsl_test
 export TEST_FLEET_DATABASE_URL=postgresql://probe:probe@127.0.0.1:5433/probe_fleet_wsl_test
 export PROBE_REQUIRE_DB=1
-python3 .cowork/tools/gates.py                          # fmt · clippy 둘 · Solution · agent · fleet · tsc · eslint · vitest
-cargo test --workspace --no-fail-fast                    # 로봇 · 런타임 · 장치 크레이트(gates.py 에 없다)
-cargo clippy -p probe-robot-server --no-default-features --all-targets -- -D warnings
+python3 .cowork/tools/gates.py                          # fmt · clippy 셋(robot no-default 포함) · Solution · agent · fleet · workspace · tsc · eslint · vitest
 cargo clippy -p probe-world --target wasm32-unknown-unknown --features wasm -- -D warnings
 wasm-pack build core/probe-world --target web --features wasm && wasm-pack build core/probe-event --target web --features wasm
 ```
