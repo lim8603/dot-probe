@@ -406,6 +406,18 @@ enum Then {
     Stop,
 }
 
+/// What a charge run found of the robot's charge contactor before the charger's
+/// contacts touched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    /// No report of it yet.
+    Unread,
+    /// Found closed, and held so until the charger's output reads off.
+    Held,
+    /// Found open, or let go.
+    Settled,
+}
+
 /// How far a charge has got with the charger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Contact {
@@ -494,6 +506,7 @@ pub struct Executor {
     /// Asks for the charge contactor closed.
     charge: bool,
     contact: Contact,
+    found: Found,
     wind: Wind,
     /// Where the robot goes once the charger lets it go.
     release: Release,
@@ -545,6 +558,7 @@ impl Executor {
             next_id: 1,
             charge: false,
             contact: Contact::Apart,
+            found: Found::Unread,
             wind: Wind::Running,
             release: Release::DriveOut,
             departure_held: false,
@@ -666,14 +680,36 @@ impl Executor {
         out
     }
 
-    /// Whether what the equipment shows now is its answer to the robot's lines in
-    /// force; always, for equipment that trades no signals. See the module
+    /// Whether what the equipment shows now is its answer to the lines the robot
+    /// shows from this cycle on; always, for equipment that trades no signals.
+    /// Lines that change on this cycle have no answer yet. See the module
     /// documentation.
-    fn answers_lines(&self, now_ms: u64) -> bool {
+    fn answers_lines(&self, inputs: &Inputs) -> bool {
         !self.plan.signalled()
-            || self
-                .current_since
-                .is_some_and(|since| now_ms >= since.saturating_add(self.round_trip_ms))
+            || (self.lines(inputs) == self.returned
+                && self
+                    .current_since
+                    .is_some_and(|since| inputs.now_ms >= since.saturating_add(self.round_trip_ms)))
+    }
+
+    /// The peer and the lines the robot shows, as things stand.
+    fn lines(&self, inputs: &Inputs) -> (Option<PioPeer>, u8) {
+        let mut bits = self.bits;
+        if self.wind != Wind::Running {
+            bits &= !self.plan.power_request();
+        }
+        if self.driving(inputs) {
+            bits &= !self.plan.roles.robot_mirror;
+        }
+        if inputs.emergency_stop && self.peer.is_some() {
+            bits |= self.plan.roles.robot_error;
+        }
+        let lines = if self.peer.is_some() {
+            self.plan.to_lines(bits)
+        } else {
+            0
+        };
+        (self.peer, lines)
     }
 
     /// [`Executor::step`], before telling whether the lines changed.
@@ -1030,7 +1066,7 @@ impl Executor {
         // Whatever it shows, it is no answer until it answers this step's lines.
         let at_fork = index + 1 == self.plan.steps.len() && !self.plan.branches.is_empty();
         let mut fork = None;
-        let answered = if !self.answers_lines(now) {
+        let answered = if !self.answers_lines(inputs) {
             false
         } else if at_fork {
             fork = self.plan.pick_branch(seen.bits, step.matches(seen.bits));
@@ -1331,7 +1367,10 @@ impl Executor {
             .expect("a charge plan opens its contactor");
         let limit = self.plan.steps[disconnect].timeout_ms;
         let now = inputs.now_ms;
-        let output_off = seen.link_up && seen.bits & self.plan.roles.charging == 0;
+        // Off as read after the request for power went down: the charger may be
+        // turning its output on for the request before, however briefly it stood.
+        let output_off =
+            self.answers_lines(inputs) && seen.link_up && seen.bits & self.plan.roles.charging == 0;
         if output_off || now >= since.saturating_add(limit) {
             self.charge = false;
         }
@@ -1596,6 +1635,11 @@ impl Executor {
     /// opens as at the end of every charge, never under power while that can be
     /// told. Lowering the lines comes first, and asks the charger to stop. Once the
     /// step's time runs out the run ends, and the contactor opens with it.
+    ///
+    /// The first report of the contactor decides once whether there is one to
+    /// hold, and an output read off after the lines went down lets it go for
+    /// good: a request made from the reports themselves would open and close the
+    /// contactor as they flicker. See ADR-108.
     fn hold_found_closed(&mut self, inputs: &Inputs, seen: Seen) {
         let starting = matches!(
             self.state,
@@ -1604,8 +1648,21 @@ impl Executor {
         if !self.plan.charges() || self.contact != Contact::Apart || !starting {
             return;
         }
-        let output_off = seen.link_up && seen.bits & self.plan.roles.charging == 0;
-        self.charge = inputs.charge_contactor == Some(true) && !output_off;
+        match (self.found, inputs.charge_contactor) {
+            (Found::Unread, Some(closed)) => {
+                self.found = if closed { Found::Held } else { Found::Settled };
+                self.charge = closed;
+            }
+            (Found::Held, _)
+                if self.answers_lines(inputs)
+                    && seen.link_up
+                    && seen.bits & self.plan.roles.charging == 0 =>
+            {
+                self.found = Found::Settled;
+                self.charge = false;
+            }
+            _ => {}
+        }
     }
 
     /// The robot's charge contactor reads closed with the charger's output off and
@@ -1638,16 +1695,7 @@ impl Executor {
     }
 
     fn outputs(&self, inputs: &Inputs) -> Outputs {
-        let mut bits = self.bits;
-        if self.wind != Wind::Running {
-            bits &= !self.plan.power_request();
-        }
-        if self.driving(inputs) {
-            bits &= !self.plan.roles.robot_mirror;
-        }
-        if inputs.emergency_stop && self.peer.is_some() {
-            bits |= self.plan.roles.robot_error;
-        }
+        let (peer, lines) = self.lines(inputs);
         let (step, action, acted, paused) = match self.state {
             State::Run {
                 index,
@@ -1669,12 +1717,8 @@ impl Executor {
             _ => (None, None, false, false),
         };
         Outputs {
-            peer: self.peer,
-            lines: if self.peer.is_some() {
-                self.plan.to_lines(bits)
-            } else {
-                0
-            },
+            peer,
+            lines,
             drive: self.drive,
             transfer: self.transfer,
             // No link to watch at equipment that trades no signals. While the run

@@ -13,7 +13,9 @@ use probe_world::protocol::{ProtocolBody, SignalRole, StageAction};
 use super::{TICK_MS, equipment_step, pinned};
 use crate::convert::ConvertError;
 use crate::dispatch;
-use crate::executor::{Cause, DriveTo, Event, Executor, Failure, Inputs, Outputs, Phase, Report};
+use crate::executor::{
+    ANSWER_ROUND_TRIP_MS, Cause, DriveTo, Event, Executor, Failure, Inputs, Outputs, Phase, Report,
+};
 use crate::plan::{Direction, Plan, PlanError};
 use crate::{Progress, Scenario, SimCharger, StepAction};
 
@@ -53,6 +55,11 @@ enum Charger {
     Idle,
     /// Its contacts touch the robot.
     Ready,
+    /// It took the request for power and turns its output on, whatever the robot
+    /// asks meanwhile.
+    Starting {
+        since: u64,
+    },
     /// Its output is on.
     Charging {
         since: u64,
@@ -73,9 +80,20 @@ enum Quirk {
     Holds,
     /// It keeps its output on whatever the robot asks.
     Deaf,
+    /// Idle, it shows its output on every other cycle.
+    Flickers,
+    /// It turns its output on [`START_MS`] after the request for power.
+    SlowStart,
 }
 
+/// How long a slow charger takes to turn its output on, in ms.
+const START_MS: u64 = 3 * TICK_MS;
+
 /// A charger, the robot's charge contactor and its drive, one cycle at a time.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate way the bench behaves"
+)]
 struct Bench {
     now: u64,
     charger: Charger,
@@ -90,6 +108,13 @@ struct Bench {
     broke_live: bool,
     /// The robot's lines on the last cycle.
     lines: u8,
+    /// The charger answers a cycle late: the robot reads what it showed for the
+    /// lines before.
+    late: bool,
+    /// What the charger showed before the last cycle's lines reached it.
+    before: u8,
+    /// The last cycle's lines differ from the ones before.
+    changed: bool,
     drive: Option<Report>,
     drives: Vec<DriveTo>,
     events: Vec<Event>,
@@ -106,6 +131,9 @@ impl Bench {
             closed: false,
             broke_live: false,
             lines: 0,
+            late: false,
+            before: 0,
+            changed: false,
             drive: None,
             drives: Vec::new(),
             events: Vec::new(),
@@ -114,8 +142,13 @@ impl Bench {
 
     fn bits(&self) -> u8 {
         match self.charger {
+            Charger::Idle
+                if self.quirk == Quirk::Flickers && (self.now / TICK_MS).is_multiple_of(2) =>
+            {
+                CHARGING
+            }
             Charger::Idle | Charger::Stopped => 0,
-            Charger::Ready => READY,
+            Charger::Ready | Charger::Starting { .. } => READY,
             Charger::Charging { .. } => CHARGING,
             Charger::Done => CHG_DONE,
             Charger::Released => HO_AVBL,
@@ -126,10 +159,10 @@ impl Bench {
         let inputs = Inputs {
             now_ms: self.now,
             pio: Some(PioSample {
-                inputs: self.bits(),
+                inputs: if self.late { self.before } else { self.bits() },
                 link: PioLink::Connected,
             }),
-            pio_current: true,
+            pio_current: !(self.late && self.changed),
             own_load: Some(false),
             drive: self.drive,
             transfer: None,
@@ -142,6 +175,8 @@ impl Bench {
             "power asked for into an open circuit at {} ms",
             self.now
         );
+        self.changed = out.lines != self.lines;
+        self.before = self.bits();
         self.lines = out.lines;
         assert!(
             out.lines & COMPT == 0 || !self.closed,
@@ -185,6 +220,12 @@ impl Bench {
         let lines = out.lines;
         let next = match self.charger {
             Charger::Idle if lines & DOCKED != 0 => Charger::Ready,
+            Charger::Ready if lines & CHG_REQ != 0 && self.quirk == Quirk::SlowStart => {
+                Charger::Starting { since: self.now }
+            }
+            Charger::Starting { since } if self.now >= since + START_MS => {
+                Charger::Charging { since: self.now }
+            }
             Charger::Ready if lines & CHG_REQ != 0 => Charger::Charging { since: self.now },
             // Asked to let go before any power was asked for.
             Charger::Ready if lines & COMPT != 0 && self.quirk != Quirk::Holds => Charger::Released,
@@ -242,6 +283,87 @@ fn start() -> (Executor, Bench) {
             .with_answer_round_trip_ms(0),
         Bench::new(),
     )
+}
+
+/// A stop on the cycle the robot asks for power, the charger answering a cycle
+/// late: the output it shows then is its answer to the lines before, while it may
+/// be turning the output on for the request. The contactor opens only on an off
+/// read after the request went down, never under power. See ADR-108.
+#[test]
+fn a_stop_as_power_is_asked_for_opens_the_contactor_only_on_an_off_read_after_the_request() {
+    let (mut executor, mut bench) = start();
+    bench.late = true;
+    bench.run_until(&mut executor, |b| b.lines & CHG_REQ != 0);
+    executor.stop_charge();
+    bench.run(&mut executor);
+    assert!(!bench.broke_live, "opened under power: {:?}", bench.seen);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+}
+
+/// A stop just after the request for power, at a charger slow to turn its output
+/// on: the off it showed for the request is no answer to the request going down,
+/// so the contactor is not asked open on that cycle. See ADR-108.
+#[test]
+fn the_contactor_is_not_asked_open_on_the_cycle_the_request_for_power_goes_down() {
+    let (mut executor, mut bench) = start();
+    bench.quirk = Quirk::SlowStart;
+    bench.run_until(&mut executor, |b| b.lines & CHG_REQ != 0);
+    bench.cycle(&mut executor);
+    executor.stop_charge();
+    let out = bench.cycle(&mut executor);
+    assert_eq!(out.lines & CHG_REQ, 0, "the request goes down");
+    assert!(out.charge, "the off read so far answers the request");
+    bench.run(&mut executor);
+    assert!(!bench.broke_live, "opened under power: {:?}", bench.seen);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+}
+
+/// A contactor found closed with the charger's output on, as after a restart
+/// mid-charge, at a charger answering a cycle late: the robot lowers its lines and
+/// lets the contactor go only on an off read after them, never under power. See
+/// ADR-108.
+#[test]
+fn a_contactor_found_closed_under_power_is_let_go_only_on_an_off_read_after_the_lines() {
+    let (mut executor, mut bench) = start();
+    bench.late = true;
+    bench.closed = true;
+    bench.charger = Charger::Charging { since: 0 };
+    let mut asked_open = false;
+    for _ in 0..20 {
+        asked_open |= !bench.cycle(&mut executor).charge;
+    }
+    assert!(!bench.broke_live, "opened under power: {:?}", bench.seen);
+    assert!(asked_open, "let go once the output is off");
+}
+
+/// A contactor found closed as a charge starts, welded so that it reads closed
+/// whatever is asked, at a charger whose output flickers while idle: the robot
+/// asks it open once, on an off read a round trip after its lines, and never
+/// closed again. See ADR-108.
+#[test]
+fn a_contactor_found_closed_is_let_go_once_and_never_asked_closed_again() {
+    let mut executor = Executor::new(charge_plan(), 0).unwrap();
+    let mut bench = Bench::new();
+    bench.quirk = Quirk::Flickers;
+    bench.stuck = Some(true);
+    bench.closed = true;
+    let mut asked = Vec::new();
+    let mut let_go_at = None;
+    for _ in 0..50 {
+        let now = bench.now;
+        let out = bench.cycle(&mut executor);
+        if asked.last() != Some(&out.charge) {
+            asked.push(out.charge);
+            if !out.charge {
+                let_go_at = Some(now);
+            }
+        }
+    }
+    assert_eq!(asked, vec![true, false]);
+    assert!(
+        let_go_at.is_some_and(|at| at >= ANSWER_ROUND_TRIP_MS),
+        "let go at {let_go_at:?}, inside the round trip"
+    );
 }
 
 #[test]

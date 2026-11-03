@@ -789,11 +789,9 @@ impl RobotProcess {
         tally.name_brake(name);
         let mut engaging = crate::tally::BrakeCycles::default();
         let lost = engaging.lost();
+        let mut device = crate::brake_binding::BrakeDevice::default();
         let publish = move |brake: &mut D| {
-            engaging.see(
-                &tally,
-                crate::brake_binding::cycle(brake, &inputs, &shutdown),
-            );
+            engaging.see(&tally, device.cycle(brake, &inputs, &shutdown));
         };
         Ok((publish, lost))
     }
