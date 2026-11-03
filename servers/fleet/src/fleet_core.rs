@@ -3852,9 +3852,9 @@ pub struct FleetCore {
     /// was first seen. See [`watch_lost_work`](Self::watch_lost_work).
     lost_work: HashMap<MissionId, u64>,
     /// Robots that took a move of the fleet's own and report none of it, with
-    /// the sim time that was first seen. See
-    /// [`watch_lost_moves`](Self::watch_lost_moves).
-    lost_moves: HashMap<Uuid, u64>,
+    /// that move's id and the sim time that was first seen: each move gets a
+    /// claim window of its own. See [`watch_lost_moves`](Self::watch_lost_moves).
+    lost_moves: HashMap<Uuid, (Uuid, u64)>,
     /// Which announcement each robot was answered for. See ADR-088.
     handovers: HandoverTracker,
     /// The boot each robot last reported running.
@@ -12411,7 +12411,11 @@ impl FleetCore {
                 continue;
             }
             seen.insert(robot);
-            let since = *self.lost_moves.entry(robot).or_insert(now);
+            let watched = self.lost_moves.entry(robot).or_insert((task, now));
+            if watched.0 != task {
+                *watched = (task, now);
+            }
+            let since = watched.1;
             let booted_since = input
                 .handover
                 .report
@@ -31174,6 +31178,54 @@ pub(crate) mod tests {
                 .iter()
                 .any(|d| d.robot_id == robot && d.task_uuid == work),
             "{resumed:?}"
+        );
+    }
+
+    /// A move of the fleet's own that takes the place of another, here one
+    /// sent round robots in its way, gets a claim window of its own: the time
+    /// the robot reported nothing of the first does not count against the
+    /// second. Unreported for a whole window of its own, it is sent again.
+    #[test]
+    fn a_new_own_move_gets_a_claim_window_of_its_own() {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        let robot = Uuid::new_v4();
+        let first = Uuid::new_v4();
+        core.wait_moves.insert(
+            robot,
+            ParkMove {
+                task: first,
+                node: "B".to_owned(),
+                accepted: true,
+            },
+        );
+        let back = full_fidelity(robot, 0.0);
+        core.watch_lost_moves(std::slice::from_ref(&back));
+        core.clock.advance(900).unwrap();
+        core.watch_lost_moves(std::slice::from_ref(&back));
+        core.reroute_cancels.insert(first, BTreeSet::new());
+        core.apply_robot_event(&RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: first,
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            attempt: 1,
+            door: None,
+            handshake: None,
+        });
+        let second = core.wait_moves[&robot].task;
+        assert_ne!(first, second);
+        core.confirm_dispatch(second, robot);
+        core.clock.advance(100).unwrap();
+        core.watch_lost_moves(std::slice::from_ref(&back));
+        assert_eq!(
+            core.wait_moves[&robot].task, second,
+            "the second move was taken only 100 ms ago"
+        );
+        core.clock.advance(1_000).unwrap();
+        core.watch_lost_moves(std::slice::from_ref(&back));
+        assert_ne!(
+            core.wait_moves[&robot].task, second,
+            "unreported for a window of its own, it is sent again"
         );
     }
 }
