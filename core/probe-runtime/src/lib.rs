@@ -53,6 +53,7 @@ pub mod tally;
 pub mod teleop;
 pub mod teleop_interlock;
 pub mod thread;
+pub mod write_turn;
 pub use probe_clock::tick_stats;
 
 pub use async_bridge::{AsyncHandle, ControlSender, SwitchFitted};

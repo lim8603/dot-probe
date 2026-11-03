@@ -921,6 +921,7 @@ impl PortWork {
         let inputs = Inputs {
             now_ms: now,
             pio: self.pio(sensed.pio, now),
+            pio_current: !sensed.pio.stale,
             own_load: sensed.own_load,
             drive: self.drive.map(|d| Report {
                 id: d.order,

@@ -5,18 +5,76 @@
 //! the way equipment that keeps the protocol would. The material signal shows where
 //! the payload physically is, shared with whatever moves it, so the equipment never
 //! declares a transfer done before the payload has moved. A [`Scenario`] makes it
-//! misbehave the ways a handshake must survive. It answers on the very cycle it
-//! sees the robot's lines, the fastest equipment there is, unless it is given a
-//! response time ([`SimEquipment::with_response_ms`]): then each change of its
-//! lines shows that long after it decided on it, as equipment reading its inputs
-//! on a control cycle of its own answers no sooner than that cycle. A charger
-//! ([`SimCharger`]) and a door ([`SimDoor`]) keep courses of their own instead.
-//! See ADR-085.
+//! misbehave the ways a handshake must survive. A charger ([`SimCharger`]) and a
+//! door ([`SimDoor`]) keep courses of their own instead. See ADR-085.
+//!
+//! All three answer late, as equipment on a control cycle of its own does: each
+//! change of the equipment's lines shows [`RESPONSE_MS`] after it decided on it,
+//! and a charger and a door act on a change of the robot's lines only once it has
+//! stood that long. A robot that takes the lines it reads right after a request
+//! for the answer to it then reads the equipment before the request, as it would
+//! at a site. A response time of `0` answers on the very cycle the equipment sees
+//! the robot's lines, for a test that needs the fastest equipment there is. See
+//! ADR-108.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::plan::{Plan, Step, StepAction};
+
+/// How long simulated equipment takes to answer a change of the robot's lines, in
+/// ms, unless told otherwise: longer than one cycle of a PIO module at 50 Hz, so a
+/// robot that takes the next sample for the answer reads the equipment before it,
+/// and within the round trip a robot waits for an answer
+/// ([`ANSWER_ROUND_TRIP_MS`](crate::executor::ANSWER_ROUND_TRIP_MS)), so one that
+/// waits it out reads the answer.
+pub const RESPONSE_MS: u64 = 30;
+
+/// Lines that show a change only once it has stood for a response time, and the
+/// lines before until then. A change that changes again before showing starts its
+/// wait over, so a change shorter than the response time never shows.
+#[derive(Debug, Clone, Copy)]
+struct Lag {
+    response_ms: u64,
+    shown: Option<u8>,
+    pending: Option<(u8, u64)>,
+}
+
+impl Lag {
+    /// Shows `shown` until a change has stood; with `None` the first lines show at
+    /// once.
+    fn new(shown: Option<u8>) -> Self {
+        Self {
+            response_ms: RESPONSE_MS,
+            shown,
+            pending: None,
+        }
+    }
+
+    /// `lines`, as given at `now_ms` on a monotonic clock, as they show.
+    fn show(&mut self, lines: u8, now_ms: u64) -> u8 {
+        let shown = *self.shown.get_or_insert(lines);
+        if lines == shown || self.response_ms == 0 {
+            self.shown = Some(lines);
+            self.pending = None;
+            return lines;
+        }
+        match self.pending {
+            Some((pending, since))
+                if pending == lines && now_ms.saturating_sub(since) >= self.response_ms =>
+            {
+                self.shown = Some(lines);
+                self.pending = None;
+                lines
+            }
+            Some((pending, _)) if pending == lines => shown,
+            _ => {
+                self.pending = Some((lines, now_ms));
+                shown
+            }
+        }
+    }
+}
 
 /// How the simulated equipment behaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -72,12 +130,8 @@ pub struct SimEquipment {
     at: usize,
     /// The payload is on the equipment.
     material: Arc<AtomicBool>,
-    /// How long each change of its lines takes to show, in ms.
-    response_ms: u64,
-    /// The lines the robot is shown, once the equipment has answered.
-    shown: Option<u8>,
-    /// Lines decided on but not yet shown, and since when.
-    pending: Option<(u8, u64)>,
+    /// The lines the robot is shown: those it decided on, once they have stood.
+    shown: Lag,
 }
 
 impl SimEquipment {
@@ -91,17 +145,16 @@ impl SimEquipment {
             scenario: Scenario::Normal,
             at: 0,
             material,
-            response_ms: 0,
-            shown: None,
-            pending: None,
+            shown: Lag::new(None),
         }
     }
 
-    /// Shows each change of its lines `response_ms` after deciding on it, when
-    /// answered through [`SimEquipment::respond_at`]; `0` answers at once.
+    /// Shows each change of its lines `response_ms` after deciding on it, in place
+    /// of [`RESPONSE_MS`], when answered through [`SimEquipment::respond_at`]; `0`
+    /// answers at once.
     #[must_use]
     pub fn with_response_ms(mut self, response_ms: u64) -> Self {
-        self.response_ms = response_ms;
+        self.shown.response_ms = response_ms;
         self
     }
 
@@ -155,35 +208,13 @@ impl SimEquipment {
     }
 
     /// [`SimEquipment::respond`] at `now_ms` on a monotonic clock, keeping the
-    /// response time: lines it decides on show once they have stood for
-    /// `response_ms`, and until then the robot is shown the lines before. Its
-    /// first answer shows at once, as the lines equipment stands with before any
-    /// robot comes. Lines that change again before showing start their wait
-    /// over.
+    /// response time: lines it decides on show once they have stood for it, and
+    /// until then the robot is shown the lines before. Its first answer shows at
+    /// once, as the lines equipment stands with before any robot comes. Lines that
+    /// change again before showing start their wait over.
     pub fn respond_at(&mut self, robot_lines: u8, now_ms: u64) -> Option<u8> {
         let decided = self.respond(robot_lines)?;
-        if self.response_ms == 0 {
-            return Some(decided);
-        }
-        let shown = *self.shown.get_or_insert(decided);
-        if decided == shown {
-            self.pending = None;
-            return Some(shown);
-        }
-        match self.pending {
-            Some((lines, since))
-                if lines == decided && now_ms.saturating_sub(since) >= self.response_ms =>
-            {
-                self.shown = Some(decided);
-                self.pending = None;
-                Some(decided)
-            }
-            Some((lines, _)) if lines == decided => Some(shown),
-            _ => {
-                self.pending = Some((decided, now_ms));
-                Some(shown)
-            }
-        }
+        Some(self.shown.show(decided, now_ms))
     }
 
     /// The first step ahead whose lines the robot shows, or where the equipment
@@ -238,6 +269,8 @@ pub struct SimCharger {
     disconnect: usize,
     done: Arc<AtomicBool>,
     output: Arc<AtomicBool>,
+    /// The robot's lines as the charger has taken them in.
+    seen: Lag,
 }
 
 /// Where a charger stands in its course.
@@ -270,7 +303,17 @@ impl SimCharger {
             disconnect,
             done: Arc::new(AtomicBool::new(false)),
             output: Arc::new(AtomicBool::new(false)),
+            seen: Lag::new(Some(0)),
         })
+    }
+
+    /// Acts on each change of the robot's lines `response_ms` after it, in place of
+    /// [`RESPONSE_MS`], when answered through [`SimCharger::respond_at`]; `0` acts
+    /// at once.
+    #[must_use]
+    pub fn with_response_ms(mut self, response_ms: u64) -> Self {
+        self.seen.response_ms = response_ms;
+        self
     }
 
     /// Behaves as `scenario` says.
@@ -293,8 +336,16 @@ impl SimCharger {
         Arc::clone(&self.output)
     }
 
+    /// [`SimCharger::respond`] at `now_ms` on a monotonic clock, keeping the
+    /// response time: the charger acts on a change of the robot's lines once it has
+    /// stood for it, and on the lines before until then.
+    pub fn respond_at(&mut self, robot_lines: u8, now_ms: u64) -> Option<u8> {
+        let seen = self.seen.show(robot_lines, now_ms);
+        self.respond(seen)
+    }
+
     /// The charger's lines for the robot's `robot_lines`, or `None` when it is out of
-    /// reach.
+    /// reach. Acts on them at once.
     pub fn respond(&mut self, robot_lines: u8) -> Option<u8> {
         if self.scenario == Scenario::Silent {
             return None;
@@ -398,6 +449,8 @@ pub struct SimDoor {
     cause: Option<DoorCause>,
     /// Since when the robot holds the door, in ms.
     held_since: Option<u64>,
+    /// The robot's lines as the door has taken them in.
+    seen: Lag,
 }
 
 impl SimDoor {
@@ -436,7 +489,21 @@ impl SimDoor {
             close_ms: DOOR_CLOSE_MS,
             cause: None,
             held_since: None,
+            seen: Lag::new(Some(0)),
         })
+    }
+
+    /// Acts on each change of the robot's lines `response_ms` after it, in place of
+    /// [`RESPONSE_MS`]; `0` acts at once.
+    #[must_use]
+    pub fn with_response_ms(mut self, response_ms: u64) -> Self {
+        self.set_response_ms(response_ms);
+        self
+    }
+
+    /// Acts on each change of the robot's lines `response_ms` after it from now on.
+    pub fn set_response_ms(&mut self, response_ms: u64) {
+        self.seen.response_ms = response_ms;
     }
 
     /// Opens in `open_ms` and closes in `close_ms`.
@@ -464,11 +531,13 @@ impl SimDoor {
     }
 
     /// The door's lines for the robot's `robot_lines` at `now_ms`, or `None` when it
-    /// is out of reach.
+    /// is out of reach. The door acts on a change of the robot's lines once it has
+    /// stood for the response time, so a request shorter than that never reaches it.
     pub fn respond(&mut self, robot_lines: u8, now_ms: u64) -> Option<u8> {
         if self.cause == Some(DoorCause::Silent) {
             return None;
         }
+        let robot_lines = self.seen.show(robot_lines, now_ms);
         self.leaf = match self.leaf {
             Leaf::Opening { since } if now_ms.saturating_sub(since) >= self.open_ms => Leaf::Open,
             Leaf::Closing { since } if now_ms.saturating_sub(since) >= self.close_ms => {

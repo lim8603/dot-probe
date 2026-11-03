@@ -245,10 +245,11 @@ impl EquipmentWorld {
         true
     }
 
-    /// Has port `id`'s equipment show each change of its lines `response_ms` after
-    /// deciding on it, from its next answer on; `0` answers at once. A charger and
-    /// a door keep their own courses. Returns `false` for a port the world does not
-    /// have.
+    /// Has port `id` answer `response_ms` late from its next answer on, in place of
+    /// [`probe_handshake::sim::RESPONSE_MS`]: its equipment shows each change of its
+    /// lines that long after deciding on it, and a charger or a door acts on a
+    /// change of the robot's lines that long after it; `0` answers at once. Returns
+    /// `false` for a port the world does not have.
     pub fn set_response_ms(&self, id: &str, response_ms: u64) -> bool {
         let Some(port) = self.port(id) else {
             return false;
@@ -259,6 +260,12 @@ impl EquipmentWorld {
             if let Some(equipment) = side.take() {
                 *side = Some(equipment.with_response_ms(response_ms));
             }
+        }
+        if let Some(charger) = state.charger.take() {
+            state.charger = Some(charger.with_response_ms(response_ms));
+        }
+        if let Some(door) = state.door.as_mut() {
+            door.set_response_ms(response_ms);
         }
         true
     }
@@ -478,7 +485,7 @@ impl WorldPio {
             state.heard_ms = now;
         }
         let inputs = if let Some(charger) = state.charger.as_mut() {
-            charger.respond(outputs)
+            charger.respond_at(outputs, now)
         } else if let Some(door) = state.door.as_mut() {
             door.respond(outputs, now)
         } else {

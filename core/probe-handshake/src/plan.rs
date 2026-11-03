@@ -304,6 +304,33 @@ impl Plan {
         self.action_index(StepAction::Pass, None)
     }
 
+    /// Keeps a door's close request up through the step that waits for the door
+    /// closed, where the protocol drops it there. A door acts on a request only
+    /// once it has read it, which may be cycles after the robot raised it, and the
+    /// step raising it is answered at once by a door that shows itself open: a
+    /// request dropped with that step is a pulse a door may never see. Held, it
+    /// reaches a door that acts on the request's rising edge and one that needs it
+    /// held, and comes round again after a lost radio frame. The close request is
+    /// the lines of the step before the first one past the pass waiting for the
+    /// door closed, when that is a step of its own. See ADR-108.
+    pub(crate) fn hold_close_request(&mut self) {
+        let closed = self.roles.door_closed;
+        let Some(pass) = self.pass_index() else {
+            return;
+        };
+        let Some(after) = self.steps[pass + 1..]
+            .iter()
+            .position(|s| s.must_on & closed != 0)
+        else {
+            return;
+        };
+        if after == 0 {
+            return;
+        }
+        let closing = pass + 1 + after;
+        self.steps[closing].outputs |= self.steps[closing - 1].outputs;
+    }
+
     /// The equipment's lines as meanings.
     #[must_use]
     pub const fn from_lines(&self, lines: u8) -> u8 {

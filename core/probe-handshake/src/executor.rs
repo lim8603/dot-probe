@@ -17,12 +17,27 @@
 //! - **During the transfer** (either side's load sensor has left its starting
 //!   state) a failure is an emergency: the executor reports a transfer fault for
 //!   the safety path to latch and holds everything as it is for people to sort out.
+//!   The equipment's material signal answers late, so a failure once the transfer
+//!   device has run, both sensors still at their start, first stops the device
+//!   and waits [`MOVE_SETTLE_MS`] with the lines held: a sensor that leaves its
+//!   start meanwhile makes it a failure during the transfer, and only both still
+//!   at their start after the wait make it one before.
 //! - **After the transfer** the payload has arrived; a failure is reported, with
 //!   the lines held while the robot is still docked.
 //!
 //! The executor stops nothing itself: it only says the payload is moving, and the
 //! safety thread, which watches the PIO link at its own rate, stops the robot when
 //! the link drops in that window.
+//!
+//! # Answers
+//!
+//! Equipment answers late: right after the robot's lines change, it still shows
+//! its answer to the lines before. So a step counts as answered only on a sample
+//! read after the robot's lines for it were written ([`Inputs::pio_current`]),
+//! and only once [`ANSWER_ROUND_TRIP_MS`] has passed since the first such sample,
+//! the time equipment takes to act on what it reads
+//! ([`Executor::with_answer_round_trip_ms`]). The equipment's error and
+//! pause, which it raises of its own accord, count at once. See ADR-108.
 //!
 //! # A charge
 //!
@@ -235,6 +250,11 @@ pub struct Inputs {
     pub now_ms: u64,
     /// The PIO module's latest sample, or `None` when it has fallen silent.
     pub pio: Option<PioSample>,
+    /// The sample was read after the lines the executor last returned were
+    /// written. Until it is, the sample shows the equipment's answer to the lines
+    /// before. A caller that reads the equipment's answer to the very lines it
+    /// gives says `true`.
+    pub pio_current: bool,
     /// The robot's own load sensor, or `None` when the robot has none.
     pub own_load: Option<bool>,
     /// The latest report about a drive order.
@@ -285,6 +305,21 @@ pub struct Outputs {
     /// that cannot be heard does not count, as silence is no sign it closes.
     pub door_shut: bool,
 }
+
+/// How long equipment takes to act on the robot's lines, in ms: a step's answer
+/// counts only this long after the first sample read after its lines were written.
+/// Two cycles of a PIO module at 50 Hz, a starting value for every port until sites
+/// tell what theirs need. See ADR-108.
+// TODO: take each port's own round trip once the fleet sends one.
+pub const ANSWER_ROUND_TRIP_MS: u64 = 40;
+
+/// How long a run that failed once the transfer device ran, both load sensors
+/// still at their start, waits with the device stopped and the lines held before
+/// it takes the payload as unmoved, in ms. Long enough for the slowest material
+/// signal to show a payload that did move: the wait comes only on a failure, so
+/// it costs little and backing out with the payload between the robot and the
+/// equipment costs much. See ADR-108.
+pub const MOVE_SETTLE_MS: u64 = 1_000;
 
 /// How long one pause of the equipment may hold a step up, in ms: past it the step
 /// times out as on its own clock, with the equipment's delay for its cause. A
@@ -344,6 +379,14 @@ enum State {
     /// A charge ending with the request for power dropped, waiting to open the
     /// charge contactor before going on from the step after the disconnecting one.
     WindDown { since: u64 },
+    /// Step `index` failed for `cause` once the transfer device ran, both load
+    /// sensors still at their start: the device is stopped and the lines held
+    /// until a sensor leaves its start or [`MOVE_SETTLE_MS`] passes.
+    Settle {
+        index: usize,
+        cause: Cause,
+        since: u64,
+    },
     /// Failed where the lines must stay as they are; nothing changes until the
     /// executor is dropped.
     Halted,
@@ -462,6 +505,12 @@ pub struct Executor {
     asked: Option<Ask>,
     /// What the run has seen of a door it passes.
     door: DoorSeen,
+    /// The peer and lines last returned, and since when the samples have answered
+    /// them.
+    returned: (Option<PioPeer>, u8),
+    current_since: Option<u64>,
+    /// See [`ANSWER_ROUND_TRIP_MS`].
+    round_trip_ms: u64,
 }
 
 /// What one cycle saw of the equipment.
@@ -502,7 +551,19 @@ impl Executor {
             held: HeldStep::default(),
             asked: None,
             door: DoorSeen::default(),
+            returned: (None, 0),
+            current_since: None,
+            round_trip_ms: ANSWER_ROUND_TRIP_MS,
         })
+    }
+
+    /// Counts a step's answer `round_trip_ms` after the first sample read after its
+    /// lines were written, in place of [`ANSWER_ROUND_TRIP_MS`]; `0` counts it on
+    /// that sample.
+    #[must_use]
+    pub fn with_answer_round_trip_ms(mut self, round_trip_ms: u64) -> Self {
+        self.round_trip_ms = round_trip_ms;
+        self
     }
 
     /// Stops a charge early, on the next cycle: the run ends the way every charge
@@ -594,6 +655,29 @@ impl Executor {
 
     /// Runs one cycle and pushes what happened to `events`.
     pub fn step(&mut self, inputs: &Inputs, events: &mut Vec<Event>) -> Outputs {
+        if inputs.pio_current {
+            self.current_since.get_or_insert(inputs.now_ms);
+        }
+        let out = self.advance(inputs, events);
+        if (out.peer, out.lines) != self.returned {
+            self.returned = (out.peer, out.lines);
+            self.current_since = None;
+        }
+        out
+    }
+
+    /// Whether what the equipment shows now is its answer to the robot's lines in
+    /// force; always, for equipment that trades no signals. See the module
+    /// documentation.
+    fn answers_lines(&self, now_ms: u64) -> bool {
+        !self.plan.signalled()
+            || self
+                .current_since
+                .is_some_and(|since| now_ms >= since.saturating_add(self.round_trip_ms))
+    }
+
+    /// [`Executor::step`], before telling whether the lines changed.
+    fn advance(&mut self, inputs: &Inputs, events: &mut Vec<Event>) -> Outputs {
         self.held.cycle(inputs.now_ms);
         let seen = self.see(inputs);
         self.watch_load(inputs, seen);
@@ -637,6 +721,17 @@ impl Executor {
                 since,
             } => self.all_off(inputs, seen, failure, then, since, events),
             State::WindDown { since } => self.wind_down(inputs, seen, since, events),
+            State::Settle {
+                index,
+                cause,
+                since,
+            } => {
+                if self.carry == Carry::Moving
+                    || inputs.now_ms >= since.saturating_add(MOVE_SETTLE_MS)
+                {
+                    self.fail(inputs, seen, index, cause, events);
+                }
+            }
             State::Halted | State::Finished => {}
         }
         self.outputs(inputs)
@@ -694,10 +789,12 @@ impl Executor {
     /// Equipment that trades no signals has no material signal to look at.
     ///
     /// The device has run once its report has shown it running or done for this
-    /// order, and stays so through a failure reported after: the sample that brings
-    /// the failure may be the first to show the payload moved. An order the robot
-    /// holds back, waiting on its payload sensors, is not reported, and one they fail
-    /// is reported failed at once: either leaves the payload unmoved. See ADR-085.
+    /// order, and stays so through a failure reported after, and while the run
+    /// settles after it ([`State::Settle`]): the equipment's material signal answers
+    /// late, so the sample that shows the payload moved may come after the one that
+    /// brings the failure. An order the robot holds back, waiting on its payload
+    /// sensors, is not reported, and one they fail is reported failed at once:
+    /// either leaves the payload unmoved. See ADR-085 and ADR-108.
     fn watch_load(&mut self, inputs: &Inputs, seen: Seen) {
         if matches!(
             self.transfer_progress(inputs),
@@ -705,9 +802,10 @@ impl Executor {
         ) {
             self.ran = self.transfer.map(|order| order.id);
         }
-        let ran = self
-            .transfer
-            .is_some_and(|order| self.ran == Some(order.id));
+        let ran = matches!(self.state, State::Settle { .. })
+            || self
+                .transfer
+                .is_some_and(|order| self.ran == Some(order.id));
         if self.carry != Carry::Started || !ran {
             return;
         }
@@ -929,9 +1027,12 @@ impl Executor {
         // is the one that picks a branch. Once a charger's contacts have touched, a
         // next step that waits for nothing to be on is no answer: a quiet charger
         // matches it, and the robot must not leave on a release it never saw.
+        // Whatever it shows, it is no answer until it answers this step's lines.
         let at_fork = index + 1 == self.plan.steps.len() && !self.plan.branches.is_empty();
         let mut fork = None;
-        let answered = if at_fork {
+        let answered = if !self.answers_lines(now) {
+            false
+        } else if at_fork {
             fork = self.plan.pick_branch(seen.bits, step.matches(seen.bits));
             fork.is_some()
         } else {
@@ -1279,10 +1380,31 @@ impl Executor {
         cause: Cause,
         events: &mut Vec<Event>,
     ) {
-        let failure = self.failure(inputs, seen, index, cause);
-        if matches!(self.carry, Carry::Started | Carry::Moving) {
+        let ran = self
+            .transfer
+            .is_some_and(|order| order.kind == TransferCommand::Run && self.ran == Some(order.id));
+        let stopped = self
+            .transfer
+            .is_some_and(|order| order.kind == TransferCommand::Stop);
+        if matches!(self.carry, Carry::Started | Carry::Moving) && !stopped {
             self.order_transfer(TransferCommand::Stop);
         }
+        // The robot's own sensors finding no payload to pick or the place taken
+        // say the payload stayed where it was; anything else waits for readings
+        // taken after the device stopped.
+        if self.carry == Carry::Started
+            && ran
+            && !matches!(self.state, State::Settle { .. })
+            && !matches!(cause, Cause::PayloadAbsent | Cause::PlaceOccupied)
+        {
+            self.state = State::Settle {
+                index,
+                cause,
+                since: inputs.now_ms,
+            };
+            return;
+        }
+        let failure = self.failure(inputs, seen, index, cause);
         if self.plan.pass_index().is_some() {
             return match failure.phase {
                 // Nothing has moved, and the robot stands outside the door.
@@ -1538,6 +1660,12 @@ impl Executor {
                 acted,
                 pause_from.is_some(),
             ),
+            State::Settle { index, .. } => (
+                Some(number(index)),
+                self.plan.step(index, self.branch).and_then(|s| s.action),
+                true,
+                false,
+            ),
             _ => (None, None, false, false),
         };
         Outputs {
@@ -1549,8 +1677,10 @@ impl Executor {
             },
             drive: self.drive,
             transfer: self.transfer,
-            // No link to watch at equipment that trades no signals.
-            transferring: self.carry == Carry::Moving
+            // No link to watch at equipment that trades no signals. While the run
+            // settles the payload may be moving unseen.
+            transferring: (self.carry == Carry::Moving
+                || matches!(self.state, State::Settle { .. }))
                 && self.state != State::Finished
                 && self.plan.signalled(),
             step,

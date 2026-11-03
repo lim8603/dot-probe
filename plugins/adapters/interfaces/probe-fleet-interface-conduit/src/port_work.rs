@@ -125,6 +125,8 @@ impl PortWork {
         let inputs = Inputs {
             now_ms: self.now_ms,
             pio: Some(pio),
+            // The equipment answers the very lines in force.
+            pio_current: true,
             own_load: Some(self.loaded),
             drive: self.drive_report,
             transfer: self.transfer_report,

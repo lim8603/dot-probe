@@ -172,6 +172,7 @@ impl DoorWork {
         let inputs = Inputs {
             now_ms: now,
             pio: self.pio(sensed.pio, now),
+            pio_current: !sensed.pio.stale,
             own_load: None,
             drive: self.pass.as_ref().map(|p| Report {
                 id: p.order,

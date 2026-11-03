@@ -79,29 +79,33 @@ fn module(robot: WorldPio) -> VirtualPio<WorldPio> {
     pio
 }
 
-/// Runs `plan` to its end with the robot's module `pio`: the module writes and reads
-/// once a cycle, a drive takes two cycles, and the transfer device moves the payload
-/// between the robot (`loaded`) and the port (`material`) in four. Returns how it
-/// ended.
+/// Runs `plan` to its end with the robot's module `pio`, from where the world's
+/// `clock` stands and moving it on: the module writes and reads once a cycle, a
+/// drive takes two cycles, and the transfer device moves the payload between the
+/// robot (`loaded`) and the port (`material`) in four. Returns how it ended.
 fn run(
     pio: &mut VirtualPio<WorldPio>,
     loaded: &mut bool,
     material: &AtomicBool,
     plan: Plan,
+    clock: &AtomicU64,
 ) -> Result<(), Failure> {
-    let mut executor = Executor::new(plan, 0).unwrap();
+    let start = clock.load(Ordering::Relaxed);
+    let mut executor = Executor::new(plan, start).unwrap();
     let mut events = Vec::new();
     let (mut drive, mut transfer): (Option<Report>, Option<Report>) = (None, None);
     // (order id, cycles left)
     let mut driving: Option<(u32, u32)> = None;
     let mut moving: Option<(u32, u32)> = None;
-    let mut now = 0;
-    while now < GIVE_UP_MS {
+    let mut now = start;
+    while now < start + GIVE_UP_MS {
+        clock.store(now, Ordering::Relaxed);
         pio.write().unwrap();
         pio.read().unwrap();
         let inputs = Inputs {
             now_ms: now,
             pio: pio.latest_sample(),
+            pio_current: true,
             own_load: Some(*loaded),
             drive,
             transfer,
@@ -171,7 +175,7 @@ fn run(
 fn a_robot_takes_the_payload_a_radio_port_holds() {
     let [transfer, _, _] = seeded_bodies();
     let spec = radio("A1", transfer, "STK02A", true);
-    let world = Arc::new(EquipmentWorld::new([spec.clone()]).unwrap());
+    let (world, clock) = clocked([spec.clone()]);
     let material = world.material("A1").unwrap();
     let mut loaded = false;
 
@@ -180,6 +184,7 @@ fn a_robot_takes_the_payload_a_radio_port_holds() {
         &mut loaded,
         &material,
         plan(&spec, Direction::Receive),
+        &clock,
     );
 
     assert_eq!(result, Ok(()));
@@ -191,7 +196,7 @@ fn a_robot_takes_the_payload_a_radio_port_holds() {
 fn a_payload_one_robot_leaves_at_a_port_is_there_for_the_next() {
     let [_, _, both] = seeded_bodies();
     let spec = radio("B1", both, "STK02B", false);
-    let world = Arc::new(EquipmentWorld::new([spec.clone()]).unwrap());
+    let (world, clock) = clocked([spec.clone()]);
     let material = world.material("B1").unwrap();
     let (mut first, mut second) = (module(world.robot()), module(world.robot()));
     let (mut first_loaded, mut second_loaded) = (true, false);
@@ -201,12 +206,14 @@ fn a_payload_one_robot_leaves_at_a_port_is_there_for_the_next() {
         &mut first_loaded,
         &material,
         plan(&spec, Direction::Deliver),
+        &clock,
     );
     let picked = run(
         &mut second,
         &mut second_loaded,
         &material,
         plan(&spec, Direction::Receive),
+        &clock,
     );
 
     assert_eq!((dropped, picked), (Ok(()), Ok(())));
@@ -219,8 +226,7 @@ fn a_payload_one_robot_leaves_at_a_port_is_there_for_the_next() {
 fn an_infrared_port_answers_only_the_robot_facing_it() {
     let [transfer, _, _] = seeded_bodies();
     let spec = infrared("C1", transfer.clone(), true);
-    let world =
-        Arc::new(EquipmentWorld::new([spec.clone(), infrared("C2", transfer, true)]).unwrap());
+    let (world, clock) = clocked([spec.clone(), infrared("C2", transfer, true)]);
     let mut robot = world.robot();
     let facing = robot.facing();
 
@@ -238,6 +244,7 @@ fn an_infrared_port_answers_only_the_robot_facing_it() {
         &mut loaded,
         &material,
         plan(&spec, Direction::Receive),
+        &clock,
     );
     assert_eq!(result, Ok(()));
     assert!(loaded);
@@ -383,7 +390,7 @@ fn a_busy_port_never_answers_with_another_ports_last_answer() {
 fn a_port_set_to_raise_its_error_fails_the_handshake_with_the_payload_still_on_it() {
     let [transfer, _, _] = seeded_bodies();
     let spec = radio("A1", transfer, "STK02A", true);
-    let world = Arc::new(EquipmentWorld::new([spec.clone()]).unwrap());
+    let (world, clock) = clocked([spec.clone()]);
     assert!(world.set_scenario("A1", Scenario::ErrorAt(4)));
     assert!(!world.set_scenario("nowhere", Scenario::Silent));
     let material = world.material("A1").unwrap();
@@ -394,6 +401,7 @@ fn a_port_set_to_raise_its_error_fails_the_handshake_with_the_payload_still_on_i
         &mut loaded,
         &material,
         plan(&spec, Direction::Receive),
+        &clock,
     );
 
     let failure = result.unwrap_err();
@@ -406,7 +414,7 @@ fn a_port_set_to_raise_its_error_fails_the_handshake_with_the_payload_still_on_i
 }
 
 /// A port given a response time shows each change of its equipment's lines that
-/// long after deciding on it, by the world's clock; a port without one answers at
+/// long after deciding on it, by the world's clock; a port given none answers at
 /// once.
 #[test]
 fn a_port_given_a_response_time_answers_a_robot_that_long_after_deciding() {
@@ -416,6 +424,7 @@ fn a_port_given_a_response_time_answers_a_robot_that_long_after_deciding() {
     let (prompt, _) = clocked([spec.clone()]);
     assert!(late.set_response_ms("A1", 200));
     assert!(!late.set_response_ms("nowhere", 200));
+    assert!(prompt.set_response_ms("A1", 0));
     let (mut slow, mut fast) = (late.robot(), prompt.robot());
     let peer = rf("STK02A");
     let asked =
@@ -472,18 +481,25 @@ fn charger_body() -> ProtocolBody {
 /// tells of: the charge contactor follows the robot's request a cycle later, a
 /// drive takes two cycles, and the battery fills once the charger has delivered
 /// power for a second. Returns how it ended.
-fn charge(pio: &mut VirtualPio<WorldPio>, plan: Plan, link: &ChargerLink) -> Result<(), Failure> {
+fn charge(
+    pio: &mut VirtualPio<WorldPio>,
+    plan: Plan,
+    link: &ChargerLink,
+    clock: &AtomicU64,
+) -> Result<(), Failure> {
     let mut executor = Executor::new(plan, 0).unwrap();
     let mut events = Vec::new();
     let (mut drive, mut closed): (Option<Report>, bool) = (None, false);
     let mut powered_ms = 0;
     let mut now = 0;
     while now < GIVE_UP_MS {
+        clock.store(now, Ordering::Relaxed);
         pio.write().unwrap();
         pio.read().unwrap();
         let inputs = Inputs {
             now_ms: now,
             pio: pio.latest_sample(),
+            pio_current: true,
             own_load: Some(false),
             drive,
             transfer: None,
@@ -522,12 +538,12 @@ fn charge(pio: &mut VirtualPio<WorldPio>, plan: Plan, link: &ChargerLink) -> Res
 #[test]
 fn a_robot_charges_at_a_charger_port_and_the_charger_says_when_it_delivers_power() {
     let spec = radio("charger-1", charger_body(), "CHG01A", false);
-    let (world, _) = clocked([spec.clone()]);
+    let (world, clock) = clocked([spec.clone()]);
     let link = world.charger("charger-1").unwrap();
     assert!(world.charger("nowhere").is_none());
     let plan = Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), None, 0).unwrap();
     let mut pio = module(world.robot());
-    assert_eq!(charge(&mut pio, plan, &link), Ok(()));
+    assert_eq!(charge(&mut pio, plan, &link, &clock), Ok(()));
     assert!(link.done.load(Ordering::Acquire));
     assert!(!link.output.load(Ordering::Acquire));
 }
@@ -551,9 +567,7 @@ fn a_rack_that_trades_no_signals_never_answers_and_still_holds_its_payload() {
         comm_id: None,
         material: true,
     };
-    let world = Arc::new(
-        EquipmentWorld::new([spec.clone(), radio("A1", transfer, "STK02A", true)]).unwrap(),
-    );
+    let (world, clock) = clocked([spec.clone(), radio("A1", transfer, "STK02A", true)]);
     let mut robot = world.robot();
     assert!(robot.facing().face(Some("R1")));
     for outputs in [0, 0b10] {
@@ -574,6 +588,7 @@ fn a_rack_that_trades_no_signals_never_answers_and_still_holds_its_payload() {
         &mut loaded,
         &material,
         plan(&spec, Direction::Receive),
+        &clock,
     );
     assert_eq!(result, Ok(()));
     assert!(loaded, "the robot's own transfer moved the payload");
@@ -593,6 +608,7 @@ fn a_door_lets_one_robot_through_at_a_time_and_moves_its_leaf_by_the_world_clock
     const OPENED: u8 = 1 << 1;
     const CLOSED: u8 = 1 << 2;
     let (world, now) = clocked([radio("door-1", door_body(), "DOOR01", false)]);
+    assert!(world.set_response_ms("door-1", 0));
     let (mut first, mut second) = (world.robot(), world.robot());
     let peer = rf("DOOR01");
 
@@ -644,6 +660,48 @@ fn a_door_misbehaves_as_the_simulation_says_and_stops_when_told() {
 
     assert!(!world.set_door_cause("door-2", None), "no such port");
     assert_eq!(world.door_is_open("door-2"), None);
+}
+
+#[test]
+fn a_door_acts_on_a_request_only_once_it_has_stood_the_response_time() {
+    const VALID: u8 = 1 << 0;
+    const OPEN_REQ: u8 = 1 << 1;
+    const READY: u8 = 1 << 0;
+    const CLOSED: u8 = 1 << 2;
+    let late = probe_handshake::sim::RESPONSE_MS;
+    let (world, now) = clocked([radio("door-1", door_body(), "DOOR01", false)]);
+    let mut robot = world.robot();
+    let peer = rf("DOOR01");
+    let at = |ms: u64, lines: u8, robot: &mut WorldPio| {
+        now.store(ms, Ordering::Relaxed);
+        robot.respond(&peer, lines).inputs
+    };
+
+    assert_eq!(at(0, VALID, &mut robot), CLOSED, "not taken in yet");
+    assert_eq!(at(late, VALID, &mut robot), READY | CLOSED);
+
+    at(late + CYCLE_MS, VALID | OPEN_REQ, &mut robot);
+    at(late + 2 * CYCLE_MS, VALID, &mut robot);
+    let after = late + 2 * CYCLE_MS + probe_handshake::sim::DOOR_OPEN_MS;
+    at(after, VALID, &mut robot);
+    assert_eq!(
+        world.door_is_open("door-1"),
+        Some(false),
+        "a request one cycle long never reaches the door"
+    );
+
+    at(after, VALID | OPEN_REQ, &mut robot);
+    at(after + late, VALID | OPEN_REQ, &mut robot);
+    at(
+        after + late + probe_handshake::sim::DOOR_OPEN_MS,
+        VALID | OPEN_REQ,
+        &mut robot,
+    );
+    assert_eq!(
+        world.door_is_open("door-1"),
+        Some(true),
+        "one that stands does"
+    );
 }
 
 #[test]
