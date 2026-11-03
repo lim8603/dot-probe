@@ -223,6 +223,9 @@ pub struct Commands {
     /// A step timed out and the handshake ended with the robot still in the dock:
     /// raise `PIO_HALTED_IN_DOCK`.
     pub halted_in_dock: bool,
+    /// The charge contactor stays closed for want of the charger's output read off:
+    /// raise `CHARGER_OUTPUT_NOT_OFF` while it does.
+    pub charger_live: bool,
     /// A path to start.
     pub navigate: Option<(Uuid, Vec<Waypoint>)>,
     /// Stop a path the work gave up on, in progress or still queued. It is sent
@@ -972,6 +975,7 @@ impl PortWork {
             settle_timeouts: false,
             equipment_paused: out.paused,
             halted_in_dock: false,
+            charger_live: out.charger_live,
             navigate: None,
             cancel_navigation: false,
             transfer: None,
@@ -2206,6 +2210,7 @@ fn report_alarms(control: &ControlSender, commands: &Commands, run: PioRun) {
         control.report_payload_absent();
     }
     control.set_equipment_paused(commands.equipment_paused);
+    control.set_charger_live(commands.charger_live);
     if commands.settle_timeouts {
         control.settle_at_entry_node();
     }
@@ -2294,12 +2299,14 @@ async fn send_ahead_of_path(robot: &Robot<'_>, commands: &Commands, held: &mut b
     }
 }
 
-/// Lets the equipment's pause alarm go as it is dropped.
+/// Lets the alarms the work keeps standing go as it is dropped: the equipment's
+/// pause and a charger left live.
 struct Unpause(ControlSender);
 
 impl Drop for Unpause {
     fn drop(&mut self) {
         self.0.set_equipment_paused(false);
+        self.0.set_charger_live(false);
     }
 }
 

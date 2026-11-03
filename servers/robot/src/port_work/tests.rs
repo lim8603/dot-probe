@@ -238,6 +238,8 @@ struct SimRobot {
     settled: bool,
     /// The work raised `PIO_HALTED_IN_DOCK`.
     halted_in_dock: bool,
+    /// The work said, on its last cycle, that the charger is left live.
+    charger_live: bool,
 }
 
 /// A path for the runtime to start, or for `None`, the path in progress to stop.
@@ -346,6 +348,7 @@ impl SimRobot {
             stage_timeouts: Vec::new(),
             settled: false,
             halted_in_dock: false,
+            charger_live: false,
         }
     }
 
@@ -471,6 +474,7 @@ impl SimRobot {
             self.stage_timeouts.extend(commands.stage_timeout);
             self.settled |= commands.settle_timeouts;
             self.halted_in_dock |= commands.halted_in_dock;
+            self.charger_live = commands.charger_live;
             if self.charge_closed && !commands.charger.close {
                 self.charge_opened_at = Some(now);
             }

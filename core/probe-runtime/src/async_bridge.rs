@@ -175,6 +175,12 @@ impl ControlSender {
         self.safety.set_equipment_paused(paused);
     }
 
+    /// Says whether the charge contactor stays closed for want of the charger's
+    /// output read off; the safety loop raises `CHARGER_OUTPUT_NOT_OFF` meanwhile.
+    pub fn set_charger_live(&self, live: bool) {
+        self.safety.set_charger_live(live);
+    }
+
     /// Says whether the robot drives through a door that shows itself not open; the
     /// safety loop raises `DOOR_NOT_OPEN_ON_PASS` meanwhile, which pauses the robot.
     pub fn set_door_not_open(&self, shut: bool) {

@@ -309,6 +309,11 @@ pub struct Outputs {
     /// for: it must stand still where it is until the door does again. A door
     /// that cannot be heard does not count, as silence is no sign it closes.
     pub door_shut: bool,
+    /// The robot's charge contactor stays closed past the time it was given for
+    /// the charger's output to read off: opening it under power would arc, so the
+    /// robot stands at the charger until the output reads off. Raised while it
+    /// lasts, so people see to a charger that does not stop. See ADR-108.
+    pub charger_live: bool,
 }
 
 /// How long equipment takes to act on the robot's lines, in ms: a step's answer
@@ -384,7 +389,8 @@ enum State {
     },
     /// A charge ending with the request for power dropped, waiting to open the
     /// charge contactor before going on from the step after the disconnecting one.
-    WindDown { since: u64 },
+    /// `let_go` is when the contactor was asked open, once the output read off.
+    WindDown { since: u64, let_go: Option<u64> },
     /// Step `index` failed for `cause` once the transfer device ran, both load
     /// sensors still at their start: the device is stopped and the lines held
     /// until a sensor leaves its start or [`MOVE_SETTLE_MS`] passes.
@@ -396,6 +402,9 @@ enum State {
     /// Failed where the lines must stay as they are; nothing changes until the
     /// executor is dropped.
     Halted,
+    /// Over with `result`, but for a contactor found closed and held so: the lines
+    /// are down and the run ends once the charger's output reads off.
+    LetGo { result: Result<(), Failure> },
     /// Over; the lines are down and the peer released.
     Finished,
 }
@@ -418,8 +427,8 @@ enum Then {
 enum Found {
     /// No report of it yet.
     Unread,
-    /// Found closed, and held so until the charger's output reads off.
-    Held,
+    /// Found closed at `since`, and held so until the charger's output reads off.
+    Held { since: u64 },
     /// Found open, or let go.
     Settled,
 }
@@ -772,7 +781,14 @@ impl Executor {
                 then,
                 since,
             } => self.all_off(inputs, seen, failure, then, since, events),
-            State::WindDown { since } => self.wind_down(inputs, seen, since, events),
+            State::WindDown { since, let_go } => {
+                self.wind_down(inputs, seen, since, let_go, events);
+            }
+            State::LetGo { result } => {
+                if self.found == Found::Settled {
+                    self.finish(result, events);
+                }
+            }
             State::Settle {
                 index,
                 cause,
@@ -1288,6 +1304,7 @@ impl Executor {
             self.wind = Wind::Stopped { drive };
             self.state = State::WindDown {
                 since: inputs.now_ms,
+                let_go: None,
             };
         }
     }
@@ -1368,15 +1385,24 @@ impl Executor {
     }
 
     /// Winds a charge down: the request for power is dropped; once the charger's
-    /// output is off, or the disconnecting step's time has run out, the contactor
-    /// opens, and once it reads open the run goes on from the step after the
-    /// disconnecting one. A contactor that will not open leaves the robot where it
-    /// stands for people.
+    /// output reads off the contactor opens, and once it reads open the run goes on
+    /// from the step after the disconnecting one. The disconnecting step's time is
+    /// no sign the output is off: past it the contactor stays closed and the robot
+    /// stands, raising [`Outputs::charger_live`], until the output does read off.
+    /// A contactor that will not open within that time after it was asked to
+    /// leaves the robot where it stands for people. See ADR-108.
     #[expect(
         clippy::expect_used,
         reason = "a checked charge plan has a disconnecting step"
     )]
-    fn wind_down(&mut self, inputs: &Inputs, seen: Seen, since: u64, events: &mut Vec<Event>) {
+    fn wind_down(
+        &mut self,
+        inputs: &Inputs,
+        seen: Seen,
+        since: u64,
+        let_go: Option<u64>,
+        events: &mut Vec<Event>,
+    ) {
         let disconnect = self
             .plan
             .action_index(StepAction::ChargeDisconnect, None)
@@ -1387,8 +1413,11 @@ impl Executor {
         // turning its output on for the request before, however briefly it stood.
         let output_off =
             self.answers_lines(inputs) && seen.link_up && seen.bits & self.plan.roles.charging == 0;
-        if output_off || now >= since.saturating_add(limit) {
+        let mut let_go = let_go;
+        if output_off && self.charge {
             self.charge = false;
+            let_go = Some(now);
+            self.state = State::WindDown { since, let_go };
         }
         if !self.charge && inputs.charge_contactor != Some(true) {
             let next = disconnect + 1;
@@ -1401,7 +1430,7 @@ impl Executor {
             } else {
                 self.enter(next, now, events);
             }
-        } else if now >= since.saturating_add(limit.saturating_mul(2)) {
+        } else if !self.charge && now >= let_go.unwrap_or(since).saturating_add(limit) {
             events.push(Event::TimedOut(number(disconnect)));
             let failure = self.failure(inputs, seen, disconnect, Cause::RobotAction);
             self.halt(failure, events);
@@ -1492,6 +1521,7 @@ impl Executor {
             self.wind = Wind::Failed(failure);
             self.state = State::WindDown {
                 since: inputs.now_ms,
+                let_go: None,
             };
             return;
         }
@@ -1626,6 +1656,13 @@ impl Executor {
     /// Ends the handshake with the lines down and the peer released, as `result`
     /// says or with the failure a charge wound down with.
     fn finish(&mut self, result: Result<(), Failure>, events: &mut Vec<Event>) {
+        if matches!(self.found, Found::Held { .. }) && self.charge && self.contact == Contact::Apart
+        {
+            self.bits = 0;
+            self.drive = None;
+            self.state = State::LetGo { result };
+            return;
+        }
         self.bits = 0;
         self.peer = None;
         self.charge = false;
@@ -1649,8 +1686,9 @@ impl Executor {
     /// Keeps a charge contactor found closed before the charger's contacts touch,
     /// as after a restart mid-charge, closed until the charger's output is off: it
     /// opens as at the end of every charge, never under power while that can be
-    /// told. Lowering the lines comes first, and asks the charger to stop. Once the
-    /// step's time runs out the run ends, and the contactor opens with it.
+    /// told. Lowering the lines comes first, and asks the charger to stop. Past the
+    /// first step's time the robot stands, raising [`Outputs::charger_live`], and a
+    /// run that ends meanwhile ends only once the output reads off.
     ///
     /// The first report of the contactor decides once whether there is one to
     /// hold, and an output read off after the lines went down lets it go for
@@ -1659,17 +1697,26 @@ impl Executor {
     fn hold_found_closed(&mut self, inputs: &Inputs, seen: Seen) {
         let starting = matches!(
             self.state,
-            State::Connect { .. } | State::Run { index: 0, .. } | State::AllOff { .. }
+            State::Connect { .. }
+                | State::Run { index: 0, .. }
+                | State::AllOff { .. }
+                | State::LetGo { .. }
         );
         if !self.plan.charges() || self.contact != Contact::Apart || !starting {
             return;
         }
         match (self.found, inputs.charge_contactor) {
             (Found::Unread, Some(closed)) => {
-                self.found = if closed { Found::Held } else { Found::Settled };
+                self.found = if closed {
+                    Found::Held {
+                        since: inputs.now_ms,
+                    }
+                } else {
+                    Found::Settled
+                };
                 self.charge = closed;
             }
-            (Found::Held, _)
+            (Found::Held { .. }, _)
                 if self.answers_lines(inputs)
                     && seen.link_up
                     && seen.bits & self.plan.roles.charging == 0 =>
@@ -1754,6 +1801,24 @@ impl Executor {
             paused,
             departing: self.held.now,
             door_shut: self.door.shut,
+            charger_live: self.charger_live(inputs.now_ms),
+        }
+    }
+
+    /// See [`Outputs::charger_live`].
+    fn charger_live(&self, now: u64) -> bool {
+        if !self.charge {
+            return false;
+        }
+        match (self.state, self.found) {
+            (State::WindDown { since, .. }, _) => self
+                .plan
+                .action_index(StepAction::ChargeDisconnect, None)
+                .is_some_and(|d| now >= since.saturating_add(self.plan.steps[d].timeout_ms)),
+            (_, Found::Held { since }) if self.contact == Contact::Apart => {
+                now >= since.saturating_add(self.plan.steps[0].timeout_ms)
+            }
+            _ => false,
         }
     }
 }

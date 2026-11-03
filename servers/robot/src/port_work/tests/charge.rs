@@ -388,6 +388,57 @@ fn a_charge_the_fleet_stops_ends_the_usual_way_out() {
     assert_eq!(robot.legs.len(), 2, "in and out");
 }
 
+/// The charger falling out of reach as the fleet stops the charge tells nothing of
+/// its output: the contactor stays closed, and once the disconnecting step's time
+/// has run out the work says the charger is left live, short of the alarm that
+/// halts a robot in the dock, and nothing times out. Heard again, its output off,
+/// the contactor opens and the work no longer says so. See ADR-108.
+#[test]
+fn a_charger_out_of_reach_after_the_stop_keeps_the_contactor_closed_and_says_so() {
+    // The standard charger's disconnecting step: 60 s of cycles.
+    const DISCONNECT_CYCLES: u32 = 3_000;
+    let (mut robot, step, link) = at_charger();
+    let mut since_stop: Option<u32> = None;
+    let mut live_from: Option<u32> = None;
+    let mut heard_again = false;
+    charge(&mut robot, &step, &link, |robot, work, powered| {
+        if let Some(cycles) = &mut since_stop {
+            *cycles += 1;
+            assert!(
+                robot.charge_closed,
+                "opened unheard, {cycles} cycles after the stop"
+            );
+            if robot.charger_live && live_from.is_none() {
+                live_from = Some(*cycles);
+            }
+            if *cycles == 2 * DISCONNECT_CYCLES {
+                assert!(robot.charger_live, "said for as long as it lasts");
+                assert!(!robot.halted_in_dock);
+                assert!(
+                    robot.stage_timeouts.is_empty(),
+                    "{:?}",
+                    robot.stage_timeouts
+                );
+                robot.world.set_scenario("A1", Scenario::Normal);
+                since_stop = None;
+                heard_again = true;
+            }
+        } else if powered == 10 && !heard_again {
+            work.stop_charge(ChargeStop::Fleet);
+            robot.world.set_scenario("A1", Scenario::Silent);
+            since_stop = Some(0);
+        }
+    });
+    let live_from = live_from.expect("the charger was never said to be left live");
+    assert!(
+        live_from.abs_diff(DISCONNECT_CYCLES) <= 2,
+        "said live {live_from} cycles after the stop"
+    );
+    assert!(heard_again);
+    assert!(!robot.charge_closed);
+    assert!(!robot.charger_live);
+}
+
 /// Taking the robot out of automatic at the charger stops the charge; once the
 /// charger lets it go, the robot is left where it stands for people to move.
 #[test]
