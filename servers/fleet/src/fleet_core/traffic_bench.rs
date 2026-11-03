@@ -2338,6 +2338,87 @@ fn a_late_copy_of_a_cancel_leaves_the_move_sent_round_alone() {
     assert_eq!(core.routes.get(&robot), route.as_ref());
 }
 
+/// A stop sent for an own move that already ended, to a robot still
+/// reporting it, leaves the course change standing when it does not reach the
+/// robot: it changed nothing of the robot's course. Only the cancel that made
+/// the change undoes it by going undelivered. Wait and park moves alike.
+#[test]
+fn an_undelivered_stop_of_an_ended_move_keeps_the_course_change() {
+    let (nodes, links) = ring_of_three(&["a"]);
+    let scene = Scene::new(nodes, &links, Vec::new());
+    for parking in [false, true] {
+        let mut core = scene.core();
+        let robot = Uuid::new_v4();
+        let old = Uuid::new_v4();
+        let at = input(robot, 0.0, 0.0, false);
+        let moves = if parking {
+            &mut core.park_moves
+        } else {
+            &mut core.wait_moves
+        };
+        moves.insert(
+            robot,
+            ParkMove {
+                task: old,
+                node: "Ta".to_owned(),
+                accepted: true,
+            },
+        );
+        core.take_route(
+            robot,
+            old,
+            ["a", "b", "Ta"].map(str::to_owned).to_vec(),
+            at.position,
+        );
+        core.reroute_cancels
+            .insert(old, BTreeSet::from(["b".to_owned()]));
+        core.note_course_change(&at, Some(old));
+        core.apply_robot_event(&RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: old,
+            error: CANCELLED.to_owned(),
+            attempt: 0,
+            handshake: None,
+            door: None,
+        });
+        let new = if parking {
+            core.park_moves[&robot].task
+        } else {
+            core.wait_moves[&robot].task
+        };
+        assert_ne!(old, new, "parking {parking}");
+        core.take_route(
+            robot,
+            new,
+            ["a", "wa", "Ta"].map(str::to_owned).to_vec(),
+            at.position,
+        );
+        core.confirm_dispatch(new, robot);
+        let turned = RobotInput {
+            theta: at.theta + 0.5,
+            ..at
+        };
+        assert!(!core.may_change_course(&turned, false));
+
+        let stop = core
+            .judge_reported_task(robot, Some(old))
+            .expect("the ended move the robot reports is stopped");
+        assert_eq!(stop.interrupt, Interrupt::CancelTask { task_id: old });
+        core.interrupt_undelivered(robot, &stop.interrupt);
+        assert!(core.changed_at.contains_key(&robot), "parking {parking}");
+        assert!(!core.may_change_course(&turned, false));
+        assert!(!core.may_change_course(&turned, true));
+
+        core.reroute_cancels.insert(new, BTreeSet::new());
+        core.note_course_change(&turned, Some(new));
+        core.interrupt_undelivered(robot, &Interrupt::CancelTask { task_id: new });
+        assert!(
+            !core.changed_at.contains_key(&robot),
+            "a cancel that made the change and never arrived undoes it"
+        );
+    }
+}
+
 /// A robot whose course the fleet changed at a node may be changed there
 /// again while it still faces the way it did: it never set off on the changed
 /// course, so a second change turns it once. Once it has turned there, it is
@@ -2349,7 +2430,7 @@ fn a_robot_turned_for_a_change_at_a_node_is_not_changed_there_again() {
     let (nodes, links) = ring_of_three(&["a", "b", "c"]);
     let mut core = Scene::new(nodes, &links, Vec::new()).core();
     let at_a = input(Uuid::new_v4(), 0.0, 0.0, false);
-    core.note_course_change(&at_a);
+    core.note_course_change(&at_a, None);
     assert!(core.may_change_course(&at_a, false), "not turned yet");
     let turned = RobotInput {
         theta: at_a.theta + 0.5,
