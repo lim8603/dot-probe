@@ -3522,8 +3522,9 @@ struct CourseChange {
     since: u64,
     /// The heading (rad) the robot faced then.
     theta: f64,
-    /// The task whose cancel made the change, if a cancel did: only that
-    /// cancel going undelivered undoes it, and only before the task ended.
+    /// The task whose cancel made the change, while that cancel is unanswered:
+    /// only it going undelivered undoes the change. Cleared once the task's try
+    /// ends (see [`FleetCore::settle_course_change`]).
     by: Option<Uuid>,
 }
 
@@ -5504,8 +5505,17 @@ impl FleetCore {
     }
 
     /// Remember `tasks` as ended work, so a robot still reporting one is told
-    /// to stop. The oldest are forgotten past [`ENDED_TASK_RETENTION`].
+    /// to stop. The oldest are forgotten past [`ENDED_TASK_RETENTION`]. A
+    /// course change one's cancel made stands from now (see
+    /// [`Self::settle_course_change`]): forgotten, the task would not keep a
+    /// later stop of it from undoing the change.
     fn note_ended_tasks(&mut self, tasks: impl IntoIterator<Item = Uuid>) {
+        let tasks: Vec<Uuid> = tasks.into_iter().collect();
+        for change in self.changed_at.values_mut() {
+            if change.by.is_some_and(|by| tasks.contains(&by)) {
+                change.by = None;
+            }
+        }
         let (order, set) = &mut self.ended_tasks;
         for task in tasks {
             if !set.insert(task) {
@@ -7584,11 +7594,22 @@ impl FleetCore {
     /// alarm until the node is free, for its route's one node is where it goes,
     /// not where it stands, and no release would hold it short of it. See
     /// ADR-107.
+    ///
+    /// A silent robot's key is not counted on automatic: its last report says
+    /// nothing of what a person did meanwhile, and one turned to manual and
+    /// back while unheard waits afresh once heard. A rejoin forgotten is noted
+    /// ended, so a robot still holding it, as one turned to manual does, is
+    /// told to stop rather than drive it on once back on automatic, onto a node
+    /// the fleet no longer holds for it.
     fn judge_rejoins(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
-        self.automatic_since
-            .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot && i.automatic));
-        for input in inputs.iter().filter(|i| i.automatic) {
+        let heard_on_automatic = |i: &RobotInput| i.automatic && !i.silent;
+        self.automatic_since.retain(|robot, _| {
+            inputs
+                .iter()
+                .any(|i| i.robot_id == *robot && heard_on_automatic(i))
+        });
+        for input in inputs.iter().filter(|i| heard_on_automatic(i)) {
             self.automatic_since.entry(input.robot_id).or_insert(now);
         }
         let Some(world) = self.world.as_ref() else {
@@ -7600,19 +7621,19 @@ impl FleetCore {
                 .iter()
                 .any(|i| i.robot_id == *robot && !world.can_set_off(i))
         });
-        let dropped: Vec<Uuid> = self
+        let dropped: Vec<(Uuid, Uuid)> = self
             .rejoin_moves
-            .keys()
-            .filter(|robot| {
+            .iter()
+            .filter(|(robot, _)| {
                 !inputs
                     .iter()
                     .any(|i| i.robot_id == **robot && i.automatic && !i.tripped)
             })
-            .copied()
+            .map(|(robot, rejoin)| (*robot, rejoin.task))
             .collect();
-        for robot in dropped {
-            self.rejoin_moves.remove(&robot);
-            self.clear_route(robot);
+        for (robot, task) in dropped {
+            tracing::info!(%robot, %task, "a rejoin is dropped: the robot is off automatic or tripped");
+            self.withdraw_rejoin(robot, task);
         }
         let busy = self.busy_robots();
         let mut rejoining: HashSet<Uuid> = self.rejoin_moves.keys().copied().collect();
@@ -7696,6 +7717,13 @@ impl FleetCore {
     /// taken. Traffic holds the node as the route's one node. None starts
     /// while a swap is reserved, the fleet stops or a hand-over is awaited, nor
     /// for a robot `given` work this tick. See ADR-107.
+    ///
+    /// Each goes out only while its node, and the nodes beside it, are free of
+    /// other robots as this tick's traffic and work left them, and of the
+    /// rejoins sent before it this tick: its release reaches the node at once,
+    /// so nothing would hold it short of a robot there. One not yet taken
+    /// whose node is held is withdrawn, and judged again next tick, where it
+    /// waits under the alarm.
     fn send_rejoins(
         &mut self,
         inputs: &[RobotInput],
@@ -7708,6 +7736,17 @@ impl FleetCore {
             .filter(|(_, rejoin)| !rejoin.accepted)
             .map(|(robot, rejoin)| (*robot, rejoin.clone()))
             .collect();
+        send.sort_unstable_by_key(|(robot, _)| *robot);
+        let mut claimed = BTreeSet::new();
+        let mut out = Vec::new();
+        for (robot, rejoin) in send {
+            if !self.rejoin_node_free(robot, &rejoin.node, inputs, &claimed) {
+                tracing::info!(%robot, node = %rejoin.node, "a rejoin not yet taken is withdrawn: another robot holds its node");
+                self.withdraw_rejoin(robot, rejoin.task);
+                continue;
+            }
+            out.extend(self.rejoin_dispatch(robot, &rejoin, inputs, &mut claimed));
+        }
         if self.reserved_world.is_none() && !self.stopping && !self.awaiting_handover {
             let busy = self.busy_robots();
             let mut robots: Vec<Uuid> = self.rejoining.iter().copied().collect();
@@ -7727,6 +7766,9 @@ impl FleetCore {
                 else {
                     continue;
                 };
+                if !self.rejoin_node_free(robot, &to.node, inputs, &claimed) {
+                    continue;
+                }
                 tracing::info!(%robot, node = %to.node, distance_m = to.distance, off_axis_deg = to.off_axis.to_degrees(), "bringing a robot off the network back onto its nearest node");
                 let rejoin = ParkMove {
                     task: Uuid::new_v4(),
@@ -7734,20 +7776,64 @@ impl FleetCore {
                     accepted: false,
                 };
                 self.rejoin_moves.insert(robot, rejoin.clone());
-                send.push((robot, rejoin));
+                out.extend(self.rejoin_dispatch(robot, &rejoin, inputs, &mut claimed));
             }
         }
-        send.sort_unstable_by_key(|(robot, _)| *robot);
-        send.into_iter()
-            .filter_map(|(robot, rejoin)| {
-                let from = inputs.iter().find(|i| i.robot_id == robot)?.position;
-                Some(DispatchIntent {
-                    robot_id: robot,
-                    task_uuid: rejoin.task,
-                    spec: self.rejoin_spec(&rejoin, robot, from, inputs),
-                })
-            })
-            .collect()
+        out
+    }
+
+    /// The dispatch of `rejoin` for `robot`, its node and the nodes beside it
+    /// added to those `claimed` this tick.
+    fn rejoin_dispatch(
+        &mut self,
+        robot: Uuid,
+        rejoin: &ParkMove,
+        inputs: &[RobotInput],
+        claimed: &mut BTreeSet<String>,
+    ) -> Option<DispatchIntent> {
+        let from = inputs.iter().find(|i| i.robot_id == robot)?.position;
+        claimed.insert(rejoin.node.clone());
+        if let Some(world) = self.world.as_ref() {
+            claimed.extend(
+                world
+                    .node_pairs
+                    .partners()
+                    .get(&rejoin.node)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
+        }
+        Some(DispatchIntent {
+            robot_id: robot,
+            task_uuid: rejoin.task,
+            spec: self.rejoin_spec(rejoin, robot, from, inputs),
+        })
+    }
+
+    /// Whether `node`, where `robot` is to be brought back onto the network,
+    /// is free: no other robot holds it or a node beside it, and it is not
+    /// `claimed` by a rejoin sent this tick.
+    fn rejoin_node_free(
+        &mut self,
+        robot: Uuid,
+        node: &str,
+        inputs: &[RobotInput],
+        claimed: &BTreeSet<String>,
+    ) -> bool {
+        !claimed.contains(node)
+            && self
+                .holds_of_others(robot, inputs)
+                .holders_of(node, robot)
+                .is_empty()
+    }
+
+    /// Forgets `robot`'s rejoin, driven as `task`, and notes the task ended:
+    /// a robot that took it and still reports it is told to stop.
+    fn withdraw_rejoin(&mut self, robot: Uuid, task: Uuid) {
+        self.rejoin_moves.remove(&robot);
+        self.clear_route(robot);
+        self.note_ended_tasks([task]);
     }
 
     /// The navigate spec of a rejoin: its route is the one node, driven onto
@@ -8357,13 +8443,7 @@ impl FleetCore {
             for event in &input.task_events {
                 // An earlier try's report is dropped first: it says nothing of
                 // the try out now, nor of the hold that try may stand under.
-                if self.is_stale_failure(event)
-                    || self.take_late_event(input.robot_id, event)
-                    || self.is_cancel_answer(event)
-                    || self.detour_door(input, event)
-                    || self.reroute_answer(input, event)
-                    || self.give_way_answer(input, event)
-                {
+                if self.take_answer(input, event) {
                     continue;
                 }
                 if let RobotTaskEvent::TaskFailed {
@@ -8662,6 +8742,39 @@ impl FleetCore {
         }
         would_stand
             && self.clock.sim_time_ms().saturating_sub(change.since) >= SAME_NODE_CHANGE_AFTER_MS
+    }
+
+    /// Settles the course change an ending in `event`, one of `input`'s
+    /// robot's reports, answers (see [`Self::settle_course_change`]), and says
+    /// whether the report is spent here: an earlier try's report dropped, or
+    /// the answer to a cancel the fleet sent to end work, to go round a door
+    /// or robots in the way, or to give way.
+    fn take_answer(&mut self, input: &RobotInput, event: &RobotTaskEvent) -> bool {
+        if matches!(
+            event,
+            RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
+        ) {
+            self.settle_course_change(input.robot_id, event.task_id());
+        }
+        self.is_stale_failure(event)
+            || self.take_late_event(input.robot_id, event)
+            || self.is_cancel_answer(event)
+            || self.detour_door(input, event)
+            || self.reroute_answer(input, event)
+            || self.give_way_answer(input, event)
+    }
+
+    /// Settles the course change of `robot` that `task`'s cancel made, now
+    /// that the robot reports the task's try ended: the change stands, and no
+    /// cancel of the task that goes undelivered later undoes it.
+    fn settle_course_change(&mut self, robot: Uuid, task: Uuid) {
+        if let Some(change) = self
+            .changed_at
+            .get_mut(&robot)
+            .filter(|change| change.by == Some(task))
+        {
+            change.by = None;
+        }
     }
 
     /// Records that the fleet changes `input`'s robot's course now, at the
@@ -9807,6 +9920,7 @@ impl FleetCore {
             .filter(|task| self.is_own_task(input.robot_id, *task))
             .collect();
         for task_id in finished {
+            self.settle_course_change(input.robot_id, task_id);
             self.apply_robot_event(&RobotTaskEvent::TaskCompleted {
                 robot_id: input.robot_id,
                 task_id,
@@ -14188,13 +14302,15 @@ impl FleetCore {
             Interrupt::CancelTask { task_id } => {
                 self.reroute_cancels.remove(task_id);
                 self.yield_cancels.remove(task_id);
-                // An ended task's cancel was answered: one that goes out after
-                // is a stop for a robot still reporting it.
+                // Only the cancel that made the change undoes it: once the
+                // task's try ended, the change stood (see
+                // `settle_course_change`), and a cancel of the task that goes
+                // out after, a stop of the ended task or of a later try, is
+                // another.
                 if self
                     .changed_at
                     .get(&robot_id)
                     .is_some_and(|change| change.by == Some(*task_id))
-                    && !self.ended_tasks.1.contains(task_id)
                 {
                     self.changed_at.remove(&robot_id);
                 }
@@ -30746,5 +30862,157 @@ pub(crate) mod tests {
             tick(&mut core, std::slice::from_ref(&at)).dispatches.len(),
             1
         );
+    }
+
+    /// The rejoins of `decision` sent to `robot`.
+    fn rejoins_to(decision: &TickDecision, robot: Uuid) -> usize {
+        decision
+            .dispatches
+            .iter()
+            .filter(|d| d.robot_id == robot && d.spec.rejoin)
+            .count()
+    }
+
+    /// A rejoin the robot did not take is not sent again onto its node once
+    /// another robot stands there: it is withdrawn, and the robot waits under
+    /// the alarm until the node is free.
+    #[test]
+    fn a_rejoin_not_taken_is_not_sent_again_onto_a_held_node() {
+        let mut core = rejoin_core(None);
+        let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let at = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+        tick(&mut core, std::slice::from_ref(&at));
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        let sent = tick(&mut core, std::slice::from_ref(&at));
+        let task = sent.dispatches[0].task_uuid;
+        core.dispatch_not_taken(task, robot);
+        let holder = handed_over(input(other, 10.0, 0.0, true), REJOIN_CONTRACT, &[]);
+        let robots = [at, holder];
+        let again = tick(&mut core, &robots);
+        assert_eq!(rejoins_to(&again, robot), 0, "{again:?}");
+        assert!(core.rejoin_moves.is_empty());
+        let held = tick(&mut core, &robots);
+        assert_eq!(rejoins_to(&held, robot), 0, "{held:?}");
+        assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+    }
+
+    /// Two robots stranded by one node are not both sent onto it in one tick:
+    /// the one sent first holds it, and the other waits.
+    #[test]
+    fn two_rejoins_onto_one_node_are_not_sent_in_one_tick() {
+        let mut core = rejoin_core(None);
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let robots = [
+            facing_back(a, (9.4, 0.3), REJOIN_CONTRACT),
+            facing_back(b, (9.4, -0.3), REJOIN_CONTRACT),
+        ];
+        tick(&mut core, &robots);
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        let sent = tick(&mut core, &robots);
+        assert_eq!(rejoins_to(&sent, a) + rejoins_to(&sent, b), 1, "{sent:?}");
+    }
+
+    /// Work dispatched in the tick a rejoin falls due, onto the rejoin's node,
+    /// and the rejoin are not both let reach the node: not in that tick, nor
+    /// in those after while the rejoin is under way, traffic holding the node
+    /// for it as its route's one node.
+    #[test]
+    fn work_onto_a_rejoin_node_and_the_rejoin_are_not_both_let_reach_it() {
+        let mut core = rejoin_core(None);
+        let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let robots = [
+            facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT),
+            handed_over(input(other, 0.0, 0.0, true), REJOIN_CONTRACT, &[]),
+        ];
+        tick(&mut core, &robots);
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).expect("a mission");
+        let sent = tick(&mut core, &robots);
+        let reaching_b = sent
+            .dispatches
+            .iter()
+            .filter(|d| {
+                let until = d
+                    .spec
+                    .released_until
+                    .map_or(d.spec.route.len(), |u| u as usize + 1);
+                d.spec.route.iter().take(until).any(|n| n == "B")
+            })
+            .count();
+        assert!(reaching_b <= 1, "{sent:?}");
+        let rejoin = sent
+            .dispatches
+            .iter()
+            .find(|d| d.spec.rejoin)
+            .expect("the rejoin is sent");
+        for dispatch in &sent.dispatches {
+            core.confirm_dispatch(dispatch.task_uuid, dispatch.robot_id);
+        }
+        let mut robots = robots;
+        robots[0].reported_executing = Some(rejoin.task_uuid);
+        for _ in 0..3 {
+            let later = tick(&mut core, &robots);
+            assert!(
+                !later.interrupts.iter().any(|i| i.robot_id == other
+                    && matches!(i.interrupt, Interrupt::Release { released_until, .. } if released_until >= 1)),
+                "the work is let onto B while the rejoin drives there: {later:?}"
+            );
+        }
+    }
+
+    /// A robot that took its rejoin and is turned to manual before it gets
+    /// there still holds the move: the fleet forgets it and tells the robot to
+    /// stop it, so it does not drive it on once back on automatic, onto a node
+    /// the fleet no longer holds for it.
+    #[test]
+    fn a_taken_rejoin_dropped_on_manual_is_stopped() {
+        let mut core = rejoin_core(None);
+        let robot = Uuid::new_v4();
+        let mut at = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+        tick(&mut core, std::slice::from_ref(&at));
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        let sent = tick(&mut core, std::slice::from_ref(&at));
+        let task = sent.dispatches[0].task_uuid;
+        core.confirm_dispatch(task, robot);
+        at.reported_task = Some(task);
+        at.reported_executing = Some(task);
+        at.run_state = RobotRunState::Navigating;
+        at.available = false;
+        at.automatic = false;
+        let stopped = (0..2).any(|_| {
+            tick(&mut core, std::slice::from_ref(&at))
+                .interrupts
+                .iter()
+                .any(|i| {
+                    i.robot_id == robot && i.interrupt == Interrupt::CancelTask { task_id: task }
+                })
+        });
+        assert!(core.rejoin_moves.is_empty());
+        assert!(stopped, "the robot is told to stop the move it holds");
+    }
+
+    /// A robot unheard for a while is not counted on automatic meanwhile: its
+    /// key may have been turned to manual and back. Heard again on automatic,
+    /// it waits [`REJOIN_AFTER_AUTO_MS`] afresh before it is brought back.
+    #[test]
+    fn a_rejoin_waits_afresh_after_the_robot_was_unheard() {
+        let mut core = rejoin_core(None);
+        let robot = Uuid::new_v4();
+        let on_a = facing_back(robot, (0.0, 0.0), REJOIN_CONTRACT);
+        tick(&mut core, std::slice::from_ref(&on_a));
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        let unheard = RobotInput {
+            silent: true,
+            available: false,
+            ..on_a
+        };
+        tick(&mut core, &[unheard]);
+        let back = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+        let first = tick(&mut core, std::slice::from_ref(&back));
+        assert_eq!(rejoins_to(&first, robot), 0, "{first:?}");
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        let settled = tick(&mut core, std::slice::from_ref(&back));
+        assert_eq!(rejoins_to(&settled, robot), 1, "{settled:?}");
     }
 }

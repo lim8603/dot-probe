@@ -2572,12 +2572,14 @@ fn a_late_copy_of_a_cancel_leaves_the_move_sent_round_alone() {
 /// A stop sent for an own move that already ended, to a robot still
 /// reporting it, leaves the course change standing when it does not reach the
 /// robot: it changed nothing of the robot's course. Only the cancel that made
-/// the change undoes it by going undelivered. Wait and park moves alike.
+/// the change undoes it by going undelivered. Wait and park moves alike, and
+/// so too once so much other work has ended since that the fleet no longer
+/// remembers the old move as ended.
 #[test]
 fn an_undelivered_stop_of_an_ended_move_keeps_the_course_change() {
     let (nodes, links) = ring_of_three(&["a"]);
     let scene = Scene::new(nodes, &links, Vec::new());
-    for parking in [false, true] {
+    for (parking, forgotten) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut core = scene.core();
         let robot = Uuid::new_v4();
         let old = Uuid::new_v4();
@@ -2635,6 +2637,10 @@ fn an_undelivered_stop_of_an_ended_move_keeps_the_course_change() {
             .judge_reported_task(robot, Some(old))
             .expect("the ended move the robot reports is stopped");
         assert_eq!(stop.interrupt, Interrupt::CancelTask { task_id: old });
+        if forgotten {
+            core.note_ended_tasks((0..ENDED_TASK_RETENTION).map(|_| Uuid::new_v4()));
+            assert!(!core.ended_tasks.1.contains(&old));
+        }
         core.interrupt_undelivered(robot, &stop.interrupt);
         assert!(core.changed_at.contains_key(&robot), "parking {parking}");
         assert!(!core.may_change_course(&turned, false));
