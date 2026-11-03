@@ -9,6 +9,12 @@
 //! (holding the load raised); the down limit reports [`AttachmentState::Idle`].
 //! A target height is a motion toward it that stops there.
 //!
+//! The lift acts on a command [`RESPONSE_MS`] after it is given
+//! ([`VirtualLift::with_response`]), as a real one does on its next cycle, and
+//! moves as before until then: right after a command it still reports the motion
+//! before it. A command given before the one ahead of it was acted on replaces it.
+//! See ADR-108.
+//!
 //! A fork given a payload ([`VirtualLift::with_payload`]) moves it as a fork
 //! does: rising through the load surface of the port the robot faces, it lifts
 //! the port's payload off; sinking through it, it sets its own down. The port is
@@ -17,7 +23,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use probe_attachment::{
     AttachmentError, AttachmentPort, AttachmentState, AttachmentType, ControlMode, LiftCapability,
@@ -27,6 +33,21 @@ use probe_device::{DeviceInfo, SensorHealth, SensorStatus};
 
 /// Position tolerance (m) for treating the lift as having reached an end-stop.
 const END_STOP_EPS: f64 = 1e-4;
+
+/// How long the lift takes to act on a command, in ms, unless told otherwise: one
+/// cycle of a device at 50 Hz.
+pub const RESPONSE_MS: u64 = 20;
+
+/// A commanded motion, from when the lift acts on it.
+#[derive(Debug, Clone, Copy)]
+struct Segment {
+    motion: LiftMotion,
+    /// Where a motion toward a target height stops, in m.
+    target: Option<f64>,
+    /// Where the lift stood when it began, in m.
+    from_m: f64,
+    from: Instant,
+}
 
 /// Integrates the lift position over `elapsed_s` under `motion`, clamped to
 /// `[down, up]`. Pure — the single source of truth for the motion model.
@@ -66,22 +87,21 @@ pub struct VirtualLift {
     rate_m_s: f64,
     down_limit_m: f64,
     up_limit_m: f64,
-    motion: LiftMotion,
-    /// Where a motion toward a target height stops, in m.
-    target: Option<f64>,
-    /// Position captured at the moment of the last command.
-    pos_at_cmd: f64,
-    /// When the last command was issued (the integration epoch).
-    cmd_at: Instant,
+    response: Duration,
+    /// The motion acted on.
+    acting: Segment,
+    /// The command given and not yet acted on.
+    next: Option<Segment>,
     payload: Option<Payload>,
 }
 
 impl std::fmt::Debug for VirtualLift {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let now = self.segment_at(Instant::now());
         f.debug_struct("VirtualLift")
             .field("id", &self.id)
-            .field("motion", &self.motion)
-            .field("target", &self.target)
+            .field("motion", &now.motion)
+            .field("target", &now.target)
             .field("position", &self.position())
             .finish_non_exhaustive()
     }
@@ -99,12 +119,24 @@ impl VirtualLift {
             rate_m_s,
             down_limit_m: 0.0,
             up_limit_m,
-            motion: LiftMotion::Stop,
-            target: None,
-            pos_at_cmd: 0.0,
-            cmd_at: Instant::now(),
+            response: Duration::from_millis(RESPONSE_MS),
+            acting: Segment {
+                motion: LiftMotion::Stop,
+                target: None,
+                from_m: 0.0,
+                from: Instant::now(),
+            },
+            next: None,
             payload: None,
         }
+    }
+
+    /// Acts on each command `response` after it is given, in place of
+    /// [`RESPONSE_MS`]; zero acts on it at once.
+    #[must_use]
+    pub const fn with_response(mut self, response: Duration) -> Self {
+        self.response = response;
+        self
     }
 
     /// Makes it a fork that carries a payload, `loaded` or not, to and from the
@@ -155,34 +187,65 @@ impl VirtualLift {
     /// Current integrated height (m).
     #[must_use]
     pub fn position(&self) -> f64 {
-        let (down, up) = self.travel();
+        self.position_at(Instant::now())
+    }
+
+    /// The motion the lift acts on at `at`.
+    fn segment_at(&self, at: Instant) -> Segment {
+        match self.next {
+            Some(next) if next.from <= at => next,
+            _ => self.acting,
+        }
+    }
+
+    /// The height at `at` (m).
+    fn position_at(&self, at: Instant) -> f64 {
+        let segment = self.segment_at(at);
+        let (down, up) = self.travel(segment);
         integrate(
-            self.motion,
-            self.pos_at_cmd,
+            segment.motion,
+            segment.from_m,
             self.rate_m_s,
-            self.cmd_at.elapsed().as_secs_f64(),
+            at.saturating_duration_since(segment.from).as_secs_f64(),
             down,
             up,
         )
     }
 
-    /// The range the current motion moves in: the end-stops, narrowed to the
-    /// target on the side the lift moves toward it.
-    fn travel(&self) -> (f64, f64) {
-        match (self.motion, self.target) {
+    /// The range `segment` moves in: the end-stops, narrowed to the target on the
+    /// side the lift moves toward it.
+    fn travel(&self, segment: Segment) -> (f64, f64) {
+        match (segment.motion, segment.target) {
             (LiftMotion::Up, Some(target)) => (self.down_limit_m, target),
             (LiftMotion::Down, Some(target)) => (target, self.up_limit_m),
             _ => (self.down_limit_m, self.up_limit_m),
         }
     }
 
-    /// Re-anchors the integration epoch to "now" at the current position and
-    /// applies a new commanded motion.
+    /// When a command given now is acted on, and where the lift stands then: a
+    /// command whose time has come is taken up, and one whose time has not is
+    /// dropped, as the lift reads only the latest.
+    fn next_turn(&mut self) -> (Instant, f64) {
+        self.observe();
+        let now = Instant::now();
+        if let Some(next) = self.next.take()
+            && next.from <= now
+        {
+            self.acting = next;
+        }
+        let from = now + self.response;
+        (from, self.position_at(from))
+    }
+
+    /// Gives a motion, acted on [`with_response`](Self::with_response) from now.
     fn command(&mut self, motion: LiftMotion, target: Option<f64>) {
-        self.pos_at_cmd = self.observe();
-        self.cmd_at = Instant::now();
-        self.motion = motion;
-        self.target = target;
+        let (from, from_m) = self.next_turn();
+        self.next = Some(Segment {
+            motion,
+            target,
+            from_m,
+            from,
+        });
     }
 }
 
@@ -209,12 +272,13 @@ impl AttachmentPort for VirtualLift {
 
     fn state(&self) -> AttachmentState {
         let pos = self.observe();
+        let now = self.segment_at(Instant::now());
         let at_up = pos >= self.up_limit_m - END_STOP_EPS;
         let at_down = pos <= self.down_limit_m + END_STOP_EPS;
-        let at_target = self
+        let at_target = now
             .target
             .is_some_and(|target| (pos - target).abs() <= END_STOP_EPS);
-        match self.motion {
+        match now.motion {
             // Raised and settled: holding the load against gravity.
             _ if at_up => AttachmentState::Holding,
             // Resting at the floor.
@@ -255,13 +319,18 @@ impl LiftPort for VirtualLift {
         if !(self.down_limit_m..=self.up_limit_m).contains(&height_m) {
             return Err(AttachmentError::OutOfRange);
         }
-        let pos = self.observe();
-        let motion = if height_m > pos {
+        let (from, from_m) = self.next_turn();
+        let motion = if height_m > from_m {
             LiftMotion::Up
         } else {
             LiftMotion::Down
         };
-        self.command(motion, Some(height_m));
+        self.next = Some(Segment {
+            motion,
+            target: Some(height_m),
+            from_m,
+            from,
+        });
         Ok(())
     }
 
@@ -295,7 +364,48 @@ impl LiftPort for VirtualLift {
 mod tests {
     use super::*;
     use std::thread::sleep;
-    use std::time::Duration;
+
+    /// A lift that acts on its commands at once, for the tests of its motion.
+    fn instant(id: &str, rate_m_s: f64, up_limit_m: f64) -> VirtualLift {
+        VirtualLift::new(id, rate_m_s, up_limit_m).with_response(Duration::ZERO)
+    }
+
+    /// A lift acts on a command a response time after it is given, and moves as
+    /// before until then: a motion just asked for has not begun, and a stop just
+    /// asked for has not stopped it. See ADR-108.
+    #[test]
+    fn a_command_is_acted_on_a_response_time_later_and_the_motion_before_shows_until_then() {
+        let response = Duration::from_millis(RESPONSE_MS);
+        let mut lift = VirtualLift::new("lift-v", 1.0, 1.0);
+        lift.set_motion(LiftMotion::Up).unwrap();
+        assert_eq!(lift.state(), AttachmentState::Idle, "not yet moving");
+        assert_eq!(lift.height(), Some(0.0));
+        sleep(response * 3);
+        assert_eq!(lift.state(), AttachmentState::Working);
+        let moving = lift.height().unwrap();
+        assert!(moving > 0.0);
+
+        lift.cancel().unwrap();
+        assert_eq!(lift.state(), AttachmentState::Working, "not yet stopped");
+        sleep(response * 3);
+        let stopped = lift.height().unwrap();
+        assert!(stopped > moving, "rose on until the stop was acted on");
+        assert_eq!(lift.state(), AttachmentState::Holding);
+        sleep(response * 2);
+        assert!((lift.height().unwrap() - stopped).abs() < 1e-9);
+    }
+
+    /// A command given before the one ahead of it was acted on replaces it: the
+    /// lift never acts on the first.
+    #[test]
+    fn a_command_not_yet_acted_on_is_replaced_by_the_next() {
+        let mut lift = VirtualLift::new("lift-v", 10.0, 1.0);
+        lift.set_target(0.5).unwrap();
+        lift.set_motion(LiftMotion::Stop).unwrap();
+        sleep(Duration::from_millis(RESPONSE_MS * 3));
+        assert_eq!(lift.height(), Some(0.0));
+        assert_eq!(lift.state(), AttachmentState::Idle);
+    }
 
     #[test]
     fn integrate_clamps_to_limits() {
@@ -311,7 +421,7 @@ mod tests {
 
     #[test]
     fn starts_idle_at_down_stop() {
-        let lift = VirtualLift::new("lift-v", 1.0, 0.5);
+        let lift = instant("lift-v", 1.0, 0.5);
         assert_eq!(lift.state(), AttachmentState::Idle);
         assert!(lift.is_down_complete());
         assert!(!lift.is_up_complete());
@@ -323,7 +433,7 @@ mod tests {
     #[test]
     fn raises_over_time_then_holds() {
         // Fast lift: 10 m/s over a 0.02 m travel completes in ~2 ms.
-        let mut lift = VirtualLift::new("lift-v", 10.0, 0.02);
+        let mut lift = instant("lift-v", 10.0, 0.02);
         lift.set_motion(LiftMotion::Up).unwrap();
         // Immediately after the command it is working, not yet up.
         assert_eq!(lift.state(), AttachmentState::Working);
@@ -338,7 +448,7 @@ mod tests {
     #[test]
     fn cancel_stops_and_holds_mid_travel() {
         // Rise off the floor, then cancel before reaching the up end-stop.
-        let mut lift = VirtualLift::new("lift-v", 10.0, 10.0);
+        let mut lift = instant("lift-v", 10.0, 10.0);
         lift.set_motion(LiftMotion::Up).unwrap();
         sleep(Duration::from_millis(5)); // ~0.05 m, well clear of both stops
         lift.cancel().unwrap();
@@ -350,7 +460,7 @@ mod tests {
 
     #[test]
     fn a_target_is_reached_from_below_and_above_and_held() {
-        let mut lift = VirtualLift::new("lift-v", 10.0, 1.0);
+        let mut lift = instant("lift-v", 10.0, 1.0);
         lift.set_target(0.05).unwrap();
         assert_eq!(lift.state(), AttachmentState::Working);
         sleep(Duration::from_millis(30));
@@ -382,7 +492,7 @@ mod tests {
         let carried = Arc::new(AtomicBool::new(loaded));
         let material = Arc::new(AtomicBool::new(on_port));
         let port = Arc::clone(&material);
-        let lift = VirtualLift::new("fork-v", 10.0, 1.0).with_payload(
+        let lift = instant("fork-v", 10.0, 1.0).with_payload(
             Arc::clone(&carried),
             Box::new(move || Some((Arc::clone(&port), Some(0.03)))),
         );
@@ -433,7 +543,7 @@ mod tests {
 
     #[test]
     fn a_target_outside_the_travel_is_refused() {
-        let mut lift = VirtualLift::new("lift-v", 1.0, 0.5);
+        let mut lift = instant("lift-v", 1.0, 0.5);
         assert_eq!(lift.set_target(0.6), Err(AttachmentError::OutOfRange));
         assert_eq!(lift.set_target(-0.1), Err(AttachmentError::OutOfRange));
         assert_eq!(lift.state(), AttachmentState::Idle);
@@ -441,14 +551,14 @@ mod tests {
 
     #[test]
     fn height_gated_by_capability() {
-        let mut lift = VirtualLift::new("lift-v", 1.0, 0.5);
+        let mut lift = instant("lift-v", 1.0, 0.5);
         lift.capabilities = LiftCapability::empty();
         assert_eq!(lift.height(), None);
     }
 
     #[test]
     fn accessible_via_dyn_attachment_port() {
-        let lift = VirtualLift::new("lift-v", 1.0, 0.5);
+        let lift = instant("lift-v", 1.0, 0.5);
         let port: &dyn AttachmentPort = &lift;
         assert_eq!(port.attachment_type(), AttachmentType::Lift);
         assert_eq!(port.device_id(), "lift-v");

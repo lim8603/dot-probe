@@ -520,6 +520,7 @@ mod tests {
                     now_ms: now,
                     pio: self.pio.latest_sample(),
                     pio_current: true,
+                    pio_read: now / CYCLE_MS,
                     own_load: Some(false),
                     drive,
                     transfer: None,

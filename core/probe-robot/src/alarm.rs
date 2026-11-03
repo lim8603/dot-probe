@@ -267,6 +267,12 @@ catalog! {
     CHARGE_SOC_STAGNANT = Warning, Power, Source;
     /// No charge current flowed while charging.
     CHARGE_NO_CURRENT = Warning, Power, Source;
+    /// The charger's output has not read off within the time given for it after
+    /// the robot asked it off, or the robot cannot hear it: the charge contactor
+    /// stays closed, as opening it under power would arc, and the robot stands at
+    /// the charger, keeping its work, until the output reads off. An emergency
+    /// stop still opens it. See ADR-108.
+    CHARGER_OUTPUT_NOT_OFF = Danger, Power, Source;
     /// A brake told to engage did not.
     BRAKE_ENGAGE_TIMEOUT = Critical, Drive, Source;
     /// A brake reports a fault but still holds.

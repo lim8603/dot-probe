@@ -224,6 +224,9 @@ pub struct SafetyInputs {
     /// The equipment pauses the step of the handshake under way: written by the
     /// handshake, read by the safety loop.
     equipment_paused: std::sync::atomic::AtomicBool,
+    /// The charge contactor stays closed for want of the charger's output read
+    /// off: written by the charge, read by the safety loop.
+    charger_live: std::sync::atomic::AtomicBool,
     /// The robot drives through a door that shows itself not open: written by the
     /// door pass, read by the safety loop.
     door_not_open: std::sync::atomic::AtomicBool,
@@ -737,6 +740,7 @@ impl SafetyInputs {
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
                 equipment_paused: std::sync::atomic::AtomicBool::new(false),
+                charger_live: std::sync::atomic::AtomicBool::new(false),
                 door_not_open: std::sync::atomic::AtomicBool::new(false),
                 contactor_open_unconfirmed: std::sync::atomic::AtomicBool::new(false),
                 steer_check_unconfirmed: std::sync::atomic::AtomicBool::new(false),
@@ -1325,6 +1329,15 @@ impl SafetyInputs {
             .store(paused, std::sync::atomic::Ordering::Release);
     }
 
+    /// Says whether the charge contactor stays closed for want of the charger's
+    /// output read off: while it does, the safety loop raises
+    /// `CHARGER_OUTPUT_NOT_OFF`, a grade short of a full stop, which would open the
+    /// contactor under power. Wait-free.
+    pub fn set_charger_live(&self, live: bool) {
+        self.charger_live
+            .store(live, std::sync::atomic::Ordering::Release);
+    }
+
     /// Says whether the robot drives through a door that shows itself not open:
     /// while it does, the safety loop raises `DOOR_NOT_OPEN_ON_PASS`, which pauses
     /// the robot. Wait-free.
@@ -1550,6 +1563,9 @@ impl SafetyInputs {
     /// Raises the alarms the robot's work keeps standing for as long as it says.
     fn raise_work_flags(&self, raw: &mut ActiveAlarms) {
         self.raise_equipment_paused(raw);
+        if self.charger_live.load(std::sync::atomic::Ordering::Acquire) {
+            raw.raise(codes::CHARGER_OUTPUT_NOT_OFF);
+        }
         if self
             .door_not_open
             .load(std::sync::atomic::Ordering::Acquire)
@@ -4237,6 +4253,36 @@ mod tests {
         inputs.set_door_not_open(true);
         assert!(raised());
         inputs.set_door_not_open(false);
+        assert!(!raised());
+    }
+
+    /// A charger left live stands as a danger for as long as the charge says, short
+    /// of a full stop: the verdict it brings keeps the charge contactor closed, as
+    /// the charge asks, for opening it would break the circuit under power. See
+    /// ADR-108.
+    #[test]
+    fn a_charger_left_live_stands_short_of_a_full_stop_and_keeps_the_contactor_closed() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let raised = || {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_work_flags(&mut raw);
+            raw.contains(codes::CHARGER_OUTPUT_NOT_OFF)
+        };
+        let grade = codes::CHARGER_OUTPUT_NOT_OFF.spec().grade;
+        assert_eq!(grade, probe_robot::AlarmGrade::Danger);
+        assert!(!raised());
+        inputs.want_charge(true);
+        inputs.set_charger_live(true);
+        assert!(raised());
+        inputs.decide_full_stop(
+            brake_binding::engage_demanded(Some(grade), false),
+            inputs.estop_clears(),
+        );
+        assert!(
+            inputs.charge_close_wanted(),
+            "the alarm cut the charge it stands for"
+        );
+        inputs.set_charger_live(false);
         assert!(!raised());
     }
 

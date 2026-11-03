@@ -1,5 +1,6 @@
 //! Runs are timed on the wall clock, so each test checks a run right after it starts
-//! and well after it ends, never in between.
+//! and well after it ends, never in between. The conveyor acts on commands at once
+//! here but for the tests of its response time.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,7 +9,7 @@ use std::time::Duration;
 
 use probe_attachment::{AttachmentPort, AttachmentState, ConveyorMotion, ConveyorPort};
 
-use super::VirtualConveyor;
+use super::{RESPONSE_MS, VirtualConveyor};
 
 const RUN_MS: u64 = 60;
 /// Long enough that a check right after the start always comes before the crossing.
@@ -28,7 +29,8 @@ fn facing(run_ms: u64, loaded: bool, on_equipment: bool) -> (VirtualConveyor, Ar
         run_ms,
         Arc::new(AtomicBool::new(loaded)),
         Box::new(move || Some(Arc::clone(&peer))),
-    );
+    )
+    .with_response(Duration::ZERO);
     (conveyor, material)
 }
 
@@ -109,7 +111,8 @@ fn a_payload_run_off_with_nothing_faced_leaves_the_robot() {
         RUN_MS,
         Arc::new(AtomicBool::new(true)),
         Box::new(|| None),
-    );
+    )
+    .with_response(Duration::ZERO);
     conveyor.set_motion(ConveyorMotion::Reverse).unwrap();
     past_the_run();
     assert!(!conveyor.is_loaded());
@@ -123,9 +126,47 @@ fn nothing_faced_leaves_nothing_to_take() {
         RUN_MS,
         Arc::new(AtomicBool::new(false)),
         Box::new(|| None),
-    );
+    )
+    .with_response(Duration::ZERO);
     conveyor.set_motion(ConveyorMotion::Forward).unwrap();
     past_the_run();
     assert!(!conveyor.is_loaded());
     assert_eq!(conveyor.state(), AttachmentState::Working);
+}
+
+/// Past a response time, and short of a run of [`SLOW_RUN_MS`].
+fn past_the_response() {
+    sleep(Duration::from_millis(RESPONSE_MS * 3));
+}
+
+/// A conveyor acts on a command a response time after it is given, and shows the
+/// run before until then: a run just asked for still reads stopped, and a stop
+/// just asked for still reads running. See ADR-108.
+#[test]
+fn a_command_is_acted_on_a_response_time_later_and_the_run_before_shows_until_then() {
+    let material = Arc::new(AtomicBool::new(true));
+    let peer = Arc::clone(&material);
+    let mut conveyor = VirtualConveyor::new(
+        "conveyor",
+        SLOW_RUN_MS,
+        Arc::new(AtomicBool::new(false)),
+        Box::new(move || Some(Arc::clone(&peer))),
+    );
+    conveyor.set_motion(ConveyorMotion::Forward).unwrap();
+    assert_eq!(conveyor.state(), AttachmentState::Idle, "not yet running");
+    past_the_response();
+    assert_eq!(conveyor.state(), AttachmentState::Working);
+
+    conveyor.cancel().unwrap();
+    assert_eq!(
+        conveyor.state(),
+        AttachmentState::Working,
+        "not yet stopped"
+    );
+    past_the_response();
+    assert_eq!(conveyor.state(), AttachmentState::Idle);
+    assert!(
+        material.load(Ordering::Acquire),
+        "stopped before the crossing"
+    );
 }

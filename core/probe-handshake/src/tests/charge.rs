@@ -113,6 +113,9 @@ struct Bench {
     late: bool,
     /// What the charger showed before the last cycle's lines reached it.
     before: u8,
+    /// The PIO link is down: the robot hears nothing of the charger, which still
+    /// sees the robot's lines.
+    link_lost: bool,
     /// The last cycle's lines differ from the ones before.
     changed: bool,
     drive: Option<Report>,
@@ -133,6 +136,7 @@ impl Bench {
             lines: 0,
             late: false,
             before: 0,
+            link_lost: false,
             changed: false,
             drive: None,
             drives: Vec::new(),
@@ -158,11 +162,19 @@ impl Bench {
     fn cycle(&mut self, executor: &mut Executor) -> Outputs {
         let inputs = Inputs {
             now_ms: self.now,
-            pio: Some(PioSample {
-                inputs: if self.late { self.before } else { self.bits() },
-                link: PioLink::Connected,
+            pio: Some(if self.link_lost {
+                PioSample {
+                    inputs: 0,
+                    link: PioLink::Connecting,
+                }
+            } else {
+                PioSample {
+                    inputs: if self.late { self.before } else { self.bits() },
+                    link: PioLink::Connected,
+                }
             }),
             pio_current: !(self.late && self.changed),
+            pio_read: self.now / TICK_MS,
             own_load: Some(false),
             drive: self.drive,
             transfer: None,
@@ -619,22 +631,67 @@ fn a_charger_that_never_releases_keeps_the_robot_docked() {
     assert!(!bench.closed);
 }
 
-/// A charger whose output stays on after the request drops: the contactor opens
-/// anyway once the disconnecting step's time has run out.
+/// The disconnecting step's time, in ms, as the standard charger has it.
+const DISCONNECT_MS: u64 = 60_000;
+
+/// Cycles from a stop of the charge at `stopped` through twice the disconnecting
+/// step's time, the robot hearing no output off: the contactor stays closed, the
+/// robot stands, and it says so once the step's time has run out.
+fn hold_unheard_output_off(executor: &mut Executor, bench: &mut Bench, stopped: u64) {
+    while bench.now < stopped + 2 * DISCONNECT_MS + TICK_MS {
+        let at = bench.now;
+        let out = bench.cycle(executor);
+        assert!(out.charge, "opened with no output read off at {at} ms");
+        assert_eq!(
+            out.charger_live,
+            at >= stopped + DISCONNECT_MS,
+            "standing on a live charger, said at {} ms",
+            at - stopped
+        );
+    }
+    assert!(!bench.broke_live);
+    assert!(bench.finished().is_none(), "{:?}", bench.finished());
+    assert!(!bench.events.iter().any(|e| matches!(e, Event::TimedOut(_))));
+    assert!(!bench.drives.contains(&DriveTo::EntryNode));
+}
+
+/// A charger whose output stays on after the request drops: the disconnecting
+/// step's time is no sign the output is off, so past it the contactor stays closed
+/// and the robot stands, saying so. Once the output reads off the contactor opens
+/// and the charge ends as asked. See ADR-108.
 #[test]
-fn an_output_that_stays_on_opens_the_contactor_once_the_disconnecting_step_runs_out() {
+fn an_output_that_stays_on_keeps_the_contactor_closed_until_it_reads_off() {
     let (mut executor, mut bench) = start();
     bench.quirk = Quirk::Deaf;
     bench.run_until(&mut executor, Bench::charging);
     executor.stop_charge();
     let stopped = bench.now;
-    bench.run_until(&mut executor, |b| !b.closed);
-    assert!(
-        bench.now >= stopped + 60_000,
-        "opened at {} ms",
-        bench.now - stopped
-    );
-    assert!(bench.broke_live);
+    hold_unheard_output_off(&mut executor, &mut bench, stopped);
+
+    bench.quirk = Quirk::None;
+    let end = bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())));
+    assert!(!bench.broke_live);
+    assert!(!end.charger_live);
+    assert!(bench.drives.contains(&DriveTo::EntryNode));
+}
+
+/// A PIO link lost while the charge winds down says nothing of the charger's
+/// output: the contactor stays closed past the disconnecting step's time, and
+/// opens once the output is read off again. See ADR-108.
+#[test]
+fn a_lost_link_while_winding_down_keeps_the_contactor_closed_until_the_output_reads_off() {
+    let (mut executor, mut bench) = start();
+    bench.run_until(&mut executor, Bench::charging);
+    executor.stop_charge();
+    bench.link_lost = true;
+    let stopped = bench.now;
+    hold_unheard_output_off(&mut executor, &mut bench, stopped);
+
+    bench.link_lost = false;
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())));
+    assert!(!bench.broke_live);
 }
 
 /// People who took the robot over get it where it stands: once the charger lets it
@@ -731,6 +788,7 @@ fn against_simulated(executor: &mut Executor, charger: &mut SimCharger, stop: bo
                 link: PioLink::Connected,
             }),
             pio_current: true,
+            pio_read: now / TICK_MS,
             own_load: Some(false),
             drive,
             transfer: None,
@@ -958,26 +1016,31 @@ fn a_charge_begun_mid_charge_opens_the_contactor_only_once_the_output_is_off() {
     assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::EntryNode]);
 }
 
-/// A charger that keeps its output on holds the first step: nothing goes on, the
-/// contactor stays closed until the step's time runs out, and nothing drives.
+/// A charger that keeps its output on holds the first step: nothing goes on and
+/// nothing drives. The step times out, but the run, over, keeps the contactor
+/// closed and the robot standing, saying so, until the output reads off: only then
+/// does it end with the step's failure. See ADR-108.
 #[test]
-fn a_charger_left_giving_power_holds_the_first_step_until_it_times_out() {
+fn a_charger_left_giving_power_keeps_the_contactor_closed_past_the_first_steps_time() {
     let (mut executor, mut bench) = restarted_mid_charge();
     bench.quirk = Quirk::Deaf;
-    while bench.finished().is_none() && bench.now < LIMIT_MS {
+    let first_ms = charge_plan().steps[0].timeout_ms;
+    while bench.now < 3 * first_ms {
+        let at = bench.now;
         let out = bench.cycle(&mut executor);
-        if bench.finished().is_none() {
-            assert!(
-                out.charge,
-                "the contactor opened under power at {} ms",
-                bench.now
-            );
-        }
+        assert!(out.charge, "the contactor opened under power at {at} ms");
+        assert_eq!(out.charger_live, at >= first_ms, "at {at} ms");
     }
-    let failure = bench.finished().unwrap().unwrap_err();
-    assert_eq!((failure.step, failure.cause), (0, Cause::EquipmentDelay));
+    assert!(bench.finished().is_none(), "{:?}", bench.finished());
     assert!(bench.events.contains(&Event::TimedOut(0)));
     assert!(!bench.events.contains(&Event::StepEntered(1)));
+
+    bench.quirk = Quirk::None;
+    let end = bench.run(&mut executor);
+    let failure = bench.finished().unwrap().unwrap_err();
+    assert_eq!((failure.step, failure.cause), (0, Cause::EquipmentDelay));
+    assert!(!bench.broke_live);
+    assert!(!end.charge && !end.charger_live);
     assert!(bench.drives.is_empty());
 }
 

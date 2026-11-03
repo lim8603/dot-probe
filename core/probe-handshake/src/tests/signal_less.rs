@@ -91,6 +91,7 @@ fn run(direction: TransferDirection, retries: u8, script: Script) -> Run {
             now_ms: now,
             pio: None,
             pio_current: true,
+            pio_read: now / TICK_MS,
             own_load: script.sensor.then_some(loaded),
             drive,
             transfer: transfer.map(|(r, _)| r),

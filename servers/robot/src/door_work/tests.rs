@@ -56,6 +56,10 @@ struct Bench {
     seen: Vec<DoorCommands>,
     /// The PIO module never writes the lines the work declares.
     stale: bool,
+    /// The PIO module's device thread lags while this is set: the work hears the
+    /// first sample read since, `frozen`, again and again, its read count standing.
+    freeze: bool,
+    frozen: Option<PioHeard>,
 }
 
 impl Bench {
@@ -78,11 +82,13 @@ impl Bench {
             sent: Vec::new(),
             seen: Vec::new(),
             stale: false,
+            freeze: false,
+            frozen: None,
         }
     }
 
     fn cycle(&mut self, work: &mut DoorWork) -> DoorCommands {
-        let heard = PioHeard {
+        let heard = self.frozen.unwrap_or(PioHeard {
             sample: self
                 .door
                 .respond(self.lines, self.now)
@@ -94,7 +100,8 @@ impl Bench {
             refused: false,
             stale: self.stale,
             ..PioHeard::default()
-        };
+        });
+        self.frozen = self.freeze.then_some(heard);
         let sensed = DoorSensed {
             now_ms: self.now,
             pio: heard,
@@ -191,6 +198,36 @@ fn samples_that_answer_the_lines_before_never_send_the_robot_through() {
 
     assert!(matches!(end.finished, Some(Err(_))), "{:?}", end.finished);
     assert!(bench.sent.is_empty(), "never drove in");
+}
+
+/// A lagging device thread leaves the first sample read after the hold for the
+/// pass standing. It shows the door open, as the pass waits for, but from before
+/// the door acted on the hold: seen again past the round trip, it still does not
+/// send the robot in. A new read does. See ADR-108.
+#[test]
+fn a_sample_seen_again_past_the_round_trip_does_not_send_the_robot_through() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    while bench.lines & HOLD == 0 {
+        bench.cycle(&mut work);
+        assert!(bench.now < LIMIT_MS, "never asked the door to hold");
+    }
+    assert!(bench.door.is_open());
+    assert!(bench.sent.is_empty());
+
+    bench.freeze = true;
+    for _ in 0..4 {
+        bench.cycle(&mut work);
+    }
+    assert!(
+        bench.sent.is_empty(),
+        "drove in on a sample from inside the round trip"
+    );
+
+    bench.freeze = false;
+    let end = bench.run_until(&mut work, |_| false);
+    assert_eq!(end.finished, Some(Ok(())));
+    assert_eq!(bench.sent, vec![through()]);
 }
 
 #[test]

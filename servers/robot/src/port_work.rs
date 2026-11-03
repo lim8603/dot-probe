@@ -223,6 +223,9 @@ pub struct Commands {
     /// A step timed out and the handshake ended with the robot still in the dock:
     /// raise `PIO_HALTED_IN_DOCK`.
     pub halted_in_dock: bool,
+    /// The charge contactor stays closed for want of the charger's output read off:
+    /// raise `CHARGER_OUTPUT_NOT_OFF` while it does.
+    pub charger_live: bool,
     /// A path to start.
     pub navigate: Option<(Uuid, Vec<Waypoint>)>,
     /// Stop a path the work gave up on, in progress or still queued. It is sent
@@ -909,19 +912,13 @@ impl PortWork {
             || self.steer_check.is_some_and(|s| s.holds())
     }
 
-    /// Runs one cycle. See the module documentation.
-    pub fn cycle(&mut self, sensed: &Sensed<'_>) -> Commands {
-        let now = sensed.now_ms;
-        self.watch_drive(sensed);
-        self.watch_fork(sensed);
-        self.watch_transfer(sensed);
-        self.watch_charge(sensed);
-        let contactor_check = self.judge_contactor(sensed);
-        let (check_steering, steer_check) = self.judge_steer(sensed);
-        let inputs = Inputs {
-            now_ms: now,
-            pio: self.pio(sensed.pio, now),
+    /// What the executor hears this cycle, from what the robot senses.
+    fn inputs(&mut self, sensed: &Sensed<'_>) -> Inputs {
+        Inputs {
+            now_ms: sensed.now_ms,
+            pio: self.pio(sensed.pio, sensed.now_ms),
             pio_current: !sensed.pio.stale,
+            pio_read: sensed.pio.reads,
             own_load: sensed.own_load,
             drive: self.drive.map(|d| Report {
                 id: d.order,
@@ -933,7 +930,19 @@ impl PortWork {
             }),
             emergency_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
             charge_contactor: sensed.charge_contactor,
-        };
+        }
+    }
+
+    /// Runs one cycle. See the module documentation.
+    pub fn cycle(&mut self, sensed: &Sensed<'_>) -> Commands {
+        let now = sensed.now_ms;
+        self.watch_drive(sensed);
+        self.watch_fork(sensed);
+        self.watch_transfer(sensed);
+        self.watch_charge(sensed);
+        let contactor_check = self.judge_contactor(sensed);
+        let (check_steering, steer_check) = self.judge_steer(sensed);
+        let inputs = self.inputs(sensed);
         self.executor.hold_departure(self.holds_departure());
         if let Some(transfer) = &mut self.transfer {
             transfer.reported = true;
@@ -966,6 +975,7 @@ impl PortWork {
             settle_timeouts: false,
             equipment_paused: out.paused,
             halted_in_dock: false,
+            charger_live: out.charger_live,
             navigate: None,
             cancel_navigation: false,
             transfer: None,
@@ -2122,7 +2132,9 @@ fn sense<'a>(
     dropped: &'a [Uuid],
     missed: &'a [Uuid],
 ) -> Sensed<'a> {
-    let transfer = robot.transfer.map(AttachmentEnds::snapshot);
+    // The mode and the height a lift is judged on come from one publish.
+    let device = robot.transfer.map(AttachmentEnds::state);
+    let transfer = device.map(|(_, snapshot)| snapshot);
     Sensed {
         now_ms,
         pio: robot
@@ -2136,7 +2148,7 @@ fn sense<'a>(
         completed,
         dropped,
         missed,
-        transfer_device: robot.transfer.map(AttachmentEnds::mode),
+        transfer_device: device.map(|(mode, _)| mode),
         lift_mm: transfer.and_then(|t| t.lift_height_mm),
         charge_contactor: robot.charge.as_ref().map(ChargeContactor::conducting),
         charge_open: robot
@@ -2200,6 +2212,7 @@ fn report_alarms(control: &ControlSender, commands: &Commands, run: PioRun) {
         control.report_payload_absent();
     }
     control.set_equipment_paused(commands.equipment_paused);
+    control.set_charger_live(commands.charger_live);
     if commands.settle_timeouts {
         control.settle_at_entry_node();
     }
@@ -2288,12 +2301,14 @@ async fn send_ahead_of_path(robot: &Robot<'_>, commands: &Commands, held: &mut b
     }
 }
 
-/// Lets the equipment's pause alarm go as it is dropped.
+/// Lets the alarms the work keeps standing go as it is dropped: the equipment's
+/// pause and a charger left live.
 struct Unpause(ControlSender);
 
 impl Drop for Unpause {
     fn drop(&mut self) {
         self.0.set_equipment_paused(false);
+        self.0.set_charger_live(false);
     }
 }
 
