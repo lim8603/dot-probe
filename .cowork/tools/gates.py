@@ -11,6 +11,10 @@ cargo 는 첫 실패 바이너리에서 멈추므로 `--no-fail-fast` 도 늘 �
 - DB URL 은 환경에 있으면 그것, 없으면 로컬 기본값(`_test` DB). 포트를 여는 테스트가
   있어 Windows 방화벽 「허용」 창이 뜰 수 있다 — 돌리기 전에 Master 에게 알린다.
 - 출력 전부는 `--logs`(기본 `target/gates/`)에 게이트마다 한 파일. 화면에는 표만.
+- `test-workspace` 는 로봇 · runtime · 장치 크레이트(Pulse 코드)까지 돈다 — 로봇 쪽 merge 의
+  범위 게이트 = `--only fmt,clippy,clippy-all-features,clippy-robot-no-default,test-workspace`.
+  손으로 `cargo test --workspace` 를 돌리면 위 DB URL 이 빠져 Solution 스위트가
+  `PROBE_REQUIRE_DB` 방어 단언으로 전부 실패한다(#401 · 304 건) — 늘 이 도구로.
 
 쓰는 법 (저장소 루트):
   python .cowork/tools/gates.py                      # 전부
@@ -46,6 +50,10 @@ GATES = [
     ("test-solution", "rust", ["cargo", "test", "-p", "probe-solution-server", "--tests", "--no-fail-fast"], ".", "cargo"),
     ("test-agent", "rust", ["cargo", "test", "-p", "probe-agent-server", *SERVE, "--no-fail-fast"], ".", "cargo"),
     ("test-fleet", "rust", ["cargo", "test", "-p", "probe-fleet-server", *SERVE, "--no-fail-fast"], ".", "cargo"),
+    ("clippy-robot-no-default", "rust",
+     ["cargo", "clippy", "-p", "probe-robot-server", "--no-default-features", "--all-targets", "--", "-D", "warnings"],
+     ".", "exit"),
+    ("test-workspace", "rust", ["cargo", "test", "--workspace", "--no-fail-fast"], ".", "cargo"),
     ("tsc", "client", ["npx", "tsc", "-b", "--force"], "client", "exit"),
     ("eslint", "client", ["npx", "eslint", "."], "client", "exit"),
     ("vitest", "client", ["npx", "vitest", "run"], "client", "vitest"),
