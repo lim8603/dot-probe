@@ -19,8 +19,8 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축 · MS-015 교통 정책(#367 신설)** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **#401 = T3 양보(ADR-103 D5 · MS-015 순서 5)** — 코드 `715e0201`(고리가 모두 돌아갈 길 없음 → D5 순서로 한 대가 대기 노드로 · 이동 끝나면 그 자리에서 작업 이어 감 · 옵션 `traffic.laden`) → ADR-103 §#401 · REQ-104. 직전 #398 = 리뷰 고침 · ADR-108 · ADR-107 F1 · F2 · Pulse P1 merge. |
-| 상태 | **Yellow — #401 진행(2026-11-03)**: 게이트(Windows · `715e0201`) = fmt · clippy workspace 둘 · 관제 `PROBE_REQUIRE_DB=1` 1,096/0 · `probe-system` 43/0 · **Yellow 사유** = CI 마지막 판 실패 둘(확인 = 11/15 정기) · WSL 리눅스 게이트(메인 #360 – #401) · T3 양보 · ADR-107 맞춤 실주행 없음(⑱) · TC-30 주행 확인 못 함 · 푸시 = `[skip ci]` |
+| 활성 Task | **#401 = T3 양보(ADR-103 D5 · MS-015 순서 5)** — 코드 `715e0201`(고리가 모두 돌아갈 길 없음 → D5 순서로 한 대가 대기 노드로 · 이동 끝나면 그 자리에서 작업 이어 감 · 옵션 `traffic.laden`) → ADR-103 §#401 · REQ-104 · 리뷰 103 처리 `ee654691`(ADR-107 §#401 보강). 직전 #398 = 리뷰 고침 · ADR-108 · ADR-107 F1 · F2 · Pulse P1 merge. |
+| 상태 | **Yellow — #401 진행(2026-11-03)**: 게이트(Windows · `ee654691`) = fmt · clippy workspace 둘 · 관제 `PROBE_REQUIRE_DB=1` 1,101/0 · `probe-system` 43/0 · **Yellow 사유** = CI 마지막 판 실패 둘(확인 = 11/15 정기) · WSL 리눅스 게이트(메인 #360 – #401) · T3 양보 · ADR-107 맞춤 실주행 없음(⑱) · TC-30 주행 확인 못 함 · 푸시 = `[skip ci]` |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -96,7 +96,7 @@
 
 
 
-**▶ 다음 (#401 · 2026-11-03 — T3 양보 구현 뒤)** — ① ⑱ 주행으로 T3 양보 확인(50 대 주행에서 양보 로그 `robots face each other with no way round` 가 나오는지 · 물러난 로봇이 대기 노드에서 작업을 이어 가는지) · ADR-107 맞춤은 Pulse R3 본체 + announce 5 뒤 같은 ⑱ 로 · ② Pulse ADR-108 P2a – P6 merge 요청 오면 merge + 게이트 · ③ 리뷰 REQ-103 · REQ-104 보고서 오면 처리 · ④ 정기 CI 11/15 무렵(CI `setup-node` 22 → 24 함께) · ⑤ 콘솔 옵션 칸(`traffic.reroute_after_s` · `traffic.laden`) 디자인 요청은 화면 MS 때 묶음. MS-015 다음 조각 = T3c(Pulse 회피 배선) · T3b · T4 우회.
+**▶ 다음 (#401 · 2026-11-03 — T3 양보 구현 뒤)** — ① ⑱ 주행으로 T3 양보 확인(50 대 주행에서 양보 로그 `robots face each other with no way round` 가 나오는지 · 물러난 로봇이 대기 노드에서 작업을 이어 가는지) · ADR-107 맞춤은 Pulse R3 본체 + announce 5 뒤 같은 ⑱ 로 · ② Pulse ADR-108 P2a – P6 merge 요청 오면 merge + 게이트 · ③ ~~리뷰 REQ-103~~ ✅ #401 `ee654691`(재합류 실결함 셋 + 변경 확정 · 보고서 §처리) · REQ-104 보고서 오면 처리 · ④ 정기 CI 11/15 무렵(CI `setup-node` 22 → 24 함께) · ⑤ 콘솔 옵션 칸(`traffic.reroute_after_s` · `traffic.laden`) 디자인 요청은 화면 MS 때 묶음. MS-015 다음 조각 = T3c(Pulse 회피 배선) · T3b · T4 우회.
 
 **▶ 다음 (#398 마감 · 2026-11-03 — Master 「마무리」)** — ① **T3 양보**(MS-015 순서 5 · 합격 장면 = TC-12 `facing_no_way_round` `#[ignore]` 걷기 · 짐 든 로봇 양보 옵션) · ② Pulse ADR-108 P2a – P6 merge 요청 오면 merge + 게이트(로봇 크레이트면 fmt · clippy · workspace) · Pulse R3 본체 + announce 5 오면 ⑱ 로 맞춤 실주행 확인 · ③ 리뷰 REQ-103 보고서 오면 처리 · ④ 정기 CI 11/15 무렵(CI `setup-node` 22 → 24 함께). 관측 거리 = #396 판 그대로(TC-30 주행 · 정체 알람의 대기 중 사유 · WSL Node).
 
