@@ -227,6 +227,16 @@ const CREEP_TOLERANCE: f64 = 1e-6;
 /// How long the scanner may take to confirm a requested set when a model leaves it out.
 pub const DEFAULT_CONFIRM_TIMEOUT_MS: u64 = 200;
 
+/// How many confirm timeouts the scanner may go without confirming any set asked for,
+/// however often the request changed meanwhile.
+///
+/// Each request is timed from when it was made: a robot that stops and is sent on at
+/// once asks for two sets inside one confirmation, each confirmed in time. A scanner
+/// that follows no request at all is still caught while the request keeps changing
+/// before any could be confirmed; the robot meanwhile drives no faster than the set
+/// last confirmed allows. See ADR-108.
+pub const UNANSWERED_TIMEOUTS: u64 = 3;
+
 /// A model's field sets, resolved for every situation. Built once at start-up; reading
 /// it never allocates.
 #[derive(Debug, Clone)]
@@ -687,7 +697,11 @@ pub struct FieldSetSelector {
     /// [`FieldSetConfig::through_look_ahead`]).
     reported: Option<u8>,
     reported_ms: u64,
+    /// How long the set asked for now has gone unconfirmed since it was asked for, ms.
     unconfirmed_ms: u64,
+    /// How long the scanner has gone without confirming the set asked for at the time,
+    /// ms, across changes of the request.
+    unanswered_ms: u64,
     overspeed: bool,
     /// How fast the robot slows down normally this tick, m/s².
     slowing: f64,
@@ -705,6 +719,7 @@ impl FieldSetSelector {
             reported: None,
             reported_ms: 0,
             unconfirmed_ms: 0,
+            unanswered_ms: 0,
             overspeed: false,
             slowing: f64::INFINITY,
             held_to_creep: false,
@@ -764,6 +779,7 @@ impl FieldSetSelector {
         let still_too_fast = self
             .requested
             .is_some_and(|held| wanted.max_speed < held.max_speed && speed > switch_at);
+        let asked_before = self.requested.map(|s| s.id);
         if !still_too_fast {
             if let Some(before) = self
                 .requested
@@ -780,8 +796,13 @@ impl FieldSetSelector {
         let requested = self.requested.map_or(wanted.id, |s| s.id);
         if reported == Some(requested) {
             self.unconfirmed_ms = 0;
+            self.unanswered_ms = 0;
         } else {
+            if asked_before != Some(requested) {
+                self.unconfirmed_ms = 0;
+            }
             self.unconfirmed_ms = self.unconfirmed_ms.saturating_add(delta_ms);
+            self.unanswered_ms = self.unanswered_ms.saturating_add(delta_ms);
         }
         if self.in_flight.is_some() {
             if reported == Some(requested) && self.in_flight_ms > self.config.confirm_timeout_ms {
@@ -841,10 +862,14 @@ impl FieldSetSelector {
         self.held_to_creep
     }
 
-    /// Whether the scanner has left the requested set unconfirmed past the timeout.
+    /// Whether the scanner has left the set asked for now unconfirmed past the confirm
+    /// timeout since it was asked for, or confirmed none of the sets asked for over
+    /// [`UNANSWERED_TIMEOUTS`] of them. See ADR-108.
     #[must_use]
     pub fn unconfirmed(&self) -> bool {
-        self.unconfirmed_ms > self.config.confirm_timeout_ms
+        let timeout = self.config.confirm_timeout_ms;
+        self.unconfirmed_ms > timeout
+            || self.unanswered_ms > timeout.saturating_mul(UNANSWERED_TIMEOUTS)
     }
 }
 
@@ -1432,5 +1457,78 @@ mod tests {
         // Down in the forward set, the thing ahead is still inside its look.
         s.step(&fast, None, 0.28, Some(1), 0b1, 20);
         assert_eq!(s.requested(), Some(1), "no flip back up");
+    }
+
+    /// A robot that stops and is sent on again before the scanner confirmed the standing
+    /// set asks for two sets in a row, each confirmed well inside the confirm timeout:
+    /// the scanner keeps up, and no set is unconfirmed.
+    #[test]
+    fn a_robot_sent_on_as_it_stops_leaves_no_set_unconfirmed() {
+        let (creep, still) = (VelocityCommand::new(0.29, 0.0), VelocityCommand::ZERO);
+        let mut late = Vec::new();
+        for stands in 1..=12u64 {
+            let mut s = FieldSetSelector::new(creeping_and_fast());
+            for _ in 0..=DEFAULT_CONFIRM_TIMEOUT_MS / 20 {
+                s.step(&creep, None, 0.28, Some(1), 0, 20);
+            }
+            assert_eq!(s.requested(), Some(1));
+            // The scanner reads the set asked for every 50 ms and its report reaches
+            // the robot 100 ms after: 100 to 150 ms from a request to its confirmation.
+            let mut read: Vec<(u64, Option<u8>)> = vec![(0, Some(1))];
+            for tick in 0..60u64 {
+                let now = tick * 20;
+                let reported = read
+                    .iter()
+                    .rev()
+                    .find(|(at, _)| *at + 100 <= now)
+                    .map_or(Some(1), |(_, set)| *set);
+                let standing = (1..=stands).contains(&tick);
+                let (target, speed) = if standing {
+                    (&still, 0.0)
+                } else {
+                    (&creep, 0.28)
+                };
+                s.step(target, None, speed, reported, 0, 20);
+                if s.unconfirmed() {
+                    late.push((stands * 20, now));
+                    break;
+                }
+                if now % 50 < 20 {
+                    read.push((now, s.requested()));
+                }
+            }
+        }
+        assert_eq!(late, [], "(stood ms, unconfirmed at ms)");
+    }
+
+    /// A scanner that follows no request is unconfirmed even while the request changes
+    /// faster than any could be confirmed, once it has confirmed none for
+    /// [`UNANSWERED_TIMEOUTS`] confirm timeouts.
+    #[test]
+    fn a_scanner_following_no_request_is_unconfirmed_however_the_request_changes() {
+        let (creep, still) = (VelocityCommand::new(0.29, 0.0), VelocityCommand::ZERO);
+        let mut s = FieldSetSelector::new(creeping_and_fast());
+        for _ in 0..=DEFAULT_CONFIRM_TIMEOUT_MS / 20 {
+            s.step(&creep, None, 0.28, Some(1), 0, 20);
+        }
+        let mut first = None;
+        for tick in 1..60u64 {
+            // Stop and go every 100 ms; the scanner stays in its reverse set, asked
+            // for by neither.
+            let (target, speed) = if (tick / 5) % 2 == 1 {
+                (&still, 0.0)
+            } else {
+                (&creep, 0.28)
+            };
+            s.step(target, None, speed, Some(2), 0, 20);
+            if s.unconfirmed() && first.is_none() {
+                first = Some(tick * 20);
+            }
+        }
+        let limit = DEFAULT_CONFIRM_TIMEOUT_MS * UNANSWERED_TIMEOUTS;
+        assert!(
+            first.is_some_and(|at| at > limit && at <= limit + 40),
+            "unconfirmed at {first:?} ms"
+        );
     }
 }
