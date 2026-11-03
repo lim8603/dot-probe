@@ -303,6 +303,13 @@ struct Scene {
     /// How long (ms) a robot waits for one standing in its way with no way on
     /// before it is sent round.
     reroute_after_ms: u64,
+    /// The robots already sent along a route when a whole-tick run starts,
+    /// each with its route.
+    sent: Vec<(&'static str, Vec<&'static str>)>,
+    /// The robots the fleet remembers carrying a payload.
+    laden: Vec<&'static str>,
+    /// Whether a laden robot gives way.
+    laden_yield: LadenYield,
 }
 
 impl Scene {
@@ -315,7 +322,32 @@ impl Scene {
             late: Vec::new(),
             work_done: WorkDone::WaitNode,
             reroute_after_ms: 0,
+            sent: Vec::new(),
+            laden: Vec::new(),
+            laden_yield: LadenYield::GivesWay,
         }
+    }
+
+    /// A robot already sent along `route` when a whole-tick run starts, as two
+    /// robots given work in one tick may be: it stands at the route's first
+    /// node with the work under way and none of the route let go yet. Whole-tick
+    /// runs only.
+    fn sent(mut self, name: &'static str, route: &[&'static str]) -> Self {
+        self.robots.push((name, vec![(LIMIT, vec![route[0]])]));
+        self.sent.push((name, route.to_vec()));
+        self
+    }
+
+    /// A robot the fleet remembers carrying a payload; whole-tick runs only.
+    fn laden(mut self, name: &'static str) -> Self {
+        self.laden.push(name);
+        self
+    }
+
+    /// A site where a laden robot never gives way.
+    fn laden_holding(mut self) -> Self {
+        self.laden_yield = LadenYield::Holds;
+        self
     }
 
     /// A site where a robot waits `ticks` ticks for one standing in its way
@@ -356,6 +388,7 @@ impl Scene {
         .with_world(self.graph.clone(), self.zones.clone());
         core.site.work_done = self.work_done;
         core.site.reroute_after_ms = self.reroute_after_ms;
+        core.site.laden_yield = self.laden_yield;
         core
     }
 
@@ -471,11 +504,13 @@ impl Scene {
     }
 
     /// Runs the scene through the fleet's whole tick (see the module notes),
-    /// the robots standing idle at their first nodes. A run ends when every
-    /// order is done and every robot stands, when two robots meet, or when
-    /// nobody has moved for [`PATIENCE`] ticks with every order in. Finished
-    /// = each order and the tick its robot reached the order's node; stuck =
-    /// each robot still under way and each order not done.
+    /// the robots standing idle at their first nodes but those already sent.
+    /// A run ends when every order is done and every robot stands, when two
+    /// robots meet, or when nobody has moved for [`PATIENCE`] ticks with every
+    /// order in. Finished = each order, a sent robot's work named after the
+    /// robot, and the tick its robot reached the order's node; stuck = each
+    /// robot still under way and each order not done; aside = each robot that
+    /// stood at a wait node.
     fn run_whole(&self, reversed: bool) -> Outcome {
         let mut core = self.core();
         let places = self.places();
@@ -484,6 +519,13 @@ impl Scene {
         let mut waiting: HashMap<Uuid, &'static str> = HashMap::new();
         let mut outcome = Outcome::default();
         let mut quiet = 0;
+        self.set_up_whole(&mut core, &mut bots, &places, &mut waiting);
+        let wait_nodes: Vec<String> = self
+            .graph
+            .nodes()
+            .filter(|n| n.service_point)
+            .map(|n| n.id.clone())
+            .collect();
         for tick in 0..LIMIT {
             outcome.ticks = tick;
             for (name, _, target) in orders.extract_if(.., |(_, from, _)| *from <= tick) {
@@ -528,6 +570,9 @@ impl Scene {
             core.finish_tick();
             for bot in &mut bots {
                 moved |= bot.drive_on();
+                if wait_nodes.contains(&bot.at) {
+                    outcome.aside.insert(bot.name);
+                }
                 for event in &bot.events {
                     if let RobotTaskEvent::TaskCompleted { task_id, .. } = event
                         && let Some(name) = waiting.remove(task_id)
@@ -555,10 +600,65 @@ impl Scene {
         for bot in bots.iter().filter(|bot| bot.drive.is_some()) {
             outcome.stuck.insert(bot.name, stuck_at(&core, bot, &names));
         }
+        // A sent robot's work is named after the robot: where it stands and
+        // what holds it says more than that its work is not done.
         for name in waiting.values() {
-            outcome.stuck.insert(name, "not done".to_owned());
+            outcome
+                .stuck
+                .entry(name)
+                .or_insert_with(|| "not done".to_owned());
         }
         outcome
+    }
+
+    /// Before a whole-tick run: tells the fleet of the laden robots, and sends
+    /// each robot already sent along its route, its work named after it in
+    /// `waiting`.
+    fn set_up_whole(
+        &self,
+        core: &mut FleetCore,
+        bots: &mut [Bot],
+        places: &HashMap<String, (f64, f64)>,
+        waiting: &mut HashMap<Uuid, &'static str>,
+    ) {
+        for name in &self.laden {
+            let bot = bots.iter().find(|bot| bot.name == *name).expect("a robot");
+            core.laden.insert(bot.id);
+        }
+        for (name, route) in &self.sent {
+            let bot = bots
+                .iter_mut()
+                .find(|bot| bot.name == *name)
+                .expect("a robot");
+            let (mission, task) = nav_mission_to(route.last().expect("a route"));
+            core.submit_mission(mission).expect("an order");
+            let route: Vec<String> = route.iter().map(|n| (*n).to_owned()).collect();
+            core.take_route(bot.id, task, route.clone(), places[&bot.at]);
+            core.confirm_dispatch(task, bot.id);
+            let attempt = core.find_task_mut(task).map_or(1, |t| t.attempt());
+            core.releases.insert(
+                bot.id,
+                RouteRelease {
+                    task,
+                    attempt,
+                    until: 0,
+                    revision: 0,
+                    floor: 0,
+                    doors: Vec::new(),
+                    short_since: None,
+                },
+            );
+            bot.drive = Some(Drive {
+                task,
+                attempt,
+                route,
+                at: 0,
+                moving: false,
+                released: 0,
+                cancelled: false,
+            });
+            waiting.insert(task, name);
+        }
     }
 }
 
@@ -645,6 +745,8 @@ struct Outcome {
     stuck: BTreeMap<&'static str, String>,
     /// Two robots that met, and when.
     clash: Option<String>,
+    /// The robots that stood at a wait node; whole-tick runs only.
+    aside: BTreeSet<&'static str>,
     ticks: u32,
 }
 
@@ -1090,16 +1192,145 @@ fn zone_granted_no_exit() {
     }
 }
 
-/// TC-12: two robots already standing at either end of a short lane, each
-/// with the other's node next and no way round.
+/// [`entry_pair`] with a wait node off `E1`, `W1`, and one off `E2`, `W2`,
+/// each a spur with no way on: a robot there can only come back.
+fn entry_pair_with_spurs(by_e1: bool, by_e2: bool) -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let (mut nodes, mut links) = entry_pair();
+    if by_e1 {
+        nodes.push(wait_at("W1", 0.0, 1.0));
+        links.extend(two_way("E1W1", "E1", "W1"));
+    }
+    if by_e2 {
+        nodes.push(wait_at("W2", 1.0, -1.0));
+        links.extend(two_way("E2W2", "E2", "W2"));
+    }
+    (nodes, links)
+}
+
+/// TC-12: two robots sent at once from either end of a short lane, each with
+/// the other's node next and no way round. One gives way to a wait node off
+/// the lane, the other drives through, and the first takes its work up again
+/// from the wait node. Where only one of them has a wait node, that one gives
+/// way.
 #[test]
-#[ignore = "unsolved: neither robot can yield until robots working at each other give way"]
 fn facing_no_way_round() {
+    for (by_e1, by_e2, aside) in [(false, true, "B"), (true, false, "A")] {
+        let (nodes, links) = entry_pair_with_spurs(by_e1, by_e2);
+        let scene = Scene::new(nodes, &links, Vec::new())
+            .sent("A", &["E1", "E2", "G"])
+            .sent("B", &["E2", "E1", "O"]);
+        for reversed in [false, true] {
+            let outcome = scene.run_whole(reversed);
+            assert!(
+                outcome.clash.is_none() && outcome.stuck.is_empty(),
+                "{outcome:#?}"
+            );
+            assert_eq!(outcome.aside, BTreeSet::from([aside]), "{outcome:#?}");
+        }
+    }
+}
+
+/// TC-12 with no wait node: neither robot can give way, and the two wait for
+/// each other in a ring, which the stall alarm names, for a person.
+#[test]
+fn facing_no_way_round_nor_aside() {
     let (nodes, links) = entry_pair();
     let scene = Scene::new(nodes, &links, Vec::new())
-        .robot("A", &["E1", "E2", "G"])
-        .robot("B", &["E2", "E1", "O"]);
-    assert_clear(&scene);
+        .sent("A", &["E1", "E2", "G"])
+        .sent("B", &["E2", "E1", "O"]);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        for name in ["A", "B"] {
+            assert!(
+                outcome.stuck[name].contains("in a ring of A,B"),
+                "{outcome:#?}"
+            );
+        }
+    }
+}
+
+/// TC-12 with a wait node for each: the robot that carries nothing gives way
+/// to the laden one. On a site where a laden robot never gives way, the other
+/// does; with the wait node by the laden one alone, neither moves.
+#[test]
+fn facing_the_laden_one_holds() {
+    let (nodes, links) = entry_pair_with_spurs(true, true);
+    for (laden, aside) in [("A", "B"), ("B", "A")] {
+        for scene in [
+            Scene::new(nodes.clone(), &links, Vec::new()),
+            Scene::new(nodes.clone(), &links, Vec::new()).laden_holding(),
+        ] {
+            let scene = scene
+                .sent("A", &["E1", "E2", "G"])
+                .sent("B", &["E2", "E1", "O"])
+                .laden(laden);
+            for reversed in [false, true] {
+                let outcome = scene.run_whole(reversed);
+                assert!(
+                    outcome.clash.is_none() && outcome.stuck.is_empty(),
+                    "{outcome:#?}"
+                );
+                assert_eq!(outcome.aside, BTreeSet::from([aside]), "{outcome:#?}");
+            }
+        }
+    }
+    let (nodes, links) = entry_pair_with_spurs(false, true);
+    for (laden_yield, cleared) in [(LadenYield::GivesWay, true), (LadenYield::Holds, false)] {
+        let mut scene = Scene::new(nodes.clone(), &links, Vec::new())
+            .sent("A", &["E1", "E2", "G"])
+            .sent("B", &["E2", "E1", "O"])
+            .laden("B");
+        scene.laden_yield = laden_yield;
+        for reversed in [false, true] {
+            let outcome = scene.run_whole(reversed);
+            assert!(outcome.clash.is_none(), "{outcome:#?}");
+            assert_eq!(outcome.stuck.is_empty(), cleared, "{outcome:#?}");
+        }
+    }
+}
+
+/// Of a ring, the first asked to give way: the least urgent order, then one
+/// that carries nothing, then the one that has waited less, then the lowest id.
+#[test]
+fn the_first_to_give_way() {
+    let (low, high) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let rank = |priority, laden, waited_ms, robot| YieldRank {
+        priority,
+        laden,
+        waited_ms,
+        robot,
+    };
+    assert!(rank(1, true, 9, high) < rank(2, false, 0, low));
+    assert!(rank(1, false, 9, high) < rank(1, true, 0, low));
+    assert!(rank(1, false, 0, high) < rank(1, false, 9, low));
+    assert!(rank(1, false, 0, low) < rank(1, false, 0, high));
+}
+
+/// A task is as urgent as the order it works for; one of no order is the
+/// least urgent.
+#[test]
+fn a_task_is_as_urgent_as_its_order() {
+    let (nodes, links) = entry_pair();
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let order = Order::new(
+        OrderSource::OrderSimulator,
+        OrderSpec::moving("G").with_priority(7),
+    );
+    let missions = core.submit_order(order, "MES-7").expect("an order");
+    let task = core
+        .missions()
+        .iter()
+        .find(|m| m.id() == missions[0])
+        .expect("its mission")
+        .dag()
+        .tasks()[0]
+        .id()
+        .as_uuid();
+    assert_eq!(core.task_priority(task), 7);
+    let (mission, own) = nav_mission_to("G");
+    core.submit_mission(mission).expect("a mission");
+    assert_eq!(core.task_priority(own), 0);
 }
 
 /// TC-13: a ring of four nodes, two one-link lanes joined by two one-way

@@ -72,7 +72,7 @@ use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
 use crate::readiness::{ClockFrame, ClockLevel, ClockTolerance, Readiness, Unready};
 use crate::robot_handover::{HandoverInput, HandoverTracker, InitIntent};
 use crate::site_policy::{
-    ChargeDone, ExceptionReport, HeldOnStop, SitePolicy, TargetNaming, WorkDone,
+    ChargeDone, ExceptionReport, HeldOnStop, LadenYield, SitePolicy, TargetNaming, WorkDone,
 };
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
@@ -3097,6 +3097,27 @@ struct ParkMove {
     accepted: bool,
 }
 
+/// Where a robot that gives way moves: a wait node, reached keeping off the
+/// nodes the robots it faced hold.
+#[derive(Debug, Clone)]
+struct GiveWay {
+    node: String,
+    off: BTreeSet<String>,
+}
+
+/// The order in which the robots of a ring are asked to give way, first
+/// first: the least urgent order, then a robot that carries nothing, then the
+/// one that has waited less, then the lowest id. See ADR-103.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct YieldRank {
+    /// The order's priority (higher = more urgent).
+    priority: u32,
+    laden: bool,
+    /// How long it has waited at the node it stands short of.
+    waited_ms: u64,
+    robot: Uuid,
+}
+
 /// One robot's contribution to a tick, gathered by the I/O layer before the
 /// core decides from wherever the robot's
 /// [`RobotSession`](crate::session::RobotSession) lives.
@@ -3744,6 +3765,18 @@ pub struct FleetCore {
     /// the robot is dropped, so the next tick's judgement sends it again: kept,
     /// it would stand for a cancel the robot never got, and none would follow.
     reroute_cancels: HashMap<Uuid, BTreeSet<String>>,
+    /// The cancels out to make a robot give way, by task id, each with where it
+    /// is to move once it answers. One that did not reach the robot is dropped,
+    /// as a reroute cancel is. See [`FleetCore::give_way`].
+    yield_cancels: HashMap<Uuid, GiveWay>,
+    /// Robots on their way to a wait node to give way, each with the task it
+    /// let go: the task is offered again once the move has ended, so the robot
+    /// sets off from the wait node. Offered while it moves, it would go back to
+    /// the robot where it faced the other, and the two would face again.
+    giving_way: HashMap<Uuid, Uuid>,
+    /// The robots [`FleetCore::reroute_blocked`] found this tick held by
+    /// robots in their way with no way round them.
+    no_way_round: HashSet<Uuid>,
     /// Robots on their way to a wait node being called back for work, each with
     /// its move: its release is grown no further, and its move is cancelled
     /// once it stands at the end of what it was let drive. See ADR-106 D3.
@@ -4060,6 +4093,9 @@ impl FleetCore {
             door_detours: HashMap::new(),
             reroutes: HashMap::new(),
             reroute_cancels: HashMap::new(),
+            yield_cancels: HashMap::new(),
+            giving_way: HashMap::new(),
+            no_way_round: HashSet::new(),
             calling_back: HashMap::new(),
             changed_at: HashMap::new(),
             node_wait_since: HashMap::new(),
@@ -6919,6 +6955,7 @@ impl FleetCore {
                 self.door_detours.remove(&task);
                 self.reroutes.remove(&task);
                 self.reroute_cancels.remove(&task);
+                self.yield_cancels.remove(&task);
                 for door in self.task_doors.remove(&task).unwrap_or_default() {
                     if !self.doors_left_seen.contains(&(task, door.clone())) {
                         self.stand_alarm(DOOR_LEFT_OPEN_CODE, &door, None);
@@ -8325,6 +8362,7 @@ impl FleetCore {
                     || self.is_cancel_answer(event)
                     || self.detour_door(input, event)
                     || self.reroute_answer(input, event)
+                    || self.give_way_answer(input, event)
                 {
                     continue;
                 }
@@ -8401,7 +8439,7 @@ impl FleetCore {
         dispatches.extend(self.send_charged_to_wait(inputs, &given));
         dispatches.extend(self.send_rejoins(inputs, &given));
         lap.end(Phase::WaitNodes);
-        interrupts.extend(self.reroute_blocked(inputs));
+        interrupts.extend(self.clear_the_way(inputs));
         interrupts.extend(self.call_back_from_wait(inputs, &left));
         self.pace_refused(&mut dispatches);
         signals.extend(self.watch_software_updates());
@@ -8442,6 +8480,7 @@ impl FleetCore {
         };
         let (pinned_tasks, free_tasks): (Vec<TaskView>, Vec<TaskView>) = views
             .into_iter()
+            .filter(|view| !self.held_for_giving_way(view.task_id))
             .partition(|view| self.pinned_robot(view.task_id).is_some());
         let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
         let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
@@ -8513,6 +8552,9 @@ impl FleetCore {
                 .robot_views(inputs, true)
                 .into_iter()
                 .filter(|r| self.wait_moves.get(&r.robot_id).is_some_and(|w| w.accepted))
+                // Stopped at the end of its release, it may still stand in the
+                // way it moves out of.
+                .filter(|r| !self.giving_way.contains_key(&r.robot_id))
                 .filter(|r| {
                     inputs
                         .iter()
@@ -12557,6 +12599,8 @@ impl FleetCore {
                 self.door_detours.remove(task);
                 self.reroutes.remove(task);
                 self.reroute_cancels.remove(task);
+                self.yield_cancels.remove(task);
+                self.giving_way.retain(|_, held| held != task);
             }
             if !held {
                 // Read by the ending's place and its equipment failure.
@@ -14132,7 +14176,7 @@ impl FleetCore {
     /// of; a lost Resume would leave it held after the zone was granted, with no
     /// edge left to send another. A Resume lost after the robot's route ended is
     /// a release and goes out again as one. A cancel that sends a task round
-    /// robots in its way is dropped, so the next tick judges the robot again and
+    /// robots in its way, or makes its robot give way, is dropped, so the next tick judges the robot again and
     /// sends another while it still waits for them. A cancel that never reached
     /// the robot changed nothing of its course, so it is no change the fleet
     /// made there (see [`Self::may_change_course`]); the change another
@@ -14143,6 +14187,7 @@ impl FleetCore {
         match interrupt {
             Interrupt::CancelTask { task_id } => {
                 self.reroute_cancels.remove(task_id);
+                self.yield_cancels.remove(task_id);
                 // An ended task's cancel was answered: one that goes out after
                 // is a stop for a robot still reporting it.
                 if self
@@ -14699,8 +14744,9 @@ impl FleetCore {
     /// nothing to move them, so waiting would only hold it for good. Of the
     /// robots in one ring, one is sent round at a time: the others then wait
     /// behind a robot that drives on. One held by a robot that
-    /// drives on waits, as behind a robot ahead; one with no way round waits,
-    /// and the stall alarm names what holds it. A move of the fleet's own, to a
+    /// drives on waits, as behind a robot ahead; one with no way round is noted
+    /// for [`Self::give_way`], and waits under the stall alarm, which names what
+    /// holds it, when no robot of its ring can give way. A move of the fleet's own, to a
     /// wait node or a park node, is sent round the same way: it carries no
     /// work, so no new work would come to end it, and two robots on their way
     /// to wait nodes would wait for each other until some order called one
@@ -14711,6 +14757,7 @@ impl FleetCore {
     /// there, never on a link (see [`Self::where_course_changes`]). Runs after
     /// the idle robots in the way were moved aside. See ADR-103 and ADR-106.
     fn reroute_blocked(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        self.no_way_round.clear();
         let now = self.clock.sim_time_ms();
         let waits = &self.node_waits;
         self.node_wait_since
@@ -14741,21 +14788,12 @@ impl FleetCore {
             // A robot it waits for, or one of its ring, already being sent
             // round, this tick or with the cancel still unanswered, frees the
             // way once it goes: sending this one too would only stir the ring.
-            let being_sent_round = |other: &Uuid| {
-                cancels
-                    .iter()
-                    .any(|c: &InterruptIntent| c.robot_id == *other)
-                    || self
-                        .route_heads
-                        .get(other)
-                        .is_some_and(|head| self.reroute_cancels.contains_key(&head.task))
-            };
             let ring = self.traffic_rings.get(&robot).into_iter().flatten();
             if self.node_waits[&robot]
                 .holders
                 .iter()
                 .chain(ring.filter(|member| **member != robot))
-                .any(being_sent_round)
+                .any(|other| self.being_sent_round(*other, &cancels))
             {
                 continue;
             }
@@ -14777,6 +14815,7 @@ impl FleetCore {
             let sent = self.reroutes.get(&task);
             if waited < self.site.reroute_after_ms
                 || self.reroute_cancels.contains_key(&task)
+                || self.yield_cancels.contains_key(&task)
                 || sent.is_some_and(|s| off.is_subset(s))
             {
                 continue;
@@ -14803,6 +14842,7 @@ impl FleetCore {
                 .as_ref()
                 .is_some_and(|world| world.reaches_round(input, &target, &doors, &keep_off));
             if !way_round {
+                self.no_way_round.insert(robot);
                 continue;
             }
             tracing::warn!(%robot, %task, off = ?keep_off, "robots stand in a robot's way with no way on: its task is sent round them");
@@ -14813,6 +14853,25 @@ impl FleetCore {
                 interrupt: Interrupt::CancelTask { task_id: task },
             });
         }
+        cancels
+    }
+
+    /// Whether `robot` is being sent round or asked to give way: by one of
+    /// `cancels`, out this tick, or by a cancel still unanswered.
+    fn being_sent_round(&self, robot: Uuid, cancels: &[InterruptIntent]) -> bool {
+        cancels.iter().any(|c| c.robot_id == robot)
+            || self.route_heads.get(&robot).is_some_and(|head| {
+                self.reroute_cancels.contains_key(&head.task)
+                    || self.yield_cancels.contains_key(&head.task)
+            })
+    }
+
+    /// Sends round the robots held by robots standing in their way (see
+    /// [`Self::reroute_blocked`]), then makes one robot of each ring left
+    /// with no way round give way (see [`Self::give_way`]).
+    fn clear_the_way(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let mut cancels = self.reroute_blocked(inputs);
+        cancels.extend(self.give_way(inputs));
         cancels
     }
 
@@ -14869,6 +14928,158 @@ impl FleetCore {
             }
         }
         (!off.is_empty()).then_some(off)
+    }
+
+    /// Makes one robot of each ring of robots facing each other give way, when
+    /// every robot of the ring waits for the next with no way round (see
+    /// [`Self::reroute_blocked`]): its task is cancelled, and once it lets the
+    /// task go it moves to a wait node and takes the task up from there (see
+    /// [`Self::give_way_answer`]). Waiting, the ring would stand for good.
+    ///
+    /// Of the robots doing work for an order, the one asked is the first by
+    /// [`YieldRank`] with a wait node to go to; one with none is passed over
+    /// for the next. A laden robot gives way only as the site says (see
+    /// [`LadenYield`]). The wait node is one on none of the other robots'
+    /// routes, reached keeping off the nodes they hold, so the move frees their
+    /// way without crossing it. With none, the ring waits under the stall
+    /// alarm for a person.
+    ///
+    /// A move of the fleet's own carries no work and is sent round or waited
+    /// for instead. A ring whose robot was sent round or asked to give way and
+    /// has not answered waits for it: its robots are not noted as having no way
+    /// round. Runs after [`Self::reroute_blocked`]. See ADR-103.
+    fn give_way(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let moves = &self.wait_moves;
+        self.giving_way.retain(|robot, _| moves.contains_key(robot));
+        let rings: BTreeSet<Vec<Uuid>> = self.traffic_rings.values().cloned().collect();
+        let now = self.clock.sim_time_ms();
+        let carrying = self.carrying_robots();
+        let mut cancels = Vec::new();
+        for ring in rings {
+            if !ring.iter().all(|robot| self.no_way_round.contains(robot)) {
+                continue;
+            }
+            let mut ranked: Vec<(YieldRank, Uuid)> = ring
+                .iter()
+                .filter_map(|robot| {
+                    let task = self.route_heads.get(robot)?.task;
+                    self.driving_task(task)?;
+                    let laden = carrying.contains(robot);
+                    if laden && self.site.laden_yield == LadenYield::Holds {
+                        return None;
+                    }
+                    let waited_ms = self
+                        .node_wait_since
+                        .get(robot)
+                        .map_or(0, |(_, since)| now.saturating_sub(*since));
+                    let rank = YieldRank {
+                        priority: self.task_priority(task),
+                        laden,
+                        waited_ms,
+                        robot: *robot,
+                    };
+                    Some((rank, task))
+                })
+                .collect();
+            ranked.sort_unstable();
+            let mut asked = false;
+            for (rank, task) in ranked {
+                let robot = rank.robot;
+                let Some(input) = inputs.iter().find(|i| i.robot_id == robot) else {
+                    continue;
+                };
+                let others: Vec<&RobotInput> = inputs
+                    .iter()
+                    .filter(|i| i.robot_id != robot && ring.contains(&i.robot_id))
+                    .collect();
+                let off: BTreeSet<String> = others
+                    .iter()
+                    .flat_map(|other| self.nodes_held_ahead(other))
+                    .collect();
+                let ways: Vec<&Vec<String>> = others
+                    .iter()
+                    .filter_map(|other| self.routes.get(&other.robot_id))
+                    .collect();
+                let Some(node) = self.free_wait_node_where(input, inputs, &off, |_, n| {
+                    ways.iter().all(|way| !way.contains(&n.id))
+                }) else {
+                    continue;
+                };
+                tracing::warn!(%robot, %task, %node, ?ring, "robots face each other with no way round: one gives way to a wait node");
+                self.note_course_change(input, Some(task));
+                self.yield_cancels.insert(task, GiveWay { node, off });
+                cancels.push(InterruptIntent {
+                    robot_id: robot,
+                    interrupt: Interrupt::CancelTask { task_id: task },
+                });
+                asked = true;
+                break;
+            }
+            if !asked {
+                tracing::debug!(?ring, "robots face each other and none can give way");
+            }
+        }
+        cancels
+    }
+
+    /// Takes `event`, a robot's answer to the cancel that makes it give way
+    /// (see [`Self::give_way`]), and says whether it was: the robot moves to
+    /// its wait node, its route kept off the nodes the robots it faced hold,
+    /// and its task goes out again once the move has ended. The robot stopped
+    /// short of them, so nothing of the task's work is done.
+    fn give_way_answer(&mut self, input: &RobotInput, event: &RobotTaskEvent) -> bool {
+        let RobotTaskEvent::TaskFailed { task_id, error, .. } = event else {
+            return false;
+        };
+        if error != probe_fleet_interface::CANCELLED
+            || !self
+                .find_task_mut(*task_id)
+                .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
+        {
+            return false;
+        }
+        let Some(GiveWay { node, off }) = self.yield_cancels.remove(task_id) else {
+            return false;
+        };
+        tracing::info!(robot = %input.robot_id, task = %task_id, %node, "the robot let its task go to give way");
+        if let Some(task) = self.find_task_mut(*task_id) {
+            task.go_again();
+        }
+        self.task_robot.remove(task_id);
+        self.end_route(input.robot_id, *task_id);
+        let aside = Uuid::new_v4();
+        self.reroutes.insert(aside, off);
+        self.wait_moves.insert(
+            input.robot_id,
+            ParkMove {
+                task: aside,
+                node,
+                accepted: false,
+            },
+        );
+        self.giving_way.insert(input.robot_id, *task_id);
+        true
+    }
+
+    /// Whether `task` is held back while its robot moves to the wait node it
+    /// gives way at (see [`Self::give_way_answer`]).
+    fn held_for_giving_way(&self, task: Uuid) -> bool {
+        self.giving_way
+            .iter()
+            .any(|(robot, held)| *held == task && self.wait_moves.contains_key(robot))
+    }
+
+    /// How urgent the order `task` works for is (higher = more urgent); 0 for
+    /// a task of no order.
+    fn task_priority(&self, task: Uuid) -> u32 {
+        let Some(mission) = self.mission_of_task(task) else {
+            return 0;
+        };
+        self.orders
+            .records()
+            .iter()
+            .find(|r| r.missions().contains(&mission))
+            .map_or(0, |r| r.order().spec().priority)
     }
 
     /// Whether `input`'s robot is at work at a port: it stands where its route

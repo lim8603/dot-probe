@@ -85,10 +85,24 @@ struct Work {
     when_done: WorkDone,
 }
 
+/// Whether a robot carrying a payload gives way to another it faces when
+/// neither can go round. See ADR-103.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LadenYield {
+    /// It gives way as any robot does, after those that carry nothing.
+    #[default]
+    GivesWay,
+    /// It never gives way: two laden robots facing each other wait under the
+    /// stall alarm for a person.
+    Holds,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Traffic {
     reroute_after_s: u64,
+    laden: LadenYield,
 }
 
 /// The site's options the fleet acts on.
@@ -119,6 +133,9 @@ pub struct SitePolicy {
     /// seconds. See ADR-103.
     #[serde(skip)]
     pub reroute_after_ms: u64,
+    /// See [`LadenYield`]. `laden` of the document's `traffic` object.
+    #[serde(skip)]
+    pub laden_yield: LadenYield,
 }
 
 #[derive(Deserialize)]
@@ -152,6 +169,7 @@ impl SitePolicy {
                 charge_done: doc.charge.when_done,
                 work_done: doc.work.when_done,
                 reroute_after_ms: doc.traffic.reroute_after_s.saturating_mul(1_000),
+                laden_yield: doc.traffic.laden,
                 ..doc.payload_hold
             })
             .map_err(|e| format!("policy_json: {e}"))
@@ -172,6 +190,7 @@ mod tests {
             charge_done: ChargeDone::WaitNode,
             work_done: WorkDone::WaitNode,
             reroute_after_ms: 0,
+            laden_yield: LadenYield::GivesWay,
         };
         assert_eq!(SitePolicy::parse("").unwrap(), defaults);
         assert_eq!(SitePolicy::parse("{}").unwrap(), defaults);
@@ -190,7 +209,7 @@ mod tests {
                 "order_targets": "id",
                 "charge": {"when_done": "stay", "low_soc": 0.2},
                 "work": {"when_done": "stay"},
-                "traffic": {"reroute_after_s": 10},
+                "traffic": {"reroute_after_s": 10, "laden": "holds"},
                 "payload_hold": {
                     "min_grade": "L3",
                     "exception_report": "notify",
@@ -210,6 +229,7 @@ mod tests {
                 charge_done: ChargeDone::Stay,
                 work_done: WorkDone::Stay,
                 reroute_after_ms: 10_000,
+                laden_yield: LadenYield::Holds,
             }
         );
     }
@@ -224,6 +244,7 @@ mod tests {
         assert!(SitePolicy::parse(r#"{"work": {"when_done": "home"}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"traffic": {"reroute_after_s": -1}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"traffic": {"reroute_after_s": 2.5}}"#).is_err());
+        assert!(SitePolicy::parse(r#"{"traffic": {"laden": "never"}}"#).is_err());
         assert!(SitePolicy::parse("[1, 2]").is_err());
     }
 }
