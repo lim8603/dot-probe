@@ -2132,7 +2132,9 @@ fn sense<'a>(
     dropped: &'a [Uuid],
     missed: &'a [Uuid],
 ) -> Sensed<'a> {
-    let transfer = robot.transfer.map(AttachmentEnds::snapshot);
+    // The mode and the height a lift is judged on come from one publish.
+    let device = robot.transfer.map(AttachmentEnds::state);
+    let transfer = device.map(|(_, snapshot)| snapshot);
     Sensed {
         now_ms,
         pio: robot
@@ -2146,7 +2148,7 @@ fn sense<'a>(
         completed,
         dropped,
         missed,
-        transfer_device: robot.transfer.map(AttachmentEnds::mode),
+        transfer_device: device.map(|(mode, _)| mode),
         lift_mm: transfer.and_then(|t| t.lift_height_mm),
         charge_contactor: robot.charge.as_ref().map(ChargeContactor::conducting),
         charge_open: robot

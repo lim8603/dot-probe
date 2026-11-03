@@ -464,9 +464,10 @@ impl Default for SharedRuntimeMode {
 /// read by its handle, so a reader outside the task, such as the handshake that
 /// waits for the carrier's load sensor, never takes a lock.
 ///
-/// One word holds it all, the flags in the low bits and the lift's height in the
-/// high 32, so a reader never sees the flags of one publish with the height of
-/// another.
+/// One word holds it all, the flags and the runtime's mode in the low bits and the
+/// lift's height in the high 32, so a reader never sees the flags or the mode of
+/// one publish with the height of another: a lift reading holding is at the height
+/// it holds. See ADR-108.
 #[derive(Debug, Clone, Default)]
 pub struct SharedSnapshot {
     bits: Arc<AtomicU64>,
@@ -480,10 +481,19 @@ impl SharedSnapshot {
     const GRIPPED: u64 = 1 << 4;
     const HAS_HEIGHT: u64 = 1 << 5;
     const LOAD_KNOWN: u64 = 1 << 6;
+    const MODE_SHIFT: u32 = 8;
+    const MODE_MASK: u64 = 0b111;
     const HEIGHT_SHIFT: u32 = 32;
 
-    /// Publish the latest snapshot (called by the runtime task).
+    /// Publish the latest snapshot, with the mode at rest: for a publisher that
+    /// runs no attachment's modes.
     pub fn set(&self, snapshot: AttachmentSnapshot) {
+        self.set_with_mode(RuntimeMode::Idle, snapshot);
+    }
+
+    /// Publish the latest snapshot and the mode it goes with, in one word (called
+    /// by the runtime task).
+    pub fn set_with_mode(&self, mode: RuntimeMode, snapshot: AttachmentSnapshot) {
         let bit = |on: bool, bit: u64| if on { bit } else { 0 };
         let height = snapshot.lift_height_mm.map_or(0, |mm| {
             Self::HAS_HEIGHT | u64::from(mm.cast_unsigned()) << Self::HEIGHT_SHIFT
@@ -494,6 +504,7 @@ impl SharedSnapshot {
             | bit(snapshot.lift_up_complete, Self::LIFT_UP_COMPLETE)
             | bit(snapshot.lift_down_complete, Self::LIFT_DOWN_COMPLETE)
             | bit(snapshot.gripped, Self::GRIPPED)
+            | (u64::from(mode.as_u8()) & Self::MODE_MASK) << Self::MODE_SHIFT
             | height;
         self.bits.store(bits, Ordering::Release);
     }
@@ -501,16 +512,24 @@ impl SharedSnapshot {
     /// Read the latest snapshot (called by the handle).
     #[must_use]
     pub fn get(&self) -> AttachmentSnapshot {
+        self.get_with_mode().1
+    }
+
+    /// Read the latest snapshot and the mode published with it, in one read.
+    #[must_use]
+    pub fn get_with_mode(&self) -> (RuntimeMode, AttachmentSnapshot) {
         let bits = self.bits.load(Ordering::Acquire);
+        let mode = u8::try_from(bits >> Self::MODE_SHIFT & Self::MODE_MASK).unwrap_or(u8::MAX);
         let height = u32::try_from(bits >> Self::HEIGHT_SHIFT).unwrap_or_default();
-        AttachmentSnapshot {
+        let snapshot = AttachmentSnapshot {
             at_port_with_load: bits & Self::AT_PORT_WITH_LOAD != 0,
             loaded: (bits & Self::LOAD_KNOWN != 0).then_some(bits & Self::LOADED != 0),
             lift_up_complete: bits & Self::LIFT_UP_COMPLETE != 0,
             lift_down_complete: bits & Self::LIFT_DOWN_COMPLETE != 0,
             gripped: bits & Self::GRIPPED != 0,
             lift_height_mm: (bits & Self::HAS_HEIGHT != 0).then(|| height.cast_signed()),
-        }
+        };
+        (RuntimeMode::from_u8(mode), snapshot)
     }
 }
 
@@ -634,6 +653,14 @@ impl AttachmentEnds {
         self.snapshot.get()
     }
 
+    /// The mode and the snapshot of one publish, for a judgement on both: the
+    /// mode and the snapshot read apart may come from different cycles. See
+    /// ADR-108.
+    #[must_use]
+    pub fn state(&self) -> (RuntimeMode, AttachmentSnapshot) {
+        self.snapshot.get_with_mode()
+    }
+
     /// As [`AttachmentRuntimeHandle::send`].
     ///
     /// # Errors
@@ -692,7 +719,7 @@ pub fn spawn(
     let heartbeat = Heartbeat::new();
     let mode = SharedRuntimeMode::new();
     let snapshot = SharedSnapshot::default();
-    snapshot.set(runtime.snapshot());
+    snapshot.set_with_mode(runtime.mode(), runtime.snapshot());
     let (command_tx, command_rx) = cbc::bounded::<AttachmentCommand>(64);
     let attachment_id = config.attachment_id.clone();
 
@@ -723,8 +750,9 @@ struct Published {
 
 impl Published {
     fn publish(&self, runtime: &AttachmentRuntime) {
-        self.mode.set(runtime.mode());
-        self.snapshot.set(runtime.snapshot());
+        let mode = runtime.mode();
+        self.mode.set(mode);
+        self.snapshot.set_with_mode(mode, runtime.snapshot());
     }
 }
 
@@ -983,6 +1011,58 @@ mod tests {
             shared.set(snapshot);
             assert_eq!(shared.get(), snapshot);
         }
+    }
+
+    /// The mode travels in the snapshot's word: every mode comes back with the
+    /// height it was published with, and a snapshot published without one reads
+    /// at rest.
+    #[test]
+    fn shared_snapshot_carries_the_mode_with_the_height() {
+        let shared = SharedSnapshot::default();
+        for mode in [
+            RuntimeMode::Idle,
+            RuntimeMode::Active,
+            RuntimeMode::Holding,
+            RuntimeMode::Error,
+            RuntimeMode::EStop,
+        ] {
+            for height in [None, Some(0), Some(-7), Some(i32::MAX), Some(i32::MIN)] {
+                let snapshot = AttachmentSnapshot {
+                    loaded: Some(false),
+                    lift_up_complete: true,
+                    gripped: true,
+                    lift_height_mm: height,
+                    ..AttachmentSnapshot::default()
+                };
+                shared.set_with_mode(mode, snapshot);
+                assert_eq!(shared.get_with_mode(), (mode, snapshot));
+                assert_eq!(shared.get(), snapshot);
+            }
+        }
+        shared.set(AttachmentSnapshot::default());
+        assert_eq!(shared.get_with_mode().0, RuntimeMode::Idle);
+    }
+
+    /// Between the runtime's two stores of a publish, its mode alone is a cycle
+    /// ahead of its snapshot: a lift read holding there would read the height it
+    /// had before it got there. The state a judgement reads is one publish's mode
+    /// and snapshot. See ADR-108.
+    #[test]
+    fn an_attachments_state_is_one_publishs_mode_and_snapshot() {
+        let (command_tx, _commands) = cbc::bounded(1);
+        let ends = AttachmentEnds {
+            mode: SharedRuntimeMode::new(),
+            snapshot: SharedSnapshot::default(),
+            command_tx,
+        };
+        let short = AttachmentSnapshot {
+            lift_height_mm: Some(990),
+            ..AttachmentSnapshot::default()
+        };
+        ends.snapshot.set_with_mode(RuntimeMode::Active, short);
+        ends.mode.set(RuntimeMode::Holding);
+        assert_eq!(ends.mode(), RuntimeMode::Holding, "the next publish begun");
+        assert_eq!(ends.state(), (RuntimeMode::Active, short));
     }
 
     #[test]
