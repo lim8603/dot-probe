@@ -1,15 +1,16 @@
 //! Runs are timed on the wall clock, so each test checks a run right after it starts
-//! and well after it ends, never in between. The conveyor acts on commands at once
-//! here but for the tests of its response time.
+//! and well after it ends, never in between; a test that needs a moment in between
+//! sets when the run started instead of sleeping to it. The conveyor acts on
+//! commands at once here but for the tests of its response time.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use probe_attachment::{AttachmentPort, AttachmentState, ConveyorMotion, ConveyorPort};
 
-use super::{RESPONSE_MS, VirtualConveyor};
+use super::{RESPONSE_MS, Run, VirtualConveyor};
 
 const RUN_MS: u64 = 60;
 /// Long enough that a check right after the start always comes before the crossing.
@@ -169,4 +170,127 @@ fn a_command_is_acted_on_a_response_time_later_and_the_run_before_shows_until_th
         material.load(Ordering::Acquire),
         "stopped before the crossing"
     );
+}
+
+/// Sets `conveyor` running `motion` since `age` ago, its sensor reading `loaded`
+/// then, with `next` given to be acted on `due` ago.
+fn running_since(
+    conveyor: &VirtualConveyor,
+    motion: ConveyorMotion,
+    age: Duration,
+    loaded: bool,
+    next: ConveyorMotion,
+    due: Duration,
+) {
+    let now = Instant::now();
+    let ago = |by: Duration| {
+        now.checked_sub(by)
+            .expect("the clock runs past a test's run")
+    };
+    let mut runs = conveyor.runs();
+    runs.run = Run::begin(motion, ago(age), loaded);
+    runs.next = Some((next, ago(due)));
+}
+
+/// The run before a delayed stop goes on until the stop is acted on: a crossing
+/// it makes in that time stands, even with no look at the conveyor in between.
+#[test]
+fn a_delayed_stop_keeps_a_crossing_made_before_it_is_acted_on() {
+    let (conveyor, material) = facing(100, false, true);
+    // Crosses at 50 ms into the run; the stop is acted on at 60 ms.
+    running_since(
+        &conveyor,
+        ConveyorMotion::Forward,
+        Duration::from_millis(80),
+        false,
+        ConveyorMotion::Stop,
+        Duration::from_millis(20),
+    );
+    assert!(conveyor.is_loaded(), "crossed before the stop");
+    assert!(!material.load(Ordering::Acquire));
+    assert_eq!(conveyor.state(), AttachmentState::Idle);
+}
+
+/// A stop acted on before the crossing moves nothing, however late the conveyor is
+/// looked at: the run before goes on until the stop and no further.
+#[test]
+fn a_stop_acted_on_before_the_crossing_moves_nothing_when_looked_at_late() {
+    let (conveyor, material) = facing(100, false, true);
+    // The stop is acted on at 30 ms into the run, short of the crossing at 50 ms.
+    running_since(
+        &conveyor,
+        ConveyorMotion::Forward,
+        Duration::from_millis(80),
+        false,
+        ConveyorMotion::Stop,
+        Duration::from_millis(50),
+    );
+    assert!(!conveyor.is_loaded());
+    assert!(material.load(Ordering::Acquire));
+    assert_eq!(conveyor.state(), AttachmentState::Idle);
+}
+
+/// A run taken up in place of another starts from the load the run before left
+/// when it is acted on.
+#[test]
+fn a_delayed_reverse_starts_from_the_load_the_run_before_left() {
+    let (conveyor, material) = facing(100, false, true);
+    // Forward crosses at 50 ms; the reverse is acted on at 60 ms and is 20 ms in,
+    // short of its own crossing.
+    running_since(
+        &conveyor,
+        ConveyorMotion::Forward,
+        Duration::from_millis(80),
+        false,
+        ConveyorMotion::Reverse,
+        Duration::from_millis(20),
+    );
+    assert!(conveyor.is_loaded(), "taken on by the run before");
+    assert!(!material.load(Ordering::Acquire));
+    assert_eq!(conveyor.state(), AttachmentState::Working, "reversing");
+}
+
+/// A run replaced before its crossing makes no crossing after it, however late the
+/// conveyor is looked at.
+#[test]
+fn a_run_replaced_before_its_crossing_makes_none_after_it() {
+    let (conveyor, material) = facing(100, false, true);
+    // Forward would cross at 50 ms, but the reverse is acted on at 30 ms; with
+    // nothing on board the reverse is at its goal and stops at once.
+    running_since(
+        &conveyor,
+        ConveyorMotion::Forward,
+        Duration::from_millis(80),
+        false,
+        ConveyorMotion::Reverse,
+        Duration::from_millis(50),
+    );
+    assert!(!conveyor.is_loaded());
+    assert!(material.load(Ordering::Acquire));
+    assert_eq!(conveyor.state(), AttachmentState::Idle);
+}
+
+/// Through the commands themselves: a stop given before the crossing but acted on
+/// after it leaves the payload taken, with no look at the conveyor in between.
+#[test]
+fn a_stop_given_before_the_crossing_and_acted_on_after_it_leaves_the_payload_taken() {
+    let material = Arc::new(AtomicBool::new(true));
+    let peer = Arc::clone(&material);
+    // Crosses 150 ms into the run; each command is acted on 200 ms after it is given.
+    let mut conveyor = VirtualConveyor::new(
+        "conveyor",
+        300,
+        Arc::new(AtomicBool::new(false)),
+        Box::new(move || Some(Arc::clone(&peer))),
+    )
+    .with_response(Duration::from_millis(200));
+    conveyor.set_motion(ConveyorMotion::Forward).unwrap();
+    // The run is about 50 ms in when the stop is given, and 250 ms in when it is
+    // acted on.
+    sleep(Duration::from_millis(250));
+    conveyor.cancel().unwrap();
+    sleep(Duration::from_millis(400));
+    assert!(conveyor.is_loaded());
+    assert!(!material.load(Ordering::Acquire));
+    assert_eq!(conveyor.state(), AttachmentState::Idle);
 }
