@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use probe_fleet_server::lease::{self, HeldLease, LeaseLost, LeaseTerms, LoopBeat};
-use probe_fleet_server::ledger::Ledger;
+use probe_fleet_server::ledger::{Admission, Ledger, NOT_THE_HOLDER};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -405,4 +405,127 @@ async fn a_holder_whose_fleet_loop_stops_beating_gives_the_lease_up() {
     )
     .await
     .expect("the standby takes the lease no one renews");
+}
+
+fn order(tag: &str) -> probe_host_interface::HostOrder {
+    probe_host_interface::HostOrder::new(
+        format!("t-fence-{tag}-{}", Uuid::new_v4()),
+        "A",
+        "B",
+        "tote",
+    )
+}
+
+#[tokio::test]
+async fn a_fenced_ledger_writes_orders_and_withdrawals_only_under_its_runs_lease() {
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    assert_eq!(
+        ledger
+            .try_take_lease(a, "host-a", LONG, None)
+            .await
+            .unwrap(),
+        Some(1)
+    );
+    let fenced = ledger.clone().fenced_by(a);
+
+    let held = order("held");
+    assert!(matches!(
+        fenced
+            .record_order(&held, "simulator", "order_simulator", None)
+            .await
+            .unwrap(),
+        Admission::Recorded(_)
+    ));
+    assert!(
+        fenced
+            .record_withdrawal("simulator", &held.external_id)
+            .await
+            .unwrap()
+    );
+
+    // Taken on the count `a` last wrote: what `a` would acknowledge is refused.
+    let seen = renewals(&ledger).await;
+    assert_eq!(
+        ledger
+            .try_take_lease(b, "host-b", LONG, Some(seen))
+            .await
+            .unwrap(),
+        Some(2)
+    );
+    let late = order("late");
+    let refused = fenced
+        .record_order(&late, "simulator", "order_simulator", None)
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains(NOT_THE_HOLDER), "{refused}");
+    let refused = fenced
+        .record_withdrawal("simulator", &held.external_id)
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains(NOT_THE_HOLDER), "{refused}");
+    let written: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ledger.orders WHERE external_id = $1")
+            .bind(&late.external_id)
+            .fetch_one(ledger.pool())
+            .await
+            .unwrap();
+    assert_eq!(written, 0, "nothing of the refused order is written");
+
+    // The new holder's own fence admits it; an unfenced ledger is not asked.
+    let next = order("next");
+    assert!(matches!(
+        ledger
+            .clone()
+            .fenced_by(b)
+            .record_order(&next, "simulator", "order_simulator", None)
+            .await
+            .unwrap(),
+        Admission::Recorded(_)
+    ));
+    assert!(matches!(
+        ledger
+            .record_order(&late, "simulator", "order_simulator", None)
+            .await
+            .unwrap(),
+        Admission::Recorded(_)
+    ));
+}
+
+#[tokio::test]
+async fn taking_the_lease_waits_for_a_fenced_write_under_way() {
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    ledger
+        .try_take_lease(a, "host-a", LONG, None)
+        .await
+        .unwrap();
+    let seen = renewals(&ledger).await;
+
+    // The fence's hold on the row, as a write of `a` takes it.
+    let mut write = ledger.pool().begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM ledger.fleet_lease WHERE id = 1 AND holder = $1 FOR SHARE")
+        .bind(a)
+        .fetch_one(&mut *write)
+        .await
+        .unwrap();
+    let take = {
+        let ledger = ledger.clone();
+        tokio::spawn(async move { ledger.try_take_lease(b, "host-b", LONG, Some(seen)).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!take.is_finished(), "the new holder waits for the write");
+    write.commit().await.unwrap();
+    let taken = tokio::time::timeout(Duration::from_secs(5), take)
+        .await
+        .expect("taken once the write commits")
+        .unwrap()
+        .unwrap();
+    assert_eq!(taken, Some(2));
 }

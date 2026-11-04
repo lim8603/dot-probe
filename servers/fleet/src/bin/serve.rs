@@ -1075,9 +1075,10 @@ static SYNC_GUARD: std::sync::OnceLock<SyncGuard> = std::sync::OnceLock::new();
 /// renewals to the fleet loop's alarms and back.
 static NOTICES: std::sync::OnceLock<witness::NoticeDesk> = std::sync::OnceLock::new();
 
-/// Whether this run promoted its database when it took a replicated pair's lease;
-/// every renewal says so, and the witness settles the lease on the first.
-static PROMOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether this run promoted its database when it took a replicated pair's lease,
+/// once that is settled; every renewal from then on says so, and the witness
+/// settles the lease on the first.
+static PROMOTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// The witness of a replicated pair: `FLEET_PAIR_ID` at Solution's fleet-signal
 /// surface (`FLEET_SOLUTION_SIGNAL_ADDR`).
@@ -1198,26 +1199,57 @@ async fn stand_by(
     if let Some(votes) = &votes {
         votes.set_active();
     }
+    let active = become_active(&url, ledger, epoch, held, terms, witness, peers).await?;
     // The full surfaces bind the same addresses next.
     status.abort();
     lower_axis.abort();
     let _ = status.await;
     let _ = lower_axis.await;
+    Ok((Some(active), shutdown))
+}
+
+/// From the lease `held` on, keep it in the background and make `ledger` this
+/// run's: the ledger to serve on, fenced by the lease when the pair shares it,
+/// and the beat the fleet loop must keep.
+///
+/// The lease is kept from the moment it is held: a promotion and a migration
+/// take as long as they take, and a lease left to run out meanwhile would end
+/// this run before it serves, and every run after it at the same migration.
+async fn become_active(
+    url: &str,
+    ledger: Ledger,
+    epoch: Uuid,
+    held: lease::HeldLease,
+    terms: LeaseTerms,
+    witness: Option<&'static Witness>,
+    peers: Option<Peers>,
+) -> Result<(Ledger, LoopBeat), String> {
+    let generation = held.generation;
     println!(
-        "fleet: ACTIVE — took the lease (generation {}); it lasts {}s and is renewed every {}s \
-         (FLEET_LEASE_TTL_SECS)",
-        held.generation,
-        terms.ttl.as_secs(),
-        terms.renew_every.as_secs()
+        "fleet: took the lease (generation {generation}); it is kept while the ledger is made \
+         ready"
     );
     // Its own connections: with the standby lost, commits hold the ledger's pool
     // until the keeper lets them go, and a renewal waiting on that pool would
     // outlast the guard.
-    let keeper = Ledger::reach(&url)
+    let keeper = Ledger::reach(url)
         .await
         .map_err(|e| format!("fleet: the lease keeper cannot reach the ledger: {e}"))?;
     let beat = spawn_lease_keeper(keeper, epoch, held, terms, witness, peers);
-    Ok((Some((ledger, beat)), shutdown))
+    ready_ledger(&ledger, epoch, witness).await;
+    println!(
+        "fleet: ACTIVE — holds the lease (generation {generation}); it lasts {}s and is renewed \
+         every {}s (FLEET_LEASE_TTL_SECS)",
+        terms.ttl.as_secs(),
+        terms.renew_every.as_secs()
+    );
+    // A pair on one ledger: its lease row fences what this run acknowledges.
+    let ledger = if witness.is_none() {
+        ledger.fenced_by(epoch)
+    } else {
+        ledger
+    };
+    Ok((ledger, beat))
 }
 
 /// Keep `held` for run `epoch` in the background — at `witness` with `peers`
@@ -1241,7 +1273,7 @@ fn spawn_lease_keeper(
                         witness,
                         peers: peers.as_ref(),
                         guard: SYNC_GUARD.get(),
-                        promoted: PROMOTED.load(std::sync::atomic::Ordering::Acquire),
+                        promoted: &PROMOTED,
                         notices: Some(NOTICES.get_or_init(witness::NoticeDesk::default)),
                     },
                     &keeper,
@@ -1267,11 +1299,54 @@ fn spawn_lease_keeper(
     beat
 }
 
-/// Reach the ledger at `url` without migrating it, wait there until this run
-/// holds the lease — in the ledger, or at `witness` for a replicated pair — then
-/// migrate: a standby never changes the schema under the active fleet. `status`
-/// shows a standby too old to read the ledger. A replicated pair's fleet
-/// promotes its own database first.
+/// Make the ledger this run took the lease on its own: a replicated pair's
+/// fleet promotes its database and empties a synchronous list naming no
+/// attached standby, then the ledger is migrated — a standby never changes the
+/// schema under the active fleet. The lease is kept meanwhile, however long
+/// this takes.
+async fn ready_ledger(ledger: &Ledger, epoch: Uuid, witness: Option<&Witness>) {
+    if let Some(witness) = witness {
+        let promoted = match ledger.promote_if_standby().await {
+            Ok(promoted) => promoted,
+            Err(e) => {
+                eprintln!(
+                    "fleet: took the lease but could not promote the ledger ({e}); letting it go"
+                );
+                let _ = witness.release(epoch).await;
+                std::process::exit(1);
+            }
+        };
+        if promoted {
+            println!("fleet: promoted this host's ledger database to primary");
+        }
+        // Before anything commits: a list naming a standby that is not there
+        // would hold every commit, the migration's and the record's, forever.
+        if let Some(guard) = SYNC_GUARD.get()
+            && let Err(e) = guard.release_if_alone(ledger).await
+        {
+            eprintln!(
+                "fleet: took the lease but could not release the synchronous standby list ({e}); \
+                 letting it go"
+            );
+            let _ = witness.release(epoch).await;
+            std::process::exit(1);
+        }
+        let _ = PROMOTED.set(promoted);
+    }
+    if let Err(e) = ledger.migrate().await {
+        eprintln!("fleet: took the lease but could not migrate the ledger ({e}); letting it go");
+        let _ = ledger.release_lease(epoch).await;
+        if let Some(witness) = witness {
+            let _ = witness.release(epoch).await;
+        }
+        std::process::exit(1);
+    }
+}
+
+/// Reach the ledger at `url` without migrating it and wait there until this
+/// run holds the lease — in the ledger, or at `witness` for a replicated pair.
+/// `status` shows a standby too old to read the ledger, or one that cannot take
+/// over on its own.
 async fn take_lease(
     url: &str,
     epoch: Uuid,
@@ -1282,34 +1357,7 @@ async fn take_lease(
 ) -> (Ledger, lease::HeldLease) {
     let ledger = connect_until_reached(url).await;
     let held = if let Some(witness) = witness {
-        let held = take_from_witness(&ledger, witness, epoch, terms, status, votes).await;
-        match ledger.promote_if_standby().await {
-            Ok(true) => {
-                PROMOTED.store(true, std::sync::atomic::Ordering::Release);
-                println!("fleet: promoted this host's ledger database to primary");
-            }
-            Ok(false) => {}
-            Err(e) => {
-                eprintln!(
-                    "fleet: took the lease but could not promote the ledger ({e}); letting it go"
-                );
-                let _ = witness.release(epoch).await;
-                std::process::exit(1);
-            }
-        }
-        // Before anything commits: a list naming a standby that is not there
-        // would hold every commit, the migration's and the record's, forever.
-        if let Some(guard) = SYNC_GUARD.get()
-            && let Err(e) = guard.release_if_alone(&ledger).await
-        {
-            eprintln!(
-                "fleet: took the lease but could not release the synchronous standby list ({e}); \
-                 letting it go"
-            );
-            let _ = witness.release(epoch).await;
-            std::process::exit(1);
-        }
-        held
+        take_from_witness(&ledger, witness, epoch, terms, status, votes).await
     } else {
         lease::wait_for_lease(
             &ledger,
@@ -1340,14 +1388,6 @@ async fn take_lease(
         )
         .await
     };
-    if let Err(e) = ledger.migrate().await {
-        eprintln!("fleet: took the lease but could not migrate the ledger ({e}); letting it go");
-        let _ = ledger.release_lease(epoch).await;
-        if let Some(witness) = witness {
-            let _ = witness.release(epoch).await;
-        }
-        std::process::exit(1);
-    }
     (ledger, held)
 }
 

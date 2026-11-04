@@ -132,7 +132,14 @@ pub struct Ledger {
     /// (`ttl_ms`); a column, once added, is never dropped, so it is not asked
     /// again. See [`crate::lease`].
     lease_records_ttl: Arc<AtomicBool>,
+    /// The run whose lease an order or a withdrawal is written under, for a
+    /// pair that shares this ledger. See [`Ledger::fenced_by`].
+    fence: Option<Uuid>,
 }
+
+/// Why a fenced write was refused: the lease is no longer this run's. Stable:
+/// the order is answered unavailable and the upstream sends it to the other fleet.
+pub const NOT_THE_HOLDER: &str = "this run no longer holds the active lease";
 
 /// How often [`Ledger::spawn_check`] asks the database whether it answers.
 pub const HEALTH_CHECK: Duration = Duration::from_secs(5);
@@ -279,12 +286,15 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// Any database error; the caller answers "unavailable".
+    /// Any database error, or [`NOT_THE_HOLDER`] on a fenced ledger whose lease
+    /// is another run's; the caller answers "unavailable".
     pub async fn record_withdrawal(
         &self,
         host_system: &str,
         external_id: &str,
     ) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        self.hold_fence(&mut tx).await?;
         let recorded: Option<(i64,)> = sqlx::query_as(
             "INSERT INTO ledger.order_events (order_id, kind, body, upstream_sent_at) \
              SELECT order_id, $3, jsonb_build_object('external_id', external_id), now() \
@@ -296,8 +306,9 @@ impl Ledger {
         .bind(host_system)
         .bind(external_id)
         .bind(EVENT_CANCEL_REQUESTED)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(recorded.is_some())
     }
 
@@ -415,6 +426,7 @@ impl Ledger {
             retention_days: DEFAULT_RETENTION_DAYS,
             health: Arc::default(),
             lease_records_ttl: Arc::default(),
+            fence: None,
         }
     }
 
@@ -487,6 +499,43 @@ impl Ledger {
     pub fn with_retention_days(mut self, days: u32) -> Self {
         self.retention_days = days.max(1);
         self
+    }
+
+    /// Write every order and withdrawal under `holder`'s lease: the write's
+    /// transaction first takes the lease row with a shared lock and is refused
+    /// with [`NOT_THE_HOLDER`] when the lease is another run's.
+    ///
+    /// For a pair that shares this ledger, whose lease is a row in it. A run
+    /// that stopped past its lease — its process frozen, its host paused or
+    /// asleep, its monotonic clock with it — believes it holds the lease until
+    /// its next renewal is refused, and an order it acknowledged meanwhile would
+    /// sit in a ledger the new active fleet has already restored, run by no one.
+    /// The shared lock makes the new holder's taking of the row wait for that
+    /// commit, so its restore sees every order acknowledged before it. A pair
+    /// with a database each is fenced by synchronous replication instead: the
+    /// old primary's commit waits on a standby that was promoted. See ADR-081.
+    #[must_use]
+    pub fn fenced_by(mut self, holder: Uuid) -> Self {
+        self.fence = Some(holder);
+        self
+    }
+
+    /// In `tx`, hold the lease row until the transaction ends, or refuse when
+    /// the ledger is fenced and the lease is not the fence's.
+    async fn hold_fence(&self, tx: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
+        let Some(holder) = self.fence else {
+            return Ok(());
+        };
+        let held: Option<(i32,)> = sqlx::query_as(
+            "SELECT 1 FROM ledger.fleet_lease \
+              WHERE id = 1 AND holder = $1 AND NOT released \
+                FOR SHARE",
+        )
+        .bind(holder)
+        .fetch_optional(&mut *tx)
+        .await?;
+        held.map(drop)
+            .ok_or_else(|| sqlx::Error::Protocol(NOT_THE_HOLDER.to_owned()))
     }
 
     /// Days a finished order is kept and answered for.
@@ -709,7 +758,8 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// Any database error; the caller answers "unavailable" and hands nothing on.
+    /// Any database error, or [`NOT_THE_HOLDER`] on a fenced ledger whose lease
+    /// is another run's; the caller answers "unavailable" and hands nothing on.
     pub async fn record_order(
         &self,
         order: &HostOrder,
@@ -723,6 +773,7 @@ impl Ledger {
         // read, which frees the id: one more round settles it.
         for _ in 0..2 {
             let mut tx = self.pool.begin().await?;
+            self.hold_fence(&mut tx).await?;
             let inserted: Option<(Uuid,)> = sqlx::query_as(
                 "INSERT INTO ledger.orders \
                      (order_id, host_system, external_id, source, state, record) \

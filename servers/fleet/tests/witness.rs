@@ -14,7 +14,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use probe_fleet_server::lease::{LeaseLost, LeaseTerms, LoopBeat};
@@ -51,6 +51,8 @@ struct Script {
     grant_renewals: bool,
     claims: usize,
     standby_reports: Vec<i32>,
+    /// The holder's own database, as each renewal reported it.
+    own_reports: Vec<Option<pb::OwnDb>>,
     /// Own-database reports a standby sent while it did not claim.
     database_reports: usize,
 }
@@ -88,8 +90,10 @@ impl FleetWitnessService for StandIn {
         &self,
         request: Request<pb::RenewLeaseRequest>,
     ) -> Result<Response<pb::LeaseAnswer>, Status> {
+        let request = request.into_inner();
         let mut script = self.0.lock().unwrap();
-        script.standby_reports.push(request.into_inner().standby_db);
+        script.standby_reports.push(request.standby_db);
+        script.own_reports.push(request.own_db);
         Ok(answer(script.grant_renewals, "not_holder"))
     }
 
@@ -235,7 +239,7 @@ async fn the_holder_reports_its_standby_and_loses_the_lease_when_refused_or_unhe
                     witness: &witness,
                     peers: None,
                     guard: None,
-                    promoted: false,
+                    promoted: &OnceLock::from(false),
                     notices: None,
                 },
                 &ledger,
@@ -274,7 +278,7 @@ async fn the_holder_reports_its_standby_and_loses_the_lease_when_refused_or_unhe
                     witness: &witness,
                     peers: None,
                     guard: None,
-                    promoted: false,
+                    promoted: &OnceLock::from(false),
                     notices: None,
                 },
                 &ledger,
@@ -298,6 +302,74 @@ async fn the_holder_reports_its_standby_and_loses_the_lease_when_refused_or_unhe
         cut.elapsed() < terms().ttl,
         "gave up {:?} after the cut",
         cut.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn a_lease_kept_before_the_promotion_is_settled_reports_nothing_of_the_database() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let ledger = Ledger::connect(&url).await.expect("ledger");
+    let stand_in = StandIn(Arc::new(Mutex::new(Script {
+        grant_renewals: true,
+        ..Script::default()
+    })));
+    let (addr, _server) = serve(stand_in.clone()).await;
+    let witness = Witness::new(addr, Uuid::new_v4(), "this".to_owned(), terms().ttl);
+    let promoted: &'static OnceLock<bool> = Box::leak(Box::new(OnceLock::new()));
+    let keeper = {
+        let (witness, ledger) = (witness.clone(), ledger.clone());
+        tokio::spawn(async move {
+            witness::keep_witness_lease(
+                witness::PairKeeping {
+                    witness: &witness,
+                    peers: None,
+                    guard: None,
+                    promoted,
+                    notices: None,
+                },
+                &ledger,
+                Uuid::new_v4(),
+                probe_fleet_server::lease::HeldLease {
+                    generation: 7,
+                    valid_until: terms().valid_until(Instant::now()),
+                },
+                terms(),
+                &LoopBeat::default(),
+            )
+            .await
+        })
+    };
+
+    // Promoting: the lease is kept, and no renewal says what the database is.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(!keeper.is_finished(), "kept through the promotion");
+    let (standby, own) = {
+        let mut script = stand_in.0.lock().unwrap();
+        (
+            std::mem::take(&mut script.standby_reports),
+            std::mem::take(&mut script.own_reports),
+        )
+    };
+    assert!(standby.len() >= 3, "{standby:?}");
+    assert!(
+        standby.iter().all(|r| *r == pb::StandbyDb::Unknown as i32),
+        "{standby:?}"
+    );
+    assert!(own.iter().all(Option::is_none), "{own:?}");
+
+    // Settled: every renewal from then on carries the database.
+    promoted.set(true).unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(!keeper.is_finished());
+    let after = stand_in.0.lock().unwrap().own_reports.clone();
+    assert!(!after.is_empty());
+    assert!(
+        after
+            .iter()
+            .all(|own| own.as_ref().is_some_and(|o| o.promoted)),
+        "{after:?}"
     );
 }
 
@@ -336,7 +408,7 @@ fn keep(pair: &Pair, ledger: &Ledger) -> tokio::task::JoinHandle<LeaseLost> {
                 witness: &witness,
                 peers: Some(&peers),
                 guard: None,
-                promoted: false,
+                promoted: &OnceLock::from(false),
                 notices: None,
             },
             &ledger,
@@ -457,7 +529,7 @@ async fn a_slow_database_does_not_cost_the_lease() {
                 witness: &witness,
                 peers: None,
                 guard: Some(&guard),
-                promoted: false,
+                promoted: &OnceLock::from(false),
                 notices: None,
             },
             &ledger,

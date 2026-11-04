@@ -16,7 +16,7 @@
 //! ([`NoticeDesk`]). See ADR-083.
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use probe_proto::fleetsignal as pb;
@@ -290,7 +290,13 @@ pub struct PairKeeping<'a> {
     pub witness: &'a Witness,
     pub peers: Option<&'a Peers>,
     pub guard: Option<&'a SyncGuard>,
-    pub promoted: bool,
+    /// Set once this run has promoted its database, or found it primary
+    /// already. The lease is kept from the moment it is taken, through the
+    /// promotion and the migration; until this is set a renewal carries none of
+    /// the database's facts and leaves its replication alone, since a primary
+    /// read while the promotion completes would report as one this run did not
+    /// promote, and the witness would hold the old primary for a person.
+    pub promoted: &'a OnceLock<bool>,
     pub notices: Option<&'a NoticeDesk>,
 }
 
@@ -402,12 +408,15 @@ pub async fn keep_witness_lease(
     let budget = terms.renew_every / 2;
     crate::lease::hold_lease(
         || async move {
-            let (standby, own) = tokio::time::timeout(
-                budget,
-                async { tokio::join!(standby_db(ledger), own_db(ledger, promoted)) },
-            )
-            .await
-            .unwrap_or((pb::StandbyDb::Unknown, None));
+            let promoted = promoted.get().copied();
+            let (standby, own) = match promoted {
+                Some(promoted) => tokio::time::timeout(budget, async {
+                    tokio::join!(standby_db(ledger), own_db(ledger, promoted))
+                })
+                .await
+                .unwrap_or((pb::StandbyDb::Unknown, None)),
+                None => (pb::StandbyDb::Unknown, None),
+            };
             let renewed = async {
                 let acked = notices.map(NoticeDesk::to_acknowledge).unwrap_or_default();
                 let answer = witness.renew(epoch, standby, own, acked.clone()).await?;
@@ -438,7 +447,7 @@ pub async fn keep_witness_lease(
                 tracing::error!("active lease: the other fleet holds the lease");
             }
             let voted = crate::pair::vote(renewed, beaten);
-            if let (Some(guard), Ok(true)) = (guard, &voted)
+            if let (Some(guard), Ok(true), Some(_)) = (guard, &voted, promoted)
                 && tokio::time::timeout(budget, guard.reconcile(ledger, standby))
                     .await
                     .is_err()
