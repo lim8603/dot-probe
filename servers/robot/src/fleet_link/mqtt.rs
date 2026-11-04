@@ -283,16 +283,24 @@ impl Ending {
 
 /// What starts `job`'s path on the runtime, in order: out of a dock, the undocking
 /// stage ahead of the path it covers, so the robot leaves on the dock's own safety
-/// fields; the path with the dispatch's release on it, so the robot drives no
-/// farther from its first cycle; nothing for work without a path.
+/// fields; for a rejoin, the start warning ahead of the path it warns, which drives
+/// off the network however briefly the robot stood (ADR-107); the path with the
+/// dispatch's release on it, so the robot drives no farther from its first cycle;
+/// nothing for work without a path.
 pub(super) fn path_commands(job: &Job) -> [Option<ControlCommand>; 2] {
     if job.path.is_empty() {
         return [None, None];
     }
-    [
+    // A rejoin never starts in a dock: its node is the only one on its route.
+    let ahead = if job.rejoin {
+        Some(ControlCommand::WarnNextStart)
+    } else {
         job.undocks.then_some(ControlCommand::SetWorkStage(Some(
             probe_robot::WorkStage::Undocking,
-        ))),
+        )))
+    };
+    [
+        ahead,
         Some(ControlCommand::StartNavigation {
             task_id: job.path_id,
             waypoints: job.path.clone(),
@@ -587,6 +595,7 @@ impl Seat {
             let mut link = self.link();
             let alarms = self.answered_alarms();
             link.sense_load(self.feed.load().reported());
+            link.sense_pose(self.feed.motion.borrow().pose);
             link.take_dispatch(&msg, &duty, &alarms)
         };
         let (accepted, reason) = match &answer {

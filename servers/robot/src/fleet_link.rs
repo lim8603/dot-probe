@@ -30,9 +30,11 @@
 //! through a node it lacks (ADR-087). It moves a payload only through its own
 //! handshake, so it refuses equipment work where it runs none, whose protocol
 //! cannot run, that needs a PIO module it does not carry, or that trades signals
-//! without a load sensor of the robot's own to end on. A dispatch it already holds,
-//! running or done within the mission, is answered and not taken again: the
-//! fleet offers a task again when its answer came late. A completion rides the
+//! without a load sensor of the robot's own to end on. A rejoin, a drive from off
+//! the network onto one node, it judges again from where it stands as it takes it
+//! and refuses when the node is out of reach or off its axis (ADR-107). A dispatch
+//! it already holds, running or done within the mission, is answered and not taken
+//! again: the fleet offers a task again when its answer came late. A completion rides the
 //! state frame (the task joins the mission's finished ones); any other ending is
 //! also sent on its own, with the dispatch's attempt.
 //!
@@ -53,6 +55,7 @@
 //! still stops the robot at once. See ADR-085.
 
 pub mod mqtt;
+mod rejoin;
 mod self_check;
 
 use probe_device::PioMedium;
@@ -60,8 +63,8 @@ use probe_fleet_interface::equipment::{
     DoorFailure, DoorLeftOpen, DoorPass, EquipmentStep, HandshakeFailure, TransferDirection,
 };
 use probe_fleet_interface::handover::{
-    BundleNotice, DeviationLimits, ROUTE_WINDOW_CONTRACT, ReclaimAction, RobotAnnounce,
-    RobotSettings, SyncOrder, SyncScope,
+    BundleNotice, DeviationLimits, REJOIN_CONTRACT, ReclaimAction, RobotAnnounce, RobotSettings,
+    SyncOrder, SyncScope,
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -192,6 +195,12 @@ pub struct Run {
 
 /// A task the robot took up.
 #[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "staying on the charger, undocking, joining a link and rejoining are \
+    separate facts read by separate steps of carrying the task out; undocking and \
+    joining hold together"
+)]
 pub struct Job {
     pub task_id: Uuid,
     /// This take of it.
@@ -231,6 +240,10 @@ pub struct Job {
     /// The route index of the route's last node: the contact node of a dock the
     /// route ends in.
     pub last_node: u32,
+    /// The task is a rejoin: its path, if any, is the one leg from where the robot
+    /// stood off the network onto the route's node, and the robot gives the start
+    /// warning before it, however briefly it stood. See ADR-107.
+    pub rejoin: bool,
 }
 
 /// A door on a task's route and the route on from it. See ADR-102.
@@ -444,6 +457,9 @@ pub struct Link {
     /// What the robot's load sensor read when work was last offered; `None` on a
     /// robot without one. See [`sense_load`](Self::sense_load).
     load: Option<bool>,
+    /// Where the robot stood when work was last offered. See
+    /// [`sense_pose`](Self::sense_pose).
+    pose: Option<Pose>,
     /// How far along the route of the last take the robot has got.
     progress: Option<RouteProgress>,
     /// The take passing a door now, and what the fleet's cancel sets to call the
@@ -481,6 +497,7 @@ impl Link {
             handshake: None,
             charge_stop: None,
             load: None,
+            pose: None,
             progress: None,
             door: None,
             left_open: Vec::new(),
@@ -513,7 +530,7 @@ impl Link {
             robot_id: self.identity.robot_id,
             boot_id: self.boot.id.to_string(),
             software_version: env!("CARGO_PKG_VERSION").to_owned(),
-            contract_version: ROUTE_WINDOW_CONTRACT,
+            contract_version: REJOIN_CONTRACT,
             model: self.identity.model.clone(),
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,
@@ -738,7 +755,9 @@ impl Link {
                     .collect();
                 self.takes += 1;
                 job.run.number = self.takes;
-                let first = u32::from(job.undocks || job.joins);
+                // A rejoin with no path stands on its node: it has reached it.
+                let first =
+                    u32::from(job.undocks || job.joins || (job.rejoin && job.path.is_empty()));
                 self.progress = Some(RouteProgress {
                     run: job.run,
                     path_id: job.path_id,
@@ -763,11 +782,10 @@ impl Link {
         if self.handover_boot.as_deref() != Some(self.boot.id.to_string().as_str()) {
             return Err(NO_HANDOVER.to_owned());
         }
-        // This robot announces no rejoin contract: read as a plain route, the node a
-        // rejoin goes to would be where it starts, and it would turn there off the
-        // node. See ADR-107.
+        // Read as a plain route, the node a rejoin goes to would be where the robot
+        // starts, and it would turn there off the node.
         if msg.rejoin {
-            return Err("rejoin: this robot does not drive a rejoin".to_owned());
+            return self.rejoin_job(task_id, msg);
         }
         let equipment = match msg.task_type.as_str() {
             "navigate" => None,
@@ -850,6 +868,63 @@ impl Link {
             doors: legs,
             released: msg.released_until,
             last_node: u32::try_from(msg.route.len().saturating_sub(1)).unwrap_or(u32::MAX),
+            rejoin: false,
+        })
+    }
+
+    /// The job of a rejoin: a drive alone, from where the robot stands onto the one
+    /// node of its route, judged again from there; none when the robot stands on
+    /// the node already. See [`rejoin`] and ADR-107.
+    fn rejoin_job(&self, task_id: Uuid, msg: &pb::DispatchRequest) -> Result<Job, String> {
+        let [node] = msg.route.as_slice() else {
+            return Err(format!(
+                "rejoin: the route names {} nodes, not one",
+                msg.route.len()
+            ));
+        };
+        if msg.task_type != "navigate"
+            || msg.equipment.is_some()
+            || !msg.doors.is_empty()
+            || msg.starts_on_link
+        {
+            return Err("rejoin: a rejoin is a drive alone onto its node".to_owned());
+        }
+        check_dispatch_release(msg, &[])?;
+        let layout = msg.layout.as_ref().map(|l| BundleRef {
+            kind: BUNDLE_KIND_LAYOUT.to_owned(),
+            map: l.map.clone(),
+            hash: l.hash.clone(),
+        });
+        let at = self
+            .layouts
+            .node(layout.as_ref(), node)
+            .ok_or_else(|| LAYOUT_MISMATCH.to_owned())?;
+        let pose = self
+            .pose
+            .ok_or_else(|| "rejoin: the robot does not know where it stands".to_owned())?;
+        let path = match rejoin::rejoin(pose, at, &self.identity.docking)? {
+            rejoin::Rejoin::Here => Vec::new(),
+            rejoin::Rejoin::Drive(leg) => vec![leg],
+        };
+        Ok(Job {
+            task_id,
+            run: Run {
+                task: task_id,
+                number: 0,
+            },
+            path_id: Uuid::new_v4(),
+            route_of: vec![0; path.len()],
+            path,
+            equipment: None,
+            dock: None,
+            leaves: None,
+            stays: false,
+            undocks: false,
+            joins: false,
+            doors: Vec::new(),
+            released: msg.released_until,
+            last_node: 0,
+            rejoin: true,
         })
     }
 
@@ -1368,6 +1443,12 @@ impl Link {
     /// work is not judged on it.
     pub fn sense_load(&mut self, load: Option<bool>) {
         self.load = load;
+    }
+
+    /// Where the robot stands, for the work offered next: a rejoin is judged again
+    /// from here, as the fleet chose it from a report a moment old.
+    pub fn sense_pose(&mut self, pose: Pose) {
+        self.pose = Some(pose);
     }
 
     /// What the fleet's cancel sets to stop the charge the handshake under way runs.

@@ -801,6 +801,15 @@ impl RobotRuntime {
         self.work_stage = stage;
     }
 
+    /// Gives the start warning before the robot next drives off in automatic,
+    /// however briefly it stood: a drive off the network back onto a node, where a
+    /// person who just stepped away from a robot standing still does not expect it
+    /// to move. The model's warning time still holds; one of zero warns of nothing.
+    /// See ADR-107 and [`StartWarning::warn_next`].
+    pub fn warn_next_start(&mut self) {
+        self.start_warning.warn_next();
+    }
+
     /// Takes the motion kernel's limits for what the robot carries now, with their
     /// ceiling: those that narrow apply at once, those that widen once the robot
     /// stands. See ADR-099.

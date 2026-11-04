@@ -103,6 +103,13 @@ impl StartWarning {
         }
     }
 
+    /// Warns the next start whatever the standstill, as if after a long one. A
+    /// warning already under way runs its course; once the robot moves, the start
+    /// after is judged from its standstill again.
+    pub fn warn_next(&mut self) {
+        self.standstill_ms = u64::MAX;
+    }
+
     /// The robot does not want to drive this tick: a pause, the operating switch off
     /// automatic, no path. A warning in progress is dropped, and the next start is
     /// judged again from the standstill.
@@ -200,5 +207,36 @@ mod tests {
             warning_ms: 0,
         });
         assert_eq!(ticks_held(&mut off), 0);
+    }
+
+    #[test]
+    fn a_start_warned_whatever_the_standstill_is_warned_after_a_brief_stop_and_only_once() {
+        let mut w = StartWarning::new(StartWarningConfig::default());
+        ticks_held(&mut w);
+        w.observe(false, TICK);
+
+        // A second's stop, then a start warned whatever it.
+        w.stand();
+        for _ in 0..1_000 / TICK {
+            w.observe(true, TICK);
+        }
+        w.warn_next();
+        assert_eq!(ticks_held(&mut w), 2_000 / TICK);
+
+        // Once it has moved, the start after a brief stop is not warned again.
+        w.observe(false, TICK);
+        w.stand();
+        w.observe(true, TICK);
+        assert_eq!(ticks_held(&mut w), 0);
+
+        let mut off = StartWarning::new(StartWarningConfig {
+            standstill_ms: 1_000,
+            warning_ms: 0,
+        });
+        ticks_held(&mut off);
+        off.observe(false, TICK);
+        off.stand();
+        off.warn_next();
+        assert_eq!(ticks_held(&mut off), 0, "a model that warns of nothing");
     }
 }

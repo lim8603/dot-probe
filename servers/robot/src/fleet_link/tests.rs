@@ -1,7 +1,7 @@
 use chrono::FixedOffset;
 use probe_fleet_interface::equipment::{DoorPass, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
-use probe_fleet_interface::handover::ROUTE_WINDOW_CONTRACT;
+use probe_fleet_interface::handover::REJOIN_CONTRACT;
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
     PATH_FAILED, PATH_REFUSED,
@@ -376,8 +376,8 @@ fn the_announcement_names_this_boot_and_the_contract() {
     assert_eq!(announced.robot_id, ROBOT.to_string());
     assert_eq!(announced.boot_id, boot().id.to_string());
     assert_eq!(
-        announced.contract_version, ROUTE_WINDOW_CONTRACT,
-        "it drives a route only as far as released"
+        announced.contract_version, REJOIN_CONTRACT,
+        "it drives a route only as far as released, and a rejoin"
     );
     assert_eq!(announced.model, "virtual-amr");
     assert_eq!(announced.capabilities, ["navigation", "pio_rf"]);
@@ -1444,20 +1444,119 @@ fn a_path_started_on_a_link_drives_on_along_it_from_where_the_robot_stands() {
     assert!(reason.starts_with("starts_on_link"), "{reason}");
 }
 
-/// A robot that announces no rejoin contract refuses a rejoin rather than read its
-/// one node as where it starts and turn there, off the node.
-#[test]
-fn a_robot_without_the_rejoin_contract_refuses_a_rejoin() {
-    let on = layout("f1", 4.0);
-    let mut link = ready(&on);
-    let rejoin = pb::DispatchRequest {
+/// A link on `on`, of a model whose follower drives curves, standing at `pose`.
+fn curving_at(on: &(BundleNotice, Vec<u8>), pose: Pose) -> Link {
+    let mut link = ready(on);
+    link.identity.docking.tuning.curve_lateral_accel = Some(0.5);
+    link.sense_pose(pose);
+    link
+}
+
+/// The rejoin onto node `B` of `on`, as the fleet sends it.
+fn rejoin_onto_b(n: u128, on: &BundleNotice) -> pb::DispatchRequest {
+    pb::DispatchRequest {
         rejoin: true,
-        ..navigate(&task(1), "m1", &["B"], &on.0)
+        released_until: Some(0),
+        ..navigate(&task(n), "m1", &["B"], on)
+    }
+}
+
+/// A rejoin is judged from where the robot stands as it takes it, and driven as
+/// one leg onto the node: an arc tangent to its heading, no turn at its start, at
+/// the model's precise approach speed, done within the node's precise position.
+/// The start warning goes ahead of it. See ADR-107.
+#[test]
+fn a_rejoin_drives_from_where_the_robot_stands_onto_its_node_after_the_start_warning() {
+    let on = layout("f1", 4.0);
+    // Node B at (4, 0) lies about 18 degrees right of the robot's heading.
+    let mut link = curving_at(&on, Pose::new(3.4, 0.2, 0.0));
+    let Dispatch::Take(job) = link.offer(&rejoin_onto_b(1, &on.0)) else {
+        panic!("the rejoin is taken");
     };
-    let Dispatch::Refuse(reason) = link.offer(&rejoin) else {
-        panic!("a rejoin is refused");
+    assert!(job.rejoin);
+    let [leg] = job.path.as_slice() else {
+        panic!("one leg: {:?}", job.path);
     };
-    assert!(reason.starts_with("rejoin"), "{reason}");
+    assert!((leg.x - 4.0).abs() < 1e-9 && leg.y.abs() < 1e-9, "onto B");
+    assert!(leg.curve.is_some(), "an arc");
+    assert!(!leg.leg.turn_at_start);
+    assert_eq!(leg.arrival_m, Some(super::rejoin::ON_NODE_M));
+    assert_eq!(job.route_of, [0]);
+    let [warn, path] = super::mqtt::path_commands(&job);
+    assert!(
+        matches!(warn, Some(ControlCommand::WarnNextStart)),
+        "the start warning first: {warn:?}"
+    );
+    assert!(
+        matches!(path, Some(ControlCommand::StartNavigation { task_id, released: Some(1), .. }) if task_id == job.path_id),
+        "then the leg, released onto its node: {path:?}"
+    );
+}
+
+/// A robot on the node's precise position already is done without moving, and
+/// stands on the node it reached.
+#[test]
+fn a_rejoin_the_robot_stands_on_already_is_done_without_moving() {
+    let on = layout("f1", 4.0);
+    let mut link = curving_at(&on, Pose::new(3.97, 0.01, 1.0));
+    let Dispatch::Take(job) = link.offer(&rejoin_onto_b(1, &on.0)) else {
+        panic!("the rejoin is taken");
+    };
+    assert!(job.path.is_empty());
+    assert!(matches!(super::mqtt::path_commands(&job), [None, None]));
+    let next = frame(&link, idle_automatic(), &ActiveAlarms::NONE).route_next;
+    assert_eq!(next, Some(1), "past B, its one node");
+}
+
+/// A rejoin the robot finds out of reach, or off its axis, from where it stands
+/// now is refused with its reason, before anything moves: the fleet chose it from
+/// a report a moment old.
+#[test]
+fn a_rejoin_out_of_reach_or_off_the_axis_from_where_the_robot_stands_is_refused() {
+    use probe_fleet_interface::handover::{REJOIN_NEEDS_TURN, REJOIN_OUT_OF_REACH};
+    let on = layout("f1", 4.0);
+    for (pose, reason) in [
+        (Pose::new(2.9, 0.0, 0.0), REJOIN_OUT_OF_REACH),
+        // B lies about 39 degrees right of a robot facing +y: off both its axes.
+        (
+            Pose::new(3.5, 0.4, std::f64::consts::FRAC_PI_2),
+            REJOIN_NEEDS_TURN,
+        ),
+    ] {
+        let mut link = curving_at(&on, pose);
+        let Dispatch::Refuse(refused) = link.offer(&rejoin_onto_b(1, &on.0)) else {
+            panic!("refused at {pose:?}");
+        };
+        assert_eq!(refused, reason, "at {pose:?}");
+    }
+}
+
+/// A rejoin is a drive alone onto one node: one naming more, or carrying work,
+/// a door or a start on a link, is refused.
+#[test]
+fn a_rejoin_is_a_drive_alone_onto_one_node() {
+    let on = layout("f1", 4.0);
+    let at = Pose::new(3.4, 0.0, 0.0);
+    let two = pb::DispatchRequest {
+        route: vec!["A".into(), "B".into()],
+        ..rejoin_onto_b(1, &on.0)
+    };
+    let on_link = pb::DispatchRequest {
+        starts_on_link: true,
+        released_until: None,
+        ..rejoin_onto_b(2, &on.0)
+    };
+    let charge = pb::DispatchRequest {
+        task_type: "charge".into(),
+        ..rejoin_onto_b(3, &on.0)
+    };
+    for msg in [two, on_link, charge] {
+        let mut link = curving_at(&on, at);
+        let Dispatch::Refuse(reason) = link.offer(&msg) else {
+            panic!("refused: {msg:?}");
+        };
+        assert!(reason.starts_with("rejoin"), "{reason}");
+    }
 }
 
 /// The state frame names the node of the route the robot drives to next: the
