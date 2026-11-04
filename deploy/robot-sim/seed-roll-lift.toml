@@ -35,6 +35,12 @@ type = "stub"
 kinematics = "Differential"
 wheelbase_m = 1.5
 
+# Drives the links the seed layouts draw as curves (ADR-096), as a site's robot
+# does: a bend of radius 1 m at no more than 0.71 m/s, 2 m at 1.0 m/s. It also
+# drives a rejoin's arc onto a node (ADR-107).
+[curve_drive]
+lateral_accel_mps2 = 0.5
+
 [[devices]]
 id = "battery_main"
 type = "virtual_battery"
