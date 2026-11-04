@@ -130,6 +130,13 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 # when the server selects no subprotocol. No TLS features: the tests dial ws://.
 tokio-tungstenite = { version = "0.26", default-features = false, features = ["handshake", "connect"] }
 
+# Property tests (dev-only): generated inputs checked against a rule or an
+# independent reference, where a handful of hand-picked cases cannot cover the
+# combinations. `petgraph` is that reference for routing; it is already in the
+# build through `prost-build`.
+proptest = { version = "1", default-features = false, features = ["std"] }
+petgraph = { version = "0.7", default-features = false }
+
 # OpenAPI schema export: the REST contract the client code is generated from.
 utoipa = { version = "5", features = ["chrono", "uuid"] }
 

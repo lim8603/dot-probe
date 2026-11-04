@@ -38,5 +38,9 @@ getrandom = { workspace = true, optional = true }
 # The console's one wasm module also carries the motion rules the robot drives by.
 probe-motion = { path = "../probe-motion", optional = true }
 
+[dev-dependencies]
+proptest.workspace = true
+petgraph.workspace = true
+
 [lints]
 workspace = true
