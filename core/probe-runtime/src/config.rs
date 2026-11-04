@@ -611,6 +611,7 @@ pub struct ForkSection {
 /// creep_mps = 0.05         # to this speed
 /// settle_mps = 0.01        # and no slower
 /// stop_m = 0.002           # stop this close to the end
+/// node_stop_m = 0.01       # stand this close to a node's centre to turn or end there
 /// line_gain = 1.0          # how fast the robot closes on the leg's line, 1/s
 /// ```
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -622,6 +623,7 @@ pub struct PreciseDriveSection {
     pub creep_mps: Option<f64>,
     pub settle_mps: Option<f64>,
     pub stop_m: Option<f64>,
+    pub node_stop_m: Option<f64>,
     pub arrive_offset_m: Option<f64>,
     pub line_gain: Option<f64>,
 }
@@ -1143,6 +1145,11 @@ impl ModelConfig {
                 section.stop_m,
                 defaults.stop_m,
                 "stop_m must be a positive number",
+            )?,
+            node_stop_m: positive(
+                section.node_stop_m,
+                defaults.node_stop_m,
+                "node_stop_m must be a positive number",
             )?,
             arrive_offset_m: positive(
                 section.arrive_offset_m,
