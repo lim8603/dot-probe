@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 72e8a5273a847fc15d833abcbb1e1f3dfa76b8941938ad46b7cec9ee84adac09 # shrinks to case = Case { deadline: 1ms, lookup: 0ns, peers: [Peer { before: Silent, up_at: None }] }
+cc 6a82cb5677946fe10d36aa8c2b0ee19efb03dbfd54411c8d4b7e7ac77fb49c19 # shrinks to case = Case { deadline: 108ms, lookup: 0ns, peers: [Peer { before: Refuse, up_at: None }] }
+cc 29943fb9a1512690c1c1b218e211628e9bd1d52bfbb953586d407e19c0fb9851 # shrinks to case = Case { deadline: 2.502s, lookup: 1ms, peers: [Peer { before: Silent, up_at: None }] }

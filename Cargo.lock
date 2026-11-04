@@ -3197,6 +3197,7 @@ dependencies = [
 name = "probe-net"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "thiserror 2.0.18",
  "tokio",
  "windows-sys 0.61.2",

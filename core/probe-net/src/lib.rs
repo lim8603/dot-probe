@@ -78,19 +78,43 @@ impl DialError {
 /// [`DialError::NoAnswer`] at the deadline, [`DialError::Unresolved`] when the
 /// name has no address.
 pub async fn dial(target: &str, deadline: Duration) -> Result<TcpStream, DialError> {
-    dial_with(target, deadline, tokio::net::lookup_host(target)).await
+    if os_default() {
+        let end = Instant::now() + deadline;
+        let addresses = resolve(target, deadline, end, tokio::net::lookup_host(target)).await?;
+        return dial_os_default(target, &addresses, deadline, end).await;
+    }
+    dial_with(target, deadline, tokio::net::lookup_host(target), attempt).await
 }
 
-/// [`dial`] with the name lookup given, so a test can stand in a slow resolver.
-async fn dial_with<A>(
+/// [`dial`] by its own rule with the name lookup and the single attempt given, so
+/// a test can stand in a slow resolver and peers that refuse, stay silent or
+/// come up late.
+async fn dial_with<A, S, F>(
     target: &str,
     deadline: Duration,
     lookup: impl Future<Output = io::Result<A>>,
-) -> Result<TcpStream, DialError>
+    connect: impl Fn(SocketAddr, Duration) -> F,
+) -> Result<S, DialError>
+where
+    A: Iterator<Item = SocketAddr>,
+    F: Future<Output = io::Result<S>> + Send + 'static,
+    S: Send + 'static,
+{
+    let end = Instant::now() + deadline;
+    let addresses = resolve(target, deadline, end, lookup).await?;
+    dial_addresses(target, &addresses, deadline, end, connect).await
+}
+
+/// The addresses `lookup` gives for `target`, by `end`.
+async fn resolve<A>(
+    target: &str,
+    deadline: Duration,
+    end: Instant,
+    lookup: impl Future<Output = io::Result<A>>,
+) -> Result<Vec<SocketAddr>, DialError>
 where
     A: Iterator<Item = SocketAddr>,
 {
-    let end = Instant::now() + deadline;
     let unresolved = |reason: String| DialError::Unresolved {
         target: target.to_owned(),
         reason,
@@ -109,19 +133,22 @@ where
     if addresses.is_empty() {
         return Err(unresolved("no address".to_owned()));
     }
-    if os_default() {
-        return dial_os_default(target, &addresses, deadline, end).await;
-    }
-    dial_addresses(target, &addresses, deadline, end).await
+    Ok(addresses)
 }
 
-/// The attempt loop of [`dial`] over resolved `addresses`, giving up at `end`.
-async fn dial_addresses(
+/// The attempt loop of [`dial`] over resolved `addresses`, giving up at `end`;
+/// `connect` is one attempt at an address, given how long it may wait.
+async fn dial_addresses<S, F>(
     target: &str,
     addresses: &[SocketAddr],
     deadline: Duration,
     end: Instant,
-) -> Result<TcpStream, DialError> {
+    connect: impl Fn(SocketAddr, Duration) -> F,
+) -> Result<S, DialError>
+where
+    F: Future<Output = io::Result<S>> + Send + 'static,
+    S: Send + 'static,
+{
     let mut attempts: u32 = 0;
     let mut last = String::new();
     loop {
@@ -140,7 +167,8 @@ async fn dial_addresses(
         // waiting, which closes their sockets.
         let mut round = JoinSet::new();
         for &address in addresses {
-            round.spawn(async move { (address, attempt(address, wait).await) });
+            let tried = connect(address, wait);
+            round.spawn(async move { (address, tried.await) });
             attempts = attempts.saturating_add(1);
         }
         let mut refused = 0;
@@ -256,7 +284,7 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(30)).await;
             Ok(vec![SILENT.parse::<SocketAddr>().unwrap()].into_iter())
         };
-        let error = dial_with("slow.example:9", Duration::from_secs(3), lookup)
+        let error = dial_with("slow.example:9", Duration::from_secs(3), lookup, attempt)
             .await
             .expect_err("the lookup outlasts the deadline");
         assert!(error.to_string().starts_with("unresolved:"), "{error}");
@@ -271,7 +299,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(1200)).await;
             Ok(vec![SILENT.parse::<SocketAddr>().unwrap()].into_iter())
         };
-        let error = dial_with("slow.example:9", Duration::from_secs(2), lookup)
+        let error = dial_with("slow.example:9", Duration::from_secs(2), lookup, attempt)
             .await
             .expect_err("never answers");
         let took = started.elapsed();
@@ -290,9 +318,15 @@ mod tests {
         let live = listener.local_addr().unwrap();
         let silent: SocketAddr = SILENT.parse().unwrap();
         for addresses in [[silent, live], [live, silent]] {
-            let stream = dial_addresses("two", &addresses, ATTEMPT, Instant::now() + ATTEMPT)
-                .await
-                .expect("the reachable address connects");
+            let stream = dial_addresses(
+                "two",
+                &addresses,
+                ATTEMPT,
+                Instant::now() + ATTEMPT,
+                attempt,
+            )
+            .await
+            .expect("the reachable address connects");
             assert_eq!(stream.peer_addr().unwrap(), live);
         }
     }
@@ -314,6 +348,7 @@ mod tests {
             &[closed, silent],
             deadline,
             Instant::now() + deadline,
+            attempt,
         )
         .await
         .expect_err("nothing connects");
@@ -323,6 +358,9 @@ mod tests {
         assert_eq!(*attempts, 4, "two addresses in each of two slots: {error}");
     }
 }
+
+#[cfg(test)]
+mod dial_props;
 
 #[cfg(target_os = "windows")]
 mod windows {
