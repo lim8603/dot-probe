@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-03 (#401) |
-| 참조 세션 로그 | session_2026-11-03_004.md (#401) · session_2026-11-03_001.md (#398) · session_2026-11-02_003.md (#396) |
+| 마지막 갱신일 | 2026-11-04 (#403 마감 · #404) |
+| 참조 세션 로그 | session_2026-11-03_006.md (#403) · session_2026-11-03_004.md (#401) · session_2026-11-03_001.md (#398) |
 
 ---
 
@@ -27,7 +27,7 @@
 | **TASK-241** | 서거나 도는 노드끼리의 간섭 (ADR-105 · Am.1) | **Done (#390)** — I3 `20a92e7c` 게이트 · I4 `f8c0797c` 시드 간격 · ⑱-31 확인 |
 | **ADR-106** | 명령 변경은 노드에서 · 한 노드에서 한 번 · 회전 완료 | **Done** — 관제 F1 · F2 `8111041b` · Pulse R1 merge `38d031f5`(#392) · Am.1 `9475d339` | — |
 | **ADR-107** | 망 재합류(정위치 회전 · 선 추종 출발 · 맞춤 구간) | Accepted · **관제 F1 · F2 Done `88c9c8de`(#398)** · R3-0 merge `1c83e540` | Pulse R3 본체 + announce 5 → ⑱ 맞춤 실주행 |
-| **ADR-108** | 장치는 늦게 답한다: 요청 뒤에 읽은 값만 확인으로 | Accepted (#398) · P1 · P2a · P2b · P3(정상 경로) · P5 · L2 · L10 Done(merge `4e85d2fd` · `8aad36b6` · `71dac37e`) | Pulse 묶음(리뷰 004 R1 · 005 R1 · P2c · P6) merge → ⑱ 새 기준선 |
+| **ADR-108** | 장치는 늦게 답한다: 요청 뒤에 읽은 값만 확인으로 | Accepted (#398) · P1 · P2a · P2b · P2c · P3 · P5 · P6 · L2 · L10 Done(merge `4e85d2fd` · `8aad36b6` · `71dac37e` · `65ebbe86`) · ⑱-40 새 기준선(#403) | 리뷰 REQ-107 보고서 처리 |
 | **TASK-234** | 경로 위 문 통과 (ADR-102) | In Progress (#362) — S1 – S5 Done · **S5c 사람 해제 · 문 점유 `972f396e` · `24592489`** | e2e 문 시나리오 → Done 판정 |
 | **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#365) — **S1e 50 대 주행 셋 → 고침**(틱 보고 · holders · Redis · 시드 구역 겹침 · 루프 주기 · 메모리 누수) · 내일 = 시드 재승격 · ⑱-4 · 〔#362〕 S0 · S1a · S1c · **S1d Done**(주문 규칙 `312dfb2a` · 넘어짐 값 `e2d7ac56`) · **S1e 명단 `ffec57a9`** · Pulse ⑱ 첫 주행 · 라이브록 고침 `734434ab`(#364) | merge → Pulse ⑱ 재주행 → 판정(교착 = Master · 이재 단계 · Redis) → S1f 기둥 먼저 → S1b |
 | **TASK-233** | 관제가 로봇을 불변 id 로 짝짓는다 (시리얼은 표시) | Planned (#350) — 콘솔 안내 `40f69235` · 오버라이드 행 이동 `f14e65cb`(임시) | 진행 중 축(TASK-207 S4 · TASK-222) 뒤 첫 순서 · S0 실사부터 |
@@ -53,7 +53,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#401 마감)」 — Pulse 묶음 merge → ⑱ 새 기준선(T3 양보 · 단계 지연 확인).
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#403 마감)」 — 관제 사건 스트림 결함 → REQ-107 반입 확인 → B110 ①.
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #396 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
@@ -64,7 +64,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-03_006.md](session_logs/session_2026-11-03_006.md) (#403) — Pulse #402 merge · ⑱-39 이재 첫 판 · ⑱-40 새 기준선 · 관제 사건 스트림 OOM 결함 발견 · REQ-107
 - [session_2026-11-03_004.md](session_logs/session_2026-11-03_004.md) (#401) — T3 양보 · 리뷰 103 – 106 처리 · Pulse #400 merge 둘 · ADR-108 D2 가 ADR-085 Q2 시한 절을 대신 · REQ-104 – 106
 - [session_2026-11-03_001.md](session_logs/session_2026-11-03_001.md) (#398) — 리뷰 두 건 실결함 넷 · Pulse ⓒ 판단 · ADR-108 · 장비 쪽 물음은 묻지 않기(전역 규칙) · ADR-107 F1 · F2 · Pulse P1 merge · REQ-103
-- [session_2026-11-02_003.md](session_logs/session_2026-11-02_003.md) (#396) — TASK-236 TC-26 – TC-30 · 「기아」 · TC-30 보호 필드 밀기 (ADR-097 Am.1) · Node.js 영향도 · npm 감사 · Pulse #397 merge · ⑱-38 합격 · R3-0 merge · REQ-102
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
