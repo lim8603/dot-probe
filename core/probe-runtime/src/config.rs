@@ -611,6 +611,7 @@ pub struct ForkSection {
 /// creep_mps = 0.05         # to this speed
 /// settle_mps = 0.01        # and no slower
 /// stop_m = 0.002           # stop this close to the end
+/// node_stop_m = 0.01       # stand this close to a node's centre to turn or end there
 /// line_gain = 1.0          # how fast the robot closes on the leg's line, 1/s
 /// ```
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -622,6 +623,7 @@ pub struct PreciseDriveSection {
     pub creep_mps: Option<f64>,
     pub settle_mps: Option<f64>,
     pub stop_m: Option<f64>,
+    pub node_stop_m: Option<f64>,
     pub arrive_offset_m: Option<f64>,
     pub line_gain: Option<f64>,
 }
@@ -1144,6 +1146,11 @@ impl ModelConfig {
                 defaults.stop_m,
                 "stop_m must be a positive number",
             )?,
+            node_stop_m: positive(
+                section.node_stop_m,
+                defaults.node_stop_m,
+                "node_stop_m must be a positive number",
+            )?,
             arrive_offset_m: positive(
                 section.arrive_offset_m,
                 defaults.arrive_offset_m,
@@ -1167,6 +1174,11 @@ impl ModelConfig {
         if tuning.settle_mps > tuning.creep_mps {
             return Err(ConfigError::PreciseDrive(
                 "settle_mps must not exceed creep_mps",
+            ));
+        }
+        if tuning.node_stop_m > probe_robot::path_follower::NODE_PRECISE_M {
+            return Err(ConfigError::PreciseDrive(
+                "node_stop_m must not exceed the precise position on a node, 0.05 m",
             ));
         }
         Ok(tuning)
@@ -2257,6 +2269,16 @@ name = \"r\"
                 "settle_mps must not exceed creep_mps"
             ))
         ));
+        assert!(matches!(
+            model("[precise_drive]\nnode_stop_m = 0.06\n"),
+            Err(ConfigError::PreciseDrive(
+                "node_stop_m must not exceed the precise position on a node, 0.05 m"
+            ))
+        ));
+        assert!(
+            model("[precise_drive]\nnode_stop_m = 0.05\n").is_ok(),
+            "the precise position itself is allowed"
+        );
         assert!(
             parse("[robot]\nname = \"r\"\n[precise_drive]\nspeed = 1\n").is_err(),
             "an unknown key is refused"

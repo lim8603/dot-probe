@@ -24,9 +24,12 @@ use probe_robot::types::{Attitude, Leg, Pose, Waypoint};
 
 use crate::port_work::DockingModel;
 
-/// How close to the node a rejoin ends, m: the precise position a robot stands
-/// on a node it stops or turns at. A robot this close already does not move.
-pub(super) const ON_NODE_M: f64 = 0.05;
+/// How close to the node a robot stands on it already, m, the precise position:
+/// a rejoin there is done without moving. A rejoin's leg ends its path, so the
+/// robot comes to within its model's node stop of the centre
+/// ([`probe_robot::LegTuning::node_stop_m`]); its arrival distance is this so the
+/// leg is one onto the precise position whatever the model's node stop.
+pub(super) const ON_NODE_M: f64 = probe_robot::path_follower::NODE_PRECISE_M;
 
 /// What a rejoin takes the robot through.
 #[derive(Debug)]

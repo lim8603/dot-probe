@@ -155,6 +155,12 @@ pub struct PathFollower {
 /// rate but sent as wanted: standing or nearly, it has no way to turn from.
 const SLIDE_MIN_MPS: f64 = 0.005;
 
+/// The precise position on a node, m: a robot this close to its centre stands on
+/// it. Where a robot stands at a node to turn or end there, it comes to within
+/// [`LegTuning::node_stop_m`] of the centre, which may be no farther than this.
+/// See ADR-107.
+pub const NODE_PRECISE_M: f64 = 0.05;
+
 /// The model's settings for legs with an attitude rule, and how far the robot
 /// may stray from any leg.
 ///
@@ -179,6 +185,13 @@ pub struct LegTuning {
     pub settle_mps: f64,
     /// A precise leg ends this close to its end, measured along the leg (m).
     pub stop_m: f64,
+    /// How close to a node's centre a leg that is not precise ends where the robot
+    /// stands at the node, to turn on the spot onto the next leg or at the path's
+    /// end (m), in place of the node's arrival distance. A turn on the spot is
+    /// clear of the neighbours only at the centre, the place the node spacing
+    /// keeps clear, and the next work finds the robot there. No farther than the
+    /// precise position, [`NODE_PRECISE_M`]. See ADR-107.
+    pub node_stop_m: f64,
     /// A precise leg that reaches its end farther than this off its line or past
     /// its end (m), or with its heading off by more than [`Self::align_rad`], has
     /// missed: the path fails rather than complete, since the robot does not
@@ -264,6 +277,7 @@ impl Default for LegTuning {
             creep_mps: 0.05,
             settle_mps: 0.01,
             stop_m: 0.002,
+            node_stop_m: 0.01,
             arrive_offset_m: 0.005,
             line_gain: 1.0,
             deviation: None,
@@ -1456,9 +1470,10 @@ impl PathFollower {
                 return false;
             }
         }
+        let reach = self.reach(self.current_index, origin);
         let arrived = match frame {
             None => {
-                wp.distance_to(robot_x, robot_y) < self.arrival(wp)
+                wp.distance_to(robot_x, robot_y) < reach
                     // If waypoint specifies heading, also check heading arrival.
                     && wp.theta.is_none_or(|target_theta| {
                         kinematics::delta_theta(robot_theta, target_theta).abs()
@@ -1485,7 +1500,7 @@ impl PathFollower {
                 let done_within = if wp.leg.precise {
                     self.tuning.stop_m
                 } else {
-                    self.arrival(wp)
+                    reach
                 };
                 let reached = self.aligned && frame.remaining <= done_within;
                 if reached && wp.leg.precise && !self.on_target(&frame, robot_theta) {
@@ -1559,9 +1574,8 @@ impl PathFollower {
 
     /// How fast the robot may drive `here` metres along the leg from `from` to
     /// `wp`, with `remaining` left of it, which gives way to the next `gives_way`
-    /// short of its end: the limit, and the distance to where it stops along the
-    /// path, whose value in m/s it comes down to as well (infinite where it does
-    /// not stop ahead), and no faster than it can stop there. The limit is the
+    /// short of its end: the limit, and the speed it may drive at to stop where it
+    /// stops ahead along the path (infinite where it does not stop ahead). The limit is the
     /// follower's top speed, the leg's limit, the bends of its curve, and every
     /// slower leg and bend ahead, slowed into over the way to where it begins at
     /// the rate each stretch of it allows ([`Self::rate_on`]): round a bend, no
@@ -1577,9 +1591,10 @@ impl PathFollower {
     /// needs to stop from the speed found so far hold nothing back and are not
     /// read. One pass, without allocating.
     ///
-    /// The robot comes down to the distance left, in m/s, only toward a waypoint
-    /// where it must stop ([`Self::stops_after`]); through a smooth join it drives
-    /// on. Without a rate it cannot look ahead, and comes down toward every one.
+    /// The robot comes down to a stop only toward a waypoint where it must stop
+    /// ([`Self::stops_after`]), along the braking curve of its rate; through a
+    /// smooth join it drives on. Without a rate it cannot look ahead, and comes
+    /// down to the distance left, in m/s, toward every one.
     ///
     /// A stop, at the end of this leg or ahead, does not end the look ahead at once:
     /// the robot takes the next leg within the stop's arrival distance, still moving
@@ -1799,17 +1814,28 @@ impl PathFollower {
         // the leg there gives way and the robot is to stand already: past it the
         // next leg asks for no speed, and at the path's end what speed is left is
         // cut to nothing at once. As far as the robot can slow down at all: one that
-        // cannot keeps to the distance left alone. It still closes on that point at
-        // the settling speed, or a robot a hair short of it would stand there for
-        // good. Under a jerk the step that lands on the stop holds the robot back,
-        // not the distance left as well: that would take hold short of the stop at
-        // once, the deceleration at no rate the jerk allows. And it lands on the
+        // cannot keeps to the distance left alone. One that can comes down to a stop
+        // at a waypoint that is not precise along its braking curve, not to the
+        // distance left in m/s: that law closes on a stop by half the way every 0.7 s,
+        // seconds more for every stand at a node's centre. A precise leg's end keeps
+        // to the distance left as well: its approach creeps over its last stretch,
+        // and comes into it no faster than that. The robot still closes on the point
+        // at the settling speed, or a robot a hair short of it would stand there for
+        // good; the braking curve, a period late, carries it past the point within a
+        // period, so that speed holds only there. Under a jerk the step that lands on
+        // the stop holds the robot back, not the distance left as well: that would
+        // take hold short of the stop at once, the deceleration at no rate the jerk
+        // allows. And it lands on the
         // settling speed, which the robot closes at, not on standing: landing below
         // the speed it is held up to, no step would ever land.
         let settle = self.tuning.settle_mps;
-        let stop_at = |distance: f64, back: f64, way: &Room| {
+        let stop_at = |distance: f64, back: f64, way: &Room, precise: bool| {
             let floor = settle.min(distance);
-            let mut down = if planning { f64::INFINITY } else { distance };
+            let mut down = if planning || (decel > 0.0 && !precise) {
+                f64::INFINITY
+            } else {
+                distance
+            };
             if decel > 0.0 {
                 hold(if planning { floor } else { 0.0 }, back, &mut down, way);
                 down = down.max(floor);
@@ -1870,7 +1896,7 @@ impl PathFollower {
         // read.
         let mut stopped = None;
         if stops_here {
-            stopped = Some(stop_at(stop, tail(wp, gives_way), &way));
+            stopped = Some(stop_at(stop, tail(wp, gives_way), &way, wp.leg.precise));
         } else {
             let (limit, half) = self.join_limit(current);
             hold(limit, tail(wp, half), &mut top, &way);
@@ -1907,12 +1933,13 @@ impl PathFollower {
                 return (top, stop);
             }
             if self.stops_after(index, end) {
-                stopped = Some(stop_at(along, tail(next, self.gives_way(next)), &way));
+                let back = tail(next, self.gives_way(index, end));
+                stopped = Some(stop_at(along, back, &way, next.leg.precise));
             } else {
                 let (limit, half) = self.join_limit(index);
                 hold(limit, tail(next, half), &mut top, &way);
             }
-            short = self.gives_way(next);
+            short = self.gives_way(index, end);
             end = (next.x, next.y);
             last = next;
         }
@@ -2302,19 +2329,23 @@ impl PathFollower {
     }
 
     /// Whether the robot must stop at the waypoint `index`, the end of the path's
-    /// leg `index`: the path ends there, or what is released of it
-    /// ([`Self::set_released`]), the leg is precise, a leg without a rule
-    /// names a heading to turn to there, the leg after cannot be found drivable,
-    /// or the two legs do not join smoothly. They join smoothly where the heading
-    /// one leg ends with is the one the next starts with, within the angle the
-    /// next leg is taken without a turn: [`LegTuning::align_rad`] for a leg that
-    /// turns at its start, [`LegTuning::depart_rad`] for one that may not or has
-    /// no rule. A leg without a rule runs along its chord. The leg starts at
-    /// `from`.
+    /// leg `index`, which starts at `from`: at the end of what is released
+    /// ([`Self::set_released`]), or where it stands whatever is released
+    /// ([`Self::stands_at`]).
     fn stops_after(&self, index: usize, from: (f64, f64)) -> bool {
-        if self.released.is_some_and(|count| index + 1 >= count) {
-            return true;
-        }
+        self.released.is_some_and(|count| index + 1 >= count) || self.stands_at(index, from)
+    }
+
+    /// Whether the robot stands at the waypoint `index`, the end of the path's leg
+    /// `index`, whatever is released: the path ends there, the leg is precise, a
+    /// leg without a rule names a heading to turn to there, the leg after cannot be
+    /// found drivable, or the two legs do not join smoothly, so the robot turns on
+    /// the spot onto the next. They join smoothly where the heading one leg ends
+    /// with is the one the next starts with, within the angle the next leg is taken
+    /// without a turn: [`LegTuning::align_rad`] for a leg that turns at its start,
+    /// [`LegTuning::depart_rad`] for one that may not or has no rule. A leg without
+    /// a rule runs along its chord. The leg starts at `from`.
+    fn stands_at(&self, index: usize, from: (f64, f64)) -> bool {
         let (Some(wp), Some(next)) = (self.waypoints.get(index), self.waypoints.get(index + 1))
         else {
             return true;
@@ -2388,19 +2419,37 @@ impl PathFollower {
         (!self.stops_after(index, (before.x, before.y))).then_some(curve)
     }
 
-    /// How near `wp` counts as reached at the end of a leg that is not precise.
+    /// How near `wp` counts as reached at the end of a leg that is not precise,
+    /// where the robot does not stand ([`Self::reach`]).
     fn arrival(&self, wp: &Waypoint) -> f64 {
         wp.arrival_m.unwrap_or(self.arrival_threshold)
     }
 
-    /// How short of `wp` the leg to it gives way to the next: a precise leg with an
-    /// attitude rule within the stop distance, any other within its arrival
-    /// distance.
-    fn gives_way(&self, wp: &Waypoint) -> f64 {
-        if wp.leg.precise && wp.leg.attitude != Attitude::Free {
-            self.tuning.stop_m
+    /// How near its end the leg `index`, which starts at `from`, counts as reached
+    /// when it is not precise: its waypoint's arrival distance, but no farther than
+    /// [`LegTuning::node_stop_m`] where the robot stands there ([`Self::stands_at`]),
+    /// so it turns on the spot at the node's centre. A stop at the end of what is
+    /// released alone keeps the arrival distance: the robot drives on along its
+    /// line once more is released. See ADR-107.
+    fn reach(&self, index: usize, from: (f64, f64)) -> f64 {
+        let Some(wp) = self.waypoints.get(index) else {
+            return self.arrival_threshold;
+        };
+        let arrival = self.arrival(wp);
+        if self.stands_at(index, from) {
+            arrival.min(self.tuning.node_stop_m)
         } else {
-            self.arrival(wp)
+            arrival
+        }
+    }
+
+    /// How short of its end the leg `index`, which starts at `from`, gives way to
+    /// the next: a precise leg with an attitude rule within the stop distance, any
+    /// other where it is reached ([`Self::reach`]).
+    fn gives_way(&self, index: usize, from: (f64, f64)) -> f64 {
+        match self.waypoints.get(index) {
+            Some(wp) if wp.leg.precise && wp.leg.attitude != Attitude::Free => self.tuning.stop_m,
+            _ => self.reach(index, from),
         }
     }
 
@@ -2610,7 +2659,8 @@ impl PathFollower {
         } else if remaining <= 0.0 {
             VelocityCommand::ZERO
         } else {
-            let (top, stop) = self.top_speed((from, wp), remaining, frame.s, self.gives_way(wp));
+            let gives_way = self.gives_way(self.current_index, from);
+            let (top, stop) = self.top_speed((from, wp), remaining, frame.s, gives_way);
             let mut speed = top.min(stop);
             if leg.precise && remaining <= self.tuning.approach_zone_m {
                 // The least speed that keeps the robot closing on the end is no
@@ -2718,8 +2768,9 @@ impl PathFollower {
         let dx = wp.x - robot_x;
         let dy = wp.y - robot_y;
         let distance = (dx * dx + dy * dy).sqrt();
+        let reach = self.reach(self.current_index, from);
 
-        if distance < self.arrival(wp) {
+        if distance < reach {
             return VelocityCommand::ZERO;
         }
 
@@ -2732,7 +2783,7 @@ impl PathFollower {
         } else {
             0.0
         };
-        let (top, stop) = self.top_speed((from, wp), distance, here, self.arrival(wp));
+        let (top, stop) = self.top_speed((from, wp), distance, here, reach);
         let top = top.min(stop);
         let raw = if self.kinematics == KinematicsModel::Mecanum {
             self.compute_mecanum_velocity(dx, dy, (distance, top), robot_theta, wp)

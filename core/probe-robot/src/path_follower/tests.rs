@@ -81,26 +81,31 @@ fn turn_before_drive() {
     assert!(cmd.angular.abs() > 0.1);
 }
 
+/// The path's end is reached within the node stop distance, however wide its
+/// arrival distance.
 #[test]
-fn stop_at_arrival_threshold() {
+fn stop_at_the_end_within_the_node_stop() {
     let mut p = planner(KinematicsModel::Differential);
     p.set_waypoints(vec![Waypoint::new(1.0, 0.0)]);
-    // Robot very close to waypoint (within threshold)
-    let cmd = p.compute_velocity(1.0, 0.05, 0.0);
-    assert!(cmd.is_stopped());
+    assert!(p.compute_velocity(1.0, 0.005, 0.0).is_stopped());
+    assert!(
+        !p.compute_velocity(0.95, 0.0, 0.0).is_stopped(),
+        "inside the threshold, short of the centre"
+    );
 }
 
 /// A waypoint that names how near counts as reached is held to it, on a free leg
-/// and on one with an attitude rule alike, instead of the follower's threshold.
+/// and on one with an attitude rule alike, instead of the follower's threshold,
+/// where the robot drives on through it.
 #[test]
 fn a_waypoint_is_reached_within_its_own_arrival_distance() {
+    let on = Waypoint::new(2.0, 0.0);
     let mut p = planner(KinematicsModel::Differential);
-    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_arrival(0.3)]);
-    assert!(p.compute_velocity(0.75, 0.0, 0.0).is_stopped());
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_arrival(0.3), on.clone()]);
     assert!(p.advance_if_arrived(0.75, 0.0, 0.0));
 
     let mut p = planner(KinematicsModel::Differential);
-    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_arrival(0.05)]);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_arrival(0.05), on]);
     assert!(!p.compute_velocity(0.9, 0.0, 0.0).is_stopped());
     assert!(
         !p.advance_if_arrived(0.9, 0.0, 0.0),
@@ -117,11 +122,85 @@ fn a_waypoint_is_reached_within_its_own_arrival_distance() {
     p.set_waypoints(vec![
         Waypoint::new(0.0, 0.0),
         Waypoint::new(1.0, 0.0).with_leg(along).with_arrival(0.3),
+        Waypoint::new(2.0, 0.0).with_leg(along),
     ]);
     assert!(p.advance_if_arrived(0.0, 0.0, 0.0));
     assert!(
         p.advance_if_arrived(0.75, 0.0, 0.0),
         "aligned and within 0.3 m"
+    );
+}
+
+/// Where the robot stands at a node, to turn on the spot onto the next leg or at
+/// the path's end, it comes to within the node stop distance of the centre, not
+/// the node's arrival distance: on a free leg and on one with an attitude rule
+/// alike. It drives on through a node within its arrival distance, and a stop at
+/// the end of what is released alone keeps that distance too. See ADR-107.
+#[test]
+fn a_robot_turns_and_ends_at_a_nodes_centre_and_passes_through_within_its_arrival() {
+    let turn = || {
+        vec![
+            Waypoint::new(1.0, 0.0).with_arrival(0.2),
+            Waypoint::new(1.0, 1.0),
+        ]
+    };
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(turn());
+    assert!(
+        !p.advance_if_arrived(0.85, 0.0, 0.0),
+        "within 0.2 m, but it turns there"
+    );
+    assert!(!p.compute_velocity(0.85, 0.0, 0.0).is_stopped());
+    assert!(p.advance_if_arrived(0.995, 0.0, 0.0), "at the centre");
+
+    let along = Leg {
+        attitude: Attitude::Tangent { offset: 0.0 },
+        turn_at_start: true,
+        precise: false,
+        speed_limit: None,
+    };
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![
+        Waypoint::new(0.0, 0.0),
+        Waypoint::new(1.0, 0.0).with_leg(along).with_arrival(0.2),
+        Waypoint::new(1.0, 1.0).with_leg(along),
+    ]);
+    assert!(p.advance_if_arrived(0.0, 0.0, 0.0));
+    assert!(!p.advance_if_arrived(0.85, 0.0, 0.0), "turns there");
+    assert!(p.advance_if_arrived(0.995, 0.0, 0.0));
+
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_arrival(0.2)]);
+    assert!(!p.advance_if_arrived(0.85, 0.0, 0.0), "the path ends there");
+    assert!(p.advance_if_arrived(0.995, 0.0, 0.0));
+
+    let through = || {
+        vec![
+            Waypoint::new(1.0, 0.0).with_arrival(0.2),
+            Waypoint::new(2.0, 0.0),
+        ]
+    };
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(through());
+    assert!(p.advance_if_arrived(0.85, 0.0, 0.0), "drives on through it");
+
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(through());
+    p.set_released(Some(1));
+    assert!(
+        p.advance_if_arrived(0.85, 0.0, 0.0),
+        "stands at the end of what is released, within its arrival"
+    );
+
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_leg_tuning(LegTuning {
+        node_stop_m: 0.05,
+        ..LegTuning::default()
+    });
+    p.set_waypoints(turn());
+    assert!(
+        p.advance_if_arrived(0.96, 0.0, 0.0),
+        "the model's own node stop"
     );
 }
 
@@ -1241,10 +1320,14 @@ fn a_bend_ahead_is_slowed_into() {
 }
 
 /// Through a join where two legs meet along one heading the robot drives on; at a
-/// corner, at the path's end or without a rate to look ahead by, it comes down
-/// toward the waypoint.
+/// corner or at the path's end it comes down along its braking curve, a period
+/// late, onto the node's centre, and without a rate to look ahead by, to the
+/// distance left in m/s.
 #[test]
 fn the_robot_slows_toward_a_waypoint_only_where_it_must_stop() {
+    let late: f64 = 1.2 * 0.01;
+    let room = 2.0 * 1.2 * (0.2 - LegTuning::default().node_stop_m);
+    let braking = late.mul_add(late, room).sqrt() - late;
     let straight = |turn_at_start| Waypoint::new(4.0, 0.0).with_leg(tangent(turn_at_start));
     let corner = Waypoint::new(2.0, 2.0).with_leg(tangent(true));
     let first = Waypoint::new(2.0, 0.0).with_leg(tangent(true));
@@ -1265,8 +1348,8 @@ fn the_robot_slows_toward_a_waypoint_only_where_it_must_stop() {
             1.5,
             "a join within the alignment",
         ),
-        (vec![first.clone(), corner], 0.2, "a corner"),
-        (vec![first.clone()], 0.2, "the end"),
+        (vec![first.clone(), corner], braking, "a corner"),
+        (vec![first.clone()], braking, "the end"),
     ];
     for (path, want, case) in cases {
         let v = speed_at(&mut p, path);
@@ -1360,12 +1443,13 @@ fn a_slow_leg_past_a_turn_ahead_is_slowed_into_before_the_turn_is_the_next_stop(
         speed_limit: Some(0.01),
         ..tangent(true)
     });
-    // From x = 8.49 the slow leg begins 0.51 m on, where the robot takes it within
-    // the turn's arrival distance, whatever the join's before it; one tick late at
-    // 1.2 m/s².
+    // From x = 8.49 the slow leg begins 2.0 m on, where the robot takes it within
+    // the node stop distance of the turn, since it turns there, whatever the
+    // join's before it; one tick late at 1.2 m/s².
+    let begins = 10.5 - 8.49 - LegTuning::default().node_stop_m;
     let late = 1.2_f64 * 0.02;
     let cap = 2.0f64
-        .mul_add(1.2 * 0.51, late.mul_add(late, 0.01 * 0.01))
+        .mul_add(1.2 * begins, late.mul_add(late, 0.01 * 0.01))
         .sqrt()
         - late;
     for join in [1.5, 0.3] {
@@ -1397,7 +1481,13 @@ fn the_end_of_the_path_a_short_leg_ahead_is_slowed_into() {
     ]);
     p.advance_if_arrived(0.0, 0.0, 0.0);
     let at = p.compute_velocity(9.8, 0.0, 0.0).linear;
-    assert!(at <= 0.4 + 1e-9, "0.4 m from the end: {at}");
+    let late: f64 = 1.2 * 0.02;
+    let room = 2.0 * 1.2 * (0.4 - LegTuning::default().node_stop_m);
+    let braking = late.mul_add(late, room).sqrt() - late;
+    assert!(
+        at <= braking + 1e-9,
+        "0.4 m from the end: {at} against {braking}"
+    );
 }
 
 /// A follower on the quarter circle of radius 2 after a line from the origin,
