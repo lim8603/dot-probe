@@ -24,6 +24,10 @@ With the data tier up and no local stack running:
 
     python deploy/drills/r8_redundancy.py [--builtin]
 
+The drill starts no solution of its own: Solution (`probe_solution`) must already run
+one it would hand both fleets — on the server's fleet address, with no solution using
+a fleet install on this host. Otherwise the drill says so and does not start (exit 2).
+
 Needs `grpcurl` on PATH (the agents' control surface). Logs and the report land in
 storages/r8/ (gitignored).
 """
@@ -674,7 +678,57 @@ def sim_state(status: Status) -> dict | None:
         return None
 
 
+SOLUTION_CONTAINER = "probe-postgres"
+SOLUTION_DB = "probe_solution"
+
+
+def handover_blockers() -> list[str]:
+    """Why Solution would hand a drill fleet nothing, by the rule it answers a
+    booted fleet with (servers/solution/src/fleet_handover.rs): the fleets here
+    name no install, so a host where some solution chose a fleet install gets only
+    such a solution, and one more than one install is used on is refused as
+    ambiguous; a host with none gets a solution that chose no install. The drill
+    starts no solution of its own: one has to be running."""
+    def ask(query: str) -> str:
+        out = subprocess.run(["docker", "exec", SOLUTION_CONTAINER, "psql", "-U", "probe",
+                              "-d", SOLUTION_DB, "-tAc", query], capture_output=True, text=True)
+        return out.stdout.strip()
+
+    blockers = []
+    hosts = {"A": os.environ.get("COMPUTERNAME", ""), "B": CONTAINER}
+    for side, host in hosts.items():
+        on_host = ("SELECT 1 FROM solutions o JOIN sw_instances i "
+                   "ON i.id IN (o.fleet_sw_instance_id, o.fleet_backup_sw_instance_id) "
+                   f"WHERE lower(i.host_name) = lower('{host}')")
+        installs = ask("SELECT count(DISTINCT i.id) FROM solutions s JOIN sw_instances i "
+                       "ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id) "
+                       f"WHERE s.lifecycle <> 'retired' AND lower(i.host_name) = lower('{host}')")
+        if installs and int(installs) > 1:
+            blockers.append(f"{side} ({host}): {installs} fleet installs on this host are in use "
+                            "by solutions — a fleet naming no install is refused as ambiguous")
+            continue
+        candidates = (f"EXISTS (SELECT 1 FROM sw_instances i WHERE i.id IN "
+                      f"(s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id) "
+                      f"AND lower(i.host_name) = lower('{host}'))"
+                      if ask(f"SELECT EXISTS ({on_host})") == "t"
+                      else "s.fleet_sw_instance_id IS NULL")
+        running = ask(f"SELECT s.name FROM solutions s WHERE s.state LIKE 'Running%' "
+                      f"AND {candidates} ORDER BY s.updated_at DESC LIMIT 1")
+        if not running:
+            blockers.append(f"{side} ({host}): no running solution would be handed to it "
+                            f"({'one with a fleet install on this host' if 'EXISTS' in candidates else 'one that chose no fleet install'})")
+    return blockers
+
+
 def main() -> int:
+    blockers = handover_blockers()
+    if blockers:
+        print("R8 drill not started — Solution would hand the fleets nothing:")
+        for line in blockers:
+            print(f"  {line}")
+        print("Run a solution on the server's fleet address (no fleet install chosen) in "
+              f"{SOLUTION_DB}, with no solution using a fleet install on this host.")
+        return 2
     try:
         run()
     except Exception as e:
