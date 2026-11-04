@@ -68,7 +68,7 @@ sequenceDiagram
 | `RobotState.paused` | 로봇 → 관제 | 기존 스트림 | 기존 `state` |
 
 - 토픽은 모두 `/tenants/{로봇}/conduit/` 아래(ADR-053 Am.1 — 브로커 집행을 통과한다). 보고의 주인은 토픽이 정한다(허브 `deliver`).
-- `request_id` = 인터럽트마다 새 uuid. MQTT 응답을 짝짓는 키다(취소가 아닌 인터럽트는 `task_id` 가 없다).
+- `request_id` = 인터럽트마다 새 uuid. MQTT 응답을 대응시키는 키다(취소가 아닌 인터럽트는 `task_id` 가 없다).
 - 응답 순서: 로봇은 **상태 → 태스크 끝 → 응답** 순으로 낸다. 관제가 응답을 받을 때 그 결과는 이미 도착해 있다.
 - 모르는 `kind` 는 로봇이 거절한다(이유 문자열).
 - 인터럽트 답 기다림 = **2 s**(`INTERRUPT_ACK_TIMEOUT`). 지나면 `NotConnected`. dispatch(10 s)보다 짧다 — 비상정지 · 교통은 늦은 성공보다 빠른 실패가 쓸모 있고, 그동안 그 로봇의 Actor 가 멈춰 있다.
