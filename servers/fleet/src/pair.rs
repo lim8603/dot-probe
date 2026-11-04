@@ -11,6 +11,7 @@
 //! the standby's vote while the witness does not answer, and stops when neither
 //! answers — the witness's answer, when it comes, decides.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -21,6 +22,8 @@ use probe_proto::fleetsignal::fleet_pair_service_server::FleetPairService;
 use tokio::time::Instant;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
+
+use crate::wire::BootPhase;
 
 /// `FLEET_PAIR_ADDR`: where this fleet hears the other one's beat.
 pub const ENV_PAIR_ADDR: &str = "FLEET_PAIR_ADDR";
@@ -332,6 +335,60 @@ pub fn vote(
     }
 }
 
+/// The witness's refusals that a person settles: a failover could lose
+/// commits, so the standby does not take the lease on its own.
+pub const PERSON_PROMOTES: [&str; 2] = ["standby_behind", "standby_unconfirmed"];
+
+/// Whether a standby that reads the ledger may take the lease on its own, as
+/// the phase its `/status` shows.
+///
+/// It may not while the other fleet is silent and its last beat called this
+/// host's database behind, nor once the witness refused a claim for a reason
+/// in [`PERSON_PROMOTES`] — until the other fleet is heard again or the witness
+/// refuses for another reason. A witness that does not answer says nothing
+/// either way. Shared by the wait's judgement and its refusal handler, hence
+/// the atomic. See ADR-081.
+#[derive(Debug, Default)]
+pub struct StandbyWatch {
+    left_to_a_person: AtomicBool,
+}
+
+impl StandbyWatch {
+    /// The phase while this fleet stands at `standing`; `None` when the pair has
+    /// no beat surface and the witness alone decides.
+    #[must_use]
+    pub fn phase(&self, standing: Option<&Standing>) -> BootPhase {
+        match standing {
+            Some(Standing::Behind { .. }) => BootPhase::StandbyManual,
+            Some(Standing::HearsActive { .. } | Standing::Listening) => {
+                self.left_to_a_person.store(false, Ordering::Relaxed);
+                BootPhase::Standby
+            }
+            Some(Standing::Quiet) | None => self.after_claim(),
+        }
+    }
+
+    /// The witness refused a claim for `reason`: the phase to show now, or
+    /// `None` when the witness was not reached.
+    #[must_use]
+    pub fn refused(&self, reason: &str) -> Option<BootPhase> {
+        if reason == "unreachable" {
+            return None;
+        }
+        self.left_to_a_person
+            .store(PERSON_PROMOTES.contains(&reason), Ordering::Relaxed);
+        Some(self.after_claim())
+    }
+
+    fn after_claim(&self) -> BootPhase {
+        if self.left_to_a_person.load(Ordering::Relaxed) {
+            BootPhase::StandbyManual
+        } else {
+            BootPhase::Standby
+        }
+    }
+}
+
 #[cfg(test)]
 mod pair_props;
 
@@ -497,5 +554,56 @@ mod tests {
             ["a:21063", "b:21063"]
         );
         assert!(Peers::addrs_from_env_value(None).is_empty());
+    }
+
+    #[test]
+    fn a_standby_called_behind_by_a_silent_active_shows_a_person_promotes_it() {
+        let watch = StandbyWatch::default();
+        let behind = Standing::Behind {
+            host: "a".to_owned(),
+        };
+        assert_eq!(watch.phase(Some(&behind)), BootPhase::StandbyManual);
+        assert_eq!(watch.phase(Some(&Standing::Quiet)), BootPhase::Standby);
+        assert_eq!(watch.phase(None), BootPhase::Standby);
+    }
+
+    #[test]
+    fn a_refusal_a_person_settles_holds_until_the_other_fleet_is_heard() {
+        let watch = StandbyWatch::default();
+        let hears = Standing::HearsActive {
+            host: "a".to_owned(),
+        };
+        for reason in PERSON_PROMOTES {
+            assert_eq!(watch.refused(reason), Some(BootPhase::StandbyManual));
+            assert_eq!(
+                watch.phase(Some(&Standing::Quiet)),
+                BootPhase::StandbyManual,
+                "{reason} holds through the next judgement"
+            );
+            assert_eq!(watch.refused("unreachable"), None);
+            assert_eq!(
+                watch.phase(Some(&Standing::Quiet)),
+                BootPhase::StandbyManual,
+                "an unreached witness says nothing"
+            );
+            assert_eq!(watch.phase(Some(&hears)), BootPhase::Standby);
+            assert_eq!(
+                watch.phase(Some(&Standing::Quiet)),
+                BootPhase::Standby,
+                "heard again, the next claim is judged anew"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refusal_for_another_reason_clears_it_without_a_beat_surface() {
+        let watch = StandbyWatch::default();
+        assert_eq!(
+            watch.refused("standby_behind"),
+            Some(BootPhase::StandbyManual)
+        );
+        assert_eq!(watch.phase(None), BootPhase::StandbyManual);
+        assert_eq!(watch.refused("held"), Some(BootPhase::Standby));
+        assert_eq!(watch.phase(None), BootPhase::Standby);
     }
 }
