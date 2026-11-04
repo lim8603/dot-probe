@@ -1355,7 +1355,7 @@ async fn take_lease(
 /// ledger it would run on — a newer active fleet may have migrated the primary,
 /// and the migration streams here — and, with `votes`, only once the other
 /// fleet has been silent for a lease and did not last call this host's
-/// database behind.
+/// database behind. `status` shows a standby that cannot take over on its own.
 async fn take_from_witness(
     ledger: &Ledger,
     witness: &Witness,
@@ -1365,6 +1365,15 @@ async fn take_from_witness(
     votes: Option<&PairVotes>,
 ) -> lease::HeldLease {
     let mut said = None;
+    let manual = pair::StandbyWatch::default();
+    let manual = &manual;
+    let show = move |phase: BootPhase| {
+        status.send_if_modified(|s| {
+            let changed = s.phase != phase;
+            s.phase = phase;
+            changed
+        });
+    };
     witness::wait_for_witness_lease(
         witness,
         epoch,
@@ -1377,15 +1386,12 @@ async fn take_from_witness(
                 tell_standing(standing.as_ref());
                 said.clone_from(&standing);
             }
+            let phase = manual.phase(standing.as_ref());
             let quiet = standing.is_none_or(|s| s == pair::Standing::Quiet);
             async move {
                 let readable = match ledger.compat().await {
             Ok(ledger::Compat::Readable) => {
-                status.send_if_modified(|s| {
-                    let changed = s.phase != BootPhase::Standby;
-                    s.phase = BootPhase::Standby;
-                    changed
-                });
+                show(phase);
                 true
             }
             Ok(ledger::Compat::TooOld { needs, reads }) => {
@@ -1411,25 +1417,41 @@ async fn take_from_witness(
             }
         },
         || witness::own_db(ledger, false),
-        |reason, detail| match reason {
-            "held" => println!("fleet: standby — host {detail} holds the lease"),
-            "standby_behind" => eprintln!(
-                "fleet: STANDBY CANNOT TAKE OVER ON ITS OWN — the active fleet last reported this \
-                 host's database behind, so a failover could lose commits; a person promotes it"
-            ),
-            "waiting_for_main" => println!(
-                "fleet: standby — the pair starts on its main host; this backup takes the first \
-                 lease only if the main stays silent"
-            ),
-            "lease_length_differs" => eprintln!(
-                "fleet: STANDBY CANNOT TAKE OVER — its FLEET_LEASE_TTL_SECS differs from the \
-                 active fleet's; the two fleets of a pair must run one lease length"
-            ),
-            "unreachable" => eprintln!("fleet: standby — the witness is not reached ({detail})"),
-            other => eprintln!("fleet: standby — the witness refused the lease ({other})"),
+        || votes.is_some_and(PairVotes::unheard),
+        |reason, detail| {
+            if let Some(phase) = manual.refused(reason) {
+                show(phase);
+            }
+            tell_refusal(reason, detail);
         },
     )
     .await
+}
+
+/// The log line for the witness refusing this standby's claim for `reason`.
+fn tell_refusal(reason: &str, detail: &str) {
+    match reason {
+        "held" => println!("fleet: standby — host {detail} holds the lease"),
+        "standby_behind" => eprintln!(
+            "fleet: STANDBY CANNOT TAKE OVER ON ITS OWN — the active fleet last reported this \
+             host's database behind, so a failover could lose commits; a person promotes it"
+        ),
+        "standby_unconfirmed" => eprintln!(
+            "fleet: STANDBY CANNOT TAKE OVER ON ITS OWN — it started again and has not heard \
+             the active fleet since, so it cannot know whether its database fell behind; a \
+             person promotes it"
+        ),
+        "waiting_for_main" => println!(
+            "fleet: standby — the pair starts on its main host; this backup takes the first \
+             lease only if the main stays silent"
+        ),
+        "lease_length_differs" => eprintln!(
+            "fleet: STANDBY CANNOT TAKE OVER — its FLEET_LEASE_TTL_SECS differs from the \
+             active fleet's; the two fleets of a pair must run one lease length"
+        ),
+        "unreachable" => eprintln!("fleet: standby — the witness is not reached ({detail})"),
+        other => eprintln!("fleet: standby — the witness refused the lease ({other})"),
+    }
 }
 
 /// Reach the ledger at `url`, retrying until it answers. A ledger nobody has

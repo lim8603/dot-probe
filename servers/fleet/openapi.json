@@ -1164,6 +1164,7 @@
         "enum": [
           "standby",
           "standby_incompatible",
+          "standby_manual",
           "awaiting_handover",
           "reclaiming",
           "serving",

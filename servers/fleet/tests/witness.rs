@@ -179,6 +179,7 @@ async fn a_fleet_claims_only_when_ready_and_waits_out_refusals() {
                     async move { ready }
                 },
                 || async { None },
+                || false,
                 move |reason, _| heard.lock().unwrap().push(reason.to_owned()),
             )
             .await

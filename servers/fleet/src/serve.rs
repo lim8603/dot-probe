@@ -1704,9 +1704,9 @@ pub const STANDBY_MESSAGE: &str = "fleet is on standby: send it to the active fl
 #[must_use]
 pub fn refusal_of(phase: crate::wire::BootPhase) -> Option<&'static str> {
     match phase {
-        crate::wire::BootPhase::Standby | crate::wire::BootPhase::StandbyIncompatible => {
-            Some(STANDBY_MESSAGE)
-        }
+        crate::wire::BootPhase::Standby
+        | crate::wire::BootPhase::StandbyIncompatible
+        | crate::wire::BootPhase::StandbyManual => Some(STANDBY_MESSAGE),
         crate::wire::BootPhase::AwaitingHandover => Some(STARTING_MESSAGE),
         crate::wire::BootPhase::Stopping => Some(STOPPING_MESSAGE),
         crate::wire::BootPhase::Reclaiming | crate::wire::BootPhase::Serving => None,

@@ -154,6 +154,10 @@ message ClaimLeaseRequest {
   // The lease length the pair runs on (`FLEET_LEASE_TTL_SECS`).
   uint32 ttl_ms = 5;
   OwnDb own_db = 6;
+  // The claiming fleet beats with the other one of its pair and has heard no beat
+  // from it since it started: it cannot know whether the other fleet last called
+  // its database behind. False from a fleet that runs no beat.
+  bool peer_unheard = 7;
 }
 
 message RenewLeaseRequest {
@@ -182,7 +186,7 @@ message LeaseAnswer {
   // Who holds it now, for the log; empty when nobody does.
   string holder_host = 4;
   // Why it was refused — a short machine token: `unknown_pair`,
-  // `not_a_member`, `held`, `standby_behind`, `not_holder`.
+  // `not_a_member`, `held`, `standby_behind`, `standby_unconfirmed`, `not_holder`.
   string reason = 5;
   // To a granted renewal: what the holder raises as alarms and acknowledges.
   repeated PairNotice notices = 6;

@@ -1355,6 +1355,13 @@ pub enum BootPhase {
     /// A standby too old to read the ledger: it will not take the lease, so
     /// the pair has no working standby (ADR-077 Amendment 1).
     StandbyIncompatible,
+    /// A standby that will not take the lease on its own: the other fleet is
+    /// silent and last called this host's database behind, or the witness
+    /// refused it as behind or as started again without hearing the active
+    /// fleet since. A failover could lose commits, so a person promotes it; the
+    /// pair has no automatic failover until the other fleet is heard again.
+    /// See ADR-081.
+    StandbyManual,
     /// Waiting for its solution's handover: robots report, nothing is assigned,
     /// and orders are refused `UNAVAILABLE` for the upstream to resend.
     AwaitingHandover,
@@ -1375,7 +1382,11 @@ impl BootPhase {
     pub fn takes_orders(self) -> bool {
         !matches!(
             self,
-            Self::Standby | Self::StandbyIncompatible | Self::AwaitingHandover | Self::Stopping
+            Self::Standby
+                | Self::StandbyIncompatible
+                | Self::StandbyManual
+                | Self::AwaitingHandover
+                | Self::Stopping
         )
     }
 }

@@ -134,6 +134,7 @@ impl Witness {
         &self,
         epoch: Uuid,
         own_db: Option<pb::OwnDb>,
+        peer_unheard: bool,
     ) -> Result<pb::LeaseAnswer, String> {
         self.within(async {
             self.client()
@@ -145,6 +146,7 @@ impl Witness {
                     host: self.host.clone(),
                     ttl_ms: self.ttl_ms(),
                     own_db,
+                    peer_unheard,
                 })
                 .await
                 .map(tonic::Response::into_inner)
@@ -243,6 +245,7 @@ pub async fn wait_for_witness_lease<Ready, Own>(
     terms: LeaseTerms,
     mut ready: impl FnMut() -> Ready,
     mut own_db: impl FnMut() -> Own,
+    mut peer_unheard: impl FnMut() -> bool,
     mut on_refusal: impl FnMut(&str, &str),
 ) -> HeldLease
 where
@@ -259,7 +262,8 @@ where
             tokio::time::sleep_until(asked + terms.renew_every).await;
             continue;
         }
-        let (reason, detail) = match witness.claim(epoch, own_db().await).await {
+        let unheard = peer_unheard();
+        let (reason, detail) = match witness.claim(epoch, own_db().await, unheard).await {
             Ok(answer) if answer.granted => {
                 return HeldLease {
                     generation: i64::try_from(answer.generation).unwrap_or(i64::MAX),
