@@ -165,10 +165,15 @@ fn await_state(
 
 /// A layout whose node `B` stands at `bx` along x from `A` at the origin.
 fn layout(bx: f64) -> (BundleNotice, Vec<u8>) {
-    let node = |id: &str, x: f64| LayoutNode {
+    layout_at(bx, 0.0)
+}
+
+/// A layout whose node `B` stands at `(bx, by)` from `A` at the origin.
+fn layout_at(bx: f64, by: f64) -> (BundleNotice, Vec<u8>) {
+    let node = |id: &str, x: f64, y: f64| LayoutNode {
         id: id.into(),
         x,
-        y: 0.0,
+        y,
         theta: 0.0,
         z: None,
         constraints: Vec::new(),
@@ -180,7 +185,7 @@ fn layout(bx: f64) -> (BundleNotice, Vec<u8>) {
         format: LAYOUT_FORMAT.into(),
         map: "f1".into(),
         frame: LAYOUT_FRAME.into(),
-        nodes: vec![node("A", 0.0), node("B", bx)],
+        nodes: vec![node("A", 0.0, 0.0), node("B", bx, by)],
         links: ["A", "B"]
             .iter()
             .zip(["B", "A"])
@@ -292,6 +297,12 @@ fn tuned_robot_starting(
     });
     let mut process_config = RobotProcessConfig::new(config);
     tune(&mut process_config);
+    // The link judges work by the legs the runtime drives, as a robot assembled
+    // from its model does.
+    let docking = crate::port_work::DockingModel {
+        tuning: process_config.robot.leg_tuning,
+        ..crate::port_work::DockingModel::default()
+    };
     let process = RobotProcess::spawn(
         process_config,
         Box::new(StubLocalization::new(probe_robot::types::Pose::ORIGIN)),
@@ -310,7 +321,7 @@ fn tuned_robot_starting(
             capabilities: vec!["navigation".into()],
             charges: false,
             senses_load: true,
-            docking: crate::port_work::DockingModel::default(),
+            docking,
             corner_radius: None,
         },
         boot,
@@ -426,6 +437,102 @@ fn a_task_drives_its_route_on_the_layout_and_a_cancel_stops_it_on_the_way() {
         process.async_handle.duty_rx.borrow().task,
         None,
         "the runtime dropped the path"
+    );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A rejoin the fleet sends is judged from where the robot stands and driven onto
+/// its node's precise position, turned by the arc and nowhere standing; the start
+/// warning goes ahead of it, however briefly the robot stood. See ADR-107.
+#[test]
+fn a_rejoin_drives_onto_its_node_after_the_start_warning_however_briefly_the_robot_stood() {
+    const WARNING_MS: u64 = 1_500;
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    // B lies 0.84 m from A, about 17 degrees left of the robot's heading there.
+    let on = layout_at(0.8, 0.25);
+    let process = tuned_robot_starting(
+        &runtime,
+        robot_id,
+        Some(&on),
+        port,
+        Keeps::default(),
+        |config| {
+            config.robot.leg_tuning.curve_lateral_accel = Some(0.5);
+            config.robot.leg_tuning.creep_mps = 0.3;
+            config.robot.start_warning.warning_ms = WARNING_MS;
+        },
+    );
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+    let planned = LayoutRef {
+        map: on.0.map.clone(),
+        hash: on.0.hash.clone(),
+    };
+    started(&runtime, &process);
+    let rejoin = |node: &str| {
+        let mut spec = TaskSpec::new(Uuid::new_v4(), "navigate")
+            .with_mission(Uuid::new_v4())
+            .with_route(vec![node.into()], planned.clone());
+        spec.rejoin = true;
+        spec
+    };
+    let pose = || process.async_handle.motion_rx.borrow().pose;
+    // How long the robot stands after `spec` is taken before it moves, ms.
+    let held_before_moving = |fleet: &mut MqttConduitAdapter, spec: &TaskSpec| {
+        let from = pose();
+        assert_eq!(fleet.dispatch(spec).unwrap(), AdapterAck::Accepted);
+        let taken = Instant::now();
+        while (pose().x - from.x).hypot(pose().y - from.y) < 0.01 {
+            assert!(taken.elapsed() < Duration::from_secs(10), "never moved");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        taken.elapsed()
+    };
+
+    let onto_b = rejoin("B");
+    held_before_moving(&mut fleet, &onto_b);
+    let done = await_state(&states, "with the rejoin onto B done", |s| {
+        s.completed_tasks.contains(&onto_b.task_id)
+    });
+    let at = pose();
+    assert!(
+        (at.x - 0.8).hypot(at.y - 0.25) <= super::super::rejoin::ON_NODE_M,
+        "on B: {at:?}"
+    );
+    let turned = 2.0 * 0.25f64.atan2(0.8);
+    assert!(
+        probe_robot::kinematics::delta_theta(at.theta, turned).abs() < 3f64.to_radians(),
+        "turned by the arc, {turned} rad: {at:?}"
+    );
+    assert!((done.x - at.x).abs() < 0.05, "reported where it stands");
+
+    // A lies behind the robot now, about 17 degrees off its tail: it backs onto
+    // A, warned though it stood for less than a standstill that calls for one.
+    let onto_a = rejoin("A");
+    let held = held_before_moving(&mut fleet, &onto_a);
+    assert!(
+        held >= Duration::from_millis(WARNING_MS),
+        "warned first: held {held:?}"
+    );
+    await_state(&states, "with the rejoin onto A done", |s| {
+        s.completed_tasks.contains(&onto_a.task_id)
+    });
+    let at = pose();
+    assert!(
+        at.x.hypot(at.y) <= super::super::rejoin::ON_NODE_M,
+        "on A: {at:?}"
     );
     runtime.block_on(process.shutdown()).unwrap();
 }
