@@ -10435,6 +10435,17 @@ impl FleetCore {
                 alarm_params([("limit_s", limit_s)]),
             ),
         };
+        let (message, params, recovery) = if self.held_by_unmovable(robot) {
+            let mut params = params;
+            params.insert("variant".to_owned(), "traffic_no_wait_node".to_owned());
+            (
+                "the robot holds a move but has not moved past the drive-stall limit: idle robots stand in its way and have no free wait node to be moved aside to, so nothing moves them — move them by hand or free a wait node they may use",
+                params,
+                AlarmRecovery::Manual,
+            )
+        } else {
+            (message, params, AlarmRecovery::Auto)
+        };
         Alarm::new(
             DRIVE_STALLED_CODE,
             AlarmGrade::Warning,
@@ -10443,8 +10454,29 @@ impl FleetCore {
             now_ms,
         )
         .with_params(params)
-        .with_recovery(AlarmRecovery::Auto)
+        .with_recovery(recovery)
         .with_origin(AlarmOrigin::Control)
+    }
+
+    /// Whether traffic holds `robot`, outside a ring, only for idle robots that
+    /// stand at the node or in the zones it waits for and found no wait node to
+    /// be moved aside to (see [`Self::push_idle_blockers`]). Nothing moves them
+    /// and the wait does not end on its own, so the stall alarm asks a person.
+    fn held_by_unmovable(&self, robot: Uuid) -> bool {
+        let unmovable = |holders: &[Uuid]| {
+            !holders.is_empty() && holders.iter().all(|h| self.unpushed.contains(h))
+        };
+        if self.traffic_rings.contains_key(&robot) {
+            return false;
+        }
+        match (self.traffic_waits.get(&robot), self.node_waits.get(&robot)) {
+            (Some(waits), _) => {
+                let standing: Vec<Uuid> = waits.iter().flat_map(|w| w.standing.clone()).collect();
+                unmovable(&standing)
+            }
+            (None, Some(wait)) => !wait.lane && unmovable(&wait.holders),
+            (None, None) => false,
+        }
     }
 
     /// The stall alarm's message and params for a robot in `ring`, a ring of
@@ -11507,8 +11539,9 @@ impl FleetCore {
     /// Left where they are: a robot `given` work this tick, one on a charger
     /// (what follows a charge is the charge option's), one carrying a payload
     /// (the payload hold decides where it goes), one already on a wait node its
-    /// model may use, and one not localized. With no free node the robot stays
-    /// and looks again after [`WAIT_RETRY_MS`].
+    /// model may use, and one not localized. With no free node the robot stays,
+    /// frees one where a robot of another model can wait elsewhere
+    /// ([`Self::make_room`]), and looks again after [`WAIT_RETRY_MS`].
     ///
     /// None is moved while a swap is reserved, the fleet stops or a hand-over
     /// is awaited, as with the wait move after a charge. See ADR-104.
@@ -11538,6 +11571,7 @@ impl FleetCore {
                 continue;
             }
             let Some(node) = self.free_wait_node(input, inputs) else {
+                self.make_room(input, inputs, given);
                 self.wait_retry.insert(input.robot_id, now + WAIT_RETRY_MS);
                 continue;
             };
@@ -11550,6 +11584,73 @@ impl FleetCore {
                     accepted: false,
                 },
             );
+        }
+    }
+
+    /// Frees a wait node for `input`'s robot, which finds none: of the idle
+    /// robots of other models standing on wait nodes its model may wait on, the
+    /// one nearest it that has another free wait node of its own to go to is
+    /// sent there, and the robot takes the node it leaves once it looks again.
+    ///
+    /// A wait node listed for several models goes to whichever robot reaches it
+    /// first, so a model that may wait anywhere — a robot moved aside into
+    /// another kind's wait zone stays there — would otherwise keep the nodes of
+    /// one that may wait only there, and leave a robot of that kind standing
+    /// where its work ended, in the way of the next. The robot with somewhere
+    /// else to go gives way. One of the same model is never moved: it would
+    /// only take a node of the same kind. With none to move the robot stays.
+    /// See ADR-104.
+    fn make_room(&mut self, input: &RobotInput, inputs: &[RobotInput], given: &HashSet<Uuid>) {
+        let Some(world) = self.world.as_ref() else {
+            return;
+        };
+        let busy = self.busy_robots();
+        let mut standing: Vec<(f64, Uuid, String)> = inputs
+            .iter()
+            .filter(|other| {
+                other.robot_id != input.robot_id
+                    && other.localized
+                    && other.model_id != input.model_id
+                    && Self::park_candidate(other, &busy)
+                    && !given.contains(&other.robot_id)
+                    && other.reported_load != Some(true)
+                    && !self.laden.contains(&other.robot_id)
+            })
+            .filter_map(|other| {
+                let at = world.node_at(other.position.0, other.position.1)?;
+                let node = world.graph.get_node(at)?;
+                let waits_there = world
+                    .wait_nodes
+                    .binary_search_by(|id| id.as_str().cmp(at))
+                    .is_ok()
+                    && world.wait_tier(node, input.model_id.as_deref()).is_some();
+                waits_there.then(|| {
+                    let away = (node.position.x - input.position.0)
+                        .hypot(node.position.y - input.position.1);
+                    (away, other.robot_id, at.to_owned())
+                })
+            })
+            .collect();
+        standing.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        for (_, robot, at) in standing {
+            let Some(other) = inputs.iter().find(|i| i.robot_id == robot) else {
+                continue;
+            };
+            let Some(node) =
+                self.free_wait_node_where(other, inputs, &BTreeSet::new(), |_, n| n.id != at)
+            else {
+                continue;
+            };
+            tracing::info!(robot = %robot, node = %node, freed = %at, r#for = %input.robot_id, "moving an idle robot to another wait node to free one for a robot with none");
+            self.wait_moves.insert(
+                robot,
+                ParkMove {
+                    task: Uuid::new_v4(),
+                    node,
+                    accepted: false,
+                },
+            );
+            return;
         }
     }
 
@@ -18421,6 +18522,54 @@ pub(crate) mod tests {
             ..input(robot, 20.0, 0.0, true)
         };
         let d = core.begin_tick(&[laden]);
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+    }
+
+    /// A robot done with its work that finds no free wait node frees one: an
+    /// idle robot of another model on a node its model may wait on, with a free
+    /// node of its own elsewhere, is sent there, and the robot takes the node it
+    /// left once it looks again. A robot of its own model is not moved, nor one
+    /// with nowhere else to go. See ADR-104.
+    #[test]
+    fn a_robot_with_no_free_wait_node_has_one_freed_by_a_robot_that_can_wait_elsewhere() {
+        let mut core = work_wait_core();
+        let (robot, lift, same) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let robot_at_b = || of_model(Some("other"), input(robot, 20.0, 0.0, true));
+        let d = core.begin_tick(&[
+            robot_at_b(),
+            of_model(Some("lift"), input(lift, 10.0, 0.0, true)),
+            of_model(Some("other"), input(same, 35.0, 0.0, true)),
+        ]);
+        assert_eq!(
+            wait_target(&d, lift).as_deref(),
+            Some("A"),
+            "the lift's own"
+        );
+        assert_eq!(wait_target(&d, same), None, "of its own model");
+        assert_eq!(wait_target(&d, robot), None, "M is still stood on");
+        let aside = d.dispatches.iter().find(|d| d.robot_id == lift).unwrap();
+        core.confirm_dispatch(aside.task_uuid, lift);
+
+        let ticks = WAIT_RETRY_MS / DEFAULT_TICK_DT_MS;
+        let sent = (0..=ticks + 1).find_map(|_| {
+            let d = core.begin_tick(&[
+                robot_at_b(),
+                of_model(Some("lift"), input(lift, 0.0, 0.0, false)),
+                of_model(Some("other"), input(same, 35.0, 0.0, true)),
+            ]);
+            wait_target(&d, robot)
+        });
+        assert_eq!(sent.as_deref(), Some("M"), "the node the lift left");
+
+        // The lift's own node taken: it has nowhere else, and stays.
+        let mut core = work_wait_core();
+        let on_a = Uuid::new_v4();
+        let d = core.begin_tick(&[
+            robot_at_b(),
+            of_model(Some("lift"), input(lift, 10.0, 0.0, true)),
+            of_model(Some("other"), input(same, 35.0, 0.0, true)),
+            of_model(Some("lift"), input(on_a, 0.0, 0.0, true)),
+        ]);
         assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
     }
 
@@ -30520,6 +30669,41 @@ pub(crate) mod tests {
             assert_eq!(alarm.params["nodes"], "N4");
             assert_eq!(alarm.params["holders"], "R-2");
         }
+    }
+
+    /// A robot held only by idle robots that found no wait node to be moved
+    /// aside to stalls with its own variant and asks a person: nothing moves
+    /// them. One held by a robot that can still be moved, or short of a lane,
+    /// keeps its variant and clears on its own. See ADR-104.
+    #[test]
+    fn a_stall_behind_an_idle_robot_with_no_wait_node_asks_a_person() {
+        let graph = line_graph(10, None);
+        let mut core = core_on_line(&graph, Vec::new());
+        let (robot, idle, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let names = HashMap::from([(idle, "R-2".to_owned()), (other, "R-3".to_owned())]);
+        let wait = |holders: Vec<Uuid>, lane| NodeWait {
+            node: "N4".to_owned(),
+            holders,
+            lane,
+        };
+        core.unpushed.insert(idle);
+
+        core.node_waits.insert(robot, wait(vec![idle], false));
+        let alarm = core.drive_stall_alarm(robot, &names, 0);
+        assert_eq!(alarm.params["variant"], "traffic_no_wait_node");
+        assert_eq!(alarm.params["holders"], "R-2");
+        assert_eq!(alarm.recovery, AlarmRecovery::Manual);
+
+        core.node_waits
+            .insert(robot, wait(vec![idle, other], false));
+        let alarm = core.drive_stall_alarm(robot, &names, 0);
+        assert_eq!(alarm.params["variant"], "traffic_node", "R-3 can be moved");
+        assert_eq!(alarm.recovery, AlarmRecovery::Auto);
+
+        core.node_waits.insert(robot, wait(vec![idle], true));
+        let alarm = core.drive_stall_alarm(robot, &names, 0);
+        assert_eq!(alarm.params["variant"], "traffic_lane");
+        assert_eq!(alarm.recovery, AlarmRecovery::Auto);
     }
 
     /// Three robots each held short of the next one's node are one ring: each

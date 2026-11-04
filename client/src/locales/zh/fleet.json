@@ -157,6 +157,7 @@
       "robot_drive_stalled_traffic_reserved": "机器人等待区域 {{zones}} 已超过 {{limit_s}} 秒 — 已获准进入该区域的另一台机器人尚未进入。请检查该机器人。机器人重新移动后自动解除",
       "robot_drive_stalled_traffic_lane": "机器人在节点 {{nodes}} 前已停留超过 {{limit_s}} 秒 — 从该节点开始的双向通道正被 {{holders}} 反向占用。请检查该机器人。机器人重新移动后自动解除",
       "robot_drive_stalled_traffic_node":"机器人在节点 {{nodes}} 前已停留超过 {{limit_s}} 秒 — {{holders}} 停在该节点或已获准驶往该节点。请移开该机器人或让其停留的任务。机器人重新移动后自动解除",
+      "robot_drive_stalled_traffic_no_wait_node": "机器人已停留超过 {{limit_s}} 秒 — 挡路的 {{holders}} 空闲停着，且没有可让开的空闲等待节点，因此不会被移走。请手动移开，或腾出其可用的等待节点。机器人重新移动后自动解除",
       "robot_drive_stalled_traffic_ring": "机器人已停留超过 {{limit_s}} 秒 — {{ring}} 彼此等待下一台机器人，形成环路，没有一台能先移动。请移开其中一台或取消其任务。机器人重新移动后自动解除",
       "robot_stranded_on_link":"机器人停在链路上而非节点上，且未朝向所在链路的任何行驶方向（最近节点 {{nearest}}）— 机器人不会在链路中途旋转。请将其转向或移到节点上，之后自动解除"
     },
