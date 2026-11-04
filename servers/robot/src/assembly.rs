@@ -1008,9 +1008,9 @@ after_charge = [\"contactor\"]
     /// the three lifts working ports with their lift, each lift's travel covering the
     /// height of the ports the reference site gives it: 1.0 m roll latches for the
     /// roll lift, 0.7 m line ports for the others. Each announces the IR PIO and the
-    /// charge contactor the seed fits every model with, and carries a safety scanner
-    /// with sized field sets. Their devices are virtual, so only a build with
-    /// them assembles the models.
+    /// charge contactor the seed fits every model with, follows curves, and carries
+    /// a safety scanner with sized field sets. Their devices are virtual, so only a
+    /// build with them assembles the models.
     #[cfg(feature = "virtual")]
     #[tokio::test(flavor = "multi_thread")]
     async fn the_seed_models_assemble_and_their_lifts_reach_their_ports() {
@@ -1062,13 +1062,17 @@ after_charge = [\"contactor\"]
                 restarted_on_reset: false,
             };
             let robot = Box::pin(assemble(&config, spec)).await.unwrap();
-            let announced = robot
-                .fleet
-                .as_ref()
-                .unwrap()
-                .link
-                .announcement(0)
-                .capabilities;
+            let announcement = robot.fleet.as_ref().unwrap().link.announcement(0);
+            // The seed layouts draw curves a site's robot drives, and a rejoin's
+            // arc is one.
+            assert!(
+                announcement
+                    .drive
+                    .as_ref()
+                    .is_some_and(|d| d.follows_curves),
+                "{name} follows curves"
+            );
+            let announced = announcement.capabilities;
             for fitted in [capability::PIO_IR, capability::CHARGE_CONTACTOR] {
                 assert!(
                     announced.iter().any(|c| c == fitted),
