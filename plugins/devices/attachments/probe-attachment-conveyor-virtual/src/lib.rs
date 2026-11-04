@@ -122,21 +122,33 @@ impl VirtualConveyor {
 
     /// Moves the run on to now, first taking up a command whose time has come;
     /// returns whether the conveyor still runs.
+    ///
+    /// The run before a command goes on until the command is acted on and no
+    /// further, so it is moved on to that moment before the new run starts from the
+    /// load it left. Moving it on to now instead would make up a crossing past the
+    /// command, and starting the new run without it would drop one before.
     fn settle(&self) -> bool {
+        let now = Instant::now();
         let mut runs = self.runs();
         if let Some((motion, at)) = runs.next
-            && at <= Instant::now()
+            && at <= now
         {
             runs.next = None;
+            self.advance(&mut runs.run, at);
             runs.run = Run::begin(motion, at, self.loaded.load(Ordering::Acquire));
         }
-        let run = &mut runs.run;
+        self.advance(&mut runs.run, now)
+    }
+
+    /// Moves `run` on to `until`, crossing the payload if the run has reached
+    /// halfway by then; returns whether it still runs at `until`.
+    fn advance(&self, run: &mut Run, until: Instant) -> bool {
         let forward = match run.motion {
             ConveyorMotion::Stop => return false,
             ConveyorMotion::Forward => true,
             ConveyorMotion::Reverse => false,
         };
-        let elapsed = run.started.elapsed();
+        let elapsed = until.saturating_duration_since(run.started);
         if elapsed >= self.transfer / 2 && !run.crossed {
             run.crossed = self.cross(forward);
         }
