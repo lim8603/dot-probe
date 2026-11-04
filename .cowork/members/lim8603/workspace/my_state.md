@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-04 (#404 마감) |
-| 참조 세션 로그 | session_2026-11-04_001.md (#404) · session_2026-11-03_006.md (#403) · session_2026-11-03_004.md (#401) |
+| 마지막 갱신일 | 2026-11-05 (#406 마감) |
+| 참조 세션 로그 | session_2026-11-04_003.md (#406) · session_2026-11-04_001.md (#404) · session_2026-11-03_006.md (#403) |
 
 ---
 
@@ -26,7 +26,7 @@
 | TASK-226 | 곡선 링크 (ADR-096) | **Done (#328)** — S4 드릴(곡선 대 직각 r2 −17 % · r3 −21 % · TASK-226.md §8) | — (곡선 최소 반경을 「그 링크를 달릴 모델」로 = ADR-096 D7 알려진 한계) |
 | **TASK-241** | 서거나 도는 노드끼리의 간섭 (ADR-105 · Am.1) | **Done (#390)** — I3 `20a92e7c` 게이트 · I4 `f8c0797c` 시드 간격 · ⑱-31 확인 |
 | **ADR-106** | 명령 변경은 노드에서 · 한 노드에서 한 번 · 회전 완료 | **Done** — 관제 F1 · F2 `8111041b` · Pulse R1 merge `38d031f5`(#392) · Am.1 `9475d339` | — |
-| **ADR-107** | 망 재합류(정위치 회전 · 선 추종 출발 · 맞춤 구간) | Accepted · 관제 F1 · F2 Done · **R3 Done #405**(merge `adc3962e`) · 맞춤 허용각 `c613cc1f` · V = ⑱-41 + 맞춤 드릴 합격 | **R1 정위치(Pulse 착수)** → ⑱ · R2 |
+| **ADR-107** | 망 재합류(정위치 회전 · 선 추종 출발 · 맞춤 구간) | Accepted · 관제 F1 · F2 Done · **R3 Done #405**(merge `adc3962e`) · 맞춤 허용각 `c613cc1f` · V = ⑱-41 + 맞춤 드릴 합격 | **R1 Done #406**(merge `921da911` · ⑱-42 서고 도는 자리 모두 50 mm 안) · 남음 R2(Pulse) → ⑱ · R2 |
 | **ADR-108** | 장치는 늦게 답한다: 요청 뒤에 읽은 값만 확인으로 | Accepted (#398) · P1 · P2a · P2b · P2c · P3 · P5 · P6 · L2 · L10 Done(merge `4e85d2fd` · `8aad36b6` · `71dac37e` · `65ebbe86`) · ⑱-40 새 기준선(#403) | 리뷰 REQ-107 보고서 처리 |
 | **TASK-234** | 경로 위 문 통과 (ADR-102) | In Progress (#362) — S1 – S5 Done · **S5c 사람 해제 · 문 점유 `972f396e` · `24592489`** | e2e 문 시나리오 → Done 판정 |
 | **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#365) — **S1e 50 대 주행 셋 → 고침**(틱 보고 · holders · Redis · 시드 구역 겹침 · 루프 주기 · 메모리 누수) · 내일 = 시드 재승격 · ⑱-4 · 〔#362〕 S0 · S1a · S1c · **S1d Done**(주문 규칙 `312dfb2a` · 넘어짐 값 `e2d7ac56`) · **S1e 명단 `ffec57a9`** · Pulse ⑱ 첫 주행 · 라이브록 고침 `734434ab`(#364) | merge → Pulse ⑱ 재주행 → 판정(교착 = Master · 이재 단계 · Redis) → S1f 기둥 먼저 → S1b |
@@ -53,7 +53,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#404 마감)」 — 대기 상태 표시 → Pulse R1 merge → ⑱ · WSL 한 바퀴.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#406 마감)」 — ⑱-43(대기 칸 비켜 주기 확인) → WSL 한 바퀴 · R2 · 정기 CI 11/15.
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #396 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
@@ -64,7 +64,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-04_003.md](session_logs/session_2026-11-04_003.md) (#406) — 이중화 대기 단계 · 리스 즉시 갱신 · 방식 a 울타리 · WSL 전체 · Pulse R1 merge · ⑱-42 · 대기 칸 비켜 주기
 - [session_2026-11-04_001.md](session_logs/session_2026-11-04_001.md) (#404) — 기록 갈래 정체 알람 · B110 ① · 이중화 둘(무작위 시험) · 맞춤 허용각 · Pulse merge 여섯 · ⑱-41 새 기준선
 - [session_2026-11-03_006.md](session_logs/session_2026-11-03_006.md) (#403) — Pulse #402 merge · ⑱-39 이재 첫 판 · ⑱-40 새 기준선 · 관제 사건 스트림 OOM 결함 발견 · REQ-107
-- [session_2026-11-03_004.md](session_logs/session_2026-11-03_004.md) (#401) — T3 양보 · 리뷰 103 – 106 처리 · Pulse #400 merge 둘 · ADR-108 D2 가 ADR-085 Q2 시한 절을 대신 · REQ-104 – 106
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
