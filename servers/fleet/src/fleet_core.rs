@@ -7714,7 +7714,10 @@ impl FleetCore {
     /// half the way to the node's nearest other node, so the node it goes to
     /// is never in doubt; nor one with the node more than
     /// [`REJOIN_MAX_OFF_AXIS_RAD`] off its fore-and-aft axis, which it would
-    /// have to turn off the node to reach. A mecanum robot keeps its heading
+    /// have to turn off the node to reach. A robot that drives no curve reaches
+    /// only a node within its departure tolerance, on a straight leg, and refuses
+    /// the rest, so none farther off is asked of it; one that says nothing of its
+    /// drive is asked up to the limit and judges for itself. A mecanum robot keeps its heading
     /// whichever way it goes, so no angle stops it. See ADR-107.
     fn rejoin_to(&self, input: &RobotInput, busy: &HashSet<Uuid>) -> Option<RejoinTo> {
         let world = self.world.as_ref()?;
@@ -7750,10 +7753,14 @@ impl FleetCore {
         let toward = (ny - y).atan2(nx - x) - input.theta;
         let off = toward.sin().atan2(toward.cos()).abs();
         let off_axis = off.min(std::f64::consts::PI - off);
-        let mecanum = announce
-            .and_then(|a| a.drive.as_ref())
-            .is_some_and(|d| d.kinematics == Kinematics::Mecanum);
-        if off_axis > REJOIN_MAX_OFF_AXIS_RAD && !mecanum {
+        let drive = announce.and_then(|a| a.drive.as_ref());
+        let mecanum = drive.is_some_and(|d| d.kinematics == Kinematics::Mecanum);
+        let max_off_axis = match drive {
+            Some(d) if d.follows_curves => REJOIN_MAX_OFF_AXIS_RAD,
+            Some(d) => (f64::from(d.depart_mrad) / 1000.0).min(REJOIN_MAX_OFF_AXIS_RAD),
+            None => REJOIN_MAX_OFF_AXIS_RAD,
+        };
+        if off_axis > max_off_axis && !mecanum {
             return None;
         }
         Some(RejoinTo {
@@ -30933,6 +30940,47 @@ pub(crate) mod tests {
             let decision = tick(&mut core, std::slice::from_ref(&input));
             assert!(decision.dispatches.is_empty(), "{case}: {decision:?}");
             assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot), "{case}");
+        }
+    }
+
+    /// A robot that drives no curve is asked a rejoin only onto a node within its
+    /// departure tolerance, which it drives straight; farther off it would refuse,
+    /// so it waits under the alarm. One that follows curves is asked up to the
+    /// limit.
+    #[test]
+    fn a_robot_that_drives_no_curve_is_asked_only_a_straight_rejoin() {
+        use probe_fleet_interface::{AnnouncedDrive, Kinematics};
+        // Facing away from the node at B (10, 0), 0.6 m short of it.
+        let off = |deg: f64| (9.4, 0.6 * deg.to_radians().tan());
+        let cases = [
+            ("no curve, 2 degrees off", false, off(2.0), true),
+            ("no curve, 10 degrees off", false, off(10.0), false),
+            ("curves, 10 degrees off", true, off(10.0), true),
+        ];
+        for (case, follows_curves, at, brought_back) in cases {
+            let mut core = rejoin_core(None);
+            let robot = Uuid::new_v4();
+            let mut input = facing_back(robot, at, REJOIN_CONTRACT);
+            input.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
+                kinematics: Kinematics::Differential,
+                transfer_sides_mrad: Vec::new(),
+                depart_mrad: 87,
+                follows_curves,
+                joins_links: false,
+            });
+            tick(&mut core, std::slice::from_ref(&input));
+            core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+            let decision = tick(&mut core, std::slice::from_ref(&input));
+            let rejoined = decision
+                .dispatches
+                .iter()
+                .any(|d| d.robot_id == robot && d.spec.rejoin);
+            assert_eq!(rejoined, brought_back, "{case}: {decision:?}");
+            assert_eq!(
+                alarm_on(&core, STRANDED_ON_LINK_CODE, robot),
+                !brought_back,
+                "{case}"
+            );
         }
     }
 
