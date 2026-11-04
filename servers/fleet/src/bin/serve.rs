@@ -1370,7 +1370,9 @@ async fn take_from_witness(
         epoch,
         terms,
         move || {
-            let standing = votes.map(|v| v.standing(tokio::time::Instant::now(), terms.ttl));
+            // Judged and marked as one step: from a silence judged quiet on, the
+            // other fleet's beat gets no vote while this one claims.
+            let standing = votes.map(|v| v.begin_claim(tokio::time::Instant::now(), terms.ttl));
             if standing != said {
                 tell_standing(standing.as_ref());
                 said.clone_from(&standing);
@@ -1402,6 +1404,9 @@ async fn take_from_witness(
             }
             Err(_) => false,
             };
+                if !readable && let Some(votes) = votes {
+                    votes.end_claim();
+                }
                 readable && quiet
             }
         },

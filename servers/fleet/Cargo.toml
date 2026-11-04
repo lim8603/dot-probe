@@ -125,6 +125,7 @@ insecure-plaintext = ["probe-tls/insecure-plaintext"]
 test-support = []
 
 [dev-dependencies]
+proptest.workspace = true
 probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-scheduler-greedy" }
 probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-router-astar" }
 probe-traffic-basic = { path = "../../plugins/strategies/orchestration/probe-traffic-basic" }

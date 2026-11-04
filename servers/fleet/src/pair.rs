@@ -59,6 +59,25 @@ struct State {
     since: Instant,
     heard: Option<Heard>,
     active: bool,
+    /// Between judging the other fleet silent and the witness's answer: its beat
+    /// is heard but given no vote.
+    claiming: bool,
+}
+
+impl State {
+    fn standing(&self, now: Instant, ttl: Duration) -> Standing {
+        let recent = |at: Instant, ttl: Duration| now.saturating_duration_since(at) < ttl;
+        match &self.heard {
+            Some(h) if recent(h.at, ttl.max(h.ttl)) => Standing::HearsActive {
+                host: h.host.clone(),
+            },
+            None if recent(self.since, ttl) => Standing::Listening,
+            Some(h) if h.standby_db != pb::StandbyDb::Synchronous => Standing::Behind {
+                host: h.host.clone(),
+            },
+            _ => Standing::Quiet,
+        }
+    }
 }
 
 /// What this fleet heard from the other one, shared by its beat service and
@@ -81,6 +100,7 @@ impl PairVotes {
                 since: Instant::now(),
                 heard: None,
                 active: false,
+                claiming: false,
             })),
         }
     }
@@ -93,18 +113,27 @@ impl PairVotes {
     /// longer of `ttl` and the lease the active beat with.
     #[must_use]
     pub fn standing(&self, now: Instant, ttl: Duration) -> Standing {
-        let state = self.state();
-        let recent = |at: Instant, ttl: Duration| now.saturating_duration_since(at) < ttl;
-        match &state.heard {
-            Some(h) if recent(h.at, ttl.max(h.ttl)) => Standing::HearsActive {
-                host: h.host.clone(),
-            },
-            None if recent(state.since, ttl) => Standing::Listening,
-            Some(h) if h.standby_db != pb::StandbyDb::Synchronous => Standing::Behind {
-                host: h.host.clone(),
-            },
-            _ => Standing::Quiet,
-        }
+        self.state().standing(now, ttl)
+    }
+
+    /// [`standing`](Self::standing), and when it is [`Standing::Quiet`] the start
+    /// of a claim: from that moment the other fleet's beat is heard but given no
+    /// vote, until the next judgement or [`set_active`](Self::set_active). A vote
+    /// given after the silence was judged would keep the other fleet running
+    /// past the moment this one takes the lease. Judged and marked under one lock,
+    /// so no beat slips in between.
+    #[must_use]
+    pub fn begin_claim(&self, now: Instant, ttl: Duration) -> Standing {
+        let mut state = self.state();
+        let standing = state.standing(now, ttl);
+        state.claiming = standing == Standing::Quiet;
+        standing
+    }
+
+    /// The claim begun with [`begin_claim`](Self::begin_claim) is not made: the
+    /// other fleet's beat gets its vote again.
+    pub fn end_claim(&self) {
+        self.state().claiming = false;
     }
 
     /// This fleet holds the lease: it refuses the other one's beat from now on.
@@ -128,12 +157,17 @@ impl PairVotes {
         if state.active {
             return refused("active");
         }
+        // Heard while claiming too, so a claim the witness refuses leaves this
+        // fleet hearing the active one and voting for it again.
         state.heard = Some(Heard {
             at: now,
             host: beat.host.clone(),
             ttl: Duration::from_millis(u64::from(beat.ttl_ms)),
             standby_db: pb::StandbyDb::try_from(beat.standby_db).unwrap_or_default(),
         });
+        if state.claiming {
+            return refused("claiming");
+        }
         pb::BeatAnswer {
             envelope: None,
             granted: true,
@@ -284,6 +318,9 @@ pub fn vote(
 }
 
 #[cfg(test)]
+mod pair_props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -380,6 +417,38 @@ mod tests {
         assert_eq!(
             (refused.granted, refused.reason.as_str()),
             (false, "active")
+        );
+    }
+
+    /// A beat heard once the silence was judged and the lease is being claimed
+    /// gets no vote; a claim not made lets the next judgement hear the active
+    /// fleet and vote for it again.
+    #[test]
+    fn a_standby_claiming_the_lease_gives_no_vote() {
+        let pair = Uuid::new_v4();
+        let votes = PairVotes::new(pair, "host-b".to_owned());
+        let t0 = Instant::now();
+        let at = |secs: u64| t0 + Duration::from_secs(secs);
+        assert_eq!(votes.begin_claim(at(11), TTL), Standing::Quiet);
+        let late = votes.answer(&beat(pair, pb::StandbyDb::Synchronous), at(12));
+        assert_eq!((late.granted, late.reason.as_str()), (false, "claiming"));
+
+        let hears = Standing::HearsActive {
+            host: "host-a".to_owned(),
+        };
+        assert_eq!(votes.begin_claim(at(13), TTL), hears, "the beat was heard");
+        assert!(
+            votes
+                .answer(&beat(pair, pb::StandbyDb::Synchronous), at(14))
+                .granted
+        );
+        assert_eq!(votes.begin_claim(at(25), TTL), Standing::Quiet);
+        votes.end_claim();
+        assert!(
+            votes
+                .answer(&beat(pair, pb::StandbyDb::Synchronous), at(26))
+                .granted,
+            "a claim not made"
         );
     }
 
