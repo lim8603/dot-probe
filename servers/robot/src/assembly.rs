@@ -1066,7 +1066,10 @@ after_charge = [\"contactor\"]
             // The seed layouts draw curves a site's robot drives, and a rejoin's
             // arc is one.
             assert!(
-                announcement.drive.as_ref().is_some_and(|d| d.follows_curves),
+                announcement
+                    .drive
+                    .as_ref()
+                    .is_some_and(|d| d.follows_curves),
                 "{name} follows curves"
             );
             let announced = announcement.capabilities;
