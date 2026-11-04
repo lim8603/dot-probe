@@ -2886,6 +2886,53 @@ struct UpdateWatch {
 /// Alarm code of an order ledger that is not taking writes. See ADR-077.
 pub const LEDGER_STALLED_CODE: &str = "fleet_ledger_stalled";
 
+/// A history sink the tick writes every pass to, apart from the order ledger.
+/// Each is best-effort for the control loop, so it never stalls a tick, but a
+/// sink that stops taking writes stands as an alarm rather than a log line: the
+/// span it misses is gone for good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistorySink {
+    /// The Redis live tail of rewind (ADR-003 layer 2).
+    RewindTail,
+    /// The MCAP segment recording, the seekable history (ADR-042).
+    Recording,
+    /// The ops-history index behind the daily counts and lists (ADR-056).
+    OpsIndex,
+}
+
+impl HistorySink {
+    /// The alarm code standing while this sink is not taking writes.
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::RewindTail => "fleet_rewind_tail_stalled",
+            Self::Recording => "fleet_recording_stalled",
+            Self::OpsIndex => "fleet_ops_index_stalled",
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::RewindTail => {
+                "the live rewind tail (Redis) is not taking frames — the latest minutes cannot \
+                 be replayed and readers of the event stream miss this span; the recording and \
+                 the order ledger are unaffected. Check Redis memory against the stream's \
+                 retention; it clears once the stream takes writes again"
+            }
+            Self::Recording => {
+                "the rewind recording is not taking frames — this span is missing from the \
+                 seekable history. Check the segment directory (disk space, permissions); a \
+                 recorder stopped by a write error resumes only when the fleet restarts"
+            }
+            Self::OpsIndex => {
+                "the ops history index is not taking events — the daily counts and lists miss \
+                 this span. Check the index database file (disk space, permissions); it clears \
+                 once events are indexed again"
+            }
+        }
+    }
+}
+
 /// Alarm code standing while a drive is held back because no route reaches its
 /// target from where its robot is. Admission found a route, so the world has
 /// changed since (a node or link switched off) or the robot starts where none
@@ -7893,6 +7940,31 @@ impl FleetCore {
         } else {
             self.alarms
                 .clear(&AlarmCode::new(LEDGER_STALLED_CODE), "fleet", now_ms)
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+    }
+
+    /// Raises `sink`'s alarm while it is not taking writes and clears it once it
+    /// does. The caller decides when a sink is whole again; this only records it.
+    pub fn judge_history_sink(&mut self, sink: HistorySink, stalled: bool) {
+        let now_ms = self.clock.sim_time_ms();
+        let transition = if stalled {
+            self.alarms.raise(
+                Alarm::new(
+                    sink.code(),
+                    AlarmGrade::Warning,
+                    sink.message(),
+                    "fleet",
+                    now_ms,
+                )
+                .with_recovery(AlarmRecovery::Auto)
+                .with_origin(AlarmOrigin::Control),
+            )
+        } else {
+            self.alarms
+                .clear(&AlarmCode::new(sink.code()), "fleet", now_ms)
         };
         if let Some(t) = transition {
             self.emit_alarm_transition(t);

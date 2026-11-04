@@ -239,6 +239,28 @@ if ($ts -ne "healthy") {
 }
 Ok "data tier: postgres + redis + timescale healthy"
 
+# Redis must hold the event stream's whole retention: with noeviction a full
+# Redis refuses new entries and the Fleet stands under fleet_rewind_tail_stalled
+# for the rest of the run. About 0.55 MB a minute per robot (deploy/README.md:
+# 27 MB a minute with fifty), floored for the frame's fixed part, plus 40 % slack.
+$segmentSecs = if ($env:REWIND_SEGMENT_SECS) { [int64]$env:REWIND_SEGMENT_SECS } else { 300 }
+$retentionSecs = 2 * $segmentSecs
+if ($env:REWIND_STREAM_RETENTION_SECS) { $retentionSecs = [math]::Max($retentionSecs, [int64]$env:REWIND_STREAM_RETENTION_SECS) }
+$streamRobots = if ($simRobots) { $simRobots.Count } else { 2 }
+$needMb = [math]::Ceiling(($retentionSecs / 60) * [math]::Max(5, 0.55 * $streamRobots) * 1.4)
+$maxMemory = [int64]((docker exec probe-redis redis-cli CONFIG GET maxmemory 2>$null) | Select-Object -Last 1)
+if ($maxMemory -gt 0) {
+    $maxMb = [math]::Floor($maxMemory / 1MB)
+    if ($needMb -gt $maxMb) {
+        Die ("redis maxmemory {0} MB cannot hold {1} s of the event stream for {2} robots (about {3} MB) — recreate it larger: `$env:REDIS_MAXMEMORY='{4}gb'; docker compose -f deploy/docker-compose.yml up -d redis" -f $maxMb, $retentionSecs, $streamRobots, $needMb, [math]::Ceiling($needMb / 1024))
+    }
+    $usedMemory = [int64](((docker exec probe-redis redis-cli INFO memory 2>$null) | Select-String '^used_memory:(\d+)').Matches[0].Groups[1].Value)
+    if ($usedMemory -gt $maxMemory / 2) {
+        Warn ("redis already holds {0} MB of {1} MB — entries an earlier run left within the retention count against this one" -f [math]::Floor($usedMemory / 1MB), $maxMb)
+    }
+    Ok ("redis: {0} MB holds {1} s of the event stream for {2} robots (about {3} MB)" -f $maxMb, $retentionSecs, $streamRobots, $needMb)
+}
+
 # One SQL statement against the dev ledger; the trimmed output, or "" when the
 # schema is not there yet (the fleet migrates it on its first start).
 function Ledger-Sql($sql) {

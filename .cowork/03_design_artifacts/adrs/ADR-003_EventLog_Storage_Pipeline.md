@@ -170,6 +170,7 @@ volumes:
 
 - ~~TimescaleDB: 기존 CON-002 PostgreSQL 이미지를 `timescale/timescaledb`로 교체. SQL/드라이버 동일.~~ **→ Amendment 1 로 대체**: 관제 전용 `timescaledb` 서비스를 **따로** 둔다(위 스니펫이 이미 「관제 서버 인프라」다). 솔루션 RDB 는 `postgres:16` 그대로.
 - Redis: Alpine 이미지 (~30MB). 서비스 1개 추가. **(#350 정정 — 위 스니펫의 `--maxmemory-policy allkeys-lru` 는 낡았다: 실제 compose 는 `noeviction` + `REDIS_MAXMEMORY`(`deploy/docker-compose.yml` · #119) — 되감기 스트림 하나를 든 Redis 에서 LRU 는 키째 축출해 창 전체를 조용히 지우므로, 쓰기가 요란하게 실패하는 쪽을 골랐다)**
+- **(#404 정정 — 「요란하게 실패」의 실체)** 쓰기 실패는 #403 ⑱-40 까지 관제 로그 한 줄(배치마다 `warn!`)뿐이라 22 분 동안 말없이 끊겼다. 이제 관제가 `fleet_rewind_tail_stalled`(Warning · 자동 해제)를 세우고, 녹화 · 운영 이력 색인도 `fleet_recording_stalled` · `fleet_ops_index_stalled` 로 같은 꼴이다(한 번 놓치면 바로 서고 10 s 동안 전부 받으면 풀림). 용량 = 로봇당 ≈ 0.55 MB/분 → `data_model.md` §4.4.
 
 ### Rust 크레이트 의존성
 

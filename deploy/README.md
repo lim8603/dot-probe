@@ -628,7 +628,12 @@ yet, so the most recent minutes are served from a Redis Stream
 `REWIND_SEGMENT_SECS`, or after `REWIND_STREAM_RETENTION_SECS` where that is
 longer: a test run can keep its whole length in Redis, provided
 `REDIS_MAXMEMORY` (1 GB by default, `noeviction`) holds it — about 27 MB a
-minute with fifty robots. The key is kept across restarts: Redis stamps each
+minute with fifty robots, growing with the robot count (every frame carries
+every robot). A full Redis refuses new entries: the Fleet then raises
+`fleet_rewind_tail_stalled` until the stream takes writes again, and
+`run-local-stack.ps1` refuses to start a stack whose retention Redis cannot
+hold. The recording and the ops-history index raise `fleet_recording_stalled`
+and `fleet_ops_index_stalled` the same way. The key is kept across restarts: Redis stamps each
 id from its own clock, the sim time travels in the entry, and a window's live
 tail reads only what the current run appended. Order events reach the stream
 only as copies of committed ledger rows (ADR-077 ⑤): a copy carries its ledger

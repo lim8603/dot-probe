@@ -929,10 +929,10 @@ SET wi_pack:{packHash} {packBinaryData} EX 2592000
 
 | 항목 | 추정 크기 | 비고 |
 |------|----------|------|
-| Stream (10분 버퍼) | ~100MB | 100K 엔트리 × ~1KB |
+| Stream (되감기 꼬리 · 기본 보관 10분 = 세그먼트 300 s × 2) | **로봇당 ≈ 0.55 MB/분** — 50 대 ≈ 27 MB/분(10 분 ≈ 270 MB) · 300 대 ≈ 165 MB/분(10 분 ≈ 1.65 GB) | 프레임(초당 5)마다 로봇 · 살아 있는 주문 · 임무 · 알람을 통째로 싣는다 → 로봇 수에 비례. 실측 = 50 대 드릴 한 판 ≈ 35 분에 892 MB(#403 ⑱-39) · 견적식 = `deploy/docker-compose.yml` redis 주석 |
 | Robot Hash (300대) | ~3MB | 300 × ~10KB |
 | WI Pack 캐시 | ~100MB | Pack 크기 의존, LRU 퇴출 |
-| 합계 | ~200MB | maxmemory 512MB로 충분 |
+| 합계 | 스트림이 지배 | 기본 `REDIS_MAXMEMORY` 1 GB = 10 분 보관으로 ≈ 120 대까지(여유 40 %). 그보다 큰 현장 · `REWIND_STREAM_RETENTION_SECS` 를 늘린 드릴은 함께 키운다(`noeviction` — 차면 새 기록을 거부하고 관제가 `fleet_rewind_tail_stalled` 알람을 세운다 · #404). 드릴 스택(`run-local-stack.ps1`)은 시작 전에 대조해 모자라면 거부한다 |
 
 ---
 
@@ -1132,7 +1132,7 @@ migrations/
 | ASM-DATA-003 | 초당 10,000 이벤트는 Redis Stream → 마이크로배치 → TimescaleDB INSERT로 처리 가능하다 | NFR-PERF-004 |
 | ASM-DATA-004 | 300대 × 1Hz State Time-series는 TimescaleDB 단일 노드로 처리 가능하다 | NFR-PERF-005 |
 | ASM-DATA-005 | 로봇별 독립 SQLite 파일은 시뮬레이션에서 가상 로봇 N개에도 적용된다 | 가상 로봇별 in-memory SQLite 가능 |
-| ASM-DATA-006 | Redis maxmemory 512MB로 300대 규모 버퍼/캐시에 충분하다 | §4.4 메모리 예산 참조 |
+| ASM-DATA-006 | ~~Redis maxmemory 512MB로 300대 규모 버퍼/캐시에 충분하다~~ **반증(#404)** — 스트림이 로봇 수에 비례(로봇당 ≈ 0.55 MB/분) · 300 대 10 분 보관 ≈ 1.65 GB | §4.4 메모리 예산 참조 |
 
 ---
 

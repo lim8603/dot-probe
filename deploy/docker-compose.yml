@@ -106,8 +106,9 @@ services:
     # noeviction, not allkeys-lru: this Redis holds one bounded stream (the
     # rewind buffer). LRU under pressure evicts whole keys - i.e. silently
     # nukes the entire rewind window - while noeviction makes writes fail
-    # loudly (the Fleet publisher is best-effort and logs the drop; the SSOT
-    # file is unaffected). Size REDIS_MAXMEMORY to the window instead. Every
+    # loudly (the Fleet raises fleet_rewind_tail_stalled until writes go through
+    # again; the recording is unaffected). Size REDIS_MAXMEMORY to the window
+    # instead; run-local-stack.ps1 refuses a stack it cannot hold. Every
     # frame carries the live orders, missions and alarms whole, so roughly
     # frames(5/s x window) x (3.5KB + 1.1KB x robots + 0.35KB x live orders
     # + 0.11KB x missions + 0.42KB x alarms) x 1.4 slack: 50 robots with 200

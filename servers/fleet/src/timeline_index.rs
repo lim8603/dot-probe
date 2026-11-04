@@ -560,6 +560,9 @@ const PRUNE_WAKE: std::time::Duration = std::time::Duration::from_mins(10);
 #[derive(Clone)]
 pub struct IndexHandle {
     tx: std::sync::mpsc::SyncSender<Vec<IndexRow>>,
+    /// Set while the writer's last insert failed: the channel still takes
+    /// batches then, so acceptance alone would hide the gap.
+    failing: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(feature = "serve")]
@@ -570,6 +573,13 @@ impl IndexHandle {
     #[must_use]
     pub fn try_record(&self, batch: Vec<IndexRow>) -> bool {
         self.tx.try_send(batch).is_ok()
+    }
+
+    /// Whether the writer's last insert failed (cleared by the next one that
+    /// succeeds).
+    #[must_use]
+    pub fn is_failing(&self) -> bool {
+        self.failing.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -633,6 +643,8 @@ where
 
     let index = TimelineIndex::open(&path)?;
     let (tx, rx) = sync_channel::<Vec<IndexRow>>(INDEX_BUFFER);
+    let failing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer_failing = std::sync::Arc::clone(&failing);
     std::thread::Builder::new()
         .name("ops-timeline-index".into())
         .spawn(move || {
@@ -653,10 +665,17 @@ where
             loop {
                 match rx.recv_timeout(wake) {
                     Ok(batch) => {
-                        if let Err(e) = index.insert_batch(&batch) {
-                            tracing::error!("ops-timeline index insert failed: {e}");
-                            // Keep the thread alive: a single failed insert is a
-                            // gap, not a reason to stop indexing the rest of day.
+                        // Keep the thread alive: a failed insert is a gap, not a
+                        // reason to stop indexing the rest of the day. Logged on
+                        // the change only; the tick raises the alarm from the flag.
+                        let failed = index.insert_batch(&batch).err();
+                        let was = writer_failing.swap(failed.is_some(), Ordering::Relaxed);
+                        match (failed, was) {
+                            (Some(e), false) => {
+                                tracing::error!("ops-timeline index insert failed: {e}");
+                            }
+                            (None, true) => tracing::info!("ops-timeline index inserts again"),
+                            _ => {}
                         }
                     }
                     // No batch this window — fall through to the prune check so a
@@ -677,7 +696,7 @@ where
             }
         })
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    Ok(IndexHandle { tx })
+    Ok(IndexHandle { tx, failing })
 }
 
 /// Writer-thread tests: startup and idle-safe pruning on an injected clock,

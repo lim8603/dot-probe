@@ -36,6 +36,7 @@ use uuid::Uuid;
 use probe_event::ProbeEvent;
 use probe_event_stream::{EventStream, StreamEvent};
 
+use crate::fleet_core::HistorySink;
 use crate::mission::Mission;
 use crate::runtime::{FleetRuntime, HeldAct};
 use crate::snapshot::RobotSnapshot;
@@ -467,6 +468,48 @@ fn next_deadline(
     (last + period).max(now)
 }
 
+/// How long a stalled history sink must take every write before its alarm
+/// clears, so a sink at the edge of backpressure does not raise and clear it
+/// every tick.
+#[cfg(not(test))]
+const SINK_CLEAR_AFTER: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const SINK_CLEAR_AFTER: Duration = Duration::from_millis(200);
+
+/// Debounced health of one history sink, on the monotonic clock: one missed
+/// write stalls it at once, and it is whole again only after
+/// [`SINK_CLEAR_AFTER`] without a miss.
+#[derive(Debug, Default)]
+struct SinkWatch {
+    stalled: bool,
+    clean_since: Option<Instant>,
+}
+
+impl SinkWatch {
+    /// Note whether the sink took this pass's writes; `Some(stalled)` when the
+    /// sink changed state.
+    fn observe(&mut self, took: bool, now: Instant) -> Option<bool> {
+        if !took {
+            self.clean_since = None;
+            if self.stalled {
+                return None;
+            }
+            self.stalled = true;
+            return Some(true);
+        }
+        if !self.stalled {
+            return None;
+        }
+        let since = *self.clean_since.get_or_insert(now);
+        if now.saturating_duration_since(since) < SINK_CLEAR_AFTER {
+            return None;
+        }
+        self.stalled = false;
+        self.clean_since = None;
+        Some(false)
+    }
+}
+
 /// Spawn the tick task that owns `runtime`, applying queued commands before each
 /// tick and broadcasting a [`FleetUpdate`] after it. Returns the control handle.
 ///
@@ -477,6 +520,10 @@ fn next_deadline(
 /// a bounded channel and a dedicated publisher task, so a slow or unreachable
 /// backend never stalls the control loop; on backpressure the batch is dropped
 /// (the recording and the ledger remain authoritative).
+///
+/// A history sink that drops a batch or fails a write raises its
+/// [`HistorySink`](crate::fleet_core::HistorySink) alarm at once; the alarm
+/// clears once the sink has taken every write for [`SINK_CLEAR_AFTER`].
 ///
 /// When `recorder` is `Some`, the same batch also goes to the MCAP segment
 /// recorder (ADR-042) — one batch built once, two non-blocking sinks: Redis is
@@ -522,12 +569,20 @@ pub fn spawn_fleet_loop(
 
     // Decoupled publisher: own the stream in a separate task fed by a bounded
     // mpsc, so the tick loop only does a non-blocking `try_send`.
+    // The channel takes batches while the backend refuses them, so the
+    // publisher keeps its own failing flag for the tick to read.
+    let stream_failing = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let event_tx = event_stream.map(|stream| {
         let (tx, mut rx) = mpsc::channel::<Vec<StreamEvent>>(EVENT_BUFFER);
+        let failing = Arc::clone(&stream_failing);
         tokio::spawn(async move {
             while let Some(batch) = rx.recv().await {
-                if let Err(e) = stream.publish(&batch).await {
-                    tracing::warn!("event stream publish failed: {e}");
+                let failed = stream.publish(&batch).await.err();
+                let was = failing.swap(failed.is_some(), std::sync::atomic::Ordering::Relaxed);
+                match (failed, was) {
+                    (Some(e), false) => tracing::warn!("event stream publish failed: {e}"),
+                    (None, true) => tracing::info!("event stream takes writes again"),
+                    _ => {}
                 }
             }
         });
@@ -536,11 +591,9 @@ pub fn spawn_fleet_loop(
 
     tokio::spawn(async move {
         let base_ms = u64::try_from(tick_dt.as_millis()).unwrap_or(u64::MAX);
-        // Transition-only logging for the recorder sink: log state changes, not
-        // every occurrence — a dead recorder must not warn 5×/s.
-        let mut recorder_stalled = false;
-        // Same transition-only logging for the ops-timeline index sink (ADR-056).
-        let mut index_stalled = false;
+        let mut rewind_tail = SinkWatch::default();
+        let mut recording = SinkWatch::default();
+        let mut ops_index = SinkWatch::default();
 
         let mut closed_reply: Option<oneshot::Sender<()>> = None;
         let mut deadline = tokio::time::Instant::now();
@@ -681,26 +734,34 @@ pub fn spawn_fleet_loop(
                             std::mem::take(&mut batch)
                         };
                         let accepted = rec.try_record(own);
-                        if accepted && recorder_stalled {
-                            tracing::info!("rewind recorder caught up");
+                        if let Some(stalled) = recording.observe(accepted, Instant::now()) {
+                            if stalled {
+                                tracing::warn!(
+                                    "rewind recorder not accepting frames (backed up or stopped) — ticks are missing from the recording"
+                                );
+                            } else {
+                                tracing::info!("rewind recorder caught up");
+                            }
+                            runtime.judge_history_sink(HistorySink::Recording, stalled);
                         }
-                        if !accepted && !recorder_stalled {
-                            tracing::warn!(
-                                "rewind recorder not accepting frames (backed up or stopped) — ticks are missing from the recording"
-                            );
-                        }
-                        recorder_stalled = !accepted;
                     }
                     let live: Vec<StreamEvent> = batch
                         .into_iter()
                         .zip(ledger_owned)
                         .filter_map(|(entry, owned)| (!owned).then_some(entry))
                         .collect();
-                    if let Some(tx) = &event_tx
-                        && !live.is_empty()
-                        && tx.try_send(live).is_err()
-                    {
-                        tracing::warn!("event stream backpressure — dropping a tick's entries");
+                    if let Some(tx) = &event_tx {
+                        let queued = live.is_empty() || tx.try_send(live).is_ok();
+                        let took =
+                            queued && !stream_failing.load(std::sync::atomic::Ordering::Relaxed);
+                        if let Some(stalled) = rewind_tail.observe(took, Instant::now()) {
+                            if stalled && !queued {
+                                tracing::warn!(
+                                    "event stream backpressure — dropping ticks' entries"
+                                );
+                            }
+                            runtime.judge_history_sink(HistorySink::RewindTail, stalled);
+                        }
                     }
                 }
             }
@@ -720,12 +781,16 @@ pub fn spawn_fleet_loop(
                     .map(|e| index_row_of(e, wall_ms))
                     .collect();
                 let accepted = idx.try_record(rows);
-                if !accepted && !index_stalled {
-                    tracing::warn!(
-                        "ops-timeline index not accepting rows (backed up or stopped) — events are missing from the daily history"
-                    );
+                if let Some(stalled) =
+                    ops_index.observe(accepted && !idx.is_failing(), Instant::now())
+                {
+                    if stalled && !accepted {
+                        tracing::warn!(
+                            "ops-timeline index not accepting rows (backed up or stopped) — events are missing from the daily history"
+                        );
+                    }
+                    runtime.judge_history_sink(HistorySink::OpsIndex, stalled);
                 }
-                index_stalled = !accepted;
             }
 
             // Err only means no subscribers — fine.
@@ -8057,6 +8122,83 @@ mod tests {
                 .filter(|e| e.kind != crate::wire::REWIND_FRAME_KIND)
                 .all(|e| e.payload.contains("\"type\""))
         );
+    }
+
+    /// Wait up to two seconds for a frame whose standing alarms `holds` or not.
+    async fn wait_for_alarm(
+        updates: &mut broadcast::Receiver<FleetUpdate>,
+        code: &str,
+        holds: bool,
+    ) -> bool {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(update) = updates.recv().await
+                    && update.alarms.iter().any(|a| a.code == code) == holds
+                {
+                    return;
+                }
+            }
+        })
+        .await
+        .is_ok()
+    }
+
+    /// A stream that refuses writes stands as an alarm on the fleet, not only a
+    /// log line, and the alarm clears once the stream takes writes again.
+    #[tokio::test]
+    async fn a_refusing_event_stream_raises_its_alarm_until_it_takes_writes() {
+        use probe_event_stream::MemoryStream;
+
+        let stream = Arc::new(MemoryStream::new());
+        stream.set_unavailable(true);
+        let handle = spawn_fleet_loop(
+            runtime(),
+            Duration::from_millis(20),
+            Some(stream.clone() as Arc<dyn EventStream>),
+            None,
+            None,
+            None,
+        );
+        let mut updates = handle.updates.subscribe();
+        let code = HistorySink::RewindTail.code();
+
+        assert!(
+            wait_for_alarm(&mut updates, code, true).await,
+            "a refused publish raises the rewind tail alarm"
+        );
+        stream.set_unavailable(false);
+        assert!(
+            wait_for_alarm(&mut updates, code, false).await,
+            "the alarm clears once the stream takes writes again"
+        );
+    }
+
+    #[test]
+    fn a_sink_stalls_on_its_first_miss() {
+        let mut watch = SinkWatch::default();
+        let t0 = Instant::now();
+        assert_eq!(watch.observe(true, t0), None, "a whole sink stays quiet");
+        assert_eq!(watch.observe(false, t0), Some(true));
+        assert_eq!(
+            watch.observe(false, t0),
+            None,
+            "raised once, not every pass"
+        );
+    }
+
+    #[test]
+    fn a_stalled_sink_is_whole_only_after_a_clean_window() {
+        let mut watch = SinkWatch::default();
+        let t0 = Instant::now();
+        watch.observe(false, t0);
+        assert_eq!(watch.observe(true, t0), None);
+        let short = t0 + SINK_CLEAR_AFTER / 2;
+        assert_eq!(watch.observe(true, short), None, "too soon to clear");
+        // A miss inside the window starts it over.
+        assert_eq!(watch.observe(false, short), None);
+        assert_eq!(watch.observe(true, short), None);
+        assert_eq!(watch.observe(true, short + SINK_CLEAR_AFTER / 2), None);
+        assert_eq!(watch.observe(true, short + SINK_CLEAR_AFTER), Some(false));
     }
 
     /// Order events never go from the tick to the stream: they reach it only

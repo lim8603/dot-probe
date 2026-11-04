@@ -2552,6 +2552,12 @@ impl FleetRuntime {
         self.core.event_log()
     }
 
+    /// Record whether `sink` is taking writes. See
+    /// [`FleetCore::judge_history_sink`](crate::fleet_core::FleetCore::judge_history_sink).
+    pub fn judge_history_sink(&mut self, sink: crate::fleet_core::HistorySink, stalled: bool) {
+        self.core.judge_history_sink(sink, stalled);
+    }
+
     /// Take the events recorded since the last take. See
     /// [`FleetCore::take_events`](crate::fleet_core::FleetCore::take_events).
     pub fn take_events(&mut self) -> Vec<probe_event::ProbeEvent> {
