@@ -1176,6 +1176,11 @@ impl ModelConfig {
                 "settle_mps must not exceed creep_mps",
             ));
         }
+        if tuning.node_stop_m > probe_robot::path_follower::NODE_PRECISE_M {
+            return Err(ConfigError::PreciseDrive(
+                "node_stop_m must not exceed the precise position on a node, 0.05 m",
+            ));
+        }
         Ok(tuning)
     }
 
@@ -2264,6 +2269,16 @@ name = \"r\"
                 "settle_mps must not exceed creep_mps"
             ))
         ));
+        assert!(matches!(
+            model("[precise_drive]\nnode_stop_m = 0.06\n"),
+            Err(ConfigError::PreciseDrive(
+                "node_stop_m must not exceed the precise position on a node, 0.05 m"
+            ))
+        ));
+        assert!(
+            model("[precise_drive]\nnode_stop_m = 0.05\n").is_ok(),
+            "the precise position itself is allowed"
+        );
         assert!(
             parse("[robot]\nname = \"r\"\n[precise_drive]\nspeed = 1\n").is_err(),
             "an unknown key is refused"

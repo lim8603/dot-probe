@@ -489,6 +489,9 @@ fn a_rejoin_drives_onto_its_node_after_the_start_warning_however_briefly_the_rob
         spec
     };
     let pose = || process.async_handle.motion_rx.borrow().pose;
+    // A rejoin ends within the node stop of the centre, or what one 20 ms control
+    // tick at the 0.3 m/s approach speed carried it past.
+    let centre = 0.3f64.mul_add(0.02, probe_robot::LegTuning::default().node_stop_m);
     // How long the robot stands after `spec` is taken before it moves, ms.
     let held_before_moving = |fleet: &mut MqttConduitAdapter, spec: &TaskSpec| {
         let from = pose();
@@ -507,10 +510,7 @@ fn a_rejoin_drives_onto_its_node_after_the_start_warning_however_briefly_the_rob
         s.completed_tasks.contains(&onto_b.task_id)
     });
     let at = pose();
-    assert!(
-        (at.x - 0.8).hypot(at.y - 0.25) <= super::super::rejoin::ON_NODE_M,
-        "on B: {at:?}"
-    );
+    assert!((at.x - 0.8).hypot(at.y - 0.25) <= centre, "on B: {at:?}");
     let turned = 2.0 * 0.25f64.atan2(0.8);
     assert!(
         probe_robot::kinematics::delta_theta(at.theta, turned).abs() < 3f64.to_radians(),
@@ -530,10 +530,7 @@ fn a_rejoin_drives_onto_its_node_after_the_start_warning_however_briefly_the_rob
         s.completed_tasks.contains(&onto_a.task_id)
     });
     let at = pose();
-    assert!(
-        at.x.hypot(at.y) <= super::super::rejoin::ON_NODE_M,
-        "on A: {at:?}"
-    );
+    assert!(at.x.hypot(at.y) <= centre, "on A: {at:?}");
     runtime.block_on(process.shutdown()).unwrap();
 }
 

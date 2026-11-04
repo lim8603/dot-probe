@@ -170,8 +170,17 @@ fn drive_on(rt: &mut probe_robot::runtime::RobotRuntime, leg: Waypoint, warned: 
     panic!("the leg never ended; at {last:?}");
 }
 
-/// Driven on the runtime, an arc ahead ends on the node's precise position turned
-/// by twice the angle the node lay off, having turned nowhere standing.
+/// How far from the node's centre a rejoin of `model` may end, m: its node stop,
+/// and what its last tick at the precise approach speed carried it past.
+fn centre_of(model: &DockingModel) -> f64 {
+    model.tuning.creep_mps.mul_add(
+        std::time::Duration::from_millis(TICK_MS).as_secs_f64(),
+        model.tuning.node_stop_m,
+    )
+}
+
+/// Driven on the runtime, an arc ahead ends at the node's centre turned by twice
+/// the angle the node lay off, having turned nowhere standing.
 #[test]
 fn the_runtime_drives_an_arc_ahead_onto_the_node_without_turning_standing() {
     let model = curving();
@@ -180,8 +189,8 @@ fn the_runtime_drives_an_arc_ahead_onto_the_node_without_turning_standing() {
     let driven = drive_on(&mut runtime_of(&model, 0), leg, false);
     let (x, y, theta) = driven.end;
     assert!(
-        (x - node.0).hypot(y - node.1) <= ON_NODE_M,
-        "on the node: {driven:?}"
+        (x - node.0).hypot(y - node.1) <= centre_of(&model),
+        "at the node's centre: {driven:?}"
     );
     assert!(
         driven.turned_standing < 1e-3,
@@ -202,8 +211,8 @@ fn the_runtime_backs_an_arc_behind_onto_the_node_without_turning_standing() {
     let driven = drive_on(&mut runtime_of(&model, 0), leg, false);
     let (x, y, theta) = driven.end;
     assert!(
-        (x - node.0).hypot(y - node.1) <= ON_NODE_M,
-        "on the node: {driven:?}"
+        (x - node.0).hypot(y - node.1) <= centre_of(&model),
+        "at the node's centre: {driven:?}"
     );
     assert!(
         driven.turned_standing < 1e-3,

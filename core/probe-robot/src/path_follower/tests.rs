@@ -1320,10 +1320,14 @@ fn a_bend_ahead_is_slowed_into() {
 }
 
 /// Through a join where two legs meet along one heading the robot drives on; at a
-/// corner, at the path's end or without a rate to look ahead by, it comes down
-/// toward the waypoint.
+/// corner or at the path's end it comes down along its braking curve, a period
+/// late, onto the node's centre, and without a rate to look ahead by, to the
+/// distance left in m/s.
 #[test]
 fn the_robot_slows_toward_a_waypoint_only_where_it_must_stop() {
+    let late: f64 = 1.2 * 0.01;
+    let room = 2.0 * 1.2 * (0.2 - LegTuning::default().node_stop_m);
+    let braking = late.mul_add(late, room).sqrt() - late;
     let straight = |turn_at_start| Waypoint::new(4.0, 0.0).with_leg(tangent(turn_at_start));
     let corner = Waypoint::new(2.0, 2.0).with_leg(tangent(true));
     let first = Waypoint::new(2.0, 0.0).with_leg(tangent(true));
@@ -1344,8 +1348,8 @@ fn the_robot_slows_toward_a_waypoint_only_where_it_must_stop() {
             1.5,
             "a join within the alignment",
         ),
-        (vec![first.clone(), corner], 0.2, "a corner"),
-        (vec![first.clone()], 0.2, "the end"),
+        (vec![first.clone(), corner], braking, "a corner"),
+        (vec![first.clone()], braking, "the end"),
     ];
     for (path, want, case) in cases {
         let v = speed_at(&mut p, path);
@@ -1477,7 +1481,13 @@ fn the_end_of_the_path_a_short_leg_ahead_is_slowed_into() {
     ]);
     p.advance_if_arrived(0.0, 0.0, 0.0);
     let at = p.compute_velocity(9.8, 0.0, 0.0).linear;
-    assert!(at <= 0.4 + 1e-9, "0.4 m from the end: {at}");
+    let late: f64 = 1.2 * 0.02;
+    let room = 2.0 * 1.2 * (0.4 - LegTuning::default().node_stop_m);
+    let braking = late.mul_add(late, room).sqrt() - late;
+    assert!(
+        at <= braking + 1e-9,
+        "0.4 m from the end: {at} against {braking}"
+    );
 }
 
 /// A follower on the quarter circle of radius 2 after a line from the origin,
