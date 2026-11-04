@@ -1411,11 +1411,17 @@ async fn take_from_witness(
             }
         },
         || witness::own_db(ledger, false),
+        || votes.is_some_and(PairVotes::unheard),
         |reason, detail| match reason {
             "held" => println!("fleet: standby — host {detail} holds the lease"),
             "standby_behind" => eprintln!(
                 "fleet: STANDBY CANNOT TAKE OVER ON ITS OWN — the active fleet last reported this \
                  host's database behind, so a failover could lose commits; a person promotes it"
+            ),
+            "standby_unconfirmed" => eprintln!(
+                "fleet: STANDBY CANNOT TAKE OVER ON ITS OWN — it started again and has not heard \
+                 the active fleet since, so it cannot know whether its database fell behind; a \
+                 person promotes it"
             ),
             "waiting_for_main" => println!(
                 "fleet: standby — the pair starts on its main host; this backup takes the first \

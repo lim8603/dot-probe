@@ -105,6 +105,15 @@ impl PairVotes {
         }
     }
 
+    /// Votes listening from `since`, for a test on its own clock.
+    #[cfg(test)]
+    #[must_use]
+    pub fn new_at(pair_id: Uuid, host: String, since: Instant) -> Self {
+        let votes = Self::new(pair_id, host);
+        votes.state().since = since;
+        votes
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -128,6 +137,12 @@ impl PairVotes {
         let standing = state.standing(now, ttl);
         state.claiming = standing == Standing::Quiet;
         standing
+    }
+
+    /// Whether no beat of the other fleet has been heard since this one started.
+    #[must_use]
+    pub fn unheard(&self) -> bool {
+        self.state().heard.is_none()
     }
 
     /// The claim begun with [`begin_claim`](Self::begin_claim) is not made: the

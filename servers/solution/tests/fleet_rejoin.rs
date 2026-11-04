@@ -236,6 +236,7 @@ impl Pair {
                 host: host.to_owned(),
                 ttl_ms: u32::try_from(TTL.as_millis()).unwrap(),
                 own_db: Some(own(pb::DbRole::Standby, 0, false)),
+                peer_unheard: false,
             })
             .await
             .unwrap()

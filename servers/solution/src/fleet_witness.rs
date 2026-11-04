@@ -297,6 +297,28 @@ pub fn judge_claim(
     }
 }
 
+/// The lease [`judge_claim`] granted, unless the claiming fleet runs on the other
+/// host of a pair whose lease has changed hands before and has heard no beat of
+/// the other fleet since it started (`peer_unheard`): what it last heard of its
+/// database is gone with its restart, and the holder's report here may be older
+/// than the beats that called it behind. A person promotes it.
+#[must_use]
+pub fn judge_unconfirmed(
+    lease: &PairLease,
+    host: &str,
+    peer_unheard: bool,
+    verdict: Verdict,
+) -> Verdict {
+    match verdict {
+        Verdict::Granted { taken: true }
+            if peer_unheard && lease.generation > 0 && !lease.held_last_by(host) =>
+        {
+            Verdict::Refused("standby_unconfirmed")
+        }
+        other => other,
+    }
+}
+
 /// Judge a renewal by run `epoch` on `host`.
 #[must_use]
 pub fn judge_renewal(lease: &PairLease, epoch: Uuid, host: &str) -> Verdict {
@@ -693,6 +715,7 @@ impl FleetWitnessService for FleetWitness {
             ttl,
             first_claim,
         );
+        let verdict = judge_unconfirmed(&lease, &req.host, req.peer_unheard, verdict);
         let mut rejoin = None;
         let reason = match verdict {
             Verdict::Refused(reason) => {
@@ -970,6 +993,43 @@ mod tests {
             standby_db,
             ..lease()
         }
+    }
+
+    /// A lease that changed hands before goes to the other host only from a fleet
+    /// that has heard the holder's beat since it started; the host that held it
+    /// last, and a pair's first lease, are not held back.
+    #[test]
+    fn a_standby_started_again_takes_no_lease_before_it_hears_the_holder() {
+        let granted = Verdict::Granted { taken: true };
+        let held = held_by_a(Uuid::new_v4(), StandbyDb::Synchronous);
+        assert_eq!(
+            judge_unconfirmed(&held, "b", true, granted.clone()),
+            Verdict::Refused("standby_unconfirmed")
+        );
+        assert_eq!(
+            judge_unconfirmed(&held, "b", false, granted.clone()),
+            granted
+        );
+        assert_eq!(
+            judge_unconfirmed(&held, "a", true, granted.clone()),
+            granted,
+            "the host that held it last"
+        );
+        assert_eq!(
+            judge_unconfirmed(&lease(), "b", true, granted.clone()),
+            granted,
+            "a pair's first lease"
+        );
+        assert_eq!(
+            judge_unconfirmed(&held, "b", true, Verdict::Refused("held")),
+            Verdict::Refused("held"),
+            "a refusal stays the refusal it was"
+        );
+        assert_eq!(
+            judge_unconfirmed(&held, "a", true, Verdict::Granted { taken: false }),
+            Verdict::Granted { taken: false },
+            "a renewal is no claim"
+        );
     }
 
     #[test]

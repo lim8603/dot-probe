@@ -60,6 +60,18 @@ impl Pair {
     }
 
     async fn claim_for(&mut self, epoch: Uuid, host: &str, ttl: Duration) -> LeaseAnswer {
+        self.claim_as(epoch, host, ttl, false).await
+    }
+
+    /// A claim from a fleet that has heard the other one's beat since it started,
+    /// or (`peer_unheard`) not.
+    async fn claim_as(
+        &mut self,
+        epoch: Uuid,
+        host: &str,
+        ttl: Duration,
+        peer_unheard: bool,
+    ) -> LeaseAnswer {
         self.client
             .claim_lease(ClaimLeaseRequest {
                 envelope: None,
@@ -68,6 +80,7 @@ impl Pair {
                 host: host.to_owned(),
                 ttl_ms: u32::try_from(ttl.as_millis()).unwrap(),
                 own_db: None,
+                peer_unheard,
             })
             .await
             .expect("claim")
@@ -156,6 +169,11 @@ async fn the_lease_passes_only_as_the_rules_say() {
     );
     assert_eq!(refused(&pair.claim(b, &backup_host).await), "held");
     tokio::time::sleep(TTL * 2).await;
+    // A standby started again that has not heard A since takes nothing on its own.
+    assert_eq!(
+        refused(&pair.claim_as(b, &backup_host, TTL, true).await),
+        "standby_unconfirmed"
+    );
     let taken = pair.claim(b, &backup_host).await;
     assert!(taken.granted, "{taken:?}");
     assert_eq!(taken.generation, 2);
