@@ -108,6 +108,10 @@ pub enum ControlCommand {
     /// The stage of work at equipment the handshake is in, for choosing the
     /// safety field set; `None` once the work is over.
     SetWorkStage(Option<probe_robot::WorkStage>),
+    /// Give the start warning before the robot next drives off in automatic,
+    /// however briefly it stood. Sent ahead of the path it warns. See
+    /// [`probe_robot::RobotRuntime::warn_next_start`].
+    WarnNextStart,
     /// Set navigation goal for `NavigationPort` plugin.
     SetGoal { goal: Pose },
     /// Cancel navigation goal.
@@ -1183,6 +1187,7 @@ fn handle_command(
         ControlCommand::SetWorkStage(stage) => {
             runtime.set_work_stage(stage);
         }
+        ControlCommand::WarnNextStart => runtime.warn_next_start(),
         ControlCommand::SetGoal { goal } => {
             let _ = nav_goal_tx.push(NavGoalCommand::SetGoal(goal));
         }
