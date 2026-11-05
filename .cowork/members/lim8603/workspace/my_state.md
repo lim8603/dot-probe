@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-05 (#406 마감) |
-| 참조 세션 로그 | session_2026-11-04_003.md (#406) · session_2026-11-04_001.md (#404) · session_2026-11-03_006.md (#403) |
+| 마지막 갱신일 | 2026-11-06 (#408 마감) |
+| 참조 세션 로그 | session_2026-11-05_001.md (#408) · session_2026-11-04_003.md (#406) · session_2026-11-04_001.md (#404) |
 
 ---
 
@@ -53,7 +53,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#406 마감)」 — ⑱-43(대기 칸 비켜 주기 확인) → WSL 한 바퀴 · R2 · 정기 CI 11/15.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#408 마감)」 — ① 인계 직후 관제 틱 넘침(링크 쌍 표 재계산) → ⑱-45 · ② ⓪ 장면을 시험대로 · ③ 정기 CI 11/15.
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #396 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
@@ -64,7 +64,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-05_001.md](session_logs/session_2026-11-05_001.md) (#408) — 사람 조치 없이 대기 풀기 · ⑱-43 · 곡선 띠 × 노드 간섭 쌍 + 보호 정지 고리 안전망 · R2 merge · WSL 전체 · ⑱-44(145/145) · 메모리 정리
 - [session_2026-11-04_003.md](session_logs/session_2026-11-04_003.md) (#406) — 이중화 대기 단계 · 리스 즉시 갱신 · 방식 a 울타리 · WSL 전체 · Pulse R1 merge · ⑱-42 · 대기 칸 비켜 주기
 - [session_2026-11-04_001.md](session_logs/session_2026-11-04_001.md) (#404) — 기록 갈래 정체 알람 · B110 ① · 이중화 둘(무작위 시험) · 맞춤 허용각 · Pulse merge 여섯 · ⑱-41 새 기준선
-- [session_2026-11-03_006.md](session_logs/session_2026-11-03_006.md) (#403) — Pulse #402 merge · ⑱-39 이재 첫 판 · ⑱-40 새 기준선 · 관제 사건 스트림 OOM 결함 발견 · REQ-107
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
