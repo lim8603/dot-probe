@@ -169,9 +169,12 @@ pub const NODE_PRECISE_M: f64 = 0.05;
 /// turn) and are starting points to measure each model against. See ADR-089.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LegTuning {
-    /// A turn on the spot at a leg's start ends inside this heading error (rad).
+    /// A turn on the spot at the start of a precise leg ends inside this heading
+    /// error (rad), as does one that finishes a turn broken off.
     pub align_rad: f64,
-    /// Without a turn allowed, a leg starts only inside this heading error (rad).
+    /// Without a turn allowed, a leg starts only inside this heading error (rad),
+    /// and a turn on the spot at the start of a leg that is not precise ends inside
+    /// it.
     /// A differential robot also steers at most this far off a leg's line to
     /// close on it, so near equipment its heading never swings wider; its
     /// fixed-heading leg must therefore start inside this angle of the line.
@@ -1179,7 +1182,8 @@ impl PathFollower {
 
     /// Sets how fast the robot turns as this cycle begins, rad/s, and whether it
     /// `stands`: a turn on the spot is over only once what is left of it winds
-    /// down within the heading it ends at ([`LegTuning::align_rad`]). A robot
+    /// down within the angle it ends inside: [`LegTuning::align_rad`] before a
+    /// precise leg, [`LegTuning::depart_rad`] before any other. A robot
     /// driving round a bend onto a leg turns with the bend, not on the spot. A
     /// turn that is no number reads as `0.0`.
     pub fn set_turn_now(&mut self, turn: f64, stands: bool) {
@@ -1486,7 +1490,7 @@ impl PathFollower {
                         kinematics::delta_theta(robot_theta, self.aligned_heading(&frame, origin))
                             .abs();
                     let turns = wp.leg.turn_at_start && self.pivots;
-                    if error + self.winding_down() <= self.tuning.align_rad
+                    if error + self.winding_down() <= self.sets_off_within(wp)
                         || (!turns && error <= self.tuning.depart_rad)
                     {
                         self.aligned = true;
@@ -2336,13 +2340,28 @@ impl PathFollower {
         self.released.is_some_and(|count| index + 1 >= count) || self.stands_at(index, from)
     }
 
+    /// How close to the heading of the leg to `wp` a turn on the spot at its start
+    /// brings the robot before it sets off (rad): [`LegTuning::align_rad`] into a
+    /// precise leg, which ends inside equipment the robot does not correct in, and
+    /// [`LegTuning::depart_rad`] into any other. Setting off inside the departure
+    /// angle, the robot closes the rest on the way as it holds the leg's line,
+    /// sooner than it would on the spot, and swings no wider off the line than its
+    /// steering toward it may. See ADR-107.
+    fn sets_off_within(&self, wp: &Waypoint) -> f64 {
+        if wp.leg.precise {
+            self.tuning.align_rad
+        } else {
+            self.tuning.depart_rad
+        }
+    }
+
     /// Whether the robot stands at the waypoint `index`, the end of the path's leg
     /// `index`, whatever is released: the path ends there, the leg is precise, a
     /// leg without a rule names a heading to turn to there, the leg after cannot be
     /// found drivable, or the two legs do not join smoothly, so the robot turns on
     /// the spot onto the next. They join smoothly where the heading one leg ends
     /// with is the one the next starts with, within the angle the next leg is taken
-    /// without a turn: [`LegTuning::align_rad`] for a leg that turns at its start,
+    /// without a turn: [`Self::sets_off_within`] for a leg that turns at its start,
     /// [`LegTuning::depart_rad`] for one that may not or has no rule. A leg without
     /// a rule runs along its chord. The leg starts at `from`.
     fn stands_at(&self, index: usize, from: (f64, f64)) -> bool {
@@ -2360,7 +2379,7 @@ impl PathFollower {
                     return true;
                 }
                 let within = if after.is_some() && next.leg.turn_at_start {
-                    self.tuning.align_rad
+                    self.sets_off_within(next)
                 } else {
                     self.tuning.depart_rad
                 };

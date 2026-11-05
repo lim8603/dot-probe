@@ -1553,7 +1553,8 @@ fn a_joins_limit_under_a_lateral_jerk_is_the_same_at_any_speed() {
 /// A robot standing short of a leg's start, on the bend that runs into it and
 /// headed off the bend, turns on the spot to the way the bend runs where it
 /// stands, the heading it is aligned on there, and drives on once its turn has
-/// wound down: turned to the leg's own heading instead, it would never be aligned.
+/// wound down within the departure angle, the leg being no precise one: turned
+/// to the leg's own heading instead, it would never be aligned.
 #[test]
 fn a_robot_standing_short_of_a_leg_turns_to_the_bends_way_and_drives_on() {
     let mut p = curving(KinematicsModel::Differential);
@@ -1589,7 +1590,7 @@ fn a_robot_standing_short_of_a_leg_turns_to_the_bends_way_and_drives_on() {
     assert_eq!(p.fault(), None);
     assert_eq!(p.leg_index(), 2);
     assert!(departed, "still turning at {theta}");
-    assert!((theta - (angle + FRAC_PI_2)).abs() <= LegTuning::default().align_rad);
+    assert!((theta - (angle + FRAC_PI_2)).abs() <= LegTuning::default().depart_rad);
 }
 
 /// Round a bend the robot's turn `ω = v·k` changes by `k·v̇` with its speed, so
@@ -2177,4 +2178,118 @@ fn a_release_only_grows() {
     p.set_released(Some(1));
     p.set_waypoints(vec![Waypoint::new(1.0, 0.0)]);
     assert_eq!(p.released(), None, "a new path starts whole");
+}
+
+/// How a robot at the start of the leg to `wp`, headed square to it, turns on
+/// the spot and drives the leg, a tick every 10 ms. Its turn changes no faster
+/// than `rate` rad/s², as a shaper's, and its speed no faster than 0.5 m/s²: a
+/// synthetic drive, which no measurement stands behind. Returns how far off the
+/// leg's heading, rad, and how fast still turning, rad/s, it set off, how far
+/// from the leg's line it came after, m, and how far past the heading it
+/// turned, rad.
+fn turn_and_drive(wp: Waypoint, rate: f64) -> ((f64, f64), f64, f64) {
+    const ACCEL: f64 = 0.5;
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_turn_rate(rate);
+    p.set_waypoints(vec![wp]);
+    let dt = 0.01;
+    let (mut x, mut y, mut theta) = (0.0_f64, 0.0_f64, FRAC_PI_2);
+    let (mut turn, mut speed) = (0.0_f64, 0.0_f64);
+    let (mut set_off, mut widest, mut past) = (None, 0.0_f64, 0.0_f64);
+    for _ in 0..3_000 {
+        p.set_turn_now(turn, set_off.is_none());
+        p.advance_if_arrived(x, y, theta);
+        if p.is_complete() {
+            break;
+        }
+        let cmd = p.compute_velocity(x, y, theta);
+        if cmd.linear > 0.0 && set_off.is_none() {
+            set_off = Some((theta, turn));
+        }
+        turn += (cmd.angular - turn).clamp(-rate * dt, rate * dt);
+        speed += (cmd.linear - speed).clamp(-ACCEL * dt, ACCEL * dt);
+        theta += turn * dt;
+        x += speed * theta.cos() * dt;
+        y += speed * theta.sin() * dt;
+        if set_off.is_some() {
+            widest = widest.max(y.abs());
+            past = past.max(-theta);
+        }
+    }
+    assert!(p.is_complete(), "{:?}", p.fault());
+    (set_off.expect("sets off"), widest, past)
+}
+
+/// Turning on the spot onto a leg that holds its line's heading, the robot sets
+/// off once what is left of its turn winds down inside the departure angle,
+/// well short of the alignment a precise leg asks, and closes the rest on the
+/// way: it holds the line closer, and turns less past the heading, than a robot
+/// steering at the leg's end without a rule. Onto a precise leg it sets off only
+/// once aligned. See ADR-107.
+#[test]
+fn a_turn_onto_a_leg_that_is_not_precise_sets_off_inside_the_departure_angle() {
+    const RATE: f64 = 0.6;
+    let tuning = LegTuning::default();
+    let end = Waypoint::new(3.0, 0.0);
+    let (_, free_widest, free_past) = turn_and_drive(end.clone(), RATE);
+    for (precise, within) in [(false, tuning.depart_rad), (true, tuning.align_rad)] {
+        let case = format!("precise {precise}");
+        let ((theta, turn), widest, past) = turn_and_drive(
+            end.clone().with_leg(Leg {
+                precise,
+                ..tangent(true)
+            }),
+            RATE,
+        );
+        let wound = theta.abs() + turn * turn / (2.0 * RATE);
+        assert!(wound <= within + 1e-9, "{case}: sets off {wound} rad off");
+        if !precise {
+            assert!(
+                theta.abs() > 2.0 * tuning.align_rad,
+                "{case}: sets off only {theta} rad off"
+            );
+        }
+        assert!(widest < 0.01, "{case}: {widest} m off the line");
+        assert!(
+            widest <= free_widest,
+            "{case}: {widest} m off, {free_widest} m without a rule"
+        );
+        assert!(
+            past <= free_past,
+            "{case}: turns {past} rad past, {free_past} rad without a rule"
+        );
+    }
+}
+
+/// Where two legs join bent inside the departure angle, the robot drives
+/// through onto a leg that may turn at its start as onto one that may not, as it
+/// would set off from there without turning anyway. A precise leg after the
+/// join, or a bend wider than the angle, stands it at the node's centre to turn.
+/// See ADR-107.
+#[test]
+fn a_join_bent_inside_the_departure_angle_is_driven_through() {
+    let leg_after = |degrees: f64, precise: bool| {
+        let mut p = planner(KinematicsModel::Differential);
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        p.set_waypoints(vec![
+            Waypoint::new(2.0, 0.0)
+                .with_leg(tangent(true))
+                .with_arrival(0.2),
+            Waypoint::new(2.0f64.mul_add(cos, 2.0), 2.0 * sin).with_leg(Leg {
+                precise,
+                ..tangent(true)
+            }),
+        ]);
+        p.advance_if_arrived(0.0, 0.0, 0.0);
+        // Inside the node's arrival distance, short of its centre.
+        p.advance_if_arrived(1.9, 0.0, 0.0);
+        p.leg_index()
+    };
+    assert_eq!(leg_after(3.0, false), 1, "driven through");
+    assert_eq!(
+        leg_after(3.0, true),
+        0,
+        "stands to align onto a precise leg"
+    );
+    assert_eq!(leg_after(10.0, false), 0, "stands to turn");
 }
