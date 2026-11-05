@@ -6424,26 +6424,30 @@ mod tests {
     }
 
     /// A laden robot whose load narrows how fast its turn may change backs out of
-    /// a dock, turns about on the spot and drives off, at every period. Onto a leg
-    /// that holds a heading it ends the turn wound down and departs turning no
-    /// more; onto one that sets none it departs short of the heading, still
+    /// a dock, turns about on the spot and drives off, at every period. Onto a
+    /// precise leg it ends the turn wound down and departs turning no more; onto
+    /// one that holds a heading but is not precise it departs inside the departure
+    /// angle, what is left of the turn winding down within it as it holds the
+    /// line; onto one that sets none it departs short of the heading, still
     /// turning toward it, as a robot turning first then driving does. Either way
     /// it never turns past the heading: a turn ended at the heading but still
     /// spinning would carry on past it, as fast as the narrowed deceleration lets
     /// it slow, onto a path deviation.
     #[test]
     fn a_laden_robot_ends_a_turn_about_wound_down_and_departs_on_its_heading() {
-        for (attitude, holds) in [
-            (crate::types::Attitude::Tangent { offset: 0.0 }, true),
-            (crate::types::Attitude::Free, false),
+        let tuning = crate::path_follower::LegTuning::default();
+        let tangent = crate::types::Attitude::Tangent { offset: 0.0 };
+        for (attitude, precise, within) in [
+            (tangent, true, Some(tuning.align_rad)),
+            (tangent, false, Some(tuning.depart_rad)),
+            (crate::types::Attitude::Free, false, None),
         ] {
             for period_ms in PERIODS {
-                let case = format!("{attitude:?}, P {period_ms}");
-                let (departed, past) = laden_turn_about(attitude, period_ms);
-                if holds {
-                    // What is left of the turn winds down within the heading it ends at.
+                let case = format!("{attitude:?}, precise {precise}, P {period_ms}");
+                let (departed, past) = laden_turn_about(attitude, precise, period_ms);
+                if let Some(within) = within {
+                    // What is left of the turn winds down within the angle it ends inside.
                     let winds = departed * departed / (2.0 * 0.257);
-                    let within = crate::path_follower::LegTuning::default().align_rad;
                     assert!(
                         winds <= within,
                         "{case}: departs turning at {departed} rad/s"
@@ -6455,10 +6459,14 @@ mod tests {
     }
 
     /// Drives a robot laden as [`a_laden_robot_ends_a_turn_about_wound_down_and_departs_on_its_heading`]
-    /// tells back out of a dock and about onto a leg of `attitude`, a tick every
-    /// `period_ms`, returning how fast it turned as it drove off, rad/s, and the
-    /// farthest it turned past the leg's heading, rad.
-    fn laden_turn_about(attitude: crate::types::Attitude, period_ms: u32) -> (f64, f64) {
+    /// tells back out of a dock and about onto a leg of `attitude`, `precise` or
+    /// not, a tick every `period_ms`, returning how fast it turned as it drove
+    /// off, rad/s, and the farthest it turned past the leg's heading, rad.
+    fn laden_turn_about(
+        attitude: crate::types::Attitude,
+        precise: bool,
+        period_ms: u32,
+    ) -> (f64, f64) {
         use std::f64::consts::PI;
         let mut rt =
             RobotRuntime::new(make_config().with_kinematics(KinematicsModel::Differential, 0.5));
@@ -6475,6 +6483,7 @@ mod tests {
         let off = crate::types::Leg {
             attitude,
             turn_at_start: true,
+            precise,
             ..crate::types::Leg::FREE
         };
         rt.start_navigation(

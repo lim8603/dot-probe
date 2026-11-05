@@ -348,11 +348,13 @@ fn link_between<'a>(bundle: &'a LayoutBundle, from: &str, to: &str) -> Option<&'
 
 /// How `link` is driven, leaving `from`.
 ///
-/// A link without a drive of its own is driven as every link was before links
-/// carried one, with no rule, unless its start node forbids turning: a free leg
-/// turns toward its end, so there it is a forward leg along the link that may not
-/// turn. A start node marked [`node_constraint::NO_ROTATION`] forbids the turn
-/// whatever the link allows.
+/// A link without a drive of its own is driven forward along its line, turning
+/// at its start where the start node allows it. A leg without a rule would steer
+/// at the link's end node instead of along the link: a robot that sets off still
+/// a few degrees short of the link's heading then runs at a slant beside it, by
+/// as much as the fleet's margins for a robot on a node or a link. A start node
+/// marked [`node_constraint::NO_ROTATION`] forbids the turn whatever the link
+/// allows. See ADR-107.
 ///
 /// The link's speed limit is the leg's. The promotion gate lets through positive
 /// limits only; anything else limits nothing.
@@ -362,10 +364,9 @@ fn leg_of(link: &LayoutLink, from: &LayoutNode) -> Leg {
         .iter()
         .any(|c| c == node_constraint::NO_ROTATION);
     let leg = match &link.drive {
-        None if may_turn => Leg::FREE,
         None => Leg {
             attitude: Attitude::Tangent { offset: 0.0 },
-            turn_at_start: false,
+            turn_at_start: may_turn,
             precise: false,
             speed_limit: None,
         },

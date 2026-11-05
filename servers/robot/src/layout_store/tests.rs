@@ -108,7 +108,13 @@ fn a_new_current_waits_while_the_robot_holds_a_task() {
     assert_eq!(store.active(), Some(&old));
     assert_eq!(
         store.path(Some(&old), &ids(&["A", "B"])),
-        Ok(vec![reached(0.0, 0.0), reached(2.0, 0.0)]),
+        Ok(vec![
+            reached(0.0, 0.0),
+            reached(2.0, 0.0).with_leg(Leg {
+                attitude: Attitude::Tangent { offset: 0.0 },
+                ..Leg::FREE
+            }),
+        ]),
         "the held task still reads the old coordinates"
     );
     assert!(store.received().any(|r| *r == new), "reported as received");
@@ -310,8 +316,10 @@ fn a_link_s_speed_limit_is_its_leg_s() {
     assert_eq!(
         limited(Some(0.3), None),
         Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: true,
+            precise: false,
             speed_limit: Some(0.3),
-            ..Leg::FREE
         }
     );
     let precise = limited(
@@ -376,8 +384,11 @@ fn a_link_drawn_as_a_curve_gives_its_leg_the_curve() {
     ));
 }
 
+/// A link without a drive is followed forward along its line, not steered at
+/// its end node, and turned onto at its start only where the start node allows
+/// a turn. See ADR-107.
 #[test]
-fn a_link_without_a_drive_is_free_unless_its_start_may_not_be_turned_on() {
+fn a_link_without_a_drive_is_followed_forward_turning_only_where_its_start_allows() {
     let mut start = node("A", 0.0, 0.0);
     let plain = bundle(
         "f1",
@@ -387,7 +398,12 @@ fn a_link_without_a_drive_is_free_unless_its_start_may_not_be_turned_on() {
     let (store, id) = switched_on(&plain);
     assert_eq!(
         store.path(Some(&id), &ids(&["A", "B"])).unwrap()[1].leg,
-        Leg::FREE
+        Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: true,
+            precise: false,
+            speed_limit: None,
+        }
     );
 
     start.constraints = vec![node_constraint::NO_ROTATION.to_owned()];

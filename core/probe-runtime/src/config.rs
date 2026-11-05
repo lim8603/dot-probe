@@ -605,8 +605,8 @@ pub struct ForkSection {
 ///
 /// ```toml
 /// [precise_drive]
-/// align_rad = 0.0087       # turn before a leg until this close to its heading
-/// depart_rad = 0.087       # leave without a turn only this close
+/// align_rad = 0.0087       # turn before a precise leg until this close to its heading
+/// depart_rad = 0.087       # before any other, or leave without a turn, this close
 /// approach_zone_m = 0.25   # slow down this far from a precise leg's end
 /// creep_mps = 0.05         # to this speed
 /// settle_mps = 0.01        # and no slower
