@@ -115,6 +115,217 @@ pub fn interfering_pairs(
     models: &[ModelOutline],
     drives: impl Fn(usize, usize) -> bool,
 ) -> Vec<InterferingPair> {
+    let mut outlines = node_outlines(nodes, links, models, &drives);
+    outlines.sort_by(|a, b| a.id.cmp(b.id));
+    pairs(&outlines)
+}
+
+/// A link and a node off it that interfere: a robot driving the link, `from`
+/// to `to`, would reach with its safety fields into a robot standing or
+/// turning on `node`, or that robot into it. Its ends are not counted: a
+/// robot there is on the node, as [`interfering_pairs`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkNodePair {
+    pub from: String,
+    pub to: String,
+    pub node: String,
+    /// Each two models, by index, one driving the link and the other on the
+    /// node, that interfere there, in order.
+    pub models: Vec<(usize, usize)>,
+}
+
+/// How far apart (m), at most, a curved link is read along for the ground a
+/// robot covers driving it.
+const CURVE_STEP_M: f64 = 0.1;
+
+/// The links and nodes off them that interfere (see [`LinkNodePair`]), by the
+/// `links` each of `models` drives, in link order and then by node id.
+///
+/// Two nodes can lie far enough apart for robots standing on both, and the
+/// way a link between others runs still bring a robot driving it into one of
+/// them: a curve bulges out past its ends. What a robot covers driving a
+/// straight link facing along it is one rectangle from end to end; on a curve,
+/// or facing another way, it is read pose by pose.
+pub fn interfering_link_nodes(
+    nodes: &[SiteNode<'_>],
+    links: &[SiteLink<'_>],
+    models: &[ModelOutline],
+    drives: impl Fn(usize, usize) -> bool,
+) -> Vec<LinkNodePair> {
+    let at: HashMap<&str, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    let outlines = node_outlines(nodes, links, models, &drives);
+    let node_reach = outlines.iter().map(|o| o.reach).fold(0.0, f64::max);
+    let field_reach = models
+        .iter()
+        .map(|m| (0.5 * m.length_m + m.side_margin_m).hypot(0.5 * m.width_m + m.side_margin_m))
+        .fold(0.0, f64::max);
+    let cell = node_reach + field_reach;
+    if cell <= 0.0 {
+        return Vec::new();
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let key = |x: f64, y: f64| ((x / cell).floor() as i64, (y / cell).floor() as i64);
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (i, o) in outlines.iter().enumerate() {
+        grid.entry(key(o.x, o.y)).or_default().push(i);
+    }
+    let mut found = Vec::new();
+    for (i, link) in links.iter().enumerate() {
+        let (Some(&from), Some(&to)) = (at.get(link.from), at.get(link.to)) else {
+            continue;
+        };
+        let poses = link_poses(link, &nodes[from], &nodes[to]);
+        let mut hits: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+        for (m, model) in models.iter().enumerate() {
+            if !drives(m, i) {
+                continue;
+            }
+            for cover in link_covers(&poses, link, model) {
+                let (x, y) = cover.centre();
+                let reach = cover.reach();
+                let (cx, cy) = key(x, y);
+                let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy)));
+                for j in near.flat_map(|k| grid.get(&k).into_iter().flatten().copied()) {
+                    let node = &outlines[j];
+                    if node.id == link.from
+                        || node.id == link.to
+                        || (node.x - x).hypot(node.y - y) > node.reach + reach
+                    {
+                        continue;
+                    }
+                    for on in &node.covers {
+                        if cover.fields.overlaps(&on.body) || on.fields.overlaps(&cover.body) {
+                            hits.entry(j).or_default().push((m, on.model));
+                        }
+                    }
+                }
+            }
+        }
+        let mut hits: Vec<(usize, Vec<(usize, usize)>)> = hits.into_iter().collect();
+        hits.sort_by(|a, b| outlines[a.0].id.cmp(outlines[b.0].id));
+        for (j, mut pairs) in hits {
+            pairs.sort_unstable();
+            pairs.dedup();
+            found.push(LinkNodePair {
+                from: link.from.to_owned(),
+                to: link.to.to_owned(),
+                node: outlines[j].id.to_owned(),
+                models: pairs,
+            });
+        }
+    }
+    found
+}
+
+/// Where a robot driving `link` is, read along it: each pose's position and
+/// the heading it travels with. A straight link is its two ends; one of no
+/// length is none.
+fn link_poses(link: &SiteLink<'_>, from: &SiteNode<'_>, to: &SiteNode<'_>) -> Vec<(f64, f64, f64)> {
+    if let Some(curve) = link.curve {
+        let (u0, u1) = curve.domain();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let steps = (curve.length() / CURVE_STEP_M).ceil().max(1.0) as usize;
+        return (0..=steps)
+            .map(|k| {
+                #[allow(clippy::cast_precision_loss)]
+                let p = curve.at(u0 + (u1 - u0) * k as f64 / steps as f64);
+                (p.x, p.y, p.heading)
+            })
+            .collect();
+    }
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    if dx.hypot(dy) <= 1e-9 {
+        return Vec::new();
+    }
+    let heading = dy.atan2(dx);
+    vec![(from.x, from.y, heading), (to.x, to.y, heading)]
+}
+
+/// What `model` covers driving `link` through `poses` (see [`link_poses`]):
+/// on a straight link, facing along it, one rectangle from end to end; else
+/// its body at each pose.
+fn link_covers(poses: &[(f64, f64, f64)], link: &SiteLink<'_>, model: &ModelOutline) -> Vec<Cover> {
+    let facing = |travel: f64| match link.drive.orientation_type {
+        OrientationType::Tangential => travel + link.drive.orientation,
+        OrientationType::Global => link.drive.orientation,
+    };
+    let (l, w, margin) = (
+        0.5 * model.length_m,
+        0.5 * model.width_m,
+        model.side_margin_m,
+    );
+    let rect = |x: f64, y: f64, heading: f64, run: f64, grow: f64| {
+        Shape::Rect(OrientedRect::in_frame(
+            x,
+            y,
+            heading,
+            -(l + grow),
+            run + l + grow,
+            -(w + grow),
+            w + grow,
+        ))
+    };
+    if let ([(x, y, travel), (x1, y1, _)], None) = (poses, link.curve) {
+        let (face, run) = (facing(*travel), (x1 - x).hypot(y1 - y));
+        if angle_between(face, *travel).min(angle_between(face + PI, *travel)) <= SAME_HEADING_RAD {
+            return vec![Cover {
+                model: 0,
+                fields: rect(*x, *y, *travel, run, margin),
+                body: rect(*x, *y, *travel, run, 0.0),
+            }];
+        }
+        // Facing across its way, it is read pose by pose as on a curve.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let steps = (run / CURVE_STEP_M).ceil().max(1.0) as usize;
+        return (0..=steps)
+            .map(|k| {
+                #[allow(clippy::cast_precision_loss)]
+                let t = k as f64 / steps as f64;
+                let (px, py) = (x + (x1 - x) * t, y + (y1 - y) * t);
+                Cover {
+                    model: 0,
+                    fields: rect(px, py, face, 0.0, margin),
+                    body: rect(px, py, face, 0.0, 0.0),
+                }
+            })
+            .collect();
+    }
+    poses
+        .iter()
+        .map(|(x, y, travel)| Cover {
+            model: 0,
+            fields: rect(*x, *y, facing(*travel), 0.0, margin),
+            body: rect(*x, *y, facing(*travel), 0.0, 0.0),
+        })
+        .collect()
+}
+
+impl Cover {
+    /// The centre of its fields.
+    fn centre(&self) -> (f64, f64) {
+        match self.fields {
+            Shape::Rect(r) => (r.cx, r.cy),
+            Shape::Circle { x, y, .. } => (x, y),
+        }
+    }
+
+    /// The farthest its fields reach from [`Self::centre`].
+    fn reach(&self) -> f64 {
+        match self.fields {
+            Shape::Rect(r) => r.half_length.hypot(r.half_width),
+            Shape::Circle { r, .. } => r,
+        }
+    }
+}
+
+/// The ways `models` are on each of `nodes`, by the `links` each drives (see
+/// [`interfering_pairs`]); a node no model stands or turns on is left out.
+fn node_outlines<'a>(
+    nodes: &[SiteNode<'a>],
+    links: &[SiteLink<'_>],
+    models: &[ModelOutline],
+    drives: &impl Fn(usize, usize) -> bool,
+) -> Vec<NodeOutline<'a>> {
     let at: HashMap<&str, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     let mut ends = vec![Ends::default(); nodes.len()];
     for (i, link) in links.iter().enumerate() {
@@ -137,13 +348,11 @@ pub fn interfering_pairs(
             }
         }
     }
-    let mut outlines: Vec<NodeOutline<'_>> = nodes
+    nodes
         .iter()
         .zip(&ends)
         .filter_map(|(node, ends)| NodeOutline::new(node, ends, models))
-        .collect();
-    outlines.sort_by(|a, b| a.id.cmp(b.id));
-    pairs(&outlines)
+        .collect()
 }
 
 /// The headings a robot travelling `link` leaves its `from` node and arrives at
@@ -623,5 +832,88 @@ mod tests {
         let links = [link("w", "c"), link("c", "n"), link("s2", "s")];
         let pairs = interfering_pairs(&nodes, &links, &[steering], every);
         assert!(pair(&pairs, "c", "s").is_none(), "{pairs:?}");
+    }
+
+    fn link_node<'p>(
+        pairs: &'p [LinkNodePair],
+        from: &str,
+        to: &str,
+        node: &str,
+    ) -> Option<&'p LinkNodePair> {
+        pairs
+            .iter()
+            .find(|p| p.from == from && p.to == to && p.node == node)
+    }
+
+    /// A curve bulging out past its ends reaches a node whose robot stands
+    /// clear of the robots on both ends: the curve and the node interfere,
+    /// though no two nodes do. Each end is left out, being a node.
+    #[test]
+    fn a_curve_interferes_with_a_node_its_bulge_reaches() {
+        let half_circle = Nurbs::arc([95.0, 5.0], 0.0, [95.0, 9.0]).unwrap();
+        let nodes = [
+            node("s", 95.0, 5.0),
+            node("e", 95.0, 9.0),
+            node("c", 98.0, 9.0),
+            node("c2", 101.0, 9.0),
+        ];
+        let links = [
+            SiteLink {
+                curve: Some(&half_circle),
+                ..link("s", "e")
+            },
+            link("c2", "c"),
+            link("c", "e"),
+        ];
+        let node_pairs = interfering_pairs(&nodes, &links, &[carrier()], every);
+        assert!(pair(&node_pairs, "c", "e").is_none(), "{node_pairs:?}");
+        assert!(pair(&node_pairs, "c", "s").is_none(), "{node_pairs:?}");
+
+        let pairs = interfering_link_nodes(&nodes, &links, &[carrier()], every);
+        assert_eq!(
+            link_node(&pairs, "s", "e", "c").map(|p| p.models.clone()),
+            Some(vec![(0, 0)]),
+            "{pairs:?}"
+        );
+        assert!(
+            pairs.iter().all(|p| p.node != p.from && p.node != p.to),
+            "{pairs:?}"
+        );
+
+        let far = [
+            node("s", 95.0, 5.0),
+            node("e", 95.0, 9.0),
+            node("c", 101.0, 9.0),
+            node("c2", 104.0, 9.0),
+        ];
+        let pairs = interfering_link_nodes(&far, &links, &[carrier()], every);
+        assert!(link_node(&pairs, "s", "e", "c").is_none(), "{pairs:?}");
+
+        let no_curves = |_: usize, i: usize| i != 0;
+        let pairs = interfering_link_nodes(&nodes, &links, &[carrier()], no_curves);
+        assert!(link_node(&pairs, "s", "e", "c").is_none(), "{pairs:?}");
+    }
+
+    /// A straight link reaches a node beside it whose robot stands within its
+    /// fields of the way, and none farther off.
+    #[test]
+    fn a_straight_link_interferes_with_a_node_beside_its_way() {
+        let nodes = |off: f64| {
+            [
+                node("a", 0.0, 0.0),
+                node("b", 10.0, 0.0),
+                node("c", 5.0, off),
+                node("d", 15.0, off),
+            ]
+        };
+        let links = [link("a", "b"), link("c", "d")];
+        let near = nodes(1.5);
+        let pairs = interfering_link_nodes(&near, &links, &[carrier()], every);
+        assert!(link_node(&pairs, "a", "b", "c").is_some(), "{pairs:?}");
+        assert!(link_node(&pairs, "c", "d", "a").is_none(), "{pairs:?}");
+
+        let clear = nodes(3.0);
+        let pairs = interfering_link_nodes(&clear, &links, &[carrier()], every);
+        assert!(link_node(&pairs, "a", "b", "c").is_none(), "{pairs:?}");
     }
 }

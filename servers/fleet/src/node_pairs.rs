@@ -6,12 +6,16 @@
 //! tick, and it says for which two robots each pair interferes. A robot that
 //! holds a node holds its partners with it against the robots it would
 //! interfere with there: none is stood beside a node a robot turns on, none
-//! turns beside one standing, and none passes either. See ADR-105.
+//! turns beside one standing, and none passes either. A robot driving a link
+//! holds the nodes off it its way reaches in the same way, as a curve bulges
+//! out past its ends. See ADR-105.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use probe_world::{ModelOutline, RouteGraph, SiteLink, SiteNode, interfering_pairs};
+use probe_world::{
+    ModelOutline, RouteGraph, SiteLink, SiteNode, interfering_link_nodes, interfering_pairs,
+};
 
 /// How far a model's safety fields reach past the body's sides when the
 /// Solution does not say, m: the default a model is entered with.
@@ -77,14 +81,20 @@ impl Partner {
     }
 }
 
+/// Link `(from, to)` → the nodes off it, each with the outlines, one driving
+/// the link and the other on the node, that interfere there.
+pub type LinkPartners = HashMap<(String, String), Vec<Partner>>;
+
 /// Node id → the nodes it interferes with, for the outlines it was worked out
-/// for. Empty until worked out.
+/// for, and link → the nodes off it a robot driving it interferes with (see
+/// [`probe_world::LinkNodePair`]). Empty until worked out.
 #[derive(Debug, Clone, Default)]
 pub struct NodePairs {
     built_for: Option<Vec<RobotOutline>>,
     table: Arc<HashMap<String, Vec<Partner>>>,
     /// The same nodes, for whichever robots.
     partners: Arc<HashMap<String, Vec<String>>>,
+    links: Arc<LinkPartners>,
 }
 
 impl NodePairs {
@@ -110,9 +120,20 @@ impl NodePairs {
         let nodes: Vec<SiteNode<'_>> = graph.nodes().map(SiteNode::of).collect();
         let links = graph.links();
         let site_links: Vec<SiteLink<'_>> = links.iter().map(SiteLink::of).collect();
-        let pairs = interfering_pairs(&nodes, &site_links, &models, |m, i| {
-            links[i].trajectory.is_none() || outlines[m].follows_curves
-        });
+        let drives =
+            |m: usize, i: usize| links[i].trajectory.is_none() || outlines[m].follows_curves;
+        let mut by_link = LinkPartners::new();
+        for pair in interfering_link_nodes(&nodes, &site_links, &models, drives) {
+            by_link
+                .entry((pair.from, pair.to))
+                .or_default()
+                .push(Partner {
+                    node: pair.node,
+                    outlines: pair.models,
+                });
+        }
+        self.links = Arc::new(by_link);
+        let pairs = interfering_pairs(&nodes, &site_links, &models, drives);
         let mut table: HashMap<String, Vec<Partner>> = HashMap::new();
         for pair in pairs {
             let back = pair.models.iter().map(|(a, b)| (*b, *a)).collect();
@@ -151,6 +172,12 @@ impl NodePairs {
     #[must_use]
     pub fn table(&self) -> Arc<HashMap<String, Vec<Partner>>> {
         Arc::clone(&self.table)
+    }
+
+    /// The links and the nodes off them that interfere, as they stand.
+    #[must_use]
+    pub fn links(&self) -> Arc<LinkPartners> {
+        Arc::clone(&self.links)
     }
 
     /// The table as it stands, for whichever robots: where it matters which

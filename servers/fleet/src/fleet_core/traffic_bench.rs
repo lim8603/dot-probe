@@ -1366,7 +1366,7 @@ fn a_wait_node_driven_past_is_no_robot_s_way_ahead() {
                 },
             );
         }
-        core.find_wait_rings();
+        core.find_wait_rings(&[]);
         let cancels = core.clear_the_way(&inputs);
         assert_eq!(core.no_way_round.len(), 3, "says {says}");
         if says {
@@ -1775,7 +1775,7 @@ fn of_two_facing_the_one_with_a_way_round_is_sent_round() {
                 },
             );
         }
-        core.find_wait_rings();
+        core.find_wait_rings(&[]);
         let inputs = [
             input(round, -edge, 0.0, false),
             input(stuck, STEP + edge, 0.0, false),
@@ -2260,7 +2260,7 @@ fn a_robot_held_by_one_moving_aside_round_a_ring_is_sent_round() {
             },
         );
     }
-    core.find_wait_rings();
+    core.find_wait_rings(&[]);
     let inputs = [
         input(robot, 0.0, 0.0, false),
         input(aside, STEP, 0.0, false),
@@ -2382,7 +2382,7 @@ fn one_robot_of_a_ring_is_sent_round_at_a_time() {
             },
         );
     }
-    core.find_wait_rings();
+    core.find_wait_rings(&[]);
     let cancels = |sent: &[InterruptIntent]| {
         sent.iter()
             .filter(|i| matches!(i.interrupt, Interrupt::CancelTask { .. }))
@@ -2450,7 +2450,7 @@ fn a_ring_of_robots_on_their_way_to_ports_is_sent_round() {
             },
         );
     }
-    core.find_wait_rings();
+    core.find_wait_rings(&[]);
     let sent = core.reroute_blocked(&inputs);
     let cancels = sent
         .iter()
@@ -2505,7 +2505,7 @@ fn a_ring_of_moves_to_wait_nodes_is_sent_round() {
             },
         );
     }
-    core.find_wait_rings();
+    core.find_wait_rings(&[]);
     let sent = core.reroute_blocked(&inputs);
     let cancels: Vec<(Uuid, Uuid)> = sent
         .iter()
@@ -2553,7 +2553,7 @@ fn a_ring_of_moves_to_wait_nodes_is_sent_round() {
     // `a_robot_turned_for_a_change_at_a_node_is_not_changed_there_again`).
     let mut turned = inputs.clone();
     turned[i].theta += 0.5;
-    core.find_wait_rings();
+    core.find_wait_rings(&[]);
     let again = core.reroute_blocked(&turned);
     assert!(
         !again.iter().any(|sent| sent.robot_id == robot),
@@ -2605,7 +2605,7 @@ fn a_late_copy_of_a_cancel_leaves_the_move_sent_round_alone() {
             },
         );
     }
-    core.find_wait_rings();
+    core.find_wait_rings(&[]);
     let sent = core.reroute_blocked(&inputs);
     let Some((robot, task)) = sent.iter().find_map(|i| match i.interrupt {
         Interrupt::CancelTask { task_id } => Some((i.robot_id, task_id)),

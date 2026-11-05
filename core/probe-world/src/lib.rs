@@ -29,7 +29,10 @@ pub use entity::{
     node_constraint,
 };
 pub use error::WorldError;
-pub use interference::{InterferingPair, ModelOutline, SiteLink, SiteNode, interfering_pairs};
+pub use interference::{
+    InterferingPair, LinkNodePair, ModelOutline, SiteLink, SiteNode, interfering_link_nodes,
+    interfering_pairs,
+};
 pub use layer::{
     DEFAULT_NODE_ARRIVAL_RADIUS_M, GeometryLayer, NavigationLayer, Obstacle, OperationalLayer,
     Reservation, SemanticLayer, Structure, WalkableArea,
