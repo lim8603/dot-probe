@@ -110,6 +110,14 @@ describe('alarmSentence', () => {
     );
   });
 
+  it('names the idle robots a held drive waits behind', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const held = alarmSentence(tOf(lng), 'fleet_order_behind_idle', { limit_s: '30', holders: 'R-2, R-5' }, 'x');
+      expect(held).toContain('R-2, R-5');
+      expect(held).toContain('30');
+    }
+  });
+
   it('shows a robot’s own alarm as written', () => {
     expect(alarmSentence(tOf('ko'), 'motor_overheat', {}, 'Motor 2 over 90 C')).toBe('Motor 2 over 90 C');
   });

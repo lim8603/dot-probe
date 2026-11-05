@@ -2940,6 +2940,13 @@ impl HistorySink {
 /// order is not lost to something that may pass.
 pub const ROUTE_UNAVAILABLE_CODE: &str = "fleet_route_unavailable";
 
+/// Alarm code standing once a drive has been held back longer than the
+/// drive-stall limit because every route to its target runs through idle
+/// robots with no wait node to be moved aside to. The drive waits rather than
+/// drive up to them and stand in the way of others; it goes once one of them
+/// takes work or a wait node frees. See ADR-104.
+pub const ORDER_BEHIND_IDLE_CODE: &str = "fleet_order_behind_idle";
+
 /// Alarm code standing while a task at an equipment port is held back because
 /// the port has the robot run a protocol the world carries no body for. Sending
 /// it would put the robot into the equipment without its handshake, so it waits
@@ -3071,6 +3078,36 @@ struct HeldBack {
     unworkable: Vec<(Uuid, MissingProtocol)>,
     /// Picks and drops whose robot lacks the port's PIO module.
     unequipped: Vec<(Uuid, &'static str)>,
+    /// The nodes idle robots with no wait node to go to stand on, each with
+    /// its robot (see [`FleetCore::idle_with_nowhere`]): drives keep off them,
+    /// or wait.
+    idle: BTreeMap<String, Uuid>,
+    /// Drives every route of which runs through `idle`, with the robots there.
+    behind_idle: Vec<(Uuid, Vec<Uuid>)>,
+}
+
+/// What planning a task's route came to (see
+/// [`FleetCore::plan_route_round_idle`]).
+enum Routed {
+    /// Routed, or with nothing to plan from (no world, no target, a robot not
+    /// reporting): the spec goes out as it is.
+    Planned(TaskSpec),
+    /// No route reaches the target.
+    Failed(TaskSpec, PlanError),
+    /// Every route runs through idle robots with no wait node to go to, these.
+    BehindIdle(TaskSpec, Vec<Uuid>),
+}
+
+/// A drive held back because every route to its target runs through idle
+/// robots with no wait node to go to (see [`FleetCore::idle_with_nowhere`]).
+#[derive(Debug, Clone)]
+struct BehindIdle {
+    /// Since when (sim ms) it has been held.
+    since_ms: u64,
+    /// The idle robots its route ran through.
+    robots: Vec<Uuid>,
+    /// When (sim ms) it is offered again while they all still stand so.
+    retry_ms: u64,
 }
 
 /// A world waiting to replace the current one (ADR-039 Amendment 4).
@@ -3881,6 +3918,8 @@ pub struct FleetCore {
     /// Drives held back last tick for want of a route, so each is logged once
     /// when it starts waiting.
     unroutable: HashSet<Uuid>,
+    /// Drives held back behind idle robots with no wait node to go to, by task.
+    behind_idle: HashMap<Uuid, BehindIdle>,
     /// Tasks at an equipment port held back last tick because the world carries
     /// no body for the protocol the robot would run there.
     unworkable: HashSet<Uuid>,
@@ -4167,6 +4206,7 @@ impl FleetCore {
             field_stopped_since: HashMap::new(),
             drive_stall_timeout_ms: DEFAULT_DRIVE_STALL_TIMEOUT_MS,
             unroutable: HashSet::new(),
+            behind_idle: HashMap::new(),
             unworkable: HashSet::new(),
             unworkable_chargers: BTreeSet::new(),
             refusals: BTreeMap::new(),
@@ -8642,9 +8682,12 @@ impl FleetCore {
         } else {
             self.gather_task_views()
         };
+        let idle = self.idle_with_nowhere(inputs);
+        let now_ms = self.clock.sim_time_ms();
         let (pinned_tasks, free_tasks): (Vec<TaskView>, Vec<TaskView>) = views
             .into_iter()
             .filter(|view| !self.held_for_giving_way(view.task_id))
+            .filter(|view| !self.still_behind_idle(view.task_id, &idle, now_ms))
             .partition(|view| self.pinned_robot(view.task_id).is_some());
         let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
         let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
@@ -8662,6 +8705,7 @@ impl FleetCore {
 
         let mut held = HeldBack {
             unroutable,
+            idle,
             ..HeldBack::default()
         };
         let mut signals = self.dispatch_allocations(&allocations, inputs, dispatches, &mut held);
@@ -8673,7 +8717,7 @@ impl FleetCore {
             &mut held,
         ));
         let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
-        self.judge_held(&held, &planned);
+        self.judge_held(&held, &planned, inputs);
         let left = free_tasks
             .into_iter()
             .filter(|t| !planned.contains(&t.task_id))
@@ -10435,16 +10479,15 @@ impl FleetCore {
                 alarm_params([("limit_s", limit_s)]),
             ),
         };
-        let (message, params, recovery) = if self.held_by_unmovable(robot) {
+        let (message, params) = if self.held_by_unmovable(robot) {
             let mut params = params;
             params.insert("variant".to_owned(), "traffic_no_wait_node".to_owned());
             (
-                "the robot holds a move but has not moved past the drive-stall limit: idle robots stand in its way and have no free wait node to be moved aside to, so nothing moves them — move them by hand or free a wait node they may use",
+                "the robot holds a move but has not moved past the drive-stall limit: idle robots stand in its way with no free wait node to be moved aside to, and it has no way round them — it goes once one of them takes work or a wait node frees; if none does, move them or free a wait node they may use",
                 params,
-                AlarmRecovery::Manual,
             )
         } else {
-            (message, params, AlarmRecovery::Auto)
+            (message, params)
         };
         Alarm::new(
             DRIVE_STALLED_CODE,
@@ -10454,14 +10497,18 @@ impl FleetCore {
             now_ms,
         )
         .with_params(params)
-        .with_recovery(recovery)
+        .with_recovery(AlarmRecovery::Auto)
         .with_origin(AlarmOrigin::Control)
     }
 
     /// Whether traffic holds `robot`, outside a ring, only for idle robots that
     /// stand at the node or in the zones it waits for and found no wait node to
-    /// be moved aside to (see [`Self::push_idle_blockers`]). Nothing moves them
-    /// and the wait does not end on its own, so the stall alarm asks a person.
+    /// be moved aside to (see [`Self::push_idle_blockers`]). The robot is sent
+    /// round them where it can (see [`Self::reroute_blocked`]), and drives
+    /// through them are held before they set off (see
+    /// [`Self::plan_route_round_idle`]); one with no way round waits until one
+    /// of them takes work or a wait node frees. The stall alarm says so, and
+    /// names them for a person where neither comes. See ADR-104.
     fn held_by_unmovable(&self, robot: Uuid) -> bool {
         let unmovable = |holders: &[Uuid]| {
             !holders.is_empty() && holders.iter().all(|h| self.unpushed.contains(h))
@@ -11793,13 +11840,27 @@ impl FleetCore {
                 continue;
             }
             // The route is stored for per-hop gating and its waypoints ride on the spec.
-            let (spec, failed) = self.try_plan_route(allocation.robot_id, spec, inputs);
-            if let Some(why) = failed
-                && spec.task_type == NAVIGATE
-            {
-                held.unroutable.push((allocation.task_id, why));
-                continue;
-            }
+            let no_idle = BTreeMap::new();
+            let idle = if spec.task_type == NAVIGATE {
+                &held.idle
+            } else {
+                &no_idle
+            };
+            let routed = self.plan_route_round_idle(allocation.robot_id, spec, inputs, idle);
+            let spec = match routed {
+                Routed::Planned(spec) => spec,
+                Routed::Failed(spec, why) => {
+                    if spec.task_type == NAVIGATE {
+                        held.unroutable.push((allocation.task_id, why));
+                        continue;
+                    }
+                    spec
+                }
+                Routed::BehindIdle(_, robots) => {
+                    held.behind_idle.push((allocation.task_id, robots));
+                    continue;
+                }
+            };
             // A software-update hold task reaching dispatch means the robot has
             // arrived at its service point and is now held — tell Solution it is
             // ready, once. Dedup on the task id: until `confirm_dispatch` the hold task
@@ -11835,8 +11896,9 @@ impl FleetCore {
         signals
     }
 
-    /// Offers unbound work that no route reaches from the robot it was given to
-    /// the robots left, one at a time, until one reaches it or none is left.
+    /// Offers unbound work that no route reaches from the robot it was given,
+    /// or reaches only through idle robots with no wait node to go to, to the
+    /// robots left, one at a time, until one reaches it or none is left.
     ///
     /// The scheduler does not plan routes, so it gives a task to the first robot
     /// that can perform it. Without this a robot listed first that stands where
@@ -11851,8 +11913,10 @@ impl FleetCore {
         dispatches: &mut Vec<DispatchIntent>,
         held: &mut HeldBack,
     ) -> Vec<UpdateReadySignal> {
-        let unreached =
-            |held: &HeldBack, task: Uuid| held.unroutable.iter().any(|(t, _)| *t == task);
+        let unreached = |held: &HeldBack, task: Uuid| {
+            held.unroutable.iter().any(|(t, _)| *t == task)
+                || held.behind_idle.iter().any(|(t, _)| *t == task)
+        };
         // The robots each task was given and could not reach it from. Every
         // other robot given work this tick is busy.
         let mut tried: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
@@ -11894,6 +11958,7 @@ impl FleetCore {
                     break;
                 };
                 held.unroutable.retain(|(t, _)| *t != view.task_id);
+                held.behind_idle.retain(|(t, _)| *t != view.task_id);
                 signals.extend(self.dispatch_allocations(&[allocation], inputs, dispatches, held));
                 allocations.push(allocation);
                 if unreached(held, view.task_id) {
@@ -11908,10 +11973,150 @@ impl FleetCore {
     }
 
     /// Settle what this tick held back: each kind keeps its tasks and its alarm.
-    fn judge_held(&mut self, held: &HeldBack, planned: &HashSet<Uuid>) {
+    fn judge_held(&mut self, held: &HeldBack, planned: &HashSet<Uuid>, inputs: &[RobotInput]) {
         self.judge_unroutable(&held.unroutable, planned);
         self.judge_unworkable(&held.unworkable, planned);
         self.judge_unequipped(&held.unequipped, planned);
+        self.judge_behind_idle(&held.behind_idle, planned, inputs);
+    }
+
+    /// Keeps the drives held back behind idle robots with no wait node to go
+    /// to (see [`Self::plan_route_round_idle`]), logging each once when it
+    /// starts waiting, and raises [`ORDER_BEHIND_IDLE_CODE`], naming those
+    /// robots, once one has waited past the drive-stall limit.
+    ///
+    /// Held, the drive waits where its robot is, free for other work, rather
+    /// than drive up to them and stand in the way of others. The wait mostly
+    /// ends on its own: one of them takes work, or a wait node frees and it
+    /// goes there. The alarm is for a person only where it does not, and
+    /// clears itself once no drive waits so long.
+    fn judge_behind_idle(
+        &mut self,
+        held: &[(Uuid, Vec<Uuid>)],
+        planned: &HashSet<Uuid>,
+        inputs: &[RobotInput],
+    ) {
+        let now_ms = self.clock.sim_time_ms();
+        let mut kept: HashMap<Uuid, BehindIdle> = HashMap::new();
+        for (task, robots) in held {
+            let since_ms = if let Some(before) = self.behind_idle.get(task) {
+                before.since_ms
+            } else {
+                tracing::info!(%task, ?robots, "drive held: every route to its target runs through idle robots with no wait node to go to; it goes once one moves");
+                now_ms
+            };
+            kept.insert(
+                *task,
+                BehindIdle {
+                    since_ms,
+                    robots: robots.clone(),
+                    retry_ms: now_ms + WAIT_RETRY_MS,
+                },
+            );
+        }
+        for (task, before) in &self.behind_idle {
+            if !kept.contains_key(task) && !planned.contains(task) && self.waits_to_start(*task) {
+                kept.insert(*task, before.clone());
+            }
+        }
+        self.behind_idle = kept;
+
+        let code = AlarmCode::new(ORDER_BEHIND_IDLE_CODE);
+        let mut overdue: Vec<&BehindIdle> = self
+            .behind_idle
+            .values()
+            .filter(|b| now_ms.saturating_sub(b.since_ms) >= self.drive_stall_timeout_ms)
+            .collect();
+        let transition = if overdue.is_empty() {
+            self.alarms.clear(&code, "fleet", now_ms)
+        } else {
+            overdue.sort_unstable_by_key(|b| b.since_ms);
+            let mut robots: Vec<Uuid> = overdue.iter().flat_map(|b| b.robots.clone()).collect();
+            robots.sort_unstable();
+            robots.dedup();
+            let names: Vec<String> = robots
+                .iter()
+                .map(|robot| {
+                    inputs
+                        .iter()
+                        .find(|i| i.robot_id == *robot)
+                        .and_then(|i| i.serial_number.clone())
+                        .unwrap_or_else(|| robot.to_string())
+                })
+                .collect();
+            self.alarms.raise(
+                Alarm::new(
+                    ORDER_BEHIND_IDLE_CODE,
+                    AlarmGrade::Warning,
+                    "a drive has waited past the drive-stall limit: every route to its target runs \
+                     through idle robots with no wait node to go to — it goes once one of them \
+                     takes work or a wait node frees; if none does, move them or free a wait node \
+                     they may use",
+                    "fleet",
+                    now_ms,
+                )
+                .with_params(alarm_params([
+                    ("limit_s", (self.drive_stall_timeout_ms / 1000).to_string()),
+                    ("holders", names.join(", ")),
+                ]))
+                .with_recovery(AlarmRecovery::Auto)
+                .with_origin(AlarmOrigin::Control),
+            )
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+    }
+
+    /// Whether `task` is a drive held back behind idle robots with no wait node
+    /// to go to that is left out of allocation this tick: every one of them
+    /// still stands so (`idle`), and it is not yet due to be offered again.
+    /// Offered every tick, it would keep a robot it is given to from other work
+    /// while it waits; offered again now and then, a robot freed elsewhere since
+    /// may find a way round them.
+    fn still_behind_idle(&self, task: Uuid, idle: &BTreeMap<String, Uuid>, now_ms: u64) -> bool {
+        self.behind_idle.get(&task).is_some_and(|held| {
+            now_ms < held.retry_ms
+                && held
+                    .robots
+                    .iter()
+                    .all(|robot| idle.values().any(|r| r == robot))
+        })
+    }
+
+    /// The nodes idle robots with no wait node to go to stand on, each with its
+    /// robot, and the nodes beside them, which they hold as well: a robot that
+    /// found no free wait node when its work ended, and one in a held robot's
+    /// way that no wait node clears it for (see [`Self::push_idle_blockers`]).
+    /// Nothing moves them until one takes work or a wait node frees, so a drive
+    /// sent through them would only stand behind them, in the way of others.
+    /// See ADR-104.
+    fn idle_with_nowhere(&self, inputs: &[RobotInput]) -> BTreeMap<String, Uuid> {
+        let Some(world) = self.world.as_ref() else {
+            return BTreeMap::new();
+        };
+        let busy = self.busy_robots();
+        let partners = world.node_pairs.partners();
+        let mut idle = BTreeMap::new();
+        let mut sorted: Vec<&RobotInput> = inputs.iter().collect();
+        sorted.sort_unstable_by_key(|i| i.robot_id);
+        for input in sorted {
+            let robot = input.robot_id;
+            let nowhere = self.unpushed.contains(&robot)
+                || (self.wait_retry.contains_key(&robot) && !self.on_a_wait_node(input));
+            if !nowhere || !input.localized || !Self::park_candidate(input, &busy) {
+                continue;
+            }
+            let Some(at) = world.node_at(input.position.0, input.position.1) else {
+                continue;
+            };
+            for node in std::iter::once(at)
+                .chain(partners.get(at).into_iter().flatten().map(String::as_str))
+            {
+                idle.entry(node.to_owned()).or_insert(robot);
+            }
+        }
+        idle
     }
 
     /// Raises [`ROUTE_UNAVAILABLE_CODE`] while any drive is held back for want of
@@ -12147,27 +12352,48 @@ impl FleetCore {
     fn try_plan_route(
         &mut self,
         robot_id: Uuid,
-        mut spec: TaskSpec,
+        spec: TaskSpec,
         inputs: &[RobotInput],
     ) -> (TaskSpec, Option<PlanError>) {
+        // Never held behind idle robots, with none to keep off.
+        match self.plan_route_round_idle(robot_id, spec, inputs, &BTreeMap::new()) {
+            Routed::Planned(spec) | Routed::BehindIdle(spec, _) => (spec, None),
+            Routed::Failed(spec, why) => (spec, Some(why)),
+        }
+    }
+
+    /// [`try_plan_route`](Self::try_plan_route) keeping off `idle`, the nodes
+    /// idle robots with no wait node to go to stand on (see
+    /// [`Self::idle_with_nowhere`]), all but the robot's own. Where no route
+    /// keeps off them, the drive is held behind the robots its route would run
+    /// through ([`Routed::BehindIdle`]) rather than sent up to them: nothing
+    /// moves them, so it would stand there, in the way of others. A drive that
+    /// runs through no such robot is planned as ever. See ADR-104.
+    fn plan_route_round_idle(
+        &mut self,
+        robot_id: Uuid,
+        mut spec: TaskSpec,
+        inputs: &[RobotInput],
+        idle: &BTreeMap<String, Uuid>,
+    ) -> Routed {
         let req = {
             let Some(world) = self.world.as_ref() else {
-                return (spec, None);
+                return Routed::Planned(spec);
             };
             let Some(target) = spec.target.as_ref().map(|t| t.place().to_owned()) else {
-                return (spec, None);
+                return Routed::Planned(spec);
             };
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
-                return (spec, None);
+                return Routed::Planned(spec);
             };
             let Some((origin, link_from)) = world.start_toward(input, &target) else {
                 // Standing where it can set off for no node without turning: the
                 // stranded alarm names it; no route is better than one that turns.
-                return (
+                return Routed::Failed(
                     spec,
-                    Some(PlanError::UnknownNode(format!(
+                    PlanError::UnknownNode(format!(
                         "where robot {robot_id} stands, it can set off for no node without turning"
-                    ))),
+                    )),
                 );
             };
             // A robot that joins links is told the link it stands on: the route
@@ -12180,21 +12406,52 @@ impl FleetCore {
             Some((req, toward, input.position, joined))
         };
         let Some((req, toward, from, joined)) = req else {
-            return (spec, None);
+            return Routed::Planned(spec);
         };
 
-        let mut plan = match self.plan_sent_round(spec.task_id, &req, toward) {
+        let in_way: BTreeMap<&str, Uuid> = idle
+            .iter()
+            .filter(|(node, robot)| **robot != robot_id && **node != req.origin)
+            .map(|(node, robot)| (node.as_str(), *robot))
+            .collect();
+        let planned = if in_way.is_empty() {
+            self.plan_sent_round(spec.task_id, &req, toward)
+        } else {
+            let mut round = req.clone();
+            round
+                .closed_nodes
+                .extend(in_way.keys().map(|node| (*node).to_owned()));
+            round.closed_nodes.sort();
+            round.closed_nodes.dedup();
+            match self.plan_sent_round(spec.task_id, &round, toward.clone()) {
+                Ok(plan) => Ok(plan),
+                Err(_) => match self.plan_sent_round(spec.task_id, &req, toward) {
+                    Ok(plan) => {
+                        let mut behind: Vec<Uuid> = plan
+                            .waypoints
+                            .iter()
+                            .filter_map(|node| in_way.get(node.as_str()).copied())
+                            .collect();
+                        behind.sort_unstable();
+                        behind.dedup();
+                        if !behind.is_empty() {
+                            return Routed::BehindIdle(spec, behind);
+                        }
+                        Ok(plan)
+                    }
+                    Err(why) => Err(why),
+                },
+            }
+        };
+        let mut plan = match planned {
             Ok(plan) => plan,
-            Err(why) => return (spec, Some(why)),
+            Err(why) => return Routed::Failed(spec, why),
         };
         spec.starts_on_link = joined.is_some();
         if let Some(behind) = joined {
             plan.waypoints.insert(0, behind);
         }
-        (
-            self.attach_route(robot_id, spec, &plan.waypoints, from, inputs),
-            None,
-        )
+        Routed::Planned(self.attach_route(robot_id, spec, &plan.waypoints, from, inputs))
     }
 
     /// Stores `waypoints` as the route `robot_id` drives for `spec`, given to it
@@ -21774,6 +22031,120 @@ pub(crate) mod tests {
         assert!(!alarm_up(&core));
     }
 
+    /// A drive every route of which runs through an idle robot with no wait
+    /// node to go to is held where its robot is, not sent up to it: it waits,
+    /// raises an alarm naming that robot only past the drive-stall limit, and
+    /// goes once the robot no longer stands so. See ADR-104.
+    #[test]
+    fn a_drive_through_an_idle_robot_with_nowhere_to_go_waits_until_it_moves() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-BI",
+            OrderIntent::Move {
+                destination: "B".to_owned(),
+                robot: None,
+            },
+        ));
+        let (robot, idle) = (Uuid::new_v4(), Uuid::new_v4());
+        // Idle at `M` and taking no drive itself, it found no wait node.
+        let at_m = || RobotInput {
+            serial_number: Some("R-2".to_owned()),
+            capabilities: Capabilities::new(),
+            ..input(idle, 10.0, 0.0, true)
+        };
+        core.wait_retry.insert(idle, u64::MAX);
+        let alarm = |core: &FleetCore| {
+            core.active_alarms()
+                .find(|a| a.code.as_str() == ORDER_BEHIND_IDLE_CODE)
+                .map(|a| (a.params.get("holders").cloned(), a.recovery))
+        };
+
+        for _ in 0..DEFAULT_DRIVE_STALL_TIMEOUT_MS / DEFAULT_TICK_DT_MS {
+            let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), at_m()]);
+            assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+            assert_eq!(alarm(&core), None, "within the limit");
+        }
+        let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), at_m()]);
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+        assert_eq!(
+            alarm(&core),
+            Some((Some("R-2".to_owned()), AlarmRecovery::Auto)),
+            "past the limit"
+        );
+
+        // It no longer waits for a wait node: the drive goes, and the alarm clears.
+        core.wait_retry.clear();
+        let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), at_m()]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(d.dispatches[0].robot_id, robot);
+        assert_eq!(d.dispatches[0].spec.route, ["A", "M", "B"]);
+        assert_eq!(alarm(&core), None);
+    }
+
+    /// A drive that can keep off an idle robot with no wait node to go to is
+    /// routed round it, and one given to that robot itself is planned from
+    /// where it stands. See ADR-104.
+    #[test]
+    fn a_drive_keeps_off_an_idle_robot_with_nowhere_to_go_where_it_can() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let move_to_b = |core: &mut FleetCore| {
+            let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+            core.set_host(Box::new(host.clone()));
+            host.submit(HostOrder::from_intent(
+                "MES-KO",
+                OrderIntent::Move {
+                    destination: "B".to_owned(),
+                    robot: None,
+                },
+            ));
+        };
+        let nodes = vec![
+            node("A", 0.0, 0.0),
+            node("M", 10.0, 0.0),
+            node("B", 20.0, 0.0),
+            node("U", 10.0, 10.0),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(
+            nodes,
+            &[
+                two_way("AM", "A", "M"),
+                two_way("MB", "M", "B"),
+                two_way("AU", "A", "U"),
+                two_way("UB", "U", "B"),
+            ]
+            .concat(),
+        );
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new());
+        move_to_b(&mut core);
+        let (robot, idle) = (Uuid::new_v4(), Uuid::new_v4());
+        core.wait_retry.insert(idle, u64::MAX);
+        let d = core.begin_tick(&[
+            input(robot, 0.0, 0.0, true),
+            RobotInput {
+                capabilities: Capabilities::new(),
+                ..input(idle, 10.0, 0.0, true)
+            },
+        ]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(d.dispatches[0].robot_id, robot);
+        assert_eq!(d.dispatches[0].spec.route, ["A", "U", "B"], "round `M`");
+
+        let mut core = core_with_world();
+        move_to_b(&mut core);
+        core.wait_retry.insert(idle, u64::MAX);
+        let d = core.begin_tick(&[input(idle, 10.0, 0.0, true)]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(d.dispatches[0].spec.route, ["M", "B"], "its own drive");
+    }
+
     /// A drive sent round robots standing at `M` whose robot then has no way
     /// round, as one that stopped past the turn the way round took, is planned
     /// through `M` to wait behind them, not held for a route that never comes,
@@ -30672,11 +31043,12 @@ pub(crate) mod tests {
     }
 
     /// A robot held only by idle robots that found no wait node to be moved
-    /// aside to stalls with its own variant and asks a person: nothing moves
-    /// them. One held by a robot that can still be moved, or short of a lane,
-    /// keeps its variant and clears on its own. See ADR-104.
+    /// aside to stalls with its own variant, which clears on its own like the
+    /// others: the wait ends once one of them takes work or a wait node frees.
+    /// One held by a robot that can still be moved, or short of a lane, keeps
+    /// its variant. See ADR-104.
     #[test]
-    fn a_stall_behind_an_idle_robot_with_no_wait_node_asks_a_person() {
+    fn a_stall_behind_an_idle_robot_with_no_wait_node_says_so() {
         let graph = line_graph(10, None);
         let mut core = core_on_line(&graph, Vec::new());
         let (robot, idle, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
@@ -30692,7 +31064,7 @@ pub(crate) mod tests {
         let alarm = core.drive_stall_alarm(robot, &names, 0);
         assert_eq!(alarm.params["variant"], "traffic_no_wait_node");
         assert_eq!(alarm.params["holders"], "R-2");
-        assert_eq!(alarm.recovery, AlarmRecovery::Manual);
+        assert_eq!(alarm.recovery, AlarmRecovery::Auto, "it ends on its own");
 
         core.node_waits
             .insert(robot, wait(vec![idle, other], false));
