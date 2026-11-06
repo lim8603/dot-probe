@@ -98,14 +98,26 @@ pub struct NodePairs {
 }
 
 impl NodePairs {
-    /// Works the table out for `outlines` on `graph`, unless it is for these
-    /// already. Robots of one outline count once.
-    pub fn refresh(&mut self, graph: &RouteGraph, mut outlines: Vec<RobotOutline>) {
+    /// Works the table out on `graph` for `outlines` and those it was worked
+    /// out for already, unless those cover `outlines`. Robots of one outline
+    /// count once.
+    ///
+    /// The outlines it is for only grow until the world is built again. A
+    /// table for outlines no robot has now still holds every pair of those
+    /// that have one: a robot of a known outline matches only its own, and one
+    /// of no known outline matches any, so it stays right, only no tighter.
+    /// Worked out only for the outlines of the moment, it would be worked out
+    /// again each time a robot joined: it holds the outline of one that has
+    /// not said how it drives until it says, and robots join one by one.
+    pub fn refresh(&mut self, graph: &RouteGraph, outlines: Vec<RobotOutline>) {
+        let before = self.built_for.as_ref().map_or(0, Vec::len);
+        let mut outlines: Vec<RobotOutline> = match &self.built_for {
+            Some(built) if outlines.iter().all(|o| built.contains(o)) => return,
+            Some(built) => built.iter().copied().chain(outlines).collect(),
+            None => outlines,
+        };
         outlines.sort_by(RobotOutline::order);
         outlines.dedup();
-        if self.built_for.as_ref() == Some(&outlines) {
-            return;
-        }
         let started = std::time::Instant::now();
         let models: Vec<ModelOutline> = outlines
             .iter()
@@ -163,6 +175,7 @@ impl NodePairs {
         // tick can afford it as robots join and announce how they drive.
         tracing::info!(
             outlines = outlines.len(),
+            new_outlines = outlines.len() - before,
             nodes = self.partners.len(),
             links = self.links.len(),
             elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
@@ -196,5 +209,84 @@ impl NodePairs {
     #[must_use]
     pub fn partners(&self) -> Arc<HashMap<String, Vec<String>>> {
         Arc::clone(&self.partners)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nodes `A`, `B` 2 m on and `C` far off, in a line, linked both ways.
+    fn line() -> RouteGraph {
+        let nodes = serde_json::json!([
+            {"id": "A", "position": {"x": 0.0, "y": 0.0, "theta": 0.0}},
+            {"id": "B", "position": {"x": 2.0, "y": 0.0, "theta": 0.0}},
+            {"id": "C", "position": {"x": 20.0, "y": 0.0, "theta": 0.0}},
+        ]);
+        let links = serde_json::json!([
+            {"id": "AB", "from": "A", "to": "B"},
+            {"id": "BA", "from": "B", "to": "A"},
+            {"id": "BC", "from": "B", "to": "C"},
+            {"id": "CB", "from": "C", "to": "B"},
+        ]);
+        RouteGraph::from_nodes_and_links(
+            serde_json::from_value(nodes).unwrap(),
+            &serde_json::from_value::<Vec<probe_world::RouteLink>>(links).unwrap(),
+        )
+    }
+
+    fn carrier(follows_curves: bool) -> RobotOutline {
+        RobotOutline {
+            footprint: Footprint {
+                length_m: 2.1,
+                width_m: 1.3,
+                field_side_margin_m: 0.3,
+            },
+            turns_on_spot: true,
+            follows_curves,
+        }
+    }
+
+    /// Robots join one by one, each on the outline of one that has not said
+    /// how it drives until it says: the table is worked out again only for an
+    /// outline it has not met, and keeps the pairs of those it has.
+    #[test]
+    fn the_table_is_worked_out_again_only_for_an_outline_it_has_not_met() {
+        let graph = line();
+        let (unsaid, said) = (carrier(false), carrier(true));
+        let small = RobotOutline {
+            footprint: Footprint {
+                length_m: 0.8,
+                width_m: 0.6,
+                field_side_margin_m: 0.3,
+            },
+            ..said
+        };
+        let mut pairs = NodePairs::default();
+        pairs.refresh(&graph, vec![unsaid]);
+        pairs.refresh(&graph, vec![said]);
+        let table = pairs.table();
+        assert!(pairs.index_of(&unsaid).is_some() && pairs.index_of(&said).is_some());
+
+        for outlines in [vec![unsaid], vec![said, said], vec![unsaid, said], vec![]] {
+            pairs.refresh(&graph, outlines.clone());
+            assert!(
+                Arc::ptr_eq(&table, &pairs.table()),
+                "{outlines:?} is covered already"
+            );
+        }
+
+        pairs.refresh(&graph, vec![small]);
+        assert!(!Arc::ptr_eq(&table, &pairs.table()), "a new outline");
+        for outline in [unsaid, said, small] {
+            assert!(pairs.index_of(&outline).is_some(), "{outline:?}");
+        }
+        let said_at = pairs.index_of(&said);
+        assert!(
+            pairs.table()["A"]
+                .iter()
+                .any(|p| p.node == "B" && p.between(said_at, said_at)),
+            "two carriers 2 m apart in line still interfere"
+        );
     }
 }
