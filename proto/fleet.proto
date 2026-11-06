@@ -318,6 +318,10 @@ message RobotConfig {
   // Solution that does not send it: the fleet takes 300, the model's default.
   // See ADR-105.
   optional uint32 field_side_margin_mm = 15;
+  // How far the fields of one slowing to stand on a node reach past its body
+  // the way it comes in (mm). Absent = the side margin: a Solution that does
+  // not send it, or a model whose site did not enter it. See ADR-105.
+  optional uint32 field_front_margin_mm = 16;
 }
 
 // One job template: its id and ordered steps. A step `target` may hold a `{slot}`

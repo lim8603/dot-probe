@@ -1785,6 +1785,37 @@ impl WorldContext {
         by_nodes.max(reach)
     }
 
+    /// `end` pulled back to where a robot let drive `route` that far may stand:
+    /// never inside a door pass, and never on a node robots only pass, which
+    /// the interference table counts no robot standing on (ADR-105). The
+    /// route's last node is left as it is, and nothing goes below `floor`.
+    fn release_end(
+        &self,
+        route: &[String],
+        end: usize,
+        floor: usize,
+        doors: &[(usize, usize)],
+    ) -> usize {
+        let last = route.len().saturating_sub(1);
+        let mut end = end;
+        loop {
+            let mut back = keep_out_of_doors(end, doors);
+            while back > floor
+                && back < last
+                && self
+                    .graph
+                    .get_node(&route[back])
+                    .is_some_and(|n| n.has_constraint(node_constraint::NO_STOP))
+            {
+                back -= 1;
+            }
+            if back == end {
+                return end.max(floor);
+            }
+            end = back;
+        }
+    }
+
     /// One robot's way ahead this tick, as it drives `route` by `release`: the
     /// zones the release already reaches into, which are the robot's (a release
     /// is never taken back, so no other robot may be let in), the window it may
@@ -1833,8 +1864,8 @@ impl WorldContext {
 
     /// What a drive to `input`'s robot lets it drive of `route` at first: as far
     /// as no zone stops it, traffic not having judged the zones ahead yet, short
-    /// of the nodes other robots hold, and never inside a door pass. See
-    /// ADR-103.
+    /// of the nodes other robots hold, and only where it may stand (see
+    /// [`Self::release_end`]). See ADR-103.
     fn first_release(
         &self,
         input: &RobotInput,
@@ -1855,7 +1886,7 @@ impl WorldContext {
         RouteRelease {
             task: spec.task_id,
             attempt: spec.attempt,
-            until: keep_out_of_doors(end, &doors).max(floor),
+            until: self.release_end(route, end, floor, &doors),
             revision: 0,
             floor,
             doors,
@@ -11299,7 +11330,7 @@ impl FleetCore {
                 },
             );
         }
-        let end = keep_out_of_doors(end, &release.doors).max(release.floor);
+        let end = world.release_end(route, end, release.floor, &release.doors);
         if end <= release.until {
             return None;
         }
@@ -19086,6 +19117,7 @@ pub(crate) mod tests {
                 length_m: 2.1,
                 width_m: 1.3,
                 field_side_margin_m: 0.3,
+                field_front_margin_m: 0.3,
             }),
             ..input
         }
@@ -30215,6 +30247,60 @@ pub(crate) mod tests {
         assert_eq!(keep_out_of_doors(1, &spans), 1);
     }
 
+    /// A release never ends on a node robots only pass, which the
+    /// interference table counts no robot standing on: it is pulled back to
+    /// the last node before it a robot may stand on. The route's end and its
+    /// floor stay where they are. See ADR-105.
+    #[test]
+    fn a_release_never_ends_on_a_node_robots_only_pass() {
+        let passed = ["N3", "N4", "N9"];
+        let nodes = (0..10)
+            .map(|i| {
+                let mut n = node(&format!("N{i}"), f64::from(i), 0.0);
+                if passed.contains(&n.id.as_str()) {
+                    n.constraints = vec![node_constraint::NO_STOP.into()];
+                }
+                n
+            })
+            .collect();
+        let links: Vec<RouteLink> = (1..10)
+            .map(|i| RouteLink {
+                speed_limit: Some(0.5),
+                ..link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}"))
+            })
+            .collect();
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let mut core = core_on_line(&graph, Vec::new());
+        let route = line_route(10);
+        let world = core.world.as_ref().expect("a world");
+        assert_eq!(
+            world.release_end(&route, 4, 0, &[]),
+            2,
+            "back past N4 and N3"
+        );
+        assert_eq!(world.release_end(&route, 5, 0, &[]), 5);
+        assert_eq!(world.release_end(&route, 9, 0, &[]), 9, "the route's end");
+        assert_eq!(
+            world.release_end(&route, 4, 3, &[]),
+            3,
+            "not below the floor"
+        );
+        assert_eq!(
+            world.release_end(&route, 4, 0, &[(1, 3)]),
+            1,
+            "nor in a door pass"
+        );
+
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        hold_release(&mut core, robot, task, route, 1);
+        let verdicts = core.gate_traffic(&[releasing(robot, 0.5, 2, task)]);
+        assert_eq!(
+            released(&verdicts, robot),
+            [(1, 2)],
+            "three nodes from N2 end on N4"
+        );
+    }
+
     /// A robot standing on the link beside a door, facing away from it, is
     /// routed back over the door node before it goes through the door; its
     /// first release reads the door pass where the route runs through the
@@ -30410,6 +30496,7 @@ pub(crate) mod tests {
             length_m: 2.1,
             width_m: 1.3,
             field_side_margin_m: 0.3,
+            field_front_margin_m: 0.3,
         };
         let release_past = |footprint: Option<crate::node_pairs::Footprint>,
                             idle_at: Option<f64>| {
@@ -30447,6 +30534,7 @@ pub(crate) mod tests {
             length_m,
             width_m,
             field_side_margin_m: 0.3,
+            field_front_margin_m: 0.3,
         };
         let release_past = |mover: crate::node_pairs::Footprint| {
             let graph = line_graph(10, None);
@@ -30471,6 +30559,7 @@ pub(crate) mod tests {
             length_m: 2.1,
             width_m: 1.3,
             field_side_margin_m: 0.3,
+            field_front_margin_m: 0.3,
         };
         let first_release = |footprint| {
             let graph = line_graph(10, None);
@@ -30526,6 +30615,7 @@ pub(crate) mod tests {
             length_m: 2.1,
             width_m: 1.3,
             field_side_margin_m: 0.3,
+            field_front_margin_m: 0.3,
         };
         let sized = |mut robot: RobotInput, footprint| {
             robot.footprint = footprint;
@@ -31472,6 +31562,7 @@ pub(crate) mod tests {
             length_m: 2.1,
             width_m: 1.3,
             field_side_margin_m: 0.3,
+            field_front_margin_m: 0.3,
         };
         let scene = |footprint: crate::node_pairs::Footprint| {
             let mut core = field_core();
@@ -31525,6 +31616,7 @@ pub(crate) mod tests {
             length_m: 0.4,
             width_m: 0.3,
             field_side_margin_m: 0.3,
+            field_front_margin_m: 0.3,
         };
         let (mut core, inputs, _) = scene(small);
         core.clock.advance(FIELD_STOP_PUSH_AFTER_MS).unwrap();

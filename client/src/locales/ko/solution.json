@@ -513,6 +513,9 @@
       "curveFloorValue": "{{mm}} mm",
       "sideMargin": "안전 필드 옆 여유",
       "sideMarginValue": "{{mm}} mm",
+      "frontMargin": "안전 필드 앞 여유",
+      "frontMarginValue": "{{mm}} mm",
+      "frontMarginSide": "옆 여유와 같음",
       "drive": "구동 방식",
       "slots": "적재 자리",
       "noSlots": "적재 자리 없음 — 운반물을 싣지 않는 모델입니다",
@@ -551,6 +554,8 @@
       "headingDeviationDeg": "헤딩 오차 (°)",
       "curveRadiusFloorMm": "곡선 하한 반경 (mm)",
       "fieldSideMarginMm": "안전 필드 옆 여유 (mm)",
+      "fieldFrontMarginMm": "안전 필드 앞 여유 (mm)",
+      "fieldFrontMarginHint": "서려고 다가올 때 몸 앞으로 닿는 거리 · 비우면 옆 여유와 같음",
       "slots": "적재 자리"
     },
     "validation": {
@@ -559,6 +564,7 @@
       "nonNegative": "0 이상의 수를 입력하세요",
       "headingRange": "1 – 180 사이의 정수를 입력하세요",
       "sideMarginRange": "0 – 1000 사이의 정수를 입력하세요",
+      "frontMarginRange": "0 – 5000 사이의 정수를 입력하세요",
       "json": "JSON 객체 형식이어야 합니다"
     },
     "instances": {

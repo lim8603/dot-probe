@@ -54,6 +54,7 @@ struct RobotRow {
     path_deviation_mm: Option<i32>,
     heading_deviation_deg: Option<i32>,
     field_side_margin_mm: i32,
+    field_front_margin_mm: Option<i32>,
 }
 
 impl RobotRow {
@@ -118,7 +119,7 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
             let mut caps: Vec<&str> = c.capabilities.iter().map(String::as_str).collect();
             caps.sort_unstable();
             format!(
-                "{}\u{1f}{}\u{1f}{}x{}\u{1f}{}/{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{}\u{1f}{:?}",
+                "{}\u{1f}{}\u{1f}{}x{}\u{1f}{}/{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{}\u{1f}{:?}\u{1f}{:?}",
                 c.serial_number,
                 caps.join("\u{1e}"),
                 c.width_mm,
@@ -130,7 +131,8 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
                 c.drive,
                 c.pair_limits,
                 c.model_id,
-                c.field_side_margin_mm
+                c.field_side_margin_mm,
+                c.field_front_margin_mm
             )
         })
         .collect();
@@ -176,7 +178,7 @@ pub async fn own_roster(
         "SELECT i.id, i.model_id, i.serial_number, mo.name AS manufacturer,
                 m.capabilities AS model_capabilities, i.capabilities_override,
                 m.width_mm, m.depth_mm, m.path_deviation_mm, m.heading_deviation_deg,
-                m.field_side_margin_mm
+                m.field_side_margin_mm, m.field_front_margin_mm
          FROM robot_instances i
          JOIN robot_models m ON m.id = i.model_id
          LEFT JOIN organizations mo ON mo.id = m.manufacturer_id
@@ -235,6 +237,9 @@ pub async fn own_roster(
                     pair_limits: drive.pair_limits,
                     model_id: row.model_id.to_string(),
                     field_side_margin_mm: u32::try_from(row.field_side_margin_mm).ok(),
+                    field_front_margin_mm: row
+                        .field_front_margin_mm
+                        .and_then(|mm| u32::try_from(mm).ok()),
                 }
             })
             .collect(),
@@ -1564,6 +1569,7 @@ mod tests {
             path_deviation_mm: None,
             heading_deviation_deg: None,
             field_side_margin_mm: 300,
+            field_front_margin_mm: None,
         }
     }
 

@@ -3508,6 +3508,14 @@
             "type": "object",
             "description": "The site's tuned empty profile per axis, below the hardware's: a\nmotion-kernel `Axes` (`speed_mps`, `accel_mps2`, …). An absent axis keeps\nthe hardware's. See ADR-099."
           },
+          "field_front_margin_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How far the fields of one slowing to stand on a node reach past its\nbody the way it comes in, mm: what traffic planning and the promotion\ngate grow its stand by that way. `None` = the side margin. See ADR-105."
+          },
           "field_side_margin_mm": {
             "type": "integer",
             "format": "int32",
@@ -6290,6 +6298,14 @@
           "drive_profile": {
             "type": "object",
             "description": "Omitted = untuned on every axis."
+          },
+          "field_front_margin_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "mm, 0 to 5000; omitted = the side margin."
           },
           "field_side_margin_mm": {
             "type": "integer",

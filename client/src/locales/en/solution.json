@@ -513,6 +513,9 @@
       "curveFloorValue": "{{mm}} mm",
       "sideMargin": "Safety field side margin",
       "sideMarginValue": "{{mm}} mm",
+      "frontMargin": "Safety field front margin",
+      "frontMarginValue": "{{mm}} mm",
+      "frontMarginSide": "Same as the side margin",
       "drive": "Drive",
       "slots": "Payload slots",
       "noSlots": "No payload slots — this model carries nothing",
@@ -551,6 +554,8 @@
       "headingDeviationDeg": "Heading error (°)",
       "curveRadiusFloorMm": "Curve radius floor (mm)",
       "fieldSideMarginMm": "Safety field side margin (mm)",
+      "fieldFrontMarginMm": "Safety field front margin (mm)",
+      "fieldFrontMarginHint": "How far ahead the fields reach while slowing to stand · empty = the side margin",
       "slots": "Payload slots"
     },
     "validation": {
@@ -559,6 +564,7 @@
       "nonNegative": "Enter a number of 0 or more",
       "headingRange": "Enter a whole number from 1 to 180",
       "sideMarginRange": "Enter a whole number from 0 to 1000",
+      "frontMarginRange": "Enter a whole number from 0 to 5000",
       "json": "Must be a JSON object"
     },
     "instances": {

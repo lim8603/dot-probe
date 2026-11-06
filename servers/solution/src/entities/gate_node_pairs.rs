@@ -53,6 +53,7 @@ pub(crate) fn evaluate(layout: &Layout<'_>, robots: &[RobotEnvelope]) -> Vec<Che
             length_m: r.depth_m.unwrap_or_default(),
             width_m: r.width_m.unwrap_or_default(),
             side_margin_m: r.side_margin_m,
+            front_margin_m: r.front_margin_m,
             turns_on_spot: r.drive.as_deref() != Some(STEERING),
         })
         .collect();
@@ -329,6 +330,7 @@ mod tests {
             accepts: None,
             pio: BTreeSet::new(),
             side_margin_m: 0.3,
+            front_margin_m: 0.3,
         }
     }
 

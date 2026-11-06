@@ -2270,7 +2270,7 @@ async fn assigned_envelopes(
     .fetch_all(&state.pool)
     .await?;
     let pio = pio_modules(state, &instances).await?;
-    let side_margins = side_margins(state, &ids).await?;
+    let margins = field_margins(state, &ids).await?;
     let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
     let mut envelopes = Vec::with_capacity(rows.len());
     let mut models = Vec::with_capacity(rows.len());
@@ -2312,7 +2312,8 @@ async fn assigned_envelopes(
                 .filter(|(model, _)| *model == id)
                 .map(|(_, module)| module.clone())
                 .collect(),
-            side_margin_m: side_margins.get(&id).copied().unwrap_or_default(),
+            side_margin_m: margins.get(&id).map_or(0.0, |m| m.0),
+            front_margin_m: margins.get(&id).map_or(0.0, |m| m.1),
         });
         models.push(super::gate_checks::AssignedModel {
             id: id.to_string(),
@@ -2333,24 +2334,30 @@ async fn assigned_envelopes(
     Ok((envelopes, models))
 }
 
-/// Each of `models`' safety field side margin, m; one no longer stored takes
-/// the default a new model gets.
-async fn side_margins(state: &AppState, models: &[Uuid]) -> ApiResult<HashMap<Uuid, f64>> {
-    let rows: HashMap<Uuid, i32> =
-        sqlx::query_as("SELECT id, field_side_margin_mm FROM robot_models WHERE id = ANY($1)")
-            .bind(models)
-            .fetch_all(&state.pool)
-            .await?
-            .into_iter()
-            .collect();
+/// Each of `models`' safety field margins, `(side, front)` in m; one no
+/// longer stored takes the default a new model gets, and a front margin not
+/// entered is the side margin.
+async fn field_margins(state: &AppState, models: &[Uuid]) -> ApiResult<HashMap<Uuid, (f64, f64)>> {
+    let rows: Vec<(Uuid, i32, Option<i32>)> = sqlx::query_as(
+        "SELECT id, field_side_margin_mm, field_front_margin_mm FROM robot_models
+         WHERE id = ANY($1)",
+    )
+    .bind(models)
+    .fetch_all(&state.pool)
+    .await?;
+    let rows: HashMap<Uuid, (i32, Option<i32>)> = rows
+        .into_iter()
+        .map(|(id, side, front)| (id, (side, front)))
+        .collect();
     Ok(models
         .iter()
         .map(|id| {
-            let mm = rows
+            let (side, front) = rows
                 .get(id)
                 .copied()
-                .unwrap_or(super::robot_models::DEFAULT_FIELD_SIDE_MARGIN_MM);
-            (*id, f64::from(mm) / 1000.0)
+                .unwrap_or((super::robot_models::DEFAULT_FIELD_SIDE_MARGIN_MM, None));
+            let m = |mm: i32| f64::from(mm) / 1000.0;
+            (*id, (m(side), m(front.unwrap_or(side))))
         })
         .collect())
 }

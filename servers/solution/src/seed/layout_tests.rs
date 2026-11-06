@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::background::draw;
-use super::bundle::bundle;
+use super::bundle::{bundle, field_front_margin};
 use super::knowledge::KnowledgePack;
 use super::layout::{Params, PlacedKind, Site, lay_out};
 use super::orders::{OrderRule, ScheduleFile, orders, with_transfers};
@@ -98,7 +98,14 @@ fn the_battery_spec_lays_out_a_site_the_gate_passes() {
         )
         .unwrap();
     }
-    let verdict = judge(&site, &doc, 0.3, Some(&background.walls), &spec.payloads);
+    let verdict = judge(
+        &site,
+        &doc,
+        0.3,
+        Some(&background.walls),
+        &spec.payloads,
+        field_front_margin(&spec),
+    );
     assert!(
         verdict.defects().is_empty(),
         "{}",

@@ -92,26 +92,6 @@ async fn robot_models_full_lifecycle() {
         }
     }
 
-    // A side margin is set as sent, from 0 to 1000 mm.
-    for (margin, expected) in [
-        (0, StatusCode::OK),
-        (200, StatusCode::OK),
-        (1001, StatusCode::UNPROCESSABLE_ENTITY),
-        (-1, StatusCode::UNPROCESSABLE_ENTITY),
-    ] {
-        let (status, body) = send(
-            &app,
-            "PUT",
-            &format!("/api/v1/robot-models/{id}"),
-            Some(json!({ "name": "test-amr-v2", "field_side_margin_mm": margin })),
-        )
-        .await;
-        assert_eq!(status, expected, "margin {margin}: {body}");
-        if status == StatusCode::OK {
-            assert_eq!(body["field_side_margin_mm"], margin);
-        }
-    }
-
     // List contains it (paged envelope). Sort newest-first so the just-created
     // row is on page 0 even when a shared test DB has leftovers.
     let (status, list) = send(
@@ -138,6 +118,71 @@ async fn robot_models_full_lifecycle() {
     // Gone -> 404.
     let (status, _) = send(&app, "GET", &format!("/api/v1/robot-models/{id}"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A model's safety field margins are kept as sent within what a scanner
+/// draws, and a front margin left out is none.
+#[tokio::test]
+async fn robot_model_field_margins_are_checked() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let name = format!("test-amr-margins-{}", uuid::Uuid::new_v4());
+    let (status, created) = send(
+        &app,
+        "POST",
+        "/api/v1/robot-models",
+        Some(json!({ "name": name, "robot_type": "AMR" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let id = created["id"].as_str().expect("id").to_owned();
+    assert!(created["field_front_margin_mm"].is_null());
+
+    // A side margin is set as sent, from 0 to 1000 mm.
+    for (margin, expected) in [
+        (0, StatusCode::OK),
+        (200, StatusCode::OK),
+        (1001, StatusCode::UNPROCESSABLE_ENTITY),
+        (-1, StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let (status, body) = send(
+            &app,
+            "PUT",
+            &format!("/api/v1/robot-models/{id}"),
+            Some(json!({ "name": name, "field_side_margin_mm": margin })),
+        )
+        .await;
+        assert_eq!(status, expected, "margin {margin}: {body}");
+        if status == StatusCode::OK {
+            assert_eq!(body["field_side_margin_mm"], margin);
+        }
+    }
+
+    // A front margin is set as sent, from 0 to 5000 mm, and left out it is
+    // none: the side margin stands for it.
+    for (margin, expected) in [
+        (json!(1400), StatusCode::OK),
+        (json!(null), StatusCode::OK),
+        (json!(5001), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!(-1), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let (status, body) = send(
+            &app,
+            "PUT",
+            &format!("/api/v1/robot-models/{id}"),
+            Some(json!({ "name": name, "field_front_margin_mm": margin })),
+        )
+        .await;
+        assert_eq!(status, expected, "front margin {margin}: {body}");
+        if status == StatusCode::OK {
+            assert_eq!(body["field_front_margin_mm"], margin);
+        }
+    }
+
+    let (status, _) = send(&app, "DELETE", &format!("/api/v1/robot-models/{id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]

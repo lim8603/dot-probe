@@ -1290,3 +1290,12 @@ unit = "m"
 applies_to = { industry = ["secondary_battery"] }
 where_to_look = "AMR 제원표의 차체 무게 · 무게 중심 높이(로봇 제원 조사)"
 recorded = 2026-10-26
+
+[[assumption]]
+id = "A-156"
+statement = "이차전지 레퍼런스 현장의 AMR 은 노드에 서려고 감속하는 동안 안전 필드가 차체 앞으로 0.81 m 까지 닿는다고 두며, 50 대 시드의 곡선 옆 정지 노드(n00643)를 네 기종 모두에 대해 그 곡선과 함께 잡는 최소값이다. 시드 네 기종의 사다리 계산값은 1.40 m 로 이보다 길다(ADR-079 Am.15 · ADR-105 #410) — 1.40 m 로 두면 3.5 m 간격의 이웃 노드 223 쌍이 승격 게이트를 막는다."
+value = 0.81
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 스캐너 필드 세트 그림 · 제동 시험(로봇 제원 조사)"
+recorded = 2026-11-06

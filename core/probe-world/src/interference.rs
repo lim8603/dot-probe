@@ -5,7 +5,9 @@
 //! in or leaves by, and turns on the spot where it leaves on a heading other
 //! than the one it came in with. Its body there is the rectangle it stands in
 //! and, where it turns, the circle its corners sweep; its fields are that body
-//! grown by their side margin. Two nodes interfere for two models when the
+//! grown by their side margin, and by the front margin the way it comes in,
+//! where it slows to stand with fields drawn for faster than it goes. Two
+//! nodes interfere for two models when the
 //! fields of one on its node touch the body of the other on the other node,
 //! either way round: what a scanner stops a robot for, the margin counted once.
 //! On each node the models are those that drive a link it is on. The layout
@@ -29,6 +31,12 @@ pub struct ModelOutline {
     pub width_m: f64,
     /// How far its safety fields reach past the body's sides.
     pub side_margin_m: f64,
+    /// How far the fields of one slowing to stand on a node reach past its
+    /// body the way it comes in: further than its sides, as each field set
+    /// is drawn for the top speed it allows and stays drawn while the robot
+    /// slows through it. No less than [`side_margin_m`](Self::side_margin_m)
+    /// counts. See ADR-105.
+    pub front_margin_m: f64,
     /// Whether it turns on the spot; a steering robot does not.
     pub turns_on_spot: bool,
 }
@@ -357,7 +365,7 @@ fn node_outlines<'a>(
                 ends[from]
                     .leave
                     .push((m, facing(leave), link.drive.rotation_allowed));
-                ends[to].arrive.push((m, facing(arrive)));
+                ends[to].arrive.push((m, facing(arrive), arrive));
             }
         }
     }
@@ -387,11 +395,11 @@ fn travel_headings(
 
 /// What the models do at a node, by model index: the headings they leave it by,
 /// each with whether its link lets them turn to take it, and those they arrive
-/// with.
+/// with, each with the heading they travel in on.
 #[derive(Debug, Clone, Default)]
 struct Ends {
     leave: Vec<(usize, f64, bool)>,
-    arrive: Vec<(usize, f64)>,
+    arrive: Vec<(usize, f64, f64)>,
 }
 
 /// What a robot covers on a node, or its fields do: the rectangle it stands in
@@ -493,11 +501,11 @@ impl<'a> NodeOutline<'a> {
             turns: false,
         };
         for (m, model) in models.iter().enumerate() {
-            let arrive: Vec<f64> = ends
+            let arrive: Vec<(f64, f64)> = ends
                 .arrive
                 .iter()
                 .filter(|e| e.0 == m)
-                .map(|e| e.1)
+                .map(|e| (e.1, e.2))
                 .collect();
             let leave: Vec<(f64, bool)> = ends
                 .leave
@@ -507,7 +515,7 @@ impl<'a> NodeOutline<'a> {
                 .collect();
             let turning = model.turns_on_spot
                 && node.turns
-                && arrive.iter().any(|a| {
+                && arrive.iter().any(|(a, _)| {
                     leave
                         .iter()
                         .any(|(l, may_turn)| *may_turn && angle_between(*a, *l) > SAME_HEADING_RAD)
@@ -530,45 +538,76 @@ impl<'a> NodeOutline<'a> {
                 continue;
             }
             let (l, w) = (0.5 * model.length_m, 0.5 * model.width_m);
-            let mut faced: Vec<f64> = Vec::new();
-            for heading in arrive.iter().copied().chain(leave.iter().map(|e| e.0)) {
-                // A body faced either way round is the same rectangle.
-                if faced.iter().any(|f| {
-                    angle_between(*f, heading).min(angle_between(*f + PI, heading))
+            // Past the side margin, how much further the fields of one coming
+            // in reach the way it travels; none when they reach no further.
+            let ahead = model.front_margin_m - margin;
+            let arrivals = arrive
+                .iter()
+                .map(|(facing, travel)| (*facing, (ahead > 0.0).then_some(*travel)));
+            let mut faced: Vec<(f64, Option<f64>)> = Vec::new();
+            for (heading, travel) in arrivals.chain(leave.iter().map(|e| (e.0, None))) {
+                // A body faced either way round is the same rectangle, and so
+                // are its fields where they reach as far the same way.
+                if faced.iter().any(|(seen, seen_travel)| {
+                    angle_between(*seen, heading).min(angle_between(*seen + PI, heading))
                         <= SAME_HEADING_RAD
+                        && match (seen_travel, travel) {
+                            (None, None) => true,
+                            (Some(before), Some(now)) => {
+                                angle_between(*before, now) <= SAME_HEADING_RAD
+                            }
+                            _ => false,
+                        }
                 }) {
                     continue;
                 }
-                faced.push(heading);
-                let rect = |grow: f64| {
+                faced.push((heading, travel));
+                let rect = |grow: f64, reach: [f64; 4]| {
                     Shape::Rect(OrientedRect::in_frame(
                         x,
                         y,
                         heading,
-                        -(l + grow),
-                        l + grow,
-                        -(w + grow),
-                        w + grow,
+                        -(l + grow + reach[0]),
+                        l + grow + reach[1],
+                        -(w + grow + reach[2]),
+                        w + grow + reach[3],
                     ))
                 };
                 outline.push(Cover {
                     model: m,
-                    fields: rect(margin),
-                    body: rect(0.0),
+                    fields: rect(
+                        margin,
+                        travel.map_or([0.0; 4], |way| toward(way - heading, ahead)),
+                    ),
+                    body: rect(0.0, [0.0; 4]),
                 });
             }
         }
         (!outline.covers.is_empty()).then_some(outline)
     }
 
+    /// Adds `cover`, its reach measured from the node: fields grown further
+    /// one way are not centred on it.
     fn push(&mut self, cover: Cover) {
-        let reach = match cover.fields {
-            Shape::Rect(r) => r.half_length.hypot(r.half_width),
-            Shape::Circle { r, .. } => r,
-        };
-        self.reach = self.reach.max(reach);
+        let (cx, cy, r) = cover.fields.circle();
+        self.reach = self.reach.max((cx - self.x).hypot(cy - self.y) + r);
         self.covers.push(cover);
     }
+}
+
+/// How much further each side of a rectangle reaches, `[back, front, right,
+/// left]` in its own frame, for fields grown by `by` the way a robot travels
+/// at `relative` to its heading: the side nearest that way.
+fn toward(relative: f64, by: f64) -> [f64; 4] {
+    let (sin, cos) = relative.sin_cos();
+    let mut reach = [0.0; 4];
+    let side = if cos.abs() >= sin.abs() {
+        usize::from(cos > 0.0)
+    } else {
+        2 + usize::from(sin > 0.0)
+    };
+    reach[side] = by;
+    reach
 }
 
 /// The angle between two headings, 0 to π.
@@ -640,6 +679,7 @@ mod tests {
             length_m: 2.1,
             width_m: 1.3,
             side_margin_m: 0.3,
+            front_margin_m: 0.3,
             turns_on_spot: true,
         }
     }
@@ -650,6 +690,7 @@ mod tests {
             length_m: 0.8,
             width_m: 0.6,
             side_margin_m: 0.3,
+            front_margin_m: 0.3,
             turns_on_spot: true,
         }
     }
@@ -773,6 +814,7 @@ mod tests {
             length_m: 1.0,
             width_m: 1.0,
             side_margin_m,
+            front_margin_m: side_margin_m,
             turns_on_spot: false,
         };
         let models = [square("wide", 0.5), square("narrow", 0.1)];
@@ -981,5 +1023,58 @@ mod tests {
                 "x {x}: {pairs:?}"
             );
         }
+    }
+
+    /// A robot coming in west to stand on `n` reaches 1 m past its body that
+    /// way, as far as the body of one standing on `s` 2.6 m west: the two
+    /// interfere, which by the side margin alone they would not. Coming in
+    /// east instead, its fields reach the other way and they do not.
+    #[test]
+    fn a_robot_coming_in_reaches_by_its_front_margin_the_way_it_travels() {
+        let reaching = [ModelOutline {
+            front_margin_m: 1.0,
+            ..carrier()
+        }];
+        let nodes = |from_x: f64| {
+            [
+                node("n", 0.0, 0.0),
+                node("in", from_x, 0.0),
+                node("s", -2.6, 0.0),
+                node("s0", -2.6, -5.0),
+            ]
+        };
+        let links = [link("in", "n"), link("s0", "s")];
+        let west = nodes(5.0);
+        assert!(interfering_pairs(&west, &links, &[carrier()], every).is_empty());
+        let pairs = interfering_pairs(&west, &links, &reaching, every);
+        assert_eq!(ids(&pairs), [("n", "s")]);
+
+        let east = nodes(-5.0);
+        let pairs = interfering_pairs(&east, &links, &reaching, every);
+        assert!(pair(&pairs, "n", "s").is_none(), "{pairs:?}");
+
+        // A curve whose bulge comes to 2.5 m west of `n` reaches the fields of
+        // one coming in west, not those by the side margin alone.
+        let half_circle = Nurbs::arc([-4.5, -2.0], 0.0, [-4.5, 2.0]).unwrap();
+        let nodes = [
+            node("n", 0.0, 0.0),
+            node("in", 5.0, 0.0),
+            node("c0", -4.5, -2.0),
+            node("c1", -4.5, 2.0),
+        ];
+        let links = [
+            link("in", "n"),
+            SiteLink {
+                curve: Some(&half_circle),
+                ..link("c0", "c1")
+            },
+        ];
+        let by_side = interfering_link_nodes(&nodes, &links, &[carrier()], every);
+        assert!(
+            link_node(&by_side, "c0", "c1", "n").is_none(),
+            "{by_side:?}"
+        );
+        let ahead = interfering_link_nodes(&nodes, &links, &reaching, every);
+        assert!(link_node(&ahead, "c0", "c1", "n").is_some(), "{ahead:?}");
     }
 }

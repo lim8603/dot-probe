@@ -21,14 +21,17 @@ use probe_world::{
 /// Solution does not say, m: the default a model is entered with.
 pub const DEFAULT_FIELD_SIDE_MARGIN_M: f64 = 0.3;
 
-/// A robot model's body and the side margin of its fields, as the roster
-/// declares them, m.
+/// A robot model's body and the margins of its fields, as the roster declares
+/// them, m.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Footprint {
     /// Along its heading.
     pub length_m: f64,
     pub width_m: f64,
     pub field_side_margin_m: f64,
+    /// Past its body the way it comes in to stand on a node (see
+    /// [`probe_world::ModelOutline::front_margin_m`]).
+    pub field_front_margin_m: f64,
 }
 
 /// What of a robot sets which nodes interfere.
@@ -47,6 +50,7 @@ impl RobotOutline {
                 o.footprint.length_m,
                 o.footprint.width_m,
                 o.footprint.field_side_margin_m,
+                o.footprint.field_front_margin_m,
             ]
         };
         f(self)
@@ -127,6 +131,7 @@ impl NodePairs {
                 length_m: o.footprint.length_m,
                 width_m: o.footprint.width_m,
                 side_margin_m: o.footprint.field_side_margin_m,
+                front_margin_m: o.footprint.field_front_margin_m,
                 turns_on_spot: o.turns_on_spot,
             })
             .collect();
@@ -241,6 +246,7 @@ mod tests {
                 length_m: 2.1,
                 width_m: 1.3,
                 field_side_margin_m: 0.3,
+                field_front_margin_m: 0.3,
             },
             turns_on_spot: true,
             follows_curves,
@@ -259,6 +265,7 @@ mod tests {
                 length_m: 0.8,
                 width_m: 0.6,
                 field_side_margin_m: 0.3,
+                field_front_margin_m: 0.3,
             },
             ..said
         };

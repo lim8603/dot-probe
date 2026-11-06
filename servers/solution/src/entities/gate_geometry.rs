@@ -43,6 +43,9 @@ pub(crate) struct RobotEnvelope {
     pub pio: BTreeSet<String>,
     /// How far its safety fields reach past the body's sides.
     pub side_margin_m: f64,
+    /// How far the fields of one slowing to stand on a node reach past its
+    /// body the way it comes in (see [`probe_world::ModelOutline::front_margin_m`]).
+    pub front_margin_m: f64,
 }
 
 /// The envelopes once loaded with the declared payload that gives each model
@@ -759,6 +762,7 @@ mod tests {
             accepts: None,
             pio: BTreeSet::new(),
             side_margin_m: 0.3,
+            front_margin_m: 0.3,
         }
     }
 
@@ -1017,6 +1021,7 @@ mod tests {
             accepts: None,
             pio: BTreeSet::new(),
             side_margin_m: 0.3,
+            front_margin_m: 0.3,
         }];
         let checks_none = run(&overlay, &robots_without, None);
         for key in [

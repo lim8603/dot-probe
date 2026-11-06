@@ -569,6 +569,7 @@ mod tests {
             accepts: None,
             pio: pio.iter().map(|m| (*m).to_owned()).collect::<BTreeSet<_>>(),
             side_margin_m: 0.3,
+            front_margin_m: 0.3,
         }
     }
 

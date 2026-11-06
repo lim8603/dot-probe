@@ -137,6 +137,14 @@ const CHARGER: ProtocolRef = ProtocolRef {
     medium: "IR",
 };
 
+/// How far the site's robots' fields reach past the body the way they come in
+/// to stand on a node, m: the spec's `field_front_margin`, `None` when it gives
+/// none and the side margin stands for it. See ADR-105.
+#[must_use]
+pub fn field_front_margin(spec: &SiteSpec) -> Option<f64> {
+    spec.values.get("field_front_margin").and_then(number)
+}
+
 /// The bundle of a laid-out site. `name` is the spec's.
 ///
 /// # Errors
@@ -167,6 +175,7 @@ pub fn bundle(
     let heading_deviation = read("heading_deviation");
     let support_width_ratio = read("support_width_ratio");
     let body_cog_height = read("body_cog_height");
+    let front_margin = field_front_margin(spec);
     if !issues.is_empty() {
         return Err(issues);
     }
@@ -264,6 +273,7 @@ pub fn bundle(
                     "support_width_mm": millimetres(m.width * support_width_ratio),
                     "deck_height_mm": deck.map(millimetres),
                     "body_cog_height_mm": millimetres(body_cog_height),
+                    "field_front_margin_mm": front_margin.map(millimetres),
                 }),
             }
         })

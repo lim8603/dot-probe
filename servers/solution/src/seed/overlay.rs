@@ -245,6 +245,8 @@ impl Verdict {
 /// `doc`, for the robots `site` was laid out for, each loaded with the
 /// `payloads` its slots take as the server's gate loads them, against the
 /// background's `walls` (unknown when `None`, and the wall check is skipped).
+/// Each model's fields reach `front_margin_m` past its body the way it comes
+/// in to stand, the side margin when `None` (see [`field_front_margin`](super::bundle::field_front_margin)).
 #[must_use]
 pub fn judge(
     site: &Site,
@@ -252,6 +254,7 @@ pub fn judge(
     charger_ratio: f64,
     walls: Option<&[[[f64; 2]; 2]]>,
     payloads: &[PayloadSpec],
+    front_margin_m: Option<f64>,
 ) -> Verdict {
     let saved = overlays::validate(doc).map_err(|e| e.to_string());
     let route = overlays::route_graph_defect(doc);
@@ -311,7 +314,7 @@ pub fn judge(
                     .map(|(_, d)| d.id)
                     .collect()
             }),
-            ..envelope(m)
+            ..envelope(m, front_margin_m)
         })
         .collect();
     let envelopes = gate_geometry::loaded(envelopes, &declared);
@@ -351,8 +354,10 @@ fn assigned(i: usize, m: &Model) -> AssignedModel {
 }
 
 /// The catalogue's AMR archetypes turn in place; a forklift archetype would
-/// bring its own drive and radius.
-fn envelope(m: &Model) -> RobotEnvelope {
+/// bring its own drive and radius. A front margin not given is the side
+/// margin.
+fn envelope(m: &Model, front_margin_m: Option<f64>) -> RobotEnvelope {
+    let side = f64::from(DEFAULT_FIELD_SIDE_MARGIN_MM) / 1000.0;
     RobotEnvelope {
         name: m.name.clone(),
         width_m: Some(m.width),
@@ -365,6 +370,7 @@ fn envelope(m: &Model) -> RobotEnvelope {
         slot_cols: 1,
         accepts: None,
         pio: BTreeSet::new(),
-        side_margin_m: f64::from(DEFAULT_FIELD_SIDE_MARGIN_MM) / 1000.0,
+        side_margin_m: side,
+        front_margin_m: front_margin_m.unwrap_or(side),
     }
 }

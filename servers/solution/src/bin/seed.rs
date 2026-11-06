@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, bail};
 use probe_solution_server::entities::gate_catalog::CheckStatus;
 use probe_solution_server::seed::background::draw;
-use probe_solution_server::seed::bundle::{bundle, report};
+use probe_solution_server::seed::bundle::{bundle, field_front_margin, report};
 use probe_solution_server::seed::knowledge::{KnowledgePack, PackIssue};
 use probe_solution_server::seed::layout::{Params, lay_out};
 use probe_solution_server::seed::orders::{ScheduleFile, orders, with_transfers};
@@ -92,6 +92,7 @@ fn main() -> anyhow::Result<()> {
         params.charger_ratio,
         Some(&background.walls),
         &spec.payloads,
+        field_front_margin(&spec),
     );
     let seed = bundle(&name, &spec, &pack, &site, (OVERLAY, BACKGROUND))
         .map_err(|i| issues("the bundle", &i))?;

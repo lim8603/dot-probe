@@ -100,6 +100,8 @@ interface ModelFormValues {
   curve_radius_floor_mm: string;
   /** How far the model's safety fields reach past its body's sides (mm); driving kinds only. */
   field_side_margin_mm: string;
+  /** How far its fields reach past the body the way it comes in to stand (mm); empty = the side margin. */
+  field_front_margin_mm: string;
   comm: string;
   /** Serial prefix for this model; empty falls back to the global setting. */
   serial_prefix: string;
@@ -134,6 +136,7 @@ const EMPTY_FORM: ModelFormValues = {
   heading_deviation_deg: '',
   curve_radius_floor_mm: String(DEFAULT_CURVE_RADIUS_FLOOR_MM),
   field_side_margin_mm: String(DEFAULT_FIELD_SIDE_MARGIN_MM),
+  field_front_margin_mm: '',
   comm: '',
   serial_prefix: '',
   payload_slots: EMPTY_CELL_ARRAY,
@@ -215,6 +218,10 @@ export default function RobotsView() {
           .string()
           .trim()
           .refine((v) => v === '' || (/^\d+$/.test(v) && Number(v) <= 1000), t('robots.validation.sideMarginRange')),
+        field_front_margin_mm: z
+          .string()
+          .trim()
+          .refine((v) => v === '' || (/^\d+$/.test(v) && Number(v) <= 5000), t('robots.validation.frontMarginRange')),
         max_payload_kg: z
           .string()
           .trim()
@@ -295,6 +302,7 @@ export default function RobotsView() {
         heading_deviation_deg: str(data?.heading_deviation_deg),
         curve_radius_floor_mm: str(data?.curve_radius_floor_mm ?? DEFAULT_CURVE_RADIUS_FLOOR_MM),
         field_side_margin_mm: str(data?.field_side_margin_mm ?? DEFAULT_FIELD_SIDE_MARGIN_MM),
+        field_front_margin_mm: str(data?.field_front_margin_mm),
         comm: data?.comm ?? '',
         serial_prefix: data?.serial_prefix ?? '',
         payload_slots: parseCellArray(data?.payload_slots),
@@ -393,6 +401,8 @@ export default function RobotsView() {
       // Left empty, the server stores its default.
       curve_radius_floor_mm: (fixed ? null : optionalInt(values.curve_radius_floor_mm)) ?? undefined,
       field_side_margin_mm: (fixed ? null : optionalInt(values.field_side_margin_mm)) ?? undefined,
+      // Left empty, the fleet reads the side margin.
+      field_front_margin_mm: fixed ? null : optionalInt(values.field_front_margin_mm),
       comm: values.comm.trim() || null,
       serial_prefix: values.serial_prefix.trim() || null,
       // Multi-load off means one slot, sent as a 1x1x1 cell array.
@@ -799,6 +809,19 @@ export default function RobotsView() {
                 />
               )}
             />
+            <Controller
+              name="field_front_margin_mm"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <TextField
+                  {...field}
+                  {...withUnit(t('robots.form.fieldFrontMarginMm'), { htmlInput: { inputMode: 'numeric' } })}
+                  fullWidth
+                  error={!!fieldState.error}
+                  helperText={fieldState.error?.message ?? t('robots.form.fieldFrontMarginHint')}
+                />
+              )}
+            />
           </Box>
         )}
         <Controller
@@ -997,6 +1020,13 @@ export default function RobotsView() {
                       {
                         label: t('robots.detail.sideMargin'),
                         value: t('robots.detail.sideMarginValue', { mm: selectedModel.field_side_margin_mm }),
+                      },
+                      {
+                        label: t('robots.detail.frontMargin'),
+                        value:
+                          selectedModel.field_front_margin_mm == null
+                            ? t('robots.detail.frontMarginSide')
+                            : t('robots.detail.frontMarginValue', { mm: selectedModel.field_front_margin_mm }),
                       },
                     ]),
                 { label: t('robots.detail.comm'), value: selectedModel.comm },

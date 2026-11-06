@@ -186,6 +186,10 @@ pub struct RobotModel {
     /// the simulated world draws a virtual scanner's fields with. Always set: 300
     /// unless entered. See ADR-101.
     pub field_side_margin_mm: i32,
+    /// How far the fields of one slowing to stand on a node reach past its
+    /// body the way it comes in, mm: what traffic planning and the promotion
+    /// gate grow its stand by that way. `None` = the side margin. See ADR-105.
+    pub field_front_margin_mm: Option<i32>,
     /// The site's tuned empty profile per axis, below the hardware's: a
     /// motion-kernel `Axes` (`speed_mps`, `accel_mps2`, …). An absent axis keeps
     /// the hardware's. See ADR-099.
@@ -276,6 +280,9 @@ pub struct UpsertRobotModel {
     /// mm, 0 to 1000; omitted = 300.
     #[serde(default = "default_field_side_margin")]
     pub field_side_margin_mm: i32,
+    /// mm, 0 to 5000; omitted = the side margin.
+    #[serde(default)]
+    pub field_front_margin_mm: Option<i32>,
     /// Omitted = untuned on every axis.
     #[serde(default = "empty_object")]
     #[schema(value_type = Object)]
@@ -331,6 +338,25 @@ const fn default_field_side_margin() -> i32 {
     DEFAULT_FIELD_SIDE_MARGIN_MM
 }
 
+/// Refuses safety field margins outside what a scanner draws: a side margin
+/// past 1 m, a front margin past 5 m.
+fn field_margins_in_range(body: &UpsertRobotModel) -> ApiResult<()> {
+    if !(0..=1000).contains(&body.field_side_margin_mm) {
+        return Err(ApiError::Validation(
+            "field_side_margin_mm must be 0 to 1000".to_owned(),
+        ));
+    }
+    if body
+        .field_front_margin_mm
+        .is_some_and(|mm| !(0..=5000).contains(&mm))
+    {
+        return Err(ApiError::Validation(
+            "field_front_margin_mm must be 0 to 5000".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
     if !ROBOT_KINDS.contains(&body.robot_kind.as_str()) {
         return Err(ApiError::Validation(format!(
@@ -374,11 +400,7 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
             return Err(ApiError::Validation(format!("{name} must be positive")));
         }
     }
-    if !(0..=1000).contains(&body.field_side_margin_mm) {
-        return Err(ApiError::Validation(
-            "field_side_margin_mm must be 0 to 1000".to_owned(),
-        ));
-    }
+    field_margins_in_range(body)?;
     if body
         .heading_deviation_deg
         .is_some_and(|deg| !(1..=180).contains(&deg))
@@ -573,9 +595,9 @@ async fn create(
              drive, multi_load, serial_prefix, turning_radius_mm, runtime_min, charge_time_min,
              path_deviation_mm, heading_deviation_deg, curve_radius_floor_mm,
              drive_profile, body_mass_kg, support_width_mm, deck_height_mm, body_cog_height_mm,
-             stability_margin, field_side_margin_mm)
+             stability_margin, field_side_margin_mm, field_front_margin_mm)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-                 $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)
+                 $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)
          RETURNING id",
     )
     .bind(&body.name)
@@ -610,6 +632,7 @@ async fn create(
     .bind(body.body_cog_height_mm)
     .bind(body.stability_margin)
     .bind(body.field_side_margin_mm)
+    .bind(body.field_front_margin_mm)
     .fetch_one(&state.pool)
     .await?;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -638,7 +661,7 @@ async fn update(
             path_deviation_mm = $25, heading_deviation_deg = $26, curve_radius_floor_mm = $27,
             drive_profile = $28, body_mass_kg = $29, support_width_mm = $30,
             deck_height_mm = $31, body_cog_height_mm = $32, stability_margin = $33,
-            field_side_margin_mm = $34, updated_at = now()
+            field_side_margin_mm = $34, field_front_margin_mm = $35, updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING id",
     )
@@ -676,6 +699,7 @@ async fn update(
     .bind(body.body_cog_height_mm)
     .bind(body.stability_margin)
     .bind(body.field_side_margin_mm)
+    .bind(body.field_front_margin_mm)
     .fetch_optional(&state.pool)
     .await?;
     if updated.is_none() {

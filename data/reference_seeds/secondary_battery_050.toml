@@ -55,6 +55,7 @@ order_duration = { value = 300, unit = "s", basis = { assumption = "A-151" } }
 order_jitter = { value = 0.2, unit = "ratio", basis = { assumption = "A-152" } }
 support_width_ratio = { value = 0.8, unit = "ratio", basis = { assumption = "A-154" } }
 body_cog_height = { value = 0.3, unit = "m", basis = { assumption = "A-155" } }
+field_front_margin = { value = 0.81, unit = "m", basis = { assumption = "A-156" } }
 
 # --- process zones, west to east in flow order ---------------------------------
 [[zone]]
