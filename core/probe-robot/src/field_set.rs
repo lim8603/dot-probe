@@ -739,6 +739,39 @@ impl FieldSetConfig {
         self.protective_m[index]
     }
 
+    /// How far past where its body front comes to rest, at most, the forward ladder's
+    /// protective field reaches while the robot slows at `decel` (m/s²) to stand on a
+    /// node, m. `None` when a rung of the ladder gives no protective length, or for a
+    /// deceleration that is not a positive finite number.
+    ///
+    /// Slowing, the robot asks for the rung below only once it is slow enough for it
+    /// and keeps the rung above until the scanner confirms the change, which may take
+    /// the confirm timeout. Each rung above the forward set is therefore still drawn at
+    /// the rung below's switch speed less what the timeout takes off it, short of where
+    /// the robot stands by the distance it then still needs to stop; the forward set is
+    /// drawn up to standing still. A table that grows a standing robot's outline ahead by
+    /// less than this reads the robot shorter than the fields it comes in with.
+    ///
+    /// The harder the deceleration, the farther the reach: give the hardest the robot
+    /// stands with. See ADR-105.
+    #[must_use]
+    pub fn stand_reach_m(&self, decel: f64) -> Option<f64> {
+        if !(decel.is_finite() && decel > 0.0) {
+            return None;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let confirm_s = self.confirm_timeout_ms as f64 / 1000.0;
+        let mut below = self.rung(0)?;
+        let mut reach = self.protective_of(below.id)?;
+        for &rung in &*self.tiers {
+            let protective = self.protective_of(rung.id)?;
+            let left = decel.mul_add(-confirm_s, switch_speed(&below)).max(0.0);
+            reach = reach.max(protective - left * left / (2.0 * decel));
+            below = rung;
+        }
+        Some(reach)
+    }
+
     /// Whether the warning fields' speeds come from the model's sizing.
     #[must_use]
     pub fn sizes_warnings(&self) -> bool {
@@ -1905,5 +1938,107 @@ mod tests {
         let protective = |id| set_outline(&c, id, body, 0.3, &here).unwrap().protective;
         assert!(protective(4).iter().any(|r| r.overlaps(&beside)));
         assert!(!protective(5).iter().any(|r| r.overlaps(&beside)));
+    }
+
+    /// Slowing at 1.2 m/s² with the scanner taking its 200 ms to confirm, the seed
+    /// ladder's 1.52 m/s rung is still drawn at 0.98 m/s, 0.40 m short of where the robot
+    /// stands: 1.40 m past its body front, against the 0.3 m its sides are grown by.
+    /// Slowing gently, the robot is farther back as each rung goes.
+    #[test]
+    fn a_robot_slowing_to_stand_reaches_ahead_by_the_rung_it_has_yet_to_leave() {
+        let c = ladder();
+        let hard = c.stand_reach_m(1.2).unwrap();
+        let left: f64 = 1.23 - SHORTER_SET_MARGIN / 2.0 - 1.2 * 0.2;
+        assert!((hard - (1.8 - left * left / 2.4)).abs() < 1e-12, "{hard}");
+        assert!((hard - 1.40).abs() < 0.005, "{hard}");
+        let gentle = c.stand_reach_m(0.5).unwrap();
+        let left: f64 = 0.3 - SHORTER_SET_MARGIN / 2.0 - 0.5 * 0.2;
+        assert!((gentle - (0.8 - left * left)).abs() < 1e-12, "{gentle}");
+
+        let two = creeping_and_fast().stand_reach_m(1.2).unwrap();
+        assert!(
+            two > 1.94 && two < 1.95,
+            "a fast set over the creep set is kept nearly to standing: {two}"
+        );
+
+        let creep_only = FieldSetConfig::new(
+            &[FieldSetSpec {
+                set: FieldSet {
+                    id: 1,
+                    max_speed: 0.3,
+                },
+                situations: vec![
+                    Situation::Standing,
+                    Situation::Forward,
+                    Situation::Reverse,
+                    Situation::Rotate,
+                ],
+                protective_m: Some(0.25),
+            }],
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            creep_only.stand_reach_m(1.2),
+            Some(0.25),
+            "without a ladder, the forward set as drawn"
+        );
+
+        assert_eq!(config().stand_reach_m(1.2), None, "no protective lengths");
+        for decel in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(c.stand_reach_m(decel), None, "{decel}");
+        }
+    }
+
+    /// Driven tick by tick through the selector, slowing at 1.2 m/s² from 1.5 m/s to a
+    /// stop while the scanner confirms each set as late as the confirm timeout allows,
+    /// the protective field never reaches past where the robot comes to rest farther than
+    /// [`FieldSetConfig::stand_reach_m`] says, and comes within a few ticks' slowing of it.
+    #[test]
+    fn the_stand_reach_bounds_what_the_selector_draws_slowing_to_stand() {
+        const TICK_MS: u64 = 20;
+        const TICK_S: f64 = 0.02;
+        let decel = 1.2;
+        let c = ladder();
+        let bound = c.stand_reach_m(decel).unwrap();
+        let mut s = FieldSetSelector::new(c.clone());
+        let cruise = VelocityCommand::new(1.5, 0.0);
+        let mut reported = Some(0);
+        for _ in 0..100 {
+            s.step(&cruise, None, 1.5, reported, 0, TICK_MS);
+            reported = s.requested();
+        }
+        assert_eq!(reported, Some(7), "cruising on the 1.52 m/s rung");
+
+        // The scanner reports each request this many ticks after it was made.
+        let lag = usize::try_from(c.confirm_timeout_ms / TICK_MS).unwrap();
+        let mut asked = std::collections::VecDeque::from(vec![reported; lag]);
+        let (mut speed, mut at) = (1.5_f64, 0.0_f64);
+        let mut drawn = Vec::new();
+        while speed > 0.0 {
+            let reported = asked.pop_front().flatten();
+            s.step(
+                &VelocityCommand::new(speed, 0.0),
+                None,
+                speed,
+                reported,
+                0,
+                TICK_MS,
+            );
+            asked.push_back(s.requested());
+            let protective = reported.and_then(|id| c.protective_of(id)).unwrap();
+            drawn.push((at, protective));
+            let next = decel.mul_add(-TICK_S, speed).max(0.0);
+            at += 0.5 * (speed + next) * TICK_S;
+            speed = next;
+        }
+        let reach = drawn
+            .iter()
+            .map(|&(x, protective)| protective - (at - x))
+            .fold(f64::MIN, f64::max);
+        assert!(reach <= bound + 1e-9, "{reach} past {bound}");
+        assert!(reach > bound - 0.05, "{reach} well short of {bound}");
     }
 }
