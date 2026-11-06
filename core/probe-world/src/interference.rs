@@ -175,37 +175,68 @@ pub fn interfering_link_nodes(
             continue;
         };
         let poses = link_poses(link, &nodes[from], &nodes[to]);
+        let covers: Vec<(usize, Vec<Cover>)> = models
+            .iter()
+            .enumerate()
+            .filter(|(m, _)| drives(*m, i))
+            .map(|(m, model)| (m, link_covers(&poses, link, model)))
+            .collect();
+        // Every cell the link's fields come within a node's reach of is looked
+        // in once, along its whole length: a long straight cover spans many
+        // cells, not only those round its middle.
+        let Some((x0, y0, x1, y1)) = covers
+            .iter()
+            .flat_map(|(_, list)| list)
+            .map(|cover| cover.fields.bounds())
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+        else {
+            continue;
+        };
+        let (lo, hi) = (
+            key(x0 - node_reach, y0 - node_reach),
+            key(x1 + node_reach, y1 + node_reach),
+        );
+        let near: Vec<usize> = (lo.0..=hi.0)
+            .flat_map(|cx| (lo.1..=hi.1).map(move |cy| (cx, cy)))
+            .flat_map(|k| grid.get(&k).into_iter().flatten().copied())
+            .filter(|&j| outlines[j].id != link.from && outlines[j].id != link.to)
+            .collect();
         let mut hits: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
-        for (m, model) in models.iter().enumerate() {
-            if !drives(m, i) {
-                continue;
-            }
-            for cover in link_covers(&poses, link, model) {
-                let (x, y) = cover.centre();
-                let reach = cover.reach();
-                let (cx, cy) = key(x, y);
-                let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy)));
-                for j in near.flat_map(|k| grid.get(&k).into_iter().flatten().copied()) {
+        for (m, list) in &covers {
+            for cover in list {
+                let (cx, cy, reach) = cover.fields.circle();
+                for &j in &near {
                     let node = &outlines[j];
-                    if node.id == link.from
-                        || node.id == link.to
-                        || (node.x - x).hypot(node.y - y) > node.reach + reach
+                    // What a robot covers on a node lies within the node's
+                    // reach, and its body within its fields: fields farther off
+                    // than that meet neither. The circle round the fields is
+                    // the cheaper test, so it goes first.
+                    let (dx, dy, r) = (node.x - cx, node.y - cy, node.reach + reach);
+                    if dx.mul_add(dx, dy * dy) > r * r
+                        || cover.fields.distance_to(node.x, node.y) > node.reach
                     {
                         continue;
                     }
+                    let pairs = hits.entry(j).or_default();
                     for on in &node.covers {
-                        if cover.fields.overlaps(&on.body) || on.fields.overlaps(&cover.body) {
-                            hits.entry(j).or_default().push((m, on.model));
+                        // Poses along a curve meet the same node over and over:
+                        // a pair found once is not tested again.
+                        if !pairs.contains(&(*m, on.model))
+                            && (cover.fields.overlaps(&on.body) || on.fields.overlaps(&cover.body))
+                        {
+                            pairs.push((*m, on.model));
                         }
                     }
                 }
             }
         }
-        let mut hits: Vec<(usize, Vec<(usize, usize)>)> = hits.into_iter().collect();
+        let mut hits: Vec<(usize, Vec<(usize, usize)>)> = hits
+            .into_iter()
+            .filter(|(_, pairs)| !pairs.is_empty())
+            .collect();
         hits.sort_by(|a, b| outlines[a.0].id.cmp(outlines[b.0].id));
         for (j, mut pairs) in hits {
             pairs.sort_unstable();
-            pairs.dedup();
             found.push(LinkNodePair {
                 from: link.from.to_owned(),
                 to: link.to.to_owned(),
@@ -300,24 +331,6 @@ fn link_covers(poses: &[(f64, f64, f64)], link: &SiteLink<'_>, model: &ModelOutl
         .collect()
 }
 
-impl Cover {
-    /// The centre of its fields.
-    fn centre(&self) -> (f64, f64) {
-        match self.fields {
-            Shape::Rect(r) => (r.cx, r.cy),
-            Shape::Circle { x, y, .. } => (x, y),
-        }
-    }
-
-    /// The farthest its fields reach from [`Self::centre`].
-    fn reach(&self) -> f64 {
-        match self.fields {
-            Shape::Rect(r) => r.half_length.hypot(r.half_width),
-            Shape::Circle { r, .. } => r,
-        }
-    }
-}
-
 /// The ways `models` are on each of `nodes`, by the `links` each drives (see
 /// [`interfering_pairs`]); a node no model stands or turns on is left out.
 fn node_outlines<'a>(
@@ -392,7 +405,13 @@ enum Shape {
 impl Shape {
     fn overlaps(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Rect(a), Self::Rect(b)) => a.overlaps(b),
+            // Shapes whose circles do not meet do not either; the circles are
+            // far cheaper to test than the rectangles.
+            (Self::Rect(a), Self::Rect(b)) => {
+                let ((ax, ay, ar), (bx, by, br)) = (self.circle(), other.circle());
+                let (dx, dy, r) = (bx - ax, by - ay, ar + br);
+                dx.mul_add(dx, dy * dy) <= r * r && a.overlaps(b)
+            }
             (Self::Circle { x, y, r }, Self::Rect(rect))
             | (Self::Rect(rect), Self::Circle { x, y, r }) => rect_distance(rect, *x, *y) <= *r,
             (
@@ -403,6 +422,33 @@ impl Shape {
                     r: r2,
                 },
             ) => (x2 - x).hypot(y2 - y) <= r + r2,
+        }
+    }
+
+    /// The circle it lies in, `(x, y, r)`.
+    fn circle(&self) -> (f64, f64, f64) {
+        match *self {
+            Self::Rect(rect) => (rect.cx, rect.cy, rect.half_length.hypot(rect.half_width)),
+            Self::Circle { x, y, r } => (x, y, r),
+        }
+    }
+
+    /// The box it lies in, `(x0, y0, x1, y1)`.
+    fn bounds(&self) -> (f64, f64, f64, f64) {
+        match self {
+            Self::Rect(rect) => rect.corners().iter().fold(
+                (f64::MAX, f64::MAX, f64::MIN, f64::MIN),
+                |(x0, y0, x1, y1), &(x, y)| (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+            ),
+            Self::Circle { x, y, r } => (x - r, y - r, x + r, y + r),
+        }
+    }
+
+    /// How far `(x, y)` lies from it; 0 inside it.
+    fn distance_to(&self, x: f64, y: f64) -> f64 {
+        match self {
+            Self::Rect(rect) => rect_distance(rect, x, y),
+            Self::Circle { x: cx, y: cy, r } => ((x - cx).hypot(y - cy) - r).max(0.0),
         }
     }
 }
@@ -915,5 +961,25 @@ mod tests {
         let clear = nodes(3.0);
         let pairs = interfering_link_nodes(&clear, &links, &[carrier()], every);
         assert!(link_node(&pairs, "a", "b", "c").is_none(), "{pairs:?}");
+    }
+
+    /// A long straight link reaches a node beside it near either end, far from
+    /// its middle, as much as one beside its middle.
+    #[test]
+    fn a_long_straight_link_interferes_with_a_node_beside_either_end() {
+        for x in [2.0, 15.0, 28.0] {
+            let nodes = [
+                node("a", 0.0, 0.0),
+                node("b", 30.0, 0.0),
+                node("c", x, 1.5),
+                node("d", x, 11.5),
+            ];
+            let links = [link("a", "b"), link("c", "d")];
+            let pairs = interfering_link_nodes(&nodes, &links, &[carrier()], every);
+            assert!(
+                link_node(&pairs, "a", "b", "c").is_some(),
+                "x {x}: {pairs:?}"
+            );
+        }
     }
 }
