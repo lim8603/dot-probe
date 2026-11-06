@@ -97,6 +97,7 @@ use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::{PioCommand, PioHandle, PioHeard};
 use probe_runtime::teleop::AttachmentAction;
+use probe_runtime::teleop_interlock::AttachmentSnapshot;
 use probe_runtime::{AsyncHandle, ChargeContactor, ControlSender, DataStore, PayloadReading};
 use probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M;
 use probe_world::protocol::PinnedProtocol;
@@ -2123,6 +2124,15 @@ fn report_marker(done: std::io::Result<()>, doing: &str, control: &ControlSender
     }
 }
 
+/// The transfer device's mode and snapshot, both from one publish: a lift is judged
+/// on its mode and its height together, and the mode read apart may already be the
+/// next cycle's while the height is still this one's. See ADR-108.
+fn transfer_reading(
+    device: Option<&AttachmentEnds>,
+) -> (Option<RuntimeMode>, Option<AttachmentSnapshot>) {
+    device.map(AttachmentEnds::state).unzip()
+}
+
 /// What `robot` senses at `now_ms`, with the paths completed and dropped since the
 /// last cycle.
 fn sense<'a>(
@@ -2132,9 +2142,7 @@ fn sense<'a>(
     dropped: &'a [Uuid],
     missed: &'a [Uuid],
 ) -> Sensed<'a> {
-    // The mode and the height a lift is judged on come from one publish.
-    let device = robot.transfer.map(AttachmentEnds::state);
-    let transfer = device.map(|(_, snapshot)| snapshot);
+    let (transfer_device, transfer) = transfer_reading(robot.transfer);
     Sensed {
         now_ms,
         pio: robot
@@ -2148,7 +2156,7 @@ fn sense<'a>(
         completed,
         dropped,
         missed,
-        transfer_device: device.map(|(mode, _)| mode),
+        transfer_device,
         lift_mm: transfer.and_then(|t| t.lift_height_mm),
         charge_contactor: robot.charge.as_ref().map(ChargeContactor::conducting),
         charge_open: robot
