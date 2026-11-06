@@ -1129,6 +1129,37 @@ impl PathFollower {
         self.wheel_lever = if lever >= 0.0 { lever } else { 0.0 };
     }
 
+    /// Whether the robot at `(x, y, theta)`, setting out on its path within the
+    /// arrival distance of the path's first waypoint `wp`, takes the leg after it
+    /// from where it stands: it heads along that leg's start within the angle it
+    /// would set off inside after a turn there. The leg to `wp` is then no leg to
+    /// drive: its bearing from a robot a few millimetres off the node's centre is
+    /// noise, and turning to it would set the robot off that far off the next
+    /// leg's line. A robot that must turn onto the next leg still drives to the
+    /// centre first and turns there. See ADR-107.
+    fn sets_off_from_here(&self, wp: &Waypoint, x: f64, y: f64, theta: f64) -> bool {
+        if self.current_index != 0
+            || wp.from.is_some()
+            || wp.leg.precise
+            || wp.theta.is_some()
+            || wp.distance_to(x, y) >= self.arrival(wp)
+        {
+            return false;
+        }
+        let Some(next) = self.waypoints.get(1) else {
+            return false;
+        };
+        let within = if next.leg.turn_at_start {
+            self.sets_off_within(next)
+        } else {
+            self.tuning.depart_rad
+        };
+        matches!(
+            self.track((wp.x, wp.y), next),
+            Ok(Some(track)) if kinematics::delta_theta(theta, track.start_heading()).abs() <= within
+        )
+    }
+
     /// Whether a free leg to `wp` may start from `(x, y, theta)` without a turn on
     /// the spot: the robot heads for `wp` within [`LegTuning::depart_rad`], or has
     /// reached it already. One that cannot turn on the spot goes only where it
@@ -1476,6 +1507,7 @@ impl PathFollower {
         }
         let reach = self.reach(self.current_index, origin);
         let arrived = match frame {
+            _ if self.sets_off_from_here(wp, robot_x, robot_y, robot_theta) => true,
             None => {
                 wp.distance_to(robot_x, robot_y) < reach
                     // If waypoint specifies heading, also check heading arrival.

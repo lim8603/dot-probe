@@ -2261,6 +2261,66 @@ fn a_turn_onto_a_leg_that_is_not_precise_sets_off_inside_the_departure_angle() {
     }
 }
 
+/// A robot that stood a hair farther from a node's centre than it stops within,
+/// sent on from that node along a straight leg it already heads along, sets off
+/// along the leg's line: the millimetres between it and the centre are no heading
+/// to turn to. Turning to face the centre first, it would set off as far off the
+/// line as the departure angle lets and swing wide of it. See ADR-107.
+#[test]
+fn a_robot_standing_a_hair_off_a_nodes_centre_sets_off_along_the_line() {
+    const RATE: f64 = 0.6;
+    const ACCEL: f64 = 0.5;
+    const DT: f64 = 0.01;
+    let tuning = LegTuning::default();
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_turn_rate(RATE);
+    p.set_waypoints(vec![
+        Waypoint::new(0.0, 0.0).with_leg(tangent(true)),
+        Waypoint::new(3.5, 0.0).with_leg(tangent(true)),
+    ]);
+    let (mut x, mut y, mut theta) = (
+        -1.02 * tuning.node_stop_m,
+        -0.2 * tuning.node_stop_m,
+        0.0_f64,
+    );
+    let (mut turn, mut speed, mut moved) = (0.0_f64, 0.0_f64, false);
+    let (mut turned, mut widest) = (0.0_f64, 0.0_f64);
+    for _ in 0..2_000 {
+        p.set_turn_now(turn, !moved);
+        p.advance_if_arrived(x, y, theta);
+        if p.is_complete() {
+            break;
+        }
+        let cmd = p.compute_velocity(x, y, theta);
+        moved |= cmd.linear > 0.0;
+        turn += (cmd.angular - turn).clamp(-RATE * DT, RATE * DT);
+        speed += (cmd.linear - speed).clamp(-ACCEL * DT, ACCEL * DT);
+        theta += turn * DT;
+        x += speed * theta.cos() * DT;
+        y += speed * theta.sin() * DT;
+        if !moved {
+            turned = turned.max(theta.abs());
+        }
+        widest = widest.max(y.abs());
+    }
+    assert!(p.is_complete(), "{:?}", p.fault());
+    assert!(turned < tuning.align_rad, "turns {turned} rad on the spot");
+    assert!(widest < 0.005, "{widest} m off the line");
+
+    // The end of a precise leg is reached only within its stop distance, however
+    // the robot heads.
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![
+        Waypoint::new(0.0, 0.0).with_leg(Leg {
+            precise: true,
+            ..tangent(true)
+        }),
+        Waypoint::new(3.5, 0.0).with_leg(tangent(true)),
+    ]);
+    p.advance_if_arrived(-1.02 * tuning.node_stop_m, 0.0, 0.0);
+    assert_eq!(p.leg_index(), 0, "a precise leg is driven to its end");
+}
+
 /// Where two legs join bent inside the departure angle, the robot drives
 /// through onto a leg that may turn at its start as onto one that may not, as it
 /// would set off from there without turning anyway. A precise leg after the
