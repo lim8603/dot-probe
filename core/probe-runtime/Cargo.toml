@@ -37,6 +37,12 @@ libc = "0.2"
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = ["Win32_System_WindowsProgramming"] }
 
+[features]
+# Constructors that let another crate's tests stand in for a running runtime, such
+# as attachment ends over cells the test publishes itself. Enabled from dev-dependencies
+# only.
+test-support = []
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }
 

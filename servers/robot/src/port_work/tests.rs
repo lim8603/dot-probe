@@ -1580,3 +1580,28 @@ fn a_run_names_its_steps_timeout_codes_by_what_it_does() {
         assert_eq!(work.run_kind(), run);
     }
 }
+
+/// Between the attachment runtime's two stores of a publish its mode alone is a cycle
+/// ahead: a lift read holding there would carry the height it had before it got
+/// there, a false height failure. The work reads the mode and the height of one
+/// publish. See ADR-108.
+#[test]
+fn the_work_reads_a_lifts_mode_and_height_from_one_publish() {
+    use probe_runtime::attachment_runtime::{AttachmentEnds, SharedRuntimeMode, SharedSnapshot};
+    use probe_runtime::teleop_interlock::AttachmentSnapshot;
+
+    let (mode, snapshot) = (SharedRuntimeMode::new(), SharedSnapshot::default());
+    let short = AttachmentSnapshot {
+        lift_height_mm: Some(990),
+        ..AttachmentSnapshot::default()
+    };
+    snapshot.set_with_mode(RuntimeMode::Active, short);
+    mode.set(RuntimeMode::Holding);
+    let ends = AttachmentEnds::detached(mode, snapshot);
+    assert_eq!(ends.mode(), RuntimeMode::Holding, "the next publish begun");
+
+    let (device, transfer) = super::transfer_reading(Some(&ends));
+    assert_eq!(device, Some(RuntimeMode::Active));
+    assert_eq!(transfer.and_then(|t| t.lift_height_mm), Some(990));
+    assert_eq!(super::transfer_reading(None), (None, None));
+}

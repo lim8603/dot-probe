@@ -99,6 +99,8 @@ virtual = [
 
 [dev-dependencies]
 probe-world = { path = "../../core/probe-world", features = ["seeded-protocols"] }
+# Attachment ends over cells a test publishes, to read a lift as the work does.
+probe-runtime = { path = "../../core/probe-runtime", features = ["test-support"] }
 async-trait = { workspace = true }
 # A broker in the test process, for the fleet link to reach the fleet's adapter through.
 rumqttd = { workspace = true }

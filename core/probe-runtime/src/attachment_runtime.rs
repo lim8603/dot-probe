@@ -661,6 +661,20 @@ impl AttachmentEnds {
         self.snapshot.get_with_mode()
     }
 
+    /// Ends over a mode and a snapshot the caller publishes, with no runtime behind
+    /// them: a command fails as [`RuntimeError::ChannelClosed`]. For a test of a
+    /// reader, which can then publish a mode a cycle ahead of the snapshot.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn detached(mode: SharedRuntimeMode, snapshot: SharedSnapshot) -> Self {
+        let (command_tx, _) = cbc::bounded(1);
+        Self {
+            mode,
+            snapshot,
+            command_tx,
+        }
+    }
+
     /// As [`AttachmentRuntimeHandle::send`].
     ///
     /// # Errors
