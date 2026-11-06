@@ -4135,22 +4135,40 @@ mod tests {
     /// jerk-limited profile: how far off the path it ran (m), its fastest speed on
     /// the bend against the speed its lateral limit allows there, its largest lateral
     /// acceleration on the bend against that limit, how fast it was going as the path
-    /// ended (m/s), and how the path ended.
+    /// ended (m/s), how the path ended, and how long it took (ms).
     struct JerkRun {
         off: f64,
         over: f64,
         lateral: f64,
         arrival: f64,
         end: PathEnd,
+        ms: u64,
     }
 
     /// Drives the bend of [`round_a_bend_through`] at a model lateral acceleration of
     /// 0.5 m/s² narrowed to `lateral` by the envelope, slowing at `decel` (m/s²) with
-    /// `jerk` (m/s³, `0.0` = none), ticking every `period_ms`.
+    /// `jerk` (m/s³, `0.0` = none), ticking every `period_ms`. It speeds up no faster
+    /// than it slows down.
     fn jerk_round_a_bend(
         radius: f64,
         lateral: f64,
         (decel, jerk): (f64, f64),
+        period_ms: u32,
+    ) -> JerkRun {
+        drive_round_a_bend(
+            radius,
+            lateral,
+            (0.8_f64.min(decel), decel, jerk),
+            period_ms,
+        )
+    }
+
+    /// As [`jerk_round_a_bend`], speeding up at `accel` (m/s²) whatever the robot
+    /// slows down at, as a site that tunes only how it slows down leaves it.
+    fn drive_round_a_bend(
+        radius: f64,
+        lateral: f64,
+        (accel, decel, jerk): (f64, f64, f64),
         period_ms: u32,
     ) -> JerkRun {
         use crate::types::{Attitude, DriveMethod, DriveProfile, Leg};
@@ -4186,7 +4204,7 @@ mod tests {
         let mut rt = RobotRuntime::new(config);
         let mut profile = DriveProfile::for_method(DriveMethod::Straight);
         profile.linear_decel = decel;
-        profile.linear_accel = profile.linear_accel.min(decel);
+        profile.linear_accel = accel;
         profile.angular_accel = 1.5;
         profile.angular_decel = 1.5;
         profile.max_angular_speed = 3.0;
@@ -4204,8 +4222,9 @@ mod tests {
             lateral: 0.0,
             arrival: 0.0,
             end: PathEnd::Unfinished,
+            ms: 0,
         };
-        for _ in 0..200_000 / period_ms {
+        for tick in 1..=200_000 / period_ms {
             let before = rt.current_velocity().ground_speed();
             rt.tick_into(
                 u64::from(period_ms),
@@ -4234,6 +4253,7 @@ mod tests {
             }
             if run.end != PathEnd::Unfinished {
                 run.arrival = before;
+                run.ms = u64::from(tick * period_ms);
                 break;
             }
         }
@@ -4308,6 +4328,133 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// How a differential robot started from standing and stopped at the end of a
+    /// straight leg: how long it took (ms), the farthest it ran beside the line (m),
+    /// how far it covered from when it last slowed from its top speed to standing
+    /// (m), how fast it was going as the path ended (m/s), and how the path ended.
+    struct StartStop {
+        ms: u64,
+        off: f64,
+        slowing_m: f64,
+        arrival: f64,
+        end: PathEnd,
+    }
+
+    /// Drives a straight leg `length` m long from standing, speeding up at `accel`,
+    /// slowing down at `decel` (m/s²) with `jerk` (m/s³, `0.0` = none) to a top speed
+    /// of 1.5 m/s, ticking every `period_ms`.
+    fn start_and_stop(
+        length: f64,
+        (accel, decel, jerk): (f64, f64, f64),
+        period_ms: u32,
+    ) -> StartStop {
+        use crate::types::{Attitude, DriveMethod, DriveProfile, Leg};
+        let along = Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: false,
+            ..Leg::FREE
+        };
+        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+            .with_kinematics(KinematicsModel::Differential, 0.5)
+            .with_velocity_limits(1.5, 3.0)
+            .with_start_warning(crate::StartWarningConfig {
+                warning_ms: 0,
+                ..crate::StartWarningConfig::default()
+            });
+        let mut rt = RobotRuntime::new(config);
+        let mut profile = DriveProfile::for_method(DriveMethod::Straight);
+        profile.linear_accel = accel;
+        profile.linear_decel = decel;
+        profile.linear_jerk = jerk;
+        rt.shaper.set_profile(profile);
+        rt.initialize().unwrap();
+        rt.start_navigation(
+            &TaskSpec::new(Uuid::nil(), "navigate"),
+            vec![Waypoint::new(length, 0.0).with_leg(along)],
+        )
+        .unwrap();
+        let mut run = StartStop {
+            ms: 0,
+            off: 0.0,
+            slowing_m: 0.0,
+            arrival: 0.0,
+            end: PathEnd::Unfinished,
+        };
+        // Each tick's position and speed: the slowdown begins where the speed last
+        // stood within a hair of its top.
+        let mut trace: Vec<(f64, f64)> = Vec::new();
+        for tick in 1..=200_000 / period_ms {
+            let before = rt.current_velocity().ground_speed();
+            rt.tick_into(
+                u64::from(period_ms),
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |e| match e {
+                    RuntimeEvent::NavigationCompleted { .. } => run.end = PathEnd::Done,
+                    RuntimeEvent::NavigationFailed { .. } => run.end = PathEnd::Failed,
+                    _ => {}
+                },
+            );
+            run.off = run.off.max(rt.y().abs());
+            trace.push((rt.x(), rt.current_velocity().ground_speed()));
+            if run.end != PathEnd::Unfinished {
+                run.arrival = before;
+                run.ms = u64::from(tick * period_ms);
+                let top = trace.iter().map(|&(_, v)| v).fold(0.0, f64::max);
+                let from = trace
+                    .iter()
+                    .rev()
+                    .find(|&&(_, v)| v >= top - 1e-3)
+                    .map_or(rt.x(), |&(x, _)| x);
+                run.slowing_m = rt.x() - from;
+                break;
+            }
+        }
+        run
+    }
+
+    /// Measures a seed model standing at a tuned 0.55 m/s² against the straight
+    /// drive's 1.2 m/s², with and without a jerk, at a 20 ms period: a 2 m bend at
+    /// the seed's 0.5 m/s² lateral limit, and a 10 m leg from standing to standing.
+    /// The model speeds up at 0.8 m/s² throughout. Run with
+    /// `cargo test -p probe-robot --release --lib stand_jerk_table -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement printed as a table, not a check"]
+    fn stand_jerk_table() {
+        println!(
+            "| slowing | jerk | bend: off the path, mm | bend speed / allowed | lateral / allowed | arriving, m/s | s | 10 m: s | slowing over, m | arriving, m/s | end |"
+        );
+        println!("|---|---|---|---|---|---|---|---|---|---|---|");
+        for (decel, jerk) in [
+            (1.2, 0.0),
+            (0.55, 0.0),
+            (0.55, 2.0),
+            (0.55, 1.4),
+            (0.55, 1.0),
+            (0.55, 0.7),
+            (1.2, 1.4),
+        ] {
+            let bend = drive_round_a_bend(2.0, 0.5, (0.8, decel, jerk), 20);
+            let line = start_and_stop(10.0, (0.8, decel, jerk), 20);
+            #[allow(clippy::cast_precision_loss)]
+            let s = |ms: u64| ms as f64 / 1000.0;
+            println!(
+                "| {decel} | {jerk} | {:.2} | {:.3} | {:.3} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:?} {:?} |",
+                bend.off * 1e3,
+                bend.over,
+                bend.lateral,
+                bend.arrival,
+                s(bend.ms),
+                s(line.ms),
+                line.slowing_m,
+                line.arrival,
+                bend.end,
+                line.end
+            );
+            assert!(line.off < 1e-6);
         }
     }
 
