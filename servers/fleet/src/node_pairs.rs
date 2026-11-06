@@ -106,6 +106,7 @@ impl NodePairs {
         if self.built_for.as_ref() == Some(&outlines) {
             return;
         }
+        let started = std::time::Instant::now();
         let models: Vec<ModelOutline> = outlines
             .iter()
             .enumerate()
@@ -158,6 +159,15 @@ impl NodePairs {
                 .collect(),
         );
         self.table = Arc::new(table);
+        // Worked out inside the tick: how often and how long shows whether the
+        // tick can afford it as robots join and announce how they drive.
+        tracing::info!(
+            outlines = outlines.len(),
+            nodes = self.partners.len(),
+            links = self.links.len(),
+            elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+            "the interfering node pairs are worked out again"
+        );
         self.built_for = Some(outlines);
     }
 
