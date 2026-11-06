@@ -1954,6 +1954,11 @@ mod tests {
         let gentle = c.stand_reach_m(0.5).unwrap();
         let left: f64 = 0.3 - SHORTER_SET_MARGIN / 2.0 - 0.5 * 0.2;
         assert!((gentle - (0.8 - left * left)).abs() < 1e-12, "{gentle}");
+        // The reference seed tunes its robots to stand at 0.55 m/s², which keeps
+        // the reach within its 0.81 m front margin; a touch harder would not.
+        let tuned = c.stand_reach_m(0.55).unwrap();
+        assert!(tuned <= 0.81 && tuned > 0.80, "{tuned}");
+        assert!(c.stand_reach_m(0.56).unwrap() > 0.81);
 
         let two = creeping_and_fast().stand_reach_m(1.2).unwrap();
         assert!(
