@@ -132,6 +132,28 @@ max_speed_mps = 1.6
 protective_m = 1.95
 situations = ["forward_fast"]
 
+# Between the creep set and the fast one, rungs the robot steps through as it slows
+# down and speeds up, so its protective field shortens with its speed rather than
+# staying drawn for 1.6 m/s until it creeps: each rung is as fast as the protective
+# field the rung below needs, 0.5 m longer, still stops it in time (ADR-079 Am.15).
+[[safety_fields.sets]]
+id = 5
+max_speed_mps = 0.86
+protective_m = 0.8
+situations = ["forward_fast"]
+
+[[safety_fields.sets]]
+id = 6
+max_speed_mps = 1.23
+protective_m = 1.3
+situations = ["forward_fast"]
+
+[[safety_fields.sets]]
+id = 7
+max_speed_mps = 1.52
+protective_m = 1.8
+situations = ["forward_fast"]
+
 [[safety_fields.sets]]
 id = 2
 max_speed_mps = 0.5

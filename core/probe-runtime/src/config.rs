@@ -716,7 +716,8 @@ pub struct SafetyFieldsSection {
     /// `"safety_controller"` when a safety controller monitors the encoders and cuts the
     /// drive itself. Required: it follows from the model's safety sensors.
     pub speed_guard: SpeedGuard,
-    /// Forward speed above which `forward_fast` applies, m/s.
+    /// Forward speed above which `forward_fast` applies, m/s. Above it the robot drives in
+    /// the slowest `forward_fast` set whose top speed covers its speed.
     pub fast_above_mps: Option<f64>,
     /// Turn rate above which forward motion is `curve_left` / `curve_right`, rad/s.
     pub curve_above_radps: Option<f64>,
@@ -785,7 +786,10 @@ pub struct FieldSetSection {
     /// direction, m.
     pub protective_m: f64,
     /// `standing`, `forward`, `forward_fast`, `curve_left`, `curve_right`, `reverse`,
-    /// `rotate`, `sideways`.
+    /// `rotate`, `sideways`. `forward_fast` may be given to several sets of different top
+    /// speeds, the forward ladder the robot steps up and down as its speed changes, so the
+    /// protective field shortens as the robot slows (ADR-079 Am.15); every other
+    /// situation to one set.
     #[serde(default)]
     pub situations: Vec<String>,
 }

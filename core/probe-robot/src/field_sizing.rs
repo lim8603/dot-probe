@@ -52,11 +52,16 @@ pub enum SizingError {
 pub struct WarningPlan {
     /// The protective field drawn for this set, which the warning fields stack on, m.
     pub protective_m: f64,
-    /// `speeds[0]` is the creep speed and `speeds[n]` the set's top speed; inside
+    /// `speeds[0]` is the floor the fields slow the robot to (the creep speed, or the
+    /// top speed of the forward set below) and `speeds[n]` the set's top speed; inside
     /// warning field `i` (1 = nearest) the robot drives at most `speeds[i - 1]`.
     pub speeds: Vec<f64>,
     /// Outer boundary of each warning field from the robot, nearest first, m.
     pub bounds_m: Vec<f64>,
+    /// Room in the nearest warning field kept for the change down to the set below:
+    /// what an obstacle closes at the floor speed while the scanner confirms that set,
+    /// m. Zero for a plan that slows to the creep speed.
+    pub switch_m: f64,
 }
 
 impl WarningPlan {
@@ -149,21 +154,43 @@ impl FieldSizing {
     /// moves them out, so each still has its full width to slow the robot in.
     #[must_use]
     pub fn warning_plan(&self, top_speed: f64, protective_m: f64) -> WarningPlan {
+        self.warning_plan_down_to(top_speed, self.creep_speed, protective_m, 0.0)
+    }
+
+    /// The warning fields for a forward set that changes down to the forward set below
+    /// it, whose top speed is `floor`: as [`warning_plan`](Self::warning_plan), but the
+    /// ladder slows the robot only to `floor`, where the set below takes over with its
+    /// shorter protective field and its own warning fields. The nearest band also holds
+    /// what an obstacle closes at `floor` for `switch_s` (the scanner's confirm timeout)
+    /// while the robot waits for that set. Slowing a fast set all the way to the creep
+    /// speed leaves no band within the scanner's reach above a few metres a second.
+    /// See ADR-079 Am.15.
+    #[must_use]
+    pub fn warning_plan_down_to(
+        &self,
+        top_speed: f64,
+        floor: f64,
+        protective_m: f64,
+        switch_s: f64,
+    ) -> WarningPlan {
+        let switch_m = floor * switch_s;
         let mut plan = WarningPlan {
             protective_m,
             speeds: vec![top_speed],
             bounds_m: Vec::new(),
+            switch_m,
         };
-        if top_speed <= self.creep_speed {
+        if top_speed <= floor {
             return plan;
         }
         for n in (1..=usize::from(self.max_warnings)).rev() {
-            let speeds = self.ladder(top_speed, n);
+            let speeds = Self::ladder(floor, top_speed, n);
             let mut bounds = Vec::with_capacity(n);
             let mut edge = protective_m;
             let mut fits = true;
             for i in 1..=n {
-                let band = self.band(speeds[i], speeds[i - 1]);
+                let room = if i == 1 { switch_m } else { 0.0 };
+                let band = self.band(speeds[i], speeds[i - 1]) + room;
                 if band < self.min_band_m {
                     fits = false;
                     break;
@@ -180,9 +207,9 @@ impl FieldSizing {
         plan
     }
 
-    /// Speeds `creep..=top` in `n` steps of equal braking distance.
-    fn ladder(&self, top: f64, n: usize) -> Vec<f64> {
-        let low = self.creep_speed * self.creep_speed;
+    /// Speeds `floor..=top` in `n` steps of equal braking distance.
+    fn ladder(floor: f64, top: f64, n: usize) -> Vec<f64> {
+        let low = floor * floor;
         let span = top * top - low;
         // Lossless: n is at most 16.
         #[allow(clippy::cast_precision_loss)]
@@ -226,7 +253,7 @@ impl FieldSizing {
     }
 
     /// The speed rung `rung` of `plan` allows when the robot slows at `decel` rather
-    /// than at its normal deceleration: rung 0 is the creep speed, and each rung above is
+    /// than at its normal deceleration: rung 0 is the plan's floor, and each rung above is
     /// as fast as its band still slows the robot to the rung below, never faster than
     /// the plan's own. Inside warning field `i` the robot drives at most rung `i - 1`, and
     /// rung `n` caps the set's top speed. At the normal deceleration or above it is the
@@ -240,7 +267,9 @@ impl FieldSizing {
         let mut speed = plan.speeds[0];
         let mut inner = plan.protective_m;
         for (i, &outer) in plan.bounds_m.iter().enumerate().take(rung) {
-            speed = plan.speeds[i + 1].min(self.entry_speed(speed, outer - inner, decel));
+            // The room kept for the change down is not room to slow in.
+            let room = if i == 0 { plan.switch_m } else { 0.0 };
+            speed = plan.speeds[i + 1].min(self.entry_speed(speed, outer - inner - room, decel));
             inner = outer;
         }
         speed
@@ -450,5 +479,52 @@ mod tests {
         let bare = s.warning_plan(0.3, s.protective_length(0.3));
         assert_eq!(bare.warnings(), 0);
         assert!((s.speed_at(&bare, 0, 0.1) - 0.3).abs() < 1e-12);
+    }
+
+    /// A 3 m/s set slowing to the creep speed has no band within a 10 m reach; slowing
+    /// only to the 2.88 m/s set below, it has several, the nearest wide enough to slow
+    /// to 2.88 and to wait out the change down.
+    #[test]
+    fn a_fast_set_slows_to_the_set_below_and_keeps_room_for_the_change_down() {
+        let s = sizing();
+        let (top, floor, switch_s) = (3.0, 2.88, 0.2);
+        let protective = s.protective_length(top);
+        assert_eq!(s.warning_plan(top, protective).warnings(), 0);
+
+        let plan = s.warning_plan_down_to(top, floor, protective, switch_s);
+        assert!(plan.warnings() >= 5, "{:?}", plan.bounds_m);
+        assert!(*plan.bounds_m.last().unwrap() <= s.max_reach_m);
+        assert!((plan.speeds[0] - floor).abs() < 1e-12);
+        assert!((plan.speed_inside(1) - floor).abs() < 1e-12);
+        assert!((plan.switch_m - floor * switch_s).abs() < 1e-12);
+        let nearest = plan.bounds_m[0] - plan.protective_m;
+        let needed = s.band(plan.speeds[1], floor) + floor * switch_s;
+        assert!((nearest - needed).abs() < 1e-9, "{nearest} vs {needed}");
+
+        let to_creep = s.warning_plan(1.5, s.protective_length(1.5));
+        assert!(
+            to_creep.switch_m.abs() < 1e-12,
+            "no change down below creep"
+        );
+        assert!(
+            s.warning_plan_down_to(1.0, 1.0, 1.0, switch_s)
+                .bounds_m
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_gentler_deceleration_does_not_count_the_room_kept_for_the_change_down() {
+        let s = sizing();
+        let plan = s.warning_plan_down_to(1.6, 1.2, 1.95, 0.2);
+        let decel = 0.25;
+        let slow = FieldSizing {
+            normal_decel: decel,
+            ..s
+        };
+        let entry = s.speed_at(&plan, 1, decel);
+        let room = plan.bounds_m[0] - plan.protective_m - plan.switch_m;
+        assert!(slow.band(entry, plan.speeds[0]) <= room + 1e-9);
+        assert!(entry < plan.speeds[1]);
     }
 }
