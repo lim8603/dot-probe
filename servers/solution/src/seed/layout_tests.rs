@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::background::draw;
-use super::bundle::{bundle, field_front_margin};
+use super::bundle::{bundle, field_front_margin, stand_decel};
 use super::knowledge::KnowledgePack;
 use super::layout::{Params, PlacedKind, Site, lay_out};
 use super::orders::{OrderRule, ScheduleFile, orders, with_transfers};
@@ -355,6 +355,26 @@ fn every_model_carries_its_stance() {
         );
         assert!(mm("deck_height_mm") > 0, "{}", m.name);
         assert!(mm("body_cog_height_mm") > 0, "{}", m.name);
+    }
+}
+
+/// Every model carries the stopping deceleration the spec tunes it to, and only
+/// that axis: the fleet hands it to the robot as its normal deceleration, which
+/// keeps how far its fields reach ahead while it slows to stand within the
+/// spec's front margin.
+#[test]
+fn every_model_is_tuned_to_the_specs_stopping_deceleration() {
+    let (spec, site, pack) = battery_50();
+    let decel = stand_decel(&spec).expect("the spec tunes the stopping deceleration");
+    assert!(decel > 0.0);
+    let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    for m in &seed.robot_models {
+        assert_eq!(
+            m.body["drive_profile"],
+            serde_json::json!({ "decel_mps2": decel }),
+            "{}",
+            m.name
+        );
     }
 }
 

@@ -1299,3 +1299,12 @@ unit = "m"
 applies_to = { industry = ["secondary_battery"] }
 where_to_look = "현장 스캐너 필드 세트 그림 · 제동 시험(로봇 제원 조사)"
 recorded = 2026-11-06
+
+[[assumption]]
+id = "A-157"
+statement = "이차전지 레퍼런스 현장의 AMR 은 노드에 서는 정상 감속을 0.55 m/s² 로 튜닝한다고 둔다 — 시드 네 기종의 사다리(ADR-079 Am.15 · 확인 기한 200 ms)가 서려고 다가오는 동안 앞 필드를 차체 앞 0.80 m 까지만 넘기는 가장 센 감속(0.5567 m/s² 이하)으로, A-156 의 앞 여유 0.81 m 안에 든다. 튜닝 전 직진 감속 1.2 m/s² 에서는 1.40 m 까지 넘는다(ADR-105 #410 · ADR-099 D1 현장 튜닝 칸). 비상 · 보호 제동은 이 값과 무관하다."
+value = 0.55
+unit = "m/s2"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 주행 튜닝 기록 · 제동 시험 · 스캐너 필드 세트 그림(로봇 제원 조사)"
+recorded = 2026-11-06

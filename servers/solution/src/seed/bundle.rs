@@ -145,6 +145,16 @@ pub fn field_front_margin(spec: &SiteSpec) -> Option<f64> {
     spec.values.get("field_front_margin").and_then(number)
 }
 
+/// The normal deceleration the site tunes its robots to stand on a node with,
+/// m/s²: the spec's `stand_decel`, `None` when it gives none and each robot keeps
+/// its hardware's. It bounds how far the fields of a robot slowing to stand reach
+/// past its body, so it is chosen to keep that reach within
+/// [`field_front_margin`]. See ADR-099 and ADR-105.
+#[must_use]
+pub fn stand_decel(spec: &SiteSpec) -> Option<f64> {
+    spec.values.get("stand_decel").and_then(number)
+}
+
 /// The bundle of a laid-out site. `name` is the spec's.
 ///
 /// # Errors
@@ -176,6 +186,9 @@ pub fn bundle(
     let support_width_ratio = read("support_width_ratio");
     let body_cog_height = read("body_cog_height");
     let front_margin = field_front_margin(spec);
+    // A tuned axis only: the others stay the hardware's.
+    let drive_profile =
+        stand_decel(spec).map_or_else(|| json!({}), |decel| json!({ "decel_mps2": decel }));
     if !issues.is_empty() {
         return Err(issues);
     }
@@ -274,6 +287,7 @@ pub fn bundle(
                     "deck_height_mm": deck.map(millimetres),
                     "body_cog_height_mm": millimetres(body_cog_height),
                     "field_front_margin_mm": front_margin.map(millimetres),
+                    "drive_profile": drive_profile.clone(),
                 }),
             }
         })
