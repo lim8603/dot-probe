@@ -777,6 +777,7 @@ impl RobotRuntime {
         };
         let Some(fields) = self.fields.as_mut() else {
             self.speed_held = SpeedHeld::default();
+            self.shaper.set_ceiling(f64::INFINITY);
             return f64::INFINITY;
         };
         let jerk = self.shaper.slowing_jerk(envelope);
@@ -801,6 +802,10 @@ impl RobotRuntime {
         };
         fields.set_still_gaining(gain);
         let allowed = fields.step(target, stage, speed, confirmed, warnings, delta_ms);
+        // The confirmed set's top is the one speed the robot must never pass, whatever
+        // its target does: the shaper lets its acceleration die away short of it.
+        self.shaper
+            .set_ceiling(fields.confirmed_top().unwrap_or(f64::INFINITY));
         let creeping = moving && fields.held_to_creep();
         self.speed_held = SpeedHeld {
             regen: creeping && regen_binds,
