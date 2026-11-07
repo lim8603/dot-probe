@@ -29,6 +29,11 @@ pub struct FieldSizing {
     /// builds up at it and dies away at it again as the robot lands on the slower speed.
     /// Infinite for a robot that slows as a trapezoid.
     pub normal_jerk: f64,
+    /// The highest acceleration the robot speeds up at, m/s². Under a jerk a robot still
+    /// speeding up when a warning field is breached first lets that acceleration die
+    /// away, so it starts slowing later than one cruising; without a jerk it drops the
+    /// acceleration at once and this does not count.
+    pub speeding_accel: f64,
     /// The speed inside the nearest warning field.
     pub creep_speed: f64,
     /// The narrowest warning band worth drawing: below it the boundary chatters within
@@ -51,6 +56,20 @@ pub enum SizingError {
     TooManyWarnings,
     #[error("normal_jerk must be above 0, infinite for none")]
     Jerk,
+    #[error("speeding_accel must be above 0 with a finite normal_jerk")]
+    SpeedingAccel,
+}
+
+/// How a robot changes its speed: what its warning fields are drawn for, or what it
+/// does now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rates {
+    /// Normal deceleration, m/s².
+    pub decel: f64,
+    /// The jerk the deceleration builds up and dies away at, m/s³; infinite for none.
+    pub jerk: f64,
+    /// The acceleration the robot speeds up at, m/s².
+    pub accel: f64,
 }
 
 /// The warning fields of one set: the speed inside each and where each begins.
@@ -111,6 +130,7 @@ impl FieldSizing {
             ("supplement_m", self.supplement_m),
             ("obstacle_speed", self.obstacle_speed),
             ("warning_reaction_s", self.warning_reaction_s),
+            ("speeding_accel", self.speeding_accel),
             ("creep_speed", self.creep_speed),
         ] {
             if !(v.is_finite() && v >= 0.0) {
@@ -119,6 +139,11 @@ impl FieldSizing {
         }
         if self.normal_jerk.is_nan() || self.normal_jerk <= 0.0 {
             return Err(SizingError::Jerk);
+        }
+        // Left at zero under a jerk, every robot speeding up would be held to slower
+        // rungs than drawn, with nothing to say why.
+        if self.normal_jerk.is_finite() && self.speeding_accel <= 0.0 {
+            return Err(SizingError::SpeedingAccel);
         }
         if self.max_warnings > 16 {
             return Err(SizingError::TooManyWarnings);
@@ -232,28 +257,101 @@ impl FieldSizing {
             .collect()
     }
 
+    /// The rates the warning fields are drawn for.
+    #[must_use]
+    pub fn normal_rates(&self) -> Rates {
+        Rates {
+            decel: self.normal_decel,
+            jerk: self.normal_jerk,
+            accel: self.speeding_accel,
+        }
+    }
+
     /// The band in which a robot at `from` slows to `to` before the obstacle crosses it,
-    /// at the normal deceleration and jerk.
+    /// at the normal rates.
     fn band(&self, from: f64, to: f64) -> f64 {
-        let (distance, time) = slowing(from, to, self.normal_decel, self.normal_jerk);
+        self.width(from, to, self.normal_rates())
+    }
+
+    /// The band in which a robot that may be at `from` slows to `to` at `rates`: the way
+    /// it drives through the reaction time, the way it slows ([`slowing`]), what the
+    /// obstacle closes meanwhile, and, under a jerk, how much later a robot still
+    /// speeding up starts slowing ([`Self::speeding_up_m`]). It rises with `from`.
+    fn width(&self, from: f64, to: f64, rates: Rates) -> f64 {
+        let (distance, time) = slowing(from, to, rates.decel, rates.jerk);
         from * self.warning_reaction_s
             + distance
             + self.obstacle_speed * (self.warning_reaction_s + time)
+            + self.speeding_up_m(from, rates)
+    }
+
+    /// How much farther a robot speeding up toward `top` (m/s) drives before it starts
+    /// to slow, obstacle closing included, than one cruising at `top`, breached at the
+    /// worst moment, m. Zero without a jerk: the acceleration drops at once, inside the
+    /// reaction time a cruising robot is given too.
+    ///
+    /// The worst robot speeds up at `c` through the reaction time `T` and only then lets
+    /// `c` die away at the jerk `J`, landing on `top` as it would have. Against a cruising
+    /// robot that drives `(top + v_o)·c/J − c²T/(2J) − cT²/2 − c³/(6J²)` farther, rising
+    /// with `c` up to `c* = √(2J(top + v_o)) − J·T`. The robot holds no more than
+    /// `rates.accel`, nor more than speeding up from standing to `top` leaves room for:
+    /// built up and let go at the jerk with the reaction between, `c²/J + c·T ≤ top`.
+    fn speeding_up_m(&self, top: f64, rates: Rates) -> f64 {
+        let (t, j, v_o) = (self.warning_reaction_s, rates.jerk, self.obstacle_speed);
+        if !(j.is_finite() && j > 0.0 && rates.accel > 0.0 && top > 0.0) {
+            return 0.0;
+        }
+        let room = j * (-t + t.mul_add(t, 4.0 * top / j).sqrt()) / 2.0;
+        let worst = ((2.0 * j * (top + v_o)).sqrt() - j * t).max(0.0);
+        let c = worst.min(rates.accel).min(room);
+        let farther = (top + v_o) * c / j
+            - c * c * t / (2.0 * j)
+            - c * t * t / 2.0
+            - c * c * c / (6.0 * j * j);
+        farther.max(0.0)
     }
 
     /// The fastest a robot may enter a band `band_m` wide and still slow to `to` within
-    /// it at `decel` (m/s²) and `jerk` (m/s³, infinite for none): the root `u` of the
-    /// warning band's width at those instead of the normal ones,
-    /// `u·T + d(u) + v_o·(T + t(u)) = w`, `d` and `t` the slowing's distance and time
-    /// ([`slowing`]). It is `to` itself when the robot cannot slow at all.
+    /// it at `rates`: the root `u` of [`Self::width`] at those rates instead of the
+    /// normal ones. It is `to` itself when the robot cannot slow at all.
+    ///
+    /// The root for a robot cruising into the band is found in closed form
+    /// ([`Self::cruising_entry`]); a robot speeding up needs more room, so its root lies
+    /// below that one and is found by halving between the two.
+    #[must_use]
+    pub fn entry_speed(&self, to: f64, band_m: f64, rates: Rates) -> f64 {
+        let cruising = self.cruising_entry(to, band_m, rates.decel, rates.jerk);
+        if cruising <= to || self.speeding_up_m(cruising, rates) <= 0.0 {
+            return cruising;
+        }
+        if self.width(to, to, rates) > band_m {
+            return to;
+        }
+        let (mut low, mut high) = (to, cruising);
+        // Fifty halvings leave less than a nanometre a second of a few metres a second.
+        for _ in 0..50 {
+            let mid = f64::midpoint(low, high);
+            if self.width(mid, to, rates) <= band_m {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        low
+    }
+
+    /// The fastest a robot cruising into a band `band_m` wide may enter it and still
+    /// slow to `to` within it at `decel` (m/s²) and `jerk` (m/s³, infinite for none):
+    /// the root `u` of `u·T + d(u) + v_o·(T + t(u)) = w`, `d` and `t` the slowing's
+    /// distance and time ([`slowing`]). It is `to` itself when the robot cannot slow at
+    /// all.
     ///
     /// Where the deceleration builds up to `decel` the width is a quadratic in `u`;
     /// short of it, where `u − s < a²/J`, a cubic in `x = √((u − s)/J)`,
     /// `J·x³ + J·T·x² + 2(s + v_o)·x + (s + v_o)·T = w`, solved by Newton's method from
     /// the end where the two meet: rising and convex for `x ≥ 0`, it closes on the root
     /// from above without overshooting.
-    #[must_use]
-    pub fn entry_speed(&self, to: f64, band_m: f64, decel: f64, jerk: f64) -> f64 {
+    fn cruising_entry(&self, to: f64, band_m: f64, decel: f64, jerk: f64) -> f64 {
         if !(decel.is_finite() && decel > 0.0 && jerk > 0.0) {
             return to;
         }
@@ -297,17 +395,20 @@ impl FieldSizing {
         entry.max(to)
     }
 
-    /// The speed rung `rung` of `plan` allows when the robot slows at `decel` (m/s²) and
-    /// `jerk` (m/s³) rather than at its normal ones: rung 0 is the plan's floor, and each
-    /// rung above is as fast as its band still slows the robot to the rung below, never
-    /// faster than the plan's own. Inside warning field `i` the robot drives at most rung
-    /// `i - 1`, and rung `n` caps the set's top speed. At the normal deceleration and
-    /// jerk or above both it is the plan's speed: a harder deceleration or a sharper jerk
-    /// never slows the robot over a longer way. See ADR-099.
+    /// The speed rung `rung` of `plan` allows when the robot changes speed at `rates`
+    /// rather than at its normal ones: rung 0 is the plan's floor, and each rung above is
+    /// as fast as its band still slows the robot to the rung below, never faster than the
+    /// plan's own. Inside warning field `i` the robot drives at most rung `i - 1`, and
+    /// rung `n` caps the set's top speed. With a deceleration and a jerk at the normal
+    /// ones or above and an acceleration at the drawn one or below it is the plan's
+    /// speed: none of those needs a wider band. See ADR-099.
     #[must_use]
-    pub fn speed_at(&self, plan: &WarningPlan, rung: usize, decel: f64, jerk: f64) -> f64 {
+    pub fn speed_at(&self, plan: &WarningPlan, rung: usize, rates: Rates) -> f64 {
         let rung = rung.min(plan.warnings());
-        if decel >= self.normal_decel && jerk >= self.normal_jerk {
+        if rates.decel >= self.normal_decel
+            && rates.jerk >= self.normal_jerk
+            && (rates.accel <= self.speeding_accel || !rates.jerk.is_finite())
+        {
             return plan.speeds[rung];
         }
         let mut speed = plan.speeds[0];
@@ -315,8 +416,7 @@ impl FieldSizing {
         for (i, &outer) in plan.bounds_m.iter().enumerate().take(rung) {
             // The room kept for the change down is not room to slow in.
             let room = if i == 0 { plan.switch_m } else { 0.0 };
-            speed =
-                plan.speeds[i + 1].min(self.entry_speed(speed, outer - inner - room, decel, jerk));
+            speed = plan.speeds[i + 1].min(self.entry_speed(speed, outer - inner - room, rates));
             inner = outer;
         }
         speed
@@ -350,6 +450,15 @@ fn slowing(from: f64, to: f64, decel: f64, jerk: f64) -> (f64, f64) {
 mod tests {
     use super::*;
 
+    /// Rates slowing at `decel` under `jerk` and speeding up at 0.8 m/s².
+    fn r(decel: f64, jerk: f64) -> Rates {
+        Rates {
+            decel,
+            jerk,
+            accel: 0.8,
+        }
+    }
+
     /// Illustrative values, not a site's.
     fn sizing() -> FieldSizing {
         FieldSizing {
@@ -360,6 +469,7 @@ mod tests {
             warning_reaction_s: 0.15,
             normal_decel: 0.5,
             normal_jerk: f64::INFINITY,
+            speeding_accel: 0.0,
             creep_speed: 0.3,
             min_band_m: 0.30,
             max_reach_m: 10.0,
@@ -371,6 +481,7 @@ mod tests {
     fn jerked(jerk: f64) -> FieldSizing {
         FieldSizing {
             normal_jerk: jerk,
+            speeding_accel: 0.8,
             ..sizing()
         }
     }
@@ -511,7 +622,7 @@ mod tests {
                     (0.35, 0.3),
                 ] {
                     let band = s.band(from, to);
-                    let entry = s.entry_speed(to, band, s.normal_decel, s.normal_jerk);
+                    let entry = s.entry_speed(to, band, s.normal_rates());
                     assert!(
                         (entry - from).abs() < 1e-9,
                         "J {jerk}, {from} -> {to}: {entry}"
@@ -528,16 +639,93 @@ mod tests {
     /// the trapezoid's way.
     #[test]
     fn a_band_drawn_under_a_jerk_holds_the_ramps_of_the_deceleration() {
-        let (trapezoid, jerked) = (sizing(), jerked(2.0));
-        let ramp = |u: f64, s: f64| (u + s) * 0.5 / (2.0 * 2.0);
-        let (u, s) = (1.2, 0.3);
-        assert!((jerked.band(u, s) - trapezoid.band(u, s) - ramp(u, s)).abs() < 1e-12);
-        let (u, s) = (1.52, 1.48);
-        let gap = jerked.band(u, s) - trapezoid.band(u, s);
-        assert!(0.0 < gap && gap < ramp(u, s), "{gap}");
-        let way = |jerk: f64| super::slowing(u, s, 0.5, jerk).0;
+        let s = sizing();
+        let cruising = |jerk: f64| Rates {
+            accel: 0.0,
+            ..r(0.5, jerk)
+        };
+        let ramp = |u: f64, to: f64| (u + to) * 0.5 / (2.0 * 2.0);
+        let gap = |u: f64, to: f64| {
+            s.width(u, to, cruising(2.0)) - s.width(u, to, cruising(f64::INFINITY))
+        };
+        assert!((gap(1.2, 0.3) - ramp(1.2, 0.3)).abs() < 1e-12);
+        let (u, to) = (1.52, 1.48);
+        assert!(
+            0.0 < gap(u, to) && gap(u, to) < ramp(u, to),
+            "{}",
+            gap(u, to)
+        );
+        let way = |jerk: f64| super::slowing(u, to, 0.5, jerk).0;
         assert!(way(2.0) > 3.0 * way(f64::INFINITY));
         assert!(way(0.7) > way(1.0) && way(1.0) > way(2.0));
+    }
+
+    /// Under a jerk a robot still speeding up starts slowing later: zero without a jerk,
+    /// more the softer the jerk, no more than its acceleration and the room from standing
+    /// allow, and on top of the cruising band.
+    #[test]
+    fn a_band_under_a_jerk_holds_a_robot_still_speeding_up() {
+        let s = sizing();
+        assert!(s.speeding_up_m(1.5, r(0.5, f64::INFINITY)).abs() < 1e-12);
+        let up = |top: f64, jerk: f64, accel: f64| {
+            s.speeding_up_m(
+                top,
+                Rates {
+                    accel,
+                    ..r(0.5, jerk)
+                },
+            )
+        };
+        assert!(up(1.0, 0.7, 0.8) > up(1.0, 1.0, 0.8) && up(1.0, 1.0, 0.8) > up(1.0, 2.0, 0.8));
+        assert!(up(1.0, 2.0, 0.8) > up(1.0, 2.0, 0.4) && up(1.0, 2.0, 0.4) > 0.0);
+        assert!(up(1.0, 2.0, 0.0).abs() < 1e-12);
+        // Speeding up at 0.8 m/s² under 2 m/s³ through 0.15 s, landing on 1 m/s.
+        let c: f64 = 0.8;
+        let (j, t) = (2.0, 0.15);
+        let expected = c / j - c * c * t / (2.0 * j) - c * t * t / 2.0 - c.powi(3) / (6.0 * j * j);
+        assert!((up(1.0, 2.0, 0.8) - expected).abs() < 1e-12);
+        // At a creeping top there is no room to reach 0.8 m/s² from standing.
+        assert!(up(0.3, 0.7, 0.8) < up(0.3, 0.7, 10.0) + 1e-12);
+        assert!((up(0.3, 0.7, 0.8) - up(0.3, 0.7, 10.0)).abs() < 1e-12);
+        let jerked = jerked(2.0);
+        let band = jerked.band(1.0, 0.9);
+        assert!(
+            (band
+                - jerked.width(
+                    1.0,
+                    0.9,
+                    Rates {
+                        accel: 0.0,
+                        ..r(0.5, 2.0)
+                    }
+                )
+                - up(1.0, 2.0, 0.8))
+            .abs()
+                < 1e-12
+        );
+    }
+
+    /// The plan's own speeds stand without recomputing only where no rate the robot
+    /// changes speed at needs a wider band than drawn: a harder deceleration, a sharper
+    /// jerk or a gentler acceleration never does.
+    #[test]
+    fn harder_rates_never_need_a_wider_band() {
+        let drawn = jerked(1.0).normal_rates();
+        let s = sizing();
+        for (u, to) in [(1.6, 1.55), (1.2, 0.3), (0.5, 0.3), (2.0, 1.0)] {
+            let base = s.width(u, to, drawn);
+            for decel in [0.5, 0.7, 1.2] {
+                for jerk in [1.0, 1.5, 3.0, 10.0, f64::INFINITY] {
+                    for accel in [0.0, 0.2, 0.5, 0.8] {
+                        let w = s.width(u, to, Rates { decel, jerk, accel });
+                        assert!(
+                            w <= base + 1e-12,
+                            "{u} -> {to} at {decel} / {jerk} / {accel}: {w} > {base}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// A slowing that obeys the jerk, stepped finely: the deceleration builds up at `j`
@@ -584,8 +772,8 @@ mod tests {
                 let mut inner = plan.protective_m;
                 for rung in 1..=n {
                     let (from, to) = (
-                        s.speed_at(&plan, rung, decel, jerk),
-                        s.speed_at(&plan, rung - 1, decel, jerk),
+                        s.speed_at(&plan, rung, r(decel, jerk)),
+                        s.speed_at(&plan, rung - 1, r(decel, jerk)),
                     );
                     let room = if rung == 1 { plan.switch_m } else { 0.0 };
                     let width = plan.bounds_m[rung - 1] - inner - room;
@@ -609,13 +797,13 @@ mod tests {
         assert!(n >= 2);
         for rung in 0..=n {
             let drawn = plan.speeds[rung];
-            assert!((s.speed_at(&plan, rung, 0.5, 2.0) - drawn).abs() < 1e-12);
-            assert!((s.speed_at(&plan, rung, 0.5, f64::INFINITY) - drawn).abs() < 1e-12);
-            assert!((s.speed_at(&plan, rung, 0.6, 3.0) - drawn).abs() < 1e-12);
+            assert!((s.speed_at(&plan, rung, r(0.5, 2.0)) - drawn).abs() < 1e-12);
+            assert!((s.speed_at(&plan, rung, r(0.5, f64::INFINITY)) - drawn).abs() < 1e-12);
+            assert!((s.speed_at(&plan, rung, r(0.6, 3.0)) - drawn).abs() < 1e-12);
         }
-        assert!(s.speed_at(&plan, n, 0.5, 1.0) < plan.speeds[n] - 1e-3);
+        assert!(s.speed_at(&plan, n, r(0.5, 1.0)) < plan.speeds[n] - 1e-3);
         assert!(
-            (s.speed_at(&plan, n, 0.5, 0.0) - s.creep_speed).abs() < 1e-12,
+            (s.speed_at(&plan, n, r(0.5, 0.0)) - s.creep_speed).abs() < 1e-12,
             "no jerk to slow by"
         );
     }
@@ -639,8 +827,8 @@ mod tests {
                 let mut inner = plan.protective_m;
                 for rung in 1..=n {
                     let (from, to) = (
-                        s.speed_at(&plan, rung, decel, f64::INFINITY),
-                        s.speed_at(&plan, rung - 1, decel, f64::INFINITY),
+                        s.speed_at(&plan, rung, r(decel, f64::INFINITY)),
+                        s.speed_at(&plan, rung - 1, r(decel, f64::INFINITY)),
                     );
                     let width = plan.bounds_m[rung - 1] - inner;
                     assert!(
@@ -652,7 +840,7 @@ mod tests {
                     inner = plan.bounds_m[rung - 1];
                 }
                 assert!(
-                    s.speed_at(&plan, n, decel, f64::INFINITY) < plan.speeds[n] - 1e-3,
+                    s.speed_at(&plan, n, r(decel, f64::INFINITY)) < plan.speeds[n] - 1e-3,
                     "{decel}"
                 );
             }
@@ -665,19 +853,20 @@ mod tests {
         let plan = exact_plan(&s, 1.5);
         let n = plan.warnings();
         for rung in 0..=n {
-            assert!((s.speed_at(&plan, rung, 0.0, f64::INFINITY) - s.creep_speed).abs() < 1e-12);
+            assert!((s.speed_at(&plan, rung, r(0.0, f64::INFINITY)) - s.creep_speed).abs() < 1e-12);
             assert!(
-                (s.speed_at(&plan, rung, s.normal_decel, f64::INFINITY) - plan.speeds[rung]).abs()
+                (s.speed_at(&plan, rung, r(s.normal_decel, f64::INFINITY)) - plan.speeds[rung])
+                    .abs()
                     < 1e-12
             );
             assert!(
-                (s.speed_at(&plan, rung, 2.0, f64::INFINITY) - plan.speeds[rung]).abs() < 1e-12
+                (s.speed_at(&plan, rung, r(2.0, f64::INFINITY)) - plan.speeds[rung]).abs() < 1e-12
             );
         }
         // Without warning fields the protective field alone stops the robot: no cap.
         let bare = s.warning_plan(0.3, s.protective_length(0.3));
         assert_eq!(bare.warnings(), 0);
-        assert!((s.speed_at(&bare, 0, 0.1, f64::INFINITY) - 0.3).abs() < 1e-12);
+        assert!((s.speed_at(&bare, 0, r(0.1, f64::INFINITY)) - 0.3).abs() < 1e-12);
     }
 
     /// A 3 m/s set slowing to the creep speed has no band within a 10 m reach; slowing
@@ -721,7 +910,7 @@ mod tests {
             normal_decel: decel,
             ..s
         };
-        let entry = s.speed_at(&plan, 1, decel, f64::INFINITY);
+        let entry = s.speed_at(&plan, 1, r(decel, f64::INFINITY));
         let room = plan.bounds_m[0] - plan.protective_m - plan.switch_m;
         assert!(slow.band(entry, plan.speeds[0]) <= room + 1e-9);
         assert!(entry < plan.speeds[1]);

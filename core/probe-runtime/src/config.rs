@@ -730,7 +730,8 @@ pub struct SafetyFieldsSection {
 }
 
 /// `[safety_fields.sizing]`. Every value is measured on the model or read from the
-/// scanner's documentation; none but the jerk has a default.
+/// scanner's documentation; none but the jerk and the acceleration that goes with it
+/// has a default.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SizingSection {
@@ -752,6 +753,11 @@ pub struct SizingSection {
     /// slow it from.
     #[serde(default)]
     pub normal_jerk_mps3: Option<f64>,
+    /// The highest acceleration the robot speeds up at, m/s²: required with the jerk,
+    /// since a robot still speeding up when a warning field is breached first lets its
+    /// acceleration die away at the jerk.
+    #[serde(default)]
+    pub speeding_accel_mps2: Option<f64>,
     /// The speed inside the nearest warning field, m/s.
     pub creep_speed_mps: f64,
     /// The narrowest warning band worth drawing, m.
@@ -772,6 +778,7 @@ impl From<SizingSection> for FieldSizing {
             warning_reaction_s: s.warning_reaction_s,
             normal_decel: s.normal_decel_mps2,
             normal_jerk: s.normal_jerk_mps3.unwrap_or(f64::INFINITY),
+            speeding_accel: s.speeding_accel_mps2.unwrap_or(0.0),
             creep_speed: s.creep_speed_mps,
             min_band_m: s.min_band_m,
             max_reach_m: s.max_reach_m,

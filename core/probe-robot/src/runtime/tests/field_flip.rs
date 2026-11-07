@@ -22,6 +22,7 @@ fn conveyor_top() -> FieldSetConfig {
         warning_reaction_s: 0.15,
         normal_decel: 0.5,
         normal_jerk: f64::INFINITY,
+        speeding_accel: 0.0,
         creep_speed: 0.3,
         min_band_m: 0.3,
         max_reach_m: 10.0,
