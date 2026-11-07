@@ -424,6 +424,53 @@ pub fn places(
     }
 }
 
+/// The whole of the link from `route[i - 1]` to `route[i]`, or none for a
+/// link the graph does not have.
+#[must_use]
+pub fn whole_link(graph: &RouteGraph, route: &[String], i: usize) -> Option<Place> {
+    let (from, to) = (route.get(i.checked_sub(1)?)?, route.get(i)?);
+    Some(Place {
+        to_m: graph.shape(from, to)?.length,
+        link: (from.clone(), to.clone()),
+        from_m: 0.0,
+    })
+}
+
+/// The first link a robot of `outline`, let on from `route[from]` to
+/// `route[end]`, would drive too close to another robot's body or to the way
+/// that one was let on, by `table`: the index of the node it ends at, and the
+/// robots it would pass too close to. What was let on to another is that
+/// one's: a robot let on first is never passed beside on its way. A robot's
+/// own places are not among `others`.
+#[must_use]
+pub fn first_shadowed<'a, K: Copy>(
+    table: &LinkSpans,
+    graph: &RouteGraph,
+    route: &[String],
+    (from, end): (usize, usize),
+    outline: Option<usize>,
+    others: impl IntoIterator<Item = (K, &'a RobotPlaces)>,
+) -> Option<(usize, Vec<K>)> {
+    let others: Vec<(K, Vec<Place>, Option<usize>)> = others
+        .into_iter()
+        .map(|(k, p)| {
+            let held = p.body.iter().chain(&p.let_on).cloned().collect();
+            (k, held, p.outline)
+        })
+        .filter(|(_, held, _): &(K, Vec<Place>, Option<usize>)| !held.is_empty())
+        .collect();
+    let last = end.min(route.len().saturating_sub(1));
+    (from + 1..=last).find_map(|i| {
+        let here = [whole_link(graph, route, i)?];
+        let near: Vec<K> = others
+            .iter()
+            .filter(|(_, held, theirs)| meets(table, (&here, outline), (held, *theirs)))
+            .map(|(k, _, _)| *k)
+            .collect();
+        (!near.is_empty()).then_some((i, near))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
