@@ -89,6 +89,9 @@ pub struct PathFollower {
     /// crossing up could not come back down from in time. See
     /// [`Self::band_blocked`].
     band_blocked: Cell<f64>,
+    /// The speed, m/s, the last command's bound on a bend levels off at. See
+    /// [`Self::levels_off_at`].
+    levels_off: Cell<f64>,
     /// Whether the last command found a point ahead no step the jerk allows lands
     /// on, and how many commands have. See [`Self::braking_overruns`].
     overran: Cell<bool>,
@@ -810,6 +813,7 @@ impl PathFollower {
             goal: Cell::new(f64::INFINITY),
             bands: Vec::new(),
             band_blocked: Cell::new(f64::INFINITY),
+            levels_off: Cell::new(f64::INFINITY),
             overran: Cell::new(false),
             overruns: Cell::new(0),
             tuning: LegTuning::default(),
@@ -983,6 +987,20 @@ impl PathFollower {
     #[must_use]
     pub fn planned_goal(&self) -> Option<f64> {
         self.planned.get().map(|_| self.goal.get())
+    }
+
+    /// The speed, m/s, the last command levels off at while what the turn can
+    /// follow bounds it on a bend, infinite elsewhere and where a point ahead
+    /// planned its step.
+    ///
+    /// Round a bend the robot may gain speed no faster than its turn can follow
+    /// (`v̇ ≤ α / k`), so the command rises with the robot and then levels off at
+    /// the bend's own limit. Under a jerk a shaper landing on a target that rises
+    /// and levels off runs past it by `a²/2j`: handed this as the speed it must not
+    /// pass, it lets its acceleration die away short of it instead.
+    #[must_use]
+    pub fn levels_off_at(&self) -> f64 {
+        self.levels_off.get()
     }
 
     /// `along`, the speed along the way a command comes to after its geometry,
@@ -1273,6 +1291,7 @@ impl PathFollower {
         self.ceiling.set(f64::INFINITY);
         self.goal.set(f64::INFINITY);
         self.band_blocked.set(f64::INFINITY);
+        self.levels_off.set(f64::INFINITY);
         self.overran.set(false);
         match self.turn_error(robot_x, robot_y, robot_theta) {
             Some(error) if error.abs() + self.winding_down() > self.tuning.align_rad => {
@@ -1422,6 +1441,7 @@ impl PathFollower {
         self.ceiling.set(f64::INFINITY);
         self.goal.set(f64::INFINITY);
         self.band_blocked.set(f64::INFINITY);
+        self.levels_off.set(f64::INFINITY);
         self.overran.set(false);
         let command = self.command(robot_x, robot_y, robot_theta);
         if self.overran.get() {
@@ -2042,6 +2062,17 @@ impl PathFollower {
         } else {
             rate
         }
+    }
+
+    /// [`Self::turn_follows`] for a command whose limit is `speed`, m/s, noting it as
+    /// where the bound on the way up levels off ([`Self::levels_off_at`]) while the
+    /// bound holds and no point ahead planned the step.
+    fn turn_bounds(&self, wp: &Waypoint, here: f64, speed: f64) -> (f64, f64) {
+        let bounds = self.turn_follows(wp, here);
+        if bounds.1.is_finite() && self.planned.get().is_none() {
+            self.levels_off.set(speed);
+        }
+        bounds
     }
 
     /// The speeds the robot may change to over the next period, `here` metres
@@ -2725,7 +2756,7 @@ impl PathFollower {
             // What the turn can follow bounds the speed last: the way up always,
             // the way down only as far as the heading's own slowing goes. No
             // slowing the look ahead or a precise approach asks is lifted back.
-            let (least, most) = self.turn_follows(wp, frame.s);
+            let (least, most) = self.turn_bounds(wp, frame.s, speed);
             if self.kinematics == KinematicsModel::Mecanum {
                 // World velocity along the track plus a pull back onto it, turned
                 // into the robot frame. Together, not each, no faster than the limit.
