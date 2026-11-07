@@ -549,3 +549,79 @@ fn a_flow_names_placed_equipment_and_a_spec_payload() {
         "{unknown:?}"
     );
 }
+
+/// How large the drive shadow's link stretch table is on the 50-robot site
+/// and how long it takes, beside the node pair table it is worked out with.
+/// Run with `--ignored --nocapture`.
+#[test]
+#[ignore = "measurement, prints the table's size and time"]
+fn the_link_stretch_table_on_the_battery_site() {
+    use crate::entities::gate_checks::Layout;
+    use probe_world::{
+        ModelOutline, SiteLink, SiteNode, interfering_link_spans, interfering_pairs,
+    };
+
+    let (spec, site, _) = battery_50();
+    let doc = overlay(&site);
+    let layout = Layout::read(doc.as_object().unwrap());
+    let side_m = 0.3;
+    let front = field_front_margin(&spec).unwrap_or(side_m);
+    let models: Vec<ModelOutline> = site
+        .models
+        .iter()
+        .map(|m| ModelOutline {
+            id: m.name.clone(),
+            length_m: m.length,
+            width_m: m.width,
+            side_margin_m: side_m,
+            front_margin_m: front,
+            turns_on_spot: true,
+        })
+        .collect();
+    let nodes: Vec<SiteNode<'_>> = layout
+        .nodes
+        .iter()
+        .filter_map(|(&id, pos)| {
+            let [x, y] = (*pos)?;
+            Some(SiteNode {
+                id,
+                x,
+                y,
+                stands: true,
+                turns: true,
+            })
+        })
+        .collect();
+    let links: Vec<SiteLink<'_>> = layout
+        .links
+        .iter()
+        .map(|l| SiteLink {
+            from: l.from,
+            to: l.to,
+            curve: l.curve.as_ref(),
+            drive: l.drive.unwrap_or_default(),
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let pairs = interfering_pairs(&nodes, &links, &models, |_, _| true);
+    let pairs_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = std::time::Instant::now();
+    let spans = interfering_link_spans(&nodes, &links, &models, |_, _| true);
+    let spans_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let linked: BTreeSet<(&str, &str)> = spans
+        .iter()
+        .map(|s| (s.a.0.as_str(), s.a.1.as_str()))
+        .chain(spans.iter().map(|s| (s.b.0.as_str(), s.b.1.as_str())))
+        .collect();
+    println!(
+        "models {} · nodes {} · links {} · node pairs {} in {pairs_ms:.1} ms · link stretches {} \
+         over {} links in {spans_ms:.1} ms",
+        models.len(),
+        nodes.len(),
+        links.len(),
+        pairs.len(),
+        spans.len(),
+        linked.len()
+    );
+    assert!(!spans.is_empty());
+}

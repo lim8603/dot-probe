@@ -274,7 +274,7 @@ pub struct LinkSpanPair {
 
 /// How far apart (m), at most, a straight link is read along for where robots
 /// on it meet robots on others.
-const SPAN_STEP_M: f64 = 0.25;
+const SPAN_STEP_M: f64 = 0.5;
 
 /// The stretches of two links where robots driving them interfere (see
 /// [`LinkSpanPair`]), by the `links` each of `models` drives, in link order and
