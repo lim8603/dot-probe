@@ -1697,6 +1697,17 @@ impl RobotRuntime {
         // ISO 3691-4: apply proportional factor + absolute cap, then the
         // speed the confirmed field set was drawn for.
         let field_cap = self.step_fields(&cmd, envelope, delta_ms);
+        // Rising round a bend, the robot lands on the speed its bound levels off at
+        // rather than running past it. Only below that speed: no slowing is touched.
+        let levels_off = self.path_follower.levels_off_at();
+        if levels_off >= self.shaper.current_velocity().ground_speed() {
+            let confirmed = self
+                .fields
+                .as_ref()
+                .and_then(FieldSetSelector::confirmed_top);
+            self.shaper
+                .set_ceiling(confirmed.unwrap_or(f64::INFINITY).min(levels_off));
+        }
         let safe = safety_limit.apply(&cmd);
         let safety_slows = safe.ground_speed() < cmd.ground_speed();
         let target = cap_ground_speed(&safe, field_cap);
