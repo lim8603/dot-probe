@@ -1924,6 +1924,11 @@ impl FleetRuntime {
     /// does not report the reach, or that no roster gives a footprint, stands
     /// nothing: the table reads it by nothing the robot can contradict.
     ///
+    /// Judged only once the robot has taken its handover and reports holding
+    /// the settings the fleet sends it: the reach follows the deceleration the
+    /// site tuned, and until then the robot works it out by its hardware's,
+    /// which would stand the alarm for a moment on every start.
+    ///
     /// Both sides are whole millimetres, the robot's rounded up, so a reach
     /// equal to the margin stands nothing.
     fn judge_field_reach(&mut self) {
@@ -1931,7 +1936,17 @@ impl FleetRuntime {
             .handles
             .iter()
             .map(|handle| {
-                let reach = handle.latest_report().snapshot.field_stand_reach_m;
+                let report = handle.latest_report();
+                let handover = &report.snapshot.handover;
+                let want = handle
+                    .serial_number()
+                    .and_then(|serial| self.declared_settings.get(serial))
+                    .cloned()
+                    .unwrap_or_default()
+                    .hash();
+                let settled = handover.handed_over()
+                    && handover.report.robot_settings_hash.as_deref() == Some(want.as_str());
+                let reach = report.snapshot.field_stand_reach_m.filter(|_| settled);
                 let margin = handle
                     .serial_number()
                     .and_then(|serial| self.declared_footprints.get(serial))
@@ -6532,7 +6547,14 @@ mod tests {
         let inner = AnnouncingPort::new(robot, Arc::new(Mutex::new(Vec::new())));
         let state = inner.senders.0.clone();
         runtime.register_robot(RobotSession::new(Box::new(inner)).with_serial_number("SIM-07"));
-        let report = |reach: Option<f64>| {
+        let held = runtime
+            .declared_settings
+            .get("SIM-07")
+            .cloned()
+            .unwrap_or_default()
+            .hash();
+        // A robot that took its handover, reporting the settings it holds.
+        let frame_holding = |reach: Option<f64>, settings: &str| {
             let mut frame = probe_fleet_interface::RobotStateUpdated::new(
                 robot,
                 0.0,
@@ -6541,8 +6563,15 @@ mod tests {
                 probe_fleet_interface::RobotRunState::Idle,
             );
             frame.field_stand_reach_m = reach;
+            frame.handover = probe_fleet_interface::HandoverReport {
+                boot_id: Some("boot-1".to_owned()),
+                handover_boot_id: Some("boot-1".to_owned()),
+                robot_settings_hash: Some(settings.to_owned()),
+                ..probe_fleet_interface::HandoverReport::default()
+            };
             state.send(frame).unwrap();
         };
+        let report = |reach: Option<f64>| frame_holding(reach, &held);
         let standing = |runtime: &FleetRuntime| {
             runtime
                 .core
@@ -6553,6 +6582,12 @@ mod tests {
                 })
                 .map(|a| a.params.clone())
         };
+
+        // Before the robot holds the fleet's settings it works the reach out by
+        // its hardware's deceleration: judged then, every start would flash.
+        frame_holding(Some(1.4), "not-yet");
+        ticks(&mut runtime).await;
+        assert_eq!(standing(&runtime), None, "settings not taken yet");
 
         report(Some(0.81));
         ticks(&mut runtime).await;
