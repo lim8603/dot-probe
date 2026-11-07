@@ -120,12 +120,13 @@ struct Driven {
 
 const TICK_MS: u64 = 20;
 
-/// A differential robot of `model`'s tuning, warning `warning_ms` before a start
-/// after a long standstill, at the origin heading +x.
+/// A robot of `model`'s kinematics and tuning, warning `warning_ms` before a
+/// start after a long standstill, at the origin heading +x.
 fn runtime_of(model: &DockingModel, warning_ms: u64) -> probe_robot::runtime::RobotRuntime {
     use probe_fleet_interface::types::Capabilities;
     use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig};
     let config = RobotRuntimeConfig::new(uuid::Uuid::nil(), Capabilities::new())
+        .with_kinematics(model.kinematics, 0.5)
         .with_leg_tuning(model.tuning)
         .with_start_warning(probe_robot::StartWarningConfig {
             warning_ms,
@@ -270,4 +271,59 @@ fn a_model_that_drives_no_curve_rejoins_only_nearly_in_line() {
     assert!(straight.curve.is_none());
     let refused = rejoin(at_origin(), node_at(0.7, 20.0), &model);
     assert_eq!(refused.unwrap_err(), REJOIN_NEEDS_TURN);
+}
+
+fn mecanum() -> DockingModel {
+    DockingModel {
+        kinematics: probe_robot::types::KinematicsModel::Mecanum,
+        ..DockingModel::default()
+    }
+}
+
+/// A mecanum robot slides onto a node at any bearing on a straight leg that keeps
+/// the heading it stands at, the fleet's own judgement; the reach still holds.
+#[test]
+fn a_mecanum_robot_slides_onto_a_node_at_any_bearing_keeping_its_heading() {
+    let model = mecanum();
+    for bearing in [0.0, 45.0, 90.0, -90.0, 135.0, 180.0] {
+        let node = node_at(0.6, bearing);
+        let leg = drive(rejoin(at_origin(), node, &model));
+        assert!((leg.x - node.0).abs() < TOL && (leg.y - node.1).abs() < TOL);
+        assert_eq!(
+            leg.leg.attitude,
+            Attitude::Fixed { heading: 0.0 },
+            "at {bearing}°"
+        );
+        assert!(leg.curve.is_none(), "straight at {bearing}°");
+        assert!(!leg.leg.turn_at_start, "no turn off the node at {bearing}°");
+        assert_eq!(leg.arrival_m, Some(ON_NODE_M));
+        assert_eq!(leg.leg.speed_limit, Some(model.tuning.creep_mps));
+    }
+    let leg = drive(rejoin(Pose::new(2.0, -1.0, 2.0), (2.0, -0.4), &model));
+    assert_eq!(leg.leg.attitude, Attitude::Fixed { heading: 2.0 });
+    let far = rejoin(at_origin(), node_at(1.01, 90.0), &model);
+    assert_eq!(far.unwrap_err(), REJOIN_OUT_OF_REACH);
+}
+
+/// Driven on the runtime, a mecanum robot slides sideways onto a node beside it
+/// and ends on its centre facing the way it faced, having turned nowhere.
+#[test]
+fn the_runtime_slides_a_mecanum_robot_sideways_onto_the_node_keeping_its_heading() {
+    let model = mecanum();
+    let node = node_at(0.6, 90.0);
+    let leg = drive(rejoin(at_origin(), node, &model));
+    let driven = drive_on(&mut runtime_of(&model, 0), leg, false);
+    let (x, y, theta) = driven.end;
+    assert!(
+        (x - node.0).hypot(y - node.1) <= centre_of(&model),
+        "at the node's centre: {driven:?}"
+    );
+    assert!(
+        driven.turned_standing < 1e-3,
+        "no turn standing: {driven:?}"
+    );
+    assert!(
+        delta_theta(theta, 0.0).abs() < 1f64.to_radians(),
+        "the heading kept: {driven:?}"
+    );
 }

@@ -75,23 +75,22 @@ struct TurnIn {
     fastest: f64,
 }
 
-/// Stands `lead` m short of a U-turn of radius 2 m, as the seed's turning links are
-/// drawn, and drives it under `jerk` (m/s³) as the seed's differential models do: the
-/// code's straight profile, slowing at 0.55 m/s², a curve's lateral acceleration
-/// 0.5 m/s². With `held_down_from`, once the robot is that fast and could still let
-/// its acceleration die away within the 0.86 m/s rung's switch speed, the scanner
-/// confirms that rung whatever it is asked for, as a look-ahead breached drops it.
-fn turn_in(lead: f64, jerk: f64, held_down_from: Option<f64>) -> TurnIn {
-    let mut rt = RobotRuntime::new(
-        make_config()
-            .with_kinematics(KinematicsModel::Differential, 1.5)
-            .with_velocity_limits(1.5, 0.8)
-            .with_leg_tuning(crate::path_follower::LegTuning {
-                curve_lateral_accel: Some(0.5),
-                ..crate::path_follower::LegTuning::default()
-            })
-            .with_field_sets(seed_ladder(jerk)),
-    );
+/// A robot standing `lead` m short of a U-turn of radius 2 m, as the seed's turning
+/// links are drawn, set to drive it under `jerk` (m/s³) as the seed's differential
+/// models do: the code's straight profile, slowing at 0.55 m/s², a curve's lateral
+/// acceleration 0.5 m/s². With `fields`, the scanner switches those sets.
+fn u_turn_runtime(lead: f64, jerk: f64, fields: Option<FieldSetConfig>) -> RobotRuntime {
+    let config = make_config()
+        .with_kinematics(KinematicsModel::Differential, 1.5)
+        .with_velocity_limits(1.5, 0.8)
+        .with_leg_tuning(crate::path_follower::LegTuning {
+            curve_lateral_accel: Some(0.5),
+            ..crate::path_follower::LegTuning::default()
+        });
+    let mut rt = RobotRuntime::new(match fields {
+        Some(fields) => config.with_field_sets(fields),
+        None => config,
+    });
     let mut profile = DriveProfile::for_method(DriveMethod::Straight);
     (profile.linear_decel, profile.linear_jerk) = (0.55, jerk);
     rt.shaper.set_profile(profile);
@@ -124,6 +123,15 @@ fn turn_in(lead: f64, jerk: f64, held_down_from: Option<f64>) -> TurnIn {
         ],
     )
     .unwrap();
+    rt
+}
+
+/// Drives the U-turn of [`u_turn_runtime`] with the seed's sets. With
+/// `held_down_from`, once the robot is that fast and could still let its acceleration
+/// die away within the 0.86 m/s rung's switch speed, the scanner confirms that rung
+/// whatever it is asked for, as a look-ahead breached drops it.
+fn turn_in(lead: f64, jerk: f64, held_down_from: Option<f64>) -> TurnIn {
+    let mut rt = u_turn_runtime(lead, jerk, Some(seed_ladder(jerk)));
     let mut run = TurnIn::default();
     let (mut active, mut asked, mut report) = (None::<u8>, None::<u8>, None::<u8>);
     let mut held_down = false;
@@ -207,4 +215,43 @@ fn a_robot_dropped_to_a_lower_rung_in_a_bend_never_passes_its_top() {
             }
         }
     }
+}
+
+/// Setting off into a U-turn, the robot's command rises with it as fast as its turn
+/// can follow and levels off at the bend's limit. Under a jerk the robot lands on
+/// that limit rather than running past it while its acceleration dies away.
+#[test]
+fn a_robot_setting_off_into_a_u_turn_never_runs_past_its_command() {
+    let (mut worst, mut past) = ((0.0f64, 0.0, 0.0, 0.0), 0);
+    for jerk in [0.7, 1.0, 1.4, 2.0] {
+        for i in 1..=30 {
+            let lead = f64::from(i) * 0.05;
+            let mut rt = u_turn_runtime(lead, jerk, None);
+            let (mut commanded, mut over) = (0.0f64, (0.0f64, 0.0));
+            for _ in 0..400 {
+                rt.tick_into(
+                    20,
+                    MotionEnvelope::UNRESTRICTED,
+                    &ActiveAlarms::NONE,
+                    |_| {},
+                );
+                let command = rt.path_command.map_or(0.0, |c| c.ground_speed());
+                commanded = commanded.max(command);
+                let speed = rt.current_velocity().ground_speed();
+                if speed - commanded > over.0 {
+                    over = (speed - commanded, commanded);
+                }
+            }
+            past += u32::from(over.0 > 2.0 * crate::motion::CROSSING_SLACK_MPS);
+            if over.0 > worst.0 {
+                worst = (over.0, over.1, jerk, lead);
+            }
+        }
+    }
+    let (by, of, jerk, lead) = worst;
+    assert_eq!(
+        past, 0,
+        "{past} of 120 drives ran past their command; the worst {by:.3} m/s past {of:.3} \
+         (J {jerk} lead {lead:.2})"
+    );
 }

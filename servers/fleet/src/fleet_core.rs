@@ -32900,6 +32900,50 @@ pub(crate) mod tests {
         }
     }
 
+    /// A mecanum robot is brought back onto a node square beside it, which it
+    /// slides onto keeping its heading; a differential robot at the same place
+    /// would need a turn, so it waits under the alarm.
+    #[test]
+    fn a_mecanum_robot_is_asked_a_rejoin_onto_a_node_beside_it() {
+        use probe_fleet_interface::{AnnouncedDrive, Kinematics};
+        for (kinematics, brought_back) in [
+            (Kinematics::Mecanum, true),
+            (Kinematics::Differential, false),
+        ] {
+            let mut core = rejoin_core(None);
+            let robot = Uuid::new_v4();
+            // 0.6 m beside the node at B (10, 0), facing along the link.
+            let mut input = facing_back(robot, (10.0, -0.6), REJOIN_CONTRACT);
+            input.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
+                kinematics,
+                transfer_sides_mrad: Vec::new(),
+                depart_mrad: 87,
+                follows_curves: true,
+                joins_links: false,
+            });
+            tick(&mut core, std::slice::from_ref(&input));
+            core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+            let decision = tick(&mut core, std::slice::from_ref(&input));
+            let rejoin = decision
+                .dispatches
+                .iter()
+                .find(|d| d.robot_id == robot && d.spec.rejoin);
+            assert_eq!(
+                rejoin.is_some(),
+                brought_back,
+                "{kinematics:?}: {decision:?}"
+            );
+            if let Some(rejoin) = rejoin {
+                assert_eq!(rejoin.spec.route, vec!["B".to_owned()]);
+            }
+            assert_eq!(
+                alarm_on(&core, STRANDED_ON_LINK_CODE, robot),
+                !brought_back,
+                "{kinematics:?}"
+            );
+        }
+    }
+
     /// A rejoin is not sent onto a node another robot stands on: the robot
     /// waits under the alarm, and is brought back once the node is free.
     #[test]
