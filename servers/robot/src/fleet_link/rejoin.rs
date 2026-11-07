@@ -10,6 +10,10 @@
 //! on the spot would sweep where the node spacing keeps nobody clear, so beyond
 //! the limit the robot refuses and a person brings it back. See ADR-107.
 //!
+//! A mecanum robot needs no turn whichever way the node lies: it slides onto it
+//! on a straight leg keeping the heading it stands at, so the limit is not its
+//! own and the fleet sends it a rejoin at any bearing.
+//!
 //! The arc is driven at the model's precise approach speed with the safety fields
 //! of the way it travels: it crosses up to a metre the network does not draw, and
 //! the robot's own scanner is the last line of defence there.
@@ -20,7 +24,7 @@ use probe_fleet_interface::handover::{
 use probe_math::nurbs::Nurbs;
 use probe_robot::curve::LegCurve;
 use probe_robot::kinematics::delta_theta;
-use probe_robot::types::{Attitude, Leg, Pose, Waypoint};
+use probe_robot::types::{Attitude, KinematicsModel, Leg, Pose, Waypoint};
 
 use crate::port_work::DockingModel;
 
@@ -55,6 +59,22 @@ pub(super) fn rejoin(pose: Pose, node: (f64, f64), model: &DockingModel) -> Resu
     if distance > REJOIN_REACH_M {
         return Err(REJOIN_OUT_OF_REACH.to_owned());
     }
+    let onto = |attitude| {
+        let leg = Leg {
+            attitude,
+            turn_at_start: false,
+            precise: false,
+            speed_limit: Some(model.tuning.creep_mps),
+        };
+        Waypoint::new(node.0, node.1)
+            .with_leg(leg)
+            .with_arrival(ON_NODE_M)
+    };
+    if model.kinematics == KinematicsModel::Mecanum {
+        return Ok(Rejoin::Drive(onto(Attitude::Fixed {
+            heading: pose.theta,
+        })));
+    }
     let ahead = delta_theta(pose.theta, dy.atan2(dx));
     // The way the robot travels, and how far the node lies off it.
     let (offset, lean) = if ahead.abs() <= REJOIN_MAX_OFF_AXIS_RAD {
@@ -67,15 +87,7 @@ pub(super) fn rejoin(pose: Pose, node: (f64, f64), model: &DockingModel) -> Resu
     } else {
         return Err(REJOIN_NEEDS_TURN.to_owned());
     };
-    let leg = Leg {
-        attitude: Attitude::Tangent { offset },
-        turn_at_start: false,
-        precise: false,
-        speed_limit: Some(model.tuning.creep_mps),
-    };
-    let waypoint = Waypoint::new(node.0, node.1)
-        .with_leg(leg)
-        .with_arrival(ON_NODE_M);
+    let waypoint = onto(Attitude::Tangent { offset });
     if model.tuning.curve_lateral_accel.is_none() {
         // Inside the departure tolerance the follower starts a straight leg without
         // a turn and steers onto its line; beyond it the leg needs one.
