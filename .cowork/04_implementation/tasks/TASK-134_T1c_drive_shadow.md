@@ -4,7 +4,7 @@
 |---|---|
 | 상위 | [TASK-134_design.md](TASK-134_design.md) §8 · [ADR-103](../../03_design_artifacts/adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md) D4 · [MS-015](../milestones/MS-015_Traffic_Policy.md) T1c · 이월 B146 |
 | 상태 | **설계 (#414)** — ADR-103 D4 의 범위 안 구현 설계(새 결정 없음 · 판단 = 메인) |
-| 다음 | S1 (probe-world) — Pulse ⑱-49 측정 중에는 `.rs` 를 쓰지 않으므로 그 뒤 |
+| 다음 | S2b 관제 코어 배선(브랜치 `shadow/t1c`) — Pulse ⑱-50 측정이 끝난 뒤 · S3 판정 상세는 §3.3 에 #416 확정 |
 
 ## 1. 그림자가 실제로 막아야 하는 것
 
@@ -48,12 +48,42 @@ T1b 자원 규칙이 이미 막는 것과 겹치지 않게 범위를 좁힌다.
 - **그림자** — 달리는 로봇만. 몸체 앞 끝부터 **내준 base 를 따라** 길이 L 까지(base 끝을 넘지 않는다 — 로봇은 거기서 선다). L = `stopping_way(v_eff)` · `v_eff` = min(보고 속도 + 가속 × 지연, 링크 속도 상한) · 감속 = 보고된 `drive_limits` 감속(없으면 `RELEASE_DECEL_MPS2`).
 - `RobotInput` 에 `velocity` · 보고 감속 칸을 더한다(`robot_states` 가 스냅샷에서 옮김).
 
-### 3.3 판정 (`grow_release` 안 · `first_held` 뒤)
+### 3.3 판정 (`grow_release` 안 · `first_held` 뒤) — #416 구체화
 
-- 늘리려는 창(지금 끝 → 새 끝)이 지나는 링크 구간 + 그 끝에서의 정지 거리 = 「요청 구간」.
-- 요청 구간이 다른 로봇의 **몸체** · **그림자** 와 링크 × 링크 표 · 링크 × 노드 표로 닿으면 → 새 끝을 닿는 구간 앞(설 수 있는 노드)까지로 줄인다 · `release.until` 아래로는 안 줄인다(이미 내준 base 는 줄이지 않음).
-- 줄였으면 `shadow_waits` 에 (로봇, 막은 로봇) 기록 → 정체 알람 variant `traffic_shadow` · 고리 탐지 입력(기존 `node_waits` 와 같은 길).
-- 차례 = 지금 `take_turns` 순서(오래 기다린 순) 그대로 — 먼저 늘린 쪽의 그림자가 뒤 쪽을 막는다(엇갈림의 「한쪽만 감속」이 자연히 됨 · D5 의 우선 순서는 T3 양보가 이미 쓰는 것과 같은 자리에서 맞춘다).
+코드 대조 = `shadow/t1c` `30a1e500` 의 `grow_release`(구역 → `first_held` → `clear_of_lane` → `release_end` 순) · `NodeWait` · `find_wait_rings` · `reroute_blocked` · `standing_in_the_way` · `drive_shadow.rs` 의 `shadow` · `meets`.
+
+**판정에 쓰는 점유(#416 정정)** — 처음 안은 「몸체 · 그림자」였으나 **몸체 + 내준 base(몸체부터 `release.until` 까지)** 로 바꾼다.
+
+- 그림자는 base 끝을 넘지 않으므로(§3.2) 늘 base 안에 든다. 그림자로 판정하면 A 가 먼저 받은 base 의 앞쪽(아직 그림자가 닿지 않은 몫)과 나란한 링크를 B 가 다음 틱에 받을 수 있고, A 가 그 자리에 오면 B 와 만나 §3.4 일시정지로 간다. 먼저 받은 로봇이 뒤에 받은 로봇 때문에 서는 앞지르기다.
+- 노드 점유의 원칙(「내준 것은 그 로봇의 것 · release 는 되돌리지 않는다」)과 같은 규칙이 되어, 틱이 바뀌어도 판정이 뒤집히지 않는다.
+- 비용 = 그림자보다 보수적인 몫은 「base 길이 − 정지 거리」뿐이다. 창 길이가 정지 거리와 같은 식(`stopping_way`)이라 순항 중에는 거의 같고, 느릴 때만 조금 더 잡는다.
+- base = `shadow(graph, route, (next, until), at_m, f64::INFINITY)` 로 얻는다(새 함수 없음).
+- 그림자(속도 도달)는 §3.4(내준 base 위 닿음)와 release 없이 달리는 로봇(`drives_by_release` 거짓 · 점유 = 몸체 + 경로 끝까지의 그림자)에만 쓴다.
+
+**요청 구간** — 새로 내줄 링크 `(route[i-1], route[i])`, i = `until + 1 ..= end` 각각의 **전체** `[0, length]`. 처음 안의 「+ 끝에서의 정지 거리」는 뺀다: 로봇은 `route[end]` 에 서고, 몸체가 노드 너머로 나오는 몫은 링크 × 노드 쌍(`across_link`)이 맡는다.
+
+**자르기**
+
+- 자리 = `first_held` 로 자른 뒤 · `clear_of_lane` 앞. i 를 앞에서부터 보며 링크 i 가 다른 로봇의 점유와 `meets` 이면 `end = i - 1` · 그 링크에서 닿은 로봇 전부를 holders 로 둔다.
+- 노드 점유가 더 앞에서 잘랐으면 그쪽 기록 하나만 남긴다(지금 `short_of.get_or_insert` 와 같은 규칙 — 먼저 걸린 이유).
+- `release.until` 아래로는 자르지 않는다 · `end <= until` 이면 내주지 않고 대기만 기록한다(지금 코드 그대로).
+- 표가 아직 안 왔으면(`ShadowTable::ready` 거짓) 판정하지 않는다 = 지금 거동. 외곽선을 표가 모르는 로봇은 누구와도 닿는다(`meets` 그대로 · 보수적).
+
+**차례** — 지금 `take_turns` 순서(오래 기다린 순) 그대로. 내준 직후 그 로봇의 점유에 새 base 를 더한다(`holds.take_route` 와 같은 자리) — 같은 틱에 뒤에 판정받는 로봇이 나란한 구간을 함께 받지 못한다. 엇갈림의 「한쪽만 기다림」이 이것으로 된다.
+
+**대기 기록 · 소비처** — 따로 `shadow_waits` 를 두지 않고 `NodeWait` 를 넓힌다: `lane: bool` → `kind: WaitKind { Node, Lane, Shadow { link } }` · `node` = `route[i]`(들어가지 못한 링크의 끝 노드 = 노드 대기와 같은 뜻 「그 노드 앞에서 섰다」). 소비처마다:
+
+| 소비처 | 그림자 대기에서 |
+|---|---|
+| `find_wait_rings` | 그대로(holders 를 고리 입력으로) |
+| 정체 알람 단독 갈래 | variant `traffic_shadow` · params `link`(`from→to`) · `holders` · 문구 = 「옆 링크를 지나는 로봇과 몸체가 너무 가까워 앞 노드에서 기다린다 — 그 로봇을 확인」 |
+| `ring_stall_text` | kind `shadow` |
+| `held_by_unmovable` | `Node` 와 같게(holders 가 전부 못 비키는 로봇이면 참) |
+| `push_idle_blockers`(`HeldInTheWay` 사슬) | 그대로 — 일 없이 링크 위에 선 로봇을 비켜 세운다(사람 조치는 마지막) |
+| `standing_in_the_way` · `reroute_blocked` | 지금은 holder 가 노드 위(`node_at`)에 서 있어야 돌아간다 → **그림자 대기에서는 링크 위에 선 holder(속도 0 · 갈 길 없음 · 필드 정지)도 서 있는 로봇으로 본다** · `off` = `node`(= `route[i]`) · 달리는 holder 는 지금처럼 「앞 로봇 뒤에서 기다림」 |
+| `gate_traffic` 의 `held_short` | 그대로 |
+
+**시험(S3 끝 조건에 더함)** — 결정론(`ShadowTable::inline`): ① 나란한 통로 두 로봇이 같은 틱에 나란한 구간을 요청 → 앞 차례만 받고 뒤는 `traffic_shadow` 대기 ② 표 준비 전 = 지금과 같은 release ③ 외곽선 모르는 로봇 = 닿음 ④ 앞지르기 없음: A 의 base 앞쪽과 나란한 링크를 B 가 다음 틱에도 못 받음 ⑤ 서로의 base 를 기다리는 둘 = `traffic_ring` ⑥ 링크 위에 일 없이 선 로봇에 막힘 → 비켜 세움, 못 비키면 돌아가기(`off` = 그 노드) ⑦ 노드 대기가 앞서면 노드 기록만.
 
 ### 3.4 이미 내준 base 위의 닿음
 
@@ -73,7 +103,7 @@ T1b 자원 규칙이 이미 막는 것과 겹치지 않게 범위를 좁힌다.
 | S1 | probe-world — `interfering_link_spans` · `LinkSpanPair` — **Done #414** | 단위 시험: 나란한 두 직선(1.5 m 닿음 · 1.7 m 안 닿음) · 직각 교차(교차점 둘레만) · 홀로 · 안 달리는 링크 · 노드를 공유하는 두 링크 — 시드 계산 시간은 S2(관제 `refresh` 에 얹을 때 잰다) |
 | S2a | 관제 그림자 모듈 `drive_shadow.rs` — 표(틱 밖 스레드 · `inline` = 시험) · `Place` · `standing_on` · `standing_off_route` · `shadow` · `reach_m` · `meets` · `LinkShape::place` — **Done #414(브랜치 `shadow/t1c`)** | 단위 시험 넷: 나란한 통로 1.5 / 1.7 m · 양 끝은 안 만남 · 모르는 외곽선 · 그림자가 base 끝에서 잘림 · 링크 위 / 그래프 밖 투영 · 스레드 표 도착 |
 | S2b | 관제 코어 배선 — `WorldContext.shadow`(`node_pairs` 옆 · 월드를 새로 지으면 새 표) · `refresh_node_pairs` 가 같은 외곽선으로 `shadow.refresh`(틱마다 `poll`) · `RobotInput` 에 속도(`robot_states` 가 스냅샷 `velocity` · `drive_limits` 감속에서) · 틱마다 점유 열 · `Phase::Shadow` · 시험대 · 결정론 시험은 `ShadowTable::inline` | 판정 없이 점유만 계산 · `core.shadow` 실측 |
-| S3 | 창 늘리기 판정 · `shadow_waits` · `traffic_shadow` variant · 고리 입력 | 시험대(TASK-237) 장면: ⑱-23 나란한 통로 · ⑱-22 링크 위 선 로봇 — 끄면 겹침 · 켜면 간격 ≥ 여유 |
+| S3 | 창 늘리기 판정(점유 = 몸체 + 내준 base) · `WaitKind::Shadow` · `traffic_shadow` variant · 고리 입력 · 링크 위 holder 돌아가기 — 상세 = §3.3(#416) | 시험대(TASK-237) 장면: ⑱-23 나란한 통로 · ⑱-22 링크 위 선 로봇 — 끄면 겹침 · 켜면 간격 ≥ 여유 · §3.3 결정론 시험 ① – ⑦ |
 | S4 | 내준 base 위 닿음 · `shadow_paused` · `traffic_shadow_head_on` | 결정론 시험: 그래프 밖 로봇이 base 앞에 들어옴 → 일시정지 → 비키면 Resume · Pause 가 다음 틱에 풀리지 않음 |
 | S5 | ⑱ 드릴 · 300 대 예산 | 같은 조건 ⑱ 대비 최소 몸체 간격 · 보호 정지 · 1 m 안 근접 · p50 · p90 · `core.shadow` ≤ 5 ms |
 
