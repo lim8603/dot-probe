@@ -1552,19 +1552,34 @@ impl WorldContext {
         self.graph.node_arrival_radius() + NODE_AT_SLACK_M
     }
 
-    /// Where a robot at `(x, y)` stands on the network (see [`Spot`]).
-    fn spot(&self, x: f64, y: f64) -> Spot {
+    /// Where a robot at `(x, y)` stands on the network (see [`Spot`]), with
+    /// the links it stands by read now only if `read_links`.
+    fn spot(&self, x: f64, y: f64, read_links: bool) -> Spot {
         let node = self.node_at(x, y).map(str::to_owned);
         let by = if node.is_some() {
-            Vec::new()
+            Some(Vec::new())
         } else {
-            links_by(&self.graph, x, y, self.on_link_m().max(ON_LINK_M))
+            read_links.then(|| self.links_by_at((x, y)))
         };
         Spot {
             position: (x, y),
             node,
             by,
         }
+    }
+
+    /// The links a robot at `at` off every node stands by, as far off as traffic
+    /// holds or the drive shadow read a robot on a link: a pass over every link.
+    fn links_by_at(&self, at: (f64, f64)) -> Vec<LinkBy> {
+        links_by(&self.graph, at.0, at.1, self.on_link_m().max(ON_LINK_M))
+    }
+
+    /// The links `spot` stands by: as read with it, or read now.
+    fn links_of<'s>(&self, spot: &'s Spot) -> Cow<'s, [LinkBy]> {
+        spot.by.as_deref().map_or_else(
+            || Cow::Owned(self.links_by_at(spot.position)),
+            Cow::Borrowed,
+        )
     }
 
     /// The zones a robot at `(x, y)`, standing in `current`, would enter next
@@ -2086,13 +2101,16 @@ type LinkEnds = (String, String);
 
 /// Where a robot at `position` stands on the network: the node it is at, or,
 /// at none, the links it stands by, as far off as traffic holds or the drive
-/// shadow read a robot on a link. Read once a tick, as finding the links takes
-/// a pass over every one, and read again for a robot that has moved since.
+/// shadow read a robot on a link. Read once a tick, and read again for a robot
+/// that has moved since. Finding the links takes a pass over every one, so
+/// they are read with it only for a robot that has no route, whose holds need
+/// them every time, and for any other only when it is asked (`None` until
+/// then): a robot driving its route is read along its route instead.
 #[derive(Debug, Clone)]
 struct Spot {
     position: (f64, f64),
     node: Option<String>,
-    by: Vec<LinkBy>,
+    by: Option<Vec<LinkBy>>,
 }
 
 /// What each robot holds of the route network this tick.
@@ -2271,7 +2289,11 @@ impl NodeHolds {
     /// yet drive to either end.
     fn take_links_under(&mut self, spot: &Spot, robot: Uuid, world: &WorldContext) {
         let reach = world.on_link_m();
-        for by in spot.by.iter().filter(|by| by.enabled && by.gap <= reach) {
+        for by in world
+            .links_of(spot)
+            .iter()
+            .filter(|by| by.enabled && by.gap <= reach)
+        {
             let (from, to) = &by.link;
             self.take(from, robot);
             self.take(to, robot);
@@ -10994,7 +11016,7 @@ impl FleetCore {
                     &world.graph,
                     input.position,
                     spot.node.is_some(),
-                    standing_off_route(&spot.by),
+                    || standing_off_route(&world.links_of(&spot)),
                     along,
                     reach,
                 );
@@ -11545,22 +11567,27 @@ impl FleetCore {
     }
 
     /// Reads where each robot in `inputs` stands on the network as the tick
-    /// begins (see [`Spot`]).
+    /// begins (see [`Spot`]): the links it stands by too for a robot with no
+    /// route.
     fn read_spots(&mut self, inputs: &[RobotInput]) {
         self.spots = self.world.as_ref().map_or_else(HashMap::new, |world| {
             inputs
                 .iter()
-                .map(|i| (i.robot_id, world.spot(i.position.0, i.position.1)))
+                .map(|i| {
+                    let routed = self.routes.contains_key(&i.robot_id);
+                    (i.robot_id, world.spot(i.position.0, i.position.1, !routed))
+                })
                 .collect()
         });
     }
 
     /// Where `input`'s robot stands on the network: as read as the tick began,
-    /// or read now for a robot that has moved since or was not read.
+    /// or read now, without its links, for a robot that has moved since or was
+    /// not read.
     fn spot_of<'s>(&'s self, input: &RobotInput, world: &WorldContext) -> Cow<'s, Spot> {
         match self.spots.get(&input.robot_id) {
             Some(spot) if spot.position == input.position => Cow::Borrowed(spot),
-            _ => Cow::Owned(world.spot(input.position.0, input.position.1)),
+            _ => Cow::Owned(world.spot(input.position.0, input.position.1, false)),
         }
     }
 

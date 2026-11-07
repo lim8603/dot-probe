@@ -408,15 +408,16 @@ pub struct Along<'a> {
 }
 
 /// Where a robot at `(x, y)` is: on the link of `along` it drives, or, off a
-/// route or more than [`ON_LINK_M`] off that link, `off_route` (see
-/// [`standing_off_route`]); `at_node` when it stands at a node. Its shadow
-/// reaches `reach` m along its route.
+/// route or more than [`ON_LINK_M`] off that link, where `off_route` reads it
+/// (see [`standing_off_route`]), asked only then as it takes a pass over every
+/// link; `at_node` when it stands at a node. Its shadow reaches `reach` m along
+/// its route.
 #[must_use]
 pub fn places(
     graph: &RouteGraph,
     (x, y): (f64, f64),
     at_node: bool,
-    off_route: Option<Place>,
+    off_route: impl FnOnce() -> Option<Place>,
     along: Option<Along<'_>>,
     reach: f64,
 ) -> RobotPlaces {
@@ -432,7 +433,7 @@ pub fn places(
             body: if at_node {
                 Vec::new()
             } else {
-                off_route.into_iter().collect()
+                off_route().into_iter().collect()
             },
             ..RobotPlaces::default()
         };
@@ -757,7 +758,7 @@ mod tests {
             &graph,
             (4.0, 0.1),
             false,
-            off(4.0, 0.1),
+            || unreachable!("a robot on its way is not read off it"),
             Some(along(true)),
             3.0,
         );
@@ -770,26 +771,26 @@ mod tests {
             &graph,
             (4.0, 0.1),
             false,
-            off(4.0, 0.1),
+            || off(4.0, 0.1),
             Some(along(false)),
             3.0,
         );
         assert_eq!(unreleased.let_on, unreleased.shadow);
-        let at_node = places(&graph, (0.0, 0.0), true, None, Some(along(true)), 3.0);
+        let at_node = places(&graph, (0.0, 0.0), true, || None, Some(along(true)), 3.0);
         assert!(at_node.body.is_empty());
         assert_eq!(at_node.let_on.len(), 2, "it drives on from the node");
         let aside = places(
             &graph,
             (6.0, 2.8),
             false,
-            off(6.0, 2.8),
+            || off(6.0, 2.8),
             Some(along(true)),
             3.0,
         );
         assert_eq!(aside.body, [at(key("B0", "B1"), 6.0)], "off its route");
         assert!(aside.let_on.is_empty() && aside.shadow.is_empty());
         assert!(
-            places(&graph, (6.0, 1.5), false, off(6.0, 1.5), None, 3.0)
+            places(&graph, (6.0, 1.5), false, || off(6.0, 1.5), None, 3.0)
                 .body
                 .is_empty()
         );
