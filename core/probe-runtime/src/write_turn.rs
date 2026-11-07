@@ -26,6 +26,18 @@ impl WriteTurn {
     pub fn answers(self, asked: Self) -> bool {
         self >= asked
     }
+
+    /// The `n`-th request's turn: for an owner that counts its requests itself, as a
+    /// fake device in a test does.
+    #[must_use]
+    pub const fn nth(n: u64) -> Self {
+        Self(n)
+    }
+
+    /// The turn's number: how many requests up to and including it.
+    pub(crate) const fn get(self) -> u64 {
+        self.0
+    }
 }
 
 /// The owner's end: numbers what it asks of a device, a new turn for each change.

@@ -58,7 +58,7 @@ pub use probe_clock::tick_stats;
 
 pub use async_bridge::{AsyncHandle, ControlSender, SwitchFitted};
 pub use attachment_runtime::{
-    AttachmentCommand, AttachmentEnds, AttachmentProfile, AttachmentRuntime,
+    Answered, AttachmentCommand, AttachmentEnds, AttachmentProfile, AttachmentRuntime,
     AttachmentRuntimeConfig, AttachmentRuntimeHandle, DirectActuator, LiftActuator,
     SharedRuntimeMode,
 };
