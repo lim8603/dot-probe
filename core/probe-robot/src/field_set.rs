@@ -1106,6 +1106,13 @@ impl FieldSetSelector {
         self.requested.map(|s| s.id)
     }
 
+    /// The top speed of the set the scanner confirmed on the last tick, m/s: past it
+    /// the robot is in overspeed. `None` before a confirmed set this model declares.
+    #[must_use]
+    pub fn confirmed_top(&self) -> Option<f64> {
+        self.config.top_speed_of(self.reported)
+    }
+
     /// Whether the warning fields' speeds come from the model's sizing.
     #[must_use]
     pub fn sizes_warnings(&self) -> bool {

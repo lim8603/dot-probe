@@ -47,6 +47,9 @@ pub struct VelocityShaper {
     /// follower planned: the targets they read moved as the plan did, not as the
     /// next target will.
     stepped: [bool; 2],
+    /// The speed along the way the robot must never pass, m/s, infinite for none: see
+    /// [`Self::set_ceiling`].
+    ceiling: f64,
 }
 
 /// The speed, m/s, below which a velocity shaped by its size and way has no way to
@@ -82,7 +85,26 @@ impl VelocityShaper {
             way_rate: 0.0,
             planned: None,
             stepped: [false; 2],
+            ceiling: f64::INFINITY,
         }
+    }
+
+    /// Sets the speed along the way the robot must never pass from the next call on,
+    /// m/s, such as the top of the safety field set the scanner confirmed; infinite
+    /// for none, as is a value that is no number.
+    ///
+    /// Under a jerk the robot cannot drop its acceleration at once: a ramp landing on
+    /// a target that rises and then levels off runs past it by `a²/2j`, and a target
+    /// just under the ceiling takes the robot past the ceiling with it. Speeding up,
+    /// the robot therefore never holds more acceleration than it can still let die
+    /// away short of the ceiling: of the step the target asks for and the ramp onto
+    /// the ceiling, it takes the one that speeds it up less.
+    pub fn set_ceiling(&mut self, ceiling: f64) {
+        self.ceiling = if ceiling.is_nan() {
+            f64::INFINITY
+        } else {
+            ceiling.max(0.0)
+        };
     }
 
     /// Has the next call take a step along the way whole: where its target's
@@ -583,6 +605,13 @@ impl VelocityShaper {
                     dt,
                 )
             });
+            let (v, a) = under_ceiling(
+                (self.current_linear, self.accel_linear),
+                (v, a),
+                self.ceiling,
+                (accel, decel, jerk),
+                dt,
+            );
             self.current_linear = v;
             self.accel_linear = a;
         } else {
@@ -651,7 +680,7 @@ impl VelocityShaper {
             speed_rate
         };
         let (size, size_accel) = if jerk.is_finite() {
-            planned_step(
+            let step = planned_step(
                 speed,
                 (wanted, speed_rate),
                 (accel, decel, jerk),
@@ -669,7 +698,14 @@ impl VelocityShaper {
                     self.accel_linear,
                     dt,
                 )
-            })
+            });
+            under_ceiling(
+                (speed, self.accel_linear),
+                step,
+                self.ceiling,
+                (accel, decel, jerk),
+                dt,
+            )
         } else {
             (ramp(speed, wanted, accel, decel, dt), 0.0)
         };
@@ -758,6 +794,37 @@ const _: () = assert!(2.0 * CROSSING_SLACK_MPS < crate::field_set::OVERSPEED_TOL
 /// How near, m/s, a target's speed along the way is to a planned step's to be
 /// that step ([`VelocityShaper::plan_step`]).
 const PLANNED_EPS: f64 = 1e-9;
+
+/// `step`, the speed and acceleration a call shaped from `(vel, cur_accel)` toward
+/// its target, kept under `ceiling` (m/s along the way, infinite for none): where the
+/// jerk-limited ramp onto the ceiling speeds the robot up less, or `step` would pass
+/// the ceiling, the ramp onto the ceiling instead. Both start from the same state, so
+/// the one that speeds up less is also the slower. See
+/// [`VelocityShaper::set_ceiling`].
+fn under_ceiling(
+    (vel, cur_accel): (f64, f64),
+    step: (f64, f64),
+    ceiling: f64,
+    (accel, decel, jerk): (f64, f64, f64),
+    dt: f64,
+) -> (f64, f64) {
+    if !(ceiling.is_finite() && jerk.is_finite()) {
+        return step;
+    }
+    let way = if vel.abs() > 1e-12 {
+        vel.signum()
+    } else if step.0.abs() > 1e-12 {
+        step.0.signum()
+    } else {
+        return step;
+    };
+    let onto = ramp_with_jerk(vel, (ceiling * way, 0.0), accel, decel, jerk, cur_accel, dt);
+    if onto.1 * way < step.1 * way || step.0 * way > ceiling {
+        onto
+    } else {
+        step
+    }
+}
 
 /// The step from `vel` at `cur_accel` to `target`, m/s, moving at `rate`, m/s², at
 /// the acceleration `planned`, m/s², over `dt` s, toward its ceiling: `(target,
@@ -1456,6 +1523,45 @@ mod tests {
                 "tick {tick}: {speed} above the step"
             );
             (v, a) = (speed, accel);
+        }
+    }
+
+    #[test]
+    fn a_target_rising_past_the_ceiling_never_takes_the_robot_past_it() {
+        let jerk = 2.0;
+        let dt = 0.02;
+        for (with_ceiling, ceiling) in [(true, 0.86), (false, 0.86)] {
+            let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+            shaper.set_profile(DriveProfile {
+                linear_jerk: jerk,
+                ..high_speed_profile()
+            });
+            if with_ceiling {
+                shaper.set_ceiling(ceiling);
+            }
+            // A target rising at the robot's own rate, as a bend's limit does, that
+            // levels off a hair under the ceiling and then climbs past it.
+            let mut target: f64 = 0.0;
+            let mut fastest: f64 = 0.0;
+            for tick in 0..400 {
+                target = if tick < 52 {
+                    (target + 0.8 * dt).min(0.85)
+                } else if tick < 120 {
+                    0.85
+                } else {
+                    (target + 0.8 * dt).min(1.2)
+                };
+                let v = shaper.shape(&VelocityCommand::new(target, 0.0), dt).linear;
+                fastest = fastest.max(v);
+            }
+            if with_ceiling {
+                assert!(
+                    fastest <= ceiling + 2.0 * CROSSING_SLACK_MPS,
+                    "{fastest} past {ceiling}"
+                );
+            } else {
+                assert!(fastest > ceiling + 0.1, "the scene runs past: {fastest}");
+            }
         }
     }
 

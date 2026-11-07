@@ -78,8 +78,10 @@ struct TurnIn {
 /// Stands `lead` m short of a U-turn of radius 2 m, as the seed's turning links are
 /// drawn, and drives it under `jerk` (m/s³) as the seed's differential models do: the
 /// code's straight profile, slowing at 0.55 m/s², a curve's lateral acceleration
-/// 0.5 m/s².
-fn turn_in(lead: f64, jerk: f64) -> TurnIn {
+/// 0.5 m/s². With `held_down_from`, once the robot is that fast and could still let
+/// its acceleration die away within the 0.86 m/s rung's switch speed, the scanner
+/// confirms that rung whatever it is asked for, as a look-ahead breached drops it.
+fn turn_in(lead: f64, jerk: f64, held_down_from: Option<f64>) -> TurnIn {
     let mut rt = RobotRuntime::new(
         make_config()
             .with_kinematics(KinematicsModel::Differential, 1.5)
@@ -124,10 +126,11 @@ fn turn_in(lead: f64, jerk: f64) -> TurnIn {
     .unwrap();
     let mut run = TurnIn::default();
     let (mut active, mut asked, mut report) = (None::<u8>, None::<u8>, None::<u8>);
+    let mut held_down = false;
     // Into the bend and out of it, well before the last leg's end.
     for tick in 0..400u64 {
         if (tick * 20) % 50 < 20 {
-            report = active;
+            report = if held_down { Some(5) } else { active };
             active = asked;
         }
         rt.set_field_report(report, 0);
@@ -138,6 +141,11 @@ fn turn_in(lead: f64, jerk: f64) -> TurnIn {
             |_| {},
         );
         let speed = rt.current_velocity().ground_speed();
+        // Dropped only where the selector would ask for the lower rung itself: the
+        // speed the robot still reaches is within that rung's switch speed.
+        let rising = rt.shaper.speeding_up().max(0.0);
+        let reach = speed + rising * rising / (2.0 * jerk);
+        held_down |= held_down_from.is_some_and(|from| speed >= from && reach <= 0.85);
         run.fastest = run.fastest.max(speed);
         if let Some(id) = report {
             run.worst_over = run.worst_over.max(speed - top_of(id));
@@ -157,7 +165,7 @@ fn a_robot_setting_off_into_a_u_turn_never_drives_faster_than_the_set_confirmed(
         let mut past_the_rung = 0;
         for i in 1..=30 {
             let lead = f64::from(i) * 0.05;
-            let run = turn_in(lead, jerk);
+            let run = turn_in(lead, jerk, None);
             assert_eq!(run.overspeed_ticks, 0, "J {jerk} lead {lead:.2}: {run:?}");
             assert!(
                 run.worst_over <= crate::field_set::OVERSPEED_TOLERANCE,
@@ -173,5 +181,30 @@ fn a_robot_setting_off_into_a_u_turn_never_drives_faster_than_the_set_confirmed(
             past_the_rung > 0,
             "J {jerk}: no drive climbed past 0.86 m/s"
         );
+    }
+}
+
+/// A robot that climbed to the 1.23 m/s rung setting off into a U-turn is dropped back
+/// to the 0.86 m/s rung a little under its top, as a look-ahead breached drops it, and
+/// the bend's limit then rises on: under a jerk the robot would build its acceleration
+/// up again and run past the rung's top. Its top is a ceiling the shaper lets the
+/// acceleration die away short of, whatever the target does.
+#[test]
+fn a_robot_dropped_to_a_lower_rung_in_a_bend_never_passes_its_top() {
+    for jerk in [0.7, 1.0, 1.4, 2.0] {
+        for i in 1..=30 {
+            let lead = f64::from(i) * 0.05;
+            for from in [0.70, 0.75, 0.80, 0.82, 0.84] {
+                let run = turn_in(lead, jerk, Some(from));
+                // A ramp eased back from a hair past its ceiling ends no more than this
+                // above it, short of what reads as overspeed.
+                assert!(
+                    run.worst_over <= 2.0 * crate::motion::CROSSING_SLACK_MPS,
+                    "J {jerk} lead {lead:.2} held from {from}: {} m/s over: {run:?}",
+                    run.worst_over
+                );
+                assert_eq!(run.overspeed_ticks, 0, "J {jerk} lead {lead:.2}: {run:?}");
+            }
+        }
     }
 }
