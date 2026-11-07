@@ -6990,4 +6990,5 @@ mod tests {
     mod ladder_jerk;
     mod node_stand;
     mod steer_check;
+    mod uturn_climb;
 }
