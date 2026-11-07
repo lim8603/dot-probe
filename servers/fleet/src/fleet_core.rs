@@ -53,7 +53,8 @@ use uuid::Uuid;
 
 use crate::dock_fit::{self, Dock};
 use crate::drive_shadow::{
-    Along, Place, first_shadowed, index_places, on_the_way, places, touching, whole_link,
+    Along, LinkBy, ON_LINK_M, Place, first_shadowed, index_places, links_by, on_the_way, places,
+    standing_off_route, touching, whole_link,
 };
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec, MissionState};
@@ -1545,6 +1546,27 @@ impl WorldContext {
             .map(|n| n.id.as_str())
     }
 
+    /// How far off a link a robot standing off every node is on it for
+    /// traffic holds: a node's arrival radius and [`NODE_AT_SLACK_M`] more.
+    fn on_link_m(&self) -> f64 {
+        self.graph.node_arrival_radius() + NODE_AT_SLACK_M
+    }
+
+    /// Where a robot at `(x, y)` stands on the network (see [`Spot`]).
+    fn spot(&self, x: f64, y: f64) -> Spot {
+        let node = self.node_at(x, y).map(str::to_owned);
+        let by = if node.is_some() {
+            Vec::new()
+        } else {
+            links_by(&self.graph, x, y, self.on_link_m().max(ON_LINK_M))
+        };
+        Spot {
+            position: (x, y),
+            node,
+            by,
+        }
+    }
+
     /// The zones a robot at `(x, y)`, standing in `current`, would enter next
     /// driving the rest of `route`; empty if it enters none. Usually one: more
     /// only where zone edges meet at the point it crosses, so it enters them
@@ -2062,6 +2084,17 @@ struct TurnsTaken {
 /// A link by its ends, `(from, to)`.
 type LinkEnds = (String, String);
 
+/// Where a robot at `position` stands on the network: the node it is at, or,
+/// at none, the links it stands by, as far off as traffic holds or the drive
+/// shadow read a robot on a link. Read once a tick, as finding the links takes
+/// a pass over every one, and read again for a robot that has moved since.
+#[derive(Debug, Clone)]
+struct Spot {
+    position: (f64, f64),
+    node: Option<String>,
+    by: Vec<LinkBy>,
+}
+
 /// What each robot holds of the route network this tick.
 ///
 /// Nodes, by id: the node it stands at, the two ends of the link it drives,
@@ -2232,24 +2265,18 @@ impl NodeHolds {
         }
     }
 
-    /// Takes for `robot`, standing at `(x, y)` off every node, both ends of each
-    /// enabled link it is on, within a node's arrival radius as
-    /// [`WorldContext::node_at`] reads it, and the lanes of those links both
-    /// ways: stopped there or still stopping, it may yet drive to either end.
-    fn take_links_under(&mut self, x: f64, y: f64, robot: Uuid, world: &WorldContext) {
-        let reach = world.graph.node_arrival_radius() + NODE_AT_SLACK_M;
-        for link in world.graph.links().iter().filter(|link| link.enabled) {
-            let on = world
-                .graph
-                .shape(&link.from, &link.to)
-                .is_some_and(|shape| shape.distance_to(x, y) <= reach);
-            if !on {
-                continue;
-            }
-            self.take(&link.from, robot);
-            self.take(&link.to, robot);
-            self.take_link(&link.from, &link.to, robot);
-            if let Some((lane, _)) = world.lanes.link(&link.from, &link.to) {
+    /// Takes for `robot`, standing at `spot` off every node, both ends of each
+    /// enabled link it is on, within [`WorldContext::on_link_m`], and the
+    /// lanes of those links both ways: stopped there or still stopping, it may
+    /// yet drive to either end.
+    fn take_links_under(&mut self, spot: &Spot, robot: Uuid, world: &WorldContext) {
+        let reach = world.on_link_m();
+        for by in spot.by.iter().filter(|by| by.enabled && by.gap <= reach) {
+            let (from, to) = &by.link;
+            self.take(from, robot);
+            self.take(to, robot);
+            self.take_link(from, to, robot);
+            if let Some((lane, _)) = world.lanes.link(from, to) {
                 self.take_lane(lane, robot, None);
             }
         }
@@ -3974,6 +4001,9 @@ pub struct FleetCore {
     /// Where each robot is on the network this tick, for the drive shadow:
     /// empty until the world's link stretch table is in. See ADR-103.
     robot_places: HashMap<Uuid, crate::drive_shadow::RobotPlaces>,
+    /// Where each robot stood on the network as this tick began (see
+    /// [`Spot`]).
+    spots: HashMap<Uuid, Spot>,
     /// The same robots' bodies and the ways they were let on, by link: what a
     /// release that grows may not pass beside. Grown with each release this
     /// tick, so the robots judged later see it.
@@ -4356,6 +4386,7 @@ impl FleetCore {
             turn_wait_next: 0,
             releases: HashMap::new(),
             robot_places: HashMap::new(),
+            spots: HashMap::new(),
             shadow_held: HashMap::new(),
             shadow_paused: BTreeMap::new(),
             shadow_head_on: BTreeSet::new(),
@@ -5024,6 +5055,7 @@ impl FleetCore {
     fn install_world(&mut self, mut world: WorldContext) {
         world.set_overrides(self.overrides.clone());
         self.world = Some(world);
+        self.spots.clear();
     }
 
     /// Install the live `enabled` layer (ADR-068), replacing what stands, and
@@ -5040,6 +5072,8 @@ impl FleetCore {
         self.overrides = overrides;
         if let Some(world) = self.world.as_mut() {
             world.set_overrides(self.overrides.clone());
+            // Which links are enabled is part of where a robot stands.
+            self.spots.clear();
         }
         if let Some(reserved) = self.reserved_world.as_mut() {
             reserved.world.set_overrides(self.overrides.clone());
@@ -8755,6 +8789,7 @@ impl FleetCore {
         // A reserved world goes in before orders enter: they meet the world they
         // run on, and so does the off-graph check.
         self.try_swap_world(inputs);
+        self.read_spots(inputs);
         self.detect_off_network(inputs);
         self.detect_comms_lost(inputs);
         self.signal_readiness(inputs);
@@ -10953,12 +10988,13 @@ impl FleetCore {
                     }),
                     _ => None,
                 };
-                let (x, y) = input.position;
                 let reach = input.drive.reach_m(RELEASE_DECEL_MPS2, late_s);
+                let spot = self.spot_of(input, world);
                 let mut here = places(
                     &world.graph,
-                    (x, y),
-                    world.node_at(x, y).is_some(),
+                    input.position,
+                    spot.node.is_some(),
+                    standing_off_route(&spot.by),
                     along,
                     reach,
                 );
@@ -11453,8 +11489,8 @@ impl FleetCore {
         let mut holds = NodeHolds::of(world, inputs);
         for input in inputs {
             let robot = input.robot_id;
-            let (x, y) = input.position;
-            let at = world.node_at(x, y);
+            let spot = self.spot_of(input, world);
+            let at = spot.node.as_deref();
             if let Some(node) = at {
                 holds.take(node, robot);
             }
@@ -11502,10 +11538,30 @@ impl FleetCore {
             // there, or one whose task was taken back mid-link and still drives
             // on to stop. Holding nothing, it would be driven through.
             if range.is_none() && at.is_none() {
-                holds.take_links_under(x, y, robot, world);
+                holds.take_links_under(&spot, robot, world);
             }
         }
         holds
+    }
+
+    /// Reads where each robot in `inputs` stands on the network as the tick
+    /// begins (see [`Spot`]).
+    fn read_spots(&mut self, inputs: &[RobotInput]) {
+        self.spots = self.world.as_ref().map_or_else(HashMap::new, |world| {
+            inputs
+                .iter()
+                .map(|i| (i.robot_id, world.spot(i.position.0, i.position.1)))
+                .collect()
+        });
+    }
+
+    /// Where `input`'s robot stands on the network: as read as the tick began,
+    /// or read now for a robot that has moved since or was not read.
+    fn spot_of<'s>(&'s self, input: &RobotInput, world: &WorldContext) -> Cow<'s, Spot> {
+        match self.spots.get(&input.robot_id) {
+            Some(spot) if spot.position == input.position => Cow::Borrowed(spot),
+            _ => Cow::Owned(world.spot(input.position.0, input.position.1)),
+        }
     }
 
     /// The route nodes held now (see [`NodeHolds`]), for a drive to `robot` to
@@ -19504,6 +19560,25 @@ pub(crate) mod tests {
                 assert_eq!(core.node_waits[&b].holders, [c]);
             }
         }
+    }
+
+    /// Where a robot stands is read once as the tick begins, and read again
+    /// for one that has moved since: a robot read on one link and now on
+    /// another holds the ends of the one it is on.
+    #[test]
+    fn a_robot_that_moved_since_the_tick_began_holds_where_it_is() {
+        let (mut core, [a, _], mut inputs) = standing_across(-6.0);
+        inputs[0].position = (5.0, 0.0);
+        core.read_spots(&inputs);
+        let holds = core.node_holds(&inputs, &HashMap::new());
+        let holds_node =
+            |holds: &NodeHolds, n: &str| holds.nodes.get(n).is_some_and(|h| h.contains(&a));
+        assert!(holds_node(&holds, "A0") && holds_node(&holds, "A1"));
+
+        inputs[0].position = (10.2, -5.0);
+        let holds = core.node_holds(&inputs, &HashMap::new());
+        assert!(holds_node(&holds, "B0") && holds_node(&holds, "B1"));
+        assert!(!holds_node(&holds, "A0") && !holds_node(&holds, "A1"));
     }
 
     /// A robot that drives by releases, called back for work on its way to a

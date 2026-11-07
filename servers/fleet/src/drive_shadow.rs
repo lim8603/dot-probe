@@ -220,24 +220,49 @@ pub fn standing_on(graph: &RouteGraph, link: &LinkKey, x: f64, y: f64) -> Option
     })
 }
 
-/// Where a robot at `(x, y)` that is not on a route stands: on the nearest
-/// link within [`ON_LINK_M`], or `None` off the network. A link and its way
-/// back are one lane, so the first of the two is taken.
+/// A link a robot stands by: how far off it and how far along it from its
+/// `from` node, m, and whether the link is enabled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkBy {
+    pub link: LinkKey,
+    pub enabled: bool,
+    pub gap: f64,
+    pub along: f64,
+}
+
+/// The links of `graph` a robot at `(x, y)` stands within `reach` of (m), in
+/// the graph's order. One pass over every link, so it is read once a tick for
+/// whatever needs to know which links a robot stands by.
 #[must_use]
-pub fn standing_off_route(graph: &RouteGraph, x: f64, y: f64) -> Option<Place> {
+pub fn links_by(graph: &RouteGraph, x: f64, y: f64, reach: f64) -> Vec<LinkBy> {
     graph
         .links()
         .iter()
         .filter_map(|l| {
             let (gap, along) = graph.shape(&l.from, &l.to)?.place(x, y);
-            Some((gap, l, along))
+            (gap <= reach).then(|| LinkBy {
+                link: (l.from.clone(), l.to.clone()),
+                enabled: l.enabled,
+                gap,
+                along,
+            })
         })
-        .filter(|(gap, _, _)| *gap <= ON_LINK_M)
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, l, along)| Place {
-            link: (l.from.clone(), l.to.clone()),
-            from_m: along,
-            to_m: along,
+        .collect()
+}
+
+/// Where a robot standing by `links` (see [`links_by`]) stands when it is not
+/// on a route: on the nearest within [`ON_LINK_M`], or `None` off the network.
+/// A link and its way back are one lane, so the first of the two is taken.
+#[must_use]
+pub fn standing_off_route(links: &[LinkBy]) -> Option<Place> {
+    links
+        .iter()
+        .filter(|l| l.gap <= ON_LINK_M)
+        .min_by(|a, b| a.gap.total_cmp(&b.gap))
+        .map(|l| Place {
+            link: l.link.clone(),
+            from_m: l.along,
+            to_m: l.along,
         })
 }
 
@@ -383,13 +408,15 @@ pub struct Along<'a> {
 }
 
 /// Where a robot at `(x, y)` is: on the link of `along` it drives, or, off a
-/// route or more than [`ON_LINK_M`] off that link, on the nearest one; `at_node`
-/// when it stands at a node. Its shadow reaches `reach` m along its route.
+/// route or more than [`ON_LINK_M`] off that link, `off_route` (see
+/// [`standing_off_route`]); `at_node` when it stands at a node. Its shadow
+/// reaches `reach` m along its route.
 #[must_use]
 pub fn places(
     graph: &RouteGraph,
     (x, y): (f64, f64),
     at_node: bool,
+    off_route: Option<Place>,
     along: Option<Along<'_>>,
     reach: f64,
 ) -> RobotPlaces {
@@ -405,7 +432,7 @@ pub fn places(
             body: if at_node {
                 Vec::new()
             } else {
-                standing_off_route(graph, x, y).into_iter().collect()
+                off_route.into_iter().collect()
             },
             ..RobotPlaces::default()
         };
@@ -703,9 +730,12 @@ mod tests {
         let on = standing_on(&graph, &key("A0", "A1"), 4.0, 0.2).expect("on A");
         assert!((on.from_m - 4.0).abs() < 1e-9);
         assert!(standing_on(&graph, &key("A0", "A1"), 4.0, 1.0).is_none());
-        let off = standing_off_route(&graph, 6.0, 2.8).expect("on B");
+        let by = links_by(&graph, 6.0, 2.8, 1.0);
+        assert_eq!(by.len(), 1, "{by:?}");
+        assert!((by[0].gap - 0.2).abs() < 1e-9 && (by[0].along - 6.0).abs() < 1e-9);
+        let off = standing_off_route(&by).expect("on B");
         assert_eq!(off.link, key("B0", "B1"));
-        assert!(standing_off_route(&graph, 6.0, 1.5).is_none());
+        assert!(standing_off_route(&links_by(&graph, 6.0, 1.5, 2.0)).is_none());
     }
 
     /// A robot on its route has its body where it is, the way it was let on
@@ -722,21 +752,47 @@ mod tests {
             until: 2,
             released,
         };
-        let on = places(&graph, (4.0, 0.1), false, Some(along(true)), 3.0);
+        let off = |x: f64, y: f64| standing_off_route(&links_by(&graph, x, y, ON_LINK_M));
+        let on = places(
+            &graph,
+            (4.0, 0.1),
+            false,
+            off(4.0, 0.1),
+            Some(along(true)),
+            3.0,
+        );
         assert_eq!(on.body, [at(key("A0", "A1"), 4.0)]);
         assert_eq!(on.let_on.len(), 2, "to the end of its release");
         assert!((on.let_on[1].to_m - 10.0).abs() < 1e-9);
         assert_eq!(on.shadow.len(), 1);
         assert!((on.shadow[0].to_m - 7.0).abs() < 1e-9);
-        let unreleased = places(&graph, (4.0, 0.1), false, Some(along(false)), 3.0);
+        let unreleased = places(
+            &graph,
+            (4.0, 0.1),
+            false,
+            off(4.0, 0.1),
+            Some(along(false)),
+            3.0,
+        );
         assert_eq!(unreleased.let_on, unreleased.shadow);
-        let at_node = places(&graph, (0.0, 0.0), true, Some(along(true)), 3.0);
+        let at_node = places(&graph, (0.0, 0.0), true, None, Some(along(true)), 3.0);
         assert!(at_node.body.is_empty());
         assert_eq!(at_node.let_on.len(), 2, "it drives on from the node");
-        let aside = places(&graph, (6.0, 2.8), false, Some(along(true)), 3.0);
+        let aside = places(
+            &graph,
+            (6.0, 2.8),
+            false,
+            off(6.0, 2.8),
+            Some(along(true)),
+            3.0,
+        );
         assert_eq!(aside.body, [at(key("B0", "B1"), 6.0)], "off its route");
         assert!(aside.let_on.is_empty() && aside.shadow.is_empty());
-        assert!(places(&graph, (6.0, 1.5), false, None, 3.0).body.is_empty());
+        assert!(
+            places(&graph, (6.0, 1.5), false, off(6.0, 1.5), None, 3.0)
+                .body
+                .is_empty()
+        );
     }
 
     /// The reach takes the robot's own limits, speeding up through the
