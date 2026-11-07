@@ -44,7 +44,7 @@ pub struct RobotOutline {
 }
 
 impl RobotOutline {
-    fn order(&self, other: &Self) -> std::cmp::Ordering {
+    pub(crate) fn order(&self, other: &Self) -> std::cmp::Ordering {
         let f = |o: &Self| {
             [
                 o.footprint.length_m,
@@ -123,18 +123,7 @@ impl NodePairs {
         outlines.sort_by(RobotOutline::order);
         outlines.dedup();
         let started = std::time::Instant::now();
-        let models: Vec<ModelOutline> = outlines
-            .iter()
-            .enumerate()
-            .map(|(i, o)| ModelOutline {
-                id: i.to_string(),
-                length_m: o.footprint.length_m,
-                width_m: o.footprint.width_m,
-                side_margin_m: o.footprint.field_side_margin_m,
-                front_margin_m: o.footprint.field_front_margin_m,
-                turns_on_spot: o.turns_on_spot,
-            })
-            .collect();
+        let models = models_of(&outlines);
         let nodes: Vec<SiteNode<'_>> = graph.nodes().map(SiteNode::of).collect();
         let links = graph.links();
         let site_links: Vec<SiteLink<'_>> = links.iter().map(SiteLink::of).collect();
@@ -215,6 +204,22 @@ impl NodePairs {
     pub fn partners(&self) -> Arc<HashMap<String, Vec<String>>> {
         Arc::clone(&self.partners)
     }
+}
+
+/// `outlines` as the world's tables read them: model `i` is outline `i`.
+pub(crate) fn models_of(outlines: &[RobotOutline]) -> Vec<ModelOutline> {
+    outlines
+        .iter()
+        .enumerate()
+        .map(|(i, o)| ModelOutline {
+            id: i.to_string(),
+            length_m: o.footprint.length_m,
+            width_m: o.footprint.width_m,
+            side_margin_m: o.footprint.field_side_margin_m,
+            front_margin_m: o.footprint.field_front_margin_m,
+            turns_on_spot: o.turns_on_spot,
+        })
+        .collect()
 }
 
 #[cfg(test)]

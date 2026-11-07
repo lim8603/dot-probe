@@ -77,6 +77,14 @@ impl LinkShape {
             .collect()
     }
 
+    /// Where `(x, y)` lies along the link: how far off it, and how far the
+    /// nearest point is from the `from` node, metres along the link.
+    #[must_use]
+    pub fn place(&self, x: f64, y: f64) -> (f64, f64) {
+        let spot = self.locate(x, y);
+        (spot.gap, (self.length - spot.left).clamp(0.0, self.length))
+    }
+
     /// Where `(x, y)` lies against the link: how far off it, which way the link
     /// runs at the nearest point, and how much of it is left to the `to` node.
     fn locate(&self, x: f64, y: f64) -> Spot {

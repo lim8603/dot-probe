@@ -52,6 +52,10 @@ use crate::overrides::{OverrideKind, Overrides};
 use uuid::Uuid;
 
 use crate::dock_fit::{self, Dock};
+use crate::drive_shadow::{
+    Along, LinkBy, ON_LINK_M, Place, first_shadowed, index_places, links_by, on_the_way, places,
+    standing_off_route, touching, whole_link,
+};
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec, MissionState};
 use crate::order::{
@@ -164,6 +168,9 @@ pub struct WorldContext {
     /// Derived with the robots that drive the graph above: the nodes traffic
     /// holds together. Worked out again for a new graph or new robots.
     node_pairs: crate::node_pairs::NodePairs,
+    /// Derived the same way, off the tick: the stretches of links where robots
+    /// on two of them interfere, for the drive shadow. See ADR-103.
+    shadow: crate::drive_shadow::ShadowTable,
 }
 
 /// What of the network a robot's routes may take beyond what every robot may:
@@ -363,6 +370,24 @@ impl DoorSpan {
                 })
             })
             .collect()
+    }
+}
+
+/// Adds `grown`, the way `robot` was just let on, to its places and to `held`.
+fn hold_let_on(
+    places: &mut HashMap<Uuid, crate::drive_shadow::RobotPlaces>,
+    held: &mut crate::drive_shadow::LinkIndex<Uuid>,
+    robot: Uuid,
+    grown: impl Iterator<Item = Place>,
+) {
+    let Some(mine) = places.get_mut(&robot) else {
+        return;
+    };
+    for place in grown {
+        held.entry(place.link.clone())
+            .or_default()
+            .push((robot, place.clone(), mine.outline));
+        mine.let_on.push(place);
     }
 }
 
@@ -717,6 +742,13 @@ impl WorldContext {
             lanes,
             wait_nodes: Vec::new(),
             node_pairs: crate::node_pairs::NodePairs::default(),
+            // A unit test ticks the core on its own thread: a table coming in
+            // between two ticks would change what the next one judges.
+            shadow: if cfg!(test) {
+                crate::drive_shadow::ShadowTable::inline()
+            } else {
+                crate::drive_shadow::ShadowTable::default()
+            },
         };
         world.wait_nodes = world.sift_wait_nodes();
         world
@@ -1514,6 +1546,42 @@ impl WorldContext {
             .map(|n| n.id.as_str())
     }
 
+    /// How far off a link a robot standing off every node is on it for
+    /// traffic holds: a node's arrival radius and [`NODE_AT_SLACK_M`] more.
+    fn on_link_m(&self) -> f64 {
+        self.graph.node_arrival_radius() + NODE_AT_SLACK_M
+    }
+
+    /// Where a robot at `(x, y)` stands on the network (see [`Spot`]), with
+    /// the links it stands by read now only if `read_links`.
+    fn spot(&self, x: f64, y: f64, read_links: bool) -> Spot {
+        let node = self.node_at(x, y).map(str::to_owned);
+        let by = if node.is_some() {
+            Some(Vec::new())
+        } else {
+            read_links.then(|| self.links_by_at((x, y)))
+        };
+        Spot {
+            position: (x, y),
+            node,
+            by,
+        }
+    }
+
+    /// The links a robot at `at` off every node stands by, as far off as traffic
+    /// holds or the drive shadow read a robot on a link: a pass over every link.
+    fn links_by_at(&self, at: (f64, f64)) -> Vec<LinkBy> {
+        links_by(&self.graph, at.0, at.1, self.on_link_m().max(ON_LINK_M))
+    }
+
+    /// The links `spot` stands by: as read with it, or read now.
+    fn links_of<'s>(&self, spot: &'s Spot) -> Cow<'s, [LinkBy]> {
+        spot.by.as_deref().map_or_else(
+            || Cow::Owned(self.links_by_at(spot.position)),
+            Cow::Borrowed,
+        )
+    }
+
     /// The zones a robot at `(x, y)`, standing in `current`, would enter next
     /// driving the rest of `route`; empty if it enters none. Usually one: more
     /// only where zone edges meet at the point it crosses, so it enters them
@@ -2031,6 +2099,20 @@ struct TurnsTaken {
 /// A link by its ends, `(from, to)`.
 type LinkEnds = (String, String);
 
+/// Where a robot at `position` stands on the network: the node it is at, or,
+/// at none, the links it stands by, as far off as traffic holds or the drive
+/// shadow read a robot on a link. Read once a tick, and read again for a robot
+/// that has moved since. Finding the links takes a pass over every one, so
+/// they are read with it only for a robot that has no route, whose holds need
+/// them every time, and for any other only when it is asked (`None` until
+/// then): a robot driving its route is read along its route instead.
+#[derive(Debug, Clone)]
+struct Spot {
+    position: (f64, f64),
+    node: Option<String>,
+    by: Option<Vec<LinkBy>>,
+}
+
 /// What each robot holds of the route network this tick.
 ///
 /// Nodes, by id: the node it stands at, the two ends of the link it drives,
@@ -2083,7 +2165,7 @@ struct NodeHolds {
 struct Held {
     index: usize,
     holders: Vec<Uuid>,
-    lane: bool,
+    kind: WaitKind,
 }
 
 impl NodeHolds {
@@ -2201,24 +2283,22 @@ impl NodeHolds {
         }
     }
 
-    /// Takes for `robot`, standing at `(x, y)` off every node, both ends of each
-    /// enabled link it is on, within a node's arrival radius as
-    /// [`WorldContext::node_at`] reads it, and the lanes of those links both
-    /// ways: stopped there or still stopping, it may yet drive to either end.
-    fn take_links_under(&mut self, x: f64, y: f64, robot: Uuid, world: &WorldContext) {
-        let reach = world.graph.node_arrival_radius() + NODE_AT_SLACK_M;
-        for link in world.graph.links().iter().filter(|link| link.enabled) {
-            let on = world
-                .graph
-                .shape(&link.from, &link.to)
-                .is_some_and(|shape| shape.distance_to(x, y) <= reach);
-            if !on {
-                continue;
-            }
-            self.take(&link.from, robot);
-            self.take(&link.to, robot);
-            self.take_link(&link.from, &link.to, robot);
-            if let Some((lane, _)) = world.lanes.link(&link.from, &link.to) {
+    /// Takes for `robot`, standing at `spot` off every node, both ends of each
+    /// enabled link it is on, within [`WorldContext::on_link_m`], and the
+    /// lanes of those links both ways: stopped there or still stopping, it may
+    /// yet drive to either end.
+    fn take_links_under(&mut self, spot: &Spot, robot: Uuid, world: &WorldContext) {
+        let reach = world.on_link_m();
+        for by in world
+            .links_of(spot)
+            .iter()
+            .filter(|by| by.enabled && by.gap <= reach)
+        {
+            let (from, to) = &by.link;
+            self.take(from, robot);
+            self.take(to, robot);
+            self.take_link(from, to, robot);
+            if let Some((lane, _)) = world.lanes.link(from, to) {
                 self.take_lane(lane, robot, None);
             }
         }
@@ -2291,7 +2371,7 @@ impl NodeHolds {
     /// short of a node another robot holds, it is not: that robot holds it.
     /// See ADR-105.
     fn clear_of_lane(&self, route: &[String], end: usize, held: &Held, floor: usize) -> usize {
-        let Some(waited) = route.get(held.index).filter(|_| held.lane) else {
+        let Some(waited) = route.get(held.index).filter(|_| held.kind.lane()) else {
             return end;
         };
         let mut end = end;
@@ -2344,7 +2424,7 @@ impl NodeHolds {
                     return Some(Held {
                         index: i,
                         holders: others,
-                        lane: false,
+                        kind: WaitKind::Node,
                     });
                 }
                 // A robot on its way into a dock is held short of the entry
@@ -2357,7 +2437,7 @@ impl NodeHolds {
                         return Some(Held {
                             index: i,
                             holders: others,
-                            lane: true,
+                            kind: WaitKind::Lane,
                         });
                     }
                 }
@@ -2381,7 +2461,7 @@ impl NodeHolds {
                 return Some(Held {
                     index: i.max(from + 1),
                     holders: against,
-                    lane: true,
+                    kind: WaitKind::Lane,
                 });
             }
         }
@@ -2951,6 +3031,11 @@ pub const DEFAULT_SW_UPDATE_TIMEOUT_MS: u64 =
 /// for the drive-stall limit: a stop nothing else names. See ADR-085.
 pub const DRIVE_STALLED_CODE: &str = "robot_drive_stalled";
 
+/// Alarm code standing, as a warning, on each of two robots the drive shadow
+/// paused for each other: each stands on the way the other was let on, which
+/// traffic was to keep apart. Cleared once either is resumed. See ADR-103.
+pub const SHADOW_HEAD_ON_CODE: &str = "traffic_shadow_head_on";
+
 /// How long a robot holding a move may make no progress before
 /// [`DRIVE_STALLED_CODE`] stands, unless the site sets another.
 pub const DEFAULT_DRIVE_STALL_TIMEOUT_MS: u64 = crate::drive_stall_config::DEFAULT_TIMEOUT_S * 1000;
@@ -3377,6 +3462,9 @@ pub struct RobotInput {
     /// the robot says it has got: the index of the route node it drives to next.
     /// `None` when it does not say. See ADR-051.
     pub route_next: Option<usize>,
+    /// How the robot drives now: its speed and the limits it reports it
+    /// drives by. The drive shadow reads how far it covers before it stands.
+    pub drive: crate::drive_shadow::DriveNow,
     /// How far along that route the robot says it holds a release: the index
     /// of the node it may drive up to. `None` when it does not say. See
     /// ADR-103.
@@ -3695,15 +3783,33 @@ struct ZoneWait {
     granted: Vec<Uuid>,
 }
 
-/// The node a robot that drives by releases is held short of, and the other
-/// robots holding it: standing at it, driving the link to it, or let drive to
-/// it; with `lane`, the node a two-way lane starts at that they hold the other
-/// way. See ADR-103.
+/// The node a robot that drives by releases is held short of, the other
+/// robots it waits for, and what of theirs it waits for. See ADR-103.
 #[derive(Debug, Clone)]
 struct NodeWait {
     node: String,
     holders: Vec<Uuid>,
-    lane: bool,
+    kind: WaitKind,
+}
+
+/// What a robot held short of a node waits for there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WaitKind {
+    /// The node, which the others hold: standing at it, driving the link to
+    /// it, or let drive to it.
+    Node,
+    /// The node a two-way lane starts at, which they hold the other way.
+    Lane,
+    /// The link on from the node, alongside or across which their bodies
+    /// would pass too close: they stand by it or were let drive by it. See
+    /// [`crate::drive_shadow`].
+    Shadow(crate::drive_shadow::LinkKey),
+}
+
+impl WaitKind {
+    fn lane(&self) -> bool {
+        matches!(self, Self::Lane)
+    }
 }
 
 /// Where and when the fleet last changed a robot's course of its own accord.
@@ -3914,6 +4020,22 @@ pub struct FleetCore {
     /// What each robot that drives by releases has been let drive of its
     /// route: set with the route, grown by traffic, dropped with the route.
     releases: HashMap<Uuid, RouteRelease>,
+    /// Where each robot is on the network this tick, for the drive shadow:
+    /// empty until the world's link stretch table is in. See ADR-103.
+    robot_places: HashMap<Uuid, crate::drive_shadow::RobotPlaces>,
+    /// Where each robot stood on the network as this tick began (see
+    /// [`Spot`]).
+    spots: HashMap<Uuid, Spot>,
+    /// The same robots' bodies and the ways they were let on, by link: what a
+    /// release that grows may not pass beside. Grown with each release this
+    /// tick, so the robots judged later see it.
+    shadow_held: crate::drive_shadow::LinkIndex<Uuid>,
+    /// The robots the drive shadow paused, and the robots whose bodies they
+    /// would reach. Apart from [`Self::paused`], which a release that grows
+    /// resumes: a robot paused here waits for the way it was let on to be clear.
+    shadow_paused: BTreeMap<Uuid, Vec<Uuid>>,
+    /// The robots standing under [`SHADOW_HEAD_ON_CODE`].
+    shadow_head_on: BTreeSet<Uuid>,
     /// Which robot each in-flight task was dispatched to (task uuid → robot
     /// uuid), so a hard cancel can interrupt the executing robot.
     task_robot: HashMap<Uuid, Uuid>,
@@ -4285,6 +4407,11 @@ impl FleetCore {
             turn_wait_since: HashMap::new(),
             turn_wait_next: 0,
             releases: HashMap::new(),
+            robot_places: HashMap::new(),
+            spots: HashMap::new(),
+            shadow_held: HashMap::new(),
+            shadow_paused: BTreeMap::new(),
+            shadow_head_on: BTreeSet::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
             held: BTreeMap::new(),
@@ -4950,6 +5077,7 @@ impl FleetCore {
     fn install_world(&mut self, mut world: WorldContext) {
         world.set_overrides(self.overrides.clone());
         self.world = Some(world);
+        self.spots.clear();
     }
 
     /// Install the live `enabled` layer (ADR-068), replacing what stands, and
@@ -4966,6 +5094,8 @@ impl FleetCore {
         self.overrides = overrides;
         if let Some(world) = self.world.as_mut() {
             world.set_overrides(self.overrides.clone());
+            // Which links are enabled is part of where a robot stands.
+            self.spots.clear();
         }
         if let Some(reserved) = self.reserved_world.as_mut() {
             reserved.world.set_overrides(self.overrides.clone());
@@ -8681,6 +8811,7 @@ impl FleetCore {
         // A reserved world goes in before orders enter: they meet the world they
         // run on, and so does the off-graph check.
         self.try_swap_world(inputs);
+        self.read_spots(inputs);
         self.detect_off_network(inputs);
         self.detect_comms_lost(inputs);
         self.signal_readiness(inputs);
@@ -10588,30 +10719,35 @@ impl FleetCore {
             self.node_waits.get(&robot),
         ) {
             (Some(ring), ..) => self.ring_stall_text(ring, limit_s, &name),
-            (None, None, Some(wait)) => (
-                if wait.lane {
-                    "the robot holds a move but has not moved past the drive-stall limit: traffic holds it short of a two-way lane another robot drives the other way — check that robot"
-                } else {
-                    "the robot holds a move but has not moved past the drive-stall limit: traffic holds it short of a node another robot stands at or was let drive to — move that robot or the work that keeps it there"
-                },
-                alarm_params([
-                    ("limit_s", limit_s),
-                    (
-                        "variant",
-                        if wait.lane {
-                            "traffic_lane"
-                        } else {
-                            "traffic_node"
-                        }
-                        .to_owned(),
+            (None, None, Some(wait)) => {
+                let (message, variant) = match &wait.kind {
+                    WaitKind::Lane => (
+                        "the robot holds a move but has not moved past the drive-stall limit: traffic holds it short of a two-way lane another robot drives the other way — check that robot",
+                        "traffic_lane",
                     ),
+                    WaitKind::Node => (
+                        "the robot holds a move but has not moved past the drive-stall limit: traffic holds it short of a node another robot stands at or was let drive to — move that robot or the work that keeps it there",
+                        "traffic_node",
+                    ),
+                    WaitKind::Shadow(_) => (
+                        "the robot holds a move but has not moved past the drive-stall limit: traffic holds it short of a link alongside or across which it would pass too close to another robot standing by it or let drive by it — check that robot",
+                        "traffic_shadow",
+                    ),
+                };
+                let mut params = alarm_params([
+                    ("limit_s", limit_s),
+                    ("variant", variant.to_owned()),
                     ("nodes", wait.node.clone()),
                     (
                         "holders",
                         wait.holders.iter().map(name).collect::<Vec<_>>().join(", "),
                     ),
-                ]),
-            ),
+                ]);
+                if let WaitKind::Shadow((from, to)) = &wait.kind {
+                    params.insert("link".to_owned(), format!("{from} → {to}"));
+                }
+                (message, params)
+            }
             (None, Some(waits), _) => {
                 let zones: Vec<&str> = waits.iter().map(|w| w.zone.as_str()).collect();
                 let standing: Vec<&Uuid> = waits.iter().flat_map(|w| &w.standing).collect();
@@ -10694,14 +10830,14 @@ impl FleetCore {
                 let standing: Vec<Uuid> = waits.iter().flat_map(|w| w.standing.clone()).collect();
                 unmovable(&standing)
             }
-            (None, Some(wait)) => !wait.lane && unmovable(&wait.holders),
+            (None, Some(wait)) => !wait.kind.lane() && unmovable(&wait.holders),
             (None, None) => false,
         }
     }
 
     /// The stall alarm's message and params for a robot in `ring`, a ring of
     /// waits: the ring's robots by name, and what each waits for by kind
-    /// (`node`, `lane`, `zone`, or `reserved` = a zone a robot was let into and
+    /// (`node`, `lane`, `shadow`, `zone`, or `reserved` = a zone a robot was let into and
     /// has not entered), name and holders. None of them moves first, so the
     /// operator moves one or cancels its work.
     fn ring_stall_text(
@@ -10716,7 +10852,11 @@ impl FleetCore {
         let mut waits = Vec::new();
         for robot in ring {
             if let Some(wait) = self.node_waits.get(robot) {
-                let kind = if wait.lane { "lane" } else { "node" };
+                let kind = match wait.kind {
+                    WaitKind::Node => "node",
+                    WaitKind::Lane => "lane",
+                    WaitKind::Shadow(_) => "shadow",
+                };
                 let holders = joined(wait.holders.iter().collect());
                 waits.push(format!("{} {kind} {} by {holders}", name(robot), wait.node));
             }
@@ -10825,14 +10965,225 @@ impl FleetCore {
         (progress, holds)
     }
 
-    /// Works out again which nodes traffic holds together, if the robots in
-    /// `inputs` or the world changed since (see [`robot_outline`]).
+    /// Works out again which nodes traffic holds together, and has the drive
+    /// shadow's link stretch table worked out again off the tick, if the robots
+    /// in `inputs` or the world changed since (see [`robot_outline`]).
     fn refresh_node_pairs(&mut self, inputs: &[RobotInput]) {
         let Some(world) = self.world.as_mut() else {
             return;
         };
-        let outlines = inputs.iter().filter_map(robot_outline).collect();
+        let outlines: Vec<_> = inputs.iter().filter_map(robot_outline).collect();
+        world.shadow.refresh(&world.graph, outlines.clone());
         world.node_pairs.refresh(&world.graph, outlines);
+    }
+
+    /// Reads where each robot that reports its place is on the network this
+    /// tick, for the drive shadow: its body, the way it was let on, and the
+    /// way it covers before it stands. None until the world's link stretch
+    /// table is in. See ADR-103.
+    fn place_robots(&mut self, inputs: &[RobotInput], progress: &HashMap<Uuid, RouteProgress>) {
+        let lap = Lap::start(self.tick_times.as_ref());
+        let mut placed = HashMap::new();
+        if let Some(world) = self.world.as_ref().filter(|world| world.shadow.ready()) {
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "a latency of a few hundred ms is exact in f64"
+            )]
+            let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
+            for input in inputs.iter().filter(|i| i.localized && !i.silent) {
+                let robot = input.robot_id;
+                let released = drives_by_release(input);
+                let along = match (self.routes.get(&robot), progress.get(&robot)) {
+                    (Some(route), Some(RouteProgress::Next(next))) => Some(Along {
+                        route,
+                        next: *next,
+                        until: if released {
+                            self.releases
+                                .get(&robot)
+                                .map(|release| release.until)
+                                .or(input.released_until)
+                                .unwrap_or(*next)
+                        } else {
+                            route.len().saturating_sub(1)
+                        },
+                        released,
+                    }),
+                    _ => None,
+                };
+                let reach = input.drive.reach_m(RELEASE_DECEL_MPS2, late_s);
+                let spot = self.spot_of(input, world);
+                let mut here = places(
+                    &world.graph,
+                    input.position,
+                    spot.node.is_some(),
+                    || standing_off_route(&world.links_of(&spot)),
+                    along,
+                    reach,
+                );
+                here.outline = robot_outline(input).and_then(|o| world.shadow.index_of(&o));
+                placed.insert(robot, here);
+            }
+        }
+        self.shadow_held = index_places(placed.iter().flat_map(|(robot, at)| {
+            [
+                (*robot, at.outline, at.body.as_slice()),
+                (*robot, at.outline, at.let_on.as_slice()),
+            ]
+        }));
+        self.robot_places = placed;
+        lap.end(Phase::Shadow);
+    }
+
+    /// Pauses each robot driving by releases whose shadow, the way it covers
+    /// before it can stand, reaches another robot's body on the way it was let
+    /// on: one stopped there, or come onto it off the network. Holds keep
+    /// robots off what another was let on, so this is for what they cannot
+    /// see coming. The robot waits short of its next node for those robots, as
+    /// a shadow wait, and is resumed once no body stands on the way it was let
+    /// on, not once its shadow is clear: paused, it has almost none, and would
+    /// set off into the body again. Two paused for each other stand under
+    /// [`SHADOW_HEAD_ON_CODE`]. With no link stretch table every robot this
+    /// paused is resumed: nothing judges it. See ADR-103.
+    fn pause_shadowed(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let mut hit: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+        if let Some(world) = self.world.as_ref().filter(|world| world.shadow.ready()) {
+            let spans = world.shadow.spans();
+            let bodies = index_places(
+                self.robot_places
+                    .iter()
+                    .map(|(robot, at)| (*robot, at.outline, at.body.as_slice())),
+            );
+            // How far a robot's body reaches ahead of its centre, fields and
+            // all, and behind it: a robot of no known outline as far as the
+            // longest that is known.
+            let front = |i: &RobotInput| {
+                i.footprint
+                    .map(|f| 0.5 * f.length_m + f.field_front_margin_m)
+            };
+            let back = |i: &RobotInput| i.footprint.map(|f| 0.5 * f.length_m);
+            let longest = inputs.iter().filter_map(front).fold(0.0, f64::max);
+            let back_of = |robot: Uuid| {
+                inputs
+                    .iter()
+                    .find(|i| i.robot_id == robot)
+                    .and_then(back)
+                    .unwrap_or(longest)
+            };
+            for input in inputs.iter().filter(|i| drives_by_release(i)) {
+                let robot = input.robot_id;
+                let Some(at) = self.robot_places.get(&robot) else {
+                    continue;
+                };
+                let ahead = if self.shadow_paused.contains_key(&robot) {
+                    &at.let_on
+                } else {
+                    &at.shadow
+                };
+                let mut near = touching(&spans, ahead, (robot, at.outline), &bodies);
+                let mine = front(input).unwrap_or(longest);
+                for other in on_the_way(&world.graph, ahead, robot, &bodies, |k| mine + back_of(k))
+                {
+                    if !near.contains(&other) {
+                        near.push(other);
+                    }
+                }
+                if !near.is_empty() {
+                    hit.insert(robot, near);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (robot, near) in &hit {
+            let Some(input) = inputs.iter().find(|i| i.robot_id == *robot) else {
+                continue;
+            };
+            if !self.shadow_paused.contains_key(robot) || !input.paused {
+                out.push(InterruptIntent {
+                    robot_id: *robot,
+                    interrupt: Interrupt::Pause,
+                });
+            }
+            let route = self.routes.get(robot);
+            let wait = input.route_next.and_then(|next| {
+                let route = route?;
+                let link = (
+                    route.get(next.checked_sub(1)?)?.clone(),
+                    route.get(next)?.clone(),
+                );
+                Some(NodeWait {
+                    node: link.1.clone(),
+                    holders: near.clone(),
+                    kind: WaitKind::Shadow(link),
+                })
+            });
+            if let Some(wait) = wait {
+                self.node_waits.insert(*robot, wait);
+            }
+        }
+        let resumed: Vec<Uuid> = self
+            .shadow_paused
+            .keys()
+            .copied()
+            .filter(|robot| !hit.contains_key(robot))
+            .collect();
+        for robot in resumed {
+            self.shadow_paused.remove(&robot);
+            if !self.paused.contains(&robot) {
+                out.push(InterruptIntent {
+                    robot_id: robot,
+                    interrupt: Interrupt::Resume,
+                });
+            }
+        }
+        self.stand_head_on(&hit, inputs);
+        self.shadow_paused = hit;
+        out
+    }
+
+    /// Raises [`SHADOW_HEAD_ON_CODE`] on each robot of `hit` paused for a robot
+    /// paused for it in turn, naming the robots it was paused for by serial
+    /// number, and clears it on those no longer so.
+    fn stand_head_on(&mut self, hit: &BTreeMap<Uuid, Vec<Uuid>>, inputs: &[RobotInput]) {
+        let name = |id: &Uuid| {
+            inputs
+                .iter()
+                .find(|i| i.robot_id == *id)
+                .and_then(|i| i.serial_number.clone())
+                .unwrap_or_else(|| id.to_string())
+        };
+        let head_on: BTreeSet<Uuid> = hit
+            .iter()
+            .filter(|(robot, near)| {
+                near.iter()
+                    .any(|other| hit.get(other).is_some_and(|back| back.contains(robot)))
+            })
+            .map(|(robot, _)| *robot)
+            .collect();
+        for robot in self
+            .shadow_head_on
+            .difference(&head_on)
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            self.stand_robot_alarm(SHADOW_HEAD_ON_CODE, robot, AlarmGrade::Warning, None);
+        }
+        for robot in head_on
+            .difference(&self.shadow_head_on)
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            let others: Vec<String> = hit[&robot].iter().map(name).collect();
+            self.stand_robot_alarm(
+                SHADOW_HEAD_ON_CODE,
+                robot,
+                AlarmGrade::Warning,
+                Some((
+                    "the robot and another each stand on the way the other was let on, so traffic paused both — check them".to_owned(),
+                    alarm_params([("holders", others.join(", "))]),
+                )),
+            );
+        }
+        self.shadow_head_on = head_on;
     }
 
     /// Resumes each robot stepped by its release this tick that traffic still
@@ -10864,6 +11215,7 @@ impl FleetCore {
         self.clear_traffic_waits();
         self.recover_releases(inputs);
         let (progress, holds) = self.progress_and_holds(inputs);
+        self.place_robots(inputs, &progress);
         // Phase 1 — build occupancy + per-hop requests (immutable world borrow).
         // The guard and the borrow are the same statement, so there is no gap
         // between "we checked" and "we took it" for an edit to slip into.
@@ -10970,6 +11322,7 @@ impl FleetCore {
         }
         interrupts.extend(releases);
         self.record_traffic_waits(&occupancy, &granted, &held);
+        interrupts.extend(self.pause_shadowed(inputs));
         interrupts
     }
 
@@ -11158,8 +11511,8 @@ impl FleetCore {
         let mut holds = NodeHolds::of(world, inputs);
         for input in inputs {
             let robot = input.robot_id;
-            let (x, y) = input.position;
-            let at = world.node_at(x, y);
+            let spot = self.spot_of(input, world);
+            let at = spot.node.as_deref();
             if let Some(node) = at {
                 holds.take(node, robot);
             }
@@ -11207,10 +11560,35 @@ impl FleetCore {
             // there, or one whose task was taken back mid-link and still drives
             // on to stop. Holding nothing, it would be driven through.
             if range.is_none() && at.is_none() {
-                holds.take_links_under(x, y, robot, world);
+                holds.take_links_under(&spot, robot, world);
             }
         }
         holds
+    }
+
+    /// Reads where each robot in `inputs` stands on the network as the tick
+    /// begins (see [`Spot`]): the links it stands by too for a robot with no
+    /// route.
+    fn read_spots(&mut self, inputs: &[RobotInput]) {
+        self.spots = self.world.as_ref().map_or_else(HashMap::new, |world| {
+            inputs
+                .iter()
+                .map(|i| {
+                    let routed = self.routes.contains_key(&i.robot_id);
+                    (i.robot_id, world.spot(i.position.0, i.position.1, !routed))
+                })
+                .collect()
+        });
+    }
+
+    /// Where `input`'s robot stands on the network: as read as the tick began,
+    /// or read now, without its links, for a robot that has moved since or was
+    /// not read.
+    fn spot_of<'s>(&'s self, input: &RobotInput, world: &WorldContext) -> Cow<'s, Spot> {
+        match self.spots.get(&input.robot_id) {
+            Some(spot) if spot.position == input.position => Cow::Borrowed(spot),
+            _ => Cow::Owned(world.spot(input.position.0, input.position.1, false)),
+        }
     }
 
     /// The route nodes held now (see [`NodeHolds`]), for a drive to `robot` to
@@ -11289,7 +11667,9 @@ impl FleetCore {
     /// that could not get out would hold the zones for good, as when the node
     /// it leaves by is where a robot waits to come in. Never onto a node
     /// another robot holds, which a robot taken earlier this tick may just have
-    /// been let drive to; never back, never inside a door pass, never short of
+    /// been let drive to; never onto a link alongside or across which it would
+    /// pass too close to another robot's body or to the way that one was let
+    /// on (see [`first_shadowed`]); never back, never inside a door pass, never short of
     /// the least the robot may hold. A release that grows goes out with the
     /// next number, and what it lets the robot drive to joins `holds`. A robot
     /// held short of another's node is kept with that node for the stall alarm
@@ -11336,6 +11716,32 @@ impl FleetCore {
             }
             None => end,
         };
+        let shadowed = self
+            .robot_places
+            .get(&step.robot)
+            .filter(|_| world.shadow.ready())
+            .and_then(|mine| {
+                first_shadowed(
+                    &world.shadow.spans(),
+                    &world.graph,
+                    route,
+                    (release.until, end),
+                    (step.robot, mine.outline),
+                    &self.shadow_held,
+                )
+            });
+        let end = match shadowed {
+            Some((index, holders)) => {
+                let link = (route[index - 1].clone(), route[index].clone());
+                short_of = Some(Held {
+                    index,
+                    holders,
+                    kind: WaitKind::Shadow(link),
+                });
+                index - 1
+            }
+            None => end,
+        };
         let end = short_of.as_ref().map_or(end, |held| {
             holds.clear_of_lane(route, end, held, release.until)
         });
@@ -11345,7 +11751,7 @@ impl FleetCore {
                 NodeWait {
                     node: route[held.index].clone(),
                     holders: held.holders,
-                    lane: held.lane,
+                    kind: held.kind.clone(),
                 },
             );
         }
@@ -11354,6 +11760,15 @@ impl FleetCore {
             return None;
         }
         holds.take_route(route, release.until + 1, end, step.robot, &world.lanes);
+        // What it is let on is its own from now, for the drive shadow of the
+        // robots judged after it this tick as for the next.
+        let grown = (release.until + 1..=end).filter_map(|i| whole_link(&world.graph, route, i));
+        hold_let_on(
+            &mut self.robot_places,
+            &mut self.shadow_held,
+            step.robot,
+            grown,
+        );
         // Let drive to where it stands with no way on, it holds what it stands
         // at there from now, for the robots judged after it this tick as for
         // the next.
@@ -11716,9 +12131,11 @@ impl FleetCore {
         stopped
     }
 
-    /// The strip ahead of `input`'s robot (see [`FieldAhead`]): toward the next
-    /// node of its route, as it may drive backwards, or the way it faces when
-    /// it says no next node or stands on it.
+    /// The strip ahead of `input`'s robot (see [`FieldAhead`]): the way the
+    /// link to the next node of its route runs where the robot is, as its
+    /// fields reach the way it drives there, along a curve too, and as it may
+    /// drive backwards; else toward that node, or the way it faces when it
+    /// says no next node or stands on it.
     ///
     /// `None` until the robot reports the task its route is for: its next
     /// node is an index into the route of the task it reports, and read into
@@ -11730,12 +12147,31 @@ impl FleetCore {
             return None;
         }
         let from = input.position;
-        let (dx, dy) = input
+        let route = self.routes.get(&input.robot_id);
+        let along_link = input
             .route_next
-            .and_then(|next| self.routes.get(&input.robot_id)?.get(next))
-            .and_then(|id| world.graph.get_node(id))
-            .map(|n| (n.position.x - from.0, n.position.y - from.1))
-            .filter(|(dx, dy)| dx.hypot(*dy) > NODE_AT_SLACK_M)
+            .and_then(|next| {
+                let route = route?;
+                world
+                    .graph
+                    .shape(route.get(next.checked_sub(1)?)?, route.get(next)?)
+            })
+            .and_then(|shape| {
+                shape
+                    .ahead_of(from.0, from.1)
+                    .windows(2)
+                    .map(|w| (w[1][0] - w[0][0], w[1][1] - w[0][1]))
+                    .find(|(dx, dy)| dx.hypot(*dy) > 1e-6)
+            });
+        let (dx, dy) = along_link
+            .or_else(|| {
+                input
+                    .route_next
+                    .and_then(|next| route?.get(next))
+                    .and_then(|id| world.graph.get_node(id))
+                    .map(|n| (n.position.x - from.0, n.position.y - from.1))
+                    .filter(|(dx, dy)| dx.hypot(*dy) > NODE_AT_SLACK_M)
+            })
             .unwrap_or((input.theta.cos(), input.theta.sin()));
         let length = dx.hypot(dy);
         let half_width = match (input.footprint, input.longer_side_m) {
@@ -15123,7 +15559,7 @@ impl FleetCore {
         self.routes.remove(&robot_id);
         self.route_heads.remove(&robot_id);
         self.releases.remove(&robot_id);
-        if self.paused.remove(&robot_id) {
+        if self.paused.remove(&robot_id) | self.shadow_paused.remove(&robot_id).is_some() {
             self.released.insert(robot_id);
         }
         self.last_grant.remove(&robot_id);
@@ -15713,7 +16149,7 @@ impl FleetCore {
         let mut off = BTreeSet::new();
         // Held short of the end of a link whose way reaches them, the way round
         // keeps off that end: the robots stand beside the link, not on it.
-        if !wait.lane {
+        if !wait.kind.lane() {
             off.insert(wait.node.clone());
         }
         for holder in &wait.holders {
@@ -15722,11 +16158,16 @@ impl FleetCore {
                 return None;
             }
             let (x, y) = input.position;
-            let at = world.node_at(x, y)?;
-            let no_way_on = self
-                .routes
-                .get(holder)
-                .is_none_or(|route| route.last().is_some_and(|last| last == at));
+            // Beside the link it is held short of, a robot stands in the way off
+            // a node too: on a link with no route, as one left there by a cancel.
+            let at = world.node_at(x, y);
+            let beside = matches!(wait.kind, WaitKind::Shadow(_));
+            if at.is_none() && !beside {
+                return None;
+            }
+            let no_way_on = self.routes.get(holder).is_none_or(|route| {
+                at.is_some_and(|at| route.last().is_some_and(|last| last == at))
+            });
             let waits_for_it = self.same_ring(*holder, robot);
             // One on its way aside that waits round a ring with `robot` cannot
             // get there: it is not moving aside.
@@ -15738,7 +16179,7 @@ impl FleetCore {
             // One working in a dock comes back out at the dock's entry node when
             // its work ends: a way round through that node would wait there for
             // the work to end.
-            for node in std::iter::once(at).chain(world.dock_entry(at)) {
+            for node in at.into_iter().chain(at.and_then(|at| world.dock_entry(at))) {
                 off.insert(node.to_owned());
                 // It holds the nodes beside it as well (see `NodeHolds::take`): a
                 // way round only it would still run into them.
@@ -16421,6 +16862,7 @@ pub(crate) mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            drive: crate::drive_shadow::DriveNow::default(),
             released_until: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
@@ -18257,6 +18699,7 @@ pub(crate) mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            drive: crate::drive_shadow::DriveNow::default(),
             released_until: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
@@ -18764,6 +19207,426 @@ pub(crate) mod tests {
             "{:?}",
             d.interrupts
         );
+    }
+
+    /// Each tick the drive shadow reads where each robot is: one driving by
+    /// releases on a link has its body there, the way it was let on to the end
+    /// of its release, and a shadow as far as it covers before it stands; one
+    /// standing at a node has no body on a link. See ADR-103.
+    #[test]
+    fn each_tick_the_drive_shadow_reads_where_the_robots_are() {
+        use crate::drive_shadow::{DriveNow, Place};
+        let nodes: Vec<RouteNode> = (0..7)
+            .map(|i| node(&format!("N{i}"), 4.0 * f64::from(i), 0.0))
+            .collect();
+        let links: Vec<RouteLink> = (0..6)
+            .flat_map(|i| two_way(&format!("L{i}"), &format!("N{i}"), &format!("N{}", i + 1)))
+            .collect();
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new());
+        let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let wait = Uuid::new_v4();
+        core.wait_moves.insert(
+            robot,
+            ParkMove {
+                task: wait,
+                node: "N6".to_owned(),
+                accepted: true,
+            },
+        );
+        let route: Vec<String> = (0..7).map(|i| format!("N{i}")).collect();
+        core.take_route(robot, wait, route, (0.0, 0.0));
+        core.releases.insert(
+            robot,
+            RouteRelease {
+                task: wait,
+                attempt: 0,
+                until: 3,
+                revision: 1,
+                floor: 0,
+                doors: Vec::new(),
+                short_since: None,
+            },
+        );
+        let footprint = Some(crate::node_pairs::Footprint {
+            length_m: 1.2,
+            width_m: 0.8,
+            field_side_margin_m: 0.2,
+            field_front_margin_m: 0.3,
+        });
+        let driving = RobotInput {
+            reported_task: Some(wait),
+            reported_executing: Some(wait),
+            route_next: Some(2),
+            released_until: Some(3),
+            footprint,
+            drive: DriveNow {
+                speed: 1.0,
+                decel: Some(0.5),
+                ..DriveNow::default()
+            },
+            ..handed_over(input(robot, 6.0, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        };
+        let standing = RobotInput {
+            footprint,
+            ..input(other, 20.0, 0.0, true)
+        };
+        let inputs = [driving, standing];
+
+        core.begin_tick(&inputs);
+        let link = |from: &str, to: &str| (from.to_owned(), to.to_owned());
+        let place = |l, from_m, to_m| Place {
+            link: l,
+            from_m,
+            to_m,
+        };
+        let here = &core.robot_places[&robot];
+        assert!(here.outline.is_some(), "its outline is in the table");
+        assert_eq!(here.body, [place(link("N1", "N2"), 2.0, 2.0)]);
+        assert_eq!(
+            here.let_on,
+            [
+                place(link("N1", "N2"), 2.0, 4.0),
+                place(link("N2", "N3"), 0.0, 4.0)
+            ],
+            "to the end of its release"
+        );
+        // 1 m/s, slowing at 0.5 m/s² a release's latency late.
+        #[allow(clippy::cast_precision_loss, reason = "a few hundred ms")]
+        let reach = 1.0 / (2.0 * 0.5) + RELEASE_LATENCY_MS as f64 / 1_000.0;
+        assert_eq!(here.shadow.len(), 1, "{:?}", here.shadow);
+        assert!((here.shadow[0].to_m - (2.0 + reach)).abs() < 1e-9);
+        let there = &core.robot_places[&other];
+        assert!(there.body.is_empty(), "at a node: {there:?}");
+        assert!(there.let_on.is_empty() && there.shadow.is_empty());
+    }
+
+    /// Two links crossing half way along with no node there, `A0 → A1` east
+    /// and `B0 → B1` north, each one's nodes 10 m from the other link, with
+    /// carriers on them that drive by releases: `a` at `A0` to drive to `A1`,
+    /// let on no further yet, and `b` at `b_y` along the second, on its way to
+    /// `B1` and let on to it, or with `b_idle`, standing there with no route.
+    fn crossing(b_y: f64, b_idle: bool) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
+        use crate::drive_shadow::DriveNow;
+        let mut nodes = vec![
+            node("A0", 0.0, 0.0),
+            node("A1", 20.0, 0.0),
+            node("B0", 10.0, -10.0),
+            node("B1", 10.0, 10.0),
+        ];
+        nodes[1].service_point = true;
+        nodes[3].service_point = true;
+        let links = [link("A", "A0", "A1"), link("B", "B0", "B1")];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new());
+        let footprint = Some(crate::node_pairs::Footprint {
+            length_m: 1.2,
+            width_m: 0.8,
+            field_side_margin_m: 0.2,
+            field_front_margin_m: 0.3,
+        });
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut inputs = Vec::new();
+        for (robot, route, until, (x, y)) in [
+            (a, ["A0", "A1"], 0, (0.0, 0.0)),
+            (b, ["B0", "B1"], 1, (10.0, b_y)),
+        ] {
+            if robot == b && b_idle {
+                inputs.push(RobotInput {
+                    footprint,
+                    ..input(b, x, y, true)
+                });
+                continue;
+            }
+            let task = Uuid::new_v4();
+            core.wait_moves.insert(
+                robot,
+                ParkMove {
+                    task,
+                    node: route[1].to_owned(),
+                    accepted: true,
+                },
+            );
+            core.take_route(robot, task, route.map(str::to_owned).to_vec(), (x, y));
+            core.releases.insert(
+                robot,
+                RouteRelease {
+                    task,
+                    attempt: 0,
+                    until,
+                    revision: 1,
+                    floor: 0,
+                    doors: Vec::new(),
+                    short_since: None,
+                },
+            );
+            inputs.push(RobotInput {
+                reported_task: Some(task),
+                reported_executing: Some(task),
+                route_next: Some(1),
+                released_until: Some(until),
+                footprint,
+                drive: DriveNow {
+                    speed: if robot == b { 1.0 } else { 0.0 },
+                    ..DriveNow::default()
+                },
+                ..handed_over(input(robot, x, y, false), ROUTE_WINDOW_CONTRACT, &[])
+            });
+        }
+        (core, [a, b], inputs)
+    }
+
+    fn release_grew(d: &TickDecision, robot: Uuid) -> bool {
+        d.interrupts
+            .iter()
+            .any(|i| i.robot_id == robot && matches!(i.interrupt, Interrupt::Release { .. }))
+    }
+
+    /// A robot is not let onto a link across the way another robot was let
+    /// on, though that one is still far behind: what was let on to it is its
+    /// own. It waits short of the link, for that robot, and the stall alarm
+    /// says so. Once the other is past, it is let on. A robot of an outline
+    /// the table does not know waits all the same. See ADR-103.
+    #[test]
+    fn a_robot_is_not_let_on_across_the_way_another_was_let_on() {
+        let (mut core, [a, b], inputs) = crossing(-6.0, false);
+        let d = core.begin_tick(&inputs);
+        assert!(!release_grew(&d, a), "{:?}", d.interrupts);
+        assert_eq!(core.releases[&a].until, 0);
+        let wait = &core.node_waits[&a];
+        assert_eq!(
+            wait.kind,
+            WaitKind::Shadow(("A0".to_owned(), "A1".to_owned()))
+        );
+        assert_eq!(
+            (wait.node.as_str(), wait.holders.as_slice()),
+            ("A1", &[b][..])
+        );
+        let names = HashMap::new();
+        let alarm = core.drive_stall_alarm(a, &names, 0);
+        assert_eq!(alarm.params["variant"], "traffic_shadow");
+        assert_eq!(alarm.params["link"], "A0 → A1");
+
+        let (mut core, [a, _], mut inputs) = crossing(-6.0, false);
+        inputs[0].footprint = None;
+        let d = core.begin_tick(&inputs);
+        assert!(!release_grew(&d, a), "an unknown outline waits too");
+
+        let (mut core, [a, _], inputs) = crossing(6.0, false);
+        let d = core.begin_tick(&inputs);
+        assert!(release_grew(&d, a), "past it: {:?}", core.node_waits);
+        assert_eq!(core.releases[&a].until, 1);
+        assert!(!core.node_waits.contains_key(&a));
+    }
+
+    /// Of two robots that ask in one tick for links that cross, the one
+    /// asking later is not let on across what the first was just let on.
+    #[test]
+    fn of_two_asking_at_once_across_each_other_one_is_let_on() {
+        let (mut core, [a, b], inputs) = crossing(-6.0, false);
+        core.releases.get_mut(&b).unwrap().until = 0;
+        let mut inputs = inputs;
+        inputs[1].released_until = Some(0);
+        inputs[1].position = (10.0, -10.0);
+        let d = core.begin_tick(&inputs);
+        assert_eq!(
+            [release_grew(&d, a), release_grew(&d, b)]
+                .iter()
+                .filter(|g| **g)
+                .count(),
+            1,
+            "{:?}",
+            d.interrupts
+        );
+        let held = if release_grew(&d, a) { b } else { a };
+        assert!(matches!(core.node_waits[&held].kind, WaitKind::Shadow(_)));
+    }
+
+    /// A robot standing with no route on a link across the way a robot asks
+    /// for holds it short of it, and stands in its way: the way round keeps
+    /// off the node past that link. One held short of a node another stands
+    /// at waits for the node, as before.
+    #[test]
+    fn a_robot_standing_on_a_link_across_the_way_stands_in_it() {
+        let (mut core, [a, b], inputs) = crossing(1.0, true);
+        core.begin_tick(&inputs);
+        let wait = &core.node_waits[&a];
+        assert!(matches!(wait.kind, WaitKind::Shadow(_)), "{wait:?}");
+        assert_eq!(wait.holders, [b]);
+        let off = core.standing_in_the_way(a, &inputs).expect("in the way");
+        assert!(off.contains("A1"), "{off:?}");
+
+        let (mut core, [a, _], mut inputs) = crossing(-6.0, false);
+        let at_a1 = Uuid::new_v4();
+        inputs.push(RobotInput {
+            footprint: inputs[0].footprint,
+            ..input(at_a1, 20.0, 0.0, true)
+        });
+        core.begin_tick(&inputs);
+        assert_eq!(core.node_waits[&a].kind, WaitKind::Node, "the node first");
+    }
+
+    /// The crossing with `a` standing, with no route, on its link at the
+    /// crossing, across the way `b` drives at `b_y` on to `B1`.
+    fn standing_across(b_y: f64) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
+        let (mut core, [a, b], mut inputs) = crossing(b_y, false);
+        core.clear_route(a);
+        core.wait_moves.remove(&a);
+        inputs[0] = RobotInput {
+            footprint: inputs[0].footprint,
+            ..input(a, 10.0, 0.0, true)
+        };
+        (core, [a, b], inputs)
+    }
+
+    /// A robot let on whose shadow, the way it covers before it can stand,
+    /// reaches a body standing across its way is paused and waits short of its
+    /// next node for that robot. Paused, it is not resumed while the body stands
+    /// on the way it was let on, though its own shadow is gone; it is resumed
+    /// once the body is off that way. Farther off, it is not paused. See
+    /// ADR-103.
+    #[test]
+    fn a_robot_whose_shadow_reaches_a_body_on_its_way_is_paused_until_the_way_is_clear() {
+        let (mut core, [a, b], mut inputs) = standing_across(-1.5);
+        let d = core.begin_tick(&inputs);
+        assert!(sent_to(&d, b, &Interrupt::Pause), "{:?}", d.interrupts);
+        assert_eq!(core.shadow_paused[&b], [a]);
+        let wait = &core.node_waits[&b];
+        assert_eq!(
+            wait.kind,
+            WaitKind::Shadow(("B0".to_owned(), "B1".to_owned()))
+        );
+        assert_eq!(wait.holders, [a]);
+
+        inputs[1].paused = true;
+        inputs[1].drive.speed = 0.0;
+        let d = core.begin_tick(&inputs);
+        assert!(
+            !sent_to(&d, b, &Interrupt::Pause) && !sent_to(&d, b, &Interrupt::Resume),
+            "stays paused: {:?}",
+            d.interrupts
+        );
+        assert!(core.shadow_paused.contains_key(&b));
+
+        inputs[0].position = (18.0, 0.0);
+        let d = core.begin_tick(&inputs);
+        assert!(sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+        assert!(core.shadow_paused.is_empty());
+
+        let (mut core, [_, b], inputs) = standing_across(-3.5);
+        let d = core.begin_tick(&inputs);
+        assert!(
+            !sent_to(&d, b, &Interrupt::Pause),
+            "far off: {:?}",
+            d.interrupts
+        );
+    }
+
+    /// A robot paused for a body on its way is resumed once its route ends, as
+    /// one paused for a zone is.
+    #[test]
+    fn a_robot_paused_for_a_body_is_resumed_once_its_route_ends() {
+        let (mut core, [_, b], mut inputs) = standing_across(-1.5);
+        core.begin_tick(&inputs);
+        assert!(core.shadow_paused.contains_key(&b));
+        core.clear_route(b);
+        assert!(!core.shadow_paused.contains_key(&b));
+        inputs[1].paused = true;
+        let d = core.begin_tick(&inputs);
+        assert!(sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+    }
+
+    /// Two robots let on whose shadows each reach the other's body are both
+    /// paused, and a warning stands on each naming the other by serial number;
+    /// once one is no longer paused for the other, both warnings clear.
+    #[test]
+    fn two_robots_paused_for_each_other_stand_under_a_warning() {
+        let (mut core, [a, b], mut inputs) = crossing(-1.0, false);
+        core.releases.get_mut(&a).unwrap().until = 1;
+        inputs[0].released_until = Some(1);
+        inputs[0].position = (9.0, 0.0);
+        inputs[0].drive.speed = 1.0;
+        inputs[0].serial_number = Some("R-A".to_owned());
+        inputs[1].serial_number = Some("R-B".to_owned());
+        let d = core.begin_tick(&inputs);
+        assert!(
+            sent_to(&d, a, &Interrupt::Pause) && sent_to(&d, b, &Interrupt::Pause),
+            "{:?}",
+            d.interrupts
+        );
+        let warning = |core: &FleetCore, robot: Uuid| {
+            core.active_alarms()
+                .find(|x| x.code.as_str() == SHADOW_HEAD_ON_CODE && x.source == robot.to_string())
+                .map(|x| (x.grade, x.params.get("holders").cloned()))
+        };
+        assert_eq!(
+            warning(&core, a),
+            Some((AlarmGrade::Warning, Some("R-B".to_owned())))
+        );
+        assert_eq!(
+            warning(&core, b),
+            Some((AlarmGrade::Warning, Some("R-A".to_owned())))
+        );
+
+        core.clear_route(b);
+        core.begin_tick(&inputs);
+        assert_eq!(warning(&core, a), None);
+        assert_eq!(warning(&core, b), None);
+    }
+
+    /// A robot come with no route onto the link another was let on, ahead of
+    /// it, pauses the one let on once its shadow reaches that body: the link
+    /// stretch table pairs a link only with others. Ahead past its shadow, or
+    /// behind it, it does not.
+    #[test]
+    fn a_robot_come_onto_the_link_ahead_pauses_the_one_let_on() {
+        for (y, paused) in [(-5.0, true), (-2.0, false), (-9.0, false)] {
+            let (mut core, [_, b], mut inputs) = crossing(-7.0, false);
+            let c = Uuid::new_v4();
+            inputs.push(RobotInput {
+                footprint: inputs[1].footprint,
+                ..input(c, 10.2, y, true)
+            });
+            let d = core.begin_tick(&inputs);
+            assert_eq!(
+                sent_to(&d, b, &Interrupt::Pause),
+                paused,
+                "c at {y}: {:?}",
+                d.interrupts
+            );
+            if paused {
+                assert_eq!(core.node_waits[&b].holders, [c]);
+            }
+        }
+    }
+
+    /// Where a robot stands is read once as the tick begins, and read again
+    /// for one that has moved since: a robot read on one link and now on
+    /// another holds the ends of the one it is on.
+    #[test]
+    fn a_robot_that_moved_since_the_tick_began_holds_where_it_is() {
+        let (mut core, [a, _], mut inputs) = standing_across(-6.0);
+        inputs[0].position = (5.0, 0.0);
+        core.read_spots(&inputs);
+        let holds = core.node_holds(&inputs, &HashMap::new());
+        let holds_node =
+            |holds: &NodeHolds, n: &str| holds.nodes.get(n).is_some_and(|h| h.contains(&a));
+        assert!(holds_node(&holds, "A0") && holds_node(&holds, "A1"));
+
+        inputs[0].position = (10.2, -5.0);
+        let holds = core.node_holds(&inputs, &HashMap::new());
+        assert!(holds_node(&holds, "B0") && holds_node(&holds, "B1"));
+        assert!(!holds_node(&holds, "A0") && !holds_node(&holds, "A1"));
     }
 
     /// A robot that drives by releases, called back for work on its way to a
@@ -30964,7 +31827,7 @@ pub(crate) mod tests {
         let wait = core.node_waits.get(&robot).expect("kept with the node");
         assert_eq!(wait.node, "N6");
         assert_eq!(wait.holders, [waiter]);
-        assert!(!wait.lane);
+        assert!(!wait.kind.lane());
 
         let verdicts = core.gate_traffic(std::slice::from_ref(&at));
         assert_eq!(released(&verdicts, robot), [(2, 7)], "through, past N6");
@@ -31079,7 +31942,7 @@ pub(crate) mod tests {
             NodeWait {
                 node: "N6".to_owned(),
                 holders: Vec::new(),
-                lane: false,
+                kind: WaitKind::Node,
             },
         );
         let verdicts = core.gate_traffic(&[past_at(), releasing(into, 0.5, 1, into_task)]);
@@ -31142,7 +32005,7 @@ pub(crate) mod tests {
             NodeWait {
                 node: "N4".to_owned(),
                 holders: vec![standing],
-                lane: false,
+                kind: WaitKind::Node,
             },
         );
         tick(&mut core, (4.0, 0.0));
@@ -31187,7 +32050,7 @@ pub(crate) mod tests {
             NodeWait {
                 node: "N4".to_owned(),
                 holders: Vec::new(),
-                lane: false,
+                kind: WaitKind::Node,
             },
         );
         let verdicts = core.gate_traffic(&[coming_at(), releasing(held, 3.0, 4, held_task)]);
@@ -31288,7 +32151,7 @@ pub(crate) mod tests {
         assert_eq!(released(&verdicts, a), [(1, 7)]);
         assert_eq!(released(&verdicts, c), [(1, 1)], "behind a, the same way");
         let wait = core.node_waits.get(&b).expect("kept with the lane");
-        assert!(wait.lane);
+        assert!(wait.kind.lane());
         assert_eq!(wait.node, "N12");
         assert!(wait.holders.contains(&a));
     }
@@ -31324,7 +32187,7 @@ pub(crate) mod tests {
         let verdicts = core.gate_traffic(&[at.clone(), input(idle, 12.0, 0.0, true)]);
         assert_eq!(released(&verdicts, robot), [(1, 1)], "short of N0");
         let wait = core.node_waits.get(&robot).expect("kept with the lane");
-        assert!(wait.lane);
+        assert!(wait.kind.lane());
         assert_eq!(wait.node, "N0");
         assert_eq!(wait.holders, [idle]);
 
@@ -31444,7 +32307,7 @@ pub(crate) mod tests {
                 NodeWait {
                     node: "N4".to_owned(),
                     holders: vec![holder],
-                    lane,
+                    kind: if lane { WaitKind::Lane } else { WaitKind::Node },
                 },
             );
             let alarm = core.drive_stall_alarm(robot, &names, 0);
@@ -31468,7 +32331,7 @@ pub(crate) mod tests {
         let wait = |holders: Vec<Uuid>, lane| NodeWait {
             node: "N4".to_owned(),
             holders,
-            lane,
+            kind: if lane { WaitKind::Lane } else { WaitKind::Node },
         };
         core.unpushed.insert(idle);
 
@@ -31509,7 +32372,7 @@ pub(crate) mod tests {
                 NodeWait {
                     node: format!("N{}", i + 1),
                     holders: vec![robots[(i + 1) % 3]],
-                    lane: false,
+                    kind: WaitKind::Node,
                 },
             );
         }
@@ -31542,7 +32405,7 @@ pub(crate) mod tests {
             NodeWait {
                 node: "M".to_owned(),
                 holders: vec![idle],
-                lane: false,
+                kind: WaitKind::Node,
             },
         );
         core.push_idle_blockers(
@@ -31657,7 +32520,7 @@ pub(crate) mod tests {
                 NodeWait {
                     node: "A".to_owned(),
                     holders: vec![stopped.robot_id],
-                    lane: false,
+                    kind: WaitKind::Node,
                 },
             );
             core.field_stopped_since
@@ -31693,6 +32556,44 @@ pub(crate) mod tests {
         core.clock.advance(FIELD_STOP_PUSH_AFTER_MS).unwrap();
         core.find_wait_rings(&inputs);
         assert!(core.traffic_rings.is_empty(), "past the field's reach");
+    }
+
+    /// On a curve, the strip ahead of a robot stopped on its field runs the
+    /// way it drives there, along the curve, as its fields reach: not toward
+    /// the node the curve ends at. A third of the way round the half circle
+    /// `S`–`E`, that node lies off to the side.
+    #[test]
+    fn the_strip_ahead_on_a_curve_runs_along_it() {
+        let half_circle =
+            probe_world::nurbs::Nurbs::arc([95.0, 5.0], 0.0, [95.0, 9.0]).expect("a half circle");
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("S", 95.0, 5.0), node("E", 95.0, 9.0)],
+            &[RouteLink {
+                trajectory: Some(half_circle),
+                ..link("SE", "S", "E")
+            }],
+        );
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new());
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        let round = 30_f64.to_radians();
+        let at = (
+            2.0_f64.mul_add(round.sin(), 95.0),
+            2.0_f64.mul_add(-round.cos(), 7.0),
+        );
+        core.take_route(robot, task, vec!["S".to_owned(), "E".to_owned()], at);
+        let mut stopped = input(robot, at.0, at.1, false);
+        stopped.reported_executing = Some(task);
+        stopped.route_next = Some(1);
+        let strip = core.field_ahead(&stopped).expect("a strip");
+        assert!(
+            (strip.way.0 - round.cos()).abs() < 0.05 && (strip.way.1 - round.sin()).abs() < 0.05,
+            "{strip:?}"
+        );
     }
 
     /// An idle robot standing ahead of a robot stopped on its protective field

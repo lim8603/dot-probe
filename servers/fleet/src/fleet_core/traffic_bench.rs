@@ -710,7 +710,7 @@ fn stuck_at(core: &FleetCore, bot: &Bot, names: &HashMap<Uuid, &str>) -> String 
         let _ = write!(out, " let go to {}", drive.route[drive.released]);
     }
     if let Some(wait) = core.node_waits.get(&bot.id) {
-        let what = if wait.lane { "lane at" } else { "node" };
+        let what = if wait.kind.lane() { "lane at" } else { "node" };
         let _ = write!(
             out,
             ", short of {what} {} held by {}",
@@ -1362,7 +1362,7 @@ fn a_wait_node_driven_past_is_no_robot_s_way_ahead() {
                 NodeWait {
                     node: node.to_owned(),
                     holders: vec![holder],
-                    lane: false,
+                    kind: WaitKind::Node,
                 },
             );
         }
@@ -1563,7 +1563,7 @@ fn an_undelivered_reroute_cancel_is_sent_again() {
         NodeWait {
             node: "E2".to_owned(),
             holders: vec![blocker],
-            lane: true,
+            kind: WaitKind::Lane,
         },
     );
     let inputs = [
@@ -1698,7 +1698,7 @@ fn aside_through_the_waiter() {
             NodeWait {
                 node: "E2".to_owned(),
                 holders: vec![idle],
-                lane: false,
+                kind: WaitKind::Node,
             },
         );
         let mut waiting = handed_over(
@@ -1771,7 +1771,7 @@ fn of_two_facing_the_one_with_a_way_round_is_sent_round() {
                 NodeWait {
                     node: node.to_owned(),
                     holders: vec![holder],
-                    lane: true,
+                    kind: WaitKind::Lane,
                 },
             );
         }
@@ -1829,7 +1829,7 @@ fn a_robot_driving_to_the_end_of_its_release_is_sent_round_once_it_stands_there(
         NodeWait {
             node: "E2".to_owned(),
             holders: vec![stuck],
-            lane: false,
+            kind: WaitKind::Node,
         },
     );
     let at = |x: f64| {
@@ -1874,7 +1874,7 @@ fn stale_way_round() {
         NodeWait {
             node: "E2".to_owned(),
             holders: vec![blocker],
-            lane: true,
+            kind: WaitKind::Lane,
         },
     );
     let inputs = [
@@ -2006,7 +2006,7 @@ fn a_way_round_a_robot_in_a_dock_keeps_off_the_entry_node() {
         NodeWait {
             node: "D".to_owned(),
             holders: vec![worker],
-            lane: false,
+            kind: WaitKind::Node,
         },
     );
     let sent = core.reroute_blocked(&[
@@ -2078,7 +2078,7 @@ fn a_robot_at_work_at_a_port_is_waited_behind_not_sent_round() {
         NodeWait {
             node: "D".to_owned(),
             holders: vec![worker],
-            lane: false,
+            kind: WaitKind::Node,
         },
     );
     let sent_round = |sent: &[InterruptIntent]| {
@@ -2256,7 +2256,7 @@ fn a_robot_held_by_one_moving_aside_round_a_ring_is_sent_round() {
             NodeWait {
                 node: node.to_owned(),
                 holders: vec![holder],
-                lane: true,
+                kind: WaitKind::Lane,
             },
         );
     }
@@ -2378,7 +2378,7 @@ fn one_robot_of_a_ring_is_sent_round_at_a_time() {
             NodeWait {
                 node: legs[(i + 1) % 3].0.to_owned(),
                 holders: vec![robots[(i + 1) % 3]],
-                lane: false,
+                kind: WaitKind::Node,
             },
         );
     }
@@ -2446,7 +2446,7 @@ fn a_ring_of_robots_on_their_way_to_ports_is_sent_round() {
             NodeWait {
                 node: legs[(i + 1) % 3].0.to_owned(),
                 holders: vec![robots[(i + 1) % 3]],
-                lane: false,
+                kind: WaitKind::Node,
             },
         );
     }
@@ -2501,7 +2501,7 @@ fn a_ring_of_moves_to_wait_nodes_is_sent_round() {
             NodeWait {
                 node: legs[(i + 1) % 3].0.to_owned(),
                 holders: vec![robots[(i + 1) % 3]],
-                lane: false,
+                kind: WaitKind::Node,
             },
         );
     }
@@ -2601,7 +2601,7 @@ fn a_late_copy_of_a_cancel_leaves_the_move_sent_round_alone() {
             NodeWait {
                 node: legs[(i + 1) % 3].0.to_owned(),
                 holders: vec![robots[(i + 1) % 3]],
-                lane: false,
+                kind: WaitKind::Node,
             },
         );
     }

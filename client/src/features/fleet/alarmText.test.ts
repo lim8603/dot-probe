@@ -118,6 +118,14 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('names the robot two paused for each other stand with', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const headOn = alarmSentence(tOf(lng), 'traffic_shadow_head_on', { holders: 'R-2' }, 'fallback');
+      expect(headOn).toContain('R-2');
+      expect(headOn).not.toBe('fallback');
+    }
+  });
+
   it('shows a robot’s own alarm as written', () => {
     expect(alarmSentence(tOf('ko'), 'motor_overheat', {}, 'Motor 2 over 90 C')).toBe('Motor 2 over 90 C');
   });
