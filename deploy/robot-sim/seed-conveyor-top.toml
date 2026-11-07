@@ -102,6 +102,10 @@ supplement_m = 0.15
 obstacle_speed_mps = 0.0
 warning_reaction_s = 0.15
 normal_decel_mps2 = 0.5
+# Drawn for the site's S-curve jerk and the straight drive's acceleration: a
+# robot breached while still speeding up starts slowing late.
+normal_jerk_mps3 = 2.0
+speeding_accel_mps2 = 0.8
 creep_speed_mps = 0.3
 min_band_m = 0.3
 max_reach_m = 10.0
