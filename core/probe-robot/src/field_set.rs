@@ -444,6 +444,38 @@ impl FieldSetConfig {
         self.set_for(situation)
     }
 
+    /// [`set_at`](Self::set_at), the forward ladder's rung also covering `reach`, the
+    /// speed the robot gets to before it can stop speeding up (m/s): the lowest rung at
+    /// or above the commanded speed's whose top is at least that. Under a jerk a robot
+    /// may run past the speed it was commanded, as onto a bend's limit that levels off,
+    /// and a set chosen by the command alone is then confirmed with a top the robot
+    /// climbs past, an overspeed. A set off the ladder, or one a stage of work gives,
+    /// passes unchanged.
+    #[must_use]
+    pub fn set_reaching(
+        &self,
+        target: &VelocityCommand,
+        stage: Option<WorkStage>,
+        reach: f64,
+    ) -> Option<FieldSet> {
+        let set = self.set_at(target, stage)?;
+        let on_ladder = matches!(
+            self.situation_at(target, stage),
+            Situation::Forward | Situation::ForwardFast
+        );
+        let Some(k) = self.rung_of(set.id).filter(|_| on_ladder) else {
+            return Some(set);
+        };
+        // A reach that is no number counts as past every rung: the top one.
+        Some(
+            (k..=self.tiers.len())
+                .filter_map(|j| self.rung(j))
+                .find(|rung| rung.max_speed >= reach)
+                .or_else(|| self.tiers.last().copied())
+                .unwrap_or(set),
+        )
+    }
+
     /// Rung `k` of the forward ladder: 0 = the forward set, `k` = the `k`-th fast one.
     fn rung(&self, k: usize) -> Option<FieldSet> {
         match k {
@@ -895,6 +927,9 @@ pub struct FieldSetSelector {
     /// How fast the robot slows down normally this tick, m/s², and the jerk it slows
     /// under, m/s³.
     slowing: Rates,
+    /// How much faster the robot still gets before it can start to slow, m/s: see
+    /// [`FieldSetSelector::set_still_gaining`].
+    gaining: f64,
     held_to_creep: bool,
 }
 
@@ -916,8 +951,24 @@ impl FieldSetSelector {
                 jerk: f64::INFINITY,
                 accel: 0.0,
             },
+            gaining: 0.0,
             held_to_creep: false,
         }
+    }
+
+    /// Sets how much faster the robot still gets before it can start to slow from the
+    /// next tick on, m/s: under a jerk a robot speeding up first lets its acceleration
+    /// die away, gaining speed meanwhile. A shorter set is asked for only once the speed
+    /// the robot reaches so is within it: asked for on the speed alone, the set may be
+    /// confirmed while the robot still climbs past its top, an overspeed. A value that is
+    /// no number counts as too much to ask for any shorter set; one below zero as none.
+    /// See ADR-099.
+    pub fn set_still_gaining(&mut self, gain_mps: f64) {
+        self.gaining = if gain_mps.is_nan() {
+            f64::INFINITY
+        } else {
+            gain_mps.max(0.0)
+        };
     }
 
     /// Sets how fast the robot slows down normally from the next tick on, m/s², and the
@@ -945,8 +996,9 @@ impl FieldSetSelector {
     /// the robot's ground speed, `reported` the set the scanner last confirmed and
     /// `warnings` its breached warning fields.
     ///
-    /// A shorter set (a lower speed) is requested only once `speed` is
-    /// [`SHORTER_SET_MARGIN`] within it; until then the longer set stays requested and
+    /// A shorter set (a lower speed) is requested only once `speed`, with what the robot
+    /// still gains ([`Self::set_still_gaining`]), is [`SHORTER_SET_MARGIN`] within it;
+    /// until then the longer set stays requested and
     /// the returned speed is held that margin below the shorter one's, so the robot slows
     /// first. The returned speed is never above the confirmed set's, nor above any set
     /// asked for since the scanner last confirmed the one asked for now, nor above what
@@ -967,12 +1019,21 @@ impl FieldSetSelector {
             (self.reported, self.reported_ms) = (reported, 0);
         }
         let settled = self.reported_ms >= self.config.confirm_timeout_ms;
-        // A motion situation always has a set; no set allows no motion.
+        // Whether the robot is slow enough for a set: the speed it reaches before it can
+        // slow, not the speed it drives at now.
+        let reach = speed + self.gaining;
+        // A motion situation always has a set; no set allows no motion. While the robot
+        // still speeds up the set covers what it gains; a robot no longer speeding up is
+        // held below a shorter set instead (`slowing_to`). Only a set picked by speed is
+        // raised so, not one a look-ahead lowers below it.
+        let climbing = if self.gaining > 0.0 { reach } else { 0.0 };
         let wanted = self.config.through_look_ahead(
-            self.config.set_at(target, stage).unwrap_or(FieldSet {
-                id: 0,
-                max_speed: 0.0,
-            }),
+            self.config
+                .set_reaching(target, stage, climbing)
+                .unwrap_or(FieldSet {
+                    id: 0,
+                    max_speed: 0.0,
+                }),
             self.requested.map(|s| s.id),
             reported,
             settled.then_some(warnings),
@@ -983,11 +1044,11 @@ impl FieldSetSelector {
         let held_to = (wanted.max_speed - SHORTER_SET_MARGIN).max(0.0);
         let slowing_to = self
             .requested
-            .is_some_and(|held| wanted.max_speed < held.max_speed && speed > switch_speed(&wanted));
-        let step = self.config.stepping_down(wanted, self.requested, speed);
+            .is_some_and(|held| wanted.max_speed < held.max_speed && reach > switch_speed(&wanted));
+        let step = self.config.stepping_down(wanted, self.requested, reach);
         let still_too_fast = self
             .requested
-            .is_some_and(|held| step.max_speed < held.max_speed && speed > switch_speed(&step));
+            .is_some_and(|held| step.max_speed < held.max_speed && reach > switch_speed(&step));
         let asked_before = self.requested.map(|s| s.id);
         if !still_too_fast {
             if let Some(before) = self
@@ -2067,5 +2128,37 @@ mod tests {
             .fold(f64::MIN, f64::max);
         assert!(reach <= bound + 1e-9, "{reach} past {bound}");
         assert!(reach > bound - 0.05, "{reach} well short of {bound}");
+    }
+
+    #[test]
+    fn a_set_picked_by_speed_also_covers_what_the_robot_still_gains() {
+        let c = ladder();
+        let at = |linear, reach| {
+            c.set_reaching(&VelocityCommand::new(linear, 0.0), None, reach)
+                .map(|s| s.id)
+        };
+        assert_eq!(at(0.8, 0.8), Some(5));
+        assert_eq!(at(0.8, 0.95), Some(6));
+        assert_eq!(at(0.8, 1.55), Some(4));
+        assert_eq!(at(0.8, 9.0), Some(4), "past the ladder: its top");
+        assert_eq!(at(0.8, f64::NAN), Some(4), "no number: the top");
+        assert_eq!(at(1.4, 0.5), Some(7), "never below the command's rung");
+        assert_eq!(at(0.2, 0.25), Some(1));
+        assert_eq!(at(0.2, 0.5), Some(5), "the creeping set climbs too");
+        assert_eq!(at(-0.4, 0.9), Some(2), "off the ladder: unchanged");
+
+        // Asked for while speeding up, the rung is left once the robot no longer gains.
+        // The robot climbs from a rung it has settled in, its look-ahead clear.
+        let mut s = FieldSetSelector::new(c);
+        for _ in 0..50 {
+            s.step(&VelocityCommand::new(0.8, 0.0), None, 0.75, Some(5), 0, 20);
+        }
+        assert_eq!(s.requested(), Some(5));
+        s.set_still_gaining(0.2);
+        s.step(&VelocityCommand::new(0.8, 0.0), None, 0.75, Some(5), 0, 20);
+        assert_eq!(s.requested(), Some(6));
+        s.set_still_gaining(0.0);
+        s.step(&VelocityCommand::new(0.8, 0.0), None, 0.8, Some(6), 0, 20);
+        assert_eq!(s.requested(), Some(5));
     }
 }

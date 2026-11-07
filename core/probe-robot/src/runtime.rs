@@ -779,11 +779,27 @@ impl RobotRuntime {
             self.speed_held = SpeedHeld::default();
             return f64::INFINITY;
         };
+        let jerk = self.shaper.slowing_jerk(envelope);
         fields.set_slowing(crate::field_sizing::Rates {
             decel: slowing,
-            jerk: self.shaper.slowing_jerk(envelope),
+            jerk,
             accel: self.shaper.speeding_rate(envelope),
         });
+        // Under a jerk a robot speeding up gains `a²/(2J)` more while its acceleration
+        // dies away; counted from a tick on, as the acceleration may still build up that
+        // long before the lower limit reaches the shaper.
+        let rising = self.shaper.speeding_up();
+        let gain = if jerk.is_finite() && jerk > 0.0 && rising > 0.0 {
+            #[allow(clippy::cast_precision_loss, reason = "a tick is milliseconds")]
+            let dt = delta_ms as f64 / 1000.0;
+            let peak = jerk
+                .mul_add(dt, rising)
+                .min(self.shaper.speeding_rate(envelope).max(rising));
+            rising.mul_add(dt, peak * peak / (2.0 * jerk))
+        } else {
+            0.0
+        };
+        fields.set_still_gaining(gain);
         let allowed = fields.step(target, stage, speed, confirmed, warnings, delta_ms);
         let creeping = moving && fields.held_to_creep();
         self.speed_held = SpeedHeld {
@@ -6971,6 +6987,8 @@ mod tests {
 
     mod drive_drill;
     mod field_flip;
+    mod ladder_jerk;
     mod node_stand;
     mod steer_check;
+    mod uturn_climb;
 }
