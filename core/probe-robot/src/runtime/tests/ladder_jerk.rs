@@ -67,7 +67,7 @@ struct LadderRun {
     protective: u32,
 }
 
-/// Drives the seed ladder 3 km straight ahead in tasks of 30 to 120 m, standing at the
+/// Drives the seed ladder 6 km straight ahead in tasks of 30 to 120 m, standing at the
 /// end of each and setting off again, slowing at 0.55 m/s² under `jerk` and speeding up
 /// at 0.8 m/s², while obstacles turn up ahead one after another: each at a
 /// distance and a moment drawn from a fixed sequence, 0.5 to 3 s after the last went,
@@ -87,10 +87,12 @@ fn run_ladder(jerk: f64) -> LadderRun {
         2 => 0.5,
         _ => 0.3,
     };
+    // No simulated drain: an empty pack would stop the robot long before the run ends.
     let mut rt = RobotRuntime::new(
         make_config()
             .with_velocity_limits(1.6, 3.0)
-            .with_field_sets(sets.clone()),
+            .with_field_sets(sets.clone())
+            .with_battery_from_device(),
     );
     let mut profile = DriveProfile::for_method(DriveMethod::Straight);
     (profile.max_linear_speed, profile.linear_accel) = (1.6, 0.8);
@@ -115,12 +117,12 @@ fn run_ladder(jerk: f64) -> LadderRun {
     let mut report = (None::<u8>, 0u16, false);
     let mut last_asked = None;
     let mut done = true;
-    for tick in 0..300_000u64 {
-        if rt.x() > 2990.0 {
+    for tick in 0..600_000u64 {
+        if rt.x() > 5990.0 {
             break;
         }
         if done {
-            let end = (rt.x() + next(30.0, 120.0)).min(3000.0);
+            let end = (rt.x() + next(30.0, 120.0)).min(6000.0);
             rt.start_navigation(
                 &TaskSpec::new(Uuid::new_v4(), "navigate"),
                 vec![Waypoint::new(end, 0.0)],
@@ -206,6 +208,11 @@ fn run_ladder(jerk: f64) -> LadderRun {
         }
         last_asked = asked;
     }
+    assert!(
+        rt.x() > 5990.0,
+        "J {jerk}: the run ended at {:.1} m",
+        rt.x()
+    );
     run
 }
 
