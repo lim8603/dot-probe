@@ -53,7 +53,7 @@ use uuid::Uuid;
 
 use crate::dock_fit::{self, Dock};
 use crate::drive_shadow::{
-    Along, Place, first_shadowed, index_places, places, touching, whole_link,
+    Along, Place, first_shadowed, index_places, on_the_way, places, touching, whole_link,
 };
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec, MissionState};
@@ -10995,6 +10995,22 @@ impl FleetCore {
                     .iter()
                     .map(|(robot, at)| (*robot, at.outline, at.body.as_slice())),
             );
+            // How far a robot's body reaches ahead of its centre, fields and
+            // all, and behind it: a robot of no known outline as far as the
+            // longest that is known.
+            let front = |i: &RobotInput| {
+                i.footprint
+                    .map(|f| 0.5 * f.length_m + f.field_front_margin_m)
+            };
+            let back = |i: &RobotInput| i.footprint.map(|f| 0.5 * f.length_m);
+            let longest = inputs.iter().filter_map(front).fold(0.0, f64::max);
+            let back_of = |robot: Uuid| {
+                inputs
+                    .iter()
+                    .find(|i| i.robot_id == robot)
+                    .and_then(back)
+                    .unwrap_or(longest)
+            };
             for input in inputs.iter().filter(|i| drives_by_release(i)) {
                 let robot = input.robot_id;
                 let Some(at) = self.robot_places.get(&robot) else {
@@ -11005,7 +11021,14 @@ impl FleetCore {
                 } else {
                     &at.shadow
                 };
-                let near = touching(&spans, ahead, (robot, at.outline), &bodies);
+                let mut near = touching(&spans, ahead, (robot, at.outline), &bodies);
+                let mine = front(input).unwrap_or(longest);
+                for other in on_the_way(&world.graph, ahead, robot, &bodies, |k| mine + back_of(k))
+                {
+                    if !near.contains(&other) {
+                        near.push(other);
+                    }
+                }
                 if !near.is_empty() {
                     hit.insert(robot, near);
                 }
@@ -11054,14 +11077,22 @@ impl FleetCore {
                 });
             }
         }
-        self.stand_head_on(&hit);
+        self.stand_head_on(&hit, inputs);
         self.shadow_paused = hit;
         out
     }
 
     /// Raises [`SHADOW_HEAD_ON_CODE`] on each robot of `hit` paused for a robot
-    /// paused for it in turn, and clears it on those no longer so.
-    fn stand_head_on(&mut self, hit: &BTreeMap<Uuid, Vec<Uuid>>) {
+    /// paused for it in turn, naming the robots it was paused for by serial
+    /// number, and clears it on those no longer so.
+    fn stand_head_on(&mut self, hit: &BTreeMap<Uuid, Vec<Uuid>>, inputs: &[RobotInput]) {
+        let name = |id: &Uuid| {
+            inputs
+                .iter()
+                .find(|i| i.robot_id == *id)
+                .and_then(|i| i.serial_number.clone())
+                .unwrap_or_else(|| id.to_string())
+        };
         let head_on: BTreeSet<Uuid> = hit
             .iter()
             .filter(|(robot, near)| {
@@ -11083,7 +11114,7 @@ impl FleetCore {
             .copied()
             .collect::<Vec<_>>()
         {
-            let others: Vec<String> = hit[&robot].iter().map(Uuid::to_string).collect();
+            let others: Vec<String> = hit[&robot].iter().map(name).collect();
             self.stand_robot_alarm(
                 SHADOW_HEAD_ON_CODE,
                 robot,
@@ -19339,6 +19370,140 @@ pub(crate) mod tests {
         });
         core.begin_tick(&inputs);
         assert_eq!(core.node_waits[&a].kind, WaitKind::Node, "the node first");
+    }
+
+    /// The crossing with `a` standing, with no route, on its link at the
+    /// crossing, across the way `b` drives at `b_y` on to `B1`.
+    fn standing_across(b_y: f64) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
+        let (mut core, [a, b], mut inputs) = crossing(b_y, false);
+        core.clear_route(a);
+        core.wait_moves.remove(&a);
+        inputs[0] = RobotInput {
+            footprint: inputs[0].footprint,
+            ..input(a, 10.0, 0.0, true)
+        };
+        (core, [a, b], inputs)
+    }
+
+    /// A robot let on whose shadow, the way it covers before it can stand,
+    /// reaches a body standing across its way is paused and waits short of its
+    /// next node for that robot. Paused, it is not resumed while the body stands
+    /// on the way it was let on, though its own shadow is gone; it is resumed
+    /// once the body is off that way. Farther off, it is not paused. See
+    /// ADR-103.
+    #[test]
+    fn a_robot_whose_shadow_reaches_a_body_on_its_way_is_paused_until_the_way_is_clear() {
+        let (mut core, [a, b], mut inputs) = standing_across(-1.5);
+        let d = core.begin_tick(&inputs);
+        assert!(sent_to(&d, b, &Interrupt::Pause), "{:?}", d.interrupts);
+        assert_eq!(core.shadow_paused[&b], [a]);
+        let wait = &core.node_waits[&b];
+        assert_eq!(
+            wait.kind,
+            WaitKind::Shadow(("B0".to_owned(), "B1".to_owned()))
+        );
+        assert_eq!(wait.holders, [a]);
+
+        inputs[1].paused = true;
+        inputs[1].drive.speed = 0.0;
+        let d = core.begin_tick(&inputs);
+        assert!(
+            !sent_to(&d, b, &Interrupt::Pause) && !sent_to(&d, b, &Interrupt::Resume),
+            "stays paused: {:?}",
+            d.interrupts
+        );
+        assert!(core.shadow_paused.contains_key(&b));
+
+        inputs[0].position = (18.0, 0.0);
+        let d = core.begin_tick(&inputs);
+        assert!(sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+        assert!(core.shadow_paused.is_empty());
+
+        let (mut core, [_, b], inputs) = standing_across(-3.5);
+        let d = core.begin_tick(&inputs);
+        assert!(
+            !sent_to(&d, b, &Interrupt::Pause),
+            "far off: {:?}",
+            d.interrupts
+        );
+    }
+
+    /// A robot paused for a body on its way is resumed once its route ends, as
+    /// one paused for a zone is.
+    #[test]
+    fn a_robot_paused_for_a_body_is_resumed_once_its_route_ends() {
+        let (mut core, [_, b], mut inputs) = standing_across(-1.5);
+        core.begin_tick(&inputs);
+        assert!(core.shadow_paused.contains_key(&b));
+        core.clear_route(b);
+        assert!(!core.shadow_paused.contains_key(&b));
+        inputs[1].paused = true;
+        let d = core.begin_tick(&inputs);
+        assert!(sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+    }
+
+    /// Two robots let on whose shadows each reach the other's body are both
+    /// paused, and a warning stands on each naming the other by serial number;
+    /// once one is no longer paused for the other, both warnings clear.
+    #[test]
+    fn two_robots_paused_for_each_other_stand_under_a_warning() {
+        let (mut core, [a, b], mut inputs) = crossing(-1.0, false);
+        core.releases.get_mut(&a).unwrap().until = 1;
+        inputs[0].released_until = Some(1);
+        inputs[0].position = (9.0, 0.0);
+        inputs[0].drive.speed = 1.0;
+        inputs[0].serial_number = Some("R-A".to_owned());
+        inputs[1].serial_number = Some("R-B".to_owned());
+        let d = core.begin_tick(&inputs);
+        assert!(
+            sent_to(&d, a, &Interrupt::Pause) && sent_to(&d, b, &Interrupt::Pause),
+            "{:?}",
+            d.interrupts
+        );
+        let warning = |core: &FleetCore, robot: Uuid| {
+            core.active_alarms()
+                .find(|x| x.code.as_str() == SHADOW_HEAD_ON_CODE && x.source == robot.to_string())
+                .map(|x| (x.grade, x.params.get("holders").cloned()))
+        };
+        assert_eq!(
+            warning(&core, a),
+            Some((AlarmGrade::Warning, Some("R-B".to_owned())))
+        );
+        assert_eq!(
+            warning(&core, b),
+            Some((AlarmGrade::Warning, Some("R-A".to_owned())))
+        );
+
+        core.clear_route(b);
+        core.begin_tick(&inputs);
+        assert_eq!(warning(&core, a), None);
+        assert_eq!(warning(&core, b), None);
+    }
+
+    /// A robot come with no route onto the link another was let on, ahead of
+    /// it, pauses the one let on once its shadow reaches that body: the link
+    /// stretch table pairs a link only with others. Ahead past its shadow, or
+    /// behind it, it does not.
+    #[test]
+    fn a_robot_come_onto_the_link_ahead_pauses_the_one_let_on() {
+        for (y, paused) in [(-5.0, true), (-2.0, false), (-9.0, false)] {
+            let (mut core, [_, b], mut inputs) = crossing(-7.0, false);
+            let c = Uuid::new_v4();
+            inputs.push(RobotInput {
+                footprint: inputs[1].footprint,
+                ..input(c, 10.2, y, true)
+            });
+            let d = core.begin_tick(&inputs);
+            assert_eq!(
+                sent_to(&d, b, &Interrupt::Pause),
+                paused,
+                "c at {y}: {:?}",
+                d.interrupts
+            );
+            if paused {
+                assert_eq!(core.node_waits[&b].holders, [c]);
+            }
+        }
     }
 
     /// A robot that drives by releases, called back for work on its way to a

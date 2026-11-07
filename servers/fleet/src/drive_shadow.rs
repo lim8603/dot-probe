@@ -489,6 +489,46 @@ pub fn touching<K: Copy + PartialEq>(
     near
 }
 
+/// The robots of `index` other than `me` whose body stands on the links of
+/// `here` itself, or on their way back, from the start of the stretch `here`
+/// covers there to `reach(k)` past its end: how far ahead of my centre a body
+/// of robot `k` still meets mine. The link stretch table pairs a link only
+/// with others, and holds keep a robot off a link only until another is let
+/// on it, so a robot come onto a link after one was let on it is seen only
+/// here.
+#[must_use]
+pub fn on_the_way<K: Copy + PartialEq>(
+    graph: &RouteGraph,
+    here: &[Place],
+    me: K,
+    index: &LinkIndex<K>,
+    reach: impl Fn(K) -> f64,
+) -> Vec<K> {
+    let mut near = Vec::new();
+    for h in here {
+        let Some(length) = graph.shape(&h.link.0, &h.link.1).map(|s| s.length) else {
+            continue;
+        };
+        let back = (h.link.1.clone(), h.link.0.clone());
+        let along = index
+            .get(&h.link)
+            .into_iter()
+            .flatten()
+            .map(|(k, p, _)| (*k, p.from_m, p.to_m));
+        let against = index
+            .get(&back)
+            .into_iter()
+            .flatten()
+            .map(|(k, p, _)| (*k, length - p.to_m, length - p.from_m));
+        for (k, from, to) in along.chain(against) {
+            if k != me && !near.contains(&k) && from <= h.to_m + reach(k) && to >= h.from_m {
+                near.push(k);
+            }
+        }
+    }
+    near
+}
+
 /// The first link a robot `me` of `outline`, let on from `route[from]` to
 /// `route[end]`, would drive too close to another robot's place in `held`
 /// (its body and the way it was let on), by `table`: the index of the node it
@@ -561,6 +601,40 @@ mod tests {
             from_m: m,
             to_m: m,
         }
+    }
+
+    /// A body on the link a robot covers, or on its way back, ahead of the
+    /// stretch it covers by no more than bodies reach, is on its way; one
+    /// behind it or farther ahead is not, nor is the robot itself.
+    #[test]
+    fn a_body_on_the_link_ahead_either_way_round_is_on_the_way() {
+        let nodes = serde_json::json!([
+            {"id": "A0", "position": {"x": 0.0, "y": 0.0, "theta": 0.0}},
+            {"id": "A1", "position": {"x": 10.0, "y": 0.0, "theta": 0.0}},
+        ]);
+        let links = serde_json::json!([
+            {"id": "A", "from": "A0", "to": "A1"},
+            {"id": "A-", "from": "A1", "to": "A0"},
+        ]);
+        let graph = RouteGraph::from_nodes_and_links(
+            serde_json::from_value(nodes).unwrap(),
+            &serde_json::from_value::<Vec<probe_world::RouteLink>>(links).unwrap(),
+        );
+        let (way, back) = (key("A0", "A1"), key("A1", "A0"));
+        let here = [Place {
+            link: way.clone(),
+            from_m: 2.0,
+            to_m: 3.0,
+        }];
+        let bodies = [
+            (0, [at(way.clone(), 2.5)]),
+            (1, [at(way.clone(), 4.4)]),
+            (2, [at(back.clone(), 5.8)]),
+            (3, [at(way, 1.0)]),
+            (4, [at(back, 2.0)]),
+        ];
+        let index = index_places(bodies.iter().map(|(k, p)| (*k, None, p.as_slice())));
+        assert_eq!(on_the_way(&graph, &here, 0, &index, |_| 1.5), [1, 2]);
     }
 
     /// Carriers side by side 1.5 m apart meet; 1.7 m apart, or 5 m along
