@@ -57,6 +57,7 @@ support_width_ratio = { value = 0.8, unit = "ratio", basis = { assumption = "A-1
 body_cog_height = { value = 0.3, unit = "m", basis = { assumption = "A-155" } }
 field_front_margin = { value = 0.81, unit = "m", basis = { assumption = "A-156" } }
 stand_decel = { value = 0.55, unit = "m/s2", basis = { assumption = "A-157" } }
+drive_jerk = { value = 2.0, unit = "m/s3", basis = { assumption = "A-158" } }
 
 # --- process zones, west to east in flow order ---------------------------------
 [[zone]]

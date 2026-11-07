@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::background::draw;
-use super::bundle::{bundle, field_front_margin, stand_decel};
+use super::bundle::{bundle, drive_jerk, field_front_margin, stand_decel};
 use super::knowledge::KnowledgePack;
 use super::layout::{Params, PlacedKind, Site, lay_out};
 use super::orders::{OrderRule, ScheduleFile, orders, with_transfers};
@@ -358,20 +358,21 @@ fn every_model_carries_its_stance() {
     }
 }
 
-/// Every model carries the stopping deceleration the spec tunes it to, and only
-/// that axis: the fleet hands it to the robot as its normal deceleration, which
-/// keeps how far its fields reach ahead while it slows to stand within the
-/// spec's front margin.
+/// Every model carries the stopping deceleration and the jerk the spec tunes it to,
+/// and only those axes: the fleet hands them to the robot, the deceleration keeping
+/// how far its fields reach ahead while it slows to stand within the spec's front
+/// margin, the jerk its empty starts and stops an S-curve.
 #[test]
-fn every_model_is_tuned_to_the_specs_stopping_deceleration() {
+fn every_model_is_tuned_to_the_specs_stopping_deceleration_and_jerk() {
     let (spec, site, pack) = battery_50();
     let decel = stand_decel(&spec).expect("the spec tunes the stopping deceleration");
-    assert!(decel > 0.0);
+    let jerk = drive_jerk(&spec).expect("the spec tunes the jerk");
+    assert!(decel > 0.0 && jerk > 0.0);
     let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
     for m in &seed.robot_models {
         assert_eq!(
             m.body["drive_profile"],
-            serde_json::json!({ "decel_mps2": decel }),
+            serde_json::json!({ "decel_mps2": decel, "jerk_mps3": jerk }),
             "{}",
             m.name
         );

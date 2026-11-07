@@ -155,6 +155,15 @@ pub fn stand_decel(spec: &SiteSpec) -> Option<f64> {
     spec.values.get("stand_decel").and_then(number)
 }
 
+/// The jerk the site tunes its empty robots to speed up and slow down under, m/s³:
+/// the spec's `drive_jerk`, `None` when it gives none and each robot keeps its
+/// hardware's. The robot's warning fields must be drawn for it, or the robot is held
+/// to slower speeds than they were drawn for. See ADR-099.
+#[must_use]
+pub fn drive_jerk(spec: &SiteSpec) -> Option<f64> {
+    spec.values.get("drive_jerk").and_then(number)
+}
+
 /// The bundle of a laid-out site. `name` is the spec's.
 ///
 /// # Errors
@@ -186,9 +195,15 @@ pub fn bundle(
     let support_width_ratio = read("support_width_ratio");
     let body_cog_height = read("body_cog_height");
     let front_margin = field_front_margin(spec);
-    // A tuned axis only: the others stay the hardware's.
-    let drive_profile =
-        stand_decel(spec).map_or_else(|| json!({}), |decel| json!({ "decel_mps2": decel }));
+    // Tuned axes only: the others stay the hardware's.
+    let mut tuned = serde_json::Map::new();
+    if let Some(decel) = stand_decel(spec) {
+        tuned.insert("decel_mps2".into(), json!(decel));
+    }
+    if let Some(jerk) = drive_jerk(spec) {
+        tuned.insert("jerk_mps3".into(), json!(jerk));
+    }
+    let drive_profile = serde_json::Value::Object(tuned);
     if !issues.is_empty() {
         return Err(issues);
     }
