@@ -46,7 +46,7 @@ use probe_robot_server::boot::Boot;
 use probe_robot_server::causes::CauseBoard;
 use probe_robot_server::dock_marker::DockMarker;
 use probe_robot_server::fleet_link::mqtt::Brokers;
-use probe_robot_server::{log_queue, tick_report};
+use probe_robot_server::{log_queue, rt_late, tick_report};
 use probe_runtime::config::ModelConfig;
 use probe_runtime::realtime::{RealtimeConfig, RealtimeMode};
 
@@ -209,6 +209,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         robots.len(),
         started.elapsed().as_millis()
     );
+    // Each robot judges its own real-time threads, as one on its own does.
+    for (i, robot) in robots.iter().enumerate() {
+        let sender = robot.process.async_handle.sender();
+        let threads = robot
+            .process
+            .tick_stats()
+            .into_iter()
+            .map(|(name, stats)| (format!("r{i}/{name}"), stats))
+            .collect();
+        tokio::spawn(rt_late::watch(threads, move |late| {
+            sender.set_rt_late(late);
+        }));
+    }
 
     let tick_report = tick_report::path_from_env().map(|path| {
         let threads = report_threads(&robots);

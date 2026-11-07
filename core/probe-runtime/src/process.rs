@@ -4322,6 +4322,42 @@ mod tests {
         process.shutdown().await.unwrap();
     }
 
+    /// Real-time threads that keep running late raise `RT_TICKS_LATE`, a Caution: the
+    /// robot keeps its task and drives on, and the alarm clears once they keep their
+    /// periods again. The grade's slowing is every Caution's; this robot's top speed
+    /// already holds it under it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn real_time_threads_running_late_raise_a_caution_the_robot_drives_on_under() {
+        let process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        start_driving(&process).await;
+        assert!(speed_until(&process, |v| v > 1.0).await, "drives");
+        let task = process.async_handle.duty_rx.borrow().task;
+        let watcher = process.async_handle.sender();
+
+        watcher.set_rt_late(true);
+        assert!(alarms_until(&process, |a| a.contains(codes::RT_TICKS_LATE)).await);
+        assert_eq!(
+            probe_robot::alarm::CATALOG[codes::RT_TICKS_LATE.index()].grade,
+            probe_robot::AlarmGrade::Caution
+        );
+        assert!(speed_until(&process, |v| v > 0.5).await, "drives on");
+        assert_eq!(
+            process.async_handle.duty_rx.borrow().task,
+            task,
+            "the task is kept"
+        );
+
+        watcher.set_rt_late(false);
+        assert!(alarms_until(&process, |a| !a.contains(codes::RT_TICKS_LATE)).await);
+        assert!(speed_until(&process, |v| v > 1.0).await, "goes on");
+        process.shutdown().await.unwrap();
+    }
+
     /// A transfer gone wrong stops the robot until a person resets, and that reset
     /// clears it; the steering check's Critical outlasts the reset for a restart.
     #[tokio::test(flavor = "multi_thread")]

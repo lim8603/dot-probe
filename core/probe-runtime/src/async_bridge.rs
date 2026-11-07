@@ -144,6 +144,12 @@ impl ControlSender {
         self.safety.set_host_memory_unreported(unreported);
     }
 
+    /// Says whether the real-time threads keep running late. The safety loop raises
+    /// `RT_TICKS_LATE` on its next cycle while they do.
+    pub fn set_rt_late(&self, late: bool) {
+        self.safety.set_rt_late(late);
+    }
+
     /// Says whether `store`, one the robot keeps on its own disk, failed its last
     /// write. The safety loop raises `ROBOT_DATA_STORE_FAILED` while any has.
     pub fn set_data_store_failed(&self, store: crate::safety_thread::DataStore, failed: bool) {

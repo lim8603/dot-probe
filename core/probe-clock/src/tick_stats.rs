@@ -93,6 +93,13 @@ impl TickStats {
         self.response.reset();
     }
 
+    /// How many ticks have run past their period so far, without the histograms a
+    /// [`Self::summary`] reads.
+    #[must_use]
+    pub fn overruns(&self) -> u64 {
+        self.overruns.load(Ordering::Relaxed)
+    }
+
     /// What the thread has recorded so far.
     #[must_use]
     pub fn summary(&self) -> TickSummary {

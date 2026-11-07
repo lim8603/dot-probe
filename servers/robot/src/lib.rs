@@ -19,6 +19,7 @@ pub mod log_queue;
 #[cfg(feature = "virtual")]
 pub mod port_demo;
 pub mod port_work;
+pub mod rt_late;
 pub mod sampler;
 #[cfg(feature = "virtual")]
 pub mod sim_doors;

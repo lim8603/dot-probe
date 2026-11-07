@@ -45,7 +45,7 @@ use probe_robot_server::assembly::{self, AssembledRobot, RobotSpec};
 use probe_robot_server::data_dir;
 use probe_robot_server::fleet_link::mqtt::Brokers;
 use probe_robot_server::host_memory::HostMemory;
-use probe_robot_server::{log_queue, tick_report};
+use probe_robot_server::{log_queue, rt_late, tick_report};
 
 /// Embedded default model — also the parse fixture for the factory tests.
 const DEFAULT_CONFIG: &str = include_str!("../models/virtual_default.toml");
@@ -427,6 +427,10 @@ async fn serve(
     });
     robot.start().await?;
     let process = robot.process;
+    let sender = process.async_handle.sender();
+    tokio::spawn(rt_late::watch(process.tick_stats(), move |late| {
+        sender.set_rt_late(late);
+    }));
     tracing::info!("running — waiting for RequestStop or a stop signal");
 
     // ── 7. Run until asked to stop, then the shutdown sequence ──
