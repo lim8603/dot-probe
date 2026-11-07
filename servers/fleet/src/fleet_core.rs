@@ -12104,9 +12104,11 @@ impl FleetCore {
         stopped
     }
 
-    /// The strip ahead of `input`'s robot (see [`FieldAhead`]): toward the next
-    /// node of its route, as it may drive backwards, or the way it faces when
-    /// it says no next node or stands on it.
+    /// The strip ahead of `input`'s robot (see [`FieldAhead`]): the way the
+    /// link to the next node of its route runs where the robot is, as its
+    /// fields reach the way it drives there, along a curve too, and as it may
+    /// drive backwards; else toward that node, or the way it faces when it
+    /// says no next node or stands on it.
     ///
     /// `None` until the robot reports the task its route is for: its next
     /// node is an index into the route of the task it reports, and read into
@@ -12118,12 +12120,31 @@ impl FleetCore {
             return None;
         }
         let from = input.position;
-        let (dx, dy) = input
+        let route = self.routes.get(&input.robot_id);
+        let along_link = input
             .route_next
-            .and_then(|next| self.routes.get(&input.robot_id)?.get(next))
-            .and_then(|id| world.graph.get_node(id))
-            .map(|n| (n.position.x - from.0, n.position.y - from.1))
-            .filter(|(dx, dy)| dx.hypot(*dy) > NODE_AT_SLACK_M)
+            .and_then(|next| {
+                let route = route?;
+                world
+                    .graph
+                    .shape(route.get(next.checked_sub(1)?)?, route.get(next)?)
+            })
+            .and_then(|shape| {
+                shape
+                    .ahead_of(from.0, from.1)
+                    .windows(2)
+                    .map(|w| (w[1][0] - w[0][0], w[1][1] - w[0][1]))
+                    .find(|(dx, dy)| dx.hypot(*dy) > 1e-6)
+            });
+        let (dx, dy) = along_link
+            .or_else(|| {
+                input
+                    .route_next
+                    .and_then(|next| route?.get(next))
+                    .and_then(|id| world.graph.get_node(id))
+                    .map(|n| (n.position.x - from.0, n.position.y - from.1))
+                    .filter(|(dx, dy)| dx.hypot(*dy) > NODE_AT_SLACK_M)
+            })
             .unwrap_or((input.theta.cos(), input.theta.sin()));
         let length = dx.hypot(dy);
         let half_width = match (input.footprint, input.longer_side_m) {
@@ -32508,6 +32529,44 @@ pub(crate) mod tests {
         core.clock.advance(FIELD_STOP_PUSH_AFTER_MS).unwrap();
         core.find_wait_rings(&inputs);
         assert!(core.traffic_rings.is_empty(), "past the field's reach");
+    }
+
+    /// On a curve, the strip ahead of a robot stopped on its field runs the
+    /// way it drives there, along the curve, as its fields reach: not toward
+    /// the node the curve ends at. A third of the way round the half circle
+    /// `S`–`E`, that node lies off to the side.
+    #[test]
+    fn the_strip_ahead_on_a_curve_runs_along_it() {
+        let half_circle =
+            probe_world::nurbs::Nurbs::arc([95.0, 5.0], 0.0, [95.0, 9.0]).expect("a half circle");
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("S", 95.0, 5.0), node("E", 95.0, 9.0)],
+            &[RouteLink {
+                trajectory: Some(half_circle),
+                ..link("SE", "S", "E")
+            }],
+        );
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new());
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        let round = 30_f64.to_radians();
+        let at = (
+            2.0_f64.mul_add(round.sin(), 95.0),
+            2.0_f64.mul_add(-round.cos(), 7.0),
+        );
+        core.take_route(robot, task, vec!["S".to_owned(), "E".to_owned()], at);
+        let mut stopped = input(robot, at.0, at.1, false);
+        stopped.reported_executing = Some(task);
+        stopped.route_next = Some(1);
+        let strip = core.field_ahead(&stopped).expect("a strip");
+        assert!(
+            (strip.way.0 - round.cos()).abs() < 0.05 && (strip.way.1 - round.sin()).abs() < 0.05,
+            "{strip:?}"
+        );
     }
 
     /// An idle robot standing ahead of a robot stopped on its protective field
