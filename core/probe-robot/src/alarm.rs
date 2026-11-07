@@ -562,6 +562,13 @@ catalog! {
     /// it. An emergency stop that a person resets once they have seen to the robot
     /// and the door; the reset drops the lines. See ADR-102.
     PIO_HALTED_IN_DOOR = Emergency, Payload, Reset;
+    /// The real-time threads keep running late: in more than one second of the last
+    /// few, a thread's tick ran past its period. A safety or control loop that runs
+    /// late reacts late, so the robot slows by the grade to make up for it, and goes
+    /// on working. One stall of the host on its own is no alarm, only a line in the
+    /// robot's log. The threads are read off the real-time path; they do nothing for
+    /// it. See ADR-079.
+    RT_TICKS_LATE = Caution, System, Observed("the real-time threads keep their periods for a whole window");
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
