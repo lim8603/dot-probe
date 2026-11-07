@@ -779,7 +779,7 @@ impl RobotRuntime {
             self.speed_held = SpeedHeld::default();
             return f64::INFINITY;
         };
-        fields.set_slowing(slowing);
+        fields.set_slowing(slowing, self.shaper.slowing_jerk(envelope));
         let allowed = fields.step(target, stage, speed, confirmed, warnings, delta_ms);
         let creeping = moving && fields.held_to_creep();
         self.speed_held = SpeedHeld {
@@ -5250,20 +5250,31 @@ mod tests {
 
     /// A model whose forward set of 1 m/s is drawn with four warning fields.
     fn sized_field_sets() -> FieldSetConfig {
-        use crate::field_set::{FieldSet, FieldSetSpec, Situation};
-        use crate::field_sizing::FieldSizing;
-        let sizing = FieldSizing {
+        sized_field_sets_under(f64::INFINITY)
+    }
+
+    /// The sizing [`sized_field_sets_under`] draws with, for a slowing under `jerk`, m/s³.
+    fn test_sizing(jerk: f64) -> crate::field_sizing::FieldSizing {
+        crate::field_sizing::FieldSizing {
             reaction_s: 0.30,
             brake_decel: 1.0,
             supplement_m: 0.15,
             obstacle_speed: 0.0,
             warning_reaction_s: 0.15,
             normal_decel: 0.5,
+            normal_jerk: jerk,
             creep_speed: 0.3,
             min_band_m: 0.30,
             max_reach_m: 10.0,
             max_warnings: 10,
-        };
+        }
+    }
+
+    /// [`sized_field_sets`] with its warning fields drawn for a slowing under `jerk`,
+    /// m/s³.
+    fn sized_field_sets_under(jerk: f64) -> FieldSetConfig {
+        use crate::field_set::{FieldSet, FieldSetSpec, Situation};
+        let sizing = test_sizing(jerk);
         let spec = |id, max_speed, protective_m, situations: &[Situation]| FieldSetSpec {
             set: FieldSet { id, max_speed },
             situations: situations.to_vec(),
@@ -5296,6 +5307,7 @@ mod tests {
             obstacle_speed: 0.0,
             warning_reaction_s: 0.15,
             normal_decel: 0.5,
+            normal_jerk: f64::INFINITY,
             creep_speed: 0.3,
             min_band_m: 0.3,
             max_reach_m: 10.0,
@@ -5422,6 +5434,91 @@ mod tests {
             !rt.active_alarms()
                 .contains(codes::SPEED_HELD_BY_BATTERY_REGEN)
         );
+    }
+
+    /// A robot that slows under a jerk, cruising at a warning field's speed when the next
+    /// field in is breached, slows to that field's speed before it has driven across the
+    /// band: from the outermost field in, at 0.7 to 2 m/s³, its warning fields drawn for
+    /// that jerk, and drawn for twice it or for none, where the robot is held to slower
+    /// rungs instead. Each row is printed: run with `--nocapture` to read the way each
+    /// band leaves.
+    #[test]
+    fn a_robot_slowing_under_a_jerk_ends_each_slowdown_inside_its_warning_band() {
+        use crate::types::{DriveMethod, DriveProfile};
+        println!("| drawn J | robot J | field | from | to | way, m | band, m |");
+        println!("|---|---|---|---|---|---|---|");
+        for (drawn, jerk) in [
+            (0.7, 0.7),
+            (1.0, 1.0),
+            (1.4, 1.4),
+            (2.0, 2.0),
+            (2.0, 1.0),
+            (f64::INFINITY, 2.0),
+        ] {
+            let sets = sized_field_sets_under(drawn);
+            let plan = sets.plan(1).unwrap().clone();
+            let n = plan.warnings();
+            assert!(n >= 2, "J {drawn}: {n}");
+            let mut rt = RobotRuntime::new(make_config().with_field_sets(sets));
+            let mut profile = DriveProfile::for_method(DriveMethod::Straight);
+            (profile.linear_decel, profile.linear_jerk) = (0.5, jerk);
+            rt.shaper.set_profile(profile);
+            rt.initialize().unwrap();
+            let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+            rt.start_navigation(&task, vec![Waypoint::new(200.0, 0.0)])
+                .unwrap();
+            let tick = |rt: &mut RobotRuntime, field: usize| {
+                let mut safety = ActiveAlarms::NONE;
+                let bits = if field == 0 {
+                    0
+                } else {
+                    // The speed follows the bits; past the codes, the last code stands.
+                    let codes = &crate::alarm::WARNING_FIELDS;
+                    safety.raise(codes[(field - 1).min(codes.len() - 1)]);
+                    1 << (field - 1)
+                };
+                rt.set_field_report(rt.requested_field_set(), bits);
+                rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &safety, |_| {});
+            };
+            // Up to the set's top speed, every field clear, and settled there.
+            for _ in 0..400 {
+                tick(&mut rt, 0);
+            }
+            let sizing = test_sizing(drawn);
+            for field in (1..=n).rev() {
+                let from = rt.current_velocity().ground_speed();
+                assert!(
+                    (from - sizing.speed_at(&plan, field, 0.5, jerk)).abs() < 1e-3,
+                    "J {jerk}, field {field}: cruising at {from}"
+                );
+                // Inside warning field `i` the robot drives at most rung `i - 1`.
+                let to = sizing.speed_at(&plan, field - 1, 0.5, jerk);
+                let (x0, mut ticks) = (rt.x(), 0);
+                while rt.current_velocity().ground_speed() > to + 1e-3 {
+                    tick(&mut rt, field);
+                    ticks += 1;
+                    assert!(ticks < 2000, "J {jerk}, field {field}: never slows to {to}");
+                }
+                let way = rt.x() - x0;
+                let inner = if field == 1 {
+                    plan.protective_m + plan.switch_m
+                } else {
+                    plan.bounds_m[field - 2]
+                };
+                let band = plan.bounds_m[field - 1] - inner;
+                println!(
+                    "| {drawn} | {jerk} | {field} | {from:.3} | {to:.3} | {way:.3} | {band:.3} |"
+                );
+                assert!(
+                    way <= band,
+                    "drawn J {drawn}, robot J {jerk}, field {field}: {from} -> {to} took {way} m of {band}"
+                );
+                // Settled at this field's speed before the next one in is breached.
+                for _ in 0..200 {
+                    tick(&mut rt, field);
+                }
+            }
+        }
     }
 
     /// The kernel's limits for `loads` on this robot's hardware; empty without any.

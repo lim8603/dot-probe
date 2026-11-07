@@ -785,11 +785,12 @@ impl FieldSetConfig {
     }
 
     /// The speed a set confirmed by the scanner allows with `warnings` breached (bit `i`
-    /// for warning field `i + 1`) while the robot slows at `decel` (m/s²). Zero for no
+    /// for warning field `i + 1`) while the robot slows at `decel` (m/s²) under `jerk`
+    /// (m/s³). Zero for no
     /// set, or for a set this model does not declare: its fields are unknown. Without
     /// sizing the warning fields do not count here; their alarm grades slow the robot
     /// instead.
-    fn max_speed_of(&self, reported: Option<u8>, warnings: u16, decel: f64) -> f64 {
+    fn max_speed_of(&self, reported: Option<u8>, warnings: u16, (decel, jerk): (f64, f64)) -> f64 {
         let Some(index) = reported.and_then(|id| self.sets.iter().position(|s| s.id == id)) else {
             return 0.0;
         };
@@ -805,14 +806,14 @@ impl FieldSetConfig {
         } else {
             (warnings.trailing_zeros() as usize + 1).min(n) - 1
         };
-        top.min(sizing.speed_at(plan, rung, decel))
+        top.min(sizing.speed_at(plan, rung, decel, jerk))
     }
 
     /// The top speed set `id`'s warning fields still slow the robot from when it slows
-    /// at `decel` (m/s²), below the set's own when that is lower than the model's normal
-    /// deceleration; infinite without sizing or for a set this model does not declare.
-    /// See ADR-099.
-    fn slowed_top(&self, id: u8, decel: f64) -> f64 {
+    /// at `decel` (m/s²) under `jerk` (m/s³), below the set's own when either is lower
+    /// than the model's normal one; infinite without sizing or for a set this model does
+    /// not declare. See ADR-099.
+    fn slowed_top(&self, id: u8, (decel, jerk): (f64, f64)) -> f64 {
         let (Some(plans), Some(sizing)) = (&self.plans, &self.sizing) else {
             return f64::INFINITY;
         };
@@ -821,7 +822,7 @@ impl FieldSetConfig {
             .position(|s| s.id == id)
             .map_or(f64::INFINITY, |index| {
                 let plan = &plans[index];
-                sizing.speed_at(plan, plan.warnings(), decel)
+                sizing.speed_at(plan, plan.warnings(), decel, jerk)
             })
     }
 
@@ -891,8 +892,9 @@ pub struct FieldSetSelector {
     /// ms, across changes of the request.
     unanswered_ms: u64,
     overspeed: bool,
-    /// How fast the robot slows down normally this tick, m/s².
-    slowing: f64,
+    /// How fast the robot slows down normally this tick, m/s², and the jerk it slows
+    /// under, m/s³.
+    slowing: (f64, f64),
     held_to_creep: bool,
 }
 
@@ -909,17 +911,19 @@ impl FieldSetSelector {
             unconfirmed_ms: 0,
             unanswered_ms: 0,
             overspeed: false,
-            slowing: f64::INFINITY,
+            slowing: (f64::INFINITY, f64::INFINITY),
             held_to_creep: false,
         }
     }
 
-    /// Sets how fast the robot slows down normally from the next tick on, m/s²: the
-    /// warning fields were drawn for the model's normal deceleration, and a robot that
-    /// slows more gently is held to the speeds they still slow it from. A value that is
-    /// no number reads as `0.0`. See ADR-099.
-    pub fn set_slowing(&mut self, decel: f64) {
-        self.slowing = if decel.is_nan() { 0.0 } else { decel };
+    /// Sets how fast the robot slows down normally from the next tick on, m/s², and the
+    /// jerk its deceleration builds up and dies away at, m/s³ (infinite for none): the
+    /// warning fields were drawn for the model's normal deceleration and jerk, and a
+    /// robot that slows more gently or under a softer jerk is held to the speeds they
+    /// still slow it from. A value that is no number reads as `0.0`. See ADR-099.
+    pub fn set_slowing(&mut self, decel: f64, jerk: f64) {
+        let sane = |v: f64| if v.is_nan() { 0.0 } else { v };
+        self.slowing = (sane(decel), sane(jerk));
     }
 
     /// One tick: picks the set for `target` (the motion asked for, before any limit)
@@ -932,7 +936,7 @@ impl FieldSetSelector {
     /// the returned speed is held that margin below the shorter one's, so the robot slows
     /// first. The returned speed is never above the confirmed set's, nor above any set
     /// asked for since the scanner last confirmed the one asked for now, nor above what
-    /// both sets' warning fields still slow the robot from at the deceleration
+    /// both sets' warning fields still slow the robot from at the deceleration and jerk
     /// [`Self::set_slowing`] gave.
     pub fn step(
         &mut self,
@@ -1439,6 +1443,7 @@ mod tests {
             obstacle_speed: 0.0,
             warning_reaction_s: 0.15,
             normal_decel: 0.5,
+            normal_jerk: f64::INFINITY,
             creep_speed: 0.3,
             min_band_m: 0.3,
             max_reach_m: 10.0,
@@ -1734,6 +1739,7 @@ mod tests {
             obstacle_speed: 0.0,
             warning_reaction_s: 0.15,
             normal_decel: 0.5,
+            normal_jerk: f64::INFINITY,
             creep_speed: 0.3,
             min_band_m: 0.3,
             max_reach_m: 10.0,
