@@ -587,8 +587,9 @@ fn link_poses(link: &SiteLink<'_>, from: &SiteNode<'_>, to: &SiteNode<'_>) -> Ve
 }
 
 /// What `model` covers driving `link` through `poses` (see [`link_poses`]):
-/// on a straight link, facing along it, one rectangle from end to end; else
-/// its body at each pose.
+/// on a straight link, facing along it or within [`SAME_HEADING_RAD`] of it, one
+/// rectangle from end to end wide enough for the body as it faces; else its
+/// body at each pose.
 fn link_covers(poses: &[(f64, f64, f64)], link: &SiteLink<'_>, model: &ModelOutline) -> Vec<Cover> {
     let facing = |travel: f64| match link.drive.orientation_type {
         OrientationType::Tangential => travel + link.drive.orientation,
@@ -612,11 +613,32 @@ fn link_covers(poses: &[(f64, f64, f64)], link: &SiteLink<'_>, model: &ModelOutl
     };
     if let ([(x, y, travel), (x1, y1, _)], None) = (poses, link.curve) {
         let (face, run) = (facing(*travel), (x1 - x).hypot(y1 - y));
-        if angle_between(face, *travel).min(angle_between(face + PI, *travel)) <= SAME_HEADING_RAD {
+        let off = angle_between(face, *travel).min(angle_between(face + PI, *travel));
+        if off <= SAME_HEADING_RAD {
+            // A body facing `off` its way reaches past its own width to the side
+            // and past its own length ahead: the rectangle along the way is the
+            // one that holds it.
+            let (sin, cos) = off.sin_cos();
+            let along_way = |grow: f64| {
+                let (half_length, half_width) = (l + grow, w + grow);
+                let (ahead, aside) = (
+                    half_length * cos + half_width * sin,
+                    half_length * sin + half_width * cos,
+                );
+                Shape::Rect(OrientedRect::in_frame(
+                    *x,
+                    *y,
+                    *travel,
+                    -ahead,
+                    run + ahead,
+                    -aside,
+                    aside,
+                ))
+            };
             return vec![Cover {
                 model: 0,
-                fields: rect(*x, *y, *travel, run, margin),
-                body: rect(*x, *y, *travel, run, 0.0),
+                fields: along_way(margin),
+                body: along_way(0.0),
             }];
         }
         // Facing across its way, it is read pose by pose as on a curve.
@@ -1309,6 +1331,50 @@ mod tests {
         let clear = nodes(3.0);
         let pairs = interfering_link_nodes(&clear, &links, &[carrier()], every);
         assert!(link_node(&pairs, "a", "b", "c").is_none(), "{pairs:?}");
+    }
+
+    /// A robot driving a straight link a few degrees off its way reaches farther
+    /// to the side than one facing along it: 1.63 m off, a node beside the way
+    /// is clear of a robot facing along it and within the fields of one facing
+    /// 4 degrees off, either way round; 3 m off it is clear of both.
+    #[test]
+    fn a_straight_link_keeps_the_width_of_a_body_facing_off_its_way() {
+        let nodes = |off: f64| {
+            [
+                node("a", 0.0, 0.0),
+                node("b", 10.0, 0.0),
+                node("c", 5.0, off),
+                node("d", 15.0, off),
+            ]
+        };
+        let facing = |degrees: f64| {
+            [
+                SiteLink {
+                    drive: LinkDrive {
+                        orientation_type: OrientationType::Global,
+                        orientation: degrees.to_radians(),
+                        ..LinkDrive::default()
+                    },
+                    ..link("a", "b")
+                },
+                link("c", "d"),
+            ]
+        };
+        let along = interfering_link_nodes(&nodes(1.63), &facing(0.0), &[carrier()], every);
+        assert!(link_node(&along, "a", "b", "c").is_none(), "{along:?}");
+        for degrees in [4.0, -4.0, 176.0, 184.0] {
+            let links = facing(degrees);
+            let near = interfering_link_nodes(&nodes(1.63), &links, &[carrier()], every);
+            assert!(
+                link_node(&near, "a", "b", "c").is_some(),
+                "{degrees} degrees: {near:?}"
+            );
+            let clear = interfering_link_nodes(&nodes(3.0), &links, &[carrier()], every);
+            assert!(
+                link_node(&clear, "a", "b", "c").is_none(),
+                "{degrees} degrees: {clear:?}"
+            );
+        }
     }
 
     /// A long straight link reaches a node beside it near either end, far from
