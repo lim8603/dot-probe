@@ -256,6 +256,312 @@ pub fn interfering_link_nodes(
     found
 }
 
+/// Two links whose robots interfere along part of each: a robot of model
+/// `models.0` with its centre within `a_m` along `a` would reach with its
+/// fields into a robot of model `models.1` with its centre within `b_m` along
+/// `b`, or that one into it. Stretches are metres from each link's `from`
+/// end. See [`interfering_link_spans`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkSpanPair {
+    /// `(from, to)` of each link, `a` before `b` in link order.
+    pub a: (String, String),
+    pub b: (String, String),
+    /// The models, by index, one driving `a` and the other `b`.
+    pub models: (usize, usize),
+    pub a_m: (f64, f64),
+    pub b_m: (f64, f64),
+}
+
+/// How far apart (m), at most, a straight link is read along for where robots
+/// on it meet robots on others.
+const SPAN_STEP_M: f64 = 0.25;
+
+/// The stretches of two links where robots driving them interfere (see
+/// [`LinkSpanPair`]), by the `links` each of `models` drives, in link order and
+/// then by model.
+///
+/// Holds keep two robots off one link and off nodes that interfere; they do
+/// not see two robots on different links passing too close, side by side or
+/// across, nor a robot standing on a link with another passing by. A robot is
+/// read every [`SPAN_STEP_M`] along a straight link, and every
+/// [`CURVE_STEP_M`] along a curve, facing as the link has it; hits next to each
+/// other along `a` make one stretch, widened by a step each way so a robot
+/// between two readings is not missed. A link is not paired with itself; two
+/// links that share an end node are, as a robot just past the node and one
+/// coming in to it are not kept apart by the node's hold. The drive shadow
+/// reads this table. See ADR-103.
+pub fn interfering_link_spans(
+    nodes: &[SiteNode<'_>],
+    links: &[SiteLink<'_>],
+    models: &[ModelOutline],
+    drives: impl Fn(usize, usize) -> bool,
+) -> Vec<LinkSpanPair> {
+    // Two robots meet only with their centres within the reach of one's fields
+    // and the other's body, which is less than twice the farthest field reach.
+    let cell = 2.0
+        * models
+            .iter()
+            .map(|m| (0.5 * m.length_m + m.side_margin_m).hypot(0.5 * m.width_m + m.side_margin_m))
+            .fold(0.0, f64::max);
+    if cell <= 0.0 {
+        return Vec::new();
+    }
+    let read = read_links(nodes, links, models, &drives);
+    let mut meetings = meetings(&read.samples, cell);
+    let mut keys: Vec<Meeting> = meetings.keys().copied().collect();
+    keys.sort_unstable();
+    let widen = |(lo, hi): (f64, f64), link: usize| {
+        (
+            (lo - read.steps[link]).max(0.0),
+            (hi + read.steps[link]).min(read.lengths[link]),
+        )
+    };
+    let mut found = Vec::new();
+    for key in keys {
+        let (a, b, model_a, model_b) = key;
+        let mut hits = meetings.remove(&key).unwrap_or_default();
+        hits.sort_by(|x, y| x.index.cmp(&y.index).then(x.on_b.total_cmp(&y.on_b)));
+        let mut push = |stretch: Stretch| {
+            found.push(span_pair(
+                links,
+                (a, b),
+                (model_a, model_b),
+                widen(stretch.along_a, a),
+                widen(stretch.along_b, b),
+            ));
+        };
+        let mut open: Option<Stretch> = None;
+        for hit in hits {
+            open = Some(match open {
+                Some(stretch) if hit.index <= stretch.last + 1 => stretch.with(&hit),
+                ended => {
+                    if let Some(stretch) = ended {
+                        push(stretch);
+                    }
+                    Stretch::at(&hit)
+                }
+            });
+        }
+        if let Some(stretch) = open {
+            push(stretch);
+        }
+    }
+    found
+}
+
+/// Two links and the model on each, by index: `(a, b, model on a, model on b)`
+/// with `a` before `b`.
+type Meeting = (usize, usize, usize, usize);
+
+/// A reading on `a` that meets one on `b`: which reading along `a`, and each
+/// robot's centre along its link, m.
+#[derive(Debug, Clone, Copy)]
+struct Hit {
+    index: usize,
+    on_a: f64,
+    on_b: f64,
+}
+
+/// Hits next to each other along `a`: the last reading in it, and how far
+/// along each link the robots' centres reach, m.
+#[derive(Debug, Clone, Copy)]
+struct Stretch {
+    last: usize,
+    along_a: (f64, f64),
+    along_b: (f64, f64),
+}
+
+impl Stretch {
+    const fn at(hit: &Hit) -> Self {
+        Self {
+            last: hit.index,
+            along_a: (hit.on_a, hit.on_a),
+            along_b: (hit.on_b, hit.on_b),
+        }
+    }
+
+    fn with(self, hit: &Hit) -> Self {
+        Self {
+            last: hit.index,
+            along_a: (self.along_a.0.min(hit.on_a), self.along_a.1.max(hit.on_a)),
+            along_b: (self.along_b.0.min(hit.on_b), self.along_b.1.max(hit.on_b)),
+        }
+    }
+}
+
+/// Every robot read along every link a model drives, with each link's step
+/// between readings and its length, m.
+struct Readings {
+    samples: Vec<Sample>,
+    steps: Vec<f64>,
+    lengths: Vec<f64>,
+}
+
+fn read_links(
+    nodes: &[SiteNode<'_>],
+    links: &[SiteLink<'_>],
+    models: &[ModelOutline],
+    drives: &impl Fn(usize, usize) -> bool,
+) -> Readings {
+    let at: HashMap<&str, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    let mut read = Readings {
+        samples: Vec::new(),
+        steps: vec![SPAN_STEP_M; links.len()],
+        lengths: vec![0.0; links.len()],
+    };
+    for (i, link) in links.iter().enumerate() {
+        let (Some(&from), Some(&to)) = (at.get(link.from), at.get(link.to)) else {
+            continue;
+        };
+        let (along, step) = link_samples(link, &nodes[from], &nodes[to]);
+        read.steps[i] = step;
+        read.lengths[i] = along.last().map_or(0.0, |p| p.0);
+        let facing = |travel: f64| match link.drive.orientation_type {
+            OrientationType::Tangential => travel + link.drive.orientation,
+            OrientationType::Global => link.drive.orientation,
+        };
+        for (m, model) in models.iter().enumerate() {
+            if !drives(m, i) {
+                continue;
+            }
+            let (l, w) = (0.5 * model.length_m, 0.5 * model.width_m);
+            for (k, &(s, x, y, travel)) in along.iter().enumerate() {
+                let face = facing(travel);
+                let rect = |grow: f64| {
+                    Shape::Rect(OrientedRect::in_frame(
+                        x,
+                        y,
+                        face,
+                        -(l + grow),
+                        l + grow,
+                        -(w + grow),
+                        w + grow,
+                    ))
+                };
+                read.samples.push(Sample {
+                    link: i,
+                    index: k,
+                    s,
+                    model: m,
+                    x,
+                    y,
+                    fields: rect(model.side_margin_m),
+                    body: rect(0.0),
+                });
+            }
+        }
+    }
+    read
+}
+
+/// The readings of `samples` on two links that meet, by link and model pair,
+/// looked for in a grid of `cell` (m) so each reading is tested only against
+/// those in the cells round its own.
+fn meetings(samples: &[Sample], cell: f64) -> HashMap<Meeting, Vec<Hit>> {
+    #[allow(clippy::cast_possible_truncation)]
+    let key = |x: f64, y: f64| ((x / cell).floor() as i64, (y / cell).floor() as i64);
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (i, p) in samples.iter().enumerate() {
+        grid.entry(key(p.x, p.y)).or_default().push(i);
+    }
+    let mut found: HashMap<Meeting, Vec<Hit>> = HashMap::new();
+    for p in samples {
+        let (cx, cy) = key(p.x, p.y);
+        for q in (cx - 1..=cx + 1)
+            .flat_map(|gx| (cy - 1..=cy + 1).map(move |gy| (gx, gy)))
+            .flat_map(|k| grid.get(&k).into_iter().flatten())
+            .map(|&j| &samples[j])
+            .filter(|q| q.link > p.link)
+        {
+            if p.fields.overlaps(&q.body) || q.fields.overlaps(&p.body) {
+                found
+                    .entry((p.link, q.link, p.model, q.model))
+                    .or_default()
+                    .push(Hit {
+                        index: p.index,
+                        on_a: p.s,
+                        on_b: q.s,
+                    });
+            }
+        }
+    }
+    found
+}
+
+/// One robot read on a link for [`interfering_link_spans`]: where its centre
+/// is along the link and on the ground, and its fields and body there.
+#[derive(Debug, Clone, Copy)]
+struct Sample {
+    link: usize,
+    /// Which reading along the link, from its `from` end.
+    index: usize,
+    s: f64,
+    model: usize,
+    x: f64,
+    y: f64,
+    fields: Shape,
+    body: Shape,
+}
+
+fn span_pair(
+    links: &[SiteLink<'_>],
+    (a, b): (usize, usize),
+    models: (usize, usize),
+    a_m: (f64, f64),
+    b_m: (f64, f64),
+) -> LinkSpanPair {
+    let ends = |i: usize| (links[i].from.to_owned(), links[i].to.to_owned());
+    LinkSpanPair {
+        a: ends(a),
+        b: ends(b),
+        models,
+        a_m,
+        b_m,
+    }
+}
+
+/// Where a robot driving `link` is read for [`interfering_link_spans`]: each
+/// reading's distance along the link from its `from` end, position and the
+/// heading it travels with, from end to end, and the step between readings.
+/// A straight link of no length is read nowhere.
+fn link_samples(
+    link: &SiteLink<'_>,
+    from: &SiteNode<'_>,
+    to: &SiteNode<'_>,
+) -> (Vec<(f64, f64, f64, f64)>, f64) {
+    if link.curve.is_some() {
+        let poses = link_poses(link, from, to);
+        let mut s = 0.0;
+        let mut out = Vec::with_capacity(poses.len());
+        for (k, &(x, y, heading)) in poses.iter().enumerate() {
+            if k > 0 {
+                let (px, py, _) = poses[k - 1];
+                s += (x - px).hypot(y - py);
+            }
+            out.push((s, x, y, heading));
+        }
+        return (out, CURVE_STEP_M);
+    }
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let length = dx.hypot(dy);
+    if length <= 1e-9 {
+        return (Vec::new(), SPAN_STEP_M);
+    }
+    let heading = dy.atan2(dx);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let steps = (length / SPAN_STEP_M).ceil().max(1.0) as usize;
+    #[allow(clippy::cast_precision_loss)]
+    let out = (0..=steps)
+        .map(|k| {
+            let t = k as f64 / steps as f64;
+            (length * t, from.x + dx * t, from.y + dy * t, heading)
+        })
+        .collect();
+    #[allow(clippy::cast_precision_loss)]
+    let step = length / steps as f64;
+    (out, step)
+}
+
 /// Where a robot driving `link` is, read along it: each pose's position and
 /// the heading it travels with. A straight link is its two ends; one of no
 /// length is none.
@@ -1076,5 +1382,78 @@ mod tests {
         );
         let ahead = interfering_link_nodes(&nodes, &links, &reaching, every);
         assert!(link_node(&ahead, "c0", "c1", "n").is_some(), "{ahead:?}");
+    }
+
+    /// Lanes side by side: fields 0.95 m to the side of one carrier and the
+    /// body of the other 0.65 m, so 10 m lanes 1.5 m apart interfere end to
+    /// end and 1.7 m apart do not.
+    #[test]
+    fn lanes_side_by_side_interfere_along_their_length() {
+        for (gap, expected) in [(1.5, true), (1.7, false)] {
+            let nodes = [
+                node("a0", 0.0, 0.0),
+                node("a1", 10.0, 0.0),
+                node("b0", 0.0, gap),
+                node("b1", 10.0, gap),
+            ];
+            let links = [link("a0", "a1"), link("b0", "b1")];
+            let spans = interfering_link_spans(&nodes, &links, &[carrier()], every);
+            assert_eq!(!spans.is_empty(), expected, "gap {gap}: {spans:?}");
+            if expected {
+                assert_eq!(spans.len(), 1, "{spans:?}");
+                let span = &spans[0];
+                assert_eq!(span.a, ("a0".to_owned(), "a1".to_owned()));
+                assert_eq!(span.b, ("b0".to_owned(), "b1".to_owned()));
+                assert_eq!(span.models, (0, 0));
+                assert!(span.a_m.0 < 1e-9 && (span.a_m.1 - 10.0).abs() < 1e-9);
+                assert!(span.b_m.0 < 1e-9 && (span.b_m.1 - 10.0).abs() < 1e-9);
+            }
+        }
+    }
+
+    /// Lanes that cross in the middle interfere only round the crossing, as
+    /// far out as the fields of one reach the body of the other across it.
+    #[test]
+    fn lanes_that_cross_interfere_round_the_crossing() {
+        let nodes = [
+            node("w", -5.0, 0.0),
+            node("e", 5.0, 0.0),
+            node("s", 0.0, -5.0),
+            node("n", 0.0, 5.0),
+        ];
+        let links = [link("w", "e"), link("s", "n")];
+        let spans = interfering_link_spans(&nodes, &links, &[carrier()], every);
+        assert_eq!(spans.len(), 1, "{spans:?}");
+        // Head on to the other's side: its fields 1.05 + 0.3 ahead, the
+        // other's body 0.65 to its side, a step of widening each way.
+        let reach = 1.05 + 0.3 + 0.65;
+        let (lo, hi) = spans[0].a_m;
+        assert!((5.0 - reach - 0.6..5.0 - reach + 0.3).contains(&lo), "{lo}");
+        assert!((5.0 + reach - 0.3..5.0 + reach + 0.6).contains(&hi), "{hi}");
+        assert!(spans[0].b_m.0 > 2.0 && spans[0].b_m.1 < 8.0, "{spans:?}");
+    }
+
+    /// A link is not paired with itself, links a model does not drive are not
+    /// read, and two links meeting at a node interfere round it, each model
+    /// pair its own stretch.
+    #[test]
+    fn a_link_alone_or_undriven_meets_nothing_and_links_meet_at_their_node() {
+        let nodes = [
+            node("a", 0.0, 0.0),
+            node("b", 5.0, 0.0),
+            node("c", 10.0, 0.0),
+        ];
+        let alone = interfering_link_spans(&nodes, &[link("a", "b")], &[carrier()], every);
+        assert!(alone.is_empty());
+        let links = [link("a", "b"), link("b", "c")];
+        let undriven = interfering_link_spans(&nodes, &links, &[carrier()], |_, i| i == 0);
+        assert!(undriven.is_empty());
+        let spans = interfering_link_spans(&nodes, &links, &[carrier(), small()], every);
+        assert!(!spans.is_empty());
+        for span in &spans {
+            assert!(span.a_m.1 > 4.0 && span.b_m.0 < 1.0, "round b: {span:?}");
+        }
+        assert!(spans.iter().any(|s| s.models == (0, 1)));
+        assert!(spans.iter().any(|s| s.models == (1, 0)));
     }
 }

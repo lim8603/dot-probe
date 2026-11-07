@@ -30,8 +30,8 @@ pub use entity::{
 };
 pub use error::WorldError;
 pub use interference::{
-    InterferingPair, LinkNodePair, ModelOutline, SiteLink, SiteNode, interfering_link_nodes,
-    interfering_pairs,
+    InterferingPair, LinkNodePair, LinkSpanPair, ModelOutline, SiteLink, SiteNode,
+    interfering_link_nodes, interfering_link_spans, interfering_pairs,
 };
 pub use layer::{
     DEFAULT_NODE_ARRIVAL_RADIUS_M, GeometryLayer, NavigationLayer, Obstacle, OperationalLayer,
