@@ -71,7 +71,8 @@ T1b 자원 규칙이 이미 막는 것과 겹치지 않게 범위를 좁힌다.
 | 조각 | 내용 | 끝났다고 말할 조건 |
 |---|---|---|
 | S1 | probe-world — `interfering_link_spans` · `LinkSpanPair` — **Done #414** | 단위 시험: 나란한 두 직선(1.5 m 닿음 · 1.7 m 안 닿음) · 직각 교차(교차점 둘레만) · 홀로 · 안 달리는 링크 · 노드를 공유하는 두 링크 — 시드 계산 시간은 S2(관제 `refresh` 에 얹을 때 잰다) |
-| S2 | 관제 — 표 보관(`NodePairs` 옆) · `LinkShape::locate` 공개(포즈 → (링크, s)) · `RobotInput` 속도 · 감속 · 점유 열 · `Phase::Shadow` · 50 대 시드 표 계산 시간 · 크기 | 결정론 시험: 몸체 투영(링크 위 · 노드 위 · 그래프 밖) · 그림자 길이 = base 끝에서 자름 |
+| S2a | 관제 그림자 모듈 `drive_shadow.rs` — 표(틱 밖 스레드 · `inline` = 시험) · `Place` · `standing_on` · `standing_off_route` · `shadow` · `reach_m` · `meets` · `LinkShape::place` — **Done #414(브랜치 `shadow/t1c`)** | 단위 시험 넷: 나란한 통로 1.5 / 1.7 m · 양 끝은 안 만남 · 모르는 외곽선 · 그림자가 base 끝에서 잘림 · 링크 위 / 그래프 밖 투영 · 스레드 표 도착 |
+| S2b | 관제 코어 배선 — `WorldContext.shadow`(`node_pairs` 옆 · 월드를 새로 지으면 새 표) · `refresh_node_pairs` 가 같은 외곽선으로 `shadow.refresh`(틱마다 `poll`) · `RobotInput` 에 속도(`robot_states` 가 스냅샷 `velocity` · `drive_limits` 감속에서) · 틱마다 점유 열 · `Phase::Shadow` · 시험대 · 결정론 시험은 `ShadowTable::inline` | 판정 없이 점유만 계산 · `core.shadow` 실측 |
 | S3 | 창 늘리기 판정 · `shadow_waits` · `traffic_shadow` variant · 고리 입력 | 시험대(TASK-237) 장면: ⑱-23 나란한 통로 · ⑱-22 링크 위 선 로봇 — 끄면 겹침 · 켜면 간격 ≥ 여유 |
 | S4 | 내준 base 위 닿음 · `shadow_paused` · `traffic_shadow_head_on` | 결정론 시험: 그래프 밖 로봇이 base 앞에 들어옴 → 일시정지 → 비키면 Resume · Pause 가 다음 틱에 풀리지 않음 |
 | S5 | ⑱ 드릴 · 300 대 예산 | 같은 조건 ⑱ 대비 최소 몸체 간격 · 보호 정지 · 1 m 안 근접 · p50 · p90 · `core.shadow` ≤ 5 ms |

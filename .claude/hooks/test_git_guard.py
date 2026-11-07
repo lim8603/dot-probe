@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from git_guard import edited_requests, unguarded_check_before_commit  # noqa: E402
+from git_guard import WASM_HASH, edited_requests, stale_wasm, unguarded_check_before_commit  # noqa: E402
 
 
 class CheckBeforeCommit(unittest.TestCase):
@@ -54,6 +54,23 @@ class RequestsWrittenOnce(unittest.TestCase):
             " M .cowork/members/sage/reviews/review_2026-10-17_004.md",
         ):
             self.assertEqual(edited_requests(line + "\n"), [], line)
+
+
+class WasmRebuiltWithItsKernel(unittest.TestCase):
+    SRC = "core/probe-world/src/interference.rs"
+
+    def test_a_kernel_source_staged_or_added_without_the_hash_is_named(self):
+        self.assertEqual(stale_wasm([self.SRC], "git commit -m x"), [self.SRC])
+        cmd = f"git add {self.SRC} && git commit -m x"
+        self.assertEqual(stale_wasm([], cmd), [self.SRC])
+        self.assertEqual(stale_wasm(["core/probe-math/Cargo.toml"], "git commit -m x"), ["core/probe-math/Cargo.toml"])
+
+    def test_the_hash_with_it_or_another_crate_passes(self):
+        cmd = f"git add {self.SRC} {WASM_HASH} && git commit -m x"
+        self.assertEqual(stale_wasm([], cmd), [])
+        self.assertEqual(stale_wasm([self.SRC, WASM_HASH], "git commit -m x"), [])
+        self.assertEqual(stale_wasm(["servers/fleet/src/drive_shadow.rs"], "git commit -m x"), [])
+        self.assertEqual(stale_wasm(["core/probe-robot/src/x.rs"], "git commit -m x"), [])
 
 
 if __name__ == "__main__":

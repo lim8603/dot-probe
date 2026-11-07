@@ -12,6 +12,8 @@ that the commit runs even when the check fails is refused: `;`, a newline or
 A commit is refused while a review request already written is changed in the
 tree: a request is written once (`.cowork/members/sage/requests/README.md`),
 because the review clone may have taken it already; a change goes in a new one.
+A commit that carries a wasm kernel crate's sources without the client's module
+rebuilt (its source hash) is refused: the next gate's vitest would fail.
 """
 
 import json
@@ -42,6 +44,28 @@ CHECK = re.compile(
 )
 GIT_COMMIT = re.compile(r"^\s*(?:\(\s*)?git\s+(?:-C\s+\S+\s+)?commit\b")
 REQUESTS = ".cowork/members/sage/requests/"
+# The crates the client's wasm module is built from, and the hash it records of
+# their sources (`client/scripts/wasmSource.ts`, `WASM_CRATES`).
+WASM_CRATES = ("core/probe-world/", "core/probe-math/", "core/probe-motion/")
+WASM_HASH = "client/src/wasm/probe-world/SOURCE_HASH"
+
+
+def stale_wasm(committed, cmd):
+    """Return the wasm kernel sources a commit carries without the module rebuilt.
+
+    `committed` is what is staged already; a path the command itself adds counts
+    too, as `git add … && git commit` stages it only once the hook has run. The
+    client checks the module against its kernel's sources, so a kernel change
+    committed alone fails vitest at the next gate.
+    """
+    def kernel(path):
+        return path.startswith(WASM_CRATES) and (path.endswith("/Cargo.toml") or "/src/" in path)
+
+    named = set(re.findall(r"(?:core/probe-(?:world|math|motion)/\S+|" + re.escape(WASM_HASH) + r")", cmd))
+    paths = set(committed) | {p.strip("'\"") for p in named}
+    if WASM_HASH in paths:
+        return []
+    return sorted(p for p in paths if kernel(p))
 
 
 def edited_requests(porcelain):
@@ -160,6 +184,18 @@ def main():
                 + ", ".join(edited)
                 + " - 요청 파일은 한 번 쓰면 고치지 않는다(리뷰 클론이 이미 가져갔을 수 있다). "
                 "`git checkout -- <파일>` 로 되돌리고 바뀐 범위 · 렌즈는 새 REQ 로 쓴다. 꼭 고쳐야 하면 Master 에게 묻는다.",
+            )
+            return
+        staged = git(cwd, "diff", "--cached", "--name-only").splitlines()
+        stale = stale_wasm(staged, cmd)
+        if stale:
+            emit(
+                "deny",
+                "wasm 커널 크레이트 소스를 wasm 재생성 없이 커밋하려 한다: "
+                + ", ".join(stale)
+                + " - `cd client && npm run gen:wasm` 으로 다시 만들고 "
+                + WASM_HASH
+                + " · probe_world_bg.wasm 을 같은 커밋에 넣는다(안 하면 다음 게이트의 vitest 가 빨강).",
             )
             return
         context = (
