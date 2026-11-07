@@ -510,6 +510,39 @@ impl SinkWatch {
     }
 }
 
+/// How a history sink's writer, off the tick, tells the tick its writes went:
+/// whether the last one failed, and how many have failed so far.
+///
+/// The count is what makes a miss visible: a write that fails and the next one
+/// that goes through can both finish between two ticks, and the last write's
+/// state alone would then show nothing missed.
+#[derive(Debug, Default)]
+pub struct WriteHealth {
+    failing: std::sync::atomic::AtomicBool,
+    failures: std::sync::atomic::AtomicU64,
+}
+
+impl WriteHealth {
+    /// Note how a write went; returns whether the write before it had failed.
+    pub fn record(&self, ok: bool) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        if !ok {
+            self.failures.fetch_add(1, Relaxed);
+        }
+        self.failing.swap(!ok, Relaxed)
+    }
+
+    /// Whether no write has failed since the count in `seen` and the last one
+    /// went through; moves `seen` on to the count now.
+    pub fn whole_since(&self, seen: &mut u64) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let failures = self.failures.load(Relaxed);
+        let missed = failures != *seen;
+        *seen = failures;
+        !missed && !self.failing.load(Relaxed)
+    }
+}
+
 /// Spawn the tick task that owns `runtime`, applying queued commands before each
 /// tick and broadcasting a [`FleetUpdate`] after it. Returns the control handle.
 ///
@@ -570,15 +603,15 @@ pub fn spawn_fleet_loop(
     // Decoupled publisher: own the stream in a separate task fed by a bounded
     // mpsc, so the tick loop only does a non-blocking `try_send`.
     // The channel takes batches while the backend refuses them, so the
-    // publisher keeps its own failing flag for the tick to read.
-    let stream_failing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // publisher reports how its writes went for the tick to read.
+    let stream_health = Arc::new(WriteHealth::default());
     let event_tx = event_stream.map(|stream| {
         let (tx, mut rx) = mpsc::channel::<Vec<StreamEvent>>(EVENT_BUFFER);
-        let failing = Arc::clone(&stream_failing);
+        let health = Arc::clone(&stream_health);
         tokio::spawn(async move {
             while let Some(batch) = rx.recv().await {
                 let failed = stream.publish(&batch).await.err();
-                let was = failing.swap(failed.is_some(), std::sync::atomic::Ordering::Relaxed);
+                let was = health.record(failed.is_none());
                 match (failed, was) {
                     (Some(e), false) => tracing::warn!("event stream publish failed: {e}"),
                     (None, true) => tracing::info!("event stream takes writes again"),
@@ -594,6 +627,9 @@ pub fn spawn_fleet_loop(
         let mut rewind_tail = SinkWatch::default();
         let mut recording = SinkWatch::default();
         let mut ops_index = SinkWatch::default();
+        // The failure counts each sink's writer had reached when the tick last
+        // read it.
+        let (mut stream_seen, mut index_seen) = (0_u64, 0_u64);
 
         let mut closed_reply: Option<oneshot::Sender<()>> = None;
         let mut deadline = tokio::time::Instant::now();
@@ -752,8 +788,7 @@ pub fn spawn_fleet_loop(
                         .collect();
                     if let Some(tx) = &event_tx {
                         let queued = live.is_empty() || tx.try_send(live).is_ok();
-                        let took =
-                            queued && !stream_failing.load(std::sync::atomic::Ordering::Relaxed);
+                        let took = queued && stream_health.whole_since(&mut stream_seen);
                         if let Some(stalled) = rewind_tail.observe(took, Instant::now()) {
                             if stalled && !queued {
                                 tracing::warn!(
@@ -782,7 +817,7 @@ pub fn spawn_fleet_loop(
                     .collect();
                 let accepted = idx.try_record(rows);
                 if let Some(stalled) =
-                    ops_index.observe(accepted && !idx.is_failing(), Instant::now())
+                    ops_index.observe(accepted && idx.whole_since(&mut index_seen), Instant::now())
                 {
                     if stalled && !accepted {
                         tracing::warn!(
@@ -8183,6 +8218,106 @@ mod tests {
             wait_for_alarm(&mut updates, code, false).await,
             "the alarm clears once the stream takes writes again"
         );
+    }
+
+    /// A stream whose first publish is held until released and then fails, and
+    /// whose later publishes go through.
+    #[derive(Default)]
+    struct FailsFirstWhenReleased {
+        inner: probe_event_stream::MemoryStream,
+        calls: std::sync::atomic::AtomicUsize,
+        first_held: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl EventStream for FailsFirstWhenReleased {
+        async fn publish(
+            &self,
+            events: &[StreamEvent],
+        ) -> Result<(), probe_event_stream::EventStreamError> {
+            if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                self.first_held.notify_one();
+                self.release.notified().await;
+                return Err(probe_event_stream::EventStreamError::Transport(
+                    "refused".to_owned(),
+                ));
+            }
+            self.inner.publish(events).await
+        }
+
+        async fn clock_ms(&self) -> Result<u64, probe_event_stream::EventStreamError> {
+            self.inner.clock_ms().await
+        }
+
+        async fn read_range(
+            &self,
+            since_wall_ms: u64,
+            from_ms: u64,
+            to_ms: u64,
+            limit: usize,
+        ) -> Result<Vec<StreamEvent>, probe_event_stream::EventStreamError> {
+            self.inner
+                .read_range(since_wall_ms, from_ms, to_ms, limit)
+                .await
+        }
+    }
+
+    /// A publish that fails and the next that goes through, both finished
+    /// between two ticks, still raise the rewind tail alarm: the tick reads
+    /// that a write was missed, not only how the last one went.
+    #[tokio::test]
+    async fn a_failed_publish_then_one_that_goes_through_between_ticks_raises_the_alarm() {
+        let stream = Arc::new(FailsFirstWhenReleased::default());
+        let handle = spawn_fleet_loop(
+            runtime(),
+            Duration::from_millis(20),
+            Some(stream.clone() as Arc<dyn EventStream>),
+            None,
+            None,
+            None,
+        );
+        let mut updates = handle.updates.subscribe();
+        let code = HistorySink::RewindTail.code();
+
+        stream.first_held.notified().await;
+        // Ticks go on queueing batches behind the held one.
+        for _ in 0..3 {
+            let _ = updates.recv().await;
+        }
+        stream.release.notify_one();
+        let went_through = tokio::time::timeout(Duration::from_secs(2), async {
+            while stream.inner.is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        assert!(went_through.is_ok(), "a later publish goes through");
+        assert!(
+            wait_for_alarm(&mut updates, code, true).await,
+            "the missed batch raises the rewind tail alarm"
+        );
+    }
+
+    /// A failed write read after a later one went through is still a miss, once;
+    /// a sink whose last write failed is not whole until one goes through.
+    #[test]
+    fn a_write_missed_between_two_reads_is_read_once() {
+        let health = WriteHealth::default();
+        let mut seen = 0;
+        assert!(health.whole_since(&mut seen), "no writes, nothing missed");
+        assert!(!health.record(false));
+        assert!(health.record(true), "the write before had failed");
+        assert!(!health.whole_since(&mut seen), "the miss is read");
+        assert!(health.whole_since(&mut seen), "and only once");
+        health.record(false);
+        assert!(!health.whole_since(&mut seen));
+        assert!(
+            !health.whole_since(&mut seen),
+            "still failing with no write since"
+        );
+        health.record(true);
+        assert!(health.whole_since(&mut seen));
     }
 
     #[test]

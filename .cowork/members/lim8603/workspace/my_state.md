@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-07 (#414 마감) |
-| 참조 세션 로그 | session_2026-11-07_001.md (#414) · session_2026-11-06_004.md (#413) · session_2026-11-06_001.md (#410) |
+| 마지막 갱신일 | 2026-11-07 (#416 마감) |
+| 참조 세션 로그 | session_2026-11-07_003.md (#416) · session_2026-11-07_001.md (#414) · session_2026-11-06_004.md (#413) |
 
 ---
 
@@ -27,7 +27,7 @@
 | **TASK-241** | 서거나 도는 노드끼리의 간섭 (ADR-105 · Am.1) | **Done (#390)** — I3 `20a92e7c` 게이트 · I4 `f8c0797c` 시드 간격 · ⑱-31 확인 |
 | **ADR-106** | 명령 변경은 노드에서 · 한 노드에서 한 번 · 회전 완료 | **Done** — 관제 F1 · F2 `8111041b` · Pulse R1 merge `38d031f5`(#392) · Am.1 `9475d339` | — |
 | **ADR-107** | 망 재합류(정위치 회전 · 선 추종 출발 · 맞춤 구간) | Accepted · 관제 F1 · F2 Done · **R3 Done #405**(merge `adc3962e`) · 맞춤 허용각 `c613cc1f` · V = ⑱-41 + 맞춤 드릴 합격 | **R1 Done #406**(merge `921da911` · ⑱-42 서고 도는 자리 모두 50 mm 안) · 남음 R2(Pulse) → ⑱ · R2 |
-| **ADR-108** | 장치는 늦게 답한다: 요청 뒤에 읽은 값만 확인으로 | Accepted (#398) · P1 · P2a · P2b · P2c · P3 · P5 · P6 · L2 · L10 Done(merge `4e85d2fd` · `8aad36b6` · `71dac37e` · `65ebbe86`) · ⑱-40 새 기준선(#403) | 리뷰 REQ-107 보고서 처리 |
+| **ADR-108** | 장치는 늦게 답한다: 요청 뒤에 읽은 값만 확인으로 | Accepted (#398) · P1 · P2a · P2b · P2c · P3 · P5 · P6 · L2 · L10 · **L8 · L9(#416 merge `a1332ec3` · ⑱-54 이송 오판 0)** Done(merge `4e85d2fd` · `8aad36b6` · `71dac37e` · `65ebbe86`) · ⑱-40 새 기준선(#403) | 리뷰 REQ-107 보고서 처리 |
 | **TASK-234** | 경로 위 문 통과 (ADR-102) | In Progress (#362) — S1 – S5 Done · **S5c 사람 해제 · 문 점유 `972f396e` · `24592489`** | e2e 문 시나리오 → Done 판정 |
 | **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#365) — **S1e 50 대 주행 셋 → 고침**(틱 보고 · holders · Redis · 시드 구역 겹침 · 루프 주기 · 메모리 누수) · 내일 = 시드 재승격 · ⑱-4 · 〔#362〕 S0 · S1a · S1c · **S1d Done**(주문 규칙 `312dfb2a` · 넘어짐 값 `e2d7ac56`) · **S1e 명단 `ffec57a9`** · Pulse ⑱ 첫 주행 · 라이브록 고침 `734434ab`(#364) | merge → Pulse ⑱ 재주행 → 판정(교착 = Master · 이재 단계 · Redis) → S1f 기둥 먼저 → S1b |
 | **TASK-233** | 관제가 로봇을 불변 id 로 페어링한다 (시리얼은 표시) | Planned (#350) — 콘솔 안내 `40f69235` · 오버라이드 행 이동 `f14e65cb`(임시) | 진행 중 축(TASK-207 S4 · TASK-222) 뒤 첫 순서 · S0 실사부터 |
@@ -51,12 +51,12 @@
 | **TASK-236 · 237** | 교통 케이스 카탈로그 · 빠른 교통 시험대 | **236 In Progress — S0 Done · P1 · P2 · P3 · #381 TC-07 시각 변형 · #382 TC-14 – TC-19 · #384 TC-20 – TC-24** · **237 In Progress — S0 · S1 · S1b Done · #381 장면 둘 · #382 TC-14 장면 + 단위 TC-15 – TC-19 · 변이 열 · #384 TC-20 – TC-24 · 변이** | ⑱-24 결과로 새 케이스 → 237 S2 · 236 S1 |
 | **TASK-239** | 작업을 마친 로봇의 대기 노드 이동 · 기종별 대기 자리 (ADR-104) | **In Progress — S1 – S4 Done** `8dd637f9` · `9ac61338` · `25e19032`(S4 편집기 · e2e) · 디자인 회신 43 반입 #377 `59e6331a` | S5 확인(⑱ 주행) · TASK-229 S3 와 꼴 맞춤 |
 | **ADR-105 #410** | 서려고 다가오는 로봇의 앞 여유 · `NO_STOP` 허가 끝 | **Done (#413)** — 구현 · 시드 0.81 · ⑱-47 · 서는 감속도 0.55 → ⑱-48 간극 닫힘(보호 정지 0) | ~~기동 경고~~ ✅ #414 `50508bdf` · `bc12a9b2` · 움직이는 로봇 몫 = 그림자 T1c → T8 |
-| **ADR-099 Am.5** | 빈 차도 S 커브(현장 튜닝 저크 · 시드 2.0 m/s³ · 경고 띠가 저크 램프 · 가속 중 침범을 셈) | In Progress (#414) — Pulse ⑦ merge `3802ea05` · ⑱-49 과속 잠김 9 → 고침 merge `2ed92180` | 게이트 414c → ⑱-50(저크 효과 판정) · 남은 몫 = B149 |
-| **TASK-134 T1c** | 주행 그림자 `drive_shadow` | In Progress (#414) — 설계 `e88c290e` · S1 `fe308f04`(develop) · S2a 브랜치 `shadow/t1c` `1362d9ba` | S2b 관제 코어 배선 → S3 → S4 → S5 |
+| **ADR-099 Am.5** | 빈 차도 S 커브(현장 튜닝 저크 · 시드 2.0 m/s³ · 경고 띠가 저크 램프 · 가속 중 침범을 셈) | In Progress (#416) — ⑱-50 – ⑱-54 에서 오름 과속 · 노드 정지 넘침 고침 merge · **남음 = Pulse ④ 셰이퍼 천장**(⑱-54 과속 잠김 1) · 처리량은 정보로만(Master #416) | ④ merge → ⑱-55 · ⑱-56 |
+| **TASK-134 T1c** | 주행 그림자 `drive_shadow` | In Progress (#416) — S1 `fe308f04`(develop) · 브랜치 `shadow/t1c`(worktree `dot-probe-shadow`) S2a · S2b `ed835a44` · S3 `af2f881a` · S4 `b0510d9f`(S4 시험 없음) · 중복 점검 = 설계 §3.6 | S4 시험 → 중복 정리 ①③ → S5 ⑱ |
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#414 마감)」 — ⓪ 게이트 414c 확인 → ⑱-50 신호 ① T1c S2b(브랜치 `shadow/t1c`) ② ⑱-50 저크 효과 판정 ③ e2e ④ ⓪ 장면 ⑤ CI 11/15
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#416 마감)」 — ⓪ Pulse ④ 셰이퍼 천장 merge → 게이트 → ⑱-55 · ⑱-56 ① T1c S4 시험(`dot-probe-shadow`) → 중복 정리 ①③ → S5 ② merge 때 `gen:wasm` ③ e2e ④ CI 11/15 ⑤ 처리량 기준선은 정책 거의 완료 뒤.
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #396 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
@@ -67,7 +67,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-07_003.md](session_logs/session_2026-11-07_003.md) (#416) — 무언정지 고침(`drives_task` + 안전망) · Pulse 오름 과속 · 노드 정지 넘침 · L8 · L9 merge · ⑱-50 – ⑱-54 · T1c S2b · S3 · S4 · 처리량 = 정보로만 · 그림자 중복 점검
 - [session_2026-11-07_001.md](session_logs/session_2026-11-07_001.md) (#414) — 기동 경고 · 기동 깜빡임 고침 · Pulse ⑦ merge · ⑱-49 과속 잠김 → 고침 · T1c 설계 · S1 · S2a · wasm 훅
 - [session_2026-11-06_004.md](session_logs/session_2026-11-06_004.md) (#413) — 앞 여유 간극 리포트 · ⑱-47 · 서는 감속도 0.55 → ⑱-48 간극 닫힘 · S 커브 측정 · 방식 조사 · ADR-099 Am.5
-- [session_2026-11-06_001.md](session_logs/session_2026-11-06_001.md) (#410) — 인계 직후 틱 넘침 고침 · ⑱-45 · ⑱-46 · ADR-105 #410 개정(서는 로봇의 앞 여유 · `NO_STOP` 허가 끝) 구현 · 앞 여유 0.81
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)

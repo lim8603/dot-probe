@@ -560,9 +560,9 @@ const PRUNE_WAKE: std::time::Duration = std::time::Duration::from_mins(10);
 #[derive(Clone)]
 pub struct IndexHandle {
     tx: std::sync::mpsc::SyncSender<Vec<IndexRow>>,
-    /// Set while the writer's last insert failed: the channel still takes
-    /// batches then, so acceptance alone would hide the gap.
-    failing: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// How the writer's inserts went: the channel still takes batches while
+    /// they fail, so acceptance alone would hide the gap.
+    health: std::sync::Arc<crate::serve::WriteHealth>,
 }
 
 #[cfg(feature = "serve")]
@@ -575,11 +575,11 @@ impl IndexHandle {
         self.tx.try_send(batch).is_ok()
     }
 
-    /// Whether the writer's last insert failed (cleared by the next one that
-    /// succeeds).
+    /// Whether no insert has failed since the count in `seen` and the last one
+    /// went through; moves `seen` on (see [`crate::serve::WriteHealth`]).
     #[must_use]
-    pub fn is_failing(&self) -> bool {
-        self.failing.load(std::sync::atomic::Ordering::Relaxed)
+    pub fn whole_since(&self, seen: &mut u64) -> bool {
+        self.health.whole_since(seen)
     }
 }
 
@@ -643,8 +643,8 @@ where
 
     let index = TimelineIndex::open(&path)?;
     let (tx, rx) = sync_channel::<Vec<IndexRow>>(INDEX_BUFFER);
-    let failing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let writer_failing = std::sync::Arc::clone(&failing);
+    let health = std::sync::Arc::new(crate::serve::WriteHealth::default());
+    let writer_health = std::sync::Arc::clone(&health);
     std::thread::Builder::new()
         .name("ops-timeline-index".into())
         .spawn(move || {
@@ -669,7 +669,7 @@ where
                         // reason to stop indexing the rest of the day. Logged on
                         // the change only; the tick raises the alarm from the flag.
                         let failed = index.insert_batch(&batch).err();
-                        let was = writer_failing.swap(failed.is_some(), Ordering::Relaxed);
+                        let was = writer_health.record(failed.is_none());
                         match (failed, was) {
                             (Some(e), false) => {
                                 tracing::error!("ops-timeline index insert failed: {e}");
@@ -696,7 +696,7 @@ where
             }
         })
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    Ok(IndexHandle { tx, failing })
+    Ok(IndexHandle { tx, health })
 }
 
 /// Writer-thread tests: startup and idle-safe pruning on an injected clock,
