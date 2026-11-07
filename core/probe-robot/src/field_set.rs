@@ -895,6 +895,9 @@ pub struct FieldSetSelector {
     /// How fast the robot slows down normally this tick, m/s², and the jerk it slows
     /// under, m/s³.
     slowing: Rates,
+    /// How much faster the robot still gets before it can start to slow, m/s: see
+    /// [`FieldSetSelector::set_still_gaining`].
+    gaining: f64,
     held_to_creep: bool,
 }
 
@@ -916,8 +919,24 @@ impl FieldSetSelector {
                 jerk: f64::INFINITY,
                 accel: 0.0,
             },
+            gaining: 0.0,
             held_to_creep: false,
         }
+    }
+
+    /// Sets how much faster the robot still gets before it can start to slow from the
+    /// next tick on, m/s: under a jerk a robot speeding up first lets its acceleration
+    /// die away, gaining speed meanwhile. A shorter set is asked for only once the speed
+    /// the robot reaches so is within it: asked for on the speed alone, the set may be
+    /// confirmed while the robot still climbs past its top, an overspeed. A value that is
+    /// no number counts as too much to ask for any shorter set; one below zero as none.
+    /// See ADR-099.
+    pub fn set_still_gaining(&mut self, gain_mps: f64) {
+        self.gaining = if gain_mps.is_nan() {
+            f64::INFINITY
+        } else {
+            gain_mps.max(0.0)
+        };
     }
 
     /// Sets how fast the robot slows down normally from the next tick on, m/s², and the
@@ -945,8 +964,9 @@ impl FieldSetSelector {
     /// the robot's ground speed, `reported` the set the scanner last confirmed and
     /// `warnings` its breached warning fields.
     ///
-    /// A shorter set (a lower speed) is requested only once `speed` is
-    /// [`SHORTER_SET_MARGIN`] within it; until then the longer set stays requested and
+    /// A shorter set (a lower speed) is requested only once `speed`, with what the robot
+    /// still gains ([`Self::set_still_gaining`]), is [`SHORTER_SET_MARGIN`] within it;
+    /// until then the longer set stays requested and
     /// the returned speed is held that margin below the shorter one's, so the robot slows
     /// first. The returned speed is never above the confirmed set's, nor above any set
     /// asked for since the scanner last confirmed the one asked for now, nor above what
@@ -981,13 +1001,16 @@ impl FieldSetSelector {
         // set's top; a set that allows no motion keeps no margin: the robot must still
         // reach it.
         let held_to = (wanted.max_speed - SHORTER_SET_MARGIN).max(0.0);
+        // Whether the robot is slow enough for a shorter set: the speed it reaches before
+        // it can slow, not the speed it drives at now.
+        let reach = speed + self.gaining;
         let slowing_to = self
             .requested
-            .is_some_and(|held| wanted.max_speed < held.max_speed && speed > switch_speed(&wanted));
-        let step = self.config.stepping_down(wanted, self.requested, speed);
+            .is_some_and(|held| wanted.max_speed < held.max_speed && reach > switch_speed(&wanted));
+        let step = self.config.stepping_down(wanted, self.requested, reach);
         let still_too_fast = self
             .requested
-            .is_some_and(|held| step.max_speed < held.max_speed && speed > switch_speed(&step));
+            .is_some_and(|held| step.max_speed < held.max_speed && reach > switch_speed(&step));
         let asked_before = self.requested.map(|s| s.id);
         if !still_too_fast {
             if let Some(before) = self
