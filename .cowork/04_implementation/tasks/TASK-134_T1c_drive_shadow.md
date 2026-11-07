@@ -91,6 +91,16 @@ T1b 자원 규칙이 이미 막는 것과 겹치지 않게 범위를 좁힌다.
 - 두 로봇이 서로의 그림자에 마주 들어감(자원 규칙이 막았어야 함) → 둘 다 위처럼 + **Warning 알람** `traffic_shadow_head_on`(무언정지 금지 · 자동 해제).
 - 따라감(내 그림자 × 앞 로봇 그림자 · 같은 방향) → 이번 범위에서는 창을 더 늘리지 않음만(§3.3) · 속도 상한은 T8.
 
+**S4 구현 방안(#416 · 코드 대조 = `shadow/t1c` `af2f881a` 의 `paused` · `resume_release_drivers` · `release_ended_pauses` · `clear_route`)**
+
+- **멈춤 조건** = release 로 달리는 로봇의 **그림자**(정지 거리)가 다른 로봇의 **몸체**와 `meets`. 그림자가 정지 거리이므로 닿는다 = 그 전에 설 수 없다 → 따로 「설 base 끝」을 찾지 않는다.
+- **풀림 조건** = 그 로봇의 **내준 구간 전체**(`let_on`)가 아무 몸체와도 닿지 않음. 멈춘 로봇의 그림자는 속도 0 이라 거의 없어져서, 그림자로 풀면 출발 → 그림자 자람 → 다시 멈춤으로 떨린다 → 멈춤(그림자)과 풀림(내준 구간)을 달리 둔다(이력 · hysteresis).
+- **기록** = 새 칸 `shadow_paused: HashMap<Uuid, Vec<Uuid>>`(로봇 → 닿은 로봇). 기존 `paused`(구역 멈춤)와 따로 둔다 — `resume_release_drivers` 는 release 가 자란 로봇의 `paused` 만 풀기 때문에, 같은 칸이면 다음 틱에 그림자 멈춤이 풀린다.
+- **대기 기록** = `node_waits[로봇] = NodeWait { node: route[next], holders, kind: Shadow(지금 링크) }` → 고리 탐지 · 정체 알람 · 비켜 세우기가 그대로 받는다.
+- **경로가 끝나면**(`clear_route`) `shadow_paused` 에서 빼고 `released` 에 넣는다 → `release_ended_pauses` 가 Resume(지금 `paused` 와 같은 길).
+- **마주 들어감** = 같은 틱에 A 가 B 때문에 · B 가 A 때문에 멈춤 → 둘 다 **Warning** `traffic_shadow_head_on`(자동 해제 · 둘 중 하나가 풀리면 내림).
+- **시험(엇갈림 장면 재사용)**: B 가 교차점 앞 1.5 m 를 1 m/s 로 달리고 A 가 교차점의 링크 위에 경로 없이 섬 → B 에 Pause · `shadow_paused` · `traffic_shadow` 대기 / 같은 입력으로 한 틱 더 → Resume 없음 / A 가 링크 끝 쪽으로 비킴 → Resume / 경로가 끝나면 Resume / 마주 들어감 → 둘 다 멈춤 + Warning.
+
 ### 3.5 측정 · 예산
 
 - `Phase::Shadow` = `core.shadow`(`core.traffic` 안에 중첩 — 보고에 중첩을 적는다) · 틱 200 ms 중 ≤ 5 ms(300 대).
