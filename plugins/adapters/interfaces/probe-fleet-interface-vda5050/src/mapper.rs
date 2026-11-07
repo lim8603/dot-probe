@@ -293,6 +293,7 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         self_check: None,
         // VDA5050 states no limit a robot drives by, nor where it came from.
         drive_limits: None,
+        field_stand_reach_m: None,
         handover: probe_fleet_interface::HandoverReport::default(),
     }
 }

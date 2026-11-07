@@ -175,6 +175,11 @@ pub struct RobotSnapshot {
     /// on every fold. Shown, never judged. See ADR-099.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive_limits: Option<DriveLimitsReport>,
+    /// How far past where its body front comes to rest its forward fields
+    /// reach while it slows to stand, m, as its latest report gives it,
+    /// replaced on every fold. See ADR-105.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_stand_reach_m: Option<f64>,
     /// The robot's side of the handover: its announcement and the handover
     /// fields of its latest frame. See ADR-088.
     #[serde(default)]
@@ -228,6 +233,7 @@ impl RobotSnapshot {
             load: None,
             self_check: None,
             drive_limits: None,
+            field_stand_reach_m: None,
             handover: HandoverInput::default(),
         }
     }
@@ -294,6 +300,7 @@ impl RobotSnapshot {
         self.load = state.load;
         self.self_check.clone_from(&state.self_check);
         self.drive_limits.clone_from(&state.drive_limits);
+        self.field_stand_reach_m = state.field_stand_reach_m;
         // The robot's current alarm set is its latest assertion of what is active,
         // and the fleet reconciles it against its `AlarmManager` each tick. An empty
         // list means "no active alarms now", a real fact the reconcile must see (it

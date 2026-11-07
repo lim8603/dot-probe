@@ -136,6 +136,10 @@ pub struct Observed<'a> {
     /// The limits the robot drives by, each axis with what set it; `None` where
     /// nothing limits it but its own control.
     pub drive: Option<&'a probe_fleet_interface::DriveLimitsReport>,
+    /// How far past where its body front comes to rest, at most, its forward
+    /// fields reach while it slows to stand at the hardest it slows empty, m;
+    /// `None` without field sets.
+    pub field_stand_reach_m: Option<f64>,
     /// The number of the newest row of the lifetime counters' report chain; `None`
     /// while there is none, or the robot keeps no counters.
     pub counters_revision: Option<u64>,
@@ -584,6 +588,7 @@ impl Link {
                 omega: seen.velocity.omega,
             }),
             drive_limits: seen.drive.map(drive_limits_to_pb),
+            field_stand_reach_mm: seen.field_stand_reach_m.and_then(reach_mm),
             counters_revision: seen.counters_revision,
         }
     }
@@ -1692,6 +1697,22 @@ pub(crate) fn joined(waypoint: &Waypoint, from: (f64, f64)) -> Waypoint {
             ..waypoint.leg
         })
         .with_from(from.0, from.1)
+}
+
+/// A field reach as the state frame carries it, mm: rounded up, so the fleet
+/// never reads the fields shorter than they are. Rounded to the micrometre
+/// first, so a reach of exactly 0.81 m does not read as 811 mm off the float's
+/// last bit. `None` for a reach that is not a finite number or does not fit; a
+/// reach behind the body front reads as 0.
+fn reach_mm(reach_m: f64) -> Option<u32> {
+    let mm = ((reach_m * 1e6).round() / 1000.0).ceil();
+    // Checked before `max`, which would read NaN as 0.
+    if !(mm.is_finite() && mm <= f64::from(u32::MAX)) {
+        return None;
+    }
+    // Range checked just above.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some(mm.max(0.0) as u32)
 }
 
 /// The deviation limits the fleet sets, in the path follower's units: mm to m,

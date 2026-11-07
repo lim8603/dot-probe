@@ -101,6 +101,7 @@ fn frame(link: &Link, duty: DutySample, alarms: &ActiveAlarms) -> pb::RobotState
             utc_offset_s: 9 * 3600,
             self_check: None,
             drive: None,
+            field_stand_reach_m: None,
             counters_revision: None,
         },
         WALL_MS,
@@ -449,6 +450,7 @@ fn the_state_frame_reports_the_local_offset_in_use_when_it_is_sent() {
                 utc_offset_s,
                 self_check: None,
                 drive: None,
+                field_stand_reach_m: None,
                 counters_revision: None,
             },
             WALL_MS,
@@ -1635,6 +1637,7 @@ fn the_state_frame_names_the_route_node_driven_to_next_and_the_speed_measured() 
             utc_offset_s: 0,
             self_check: None,
             drive: None,
+            field_stand_reach_m: None,
             counters_revision: None,
         },
         WALL_MS,
@@ -2622,4 +2625,35 @@ fn a_route_dispatched_whole_takes_no_release() {
     assert!(orders.robot.is_empty());
     assert_eq!(state(&link).released_until, None);
     assert!(link.released_through(2));
+}
+
+/// The frame carries the field reach in whole millimetres rounded up, so the
+/// fleet never reads the fields shorter than they are; a robot without field
+/// sets says nothing.
+#[test]
+fn the_frame_carries_the_field_reach_rounded_up() {
+    let link = link();
+    let reach = |field_stand_reach_m| {
+        link.state(
+            &Observed {
+                pose: Pose::new(1.0, 2.0, 0.5),
+                velocity: RobotVelocity::ZERO,
+                duty: duty(),
+                alarms: &ActiveAlarms::NONE,
+                load: None,
+                utc_offset_s: 0,
+                self_check: None,
+                drive: None,
+                field_stand_reach_m,
+                counters_revision: None,
+            },
+            WALL_MS,
+        )
+        .field_stand_reach_mm
+    };
+    assert_eq!(reach(Some(0.8001)), Some(801));
+    assert_eq!(reach(Some(0.81)), Some(810));
+    assert_eq!(reach(Some(-0.2)), Some(0), "behind the body front");
+    assert_eq!(reach(Some(f64::NAN)), None);
+    assert_eq!(reach(None), None);
 }

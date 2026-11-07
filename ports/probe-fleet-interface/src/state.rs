@@ -391,6 +391,12 @@ pub struct RobotStateUpdated {
     /// never judged. `None` on a robot that does not say. See ADR-099.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive_limits: Option<crate::drive_report::DriveLimitsReport>,
+    /// How far past where its body front comes to rest, at most, the robot's
+    /// forward fields reach while it slows to stand on a node, m. The fleet
+    /// judges it against the front margin it reads the robot by. `None` on a
+    /// robot without field sets, or one that does not say. See ADR-105.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_stand_reach_m: Option<f64>,
     /// Optional extra fields (vendor-specific telemetry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Value>,
@@ -444,6 +450,7 @@ impl RobotStateUpdated {
             load: None,
             self_check: None,
             drive_limits: None,
+            field_stand_reach_m: None,
             extra: None,
             handover: crate::handover::HandoverReport::default(),
         }

@@ -121,6 +121,13 @@ ADR-105
 - **기동 검사 계산(구현 · Pulse)**: `FieldSetConfig::stand_reach_m(decel)` = 사다리 단마다 「보호 길이 − (아래 단 전환 속도 − 감속 × 확인
   기한)² / (2 × 감속)」의 최대(전진 세트 = 제 보호 길이) · 감속 = 서는 데 쓰는 가장 센 감속. 시험 = 시드 사다리 값 · 선택기를 틱마다 돌려
   그려진 필드가 계산값 안 · 0.05 m 안. 기동 경고 연결 = 위 간극을 닫는 길이 정해진 뒤.
+- **기동 경고 연결 (#414 · 메인)**: 비교 자리를 로봇이 아니라 **관제**로 둔다 — 로봇은 사실을 보고하고 관제가 판정한다. 로봇은 제
+  사다리 · 짐 없을 때의 감속 상한(`DriveComposer::empty_decel` = 인계로 받은 튜닝 감속, 받기 전에는 하드웨어 감속 · 짐은 낮추기만
+  한다)으로 `stand_reach_m` 을 계산해 상태 프레임 `field_stand_reach_mm`(conduit 29 · mm 올림)에 싣는다. 관제는 그 로봇의 표
+  윤곽 앞 여유(`Footprint.field_front_margin_m`)와 틱마다 비교해 넘으면 관제 알람 `robot_field_reach_beyond_margin`(Caution · 로봇은
+  일을 계속 · `reach_mm` · `margin_mm`)을 세우고, 안에 들면 내린다. 같으면 울리지 않는다(시드 0.80 ≤ 0.81). 로봇 쪽 알람으로 두지
+  않은 까닭 = 로봇 알람은 Caution 도 속도를 줄인다 — 어긋남은 관제 표의 것이고 그 로봇의 주행 이상이 아니다. 선언값을 로봇에 보내지
+  않아도 되고, 표가 바뀌는 쪽(관제)에서 판정이 바로 따라간다.
 - **구현(메인 · #410)**: probe-world `ModelOutline.front_margin_m` · 도착마다 진행 방향 · 선 윤곽의 필드를 진행 방향 쪽만 늘림 · 노드 도달 거리
   = 꼭짓점 기준 / proto `RobotConfig.field_front_margin_mm`(16) · 관제 `Footprint` / Solution 마이그레이션 0005(NULL = 옆 여유) · 모델 API ·
   게이트 · 명단 / 화면 입력란 · 상세 / 시드 사양 `field_front_margin`(A-156) → 꾸러미 · 레이아웃 판정 / 교통 `release_end`(허가 끝 ≠ `NO_STOP`).

@@ -388,6 +388,7 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     }
     state.self_check = msg.self_check.as_ref().map(self_check_from_pb);
     state.drive_limits = msg.drive_limits.as_ref().map(drive_limits_from_pb);
+    state.field_stand_reach_m = msg.field_stand_reach_mm.map(|mm| f64::from(mm) / 1000.0);
     state.handover = report_from_pb(msg);
     state
 }
@@ -2750,6 +2751,21 @@ mod tracer {
             })
             .run_state,
             RobotRunState::Initializing
+        );
+    }
+
+    /// The reach of the robot's forward fields reaches the fleet in metres; a
+    /// robot that does not say has none.
+    #[test]
+    fn the_robots_field_reach_reaches_the_fleet_in_metres() {
+        let said = from_pb_state(&pb::RobotState {
+            field_stand_reach_mm: Some(805),
+            ..Default::default()
+        });
+        assert_eq!(said.field_stand_reach_m, Some(0.805));
+        assert_eq!(
+            from_pb_state(&pb::RobotState::default()).field_stand_reach_m,
+            None
         );
     }
 

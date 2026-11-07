@@ -159,6 +159,9 @@ pub struct RobotFeed {
     /// The report of the drive limits the runtime applies, which the state frame
     /// carries with what the robot drove by beside them.
     pub drive_report: watch::Receiver<Option<Arc<probe_robot::payload_limits::DriveLimitsReport>>>,
+    /// The scanner's field sets, whose reach while the robot slows to stand the
+    /// state frame reports; `None` for a robot without them. See ADR-105.
+    pub field_sets: Option<probe_robot::FieldSetConfig>,
 }
 
 /// Counts into `book` a handshake at `step` that `ended` as a transfer when it ended
@@ -213,6 +216,10 @@ impl RobotFeed {
         });
         let motion = *self.motion.borrow();
         let drive = motion.drive.onto(self.drive_report.borrow().as_deref());
+        let field_stand_reach_m = self
+            .field_sets
+            .as_ref()
+            .and_then(|sets| sets.stand_reach_m(lock(&self.drive).empty_decel()?));
         let seen = Observed {
             pose: motion.pose,
             velocity: motion.velocity,
@@ -222,6 +229,7 @@ impl RobotFeed {
             utc_offset_s: crate::boot::local_offset().local_minus_utc(),
             self_check: Some(&check),
             drive: drive.as_ref(),
+            field_stand_reach_m,
             counters_revision: self.counters.as_ref().and_then(|book| book.head_seq()),
         };
         link.state(&seen, wall_ms())

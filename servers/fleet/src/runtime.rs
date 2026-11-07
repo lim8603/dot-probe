@@ -851,6 +851,12 @@ pub const HANDOVER_OVERDUE_CODE: &str = "fleet_handover_overdue";
 /// A `Caution`: the robot keeps its work and runs on the values it holds.
 pub const SETTINGS_UNDELIVERED_CODE: &str = "robot_settings_undelivered";
 
+/// Alarm code of a robot whose forward fields, as it reports their reach while
+/// it slows to stand, reach past the front margin the fleet's interference
+/// table reads it by: a robot let stand next to it may be inside them. A
+/// `Caution`: the robot keeps its work. See ADR-105.
+pub const FIELD_REACH_BEYOND_MARGIN_CODE: &str = "robot_field_reach_beyond_margin";
+
 /// A boot waiting for its solution's handover, timed on the monotonic clock.
 #[derive(Debug)]
 struct HandoverWait {
@@ -1912,6 +1918,57 @@ impl FleetRuntime {
         }
     }
 
+    /// Stands [`FIELD_REACH_BEYOND_MARGIN_CODE`] on each robot that reports its
+    /// forward fields reaching past the front margin its footprint gives the
+    /// interference table, and lets it down where they do not. A robot that
+    /// does not report the reach, or that no roster gives a footprint, stands
+    /// nothing: the table reads it by nothing the robot can contradict.
+    ///
+    /// Both sides are whole millimetres, the robot's rounded up, so a reach
+    /// equal to the margin stands nothing.
+    fn judge_field_reach(&mut self) {
+        let verdicts: Vec<(Uuid, Option<(f64, f64)>)> = self
+            .handles
+            .iter()
+            .map(|handle| {
+                let reach = handle.latest_report().snapshot.field_stand_reach_m;
+                let margin = handle
+                    .serial_number()
+                    .and_then(|serial| self.declared_footprints.get(serial))
+                    .map(|footprint| footprint.field_front_margin_m);
+                let beyond = reach
+                    .zip(margin)
+                    .filter(|(reach, margin)| *reach > margin + 1e-6);
+                (handle.robot_id, beyond)
+            })
+            .collect();
+        for (robot, beyond) in verdicts {
+            let text = beyond.map(|(reach, margin)| {
+                let mm = |m: f64| format!("{:.0}", m * 1000.0);
+                (
+                    format!(
+                        "the robot's forward fields reach {} mm past where it comes to rest, \
+                         beyond the {} mm front margin the fleet reads it by — a robot let \
+                         stand next to it may be inside them; it keeps its work. Raise the \
+                         model's front margin or lower its stopping deceleration",
+                        mm(reach),
+                        mm(margin)
+                    ),
+                    std::collections::BTreeMap::from([
+                        ("reach_mm".to_owned(), mm(reach)),
+                        ("margin_mm".to_owned(), mm(margin)),
+                    ]),
+                )
+            });
+            self.core.stand_robot_alarm(
+                FIELD_REACH_BEYOND_MARGIN_CODE,
+                robot,
+                probe_alarm::AlarmGrade::Caution,
+                text,
+            );
+        }
+    }
+
     async fn reset_breaker(&mut self, robot: Uuid) {
         let Some(command_tx) = self
             .handles
@@ -2851,6 +2908,7 @@ impl FleetRuntime {
         let mut wedged = self.deliver_traffic(&decision.interrupts).await;
         self.send_inits(&decision.inits);
         self.send_settings();
+        self.judge_field_reach();
 
         let ledger_down = ledger.as_deref().is_some_and(DispatchGate::ledger_down);
         let lap = Lap::start(self.tick_times.as_ref());
@@ -6441,6 +6499,78 @@ mod tests {
         ticks(&mut runtime).await;
         assert_eq!(syncs.lock().unwrap().len(), count, "nothing more to send");
         assert!(!undelivered(&runtime));
+
+        runtime.shutdown().await;
+    }
+
+    /// A robot whose forward fields reach past the front margin the table reads
+    /// it by stands an alarm naming both, which falls once they do not; a reach
+    /// equal to the margin, or none reported, stands nothing.
+    #[tokio::test]
+    async fn fields_reaching_past_the_front_margin_are_shown() {
+        let robot = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.apply_robot_roster(
+            "sol-1",
+            vec![RobotDeclaration {
+                serial_number: "SIM-07".to_owned(),
+                robot_id: None,
+                capabilities: nav_caps(),
+                longer_side_m: None,
+                deviation: None,
+                drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
+                footprint: Some(crate::node_pairs::Footprint {
+                    length_m: 1.0,
+                    width_m: 0.8,
+                    field_side_margin_m: 0.3,
+                    field_front_margin_m: 0.81,
+                }),
+            }],
+            None,
+        );
+        let inner = AnnouncingPort::new(robot, Arc::new(Mutex::new(Vec::new())));
+        let state = inner.senders.0.clone();
+        runtime.register_robot(RobotSession::new(Box::new(inner)).with_serial_number("SIM-07"));
+        let report = |reach: Option<f64>| {
+            let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            frame.field_stand_reach_m = reach;
+            state.send(frame).unwrap();
+        };
+        let standing = |runtime: &FleetRuntime| {
+            runtime
+                .core
+                .active_alarms()
+                .find(|a| {
+                    a.code.as_str() == FIELD_REACH_BEYOND_MARGIN_CODE
+                        && a.source == robot.to_string()
+                })
+                .map(|a| a.params.clone())
+        };
+
+        report(Some(0.81));
+        ticks(&mut runtime).await;
+        assert_eq!(standing(&runtime), None, "equal to the margin");
+
+        report(Some(1.4));
+        ticks(&mut runtime).await;
+        let params = standing(&runtime).expect("past the margin");
+        assert_eq!(params["reach_mm"], "1400");
+        assert_eq!(params["margin_mm"], "810");
+
+        report(Some(0.8));
+        ticks(&mut runtime).await;
+        assert_eq!(standing(&runtime), None, "within it again");
+
+        report(None);
+        ticks(&mut runtime).await;
+        assert_eq!(standing(&runtime), None, "a robot that does not say");
 
         runtime.shutdown().await;
     }

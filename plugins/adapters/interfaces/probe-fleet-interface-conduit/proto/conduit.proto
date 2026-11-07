@@ -340,6 +340,12 @@ message RobotState {
   // after a restart, as what the robot holds. Absent on a robot that does not say,
   // or with no route.
   optional uint32 released_until = 28;
+  // How far past where its body front comes to rest, at most, the robot's
+  // forward fields reach while it slows to stand on a node at the hardest it
+  // slows carrying nothing, mm, rounded up. The fleet compares it with the
+  // front margin its interference table reads the robot by. Absent on a robot
+  // without field sets, or one that does not say. See ADR-105.
+  optional uint32 field_stand_reach_mm = 29;
 }
 
 // A door the robot left open behind it.

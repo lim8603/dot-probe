@@ -171,6 +171,22 @@ impl DriveComposer {
         self.load = None;
     }
 
+    /// How hard the robot slows carrying nothing, m/s²: the hardest it slows to
+    /// stand, under the settings it holds or by its hardware before any, as a
+    /// payload only ever lowers it. `None` where nothing bounds it, or for
+    /// settings the kernel refuses.
+    #[must_use]
+    pub fn empty_decel(&self) -> Option<f64> {
+        let empty = probe_fleet_interface::DriveSettings::default();
+        let settings = self.settings.as_deref().unwrap_or(&empty);
+        let limits = drive_limits(&settings.robot_model(self.hardware), &Carried::Empty).ok()?;
+        limits
+            .axes
+            .get(Axis::Decel)
+            .as_ref()
+            .map(|limit| limit.value)
+    }
+
     /// The limits for the robot whose load sensor judges `load`, when they may
     /// differ from those last worked out; `None` when nothing changed or no
     /// settings were ever set.
@@ -840,5 +856,27 @@ mod tests {
             (e.max_linear_accel - 0.2).abs() < 1e-12,
             "never below the payload's"
         );
+    }
+
+    /// The empty robot slows by its hardware before any settings, by the site's
+    /// tuning once set, and a payload aboard does not lower it.
+    #[test]
+    fn the_empty_deceleration_follows_the_tuning_not_the_load() {
+        let mut composer = DriveComposer::new(robot().hardware);
+        assert_eq!(composer.empty_decel(), Some(1.2), "hardware");
+
+        let mut load = payload("glass", 0.4);
+        load.pinned.limits.decel_mps2 = Some(0.2);
+        let mut settings = probe_fleet_interface::DriveSettings {
+            loads: vec![load],
+            ..probe_fleet_interface::DriveSettings::default()
+        };
+        settings.tuned.decel_mps2 = Some(0.55);
+        composer.set_settings(Some(&settings));
+        composer.set_aboard(LoadAboard::Laden(vec!["glass".into()]));
+        assert_eq!(composer.empty_decel(), Some(0.55), "tuned, laden or not");
+
+        composer.set_settings(None);
+        assert_eq!(composer.empty_decel(), Some(1.2), "settings withdrawn");
     }
 }

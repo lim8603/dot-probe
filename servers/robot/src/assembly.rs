@@ -104,6 +104,7 @@ impl AssembledRobot {
             counters: fleet.counters,
             drive: std::sync::Mutex::new(process.drive.clone()),
             drive_report: process.async_handle.drive_report_rx.clone(),
+            field_sets: fleet.field_sets.map(|sets| *sets),
         };
         tracing::info!(
             "fleet link: robot {} via {:?}{}",
@@ -459,6 +460,10 @@ struct FleetStart {
     dock_marker: Option<DockMarker>,
     /// The lifetime counters, when the robot keeps them.
     counters: Option<Arc<CounterBook>>,
+    /// The scanner's field sets, whose reach the state frame reports; `None` for
+    /// a robot without them. Boxed: the robot is held across the server's
+    /// awaits, and the sets by value would swell its future.
+    field_sets: Option<Box<probe_robot::FieldSetConfig>>,
 }
 
 impl FleetStart {
@@ -526,6 +531,8 @@ impl FleetStart {
             }),
             dock_marker,
             counters,
+            // Parsed already when the robot was spawned on them.
+            field_sets: config.field_sets().ok().flatten().map(Box::new),
         }
     }
 }
