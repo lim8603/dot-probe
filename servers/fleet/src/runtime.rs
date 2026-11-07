@@ -2976,7 +2976,7 @@ impl FleetRuntime {
         for (intent, held) in dispatches.iter().zip(held) {
             let (task, robot) = (intent.task_uuid, intent.robot_id);
             if answered.contains(&task) || self.awaited.contains_key(&task) {
-                let theirs = self.core.robot_of_task(task) == Some(robot)
+                let theirs = self.core.drives_task(task, robot)
                     || self.awaited.get(&task).is_some_and(|w| w.robot_id == robot);
                 if !theirs {
                     self.core.dispatch_not_taken(task, robot);

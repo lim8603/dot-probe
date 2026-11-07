@@ -5463,6 +5463,25 @@ impl FleetCore {
         self.task_robot.get(&task).copied()
     }
 
+    /// Whether `task` is work `robot` drives for the fleet: a task of a
+    /// mission in flight on it, or a move of the fleet's own sent to it (to a
+    /// wait node, a park node, back onto the network, or to a charger and on
+    /// it). A move is no task the fleet pins: asked of one by
+    /// [`Self::robot_of_task`] alone, the robot that took it would be told it
+    /// is not its own, and the route taken for it let go while the robot
+    /// drives it.
+    #[must_use]
+    pub fn drives_task(&self, task: Uuid, robot: Uuid) -> bool {
+        self.task_robot.get(&task) == Some(&robot)
+            || [&self.park_moves, &self.wait_moves, &self.rejoin_moves]
+                .into_iter()
+                .any(|moves| moves.get(&robot).is_some_and(|m| m.task == task))
+            || self
+                .charge_assignments
+                .get(&robot)
+                .is_some_and(|a| a.nav_task == task || a.charge_task == task)
+    }
+
     /// The missions held because their robot may carry the payload.
     #[must_use]
     pub fn held(&self) -> &BTreeMap<MissionId, Hold> {
@@ -12980,6 +12999,12 @@ impl FleetCore {
     /// good, and keep back the work of a robot giving way (see
     /// [`Self::held_for_giving_way`]). The old id is noted ended, so a late
     /// report of it is told to stop.
+    ///
+    /// A move the robot drives by releases with no route the fleet holds for
+    /// it is sent again at once, as lost the other way: its robot stands at the
+    /// end of what it was let on, and with no route traffic lets it no
+    /// further, waits for nothing and raises no stall, so it would stand there
+    /// for good. Sent again, the move is routed afresh from where it stands.
     fn watch_lost_moves(&mut self, inputs: &[RobotInput]) {
         if self.awaiting_handover {
             return;
@@ -12998,6 +13023,15 @@ impl FleetCore {
             else {
                 continue;
             };
+            let routeless = input.reported_executing == Some(task)
+                && input.released_until.is_some()
+                && drives_by_release(input)
+                && !self.routes.contains_key(&robot);
+            if routeless {
+                tracing::warn!(%robot, %task, "the robot drives the fleet's move with no route the fleet holds for it");
+                lost.push((robot, task));
+                continue;
+            }
             if input.reported_executing == Some(task) || input.reported_completed.contains(&task) {
                 continue;
             }
@@ -24535,6 +24569,43 @@ pub(crate) mod tests {
         assert_eq!(core.robot_of_task(unknown), None);
     }
 
+    /// A move of the fleet's own is the robot's it was sent to, though no
+    /// mission pins it: a robot whose answer to a wait move comes a tick late,
+    /// in the tick the move is offered again, keeps the route taken for it.
+    /// Told the move was not its own, the robot would drive what it was let on
+    /// and stand there for good with no route to be let further.
+    #[test]
+    fn a_move_answered_late_keeps_its_route() {
+        let mut core = core_with_world();
+        let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let task = Uuid::new_v4();
+        core.wait_moves.insert(
+            robot,
+            ParkMove {
+                task,
+                node: "B".to_owned(),
+                accepted: false,
+            },
+        );
+        core.take_route(
+            robot,
+            task,
+            vec!["A".to_owned(), "B".to_owned()],
+            (0.0, 0.0),
+        );
+        assert!(core.drives_task(task, robot), "sent, not yet answered");
+        core.confirm_dispatch(task, robot);
+        // What the runtime does with a dispatch whose answer has come.
+        for asked in [robot, other] {
+            if !core.drives_task(task, asked) {
+                core.dispatch_not_taken(task, asked);
+            }
+        }
+        assert!(core.routes.contains_key(&robot), "the route is kept");
+        assert!(!core.drives_task(task, other));
+        assert!(!core.drives_task(Uuid::new_v4(), robot));
+    }
+
     /// The wiring end to end: a robot reporting the task it drives (through its
     /// state snapshot, `RobotInput::reported_task`) makes `begin_tick` reconstruct
     /// the `task_robot` binding lost on a reconnect, with no dispatch the fleet no
@@ -32202,6 +32273,42 @@ pub(crate) mod tests {
         core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
         let settled = tick(&mut core, std::slice::from_ref(&back));
         assert_eq!(rejoins_to(&settled, robot), 1, "{settled:?}");
+    }
+
+    /// A robot driving a move of the fleet's own by releases, the fleet holding
+    /// no route for it, is sent the move again at once under a new id, routed
+    /// afresh: left as it was, it would stand at the end of what it was let on
+    /// with no stall raised.
+    #[test]
+    fn a_move_driven_with_no_route_held_is_sent_again() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let task = Uuid::new_v4();
+        core.wait_moves.insert(
+            robot,
+            ParkMove {
+                task,
+                node: "B".to_owned(),
+                accepted: true,
+            },
+        );
+        let driving = RobotInput {
+            reported_task: Some(task),
+            reported_executing: Some(task),
+            route_next: Some(1),
+            released_until: Some(1),
+            ..handed_over(full_fidelity(robot, 0.0), ROUTE_WINDOW_CONTRACT, &[])
+        };
+        let mut sent = tick(&mut core, std::slice::from_ref(&driving)).dispatches;
+        sent.extend(tick(&mut core, std::slice::from_ref(&driving)).dispatches);
+        let again = core.wait_moves[&robot].task;
+        assert_ne!(again, task, "sent again under a new id");
+        assert!(
+            sent.iter()
+                .any(|d| d.robot_id == robot && d.task_uuid == again),
+            "{sent:?}"
+        );
+        assert!(core.routes.contains_key(&robot), "routed afresh");
     }
 
     /// A robot giving way that took its move to the wait node and came back
