@@ -53,6 +53,7 @@ use crate::error::RuntimeError;
 use crate::teleop::{AttachmentAction, TeleopInterlock};
 use crate::teleop_interlock::AttachmentSnapshot;
 use crate::thread::{Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
+use crate::write_turn::WriteTurn;
 
 // ── AttachmentProfile ────────────────────────────────────────────────────
 
@@ -464,10 +465,11 @@ impl Default for SharedRuntimeMode {
 /// read by its handle, so a reader outside the task, such as the handshake that
 /// waits for the carrier's load sensor, never takes a lock.
 ///
-/// One word holds it all, the flags and the runtime's mode in the low bits and the
-/// lift's height in the high 32, so a reader never sees the flags or the mode of
-/// one publish with the height of another: a lift reading holding is at the height
-/// it holds. See ADR-108.
+/// One word holds it all, the flags and the runtime's mode in the low bits, the
+/// commands handled before it ([`Answered`]) in the middle and the lift's height in
+/// the high 32, so a reader never sees the flags or the mode of one publish with the
+/// height or the commands of another: a lift reading holding is at the height it
+/// holds, after the command it was read for. See ADR-108.
 #[derive(Debug, Clone, Default)]
 pub struct SharedSnapshot {
     bits: Arc<AtomicU64>,
@@ -483,6 +485,7 @@ impl SharedSnapshot {
     const LOAD_KNOWN: u64 = 1 << 6;
     const MODE_SHIFT: u32 = 8;
     const MODE_MASK: u64 = 0b111;
+    const ANSWERED_SHIFT: u32 = 12;
     const HEIGHT_SHIFT: u32 = 32;
 
     /// Publish the latest snapshot, with the mode at rest: for a publisher that
@@ -491,9 +494,20 @@ impl SharedSnapshot {
         self.set_with_mode(RuntimeMode::Idle, snapshot);
     }
 
-    /// Publish the latest snapshot and the mode it goes with, in one word (called
-    /// by the runtime task).
+    /// Publish the latest snapshot and the mode it goes with, in one word, answering
+    /// no command.
     pub fn set_with_mode(&self, mode: RuntimeMode, snapshot: AttachmentSnapshot) {
+        self.set_answering(mode, snapshot, Answered::default());
+    }
+
+    /// Publish the latest snapshot, the mode it goes with and the commands handled
+    /// before it, in one word (called by the runtime task).
+    pub fn set_answering(
+        &self,
+        mode: RuntimeMode,
+        snapshot: AttachmentSnapshot,
+        answered: Answered,
+    ) {
         let bit = |on: bool, bit: u64| if on { bit } else { 0 };
         let height = snapshot.lift_height_mm.map_or(0, |mm| {
             Self::HAS_HEIGHT | u64::from(mm.cast_unsigned()) << Self::HEIGHT_SHIFT
@@ -505,6 +519,7 @@ impl SharedSnapshot {
             | bit(snapshot.lift_down_complete, Self::LIFT_DOWN_COMPLETE)
             | bit(snapshot.gripped, Self::GRIPPED)
             | (u64::from(mode.as_u8()) & Self::MODE_MASK) << Self::MODE_SHIFT
+            | u64::from(answered.0) << Self::ANSWERED_SHIFT
             | height;
         self.bits.store(bits, Ordering::Release);
     }
@@ -518,7 +533,19 @@ impl SharedSnapshot {
     /// Read the latest snapshot and the mode published with it, in one read.
     #[must_use]
     pub fn get_with_mode(&self) -> (RuntimeMode, AttachmentSnapshot) {
+        let (mode, snapshot, _) = self.get_answering();
+        (mode, snapshot)
+    }
+
+    /// Read the latest snapshot, the mode published with it and the commands handled
+    /// before it, in one read.
+    #[must_use]
+    pub fn get_answering(&self) -> (RuntimeMode, AttachmentSnapshot, Answered) {
         let bits = self.bits.load(Ordering::Acquire);
+        let answered = Answered(
+            u32::try_from(bits >> Self::ANSWERED_SHIFT & u64::from(Answered::MASK))
+                .unwrap_or_default(),
+        );
         let mode = u8::try_from(bits >> Self::MODE_SHIFT & Self::MODE_MASK).unwrap_or(u8::MAX);
         let height = u32::try_from(bits >> Self::HEIGHT_SHIFT).unwrap_or_default();
         let snapshot = AttachmentSnapshot {
@@ -529,7 +556,35 @@ impl SharedSnapshot {
             gripped: bits & Self::GRIPPED != 0,
             lift_height_mm: (bits & Self::HAS_HEIGHT != 0).then(|| height.cast_signed()),
         };
-        (RuntimeMode::from_u8(mode), snapshot)
+        (RuntimeMode::from_u8(mode), snapshot, answered)
+    }
+}
+
+/// How many commands the runtime task had handled when it published, counted modulo
+/// 2²⁰ to fit the published word: a publish confirms a command only once it answers
+/// it ([`Self::answers`]). A publish read before the task took a command up shows
+/// the attachment as the command before it left it — still running, or faulted
+/// before a release — and read as the command's answer it would pass for the
+/// command's own. See ADR-108.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Answered(u32);
+
+impl Answered {
+    const MASK: u32 = (1 << 20) - 1;
+
+    /// The count after `handled` commands.
+    #[must_use]
+    pub fn after(handled: u64) -> Self {
+        Self(u32::try_from(handled & u64::from(Self::MASK)).unwrap_or_default())
+    }
+
+    /// Whether this publish came after the task handled the command sent at `asked`.
+    /// The counts wrap; a command up to half the count's range behind the publish
+    /// counts as handled, far more than are ever in flight.
+    #[must_use]
+    pub fn answers(self, asked: WriteTurn) -> bool {
+        let behind = self.0.wrapping_sub(Self::after(asked.get()).0) & Self::MASK;
+        behind <= Self::MASK / 2
     }
 }
 
@@ -551,7 +606,22 @@ pub struct AttachmentRuntimeHandle {
     snapshot: SharedSnapshot,
     heartbeat: Heartbeat,
     command_tx: cbc::Sender<AttachmentCommand>,
+    sent: Arc<AtomicU64>,
     join: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// Sends `cmd` down `tx` and returns its turn: the commands sent so far, this one
+/// included, which a publish answers once the task has handled as many
+/// ([`Answered::answers`]). The count is the order the task takes them in only while
+/// one sender sends at a time; the port work is the one sender of a running robot.
+fn send_counted(
+    tx: &cbc::Sender<AttachmentCommand>,
+    sent: &AtomicU64,
+    cmd: AttachmentCommand,
+) -> Result<WriteTurn, RuntimeError> {
+    tx.try_send(cmd)
+        .map_err(|_| RuntimeError::ChannelClosed("attachment-command".into()))?;
+    Ok(WriteTurn::nth(sent.fetch_add(1, Ordering::AcqRel) + 1))
 }
 
 impl AttachmentRuntimeHandle {
@@ -594,6 +664,7 @@ impl AttachmentRuntimeHandle {
             mode: self.mode.clone(),
             snapshot: self.snapshot.clone(),
             command_tx: self.command_tx.clone(),
+            sent: Arc::clone(&self.sent),
         }
     }
 
@@ -603,15 +674,15 @@ impl AttachmentRuntimeHandle {
         &self.heartbeat
     }
 
-    /// Sends a command to the runtime task (non-blocking).
+    /// Sends a command to the runtime task (non-blocking) and returns its turn: a
+    /// publish shows the command's effect only once it answers it
+    /// ([`Answered::answers`]).
     ///
     /// # Errors
     /// Returns [`RuntimeError::ChannelClosed`] if the task has stopped and the
     /// command channel is closed.
-    pub fn send(&self, cmd: AttachmentCommand) -> Result<(), RuntimeError> {
-        self.command_tx
-            .try_send(cmd)
-            .map_err(|_| RuntimeError::ChannelClosed("attachment-command".into()))
+    pub fn send(&self, cmd: AttachmentCommand) -> Result<WriteTurn, RuntimeError> {
+        send_counted(&self.command_tx, &self.sent, cmd)
     }
 
     /// Awaits the runtime task's completion (after the shared
@@ -638,6 +709,7 @@ pub struct AttachmentEnds {
     mode: SharedRuntimeMode,
     snapshot: SharedSnapshot,
     command_tx: cbc::Sender<AttachmentCommand>,
+    sent: Arc<AtomicU64>,
 }
 
 impl AttachmentEnds {
@@ -661,6 +733,14 @@ impl AttachmentEnds {
         self.snapshot.get_with_mode()
     }
 
+    /// [`Self::state`] with the commands the runtime task had handled when it
+    /// published: a judgement of a command's effect waits for a publish that answers
+    /// the command ([`Answered::answers`]). See ADR-108.
+    #[must_use]
+    pub fn state_answering(&self) -> (RuntimeMode, AttachmentSnapshot, Answered) {
+        self.snapshot.get_answering()
+    }
+
     /// Ends over a mode and a snapshot the caller publishes, with no runtime behind
     /// them: a command fails as [`RuntimeError::ChannelClosed`]. For a test of a
     /// reader, which can then publish a mode a cycle ahead of the snapshot.
@@ -672,6 +752,7 @@ impl AttachmentEnds {
             mode,
             snapshot,
             command_tx,
+            sent: Arc::default(),
         }
     }
 
@@ -679,10 +760,8 @@ impl AttachmentEnds {
     ///
     /// # Errors
     /// [`RuntimeError::ChannelClosed`] once the runtime task has stopped.
-    pub fn send(&self, cmd: AttachmentCommand) -> Result<(), RuntimeError> {
-        self.command_tx
-            .try_send(cmd)
-            .map_err(|_| RuntimeError::ChannelClosed("attachment-command".into()))
+    pub fn send(&self, cmd: AttachmentCommand) -> Result<WriteTurn, RuntimeError> {
+        send_counted(&self.command_tx, &self.sent, cmd)
     }
 }
 
@@ -752,6 +831,7 @@ pub fn spawn(
         snapshot,
         heartbeat,
         command_tx,
+        sent: Arc::default(),
         join: Some(join),
     }
 }
@@ -763,10 +843,12 @@ struct Published {
 }
 
 impl Published {
-    fn publish(&self, runtime: &AttachmentRuntime) {
+    /// Publishes `runtime`'s mode and snapshot after `handled` commands.
+    fn publish(&self, runtime: &AttachmentRuntime, handled: u64) {
         let mode = runtime.mode();
         self.mode.set(mode);
-        self.snapshot.set_with_mode(mode, runtime.snapshot());
+        self.snapshot
+            .set_answering(mode, runtime.snapshot(), Answered::after(handled));
     }
 }
 
@@ -792,23 +874,30 @@ async fn attachment_loop(
         "attachment runtime started",
     );
 
+    // Every command taken off the channel counts, refused or not: the publish after
+    // it shows the attachment as the command left it.
+    let mut handled: u64 = 0;
     while !shutdown.is_triggered() {
         cycle(
             &mut runtime,
             interlock.as_ref(),
             robot.as_ref(),
             &mut held_by_robot,
-            || command_rx.try_recv().ok(),
+            || {
+                let command = command_rx.try_recv().ok();
+                handled += u64::from(command.is_some());
+                command
+            },
             &config.attachment_id,
         );
-        published.publish(&runtime);
+        published.publish(&runtime, handled);
         heartbeat.beat();
         tokio::time::sleep(interval).await;
     }
 
     // Safe rest on shutdown.
     runtime.on_shutdown();
-    published.publish(&runtime);
+    published.publish(&runtime, handled);
     tracing::info!(attachment = %config.attachment_id, "attachment runtime stopped");
 }
 
@@ -1068,6 +1157,7 @@ mod tests {
             mode: SharedRuntimeMode::new(),
             snapshot: SharedSnapshot::default(),
             command_tx,
+            sent: Arc::default(),
         };
         let short = AttachmentSnapshot {
             lift_height_mm: Some(990),
@@ -1077,6 +1167,67 @@ mod tests {
         ends.mode.set(RuntimeMode::Holding);
         assert_eq!(ends.mode(), RuntimeMode::Holding, "the next publish begun");
         assert_eq!(ends.state(), (RuntimeMode::Active, short));
+    }
+
+    /// The commands handled ride in the published word with the mode and the
+    /// snapshot, untouched by either, and a publish answers a command only once it
+    /// has handled it, across the count's wrap. See ADR-108.
+    #[test]
+    fn a_publish_answers_a_command_only_once_it_was_handled() {
+        let shared = SharedSnapshot::default();
+        let snapshot = AttachmentSnapshot {
+            loaded: Some(true),
+            lift_height_mm: Some(-12),
+            gripped: true,
+            ..AttachmentSnapshot::default()
+        };
+        for handled in [0, 1, 7, (1 << 20) - 1, 1 << 20, (1 << 20) + 3, u64::MAX] {
+            shared.set_answering(RuntimeMode::Holding, snapshot, Answered::after(handled));
+            let (mode, read, answered) = shared.get_answering();
+            assert_eq!((mode, read), (RuntimeMode::Holding, snapshot), "{handled}");
+            assert_eq!(answered, Answered::after(handled));
+            assert!(answered.answers(WriteTurn::nth(handled)), "{handled}");
+            assert!(
+                !answered.answers(WriteTurn::nth(handled.wrapping_add(1))),
+                "{handled}: the next command is not handled yet"
+            );
+            assert!(
+                answered.answers(WriteTurn::nth(handled.wrapping_sub(3))),
+                "{handled}: an earlier one is"
+            );
+        }
+    }
+
+    /// The runtime task counts each command it takes up, and the publish after it
+    /// answers that command's turn; a publish before it does not. See ADR-108.
+    #[tokio::test]
+    async fn the_task_publishes_the_commands_it_handled() {
+        let shutdown = ShutdownSignal::new();
+        let handle = spawn(
+            lift_runtime(),
+            Box::new(PermissiveInterlock),
+            AttachmentRuntimeConfig {
+                attachment_id: "fork-1".into(),
+                cycle_interval_ms: 5,
+            },
+            shutdown.clone(),
+            None,
+        );
+        let ends = handle.ends();
+        assert!(!ends.state_answering().2.answers(WriteTurn::nth(1)));
+        let first = ends
+            .send(AttachmentCommand::Action(AttachmentAction::LiftUp))
+            .unwrap();
+        let second = handle.send(AttachmentCommand::Cancel).unwrap();
+        assert!(first < second, "one count for the handle and its ends");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !ends.state_answering().2.answers(second) {
+            assert!(tokio::time::Instant::now() < deadline, "never answered");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(ends.state_answering().2.answers(first));
+        shutdown.trigger();
+        handle.join().await.unwrap();
     }
 
     #[test]

@@ -91,13 +91,14 @@ use probe_robot::{
     ActiveAlarms, AlarmCode, AlarmTable, LegTuning, PathFollower, RobotFaultState, RobotModeState,
     RobotRunState, WorkStage,
 };
-use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentEnds};
+use probe_runtime::attachment_runtime::{Answered, AttachmentCommand, AttachmentEnds};
 use probe_runtime::config::ForkSection;
 use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::{PioCommand, PioHandle, PioHeard};
 use probe_runtime::teleop::AttachmentAction;
 use probe_runtime::teleop_interlock::AttachmentSnapshot;
+use probe_runtime::write_turn::WriteTurn;
 use probe_runtime::{AsyncHandle, ChargeContactor, ControlSender, DataStore, PayloadReading};
 use probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M;
 use probe_world::protocol::PinnedProtocol;
@@ -111,9 +112,15 @@ pub const PIO_SILENT_MS: u64 = probe_runtime::process::DEVICE_STALE_MS as u64;
 /// How long the runtime may take to take up a path before the drive counts as
 /// refused, in ms.
 pub const DRIVE_TAKE_UP_MS: u64 = 1_000;
-/// How long the transfer device may take to start before a stopped device counts
-/// as having run, in ms. A run whose sensor already reads its goal never starts.
+/// How long the transfer device, once it has taken up the run, may take to show it
+/// running before a stopped device is judged, in ms. A run whose sensor already reads
+/// its goal never starts: the lift's height or the robot's load sensor then tells
+/// whether it got there, and a device stopped without either is no transfer done.
 pub const TRANSFER_START_MS: u64 = 500;
+/// How long the transfer device may take to take up a command before its silence
+/// fails what waits on it, in ms: its task takes commands up every cycle, a few tens
+/// of ms.
+pub const DEVICE_ANSWER_MS: u64 = 1_000;
 /// How long a robot held at a charger may stand outside the docking tolerance
 /// before it counts as pulled off the charger, in ms: longer than the pose
 /// estimate jumps.
@@ -164,6 +171,9 @@ pub struct Sensed<'a> {
     pub missed: &'a [Uuid],
     /// The transfer device's mode, or `None` when the robot has none.
     pub transfer_device: Option<RuntimeMode>,
+    /// The commands the transfer device had taken up when it reported its mode, read
+    /// with it, or `None` when it counts none. See ADR-108.
+    pub transfer_answers: Option<Answered>,
     /// The lift's height above its down end-stop in mm, when the robot has a lift
     /// that reports one.
     pub lift_mm: Option<i32>,
@@ -480,6 +490,9 @@ struct Transfer {
     /// judged, so the handshake never learns of a failure of a device it was never
     /// told runs and takes the payload for unmoved.
     reported: bool,
+    /// The turn the order's command went to the device as, once sent: the device's
+    /// reports count for the transfer only once they answer it. See ADR-108.
+    asked: Option<WriteTurn>,
     progress: Progress,
 }
 
@@ -521,6 +534,9 @@ pub struct PortWork {
     lift: Option<i32>,
     /// `None` when the equipment trades signals with the robot.
     unsignalled: Option<Unsignalled>,
+    /// The turn the last command this work sent the transfer device went as, and
+    /// when: its reports count only once they answer it. See ADR-108.
+    device_asked: Option<(WriteTurn, u64)>,
 }
 
 /// The robot's own checks at equipment that trades no signals.
@@ -635,6 +651,7 @@ impl PortWork {
             fork,
             lift: None,
             unsignalled: (!signalled).then(Unsignalled::default),
+            device_asked: None,
         }))
     }
 
@@ -1158,6 +1175,39 @@ impl PortWork {
         }
     }
 
+    /// A command went to the transfer device at `now_ms` as `turn`: what it reports
+    /// counts only once it answers this command. See ADR-108.
+    pub fn device_sent(&mut self, turn: WriteTurn, now_ms: u64) {
+        self.device_asked = Some((turn, now_ms));
+    }
+
+    /// The transfer order's command went to the transfer device at `now_ms` as `turn`:
+    /// the transfer is judged on what the device reports only once it answers it.
+    pub fn transfer_sent(&mut self, turn: WriteTurn, now_ms: u64) {
+        self.device_sent(turn, now_ms);
+        if let Some(transfer) = &mut self.transfer {
+            transfer.asked = Some(turn);
+        }
+    }
+
+    /// Whether what the transfer device reports in `sensed` came after it took up the
+    /// last command this work sent it: true with none sent, or no count reported.
+    fn device_answers(&self, sensed: &Sensed<'_>) -> bool {
+        match (self.device_asked, sensed.transfer_answers) {
+            (Some((asked, _)), Some(answered)) => answered.answers(asked),
+            _ => true,
+        }
+    }
+
+    /// The transfer device has not taken up the last command this work sent it within
+    /// [`DEVICE_ANSWER_MS`].
+    fn device_silent(&self, sensed: &Sensed<'_>) -> bool {
+        !self.device_answers(sensed)
+            && self
+                .device_asked
+                .is_some_and(|(_, at)| sensed.now_ms.saturating_sub(at) >= DEVICE_ANSWER_MS)
+    }
+
     /// Takes up drive order `order` to `to`: the path to start once the drive in
     /// has checked the upstream, or the order failed or done with nothing moved.
     fn take_drive(
@@ -1237,6 +1287,7 @@ impl PortWork {
             since: sensed.now_ms,
             started: false,
             reported: false,
+            asked: None,
             progress,
         });
         if verdict != Verdict::Go {
@@ -1464,9 +1515,15 @@ impl PortWork {
     /// Either way the drive in fails with the lift's own cause, the robot stays
     /// where it stands, and the alarm is raised. A lift that faults fails it as the
     /// robot's own action, its device raising its own alarm. See ADR-094.
+    ///
+    /// The lift is judged only on what it reports after it took up the height last
+    /// sent it: before that it still shows the command before's, a fault a release
+    /// has cleared among them. A lift that does not take the command up at all fails
+    /// the drive in as the robot's own action. See ADR-108.
     fn watch_fork(&mut self, sensed: &Sensed<'_>) {
         let near_m = self.way.near_m;
         let dock = self.way.dock;
+        let (answers, silent) = (self.device_answers(sensed), self.device_silent(sensed));
         let Some(fork) = &mut self.fork else {
             return;
         };
@@ -1479,6 +1536,15 @@ impl PortWork {
             fork.waiting_since = None;
             return;
         };
+        if !answers {
+            if silent {
+                tracing::warn!("fork: the lift has not taken up the height sent it");
+                drive.progress = Progress::Failed(ActionFailure::Blocked);
+            } else {
+                fork.holding = !fork.under_way;
+            }
+            return;
+        }
         if !matches!(
             sensed.transfer_device,
             Some(RuntimeMode::Idle | RuntimeMode::Active | RuntimeMode::Holding)
@@ -1523,7 +1589,16 @@ impl PortWork {
     /// Watches the transfer device until it stops: done at its goal, or failed. A
     /// fork's lift stopped short of the height it works to fails with the lift's own
     /// cause and raises its alarm, as on the way in.
+    ///
+    /// The device is judged only on what it reports after it took up the run: before
+    /// that it still shows the command before's, running or faulted. A device that
+    /// never showed the run and stopped is done only where the lift's height or the
+    /// robot's load sensor says where the payload went; without either nothing does,
+    /// and the transfer fails as the robot's own action rather than pass for done. A
+    /// device that does not take the run up at all fails it so too. See ADR-108.
     fn watch_transfer(&mut self, sensed: &Sensed<'_>) {
+        let silent = self.device_silent(sensed);
+        let evidence = self.fork.is_some() || sensed.own_load.is_some();
         let Some(transfer) = &mut self.transfer else {
             return;
         };
@@ -1531,6 +1606,16 @@ impl PortWork {
             || transfer.progress != Progress::Running
             || !transfer.reported
         {
+            return;
+        }
+        let Some(asked) = transfer.asked else {
+            return;
+        };
+        if !sensed.transfer_answers.is_none_or(|a| a.answers(asked)) {
+            if silent {
+                tracing::warn!("transfer: the device has not taken up the run");
+                transfer.progress = Progress::Failed(ActionFailure::Blocked);
+            }
             return;
         }
         let Some(mode) = sensed.transfer_device else {
@@ -1547,6 +1632,13 @@ impl PortWork {
             return;
         }
         if !transfer.started && sensed.now_ms.saturating_sub(transfer.since) < TRANSFER_START_MS {
+            return;
+        }
+        if !transfer.started && !evidence {
+            tracing::warn!(
+                "transfer: the device stopped without ever running, and nothing tells where the payload is"
+            );
+            transfer.progress = Progress::Failed(ActionFailure::Blocked);
             return;
         }
         let at_height = self
@@ -2124,13 +2216,21 @@ fn report_marker(done: std::io::Result<()>, doing: &str, control: &ControlSender
     }
 }
 
-/// The transfer device's mode and snapshot, both from one publish: a lift is judged
-/// on its mode and its height together, and the mode read apart may already be the
-/// next cycle's while the height is still this one's. See ADR-108.
+/// The transfer device's mode, snapshot and the commands it had taken up, all from one
+/// publish: a lift is judged on its mode and its height together, after the command
+/// it was sent, and the mode read apart may already be the next cycle's while the
+/// height is still this one's. See ADR-108.
 fn transfer_reading(
     device: Option<&AttachmentEnds>,
-) -> (Option<RuntimeMode>, Option<AttachmentSnapshot>) {
-    device.map(AttachmentEnds::state).unzip()
+) -> (
+    Option<RuntimeMode>,
+    Option<AttachmentSnapshot>,
+    Option<Answered>,
+) {
+    match device.map(AttachmentEnds::state_answering) {
+        Some((mode, snapshot, answered)) => (Some(mode), Some(snapshot), Some(answered)),
+        None => (None, None, None),
+    }
 }
 
 /// What `robot` senses at `now_ms`, with the paths completed and dropped since the
@@ -2142,7 +2242,7 @@ fn sense<'a>(
     dropped: &'a [Uuid],
     missed: &'a [Uuid],
 ) -> Sensed<'a> {
-    let (transfer_device, transfer) = transfer_reading(robot.transfer);
+    let (transfer_device, transfer, transfer_answers) = transfer_reading(robot.transfer);
     Sensed {
         now_ms,
         pio: robot
@@ -2157,6 +2257,7 @@ fn sense<'a>(
         dropped,
         missed,
         transfer_device,
+        transfer_answers,
         lift_mm: transfer.and_then(|t| t.lift_height_mm),
         charge_contactor: robot.charge.as_ref().map(ChargeContactor::conducting),
         charge_open: robot
@@ -2320,18 +2421,21 @@ impl Drop for Unpause {
     }
 }
 
-/// Sends the lift to the height the fork's part asks for, or stops it.
-fn apply_lift(robot: &Robot<'_>, command: ForkCommand, work: &mut PortWork) {
+/// Sends the lift to the height the fork's part asks for, or stops it, at `now_ms`.
+fn apply_lift(robot: &Robot<'_>, command: ForkCommand, work: &mut PortWork, now_ms: u64) {
     if command.stop
         && let Some(device) = robot.transfer
-        && device.send(AttachmentCommand::Cancel).is_err()
     {
-        tracing::warn!("fork: the lift cannot be told to stop");
+        if let Ok(turn) = device.send(AttachmentCommand::Cancel) {
+            work.device_sent(turn, now_ms);
+        } else {
+            tracing::warn!("fork: the lift cannot be told to stop");
+        }
     }
     if let Some(height_mm) = command.lift {
         let lift = AttachmentCommand::Action(AttachmentAction::LiftTo { height_mm });
-        match robot.transfer {
-            Some(device) if device.send(lift).is_ok() => {}
+        match robot.transfer.map(|device| device.send(lift)) {
+            Some(Ok(turn)) => work.device_sent(turn, now_ms),
             _ => work.lift_refused(),
         }
     }
@@ -2477,7 +2581,7 @@ pub async fn run(
             .await;
         }
         // Before the path: a robot that must wait for its lift never starts moving.
-        apply_lift(&robot, commands.fork, &mut work);
+        apply_lift(&robot, commands.fork, &mut work, now);
         if let Some((task_id, waypoints)) = commands.navigate
             && robot
                 .control
@@ -2500,8 +2604,8 @@ pub async fn run(
                 .await;
         }
         if let Some(command) = commands.transfer {
-            match robot.transfer {
-                Some(device) if device.send(command).is_ok() => {}
+            match robot.transfer.map(|device| device.send(command)) {
+                Some(Ok(turn)) => work.transfer_sent(turn, now),
                 _ => work.transfer_refused(),
             }
         }

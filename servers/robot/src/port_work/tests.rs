@@ -17,11 +17,12 @@ use probe_handshake::Scenario;
 use probe_robot::alarm::PioRun;
 use probe_robot::types::{Attitude, Leg, Pose, Waypoint};
 use probe_robot::{RobotRunState, WorkStage};
-use probe_runtime::attachment_runtime::AttachmentCommand;
+use probe_runtime::attachment_runtime::{Answered, AttachmentCommand};
 use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::DutySample;
 use probe_runtime::pio_binding::PioHeard;
 use probe_runtime::teleop::AttachmentAction;
+use probe_runtime::write_turn::WriteTurn;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use uuid::Uuid;
 
@@ -240,6 +241,30 @@ struct SimRobot {
     halted_in_dock: bool,
     /// The work said, on its last cycle, that the charger is left live.
     charger_live: bool,
+    /// Commands sent to the transfer device, and those it has taken up.
+    device_sent: u64,
+    device_handled: u64,
+    /// How long the device takes to take a command up, in ms; zero takes it up in
+    /// the cycle it was sent, as a device a cycle ahead of the robot's reads does.
+    device_lag_ms: u64,
+    /// Commands sent and not yet taken up, with when they are.
+    device_queue: std::collections::VecDeque<(u64, DeviceCommand)>,
+    /// The conveyor takes a run up and never moves.
+    conveyor_never_runs: bool,
+    /// The conveyor is still ending a run the other way when the transfer's run is
+    /// sent.
+    ends_a_run_before: bool,
+}
+
+/// What the work sends the transfer device.
+#[derive(Debug, Clone)]
+enum DeviceCommand {
+    /// Stop the lift where it stands.
+    LiftStop,
+    /// Send the lift to a height on the way in, in mm.
+    LiftTo(i32),
+    /// The transfer order's command.
+    Transfer(AttachmentCommand),
 }
 
 /// A path for the runtime to start, or for `None`, the path in progress to stop.
@@ -349,6 +374,12 @@ impl SimRobot {
             settled: false,
             halted_in_dock: false,
             charger_live: false,
+            device_sent: 0,
+            device_handled: 0,
+            device_lag_ms: 0,
+            device_queue: std::collections::VecDeque::new(),
+            conveyor_never_runs: false,
+            ends_a_run_before: false,
         }
     }
 
@@ -426,6 +457,7 @@ impl SimRobot {
             dropped: &self.dropped,
             missed: &self.missed,
             transfer_device: Some(self.mode),
+            transfer_answers: Some(Answered::after(self.device_handled)),
             lift_mm: self.lift.map(|lift| lift.mm),
             charge_contactor: Some(self.charge_closed),
             charge_open: self.charge_open(now),
@@ -457,6 +489,7 @@ impl SimRobot {
             self.pio.write().unwrap();
             self.pio.read().unwrap();
             self.reads += 1;
+            self.take_up_device_commands(now);
             let commands = work.cycle(&self.sensed(now));
             if self.on_dock.last() != Some(&work.on_dock()) {
                 self.on_dock.push(work.on_dock());
@@ -495,13 +528,11 @@ impl SimRobot {
             }
             self.held = commands.charger.hold;
             self.work_held = commands.fork.hold;
-            if commands.fork.stop
-                && let Some(lift) = &mut self.lift
-            {
-                lift.target = lift.mm;
+            if commands.fork.stop && self.lift.is_some() {
+                self.send_device(work, now, DeviceCommand::LiftStop);
             }
             if let Some(mm) = commands.fork.lift {
-                self.lift_to(mm, false);
+                self.send_device(work, now, DeviceCommand::LiftTo(mm));
             }
             // As the work sends them: the cancel ahead of the path.
             if commands.cancel_navigation {
@@ -519,24 +550,8 @@ impl SimRobot {
             if self.stages.last() != Some(&commands.stage) {
                 self.stages.push(commands.stage);
             }
-            match commands.transfer {
-                Some(AttachmentCommand::Action(AttachmentAction::ConveyorForward)) => {
-                    self.conveyor = Some((true, 4));
-                }
-                Some(AttachmentCommand::Action(AttachmentAction::ConveyorReverse)) => {
-                    self.conveyor = Some((false, 4));
-                }
-                Some(AttachmentCommand::Action(AttachmentAction::LiftTo { height_mm })) => {
-                    self.lift_to(height_mm, true);
-                }
-                Some(AttachmentCommand::Cancel) => {
-                    self.conveyor = None;
-                    if let Some(lift) = &mut self.lift {
-                        lift.target = lift.mm;
-                    }
-                }
-                Some(other) => panic!("unexpected transfer command {other:?}"),
-                None => {}
+            if let Some(command) = commands.transfer {
+                self.send_device(work, now, DeviceCommand::Transfer(command));
             }
             // Last, as the robot's handshake ends once it has sent the cycle's own.
             if let Some(result) = commands.finished {
@@ -547,6 +562,79 @@ impl SimRobot {
             self.advance();
         }
         None
+    }
+
+    /// Sends `command` to the transfer device at `now`, telling the work its turn,
+    /// and takes it up at once without a lag.
+    fn send_device(&mut self, work: &mut PortWork, now: u64, command: DeviceCommand) {
+        if self.ends_a_run_before
+            && matches!(
+                command,
+                DeviceCommand::Transfer(AttachmentCommand::Action(_))
+            )
+        {
+            self.ends_a_run_before = false;
+            self.conveyor = Some((false, 3));
+        }
+        self.device_sent += 1;
+        let turn = WriteTurn::nth(self.device_sent);
+        if matches!(command, DeviceCommand::Transfer(_)) {
+            work.transfer_sent(turn, now);
+        } else {
+            work.device_sent(turn, now);
+        }
+        self.device_queue
+            .push_back((now + self.device_lag_ms, command));
+        if self.device_lag_ms == 0 {
+            self.take_up_device_commands(now);
+        }
+    }
+
+    /// The transfer device takes up the commands due by `now`, in the order sent.
+    fn take_up_device_commands(&mut self, now: u64) {
+        while self
+            .device_queue
+            .front()
+            .is_some_and(|(due, _)| *due <= now)
+        {
+            let (_, command) = self.device_queue.pop_front().unwrap();
+            self.device_handled += 1;
+            self.act_on(command);
+        }
+    }
+
+    /// What the transfer device does on `command`.
+    fn act_on(&mut self, command: DeviceCommand) {
+        match command {
+            DeviceCommand::LiftStop => {
+                if let Some(lift) = &mut self.lift {
+                    lift.target = lift.mm;
+                }
+            }
+            DeviceCommand::LiftTo(mm) => self.lift_to(mm, false),
+            DeviceCommand::Transfer(command) => match command {
+                AttachmentCommand::Action(AttachmentAction::ConveyorForward) => {
+                    if !self.conveyor_never_runs {
+                        self.conveyor = Some((true, 4));
+                    }
+                }
+                AttachmentCommand::Action(AttachmentAction::ConveyorReverse) => {
+                    if !self.conveyor_never_runs {
+                        self.conveyor = Some((false, 4));
+                    }
+                }
+                AttachmentCommand::Action(AttachmentAction::LiftTo { height_mm }) => {
+                    self.lift_to(height_mm, true);
+                }
+                AttachmentCommand::Cancel => {
+                    self.conveyor = None;
+                    if let Some(lift) = &mut self.lift {
+                        lift.target = lift.mm;
+                    }
+                }
+                other => panic!("unexpected transfer command {other:?}"),
+            },
+        }
     }
 
     /// The runtime takes a steering check asked for at `now`, as a new round with
@@ -985,6 +1073,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             dropped: &[],
             missed: &[],
             transfer_device: Some(RuntimeMode::Idle),
+            transfer_answers: None,
             lift_mm: None,
             charge_contactor: None,
             charge_open: None,
@@ -1029,6 +1118,63 @@ fn a_conveyor_that_stops_short_of_its_goal_fails_the_transfer_as_the_robots_own_
 
     assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
     assert!(!faulted);
+    assert!(robot.material.load(Ordering::Acquire), "nothing moved");
+}
+
+/// A conveyor that takes the run up and stands still, on a robot with no load sensor
+/// to say otherwise, never showed the payload moving: the transfer fails as the
+/// robot's own action rather than pass for done with the payload where it was. See
+/// ADR-108.
+#[test]
+fn a_conveyor_that_never_ran_is_no_transfer_done_without_a_load_sensor() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.senses_load = false;
+    robot.conveyor_never_runs = true;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
+    assert!(robot.material.load(Ordering::Acquire), "nothing moved");
+}
+
+/// A conveyor still finishing the run before, slow to take the next one up, shows
+/// running and then stopping before it has the new run at all: read as the new run's,
+/// the transfer would be judged over with nothing moved. Judged only once the device
+/// has taken the run up, the transfer waits for the run it asked for and the payload
+/// moves. See ADR-108.
+#[test]
+fn a_run_before_still_ending_is_not_taken_for_the_one_asked_for() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.ends_a_run_before = true;
+    robot.device_lag_ms = 300;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert!(result.is_ok(), "{result:?}");
+    assert!(robot.loaded, "the payload came on");
+    assert!(
+        !robot.material.load(Ordering::Acquire),
+        "and left the equipment"
+    );
+}
+
+/// A transfer device that never takes the run up fails the transfer as the robot's
+/// own action once it has been silent too long: waiting for its answer never waits
+/// for good.
+#[test]
+fn a_device_that_never_takes_the_run_up_fails_the_transfer() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.device_lag_ms = u64::MAX / 2;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
     assert!(robot.material.load(Ordering::Acquire), "nothing moved");
 }
 
@@ -1600,8 +1746,8 @@ fn the_work_reads_a_lifts_mode_and_height_from_one_publish() {
     let ends = AttachmentEnds::detached(mode, snapshot);
     assert_eq!(ends.mode(), RuntimeMode::Holding, "the next publish begun");
 
-    let (device, transfer) = super::transfer_reading(Some(&ends));
+    let (device, transfer, _) = super::transfer_reading(Some(&ends));
     assert_eq!(device, Some(RuntimeMode::Active));
     assert_eq!(transfer.and_then(|t| t.lift_height_mm), Some(990));
-    assert_eq!(super::transfer_reading(None), (None, None));
+    assert_eq!(super::transfer_reading(None), (None, None, None));
 }

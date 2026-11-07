@@ -94,8 +94,10 @@ impl VelocityShaper {
     /// ahead from the state the shaper left ([`Self::along_accel`]). Followed as
     /// a target instead, the step would be reached, overshot or caught up with,
     /// and the deceleration dropped in one call where it was. A step the call
-    /// cannot take as planned — another target, an acceleration the envelope
-    /// does not allow — is shaped as any target is. Only
+    /// cannot take as planned — a target above it, an acceleration the envelope
+    /// does not allow — is shaped as any target is; a target lowered below it, as
+    /// the speed the fields allow, is shaped so but slowing no less than the step.
+    /// Only
     /// a speed along the way carried on one axis, or by the size of a velocity
     /// shaped by its size and way, is taken so.
     ///
@@ -455,8 +457,9 @@ impl VelocityShaper {
             let scale = if size > top { top / size } else { 1.0 };
             let target = (target_eff.linear * scale, target_eff.lateral * scale);
             let across = (hold.lateral_accel, hold.lateral_jerk);
+            // The step holds for a target at its speed or lowered below it.
             let planned = planned
-                .filter(|&(speed, ..)| (target.0.hypot(target.1) - speed).abs() <= PLANNED_EPS)
+                .filter(|&(speed, ..)| target.0.hypot(target.1) <= speed + PLANNED_EPS)
                 .map(|(_, accel, ceiling)| (accel, ceiling.min(top)));
             let older = if after_step && planned.is_none() {
                 target
@@ -468,9 +471,7 @@ impl VelocityShaper {
             let along = target_eff.lateral == 0.0 && self.current_lateral == 0.0;
             let way = target_eff.linear.signum();
             let planned = planned
-                .filter(|&(speed, ..)| {
-                    along && (target_eff.linear.abs() - speed).abs() <= PLANNED_EPS
-                })
+                .filter(|&(speed, ..)| along && target_eff.linear.abs() <= speed + PLANNED_EPS)
                 .map(|(_, accel, ceiling)| (accel * way, ceiling.min(top) * way));
             self.shape_parts(&target_eff, (rate_linear, rate_lateral), rates, planned, dt);
         }
@@ -565,7 +566,7 @@ impl VelocityShaper {
         if jerk.is_finite() {
             let (v, a) = planned_step(
                 self.current_linear,
-                target.linear,
+                (target.linear, rate_linear),
                 (accel, decel, jerk),
                 self.accel_linear,
                 planned,
@@ -652,7 +653,7 @@ impl VelocityShaper {
         let (size, size_accel) = if jerk.is_finite() {
             planned_step(
                 speed,
-                wanted,
+                (wanted, speed_rate),
                 (accel, decel, jerk),
                 self.accel_linear,
                 planned.filter(|_| !turning_back),
@@ -758,17 +759,26 @@ const _: () = assert!(2.0 * CROSSING_SLACK_MPS < crate::field_set::OVERSPEED_TOL
 /// that step ([`VelocityShaper::plan_step`]).
 const PLANNED_EPS: f64 = 1e-9;
 
-/// The step from `vel` at `cur_accel` to `target`, m/s, at the acceleration
-/// `planned`, m/s², over `dt` s, toward its ceiling: `(target, planned)` where
-/// `planned` lands on `target` and is within `accel` speeding up and `decel`
-/// slowing down, or the ramp onto the ceiling where that asks for less. `None`
-/// otherwise, or without one planned. See [`VelocityShaper::plan_step`].
+/// The step from `vel` at `cur_accel` to `target`, m/s, moving at `rate`, m/s², at
+/// the acceleration `planned`, m/s², over `dt` s, toward its ceiling: `(target,
+/// planned)` where `planned` lands on `target` and is within `accel` speeding up and
+/// `decel` slowing down, or the ramp onto the ceiling where that asks for less.
+/// `None` otherwise, or without one planned. See [`VelocityShaper::plan_step`].
+///
+/// A target lowered below the step, as the speed the fields allow, is ramped onto as
+/// any target is, but never slowing less than the step: the step is how a point
+/// ahead, a stop among them, is reached under the jerk, and the slowing it asks for
+/// builds up from the state the shaper leaves. Eased gently onto a lower target
+/// instead, the robot is left slowing too little for the point ahead once the target
+/// no longer holds it, and runs past it. Both start from the same state, so the
+/// harder slowing is also the lower speed: the robot is never above the ramp onto
+/// the lowered target.
 ///
 /// The jerk is the planner's to keep: a step past it is one a point ahead,
 /// come too late, asks for, and is taken as asked.
 fn planned_step(
     vel: f64,
-    target: f64,
+    (target, rate): (f64, f64),
     (accel, decel, jerk): (f64, f64, f64),
     cur_accel: f64,
     planned: Option<(f64, f64)>,
@@ -783,19 +793,27 @@ fn planned_step(
     };
     let along = planned * way;
     let eps = 1e-9;
-    let allowed = along <= accel + eps
-        && along >= -decel - eps
-        && (landed - target).abs() <= 1e-6
-        && landed * way >= 0.0;
+    let allowed = along <= accel + eps && along >= -decel - eps && landed * way >= 0.0;
     if !allowed {
         return None;
     }
-    let onto = ramp_with_jerk(vel, (ceiling, 0.0), accel, decel, jerk, cur_accel, dt);
-    Some(if onto.1 * way < along {
-        onto
-    } else {
-        (target, planned)
-    })
+    if (landed - target).abs() <= 1e-6 {
+        let onto = ramp_with_jerk(vel, (ceiling, 0.0), accel, decel, jerk, cur_accel, dt);
+        return Some(if onto.1 * way < along {
+            onto
+        } else {
+            (target, planned)
+        });
+    }
+    if (target - landed) * way < 0.0 {
+        let onto = ramp_with_jerk(vel, (target, rate), accel, decel, jerk, cur_accel, dt);
+        return Some(if onto.1 * way <= along {
+            onto
+        } else {
+            (landed, planned)
+        });
+    }
+    None
 }
 
 /// Jerk-limited (S-curve) ramp: smoothly varies acceleration to avoid
@@ -1401,6 +1419,43 @@ mod tests {
                 last.1
             );
             last = (v, accel);
+        }
+    }
+
+    #[test]
+    fn a_target_lowered_below_a_planned_step_slows_no_less_than_the_step() {
+        let jerk = 2.0;
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(DriveProfile {
+            linear_jerk: jerk,
+            ..high_speed_profile()
+        });
+        let dt = 0.02;
+        for _ in 0..300 {
+            let _ = shaper.shape(&VelocityCommand::new(1.0, 0.0), dt);
+        }
+        // A stop ahead planned under the jerk, its slowing building up a jerk's step a
+        // tick from the state the shaper leaves; the fields hold the target at a speed
+        // a little under the robot's, below the first steps.
+        let (mut v, mut a) = (shaper.current_velocity().linear, shaper.along_accel());
+        let fields = v - 0.01;
+        for tick in 0..20 {
+            let planned = (-jerk).mul_add(dt, a).max(-0.55);
+            let landed = (0.5 * (a + planned)).mul_add(dt, v);
+            shaper.plan_step(landed, planned, 1.0);
+            let speed = shaper
+                .shape(&VelocityCommand::new(landed.min(fields), 0.0), dt)
+                .linear;
+            let accel = shaper.along_accel();
+            assert!(
+                accel <= planned + 1e-9,
+                "tick {tick}: slowing at {accel:.4} against the step's {planned:.4}"
+            );
+            assert!(
+                speed <= landed + 1e-12,
+                "tick {tick}: {speed} above the step"
+            );
+            (v, a) = (speed, accel);
         }
     }
 
