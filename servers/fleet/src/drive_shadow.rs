@@ -436,37 +436,78 @@ pub fn whole_link(graph: &RouteGraph, route: &[String], i: usize) -> Option<Plac
     })
 }
 
-/// The first link a robot of `outline`, let on from `route[from]` to
-/// `route[end]`, would drive too close to another robot's body or to the way
-/// that one was let on, by `table`: the index of the node it ends at, and the
-/// robots it would pass too close to. What was let on to another is that
-/// one's: a robot let on first is never passed beside on its way. A robot's
-/// own places are not among `others`.
+/// Robots' places by link: on each link, each robot's place there with its
+/// outline by [`ShadowTable::index_of`]. Built once a tick, so a judgement
+/// reads only the robots on the links the table pairs with its own.
+pub type LinkIndex<K> = HashMap<LinkKey, Vec<(K, Place, Option<usize>)>>;
+
+/// `places` of robots, each with its outline, by link.
 #[must_use]
-pub fn first_shadowed<'a, K: Copy>(
+pub fn index_places<'a, K: Copy + 'a>(
+    places: impl IntoIterator<Item = (K, Option<usize>, &'a [Place])>,
+) -> LinkIndex<K> {
+    let mut index: LinkIndex<K> = HashMap::new();
+    for (k, outline, at) in places {
+        for place in at {
+            index
+                .entry(place.link.clone())
+                .or_default()
+                .push((k, place.clone(), outline));
+        }
+    }
+    index
+}
+
+/// The robots of `index` other than `me` that a robot of `outline` at `here`
+/// interferes with by `table`, as [`meets`] judges two robots. A robot whose
+/// outline the table does not know interferes with any it could.
+#[must_use]
+pub fn touching<K: Copy + PartialEq>(
+    table: &LinkSpans,
+    here: &[Place],
+    (me, outline): (K, Option<usize>),
+    index: &LinkIndex<K>,
+) -> Vec<K> {
+    let overlap = |a: (f64, f64), from: f64, to: f64| from <= a.1 && to >= a.0;
+    let mut near = Vec::new();
+    for h in here {
+        for p in table.get(&h.link).into_iter().flatten() {
+            if !(outline.is_none_or(|m| m == p.outlines.0) && overlap(p.here_m, h.from_m, h.to_m)) {
+                continue;
+            }
+            for (k, place, theirs) in index.get(&p.link).into_iter().flatten() {
+                if *k != me
+                    && !near.contains(k)
+                    && theirs.is_none_or(|t| t == p.outlines.1)
+                    && overlap(p.there_m, place.from_m, place.to_m)
+                {
+                    near.push(*k);
+                }
+            }
+        }
+    }
+    near
+}
+
+/// The first link a robot `me` of `outline`, let on from `route[from]` to
+/// `route[end]`, would drive too close to another robot's place in `held`
+/// (its body and the way it was let on), by `table`: the index of the node it
+/// ends at, and the robots it would pass too close to. What was let on to
+/// another is that one's: a robot let on first is never passed beside on its
+/// way.
+#[must_use]
+pub fn first_shadowed<K: Copy + PartialEq>(
     table: &LinkSpans,
     graph: &RouteGraph,
     route: &[String],
     (from, end): (usize, usize),
-    outline: Option<usize>,
-    others: impl IntoIterator<Item = (K, &'a RobotPlaces)>,
+    (me, outline): (K, Option<usize>),
+    held: &LinkIndex<K>,
 ) -> Option<(usize, Vec<K>)> {
-    let others: Vec<(K, Vec<Place>, Option<usize>)> = others
-        .into_iter()
-        .map(|(k, p)| {
-            let held = p.body.iter().chain(&p.let_on).cloned().collect();
-            (k, held, p.outline)
-        })
-        .filter(|(_, held, _): &(K, Vec<Place>, Option<usize>)| !held.is_empty())
-        .collect();
     let last = end.min(route.len().saturating_sub(1));
     (from + 1..=last).find_map(|i| {
         let here = [whole_link(graph, route, i)?];
-        let near: Vec<K> = others
-            .iter()
-            .filter(|(_, held, theirs)| meets(table, (&here, outline), (held, *theirs)))
-            .map(|(k, _, _)| *k)
-            .collect();
+        let near = touching(table, &here, (me, outline), held);
         (!near.is_empty()).then_some((i, near))
     })
 }

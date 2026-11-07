@@ -52,7 +52,9 @@ use crate::overrides::{OverrideKind, Overrides};
 use uuid::Uuid;
 
 use crate::dock_fit::{self, Dock};
-use crate::drive_shadow::{Along, first_shadowed, places, whole_link};
+use crate::drive_shadow::{
+    Along, Place, first_shadowed, index_places, places, touching, whole_link,
+};
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec, MissionState};
 use crate::order::{
@@ -367,6 +369,24 @@ impl DoorSpan {
                 })
             })
             .collect()
+    }
+}
+
+/// Adds `grown`, the way `robot` was just let on, to its places and to `held`.
+fn hold_let_on(
+    places: &mut HashMap<Uuid, crate::drive_shadow::RobotPlaces>,
+    held: &mut crate::drive_shadow::LinkIndex<Uuid>,
+    robot: Uuid,
+    grown: impl Iterator<Item = Place>,
+) {
+    let Some(mine) = places.get_mut(&robot) else {
+        return;
+    };
+    for place in grown {
+        held.entry(place.link.clone())
+            .or_default()
+            .push((robot, place.clone(), mine.outline));
+        mine.let_on.push(place);
     }
 }
 
@@ -2962,6 +2982,11 @@ pub const DEFAULT_SW_UPDATE_TIMEOUT_MS: u64 =
 /// for the drive-stall limit: a stop nothing else names. See ADR-085.
 pub const DRIVE_STALLED_CODE: &str = "robot_drive_stalled";
 
+/// Alarm code standing, as a warning, on each of two robots the drive shadow
+/// paused for each other: each stands on the way the other was let on, which
+/// traffic was to keep apart. Cleared once either is resumed. See ADR-103.
+pub const SHADOW_HEAD_ON_CODE: &str = "traffic_shadow_head_on";
+
 /// How long a robot holding a move may make no progress before
 /// [`DRIVE_STALLED_CODE`] stands, unless the site sets another.
 pub const DEFAULT_DRIVE_STALL_TIMEOUT_MS: u64 = crate::drive_stall_config::DEFAULT_TIMEOUT_S * 1000;
@@ -3949,6 +3974,16 @@ pub struct FleetCore {
     /// Where each robot is on the network this tick, for the drive shadow:
     /// empty until the world's link stretch table is in. See ADR-103.
     robot_places: HashMap<Uuid, crate::drive_shadow::RobotPlaces>,
+    /// The same robots' bodies and the ways they were let on, by link: what a
+    /// release that grows may not pass beside. Grown with each release this
+    /// tick, so the robots judged later see it.
+    shadow_held: crate::drive_shadow::LinkIndex<Uuid>,
+    /// The robots the drive shadow paused, and the robots whose bodies they
+    /// would reach. Apart from [`Self::paused`], which a release that grows
+    /// resumes: a robot paused here waits for the way it was let on to be clear.
+    shadow_paused: BTreeMap<Uuid, Vec<Uuid>>,
+    /// The robots standing under [`SHADOW_HEAD_ON_CODE`].
+    shadow_head_on: BTreeSet<Uuid>,
     /// Which robot each in-flight task was dispatched to (task uuid → robot
     /// uuid), so a hard cancel can interrupt the executing robot.
     task_robot: HashMap<Uuid, Uuid>,
@@ -4321,6 +4356,9 @@ impl FleetCore {
             turn_wait_next: 0,
             releases: HashMap::new(),
             robot_places: HashMap::new(),
+            shadow_held: HashMap::new(),
+            shadow_paused: BTreeMap::new(),
+            shadow_head_on: BTreeSet::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
             held: BTreeMap::new(),
@@ -10928,8 +10966,135 @@ impl FleetCore {
                 placed.insert(robot, here);
             }
         }
+        self.shadow_held = index_places(placed.iter().flat_map(|(robot, at)| {
+            [
+                (*robot, at.outline, at.body.as_slice()),
+                (*robot, at.outline, at.let_on.as_slice()),
+            ]
+        }));
         self.robot_places = placed;
         lap.end(Phase::Shadow);
+    }
+
+    /// Pauses each robot driving by releases whose shadow, the way it covers
+    /// before it can stand, reaches another robot's body on the way it was let
+    /// on: one stopped there, or come onto it off the network. Holds keep
+    /// robots off what another was let on, so this is for what they cannot
+    /// see coming. The robot waits short of its next node for those robots, as
+    /// a shadow wait, and is resumed once no body stands on the way it was let
+    /// on, not once its shadow is clear: paused, it has almost none, and would
+    /// set off into the body again. Two paused for each other stand under
+    /// [`SHADOW_HEAD_ON_CODE`]. With no link stretch table every robot this
+    /// paused is resumed: nothing judges it. See ADR-103.
+    fn pause_shadowed(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let mut hit: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+        if let Some(world) = self.world.as_ref().filter(|world| world.shadow.ready()) {
+            let spans = world.shadow.spans();
+            let bodies = index_places(
+                self.robot_places
+                    .iter()
+                    .map(|(robot, at)| (*robot, at.outline, at.body.as_slice())),
+            );
+            for input in inputs.iter().filter(|i| drives_by_release(i)) {
+                let robot = input.robot_id;
+                let Some(at) = self.robot_places.get(&robot) else {
+                    continue;
+                };
+                let ahead = if self.shadow_paused.contains_key(&robot) {
+                    &at.let_on
+                } else {
+                    &at.shadow
+                };
+                let near = touching(&spans, ahead, (robot, at.outline), &bodies);
+                if !near.is_empty() {
+                    hit.insert(robot, near);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (robot, near) in &hit {
+            let Some(input) = inputs.iter().find(|i| i.robot_id == *robot) else {
+                continue;
+            };
+            if !self.shadow_paused.contains_key(robot) || !input.paused {
+                out.push(InterruptIntent {
+                    robot_id: *robot,
+                    interrupt: Interrupt::Pause,
+                });
+            }
+            let route = self.routes.get(robot);
+            let wait = input.route_next.and_then(|next| {
+                let route = route?;
+                let link = (
+                    route.get(next.checked_sub(1)?)?.clone(),
+                    route.get(next)?.clone(),
+                );
+                Some(NodeWait {
+                    node: link.1.clone(),
+                    holders: near.clone(),
+                    kind: WaitKind::Shadow(link),
+                })
+            });
+            if let Some(wait) = wait {
+                self.node_waits.insert(*robot, wait);
+            }
+        }
+        let resumed: Vec<Uuid> = self
+            .shadow_paused
+            .keys()
+            .copied()
+            .filter(|robot| !hit.contains_key(robot))
+            .collect();
+        for robot in resumed {
+            self.shadow_paused.remove(&robot);
+            if !self.paused.contains(&robot) {
+                out.push(InterruptIntent {
+                    robot_id: robot,
+                    interrupt: Interrupt::Resume,
+                });
+            }
+        }
+        self.stand_head_on(&hit);
+        self.shadow_paused = hit;
+        out
+    }
+
+    /// Raises [`SHADOW_HEAD_ON_CODE`] on each robot of `hit` paused for a robot
+    /// paused for it in turn, and clears it on those no longer so.
+    fn stand_head_on(&mut self, hit: &BTreeMap<Uuid, Vec<Uuid>>) {
+        let head_on: BTreeSet<Uuid> = hit
+            .iter()
+            .filter(|(robot, near)| {
+                near.iter()
+                    .any(|other| hit.get(other).is_some_and(|back| back.contains(robot)))
+            })
+            .map(|(robot, _)| *robot)
+            .collect();
+        for robot in self
+            .shadow_head_on
+            .difference(&head_on)
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            self.stand_robot_alarm(SHADOW_HEAD_ON_CODE, robot, AlarmGrade::Warning, None);
+        }
+        for robot in head_on
+            .difference(&self.shadow_head_on)
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            let others: Vec<String> = hit[&robot].iter().map(Uuid::to_string).collect();
+            self.stand_robot_alarm(
+                SHADOW_HEAD_ON_CODE,
+                robot,
+                AlarmGrade::Warning,
+                Some((
+                    "the robot and another each stand on the way the other was let on, so traffic paused both — check them".to_owned(),
+                    alarm_params([("holders", others.join(", "))]),
+                )),
+            );
+        }
+        self.shadow_head_on = head_on;
     }
 
     /// Resumes each robot stepped by its release this tick that traffic still
@@ -11068,6 +11233,7 @@ impl FleetCore {
         }
         interrupts.extend(releases);
         self.record_traffic_waits(&occupancy, &granted, &held);
+        interrupts.extend(self.pause_shadowed(inputs));
         interrupts
     }
 
@@ -11446,11 +11612,8 @@ impl FleetCore {
                     &world.graph,
                     route,
                     (release.until, end),
-                    mine.outline,
-                    self.robot_places
-                        .iter()
-                        .filter(|(other, _)| **other != step.robot)
-                        .map(|(other, places)| (*other, places)),
+                    (step.robot, mine.outline),
+                    &self.shadow_held,
                 )
             });
         let end = match shadowed {
@@ -11485,11 +11648,13 @@ impl FleetCore {
         holds.take_route(route, release.until + 1, end, step.robot, &world.lanes);
         // What it is let on is its own from now, for the drive shadow of the
         // robots judged after it this tick as for the next.
-        if let Some(mine) = self.robot_places.get_mut(&step.robot) {
-            mine.let_on.extend(
-                (release.until + 1..=end).filter_map(|i| whole_link(&world.graph, route, i)),
-            );
-        }
+        let grown = (release.until + 1..=end).filter_map(|i| whole_link(&world.graph, route, i));
+        hold_let_on(
+            &mut self.robot_places,
+            &mut self.shadow_held,
+            step.robot,
+            grown,
+        );
         // Let drive to where it stands with no way on, it holds what it stands
         // at there from now, for the robots judged after it this tick as for
         // the next.
@@ -15259,7 +15424,7 @@ impl FleetCore {
         self.routes.remove(&robot_id);
         self.route_heads.remove(&robot_id);
         self.releases.remove(&robot_id);
-        if self.paused.remove(&robot_id) {
+        if self.paused.remove(&robot_id) | self.shadow_paused.remove(&robot_id).is_some() {
             self.released.insert(robot_id);
         }
         self.last_grant.remove(&robot_id);
