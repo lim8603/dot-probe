@@ -30,6 +30,7 @@ pub mod comms_config;
 pub mod conduit_broker;
 pub mod dock_fit;
 pub mod drive_settings;
+pub mod drive_shadow;
 pub mod drive_stall_config;
 pub mod error;
 pub mod estop_latch;

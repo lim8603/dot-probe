@@ -276,6 +276,14 @@ pub struct LinkSpanPair {
 /// on it meet robots on others.
 const SPAN_STEP_M: f64 = 0.5;
 
+/// How long (m), at most, one stretch runs along `a`.
+///
+/// Where two robots meet on lanes side by side is a band, each on its lane
+/// beside the other, not every place on one against every place on the other:
+/// a stretch is a box round its hits, so a long one would read robots at
+/// opposite ends of the lanes as meeting.
+const STRETCH_M: f64 = 1.0;
+
 /// The stretches of two links where robots driving them interfere (see
 /// [`LinkSpanPair`]), by the `links` each of `models` drives, in link order and
 /// then by model.
@@ -285,8 +293,8 @@ const SPAN_STEP_M: f64 = 0.5;
 /// across, nor a robot standing on a link with another passing by. A robot is
 /// read every [`SPAN_STEP_M`] along a straight link, and every
 /// [`CURVE_STEP_M`] along a curve, facing as the link has it; hits next to each
-/// other along `a` make one stretch, widened by a step each way so a robot
-/// between two readings is not missed. A link is not paired with itself; two
+/// other along `a` make one stretch, no longer than [`STRETCH_M`], widened by
+/// a step each way so a robot between two readings is not missed. A link is not paired with itself; two
 /// links that share an end node are, as a robot just past the node and one
 /// coming in to it are not kept apart by the node's hold. The drive shadow
 /// reads this table. See ADR-103.
@@ -333,7 +341,12 @@ pub fn interfering_link_spans(
         let mut open: Option<Stretch> = None;
         for hit in hits {
             open = Some(match open {
-                Some(stretch) if hit.index <= stretch.last + 1 => stretch.with(&hit),
+                Some(stretch)
+                    if hit.index <= stretch.last + 1
+                        && hit.on_a - stretch.along_a.0 <= STRETCH_M =>
+                {
+                    stretch.with(&hit)
+                }
                 ended => {
                     if let Some(stretch) = ended {
                         push(stretch);
@@ -1400,13 +1413,24 @@ mod tests {
             let spans = interfering_link_spans(&nodes, &links, &[carrier()], every);
             assert_eq!(!spans.is_empty(), expected, "gap {gap}: {spans:?}");
             if expected {
-                assert_eq!(spans.len(), 1, "{spans:?}");
-                let span = &spans[0];
-                assert_eq!(span.a, ("a0".to_owned(), "a1".to_owned()));
-                assert_eq!(span.b, ("b0".to_owned(), "b1".to_owned()));
-                assert_eq!(span.models, (0, 0));
-                assert!(span.a_m.0 < 1e-9 && (span.a_m.1 - 10.0).abs() < 1e-9);
-                assert!(span.b_m.0 < 1e-9 && (span.b_m.1 - 10.0).abs() < 1e-9);
+                for span in &spans {
+                    assert_eq!(span.a, ("a0".to_owned(), "a1".to_owned()));
+                    assert_eq!(span.b, ("b0".to_owned(), "b1".to_owned()));
+                    assert_eq!(span.models, (0, 0));
+                    assert!(span.a_m.1 - span.a_m.0 <= STRETCH_M + 2.0 * SPAN_STEP_M + 1e-9);
+                    // Beside each other: one's fields 1.35 m ahead of its
+                    // centre reach the other's body 1.05 m behind its own.
+                    let band = 1.35 + 1.05 + 2.0 * SPAN_STEP_M;
+                    assert!(span.b_m.0 >= span.a_m.0 - band, "{span:?}");
+                    assert!(span.b_m.1 <= span.a_m.1 + band, "{span:?}");
+                }
+                let from = spans.iter().map(|s| s.a_m.0).fold(f64::MAX, f64::min);
+                let to = spans.iter().map(|s| s.a_m.1).fold(0.0, f64::max);
+                assert!(from < 1e-9 && (to - 10.0).abs() < 1e-9);
+                assert!(
+                    !spans.iter().any(|s| s.a_m.1 >= 10.0 && s.b_m.0 <= 0.0),
+                    "opposite ends do not meet"
+                );
             }
         }
     }
@@ -1423,14 +1447,17 @@ mod tests {
         ];
         let links = [link("w", "e"), link("s", "n")];
         let spans = interfering_link_spans(&nodes, &links, &[carrier()], every);
-        assert_eq!(spans.len(), 1, "{spans:?}");
+        assert!(!spans.is_empty());
         // Head on to the other's side: its fields 1.05 + 0.3 ahead, the
         // other's body 0.65 to its side, a step of widening each way.
         let reach = 1.05 + 0.3 + 0.65;
-        let (lo, hi) = spans[0].a_m;
+        let lo = spans.iter().map(|s| s.a_m.0).fold(f64::MAX, f64::min);
+        let hi = spans.iter().map(|s| s.a_m.1).fold(0.0, f64::max);
         assert!((5.0 - reach - 0.6..5.0 - reach + 0.3).contains(&lo), "{lo}");
         assert!((5.0 + reach - 0.3..5.0 + reach + 0.6).contains(&hi), "{hi}");
-        assert!(spans[0].b_m.0 > 2.0 && spans[0].b_m.1 < 8.0, "{spans:?}");
+        for span in &spans {
+            assert!(span.b_m.0 > 2.0 && span.b_m.1 < 8.0, "{spans:?}");
+        }
     }
 
     /// A link is not paired with itself, links a model does not drive are not

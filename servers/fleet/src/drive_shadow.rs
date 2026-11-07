@@ -1,0 +1,438 @@
+//! The drive shadow: where on the network each robot is and is about to be,
+//! read against where the others are, so traffic stops letting a robot on
+//! before their bodies and fields meet.
+//!
+//! Holds keep two robots off one link and off nodes that interfere. What they
+//! do not see is two robots on different links passing too close, side by
+//! side or across, or a robot standing on a link with another passing by. A
+//! robot's place is a stretch of a link its centre covers: a point where it
+//! stands, and the way ahead it may still drive before it can stop, along the
+//! route it was let on, while it moves. Two places meet where the world's
+//! link stretch table (see [`probe_world::interfering_link_spans`]) says
+//! robots of their outlines interfere.
+//!
+//! The table is worked out off the tick: on a site of a thousand links it
+//! takes a large part of a second, and the outlines it is for grow as robots
+//! join. Until the first one is in, the shadow judges nothing, which leaves
+//! traffic as it was without it. Coordination, not a safety device: the
+//! robots' scanners keep them apart. See ADR-103.
+
+use std::collections::HashMap;
+use std::sync::{Arc, mpsc};
+
+use probe_world::{RouteGraph, SiteLink, SiteNode, interfering_link_spans};
+
+use crate::node_pairs::{RobotOutline, models_of};
+
+/// A link by its `(from, to)` nodes.
+pub type LinkKey = (String, String);
+
+/// A stretch of another link a robot on a link interferes with, and for which
+/// robots: the outlines, by [`ShadowTable::index_of`], one here and the other
+/// there, and how far along each link their centres are, m.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpanPartner {
+    pub link: LinkKey,
+    pub outlines: (usize, usize),
+    pub here_m: (f64, f64),
+    pub there_m: (f64, f64),
+}
+
+/// Link → the stretches of other links that interfere with stretches of it.
+pub type LinkSpans = HashMap<LinkKey, Vec<SpanPartner>>;
+
+/// The link stretch table, worked out off the tick for the outlines robots
+/// have come with. Empty until the first one is in.
+#[derive(Debug, Default)]
+pub struct ShadowTable {
+    built_for: Option<Vec<RobotOutline>>,
+    spans: Arc<LinkSpans>,
+    pending: Option<Pending>,
+    /// Work the table out where it is asked for, as a test does to stay
+    /// deterministic.
+    inline: bool,
+}
+
+/// A table being worked out on another thread, and the outlines it is for.
+#[derive(Debug)]
+struct Pending {
+    outlines: Vec<RobotOutline>,
+    done: mpsc::Receiver<LinkSpans>,
+}
+
+impl ShadowTable {
+    /// A table worked out where it is asked for, never on another thread.
+    #[must_use]
+    pub fn inline() -> Self {
+        Self {
+            inline: true,
+            ..Self::default()
+        }
+    }
+
+    /// Takes a table worked out since, then has one worked out on `graph` for
+    /// `outlines` and those it is for already, unless those cover `outlines`
+    /// or one is still being worked out: the next call after it is in asks
+    /// again. Robots of one outline count once; outlines only grow, so a
+    /// table for fewer stays right, only no tighter, as the node pair table
+    /// does.
+    pub fn refresh(&mut self, graph: &RouteGraph, outlines: Vec<RobotOutline>) {
+        self.poll();
+        if self.pending.is_some() {
+            return;
+        }
+        let mut outlines: Vec<RobotOutline> = match &self.built_for {
+            Some(built) if outlines.iter().all(|o| built.contains(o)) => return,
+            Some(built) => built.iter().copied().chain(outlines).collect(),
+            None => outlines,
+        };
+        outlines.sort_by(RobotOutline::order);
+        outlines.dedup();
+        if self.inline {
+            self.spans = Arc::new(work_out(graph, &outlines));
+            self.built_for = Some(outlines);
+            return;
+        }
+        let (send, done) = mpsc::channel();
+        let (graph, for_outlines) = (graph.clone(), outlines.clone());
+        let spawned = std::thread::Builder::new()
+            .name("drive-shadow-table".to_owned())
+            .spawn(move || {
+                // A receiver gone with its world has nothing left to take it.
+                let _ = send.send(work_out(&graph, &for_outlines));
+            });
+        match spawned {
+            Ok(_) => self.pending = Some(Pending { outlines, done }),
+            Err(e) => {
+                tracing::warn!(error = %e, "the drive shadow table could not be worked out; asked again next time");
+            }
+        }
+    }
+
+    /// Takes the table worked out on another thread, when it is in.
+    pub fn poll(&mut self) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        match pending.done.try_recv() {
+            Ok(spans) => {
+                self.spans = Arc::new(spans);
+                self.built_for = Some(pending.outlines);
+            }
+            Err(mpsc::TryRecvError::Empty) => self.pending = Some(pending),
+            // The thread is gone without a table: asked again next time.
+            Err(mpsc::TryRecvError::Disconnected) => {}
+        }
+    }
+
+    /// Whether a table is in: before one is, the shadow judges nothing.
+    #[must_use]
+    pub fn ready(&self) -> bool {
+        self.built_for.is_some()
+    }
+
+    /// The index of `outline` among those the table is for, which
+    /// [`SpanPartner::outlines`] name robots by.
+    #[must_use]
+    pub fn index_of(&self, outline: &RobotOutline) -> Option<usize> {
+        self.built_for.as_ref()?.iter().position(|o| o == outline)
+    }
+
+    /// The table as it stands.
+    #[must_use]
+    pub fn spans(&self) -> Arc<LinkSpans> {
+        Arc::clone(&self.spans)
+    }
+}
+
+/// The link stretch table on `graph` for `outlines`, each pair both ways.
+fn work_out(graph: &RouteGraph, outlines: &[RobotOutline]) -> LinkSpans {
+    let started = std::time::Instant::now();
+    let models = models_of(outlines);
+    let nodes: Vec<SiteNode<'_>> = graph.nodes().map(SiteNode::of).collect();
+    let links = graph.links();
+    let site_links: Vec<SiteLink<'_>> = links.iter().map(SiteLink::of).collect();
+    let drives = |m: usize, i: usize| links[i].trajectory.is_none() || outlines[m].follows_curves;
+    let mut spans = LinkSpans::new();
+    let mut count = 0;
+    for pair in interfering_link_spans(&nodes, &site_links, &models, drives) {
+        count += 1;
+        spans.entry(pair.b.clone()).or_default().push(SpanPartner {
+            link: pair.a.clone(),
+            outlines: (pair.models.1, pair.models.0),
+            here_m: pair.b_m,
+            there_m: pair.a_m,
+        });
+        spans.entry(pair.a).or_default().push(SpanPartner {
+            link: pair.b,
+            outlines: pair.models,
+            here_m: pair.a_m,
+            there_m: pair.b_m,
+        });
+    }
+    tracing::info!(
+        outlines = outlines.len(),
+        stretches = count,
+        links = spans.len(),
+        elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+        "the drive shadow's link stretches are worked out"
+    );
+    spans
+}
+
+/// A stretch of a link a robot's centre covers, m from the link's `from`
+/// node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub link: LinkKey,
+    pub from_m: f64,
+    pub to_m: f64,
+}
+
+/// How far off a link (m) a robot may stand and still be read as on it.
+pub const ON_LINK_M: f64 = 0.5;
+
+/// Where a robot at `(x, y)` stands on `link`: the point along it nearest,
+/// or `None` for a link the graph does not have or one it stands farther off
+/// than [`ON_LINK_M`].
+#[must_use]
+pub fn standing_on(graph: &RouteGraph, link: &LinkKey, x: f64, y: f64) -> Option<Place> {
+    let (gap, along) = graph.shape(&link.0, &link.1)?.place(x, y);
+    (gap <= ON_LINK_M).then(|| Place {
+        link: link.clone(),
+        from_m: along,
+        to_m: along,
+    })
+}
+
+/// Where a robot at `(x, y)` that is not on a route stands: on the nearest
+/// link within [`ON_LINK_M`], or `None` off the network. A link and its way
+/// back are one lane, so the first of the two is taken.
+#[must_use]
+pub fn standing_off_route(graph: &RouteGraph, x: f64, y: f64) -> Option<Place> {
+    graph
+        .links()
+        .iter()
+        .filter_map(|l| {
+            let (gap, along) = graph.shape(&l.from, &l.to)?.place(x, y);
+            Some((gap, l, along))
+        })
+        .filter(|(gap, _, _)| *gap <= ON_LINK_M)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, l, along)| Place {
+            link: (l.from.clone(), l.to.clone()),
+            from_m: along,
+            to_m: along,
+        })
+}
+
+/// How far a robot at `speed` (m/s) covers before it stands, slowing at
+/// `decel` (m/s²) after `latency_s` of going on: what its shadow reaches
+/// ahead of it, m. None for a speed or deceleration that is not a positive
+/// number.
+#[must_use]
+pub fn reach_m(speed: f64, decel: f64, latency_s: f64) -> f64 {
+    if !(speed.is_finite() && speed > 0.0 && decel.is_finite() && decel > 0.0) {
+        return 0.0;
+    }
+    speed.mul_add(latency_s.max(0.0), speed * speed / (2.0 * decel))
+}
+
+/// The way a robot at `at_m` along the link from `route[next - 1]` to
+/// `route[next]` may still drive before it stands: `reach` (m) along the route,
+/// no farther than `route[until]`, where it was let on to. One place per link,
+/// the first from where it is; none for a robot at the start of its route or
+/// a route the graph does not have.
+#[must_use]
+pub fn shadow(
+    graph: &RouteGraph,
+    route: &[String],
+    (next, until): (usize, usize),
+    at_m: f64,
+    reach: f64,
+) -> Vec<Place> {
+    let mut out = Vec::new();
+    let mut left = reach;
+    let mut from_m = at_m;
+    let end = until.min(route.len().saturating_sub(1));
+    let mut i = next;
+    while i >= 1 && i <= end && left > 0.0 {
+        let link = (route[i - 1].clone(), route[i].clone());
+        let Some(shape) = graph.shape(&link.0, &link.1) else {
+            break;
+        };
+        let to_m = (from_m + left).min(shape.length);
+        left -= to_m - from_m;
+        out.push(Place { link, from_m, to_m });
+        from_m = 0.0;
+        i += 1;
+    }
+    out
+}
+
+/// Whether a robot of outline `mine` at `here` and one of outline `theirs` at
+/// `there` interfere by `table`. A robot whose outline the table does not know
+/// interferes with any it could. Places on one link are left to holds.
+#[must_use]
+pub fn meets(
+    table: &LinkSpans,
+    (here, mine): (&[Place], Option<usize>),
+    (there, theirs): (&[Place], Option<usize>),
+) -> bool {
+    let overlap = |a: (f64, f64), from: f64, to: f64| from <= a.1 && to >= a.0;
+    here.iter().any(|h| {
+        table.get(&h.link).is_some_and(|partners| {
+            partners.iter().any(|p| {
+                mine.is_none_or(|m| m == p.outlines.0)
+                    && theirs.is_none_or(|t| t == p.outlines.1)
+                    && overlap(p.here_m, h.from_m, h.to_m)
+                    && there
+                        .iter()
+                        .any(|t| t.link == p.link && overlap(p.there_m, t.from_m, t.to_m))
+            })
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::node_pairs::Footprint;
+
+    /// Two 10 m lanes `A0 → A1` and `B0 → B1`, `gap` apart, and `A1 → A2`
+    /// on from the first.
+    fn lanes(gap: f64) -> RouteGraph {
+        let nodes = serde_json::json!([
+            {"id": "A0", "position": {"x": 0.0, "y": 0.0, "theta": 0.0}},
+            {"id": "A1", "position": {"x": 10.0, "y": 0.0, "theta": 0.0}},
+            {"id": "A2", "position": {"x": 20.0, "y": 0.0, "theta": 0.0}},
+            {"id": "B0", "position": {"x": 0.0, "y": gap, "theta": 0.0}},
+            {"id": "B1", "position": {"x": 10.0, "y": gap, "theta": 0.0}},
+        ]);
+        let links = serde_json::json!([
+            {"id": "A", "from": "A0", "to": "A1"},
+            {"id": "A+", "from": "A1", "to": "A2"},
+            {"id": "B", "from": "B0", "to": "B1"},
+        ]);
+        RouteGraph::from_nodes_and_links(
+            serde_json::from_value(nodes).unwrap(),
+            &serde_json::from_value::<Vec<probe_world::RouteLink>>(links).unwrap(),
+        )
+    }
+
+    fn carrier() -> RobotOutline {
+        RobotOutline {
+            footprint: Footprint {
+                length_m: 2.1,
+                width_m: 1.3,
+                field_side_margin_m: 0.3,
+                field_front_margin_m: 0.3,
+            },
+            turns_on_spot: true,
+            follows_curves: true,
+        }
+    }
+
+    fn key(from: &str, to: &str) -> LinkKey {
+        (from.to_owned(), to.to_owned())
+    }
+
+    fn at(link: LinkKey, m: f64) -> Place {
+        Place {
+            link,
+            from_m: m,
+            to_m: m,
+        }
+    }
+
+    /// Carriers side by side 1.5 m apart meet; 1.7 m apart, or 5 m along
+    /// one another, they do not. A robot of an outline the table does not
+    /// know meets any it could.
+    #[test]
+    fn robots_on_lanes_side_by_side_meet_only_alongside() {
+        for (gap, alongside) in [(1.5, true), (1.7, false)] {
+            let graph = lanes(gap);
+            let mut table = ShadowTable::inline();
+            table.refresh(&graph, vec![carrier()]);
+            assert!(table.ready());
+            let spans = table.spans();
+            let one = table.index_of(&carrier());
+            let a = [at(key("A0", "A1"), 5.0)];
+            let b = [at(key("B0", "B1"), 5.0)];
+            assert_eq!(meets(&spans, (&a, one), (&b, one)), alongside, "gap {gap}");
+            assert_eq!(meets(&spans, (&b, one), (&a, one)), alongside, "both ways");
+            let unknown = table.index_of(&RobotOutline {
+                turns_on_spot: false,
+                ..carrier()
+            });
+            assert_eq!(unknown, None);
+            assert_eq!(meets(&spans, (&a, unknown), (&b, one)), alongside);
+            let behind = [at(key("B0", "B1"), 0.0)];
+            let ahead = [at(key("A0", "A1"), 10.0)];
+            assert!(!meets(&spans, (&ahead, one), (&behind, one)), "gap {gap}");
+        }
+    }
+
+    /// A shadow follows the route the robot was let on, from where it is,
+    /// and ends where it was let on to or where its reach runs out.
+    #[test]
+    fn a_shadow_runs_along_the_route_to_where_the_robot_was_let_on() {
+        let graph = lanes(1.5);
+        let route: Vec<String> = ["A0", "A1", "A2"].map(str::to_owned).to_vec();
+        let far = shadow(&graph, &route, (1, 2), 8.0, 5.0);
+        assert_eq!(
+            far,
+            [
+                Place {
+                    link: key("A0", "A1"),
+                    from_m: 8.0,
+                    to_m: 10.0
+                },
+                Place {
+                    link: key("A1", "A2"),
+                    from_m: 0.0,
+                    to_m: 3.0
+                },
+            ]
+        );
+        let let_on_to_a1 = shadow(&graph, &route, (1, 1), 8.0, 5.0);
+        assert_eq!(let_on_to_a1.len(), 1);
+        assert!((let_on_to_a1[0].to_m - 10.0).abs() < 1e-9);
+        assert!(shadow(&graph, &route, (0, 2), 0.0, 5.0).is_empty());
+        assert!((reach_m(1.0, 0.5, 0.4) - 1.4).abs() < 1e-9);
+        assert!(reach_m(0.0, 0.5, 0.4).abs() < 1e-12);
+    }
+
+    /// A robot is read on a link it is near, and off the route on the
+    /// nearest link; one off the network is on none.
+    #[test]
+    fn a_robot_is_read_on_the_link_it_stands_by() {
+        let graph = lanes(3.0);
+        let on = standing_on(&graph, &key("A0", "A1"), 4.0, 0.2).expect("on A");
+        assert!((on.from_m - 4.0).abs() < 1e-9);
+        assert!(standing_on(&graph, &key("A0", "A1"), 4.0, 1.0).is_none());
+        let off = standing_off_route(&graph, 6.0, 2.8).expect("on B");
+        assert_eq!(off.link, key("B0", "B1"));
+        assert!(standing_off_route(&graph, 6.0, 1.5).is_none());
+    }
+
+    /// Worked out on another thread, the table comes in on a later poll.
+    #[test]
+    fn the_table_comes_in_off_the_tick() {
+        let graph = lanes(1.5);
+        let mut table = ShadowTable::default();
+        table.refresh(&graph, vec![carrier()]);
+        let started = std::time::Instant::now();
+        while !table.ready() && started.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            table.poll();
+        }
+        assert!(table.ready());
+        assert!(!table.spans().is_empty());
+        table.refresh(&graph, vec![carrier()]);
+        assert!(
+            table.pending.is_none(),
+            "an outline it has is not asked for again"
+        );
+    }
+}
