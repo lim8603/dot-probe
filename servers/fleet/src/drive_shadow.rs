@@ -20,6 +20,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
 
+use probe_fleet_interface::{DriveLimitsReport, ReportedLimit};
+use probe_motion::drive_limits::Axes;
 use probe_world::{RouteGraph, SiteLink, SiteNode, interfering_link_spans};
 
 use crate::node_pairs::{RobotOutline, models_of};
@@ -51,6 +53,19 @@ pub struct ShadowTable {
     /// Work the table out where it is asked for, as a test does to stay
     /// deterministic.
     inline: bool,
+}
+
+/// A copy has the table as it stands; one still being worked out is asked for
+/// again by the copy's next refresh.
+impl Clone for ShadowTable {
+    fn clone(&self) -> Self {
+        Self {
+            built_for: self.built_for.clone(),
+            spans: Arc::clone(&self.spans),
+            pending: None,
+            inline: self.inline,
+        }
+    }
 }
 
 /// A table being worked out on another thread, and the outlines it is for.
@@ -228,7 +243,7 @@ pub fn standing_off_route(graph: &RouteGraph, x: f64, y: f64) -> Option<Place> {
 
 /// How far a robot at `speed` (m/s) covers before it stands, slowing at
 /// `decel` (m/s²) after `latency_s` of going on: what its shadow reaches
-/// ahead of it, m. None for a speed or deceleration that is not a positive
+/// ahead of it, m. Nothing for a speed or deceleration that is not a positive
 /// number.
 #[must_use]
 pub fn reach_m(speed: f64, decel: f64, latency_s: f64) -> f64 {
@@ -292,6 +307,121 @@ pub fn meets(
             })
         })
     })
+}
+
+/// How a robot drives now, as its latest report gives it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DriveNow {
+    /// Linear speed, m/s; below zero backing up.
+    pub speed: f64,
+    /// The deceleration it slows by, m/s²; `None` where it does not say.
+    pub decel: Option<f64>,
+    /// The acceleration it speeds up by, m/s²; `None` where it does not say.
+    pub accel: Option<f64>,
+    /// The top speed it drives by now, m/s; `None` where it does not say.
+    pub top: Option<f64>,
+}
+
+impl DriveNow {
+    /// A robot at `speed` driving by `limits`, the limits it reports. A limit
+    /// that is not a positive number counts as not said.
+    #[must_use]
+    pub fn of(speed: f64, limits: Option<&DriveLimitsReport>) -> Self {
+        let axis = |pick: fn(&Axes<Option<ReportedLimit>>) -> Option<&ReportedLimit>| {
+            limits
+                .and_then(|l| pick(&l.axes))
+                .map(|l| l.value)
+                .filter(|v| v.is_finite() && *v > 0.0)
+        };
+        Self {
+            speed,
+            decel: axis(|a| a.decel_mps2.as_ref()),
+            accel: axis(|a| a.accel_mps2.as_ref()),
+            top: axis(|a| a.speed_mps.as_ref()),
+        }
+    }
+
+    /// How far the robot covers before it stands, m: going on for
+    /// `latency_s`, speeding up all that while as hard as it may up to its top,
+    /// then slowing at its deceleration, or at `decel` where it does not say.
+    #[must_use]
+    pub fn reach_m(&self, decel: f64, latency_s: f64) -> f64 {
+        let gained = self.speed.abs() + self.accel.unwrap_or(0.0) * latency_s.max(0.0);
+        let speed = self
+            .top
+            .map_or(gained, |top| gained.min(top.max(self.speed.abs())));
+        reach_m(speed, self.decel.unwrap_or(decel), latency_s)
+    }
+}
+
+/// Where one robot is on the network, read against the others by [`meets`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RobotPlaces {
+    /// Its outline by [`ShadowTable::index_of`]; `None` for one the table
+    /// does not know.
+    pub outline: Option<usize>,
+    /// Where its centre is on a link. None at a node, which the node pairs
+    /// judge, or off the network.
+    pub body: Vec<Place>,
+    /// The way ahead it was let on and has not driven: to the end of its
+    /// release, or for a robot that drives no release, as far as its shadow.
+    /// A release is never taken back, so this much of the way is the robot's.
+    pub let_on: Vec<Place>,
+    /// The way it covers before it can stand, at the speed it drives.
+    pub shadow: Vec<Place>,
+}
+
+/// A robot's way along its route: `route[next]` the node it drives to next,
+/// `route[until]` the last it was let on to, and whether it drives by
+/// releases.
+#[derive(Debug, Clone, Copy)]
+pub struct Along<'a> {
+    pub route: &'a [String],
+    pub next: usize,
+    pub until: usize,
+    pub released: bool,
+}
+
+/// Where a robot at `(x, y)` is: on the link of `along` it drives, or, off a
+/// route or more than [`ON_LINK_M`] off that link, on the nearest one; `at_node`
+/// when it stands at a node. Its shadow reaches `reach` m along its route.
+#[must_use]
+pub fn places(
+    graph: &RouteGraph,
+    (x, y): (f64, f64),
+    at_node: bool,
+    along: Option<Along<'_>>,
+    reach: f64,
+) -> RobotPlaces {
+    let on_way = along.and_then(|a| {
+        let link = (
+            a.route.get(a.next.checked_sub(1)?)?.clone(),
+            a.route.get(a.next)?.clone(),
+        );
+        Some((standing_on(graph, &link, x, y)?, a))
+    });
+    let Some((at, a)) = on_way else {
+        return RobotPlaces {
+            body: if at_node {
+                Vec::new()
+            } else {
+                standing_off_route(graph, x, y).into_iter().collect()
+            },
+            ..RobotPlaces::default()
+        };
+    };
+    let way = |reach| shadow(graph, a.route, (a.next, a.until), at.from_m, reach);
+    let shadow = way(reach);
+    RobotPlaces {
+        outline: None,
+        let_on: if a.released {
+            way(f64::INFINITY)
+        } else {
+            shadow.clone()
+        },
+        shadow,
+        body: if at_node { Vec::new() } else { vec![at] },
+    }
 }
 
 #[cfg(test)]
@@ -414,6 +544,69 @@ mod tests {
         let off = standing_off_route(&graph, 6.0, 2.8).expect("on B");
         assert_eq!(off.link, key("B0", "B1"));
         assert!(standing_off_route(&graph, 6.0, 1.5).is_none());
+    }
+
+    /// A robot on its route has its body where it is, the way it was let on
+    /// and its shadow; one that drives no release was let on as far as its
+    /// shadow. Off its route or at a node it has a body on the nearest link or
+    /// none.
+    #[test]
+    fn a_robot_is_placed_on_its_way() {
+        let graph = lanes(3.0);
+        let route: Vec<String> = ["A0", "A1", "A2"].map(str::to_owned).to_vec();
+        let along = |released| Along {
+            route: &route,
+            next: 1,
+            until: 2,
+            released,
+        };
+        let on = places(&graph, (4.0, 0.1), false, Some(along(true)), 3.0);
+        assert_eq!(on.body, [at(key("A0", "A1"), 4.0)]);
+        assert_eq!(on.let_on.len(), 2, "to the end of its release");
+        assert!((on.let_on[1].to_m - 10.0).abs() < 1e-9);
+        assert_eq!(on.shadow.len(), 1);
+        assert!((on.shadow[0].to_m - 7.0).abs() < 1e-9);
+        let unreleased = places(&graph, (4.0, 0.1), false, Some(along(false)), 3.0);
+        assert_eq!(unreleased.let_on, unreleased.shadow);
+        let at_node = places(&graph, (0.0, 0.0), true, Some(along(true)), 3.0);
+        assert!(at_node.body.is_empty());
+        assert_eq!(at_node.let_on.len(), 2, "it drives on from the node");
+        let aside = places(&graph, (6.0, 2.8), false, Some(along(true)), 3.0);
+        assert_eq!(aside.body, [at(key("B0", "B1"), 6.0)], "off its route");
+        assert!(aside.let_on.is_empty() && aside.shadow.is_empty());
+        assert!(places(&graph, (6.0, 1.5), false, None, 3.0).body.is_empty());
+    }
+
+    /// The reach takes the robot's own limits, speeding up through the
+    /// latency no faster than its top; one that says none slows as asked.
+    #[test]
+    fn a_robot_reaches_by_its_own_limits() {
+        use probe_fleet_interface::LimitSource;
+        let limit = |value| {
+            Some(ReportedLimit {
+                value,
+                source: LimitSource::Hardware,
+            })
+        };
+        let mut axes = Axes::from_fn(|_| None);
+        (axes.decel_mps2, axes.accel_mps2, axes.speed_mps) = (limit(1.0), limit(0.5), limit(1.2));
+        let report = DriveLimitsReport {
+            axes,
+            ..DriveLimitsReport::default()
+        };
+        let drive = DriveNow::of(1.0, Some(&report));
+        assert_eq!(
+            (drive.decel, drive.accel, drive.top),
+            (Some(1.0), Some(0.5), Some(1.2))
+        );
+        // 1.0 + 0.5 · 0.6 = 1.3, held to 1.2: 1.2 · 0.6 + 1.2² / 2.
+        assert!((drive.reach_m(0.5, 0.6) - (0.72 + 0.72)).abs() < 1e-9);
+        let unsaid = DriveNow::of(-1.0, None);
+        assert!(
+            (unsaid.reach_m(0.5, 0.6) - (0.6 + 1.0)).abs() < 1e-9,
+            "backing up"
+        );
+        assert!(DriveNow::default().reach_m(0.5, 0.6).abs() < 1e-12);
     }
 
     /// Worked out on another thread, the table comes in on a later poll.

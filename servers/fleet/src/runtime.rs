@@ -2770,6 +2770,10 @@ impl FleetRuntime {
                         .snapshot
                         .route_next
                         .and_then(|n| usize::try_from(n).ok()),
+                    drive: crate::drive_shadow::DriveNow::of(
+                        report.snapshot.velocity,
+                        report.snapshot.drive_limits.as_ref(),
+                    ),
                     released_until: report
                         .snapshot
                         .released_until
@@ -3615,6 +3619,7 @@ mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            drive: crate::drive_shadow::DriveNow::default(),
             released_until: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
@@ -3713,6 +3718,7 @@ mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            drive: crate::drive_shadow::DriveNow::default(),
             released_until: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,

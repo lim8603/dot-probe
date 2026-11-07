@@ -298,6 +298,7 @@ fn robot_input(
         reported_task: snapshot.current_task,
         reported_executing: snapshot.reported_executing,
         route_next: snapshot.route_next.and_then(|n| usize::try_from(n).ok()),
+        drive: crate::drive_shadow::DriveNow::of(snapshot.velocity, snapshot.drive_limits.as_ref()),
         released_until: snapshot
             .released_until
             .and_then(|n| usize::try_from(n).ok()),

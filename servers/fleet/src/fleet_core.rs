@@ -52,6 +52,7 @@ use crate::overrides::{OverrideKind, Overrides};
 use uuid::Uuid;
 
 use crate::dock_fit::{self, Dock};
+use crate::drive_shadow::{Along, places};
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec, MissionState};
 use crate::order::{
@@ -164,6 +165,9 @@ pub struct WorldContext {
     /// Derived with the robots that drive the graph above: the nodes traffic
     /// holds together. Worked out again for a new graph or new robots.
     node_pairs: crate::node_pairs::NodePairs,
+    /// Derived the same way, off the tick: the stretches of links where robots
+    /// on two of them interfere, for the drive shadow. See ADR-103.
+    shadow: crate::drive_shadow::ShadowTable,
 }
 
 /// What of the network a robot's routes may take beyond what every robot may:
@@ -717,6 +721,7 @@ impl WorldContext {
             lanes,
             wait_nodes: Vec::new(),
             node_pairs: crate::node_pairs::NodePairs::default(),
+            shadow: crate::drive_shadow::ShadowTable::default(),
         };
         world.wait_nodes = world.sift_wait_nodes();
         world
@@ -3377,6 +3382,9 @@ pub struct RobotInput {
     /// the robot says it has got: the index of the route node it drives to next.
     /// `None` when it does not say. See ADR-051.
     pub route_next: Option<usize>,
+    /// How the robot drives now: its speed and the limits it reports it
+    /// drives by. The drive shadow reads how far it covers before it stands.
+    pub drive: crate::drive_shadow::DriveNow,
     /// How far along that route the robot says it holds a release: the index
     /// of the node it may drive up to. `None` when it does not say. See
     /// ADR-103.
@@ -3914,6 +3922,9 @@ pub struct FleetCore {
     /// What each robot that drives by releases has been let drive of its
     /// route: set with the route, grown by traffic, dropped with the route.
     releases: HashMap<Uuid, RouteRelease>,
+    /// Where each robot is on the network this tick, for the drive shadow:
+    /// empty until the world's link stretch table is in. See ADR-103.
+    robot_places: HashMap<Uuid, crate::drive_shadow::RobotPlaces>,
     /// Which robot each in-flight task was dispatched to (task uuid → robot
     /// uuid), so a hard cancel can interrupt the executing robot.
     task_robot: HashMap<Uuid, Uuid>,
@@ -4285,6 +4296,7 @@ impl FleetCore {
             turn_wait_since: HashMap::new(),
             turn_wait_next: 0,
             releases: HashMap::new(),
+            robot_places: HashMap::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
             held: BTreeMap::new(),
@@ -10806,14 +10818,66 @@ impl FleetCore {
         (progress, holds)
     }
 
-    /// Works out again which nodes traffic holds together, if the robots in
-    /// `inputs` or the world changed since (see [`robot_outline`]).
+    /// Works out again which nodes traffic holds together, and has the drive
+    /// shadow's link stretch table worked out again off the tick, if the robots
+    /// in `inputs` or the world changed since (see [`robot_outline`]).
     fn refresh_node_pairs(&mut self, inputs: &[RobotInput]) {
         let Some(world) = self.world.as_mut() else {
             return;
         };
-        let outlines = inputs.iter().filter_map(robot_outline).collect();
+        let outlines: Vec<_> = inputs.iter().filter_map(robot_outline).collect();
+        world.shadow.refresh(&world.graph, outlines.clone());
         world.node_pairs.refresh(&world.graph, outlines);
+    }
+
+    /// Reads where each robot that reports its place is on the network this
+    /// tick, for the drive shadow: its body, the way it was let on, and the
+    /// way it covers before it stands. None until the world's link stretch
+    /// table is in. See ADR-103.
+    fn place_robots(&mut self, inputs: &[RobotInput], progress: &HashMap<Uuid, RouteProgress>) {
+        let lap = Lap::start(self.tick_times.as_ref());
+        let mut placed = HashMap::new();
+        if let Some(world) = self.world.as_ref().filter(|world| world.shadow.ready()) {
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "a latency of a few hundred ms is exact in f64"
+            )]
+            let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
+            for input in inputs.iter().filter(|i| i.localized && !i.silent) {
+                let robot = input.robot_id;
+                let released = drives_by_release(input);
+                let along = match (self.routes.get(&robot), progress.get(&robot)) {
+                    (Some(route), Some(RouteProgress::Next(next))) => Some(Along {
+                        route,
+                        next: *next,
+                        until: if released {
+                            self.releases
+                                .get(&robot)
+                                .map(|release| release.until)
+                                .or(input.released_until)
+                                .unwrap_or(*next)
+                        } else {
+                            route.len().saturating_sub(1)
+                        },
+                        released,
+                    }),
+                    _ => None,
+                };
+                let (x, y) = input.position;
+                let reach = input.drive.reach_m(RELEASE_DECEL_MPS2, late_s);
+                let mut here = places(
+                    &world.graph,
+                    (x, y),
+                    world.node_at(x, y).is_some(),
+                    along,
+                    reach,
+                );
+                here.outline = robot_outline(input).and_then(|o| world.shadow.index_of(&o));
+                placed.insert(robot, here);
+            }
+        }
+        self.robot_places = placed;
+        lap.end(Phase::Shadow);
     }
 
     /// Resumes each robot stepped by its release this tick that traffic still
@@ -10845,6 +10909,7 @@ impl FleetCore {
         self.clear_traffic_waits();
         self.recover_releases(inputs);
         let (progress, holds) = self.progress_and_holds(inputs);
+        self.place_robots(inputs, &progress);
         // Phase 1 — build occupancy + per-hop requests (immutable world borrow).
         // The guard and the borrow are the same statement, so there is no gap
         // between "we checked" and "we took it" for an edit to slip into.
@@ -16387,6 +16452,7 @@ pub(crate) mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            drive: crate::drive_shadow::DriveNow::default(),
             released_until: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
@@ -18223,6 +18289,7 @@ pub(crate) mod tests {
             reported_task: None,
             reported_executing: None,
             route_next: None,
+            drive: crate::drive_shadow::DriveNow::default(),
             released_until: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
@@ -18730,6 +18797,108 @@ pub(crate) mod tests {
             "{:?}",
             d.interrupts
         );
+    }
+
+    /// Each tick the drive shadow reads where each robot is: one driving by
+    /// releases on a link has its body there, the way it was let on to the end
+    /// of its release, and a shadow as far as it covers before it stands; one
+    /// standing at a node has no body on a link. Nothing is read before the
+    /// link stretch table is in. See ADR-103.
+    #[test]
+    fn each_tick_the_drive_shadow_reads_where_the_robots_are() {
+        use crate::drive_shadow::{DriveNow, Place, ShadowTable};
+        let nodes: Vec<RouteNode> = (0..7)
+            .map(|i| node(&format!("N{i}"), 4.0 * f64::from(i), 0.0))
+            .collect();
+        let links: Vec<RouteLink> = (0..6)
+            .flat_map(|i| two_way(&format!("L{i}"), &format!("N{i}"), &format!("N{}", i + 1)))
+            .collect();
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new());
+        let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let wait = Uuid::new_v4();
+        core.wait_moves.insert(
+            robot,
+            ParkMove {
+                task: wait,
+                node: "N6".to_owned(),
+                accepted: true,
+            },
+        );
+        let route: Vec<String> = (0..7).map(|i| format!("N{i}")).collect();
+        core.take_route(robot, wait, route, (0.0, 0.0));
+        core.releases.insert(
+            robot,
+            RouteRelease {
+                task: wait,
+                attempt: 0,
+                until: 3,
+                revision: 1,
+                floor: 0,
+                doors: Vec::new(),
+                short_since: None,
+            },
+        );
+        let footprint = Some(crate::node_pairs::Footprint {
+            length_m: 1.2,
+            width_m: 0.8,
+            field_side_margin_m: 0.2,
+            field_front_margin_m: 0.3,
+        });
+        let driving = RobotInput {
+            reported_task: Some(wait),
+            reported_executing: Some(wait),
+            route_next: Some(2),
+            released_until: Some(3),
+            footprint,
+            drive: DriveNow {
+                speed: 1.0,
+                decel: Some(0.5),
+                ..DriveNow::default()
+            },
+            ..handed_over(input(robot, 6.0, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        };
+        let standing = RobotInput {
+            footprint,
+            ..input(other, 20.0, 0.0, true)
+        };
+        let inputs = [driving, standing];
+
+        core.begin_tick(&inputs);
+        assert!(core.robot_places.is_empty(), "no table yet");
+
+        core.world.as_mut().unwrap().shadow = ShadowTable::inline();
+        core.begin_tick(&inputs);
+        let link = |from: &str, to: &str| (from.to_owned(), to.to_owned());
+        let place = |l, from_m, to_m| Place {
+            link: l,
+            from_m,
+            to_m,
+        };
+        let here = &core.robot_places[&robot];
+        assert!(here.outline.is_some(), "its outline is in the table");
+        assert_eq!(here.body, [place(link("N1", "N2"), 2.0, 2.0)]);
+        assert_eq!(
+            here.let_on,
+            [
+                place(link("N1", "N2"), 2.0, 4.0),
+                place(link("N2", "N3"), 0.0, 4.0)
+            ],
+            "to the end of its release"
+        );
+        // 1 m/s, slowing at 0.5 m/s² a release's latency late.
+        #[allow(clippy::cast_precision_loss, reason = "a few hundred ms")]
+        let reach = 1.0 / (2.0 * 0.5) + RELEASE_LATENCY_MS as f64 / 1_000.0;
+        assert_eq!(here.shadow.len(), 1, "{:?}", here.shadow);
+        assert!((here.shadow[0].to_m - (2.0 + reach)).abs() < 1e-9);
+        let there = &core.robot_places[&other];
+        assert!(there.body.is_empty(), "at a node: {there:?}");
+        assert!(there.let_on.is_empty() && there.shadow.is_empty());
     }
 
     /// A robot that drives by releases, called back for work on its way to a

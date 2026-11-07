@@ -55,6 +55,9 @@ pub enum Phase {
     Core,
     /// The core's traffic step, zone arbitration included.
     Traffic,
+    /// Within the traffic step, where each robot is read on the network for
+    /// the drive shadow: its time is part of `core.traffic`'s too.
+    Shadow,
     /// The core's energy step: charge cycles advanced and started.
     Energy,
     /// The core's allocation of tasks to robots.
@@ -75,12 +78,13 @@ pub enum Phase {
 
 impl Phase {
     /// Every phase, in the order the file lists them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Loop,
         Self::Commands,
         Self::Tick,
         Self::Core,
         Self::Traffic,
+        Self::Shadow,
         Self::Energy,
         Self::Allocate,
         Self::WaitNodes,
@@ -99,6 +103,7 @@ impl Phase {
             Self::Tick => "tick",
             Self::Core => "core",
             Self::Traffic => "core.traffic",
+            Self::Shadow => "core.traffic.shadow",
             Self::Energy => "core.energy",
             Self::Allocate => "core.allocate",
             Self::WaitNodes => "core.wait_nodes",
