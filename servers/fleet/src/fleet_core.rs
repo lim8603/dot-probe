@@ -133,6 +133,13 @@ pub struct WorldContext {
     overrides: Overrides,
     /// Derived: the graph routing walks — enabled nodes and links only.
     graph: RouteGraph,
+    /// Derived: where the nodes of the graph above lie, to snap a point to the
+    /// nearest of them without reading them all. Shared, not held inline: the
+    /// world rides in the fleet loop's future, which stays small.
+    nearest: Arc<crate::node_grid::NodeGrid>,
+    /// Derived: the least a route on the graph above costs per straight metre
+    /// (see [`cost_floor`]), so a straight run bounds a route's cost from below.
+    cost_floor: f64,
     /// Derived: the zones whose rules apply. A disabled zone keeps its area
     /// and loses its rules, so it is simply absent here.
     zones: Vec<Zone>,
@@ -393,6 +400,24 @@ fn hold_let_on(
             .push((robot, place.clone(), mine.outline));
         mine.let_on.push(place);
     }
+}
+
+/// The least a route on `graph` costs per straight metre between its ends: 1,
+/// or less where a link's own cost is less than the straight run it spans. A
+/// link costed by its length costs no less than its chord, as a curve is no
+/// shorter. The figure the graph's own route search scales its estimate by,
+/// worked out from the same links.
+fn cost_floor(graph: &RouteGraph) -> f64 {
+    graph
+        .links()
+        .iter()
+        .filter_map(|link| {
+            let cost = link.cost?;
+            let from = &graph.get_node(&link.from)?.position;
+            let length = from.distance_to(&graph.get_node(&link.to)?.position);
+            (length > 0.0).then(|| (cost / length).max(0.0))
+        })
+        .fold(1.0, f64::min)
 }
 
 /// What of `input`'s robot sets which nodes interfere for it; `None` when its
@@ -740,10 +765,14 @@ impl WorldContext {
                 .push(key.clone());
             node_links.entry(l.to.clone()).or_default().push(key);
         }
+        let nearest = Arc::new(crate::node_grid::NodeGrid::of(&graph));
+        let cost_floor = cost_floor(&graph);
         let mut world = Self {
             design,
             overrides,
             graph,
+            nearest,
+            cost_floor,
             zones,
             ports,
             closed_nodes,
@@ -1535,7 +1564,13 @@ impl WorldContext {
 
     /// The graph node id nearest to `(x, y)`.
     fn nearest_node_id(&self, x: f64, y: f64) -> Option<&str> {
-        self.graph.nearest_node(x, y).map(|n| n.id.as_str())
+        self.nearest.nearest(x, y)
+    }
+
+    /// The graph node nearest to `(x, y)`: the one [`RouteGraph::nearest_node`]
+    /// finds, read off the grid of nodes rather than every node.
+    fn nearest_node(&self, x: f64, y: f64) -> Option<&RouteNode> {
+        self.graph.get_node(self.nearest.nearest(x, y)?)
     }
 
     /// Whether a robot at `(x, y)` has reached node `id`: the node is the one
@@ -1549,8 +1584,7 @@ impl WorldContext {
     /// The node a robot at `(x, y)` stands at: the one nearest it, where it
     /// stands within that node's arrival radius and [`NODE_AT_SLACK_M`] more.
     fn node_at(&self, x: f64, y: f64) -> Option<&str> {
-        self.graph
-            .nearest_node(x, y)
+        self.nearest_node(x, y)
             .filter(|n| {
                 let radius = n
                     .arrival_radius
@@ -2909,6 +2943,11 @@ const HOLD_RESEND_EVERY_MS: u64 = 1_000;
 /// it is before it looks again: a site short of wait nodes would otherwise
 /// cost a route search to every wait node, per such robot, every tick.
 const WAIT_RETRY_MS: u64 = 5_000;
+
+/// How far (m) a node's least possible route cost must pass the best cost found
+/// before the search for a wait node stops: the two are sums rounded apart, and
+/// a node they put level must still be costed, as the lesser id wins a tie.
+const COST_FLOOR_SLACK: f64 = 1e-6;
 
 /// How many route nodes from the one a robot drives to next it is let drive to
 /// where no zone stops it, at the least. See ADR-103.
@@ -7777,6 +7816,21 @@ impl FleetCore {
                 self.charger_stand(c.id(), step.as_ref()).0
             })
             .collect();
+        let candidates: Vec<(WaitTier, &RouteNode)> = world
+            .wait_nodes()
+            .into_iter()
+            .filter(|n| !chargers.contains(&n.id) && allowed(world, n))
+            .filter_map(|n| {
+                world
+                    .wait_tier(n, input.model_id.as_deref())
+                    .map(|tier| (tier, n))
+            })
+            .collect();
+        // Where the robot's model may wait nowhere, the robots that keep nodes
+        // need not be read: each is a lookup, for each robot judged.
+        if candidates.is_empty() {
+            return None;
+        }
         // The nodes other robots keep, as `keeps` judges it, each found once.
         let kept: HashSet<&str> = inputs
             .iter()
@@ -7793,15 +7847,8 @@ impl FleetCore {
         // A node beside a taken one is no freer: the robot would stand short of
         // it for as long as the other stays. See ADR-105.
         let partners = world.node_pairs.partners();
-        let free: Vec<(WaitTier, &RouteNode)> = world
-            .wait_nodes()
+        let free: Vec<(WaitTier, &RouteNode)> = candidates
             .into_iter()
-            .filter(|n| !chargers.contains(&n.id) && allowed(world, n))
-            .filter_map(|n| {
-                world
-                    .wait_tier(n, input.model_id.as_deref())
-                    .map(|tier| (tier, n))
-            })
             .filter(|(_, n)| {
                 !taken(&n.id)
                     && !partners
@@ -7811,34 +7858,82 @@ impl FleetCore {
                         .any(|partner| taken(partner))
             })
             .collect();
+        let starts: Vec<(&String, f64)> = starts
+            .iter()
+            .filter(|(start, _)| !off.contains(start))
+            .map(|(start, lead)| (start, *lead))
+            .collect();
         // Routes are costed one tier at a time: a robot with a free node of its
         // own never pays for routes to the open ones.
         [WaitTier::Own, WaitTier::Open]
             .into_iter()
             .find_map(|tier| {
-                free.iter()
-                    .filter(|(t, _)| *t == tier)
-                    .filter_map(|(_, n)| {
-                        let cost = starts
-                            .iter()
-                            .filter(|(start, _)| !off.contains(start))
-                            .filter_map(|(start, lead)| {
-                                let route = if *start == n.id {
-                                    0.0
-                                } else {
-                                    world
-                                        .route_keeping_off(start, &n.id, &Reach::of(input), off)
-                                        .ok()?
-                                        .total_cost
-                                };
-                                Some(lead + route)
-                            })
-                            .min_by(f64::total_cmp)?;
-                        Some((cost, n.id.clone()))
-                    })
-                    .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
-                    .map(|(_, id)| id)
+                let nodes = free.iter().filter(|(t, _)| *t == tier).map(|(_, n)| *n);
+                Self::cheapest_by_route(world, input, &starts, off, nodes)
             })
+    }
+
+    /// Of `nodes`, the one `input`'s robot reaches at least cost from `starts`
+    /// (each with the metres it drives to reach it), keeping off `off`; of two
+    /// at one cost, the lesser id. None where it reaches none.
+    ///
+    /// The nodes are costed least possible cost first, and once that passes the
+    /// best cost found no node left can be cheaper, so they are not costed: the
+    /// node is the one costing every node would pick, at a route search for
+    /// each. A node's least possible cost is the straight run from each start
+    /// at [`cost_floor`], which no route can beat.
+    fn cheapest_by_route<'w>(
+        world: &WorldContext,
+        input: &RobotInput,
+        starts: &[(&String, f64)],
+        off: &BTreeSet<String>,
+        nodes: impl Iterator<Item = &'w RouteNode>,
+    ) -> Option<String> {
+        let floor = |n: &RouteNode| {
+            starts
+                .iter()
+                .filter_map(|(start, lead)| {
+                    let at = &world.graph.get_node(start)?.position;
+                    Some(lead + at.distance_to(&n.position) * world.cost_floor)
+                })
+                .min_by(f64::total_cmp)
+        };
+        let cost = |n: &RouteNode| {
+            starts
+                .iter()
+                .filter_map(|(start, lead)| {
+                    let route = if **start == n.id {
+                        0.0
+                    } else {
+                        world
+                            .route_keeping_off(start, &n.id, &Reach::of(input), off)
+                            .ok()?
+                            .total_cost
+                    };
+                    Some(lead + route)
+                })
+                .min_by(f64::total_cmp)
+        };
+        let mut ahead: Vec<(f64, &RouteNode)> =
+            nodes.filter_map(|n| Some((floor(n)?, n))).collect();
+        ahead.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        let mut best: Option<(f64, &str)> = None;
+        for (least, n) in ahead {
+            if best.is_some_and(|(cost, _)| least - COST_FLOOR_SLACK > cost) {
+                break;
+            }
+            let Some(cost) = cost(n) else {
+                continue;
+            };
+            if best.is_none_or(|(b, id)| {
+                cost.total_cmp(&b)
+                    .then_with(|| n.id.as_str().cmp(id))
+                    .is_lt()
+            }) {
+                best = Some((cost, &n.id));
+            }
+        }
+        best.map(|(_, id)| id.to_owned())
     }
 
     /// Judge each localized robot's distance from the route network and raise or
@@ -7853,10 +7948,18 @@ impl FleetCore {
             .map(|input| {
                 let detail = self.world.as_ref().filter(|_| input.localized).and_then(|w| {
                     let (x, y) = input.position;
-                    let distance = w.graph.distance_to_network(x, y)?;
                     let tolerance = self.off_graph_tolerance(input);
+                    // The network is no farther than its nearest node: within
+                    // the tolerance of that, it is on the network, and every
+                    // node and link need not be read.
+                    if w.nearest_node(x, y).is_some_and(|n| {
+                        (n.position.x - x).hypot(n.position.y - y) <= tolerance
+                    }) {
+                        return None;
+                    }
+                    let distance = w.graph.distance_to_network(x, y)?;
                     (distance > tolerance).then(|| {
-                        let nearest = w.graph.nearest_node(x, y).map_or("-", |n| n.id.as_str());
+                        let nearest = w.nearest_node(x, y).map_or("-", |n| n.id.as_str());
                         (
                             format!(
                                 "{distance:.1} m off the route network (allowed {tolerance:.1} m, nearest node {nearest}) — move it onto the network or localize it again"
@@ -7923,7 +8026,6 @@ impl FleetCore {
                     (!world.can_set_off(input)).then(|| {
                         let (x, y) = input.position;
                         world
-                            .graph
                             .nearest_node(x, y)
                             .map_or_else(|| "-".to_owned(), |n| n.id.clone())
                     })
@@ -8092,7 +8194,7 @@ impl FleetCore {
             return None;
         }
         let (x, y) = input.position;
-        let node = world.graph.nearest_node(x, y)?;
+        let node = world.nearest_node(x, y)?;
         let (nx, ny) = (node.position.x, node.position.y);
         let distance = (nx - x).hypot(ny - y);
         let spacing = world
@@ -16704,6 +16806,9 @@ mod wait_rings;
 mod traffic_bench;
 
 #[cfg(test)]
+mod wait_bench;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use probe_fleet_interface::{Capabilities, capability};
@@ -20128,6 +20233,58 @@ pub(crate) mod tests {
             wait_target(&d, other).as_deref(),
             Some("M"),
             "A is not its model's to wait on"
+        );
+    }
+
+    /// The free wait node a robot is sent to is the nearest by route, whatever
+    /// lies nearer in a straight line: `W1` is nearest straight but a long way
+    /// round, `W2` is a straight run, and `W3`, farthest straight, is reached
+    /// by a link whose own cost is less than its length, the cheapest route.
+    #[test]
+    fn the_free_wait_node_is_the_nearest_by_route_not_in_a_straight_line() {
+        let waits = |id: &str, x: f64, y: f64| RouteNode {
+            service_point: true,
+            ..node(id, x, y)
+        };
+        let nodes = vec![
+            node("B", 0.0, 0.0),
+            node("X", 0.0, 10.0),
+            node("Y", 2.0, 10.0),
+            waits("W1", 2.0, 0.0),
+            waits("W2", 6.0, 0.0),
+            waits("W3", 20.0, 0.0),
+        ];
+        let mut links = vec![
+            link("BX", "B", "X"),
+            link("XY", "X", "Y"),
+            link("YW1", "Y", "W1"),
+            link("BW2", "B", "W2"),
+            link("BW3", "B", "W3"),
+        ];
+        let core_with = |links: &[RouteLink]| {
+            let graph = RouteGraph::from_nodes_and_links(nodes.clone(), links);
+            FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(graph.clone())),
+                Box::new(BasicTrafficManager::new()),
+            )
+            .with_world(graph, Vec::new())
+        };
+        let robot = input(Uuid::new_v4(), 0.0, 0.0, true);
+        let core = core_with(&links);
+        assert_eq!(
+            core.free_wait_node(&robot, std::slice::from_ref(&robot))
+                .as_deref(),
+            Some("W2"),
+            "the straight run, not the long way round to W1"
+        );
+        links[4].cost = Some(3.0);
+        let core = core_with(&links);
+        assert_eq!(
+            core.free_wait_node(&robot, std::slice::from_ref(&robot))
+                .as_deref(),
+            Some("W3"),
+            "the link that costs less than its length"
         );
     }
 
