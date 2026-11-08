@@ -165,6 +165,10 @@ pub struct WorldContext {
     /// idle robot asks every tick whether it stands on one, so they are not
     /// sifted out of the whole graph each time.
     wait_nodes: Vec<String>,
+    /// Derived: the links that start or end at each node of the graph above,
+    /// for a robot standing short of a node to be read on the link it stands
+    /// on ([`Self::standing_short_of`]) without a pass over every link.
+    node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>>,
     /// Derived with the robots that drive the graph above: the nodes traffic
     /// holds together. Worked out again for a new graph or new robots.
     node_pairs: crate::node_pairs::NodePairs,
@@ -727,6 +731,15 @@ impl WorldContext {
         let keep_outs = KeepOut::of(&graph, &zones);
         let door_zones = doors.iter().filter_map(|d| d.zone(&graph)).collect();
         let lanes = Lanes::of(&graph);
+        let mut node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>> = HashMap::new();
+        for l in graph.links() {
+            let key = (l.from.clone(), l.to.clone());
+            node_links
+                .entry(l.from.clone())
+                .or_default()
+                .push(key.clone());
+            node_links.entry(l.to.clone()).or_default().push(key);
+        }
         let mut world = Self {
             design,
             overrides,
@@ -741,6 +754,7 @@ impl WorldContext {
             keep_outs,
             lanes,
             wait_nodes: Vec::new(),
+            node_links,
             node_pairs: crate::node_pairs::NodePairs::default(),
             // A unit test ticks the core on its own thread: a table coming in
             // between two ticks would change what the next one judges.
@@ -1544,6 +1558,33 @@ impl WorldContext {
                 (n.position.x - x).hypot(n.position.y - y) <= radius + NODE_AT_SLACK_M
             })
             .map(|n| n.id.as_str())
+    }
+
+    /// Where a robot at `at`, at `node` but off its centre by more than
+    /// [`NODE_CENTRE_M`], stands on the network: on the nearest of the links
+    /// that start or end at the node, within [`ON_LINK_M`] of it. `None` for a
+    /// robot at the node's centre, which node holds read where it stands.
+    fn standing_short_of(&self, node: &str, at: (f64, f64)) -> Option<Place> {
+        let centre = &self.graph.get_node(node)?.position;
+        if (centre.x - at.0).hypot(centre.y - at.1) <= NODE_CENTRE_M {
+            return None;
+        }
+        self.node_links
+            .get(node)?
+            .iter()
+            .filter_map(|link| {
+                let (gap, along) = self.graph.shape(&link.0, &link.1)?.place(at.0, at.1);
+                (gap <= ON_LINK_M).then(|| {
+                    let place = Place {
+                        link: link.clone(),
+                        from_m: along,
+                        to_m: along,
+                    };
+                    (gap, place)
+                })
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, place)| place)
     }
 
     /// How far off a link a robot standing off every node is on it for
@@ -2711,6 +2752,15 @@ const APPROACH_SLACK_M: f64 = 0.25;
 /// of it: judged on the radius alone, a robot stopped at a node may stand at
 /// none, and what it holds or blocks goes unread.
 const NODE_AT_SLACK_M: f64 = 0.05;
+
+/// How far off a node's centre a robot at the node still stands where node
+/// holds read it, in metres. One that stops at the centre, to turn on the spot
+/// or at a precise link's end, settles within a centimetre of it; one that
+/// halts as it comes within the arrival radius stands on the circle's edge,
+/// short of the node on the link it came by (see [`NODE_AT_SLACK_M`]). The
+/// node pairs are worked out for a robot at the centre, so the drive shadow
+/// reads the other one's body on that link. See ADR-103.
+const NODE_CENTRE_M: f64 = 0.05;
 
 /// How close two zone entries along a robot's way are taken as one crossing,
 /// in metres: edges drawn to meet, apart only by rounding.
@@ -11025,6 +11075,12 @@ impl FleetCore {
                     along,
                     reach,
                 );
+                if let Some(node) = spot.node.as_deref() {
+                    here.body = world
+                        .standing_short_of(node, input.position)
+                        .into_iter()
+                        .collect();
+                }
                 here.outline = robot_outline(input).and_then(|o| world.shadow.index_of(&o));
                 placed.insert(robot, here);
             }
@@ -19694,6 +19750,47 @@ pub(crate) mod tests {
         };
         let d = core.begin_tick(&inputs);
         assert!(!sent_to(&d, b, &Interrupt::Pause), "{:?}", d.interrupts);
+    }
+
+    /// A robot that halts as it comes within a node's arrival radius stands
+    /// short of the node, on the link it came by. Read there by the drive
+    /// shadow, its body pauses a robot whose way passes close by that spot,
+    /// though at the node's centre, where node holds read it, it would not.
+    #[test]
+    fn a_robot_standing_short_of_a_node_has_its_body_where_it_stands() {
+        let scene = |a_x: f64| {
+            let (mut core, [a, b], mut inputs) = crossing_with(
+                -1.5,
+                false,
+                vec![
+                    node("W", 9.0, 0.0),
+                    node("C", 11.3, 0.0),
+                    node("E", 14.0, 0.0),
+                ],
+                vec![link("W-C", "W", "C"), link("C-E", "C", "E")],
+            );
+            core.clear_route(a);
+            core.wait_moves.remove(&a);
+            inputs[0] = RobotInput {
+                footprint: inputs[0].footprint,
+                ..input(a, a_x, 0.0, true)
+            };
+            (core, [a, b], inputs)
+        };
+
+        let (mut core, [a, b], inputs) = scene(11.3);
+        let d = core.begin_tick(&inputs);
+        assert!(core.robot_places[&a].body.is_empty(), "at the centre");
+        assert!(!sent_to(&d, b, &Interrupt::Pause), "{:?}", d.interrupts);
+
+        let (mut core, [a, b], inputs) = scene(11.06);
+        let d = core.begin_tick(&inputs);
+        let body = &core.robot_places[&a].body;
+        assert_eq!(body.len(), 1, "{body:?}");
+        assert_eq!(body[0].link, ("W".to_owned(), "C".to_owned()));
+        assert!((body[0].from_m - 2.06).abs() < 1e-9, "{body:?}");
+        assert!(sent_to(&d, b, &Interrupt::Pause), "{:?}", d.interrupts);
+        assert_eq!(core.shadow_paused[&b], [a]);
     }
 
     /// Two robots let on whose shadows each reach the other's body are both
