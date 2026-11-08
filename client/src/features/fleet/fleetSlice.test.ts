@@ -4,6 +4,7 @@ import reducer, {
   alarmsAcknowledged,
   connectionStatusChanged,
   displayPose,
+  eventRowKeys,
   feedFilterChanged,
   filterTimeline,
   fleetUpdateReceived,
@@ -748,5 +749,93 @@ describe('fleet slice — floor switch', () => {
 
     expect(state).toEqual(initialState());
     expect(reducer(state, liveViewChanged('floor-a')).awaitingFirstFrame).toBe(false);
+  });
+});
+
+// A 5 Hz frame lists every robot; values a frame did not change must keep their identity, so the
+// screen's memos and rows skip them.
+describe('fleet slice — unchanged values keep their identity', () => {
+  const selfCheck = {
+    occasion: 'Boot',
+    finished: true,
+    steps: [{ item: 'FirstPose', state: 'Passed', code: null, waiting_for: [], elapsed_ms: null, limit_ms: null }],
+  };
+  function frame(x: number, simTimeMs: number, battery = 0.8, route = ['N-A', 'N-B']): FleetUpdate {
+    const base = update(x, 0, 0, simTimeMs);
+    const one = { ...base.robots[0], battery, route: [...route], self_check: structuredClone(selfCheck) };
+    const two = { ...base.robots[0], robot_id: 'robot-2', serial_number: 'AMR-002', x: 9, route: ['N-C'] };
+    return {
+      ...base,
+      robots: [one, two],
+      missions: [{ mission_id: 'm1', state: 'Running' } as never],
+      orders: [{ order_id: 'o1', state: 'Processing' } as never],
+      zones: [{ zone_id: 'z1', occupants: ['robot-2'], reserved: [] } as never],
+      chargers: [{ charger_id: 'c1', status: 'Available' } as never],
+      alarms: [{ code: 'A1', grade: 'Warning', source: 'robot-2', params: { n: 1 } } as never],
+    };
+  }
+
+  it('a robot the frame did not change keeps its object, and the entity table its ids', () => {
+    const first = reducer(initialState(), fleetUpdateReceived(frame(1, 1000)));
+    const next = reducer(first, fleetUpdateReceived(frame(1, 1200)));
+    expect(robot(next, ROBOT)).toBe(robot(first, ROBOT));
+    expect(robot(next, 'robot-2')).toBe(robot(first, 'robot-2'));
+    expect(next.robots.ids).toBe(first.robots.ids);
+    expect(next.robots.entities).toBe(first.robots.entities);
+  });
+
+  it('a changed robot gets a new object while its unchanged route, self-check and trail keep theirs', () => {
+    const first = reducer(initialState(), fleetUpdateReceived(frame(1, 1000)));
+    const next = reducer(first, fleetUpdateReceived(frame(1.05, 1200, 0.79)));
+    const before = robot(first, ROBOT)!;
+    const after = robot(next, ROBOT)!;
+    expect(after).not.toBe(before);
+    expect(after.battery).toBe(0.79);
+    expect(after.livePose).toEqual({ x: 1.05, y: 0, theta: 0 });
+    expect(after.route).toBe(before.route);
+    expect(after.selfCheck).toBe(before.selfCheck);
+    // Below the trail's minimum step, so the trail is the same array.
+    expect(after.trail).toBe(before.trail);
+    expect(robot(next, 'robot-2')).toBe(robot(first, 'robot-2'));
+  });
+
+  it('a changed route replaces the route only', () => {
+    const first = reducer(initialState(), fleetUpdateReceived(frame(1, 1000)));
+    const next = reducer(first, fleetUpdateReceived(frame(1, 1200, 0.8, ['N-B'])));
+    expect(robot(next, ROBOT)!.route).toEqual(['N-B']);
+    expect(robot(next, ROBOT)!.selfCheck).toBe(robot(first, ROBOT)!.selfCheck);
+  });
+
+  it('lists equal to the previous frame keep their arrays; a changed one is replaced', () => {
+    const first = reducer(initialState(), fleetUpdateReceived(frame(1, 1000)));
+    const same = reducer(first, fleetUpdateReceived(frame(1, 1200)));
+    expect(same.missions).toBe(first.missions);
+    expect(same.orders).toBe(first.orders);
+    expect(same.zones).toBe(first.zones);
+    expect(same.chargers).toBe(first.chargers);
+    expect(same.alarms).toBe(first.alarms);
+
+    const changedFrame = frame(1, 1400);
+    changedFrame.alarms = [{ code: 'A1', grade: 'Warning', source: 'robot-2', params: { n: 2 } } as never];
+    const changed = reducer(same, fleetUpdateReceived(changedFrame));
+    expect(changed.alarms).not.toBe(same.alarms);
+    expect(changed.alarms[0].params).toEqual({ n: 2 });
+    expect(changed.orders).toBe(first.orders);
+  });
+
+  it('row keys stay with their event when newer events come in front, and repeats get distinct keys', () => {
+    const a = event('MissionStarted', 'Mission', 1000);
+    const b = event('MissionCompleted', 'Mission', 2000);
+    const before = eventRowKeys([b, a]);
+    const after = eventRowKeys([event('OrderReceived', 'Order', 3000), b, a]);
+    expect(after.slice(1)).toEqual(before);
+    const twice = eventRowKeys([a, { ...a }]);
+    expect(new Set(twice).size).toBe(2);
+  });
+
+  it('a robot that keeps its object still counts as known to the server', () => {
+    const first = reducer(initialState(), fleetUpdateReceived(frame(1, 1000)));
+    const next = reducer(first, fleetUpdateReceived(frame(1, 1200)));
+    expect(robot(next, ROBOT)!.lastFrameMs).not.toBeNull();
   });
 });

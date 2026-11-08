@@ -580,6 +580,9 @@ export default function FleetView() {
       });
   }, [rewind, rewindUrl, dispatch]);
 
+  // Stable, so the rewind bar's event ticks are not redrawn on every frame.
+  const scrubRewind = useCallback((ms: number) => dispatch(rewindScrubbed(ms)), [dispatch]);
+
   // Playback driver: 250 ms ticks; the reducer applies the speed factor.
   useEffect(() => {
     if (rewind.mode !== 'playing') return undefined;
@@ -1183,7 +1186,7 @@ export default function FleetView() {
               showEventMarks={rewind.showEventMarks}
               loading={rewind.loading}
               onEnter={enterRewind}
-              onScrub={(ms) => dispatch(rewindScrubbed(ms))}
+              onScrub={scrubRewind}
               onPlayPause={() =>
                 dispatch(rewindModeSet(rewind.mode === 'playing' ? 'paused' : 'playing'))
               }

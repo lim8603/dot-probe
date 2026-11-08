@@ -23,6 +23,8 @@ const SECONDS = Number(process.env.BENCH_SECONDS ?? 600);
 const HZ = Number(process.env.BENCH_HZ ?? 5);
 const LIVE = process.env.BENCH_LIVE;
 const CLICK_EVERY_S = Number(process.env.BENCH_CLICK_EVERY_S ?? 5);
+/** Operations panel chip to open before measuring (`robot` = the roster); the default view when unset. */
+const FILTER = process.env.BENCH_FILTER;
 const OUT =
   process.env.BENCH_OUT ??
   resolve('..', 'storages', 'bench', `console-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
@@ -93,6 +95,7 @@ test('console keeps up with a replayed fleet stream', async ({ page }) => {
   await expect(page.getByTestId('fleet-connection')).toBeVisible();
   await page.waitForFunction(() => 'gc' in window && '__probePerf' in window);
 
+  if (FILTER) await page.locator(`[data-chip="${FILTER}"]`).click();
   await page.waitForTimeout(WARMUP_S * 1000);
   await page.evaluate(() => (window as unknown as { __probePerf: { reset: () => void } }).__probePerf.reset());
   const sentAtStart = sent;
@@ -115,7 +118,7 @@ test('console keeps up with a replayed fleet stream', async ({ page }) => {
     () => (window as unknown as { __probePerf: { report: () => unknown } }).__probePerf.report(),
   );
   const result = {
-    bench: { frames: FRAMES, robots, hz: HZ, seconds: SECONDS, sent: sent - sentAtStart, live: LIVE ?? null },
+    bench: { frames: FRAMES, robots, hz: HZ, seconds: SECONDS, sent: sent - sentAtStart, live: LIVE ?? null, filter: FILTER ?? null },
     gcHeapMb: heap,
     report,
   };

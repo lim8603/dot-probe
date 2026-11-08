@@ -213,6 +213,12 @@ export interface RobotMarker {
   payload?: 'laden' | 'mismatch' | null;
 }
 
+/** Whether two markers draw the same, field by field. */
+function sameMarker(a: RobotMarker, b: RobotMarker): boolean {
+  const keys = Object.keys(b) as Array<keyof RobotMarker>;
+  return keys.length === Object.keys(a).length && keys.every((key) => Object.is(a[key], b[key]));
+}
+
 /**
  * Whether this object is in use now (ADR-068); `design` is the design value the overlay carries.
  *
@@ -1233,13 +1239,14 @@ export default function LayoutCanvas({
       seen.add(robot.robotId);
       const existing = features.get(robot.robotId);
       if (existing) {
+        const before = existing.get('marker') as RobotMarker | undefined;
         existing.set('marker', robot, /* silent */ true);
-        // Moving the point already fires the feature's change; a robot standing still needs one for
-        // its status, heading or badge.
+        // Moving the point already fires the feature's change; a robot standing still needs one only
+        // when its status, heading or badge changed.
         const point = existing.getGeometry() as Point;
         const [x, y] = point.getCoordinates();
         if (x !== robot.x || y !== robot.y) point.setCoordinates([robot.x, robot.y]);
-        else existing.changed();
+        else if (!before || !sameMarker(before, robot)) existing.changed();
         continue;
       }
       const feature = new Feature(new Point([robot.x, robot.y]));

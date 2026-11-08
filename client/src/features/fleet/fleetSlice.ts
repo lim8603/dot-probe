@@ -1,6 +1,8 @@
 import {
   createEntityAdapter,
   createSlice,
+  isDraft,
+  original,
   type PayloadAction,
 } from '@reduxjs/toolkit';
 import type {
@@ -48,6 +50,20 @@ export function timelineKey(e: FleetEvent): string {
   return `${e.sim_time_ms}|${e.kind}|${e.category}|${e.robot_id ?? ''}|${e.detail ?? ''}`;
 }
 
+/**
+ * React keys for a list of events: the identity key, with a running count for repeats. Unlike a
+ * list index, a row keeps its key when newer events are put in front of it.
+ */
+export function eventRowKeys(events: readonly FleetEvent[]): string[] {
+  const seen = new Map<string, number>();
+  return events.map((e) => {
+    const key = timelineKey(e);
+    const n = seen.get(key) ?? 0;
+    seen.set(key, n + 1);
+    return n === 0 ? key : `${key}#${n}`;
+  });
+}
+
 /** Trail cap in points; on a 5 Hz stream the trail would otherwise grow with the session. */
 export const TRAIL_LIMIT = 240;
 
@@ -68,6 +84,47 @@ function extendTrail(
   }
   const next: Array<[number, number]> = [...trail, [pose.x, pose.y]];
   return next.length > TRAIL_LIMIT ? next.slice(next.length - TRAIL_LIMIT) : next;
+}
+
+/** Deep equality of plain JSON values, the shape a parsed frame holds. */
+export function sameJson(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!sameJson(a[i], b[i])) return false;
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(right, key) || !sameJson(left[key], right[key])) return false;
+  }
+  return true;
+}
+
+/** The previous value when the new one equals it, so an unchanged value keeps its identity. */
+function keepSame<T>(prev: T | undefined, next: T): T {
+  return prev !== undefined && sameJson(prev, next) ? prev : next;
+}
+
+/**
+ * Whether a robot rebuilt from a frame equals the stored one, field by field. `lastFrameMs` counts
+ * only as known-or-not: it moves every frame, and bumping it alone would renew every robot.
+ */
+function sameRobot(prev: Robot, next: Robot): boolean {
+  const keys = Object.keys(next) as Array<keyof Robot>;
+  if (keys.length !== Object.keys(prev).length) return false;
+  for (const key of keys) {
+    if (key === 'lastFrameMs') {
+      if ((prev.lastFrameMs == null) !== (next.lastFrameMs == null)) return false;
+    } else if (!Object.is(prev[key], next[key])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 const robotsAdapter = createEntityAdapter<Robot, string>({
@@ -263,6 +320,7 @@ const fleetSlice = createSlice({
       },
       reducer(state, action: PayloadAction<FleetUpdate, string, { receivedAt: number }>) {
         const { sim_time_ms, robots, events, missions } = action.payload;
+        const base: FleetState = isDraft(state) ? original(state)! : state;
         state.awaitingFirstFrame = false;
         if (typeof sim_time_ms === 'number') state.simTimeMs = sim_time_ms;
         // Older server frames may lack it; the sim clock is the fallback.
@@ -288,51 +346,63 @@ const fleetSlice = createSlice({
           state.selectedRobotId = null;
         }
 
-        robotsAdapter.upsertMany(
-          state.robots,
-          robots.map((r) => {
-            const existing = state.robots.entities[r.robot_id];
-            // An unlocalized robot's x / y / theta are placeholders; accepting them would put a marker at
-            // the origin and let it beat the seed.
-            const livePose = r.localized ? { x: r.x, y: r.y, theta: r.theta } : null;
-            return {
-              robotId: r.robot_id,
-              serialNumber: r.serial_number ?? null,
-              livePose,
-              seedPose: existing?.seedPose ?? null,
-              lastFrameMs: sim_time_ms,
-              status: toRobotStatus(r.status),
-              battery: r.battery,
-              velocity: typeof r.velocity === 'number' ? r.velocity : null,
-              mode: r.mode,
-              // `undefined` marks a rewind segment recorded before the axis split and is kept rather than
-              // collapsed to null; that distinction is what `modeMark` relies on.
-              runState: r.run_state ?? undefined,
-              paused: r.paused ?? undefined,
-              fault: r.fault ?? undefined,
-              estopRelease: r.estop_release ?? null,
-              // `enabled` also keeps `undefined` (ADR-068); it separates segments recorded before the field
-              // existed from "the site disabled it".
-              enabled: r.enabled ?? undefined,
-              payloadAboard: r.payload_aboard ?? undefined,
-              load: r.load ?? null,
-              selfCheck: r.self_check ?? null,
-              currentTask: r.current_task ?? null,
-              route: Array.isArray(r.route) ? r.route : [],
-              // The trail joins measured poses only; placeholder coordinates would draw a fake tail from the origin.
-              trail: extendTrail(existing?.trail ?? [], livePose),
-            } satisfies Robot;
-          }),
-        );
+        // Previous robots are read from the base state, not the draft: reading through the draft
+        // would proxy every robot, and only the ones this frame changed are written back.
+        const before = base.robots.entities;
+        for (const r of robots) {
+          const existing = before[r.robot_id];
+          // An unlocalized robot's x / y / theta are placeholders; accepting them would put a marker at
+          // the origin and let it beat the seed.
+          const livePose = !r.localized
+            ? null
+            : existing?.livePose &&
+                existing.livePose.x === r.x &&
+                existing.livePose.y === r.y &&
+                existing.livePose.theta === r.theta
+              ? existing.livePose
+              : { x: r.x, y: r.y, theta: r.theta };
+          const next: Robot = {
+            robotId: r.robot_id,
+            serialNumber: r.serial_number ?? null,
+            livePose,
+            seedPose: existing?.seedPose ?? null,
+            lastFrameMs: sim_time_ms,
+            status: toRobotStatus(r.status),
+            battery: r.battery,
+            velocity: typeof r.velocity === 'number' ? r.velocity : null,
+            mode: r.mode,
+            // `undefined` marks a rewind segment recorded before the axis split and is kept rather than
+            // collapsed to null; that distinction is what `modeMark` relies on.
+            runState: r.run_state ?? undefined,
+            paused: r.paused ?? undefined,
+            fault: r.fault ?? undefined,
+            estopRelease: r.estop_release ?? null,
+            // `enabled` also keeps `undefined` (ADR-068); it separates segments recorded before the field
+            // existed from "the site disabled it".
+            enabled: r.enabled ?? undefined,
+            payloadAboard: r.payload_aboard ?? undefined,
+            load: r.load ?? null,
+            selfCheck: keepSame(existing?.selfCheck, r.self_check ?? null),
+            currentTask: r.current_task ?? null,
+            route: keepSame(existing?.route, Array.isArray(r.route) ? r.route : []),
+            // The trail joins measured poses only; placeholder coordinates would draw a fake tail from the origin.
+            trail: extendTrail(existing?.trail ?? [], livePose),
+          };
+          if (existing && sameRobot(existing, next)) continue;
+          if (!(r.robot_id in state.robots.entities)) state.robots.ids.push(r.robot_id);
+          state.robots.entities[r.robot_id] = next;
+        }
       }
 
-      if (Array.isArray(missions)) state.missions = missions;
-      if (Array.isArray(action.payload.orders)) state.orders = action.payload.orders;
-      if (Array.isArray(action.payload.zones)) state.zones = action.payload.zones;
-      if (Array.isArray(action.payload.chargers)) state.chargers = action.payload.chargers;
+      // Lists are state the server resends whole every frame; an unchanged one keeps its array.
+      if (Array.isArray(missions) && !sameJson(base.missions, missions)) state.missions = missions;
+      const { orders, zones, chargers, alarms } = action.payload;
+      if (Array.isArray(orders) && !sameJson(base.orders, orders)) state.orders = orders;
+      if (Array.isArray(zones) && !sameJson(base.zones, zones)) state.zones = zones;
+      if (Array.isArray(chargers) && !sameJson(base.chargers, chargers)) state.chargers = chargers;
       // Standing active alarms. Old rewind frames may lack the field; then the list is cleared rather
       // than kept from the previous frame (state, not events).
-      if (Array.isArray(action.payload.alarms)) state.alarms = action.payload.alarms;
+      if (Array.isArray(alarms) && !sameJson(base.alarms, alarms)) state.alarms = alarms;
 
       if (Array.isArray(events) && events.length > 0) {
         // Newest first. The server sends a tick's events in occurrence order, so they are reversed.

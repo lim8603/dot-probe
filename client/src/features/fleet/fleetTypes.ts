@@ -139,7 +139,8 @@ export interface Robot {
   /** Operator-set initial pose (seed); displayed only while `livePose` is null. */
   seedPose: Pose | null;
   /**
-   * Sim time of the last server frame that included this robot (`FleetUpdate.sim_time_ms`).
+   * Sim time of the last server frame that changed this robot (`FleetUpdate.sim_time_ms`); a frame
+   * that leaves the robot as it was keeps the stored object, this value included.
    *
    * This is the "does the server know this robot" discriminator; seed-only entries (client-owned)
    * keep it null. `livePose` cannot serve instead: unlocalized robots also have a null `livePose`

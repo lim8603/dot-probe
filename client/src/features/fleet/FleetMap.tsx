@@ -54,6 +54,7 @@ import { usePermission } from '../auth/usePermission';
 import { portEnabled } from '../layout/overlayTypes';
 import type { EditorSelection } from '../layout/LayoutCanvas';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
+import type { OverlayDocument } from '../layout/overlayTypes';
 import { EMPTY_OVERLAY } from '../layout/overlayTypes';
 import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
@@ -65,6 +66,7 @@ import type { AlarmLive, Robot, ZoneLive } from './fleetTypes';
 import { doorHolders, doorLeftOpen, isDoor } from './doors';
 import { formatElapsed } from './alarmText';
 import { useAppSelector } from '../../app/hooks';
+import { useStableValue } from '../../hooks/useStableValue';
 
 export interface FleetMapProps {
   /** Live solution being monitored; null shows the empty state. */
@@ -173,6 +175,12 @@ const DEFAULT_VISIBLE: Record<FleetLayerKey, boolean> = {
   paths: true,
 };
 
+/** Two polylines through the same points, in order. */
+function sameLine(a: Array<[number, number]> | null, b: Array<[number, number]> | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.length === b.length && a.every(([x, y], i) => x === b[i][0] && y === b[i][1]);
+}
+
 /**
  * The **remaining** planned route of the selected robot: from its current position along the
  * remaining node chain. The server sends the whole chain (node ids), and coordinates come from the
@@ -223,6 +231,97 @@ function pointInPolygon(x: number, y: number, ring: number[][]): boolean {
     if (straddles && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
   }
   return inside;
+}
+
+/**
+ * Toolbar search results. Its own component so the candidates are built only while the popover
+ * is open: a closed popover renders no children, while the robot list changes every frame.
+ */
+function SearchResults({
+  query,
+  robots,
+  doc,
+  equipmentStates,
+  onPick,
+}: {
+  query: string;
+  robots: RobotMarker[];
+  doc: OverlayDocument | null;
+  equipmentStates?: Record<string, EquipmentLiveState>;
+  onPick: (hit: SearchHit) => void;
+}) {
+  const { t } = useTranslation('fleet');
+  const { t: ts } = useTranslation('solution');
+  /**
+   * Search candidates: filtering over the four lists monitoring already holds (no extra request).
+   * An empty query lists everything, so what can be found is visible first. Matches names and ids
+   * (`R-018`, "charger C1").
+   */
+  const searchHits = useMemo<SearchHit[]>(() => {
+    const q = query.trim().toLowerCase();
+    const matches = (...texts: Array<string | null | undefined>) =>
+      q === '' || texts.some((text) => text != null && text.toLowerCase().includes(q));
+    const hits: SearchHit[] = [];
+    for (const r of robots) {
+      if (matches(r.label, r.robotId)) {
+        hits.push({
+          kind: 'robot',
+          id: r.robotId,
+          name: r.label,
+          sub: r.status ? t(`status.${r.status}`) : t('status.unknown'),
+          at: [r.x, r.y],
+        });
+      }
+    }
+    for (const eq of doc?.equipments ?? []) {
+      const name = eq.label ?? equipmentTypeName(ts, eq);
+      if (matches(name, eq.id)) {
+        const live = equipmentStates?.[eq.id];
+        hits.push({
+          kind: 'equipment',
+          id: eq.id,
+          name,
+          sub: live ? t(`map.equipmentState.${live}`) : eq.type_name ? equipmentTypeName(ts, eq) : null,
+          at: [eq.pose.x, eq.pose.y],
+        });
+      }
+    }
+    for (const n of doc?.nodes ?? []) {
+      if (matches(n.label, n.id)) {
+        hits.push({ kind: 'node', id: n.id, name: n.label ?? n.id, sub: n.label ? n.id : null, at: [n.position.x, n.position.y] });
+      }
+    }
+    for (const z of doc?.zones ?? []) {
+      if (matches(z.name, z.id)) {
+        const count = z.polygon.length;
+        const at: [number, number] = [
+          z.polygon.reduce((s, [x]) => s + x, 0) / count,
+          z.polygon.reduce((s, [, y]) => s + y, 0) / count,
+        ];
+        hits.push({ kind: 'zone', id: z.id, name: z.name || z.id, sub: t('override.zoneTaxonomy', { taxonomy: z.taxonomy }), at });
+      }
+    }
+    return hits;
+  }, [query, robots, doc, equipmentStates, t, ts]);
+  return (
+    <List dense disablePadding sx={{ maxHeight: 280, overflowY: 'auto' }}>
+      {searchHits.map((hit) => (
+        <ListItemButton key={`${hit.kind}:${hit.id}`} onClick={() => onPick(hit)} sx={{ py: 0.5, gap: 1 }} data-testid="map-search-hit">
+          <ListItemText
+            primary={hit.name}
+            secondary={hit.sub}
+            slotProps={{ primary: { noWrap: true, fontSize: fs.body }, secondary: { noWrap: true, fontSize: fs.help } }}
+          />
+          <Chip variant="outlined" label={t(`map.searchKind.${hit.kind}`)} sx={{ height: 18, fontSize: fs.micro }} />
+        </ListItemButton>
+      ))}
+      {searchHits.length === 0 && (
+        <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 1.5 }}>
+          {t('map.searchEmpty')}
+        </Typography>
+      )}
+    </List>
+  );
 }
 
 /**
@@ -561,12 +660,15 @@ export default function FleetMap({
     return zone ? zone.name : null;
   }, [selectedMarker, doc]);
 
-  // Planned route and trail: selected robot only, and only while the route toggle is on.
-  const routeLine = useMemo(() => {
+  // Planned route and trail: selected robot only, and only while the route toggle is on. The route is
+  // derived anew on every frame but keeps its identity while it runs through the same points, so the
+  // map rebuilds it only when the robot moves or the route changes.
+  const routeLineNow = useMemo(() => {
     if (!visibility.paths || !selectedMarker || !selectedRobot || !doc) return null;
     if (selectedRobot.route.length === 0) return null;
     return remainingRoute(selectedRobot.route, doc.nodes, selectedMarker);
   }, [visibility.paths, selectedMarker, selectedRobot, doc]);
+  const routeLine = useStableValue(routeLineNow, sameLine);
 
   /** Destination chip text: the last route node's name, or its id when unnamed. */
   const routeDestLabel = useMemo(() => {
@@ -585,58 +687,6 @@ export default function FleetMap({
     (key: FleetLayerKey) => setVisibility((prev) => ({ ...prev, [key]: !prev[key] })),
     [],
   );
-
-  /**
-   * Search candidates: filtering over the four lists monitoring already holds (no extra request).
-   * An empty query lists everything, so what can be found is visible first. Matches names and ids
-   * (`R-018`, "charger C1").
-   */
-  const searchHits = useMemo<SearchHit[]>(() => {
-    const q = query.trim().toLowerCase();
-    const matches = (...texts: Array<string | null | undefined>) =>
-      q === '' || texts.some((text) => text != null && text.toLowerCase().includes(q));
-    const hits: SearchHit[] = [];
-    for (const r of robots) {
-      if (matches(r.label, r.robotId)) {
-        hits.push({
-          kind: 'robot',
-          id: r.robotId,
-          name: r.label,
-          sub: r.status ? t(`status.${r.status}`) : t('status.unknown'),
-          at: [r.x, r.y],
-        });
-      }
-    }
-    for (const eq of doc?.equipments ?? []) {
-      const name = eq.label ?? equipmentTypeName(ts, eq);
-      if (matches(name, eq.id)) {
-        const live = equipmentStates?.[eq.id];
-        hits.push({
-          kind: 'equipment',
-          id: eq.id,
-          name,
-          sub: live ? t(`map.equipmentState.${live}`) : eq.type_name ? equipmentTypeName(ts, eq) : null,
-          at: [eq.pose.x, eq.pose.y],
-        });
-      }
-    }
-    for (const n of doc?.nodes ?? []) {
-      if (matches(n.label, n.id)) {
-        hits.push({ kind: 'node', id: n.id, name: n.label ?? n.id, sub: n.label ? n.id : null, at: [n.position.x, n.position.y] });
-      }
-    }
-    for (const z of doc?.zones ?? []) {
-      if (matches(z.name, z.id)) {
-        const count = z.polygon.length;
-        const at: [number, number] = [
-          z.polygon.reduce((s, [x]) => s + x, 0) / count,
-          z.polygon.reduce((s, [, y]) => s + y, 0) / count,
-        ];
-        hits.push({ kind: 'zone', id: z.id, name: z.name || z.id, sub: t('override.zoneTaxonomy', { taxonomy: z.taxonomy }), at });
-      }
-    }
-    return hits;
-  }, [query, robots, doc, equipmentStates, t, ts]);
 
   /**
    * After a pick: (1) the map moves there, (2) it is selected exactly as if clicked on the map
@@ -1057,23 +1107,13 @@ export default function FleetMap({
             sx={{ fontSize: fs.body }}
           />
         </Box>
-        <List dense disablePadding sx={{ maxHeight: 280, overflowY: 'auto' }}>
-          {searchHits.map((hit) => (
-            <ListItemButton key={`${hit.kind}:${hit.id}`} onClick={() => pickHit(hit)} sx={{ py: 0.5, gap: 1 }} data-testid="map-search-hit">
-              <ListItemText
-                primary={hit.name}
-                secondary={hit.sub}
-                slotProps={{ primary: { noWrap: true, fontSize: fs.body }, secondary: { noWrap: true, fontSize: fs.help } }}
-              />
-              <Chip variant="outlined" label={t(`map.searchKind.${hit.kind}`)} sx={{ height: 18, fontSize: fs.micro }} />
-            </ListItemButton>
-          ))}
-          {searchHits.length === 0 && (
-            <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 1.5 }}>
-              {t('map.searchEmpty')}
-            </Typography>
-          )}
-        </List>
+        <SearchResults
+          query={query}
+          robots={robots}
+          doc={doc}
+          equipmentStates={equipmentStates}
+          onPick={pickHit}
+        />
       </Popover>
       <Menu anchorEl={layerMenuAt} open={layerMenuAt !== null} onClose={() => setLayerMenuAt(null)}>
         {FLEET_LAYER_KEYS.map((key) => (

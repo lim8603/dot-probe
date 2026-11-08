@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Button,
@@ -25,6 +25,7 @@ import { usePermission } from '../auth/usePermission';
 import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/types';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
+import { useStableValue } from '../../hooks/useStableValue';
 import type { AlarmLive, Robot } from './fleetTypes';
 import PayloadChip from './PayloadChip';
 import { payloadMark, robotPayload } from './payloadMemory';
@@ -89,10 +90,32 @@ function FieldLabel({ text, tag }: { text: string; tag?: string }) {
 const NO_ALARMS: AlarmLive[] = [];
 
 /**
+ * Roster entries as the dialog draws them (serial, status, mode, payload). A frame that only moves
+ * robots or drains batteries leaves the lists as they were.
+ */
+function sameRosterView(a: Robot[], b: Robot[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((r, i) => {
+      const s = b[i];
+      return (
+        r.robotId === s.robotId &&
+        r.serialNumber === s.serialNumber &&
+        r.status === s.status &&
+        r.mode === s.mode &&
+        r.runState === s.runState &&
+        r.payloadAboard === s.payloadAboard &&
+        r.load === s.load
+      );
+    })
+  );
+}
+
+/**
  * A robot to name, as one choice among the roster with "none" first: the fleet then picks. A row
  * carries the robot's mode, status and payload mark, the facts that decide whether to name it.
  */
-function RobotPinList({
+const RobotPinList = memo(function RobotPinList({
   label,
   tag,
   value,
@@ -224,7 +247,7 @@ function RobotPinList({
       </Box>
     </Stack>
   );
-}
+});
 
 /** Location select: picks one place from the mixed zone and equipment list. */
 function LocationSelect({
@@ -288,7 +311,7 @@ export interface OrderDialogProps {
  * Rejections are decided by the server on submit and shown in place, while omissions the screen
  * already knows (an empty placeholder, for example) are caught without a round trip.
  */
-export default function OrderDialog({
+function OrderDialog({
   open,
   onClose,
   robots,
@@ -352,11 +375,20 @@ export default function OrderDialog({
   );
 
   // Target candidates are robots with a known serial (the server joins on serial), in roster order.
-  const roster = useMemo(
+  const rosterNow = useMemo(
     () => robots.filter((r): r is Robot & { serialNumber: string } => r.serialNumber !== null),
     [robots],
   );
+  const roster = useStableValue(rosterNow, sameRosterView);
   const fleetSerials = useMemo(() => new Set(roster.map((r) => r.serialNumber)), [roster]);
+  const pickMoveRobot = useCallback((serial: string) => {
+    setMoveRobot(serial);
+    setRejects([]);
+  }, []);
+  const pickJobRobot = useCallback((serial: string) => {
+    setJobRobot(serial);
+    setRejects([]);
+  }, []);
 
   const reset = useCallback(() => {
     setKind(defaultKind);
@@ -922,10 +954,7 @@ export default function OrderDialog({
                 <RobotPinList
                   label={t('order.move.pin')}
                   value={moveRobot}
-                  onChange={(serial) => {
-                    setMoveRobot(serial);
-                    setRejects([]);
-                  }}
+                  onChange={pickMoveRobot}
                   roster={roster}
                   alarms={alarms}
                   dataAttr="data-order-move-robot"
@@ -1076,10 +1105,7 @@ export default function OrderDialog({
                     label={t('order.move.pin')}
                     tag={t(currentJobTemplate.starts_with_drop ? 'order.job.pinRequired' : 'order.job.pinOptional')}
                     value={jobRobot}
-                    onChange={(serial) => {
-                      setJobRobot(serial);
-                      setRejects([]);
-                    }}
+                    onChange={pickJobRobot}
                     roster={roster}
                     alarms={alarms}
                     noneBlocked={currentJobTemplate.starts_with_drop ? t('payload.pinRequired') : undefined}
@@ -1108,3 +1134,9 @@ export default function OrderDialog({
     </Dialog>
   );
 }
+
+/**
+ * A closed dialog shows nothing, so the frames that arrive while it is closed do not render it; it
+ * takes the current props again when it opens.
+ */
+export default memo(OrderDialog, (prev, next) => !prev.open && !next.open);

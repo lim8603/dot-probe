@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { memo, useCallback, useMemo, useRef } from 'react';
 import { Box, ButtonBase, Stack, Tooltip, Typography, alpha, useTheme } from '@mui/material';
 import {
   History as HistoryIcon,
@@ -11,7 +11,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import { REWIND_ACCENT, localClock, localShort, rewindClock } from './fleetRewind';
-import type { RewindMode, RewindSpeed } from './fleetSlice';
+import { eventRowKeys, type RewindMode, type RewindSpeed } from './fleetSlice';
 import type { FleetEvent } from './fleetTypes';
 import { eventDetail, eventHeadline } from './alarmText';
 
@@ -60,6 +60,86 @@ export interface RewindBarProps {
 
 const SPEEDS: RewindSpeed[] = [1, 2, 4];
 
+/** One event tick on the track; its tooltip names the event, who and when. */
+const TickMark = memo(function TickMark({
+  event,
+  leftPct,
+  who,
+  clock,
+  isLive,
+  onEnter,
+  onScrub,
+}: {
+  event: FleetEvent;
+  /** Position on the tick layer, in percent of the track width. */
+  leftPct: number;
+  who: string | null;
+  clock: string;
+  isLive: boolean;
+  onEnter: (atMs?: number) => void;
+  onScrub: (ms: number) => void;
+}) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+  const at = event.sim_time_ms;
+  const level =
+    event.category === 'Alarm' ? 'error' : event.kind.endsWith('Completed') ? 'success' : 'info';
+  const color =
+    level === 'error'
+      ? theme.palette.error.main
+      : level === 'success'
+        ? theme.palette.success.main
+        : theme.palette.text.secondary;
+  return (
+    <Tooltip
+      placement="top"
+      title={
+        <Box sx={{ textAlign: 'center' }}>
+          <Typography sx={{ fontSize: '11.5px', fontWeight: 700 }}>
+            {[eventHeadline(t, event), who].filter(Boolean).join(' · ')}
+          </Typography>
+          <Typography sx={{ fontSize: '10.5px', opacity: 0.8, fontVariantNumeric: 'tabular-nums' }}>
+            {[clock, eventDetail(t, event)].filter(Boolean).join(' · ')}
+          </Typography>
+        </Box>
+      }
+    >
+      <Box
+        data-rewind-tick
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          if (isLive) onEnter(at);
+          else onScrub(at);
+        }}
+        // The position goes inline: as a style class it would mint a new rule per value.
+        style={{ left: `${leftPct}%` }}
+        sx={{
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          width: 16,
+          transform: 'translateX(-50%)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          cursor: 'pointer',
+          pointerEvents: 'auto',
+        }}
+      >
+        <Box
+          sx={{
+            width: '2.5px',
+            height: level === 'error' ? 17 : 12,
+            borderRadius: '2px',
+            bgcolor: color,
+            boxShadow: `0 0 0 1.5px ${alpha(theme.palette.background.paper, 0.96)}`,
+          }}
+        />
+      </Box>
+    </Tooltip>
+  );
+});
+
 /**
  * Live Rewind timeline bar. See ADR-042.
  *
@@ -105,6 +185,9 @@ export default function RewindBar({
   }, [isLive, windowStartMs, windowEndMs, liveNowMs]);
   const span = Math.max(1, trackEnd - trackStart);
   const ratio = isLive ? 1 : Math.min(1, Math.max(0, (playheadMs - trackStart) / span));
+  // Origin the event ticks are placed from: a whole live span while live, so it moves once per span.
+  const tickAnchor = isLive ? Math.floor(trackStart / LIVE_TRACK_SPAN_MS) * LIVE_TRACK_SPAN_MS : trackStart;
+  const tickKeys = useMemo(() => eventRowKeys(events), [events]);
 
   /**
    * Live time held back during rewind, in seconds: how much has actually elapsed since the
@@ -287,77 +370,34 @@ export default function RewindBar({
               )}
             </>
           )}
-          {/* Event tick markers (toggleable) */}
-          {showEventMarks &&
-            events.map((event, index) => {
-              const at = event.sim_time_ms;
-              if (at < trackStart || at > trackEnd) return null;
-              const level =
-                event.category === 'Alarm'
-                  ? 'error'
-                  : event.kind.endsWith('Completed')
-                    ? 'success'
-                    : 'info';
-              const color =
-                level === 'error'
-                  ? theme.palette.error.main
-                  : level === 'success'
-                    ? theme.palette.success.main
-                    : theme.palette.text.secondary;
-              return (
-                <Tooltip
-                  key={`${at}-${event.kind}-${index}`}
-                  placement="top"
-                  title={
-                    <Box sx={{ textAlign: 'center' }}>
-                      <Typography sx={{ fontSize: '11.5px', fontWeight: 700 }}>
-                        {[
-                          eventHeadline(t, event),
-                          event.robot_id ? robotName?.(event.robot_id) : null,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </Typography>
-                      <Typography sx={{ fontSize: '10.5px', opacity: 0.8, fontVariantNumeric: 'tabular-nums' }}>
-                        {[clockOf(at), eventDetail(t, event)].filter(Boolean).join(' · ')}
-                      </Typography>
-                    </Box>
-                  }
-                >
-                  <Box
-                    data-rewind-tick
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      if (isLive) onEnter(at);
-                      else onScrub(at);
-                    }}
-                    sx={{
-                      position: 'absolute',
-                      left: `${((at - trackStart) / span) * 100}%`,
-                      top: 0,
-                      bottom: 0,
-                      width: 16,
-                      transform: 'translateX(-50%)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      zIndex: 4,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <Box
-                      sx={{
-                        width: '2.5px',
-                        height: level === 'error' ? 17 : 12,
-                        borderRadius: '2px',
-                        bgcolor: color,
-                        boxShadow: `0 0 0 1.5px ${alpha(theme.palette.background.paper, 0.96)}`,
-                      }}
-                    />
-                  </Box>
-                </Tooltip>
-              );
-            })}
+          {/*
+           * Event tick markers (toggleable). While live the track slides every frame; the ticks sit on a
+           * layer placed from a fixed anchor and only the layer moves, so a tick re-renders when its own
+           * event or label changes, not on every frame.
+           */}
+          {showEventMarks && (
+            <Box
+              sx={{ position: 'absolute', inset: 0, zIndex: 4, pointerEvents: 'none' }}
+              style={{ transform: `translateX(${(-(trackStart - tickAnchor) / span) * 100}%)` }}
+            >
+              {events.map((event, index) => {
+                const at = event.sim_time_ms;
+                if (at < trackStart || at > trackEnd) return null;
+                return (
+                  <TickMark
+                    key={tickKeys[index]}
+                    event={event}
+                    leftPct={((at - tickAnchor) / span) * 100}
+                    who={event.robot_id ? (robotName?.(event.robot_id) ?? null) : null}
+                    clock={clockOf(at)}
+                    isLive={isLive}
+                    onEnter={onEnter}
+                    onScrub={onScrub}
+                  />
+                );
+              })}
+            </Box>
+          )}
           {/* Live cap (right end) */}
           <Box
             sx={{

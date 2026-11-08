@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   Badge,
   Box,
@@ -36,6 +36,7 @@ import { localClock } from './fleetRewind';
 import { downloadCsv, toCsv } from './fleetExport';
 import {
   alarmGradeRank,
+  eventRowKeys,
   isRaisedAlarm,
   missionIsActive,
   orderIsAssigned,
@@ -239,6 +240,12 @@ export default function OperationsPanel({
     },
     [toWall],
   );
+
+  // A roster row's held chip opens the held list.
+  const openHeldOrders = useCallback(() => {
+    onFilterChange('order');
+    onStatusFilterToggle('held');
+  }, [onFilterChange, onStatusFilterToggle]);
 
   const stats = useMemo<Stat[]>(() => {
     const lane = (category: FleetEvent['category']) =>
@@ -603,10 +610,7 @@ export default function OperationsPanel({
             onSelectRobot={onSelectRobot}
             heldRobots={heldRobots}
             alarms={activeAlarms}
-            onOpenHeld={() => {
-              onFilterChange('order');
-              onStatusFilterToggle('held');
-            }}
+            onOpenHeld={openHeldOrders}
           />
         ) : isHeld ? (
           <HeldList
@@ -963,7 +967,7 @@ function Timeline({
   timeOf: (simMs: number) => string;
 }) {
   const { t } = useTranslation('fleet');
-  const theme = useTheme();
+  const keys = useMemo(() => eventRowKeys(events), [events]);
   if (events.length === 0) {
     return (
       <EmptyState variant="line" title={t('empty.timelineTitle')} />
@@ -971,71 +975,88 @@ function Timeline({
   }
   return (
     <Box>
-      {events.map((event, index) => {
-        const { icon, tone } = laneIcon(event);
-        const color = theme.palette[tone].main;
-        const last = index === events.length - 1;
-        // Row grammar: line 1 = "what · who", line 2 = details. A UUID says nothing about which robot
-        // it is, so only names that resolve are shown, and a UUID detail (task or mission id) is dropped;
-        // only human-readable values remain (mission names, task content, zones, alarm text).
-        const who = event.robot_id ? robotName(event.robot_id) : null;
-        const what = eventHeadline(t, event);
-        const headline = [what, who].filter(Boolean).join(' · ');
-        const detail = eventDetail(t, event);
-        const extra = detail && !UUID_RE.test(detail) ? detail : null;
-        return (
-          <Stack
-            key={`${event.sim_time_ms}-${event.kind}-${index}`}
-            direction="row"
-            spacing={1.25}
-          >
-            {/* Rail: icon badge plus connecting line */}
-            <Stack alignItems="center" sx={{ flex: 'none' }}>
-              <Box
-                sx={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: '50%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  bgcolor: alpha(color, 0.13),
-                  color,
-                }}
-              >
-                {icon}
-              </Box>
-              {!last && <Box sx={{ width: '1px', flex: 1, bgcolor: 'divider', my: 0.5 }} />}
-            </Stack>
-            <Box sx={{ flex: 1, minWidth: 0, pb: 1.75 }}>
-              <Stack direction="row" alignItems="baseline" justifyContent="space-between" spacing={1}>
-                <Typography noWrap title={headline} sx={{ fontSize: fs.label, fontWeight: 600 }}>
-                  {headline}
-                </Typography>
-                <Typography
-                  sx={{ fontSize: fs.badge, color: 'probe.textFaint', flex: 'none', fontVariantNumeric: 'tabular-nums' }}
-                >
-                  {timeOf(event.sim_time_ms)}
-                </Typography>
-              </Stack>
-              {extra && (
-                // Details are **smaller and lighter** than the title; packed tightly the two lines would read as
-                // one block. Size and tone create the hierarchy.
-                <Typography
-                  noWrap
-                  title={extra}
-                  sx={{ fontSize: fs.help, fontWeight: 400, color: 'text.secondary', mt: 0.5 }}
-                >
-                  {extra}
-                </Typography>
-              )}
-            </Box>
-          </Stack>
-        );
-      })}
+      {events.map((event, index) => (
+        <TimelineRow
+          key={keys[index]}
+          event={event}
+          who={event.robot_id ? robotName(event.robot_id) : null}
+          time={timeOf(event.sim_time_ms)}
+          last={index === events.length - 1}
+        />
+      ))}
     </Box>
   );
 }
+
+/** One timeline row, drawn again only when its event, name or time label changes. */
+const TimelineRow = memo(function TimelineRow({
+  event,
+  who,
+  time,
+  last,
+}: {
+  event: FleetEvent;
+  who: string | null;
+  time: string;
+  last: boolean;
+}) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+  const { icon, tone } = laneIcon(event);
+  const color = theme.palette[tone].main;
+  // Row grammar: line 1 = "what · who", line 2 = details. A UUID says nothing about which robot
+  // it is, so only names that resolve are shown, and a UUID detail (task or mission id) is dropped;
+  // only human-readable values remain (mission names, task content, zones, alarm text).
+  const what = eventHeadline(t, event);
+  const headline = [what, who].filter(Boolean).join(' · ');
+  const detail = eventDetail(t, event);
+  const extra = detail && !UUID_RE.test(detail) ? detail : null;
+  return (
+    <Stack direction="row" spacing={1.25}>
+      {/* Rail: icon badge plus connecting line */}
+      <Stack alignItems="center" sx={{ flex: 'none' }}>
+        <Box
+          sx={{
+            width: 24,
+            height: 24,
+            borderRadius: '50%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            bgcolor: alpha(color, 0.13),
+            color,
+          }}
+        >
+          {icon}
+        </Box>
+        {!last && <Box sx={{ width: '1px', flex: 1, bgcolor: 'divider', my: 0.5 }} />}
+      </Stack>
+      <Box sx={{ flex: 1, minWidth: 0, pb: 1.75 }}>
+        <Stack direction="row" alignItems="baseline" justifyContent="space-between" spacing={1}>
+          <Typography noWrap title={headline} sx={{ fontSize: fs.label, fontWeight: 600 }}>
+            {headline}
+          </Typography>
+          <Typography
+            sx={{ fontSize: fs.badge, color: 'probe.textFaint', flex: 'none', fontVariantNumeric: 'tabular-nums' }}
+          >
+            {time}
+          </Typography>
+        </Stack>
+        {extra && (
+          // Details are **smaller and lighter** than the title; packed tightly the two lines would read as
+          // one block. Size and tone create the hierarchy.
+          <Typography
+            noWrap
+            title={extra}
+            sx={{ fontSize: fs.help, fontWeight: 400, color: 'text.secondary', mt: 0.5 }}
+          >
+            {extra}
+          </Typography>
+        )}
+      </Box>
+    </Stack>
+  );
+});
 
 /**
  * Operating mode tag: **text carries the meaning, color assists.** Color alone is lost to color
@@ -1084,15 +1105,6 @@ function RobotRoster({
   onOpenHeld: () => void;
 }) {
   const { t } = useTranslation('fleet');
-  const theme = useTheme();
-  // Second line: the run state and pause the robot **reports itself**. A different axis from the
-  // status chip, which is Fleet's roster classification (including the charging cycle). `undefined`
-  // is a segment recorded before the axis split, with nothing to say.
-  const runStateLabel = (robot: Robot) => {
-    if (robot.runState === undefined) return '—';
-    const run = t(`runState.${robot.runState}`, { defaultValue: robot.runState });
-    return robot.paused === true ? `${run} · ${t('runState.paused')}` : run;
-  };
   if (robots.length === 0) {
     return (
       <EmptyState variant="line" title={t('empty.rosterTitle')} />
@@ -1101,137 +1113,194 @@ function RobotRoster({
   return (
     <Box role="listbox" aria-label={t('filter.robot')}>
       {robots.map((robot) => {
-        const selected = robot.robotId === selectedRobotId;
-        const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
-        // The mode mark appears only for frames recorded after the axis split; an old segment's `mode`
-        // mixes in activity and would make the tag lie.
-        const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
-        const markColor = mark && (theme.palette.mode === 'dark' ? mark.colorDark : mark.color);
-        const dotColor =
-          tone === 'disabled' ? theme.palette.text.disabled : theme.palette[tone].main;
-        const battery = robot.battery === null ? null : Math.round(robot.battery * 100);
-        const batteryColor =
-          battery === null || battery >= 40
-            ? theme.palette.success.main
-            : battery >= 20
-              ? theme.palette.warning.main
-              : theme.palette.error.main;
         // A payload hold already says the robot carries something, and is the one to act on.
         const held = heldRobots.has(robot.robotId);
-        const payload = held ? null : payloadMark(robotPayload(robot, alarms));
         return (
-          <Stack
+          <RosterRow
             key={robot.robotId}
-            // The roster picks which robot is being looked at, so role / aria-selected keep the selection
-            // in the accessibility tree, not only in styling.
-            role="option"
-            aria-selected={selected}
-            direction="row"
-            spacing={1.25}
-            alignItems="center"
-            onClick={() => onSelectRobot(selected ? null : robot.robotId)}
-            sx={{
-              px: 1,
-              py: 1.25,
-              mb: 0.25,
-              borderRadius: 2,
-              cursor: 'pointer',
-              bgcolor: selected ? alpha(theme.palette.primary.main, 0.1) : 'transparent',
-              border: '1px solid',
-              borderColor: selected ? 'primary.main' : 'transparent',
-              // Left 3px stripe, where a scanning eye lands first. An inset shadow rather than a background
-              // because the selection highlight already uses the background.
-              boxShadow: markColor ? `inset 3px 0 0 0 ${markColor}` : 'none',
-              '&:hover': { bgcolor: selected ? undefined : 'action.hover' },
-            }}
-          >
-            <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: dotColor, flex: 'none' }} />
-            <Stack sx={{ flex: 1, minWidth: 0 }}>
-              {/*
-               * The mode tag sits beside the id, not the status chip: mode says who is in control rather than
-               * what the robot is doing, so it belongs with identity, and grouping it with the chip and battery
-               * would make the three marks crowd each other at narrow widths.
-               */}
-              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
-                <Typography noWrap sx={{ fontSize: fs.body, fontWeight: 600 }}>
-                  {robot.serialNumber ?? robot.robotId.slice(0, 8)}
-                </Typography>
-                {mark && <ModeTag mark={mark} color={markColor} />}
-                {payload && <PayloadChip mark={payload} />}
-                {/*
-                 * The first place someone asking "why does it take no work" looks. Whether it takes
-                 * work is still the status chip's and the alarms' to say.
-                 */}
-                {isSelfChecking(robot) && (
-                  <RosterChip
-                    icon={ClockIcon}
-                    label={t('selfCheck.chip')}
-                    title={t('selfCheck.chipTip')}
-                    data-roster-self-check=""
-                  />
-                )}
-                {held && (
-                  <Tooltip title={t('held.view')}>
-                    <Box
-                      component="span"
-                      role="button"
-                      data-roster-held
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenHeld();
-                      }}
-                      sx={{
-                        flex: 'none',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 0.375,
-                        px: 0.625,
-                        height: 17,
-                        borderRadius: 0.75,
-                        fontSize: fs.badge,
-                        fontWeight: 700,
-                        whiteSpace: 'nowrap',
-                        cursor: 'pointer',
-                        color: 'warning.dark',
-                        border: '1px solid',
-                        borderColor: 'warning.main',
-                      }}
-                    >
-                      <PackageIcon sx={{ fontSize: 11 }} />
-                      {t('held.lock')}
-                    </Box>
-                  </Tooltip>
-                )}
-              </Stack>
-              <Typography noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
-                {runStateLabel(robot)}
-              </Typography>
-            </Stack>
-            <Chip
-              label={robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
-              color={tone === 'disabled' ? 'default' : tone}
-              variant={tone === 'disabled' ? 'outlined' : 'filled'}
-              sx={{ flex: 'none', height: 22, fontSize: fs.tag }}
-            />
-            {battery !== null && (
-              <Tooltip title={`${t('battery')} ${battery}%`}>
-                <Box
-                  sx={{
-                    flex: 'none',
-                    width: 44,
-                    height: 6,
-                    borderRadius: 3,
-                    bgcolor: 'action.disabledBackground',
-                    overflow: 'hidden',
-                  }}
-                >
-                  <Box sx={{ width: `${battery}%`, height: '100%', bgcolor: batteryColor }} />
-                </Box>
-              </Tooltip>
-            )}
-          </Stack>
+            robotId={robot.robotId}
+            label={robot.serialNumber ?? robot.robotId.slice(0, 8)}
+            status={robot.status}
+            battery={robot.battery === null ? null : Math.round(robot.battery * 100)}
+            mode={robot.mode}
+            runState={robot.runState}
+            paused={robot.paused}
+            selfChecking={isSelfChecking(robot)}
+            held={held}
+            payload={held ? null : payloadMark(robotPayload(robot, alarms))}
+            selected={robot.robotId === selectedRobotId}
+            onSelectRobot={onSelectRobot}
+            onOpenHeld={onOpenHeld}
+          />
         );
       })}
     </Box>
   );
 }
+
+/**
+ * One roster row. It takes only what it draws, so a frame that moves a robot or changes its battery
+ * by less than a percent leaves the row as it was.
+ */
+const RosterRow = memo(function RosterRow({
+  robotId,
+  label,
+  status,
+  battery,
+  mode,
+  runState,
+  paused,
+  selfChecking,
+  held,
+  payload,
+  selected,
+  onSelectRobot,
+  onOpenHeld,
+}: {
+  robotId: string;
+  label: string;
+  status: RobotStatus | null;
+  /** Battery percent, rounded as drawn; null = unknown. */
+  battery: number | null;
+  mode: string | null;
+  runState: string | undefined;
+  paused: boolean | undefined;
+  selfChecking: boolean;
+  held: boolean;
+  payload: ReturnType<typeof payloadMark>;
+  selected: boolean;
+  onSelectRobot: (robotId: string | null) => void;
+  onOpenHeld: () => void;
+}) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+  // Second line: the run state and pause the robot **reports itself**. A different axis from the
+  // status chip, which is Fleet's roster classification (including the charging cycle). `undefined`
+  // is a segment recorded before the axis split, with nothing to say.
+  const run = runState === undefined ? null : t(`runState.${runState}`, { defaultValue: runState });
+  const runStateLabel = run === null ? '—' : paused === true ? `${run} · ${t('runState.paused')}` : run;
+  const tone = status ? (STATUS_TONE[status] ?? 'disabled') : 'disabled';
+  // The mode mark appears only for frames recorded after the axis split; an old segment's `mode`
+  // mixes in activity and would make the tag lie.
+  const mark = modeIsTrustworthy(runState) ? modeMark(mode) : null;
+  const markColor = mark && (theme.palette.mode === 'dark' ? mark.colorDark : mark.color);
+  const dotColor =
+    tone === 'disabled' ? theme.palette.text.disabled : theme.palette[tone].main;
+  const batteryColor =
+    battery === null || battery >= 40
+      ? theme.palette.success.main
+      : battery >= 20
+        ? theme.palette.warning.main
+        : theme.palette.error.main;
+  return (
+    <Stack
+      // The roster picks which robot is being looked at, so role / aria-selected keep the selection
+      // in the accessibility tree, not only in styling.
+      role="option"
+      aria-selected={selected}
+      direction="row"
+      spacing={1.25}
+      alignItems="center"
+      onClick={() => onSelectRobot(selected ? null : robotId)}
+      sx={{
+        px: 1,
+        py: 1.25,
+        mb: 0.25,
+        borderRadius: 2,
+        cursor: 'pointer',
+        bgcolor: selected ? alpha(theme.palette.primary.main, 0.1) : 'transparent',
+        border: '1px solid',
+        borderColor: selected ? 'primary.main' : 'transparent',
+        // Left 3px stripe, where a scanning eye lands first. An inset shadow rather than a background
+        // because the selection highlight already uses the background.
+        boxShadow: markColor ? `inset 3px 0 0 0 ${markColor}` : 'none',
+        '&:hover': { bgcolor: selected ? undefined : 'action.hover' },
+      }}
+    >
+      <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: dotColor, flex: 'none' }} />
+      <Stack sx={{ flex: 1, minWidth: 0 }}>
+        {/*
+         * The mode tag sits beside the id, not the status chip: mode says who is in control rather than
+         * what the robot is doing, so it belongs with identity, and grouping it with the chip and battery
+         * would make the three marks crowd each other at narrow widths.
+         */}
+        <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+          <Typography noWrap sx={{ fontSize: fs.body, fontWeight: 600 }}>
+            {label}
+          </Typography>
+          {mark && <ModeTag mark={mark} color={markColor} />}
+          {payload && <PayloadChip mark={payload} />}
+          {/*
+           * The first place someone asking "why does it take no work" looks. Whether it takes
+           * work is still the status chip's and the alarms' to say.
+           */}
+          {selfChecking && (
+            <RosterChip
+              icon={ClockIcon}
+              label={t('selfCheck.chip')}
+              title={t('selfCheck.chipTip')}
+              data-roster-self-check=""
+            />
+          )}
+          {held && (
+            <Tooltip title={t('held.view')}>
+              <Box
+                component="span"
+                role="button"
+                data-roster-held
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenHeld();
+                }}
+                sx={{
+                  flex: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 0.375,
+                  px: 0.625,
+                  height: 17,
+                  borderRadius: 0.75,
+                  fontSize: fs.badge,
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  cursor: 'pointer',
+                  color: 'warning.dark',
+                  border: '1px solid',
+                  borderColor: 'warning.main',
+                }}
+              >
+                <PackageIcon sx={{ fontSize: 11 }} />
+                {t('held.lock')}
+              </Box>
+            </Tooltip>
+          )}
+        </Stack>
+        <Typography noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
+          {runStateLabel}
+        </Typography>
+      </Stack>
+      <Chip
+        label={status ? t(`status.${status}`) : t('status.unknown')}
+        color={tone === 'disabled' ? 'default' : tone}
+        variant={tone === 'disabled' ? 'outlined' : 'filled'}
+        sx={{ flex: 'none', height: 22, fontSize: fs.tag }}
+      />
+      {battery !== null && (
+        <Tooltip title={`${t('battery')} ${battery}%`}>
+          <Box
+            sx={{
+              flex: 'none',
+              width: 44,
+              height: 6,
+              borderRadius: 3,
+              bgcolor: 'action.disabledBackground',
+              overflow: 'hidden',
+            }}
+          >
+            <Box sx={{ width: `${battery}%`, height: '100%', bgcolor: batteryColor }} />
+          </Box>
+        </Tooltip>
+      )}
+    </Stack>
+  );
+});
