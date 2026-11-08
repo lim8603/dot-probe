@@ -5,6 +5,7 @@ use super::background::draw;
 use super::bundle::{bundle, drive_jerk, field_front_margin, stand_decel};
 use super::knowledge::KnowledgePack;
 use super::layout::{Params, PlacedKind, Site, lay_out};
+use super::net::{EdgeKind, dist, xy};
 use super::orders::{OrderRule, ScheduleFile, orders, with_transfers};
 use super::overlay::{LAYOUT_CHECKS, judge, overlay};
 use super::render::{Sheet, layout_svg, sheet_svg};
@@ -29,11 +30,17 @@ fn pack() -> KnowledgePack {
 }
 
 fn battery_50() -> (SiteSpec, Site, KnowledgePack) {
+    battery(50)
+}
+
+/// The battery spec run by `robots` robots, nothing else changed.
+fn battery(robots: u32) -> (SiteSpec, Site, KnowledgePack) {
     let pack = pack();
     let text = std::fs::read_to_string(
         repository().join("data/reference_seeds/secondary_battery_050.toml"),
     )
-    .unwrap();
+    .unwrap()
+    .replacen("\nrobots = 50\n", &format!("\nrobots = {robots}\n"), 1);
     let (spec, _) = SiteSpec::parse(&text, &pack).unwrap_or_else(|issues| {
         panic!(
             "{}",
@@ -157,6 +164,62 @@ fn the_same_spec_lays_out_the_same_bytes() {
         draw(&site, frame).unwrap().dxf,
         draw(&again, frame).unwrap().dxf
     );
+}
+
+/// Larger fleets move the aisles of one zone against its neighbour's; where
+/// two zones' lanes end on the cross aisle between them, they still stand a
+/// stop apart there.
+#[test]
+fn every_stop_on_a_lane_keeps_the_stop_distance_at_any_fleet_size() {
+    for robots in [100, 200, 300] {
+        let (_, site, _) = battery(robots);
+        let short: Vec<String> = site
+            .graph
+            .links
+            .iter()
+            .filter(|(_, e)| matches!(e.kind, EdgeKind::Lane(_)))
+            .filter(|((a, b), _)| dist(*a, *b) < site.min_link - 1e-6)
+            .map(|((a, b), _)| format!("{:?} – {:?}", xy(*a), xy(*b)))
+            .collect();
+        assert!(
+            short.is_empty(),
+            "{robots} robots: lane links under {} m: {short:?}",
+            site.min_link
+        );
+    }
+}
+
+/// The same spec run by more robots lays out a site the gate passes too.
+#[test]
+fn the_battery_spec_passes_the_gate_at_any_fleet_size() {
+    for robots in [100, 200, 300] {
+        let (spec, site, _) = battery(robots);
+        let doc = overlay(&site);
+        let background = draw(&site, Params::read(&spec).unwrap().frame()).unwrap();
+        let verdict = judge(
+            &site,
+            &doc,
+            0.3,
+            Some(&background.walls),
+            &spec.payloads,
+            field_front_margin(&spec),
+        );
+        assert!(
+            verdict.defects().is_empty(),
+            "{robots} robots:\n{}",
+            verdict.defects().join("\n")
+        );
+        assert_eq!(verdict.checks.len(), LAYOUT_CHECKS.len());
+        for check in &verdict.checks {
+            assert_eq!(
+                check.status,
+                CheckStatus::Passed,
+                "{robots} robots, {}: {:?}",
+                check.key,
+                check.detail
+            );
+        }
+    }
 }
 
 /// The bundle and the overlay name the same placements, ports and robots.

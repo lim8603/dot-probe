@@ -402,8 +402,8 @@ impl Net {
 
     /// A U-turn each way midway along every stretch of a pair at least
     /// `min_gap` long between crossing aisles, kept `clearance` from them and
-    /// `stop_gap` from every stop. Returns how many places it used and how
-    /// many stretches found none.
+    /// from single lanes across the pair, and `stop_gap` from every stop.
+    /// Returns how many places it used and how many stretches found none.
     ///
     /// A U-turn is a half circle of radius `half_gap` between the two lanes,
     /// bulging the way it leaves. The way back turns a stop's distance behind
@@ -428,6 +428,20 @@ impl Net {
                 (self.runs_v.clone(), self.runs_h.clone())
             };
             for run in runs {
+                // Single lanes across the pair do not split it but keep the
+                // same clearance from a U-turn as a crossing aisle.
+                let singles: Vec<f64> = self
+                    .lanes
+                    .iter()
+                    .filter(|l| !l.paired && l.horizontal() != horizontal)
+                    .filter_map(|l| {
+                        let (a, b) = (xy(l.a), xy(l.b));
+                        let (at, across) = if horizontal { (0, 1) } else { (1, 0) };
+                        let (lo, hi) = (a[across].min(b[across]), a[across].max(b[across]));
+                        (run.lo < a[at] && a[at] < run.hi && lo <= run.centre && run.centre <= hi)
+                            .then_some(a[at])
+                    })
+                    .collect();
                 let mut cuts: Vec<f64> = vec![run.lo, run.hi];
                 cuts.extend(
                     others
@@ -451,7 +465,12 @@ impl Net {
                         .collect();
                     offsets.sort_by(|a, b| a.abs().total_cmp(&b.abs()).then(a.total_cmp(b)));
                     let spot = offsets.into_iter().map(|d| mid + d).find(|&m| {
-                        if m - apart < s0 + clearance || m > s1 - clearance {
+                        if m - apart < s0 + clearance
+                            || m > s1 - clearance
+                            || singles
+                                .iter()
+                                .any(|&c| m - apart - clearance < c && c < m + clearance)
+                        {
                             return false;
                         }
                         let [a, b] = Self::uturn_ends(horizontal, run.centre, m, h);

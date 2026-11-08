@@ -858,6 +858,9 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
     }
 
     // 6a Wait banks, once the row aisles are down so a collector keeps clear of them.
+    // A lane over the bank's stretch ends on the same cross aisle, so the two
+    // crossings there keep the stop distance too.
+    let lane_gap = p.bank_clearance.max(stop_gap);
     let mut banks: Vec<Bank> = Vec::new();
     for pb in pending_banks {
         let mut placed: Vec<f64> = Vec::new();
@@ -875,10 +878,8 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
             let found = search(*yb, 4.0).into_iter().find(|&y| {
                 y >= pb.hy0 + p.pocket_length
                     && y <= pb.hy1 - p.pocket_length
-                    && others
-                        .iter()
-                        .chain(&placed)
-                        .all(|&o| (y - o).abs() >= p.bank_clearance)
+                    && others.iter().all(|&o| (y - o).abs() >= lane_gap)
+                    && placed.iter().all(|&o| (y - o).abs() >= p.bank_clearance)
                     && placed
                         .iter()
                         .all(|&o| (y - o).abs() >= p.bank_pitch - SEARCH_STEP_M)
