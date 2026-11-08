@@ -4,7 +4,9 @@
 //! Each scene is one case of the traffic case catalogue, named by its code. A
 //! robot is let go by the releases the traffic step sends; it drives half a
 //! link a tick up to the end of its release, reports its task done at the end
-//! of its route, and stands there until its next leg. A scene runs twice, the
+//! of its route, and stands there until its next leg. Paused, it holds still
+//! until resumed. A bodied scene's robots report their bodies and speeds, for
+//! the drive shadow to judge them. A scene runs twice, the
 //! robots handed to the traffic step in one order and then in the other, as the
 //! step judges them in the order it gets them. A run ends when every robot has
 //! driven every leg, when two robots meet (on one node, head-on on one link, or
@@ -76,7 +78,23 @@ struct Bot {
     /// The tick it comes in at, as a robot that connects late: a whole-tick
     /// run neither hears from it nor counts it before.
     from: u32,
+    /// Whether the fleet paused it: it holds still where it is until resumed.
+    paused: bool,
+    /// Whether it reports a body and the speed it drives at, for the drive
+    /// shadow to judge.
+    bodied: bool,
 }
+
+/// The body each robot of a bodied scene reports, as the shadow's own tests
+/// give one.
+const BODY: crate::node_pairs::Footprint = crate::node_pairs::Footprint {
+    length_m: 1.2,
+    width_m: 0.8,
+    field_side_margin_m: 0.2,
+    field_front_margin_m: 0.3,
+};
+/// The speed (m/s) a robot of a bodied scene reports while it drives on.
+const DRIVE_SPEED: f64 = 1.0;
 
 /// Where a robot is: at a node, or on the link from one node to another.
 #[derive(Debug, PartialEq, Eq)]
@@ -223,14 +241,43 @@ impl Bot {
     /// releases and says how far it is; one with no leg under way is idle.
     fn report(&self, places: &HashMap<String, (f64, f64)>) -> RobotInput {
         let (x, y) = self.position(places);
-        let Some(drive) = &self.drive else {
-            return input(self.id, x, y, true);
+        let mut robot = match &self.drive {
+            None => input(self.id, x, y, true),
+            Some(drive) => {
+                let mut robot =
+                    handed_over(input(self.id, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+                robot.route_next = Some(drive.at + 1);
+                robot.reported_executing = Some(drive.task);
+                robot.released_until = Some(drive.released);
+                robot
+            }
         };
-        let mut robot = handed_over(input(self.id, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
-        robot.route_next = Some(drive.at + 1);
-        robot.reported_executing = Some(drive.task);
-        robot.released_until = Some(drive.released);
+        robot.paused = self.paused;
+        if self.bodied {
+            robot.footprint = Some(BODY);
+            if self.drives_on() {
+                robot.drive.speed = DRIVE_SPEED;
+            }
+        }
         robot
+    }
+
+    /// Whether it drives on this tick, unpaused: on a link, or at a node with
+    /// its release reaching past it.
+    fn drives_on(&self) -> bool {
+        !self.paused
+            && self.drive.as_ref().is_some_and(|drive| {
+                drive.moving || (drive.released > drive.at && drive.at + 1 < drive.route.len())
+            })
+    }
+
+    /// Hears a pause or a resume the fleet sent it.
+    fn hear(&mut self, interrupt: &Interrupt) {
+        match interrupt {
+            Interrupt::Pause => self.paused = true,
+            Interrupt::Resume => self.paused = false,
+            _ => {}
+        }
     }
 
     /// What the robot reports in a whole-tick run: as [`Self::report`], an
@@ -260,8 +307,10 @@ impl Bot {
     /// Drives half a link: onto the link past the node it stands at where its
     /// release reaches further, or on to the node at the link's end. Arrived at
     /// the end of its route, its work is done; cancelled, it lets the work go
-    /// at the node it stands at or comes to.
+    /// at the node it stands at or comes to. Paused, it holds still where it
+    /// is.
     fn drive_on(&mut self) -> bool {
+        let paused = self.paused;
         let Some(drive) = self.drive.as_mut() else {
             return false;
         };
@@ -270,8 +319,11 @@ impl Bot {
                 self.end(false);
                 return false;
             }
-            drive.moving = drive.released > drive.at && drive.at + 1 < drive.route.len();
+            drive.moving = !paused && drive.released > drive.at && drive.at + 1 < drive.route.len();
             return drive.moving;
+        }
+        if paused {
+            return false;
         }
         drive.at += 1;
         drive.moving = false;
@@ -310,6 +362,8 @@ struct Scene {
     laden: Vec<&'static str>,
     /// Whether a laden robot gives way.
     laden_yield: LadenYield,
+    /// Whether the robots report bodies and speeds (see [`Self::bodied`]).
+    bodied: bool,
 }
 
 impl Scene {
@@ -325,7 +379,15 @@ impl Scene {
             sent: Vec::new(),
             laden: Vec::new(),
             laden_yield: LadenYield::GivesWay,
+            bodied: false,
         }
+    }
+
+    /// A scene whose robots report their bodies and the speed they drive at,
+    /// so the drive shadow sees them: without, it judges no robot.
+    fn bodied(mut self) -> Self {
+        self.bodied = true;
+        self
     }
 
     /// A robot already sent along `route` when a whole-tick run starts, as two
@@ -421,6 +483,8 @@ impl Scene {
                     .iter()
                     .find(|(late, _)| late == name)
                     .map_or(0, |(_, tick)| *tick),
+                paused: false,
+                bodied: self.bodied,
             })
             .collect();
         if reversed {
@@ -466,12 +530,15 @@ impl Scene {
             }
             let inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
             for verdict in core.gate_traffic(&inputs) {
-                if let Interrupt::Release { released_until, .. } = verdict.interrupt
-                    && let Some(bot) = bots.iter_mut().find(|bot| bot.id == verdict.robot_id)
-                {
+                let Some(bot) = bots.iter_mut().find(|bot| bot.id == verdict.robot_id) else {
+                    continue;
+                };
+                if let Interrupt::Release { released_until, .. } = verdict.interrupt {
                     bot.let_go(released_until as usize);
                 }
+                bot.hear(&verdict.interrupt);
             }
+            outcome.note_shadow_held(&core, &bots);
             for bot in &mut bots {
                 let done = bot.drive.is_some();
                 moved |= bot.drive_on();
@@ -564,9 +631,10 @@ impl Scene {
                         bot.let_go(released_until as usize);
                     }
                     Interrupt::CancelTask { task_id } => bot.cancel(task_id),
-                    _ => {}
+                    ref other => bot.hear(other),
                 }
             }
+            outcome.note_shadow_held(&core, &bots);
             core.finish_tick();
             for bot in &mut bots {
                 moved |= bot.drive_on();
@@ -747,7 +815,26 @@ struct Outcome {
     clash: Option<String>,
     /// The robots that stood at a wait node; whole-tick runs only.
     aside: BTreeSet<&'static str>,
+    /// The robots the drive shadow held paused at some tick, each with the
+    /// robots it held them for.
+    shadow_held: BTreeMap<&'static str, BTreeSet<&'static str>>,
     ticks: u32,
+}
+
+impl Outcome {
+    /// Adds the robots the drive shadow holds paused now to
+    /// [`Self::shadow_held`].
+    fn note_shadow_held(&mut self, core: &FleetCore, bots: &[Bot]) {
+        let name = |id: &Uuid| bots.iter().find(|bot| bot.id == *id).map(|bot| bot.name);
+        for (robot, near) in &core.shadow_paused {
+            if let Some(held) = name(robot) {
+                self.shadow_held
+                    .entry(held)
+                    .or_default()
+                    .extend(near.iter().filter_map(name));
+            }
+        }
+    }
 }
 
 /// Runs `scene` both ways round and asserts every robot drives every leg.
@@ -1633,6 +1720,48 @@ fn push_livelock() {
             .order("A to M8", 0, "M8")
             .order("I to X", work, "X");
         assert_whole_clear(&scene);
+    }
+}
+
+/// A robot `X` comes to stand at `N3`, on the way already let on to `R`
+/// driving down the line, as one put there or come back on the network does:
+/// node holds keep a way from being let on past a robot, not one let on
+/// already. The drive shadow pauses `R` short of it, and `R` stays paused for
+/// as long as `X` stands there: four times as long as a hold that disagrees
+/// with a report waits before it is sent again, and `R`, holding still as
+/// told, is held by no traffic hold. Once `X` drives off to `D`, `R` drives
+/// on. `X` comes in at any tick before `R` reaches `N3`, at tick 6, or after.
+/// See ADR-103.
+#[test]
+fn a_body_put_on_a_way_let_on() {
+    let (mut nodes, mut links) = one_way_line("N", 6, 0.0, false);
+    nodes.push(at("D", 3.0, 1.0));
+    links.push(link("N3D", "N3", "D"));
+    let stands = u32::try_from(4 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS).expect("ticks");
+    for comes in 1..8 {
+        let scene = Scene::new(nodes.clone(), &links, Vec::new())
+            .bodied()
+            .sent("R", &["N0", "N1", "N2", "N3", "N4", "N5"])
+            .idle_from("X", "N3", comes)
+            .order("X off", comes + stands, "D");
+        for reversed in [false, true] {
+            let outcome = scene.run_whole(reversed);
+            assert!(
+                outcome.clash.is_none() && outcome.stuck.is_empty(),
+                "X in at {comes}: {outcome:#?}"
+            );
+            if comes < 6 {
+                assert_eq!(
+                    outcome.shadow_held,
+                    BTreeMap::from([("R", BTreeSet::from(["X"]))]),
+                    "X in at {comes}: {outcome:#?}"
+                );
+                assert!(
+                    outcome.finished["R"] > comes + stands,
+                    "R waits for X: {outcome:#?}"
+                );
+            }
+        }
     }
 }
 
