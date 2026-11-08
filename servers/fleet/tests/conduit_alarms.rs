@@ -110,6 +110,7 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
             recovery: "Manual".into(),
             blocks_work: None,
             category: pb::AlarmCategory::Unspecified.into(),
+            params: std::collections::HashMap::new(),
         }]);
         server.serve("127.0.0.1:0".parse().unwrap()).await.unwrap()
     });

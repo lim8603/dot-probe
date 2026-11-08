@@ -162,6 +162,8 @@ pub struct RobotFeed {
     /// The scanner's field sets, whose reach while the robot slows to stand the
     /// state frame reports; `None` for a robot without them. See ADR-105.
     pub field_sets: Option<probe_robot::FieldSetConfig>,
+    /// The params of the raised alarms, which the state frame carries with them.
+    pub alarm_params: crate::alarm_params::AlarmParams,
 }
 
 /// Counts into `book` a handshake at `step` that `ended` as a transfer when it ended
@@ -231,6 +233,7 @@ impl RobotFeed {
             drive: drive.as_ref(),
             field_stand_reach_m,
             counters_revision: self.counters.as_ref().and_then(|book| book.head_seq()),
+            alarm_params: Some(&self.alarm_params),
         };
         link.state(&seen, wall_ms())
     }

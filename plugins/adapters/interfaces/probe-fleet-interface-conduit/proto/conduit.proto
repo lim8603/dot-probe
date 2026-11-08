@@ -706,6 +706,10 @@ message Alarm {
   // every robot (ADR-079 D5). UNSPECIFIED: the robot does not say, and the fleet
   // files it under other.
   AlarmCategory category = 6;
+  // The numbers and names that say what raised the alarm, filled into the
+  // console's words for its code; empty when the code needs none. Values are
+  // language-neutral: the console, not the robot, makes the sentence.
+  map<string, string> params = 7;
 }
 
 enum AlarmCategory {

@@ -5,8 +5,8 @@ type Params = Record<string, string> | null | undefined;
 
 /**
  * The alarm sentence in the viewer's language: the console's words for `code` filled with
- * `params`, else `fallback` (the server's sentence). A robot's own alarm has no words here and
- * reads as written.
+ * `params`, else `fallback` (the server's sentence). A robot's own alarm whose code has no words
+ * here reads as the robot wrote it.
  *
  * `params.variant` picks a worded variant of one code, as an i18next context
  * (`order_payload_held_restart_suspect`).

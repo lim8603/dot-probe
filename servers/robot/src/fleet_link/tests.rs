@@ -91,6 +91,16 @@ impl Offer for Link {
 }
 
 fn frame(link: &Link, duty: DutySample, alarms: &ActiveAlarms) -> pb::RobotState {
+    frame_with(link, duty, alarms, None)
+}
+
+/// [`frame`], the alarms' params read from `alarm_params`.
+fn frame_with(
+    link: &Link,
+    duty: DutySample,
+    alarms: &ActiveAlarms,
+    alarm_params: Option<&crate::alarm_params::AlarmParams>,
+) -> pb::RobotState {
     link.state(
         &Observed {
             pose: Pose::new(1.0, 2.0, 0.5),
@@ -103,6 +113,7 @@ fn frame(link: &Link, duty: DutySample, alarms: &ActiveAlarms) -> pb::RobotState
             drive: None,
             field_stand_reach_m: None,
             counters_revision: None,
+            alarm_params,
         },
         WALL_MS,
     )
@@ -452,6 +463,7 @@ fn the_state_frame_reports_the_local_offset_in_use_when_it_is_sent() {
                 drive: None,
                 field_stand_reach_m: None,
                 counters_revision: None,
+                alarm_params: None,
             },
             WALL_MS,
         )
@@ -1639,6 +1651,7 @@ fn the_state_frame_names_the_route_node_driven_to_next_and_the_speed_measured() 
             drive: None,
             field_stand_reach_m: None,
             counters_revision: None,
+            alarm_params: None,
         },
         WALL_MS,
     );
@@ -2646,6 +2659,7 @@ fn the_frame_carries_the_field_reach_rounded_up() {
                 drive: None,
                 field_stand_reach_m,
                 counters_revision: None,
+                alarm_params: None,
             },
             WALL_MS,
         )
@@ -2656,4 +2670,33 @@ fn the_frame_carries_the_field_reach_rounded_up() {
     assert_eq!(reach(Some(-0.2)), Some(0), "behind the body front");
     assert_eq!(reach(Some(f64::NAN)), None);
     assert_eq!(reach(None), None);
+}
+
+/// A raised alarm carries the params set for its code; one with none set, or a
+/// state frame read without the table, carries none.
+#[test]
+fn a_raised_alarm_carries_its_code_s_params() {
+    let link = link_with(&[]);
+    let params = crate::alarm_params::AlarmParams::default();
+    params.set(
+        codes::RT_TICKS_LATE,
+        std::collections::BTreeMap::from([("window_s".to_owned(), "10".to_owned())]),
+    );
+    let mut alarms = ActiveAlarms::NONE;
+    alarms.raise(codes::RT_TICKS_LATE);
+    alarms.raise(codes::HOST_MEMORY_DANGER);
+    let reported = |sent: &pb::RobotState, code: probe_robot::AlarmCode| {
+        sent.alarms
+            .iter()
+            .find(|a| a.code == code.name())
+            .expect("reported")
+            .params
+            .clone()
+    };
+    let sent = frame_with(&link, duty(), &alarms, Some(&params));
+    let late = reported(&sent, codes::RT_TICKS_LATE);
+    assert_eq!(late.get("window_s").map(String::as_str), Some("10"));
+    assert!(reported(&sent, codes::HOST_MEMORY_DANGER).is_empty());
+    let without = frame(&link, duty(), &alarms);
+    assert!(reported(&without, codes::RT_TICKS_LATE).is_empty());
 }

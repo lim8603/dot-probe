@@ -426,11 +426,16 @@ async fn serve(
         (path, threads, task)
     });
     robot.start().await?;
+    let alarm_params = robot.alarm_params.clone();
     let process = robot.process;
     let sender = process.async_handle.sender();
-    tokio::spawn(rt_late::watch(process.tick_stats(), move |late| {
-        sender.set_rt_late(late);
-    }));
+    tokio::spawn(rt_late::watch(
+        process.tick_stats(),
+        alarm_params,
+        move |late| {
+            sender.set_rt_late(late);
+        },
+    ));
     tracing::info!("running — waiting for RequestStop or a stop signal");
 
     // ── 7. Run until asked to stop, then the shutdown sequence ──

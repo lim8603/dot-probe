@@ -363,6 +363,7 @@ fn tuned_robot_starting(
             drive: Mutex::new(process.drive.clone()),
             drive_report: handle.drive_report_rx.clone(),
             field_sets: None,
+            alarm_params: crate::alarm_params::AlarmParams::default(),
         },
         Brokers {
             addrs: vec![("127.0.0.1".to_owned(), port)],
@@ -1083,6 +1084,7 @@ fn every_frame_carries_a_danger_the_safety_loop_holds() {
         drive: Mutex::new(process.drive.clone()),
         drive_report: handle.drive_report_rx.clone(),
         field_sets: None,
+        alarm_params: crate::alarm_params::AlarmParams::default(),
     };
     let code = codes::HOST_MEMORY_DANGER;
     // The bridge's task has run its first poll by then.

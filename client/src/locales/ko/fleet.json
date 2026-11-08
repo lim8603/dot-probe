@@ -96,6 +96,7 @@
       "title": "활성 알람 없음"
     },
     "message": {
+      "RT_TICKS_LATE": "실시간 스레드가 주기를 계속 넘깁니다(최근 {{window_s}}초 동안 늦은 틱: {{threads}} · 가장 늦게 깬 시간 {{woke_ms}} ms)",
       "order_deadline_exceeded": "주문 {{order}} 이(가) 운반물 노출 기한을 넘겼습니다",
       "order_partially_completed": "주문 {{order}} 이(가) 일부만 완료됐습니다",
       "order_failed": "주문 {{order}} 이(가) 실패했습니다",

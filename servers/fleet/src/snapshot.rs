@@ -521,6 +521,7 @@ mod tests {
             recovery: probe_fleet_interface::AlarmRecovery::Auto,
             blocks_work: None,
             category: None,
+            params: std::collections::BTreeMap::new(),
         }
     }
 
@@ -874,6 +875,7 @@ mod tests {
             recovery: probe_fleet_interface::AlarmRecovery::Auto,
             blocks_work,
             category: None,
+            params: std::collections::BTreeMap::new(),
         }
     }
 

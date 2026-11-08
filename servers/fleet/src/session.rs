@@ -595,6 +595,7 @@ mod tests {
             recovery: probe_fleet_interface::AlarmRecovery::Auto,
             blocks_work: None,
             category: None,
+            params: std::collections::BTreeMap::new(),
         };
         states.send(report(vec![alarm.clone()])).unwrap();
         states.send(report(Vec::new())).unwrap();

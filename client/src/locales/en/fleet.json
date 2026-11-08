@@ -96,6 +96,7 @@
       "title": "No active alarms"
     },
     "message": {
+      "RT_TICKS_LATE": "Real-time threads keep running late (late ticks in the last {{window_s}} s: {{threads}}; latest wake-up {{woke_ms}} ms late)",
       "order_deadline_exceeded": "Order {{order}} passed its payload exposure deadline",
       "order_partially_completed": "Order {{order}} was only partly completed",
       "order_failed": "Order {{order}} failed",
