@@ -122,14 +122,15 @@ def background(api: Api, seed: dict, folder: Path) -> dict:
     if job is None:
         return map_row
     print(f"  publishing the background ({len(staged['layers'])} layers)")
-    for _ in range(240):
+    # A 300-robot site's drawing renders some 12,000 tiles, about three minutes.
+    for _ in range(1200):
         state = api.call("GET", f"/maps/{map_row['id']}/version-jobs/{job['id']}")
         if state["status"] == "completed":
             return map_row
         if state["status"] == "failed":
             sys.exit(f"background publish failed: {state.get('error')}")
         time.sleep(0.5)
-    sys.exit("the background did not publish within 2 minutes")
+    sys.exit("the background did not publish within 10 minutes")
 
 
 def protocols(api: Api) -> dict:
