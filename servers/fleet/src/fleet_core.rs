@@ -10912,10 +10912,15 @@ impl FleetCore {
                     i.robot_id == robot
                         && matches!(i.interrupt, Interrupt::Pause | Interrupt::Resume)
                 });
+            // The drive shadow keeps its own pauses: it pauses again each tick
+            // a robot it holds is not holding still, and resumes the robot
+            // once the way is clear (see `pause_shadowed`). Read here, such a
+            // robot holding still would look let go and be resumed.
             if held == input.paused
                 || input.silent
                 || changing
                 || (held && drives_by_release(input))
+                || self.shadow_paused.contains_key(&robot)
             {
                 self.hold_mismatch_since.remove(&robot);
                 continue;
@@ -11034,6 +11039,32 @@ impl FleetCore {
         lap.end(Phase::Shadow);
     }
 
+    /// Whether a Resume for a hold that ends may go out to `robot`: not while
+    /// the drive shadow holds it paused, as the robot would set off into the
+    /// body on its way. The shadow resumes it once that way is clear and no
+    /// other hold stands (see [`Self::pause_shadowed`]).
+    fn shadow_lets_go(&self, robot: &Uuid) -> bool {
+        !self.shadow_paused.contains_key(robot)
+    }
+
+    /// The nodes the robots standing at nodes hold, and those beside them, for
+    /// the drive shadow to find such a robot on a way already let on.
+    ///
+    /// A robot at a node has no body on a link (see
+    /// [`crate::drive_shadow::places`]): node holds keep a way from being let
+    /// on past it. One come to stand there after the way was let on, put there
+    /// or come off the network, is in its way all the same; read from these
+    /// holds, it is found on the way as the holds would have found it then.
+    fn standing_at_nodes(&self, world: &WorldContext, inputs: &[RobotInput]) -> NodeHolds {
+        let mut standing = NodeHolds::of(world, inputs);
+        for input in inputs.iter().filter(|i| i.localized && !i.silent) {
+            if let Some(node) = self.spot_of(input, world).node.as_deref() {
+                standing.take(node, input.robot_id);
+            }
+        }
+        standing
+    }
+
     /// Pauses each robot driving by releases whose shadow, the way it covers
     /// before it can stand, reaches another robot's body on the way it was let
     /// on: one stopped there, or come onto it off the network. Holds keep
@@ -11062,6 +11093,7 @@ impl FleetCore {
             };
             let back = |i: &RobotInput| i.footprint.map(|f| 0.5 * f.length_m);
             let longest = inputs.iter().filter_map(front).fold(0.0, f64::max);
+            let standing = self.standing_at_nodes(world, inputs);
             let back_of = |robot: Uuid| {
                 inputs
                     .iter()
@@ -11081,7 +11113,16 @@ impl FleetCore {
                 };
                 let mut near = touching(&spans, ahead, (robot, at.outline), &bodies);
                 let mine = front(input).unwrap_or(longest);
+                let at_nodes = ahead.iter().flat_map(|place| {
+                    let (from, to) = &place.link;
+                    standing
+                        .holders_of(to, robot)
+                        .into_iter()
+                        .chain(standing.across_link(from, to, robot))
+                });
                 for other in on_the_way(&world.graph, ahead, robot, &bodies, |k| mine + back_of(k))
+                    .into_iter()
+                    .chain(at_nodes)
                 {
                     if !near.contains(&other) {
                         near.push(other);
@@ -11190,7 +11231,8 @@ impl FleetCore {
     /// counts as paused. A robot that drives by releases stands at the end of
     /// its release, and traffic never pauses it; one left paused from before it
     /// had a release (held for want of a route while lost, or a Resume that
-    /// never landed) would otherwise be let go by no other edge. See ADR-103.
+    /// never landed) would otherwise be let go by no other edge. One the drive
+    /// shadow holds is left to it (see [`Self::shadow_lets_go`]). See ADR-103.
     fn resume_release_drivers(&mut self, turns: &[TrafficTurn]) -> Vec<InterruptIntent> {
         turns
             .iter()
@@ -11198,7 +11240,7 @@ impl FleetCore {
                 TrafficTurn::Release(step) => Some(step.robot),
                 TrafficTurn::Hop(..) => None,
             })
-            .filter(|robot| self.paused.remove(robot))
+            .filter(|robot| self.paused.remove(robot) && self.shadow_lets_go(robot))
             .map(|robot_id| InterruptIntent {
                 robot_id,
                 interrupt: Interrupt::Resume,
@@ -12407,7 +12449,7 @@ impl FleetCore {
         let mut resumes = Vec::new();
         for robot_id in robots {
             let nothing_to_wait_for = self.paused.remove(&robot_id);
-            if nothing_to_wait_for {
+            if nothing_to_wait_for && self.shadow_lets_go(&robot_id) {
                 // The Resume goes out here; a release queued for it would be a second one.
                 self.released.remove(&robot_id);
                 resumes.push(InterruptIntent {
@@ -15470,11 +15512,11 @@ impl FleetCore {
     }
 
     /// Resumes the robots whose route ended while traffic held them, except
-    /// those this tick's traffic holds again.
+    /// those this tick's traffic or the drive shadow holds again.
     fn release_ended_pauses(&mut self) -> Vec<InterruptIntent> {
         std::mem::take(&mut self.released)
             .into_iter()
-            .filter(|robot| !self.paused.contains(robot))
+            .filter(|robot| !self.paused.contains(robot) && self.shadow_lets_go(robot))
             .map(|robot_id| InterruptIntent {
                 robot_id,
                 interrupt: Interrupt::Resume,
@@ -19312,6 +19354,16 @@ pub(crate) mod tests {
     /// let on no further yet, and `b` at `b_y` along the second, on its way to
     /// `B1` and let on to it, or with `b_idle`, standing there with no route.
     fn crossing(b_y: f64, b_idle: bool) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
+        crossing_with(b_y, b_idle, Vec::new(), Vec::new())
+    }
+
+    /// [`crossing`] on a network with `more_nodes` and `more_links` besides.
+    fn crossing_with(
+        b_y: f64,
+        b_idle: bool,
+        more_nodes: Vec<RouteNode>,
+        more_links: Vec<RouteLink>,
+    ) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
         use crate::drive_shadow::DriveNow;
         let mut nodes = vec![
             node("A0", 0.0, 0.0),
@@ -19321,7 +19373,9 @@ pub(crate) mod tests {
         ];
         nodes[1].service_point = true;
         nodes[3].service_point = true;
-        let links = [link("A", "A0", "A1"), link("B", "B0", "B1")];
+        nodes.extend(more_nodes);
+        let mut links = vec![link("A", "A0", "A1"), link("B", "B0", "B1")];
+        links.extend(more_links);
         let graph = RouteGraph::from_nodes_and_links(nodes, &links);
         let mut core = FleetCore::new(
             Box::new(GreedyScheduler::new()),
@@ -19544,6 +19598,102 @@ pub(crate) mod tests {
         inputs[1].paused = true;
         let d = core.begin_tick(&inputs);
         assert!(sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+    }
+
+    /// A robot paused for a body on its way and holding still is not resumed
+    /// by the resend of holds that disagree with reports, however long the
+    /// body stands: the shadow holds it, not a zone.
+    #[test]
+    fn a_robot_paused_for_a_body_is_not_resumed_while_the_body_stands() {
+        let (mut core, [a, b], mut inputs) = standing_across(-1.5);
+        assert!(sent_to(&core.begin_tick(&inputs), b, &Interrupt::Pause));
+        core.finish_tick();
+        inputs[1].paused = true;
+        inputs[1].drive.speed = 0.0;
+        for _ in 0..3 {
+            let d = core.begin_tick(&inputs);
+            core.finish_tick();
+            assert!(!sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+            assert_eq!(core.shadow_paused[&b], [a]);
+            core.clock.advance(HOLD_RESEND_EVERY_MS).unwrap();
+        }
+    }
+
+    /// The Resume that lets a robot go once the body is off its way is sent
+    /// again if it did not land, and traffic letting go a robot it held too
+    /// does not resume it while the body stands.
+    #[test]
+    fn a_robot_let_go_by_its_shadow_is_resumed_again_and_not_by_traffic_while_the_body_stands() {
+        let (mut core, [_, b], mut inputs) = standing_across(-1.5);
+        core.begin_tick(&inputs);
+        core.finish_tick();
+        inputs[1].paused = true;
+        inputs[1].drive.speed = 0.0;
+        core.begin_tick(&inputs);
+        core.finish_tick();
+        inputs[0].position = (18.0, 0.0);
+        assert!(sent_to(&core.begin_tick(&inputs), b, &Interrupt::Resume));
+        core.interrupt_undelivered(b, &Interrupt::Resume);
+        core.finish_tick();
+        let mut again = 0;
+        for _ in 0..3 {
+            core.clock.advance(HOLD_RESEND_EVERY_MS).unwrap();
+            let d = core.begin_tick(&inputs);
+            core.finish_tick();
+            again += usize::from(sent_to(&d, b, &Interrupt::Resume));
+        }
+        assert!(again >= 1, "resumed again: {again}");
+
+        let (mut core, [a, b], mut inputs) = standing_across(-1.5);
+        core.begin_tick(&inputs);
+        core.finish_tick();
+        core.paused.insert(b);
+        inputs[1].paused = true;
+        inputs[1].drive.speed = 0.0;
+        let d = core.begin_tick(&inputs);
+        assert!(!core.paused.contains(&b), "traffic let it go");
+        assert!(!sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+        assert_eq!(core.shadow_paused[&b], [a]);
+    }
+
+    /// A robot that comes to stand at a node beside a way already let on to
+    /// another robot, after it was let on, pauses that robot as a body on the
+    /// way off every node would: node holds keep robots off such a way only
+    /// before it is let on.
+    #[test]
+    fn a_body_at_a_node_on_a_way_already_let_on_pauses_the_robot_let_on() {
+        let (mut core, [a, b], inputs) = crossing_with(
+            -1.5,
+            false,
+            vec![node("C", 10.0, 0.0), node("C1", 14.0, 4.0)],
+            vec![link("C-out", "C", "C1")],
+        );
+        core.clear_route(a);
+        core.wait_moves.remove(&a);
+        let mut inputs = inputs;
+        inputs[0] = RobotInput {
+            footprint: inputs[0].footprint,
+            ..input(a, 10.0, 0.0, true)
+        };
+        let d = core.begin_tick(&inputs);
+        assert!(sent_to(&d, b, &Interrupt::Pause), "{:?}", d.interrupts);
+        assert_eq!(core.shadow_paused[&b], [a]);
+
+        // Off the way's nodes and far from it, the robot at a node pauses no one.
+        let (mut core, [a, b], mut inputs) = crossing_with(
+            -1.5,
+            false,
+            vec![node("C", 30.0, 0.0), node("C1", 34.0, 4.0)],
+            vec![link("C-out", "C", "C1")],
+        );
+        core.clear_route(a);
+        core.wait_moves.remove(&a);
+        inputs[0] = RobotInput {
+            footprint: inputs[0].footprint,
+            ..input(a, 30.0, 0.0, true)
+        };
+        let d = core.begin_tick(&inputs);
+        assert!(!sent_to(&d, b, &Interrupt::Pause), "{:?}", d.interrupts);
     }
 
     /// Two robots let on whose shadows each reach the other's body are both
