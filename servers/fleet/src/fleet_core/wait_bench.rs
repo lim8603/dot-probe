@@ -1,0 +1,310 @@
+//! What a tick of the wait-node step costs on a seed site: idle robots standing
+//! where a seed bundle puts them, on the seed's route network.
+//!
+//! Ignored by default: it reads a seed directory named by `PROBE_SEED_DIR`
+//! (`overlay.json` and `bundle.json` as the seed tool writes them) and prints
+//! timings rather than judging them.
+
+use std::time::Instant;
+
+use probe_router_astar::AstarRouter;
+use probe_scheduler_greedy::GreedyScheduler;
+use probe_traffic_basic::BasicTrafficManager;
+use probe_world::{RouteLink, Zone};
+
+use super::tests::input;
+use super::*;
+
+/// The seed's route network and its robots: each robot's position, heading,
+/// model id and body.
+struct Seed {
+    nodes: Vec<RouteNode>,
+    links: Vec<RouteLink>,
+    zones: Vec<Zone>,
+    robots: Vec<((f64, f64, f64), String, crate::node_pairs::Footprint)>,
+}
+
+fn read_seed() -> Option<Seed> {
+    let dir = std::path::PathBuf::from(std::env::var_os("PROBE_SEED_DIR")?);
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(dir.join(name)).expect("seed file")).expect("json")
+    };
+    let overlay = read("overlay.json");
+    let bundle = read("bundle.json");
+    let nodes = serde_json::from_value(overlay["nodes"].clone()).expect("nodes");
+    let links = serde_json::from_value(overlay["links"].clone()).expect("links");
+    let zones = overlay["zones"]
+        .as_array()
+        .expect("zones")
+        .iter()
+        .map(|zone| Zone {
+            enabled: true,
+            id: zone["id"].as_str().expect("id").to_owned(),
+            label: None,
+            polygon: probe_world::Polygon::new(
+                serde_json::from_value(zone["polygon"].clone()).expect("polygon"),
+            ),
+            tags: vec![match zone["taxonomy"].as_str() {
+                Some("restricted") => probe_world::ZoneTaxonomy::Restricted,
+                Some("safety") => probe_world::ZoneTaxonomy::Safety,
+                Some("wait") => probe_world::ZoneTaxonomy::Wait,
+                Some("charge") => probe_world::ZoneTaxonomy::Charge,
+                Some("work") => probe_world::ZoneTaxonomy::Work,
+                _ => probe_world::ZoneTaxonomy::Route,
+            }],
+            rules_ref: None,
+            work_instruction_ref: None,
+            wait_models: Vec::new(),
+        })
+        .collect();
+    let models = bundle["robot_models"].as_array().expect("models");
+    let robots = bundle["robots"]
+        .as_array()
+        .expect("robots")
+        .iter()
+        .map(|robot| {
+            let model = models
+                .iter()
+                .find(|m| m["name"] == robot["model"])
+                .expect("model");
+            let pose = robot["pose"].as_array().expect("pose");
+            let at = |i: usize| pose[i].as_f64().expect("number");
+            let body = &model["body"];
+            let mm = |key: &str| body[key].as_f64().unwrap_or(0.0) / 1000.0;
+            (
+                (at(0), at(1), at(2)),
+                model["stand_in"].as_str().expect("id").to_owned(),
+                crate::node_pairs::Footprint {
+                    length_m: mm("depth_mm"),
+                    width_m: mm("width_mm"),
+                    field_side_margin_m: mm("field_side_margin_mm"),
+                    field_front_margin_m: mm("field_front_margin_mm"),
+                },
+            )
+        })
+        .collect();
+    Some(Seed {
+        nodes,
+        links,
+        zones,
+        robots,
+    })
+}
+
+fn core_of(seed: &Seed) -> FleetCore {
+    let graph = RouteGraph::from_nodes_and_links(seed.nodes.clone(), &seed.links);
+    FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, seed.zones.clone())
+}
+
+fn inputs_of(seed: &Seed, count: usize) -> Vec<RobotInput> {
+    seed.robots
+        .iter()
+        .take(count)
+        .enumerate()
+        .map(|(i, ((x, y, theta), model, body))| RobotInput {
+            theta: *theta,
+            model_id: Some(model.clone()),
+            footprint: Some(*body),
+            ..input(Uuid::from_u128(i as u128 + 1), *x, *y, true)
+        })
+        .collect()
+}
+
+fn ms(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1e3
+}
+
+/// Writes what the fleet decides for robots set down off their wait nodes, at
+/// every `step`-th node that is no wait node and half a link off some, to the
+/// file `PROBE_DECISIONS_OUT` names: each wait move (robot and node) and each
+/// off-graph verdict with its params. Two builds given one seed are compared
+/// by comparing their files.
+#[test]
+#[ignore = "reads a seed named by PROBE_SEED_DIR and writes the decisions to PROBE_DECISIONS_OUT"]
+fn decisions_on_a_seed() {
+    use std::fmt::Write as _;
+    let (Some(seed), Some(out)) = (read_seed(), std::env::var_os("PROBE_DECISIONS_OUT")) else {
+        eprintln!("PROBE_SEED_DIR or PROBE_DECISIONS_OUT not set");
+        return;
+    };
+    let mut spots: Vec<(String, f64, f64)> = seed
+        .nodes
+        .iter()
+        .filter(|n| !n.service_point)
+        .map(|n| (n.id.clone(), n.position.x, n.position.y))
+        .collect();
+    spots.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut written = String::new();
+    for (count, models, off) in [
+        (131, true, 0.0),
+        (300, true, 0.0),
+        (300, false, 0.0),
+        (300, true, 1.7),
+    ] {
+        let step = spots.len() / count;
+        let mut inputs = inputs_of(&seed, count);
+        for (i, input) in inputs.iter_mut().enumerate() {
+            let (_, x, y) = &spots[i * step];
+            input.position = (x + off, *y);
+            if !models {
+                input.model_id = None;
+            }
+        }
+        let mut core = core_of(&seed);
+        let t = Instant::now();
+        core.send_idle_to_wait(&inputs, &HashSet::new());
+        core.detect_off_graph(&inputs);
+        let took = ms(t);
+        let mut moves: Vec<(Uuid, String)> = core
+            .wait_moves
+            .iter()
+            .map(|(robot, park)| (*robot, park.node.clone()))
+            .collect();
+        moves.sort();
+        let mut off_graph: Vec<String> = core
+            .active_alarms()
+            .filter(|a| a.code.as_str() == OFF_GRAPH_CODE)
+            .map(|a| format!("{} {:?}", a.source, a.params))
+            .collect();
+        off_graph.sort();
+        eprintln!(
+            "{count} robots (models {models}, {off} m off): {} wait moves, {} off the graph, {took:.0} ms",
+            moves.len(),
+            off_graph.len()
+        );
+        let _ = writeln!(written, "== {count} {models} {off}");
+        for (robot, node) in moves {
+            let _ = writeln!(written, "move {robot} {node}");
+        }
+        for line in off_graph {
+            let _ = writeln!(written, "off {line}");
+        }
+    }
+    std::fs::write(out, written).expect("written");
+}
+
+#[test]
+#[ignore = "reads a seed named by PROBE_SEED_DIR and prints timings"]
+fn wait_node_step_on_a_seed() {
+    let Some(seed) = read_seed() else {
+        eprintln!("PROBE_SEED_DIR not set");
+        return;
+    };
+    eprintln!(
+        "seed: {} nodes, {} links, {} zones, {} robots",
+        seed.nodes.len(),
+        seed.links.len(),
+        seed.zones.len(),
+        seed.robots.len()
+    );
+    for (count, models) in [(131, true), (300, true), (131, false), (300, false)] {
+        eprintln!("— models {}", if models { "known" } else { "unknown" });
+        let mut inputs = inputs_of(&seed, count);
+        if !models {
+            for input in &mut inputs {
+                input.model_id = None;
+            }
+        }
+        let given = HashSet::new();
+        let mut core = core_of(&seed);
+        let t = Instant::now();
+        core.forget_course_changes(&inputs);
+        let forget = ms(t);
+        let t = Instant::now();
+        core.push_idle_blockers(&inputs, &given);
+        let push = ms(t);
+        let t = Instant::now();
+        core.send_idle_to_wait(&inputs, &given);
+        let idle = ms(t);
+        let t = Instant::now();
+        let charged = core.send_charged_to_wait(&inputs, &given).len();
+        let charged_ms = ms(t);
+        let t = Instant::now();
+        let rejoins = core.send_rejoins(&inputs, &given).len();
+        let rejoin_ms = ms(t);
+        eprintln!(
+            "{count} robots, one call each: forget {forget:.1} ms · push {push:.1} · idle_to_wait {idle:.1} ({} sent) · charged {charged_ms:.1} ({charged}) · rejoins {rejoin_ms:.1} ({rejoins})",
+            core.wait_moves.len()
+        );
+
+        let mut core = core_of(&seed);
+        let mut ticks = Vec::new();
+        for _ in 0..40 {
+            let t = Instant::now();
+            core.begin_tick(&inputs);
+            core.finish_tick();
+            ticks.push(ms(t));
+        }
+        let mut sorted = ticks.clone();
+        sorted.sort_by(f64::total_cmp);
+        eprintln!(
+            "{count} robots, 40 ticks: first {:.1} ms · p50 {:.1} · max {:.1} · over 200 ms {} · wait moves {}",
+            ticks[0],
+            sorted[20],
+            sorted[39],
+            ticks.iter().filter(|t| **t > 200.0).count(),
+            core.wait_moves.len()
+        );
+        print_parts(count, &mut core, &inputs);
+    }
+}
+
+/// Prints what each step of a tick costs on `core`, ten dearest first, each run
+/// five times on `inputs` as they stand.
+fn print_parts(count: usize, core: &mut FleetCore, inputs: &[RobotInput]) {
+    let mut parts: Vec<(&str, f64)> = Vec::new();
+    let mut time = |name: &'static str, f: &mut dyn FnMut(&mut FleetCore)| {
+        let t = Instant::now();
+        for _ in 0..5 {
+            f(core);
+        }
+        parts.push((name, ms(t) / 5.0));
+    };
+    time("judge_readiness", &mut |c| c.judge_readiness(inputs));
+    time("plan_handovers", &mut |c| drop(c.plan_handovers(inputs)));
+    time("reconcile_reports", &mut |c| {
+        drop(c.reconcile_reports(inputs));
+    });
+    time("fold_reported_alarms", &mut |c| {
+        c.fold_reported_alarms(inputs);
+    });
+    time("watch_doors", &mut |c| c.watch_doors(inputs));
+    time("detect_state_mismatches", &mut |c| {
+        c.detect_state_mismatches(inputs);
+    });
+    time("read_spots", &mut |c| c.read_spots(inputs));
+    time("judge_rejoins", &mut |c| c.judge_rejoins(inputs));
+    time("detect_off_graph", &mut |c| c.detect_off_graph(inputs));
+    time("detect_stranded", &mut |c| c.detect_stranded(inputs));
+    time("detect_comms_lost", &mut |c| c.detect_comms_lost(inputs));
+    time("signal_readiness", &mut |c| c.signal_readiness(inputs));
+    time("fail_tripped_robots_work", &mut |c| {
+        c.fail_tripped_robots_work(inputs);
+    });
+    time("learn_load_of_holds", &mut |c| {
+        c.learn_load_of_holds(inputs);
+    });
+    time("watch_holds", &mut |c| drop(c.watch_holds(inputs)));
+    time("restore_routes", &mut |c| drop(c.restore_routes(inputs)));
+    time("traffic", &mut |c| drop(c.traffic(inputs)));
+    time("energy_tick", &mut |c| drop(c.energy_tick(inputs)));
+    time("clear_the_way", &mut |c| drop(c.clear_the_way(inputs)));
+    time("idle_with_nowhere", &mut |c| {
+        drop(c.idle_with_nowhere(inputs));
+    });
+    parts.sort_by(|a, b| b.1.total_cmp(&a.1));
+    eprintln!(
+        "{count} robots, parts (ms per call): {}",
+        parts
+            .iter()
+            .take(10)
+            .map(|(n, t)| format!("{n} {t:.1}"))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    );
+}
