@@ -242,6 +242,7 @@ async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_runs_on_past_a
             recovery: "Manual".to_owned(),
             blocks_work: None,
             category: pb::AlarmCategory::Unspecified.into(),
+            params: std::collections::HashMap::new(),
         }])
     })
     .await;

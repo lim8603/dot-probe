@@ -86,3 +86,28 @@ fn counts_before_the_start_and_a_reset_raise_nothing() {
     assert_eq!(judge.read(&[0, 0]), None);
     assert!(!judge.late());
 }
+
+/// The alarm's params name each thread late in the window with its count, the
+/// window, and the latest any of those has woken, leaving out a thread on time
+/// however late it once woke.
+#[test]
+fn the_raised_params_name_the_threads_behind() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use probe_runtime::tick_stats::TickStats;
+
+    let (control, safety, motion) = (TickStats::new(), TickStats::new(), TickStats::new());
+    control.woke(Duration::from_micros(4_240));
+    safety.woke(Duration::from_millis(1));
+    motion.woke(Duration::from_millis(9));
+    let threads: super::Threads = vec![
+        ("control".to_owned(), Arc::new(control)),
+        ("safety".to_owned(), Arc::new(safety)),
+        ("motion".to_owned(), Arc::new(motion)),
+    ];
+    let params = super::raised_params(&threads, &[3, 1, 0]);
+    assert_eq!(params["threads"], "control 3, safety 1");
+    assert_eq!(params["window_s"], WINDOW.to_string());
+    assert_eq!(params["woke_ms"], "4.2");
+}

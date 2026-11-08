@@ -218,9 +218,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .into_iter()
             .map(|(name, stats)| (format!("r{i}/{name}"), stats))
             .collect();
-        tokio::spawn(rt_late::watch(threads, move |late| {
-            sender.set_rt_late(late);
-        }));
+        tokio::spawn(rt_late::watch(
+            threads,
+            robot.alarm_params.clone(),
+            move |late| {
+                sender.set_rt_late(late);
+            },
+        ));
     }
 
     let tick_report = tick_report::path_from_env().map(|path| {

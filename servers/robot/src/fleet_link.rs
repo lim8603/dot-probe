@@ -143,6 +143,9 @@ pub struct Observed<'a> {
     /// The number of the newest row of the lifetime counters' report chain; `None`
     /// while there is none, or the robot keeps no counters.
     pub counters_revision: Option<u64>,
+    /// The params of the raised alarms, set off the real-time path; `None` reports
+    /// every alarm without any.
+    pub alarm_params: Option<&'a crate::alarm_params::AlarmParams>,
 }
 
 /// What the robot is to do to itself on the fleet's word.
@@ -558,7 +561,11 @@ impl Link {
             executing_task: self.frontier.task.clone(),
             executing_mission: self.frontier.mission.clone(),
             completed_tasks: self.frontier.completed.clone(),
-            alarms: seen.alarms.iter().map(|code| self.alarm(code)).collect(),
+            alarms: seen
+                .alarms
+                .iter()
+                .map(|code| self.alarm(code, seen.alarm_params))
+                .collect(),
             paused: seen.duty.held,
             load: load_to_pb(seen.load).into(),
             boot_id: self.boot.id.to_string(),
@@ -1602,8 +1609,13 @@ impl Link {
 
     /// The alarm as the fleet reads it. An emergency stop is released by a person
     /// at the robot and a critical fault needs service, so both send a person;
-    /// every lower grade clears once its cause does. See ADR-079.
-    fn alarm(&self, code: probe_robot::AlarmCode) -> pb::Alarm {
+    /// every lower grade clears once its cause does. It carries its params from
+    /// `params`, when there are any. See ADR-079.
+    fn alarm(
+        &self,
+        code: probe_robot::AlarmCode,
+        params: Option<&crate::alarm_params::AlarmParams>,
+    ) -> pb::Alarm {
         let (grade, recovery) = match self.table.grade(code) {
             AlarmGrade::Caution => ("Caution", "Auto"),
             AlarmGrade::Warning => ("Warning", "Auto"),
@@ -1618,6 +1630,9 @@ impl Link {
             recovery: recovery.to_owned(),
             blocks_work: Some(self.table.blocks_work(code)),
             category: category_to_pb(probe_robot::alarm::CATALOG[code.index()].category).into(),
+            params: params
+                .map(|params| params.of(code).into_iter().collect())
+                .unwrap_or_default(),
         }
     }
 }

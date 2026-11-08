@@ -226,6 +226,10 @@ pub struct ReportedAlarm {
     /// What the alarm is about; `None` when the robot does not say.
     #[serde(default)]
     pub category: Option<AlarmCategory>,
+    /// The numbers and names that say what raised it, for the console's words
+    /// for its code; empty when the code needs none or the robot does not say.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub params: std::collections::BTreeMap<String, String>,
 }
 
 impl ReportedAlarm {
@@ -725,11 +729,31 @@ mod tests {
             recovery: AlarmRecovery::Manual,
             blocks_work: Some(true),
             category: None,
+            params: std::collections::BTreeMap::from([("button".to_owned(), "front".to_owned())]),
         }];
         state.extra = Some(serde_json::json!({"vendor": "x"}));
         let json = serde_json::to_string(&state).unwrap();
         let parsed: RobotStateUpdated = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, state);
+    }
+
+    /// An alarm with no params is written without them, and one read without
+    /// them, as from a build that predates them, has none.
+    #[test]
+    fn an_alarm_without_params_is_written_and_read_without_them() {
+        let alarm = ReportedAlarm {
+            code: "c".into(),
+            grade: AlarmGrade::Warning,
+            message: String::new(),
+            recovery: AlarmRecovery::Auto,
+            blocks_work: None,
+            category: None,
+            params: std::collections::BTreeMap::new(),
+        };
+        let json = serde_json::to_value(&alarm).unwrap();
+        assert!(json.get("params").is_none(), "{json}");
+        let parsed: ReportedAlarm = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed, alarm);
     }
 
     #[test]
@@ -819,6 +843,7 @@ mod tests {
             recovery: AlarmRecovery::Auto,
             blocks_work,
             category: None,
+            params: std::collections::BTreeMap::new(),
         };
         assert!(!alarm(AlarmGrade::Warning, None).refuses_work());
         assert!(alarm(AlarmGrade::Danger, None).refuses_work());

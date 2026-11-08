@@ -96,6 +96,7 @@
       "title": "无活动报警"
     },
     "message": {
+      "RT_TICKS_LATE": "实时线程持续超出周期（最近 {{window_s}} 秒内的延迟节拍：{{threads}}；最晚唤醒延迟 {{woke_ms}} ms）",
       "order_deadline_exceeded": "订单 {{order}} 已超过运载物暴露期限",
       "order_partially_completed": "订单 {{order}} 仅部分完成",
       "order_failed": "订单 {{order}} 失败",

@@ -71,6 +71,9 @@ pub struct AssembledRobot {
     pub docked_at_start: bool,
     /// The handles a simulation puts causes on its virtual devices by. See ADR-101.
     pub causes: factory::Causes,
+    /// The params of its raised alarms: work off the real-time path sets them as
+    /// it raises its code, and the fleet link reports them.
+    pub alarm_params: crate::alarm_params::AlarmParams,
     fleet: Option<FleetStart>,
 }
 
@@ -105,6 +108,7 @@ impl AssembledRobot {
             drive: std::sync::Mutex::new(process.drive.clone()),
             drive_report: process.async_handle.drive_report_rx.clone(),
             field_sets: fleet.field_sets.map(|sets| *sets),
+            alarm_params: self.alarm_params.clone(),
         };
         tracing::info!(
             "fleet link: robot {} via {:?}{}",
@@ -186,6 +190,7 @@ pub async fn assemble(
         counter_writer,
         docked_at_start: kept.docked_at_start,
         causes,
+        alarm_params: crate::alarm_params::AlarmParams::default(),
         fleet,
     })
 }

@@ -488,6 +488,7 @@ fn estop_alarm() -> pb::Alarm {
         recovery: "Manual".to_owned(),
         blocks_work: None,
         category: pb::AlarmCategory::SafetySensor.into(),
+        params: std::collections::HashMap::new(),
     }
 }
 
@@ -528,6 +529,11 @@ fn alarm_from_pb(a: &pb::Alarm) -> ReportedAlarm {
         recovery,
         blocks_work: a.blocks_work,
         category,
+        params: a
+            .params
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
     }
 }
 
@@ -2640,6 +2646,7 @@ mod tracer {
                     recovery: "Manual".into(),
                     blocks_work: None,
                     category: pb::AlarmCategory::Unspecified.into(),
+                    params: std::collections::HashMap::new(),
                 }],
                 ..Default::default()
             })
@@ -2679,6 +2686,7 @@ mod tracer {
                     recovery: "Auto".into(),
                     blocks_work: None,
                     category: pb::AlarmCategory::SafetySensor.into(),
+                    params: std::collections::HashMap::new(),
                 }],
                 ..Default::default()
             })
@@ -2689,6 +2697,33 @@ mod tracer {
         assert!(!with("SAFETY_FIELD_WARNING_1"));
         assert!(!with("LOCALIZATION_LOST"));
         assert!(!from_pb_state(&pb::RobotState::default()).field_violation);
+    }
+
+    /// An alarm's params reach the fleet as the robot gave them; an alarm with
+    /// none, as from a robot that predates them, reads with none.
+    #[test]
+    fn an_alarm_s_params_reach_the_fleet() {
+        let late = |params: &[(&str, &str)]| pb::Alarm {
+            code: "RT_TICKS_LATE".into(),
+            grade: "Caution".into(),
+            message: String::new(),
+            recovery: "Auto".into(),
+            blocks_work: None,
+            category: pb::AlarmCategory::System.into(),
+            params: params
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+        };
+        let said = alarm_from_pb(&late(&[("threads", "control 3"), ("window_s", "10")]));
+        assert_eq!(
+            said.params,
+            std::collections::BTreeMap::from([
+                ("threads".to_owned(), "control 3".to_owned()),
+                ("window_s".to_owned(), "10".to_owned()),
+            ])
+        );
+        assert!(alarm_from_pb(&late(&[])).params.is_empty());
     }
 
     /// The robot's run state, its word on which alarms keep work away and each
@@ -2704,6 +2739,7 @@ mod tracer {
             recovery: "Auto".into(),
             blocks_work,
             category: pb::AlarmCategory::Unspecified.into(),
+            params: std::collections::HashMap::new(),
         };
         let task = Uuid::new_v4().to_string();
         let said = from_pb_state(&pb::RobotState {
@@ -3620,6 +3656,7 @@ mod mqtt_tracer {
                     recovery: "Manual".to_owned(),
                     blocks_work: None,
                     category: pb::AlarmCategory::Unspecified.into(),
+                    params: std::collections::HashMap::new(),
                 }])
                 .serve("127.0.0.1".to_owned(), port)
                 .await

@@ -9,14 +9,17 @@
 //! stall of the host on its own, every thread late at once and then on time again,
 //! is a line in the log and no alarm, as the robot cannot see a one-off end. The
 //! alarm clears once every thread has kept its period for [`QUIET`] readings in a
-//! row. Each change is logged with the threads behind it, as the alarm reaches the
-//! fleet with its code alone. See ADR-079.
+//! row. Each change is logged with the threads behind it, and the alarm reaches
+//! the fleet with the same as its params ([`raised_params`]). See ADR-079.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use probe_robot::alarm::codes;
 use probe_runtime::tick_stats::TickStats;
+
+use crate::alarm_params::AlarmParams;
 
 /// How often the threads' counts are read.
 pub const PERIOD: Duration = Duration::from_secs(1);
@@ -120,10 +123,39 @@ impl RtLate {
     }
 }
 
+/// The params `RT_TICKS_LATE` is raised with: `threads`, each thread that ran
+/// late in the window with how many of its ticks did (`control 3, safety 1`);
+/// `window_s`, the window in s; and `woke_ms`, the latest any of them has woken
+/// so far, in ms to a tenth. `late` is each thread's count in the window, in the
+/// order of `threads`.
+#[must_use]
+pub fn raised_params(threads: &Threads, late: &[u64]) -> BTreeMap<String, String> {
+    let behind: Vec<_> = threads.iter().zip(late).filter(|(_, n)| **n > 0).collect();
+    let woke_us = behind
+        .iter()
+        .map(|((_, stats), _)| stats.summary().wake.max_us)
+        .max()
+        .unwrap_or(0);
+    let names = behind
+        .iter()
+        .map(|((name, _), n)| format!("{name} {n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    BTreeMap::from([
+        ("threads".to_owned(), names),
+        ("window_s".to_owned(), WINDOW.to_string()),
+        (
+            "woke_ms".to_owned(),
+            format!("{:.1}", Duration::from_micros(woke_us).as_secs_f64() * 1e3),
+        ),
+    ])
+}
+
 /// Reads `threads` every [`PERIOD`] and hands `set` whether the alarm stands,
 /// logging each change with the threads that ran late in the window and the
-/// latest each has woken so far.
-pub async fn watch(threads: Threads, set: impl Fn(bool)) {
+/// latest each has woken so far. As it raises the alarm it sets its
+/// [`raised_params`] in `params` first, so the alarm reaches the fleet with them.
+pub async fn watch(threads: Threads, params: AlarmParams, set: impl Fn(bool)) {
     let totals = |threads: &Threads| -> Vec<u64> {
         threads.iter().map(|(_, stats)| stats.overruns()).collect()
     };
@@ -151,11 +183,17 @@ pub async fn watch(threads: Threads, set: impl Fn(bool)) {
                 .join("; ")
         };
         match change {
-            Change::Raised => tracing::warn!(
-                threads = %behind(),
-                window_s = WINDOW,
-                "the real-time threads keep running late: RT_TICKS_LATE raised"
-            ),
+            Change::Raised => {
+                params.set(
+                    codes::RT_TICKS_LATE,
+                    raised_params(&threads, &judge.in_window()),
+                );
+                tracing::warn!(
+                    threads = %behind(),
+                    window_s = WINDOW,
+                    "the real-time threads keep running late: RT_TICKS_LATE raised"
+                );
+            }
             Change::Stalled => tracing::info!(
                 threads = %behind(),
                 "a real-time thread ran late once; no alarm unless it happens again"

@@ -4352,6 +4352,7 @@ fn to_domain_alarm(source: &str, reported: &ReportedAlarm, now_ms: u64) -> Alarm
     )
     .with_recovery(wire_recovery_to_domain(reported.recovery))
     .with_category(category_name(reported.category))
+    .with_params(reported.params.clone())
 }
 
 /// The wire spelling of a reported alarm's classification; a robot that does not
@@ -17011,6 +17012,7 @@ pub(crate) mod tests {
             recovery: WireAlarmRecovery::Manual,
             blocks_work: None,
             category,
+            params: std::collections::BTreeMap::new(),
         };
         let sensor = to_domain_alarm("r1", &reported(Some(WireAlarmCategory::SafetySensor)), 0);
         assert_eq!(sensor.category.as_deref(), Some("safety_sensor"));
@@ -17024,6 +17026,54 @@ pub(crate) mod tests {
         assert_eq!(unsaid.category.as_deref(), Some("other"));
     }
 
+    /// A robot's alarm reaches the panel and its raise event with the params the
+    /// robot gave it. Reported again at the same grade with other params, it
+    /// stands with those and raises no second event.
+    #[test]
+    fn a_reported_alarm_keeps_its_params() {
+        use probe_fleet_interface::ReportedAlarm;
+        let late = |count: &str| ReportedAlarm {
+            code: "RT_TICKS_LATE".into(),
+            grade: WireAlarmGrade::Caution,
+            message: String::new(),
+            recovery: WireAlarmRecovery::Auto,
+            blocks_work: None,
+            category: None,
+            params: std::collections::BTreeMap::from([(
+                "threads".to_owned(),
+                format!("control {count}"),
+            )]),
+        };
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let mut report = input(robot, 0.0, 0.0, true);
+        report.reported_alarms = vec![late("3")];
+        core.begin_tick(std::slice::from_ref(&report));
+        let raised = |core: &FleetCore| -> Vec<std::collections::BTreeMap<String, String>> {
+            core.event_log()
+                .events()
+                .iter()
+                .filter_map(|e| match e {
+                    ProbeEvent::AlarmRaised {
+                        alarm_code, params, ..
+                    } if alarm_code == "RT_TICKS_LATE" => Some(params.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(raised(&core).len(), 1);
+        assert_eq!(raised(&core)[0]["threads"], "control 3");
+
+        report.reported_alarms = vec![late("5")];
+        core.begin_tick(std::slice::from_ref(&report));
+        assert_eq!(raised(&core).len(), 1, "no second raise");
+        let standing = core
+            .active_alarms()
+            .find(|a| a.code.as_str() == "RT_TICKS_LATE")
+            .expect("standing");
+        assert_eq!(standing.params["threads"], "control 5");
+    }
+
     #[test]
     fn state_mismatch_raises_and_clears_a_control_alarm() {
         use probe_fleet_interface::ReportedAlarm;
@@ -17034,6 +17084,7 @@ pub(crate) mod tests {
             recovery: WireAlarmRecovery::Manual,
             blocks_work: None,
             category: None,
+            params: std::collections::BTreeMap::new(),
         };
         let mut core = core_with_world();
         let robot = Uuid::new_v4();
@@ -20942,6 +20993,7 @@ pub(crate) mod tests {
             recovery: WireAlarmRecovery::Manual,
             blocks_work: None,
             category: None,
+            params: std::collections::BTreeMap::new(),
         }];
         core.begin_tick(std::slice::from_ref(&held));
         let alarm = standing(&core, CHARGE_FAILED_CODE, robot).expect("raised");
@@ -29632,6 +29684,7 @@ pub(crate) mod tests {
             recovery: WireAlarmRecovery::Manual,
             blocks_work: Some(true),
             category: None,
+            params: std::collections::BTreeMap::new(),
         };
         let excluded: [fn(RobotInput, &ReportedAlarm) -> RobotInput; 4] = [
             |i, _| RobotInput {
