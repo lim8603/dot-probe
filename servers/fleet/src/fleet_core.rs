@@ -10567,12 +10567,20 @@ impl FleetCore {
     /// again to a robot that does not hold still as traffic holds it.
     fn traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut interrupts = self.gate_traffic(inputs);
+        // Let go by a release that grows or a Resume, a robot stands a moment
+        // longer before it sets off; one sent again what it was already let
+        // is not let go anew.
+        let let_go: Vec<Uuid> = interrupts
+            .iter()
+            .filter(|i| matches!(i.interrupt, Interrupt::Release { .. } | Interrupt::Resume))
+            .map(|i| i.robot_id)
+            .collect();
         let again = self.reassert_holds(inputs, &interrupts);
         interrupts.extend(again);
         let resent = self.resend_releases(inputs, &interrupts);
         interrupts.extend(resent);
         self.find_wait_rings(inputs);
-        self.watch_drive_stalls(inputs);
+        self.watch_drive_stalls(inputs, &let_go);
         interrupts
     }
 
@@ -10675,8 +10683,11 @@ impl FleetCore {
     ///
     /// A wait traffic holds the robot in counts: nothing ends it but another
     /// robot leaving, so the alarm names the zones it waits for and the robots
-    /// standing in them, for the operator to clear.
-    fn watch_drive_stalls(&mut self, inputs: &[RobotInput]) {
+    /// standing in them, for the operator to clear. A robot traffic lets go
+    /// this tick (`let_go`) starts its watch over: it stands a moment longer
+    /// before it sets off, with no hold left to name, and a wait that ended
+    /// just short of the limit would raise the alarm with no reason.
+    fn watch_drive_stalls(&mut self, inputs: &[RobotInput], let_go: &[Uuid]) {
         let now_ms = self.clock.sim_time_ms();
         let names: HashMap<Uuid, String> = inputs
             .iter()
@@ -10717,6 +10728,7 @@ impl FleetCore {
             let turn = input.theta - watch.theta;
             let turned = turn.sin().atan2(turn.cos()).abs();
             if watch.task != here.task
+                || let_go.contains(&robot)
                 || (x - watch.x).hypot(y - watch.y) > STALL_MOVE_M
                 || turned > STALL_TURN_RAD
             {
@@ -29536,6 +29548,29 @@ pub(crate) mod tests {
     /// Ticks in the one-second limit of [`stall_core`].
     fn ticks_in_limit() -> usize {
         usize::try_from(1_000 / DEFAULT_TICK_DT_MS).expect("a small count")
+    }
+
+    /// A robot traffic lets go as it reaches the stall limit stands a moment
+    /// longer before it sets off; it is not alarmed then, with no hold left to
+    /// name: its watch starts over. Standing a whole limit after, it is.
+    #[test]
+    fn a_robot_let_go_as_it_reaches_the_stall_limit_starts_its_watch_over() {
+        let (mut core, robot) = stall_core();
+        let limit = ticks_in_limit();
+        let standing = input(robot, 1.0, 0.0, false);
+        let inputs = std::slice::from_ref(&standing);
+
+        stall_ticks(&mut core, inputs, limit - 1);
+        core.clock.tick().expect("a tick");
+        core.watch_drive_stalls(inputs, &[robot]);
+        stall_ticks(&mut core, inputs, 1);
+        assert!(!alarm_on(&core, DRIVE_STALLED_CODE, robot), "just let go");
+
+        stall_ticks(&mut core, inputs, limit + 1);
+        assert!(
+            alarm_on(&core, DRIVE_STALLED_CODE, robot),
+            "a whole limit after"
+        );
     }
 
     /// A robot holding a move that stands past the limit raises the stall alarm,
