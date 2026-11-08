@@ -62,6 +62,7 @@ import type { OverlayTrajectory } from './overlayTypes';
 import { ARROW_RADIUS_PX, arrowRadius, linkDrawing } from './linkGeometry';
 import { layoutIndex } from './layoutIndex';
 import { fs } from '../../theme/tokens';
+import { attachMapPerf } from '../perf/framePerf';
 
 export type CanvasTool =
   | 'select'
@@ -856,6 +857,7 @@ export default function LayoutCanvas({
       }),
     });
     mapRef.current = map;
+    const detachPerf = attachMapPerf(map);
 
     // E2E-only hook (present in the vite dev build, absent from production builds). Browser tests
     // need world-to-screen conversion and overlay geometry to verify that `Modify` is not attached
@@ -1086,6 +1088,7 @@ export default function LayoutCanvas({
       syncMinimapButtonRef.current = null;
       minimapCanvasArea?.removeEventListener('pointerdown', onMinimapJump);
       container.removeEventListener('mouseleave', leave);
+      detachPerf();
       map.setTarget(undefined);
       map.dispose();
       mapRef.current = null;

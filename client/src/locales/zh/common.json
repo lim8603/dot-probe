@@ -162,5 +162,9 @@
     "tip": "小地图",
     "collapse": "收起小地图",
     "expand": "展开小地图"
+  },
+  "perf": {
+    "save": "保存 JSON",
+    "reset": "重新计时"
   }
 }

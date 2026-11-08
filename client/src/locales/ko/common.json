@@ -162,5 +162,9 @@
     "tip": "미니맵",
     "collapse": "미니맵 접기",
     "expand": "미니맵 펼치기"
+  },
+  "perf": {
+    "save": "JSON 저장",
+    "reset": "다시 재기"
   }
 }

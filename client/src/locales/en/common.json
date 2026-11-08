@@ -162,5 +162,9 @@
     "tip": "Minimap",
     "collapse": "Collapse minimap",
     "expand": "Expand minimap"
+  },
+  "perf": {
+    "save": "Save JSON",
+    "reset": "Restart"
   }
 }

@@ -1,5 +1,6 @@
 import { recoverFleetSession } from '../../api/client';
 import type { AppDispatch } from '../../app/store';
+import { perfEnabled, recordWsFrame } from '../perf/framePerf';
 import { connectionStatusChanged, fleetReached, fleetUpdateReceived } from './fleetSlice';
 import { parseFleetUpdate } from './fleetTypes';
 
@@ -106,10 +107,16 @@ export function connectFleetSocket(
 
     socket.onmessage = (event) => {
       if (closed) return;
+      const started = perfEnabled ? performance.now() : 0;
       try {
         // Runtime-guarded parse (ADR-025); malformed frames are dropped silently.
         const update = parseFleetUpdate(JSON.parse(event.data as string));
-        if (update) dispatch(fleetUpdateReceived(update));
+        if (!update) return;
+        const parsed = perfEnabled ? performance.now() : 0;
+        dispatch(fleetUpdateReceived(update));
+        if (perfEnabled) {
+          recordWsFrame((event.data as string).length, started, parsed, update.robots.length);
+        }
       } catch {
         // Invalid JSON: ignored (best-effort).
       }
