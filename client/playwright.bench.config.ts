@@ -1,0 +1,44 @@
+import { defineConfig, devices } from '@playwright/test';
+
+/**
+ * Console bench: replays a recorded fleet stream into the production build and saves what each
+ * frame cost (the `?perf` meter's report). Not part of `npm run e2e`.
+ *
+ * Needs the Solution server running (login and the live solution list are real; only the fleet
+ * socket is replayed) and a recording made by `deploy/drills/fleet_frames_from_redis.py`:
+ *
+ * ```powershell
+ * $env:BENCH_FRAMES = "..\storages\bench\frames.jsonl"
+ * $env:BENCH_LIVE = "secondary_battery_300"   # floor to pick; omit for the first
+ * $env:BENCH_SECONDS = "600"
+ * npm run bench
+ * ```
+ *
+ * The build under test is `vite preview` on 4173, built first; a server already on that port is
+ * reused, so rebuild after changing the client. Headless Chromium runs with `--expose-gc` so the
+ * bench can read the heap after a full collection rather than with garbage still in it.
+ */
+export default defineConfig({
+  testDir: './bench',
+  testMatch: /.*\.bench\.ts/,
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  reporter: 'list',
+  // The run's own length decides; the spec sets its timeout from BENCH_SECONDS.
+  timeout: 0,
+  use: {
+    ...devices['Desktop Chrome'],
+    baseURL: process.env.BENCH_BASE_URL ?? 'http://localhost:4173',
+    viewport: { width: 1920, height: 1080 },
+    launchOptions: { args: ['--js-flags=--expose-gc'] },
+  },
+  webServer: process.env.BENCH_BASE_URL
+    ? undefined
+    : {
+        command: 'npm run build && npx vite preview --port 4173 --strictPort',
+        url: 'http://localhost:4173',
+        reuseExistingServer: true,
+        timeout: 300_000,
+      },
+});

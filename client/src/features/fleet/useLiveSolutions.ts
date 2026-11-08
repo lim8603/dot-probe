@@ -62,6 +62,32 @@ export function pickLive(lives: readonly LiveSolution[], pickedId: string | null
   return lives.find((l) => l.id === pickedId) ?? lives[0] ?? null;
 }
 
+/** Browser storage key of the last picked floor. */
+export const PICKED_LIVE_KEY = 'probe.fleet.pickedLive';
+
+/**
+ * The floor picked last in this browser, so reopening monitoring returns to it rather than to the
+ * first floor. A floor no longer running falls back through {@link pickLive}. Storage may be
+ * blocked (private window, cleared site data); then nothing is remembered.
+ */
+export function loadPickedLive(): string | null {
+  try {
+    return localStorage.getItem(PICKED_LIVE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Remembers the picked floor; clearing the pick forgets it. */
+export function savePickedLive(id: string | null): void {
+  try {
+    if (id === null) localStorage.removeItem(PICKED_LIVE_KEY);
+    else localStorage.setItem(PICKED_LIVE_KEY, id);
+  } catch {
+    // Storage blocked: the pick lasts for this page only.
+  }
+}
+
 /** Live ones first, then simulations; by name within each group, as the selector groups them. */
 export function byGroupThenName(a: { lifecycle: string; name: string }, b: { lifecycle: string; name: string }): number {
   const live = (s: { lifecycle: string }) => (s.lifecycle === 'live' ? 0 : 1);

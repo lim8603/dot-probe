@@ -96,7 +96,7 @@ import {
   foldSeverityCounts,
   opsRowToEvent,
 } from './fleetOpsHistory';
-import { pickLive, useLiveSolutions } from './useLiveSolutions';
+import { loadPickedLive, pickLive, savePickedLive, useLiveSolutions } from './useLiveSolutions';
 import LifecycleChip from '../solution/LifecycleChip';
 import { useSeedPoses } from './useSeedPoses';
 import { robotTopAlarm } from './robotStatus';
@@ -182,7 +182,7 @@ export default function FleetView() {
 
   const { lives } = useLiveSolutions();
   // The floor on screen is derived from the pick, so no effect syncs it.
-  const [pickedId, setPickedId] = useState<string | null>(null);
+  const [pickedId, setPickedId] = useState<string | null>(loadPickedLive);
   const otherLiveAlarms = useOtherLiveAlarms(lives, pickedId);
   const live = pickLive(lives, pickedId);
   // The floor's fleet URLs as one dependency value; empty = its console address is unknown.
@@ -988,7 +988,11 @@ export default function FleetView() {
           open={liveListOpen}
           onOpen={() => setLiveListOpen(true)}
           onClose={() => setLiveListOpen(false)}
-          onChange={(_, picked) => setPickedId(picked?.id ?? null)}
+          onChange={(_, picked) => {
+            const id = picked?.id ?? null;
+            savePickedLive(id);
+            setPickedId(id);
+          }}
           getOptionLabel={(option) => option.name}
           isOptionEqualToValue={(option, value) => option.id === value.id}
           noOptionsText={t('live.noResults')}

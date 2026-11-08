@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { byGroupThenName, consoleUrlsOf } from './useLiveSolutions';
+import {
+  byGroupThenName,
+  consoleUrlsOf,
+  loadPickedLive,
+  PICKED_LIVE_KEY,
+  pickLive,
+  savePickedLive,
+  type LiveSolution,
+} from './useLiveSolutions';
 
 const DEFAULTS = ['ws://default/ws'];
 
@@ -31,5 +39,53 @@ describe('byGroupThenName', () => {
       { lifecycle: 'live', name: 'b-live' },
     ];
     expect([...rows].sort(byGroupThenName).map((r) => r.name)).toEqual(['b-live', 'z-live', 'a-sim', 'b-sim']);
+  });
+});
+
+describe('remembered floor pick', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function memoryStorage() {
+    const data = new Map<string, string>();
+    return {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+      data,
+    };
+  }
+
+  const floor = (id: string): LiveSolution => ({
+    id,
+    name: id,
+    lifecycle: 'live',
+    mapId: 'm',
+    mapVersionId: null,
+    consoleUrls: [],
+  });
+
+  it('returns to the floor picked last, and falls back when it no longer runs', () => {
+    const storage = memoryStorage();
+    vi.stubGlobal('localStorage', storage);
+    savePickedLive('b');
+    expect(storage.data.get(PICKED_LIVE_KEY)).toBe('b');
+    expect(pickLive([floor('a'), floor('b')], loadPickedLive())?.id).toBe('b');
+    expect(pickLive([floor('a')], loadPickedLive())?.id).toBe('a');
+  });
+
+  it('forgets the pick when it is cleared', () => {
+    vi.stubGlobal('localStorage', memoryStorage());
+    savePickedLive('b');
+    savePickedLive(null);
+    expect(loadPickedLive()).toBeNull();
+  });
+
+  it('remembers nothing when storage is blocked', () => {
+    const blocked = () => {
+      throw new Error('blocked');
+    };
+    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked, removeItem: blocked });
+    expect(() => savePickedLive('b')).not.toThrow();
+    expect(loadPickedLive()).toBeNull();
   });
 });
