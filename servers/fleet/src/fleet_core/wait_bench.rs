@@ -15,12 +15,13 @@ use probe_world::{RouteLink, Zone};
 use super::tests::input;
 use super::*;
 
-/// The seed's route network and its robots: each robot's position, heading,
-/// model id and body.
+/// The seed's route network, its chargers and its robots: each charger's
+/// placement and place, each robot's position, heading, model id and body.
 struct Seed {
     nodes: Vec<RouteNode>,
     links: Vec<RouteLink>,
     zones: Vec<Zone>,
+    chargers: Vec<(String, (f64, f64))>,
     robots: Vec<((f64, f64, f64), String, crate::node_pairs::Footprint)>,
 }
 
@@ -57,6 +58,28 @@ fn read_seed() -> Option<Seed> {
             wait_models: Vec::new(),
         })
         .collect();
+    let chargers = bundle["equipment"]
+        .as_array()
+        .expect("equipment")
+        .iter()
+        .filter(|e| {
+            e["equipment_type"]
+                .as_str()
+                .is_some_and(|t| t.contains("charger"))
+        })
+        .filter_map(|e| {
+            let placement = e["placement"].as_str()?;
+            let pose = overlay["equipments"]
+                .as_array()?
+                .iter()
+                .find(|p| p["id"] == placement)?["pose"]
+                .clone();
+            Some((
+                placement.to_owned(),
+                (pose["x"].as_f64()?, pose["y"].as_f64()?),
+            ))
+        })
+        .collect();
     let models = bundle["robot_models"].as_array().expect("models");
     let robots = bundle["robots"]
         .as_array()
@@ -87,18 +110,27 @@ fn read_seed() -> Option<Seed> {
         nodes,
         links,
         zones,
+        chargers,
         robots,
     })
 }
 
 fn core_of(seed: &Seed) -> FleetCore {
     let graph = RouteGraph::from_nodes_and_links(seed.nodes.clone(), &seed.links);
-    FleetCore::new(
+    let mut core = FleetCore::new(
         Box::new(GreedyScheduler::new()),
         Box::new(AstarRouter::new(graph.clone())),
         Box::new(BasicTrafficManager::new()),
     )
-    .with_world(graph, seed.zones.clone())
+    .with_world(graph, seed.zones.clone());
+    for (id, at) in &seed.chargers {
+        core.register_charger(Box::new(probe_charger::StubCharger::new(
+            id.as_str(),
+            *at,
+            7_000.0,
+        )));
+    }
+    core
 }
 
 fn inputs_of(seed: &Seed, count: usize) -> Vec<RobotInput> {
@@ -122,8 +154,9 @@ fn ms(since: Instant) -> f64 {
 /// Writes what the fleet decides for robots set down off their wait nodes, at
 /// every `step`-th node that is no wait node and half a link off some, to the
 /// file `PROBE_DECISIONS_OUT` names: each wait move (robot and node) and each
-/// off-graph verdict with its params. Two builds given one seed are compared
-/// by comparing their files.
+/// off-graph verdict with its params; then, with a charged robot on each
+/// charger, where each charged robot and each idle one is sent. Two builds
+/// given one seed are compared by comparing their files.
 #[test]
 #[ignore = "reads a seed named by PROBE_SEED_DIR and writes the decisions to PROBE_DECISIONS_OUT"]
 fn decisions_on_a_seed() {
@@ -185,6 +218,58 @@ fn decisions_on_a_seed() {
             let _ = writeln!(written, "off {line}");
         }
     }
+    // A charged robot on each charger's node, the rest idle where the seed
+    // puts them: which wait node each charged one is sent to.
+    let mut inputs = inputs_of(&seed, seed.robots.len());
+    for (input, (id, _)) in inputs.iter_mut().zip(&seed.chargers) {
+        let node = seed
+            .nodes
+            .iter()
+            .find(|n| n.id == *id)
+            .expect("a charger's node");
+        input.position = (node.position.x, node.position.y);
+        input.battery = 0.95;
+    }
+    let mut core = core_of(&seed);
+    let t = Instant::now();
+    let mut sent: Vec<(Uuid, String)> = core
+        .send_charged_to_wait(&inputs, &HashSet::new())
+        .iter()
+        .map(|d| {
+            (
+                d.robot_id,
+                d.spec
+                    .target
+                    .as_ref()
+                    .map_or("-", TaskBinding::place)
+                    .to_owned(),
+            )
+        })
+        .collect();
+    core.send_idle_to_wait(&inputs, &HashSet::new());
+    let took = ms(t);
+    sent.sort();
+    let mut idle: Vec<(Uuid, String)> = core
+        .wait_moves
+        .iter()
+        .filter(|(robot, _)| !sent.iter().any(|(s, _)| s == *robot))
+        .map(|(robot, park)| (*robot, park.node.clone()))
+        .collect();
+    idle.sort();
+    eprintln!(
+        "{} robots, {} on chargers: {} charged sent, {} idle sent, {took:.0} ms",
+        inputs.len(),
+        seed.chargers.len(),
+        sent.len(),
+        idle.len()
+    );
+    let _ = writeln!(written, "== chargers {}", seed.chargers.len());
+    for (robot, node) in sent {
+        let _ = writeln!(written, "charged {robot} {node}");
+    }
+    for (robot, node) in idle {
+        let _ = writeln!(written, "idle {robot} {node}");
+    }
     std::fs::write(out, written).expect("written");
 }
 
@@ -196,10 +281,11 @@ fn wait_node_step_on_a_seed() {
         return;
     };
     eprintln!(
-        "seed: {} nodes, {} links, {} zones, {} robots",
+        "seed: {} nodes, {} links, {} zones, {} chargers, {} robots",
         seed.nodes.len(),
         seed.links.len(),
         seed.zones.len(),
+        seed.chargers.len(),
         seed.robots.len()
     );
     for (count, models) in [(131, true), (300, true), (131, false), (300, false)] {
