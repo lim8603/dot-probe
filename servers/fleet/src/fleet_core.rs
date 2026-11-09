@@ -4000,6 +4000,14 @@ pub struct FleetCore {
     event_log: EventLog,
     /// Charge stations the fleet energy policy can reserve and command.
     chargers: Vec<Box<dyn ChargerPort>>,
+    /// Where a robot stands on each of [`Self::chargers`], in their order, as
+    /// [`Self::charger_stand`] reads it on the world in force.
+    ///
+    /// Worked out again whenever the world or the chargers change rather than
+    /// each time it is read: every idle robot is asked each tick whether it
+    /// stands on a charger, and working a stand out reads the world's ports
+    /// or every node of it.
+    charger_stands: Vec<(Option<String>, (f64, f64))>,
     /// A world waiting for the current one to empty (ADR-039 Amendment 4).
     reserved_world: Option<ReservedWorld>,
     /// Restored missions whose robot has not reclaimed them yet (ADR-051).
@@ -4459,6 +4467,7 @@ impl FleetCore {
             missions: Vec::new(),
             event_log: EventLog::new(),
             chargers: Vec::new(),
+            charger_stands: Vec::new(),
             reserved_world: None,
             unclaimed: None,
             reclaim_held: HashSet::new(),
@@ -5168,6 +5177,7 @@ impl FleetCore {
         world.set_overrides(self.overrides.clone());
         self.world = Some(world);
         self.spots.clear();
+        self.refresh_charger_stands();
     }
 
     /// Install the live `enabled` layer (ADR-068), replacing what stands, and
@@ -5186,6 +5196,7 @@ impl FleetCore {
             world.set_overrides(self.overrides.clone());
             // Which links are enabled is part of where a robot stands.
             self.spots.clear();
+            self.refresh_charger_stands();
         }
         if let Some(reserved) = self.reserved_world.as_mut() {
             reserved.world.set_overrides(self.overrides.clone());
@@ -5271,11 +5282,30 @@ impl FleetCore {
     /// Register a charge station in place. See [`with_charger`](Self::with_charger).
     pub fn register_charger(&mut self, charger: Box<dyn ChargerPort>) {
         self.chargers.push(charger);
+        self.refresh_charger_stands();
     }
 
     /// Replace every charge station with `chargers`: a new world brings its own.
     pub fn replace_chargers(&mut self, chargers: Vec<Box<dyn ChargerPort>>) {
         self.chargers = chargers;
+        self.refresh_charger_stands();
+    }
+
+    /// Works [`Self::charger_stands`] out again for the world and the chargers
+    /// in force.
+    fn refresh_charger_stands(&mut self) {
+        let stands = self
+            .chargers
+            .iter()
+            .map(|c| {
+                let step = self
+                    .world
+                    .as_ref()
+                    .and_then(|w| w.charger_step(c.id().as_str()).ok().flatten());
+                self.charger_stand(c.id(), step.as_ref())
+            })
+            .collect();
+        self.charger_stands = stands;
     }
 
     /// Replace the planner plugin. It keeps its own graph, so a new world needs a
@@ -5405,7 +5435,7 @@ impl FleetCore {
         };
         self.install_world(reserved.world);
         self.set_planner(reserved.planner);
-        self.chargers = reserved.chargers;
+        self.replace_chargers(reserved.chargers);
         self.drop_missions_the_world_lost();
         tracing::info!("the reserved world is in place");
         true
@@ -5541,6 +5571,7 @@ impl FleetCore {
             return false;
         };
         std::mem::swap(current, &mut reserved.world);
+        self.refresh_charger_stands();
         true
     }
 
@@ -7769,16 +7800,22 @@ impl FleetCore {
             .find_map(|moves| moves.get(&robot).filter(|park| park.task == task))
     }
 
-    /// Whether `input`'s robot stands on one of the fleet's chargers.
+    /// Whether `input`'s robot stands on one of the fleet's chargers: on one of
+    /// [`Self::charger_stands`] as [`Self::stands_on`] judges it, the node the
+    /// robot stands at read once for all of them.
     fn on_a_charger(&self, input: &RobotInput) -> bool {
-        self.chargers.iter().any(|c| {
-            let step = self
-                .world
-                .as_ref()
-                .and_then(|w| w.charger_step(c.id().as_str()).ok().flatten());
-            let (node, xy) = self.charger_stand(c.id(), step.as_ref());
-            self.stands_on(input, node.as_deref(), xy)
-        })
+        if !input.localized {
+            return false;
+        }
+        let (x, y) = input.position;
+        let world = self.world.as_ref();
+        let at = world.and_then(|w| w.node_at(x, y));
+        self.charger_stands
+            .iter()
+            .any(|(node, xy)| match (node.as_deref(), world) {
+                (Some(node), Some(_)) => at == Some(node),
+                _ => (x - xy.0).hypot(y - xy.1) <= CHARGER_STAND_M,
+            })
     }
 
     /// The wait node nearest `input`'s robot by route that its model may wait on
@@ -7808,18 +7845,15 @@ impl FleetCore {
         if starts.is_empty() {
             return None;
         }
-        let chargers: Vec<String> = self
-            .chargers
+        let chargers: Vec<&str> = self
+            .charger_stands
             .iter()
-            .filter_map(|c| {
-                let step = world.charger_step(c.id().as_str()).ok().flatten();
-                self.charger_stand(c.id(), step.as_ref()).0
-            })
+            .filter_map(|(node, _)| node.as_deref())
             .collect();
         let candidates: Vec<(WaitTier, &RouteNode)> = world
             .wait_nodes()
             .into_iter()
-            .filter(|n| !chargers.contains(&n.id) && allowed(world, n))
+            .filter(|n| !chargers.contains(&n.id.as_str()) && allowed(world, n))
             .filter_map(|n| {
                 world
                     .wait_tier(n, input.model_id.as_deref())
@@ -19309,6 +19343,72 @@ pub(crate) mod tests {
         assert!(
             d.dispatches.iter().any(|d| d.robot_id == other),
             "the charger is free"
+        );
+    }
+
+    /// Whether a robot stands on a charger is read on the world and the
+    /// chargers in force, whichever came first and whatever replaced them,
+    /// the reserved world lent for an order included.
+    #[test]
+    fn a_robot_is_read_on_a_charger_by_the_world_and_chargers_in_force() {
+        let (graph, zones) = line_world();
+        // 0.6 m off node B: on the charger by the world's node B, not within
+        // CHARGER_STAND_M of the charger's own place.
+        let off_b = || Box::new(StubCharger::new("off-b", (19.4, 0.0), 7_000.0));
+        let at = |x: f64| charge_input(Uuid::new_v4(), x, 0.0, true, 0.95, vec![]);
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_charger(off_b());
+        assert!(
+            !core.on_a_charger(&at(20.0)),
+            "no world: by the charger's place"
+        );
+        core.set_world(graph.clone(), zones.clone());
+        assert!(core.on_a_charger(&at(20.0)), "a world: by its node");
+
+        core.replace_chargers(vec![Box::new(StubCharger::new("a", (0.0, 0.0), 7_000.0))]);
+        assert!(!core.on_a_charger(&at(20.0)), "the charger off B is gone");
+        assert!(core.on_a_charger(&at(0.0)), "the new one at A counts");
+
+        core.register_charger(off_b());
+        assert!(core.on_a_charger(&at(20.0)), "the charger added counts");
+
+        // The reserved world puts B at 30 m: the charger off B stands on M.
+        let moved = RouteGraph::from_nodes_and_links(
+            vec![
+                node("A", 0.0, 0.0),
+                node("M", 19.0, 0.0),
+                node("B", 30.0, 0.0),
+            ],
+            &[two_way("AM", "A", "M"), two_way("MB", "M", "B")].concat(),
+        );
+        core.reserve_world(WorldParts {
+            graph: moved.clone(),
+            zones,
+            ports: Vec::new(),
+            equipments: Vec::new(),
+            protocols: Vec::new(),
+            map: String::new(),
+            planner: Box::new(AstarRouter::new(moved)),
+            chargers: vec![off_b()],
+        });
+        assert!(core.swap_in_reserved_world(), "lent for an order");
+        assert!(core.on_a_charger(&at(19.0)), "lent: on M");
+        assert!(core.swap_in_reserved_world(), "given back");
+        assert!(core.on_a_charger(&at(20.0)), "given back: on B");
+        assert!(
+            !core.on_a_charger(&at(19.0)),
+            "given back: M is no charger's"
+        );
+
+        assert!(core.try_swap_world(&[]), "swapped in");
+        assert!(core.on_a_charger(&at(19.0)), "swapped in: on M");
+        assert!(
+            !core.on_a_charger(&at(0.0)),
+            "swapped in: the charger at A is gone"
         );
     }
 
