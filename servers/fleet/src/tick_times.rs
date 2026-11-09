@@ -58,6 +58,29 @@ pub enum Phase {
     /// Within the traffic step, where each robot is read on the network for
     /// the drive shadow: its time is part of `core.traffic`'s too.
     Shadow,
+    /// Within the traffic step, before the drive shadow: the releases lost to a
+    /// restart taken back, and how far each robot is along its route with the
+    /// nodes it holds. Each traffic part below is part of `core.traffic` too.
+    TrafficProgress,
+    /// Within the traffic step: the zones each robot stands in and the turn it
+    /// asks for, put in the order they are taken, with the robots resumed that
+    /// ask for nothing.
+    TrafficRequests,
+    /// Within the traffic step: each robot's turn taken, zones and nodes
+    /// granted or held.
+    TrafficTurns,
+    /// Within the traffic step: the verdicts turned into pauses, resumes and
+    /// grant events, and the waits recorded.
+    TrafficVerdicts,
+    /// Within the traffic step: the robots the drive shadow holds paused.
+    TrafficShadowPause,
+    /// Within the traffic step: holds sent again to robots that do not hold
+    /// still, and releases sent again.
+    TrafficReassert,
+    /// Within the traffic step: the rings among the waits found.
+    TrafficRings,
+    /// Within the traffic step: robots let go that do not set off watched.
+    TrafficStalls,
     /// The core's energy step: charge cycles advanced and started.
     Energy,
     /// The core's allocation of tasks to robots.
@@ -78,13 +101,21 @@ pub enum Phase {
 
 impl Phase {
     /// Every phase, in the order the file lists them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 21] = [
         Self::Loop,
         Self::Commands,
         Self::Tick,
         Self::Core,
         Self::Traffic,
         Self::Shadow,
+        Self::TrafficProgress,
+        Self::TrafficRequests,
+        Self::TrafficTurns,
+        Self::TrafficVerdicts,
+        Self::TrafficShadowPause,
+        Self::TrafficReassert,
+        Self::TrafficRings,
+        Self::TrafficStalls,
         Self::Energy,
         Self::Allocate,
         Self::WaitNodes,
@@ -104,6 +135,14 @@ impl Phase {
             Self::Core => "core",
             Self::Traffic => "core.traffic",
             Self::Shadow => "core.traffic.shadow",
+            Self::TrafficProgress => "core.traffic.progress",
+            Self::TrafficRequests => "core.traffic.requests",
+            Self::TrafficTurns => "core.traffic.turns",
+            Self::TrafficVerdicts => "core.traffic.verdicts",
+            Self::TrafficShadowPause => "core.traffic.shadow_pause",
+            Self::TrafficReassert => "core.traffic.reassert",
+            Self::TrafficRings => "core.traffic.rings",
+            Self::TrafficStalls => "core.traffic.stalls",
             Self::Energy => "core.energy",
             Self::Allocate => "core.allocate",
             Self::WaitNodes => "core.wait_nodes",
@@ -119,9 +158,9 @@ impl Phase {
 /// documentation.
 #[derive(Debug)]
 pub struct TickTimes {
-    /// Everything since the start, one per [`Phase::ALL`]. On the heap: a dozen
-    /// histograms are over a hundred KB, and built as an array they overflow
-    /// the main thread's stack in a debug build.
+    /// Everything since the start, one per [`Phase::ALL`]. On the heap: a score
+    /// of histograms are well over a hundred KB, and built as an array they
+    /// overflow the main thread's stack in a debug build.
     phases: Box<[TickStats]>,
     /// The window still open, one per [`Phase::ALL`].
     open: Box<[TickStats]>,

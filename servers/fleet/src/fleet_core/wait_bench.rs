@@ -218,9 +218,16 @@ fn decisions_on_a_seed() {
             let _ = writeln!(written, "off {line}");
         }
     }
-    // A charged robot on each charger's node, the rest idle where the seed
-    // puts them: which wait node each charged one is sent to.
-    let mut inputs = inputs_of(&seed, seed.robots.len());
+    write_charger_decisions(&seed, &mut written);
+    std::fs::write(out, written).expect("written");
+}
+
+/// Appends to `written` where the fleet sends a charged robot on each
+/// charger's node, the rest idle where the seed puts them: each charged robot's
+/// wait node and each idle one's.
+fn write_charger_decisions(seed: &Seed, written: &mut String) {
+    use std::fmt::Write as _;
+    let mut inputs = inputs_of(seed, seed.robots.len());
     for (input, (id, _)) in inputs.iter_mut().zip(&seed.chargers) {
         let node = seed
             .nodes
@@ -230,7 +237,7 @@ fn decisions_on_a_seed() {
         input.position = (node.position.x, node.position.y);
         input.battery = 0.95;
     }
-    let mut core = core_of(&seed);
+    let mut core = core_of(seed);
     let t = Instant::now();
     let mut sent: Vec<(Uuid, String)> = core
         .send_charged_to_wait(&inputs, &HashSet::new())
@@ -270,7 +277,6 @@ fn decisions_on_a_seed() {
     for (robot, node) in idle {
         let _ = writeln!(written, "idle {robot} {node}");
     }
-    std::fs::write(out, written).expect("written");
 }
 
 #[test]

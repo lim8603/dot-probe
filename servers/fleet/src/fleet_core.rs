@@ -10704,6 +10704,7 @@ impl FleetCore {
     /// again to a robot that does not hold still as traffic holds it.
     fn traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut interrupts = self.gate_traffic(inputs);
+        let lap = Lap::start(self.tick_times.as_ref());
         // Let go by a release that grows or a Resume, a robot stands a moment
         // longer before it sets off; one sent again what it was already let
         // is not let go anew.
@@ -10716,8 +10717,13 @@ impl FleetCore {
         interrupts.extend(again);
         let resent = self.resend_releases(inputs, &interrupts);
         interrupts.extend(resent);
+        lap.end(Phase::TrafficReassert);
+        let lap = Lap::start(self.tick_times.as_ref());
         self.find_wait_rings(inputs);
+        lap.end(Phase::TrafficRings);
+        let lap = Lap::start(self.tick_times.as_ref());
         self.watch_drive_stalls(inputs, &let_go);
+        lap.end(Phase::TrafficStalls);
         interrupts
     }
 
@@ -11453,6 +11459,54 @@ impl FleetCore {
             .collect()
     }
 
+    /// What traffic is asked this tick, read on the world: the zones each
+    /// robot stands in, with what a robot driving by releases holds; the turn
+    /// each robot on a route takes, its release step or the zones of its next
+    /// hop; and the robots on a route that ask for no zone ahead. `None` with
+    /// no world.
+    fn traffic_requests(
+        &self,
+        inputs: &[RobotInput],
+        progress: &HashMap<Uuid, RouteProgress>,
+    ) -> Option<(Vec<ZoneOccupancy>, Vec<TrafficTurn>, Vec<Uuid>)> {
+        let world = self.world.as_ref()?;
+        let mut occupancy = Vec::new();
+        let mut turns = Vec::new();
+        let mut clear_ahead = Vec::new();
+        for input in inputs {
+            let (x, y) = input.position;
+            let current = world.zones_of(x, y);
+            occupancy.extend(current.iter().map(|zone_id| ZoneOccupancy {
+                zone_id: (*zone_id).to_string(),
+                robot_id: input.robot_id,
+            }));
+            if let (Some(route), Some(&progress), Some(release)) = (
+                self.routes.get(&input.robot_id),
+                progress.get(&input.robot_id),
+                self.releases
+                    .get(&input.robot_id)
+                    .filter(|_| drives_by_release(input)),
+            ) {
+                let step = world.release_step(input, route, release, progress, &current);
+                occupancy.extend(step.holds());
+                turns.push(TrafficTurn::Release(step));
+                continue;
+            }
+            if let (Some(route), Some(&progress)) = (
+                self.routes.get(&input.robot_id),
+                progress.get(&input.robot_id),
+            ) {
+                let ahead = world.next_hop_zones(route, x, y, &current, progress);
+                if ahead.is_empty() {
+                    clear_ahead.push(input.robot_id);
+                } else {
+                    turns.push(TrafficTurn::Hop(input.robot_id, ahead));
+                }
+            }
+        }
+        Some((occupancy, turns, clear_ahead))
+    }
+
     fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let held_short: HashMap<Uuid, String> = self
             .node_waits
@@ -11460,51 +11514,25 @@ impl FleetCore {
             .map(|(robot, wait)| (*robot, wait.node.clone()))
             .collect();
         self.clear_traffic_waits();
+        let lap = Lap::start(self.tick_times.as_ref());
         self.recover_releases(inputs);
         let (progress, holds) = self.progress_and_holds(inputs);
+        lap.end(Phase::TrafficProgress);
         self.place_robots(inputs, &progress);
-        // Phase 1 — build occupancy + per-hop requests (immutable world borrow).
-        // The guard and the borrow are the same statement, so there is no gap
-        // between "we checked" and "we took it" for an edit to slip into.
-        let (occupancy, turns, clear_ahead) = {
-            let Some(world) = self.world.as_ref() else {
-                return Vec::new();
-            };
-            let mut occupancy = Vec::new();
-            let mut turns = Vec::new();
-            let mut clear_ahead = Vec::new();
-            for input in inputs {
-                let (x, y) = input.position;
-                let current = world.zones_of(x, y);
-                occupancy.extend(current.iter().map(|zone_id| ZoneOccupancy {
-                    zone_id: (*zone_id).to_string(),
-                    robot_id: input.robot_id,
-                }));
-                if let (Some(route), Some(&progress), Some(release)) = (
-                    self.routes.get(&input.robot_id),
-                    progress.get(&input.robot_id),
-                    self.releases
-                        .get(&input.robot_id)
-                        .filter(|_| drives_by_release(input)),
-                ) {
-                    let step = world.release_step(input, route, release, progress, &current);
-                    occupancy.extend(step.holds());
-                    turns.push(TrafficTurn::Release(step));
-                    continue;
-                }
-                if let (Some(route), Some(&progress)) = (
-                    self.routes.get(&input.robot_id),
-                    progress.get(&input.robot_id),
-                ) {
-                    let ahead = world.next_hop_zones(route, x, y, &current, progress);
-                    if ahead.is_empty() {
-                        clear_ahead.push(input.robot_id);
-                    } else {
-                        turns.push(TrafficTurn::Hop(input.robot_id, ahead));
-                    }
-                }
+        let lap = Lap::start(self.tick_times.as_ref());
+        // Phase 1 — build occupancy + per-hop requests.
+        let Some((occupancy, turns, clear_ahead)) = self.traffic_requests(inputs, &progress) else {
+            lap.end(Phase::TrafficRequests);
+            // The parts a tick with no world skips are timed as runs that did
+            // nothing: a tick report times every part of every pass.
+            for part in [
+                Phase::TrafficTurns,
+                Phase::TrafficVerdicts,
+                Phase::TrafficShadowPause,
+            ] {
+                Lap::start(self.tick_times.as_ref()).end(part);
             }
-            (occupancy, turns, clear_ahead)
+            return Vec::new();
         };
         let turns = self.by_wait(turns, &held_short);
 
@@ -11512,16 +11540,20 @@ impl FleetCore {
         // A tick with no requests at all is the one where the last held robot
         // runs out of zones: its resume goes out all the same.
         interrupts.extend(self.resume_clear_ahead(clear_ahead));
+        lap.end(Phase::TrafficRequests);
 
         // Phase 2 — take each robot in turn, then turn verdicts into
         // Pause/Resume edges + events. A robot about to cross into several
         // zones at one point (their edges meet where it crosses) asks for each
         // and goes once all are granted.
+        let lap = Lap::start(self.tick_times.as_ref());
         let TurnsTaken {
             asked,
             granted,
             releases,
         } = self.take_turns(&turns, &occupancy, holds, &progress);
+        lap.end(Phase::TrafficTurns);
+        let lap = Lap::start(self.tick_times.as_ref());
         let mut held = Vec::new();
         // Fail-closed floor: motion needs no grant — only a Pause stops a
         // robot — so a robot goes only when every zone it asked for was
@@ -11569,7 +11601,10 @@ impl FleetCore {
         }
         interrupts.extend(releases);
         self.record_traffic_waits(&occupancy, &granted, &held);
+        lap.end(Phase::TrafficVerdicts);
+        let lap = Lap::start(self.tick_times.as_ref());
         interrupts.extend(self.pause_shadowed(inputs));
+        lap.end(Phase::TrafficShadowPause);
         interrupts
     }
 
@@ -26223,6 +26258,31 @@ pub(crate) mod tests {
             Some(robot),
             "the binding is restored, so the in-flight task is not orphaned"
         );
+    }
+
+    // ── Traffic step timing ─────────────────────────────────────────────────
+
+    /// A tick on a world times each part of the traffic step once, for a
+    /// tick report to show which part a slow `core.traffic` spends its time in.
+    #[test]
+    fn a_tick_times_each_part_of_the_traffic_step() {
+        let times = Arc::new(TickTimes::new(std::time::Duration::from_millis(200)));
+        let mut core = core_with_world();
+        core.set_tick_times(Arc::clone(&times));
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        for phase in [
+            Phase::Traffic,
+            Phase::TrafficProgress,
+            Phase::TrafficRequests,
+            Phase::TrafficTurns,
+            Phase::TrafficVerdicts,
+            Phase::TrafficShadowPause,
+            Phase::TrafficReassert,
+            Phase::TrafficRings,
+            Phase::TrafficStalls,
+        ] {
+            assert_eq!(times.summary(phase).ticks, 1, "{}", phase.name());
+        }
     }
 
     // ── Traffic after a restart (ADR-051, ADR-015) ──────────────────────────
