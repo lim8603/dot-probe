@@ -1308,6 +1308,9 @@ export default function LayoutCanvas({
           ),
         }),
         new Style({
+          // Above the disc: with labels decluttered OL holds an image that shares a style with text
+          // until the text is drawn, so at the same z-index the disc would paint over the arrow.
+          zIndex: 1,
           image: new Icon({
             src: ROBOT_ARROW_SRC,
             scale: arrowSize / ROBOT_ARROW_INTRINSIC,
