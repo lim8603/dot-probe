@@ -65,4 +65,10 @@ B147(GUI 다듬기 = 나중 MS)과는 별개다. 이 Task 는 모양이 아니�
 
   - 미확인: 실제 300 대 녹화(합성 = 50 대 ×6 · x 0.6 m 밀기) · 합격선 4(10 분 수명) · e2e(눈금 DOM 바뀜 → 다음 게이트에 rewind · fleet-monitor) · 열린 주문 다이얼로그 비용 · 실제 GPU 브라우저의 지도 캔버스 넘김(headless 97 ms/s · 적용 밖).
   - 남은 몫(300 대 · 프레임당) = React 9(운영 패널 3.4 · RewindBar 2.0 · FleetMap 1.5) · 리듀서 3.5 · OL 3 · FleetView 트리가 프레임당 약 2 회 커밋(원인 미조사). S3(프레임 형식)는 지금 숫자로는 불필요.
+- **S0b (#424 · 진행 중)** — 300 대 실제 판 두 번(이 호스트 · Windows debug · 평문 스택 · 시드 `orders.json`).
+  - 평문 스택에서는 시드 관제 설치본이 `https` 라 인계가 안 됨 → `deploy/seed_reference.py <시드 폴더>`(승격 없이)가 설치본을 `http` 로 다시 가리킴. 인계는 기동 몇 초(`d8d25ba8` 실제 판 확인).
+  - A 판: 관제 loop p50 524 ms(2 Hz) = `core.wait_nodes` 491 ms(충전기 90 대 자리를 쉬는 로봇마다 매 틱) → Pulse `e566fa82`. B 판: 서 있을 때 loop p50 45 ms · 주문이 쌓이며 `core.traffic.requests` p50 127 ms → Pulse `6efe20fe`(판 효과 미확인).
+  - 콘솔(B 판 · 배포 빌드 · Master 화면): fps ≈ 120 · 적용 p50 33 – 48 ms(A 판 300 대 시드 화면). 로봇 방향 화살표가 원에 덮이던 결함 고침 `e745f5b5`. 다른 콘솔 결함 여섯 = B147(GUI MS).
+  - 녹화 = `storages/bench/redis-300b-idle.txt`(A · 866 MB) · `redis-300c.txt`(B · 1.36 GB · 마지막 600 s). 확장 탭 측정은 하지 않음(A 판은 창이 가려져 fps 1 = 무의미 · B 판은 Master 가 콘솔을 보는 판 조건 유지).
+  - 남음 = C 판(`6efe20fe` 판 효과 · 교차로 · 확장 탭 측정 한 창) · 녹화를 시험대 JSONL 로.
 

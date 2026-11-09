@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-08 (#422 마감) |
-| 참조 세션 로그 | session_2026-11-08_003.md (#422) · session_2026-11-08_001.md (#420) · session_2026-11-07_005.md (#418) |
+| 마지막 갱신일 | 2026-11-09 (#424 마감) |
+| 참조 세션 로그 | session_2026-11-09_001.md (#424) · session_2026-11-08_003.md (#422) · session_2026-11-08_001.md (#420) |
 
 ---
 
@@ -53,11 +53,11 @@
 | **ADR-105 #410** | 서려고 다가오는 로봇의 앞 여유 · `NO_STOP` 허가 끝 | **Done (#413)** — 구현 · 시드 0.81 · ⑱-47 · 서는 감속도 0.55 → ⑱-48 간극 닫힘(보호 정지 0) | ~~기동 경고~~ ✅ #414 `50508bdf` · `bc12a9b2` · 움직이는 로봇 몫 = 그림자 T1c → T8 |
 | **ADR-099 Am.5** | 빈 차도 S 커브(현장 튜닝 저크 · 시드 2.0 m/s³ · 경고 띠가 저크 램프 · 가속 중 침범을 셈) | In Progress (#416) — ⑱-50 – ⑱-54 에서 오름 과속 · 노드 정지 넘침 고침 merge · **남음 = Pulse ④ 셰이퍼 천장**(⑱-54 과속 잠김 1) · 처리량은 정보로만(Master #416) | ④ merge → ⑱-55 · ⑱-56 |
 | **TASK-134 T1c** | 주행 그림자 `drive_shadow` | In Progress (#418) — S1 – S4 develop merge `f3b3a5b0`(같은 링크 몸체 `on_the_way` · ① `Spot` · ③ 정정 + 띠 접선 · 회귀 고침 `f146b939`) · ⑱-57 · ⑱-58 합격(1 m 안 0 · 최소 1.00 m · `core.shadow` p99 0.4 ms) · **#420 리뷰 R1 · R2 `22a2ae2b` · 노드 앞(도착 반경 가장자리) 몸체 `06e03022` · ⑱-60 합격(n00642 0 · 최소 1.07 m)** | S5 남은 것 = 300 대 예산(TASK-220 S2 시드 때) · R1 · R2 일시정지 경로 드릴 미확인 |
-| **TASK-242** | 관제 콘솔 실시간 화면 300 대 규모 대응 | In Progress (#422) — S0a 300 대 현장 `d22997a4` · S0c 시험대 `cc70c2e0` · S2 `18e7cf0b`(합성 300 대 적용 p95 74 → 25 ms) · 판을 막던 관제 결함 고침 `d8d25ba8` · Pulse `8914e122` · 다음 = S0b 300 대 실제 판(Master 「내일」) |
+| **TASK-242** | 관제 콘솔 실시간 화면 300 대 규모 대응 | In Progress (#424) — S0a · S0c · S2 Done · S0b 300 대 실제 판 A · B(관제 틱 고침 둘 = Pulse `e566fa82` · `6efe20fe` · 화살표 `e745f5b5` · 콘솔 결함 6 = B147) · 다음 = 교차로 느림(노드 대기 추정) · C 판 |
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#422 마감)」 — ① TASK-242 S0b 300 대 실제 판 ② 판 전 WSL 전체 게이트 + e2e ③ S1 · 리뷰 003 CRITICAL 1 ④ T1c S5 · B151 ⑤ 교통 정책 순서 = Master ⑥ B142 + B152.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#424 마감)」 — ② 교차로 느림 원인(구역 허가 아님 · 빈 채 멈춘 로봇 44 % → 대기 그래프) ③ 300 대 C 판 (`6efe20fe` 판 효과) ④ TASK-242 S1 · 리뷰 003 CRI.
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #396 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
@@ -68,8 +68,8 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-09_001.md](session_logs/session_2026-11-09_001.md) (#424) — 300 대 실제 판 A · B · 관제 틱 고침 둘(Pulse) · 교통 하위 단계 계측 · 로봇 화살표 · 콘솔 결함 6 = B147 · 교차로 첫 분석
 - [session_2026-11-08_003.md](session_logs/session_2026-11-08_003.md) (#422) — 300 대 현장 · 생성기 간격 결함 · 첫 300 대 판 실패 원인 둘 고침 · 콘솔 시험대 · S2 렌더 범위 · TASK-243 merge · ADR-079 Am.17
 - [session_2026-11-08_001.md](session_logs/session_2026-11-08_001.md) (#420) — 콘솔 측정 모듈 · 리뷰 2026-11-08 001 R1 · R2 · ⑱-59 · 노드 앞 몸체 · 사유 없는 정체 고침 · ⑱-60 + 콘솔 측정(개발 빌드 멈춤 · 배포 9.9 → 48 ms)
 - [session_2026-11-07_005.md](session_logs/session_2026-11-07_005.md) (#418) — 리뷰 001 R1 · R3 · R2 · ⑱-55 – ⑱-58 · T1c S4 시험 · 같은 링크 몸체 · ① Spot · ③ 정정 · 회귀 고침 · T1c merge · RT_TICKS_LATE · 콘솔 띄운 드릴
-- [session_2026-11-07_003.md](session_logs/session_2026-11-07_003.md) (#416) — 무언정지 고침(`drives_task` + 안전망) · Pulse 오름 과속 · 노드 정지 넘침 · L8 · L9 merge · ⑱-50 – ⑱-54 · T1c S2b · S3 · S4 · 처리량 = 정보로만 · 그림자 중복 점검
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
