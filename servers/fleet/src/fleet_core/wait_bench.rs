@@ -1,9 +1,12 @@
-//! What a tick of the wait-node step costs on a seed site: idle robots standing
-//! where a seed bundle puts them, on the seed's route network.
+//! What a tick of the wait-node step costs on a seed site, idle robots standing
+//! where a seed bundle puts them on the seed's route network, and what reading
+//! the traffic requests costs with robots on their routes as a run's frame has
+//! them.
 //!
 //! Ignored by default: it reads a seed directory named by `PROBE_SEED_DIR`
-//! (`overlay.json` and `bundle.json` as the seed tool writes them) and prints
-//! timings rather than judging them.
+//! (`overlay.json` and `bundle.json` as the seed tool writes them), and a frame
+//! the fleet published named by `PROBE_FRAME`, and prints timings rather than
+//! judging them.
 
 use std::time::Instant;
 
@@ -399,4 +402,147 @@ fn print_parts(count: usize, core: &mut FleetCore, inputs: &[RobotInput]) {
             .collect::<Vec<_>>()
             .join(" · ")
     );
+}
+
+/// A robot as a run's frame has it: its id, position, heading and route.
+type FrameRobot = (Uuid, (f64, f64), f64, Vec<String>);
+
+/// The robots of the frame at `PROBE_FRAME`: each one's id, position, heading
+/// and route, the routed ones only.
+fn read_frame() -> Option<Vec<FrameRobot>> {
+    let path = std::env::var_os("PROBE_FRAME")?;
+    let frame: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).expect("frame file")).expect("json");
+    Some(
+        frame["robots"]
+            .as_array()
+            .expect("robots")
+            .iter()
+            .filter_map(|robot| {
+                let route: Vec<String> = serde_json::from_value(robot["route"].clone()).ok()?;
+                (!route.is_empty()).then(|| {
+                    (
+                        robot["robot_id"]
+                            .as_str()
+                            .expect("id")
+                            .parse()
+                            .expect("uuid"),
+                        (
+                            robot["x"].as_f64().expect("x"),
+                            robot["y"].as_f64().expect("y"),
+                        ),
+                        robot["theta"].as_f64().unwrap_or(0.0),
+                        route,
+                    )
+                })
+            })
+            .collect(),
+    )
+}
+
+/// A robot as a run's frame has it, driving by releases when `releases`: its
+/// route on `core`, and a release reaching two nodes past the one it drives to.
+/// Returns its input and how far along the route it is: driving to the node
+/// after the route node nearest it, or not saying when `said` is false.
+fn on_its_route(
+    core: &mut FleetCore,
+    (id, at, theta, route): &FrameRobot,
+    releases: bool,
+    said: bool,
+) -> (RobotInput, RouteProgress) {
+    let world = core.world.as_ref().expect("a world");
+    let nearest = route
+        .iter()
+        .enumerate()
+        .filter_map(|(i, id)| {
+            let p = &world.graph.get_node(id)?.position;
+            Some((i, (p.x - at.0).hypot(p.y - at.1)))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(0, |(i, _)| i);
+    let next = (nearest + 1).min(route.len());
+    let mut robot = RobotInput {
+        theta: *theta,
+        ..input(*id, at.0, at.1, false)
+    };
+    if releases {
+        robot.handover.announce = Some(probe_fleet_interface::RobotAnnounce {
+            robot_id: *id,
+            boot_id: "b".into(),
+            software_version: "1".into(),
+            contract_version: ROUTE_WINDOW_CONTRACT,
+            model: "m".into(),
+            capabilities: Vec::new(),
+            announced_at_ms: 0,
+            drive: None,
+        });
+        core.releases.insert(
+            *id,
+            RouteRelease {
+                task: Uuid::nil(),
+                attempt: 0,
+                until: (next + 2).min(route.len().saturating_sub(1)),
+                revision: 0,
+                floor: 0,
+                doors: Vec::new(),
+                short_since: None,
+            },
+        );
+    }
+    core.routes.insert(*id, route.clone());
+    let progress = if said {
+        RouteProgress::Next(next)
+    } else {
+        RouteProgress::Unsaid { approaching: true }
+    };
+    (robot, progress)
+}
+
+/// What the traffic requests of a run's frame cost, robots driving by releases
+/// and by hops, saying how far along their routes they are and not; and what
+/// they are, written to `PROBE_DECISIONS_OUT` when it is set, for two builds
+/// to be compared by their files.
+#[test]
+#[ignore = "reads a seed named by PROBE_SEED_DIR and a frame named by PROBE_FRAME, and prints timings"]
+fn traffic_requests_on_a_frame() {
+    use std::fmt::Write as _;
+    let (Some(seed), Some(robots)) = (read_seed(), read_frame()) else {
+        eprintln!("PROBE_SEED_DIR or PROBE_FRAME not set");
+        return;
+    };
+    let legs: usize = robots.iter().map(|r| r.3.len().saturating_sub(1)).sum();
+    eprintln!("frame: {} robots on a route, {legs} legs", robots.len());
+    let mut written = String::new();
+    for (releases, said) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut core = core_of(&seed);
+        let mut inputs = Vec::new();
+        let mut progress = HashMap::new();
+        for robot in &robots {
+            let (input, at) = on_its_route(&mut core, robot, releases, said);
+            progress.insert(input.robot_id, at);
+            inputs.push(input);
+        }
+        let t = Instant::now();
+        let mut read = None;
+        for _ in 0..5 {
+            read = core.traffic_requests(&inputs, &progress);
+        }
+        let took = ms(t) / 5.0;
+        let (occupancy, turns, clear_ahead) = read.expect("a world");
+        eprintln!(
+            "releases {releases}, progress said {said}: {took:.1} ms a call · {} occupied · {} turns · {} clear ahead",
+            occupancy.len(),
+            turns.len(),
+            clear_ahead.len()
+        );
+        let _ = writeln!(written, "== releases {releases} said {said}");
+        let _ = writeln!(written, "{occupancy:?}");
+        for turn in &turns {
+            let _ = writeln!(written, "{turn:?}");
+        }
+        let _ = writeln!(written, "{clear_ahead:?}");
+    }
+    if let Some(out) = std::env::var_os("PROBE_DECISIONS_OUT") {
+        std::fs::write(out, written).expect("written");
+    }
 }

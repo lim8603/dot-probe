@@ -162,6 +162,10 @@ pub struct WorldContext {
     /// sides at once would each wait on the other. Traffic only; the site's
     /// own zones are `zones`. See ADR-102.
     door_zones: Vec<Zone>,
+    /// Derived: the box around each zone traffic arbitrates, in the order of
+    /// [`Self::traffic_zones`]. A path that keeps out of a zone's box neither
+    /// enters nor touches the zone, so it is not measured against it.
+    traffic_boxes: Vec<ZoneBox>,
     /// Derived: the zones in force no route crosses, with the nodes and links
     /// of the graph above they cover.
     keep_outs: Vec<KeepOut>,
@@ -754,7 +758,7 @@ impl WorldContext {
         curved_links.sort();
         curved_links.dedup();
         let keep_outs = KeepOut::of(&graph, &zones);
-        let door_zones = doors.iter().filter_map(|d| d.zone(&graph)).collect();
+        let (door_zones, traffic_boxes) = ZoneBox::door_zones_and_all(&doors, &graph, &zones);
         let lanes = Lanes::of(&graph);
         let mut node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>> = HashMap::new();
         for l in graph.links() {
@@ -780,6 +784,7 @@ impl WorldContext {
             curved_links,
             doors,
             door_zones,
+            traffic_boxes,
             keep_outs,
             lanes,
             wait_nodes: Vec::new(),
@@ -1553,6 +1558,11 @@ impl WorldContext {
         self.zones.iter().chain(&self.door_zones)
     }
 
+    /// [`Self::traffic_zones`], each with the box around it.
+    fn traffic_zones_boxed(&self) -> impl Iterator<Item = (&Zone, &ZoneBox)> {
+        self.traffic_zones().zip(&self.traffic_boxes)
+    }
+
     /// The ids of every zone whose polygon contains `(x, y)`. Zones may
     /// overlap, and a robot standing where they do holds them all.
     fn zones_of(&self, x: f64, y: f64) -> Vec<&str> {
@@ -1769,19 +1779,52 @@ impl WorldContext {
 
     /// The zones `way` enters first, leaving out those in `current`: usually
     /// one, more where zone edges meet at the point it crosses.
+    ///
+    /// The way is read piece by piece, each zone's entry measured as
+    /// [`Polygon::entry_along_path`](probe_world::Polygon::entry_along_path)
+    /// measures it, and no further than the piece that starts past the first
+    /// entry by more than [`SAME_ENTRY_M`]: a zone first entered there or
+    /// later is not among the first. A route runs on for a hundred links and
+    /// more past the zone it enters first, and each robot on one is read each
+    /// tick.
     fn first_entered(&self, way: &[[f64; 2]], current: &[&str]) -> Vec<String> {
-        let entries: Vec<(f64, &Zone)> = self
-            .traffic_zones()
-            .filter(|z| !current.contains(&z.id.as_str()))
-            .filter_map(|z| z.polygon.entry_along_path(way).map(|m| (m, z)))
+        let zones: Vec<(&Zone, &ZoneBox)> = self
+            .traffic_zones_boxed()
+            .filter(|(z, _)| !current.contains(&z.id.as_str()))
             .collect();
-        let Some(first) = entries.iter().map(|(m, _)| *m).min_by(f64::total_cmp) else {
+        let mut entries: Vec<Option<f64>> = vec![None; zones.len()];
+        if way.len() < 2 {
+            for (entry, (zone, _)) in entries.iter_mut().zip(&zones) {
+                *entry = zone.polygon.entry_along_path(way);
+            }
+        }
+        let mut first: Option<f64> = None;
+        let mut before = 0.0;
+        for w in way.windows(2) {
+            if first.is_some_and(|first| before - first > SAME_ENTRY_M) {
+                break;
+            }
+            let length = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            for (entry, (zone, around)) in entries.iter_mut().zip(&zones) {
+                if entry.is_none()
+                    && around.meets(w)
+                    && let Some(t) = zone.polygon.entry_along(w[0], w[1])
+                {
+                    let m = t.mul_add(length, before);
+                    *entry = Some(m);
+                    first = Some(first.map_or(m, |first: f64| first.min(m)));
+                }
+            }
+            before += length;
+        }
+        let Some(first) = entries.iter().flatten().copied().min_by(f64::total_cmp) else {
             return Vec::new();
         };
         entries
             .iter()
-            .filter(|(m, _)| m - first <= SAME_ENTRY_M)
-            .map(|(_, zone)| zone.id.clone())
+            .zip(&zones)
+            .filter(|(m, _)| m.is_some_and(|m| m - first <= SAME_ENTRY_M))
+            .map(|(_, (zone, _))| zone.id.clone())
             .collect()
     }
 
@@ -1802,6 +1845,14 @@ impl WorldContext {
     ///
     /// Empty where a route node is unknown to the graph: no link of such a
     /// route can be laid out.
+    ///
+    /// The route is read no further than the first zones listed at a node at
+    /// or past index `stop_by`. Every listing at a node short of it is the one
+    /// the whole route gives, as zones are only ever added to the last one
+    /// listed; the listing at or past it may lack zones the rest of the route
+    /// would add to it. A caller that reads only the zones listed short of a
+    /// node passes that node; a route runs on for a hundred links and more
+    /// past it, and each robot on one is read each tick.
     fn route_entries(
         &self,
         route: &[String],
@@ -1809,6 +1860,7 @@ impl WorldContext {
         y: f64,
         current: &[&str],
         next: usize,
+        stop_by: usize,
     ) -> Vec<(usize, Vec<String>)> {
         let nodes: Vec<&RouteNode> = route
             .iter()
@@ -1831,36 +1883,52 @@ impl WorldContext {
             ))
         };
         let here = [x, y];
-        let mut ways: Vec<(usize, Vec<[f64; 2]>)> = Vec::new();
-        if next == 0 {
-            ways.extend(nodes.first().map(|first| (0, vec![here, point(first)])));
-        } else if let Some(shape) = leg(next - 1) {
-            let mut way = vec![here];
-            way.extend(shape.ahead_of(x, y).into_iter().skip(1));
-            ways.push((next - 1, way));
-        }
-        for i in next..nodes.len().saturating_sub(1) {
-            if let Some(shape) = leg(i) {
-                ways.push((i, shape.points.clone()));
-            }
-        }
+        let first: Option<(usize, Cow<'_, [[f64; 2]]>)> = if next == 0 {
+            nodes
+                .first()
+                .map(|first| (0, Cow::Owned(vec![here, point(first)])))
+        } else {
+            leg(next - 1).map(|shape| {
+                let mut way = vec![here];
+                way.extend(shape.ahead_of(x, y).into_iter().skip(1));
+                (next - 1, Cow::Owned(way))
+            })
+        };
+        // Each link is laid out only once the walk reaches it.
+        let rest = (next..nodes.len().saturating_sub(1)).filter_map(|i| {
+            leg(i).map(|shape| {
+                let points = match shape {
+                    Cow::Borrowed(shape) => Cow::Borrowed(shape.points.as_slice()),
+                    Cow::Owned(shape) => Cow::Owned(shape.points),
+                };
+                (i, points)
+            })
+        });
         let mut seen: Vec<&str> = current.to_vec();
         let mut entries: Vec<(usize, Vec<String>)> = Vec::new();
-        for (stop, way) in &ways {
+        for (stop, way) in first.into_iter().chain(rest) {
             let met: Vec<&Zone> = self
-                .traffic_zones()
-                .filter(|z| !seen.contains(&z.id.as_str()))
-                .filter(|z| z.polygon.entry_along_path(way).is_some())
+                .traffic_zones_boxed()
+                .filter(|(z, _)| !seen.contains(&z.id.as_str()))
+                .filter(|(z, around)| {
+                    around.meets(&way) && z.polygon.entry_along_path(&way).is_some()
+                })
+                .map(|(z, _)| z)
                 .collect();
             if met.is_empty() {
                 continue;
             }
             seen.extend(met.iter().map(|z| z.id.as_str()));
             let met = met.iter().map(|z| z.id.clone());
-            let at = point(nodes[*stop]);
+            let at = point(nodes[stop]);
             match entries.last_mut() {
                 Some((_, before)) if self.any_contains(before, at) => before.extend(met),
-                _ => entries.push((*stop, met.collect())),
+                _ => {
+                    entries.push((stop, met.collect()));
+                    if stop >= stop_by {
+                        break;
+                    }
+                }
             }
         }
         entries
@@ -1977,13 +2045,13 @@ impl WorldContext {
             RouteProgress::Next(next) => next,
             RouteProgress::Unsaid { .. } => release.floor,
         };
-        let entries = self.route_entries(route, x, y, current, next);
+        let window = self.release_window(route, next).max(release.until);
+        let entries = self.route_entries(route, x, y, current, next, window);
         let held = entries
             .iter()
             .filter(|(stop, _)| *stop < release.until)
             .flat_map(|(_, zones)| zones.iter().cloned())
             .collect();
-        let window = self.release_window(route, next).max(release.until);
         let mut ahead = entries
             .into_iter()
             .filter(|(stop, _)| *stop >= release.until && *stop < window);
@@ -2020,8 +2088,8 @@ impl WorldContext {
         let doors = door_spans(route, &spec.doors);
         let (x, y) = input.position;
         let current = self.zones_of(x, y);
-        let entries = self.route_entries(route, x, y, &current, floor);
         let window = self.release_window(route, floor);
+        let entries = self.route_entries(route, x, y, &current, floor, window);
         let end = entries
             .first()
             .map_or(window, |(stop, _)| (*stop).min(window));
@@ -2047,6 +2115,61 @@ impl WorldContext {
             .find(|link| link.from == from && link.to == to)
             .and_then(|link| link.speed_limit)
             .unwrap_or(UNLIMITED_LINK_SPEED_MPS)
+    }
+}
+
+/// How much wider than its zone a [`ZoneBox`] is on every side (m): far beyond
+/// the rounding of where a path meets a zone's edge on a site's coordinates,
+/// so a path outside the box is outside the zone however that is worked out.
+const ZONE_BOX_SLACK_M: f64 = 1e-6;
+
+/// The box around a zone's polygon, [`ZONE_BOX_SLACK_M`] wider on every side:
+/// a path that keeps out of it neither enters nor touches the zone, so the
+/// path need not be measured against the zone's edges.
+#[derive(Debug, Clone, Copy)]
+struct ZoneBox {
+    min: [f64; 2],
+    max: [f64; 2],
+}
+
+impl ZoneBox {
+    /// The zone of each of `doors` on `graph`, and the box around each zone
+    /// traffic arbitrates: those of `zones` first, then the doors'.
+    fn door_zones_and_all(
+        doors: &[DoorSpan],
+        graph: &RouteGraph,
+        zones: &[Zone],
+    ) -> (Vec<Zone>, Vec<Self>) {
+        let door_zones: Vec<Zone> = doors.iter().filter_map(|d| d.zone(graph)).collect();
+        let boxes = zones
+            .iter()
+            .chain(&door_zones)
+            .map(|z| Self::around(&z.polygon))
+            .collect();
+        (door_zones, boxes)
+    }
+
+    fn around(polygon: &probe_world::Polygon) -> Self {
+        let (mut min, mut max) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for v in &polygon.vertices {
+            min = [min[0].min(v[0]), min[1].min(v[1])];
+            max = [max[0].max(v[0]), max[1].max(v[1])];
+        }
+        Self {
+            min: [min[0] - ZONE_BOX_SLACK_M, min[1] - ZONE_BOX_SLACK_M],
+            max: [max[0] + ZONE_BOX_SLACK_M, max[1] + ZONE_BOX_SLACK_M],
+        }
+    }
+
+    /// Whether the box around `points` overlaps this one. Where it does not,
+    /// no piece of the path through them, nor a lone point, is in the zone.
+    fn meets(&self, points: &[[f64; 2]]) -> bool {
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in points {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        lo[0] <= self.max[0] && hi[0] >= self.min[0] && lo[1] <= self.max[1] && hi[1] >= self.min[1]
     }
 }
 
@@ -32437,7 +32560,7 @@ pub(crate) mod tests {
         let mut core = core_on_line(&graph, abutting);
         let world = core.world.as_ref().expect("a world");
         assert_eq!(
-            world.route_entries(&line_route(10), 0.5, 0.0, &[], 1),
+            world.route_entries(&line_route(10), 0.5, 0.0, &[], 1, usize::MAX),
             [(3, vec!["Z1".to_owned(), "Z2".to_owned()])]
         );
 
@@ -32457,8 +32580,60 @@ pub(crate) mod tests {
         let core = core_on_line(&graph, apart);
         let world = core.world.as_ref().expect("a world");
         assert_eq!(
-            world.route_entries(&line_route(10), 0.5, 0.0, &[], 1),
+            world.route_entries(&line_route(10), 0.5, 0.0, &[], 1, usize::MAX),
             [(3, vec!["Z1".to_owned()]), (5, vec!["Z2".to_owned()])]
+        );
+    }
+
+    /// A path meets a zone's box where it touches the zone's edge, within the
+    /// box's slack too, and not past it; a lone point inside meets it.
+    #[test]
+    fn a_path_meets_a_zone_s_box_only_where_it_could_touch_the_zone() {
+        let around = ZoneBox::around(&square_zone("Z", 0.0, 10.0).polygon);
+        let half = ZONE_BOX_SLACK_M / 2.0;
+        let past = ZONE_BOX_SLACK_M * 2.0;
+        assert!(around.meets(&[[-5.0, 0.0], [0.0, 0.0]]), "touches the edge");
+        assert!(
+            around.meets(&[[-5.0, 0.0], [-half, 0.0]]),
+            "within the slack"
+        );
+        assert!(
+            !around.meets(&[[-5.0, 0.0], [-past, 0.0]]),
+            "past the slack"
+        );
+        assert!(!around.meets(&[[-5.0, 20.0], [-1.0, 20.0]]), "beside it");
+        assert!(around.meets(&[[5.0, 0.0]]), "a lone point inside");
+    }
+
+    /// The zones a route enters are read no further than the first listed at
+    /// or past the node asked for: every listing short of it is the whole
+    /// route's, zones met together included.
+    #[test]
+    fn a_route_s_zones_are_read_no_further_than_asked() {
+        let graph = line_graph(10, None);
+        let route = line_route(10);
+        let apart = vec![square_zone("Z1", 3.5, 4.5), square_zone("Z2", 5.5, 6.5)];
+        let core = core_on_line(&graph, apart);
+        let world = core.world.as_ref().expect("a world");
+        let z1 = (3, vec!["Z1".to_owned()]);
+        let z2 = (5, vec!["Z2".to_owned()]);
+        assert_eq!(
+            world.route_entries(&route, 0.5, 0.0, &[], 1, 3),
+            std::slice::from_ref(&z1)
+        );
+        assert_eq!(
+            world.route_entries(&route, 0.5, 0.0, &[], 1, 4),
+            [z1.clone(), z2.clone()]
+        );
+        assert_eq!(world.route_entries(&route, 0.5, 0.0, &[], 1, 6), [z1, z2]);
+
+        let abutting = vec![square_zone("Z1", 3.5, 5.5), square_zone("Z2", 5.5, 7.5)];
+        let core = core_on_line(&graph, abutting);
+        let world = core.world.as_ref().expect("a world");
+        assert_eq!(
+            world.route_entries(&route, 0.5, 0.0, &[], 1, 4),
+            [(3, vec!["Z1".to_owned(), "Z2".to_owned()])],
+            "Z2 met short of the node asked for joins Z1"
         );
     }
 
