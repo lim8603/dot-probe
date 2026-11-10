@@ -417,6 +417,12 @@ impl FieldSetConfig {
         self.speed_guard
     }
 
+    /// How long the scanner may take to confirm a set asked for, ms.
+    #[must_use]
+    pub fn confirm_timeout_ms(&self) -> u64 {
+        self.confirm_timeout_ms
+    }
+
     /// The set for `situation`; `None` only for a stage the model gives no set. For the
     /// fast forward situation, the fastest rung of the forward ladder.
     #[must_use]

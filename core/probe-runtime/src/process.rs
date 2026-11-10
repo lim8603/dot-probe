@@ -207,6 +207,8 @@ pub struct RobotProcess {
     /// Who holds the robot to its field set's top speed, when the model selects field
     /// sets; its protective-stop device must then take them.
     field_speed_guard: Option<probe_robot::SpeedGuard>,
+    /// What a field set's confirmation must fit in, when the model selects field sets.
+    field_confirm: Option<FieldConfirm>,
     /// The real-time threads by name, whose heartbeats record their ticks.
     real_time: Vec<(String, crate::thread::Heartbeat)>,
     pub async_handle: AsyncHandle,
@@ -247,6 +249,7 @@ impl RobotProcess {
 
         // 1. Safety thread
         let charge_flow_a = config.safety.charge_progress.no_current_threshold_a;
+        let safety_interval_ms = config.safety.interval_ms;
         let mut safety_handle = crate::safety_thread::spawn(config.safety, shutdown.clone());
         #[expect(
             clippy::expect_used,
@@ -263,6 +266,10 @@ impl RobotProcess {
             .field_sets
             .as_ref()
             .map(probe_robot::FieldSetConfig::speed_guard);
+        let field_confirm = config.robot.field_sets.as_ref().map(|sets| FieldConfirm {
+            timeout_ms: sets.confirm_timeout_ms(),
+            loops_ms: safety_interval_ms.saturating_add(config.control_interval_ms),
+        });
         let battery_feed = if config.robot.battery_from_device {
             safety_feeds.take_battery()
         } else {
@@ -329,6 +336,7 @@ impl RobotProcess {
             field_feed,
             imu_feed: Some(imu_feed),
             field_speed_guard,
+            field_confirm,
             async_handle,
             drive,
         }
@@ -523,16 +531,23 @@ impl RobotProcess {
 
     /// Runs a protective-stop device (a safety scanner, or the safety controller in front
     /// of several) on its own thread. Each cycle publishes its E-Stop input, breached
-    /// fields and confirmed field set to the safety thread, and hands it the field set
-    /// the control loop asks for, which the next write sends. The safety thread raises
+    /// fields and confirmed field set to the safety thread, and each write sends the field
+    /// set the control loop asks for at that moment. The safety thread raises
     /// `SAFETY_SCANNER_COMM_LOSS` when the device stays silent for [`DEVICE_STALE_MS`].
     /// Returns the device's index in the device manager.
+    ///
+    /// A set asked for is confirmed at the latest two device cycles and one safety and
+    /// one control period later, plus the time the device takes to switch: it goes out on
+    /// the next write, shows on the read after it, and the loops pass it on. The model's
+    /// confirm timeout must leave room past that path, or a sound device would leave its
+    /// sets unconfirmed and the robot would stand on a false alarm. See ADR-108.
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when a protective-stop device is already attached,
     /// the model selects field sets and this device does not declare
-    /// [`FIELD_SETS`](ProtectiveStopCapability::FIELD_SETS), the model's speed guard is a
-    /// safety controller and the device does not declare
+    /// [`FIELD_SETS`](ProtectiveStopCapability::FIELD_SETS), the model's confirm timeout
+    /// is no longer than the path above at this device's cycle, the model's speed guard
+    /// is a safety controller and the device does not declare
     /// [`SPEED_MONITORING`](ProtectiveStopCapability::SPEED_MONITORING), or the safety
     /// thread watches as many devices as it can.
     pub fn attach_safety_scanner<D>(
@@ -543,13 +558,34 @@ impl RobotProcess {
     where
         D: Connectable + ProtectiveStopPort + Send + 'static,
     {
+        if let Some(confirm) = self.field_confirm {
+            let path_ms = config
+                .cycle_interval_ms
+                .saturating_mul(2)
+                .saturating_add(confirm.loops_ms);
+            if confirm.timeout_ms <= path_ms {
+                return Err(RuntimeError::DeviceFeed(format!(
+                    "the field sets' confirm timeout of {} ms is no longer than the {path_ms} ms a set takes to be confirmed at a device cycle of {} ms",
+                    confirm.timeout_ms, config.cycle_interval_ms
+                )));
+            }
+        }
         let deadline = self
             .device_boot
             .get(&config.device_id)
             .and_then(|boot| boot.self_test)
             .unwrap_or_else(|| driver.self_test_deadline());
-        let publish = self.scanner_publisher(driver.capabilities(), deadline)?;
-        self.attach_device(driver, config, publish, codes::SAFETY_SCANNER_COMM_LOSS)
+        let (mut publish, inputs) = self.scanner_publisher(driver.capabilities(), deadline)?;
+        let driver = SendsAskedSet {
+            device: driver,
+            inputs,
+        };
+        self.attach_device(
+            driver,
+            config,
+            move |scanner: &mut SendsAskedSet<D>| publish(&mut scanner.device),
+            codes::SAFETY_SCANNER_COMM_LOSS,
+        )
     }
 
     /// A protective-stop device on a fieldbus:
@@ -567,20 +603,36 @@ impl RobotProcess {
     where
         S: BusSlave + ProtectiveStopPort + Send + 'static,
     {
-        let publish = self.scanner_publisher(slave.capabilities(), slave.self_test_deadline())?;
+        let (mut publish, inputs) =
+            self.scanner_publisher(slave.capabilities(), slave.self_test_deadline())?;
+        // The set goes out on the next bus cycle, which is far shorter than any device
+        // cycle.
         Ok(SlaveBinding::new(
             index,
             codes::SAFETY_SCANNER_COMM_LOSS,
             slave,
-            publish,
+            move |scanner: &mut S| {
+                publish(scanner);
+                if let Some(set) = inputs.requested_field_set() {
+                    scanner.select_field_set(set);
+                }
+            },
         ))
     }
 
+    /// What publishes a protective-stop device's report each cycle, and the safety
+    /// thread's inputs that hold the field set the control loop asks for.
     fn scanner_publisher<D: ProtectiveStopPort>(
         &mut self,
         capabilities: ProtectiveStopCapability,
         self_test_deadline: std::time::Duration,
-    ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
+    ) -> Result<
+        (
+            impl FnMut(&mut D) + Send + 'static,
+            std::sync::Arc<crate::safety_thread::SafetyInputs>,
+        ),
+        RuntimeError,
+    > {
         if self.field_speed_guard == Some(probe_robot::SpeedGuard::SafetyController)
             && !capabilities.contains(ProtectiveStopCapability::SPEED_MONITORING)
         {
@@ -604,13 +656,11 @@ impl RobotProcess {
             let limit_ms = u64::try_from(self_test_deadline.as_millis()).unwrap_or(u64::MAX);
             inputs.fit_self_test(limit_ms, answered.clone());
         }
-        Ok(move |scanner: &mut D| {
+        let publish = move |scanner: &mut D| {
             feed.publish(probe_robot::ProtectiveFieldStatus::read(scanner));
             answered.mark();
-            if let Some(set) = inputs.requested_field_set() {
-                scanner.select_field_set(set);
-            }
-        })
+        };
+        Ok((publish, inputs))
     }
 
     /// Runs the safety brake's controller on its own thread. Each cycle publishes the
@@ -1519,6 +1569,77 @@ fn reports_charge_aux(bank: &impl ContactorPort) -> bool {
         && bank
             .capabilities()
             .contains(ContactorCapability::AUX_FEEDBACK)
+}
+
+/// What a field set's confirmation must fit in.
+#[derive(Debug, Clone, Copy)]
+struct FieldConfirm {
+    /// How long the scanner may take to confirm a set asked for, ms.
+    timeout_ms: u64,
+    /// The safety thread's period plus the control loop's, ms: a confirmed set reaches
+    /// the selection at most this long after the device reports it.
+    loops_ms: u64,
+}
+
+/// A protective-stop device whose every write first takes the field set the control
+/// loop asks for at that moment.
+///
+/// The device task reads, writes, then publishes. Selected while publishing, a set
+/// would wait a whole cycle for the write after next; selected on the write, it goes
+/// out on the first write after it was asked for.
+struct SendsAskedSet<D> {
+    device: D,
+    inputs: std::sync::Arc<crate::safety_thread::SafetyInputs>,
+}
+
+impl<D: probe_device::DeviceInfo> probe_device::DeviceInfo for SendsAskedSet<D> {
+    fn device_id(&self) -> &str {
+        self.device.device_id()
+    }
+    fn update_rate_hz(&self) -> f64 {
+        self.device.update_rate_hz()
+    }
+    fn health(&self) -> probe_device::SensorHealth {
+        self.device.health()
+    }
+    fn maintenance(&self) -> probe_device::MaintenanceCounters {
+        self.device.maintenance()
+    }
+    fn first_answer_deadline(&self) -> std::time::Duration {
+        self.device.first_answer_deadline()
+    }
+}
+
+impl<D: probe_device::DeviceDriver + ProtectiveStopPort> probe_device::DeviceDriver
+    for SendsAskedSet<D>
+{
+    fn read(&mut self) -> Result<(), probe_device::DeviceError> {
+        self.device.read()
+    }
+    fn write(&mut self) -> Result<(), probe_device::DeviceError> {
+        if let Some(set) = self.inputs.requested_field_set() {
+            self.device.select_field_set(set);
+        }
+        self.device.write()
+    }
+}
+
+impl<D: Connectable + ProtectiveStopPort> Connectable for SendsAskedSet<D> {
+    fn connect(&mut self, timeout: std::time::Duration) -> Result<(), probe_device::DeviceError> {
+        self.device.connect(timeout)
+    }
+    fn disconnect(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> Result<(), probe_device::DeviceError> {
+        self.device.disconnect(timeout)
+    }
+    fn is_connected(&self) -> bool {
+        self.device.is_connected()
+    }
+    fn reset(&mut self) -> Result<(), probe_device::DeviceError> {
+        self.device.reset()
+    }
 }
 
 #[cfg(test)]
@@ -2894,6 +3015,149 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, RuntimeError::DeviceFeed(_)), "{err}");
         process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_confirm_timeout_must_outlast_the_path_a_set_is_confirmed_by() {
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_field_sets(field_sets()),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let fields =
+            ProtectiveStopCapability::ZONE_MONITORING | ProtectiveStopCapability::FIELD_SETS;
+        let cycle = |ms| DeviceTaskConfig {
+            cycle_interval_ms: ms,
+            ..scanner_task()
+        };
+        // Two cycles of 85 ms, the safety thread's 10 ms and the control loop's 20 ms
+        // reach the 200 ms timeout.
+        let err = process
+            .attach_safety_scanner(TestScanner::new(fields).0, cycle(85))
+            .unwrap_err();
+        assert!(matches!(err, RuntimeError::DeviceFeed(_)), "{err}");
+        // Refused before it took the field end: a device that fits still attaches.
+        process
+            .attach_safety_scanner(TestScanner::new(fields).0, cycle(80))
+            .unwrap();
+        process.shutdown().await.unwrap();
+    }
+
+    /// The cycle and the selected set of every write, in order.
+    type Writes = std::sync::Arc<std::sync::Mutex<Vec<(u32, Option<u8>)>>>;
+
+    /// A protective-stop device that has set 3 asked for as its third cycle reads, as
+    /// the control loop may between a cycle's read and its write, and records its
+    /// writes.
+    struct AskingScanner {
+        inner: probe_device::protective_stop::StubProtectiveStop,
+        inputs: std::sync::Arc<crate::safety_thread::SafetyInputs>,
+        selected: Option<u8>,
+        reads: u32,
+        sent: Writes,
+        connected: bool,
+    }
+
+    impl DeviceInfo for AskingScanner {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for AskingScanner {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            self.reads += 1;
+            if self.reads == 3 {
+                self.inputs.request_field_set(Some(3));
+            }
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            self.sent.lock().unwrap().push((self.reads, self.selected));
+            Ok(())
+        }
+    }
+
+    impl Connectable for AskingScanner {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl ProtectiveStopPort for AskingScanner {
+        fn capabilities(&self) -> ProtectiveStopCapability {
+            self.inner.capabilities()
+        }
+        fn emergency_stop_active(&self) -> bool {
+            self.inner.emergency_stop_active()
+        }
+        fn is_zone_violated(&self, zone: probe_device::protective_stop::SafetyZone) -> bool {
+            self.inner.is_zone_violated(zone)
+        }
+        fn select_field_set(&mut self, set: u8) {
+            self.selected = Some(set);
+        }
+    }
+
+    #[test]
+    fn a_field_set_asked_for_goes_out_on_the_first_write_after() {
+        let inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0).0);
+        let sent = Writes::default();
+        let scanner = SendsAskedSet {
+            device: AskingScanner {
+                inner: probe_device::protective_stop::StubProtectiveStop::new(
+                    "scanner",
+                    ProtectiveStopCapability::FIELD_SETS,
+                ),
+                inputs: inputs.clone(),
+                selected: None,
+                reads: 0,
+                sent: sent.clone(),
+                connected: false,
+            },
+            inputs,
+        };
+        let shutdown = ShutdownSignal::new();
+        let mut task = crate::device_task::spawn_publishing(
+            scanner,
+            DeviceTaskConfig {
+                cycle_interval_ms: 5,
+                ..scanner_task()
+            },
+            shutdown.clone(),
+            |_| {},
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while sent.lock().unwrap().len() < 5 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        shutdown.trigger();
+        task.join().unwrap();
+        let sent = sent.lock().unwrap();
+        let first = sent.iter().find(|(_, set)| *set == Some(3));
+        assert_eq!(
+            first.map(|(cycle, _)| *cycle),
+            Some(3),
+            "sent on the write of the cycle it was asked for in: {sent:?}"
+        );
     }
 
     /// An operating switch on a device thread, turned by the test, silent when told.
