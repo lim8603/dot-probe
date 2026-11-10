@@ -131,6 +131,19 @@ struct Slot {
     published: u64,
 }
 
+/// When each rule fires first after a start or a reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FirstFiring {
+    /// One period out, jittered as every later firing is: a run warms up over its
+    /// longest period, and a rule slower than the run never fires in it.
+    #[default]
+    OnePeriodOut,
+    /// Anywhere in the rule's first period, drawn evenly: the run starts as a site in
+    /// its steady state, every rule at a random point of its cycle, with no burst at
+    /// any one moment.
+    Spread,
+}
+
 /// Errors a schedule file can carry.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -157,6 +170,7 @@ pub struct ScheduleSet {
     schedules: Vec<Schedule>,
     slots: Vec<Slot>,
     rng: probe_clock::SeededRng,
+    start: FirstFiring,
 }
 
 impl ScheduleSet {
@@ -170,6 +184,7 @@ impl ScheduleSet {
             schedules: Vec::new(),
             slots: Vec::new(),
             rng: probe_clock::SeededRng::new(seed),
+            start: FirstFiring::default(),
         }
     }
 
@@ -178,6 +193,7 @@ impl ScheduleSet {
     /// The first firing is **one period out**, not immediate: a simulator that
     /// dumps every rule at t=0 produces a burst no real site ever sees, and the
     /// first thing an operator would learn is an artefact of our start-up.
+    /// [`Self::with_start`] spreads it over the first period instead.
     ///
     /// # Errors
     /// [`ScheduleError`] if any rule is incomplete or has a zero period.
@@ -190,19 +206,28 @@ impl ScheduleSet {
                 return Err(ScheduleError::Incomplete(s.name.clone()));
             }
         }
-        let mut rng = probe_clock::SeededRng::new(seed);
-        let slots = schedules
-            .iter()
-            .map(|s| Slot {
-                next_due_ms: next_interval_ms(s, &mut rng),
-                published: 0,
-            })
-            .collect();
-        Ok(Self {
+        let mut set = Self {
             schedules,
-            slots,
-            rng,
-        })
+            slots: Vec::new(),
+            rng: probe_clock::SeededRng::new(seed),
+            start: FirstFiring::default(),
+        };
+        set.reset(seed);
+        Ok(set)
+    }
+
+    /// The set with every rule's first firing drawn again by `start` from `seed`, which
+    /// the run bar's [`Self::reset`] keeps using.
+    ///
+    /// A run that compares with earlier ones keeps [`FirstFiring::OnePeriodOut`]; a run
+    /// whose rules are slower than the run itself needs [`FirstFiring::Spread`], or the
+    /// equipment those rules serve never gets work and the robots crowd the routes of
+    /// the rest.
+    #[must_use]
+    pub fn with_start(mut self, start: FirstFiring, seed: u64) -> Self {
+        self.start = start;
+        self.reset(seed);
+        self
     }
 
     /// Put every rule back to its first firing, as if the run had just started (the
@@ -218,11 +243,12 @@ impl ScheduleSet {
     /// (the fleet would answer `ExternalIdConflict`).
     pub fn reset(&mut self, seed: u64) {
         let mut rng = probe_clock::SeededRng::new(seed);
+        let start = self.start;
         self.slots = self
             .schedules
             .iter()
             .map(|s| Slot {
-                next_due_ms: next_interval_ms(s, &mut rng),
+                next_due_ms: first_due_ms(s, start, &mut rng),
                 published: 0,
             })
             .collect();
@@ -1105,6 +1131,20 @@ pub fn sync_decision(
     SyncDecision::Apply
 }
 
+/// When `schedule` fires first after a start, ms: one interval out, or a point drawn
+/// evenly over its first period, never 0 so nothing fires on the start itself.
+fn first_due_ms(schedule: &Schedule, start: FirstFiring, rng: &mut probe_clock::SeededRng) -> u64 {
+    match start {
+        FirstFiring::OnePeriodOut => next_interval_ms(schedule, rng),
+        FirstFiring::Spread => {
+            let period = u32::try_from(schedule.period_secs.saturating_mul(1_000))
+                .unwrap_or(u32::MAX)
+                .max(1);
+            u64::from(rng.next_u32_below(period)).saturating_add(1)
+        }
+    }
+}
+
 /// One interval for `schedule`, jittered within ±`jitter_secs`.
 fn next_interval_ms(schedule: &Schedule, rng: &mut probe_clock::SeededRng) -> u64 {
     let base = schedule.period_secs.saturating_mul(1_000);
@@ -1142,6 +1182,69 @@ mod tests {
         let mut s = set(three_ports());
         assert!(s.due(0).is_empty());
         assert!(s.due(599_999).is_empty());
+    }
+
+    /// A thousand rules of one slow period, as a seed's many ports of one robot kind.
+    fn slow_rules() -> Vec<Schedule> {
+        (0..1000)
+            .map(|i| {
+                let mut s = Schedule::new(format!("rule {i}"), "A", "B", "tote", 4402);
+                s.jitter_secs = 880;
+                s
+            })
+            .collect()
+    }
+
+    fn first_dues(s: &ScheduleSet) -> Vec<u64> {
+        s.views(0)
+            .iter()
+            .map(|v| v.next_due_in_ms.expect("an active rule"))
+            .collect()
+    }
+
+    #[test]
+    fn a_spread_start_draws_each_first_firing_evenly_over_its_first_period() {
+        let s = set(slow_rules()).with_start(FirstFiring::Spread, 42);
+        let dues = first_dues(&s);
+        assert!(
+            dues.iter().all(|&d| (1..=4_402_000).contains(&d)),
+            "outside the first period"
+        );
+        // One period out never fires before period - jitter (3,522 s); spread, about four
+        // fifths of the rules do, and about half within the first half period.
+        let early = dues.iter().filter(|&&d| d < 3_522_000).count();
+        let first_half = dues.iter().filter(|&&d| d < 2_201_000).count();
+        assert!(early > 700, "{early} of 1000 before period - jitter");
+        assert!(
+            (400..600).contains(&first_half),
+            "{first_half} of 1000 in the first half"
+        );
+        let one_out = first_dues(&set(slow_rules()));
+        assert!(
+            one_out.iter().all(|&d| d >= 3_522_000),
+            "one period out fired early"
+        );
+    }
+
+    #[test]
+    fn a_spread_start_still_fires_nothing_on_the_start_and_keeps_the_seed() {
+        let mut s = set(slow_rules()).with_start(FirstFiring::Spread, 42);
+        assert!(s.due(0).is_empty());
+        let again = set(slow_rules()).with_start(FirstFiring::Spread, 42);
+        assert_eq!(
+            first_dues(&s),
+            first_dues(&again),
+            "same seed, same first firings"
+        );
+    }
+
+    #[test]
+    fn a_reset_keeps_the_start_the_set_was_given() {
+        let mut s = set(slow_rules()).with_start(FirstFiring::Spread, 42);
+        let before = first_dues(&s);
+        let _ = s.due(5_000_000);
+        s.reset(42);
+        assert_eq!(first_dues(&s), before);
     }
 
     #[test]

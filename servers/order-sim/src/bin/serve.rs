@@ -32,6 +32,7 @@
 //! | `ORDER_SIM_SEED` | `1` | Fallback RNG seed (BR-004) — a synced scenario carries its own |
 //! | `ORDER_SIM_RATE` | `1.0` | Fallback speed multiplier — `10` runs a 10-min cycle in 1 min |
 //! | `ORDER_SIM_CANCEL_RATE` | `0.0` | Fallback share of publications withdrawn on purpose (ADR-034) |
+//! | `ORDER_SIM_START` | `one-period-out` | With `ORDER_SIM_SCHEDULE` only: when each rule fires first — `spread` draws it evenly over the rule's first period, so rules slower than the run still fire in it |
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -489,6 +490,22 @@ fn seed() -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
         .map_err(|_| format!("ORDER_SIM_SEED must be an unsigned integer, got `{raw}`").into())
 }
 
+/// `ORDER_SIM_START`, defaulted to one period out. A set-but-unknown value is a
+/// startup error: a run meant to start spread that quietly started one period out
+/// would leave the slow rules' equipment idle and look like a traffic problem.
+#[cfg(feature = "dev-schedule")]
+fn start() -> Result<probe_order_sim_server::FirstFiring, Box<dyn std::error::Error + Send + Sync>>
+{
+    use probe_order_sim_server::FirstFiring;
+    match std::env::var("ORDER_SIM_START").as_deref() {
+        Err(_) | Ok("one-period-out") => Ok(FirstFiring::OnePeriodOut),
+        Ok("spread") => Ok(FirstFiring::Spread),
+        Ok(raw) => {
+            Err(format!("ORDER_SIM_START must be `one-period-out` or `spread`, got `{raw}`").into())
+        }
+    }
+}
+
 /// Build the submit request for one due order.
 ///
 /// The upstream identifier goes in the envelope's `correlation_id`: that is the id
@@ -745,8 +762,9 @@ fn schedule_from_file()
     };
     let json =
         std::fs::read_to_string(&path).map_err(|e| format!("ORDER_SIM_SCHEDULE `{path}`: {e}"))?;
+    let seed = seed()?;
     Ok(Some((
-        ScheduleSet::from_json(&json, seed()?)?,
+        ScheduleSet::from_json(&json, seed)?.with_start(start()?, seed),
         ConfigSource::File,
     )))
 }
