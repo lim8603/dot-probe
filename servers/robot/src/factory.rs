@@ -351,6 +351,14 @@ pub struct SimPorts {
 /// handshake runs.
 const PIO_CYCLE_MS: u64 = 20;
 
+/// The device kind of the virtual safety scanner.
+const VIRTUAL_SCANNER: &str = "virtual_safety_scanner";
+
+/// How often the virtual safety scanner reads and writes, in ms. A set asked for takes
+/// up to two cycles to be confirmed, and the model's confirm timeout must outlast them
+/// with room for a busy host. See ADR-108.
+const SCANNER_CYCLE_MS: u64 = 20;
+
 /// What a simulated robot's battery, charge contactor and PIO module share: the
 /// charger the PIO module works at charges the battery through the contactor.
 #[cfg(feature = "virtual")]
@@ -420,12 +428,19 @@ pub fn attach_devices(
                 }
                 roles.push(role);
             }
-            _ => roles.push(attach_device(
-                process,
-                device,
-                task(50),
-                (&circuit, &mut causes),
-            )?),
+            kind => {
+                let cycle_ms = if kind == VIRTUAL_SCANNER {
+                    SCANNER_CYCLE_MS
+                } else {
+                    50
+                };
+                roles.push(attach_device(
+                    process,
+                    device,
+                    task(cycle_ms),
+                    (&circuit, &mut causes),
+                )?);
+            }
         }
         // Read only where a protective-stop device is attached: anywhere else it
         // would be dropped without a word.
@@ -777,7 +792,7 @@ fn attach_device(
             process.attach_contactor(bank, task).map_err(refused)?;
             Ok(DeviceRole::Contactor)
         }
-        "virtual_safety_scanner" => {
+        VIRTUAL_SCANNER => {
             let cause = causes.scanner.get_or_insert_default().clone();
             let world = causes.scanner_world.get_or_insert_default().clone();
             let scanner = virtual_scanner(section)?

@@ -78,6 +78,11 @@ struct FieldWatch {
     /// Since when (ms since the Unix epoch) the world has judged in a set other than
     /// the one the scanner reports, with the two; `None` while they agree.
     apart: Option<(u64, Option<u8>, Option<u8>)>,
+    /// The set the scanner had written as of the last cycle.
+    written: Option<u8>,
+    /// A set written and not yet reported back, with when the world first saw it
+    /// written (ms since the Unix epoch, up to one world cycle late).
+    unreported: Option<(Option<u8>, u64)>,
 }
 
 impl World {
@@ -167,6 +172,22 @@ impl World {
                 continue;
             };
             let reported = scanner.reported_set();
+            // The world reads the written set each cycle and judges in it.
+            if *judged != watch.written {
+                watch.written = *judged;
+                watch.unreported = Some((*judged, now_ms));
+            }
+            if let Some((set, since)) = watch.unreported
+                && set == reported
+            {
+                tracing::info!(
+                    robot = %robot.id,
+                    set = ?set,
+                    ms = now_ms.saturating_sub(since),
+                    "field set: the scanner reported the set written"
+                );
+                watch.unreported = None;
+            }
             if reported != watch.reported {
                 let speed = robot.motion.borrow().speed;
                 // The nearest field breached in the set judged now, and where it ends.
