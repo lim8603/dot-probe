@@ -137,6 +137,9 @@ pub struct WorldContext {
     /// nearest of them without reading them all. Shared, not held inline: the
     /// world rides in the fleet loop's future, which stays small.
     nearest: Arc<crate::node_grid::NodeGrid>,
+    /// Derived: where the links of the graph above pass, to tell a point near
+    /// one of them without reading them all. Shared for the same reason.
+    links_near: Arc<crate::link_grid::LinkGrid>,
     /// Derived: the least a route on the graph above costs per straight metre
     /// (see [`cost_floor`]), so a straight run bounds a route's cost from below.
     cost_floor: f64,
@@ -404,6 +407,20 @@ fn hold_let_on(
             .push((robot, place.clone(), mine.outline));
         mine.let_on.push(place);
     }
+}
+
+/// Each node's links on `graph`, leaving it or arriving at it.
+fn links_by_node(graph: &RouteGraph) -> HashMap<String, Vec<crate::drive_shadow::LinkKey>> {
+    let mut node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>> = HashMap::new();
+    for l in graph.links() {
+        let key = (l.from.clone(), l.to.clone());
+        node_links
+            .entry(l.from.clone())
+            .or_default()
+            .push(key.clone());
+        node_links.entry(l.to.clone()).or_default().push(key);
+    }
+    node_links
 }
 
 /// The least a route on `graph` costs per straight metre between its ends: 1,
@@ -760,22 +777,16 @@ impl WorldContext {
         let keep_outs = KeepOut::of(&graph, &zones);
         let (door_zones, traffic_boxes) = ZoneBox::door_zones_and_all(&doors, &graph, &zones);
         let lanes = Lanes::of(&graph);
-        let mut node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>> = HashMap::new();
-        for l in graph.links() {
-            let key = (l.from.clone(), l.to.clone());
-            node_links
-                .entry(l.from.clone())
-                .or_default()
-                .push(key.clone());
-            node_links.entry(l.to.clone()).or_default().push(key);
-        }
+        let node_links = links_by_node(&graph);
         let nearest = Arc::new(crate::node_grid::NodeGrid::of(&graph));
+        let links_near = Arc::new(crate::link_grid::LinkGrid::of(&graph));
         let cost_floor = cost_floor(&graph);
         let mut world = Self {
             design,
             overrides,
             graph,
             nearest,
+            links_near,
             cost_floor,
             zones,
             ports,
@@ -8106,12 +8117,14 @@ impl FleetCore {
                 let detail = self.world.as_ref().filter(|_| input.localized).and_then(|w| {
                     let (x, y) = input.position;
                     let tolerance = self.off_graph_tolerance(input);
-                    // The network is no farther than its nearest node: within
-                    // the tolerance of that, it is on the network, and every
-                    // node and link need not be read.
+                    // The network is no farther than its nearest node or a link
+                    // passing near: within the tolerance of either, it is on the
+                    // network, and every node and link need not be read. Only a
+                    // robot off it is measured exactly, for the alarm.
                     if w.nearest_node(x, y).is_some_and(|n| {
                         (n.position.x - x).hypot(n.position.y - y) <= tolerance
-                    }) {
+                    }) || w.links_near.any_within(x, y, tolerance)
+                    {
                         return None;
                     }
                     let distance = w.graph.distance_to_network(x, y)?;
