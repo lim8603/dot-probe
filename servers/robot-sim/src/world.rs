@@ -67,6 +67,8 @@ pub struct World {
     touching: HashMap<(usize, usize), usize>,
     /// Per robot, what its field-set diagnostics saw last.
     watches: Vec<FieldWatch>,
+    /// How long each set written since the last minute's log took to be reported, ms.
+    reported_after: Vec<u64>,
 }
 
 /// What one robot's field-set diagnostics remember between cycles. They only log:
@@ -96,11 +98,13 @@ impl World {
             collisions,
             touching: HashMap::new(),
             watches,
+            reported_after: Vec::new(),
         }
     }
 
     /// Judges every `period` until the process ends, and logs once a minute how long its
-    /// cycles took: a cycle longer than `period` delays every scanner's next report.
+    /// cycles took, a cycle longer than `period` delaying every scanner's next report, and
+    /// how long the sets written that minute took to be reported.
     pub async fn run(mut self, period: Duration) {
         let mut tick = tokio::time::interval(period);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -121,10 +125,30 @@ impl World {
                     over_period = over,
                     "world: cycles judged in the last minute"
                 );
+                self.log_reported_after();
                 minute = std::time::Instant::now();
                 (cycles, longest, over) = (0, Duration::ZERO, 0);
             }
         }
+    }
+
+    /// Logs how long the sets written since the last call took to be reported, from the
+    /// world first seeing a set written (up to one cycle late) to its scanner reporting
+    /// it, and starts the next count.
+    fn log_reported_after(&mut self) {
+        let times = &mut self.reported_after;
+        times.sort_unstable();
+        let at = |q: usize| times.get((times.len() * q / 100).min(times.len().saturating_sub(1)));
+        tracing::info!(
+            sets = times.len(),
+            p50_ms = at(50),
+            p99_ms = at(99),
+            max_ms = times.last(),
+            over_100_ms = times.iter().filter(|&&ms| ms > 100).count(),
+            over_200_ms = times.iter().filter(|&&ms| ms > 200).count(),
+            "field set: sets written and reported in the last minute"
+        );
+        times.clear();
     }
 
     /// One cycle at `now_ms`: what each scanner sees, and the collisions begun and
@@ -198,12 +222,7 @@ impl World {
             if let Some((set, since)) = watch.unreported
                 && set == reported
             {
-                tracing::info!(
-                    robot = %robot.id,
-                    set = ?set,
-                    ms = now_ms.saturating_sub(since),
-                    "field set: the scanner reported the set written"
-                );
+                self.reported_after.push(now_ms.saturating_sub(since));
                 watch.unreported = None;
             }
             if reported != watch.reported {
