@@ -9099,6 +9099,7 @@ impl FleetCore {
     /// interrupts; tasks are *not* marked dispatched until the caller confirms
     /// acceptance via [`confirm_dispatch`](Self::confirm_dispatch).
     pub fn begin_tick(&mut self, inputs: &[RobotInput]) -> TickDecision {
+        let lap = Lap::start(self.tick_times.as_ref());
         // Handovers are answered even while the clock is paused: a robot that
         // connects then still learns the fleet's state, and why it is given no
         // work.
@@ -9125,9 +9126,11 @@ impl FleetCore {
         self.detect_off_network(inputs);
         self.detect_comms_lost(inputs);
         self.signal_readiness(inputs);
+        lap.end(Phase::CoreReports);
 
         // Orders enter before anything else this tick, so an order that arrives
         // now can be allocated in the same tick rather than idling one period.
+        let lap = Lap::start(self.tick_times.as_ref());
         self.intake_orders(inputs);
         // Withdrawals follow immediately: an order can arrive and be cancelled
         // in the same tick, and the interrupts ride out with this tick's.
@@ -9136,52 +9139,21 @@ impl FleetCore {
         // clock advanced above, so the check reads this tick's time. Their
         // interrupts ride out with the withdrawals'.
         let deadline_interrupts = self.expire_overdue_orders();
+        lap.end(Phase::CoreOrders);
 
-        for input in inputs {
-            for event in &input.task_events {
-                // An earlier try's report is dropped first: it says nothing of
-                // the try out now, nor of the hold that try may stand under.
-                if self.take_answer(input, event) {
-                    continue;
-                }
-                if let RobotTaskEvent::TaskFailed {
-                    task_id, handshake, ..
-                } = event
-                {
-                    // Only a failure the task can take now is evidence of this run. A
-                    // copy that lands while the task already failed (held, say) would
-                    // outlive the hold and speak for the run a person resumes.
-                    if let Some(handshake) = handshake
-                        && self
-                            .find_task_mut(*task_id)
-                            .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
-                    {
-                        self.handshake_failures.insert(*task_id, handshake.clone());
-                    }
-                    if self.find_task_mut(*task_id).is_some_and(|t| {
-                        matches!(t.state(), TaskState::Assigned | TaskState::Dispatched)
-                    }) {
-                        self.failed_unstarted.insert(*task_id);
-                    }
-                    let cause = if input.reported_fault == RobotFaultState::EmergencyStop {
-                        EndReason::EmergencyStop
-                    } else {
-                        EndReason::TaskFailed
-                    };
-                    self.failure_causes.insert(*task_id, cause);
-                }
-                self.apply_robot_event(event);
-            }
-        }
-
+        let lap = Lap::start(self.tick_times.as_ref());
+        self.apply_task_events(inputs);
         self.fail_tripped_robots_work(inputs);
         self.learn_load_of_holds(inputs);
         let resumed = self.watch_holds(inputs);
         self.signal_order_holds();
+        lap.end(Phase::CoreEvents);
 
         // Per-hop traffic gating for robots already moving along a route, after
         // the routes a restart lost are taken back.
+        let lap = Lap::start(self.tick_times.as_ref());
         let (mut interrupts, unroutable) = self.restore_routes(inputs);
+        lap.end(Phase::CoreRoutes);
         let lap = Lap::start(self.tick_times.as_ref());
         interrupts.extend(self.traffic(inputs));
         lap.end(Phase::Traffic);
@@ -9217,6 +9189,7 @@ impl FleetCore {
         dispatches.extend(self.send_charged_to_wait(inputs, &given));
         dispatches.extend(self.send_rejoins(inputs, &given));
         lap.end(Phase::WaitNodes);
+        let lap = Lap::start(self.tick_times.as_ref());
         interrupts.extend(self.clear_the_way(inputs));
         interrupts.extend(self.call_back_from_wait(inputs, &left));
         self.pace_refused(&mut dispatches);
@@ -9224,6 +9197,7 @@ impl FleetCore {
         for dispatch in &mut dispatches {
             dispatch.spec.load = self.load_at_start(dispatch.robot_id, dispatch.task_uuid);
         }
+        lap.end(Phase::CoreAfter);
 
         TickDecision {
             sim_time_ms: self.clock.sim_time_ms(),
@@ -9234,6 +9208,47 @@ impl FleetCore {
             resumed,
             released: std::mem::take(&mut self.forgotten),
             inits,
+        }
+    }
+
+    /// Applies the task events each robot reported this tick, keeping a failure's
+    /// handshake, whether it failed before it started, and its cause.
+    fn apply_task_events(&mut self, inputs: &[RobotInput]) {
+        for input in inputs {
+            for event in &input.task_events {
+                // An earlier try's report is dropped first: it says nothing of
+                // the try out now, nor of the hold that try may stand under.
+                if self.take_answer(input, event) {
+                    continue;
+                }
+                if let RobotTaskEvent::TaskFailed {
+                    task_id, handshake, ..
+                } = event
+                {
+                    // Only a failure the task can take now is evidence of this run. A
+                    // copy that lands while the task already failed (held, say) would
+                    // outlive the hold and speak for the run a person resumes.
+                    if let Some(handshake) = handshake
+                        && self
+                            .find_task_mut(*task_id)
+                            .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
+                    {
+                        self.handshake_failures.insert(*task_id, handshake.clone());
+                    }
+                    if self.find_task_mut(*task_id).is_some_and(|t| {
+                        matches!(t.state(), TaskState::Assigned | TaskState::Dispatched)
+                    }) {
+                        self.failed_unstarted.insert(*task_id);
+                    }
+                    let cause = if input.reported_fault == RobotFaultState::EmergencyStop {
+                        EndReason::EmergencyStop
+                    } else {
+                        EndReason::TaskFailed
+                    };
+                    self.failure_causes.insert(*task_id, cause);
+                }
+                self.apply_robot_event(event);
+            }
         }
     }
 
@@ -26403,6 +26418,25 @@ pub(crate) mod tests {
             Phase::TrafficReassert,
             Phase::TrafficRings,
             Phase::TrafficStalls,
+        ] {
+            assert_eq!(times.summary(phase).ticks, 1, "{}", phase.name());
+        }
+    }
+
+    /// A tick times the parts of the core outside its named steps once each, so a
+    /// slow `core` the named steps do not add up to shows where the rest goes.
+    #[test]
+    fn a_tick_times_the_core_outside_its_named_steps() {
+        let times = Arc::new(TickTimes::new(std::time::Duration::from_millis(200)));
+        let mut core = core_with_world();
+        core.set_tick_times(Arc::clone(&times));
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        for phase in [
+            Phase::CoreReports,
+            Phase::CoreOrders,
+            Phase::CoreEvents,
+            Phase::CoreRoutes,
+            Phase::CoreAfter,
         ] {
             assert_eq!(times.summary(phase).ticks, 1, "{}", phase.name());
         }

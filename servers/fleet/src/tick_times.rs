@@ -53,6 +53,17 @@ pub enum Phase {
     Tick,
     /// The core's decision for one tick.
     Core,
+    /// Within the core, before the orders: handovers, the robots' reports and
+    /// alarms folded in, doors, the world swap, spots, off-network and lost links.
+    CoreReports,
+    /// Within the core: orders taken in, withdrawals, and orders past their
+    /// payload's deadline.
+    CoreOrders,
+    /// Within the core: the robots' task events applied, tripped robots' work
+    /// failed, holds learned and watched.
+    CoreEvents,
+    /// Within the core: the routes a restart lost taken back.
+    CoreRoutes,
     /// The core's traffic step, zone arbitration included.
     Traffic,
     /// Within the traffic step, where each robot is read on the network for
@@ -88,6 +99,10 @@ pub enum Phase {
     /// The core's search for wait nodes: idle robots in the way moved aside and
     /// charged robots sent off their chargers.
     WaitNodes,
+    /// Within the core, after the wait nodes: the way cleared, robots called back
+    /// from waiting, refused dispatches paced, software updates watched and each
+    /// dispatch's load set.
+    CoreAfter,
     /// The tick holding dispatches until the ledger has their orders.
     LedgerHold,
     /// The tick waiting for the robots to answer the tasks it sent.
@@ -101,11 +116,15 @@ pub enum Phase {
 
 impl Phase {
     /// Every phase, in the order the file lists them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 26] = [
         Self::Loop,
         Self::Commands,
         Self::Tick,
         Self::Core,
+        Self::CoreReports,
+        Self::CoreOrders,
+        Self::CoreEvents,
+        Self::CoreRoutes,
         Self::Traffic,
         Self::Shadow,
         Self::TrafficProgress,
@@ -119,6 +138,7 @@ impl Phase {
         Self::Energy,
         Self::Allocate,
         Self::WaitNodes,
+        Self::CoreAfter,
         Self::LedgerHold,
         Self::Answers,
         Self::LedgerOffer,
@@ -133,6 +153,10 @@ impl Phase {
             Self::Commands => "commands",
             Self::Tick => "tick",
             Self::Core => "core",
+            Self::CoreReports => "core.reports",
+            Self::CoreOrders => "core.orders",
+            Self::CoreEvents => "core.events",
+            Self::CoreRoutes => "core.routes",
             Self::Traffic => "core.traffic",
             Self::Shadow => "core.traffic.shadow",
             Self::TrafficProgress => "core.traffic.progress",
@@ -146,6 +170,7 @@ impl Phase {
             Self::Energy => "core.energy",
             Self::Allocate => "core.allocate",
             Self::WaitNodes => "core.wait_nodes",
+            Self::CoreAfter => "core.after",
             Self::LedgerHold => "ledger_hold",
             Self::Answers => "answers",
             Self::LedgerOffer => "ledger_offer",
