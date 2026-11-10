@@ -29,6 +29,8 @@ ESCAPES = {
 
 # `     4) "..."`: the item number, then a quoted value.
 ITEM = re.compile(rb'^\s*(?:\d+\)\s+)+"(.*)"\s*$')
+# ` 12) 1) "1794233345388-0"`: an entry's first line, its stream id.
+ENTRY = re.compile(rb'^\s*\d+\)\s+1\)\s+"(\d+-\d+)"\s*$')
 
 
 def unquote(body: bytes) -> bytes:
@@ -52,6 +54,35 @@ def unquote(body: bytes) -> bytes:
     return bytes(out)
 
 
+def entries(lines):
+    """Yields `(stream_id, {field: value})` for each XRANGE entry, in stream order.
+
+    Field names and values are unquoted bytes. Pairing starts afresh at every stream id:
+    an entry prints one id and then its pairs, so values paired across entries would
+    drift by one and lose every other entry.
+    """
+    stream_id = None
+    fields = {}
+    name = None
+    for line in lines:
+        head = ENTRY.match(line)
+        if head:
+            if stream_id is not None:
+                yield stream_id, fields
+            stream_id, fields, name = head.group(1), {}, None
+            continue
+        m = ITEM.match(line)
+        if not m or stream_id is None:
+            continue
+        value = unquote(m.group(1))
+        if name is None:
+            name = value
+        else:
+            fields[name], name = value, None
+    if stream_id is not None:
+        yield stream_id, fields
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('dump')
@@ -63,32 +94,20 @@ def main() -> int:
     until = None if args.seconds is None else args.from_sim_ms + int(args.seconds * 1000)
     written = 0
     robots_max = 0
-    # Values arrive as `kind`, <kind>, `payload`, <payload>, ...; the field name says what follows.
-    field = None
-    kind = None
     with open(args.dump, 'rb') as src, open(args.out, 'wb') as dst:
-        for line in src:
-            m = ITEM.match(line)
-            if not m:
+        for _, fields in entries(src):
+            if fields.get(b'kind') != b'Frame' or b'payload' not in fields:
                 continue
-            value = m.group(1)
-            if field is None:
-                field = value
+            frame = json.loads(fields[b'payload'])
+            sim = frame.get('sim_time_ms', 0)
+            if sim < args.from_sim_ms:
                 continue
-            name, field = field, None
-            if name == b'kind':
-                kind = value
-            elif name == b'payload' and kind == b'Frame':
-                frame = json.loads(unquote(value))
-                sim = frame.get('sim_time_ms', 0)
-                if sim < args.from_sim_ms:
-                    continue
-                if until is not None and sim > until:
-                    break
-                robots_max = max(robots_max, len(frame.get('robots') or []))
-                dst.write(json.dumps(frame, ensure_ascii=False, separators=(',', ':')).encode())
-                dst.write(b'\n')
-                written += 1
+            if until is not None and sim > until:
+                break
+            robots_max = max(robots_max, len(frame.get('robots') or []))
+            dst.write(json.dumps(frame, ensure_ascii=False, separators=(',', ':')).encode())
+            dst.write(b'\n')
+            written += 1
     print(f'{written} frames, up to {robots_max} robots -> {args.out}')
     return 0 if written > 0 else 1
 
