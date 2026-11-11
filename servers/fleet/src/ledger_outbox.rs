@@ -34,7 +34,7 @@ use sqlx::PgPool;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
-use crate::fleet_core::OrderLedgerRow;
+use crate::fleet_core::{LedgerOffer, LedgerStamp, OrderLedgerRow};
 use crate::host_queue::QueuedHost;
 use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, snake_name};
 use crate::order::OrderSource;
@@ -150,8 +150,16 @@ struct Sent {
     /// Content hash of the snapshot.
     digest: u64,
     /// The tick it was sent in: the ledger holds it once that tick is marked.
+    /// [`NEVER_SENT`] for an order whose row was owed and did not come.
     tick: u64,
+    /// The stamp the order had when its row was last read; `None` for a row
+    /// that came with none, or was owed and did not come.
+    stamp: Option<LedgerStamp>,
 }
+
+/// The tick of an order whose row was owed and did not come: past every tick
+/// the writer will mark, so the order stays unwritten until its row comes.
+const NEVER_SENT: u64 = u64::MAX;
 
 /// The tick loop's side of the writer: offers order snapshots and forwards the
 /// ones that changed since they were last sent.
@@ -220,16 +228,81 @@ impl OutboxHandle {
     /// tick: the writer has stopped, so the tick is never marked and the order
     /// stays unwritten in [`settle`](Self::settle).
     pub fn offer(&mut self, rows: Vec<OrderLedgerRow>) -> u64 {
+        self.hand_over(rows.into_iter().map(|row| (row.order_id, None, Some(row))))
+    }
+
+    /// The orders among `stamps` whose rows [`offer_stamped`](Self::offer_stamped)
+    /// needs: those not last handed over under the stamp they have now. The
+    /// row of any other is the one last read, as its stamp stands.
+    #[must_use]
+    pub fn wants(&self, stamps: &[(Uuid, LedgerStamp)]) -> HashSet<Uuid> {
+        stamps
+            .iter()
+            .filter(|(order, stamp)| {
+                self.sent
+                    .get(order)
+                    .is_none_or(|sent| sent.stamp != Some(*stamp))
+            })
+            .map(|(order, _)| *order)
+            .collect()
+    }
+
+    /// [`offer`](Self::offer) every order of `offer.stamps`, reading only the
+    /// rows of those whose stamp moved (see [`wants`](Self::wants)): an order
+    /// whose stamp stands is taken as it was last sent. One whose stamp moved
+    /// and whose row is not among `offer.rows` stays unwritten until its row
+    /// comes: nothing says what it holds now.
+    pub fn offer_stamped(&mut self, offer: LedgerOffer) -> u64 {
+        let mut rows: HashMap<Uuid, OrderLedgerRow> = offer
+            .rows
+            .into_iter()
+            .map(|row| (row.order_id, row))
+            .collect();
+        let offered: Vec<_> = offer
+            .stamps
+            .into_iter()
+            .map(|(order, stamp)| (order, Some(stamp), rows.remove(&order)))
+            .collect();
+        self.hand_over(offered.into_iter())
+    }
+
+    /// Takes each order `offered` as held this tick, with its stamp and its row
+    /// where they came, forwards the rows whose content changed, and marks the
+    /// tick's end. Returns the tick's number.
+    fn hand_over(
+        &mut self,
+        offered: impl Iterator<Item = (Uuid, Option<LedgerStamp>, Option<OrderLedgerRow>)>,
+    ) -> u64 {
         let tick = self.ticks + 1;
-        let mut seen = HashMap::with_capacity(rows.len());
+        let mut seen = HashMap::new();
         let mut lost = false;
-        for row in rows {
+        for (order, stamp, row) in offered {
+            let before = self.sent.get(&order).copied();
+            let Some(row) = row else {
+                let stands = before.filter(|sent| stamp.is_some() && sent.stamp == stamp);
+                seen.insert(
+                    order,
+                    stands.unwrap_or(Sent {
+                        digest: 0,
+                        tick: NEVER_SENT,
+                        stamp: None,
+                    }),
+                );
+                continue;
+            };
             let digest = digest(&row);
-            if let Some(sent) = self.sent.get(&row.order_id).filter(|s| s.digest == digest) {
-                seen.insert(row.order_id, *sent);
+            if let Some(sent) = before.filter(|s| s.tick != NEVER_SENT && s.digest == digest) {
+                seen.insert(order, Sent { stamp, ..sent });
                 continue;
             }
-            seen.insert(row.order_id, Sent { digest, tick });
+            seen.insert(
+                order,
+                Sent {
+                    digest,
+                    tick,
+                    stamp,
+                },
+            );
             self.backlog.fetch_add(1, Ordering::Relaxed);
             lost |= self.tx.send(Message::Row(Box::new(row))).is_err();
         }
@@ -271,6 +344,18 @@ impl OutboxHandle {
     /// written tick is held, however far behind the writer is with the rest.
     pub async fn settle(&mut self, rows: Vec<OrderLedgerRow>, within: Duration) -> HashSet<Uuid> {
         let tick = self.offer(rows);
+        self.unwritten_after(tick, within).await
+    }
+
+    /// [`settle`](Self::settle) with [`offer_stamped`](Self::offer_stamped).
+    pub async fn settle_stamped(&mut self, offer: LedgerOffer, within: Duration) -> HashSet<Uuid> {
+        let tick = self.offer_stamped(offer);
+        self.unwritten_after(tick, within).await
+    }
+
+    /// Waits up to `within` for the ledger to hold `tick`, then returns the
+    /// orders it does not hold.
+    async fn unwritten_after(&mut self, tick: u64, within: Duration) -> HashSet<Uuid> {
         let _ = tokio::time::timeout(within, self.marks.wait_for(|c| c.tick >= tick)).await;
         let committed = self.marks.borrow();
         self.sent
@@ -290,12 +375,16 @@ impl crate::runtime::DispatchGate for OutboxHandle {
         OutboxHandle::ledger_down(self)
     }
 
+    fn wants(&self, stamps: &[(Uuid, LedgerStamp)]) -> HashSet<Uuid> {
+        OutboxHandle::wants(self, stamps)
+    }
+
     fn settle(
         &mut self,
-        rows: Vec<OrderLedgerRow>,
+        offer: LedgerOffer,
         within: Duration,
     ) -> impl std::future::Future<Output = HashSet<Uuid>> + Send {
-        OutboxHandle::settle(self, rows, within)
+        OutboxHandle::settle_stamped(self, offer, within)
     }
 }
 
@@ -962,5 +1051,140 @@ mod tests {
         assert!(!outbox.keeps_up());
         mark(&marks, 1, HashSet::new());
         assert!(outbox.keeps_up());
+    }
+
+    /// The orders whose rows the writer was sent since last asked, in order.
+    fn rows_sent(sent: &mut mpsc::UnboundedReceiver<Message>) -> Vec<Uuid> {
+        let mut rows = Vec::new();
+        while let Ok(message) = sent.try_recv() {
+            if let Message::Row(row) = message {
+                rows.push(row.order_id);
+            }
+        }
+        rows
+    }
+
+    /// An offer of `orders`, each under the stamp of its number, with `rows`.
+    fn stamped(orders: &[(Uuid, u64)], rows: Vec<OrderLedgerRow>) -> LedgerOffer {
+        LedgerOffer {
+            stamps: orders
+                .iter()
+                .map(|(order, n)| (*order, LedgerStamp::numbered(*n)))
+                .collect(),
+            rows,
+        }
+    }
+
+    /// An order whose stamp stands is not asked for and, with no row handed over,
+    /// stays as written as it was; one whose stamp moved is asked for alone, and
+    /// its row is sent if its content changed and not if it did not.
+    #[tokio::test]
+    async fn only_an_order_whose_stamp_moved_has_its_row_read() {
+        let (mut outbox, mut sent, marks) = handle();
+        let (steady, changing) = (Uuid::new_v4(), Uuid::new_v4());
+        let under = |n| [(steady, 1), (changing, n)];
+        let wanted = |outbox: &OutboxHandle, n| outbox.wants(&stamped(&under(n), vec![]).stamps);
+
+        assert_eq!(
+            wanted(&outbox, 1),
+            HashSet::from([steady, changing]),
+            "never handed over"
+        );
+        let first = stamped(&under(1), vec![row(steady, "a"), row(changing, "a")]);
+        let unwritten = outbox.settle_stamped(first, Duration::ZERO).await;
+        assert_eq!(unwritten, HashSet::from([steady, changing]));
+        assert_eq!(rows_sent(&mut sent), [steady, changing]);
+        mark(&marks, 1, HashSet::new());
+
+        // No stamp moved: no row is asked for, none is sent, both stay written.
+        assert!(wanted(&outbox, 1).is_empty());
+        let unwritten = outbox
+            .settle_stamped(stamped(&under(1), vec![]), Duration::ZERO)
+            .await;
+        assert!(unwritten.is_empty(), "{unwritten:?}");
+        assert!(rows_sent(&mut sent).is_empty());
+        mark(&marks, 2, HashSet::new());
+
+        // One stamp moved over a row that changed: asked for alone, and sent.
+        assert_eq!(wanted(&outbox, 2), HashSet::from([changing]));
+        let unwritten = outbox
+            .settle_stamped(stamped(&under(2), vec![row(changing, "b")]), Duration::ZERO)
+            .await;
+        assert_eq!(unwritten, HashSet::from([changing]));
+        assert_eq!(rows_sent(&mut sent), [changing]);
+        mark(&marks, 3, HashSet::new());
+
+        // A stamp that moved over a row that did not: read, not sent again, and
+        // the order stays written under its new stamp.
+        assert_eq!(wanted(&outbox, 3), HashSet::from([changing]));
+        let unwritten = outbox
+            .settle_stamped(stamped(&under(3), vec![row(changing, "b")]), Duration::ZERO)
+            .await;
+        assert!(unwritten.is_empty(), "{unwritten:?}");
+        assert!(rows_sent(&mut sent).is_empty());
+        assert!(wanted(&outbox, 3).is_empty());
+    }
+
+    /// An order whose stamp moved and whose row did not come stays unwritten,
+    /// whatever the writer marks, and is asked for again; once its row comes it
+    /// is sent, though its content is what was last sent, and written when that
+    /// tick is.
+    #[tokio::test]
+    async fn an_order_owed_its_row_stays_unwritten_until_the_row_comes() {
+        let (mut outbox, mut sent, marks) = handle();
+        let order = Uuid::new_v4();
+        outbox
+            .settle_stamped(
+                stamped(&[(order, 1)], vec![row(order, "a")]),
+                Duration::ZERO,
+            )
+            .await;
+        mark(&marks, 1, HashSet::new());
+        assert_eq!(rows_sent(&mut sent), [order]);
+
+        for tick in 2..=3 {
+            let unwritten = outbox
+                .settle_stamped(stamped(&[(order, 2)], vec![]), Duration::ZERO)
+                .await;
+            assert_eq!(unwritten, HashSet::from([order]), "tick {tick}");
+            mark(&marks, tick, HashSet::new());
+        }
+        assert!(rows_sent(&mut sent).is_empty());
+        let moved = stamped(&[(order, 2)], vec![]).stamps;
+        assert_eq!(outbox.wants(&moved), HashSet::from([order]));
+
+        let unwritten = outbox
+            .settle_stamped(
+                stamped(&[(order, 2)], vec![row(order, "a")]),
+                Duration::ZERO,
+            )
+            .await;
+        assert_eq!(unwritten, HashSet::from([order]), "sent, not yet marked");
+        assert_eq!(rows_sent(&mut sent), [order]);
+        mark(&marks, 4, HashSet::new());
+        assert!(outbox.wants(&moved).is_empty());
+        let unwritten = outbox
+            .settle_stamped(stamped(&[(order, 2)], vec![]), Duration::ZERO)
+            .await;
+        assert!(unwritten.is_empty(), "{unwritten:?}");
+    }
+
+    /// An order handed over with no stamp, and one that was let go and is held
+    /// again, are asked for: nothing says their row is the one last read.
+    #[tokio::test]
+    async fn an_order_with_no_stamp_on_record_is_asked_for() {
+        let (mut outbox, mut sent, _marks) = handle();
+        let order = Uuid::new_v4();
+        let held = stamped(&[(order, 1)], vec![]).stamps;
+        outbox.offer(vec![row(order, "a")]);
+        assert_eq!(rows_sent(&mut sent), [order]);
+        assert_eq!(outbox.wants(&held), HashSet::from([order]), "no stamp");
+
+        outbox.offer_stamped(stamped(&[(order, 1)], vec![row(order, "a")]));
+        assert!(rows_sent(&mut sent).is_empty(), "the row it already sent");
+        assert!(outbox.wants(&held).is_empty());
+
+        outbox.offer_stamped(LedgerOffer::default());
+        assert_eq!(outbox.wants(&held), HashSet::from([order]), "let go");
     }
 }

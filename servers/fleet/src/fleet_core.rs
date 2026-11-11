@@ -3923,6 +3923,75 @@ pub struct OrderLedgerRow {
     pub bindings: serde_json::Value,
 }
 
+/// What tells whether an order's [`OrderLedgerRow`] may have changed since it
+/// was last shaped, with no row shaped: the revisions of its record and of its
+/// missions, and what its bindings hash to. A row that changed has a stamp that
+/// changed; a stamp can change over a row that did not.
+///
+/// Records and missions change only where their revisions move (see
+/// [`Stamped`](crate::stamped::Stamped)). Bindings change with the robots that
+/// report, which no revision follows, so they are read each time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LedgerStamp {
+    record: u64,
+    missions: u64,
+    bindings: u64,
+}
+
+impl LedgerStamp {
+    /// A stamp unlike that of any other `n`.
+    #[cfg(all(test, feature = "serve"))]
+    pub(crate) fn numbered(n: u64) -> Self {
+        Self {
+            record: n,
+            missions: 0,
+            bindings: 0,
+        }
+    }
+}
+
+/// Each order's stamp and ledger row as a tick read them, for the next to read
+/// against (see [`FleetCore::witness_ledger`]).
+#[cfg(test)]
+#[derive(Default)]
+struct LedgerWitness(HashMap<Uuid, (LedgerStamp, OrderLedgerRow)>);
+
+/// What a tick hands the order ledger: every order the core holds with its
+/// stamp, and the rows of those the ledger asked for by their stamps.
+#[derive(Debug, Clone, Default)]
+pub struct LedgerOffer {
+    /// Every order held, oldest first.
+    pub stamps: Vec<(Uuid, LedgerStamp)>,
+    /// The rows of the orders asked for, oldest first.
+    pub rows: Vec<OrderLedgerRow>,
+}
+
+/// An order's bindings as its ledger row keeps them: the robot of each mission
+/// and task for the robots that cannot recover a binding on their own, and the
+/// holds and redirects of its missions.
+#[derive(Debug, serde::Serialize)]
+struct LedgerBindings<'a> {
+    missions: BTreeMap<String, String>,
+    tasks: BTreeMap<String, String>,
+    holds: BTreeMap<String, &'a Hold>,
+    redirects: BTreeMap<String, &'a Redirect>,
+}
+
+/// Feeds what is written to it into a hasher, to hash a value as its JSON with
+/// no string built.
+struct Hashed<'a>(&'a mut std::collections::hash_map::DefaultHasher);
+
+impl std::io::Write for Hashed<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        std::hash::Hasher::write(self.0, bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Stage of one robot's fleet-managed charge cycle. The fleet pins charging to
 /// the specific low-`SoC` robot by driving it directly here, outside the
 /// operator-mission scheduler path.
@@ -4138,6 +4207,12 @@ pub struct FleetCore {
     planner: Box<dyn PlannerPort>,
     traffic: Box<dyn TrafficPort>,
     missions: MissionBook,
+    /// Each order's stamp and ledger row as the tick before read them (see
+    /// [`Self::witness_ledger`]); `None` where a test that times its ticks has
+    /// switched the reading off. Out of line: the core rides in the fleet loop's
+    /// future, which stays small.
+    #[cfg(test)]
+    ledger_witness: Option<Box<LedgerWitness>>,
     event_log: EventLog,
     /// Charge stations the fleet energy policy can reserve and command.
     chargers: Vec<Box<dyn ChargerPort>>,
@@ -4606,6 +4681,8 @@ impl FleetCore {
             planner,
             traffic,
             missions: MissionBook::default(),
+            #[cfg(test)]
+            ledger_witness: Some(Box::default()),
             event_log: EventLog::new(),
             chargers: Vec::new(),
             charger_stands: Vec::new(),
@@ -5218,60 +5295,152 @@ impl FleetCore {
         self.orders
             .records()
             .iter()
-            .map(|record| {
-                let order = record.order();
-                let mission_ids = record.missions();
-                let missions: Vec<&Mission> = mission_ids
-                    .iter()
-                    .filter_map(|id| self.missions.iter().find(|m| m.id() == *id))
-                    .collect();
-                let mission_bindings: BTreeMap<String, String> = mission_ids
-                    .iter()
-                    .filter_map(|id| {
-                        self.mission_robot
-                            .get(id)
-                            .filter(|robot| !self_recovering.contains(robot))
-                            .map(|robot| (id.to_string(), robot.to_string()))
-                    })
-                    .collect();
-                let task_bindings: BTreeMap<String, String> = missions
-                    .iter()
-                    .flat_map(|m| m.dag().tasks())
-                    .filter_map(|task| {
-                        let task_id = task.id().as_uuid();
-                        self.task_robot
-                            .get(&task_id)
-                            .filter(|robot| !self_recovering.contains(robot))
-                            .map(|robot| (task_id.to_string(), robot.to_string()))
-                    })
-                    .collect();
-                // Kept whatever the robot: a restart must not unlock a robot
-                // that may carry the payload.
-                let holds: BTreeMap<String, &Hold> = mission_ids
-                    .iter()
-                    .filter_map(|id| self.held.get(id).map(|hold| (id.to_string(), hold)))
-                    .collect();
-                let redirects: BTreeMap<String, &Redirect> = mission_ids
-                    .iter()
-                    .filter_map(|id| self.redirects.get(id).map(|r| (id.to_string(), r)))
-                    .collect();
-                OrderLedgerRow {
-                    order_id: order.id().as_uuid(),
-                    external_id: record.external_id().to_owned(),
-                    source: order.source(),
-                    state: order.state(),
-                    cancel_kind: order.cancellation(),
-                    record: serde_json::to_value(record).unwrap_or_default(),
-                    missions: serde_json::to_value(&missions).unwrap_or_default(),
-                    bindings: serde_json::json!({
-                        "missions": mission_bindings,
-                        "tasks": task_bindings,
-                        "holds": holds,
-                        "redirects": redirects,
-                    }),
+            .map(|record| self.ledger_row(record, &self_recovering))
+            .collect()
+    }
+
+    /// Those of `orders` the core holds, shaped for the ledger as
+    /// [`Self::order_ledger_rows`] shapes them, oldest first.
+    #[must_use]
+    pub fn order_ledger_rows_of(
+        &self,
+        inputs: &[RobotInput],
+        orders: &HashSet<Uuid>,
+    ) -> Vec<OrderLedgerRow> {
+        let self_recovering = Self::self_recovering(inputs);
+        self.orders
+            .records()
+            .iter()
+            .filter(|record| orders.contains(&record.order().id().as_uuid()))
+            .map(|record| self.ledger_row(record, &self_recovering))
+            .collect()
+    }
+
+    /// Every order the core holds with its [`LedgerStamp`], oldest first: an
+    /// order whose stamp is the one it had when its row was last shaped has that
+    /// row still, so only the others need shaping again.
+    #[must_use]
+    pub fn order_ledger_stamps(&self, inputs: &[RobotInput]) -> Vec<(Uuid, LedgerStamp)> {
+        use std::hash::{Hash as _, Hasher as _};
+        let self_recovering = Self::self_recovering(inputs);
+        self.orders
+            .records_with_revisions()
+            .map(|(record, revision)| {
+                let mut missions = std::collections::hash_map::DefaultHasher::new();
+                for id in record.missions() {
+                    self.missions.revision_of(*id).hash(&mut missions);
                 }
+                let mut bindings = std::collections::hash_map::DefaultHasher::new();
+                let written = serde_json::to_writer(
+                    Hashed(&mut bindings),
+                    &self.ledger_bindings(record, &self_recovering),
+                );
+                // Bindings that cannot be written are shaped again every time.
+                let bindings =
+                    written.map_or_else(|_| revision.wrapping_add(1), |()| bindings.finish());
+                let stamp = LedgerStamp {
+                    record: revision,
+                    missions: missions.finish(),
+                    bindings,
+                };
+                (record.order().id().as_uuid(), stamp)
             })
             .collect()
+    }
+
+    /// `record`'s order shaped for the ledger.
+    fn ledger_row(&self, record: &OrderRecord, self_recovering: &HashSet<Uuid>) -> OrderLedgerRow {
+        let order = record.order();
+        let missions: Vec<&Mission> = record
+            .missions()
+            .iter()
+            .filter_map(|id| self.missions.of_id(*id))
+            .collect();
+        OrderLedgerRow {
+            order_id: order.id().as_uuid(),
+            external_id: record.external_id().to_owned(),
+            source: order.source(),
+            state: order.state(),
+            cancel_kind: order.cancellation(),
+            record: serde_json::to_value(record).unwrap_or_default(),
+            missions: serde_json::to_value(&missions).unwrap_or_default(),
+            bindings: serde_json::to_value(self.ledger_bindings(record, self_recovering))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The bindings of `record`'s order as its ledger row keeps them.
+    fn ledger_bindings(
+        &self,
+        record: &OrderRecord,
+        self_recovering: &HashSet<Uuid>,
+    ) -> LedgerBindings<'_> {
+        let mission_ids = record.missions();
+        let missions = mission_ids
+            .iter()
+            .filter_map(|id| {
+                self.mission_robot
+                    .get(id)
+                    .filter(|robot| !self_recovering.contains(robot))
+                    .map(|robot| (id.to_string(), robot.to_string()))
+            })
+            .collect();
+        let tasks = mission_ids
+            .iter()
+            .filter_map(|id| self.missions.of_id(*id))
+            .flat_map(|m| m.dag().tasks())
+            .filter_map(|task| {
+                let task_id = task.id().as_uuid();
+                self.task_robot
+                    .get(&task_id)
+                    .filter(|robot| !self_recovering.contains(robot))
+                    .map(|robot| (task_id.to_string(), robot.to_string()))
+            })
+            .collect();
+        // Kept whatever the robot: a restart must not unlock a robot that may
+        // carry the payload.
+        let holds = mission_ids
+            .iter()
+            .filter_map(|id| self.held.get(id).map(|hold| (id.to_string(), hold)))
+            .collect();
+        let redirects = mission_ids
+            .iter()
+            .filter_map(|id| self.redirects.get(id).map(|r| (id.to_string(), r)))
+            .collect();
+        LedgerBindings {
+            missions,
+            tasks,
+            holds,
+            redirects,
+        }
+    }
+
+    /// Fails where an order's ledger row changed while its stamp stood, read
+    /// against the tick before. Every tick of every test of this crate goes
+    /// through it, so a way of changing an order that leaves its stamp is found
+    /// by whichever test takes that way.
+    #[cfg(test)]
+    fn witness_ledger(&mut self, inputs: &[RobotInput]) {
+        let Some(witness) = self.ledger_witness.take() else {
+            return;
+        };
+        let stamps = self.order_ledger_stamps(inputs);
+        let rows = self.order_ledger_rows(inputs);
+        assert_eq!(stamps.len(), rows.len(), "a stamp for each row");
+        let mut now = HashMap::with_capacity(rows.len());
+        for ((order, stamp), row) in stamps.into_iter().zip(rows) {
+            assert_eq!(order, row.order_id, "stamps and rows in one order");
+            if let Some((before, held)) = witness.0.get(&order)
+                && *before == stamp
+            {
+                assert!(
+                    *held == row,
+                    "order {order}: its ledger row changed while its stamp stood\nbefore {held:?}\nnow {row:?}"
+                );
+            }
+            now.insert(order, (stamp, row));
+        }
+        self.ledger_witness = Some(Box::new(LedgerWitness(now)));
     }
 
     /// Configure the topology (route graph + zones) that enables in-tick
@@ -6096,16 +6265,9 @@ impl FleetCore {
             .iter()
             .flat_map(|r| r.missions().iter().copied())
             .collect();
-        let mut gone: Vec<Mission> = Vec::new();
-        let mut kept = Vec::with_capacity(self.missions.len());
-        for mission in std::mem::take(&mut self.missions).into_vec() {
-            if mission.state().is_terminal() && !named.contains(&mission.id()) {
-                gone.push(mission);
-            } else {
-                kept.push(mission);
-            }
-        }
-        self.missions = kept.into();
+        let gone = self
+            .missions
+            .take_where(|mission| mission.state().is_terminal() && !named.contains(&mission.id()));
         for mission in gone {
             let id = mission.id();
             self.mission_robot.remove(&id);
@@ -9141,6 +9303,8 @@ impl FleetCore {
     /// interrupts; tasks are *not* marked dispatched until the caller confirms
     /// acceptance via [`confirm_dispatch`](Self::confirm_dispatch).
     pub fn begin_tick(&mut self, inputs: &[RobotInput]) -> TickDecision {
+        #[cfg(test)]
+        self.witness_ledger(inputs);
         let lap = Lap::start(self.tick_times.as_ref());
         // Handovers are answered even while the clock is paused: a robot that
         // connects then still learns the fleet's state, and why it is given no
@@ -9272,12 +9436,12 @@ impl FleetCore {
                     // outlive the hold and speak for the run a person resumes.
                     if let Some(handshake) = handshake
                         && self
-                            .find_task_mut(*task_id)
+                            .find_task(*task_id)
                             .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
                     {
                         self.handshake_failures.insert(*task_id, handshake.clone());
                     }
-                    if self.find_task_mut(*task_id).is_some_and(|t| {
+                    if self.find_task(*task_id).is_some_and(|t| {
                         matches!(t.state(), TaskState::Assigned | TaskState::Dispatched)
                     }) {
                         self.failed_unstarted.insert(*task_id);
@@ -12321,7 +12485,7 @@ impl FleetCore {
             else {
                 continue;
             };
-            let Some(attempt) = self.find_task_mut(task).map(|t| t.attempt()) else {
+            let Some(attempt) = self.find_task(task).map(Task::attempt) else {
                 continue;
             };
             let doors = match (self.routes.get(&input.robot_id), self.world.as_ref()) {
@@ -13725,7 +13889,7 @@ impl FleetCore {
     #[must_use]
     pub fn reconcile_binding(&mut self, task_uuid: Uuid, robot_id: Uuid) -> bool {
         if self.task_robot.contains_key(&task_uuid)
-            || self.find_task_mut(task_uuid).is_none_or(|task| {
+            || self.find_task(task_uuid).is_none_or(|task| {
                 matches!(
                     task.state(),
                     TaskState::Completed | TaskState::Failed | TaskState::Cancelled
@@ -14196,8 +14360,10 @@ impl FleetCore {
             {
                 continue;
             }
-            if let Some(task) = self.find_task_mut(task_uuid)
-                && !task.state().is_terminal()
+            if self
+                .find_task(task_uuid)
+                .is_some_and(|task| !task.state().is_terminal())
+                && let Some(task) = self.find_task_mut(task_uuid)
             {
                 task.reconcile_state(TaskState::Completed);
                 self.task_robot.remove(&task_uuid);
@@ -14219,11 +14385,12 @@ impl FleetCore {
             if self.reconcile_binding(task_uuid, robot_id) {
                 changed = true;
             }
-            if let Some(task) = self.find_task_mut(task_uuid)
-                && matches!(
+            if self.find_task(task_uuid).is_some_and(|task| {
+                matches!(
                     task.state(),
                     TaskState::Pending | TaskState::Assigned | TaskState::Dispatched
                 )
+            }) && let Some(task) = self.find_task_mut(task_uuid)
             {
                 task.reconcile_state(TaskState::InProgress);
                 changed = true;
@@ -15027,7 +15194,7 @@ impl FleetCore {
     fn run_again(&mut self, missions: &[MissionId]) {
         for &mission_id in missions {
             self.held.remove(&mission_id);
-            let Some(mission) = self.missions.iter_mut().find(|m| m.id() == mission_id) else {
+            let Some(mission) = self.missions.of_id_mut(mission_id) else {
                 continue;
             };
             let stopped: Vec<TaskId> = mission
@@ -15079,8 +15246,7 @@ impl FleetCore {
         for (mission_id, leg, original) in legs {
             if let Some(task) = self
                 .missions
-                .iter_mut()
-                .find(|m| m.id() == mission_id)
+                .of_id_mut(mission_id)
                 .and_then(|m| m.dag_mut().task_mut(leg))
             {
                 task.retarget(node.clone());
@@ -16404,7 +16570,7 @@ impl FleetCore {
             return false;
         }
         let Some(target) = self
-            .find_task_mut(*task_id)
+            .find_task(*task_id)
             .filter(|t| t.state().can_transition_to(TaskState::Failed))
             .and_then(|t| t.target().map(str::to_owned))
         else {
@@ -16441,7 +16607,7 @@ impl FleetCore {
         if error != probe_fleet_interface::CANCELLED
             || !self.reroute_cancels.contains_key(task_id)
             || !self
-                .find_task_mut(*task_id)
+                .find_task(*task_id)
                 .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
         {
             return false;
@@ -16811,7 +16977,7 @@ impl FleetCore {
         };
         if error != probe_fleet_interface::CANCELLED
             || !self
-                .find_task_mut(*task_id)
+                .find_task(*task_id)
                 .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
         {
             return false;
@@ -17035,6 +17201,15 @@ impl FleetCore {
         self.refusing = refusing.into_keys().collect();
     }
 
+    /// The task of `task_uuid`, to read: its mission keeps its revision.
+    fn find_task(&self, task_uuid: Uuid) -> Option<&Task> {
+        let task = TaskId::from_uuid(task_uuid);
+        self.missions.of_task(task)?.dag().task(task)
+    }
+
+    /// The task of `task_uuid`, to change: its mission is given a new revision,
+    /// so its order's ledger row is shaped again. A task only read is asked of
+    /// [`Self::find_task`].
     fn find_task_mut(&mut self, task_uuid: Uuid) -> Option<&mut Task> {
         self.missions.task_mut(TaskId::from_uuid(task_uuid))
     }

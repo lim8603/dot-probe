@@ -156,6 +156,8 @@ fn core_of(seed: &Seed) -> FleetCore {
             7_000.0,
         )));
     }
+    // Reading every order's ledger row each tick would be timed with the tick.
+    core.ledger_witness = None;
     core
 }
 
@@ -595,9 +597,9 @@ fn traffic_requests_on_a_frame() {
 /// have it, the idle ones do not.
 const CARRIES: &str = "bench.carries";
 
-/// A mission of two drives to `target`, the second after the first, for a robot
-/// that [`CARRIES`]; with the first drive's id.
-fn two_drives(target: &str) -> (Mission, Uuid) {
+/// Lays a mission of two drives to `target` on `core`, the second after the
+/// first, for a robot that [`CARRIES`]. Returns the first drive's id.
+fn two_drives(core: &mut FleetCore, target: &str) -> Uuid {
     let drive = || {
         Task::new(NAVIGATE)
             .with_target(target)
@@ -608,7 +610,24 @@ fn two_drives(target: &str) -> (Mission, Uuid) {
     let second = drive().with_dependency(first.id());
     let id = first.id().as_uuid();
     let dag = TaskDag::new(vec![first, second]).expect("a dag");
-    (Mission::new(MissionSpec::new("bench"), dag), id)
+    let mission = Mission::new(MissionSpec::new("bench"), dag);
+    core.submit_mission(mission).expect("a mission");
+    id
+}
+
+/// Has every mission on `core` be the one mission of an order of its own.
+fn order_each_mission(core: &mut FleetCore, seed: &Seed) {
+    let missions: Vec<MissionId> = core.missions.iter().map(Mission::id).collect();
+    let place = seed.nodes[0].id.as_str();
+    for (n, mission) in missions.into_iter().enumerate() {
+        let order = Order::new(
+            OrderSource::OrderSimulator,
+            OrderSpec::new(place, place, "pallet"),
+        );
+        let id = order.id();
+        core.orders.accept(order, format!("BENCH-{n}"), None);
+        core.orders.link(id, vec![mission]).expect("an order");
+    }
 }
 
 /// Every robot of `frame` as the fleet would read it on `core`: where the frame
@@ -645,7 +664,7 @@ fn frame_inputs(
                 ..input(id, at.0, at.1, true)
             }
         } else {
-            let work = waiting.map(|_| two_drives(route.last().expect("a node")));
+            let work = waiting.map(|_| two_drives(core, route.last().expect("a node")));
             let (mut input, progress) = on_its_route(core, &(id, at, theta, route), true, true);
             if let RouteProgress::Next(next) = progress {
                 input.route_next = Some(next);
@@ -653,7 +672,7 @@ fn frame_inputs(
             input.released_until = core.releases.get(&id).map(|r| r.until);
             // Its word on how far it has got counts only for the task the route is for:
             // without it the robot is placed as if it did not say.
-            let task = work.as_ref().map_or(id, |(_, task)| *task);
+            let task = work.unwrap_or(id);
             core.route_heads.insert(
                 id,
                 RouteHead {
@@ -662,8 +681,7 @@ fn frame_inputs(
                     past_first: true,
                 },
             );
-            if let Some((mission, task)) = work {
-                core.submit_mission(mission).expect("a mission");
+            if let Some(task) = work {
                 core.confirm_dispatch(task, id);
                 core.apply_robot_event(&RobotTaskEvent::TaskStarted {
                     robot_id: id,
@@ -688,8 +706,7 @@ fn frame_inputs(
         inputs.push(input);
     }
     for _ in 0..waiting.unwrap_or(0) {
-        let (mission, _) = two_drives(&seed.nodes[0].id);
-        core.submit_mission(mission).expect("a mission");
+        two_drives(core, &seed.nodes[0].id);
     }
     inputs
 }
@@ -942,4 +959,93 @@ fn the_links_by_each_robot_of_the_scene_are_those_a_scan_reads() {
         by_a_link += usize::from(!scanned.is_empty());
     }
     assert!(by_a_link > 100, "{by_a_link} robots stand by a link");
+}
+
+/// What shaping every order for the ledger costs, and telling which of them
+/// changed, with a run's orders held: a transport order for each mission the
+/// scene's run had under way, between two nodes of its network.
+#[test]
+#[ignore = "prints timings"]
+fn ledger_rows_of_a_run() {
+    let (seed, frame) = scene();
+    let mut core = core_of(&seed);
+    let held = frame["missions_under_way"].as_u64().expect("missions");
+    let (from, to) = (seed.nodes[0].id.as_str(), seed.nodes[1].id.as_str());
+    for i in 0..held {
+        let order = Order::new(
+            OrderSource::OrderSimulator,
+            OrderSpec::new(from, to, "pallet"),
+        );
+        core.submit_order(order, format!("BENCH-{i}"))
+            .expect("an order");
+    }
+    let t = Instant::now();
+    let mut rows = Vec::new();
+    for _ in 0..5 {
+        rows = core.order_ledger_rows(&[]);
+    }
+    let shaped = ms(t) / 5.0;
+    let t = Instant::now();
+    let mut bytes = 0;
+    for row in &rows {
+        let told = serde_json::to_string(&(&row.record, &row.missions, &row.bindings));
+        bytes += told.expect("json").len();
+    }
+    let told = ms(t);
+    let t = Instant::now();
+    let mut stamps = Vec::new();
+    for _ in 0..5 {
+        stamps = core.order_ledger_stamps(&[]);
+    }
+    eprintln!(
+        "{} orders, {} missions: rows shaped in {shaped:.1} ms · told apart in {told:.1} ms ({bytes} bytes) · {} stamps in {:.2} ms",
+        rows.len(),
+        core.missions.len(),
+        stamps.len(),
+        ms(t) / 5.0
+    );
+}
+
+/// A tick that changes no order leaves every order's ledger stamp as it was, so
+/// the ledger reads no row: the scene's run's work as 599 orders, 204 of them
+/// under way on robots that report their tasks every tick. A task that then ends
+/// moves the stamp of its order, and of no other.
+#[test]
+fn a_tick_that_changes_no_order_moves_no_ledger_stamp() {
+    let (seed, frame) = scene();
+    let mut core = core_of(&seed);
+    let waiting = waiting_in(&frame).expect("the scene's missions");
+    let inputs = frame_inputs(&mut core, &seed, &frame, true, Some(waiting));
+    order_each_mission(&mut core, &seed);
+    let tick = |core: &mut FleetCore, inputs: &[RobotInput]| {
+        drop(core.begin_tick(inputs));
+        core.finish_tick();
+        core.order_ledger_stamps(inputs)
+    };
+    let settled = tick(&mut core, &inputs);
+    assert_eq!(settled.len(), 599);
+    for _ in 0..3 {
+        assert_eq!(tick(&mut core, &inputs), settled, "no order changed");
+    }
+
+    let mut ended = inputs.clone();
+    let robot = ended
+        .iter_mut()
+        .find(|input| input.reported_executing.is_some())
+        .expect("a robot on a task");
+    let task = robot.reported_executing.take().expect("its task");
+    robot.reported_task = None;
+    robot.task_events = vec![RobotTaskEvent::TaskCompleted {
+        robot_id: robot.robot_id,
+        task_id: task,
+    }];
+    let order = core.order_of_task(task).expect("the task's order");
+    let after = tick(&mut core, &ended);
+    let moved: Vec<Uuid> = settled
+        .iter()
+        .zip(&after)
+        .filter(|(before, after)| before != after)
+        .map(|(_, (order, _))| *order)
+        .collect();
+    assert_eq!(moved, [order], "the order whose task ended, alone");
 }
