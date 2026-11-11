@@ -607,7 +607,9 @@ pub struct HeldAct<T> {
     reason = "dispatch_held, latch_held, ledger_stalled and closing are independent     facts with different sources (the ledger gate, the emergency stop latch, the     ledger alarm, the shutdown sequence); an enum over them would enumerate their     product"
 )]
 pub struct FleetRuntime {
-    core: FleetCore,
+    /// On the heap: the runtime is moved into the futures that run and shut it
+    /// down, which stay small however much the core holds.
+    core: Box<FleetCore>,
     handles: Vec<RobotActorHandle>,
     /// The live-order guard the site set; `None` sizes it to the robots
     /// registered ([`crate::fleet_core::default_max_live_orders`]).
@@ -1010,7 +1012,7 @@ impl FleetRuntime {
         let fast_path = tokio::spawn(fast_path_loop(safety_rx, Arc::clone(&safety_log)));
 
         Self {
-            core: FleetCore::new(scheduler, planner, traffic),
+            core: Box::new(FleetCore::new(scheduler, planner, traffic)),
             handles: Vec::new(),
             max_live_orders: None,
             events_tx,
@@ -5289,7 +5291,7 @@ mod tests {
     async fn settling_a_held_mission_clears_the_robots_breaker() {
         let (core, _host, carrier, mission) = crate::fleet_core::tests::held_transport();
         let mut runtime = runtime();
-        runtime.core = core;
+        *runtime.core = core;
         runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
             StubAdapterConfig::new(carrier, nav_caps(), 7),
         ))));

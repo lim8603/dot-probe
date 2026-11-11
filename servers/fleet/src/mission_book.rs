@@ -29,17 +29,8 @@ use crate::task::Task;
 
 /// The missions, where each is by its id and by its tasks' ids, and each one's
 /// revision.
-///
-/// One pointer wide: the fleet core holds it inline, and the core rides in the
-/// fleet loop's future, which stays small.
 #[derive(Debug, Default)]
 pub struct MissionBook {
-    held: Box<Held>,
-}
-
-/// What a [`MissionBook`] holds, together on the heap.
-#[derive(Debug, Default)]
-struct Held {
     missions: Stamped<Mission>,
     /// Each task's mission by its place in `missions`: the first, where two
     /// missions hold a task of one id, as reading them in order finds it.
@@ -48,7 +39,7 @@ struct Held {
     place_of_mission: HashMap<MissionId, usize>,
 }
 
-impl Held {
+impl MissionBook {
     /// Notes where every mission and task is, afresh.
     fn note_places(&mut self) {
         self.place_of.clear();
@@ -60,18 +51,15 @@ impl Held {
             }
         }
     }
-}
 
-impl MissionBook {
     /// Adds `mission` after those held.
     pub fn push(&mut self, mission: Mission) {
-        let held = &mut *self.held;
-        let place = held.missions.len();
-        held.place_of_mission.entry(mission.id()).or_insert(place);
+        let place = self.missions.len();
+        self.place_of_mission.entry(mission.id()).or_insert(place);
         for task in mission.dag().tasks() {
-            held.place_of.entry(task.id()).or_insert(place);
+            self.place_of.entry(task.id()).or_insert(place);
         }
-        held.missions.push(mission);
+        self.missions.push(mission);
     }
 
     /// Adds `missions` after those held, in their order.
@@ -84,24 +72,22 @@ impl MissionBook {
     /// Takes out the missions `gone` picks, in their order. Those left keep
     /// their order and their revisions.
     pub fn take_where(&mut self, gone: impl FnMut(&Mission) -> bool) -> Vec<Mission> {
-        let taken = self.held.missions.take_where(gone);
-        self.held.note_places();
+        let taken = self.missions.take_where(gone);
+        self.note_places();
         taken
     }
 
     /// The mission of `id`: the first of that id.
     #[must_use]
     pub fn of_id(&self, id: MissionId) -> Option<&Mission> {
-        self.held
-            .missions
-            .get(*self.held.place_of_mission.get(&id)?)
+        self.missions.get(*self.place_of_mission.get(&id)?)
     }
 
     /// The mission of `id`, to change it: it is given a new revision.
     #[must_use]
     pub fn of_id_mut(&mut self, id: MissionId) -> Option<&mut Mission> {
-        let place = *self.held.place_of_mission.get(&id)?;
-        self.held.missions.get_mut(place)
+        let place = *self.place_of_mission.get(&id)?;
+        self.missions.get_mut(place)
     }
 
     /// The revision of the mission of `id`: unlike any it or another mission of
@@ -109,23 +95,21 @@ impl MissionBook {
     /// be changed.
     #[must_use]
     pub fn revision_of(&self, id: MissionId) -> Option<u64> {
-        self.held
-            .missions
-            .revision(*self.held.place_of_mission.get(&id)?)
+        self.missions.revision(*self.place_of_mission.get(&id)?)
     }
 
     /// The mission `task` is of: the first that holds it.
     #[must_use]
     pub fn of_task(&self, task: TaskId) -> Option<&Mission> {
-        self.held.missions.get(*self.held.place_of.get(&task)?)
+        self.missions.get(*self.place_of.get(&task)?)
     }
 
     /// `task`, in the first mission that holds it, to change its state: the
     /// mission is given a new revision.
     #[must_use]
     pub fn task_mut(&mut self, task: TaskId) -> Option<&mut Task> {
-        let place = *self.held.place_of.get(&task)?;
-        self.held.missions.get_mut(place)?.dag_mut().task_mut(task)
+        let place = *self.place_of.get(&task)?;
+        self.missions.get_mut(place)?.dag_mut().task_mut(task)
     }
 }
 
@@ -143,7 +127,7 @@ impl Deref for MissionBook {
     type Target = [Mission];
 
     fn deref(&self) -> &[Mission] {
-        &self.held.missions
+        &self.missions
     }
 }
 
@@ -151,14 +135,14 @@ impl Index<usize> for MissionBook {
     type Output = Mission;
 
     fn index(&self, place: usize) -> &Mission {
-        &self.held.missions[place]
+        &self.missions[place]
     }
 }
 
 /// The mission at `place`, to change it: it is given a new revision.
 impl IndexMut<usize> for MissionBook {
     fn index_mut(&mut self, place: usize) -> &mut Mission {
-        &mut self.held.missions[place]
+        &mut self.missions[place]
     }
 }
 
@@ -167,7 +151,7 @@ impl<'a> IntoIterator for &'a MissionBook {
     type IntoIter = std::slice::Iter<'a, Mission>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.held.missions.iter()
+        self.missions.iter()
     }
 }
 
