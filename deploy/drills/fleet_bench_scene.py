@@ -3,7 +3,7 @@
 The fleet's tick ceiling tests (`servers/fleet/src/fleet_core/wait_bench.rs`) read
 one such file. It keeps only what they read: the seed's nodes, links, zones and
 charger places, each robot's model, pose and serial, and of the frame each robot's
-id, serial, pose, battery and route.
+id, serial, pose, battery and route, and how many missions were under way.
 
   python deploy/drills/fleet_bench_scene.py <seed dir> <redis dump> <out.json> [note]
 
@@ -65,6 +65,7 @@ def main() -> int:
         },
         'frame': {
             'sim_time_ms': frame.get('sim_time_ms'),
+            'missions_under_way': sum(1 for m in frame.get('missions', []) if m.get('state') == 'Running'),
             'robots': [
                 {k: r.get(k) for k in ('robot_id', 'serial_number', 'x', 'y', 'theta', 'battery', 'route')}
                 for r in frame['robots']
