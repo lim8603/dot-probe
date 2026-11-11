@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-11 (#428 마감) |
-| 참조 세션 로그 | session_2026-11-11_001.md (#428) · session_2026-11-10_001.md (#426) · session_2026-11-09_001.md (#424) |
+| 마지막 갱신일 | 2026-11-11 (#430 마감) |
+| 참조 세션 로그 | session_2026-11-11_003.md (#430) · session_2026-11-11_001.md (#428) · session_2026-11-10_001.md (#426) |
 
 ---
 
@@ -29,7 +29,7 @@
 | **ADR-107** | 망 재합류(정위치 회전 · 선 추종 출발 · 맞춤 구간) | Accepted · 관제 F1 · F2 Done · **R3 Done #405**(merge `adc3962e`) · 맞춤 허용각 `c613cc1f` · V = ⑱-41 + 맞춤 드릴 합격 | **R1 Done #406**(merge `921da911` · ⑱-42 서고 도는 자리 모두 50 mm 안) · 남음 R2(Pulse) → ⑱ · R2 |
 | **ADR-108** | 장치는 늦게 답한다: 요청 뒤에 읽은 값만 확인으로 | Accepted (#398) · P1 · P2a · P2b · P2c · P3 · P5 · P6 · L2 · L10 · **L8 · L9(#416 merge `a1332ec3` · ⑱-54 이송 오판 0)** Done(merge `4e85d2fd` · `8aad36b6` · `71dac37e` · `65ebbe86`) · ⑱-40 새 기준선(#403) | 리뷰 REQ-107 보고서 처리 |
 | **TASK-234** | 경로 위 문 통과 (ADR-102) | In Progress (#362) — S1 – S5 Done · **S5c 사람 해제 · 문 점유 `972f396e` · `24592489`** | e2e 문 시나리오 → Done 판정 |
-| **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#428) — **S2 100 대 시드 `33989256` · 300 대 베이 맵 `e24d49f9` · 붙은 교차로 `fa8e7255` · 출구 = 물동량 `680d8aa1`** · 다음 = 새 300 대 맵 첫 판 · 〔#365〕 S1e 50 대 주행 셋 → 고침(틱 보고 · holders · Redis · 시드 구역 겹침 · 루프 주기 · 메모리 누수) · 내일 = 시드 재승격 · ⑱-4 · 〔#362〕 S0 · S1a · S1c · **S1d Done**(주문 규칙 `312dfb2a` · 넘어짐 값 `e2d7ac56`) · **S1e 명단 `ffec57a9`** · Pulse ⑱ 첫 주행 · 라이브록 고침 `734434ab`(#364) | merge → Pulse ⑱ 재주행 → 판정(교착 = Master · 이재 단계 · Redis) → S1f 기둥 먼저 → S1b |
+| **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#430) — **300e 판(이동만 · 움직임 33 % · 충돌 0) · 교차 지점 기아 발견(`junction-059`)** · 다음 = 기아 원인 확인 · 재현 · 고침 → 300 대 다시 · 〔#428〕 S2 100 대 시드 `33989256` · 300 대 베이 맵 `e24d49f9` · 붙은 교차로 `fa8e7255` · 출구 = 물동량 `680d8aa1` · 〔#365〕 S1e 50 대 주행 셋 → 고침(틱 보고 · holders · Redis · 시드 구역 겹침 · 루프 주기 · 메모리 누수) · 내일 = 시드 재승격 · ⑱-4 · 〔#362〕 S0 · S1a · S1c · **S1d Done**(주문 규칙 `312dfb2a` · 넘어짐 값 `e2d7ac56`) · **S1e 명단 `ffec57a9`** · Pulse ⑱ 첫 주행 · 라이브록 고침 `734434ab`(#364) | merge → Pulse ⑱ 재주행 → 판정(교착 = Master · 이재 단계 · Redis) → S1f 기둥 먼저 → S1b |
 | **TASK-233** | 관제가 로봇을 불변 id 로 페어링한다 (시리얼은 표시) | Planned (#350) — 콘솔 안내 `40f69235` · 오버라이드 행 이동 `f14e65cb`(임시) | 진행 중 축(TASK-207 S4 · TASK-222) 뒤 첫 순서 · S0 실사부터 |
 | TASK-230 | 운반물에 따른 주행 프로파일 (ADR-099) | **Done (#346)** — S0 – S4 · 조각 18 `b7de38c4` · ADR-099 Am.4 · 실제 스택 드릴 PASS(58 · 63 · 70 s) | — (알람 번역 = B20) |
 | TASK-232 | 배차 응답 대기가 틱과 비상정지를 붙잡지 않는다 | **Done (#346)** — S1 `68bd0f1b` · S2 `699fabc1`(포트 `send_dispatch` · ADR-015 §11 Am.) · S3 `8642e0ab` | — (VDA5050 어댑터가 오면 `send_dispatch` 구현) |
@@ -57,7 +57,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#428 마감)」 — ① Pulse `pulse/next` merge · 게이트 ② 새 300 대 베이 맵 첫 판(스크립트 = `storages/bench/run-tools/` · 판 뒤 `deploy/drills/run_shares.py` → TASK-220 판 기록표) ③ 50 대 ⑱ 새 기준선(Pulse · 새 50 대 지도) ④ 교차로 출구 막힘 · 고리(`junction-029` 서쪽 진입로) ⑤ 200 대 베이 사양 · 나누어떨어지지 않는 대수 시험
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#430 마감)」 — ① Pulse `pulse/next` merge · 게이트 ② 교차 지점 기아 = 코드 확인 → 시험대 재현 → 고침 ③ 리뷰 메인 고침 셋(P1-2 · U2 · U5 ②) ④ 300 대 다시 → 이재 넣은 판 ⑤ 50 대 ⑱ 새 기준선(Pulse) ⑥ 200 대 베이 사양
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #396 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
@@ -68,7 +68,6 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-11_003.md](session_logs/session_2026-11-11_003.md) (#430) — Pulse `a1beb3ce` merge · 리뷰 11-11_001 처리 · 300 대 베이 맵 첫 판(움직임 33 %) · 교차 지점 기아 분석
 - [session_2026-11-11_001.md](session_logs/session_2026-11-11_001.md) (#428) — 100 대 시드 · 100 대 판(움직임 64 %) · 베이 생성기(Master 「남북으로」) · 붙은 교차로 고침 · 출구 = 물동량 · 증언 M-26 · 판 기록표 · Pulse 전수 순회 고침 넷 merge · 세 시드 재승격
-- [session_2026-11-10_001.md](session_logs/session_2026-11-10_001.md) (#426) — 리뷰 R1 녹화 추출기 · 필드 세트 미확인(Pulse) merge · 300 대 C 판 · 맵 밀도 · 쏠린 주문 진단 · order-sim spread · core 하위 계측 · 길 이탈 검사 링크 격자 · B153
-- [session_2026-11-09_001.md](session_logs/session_2026-11-09_001.md) (#424) — 300 대 실제 판 A · B · 관제 틱 고침 둘(Pulse) · 교통 하위 단계 계측 · 로봇 화살표 · 콘솔 결함 6 = B147 · 교차로 첫 분석
-- 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
+- [session_2026-11-10_001.md](session_logs/session_2026-11-10_001.md) (#426) — 리뷰 R1 녹화 추출기 · 필드 세트 미확인(Pulse) merge · 300 대 C 판 · 맵 밀도 · 쏠린 주문 진단 · order-sim spread · core 하위 계측 · 길 이탈 검사 링크 격자 · B153- 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
