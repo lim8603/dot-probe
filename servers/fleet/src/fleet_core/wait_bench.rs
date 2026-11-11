@@ -2,11 +2,11 @@
 //! them on the seed's route network, and robots on their routes as a run's frame
 //! has them.
 //!
-//! Two tests hold a whole tick under a ceiling on a 300-robot scene kept in
+//! Three tests hold a whole tick under a ceiling on a 300-robot scene kept in
 //! `tests/data`, five times what it took when set, so a step that comes to sweep
-//! every link for each robot, or every robot against every other, fails them: the
-//! drive shadow sweeping every link for the 69 robots it could not place on their
-//! routes took the busy scene's tick from 35 to 189 ms. The rest are ignored by
+//! every link for each robot, or every robot against every other, fails them: with
+//! the drive shadow reading every link for each robot it could not place along its
+//! route, the busy scene's tick took 189 ms against 35. The rest are ignored by
 //! default: they read a seed directory named by
 //! `PROBE_SEED_DIR` (`overlay.json` and `bundle.json` as the seed tool writes
 //! them), and a frame the fleet published named by `PROBE_FRAME`, and print
@@ -412,12 +412,35 @@ fn print_parts(count: usize, core: &mut FleetCore, inputs: &[RobotInput]) {
     time("idle_with_nowhere", &mut |c| {
         drop(c.idle_with_nowhere(inputs));
     });
+    let given = HashSet::new();
+    time("gather_task_views", &mut |c| drop(c.gather_task_views()));
+    time("gather_robot_views", &mut |c| {
+        drop(c.gather_robot_views(inputs));
+    });
+    time("allocate", &mut |c| {
+        drop(c.allocate(inputs, &mut Vec::new(), Vec::new()));
+    });
+    time("forget_course_changes", &mut |c| {
+        c.forget_course_changes(inputs);
+    });
+    time("push_idle_blockers", &mut |c| {
+        c.push_idle_blockers(inputs, &given);
+    });
+    time("send_idle_to_wait", &mut |c| {
+        c.send_idle_to_wait(inputs, &given);
+    });
+    time("send_charged_to_wait", &mut |c| {
+        drop(c.send_charged_to_wait(inputs, &given));
+    });
+    time("send_rejoins", &mut |c| {
+        drop(c.send_rejoins(inputs, &given));
+    });
     parts.sort_by(|a, b| b.1.total_cmp(&a.1));
     eprintln!(
         "{count} robots, parts (ms per call): {}",
         parts
             .iter()
-            .take(10)
+            .take(14)
             .map(|(n, t)| format!("{n} {t:.1}"))
             .collect::<Vec<_>>()
             .join(" · ")
@@ -565,11 +588,41 @@ fn traffic_requests_on_a_frame() {
     }
 }
 
+/// What a robot needs for the work [`frame_inputs`] lays: the robots on a route
+/// have it, the idle ones do not.
+const CARRIES: &str = "bench.carries";
+
+/// A mission of two drives to `target`, the second after the first, for a robot
+/// that [`CARRIES`]; with the first drive's id.
+fn two_drives(target: &str) -> (Mission, Uuid) {
+    let drive = || {
+        Task::new(NAVIGATE)
+            .with_target(target)
+            .with_capability(capability::NAVIGATION)
+            .with_capability(CARRIES)
+    };
+    let first = drive();
+    let second = drive().with_dependency(first.id());
+    let id = first.id().as_uuid();
+    let dag = TaskDag::new(vec![first, second]).expect("a dag");
+    (Mission::new(MissionSpec::new("bench"), dag), id)
+}
+
 /// Every robot of `frame` as the fleet would read it on `core`: where the frame
 /// has it, with its seed model and body, its battery; a robot on a route drives it
-/// by releases and says how far along it is for the task the route is for, the
-/// rest stand idle.
-fn frame_inputs(core: &mut FleetCore, seed: &Seed, frame: &serde_json::Value) -> Vec<RobotInput> {
+/// by releases and, when `reports_task`, says how far along it is for the task the
+/// route is for; the rest stand idle.
+///
+/// With `waiting`, work is laid as a run's end has it: each robot on a route is on
+/// the first of a mission's two drives, and that many more missions, the newest,
+/// wait for a robot that [`CARRIES`], which no idle one does.
+fn frame_inputs(
+    core: &mut FleetCore,
+    seed: &Seed,
+    frame: &serde_json::Value,
+    reports_task: bool,
+    waiting: Option<usize>,
+) -> Vec<RobotInput> {
     let mut inputs = Vec::new();
     for robot in frame["robots"].as_array().expect("robots") {
         let id: Uuid = robot["robot_id"]
@@ -589,6 +642,7 @@ fn frame_inputs(core: &mut FleetCore, seed: &Seed, frame: &serde_json::Value) ->
                 ..input(id, at.0, at.1, true)
             }
         } else {
+            let work = waiting.map(|_| two_drives(route.last().expect("a node")));
             let (mut input, progress) = on_its_route(core, &(id, at, theta, route), true, true);
             if let RouteProgress::Next(next) = progress {
                 input.route_next = Some(next);
@@ -596,7 +650,7 @@ fn frame_inputs(core: &mut FleetCore, seed: &Seed, frame: &serde_json::Value) ->
             input.released_until = core.releases.get(&id).map(|r| r.until);
             // Its word on how far it has got counts only for the task the route is for:
             // without it the robot is placed as if it did not say.
-            let task = id;
+            let task = work.as_ref().map_or(id, |(_, task)| *task);
             core.route_heads.insert(
                 id,
                 RouteHead {
@@ -605,8 +659,19 @@ fn frame_inputs(core: &mut FleetCore, seed: &Seed, frame: &serde_json::Value) ->
                     past_first: true,
                 },
             );
-            input.reported_executing = Some(task);
-            input.reported_task = Some(task);
+            if let Some((mission, task)) = work {
+                core.submit_mission(mission).expect("a mission");
+                core.confirm_dispatch(task, id);
+                core.apply_robot_event(&RobotTaskEvent::TaskStarted {
+                    robot_id: id,
+                    task_id: task,
+                });
+                input.capabilities.add(CARRIES);
+            }
+            if reports_task {
+                input.reported_executing = Some(task);
+                input.reported_task = Some(task);
+            }
             input
         };
         if let Some((model, body)) = robot["serial_number"]
@@ -618,6 +683,10 @@ fn frame_inputs(core: &mut FleetCore, seed: &Seed, frame: &serde_json::Value) ->
         }
         input.battery = robot["battery"].as_f64().unwrap_or(input.battery);
         inputs.push(input);
+    }
+    for _ in 0..waiting.unwrap_or(0) {
+        let (mission, _) = two_drives(&seed.nodes[0].id);
+        core.submit_mission(mission).expect("a mission");
     }
     inputs
 }
@@ -707,7 +776,25 @@ const IDLE_TICK_CEILING_MS: f64 = 5.0 * 15.0;
 fn a_tick_of_300_robots_on_their_routes_stays_under_its_ceiling() {
     let (seed, frame) = scene();
     let mut core = core_of(&seed);
-    let inputs = frame_inputs(&mut core, &seed, &frame);
+    let inputs = frame_inputs(&mut core, &seed, &frame, true, None);
+    assert_eq!(core.routes.len(), 204, "the frame's routes are laid");
+    let (ticks, times) = timed_ticks(&mut core, &inputs, 10);
+    let median = median(&ticks);
+    assert!(
+        median <= BUSY_TICK_CEILING_MS,
+        "a tick took {median:.1} ms, over {BUSY_TICK_CEILING_MS} ms; by step:\n{}",
+        steps(&times)
+    );
+}
+
+/// A tick of the same 300 robots stays under the same ceiling when none of the 204
+/// on a route reports the task its route is for: the fleet then takes no word of
+/// how far along each is, and places it by the links it stands by.
+#[test]
+fn a_tick_of_300_robots_not_reporting_their_tasks_stays_under_its_ceiling() {
+    let (seed, frame) = scene();
+    let mut core = core_of(&seed);
+    let inputs = frame_inputs(&mut core, &seed, &frame, false, None);
     assert_eq!(core.routes.len(), 204, "the frame's routes are laid");
     let (ticks, times) = timed_ticks(&mut core, &inputs, 10);
     let median = median(&ticks);
@@ -748,17 +835,42 @@ fn tick_on_a_frame() {
         ),
         _ => scene(),
     };
-    let mut core = core_of(&seed);
-    let inputs = frame_inputs(&mut core, &seed, &frame);
-    let routed = core.routes.len();
-    let (ticks, times) = timed_ticks(&mut core, &inputs, 20);
-    eprintln!(
-        "frame: {} robots, {routed} on a route ({} left after the ticks) · core p50 {:.1} ms · max {:.1}\n{}",
-        inputs.len(),
-        core.routes.len(),
-        median(&ticks),
-        ticks.iter().copied().fold(0.0, f64::max),
-        steps(&times)
-    );
-    print_parts(inputs.len(), &mut core, &inputs);
+    for (reports_task, waiting) in [(true, None), (false, None), (true, Some(395))] {
+        let mut core = core_of(&seed);
+        let inputs = frame_inputs(&mut core, &seed, &frame, reports_task, waiting);
+        let routed = core.routes.len();
+        let (ticks, times) = timed_ticks(&mut core, &inputs, 20);
+        eprintln!(
+            "frame, tasks reported {reports_task}, missions waiting {waiting:?}: {} robots, {routed} on a route ({} left after the ticks) · core p50 {:.1} ms · max {:.1}\n{}",
+            inputs.len(),
+            core.routes.len(),
+            median(&ticks),
+            ticks.iter().copied().fold(0.0, f64::max),
+            steps(&times)
+        );
+        print_parts(inputs.len(), &mut core, &inputs);
+    }
+}
+
+/// Where each robot of [`SCENE`]'s frame is, the links it stands by read off the
+/// grid are those a pass over every link of the seed's network reads.
+#[test]
+fn the_links_by_each_robot_of_the_scene_are_those_a_scan_reads() {
+    let (seed, frame) = scene();
+    let core = core_of(&seed);
+    let world = core.world.as_ref().expect("a world");
+    let reach = world.on_link_m().max(ON_LINK_M);
+    let robots = frame["robots"].as_array().expect("robots");
+    assert_eq!(robots.len(), 300);
+    let mut by_a_link = 0;
+    for robot in robots {
+        let at = (
+            robot["x"].as_f64().expect("x"),
+            robot["y"].as_f64().expect("y"),
+        );
+        let scanned = crate::drive_shadow::links_by(&world.graph, at.0, at.1, reach);
+        assert_eq!(world.links_by_at(at), scanned, "at {at:?}");
+        by_a_link += usize::from(!scanned.is_empty());
+    }
+    assert!(by_a_link > 100, "{by_a_link} robots stand by a link");
 }

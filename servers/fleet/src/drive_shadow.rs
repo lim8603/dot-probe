@@ -22,8 +22,9 @@ use std::sync::{Arc, mpsc};
 
 use probe_fleet_interface::{DriveLimitsReport, ReportedLimit};
 use probe_motion::drive_limits::Axes;
-use probe_world::{RouteGraph, SiteLink, SiteNode, interfering_link_spans};
+use probe_world::{RouteGraph, RouteLink, SiteLink, SiteNode, interfering_link_spans};
 
+use crate::link_grid::LinkGrid;
 use crate::node_pairs::{RobotOutline, models_of};
 
 /// A link by its `(from, to)` nodes.
@@ -231,13 +232,42 @@ pub struct LinkBy {
 }
 
 /// The links of `graph` a robot at `(x, y)` stands within `reach` of (m), in
-/// the graph's order. One pass over every link, so it is read once a tick for
-/// whatever needs to know which links a robot stands by.
+/// the graph's order. One pass over every link: [`links_by_near`] reads the
+/// same off a grid.
 #[must_use]
 pub fn links_by(graph: &RouteGraph, x: f64, y: f64, reach: f64) -> Vec<LinkBy> {
-    graph
-        .links()
-        .iter()
+    links_by_among(graph, graph.links().iter(), x, y, reach)
+}
+
+/// [`links_by`] read off `near`, the grid over `graph`'s links: the same links
+/// in the same order, measured among the few the grid lists about the point.
+#[must_use]
+pub fn links_by_near(
+    graph: &RouteGraph,
+    near: &LinkGrid,
+    x: f64,
+    y: f64,
+    reach: f64,
+) -> Vec<LinkBy> {
+    match near.near(x, y, reach) {
+        Some(listed) => {
+            let links = graph.links();
+            links_by_among(graph, listed.iter().map(|&i| &links[i]), x, y, reach)
+        }
+        None => links_by(graph, x, y, reach),
+    }
+}
+
+/// Those of `links` a robot at `(x, y)` stands within `reach` of (m), in their
+/// order.
+fn links_by_among<'a>(
+    graph: &RouteGraph,
+    links: impl Iterator<Item = &'a RouteLink>,
+    x: f64,
+    y: f64,
+    reach: f64,
+) -> Vec<LinkBy> {
+    links
         .filter_map(|l| {
             let (gap, along) = graph.shape(&l.from, &l.to)?.place(x, y);
             (gap <= reach).then(|| LinkBy {
@@ -409,9 +439,8 @@ pub struct Along<'a> {
 
 /// Where a robot at `(x, y)` is: on the link of `along` it drives, or, off a
 /// route or more than [`ON_LINK_M`] off that link, where `off_route` reads it
-/// (see [`standing_off_route`]), asked only then as it takes a pass over every
-/// link; `at_node` when it stands at a node. Its shadow reaches `reach` m along
-/// its route.
+/// (see [`standing_off_route`]), asked only then; `at_node` when it stands at a
+/// node. Its shadow reaches `reach` m along its route.
 #[must_use]
 pub fn places(
     graph: &RouteGraph,

@@ -53,8 +53,8 @@ use uuid::Uuid;
 
 use crate::dock_fit::{self, Dock};
 use crate::drive_shadow::{
-    Along, LinkBy, ON_LINK_M, Place, first_shadowed, index_places, links_by, on_the_way, places,
-    standing_off_route, touching, whole_link,
+    Along, LinkBy, ON_LINK_M, Place, first_shadowed, index_places, links_by_near, on_the_way,
+    places, standing_off_route, touching, whole_link,
 };
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec, MissionState};
@@ -1665,9 +1665,15 @@ impl WorldContext {
     }
 
     /// The links a robot at `at` off every node stands by, as far off as traffic
-    /// holds or the drive shadow read a robot on a link: a pass over every link.
+    /// holds or the drive shadow read a robot on a link.
     fn links_by_at(&self, at: (f64, f64)) -> Vec<LinkBy> {
-        links_by(&self.graph, at.0, at.1, self.on_link_m().max(ON_LINK_M))
+        links_by_near(
+            &self.graph,
+            &self.links_near,
+            at.0,
+            at.1,
+            self.on_link_m().max(ON_LINK_M),
+        )
     }
 
     /// The links `spot` stands by: as read with it, or read now.
@@ -2311,10 +2317,10 @@ type LinkEnds = (String, String);
 /// Where a robot at `position` stands on the network: the node it is at, or,
 /// at none, the links it stands by, as far off as traffic holds or the drive
 /// shadow read a robot on a link. Read once a tick, and read again for a robot
-/// that has moved since. Finding the links takes a pass over every one, so
-/// they are read with it only for a robot that has no route, whose holds need
-/// them every time, and for any other only when it is asked (`None` until
-/// then): a robot driving its route is read along its route instead.
+/// that has moved since. The links are read with it only for a robot that has
+/// no route, whose holds need them every time, and for any other only when it
+/// is asked (`None` until then): a robot driving its route is read along its
+/// route instead.
 #[derive(Debug, Clone)]
 struct Spot {
     position: (f64, f64),

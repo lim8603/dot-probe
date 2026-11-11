@@ -1,7 +1,9 @@
 //! A grid over a route graph's links, to tell whether a point lies within a
-//! distance of any link by reading the few cells around it rather than every link.
+//! distance of any link, and which links pass about it, by reading the few cells
+//! around it rather than every link.
 //!
-//! The fleet judges each localized robot's distance from the network every tick.
+//! The fleet judges each localized robot's distance from the network every tick,
+//! and reads the links a robot stands by where it cannot place it along a route.
 //! A robot halfway along a link is farther than the tolerance from either of its
 //! nodes, and reading every link for each such robot grows with the robots times
 //! the links: tens of milliseconds a tick on a site of a few thousand links and a
@@ -9,16 +11,24 @@
 //!
 //! It answers "within `reach`" as [`LinkShape::distance_to`] over every link
 //! does: the same shapes, the same distance, kept beside the graph it was built
-//! from, which must not change after. A point or reach that is not finite, or a
-//! graph whose shapes are not, is answered by reading every link.
+//! from, which must not change after. The links about a point are a few more
+//! than those within reach of it, never fewer, for the caller to measure. A point
+//! or reach that is not finite, or a graph whose shapes are not, is answered by
+//! reading every link.
 
 use probe_world::{LinkShape, RouteGraph};
+
+/// How much wider than asked the links about a point are listed from, m.
+const EDGE_SLACK_M: f64 = 1e-6;
 
 /// The grid: each cell lists the links whose shape passes near it.
 #[derive(Debug, Clone, Default)]
 pub struct LinkGrid {
     /// Every link's shape, in the graph's order of links.
     shapes: Vec<LinkShape>,
+    /// Where each of `shapes` is among the graph's links: a link the graph has
+    /// no shape for is not in `shapes`.
+    link_of: Vec<usize>,
     /// The lower corner of the shapes' bounds, m.
     origin: (f64, f64),
     /// The side of a cell, m.
@@ -37,16 +47,18 @@ impl LinkGrid {
     /// The grid over `graph`'s link shapes.
     #[must_use]
     pub fn of(graph: &RouteGraph) -> Self {
-        let shapes: Vec<LinkShape> = graph
+        let (link_of, shapes): (Vec<usize>, Vec<LinkShape>) = graph
             .links()
             .iter()
-            .filter_map(|l| graph.shape(&l.from, &l.to).cloned())
-            .collect();
+            .enumerate()
+            .filter_map(|(i, l)| Some((i, graph.shape(&l.from, &l.to)?.clone())))
+            .unzip();
         let points = || shapes.iter().flat_map(|s| s.points.iter());
         let finite = points().all(|p| p[0].is_finite() && p[1].is_finite());
         if shapes.is_empty() || !finite {
             return Self {
                 shapes,
+                link_of,
                 scan_only: true,
                 ..Self::default()
             };
@@ -66,6 +78,7 @@ impl LinkGrid {
         let rows = Self::span(y1 - y0, cell);
         let mut grid = Self {
             shapes: Vec::new(),
+            link_of,
             origin: (x0, y0),
             cell,
             cols,
@@ -98,8 +111,42 @@ impl LinkGrid {
         if self.scan_only || !x.is_finite() || !y.is_finite() || !reach.is_finite() {
             return self.shapes.iter().any(|s| s.distance_to(x, y) <= reach);
         }
-        // A link within reach has a point in the square about (x, y): the
-        // square's cells list it. A square clear of the bounds meets no link.
+        self.cells_about(x, y, reach).is_some_and(|mut cells| {
+            cells.any(|cell| {
+                cell.iter()
+                    .any(|&i| self.shapes[i].distance_to(x, y) <= reach)
+            })
+        })
+    }
+
+    /// The links that may pass within `reach` m of `(x, y)`, each by its place
+    /// among the graph's links, in the graph's order: every link whose shape
+    /// does, and others about it. `None` where the grid cannot tell and every
+    /// link is to be read: a point or reach that is not finite, or no grid.
+    #[must_use]
+    pub fn near(&self, x: f64, y: f64, reach: f64) -> Option<Vec<usize>> {
+        if self.scan_only || !x.is_finite() || !y.is_finite() || !reach.is_finite() {
+            return None;
+        }
+        // The square is taken a little wide: the caller measures each link its
+        // own way, and a link it finds on the reach must not be lost to rounding
+        // at a cell's edge.
+        let mut near: Vec<usize> = self
+            .cells_about(x, y, reach + EDGE_SLACK_M)
+            .into_iter()
+            .flatten()
+            .flat_map(|cell| cell.iter().map(|&i| self.link_of[i]))
+            .collect();
+        near.sort_unstable();
+        near.dedup();
+        Some(near)
+    }
+
+    /// The cells the square of half-side `reach` about `(x, y)` covers, each as
+    /// the links it lists; `None` for a square clear of the bounds, which meets
+    /// no link. A link within `reach` has a point in the square, and the cell
+    /// that point is in lists it.
+    fn cells_about(&self, x: f64, y: f64, reach: f64) -> Option<impl Iterator<Item = &[usize]>> {
         let (ex, ey) = (
             self.origin.0 + self.cell * Self::f(self.cols),
             self.origin.1 + self.cell * Self::f(self.rows),
@@ -109,17 +156,15 @@ impl LinkGrid {
             || x - reach > ex
             || y - reach > ey
         {
-            return false;
+            return None;
         }
         let (c0, r0) = self.cell_of(x - reach, y - reach);
         let (c1, r1) = self.cell_of(x + reach, y + reach);
-        (r0..=r1).any(|r| {
-            (c0..=c1).any(|c| {
-                self.cells[r * self.cols + c]
-                    .iter()
-                    .any(|&i| self.shapes[i].distance_to(x, y) <= reach)
-            })
-        })
+        Some(
+            (r0..=r1).flat_map(move |r| {
+                (c0..=c1).map(move |c| self.cells[r * self.cols + c].as_slice())
+            }),
+        )
     }
 
     /// The cell holding a point, clamped onto the grid.
@@ -154,6 +199,7 @@ impl LinkGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drive_shadow::{links_by, links_by_near};
     use probe_world::{RouteLink, RouteNode};
     use proptest::prelude::*;
 
@@ -227,6 +273,11 @@ mod tests {
                 scanned(&graph, x, y, reach),
                 "({x}, {y}) reach {reach}"
             );
+            assert_eq!(
+                links_by_near(&graph, &grid, x, y, reach),
+                links_by(&graph, x, y, reach),
+                "({x}, {y}) reach {reach}"
+            );
         }
         let none = graph_of(&[(0.0, 0.0), (5.0, 5.0)], &[]);
         assert!(!LinkGrid::of(&none).any_within(0.0, 0.0, 10.0));
@@ -255,6 +306,31 @@ mod tests {
             });
             for (x, y) in probes.iter().copied().chain(points.iter().copied()).chain(mids) {
                 prop_assert_eq!(grid.any_within(x, y, reach), scanned(&graph, x, y, reach), "({}, {}) reach {}", x, y, reach);
+            }
+        }
+
+        /// On any such scatter, the links a point stands by read off the grid are
+        /// those a pass over every link reads, as far off and along, in its order.
+        #[test]
+        fn the_links_by_a_point_are_those_a_scan_reads(
+            points in prop::collection::vec((0.0f64..300.0, 0.0f64..180.0), 2..120),
+            pairs in prop::collection::vec((0usize..120, 0usize..120), 1..200),
+            probes in prop::collection::vec((-5.0f64..305.0, -5.0f64..185.0), 1..60),
+            reach in 0.0f64..6.0,
+        ) {
+            let n = points.len();
+            let links: Vec<(usize, usize)> = pairs
+                .into_iter()
+                .map(|(a, b)| (a % n, b % n))
+                .filter(|(a, b)| a != b)
+                .collect();
+            let graph = graph_of(&points, &links);
+            let grid = LinkGrid::of(&graph);
+            let mids = links.iter().map(|&(a, b)| {
+                (f64::midpoint(points[a].0, points[b].0), f64::midpoint(points[a].1, points[b].1) + reach)
+            });
+            for (x, y) in probes.iter().copied().chain(points.iter().copied()).chain(mids) {
+                prop_assert_eq!(links_by_near(&graph, &grid, x, y, reach), links_by(&graph, x, y, reach), "({}, {}) reach {}", x, y, reach);
             }
         }
     }
