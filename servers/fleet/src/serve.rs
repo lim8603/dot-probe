@@ -3858,7 +3858,8 @@ fn offer_tick(
     runtime: &mut crate::runtime::FleetRuntime,
 ) {
     hand_over_payload_marks(outbox, runtime);
-    outbox.offer(runtime.order_ledger_rows());
+    let offer = runtime.ledger_offer(|stamps| outbox.wants(stamps));
+    outbox.offer_stamped(offer);
 }
 
 /// Hand the ledger writer the changes ending orders made to the robots'

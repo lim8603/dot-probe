@@ -1,5 +1,6 @@
-//! The missions a fleet holds, in the order they came in, with each task found
-//! by its id without reading every mission.
+//! The missions a fleet holds, in the order they came in, with each found by
+//! its id or by a task's id without reading every mission, and each stamped
+//! when it may have changed.
 //!
 //! The fleet asks which mission a task is of, and for the task itself, many times
 //! a tick: for each waiting task, each robot's report, each task event. Read
@@ -9,20 +10,25 @@
 //! A mission's tasks are those it was made with, so where a task's mission is can
 //! be noted as the mission comes in, and stays right while the missions keep
 //! their places. Missions come in by [`MissionBook::push`] and
-//! [`MissionBook::extend`] and leave only by the book being made again from those
-//! kept, which notes every place afresh. A mission is changed in place, never
-//! swapped for another: a noted place that does not hold its task after all is
-//! answered by reading every mission, but a task noted nowhere is taken to be in
-//! none.
+//! [`MissionBook::extend`] and leave by [`MissionBook::take_where`], which notes
+//! the places of those left afresh.
+//!
+//! A mission can be changed only through the book: by [`MissionBook::task_mut`],
+//! [`MissionBook::of_id_mut`] or its place (`book[place]`), each of which gives
+//! the mission a new [revision](MissionBook::revision_of) as it hands it out (see
+//! [`Stamped`]). So nothing here gives out a mission to change without a new
+//! revision, the whole slice least of all.
 
 use std::collections::HashMap;
-use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, Index, IndexMut};
 
-use crate::ids::TaskId;
+use crate::ids::{MissionId, TaskId};
 use crate::mission::Mission;
+use crate::stamped::Stamped;
 use crate::task::Task;
 
-/// The missions, and where each task's mission is among them.
+/// The missions, where each is by its id and by its tasks' ids, and each one's
+/// revision.
 ///
 /// One pointer wide: the fleet core holds it inline, and the core rides in the
 /// fleet loop's future, which stays small.
@@ -34,20 +40,38 @@ pub struct MissionBook {
 /// What a [`MissionBook`] holds, together on the heap.
 #[derive(Debug, Default)]
 struct Held {
-    missions: Vec<Mission>,
+    missions: Stamped<Mission>,
     /// Each task's mission by its place in `missions`: the first, where two
     /// missions hold a task of one id, as reading them in order finds it.
     place_of: HashMap<TaskId, usize>,
+    /// Each mission's place in `missions`: the first of an id.
+    place_of_mission: HashMap<MissionId, usize>,
+}
+
+impl Held {
+    /// Notes where every mission and task is, afresh.
+    fn note_places(&mut self) {
+        self.place_of.clear();
+        self.place_of_mission.clear();
+        for (place, mission) in self.missions.iter().enumerate() {
+            self.place_of_mission.entry(mission.id()).or_insert(place);
+            for task in mission.dag().tasks() {
+                self.place_of.entry(task.id()).or_insert(place);
+            }
+        }
+    }
 }
 
 impl MissionBook {
     /// Adds `mission` after those held.
     pub fn push(&mut self, mission: Mission) {
-        let place = self.held.missions.len();
+        let held = &mut *self.held;
+        let place = held.missions.len();
+        held.place_of_mission.entry(mission.id()).or_insert(place);
         for task in mission.dag().tasks() {
-            self.held.place_of.entry(task.id()).or_insert(place);
+            held.place_of.entry(task.id()).or_insert(place);
         }
-        self.held.missions.push(mission);
+        held.missions.push(mission);
     }
 
     /// Adds `missions` after those held, in their order.
@@ -57,34 +81,51 @@ impl MissionBook {
         }
     }
 
-    /// The missions, in their order.
+    /// Takes out the missions `gone` picks, in their order. Those left keep
+    /// their order and their revisions.
+    pub fn take_where(&mut self, gone: impl FnMut(&Mission) -> bool) -> Vec<Mission> {
+        let taken = self.held.missions.take_where(gone);
+        self.held.note_places();
+        taken
+    }
+
+    /// The mission of `id`: the first of that id.
     #[must_use]
-    pub fn into_vec(self) -> Vec<Mission> {
-        self.held.missions
+    pub fn of_id(&self, id: MissionId) -> Option<&Mission> {
+        self.held
+            .missions
+            .get(*self.held.place_of_mission.get(&id)?)
+    }
+
+    /// The mission of `id`, to change it: it is given a new revision.
+    #[must_use]
+    pub fn of_id_mut(&mut self, id: MissionId) -> Option<&mut Mission> {
+        let place = *self.held.place_of_mission.get(&id)?;
+        self.held.missions.get_mut(place)
+    }
+
+    /// The revision of the mission of `id`: unlike any it or another mission of
+    /// the book had before, and the same until the mission is next handed out to
+    /// be changed.
+    #[must_use]
+    pub fn revision_of(&self, id: MissionId) -> Option<u64> {
+        self.held
+            .missions
+            .revision(*self.held.place_of_mission.get(&id)?)
     }
 
     /// The mission `task` is of: the first that holds it.
     #[must_use]
     pub fn of_task(&self, task: TaskId) -> Option<&Mission> {
-        self.held.missions.get(self.place(task)?)
+        self.held.missions.get(*self.held.place_of.get(&task)?)
     }
 
-    /// `task`, in the first mission that holds it, to change its state.
+    /// `task`, in the first mission that holds it, to change its state: the
+    /// mission is given a new revision.
     #[must_use]
     pub fn task_mut(&mut self, task: TaskId) -> Option<&mut Task> {
-        let place = self.place(task)?;
+        let place = *self.held.place_of.get(&task)?;
         self.held.missions.get_mut(place)?.dag_mut().task_mut(task)
-    }
-
-    /// Where the first mission that holds `task` is.
-    fn place(&self, task: TaskId) -> Option<usize> {
-        let holds = |mission: &Mission| mission.dag().task(task).is_some();
-        let noted = *self.held.place_of.get(&task)?;
-        if self.held.missions.get(noted).is_some_and(holds) {
-            Some(noted)
-        } else {
-            self.held.missions.iter().position(holds)
-        }
     }
 }
 
@@ -96,6 +137,8 @@ impl From<Vec<Mission>> for MissionBook {
     }
 }
 
+/// Read as a slice. There is no `DerefMut`: a mission changed through the slice
+/// would keep its revision.
 impl Deref for MissionBook {
     type Target = [Mission];
 
@@ -104,9 +147,18 @@ impl Deref for MissionBook {
     }
 }
 
-impl DerefMut for MissionBook {
-    fn deref_mut(&mut self) -> &mut [Mission] {
-        &mut self.held.missions
+impl Index<usize> for MissionBook {
+    type Output = Mission;
+
+    fn index(&self, place: usize) -> &Mission {
+        &self.held.missions[place]
+    }
+}
+
+/// The mission at `place`, to change it: it is given a new revision.
+impl IndexMut<usize> for MissionBook {
+    fn index_mut(&mut self, place: usize) -> &mut Mission {
+        &mut self.held.missions[place]
     }
 }
 
@@ -134,14 +186,22 @@ mod tests {
     }
 
     /// What reading every mission answers: the first that holds the task.
-    fn scanned(book: &MissionBook, task: TaskId) -> Option<crate::ids::MissionId> {
+    fn scanned(book: &MissionBook, task: TaskId) -> Option<MissionId> {
         book.iter()
             .find(|m| m.dag().task(task).is_some())
             .map(Mission::id)
     }
 
-    /// Every task of every mission is found in its mission, however the missions
-    /// came in, and a task of none is in none.
+    /// Every mission's revision, in the book's order.
+    fn revisions(book: &MissionBook) -> Vec<u64> {
+        book.iter()
+            .map(|m| book.revision_of(m.id()).expect("a revision"))
+            .collect()
+    }
+
+    /// Every task of every mission is found in its mission, and every mission by
+    /// its id, however the missions came in; a task or a mission of none is in
+    /// none.
     #[test]
     fn a_task_is_found_in_its_mission() {
         let (first, first_tasks) = mission(2);
@@ -153,6 +213,7 @@ mod tests {
         book.extend([second, third]);
         assert_eq!(book.len(), 3);
         for (tasks, id) in [first_tasks, second_tasks, third_tasks].iter().zip(ids) {
+            assert_eq!(book.of_id(id).map(Mission::id), Some(id));
             for task in tasks {
                 assert_eq!(book.of_task(*task).map(Mission::id), Some(id));
                 assert_eq!(book.task_mut(*task).map(|t| t.id()), Some(*task));
@@ -161,27 +222,32 @@ mod tests {
         let stranger = TaskId::new();
         assert!(book.of_task(stranger).is_none());
         assert!(book.task_mut(stranger).is_none());
+        assert!(book.of_id(MissionId::new()).is_none());
+        assert!(book.of_id_mut(MissionId::new()).is_none());
+        assert!(book.revision_of(MissionId::new()).is_none());
     }
 
-    /// Made again from the missions kept, the book finds their tasks where they
-    /// are now and no longer finds those of the missions that left.
+    /// With missions taken out, the book finds the tasks of those left where
+    /// they are now, no longer finds those taken, and hands the taken ones back
+    /// in their order.
     #[test]
-    fn a_book_made_again_finds_the_tasks_of_the_missions_kept() {
+    fn a_book_finds_the_tasks_of_the_missions_left() {
         let (gone, gone_tasks) = mission(2);
         let (kept, kept_tasks) = mission(2);
-        let kept_id = kept.id();
-        let mut book = MissionBook::from(vec![gone, kept]);
-        let gone_id = book[0].id();
-        let left: Vec<Mission> = std::mem::take(&mut book)
-            .into_vec()
-            .into_iter()
-            .filter(|m| m.id() != gone_id)
-            .collect();
-        book = left.into();
+        let (also_gone, _) = mission(1);
+        let (gone_id, kept_id, also_gone_id) = (gone.id(), kept.id(), also_gone.id());
+        let mut book = MissionBook::from(vec![gone, kept, also_gone]);
+        let taken = book.take_where(|m| m.id() != kept_id);
+        assert_eq!(
+            taken.iter().map(Mission::id).collect::<Vec<_>>(),
+            [gone_id, also_gone_id]
+        );
         assert_eq!(book.len(), 1);
+        assert_eq!(book.of_id(kept_id).map(Mission::id), Some(kept_id));
         for task in kept_tasks {
             assert_eq!(book.of_task(task).map(Mission::id), Some(kept_id));
         }
+        assert!(book.of_id(gone_id).is_none());
         for task in gone_tasks {
             assert!(book.of_task(task).is_none());
             assert!(book.task_mut(task).is_none());
@@ -206,18 +272,62 @@ mod tests {
         );
     }
 
-    /// A noted place that no longer holds its task is not trusted: missions that
-    /// changed places are still answered as reading every mission answers.
+    /// Each way a mission is handed out to be changed gives that mission, and no
+    /// other, a revision the book has not given before; reading gives none.
     #[test]
-    fn missions_that_changed_places_are_still_found() {
-        let (first, first_tasks) = mission(1);
-        let (second, second_tasks) = mission(1);
-        let mut book = MissionBook::from(vec![first, second]);
-        book.swap(0, 1);
-        for task in first_tasks.into_iter().chain(second_tasks) {
-            assert_eq!(book.of_task(task).map(Mission::id), scanned(&book, task));
-            assert!(book.of_task(task).is_some());
-            assert_eq!(book.task_mut(task).map(|t| t.id()), Some(task));
-        }
+    fn a_mission_handed_out_to_change_has_a_new_revision() {
+        let (first, first_tasks) = mission(2);
+        let (second, _) = mission(1);
+        let (third, _) = mission(1);
+        let (second_id, third_id) = (second.id(), third.id());
+        let mut book = MissionBook::from(vec![first, second, third]);
+        let mut seen = revisions(&book);
+        assert_eq!(seen.len(), 3);
+        assert!(
+            seen[0] != seen[1] && seen[1] != seen[2] && seen[0] != seen[2],
+            "{seen:?}"
+        );
+
+        // Reading by any way moves nothing.
+        let _ = (book.of_task(first_tasks[0]), book.of_id(second_id));
+        let _ = (
+            book[2].id(),
+            book.iter().count(),
+            (&book).into_iter().count(),
+        );
+        assert_eq!(revisions(&book), seen);
+
+        let mut changed = |book: &mut MissionBook, place: usize, by: &str| {
+            let now = revisions(book);
+            for (other, (before, after)) in seen.iter().zip(&now).enumerate() {
+                if other == place {
+                    assert!(after > before, "{by}: the mission's revision moved on");
+                    assert!(!seen.contains(after), "{by}: to one not given before");
+                } else {
+                    assert_eq!(after, before, "{by}: no other mission's moved");
+                }
+            }
+            seen = now;
+        };
+        assert!(book.task_mut(first_tasks[1]).is_some());
+        changed(&mut book, 0, "a task");
+        assert!(book.of_id_mut(second_id).is_some());
+        changed(&mut book, 1, "an id");
+        let _ = &mut book[2];
+        changed(&mut book, 2, "a place");
+
+        // A mission that comes in gets a revision of its own, and those left
+        // when others go keep theirs.
+        let (fourth, _) = mission(1);
+        book.push(fourth);
+        let with_fourth = revisions(&book);
+        assert_eq!(with_fourth[..3], seen[..]);
+        assert!(!seen.contains(&with_fourth[3]));
+        let _ = book.take_where(|m| m.id() == second_id);
+        assert_eq!(
+            revisions(&book),
+            [with_fourth[0], with_fourth[2], with_fourth[3]]
+        );
+        assert_eq!(book.revision_of(third_id), Some(with_fourth[2]));
     }
 }

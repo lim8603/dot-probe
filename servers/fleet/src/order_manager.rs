@@ -24,6 +24,7 @@ use crate::fleet_core::alarm_params;
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec};
 use crate::order::{CancelKind, Order, OrderIntent, OrderState, RejectionReason};
+use crate::stamped::Stamped;
 use crate::task::{Task, TaskDag};
 
 /// Task type for a transport leg.
@@ -335,9 +336,13 @@ pub struct OrderOutcome {
 }
 
 /// Orders the fleet has accepted, and their link to missions.
+///
+/// Each record carries a revision that moves whenever the record is handed out
+/// to be changed (see [`Stamped`]), which the order ledger reads to tell the
+/// orders that may have changed without reading any.
 #[derive(Debug, Clone, Default)]
 pub struct OrderManager {
-    records: Vec<OrderRecord>,
+    records: Stamped<OrderRecord>,
 }
 
 impl OrderManager {
@@ -394,9 +399,9 @@ impl OrderManager {
     /// Re-anchor every live deadline after the sim clock's relation to the wall
     /// clock changed (a new rate, or a resume after a pause).
     pub fn anchor_deadlines(&mut self, now: ClockReading) {
-        for record in &mut self.records {
-            if !record.order.state().is_terminal() {
-                record.anchor_deadline(now);
+        for place in 0..self.records.len() {
+            if !self.records[place].order.state().is_terminal() {
+                self.records[place].anchor_deadline(now);
             }
         }
     }
@@ -525,10 +530,12 @@ impl OrderManager {
     }
 
     fn record_mut(&mut self, order_id: OrderId) -> Result<&mut OrderRecord, FleetDomainError> {
-        self.records
-            .iter_mut()
-            .find(|r| r.order.id() == order_id)
-            .ok_or(FleetDomainError::OrderNotFound(order_id))
+        let place = self
+            .records
+            .iter()
+            .position(|r| r.order.id() == order_id)
+            .ok_or(FleetDomainError::OrderNotFound(order_id))?;
+        Ok(&mut self.records[place])
     }
 
     /// Record that a linked mission reached a terminal state.
@@ -568,10 +575,11 @@ impl OrderManager {
         mission_id: MissionId,
         count: impl FnOnce(&mut OrderRecord),
     ) -> Option<OrderOutcome> {
-        let record = self
+        let place = self
             .records
-            .iter_mut()
-            .find(|r| !r.order.state().is_terminal() && r.missions.contains(&mission_id))?;
+            .iter()
+            .position(|r| !r.order.state().is_terminal() && r.missions.contains(&mission_id))?;
+        let record = &mut self.records[place];
         record.finished += 1;
         count(record);
         if record.finished < record.missions.len() {
@@ -611,14 +619,21 @@ impl OrderManager {
         &self.records
     }
 
+    /// Every order held, oldest first, each with its revision: unlike any a
+    /// record had before, and the same until the record is next handed out to be
+    /// changed.
+    pub fn records_with_revisions(&self) -> impl Iterator<Item = (&OrderRecord, u64)> {
+        self.records
+            .iter()
+            .enumerate()
+            .filter_map(|(place, record)| Some((record, self.records.revision(place)?)))
+    }
+
     /// Take out the terminal orders among `ids`, oldest first. Live orders
     /// named there stay.
     pub fn retire(&mut self, ids: &std::collections::HashSet<uuid::Uuid>) -> Vec<OrderRecord> {
-        let (retired, kept) = std::mem::take(&mut self.records)
-            .into_iter()
-            .partition(|r| r.order.state().is_terminal() && ids.contains(&r.order.id().as_uuid()));
-        self.records = kept;
-        retired
+        self.records
+            .take_where(|r| r.order.state().is_terminal() && ids.contains(&r.order.id().as_uuid()))
     }
 
     /// Drop terminal orders older than the newest `keep` of them.
@@ -637,14 +652,11 @@ impl OrderManager {
             return;
         }
         let mut drop_count = terminal - keep;
-        self.records.retain(|r| {
-            if drop_count > 0 && r.order.state().is_terminal() {
-                drop_count -= 1;
-                false
-            } else {
-                true
-            }
-        });
+        drop(self.records.take_where(|r| {
+            let dropped = drop_count > 0 && r.order.state().is_terminal();
+            drop_count -= usize::from(dropped);
+            dropped
+        }));
     }
 }
 

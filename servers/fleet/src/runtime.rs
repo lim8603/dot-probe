@@ -102,12 +102,19 @@ pub trait DispatchGate: Send {
         false
     }
 
-    /// Hand over `rows` and wait up to `within` for them to be durable.
+    /// The orders among `stamps` whose rows [`settle`](Self::settle) is to be
+    /// handed: every one, unless the gate remembers the stamp each order was
+    /// last handed over under and asks only for those that moved.
+    fn wants(&self, stamps: &[(Uuid, crate::fleet_core::LedgerStamp)]) -> HashSet<Uuid> {
+        stamps.iter().map(|(order, _)| *order).collect()
+    }
+
+    /// Hand over `offer` and wait up to `within` for it to be durable.
     /// Returns the orders whose row the ledger does not hold: not written in
     /// time, or refused for good.
     fn settle(
         &mut self,
-        rows: Vec<crate::fleet_core::OrderLedgerRow>,
+        offer: crate::fleet_core::LedgerOffer,
         within: Duration,
     ) -> impl std::future::Future<Output = HashSet<Uuid>> + Send;
 }
@@ -120,11 +127,7 @@ impl DispatchGate for NoGate {
         match *self {}
     }
 
-    async fn settle(
-        &mut self,
-        _: Vec<crate::fleet_core::OrderLedgerRow>,
-        _: Duration,
-    ) -> HashSet<Uuid> {
+    async fn settle(&mut self, _: crate::fleet_core::LedgerOffer, _: Duration) -> HashSet<Uuid> {
         match *self {}
     }
 }
@@ -2737,9 +2740,28 @@ impl FleetRuntime {
     /// The ledger rows of `orders` alone.
     #[must_use]
     pub fn order_ledger_rows_of(&self, orders: &[Uuid]) -> Vec<crate::fleet_core::OrderLedgerRow> {
-        let mut rows = self.order_ledger_rows();
-        rows.retain(|row| orders.contains(&row.order_id));
-        rows
+        let orders: HashSet<Uuid> = orders.iter().copied().collect();
+        self.core
+            .order_ledger_rows_of(&self.robot_states(), &orders)
+    }
+
+    /// What this tick hands the order ledger: every order's stamp, and the
+    /// rows of the orders `wanted` picks by them. An order whose stamp stands
+    /// since its row was last handed over has that row still, so the ledger
+    /// asks only for the rest and no other row is shaped.
+    pub fn ledger_offer(
+        &self,
+        wanted: impl FnOnce(&[(Uuid, crate::fleet_core::LedgerStamp)]) -> HashSet<Uuid>,
+    ) -> crate::fleet_core::LedgerOffer {
+        let inputs = self.robot_states();
+        let stamps = self.core.order_ledger_stamps(&inputs);
+        let wanted = wanted(&stamps);
+        let rows = if wanted.is_empty() {
+            Vec::new()
+        } else {
+            self.core.order_ledger_rows_of(&inputs, &wanted)
+        };
+        crate::fleet_core::LedgerOffer { stamps, rows }
     }
 
     /// Snapshot each robot Actor's latest report as a [`RobotInput`] with **no**
@@ -3265,7 +3287,8 @@ impl FleetRuntime {
                     CommitWait::Open => DISPATCH_COMMIT_WAIT,
                     CommitWait::Spent => Duration::ZERO,
                 };
-                let unwritten = ledger.settle(self.order_ledger_rows(), within).await;
+                let offer = self.ledger_offer(|stamps| ledger.wants(stamps));
+                let unwritten = ledger.settle(offer, within).await;
                 if !unwritten.is_empty() {
                     self.commit_wait = CommitWait::Spent;
                 }
@@ -5078,11 +5101,11 @@ mod tests {
 
         async fn settle(
             &mut self,
-            rows: Vec<crate::fleet_core::OrderLedgerRow>,
+            offer: crate::fleet_core::LedgerOffer,
             within: Duration,
         ) -> HashSet<Uuid> {
             self.budgets.push(within);
-            rows.iter().map(|row| row.order_id).collect()
+            offer.rows.iter().map(|row| row.order_id).collect()
         }
     }
 
@@ -5166,7 +5189,7 @@ mod tests {
 
         async fn settle(
             &mut self,
-            _: Vec<crate::fleet_core::OrderLedgerRow>,
+            _: crate::fleet_core::LedgerOffer,
             _: Duration,
         ) -> HashSet<Uuid> {
             HashSet::new()
