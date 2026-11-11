@@ -2,11 +2,14 @@
 //! them on the seed's route network, and robots on their routes as a run's frame
 //! has them.
 //!
-//! Three tests hold a whole tick under a ceiling on a 300-robot scene kept in
+//! Five tests hold a whole tick under a ceiling on a 300-robot scene kept in
 //! `tests/data`, five times what it took when set, so a step that comes to sweep
-//! every link for each robot, or every robot against every other, fails them: with
-//! the drive shadow reading every link for each robot it could not place along its
-//! route, the busy scene's tick took 189 ms against 35. The rest are ignored by
+//! every link for each robot, every robot against every other, or every mission
+//! for each waiting task fails them: with the drive shadow reading every link for
+//! each robot it could not place along its route, the busy scene's tick took
+//! 189 ms against 35, and with each task looked up mission by mission, a backlog
+//! of 5,000 waiting missions took it to 353 ms against 55. A sweep that costs less
+//! than four ticks of its scene stays under the ceiling. The rest are ignored by
 //! default: they read a seed directory named by
 //! `PROBE_SEED_DIR` (`overlay.json` and `bundle.json` as the seed tool writes
 //! them), and a frame the fleet published named by `PROBE_FRAME`, and print
@@ -770,6 +773,14 @@ const BUSY_TICK_CEILING_MS: f64 = 5.0 * 35.0;
 /// ceiling was set.
 const IDLE_TICK_CEILING_MS: f64 = 5.0 * 15.0;
 
+/// The median tick of [`SCENE`]'s robots with the work its run ended on may take,
+/// ms: five times the 37 ms it took in a debug build when the ceiling was set.
+const WORK_TICK_CEILING_MS: f64 = 5.0 * 37.0;
+
+/// The median tick of [`SCENE`]'s robots with 5,000 missions waiting may take, ms:
+/// five times the 55 ms it took in a debug build when the ceiling was set.
+const BACKLOG_TICK_CEILING_MS: f64 = 5.0 * 55.0;
+
 /// A tick of 300 robots, 204 of them driving their routes, stays under its
 /// ceiling.
 #[test]
@@ -805,6 +816,58 @@ fn a_tick_of_300_robots_not_reporting_their_tasks_stays_under_its_ceiling() {
     );
 }
 
+/// The missions that waited for a robot as `frame`'s run ended: those under way
+/// less one for each robot on a route. `None` for a frame that does not say how
+/// many were under way.
+fn waiting_in(frame: &serde_json::Value) -> Option<usize> {
+    let under_way = usize::try_from(frame["missions_under_way"].as_u64()?).ok()?;
+    let routed = frame["robots"]
+        .as_array()?
+        .iter()
+        .filter(|robot| robot["route"].as_array().is_some_and(|r| !r.is_empty()))
+        .count();
+    under_way.checked_sub(routed)
+}
+
+/// The median tick of [`SCENE`]'s robots and `waiting` missions waiting for one,
+/// ms, with the times by step.
+fn tick_with_work_waiting(waiting: usize) -> (f64, String) {
+    let (seed, frame) = scene();
+    let mut core = core_of(&seed);
+    let inputs = frame_inputs(&mut core, &seed, &frame, true, Some(waiting));
+    assert_eq!(core.routes.len(), 204, "the frame's routes are laid");
+    assert_eq!(core.missions.len(), 204 + waiting, "and its work");
+    let (ticks, times) = timed_ticks(&mut core, &inputs, 10);
+    assert_eq!(core.task_robot.len(), 204, "the work in flight stays so");
+    (median(&ticks), steps(&times))
+}
+
+/// A tick of the same 300 robots with the work the run ended on stays under its
+/// ceiling: each of the 204 on a route on a mission, and the 395 missions no robot
+/// had taken waiting for a kind of robot none of the idle ones is.
+#[test]
+fn a_tick_of_300_robots_with_work_waiting_stays_under_its_ceiling() {
+    let waiting = waiting_in(&scene().1).expect("the scene's missions");
+    assert_eq!(waiting, 395);
+    let (median, steps) = tick_with_work_waiting(waiting);
+    assert!(
+        median <= WORK_TICK_CEILING_MS,
+        "a tick took {median:.1} ms, over {WORK_TICK_CEILING_MS} ms; by step:\n{steps}"
+    );
+}
+
+/// A backlog does not slow the tick down: with 5,000 missions waiting it stays
+/// under its ceiling, which a step that reads every mission for each robot or for
+/// each waiting task does not.
+#[test]
+fn a_tick_with_5000_missions_waiting_stays_under_its_ceiling() {
+    let (median, steps) = tick_with_work_waiting(5_000);
+    assert!(
+        median <= BACKLOG_TICK_CEILING_MS,
+        "a tick took {median:.1} ms, over {BACKLOG_TICK_CEILING_MS} ms; by step:\n{steps}"
+    );
+}
+
 /// A tick of 300 robots standing idle where the seed puts them stays under its
 /// ceiling.
 #[test]
@@ -835,7 +898,13 @@ fn tick_on_a_frame() {
         ),
         _ => scene(),
     };
-    for (reports_task, waiting) in [(true, None), (false, None), (true, Some(395))] {
+    let scenes = [
+        (true, None),
+        (false, None),
+        (true, waiting_in(&frame)),
+        (true, Some(5_000)),
+    ];
+    for (reports_task, waiting) in scenes {
         let mut core = core_of(&seed);
         let inputs = frame_inputs(&mut core, &seed, &frame, reports_task, waiting);
         let routed = core.routes.len();

@@ -58,6 +58,7 @@ use crate::drive_shadow::{
 };
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec, MissionState};
+use crate::mission_book::MissionBook;
 use crate::order::{
     CancelKind, Order, OrderIntent, OrderSource, OrderSpec, OrderState, OrderStep, RejectionReason,
     StepKind,
@@ -4136,7 +4137,7 @@ pub struct FleetCore {
     scheduler: Box<dyn SchedulerPort>,
     planner: Box<dyn PlannerPort>,
     traffic: Box<dyn TrafficPort>,
-    missions: Vec<Mission>,
+    missions: MissionBook,
     event_log: EventLog,
     /// Charge stations the fleet energy policy can reserve and command.
     chargers: Vec<Box<dyn ChargerPort>>,
@@ -4604,7 +4605,7 @@ impl FleetCore {
             scheduler,
             planner,
             traffic,
-            missions: Vec::new(),
+            missions: MissionBook::default(),
             event_log: EventLog::new(),
             chargers: Vec::new(),
             charger_stands: Vec::new(),
@@ -6097,14 +6098,14 @@ impl FleetCore {
             .collect();
         let mut gone: Vec<Mission> = Vec::new();
         let mut kept = Vec::with_capacity(self.missions.len());
-        for mission in std::mem::take(&mut self.missions) {
+        for mission in std::mem::take(&mut self.missions).into_vec() {
             if mission.state().is_terminal() && !named.contains(&mission.id()) {
                 gone.push(mission);
             } else {
                 kept.push(mission);
             }
         }
-        self.missions = kept;
+        self.missions = kept.into();
         for mission in gone {
             let id = mission.id();
             self.mission_robot.remove(&id);
@@ -8648,6 +8649,7 @@ impl FleetCore {
         let now = self.clock.sim_time_ms();
         self.clock_error_since
             .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot));
+        let bound = self.bound_missions();
         self.readiness = inputs
             .iter()
             .map(|input| {
@@ -8659,7 +8661,7 @@ impl FleetCore {
                 );
                 self.hold_clock_error(input.robot_id, &mut judged, now);
                 judged.unready.extend(crate::readiness::judge_payload(
-                    self.expected_payload(input),
+                    self.expected_payload(input, &bound),
                     input.reported_load,
                 ));
                 (input.robot_id, judged)
@@ -8692,18 +8694,24 @@ impl FleetCore {
     ///
     /// A finished order left it carrying, or an order pinned to it waits to
     /// start with a drop: its upstream says the payload is aboard.
-    fn expected_payload(&self, input: &RobotInput) -> Option<bool> {
+    ///
+    /// `bound` = [`Self::bound_missions`], read once for every robot of the tick.
+    fn expected_payload(
+        &self,
+        input: &RobotInput,
+        bound: &HashMap<Uuid, Vec<usize>>,
+    ) -> Option<bool> {
         let robot = input.robot_id;
         if input.reported_task.is_some() || self.held.values().any(|h| h.robot == robot) {
             return None;
         }
         let mut drop_first = false;
-        for mission in &self.missions {
-            if mission.state().is_terminal()
-                || self.mission_robot.get(&mission.id()) != Some(&robot)
-            {
-                continue;
-            }
+        for mission in bound
+            .get(&robot)
+            .into_iter()
+            .flatten()
+            .filter_map(|place| self.missions.get(*place))
+        {
             if Self::under_way(mission) {
                 return None;
             }
@@ -8711,6 +8719,21 @@ impl FleetCore {
                 == PayloadJudgement::Present;
         }
         Some(self.laden.contains(&robot) || drop_first)
+    }
+
+    /// The missions not ended that are bound to each robot, each by its place
+    /// among the missions, in their order.
+    fn bound_missions(&self) -> HashMap<Uuid, Vec<usize>> {
+        let mut bound: HashMap<Uuid, Vec<usize>> = HashMap::new();
+        for (place, mission) in self.missions.iter().enumerate() {
+            if mission.state().is_terminal() {
+                continue;
+            }
+            if let Some(robot) = self.mission_robot.get(&mission.id()) {
+                bound.entry(*robot).or_default().push(place);
+            }
+        }
+        bound
     }
 
     /// Whether this tick's judgement lets the fleet give `robot` new work.
@@ -12408,8 +12431,8 @@ impl FleetCore {
             return;
         }
         let mut unpushed = HashSet::new();
+        let mut busy = self.busy_robots();
         for (blocker, InTheWay { holds, off }) in self.in_the_way(inputs, field_stopped) {
-            let busy = self.busy_robots();
             let Some(input) = inputs.iter().find(|i| i.robot_id == blocker) else {
                 continue;
             };
@@ -12454,6 +12477,7 @@ impl FleetCore {
                     accepted: false,
                 },
             );
+            busy.insert(blocker);
         }
         self.unpushed = unpushed;
     }
@@ -12652,8 +12676,8 @@ impl FleetCore {
         self.wait_retry.retain(|_, at| now < *at);
         let mut sorted: Vec<&RobotInput> = inputs.iter().collect();
         sorted.sort_unstable_by_key(|i| i.robot_id);
+        let mut busy = self.busy_robots();
         for input in sorted {
-            let busy = self.busy_robots();
             if !Self::park_candidate(input, &busy)
                 || given.contains(&input.robot_id)
                 || !input.localized
@@ -12666,7 +12690,7 @@ impl FleetCore {
                 continue;
             }
             let Some(node) = self.free_wait_node(input, inputs) else {
-                self.make_room(input, inputs, given);
+                busy.extend(self.make_room(input, inputs, given, &busy));
                 self.wait_retry.insert(input.robot_id, now + WAIT_RETRY_MS);
                 continue;
             };
@@ -12679,6 +12703,7 @@ impl FleetCore {
                     accepted: false,
                 },
             );
+            busy.insert(input.robot_id);
         }
     }
 
@@ -12695,18 +12720,24 @@ impl FleetCore {
     /// else to go gives way. One of the same model is never moved: it would
     /// only take a node of the same kind. With none to move the robot stays.
     /// See ADR-104.
-    fn make_room(&mut self, input: &RobotInput, inputs: &[RobotInput], given: &HashSet<Uuid>) {
-        let Some(world) = self.world.as_ref() else {
-            return;
-        };
-        let busy = self.busy_robots();
+    ///
+    /// `busy` = the robots not free to be moved (see [`Self::busy_robots`]).
+    /// Returns the robot moved, busy from now on.
+    fn make_room(
+        &mut self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        given: &HashSet<Uuid>,
+        busy: &HashSet<Uuid>,
+    ) -> Option<Uuid> {
+        let world = self.world.as_ref()?;
         let mut standing: Vec<(f64, Uuid, String)> = inputs
             .iter()
             .filter(|other| {
                 other.robot_id != input.robot_id
                     && other.localized
                     && other.model_id != input.model_id
-                    && Self::park_candidate(other, &busy)
+                    && Self::park_candidate(other, busy)
                     && !given.contains(&other.robot_id)
                     && other.reported_load != Some(true)
                     && !self.laden.contains(&other.robot_id)
@@ -12745,8 +12776,9 @@ impl FleetCore {
                     accepted: false,
                 },
             );
-            return;
+            return Some(robot);
         }
+        None
     }
 
     /// Whether `input`'s robot stands on a wait node its model may wait on.
@@ -15778,10 +15810,8 @@ impl FleetCore {
 
     /// The mission a task belongs to, if any.
     fn mission_of_task(&self, task_uuid: Uuid) -> Option<MissionId> {
-        let task_id = TaskId::from_uuid(task_uuid);
         self.missions
-            .iter()
-            .find(|m| m.dag().task(task_id).is_some())
+            .of_task(TaskId::from_uuid(task_uuid))
             .map(Mission::id)
     }
 
@@ -17006,13 +17036,7 @@ impl FleetCore {
     }
 
     fn find_task_mut(&mut self, task_uuid: Uuid) -> Option<&mut Task> {
-        let task_id = TaskId::from_uuid(task_uuid);
-        for mission in &mut self.missions {
-            if mission.dag().task(task_id).is_some() {
-                return mission.dag_mut().task_mut(task_id);
-            }
-        }
-        None
+        self.missions.task_mut(TaskId::from_uuid(task_uuid))
     }
 
     fn envelope(&self) -> EventEnvelope {

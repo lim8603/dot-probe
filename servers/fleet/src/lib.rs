@@ -58,6 +58,7 @@ pub mod link_grid;
 #[cfg(feature = "serve")]
 pub mod managed;
 pub mod mission;
+pub mod mission_book;
 pub mod node_grid;
 pub mod node_pairs;
 pub mod openapi;
