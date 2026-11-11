@@ -35,13 +35,26 @@ fn battery_50() -> (SiteSpec, Site, KnowledgePack) {
 
 /// The battery spec run by `robots` robots, nothing else changed.
 fn battery(robots: u32) -> (SiteSpec, Site, KnowledgePack) {
-    let pack = pack();
     let text = std::fs::read_to_string(
         repository().join("data/reference_seeds/secondary_battery_050.toml"),
     )
     .unwrap()
     .replacen("\nrobots = 50\n", &format!("\nrobots = {robots}\n"), 1);
-    let (spec, _) = SiteSpec::parse(&text, &pack).unwrap_or_else(|issues| {
+    site_from(&text)
+}
+
+/// The 300-robot spec: three bays of a hundred robots.
+fn battery_bays() -> (SiteSpec, Site, KnowledgePack) {
+    let text = std::fs::read_to_string(
+        repository().join("data/reference_seeds/secondary_battery_300.toml"),
+    )
+    .unwrap();
+    site_from(&text)
+}
+
+fn site_from(text: &str) -> (SiteSpec, Site, KnowledgePack) {
+    let pack = pack();
+    let (spec, _) = SiteSpec::parse(text, &pack).unwrap_or_else(|issues| {
         panic!(
             "{}",
             issues
@@ -688,4 +701,200 @@ fn the_link_stretch_table_on_the_battery_site() {
         linked.len()
     );
     assert!(!spans.is_empty());
+}
+
+/// A spec that names how many robots a bay holds lays out a process line per
+/// that many robots, side by side, and the gate passes the whole site.
+#[test]
+fn a_spec_of_bays_lays_out_a_site_the_gate_passes() {
+    let (spec, site, _) = battery_bays();
+    assert_eq!(site.bays, 3);
+    let doc = overlay(&site);
+    let background = draw(&site, Params::read(&spec).unwrap().frame()).unwrap();
+    let verdict = judge(
+        &site,
+        &doc,
+        0.3,
+        Some(&background.walls),
+        &spec.payloads,
+        field_front_margin(&spec),
+    );
+    assert!(
+        verdict.defects().is_empty(),
+        "{}",
+        verdict.defects().join("\n")
+    );
+    assert_eq!(verdict.checks.len(), LAYOUT_CHECKS.len());
+    for check in &verdict.checks {
+        assert_eq!(
+            check.status,
+            CheckStatus::Passed,
+            "{}: {:?}",
+            check.key,
+            check.detail
+        );
+    }
+    assert!(site.warnings.is_empty(), "{}", site.warnings.join("\n"));
+}
+
+/// Every bay runs an even share of the fleet, each model in its proportion,
+/// with the same equipment, chargers and wait spots, and every robot starts on
+/// a wait spot of its own bay.
+#[test]
+fn the_fleet_splits_evenly_over_the_bays() {
+    let (spec, site, pack) = battery_bays();
+    assert_eq!(site.bays, 3);
+    for bay in 0..site.bays {
+        let robots: usize = site.models.iter().map(|m| m.bays[bay]).sum();
+        assert_eq!(robots, 100, "bay {bay}");
+    }
+    for m in &site.models {
+        assert_eq!(m.bays.iter().sum::<usize>(), m.count, "{}", m.robot);
+        assert!(
+            m.bays.iter().all(|&c| c == m.bays[0]),
+            "{}: {:?}",
+            m.robot,
+            m.bays
+        );
+    }
+    let in_bay = |bay: usize, charger: bool| {
+        site.equipment
+            .iter()
+            .filter(|e| e.bay == bay && (e.kind == PlacedKind::Charger) == charger)
+            .count()
+    };
+    for bay in 0..site.bays {
+        assert!(in_bay(bay, false) > 0, "bay {bay} has no equipment");
+        assert_eq!(
+            in_bay(bay, false),
+            in_bay(0, false),
+            "bay {bay}'s equipment"
+        );
+        assert_eq!(in_bay(bay, true), 30, "bay {bay}'s chargers");
+        let waits = site.wait_bays.values().filter(|&&b| b == bay).count();
+        assert_eq!(waits, 100, "bay {bay}'s wait spots");
+    }
+    let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    for m in &site.models {
+        let mut starts = vec![0; site.bays];
+        for r in seed
+            .robots
+            .iter()
+            .filter(|r| r.model == format!("battery-{}", m.robot))
+        {
+            starts[site.wait_bays[&r.node]] += 1;
+        }
+        assert_eq!(starts, m.bays, "{} starts by bay", m.robot);
+    }
+}
+
+/// A bay is one process line: every order rule runs between two units of one
+/// bay, and every bay has the same rules.
+#[test]
+fn every_order_rule_runs_within_one_bay() {
+    let (spec, site, _) = battery_bays();
+    let found = orders("battery", &spec, &site).unwrap();
+    let bay_of_port: BTreeMap<&str, usize> = site
+        .equipment
+        .iter()
+        .flat_map(|e| e.ports.iter().map(move |p| (p.id.as_str(), e.bay)))
+        .collect();
+    let mut per_bay = vec![0; site.bays];
+    for rule in &found.rules {
+        let (from, to) = (
+            bay_of_port[rule.origin.as_str()],
+            bay_of_port[rule.destination.as_str()],
+        );
+        assert_eq!(from, to, "{} runs from bay {from} to bay {to}", rule.name);
+        per_bay[from] += 1;
+    }
+    assert!(
+        per_bay.iter().all(|&n| n > 0 && n == per_bay[0]),
+        "rules by bay: {per_bay:?}"
+    );
+}
+
+/// The bays share one network: cross aisles run on from each bay into the
+/// next, both ways, and every node reaches every other.
+#[test]
+fn the_bays_share_one_network() {
+    let (_, site, _) = battery_bays();
+    let graph = &site.graph;
+    let reach = |forward: bool| {
+        let mut next: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for &(a, b) in graph.links.keys() {
+            let (from, to) = if forward { (a, b) } else { (b, a) };
+            next.entry(from).or_default().push(to);
+        }
+        let start = *graph.nodes.keys().next().unwrap();
+        let mut seen = BTreeSet::from([start]);
+        let mut stack = vec![start];
+        while let Some(p) = stack.pop() {
+            for &q in next.get(&p).into_iter().flatten() {
+                if seen.insert(q) {
+                    stack.push(q);
+                }
+            }
+        }
+        seen.len()
+    };
+    assert_eq!(reach(true), graph.nodes.len(), "not every node is reached");
+    assert_eq!(
+        reach(false),
+        graph.nodes.len(),
+        "not every node reaches back"
+    );
+    for bay in 1..site.bays {
+        #[allow(clippy::cast_precision_loss, reason = "a handful of bays")]
+        let edge = site.pitch * bay as f64;
+        let across = |north: bool| {
+            graph
+                .links
+                .iter()
+                .filter(|(_, e)| matches!(e.kind, EdgeKind::Lane(_)))
+                .filter(|((a, b), _)| {
+                    let (a, b) = (xy(*a)[1], xy(*b)[1]);
+                    a.min(b) < edge && edge < a.max(b) && (b > a) == north
+                })
+                .count()
+        };
+        assert!(across(true) > 0, "no lane runs north into bay {bay}");
+        assert_eq!(
+            across(true),
+            across(false),
+            "the aisles into bay {bay} are not pairs"
+        );
+    }
+}
+
+/// The first bay is the site its share of the fleet lays out alone: the same
+/// equipment in the same places, with the same ports at the same nodes.
+#[test]
+fn the_first_bay_is_the_site_its_share_lays_out_alone() {
+    let (_, bays, _) = battery_bays();
+    let (_, alone, _) = battery(100);
+    let units = |site: &Site| -> Vec<String> {
+        site.equipment
+            .iter()
+            .filter(|e| e.bay == 0 && e.kind != PlacedKind::Charger)
+            .map(|e| {
+                let ports: Vec<_> = e.ports.iter().map(|p| (&p.id, xy(p.node))).collect();
+                format!("{} {:?} {ports:?}", e.id, e.rect)
+            })
+            .collect()
+    };
+    assert_eq!(units(&bays), units(&alone));
+}
+
+/// A spec that names no bay lays the site out as one bay, as it always has.
+#[test]
+fn a_spec_without_bays_lays_out_one_bay() {
+    let (_, site, _) = battery(300);
+    assert_eq!(site.bays, 1);
+    assert!(site.equipment.iter().all(|e| e.bay == 0));
+    assert!(site.wait_bays.values().all(|&b| b == 0));
+    assert_eq!(site.wait_bays.len(), 300);
+    for m in &site.models {
+        assert_eq!(m.bays, vec![m.count], "{}", m.robot);
+    }
 }

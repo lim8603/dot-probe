@@ -1326,3 +1326,12 @@ unit = "m2/robot"
 applies_to = { industry = ["secondary_battery"] }
 where_to_look = "로봇 대수와 건물 면적을 함께 공개한 이차전지 · 제조 공장 사례 · 현장 도면 · 300 대 주행 판의 교차로 구역 점유 기록"
 recorded = 2026-11-11
+
+[[assumption]]
+id = "A-160"
+statement = "이차전지 레퍼런스 현장은 로봇 100 대마다 공정 라인 한 줄(베이)을 두고, 증설은 라인을 남북으로 나란히 놓는 것으로 본다 — 통로 뼈대(남 · 북 외곽과 척추 하나)는 로봇 수와 무관해, 한 줄을 키워 로봇을 더 넣으면 로봇 한 대당 길이 줄어든다(A-159). 라인마다 자기 외곽 · 척추 · 벽 포켓을 갖고, 경계 설비로 갈리지 않는 세로 통로가 라인들을 꿰뚫어 잇는다."
+value = 100
+unit = "robot"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "라인 증설을 남북 병렬로 한 이차전지 · 제조 공장 사례 · 현장 도면 · 라인 한 줄이 맡는 로봇 대수 기록"
+recorded = 2026-11-11

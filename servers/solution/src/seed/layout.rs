@@ -58,6 +58,8 @@ pub struct Params {
     pub bank_clearance: f64,
     /// Chargers per robot; the product's default unless the site sets one.
     pub charger_ratio: f64,
+    /// Robots one process line holds; `None` lays the site out as one line.
+    pub bay_robots: Option<f64>,
 }
 
 const GEOMETRY: [&str; 15] = [
@@ -145,6 +147,21 @@ impl Params {
                 }
             }
         }
+        let bay_robots = match spec.values.get("bay_robots").map(number) {
+            Some(Some(v)) if v >= 1.0 => Some(v),
+            Some(Some(_)) => {
+                issues.push(issue("values.bay_robots", "a bay holds at least one robot"));
+                None
+            }
+            Some(None) => {
+                issues.push(issue(
+                    "values.bay_robots",
+                    "the layout reads one number; give `value` or a range's `typical`",
+                ));
+                None
+            }
+            None => None,
+        };
         if !issues.is_empty() {
             return Err(issues);
         }
@@ -188,6 +205,7 @@ impl Params {
                 .get("charger_ratio")
                 .and_then(number)
                 .unwrap_or(DEFAULT_CHARGER_RATIO),
+            bay_robots,
         })
     }
 }
@@ -218,6 +236,8 @@ pub struct Model {
     pub width: f64,
     /// Along the body (m), the largest the archetype allows.
     pub length: f64,
+    /// Its robots in each bay, south to north; they sum to `count`.
+    pub bays: Vec<usize>,
 }
 
 impl Model {
@@ -262,6 +282,8 @@ pub struct Placed {
     pub restricted: bool,
     /// Load surface above the floor (m).
     pub transfer_height: f64,
+    /// The bay it stands in, 0 the southmost.
+    pub bay: usize,
 }
 
 /// A drawn area that is not equipment the fleet talks to.
@@ -292,10 +314,21 @@ pub struct Strip {
 }
 
 /// The laid-out site.
+///
+/// A site of several bays is several process lines side by side: each bay is
+/// the first one moved `pitch` north, with its own perimeters, spine, wall
+/// pockets and equipment, and no wall between them. Cross aisles no boundary
+/// equipment splits run through every bay, so the lines share one network.
 #[derive(Debug)]
 pub struct Site {
     pub width: f64,
+    /// Every bay together (m).
     pub height: f64,
+    pub bays: usize,
+    /// How far each bay stands north of the one before (m).
+    pub pitch: f64,
+    /// The bay each wait spot stands in, by the spot's id.
+    pub wait_bays: BTreeMap<String, usize>,
     pub strips: Vec<Strip>,
     pub equipment: Vec<Placed>,
     pub blocks: Vec<Block>,
@@ -334,6 +367,7 @@ struct PendingPort {
 
 /// A wait bank's collector lane and the stretch its stubs may take.
 struct Bank {
+    bay: usize,
     lane: usize,
     y: f64,
     x0: f64,
@@ -343,6 +377,7 @@ struct Bank {
 }
 
 struct PendingBank {
+    bay: usize,
     ys: Vec<f64>,
     far_w: f64,
     far_e: f64,
@@ -368,7 +403,32 @@ struct PendingBank {
 pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIssue>> {
     let p = Params::read(spec)?;
     let n = spec.robots as usize;
-    let models = fleet(spec, pack, n)?;
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a fleet of a few hundred robots"
+    )]
+    let bays = p
+        .bay_robots
+        .map_or(1, |per| (f64::from(spec.robots) / per).ceil() as usize)
+        .max(1);
+    // Each bay runs its share of the fleet, split by model as the whole is.
+    let bay_counts = apportion(n, &vec![1; bays]);
+    let bay_fleets = bay_counts
+        .iter()
+        .map(|&count| fleet(spec, pack, count))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut models = bay_fleets[0].clone();
+    for m in &mut models {
+        m.count = 0;
+        m.bays.clear();
+    }
+    for bay in &bay_fleets {
+        for (m, part) in models.iter_mut().zip(bay) {
+            m.count += part.count;
+            m.bays.push(part.count);
+        }
+    }
     let widest = models.iter().map(|m| m.width).fold(0.0, f64::max);
     let sweep = models.iter().map(Model::sweep).fold(0.0, f64::max);
     if p.lane_pair_gap < 2.0 * widest {
@@ -394,8 +454,10 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
     let mut notes = Vec::new();
     let mut warnings = Vec::new();
 
-    // 1 The building.
-    let area = f64::from(spec.robots) * p.area_per_robot;
+    // 1 The building: one bay's, laid out for its share of the fleet.
+    #[allow(clippy::cast_precision_loss, reason = "a handful of bays")]
+    let bay_share = f64::from(spec.robots) / bays as f64;
+    let area = bay_share * p.area_per_robot;
     let mut height = half_m((area / p.aspect).sqrt());
     let floor = 2.0 * (p.perimeter_offset + 2.0 * (h + clear + p.half_inset) + p.band_height);
     let mut width = if height < floor {
@@ -412,15 +474,26 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
         half_m(height / 2.0),
         height - p.perimeter_offset,
     );
-    let halves = |half: Half| match half {
-        Half::South => (
-            y_s + h + clear + p.half_inset,
-            y_c - h - clear - p.half_inset,
-        ),
-        Half::North => (
-            y_c + h + clear + p.half_inset,
-            y_n - h - clear - p.half_inset,
-        ),
+    // With no wall between bays, a bay's north wall pockets face the next
+    // bay's south ones across the perimeter offsets; the bays stand apart by
+    // as much more as keeps those pocket ends a stop apart, on the half-metre
+    // grid.
+    let facing = 2.0 * (p.perimeter_offset - h - p.pocket_length);
+    let pitch = height + ((stop_gap - facing).max(0.0) * 2.0).ceil() / 2.0;
+    #[allow(clippy::cast_precision_loss, reason = "a handful of bays")]
+    let lift = |bay: usize| pitch * bay as f64;
+    let halves = |bay: usize, half: Half| {
+        let oy = lift(bay);
+        match half {
+            Half::South => (
+                y_s + oy + h + clear + p.half_inset,
+                y_c + oy - h - clear - p.half_inset,
+            ),
+            Half::North => (
+                y_c + oy + h + clear + p.half_inset,
+                y_n + oy - h - clear - p.half_inset,
+            ),
+        }
     };
 
     // 2 Zone strips: each its share of the length, never less than its fills need.
@@ -510,7 +583,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
         notes.push(format!(
             "the process mix does not fit {} m2 per robot: the building grows from {width} m to {grown} m long ({:.0} m2 per robot)",
             p.area_per_robot,
-            grown * height / f64::from(spec.robots)
+            grown * height / bay_share
         ));
         width = grown;
     }
@@ -551,11 +624,16 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
         })
         .collect();
 
-    // 3 The skeleton: perimeters and spine, a cross aisle at every zone edge.
+    // 3 The skeleton: perimeters and spine in every bay, a cross aisle at
+    // every zone edge. A cross aisle no boundary equipment splits runs
+    // through every bay, from the first's south perimeter to the last's north.
     let (x_w, x_e) = (xs[0] - h, xs[xs.len() - 1] + h);
-    net.h_pair(y_s, x_w, x_e, LaneKind::Perimeter);
-    net.h_pair(y_c, x_w, x_e, LaneKind::Spine);
-    net.h_pair(y_n, x_w, x_e, LaneKind::Perimeter);
+    for bay in 0..bays {
+        let oy = lift(bay);
+        net.h_pair(y_s + oy, x_w, x_e, LaneKind::Perimeter);
+        net.h_pair(y_c + oy, x_w, x_e, LaneKind::Spine);
+        net.h_pair(y_n + oy, x_w, x_e, LaneKind::Perimeter);
+    }
     let boundary_at = |i: usize, half: Half| {
         spec.boundaries.iter().find(|b| {
             b.half == half
@@ -565,9 +643,12 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
                 && b.east == zones[i].id
         })
     };
-    let span = |half: Half| match half {
-        Half::South => (y_s - h, y_c + h),
-        Half::North => (y_c - h, y_n + h),
+    let span = |bay: usize, half: Half| {
+        let oy = lift(bay);
+        match half {
+            Half::South => (y_s + oy - h, y_c + oy + h),
+            Half::North => (y_c + oy - h, y_n + oy + h),
+        }
     };
     for (i, &x) in xs.iter().enumerate() {
         let split: Vec<Half> = Half::BOTH
@@ -575,18 +656,20 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
             .filter(|&half| boundary_at(i, half).is_some())
             .collect();
         if split.is_empty() {
-            net.v_pair(x, y_s - h, y_n + h, LaneKind::Cross);
+            net.v_pair(x, y_s - h, y_n + lift(bays - 1) + h, LaneKind::Cross);
             continue;
         }
-        for half in Half::BOTH {
-            let (y0, y1) = span(half);
-            match boundary_at(i, half) {
-                Some(b) => {
-                    let o = through(&b.equipment);
-                    net.v_pair(x - o, y0, y1, LaneKind::Cross);
-                    net.v_pair(x + o, y0, y1, LaneKind::Cross);
+        for bay in 0..bays {
+            for half in Half::BOTH {
+                let (y0, y1) = span(bay, half);
+                match boundary_at(i, half) {
+                    Some(b) => {
+                        let o = through(&b.equipment);
+                        net.v_pair(x - o, y0, y1, LaneKind::Cross);
+                        net.v_pair(x + o, y0, y1, LaneKind::Cross);
+                    }
+                    None => net.v_pair(x, y0, y1, LaneKind::Cross),
                 }
-                None => net.v_pair(x, y0, y1, LaneKind::Cross),
             }
         }
     }
@@ -613,7 +696,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
 
     // Equipment across a boundary: a column along it, entered from the west
     // zone's aisle at the front and the east zone's at the back.
-    for (i, &x) in xs.iter().enumerate() {
+    for (bay, (i, &x)) in (0..bays).flat_map(|bay| xs.iter().enumerate().map(move |ix| (bay, ix))) {
         for half in Half::BOTH {
             let Some(b) = boundary_at(i, half) else {
                 continue;
@@ -624,7 +707,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
             let face_w = arch.values.get("width").and_then(bottom).unwrap_or(0.0);
             let depth = arch.values.get("depth").and_then(top).unwrap_or(0.0);
             let gap = gap_of(&b.equipment);
-            let (hy0, hy1) = halves(half);
+            let (hy0, hy1) = halves(bay, half);
             let fits = ((hy1 - hy0 + gap) / (face_w + gap)).floor().max(0.0);
             if fits < 1.0 {
                 warnings.push(format!(
@@ -658,6 +741,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
                     ports: Vec::new(),
                     restricted: restricted_of(&b.equipment),
                     transfer_height: height_of(&b.equipment),
+                    bay,
                 });
                 let e = equipment.len() - 1;
                 pending.push(PendingPort {
@@ -676,9 +760,12 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
     }
 
     // 4 – 6 Half-zones: segments, bands of rows, stockers, service blocks.
-    for (zi, zone) in zones.iter().enumerate() {
+    for (bay, (zi, zone)) in
+        (0..bays).flat_map(|bay| zones.iter().enumerate().map(move |z| (bay, z)))
+    {
+        let y_c = y_c + lift(bay);
         for half in Half::BOTH {
-            let (hy0, hy1) = halves(half);
+            let (hy0, hy1) = halves(bay, half);
             let mut zx0 = xs[zi];
             let mut zx1 = xs[zi + 1];
             if let Some(b) = boundary_at(zi, half) {
@@ -713,7 +800,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
                 bx.push(half_m(bx[bx.len() - 1] + w));
             }
             bx.push(zx1);
-            let (yv0, yv1) = span(half);
+            let (yv0, yv1) = span(bay, half);
             for &b in &bx[1..bx.len() - 1] {
                 net.v_pair(b, yv0, yv1, LaneKind::Cross);
             }
@@ -751,6 +838,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
                                     side,
                                     depth,
                                     lane_y,
+                                    bay,
                                 };
                                 fill_row(
                                     &row,
@@ -796,6 +884,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
                             ports: Vec::new(),
                             restricted: restricted_of(arch),
                             transfer_height: height_of(arch),
+                            bay,
                         });
                         let e = equipment.len() - 1;
                         let (face_y, inside) = match half {
@@ -843,6 +932,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
                             k += 1.0;
                         }
                         pending_banks.push(PendingBank {
+                            bay,
                             ys,
                             far_w,
                             far_e,
@@ -887,6 +977,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
             if let Some(y) = found {
                 net.lane([pb.far_w, y], [pb.far_e, y], LaneKind::Local, false);
                 banks.push(Bank {
+                    bay: pb.bay,
                     lane: net.lanes.len() - 1,
                     y,
                     x0: pb.ux0,
@@ -907,13 +998,13 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
     // middle, and running out through the east wall, which moves east to hold
     // them.
     let east_lane = xs[xs.len() - 1] + h;
-    for exit in &spec.exits {
+    for (bay, exit) in (0..bays).flat_map(|bay| spec.exits.iter().map(move |e| (bay, e))) {
         let Some(arch) = catalogue(&exit.equipment) else {
             continue;
         };
         let face_w = arch.values.get("width").and_then(bottom).unwrap_or(0.0);
         let depth = arch.values.get("depth").and_then(top).unwrap_or(0.0);
-        let (hy0, hy1) = halves(exit.half);
+        let (hy0, hy1) = halves(bay, exit.half);
         let middle = half_m(f64::midpoint(hy0, hy1));
         let Some(yc) = search(middle, (hy1 - hy0 - face_w) / 2.0)
             .into_iter()
@@ -951,6 +1042,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
             ports: Vec::new(),
             restricted: restricted_of(&exit.equipment),
             transfer_height: height_of(&exit.equipment),
+            bay,
         });
         pending.push(PendingPort {
             equipment: equipment.len() - 1,
@@ -984,106 +1076,117 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
         notes.push(format!("{skipped} port(s) entered from the near lane only"));
     }
 
-    // 11 Chargers and wait spots in wall pockets, then the banks.
+    // 11 Chargers and wait spots in wall pockets, then the banks; each bay
+    // its own for its own robots.
     let ids: Vec<String> = zones.iter().map(|z| z.id.clone()).collect();
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss,
-        reason = "a fleet of a few hundred robots"
-    )]
-    let chargers = (p.charger_ratio * n as f64).ceil() as usize;
-    let waits = n;
-    let per_model_chargers = apportion(
-        chargers,
-        &models.iter().map(|m| m.count).collect::<Vec<_>>(),
-    );
-    let mut load: BTreeMap<&str, f64> = ids.iter().map(|z| (z.as_str(), 0.0)).collect();
-    for m in &models {
-        let works: Vec<&str> = if m.zones.is_empty() {
-            ids.iter().map(String::as_str).collect()
-        } else {
-            m.zones.iter().map(String::as_str).collect()
-        };
-        #[allow(clippy::cast_precision_loss, reason = "small counts")]
-        let each = m.count as f64 / works.len() as f64;
-        for z in works {
-            *load.entry(z).or_default() += each;
-        }
+    let mut banks_of: Vec<Vec<Bank>> = (0..bays).map(|_| Vec::new()).collect();
+    for bank in banks {
+        banks_of[bank.bay].push(bank);
     }
-    let wait_counts = apportion_f(
-        waits,
-        &ids.iter().map(|z| load[z.as_str()]).collect::<Vec<_>>(),
-    );
-    let wall_lanes: Vec<(usize, f64)> = [(y_s - h, -1.0), (y_n + h, 1.0)]
-        .into_iter()
-        .filter_map(|(y, out)| {
-            net.lanes
-                .iter()
-                .position(|l| {
-                    l.kind == LaneKind::Perimeter && l.d.1 == 0 && (xy(l.a)[1] - y).abs() < 1e-6
-                })
-                .map(|i| (i, out))
-        })
-        .collect();
-    let mut pockets = Pockets {
-        cursor: BTreeMap::new(),
-        spacing: pocket_spacing,
-        length: p.pocket_length,
-        walls: wall_lanes,
-        banks,
-    };
     let mut charger_n = 0;
-    for (m, count) in models.iter().zip(&per_model_chargers) {
-        let works: Vec<usize> = if m.zones.is_empty() {
-            (0..strips.len()).collect()
-        } else {
-            m.zones
-                .iter()
-                .filter_map(|z| strips.iter().position(|s| &s.id == z))
-                .collect()
-        };
-        for k in 0..*count {
-            let zi = works[k % works.len()];
-            let id = next_id(&strips[zi].code, "CHG");
-            let Some((contact, heading)) =
-                pockets.place(&mut net, &strips, zi, &BranchKind::Charger, &id, &mut notes)
-            else {
-                warnings.push(format!("charger {id}: no pocket left"));
-                continue;
-            };
-            let c = xy(contact);
-            let (dx, dy) = (heading.cos(), heading.sin());
-            let at = [c[0] + dx * CHARGER_REACH_M, c[1] + dy * CHARGER_REACH_M];
-            equipment.push(Placed {
-                id: id.clone(),
-                archetype: String::new(),
-                name: format!("charger for {}", m.name),
-                zone: strips[zi].id.clone(),
-                kind: PlacedKind::Charger,
-                rect: [at[0] - 0.5, at[1] - 0.3, at[0] + 0.5, at[1] + 0.3],
-                ports: vec![PortAt {
-                    id: format!("{id}-C1"),
-                    node: contact,
-                    heading,
-                }],
-                restricted: false,
-                transfer_height: 0.0,
-            });
-            charger_n += 1;
-        }
-    }
     let mut wait_n = 0;
-    for (zi, count) in wait_counts.iter().enumerate() {
-        for _ in 0..*count {
-            let id = next_id(&strips[zi].code, "WT");
-            if pockets
-                .place(&mut net, &strips, zi, &BranchKind::Wait, &id, &mut notes)
-                .is_some()
-            {
-                wait_n += 1;
+    let mut wait_bays = BTreeMap::new();
+    for (bay, bay_models) in bay_fleets.iter().enumerate() {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "a fleet of a few hundred robots"
+        )]
+        let chargers = (p.charger_ratio * bay_counts[bay] as f64).ceil() as usize;
+        let waits = bay_counts[bay];
+        let per_model_chargers = apportion(
+            chargers,
+            &bay_models.iter().map(|m| m.count).collect::<Vec<_>>(),
+        );
+        let mut load: BTreeMap<&str, f64> = ids.iter().map(|z| (z.as_str(), 0.0)).collect();
+        for m in bay_models {
+            let works: Vec<&str> = if m.zones.is_empty() {
+                ids.iter().map(String::as_str).collect()
             } else {
-                warnings.push(format!("wait spot {id}: no pocket left"));
+                m.zones.iter().map(String::as_str).collect()
+            };
+            #[allow(clippy::cast_precision_loss, reason = "small counts")]
+            let each = m.count as f64 / works.len() as f64;
+            for z in works {
+                *load.entry(z).or_default() += each;
+            }
+        }
+        let wait_counts = apportion_f(
+            waits,
+            &ids.iter().map(|z| load[z.as_str()]).collect::<Vec<_>>(),
+        );
+        let oy = lift(bay);
+        let wall_lanes: Vec<(usize, f64)> = [(y_s + oy - h, -1.0), (y_n + oy + h, 1.0)]
+            .into_iter()
+            .filter_map(|(y, out)| {
+                net.lanes
+                    .iter()
+                    .position(|l| {
+                        l.kind == LaneKind::Perimeter && l.d.1 == 0 && (xy(l.a)[1] - y).abs() < 1e-6
+                    })
+                    .map(|i| (i, out))
+            })
+            .collect();
+        let mut pockets = Pockets {
+            cursor: BTreeMap::new(),
+            spacing: pocket_spacing,
+            length: p.pocket_length,
+            walls: wall_lanes,
+            banks: std::mem::take(&mut banks_of[bay]),
+        };
+        for (m, count) in bay_models.iter().zip(&per_model_chargers) {
+            let works: Vec<usize> = if m.zones.is_empty() {
+                (0..strips.len()).collect()
+            } else {
+                m.zones
+                    .iter()
+                    .filter_map(|z| strips.iter().position(|s| &s.id == z))
+                    .collect()
+            };
+            for k in 0..*count {
+                let zi = works[k % works.len()];
+                let id = next_id(&strips[zi].code, "CHG");
+                let Some((contact, heading)) =
+                    pockets.place(&mut net, &strips, zi, &BranchKind::Charger, &id, &mut notes)
+                else {
+                    warnings.push(format!("charger {id}: no pocket left"));
+                    continue;
+                };
+                let c = xy(contact);
+                let (dx, dy) = (heading.cos(), heading.sin());
+                let at = [c[0] + dx * CHARGER_REACH_M, c[1] + dy * CHARGER_REACH_M];
+                equipment.push(Placed {
+                    id: id.clone(),
+                    archetype: String::new(),
+                    name: format!("charger for {}", m.name),
+                    zone: strips[zi].id.clone(),
+                    kind: PlacedKind::Charger,
+                    rect: [at[0] - 0.5, at[1] - 0.3, at[0] + 0.5, at[1] + 0.3],
+                    ports: vec![PortAt {
+                        id: format!("{id}-C1"),
+                        node: contact,
+                        heading,
+                    }],
+                    restricted: false,
+                    transfer_height: 0.0,
+                    bay,
+                });
+                charger_n += 1;
+            }
+        }
+        for (zi, count) in wait_counts.iter().enumerate() {
+            for _ in 0..*count {
+                let id = next_id(&strips[zi].code, "WT");
+                if pockets
+                    .place(&mut net, &strips, zi, &BranchKind::Wait, &id, &mut notes)
+                    .is_some()
+                {
+                    wait_n += 1;
+                    wait_bays.insert(id, bay);
+                } else {
+                    warnings.push(format!("wait spot {id}: no pocket left"));
+                }
             }
         }
     }
@@ -1148,9 +1251,14 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
         });
     }
 
+    #[allow(clippy::cast_precision_loss, reason = "a handful of bays")]
+    let height = pitch.mul_add((bays - 1) as f64, height);
     Ok(Site {
         width,
         height,
+        bays,
+        pitch,
+        wait_bays,
         strips,
         equipment,
         blocks,
@@ -1199,6 +1307,7 @@ fn fleet(spec: &SiteSpec, pack: &KnowledgePack, n: usize) -> Result<Vec<Model>, 
             zones: share.zones.clone(),
             width,
             length,
+            bays: Vec::new(),
         });
     }
     if !issues.is_empty() {
@@ -1207,6 +1316,9 @@ fn fleet(spec: &SiteSpec, pack: &KnowledgePack, n: usize) -> Result<Vec<Model>, 
     let assigned: usize = models.iter().map(|m| m.count).sum();
     if let Some(last) = models.last_mut() {
         last.count = (last.count + n).saturating_sub(assigned);
+    }
+    for m in &mut models {
+        m.bays = vec![m.count];
     }
     Ok(models)
 }
@@ -1371,6 +1483,7 @@ struct Row {
     depth: f64,
     /// The aisle lane its ports are entered from (y).
     lane_y: f64,
+    bay: usize,
 }
 
 /// Sets equipment along a row, alternating `keys`, centred in it; ports wait
@@ -1478,6 +1591,7 @@ fn fill_row(
             transfer_height: usage
                 .and_then(|u| number(&u.transfer_height))
                 .unwrap_or(0.0),
+            bay: row.bay,
         });
         let e = equipment.len() - 1;
         let count = arch.values.get("ports").and_then(top).unwrap_or(1.0);
@@ -1666,7 +1780,12 @@ impl Pockets {
             let mut x = *self.cursor.get(&(zi, wi)).unwrap_or(&start);
             while x <= strips[zi].x1 - 2.0 {
                 let root = pt(x, y);
-                if net.free(root, self.spacing, Some(&[lane])) {
+                // A cross aisle that runs on past the wall lane, into the next
+                // bay, would run through a pocket dug where it crosses.
+                let crossed = !net
+                    .lanes_at(pt(x, out.mul_add(SEARCH_STEP_M, y)), false)
+                    .is_empty();
+                if !crossed && net.free(root, self.spacing, Some(&[lane])) {
                     let end = pt(x, out.mul_add(self.length, y));
                     self.cursor.insert((zi, wi), x + self.spacing);
                     return Some(self.dig(net, root, end, kind, id));

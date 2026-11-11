@@ -415,30 +415,41 @@ fn starts(name: &str, spec: &SiteSpec, site: &Site) -> Vec<Robot> {
         .collect();
     let mut sorted = waits;
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let bay_of_spot = |i: usize| site.wait_bays.get(&sorted[i].0).copied().unwrap_or(0);
     // One entry per robot, by model in order: the spots in the zones its model
-    // works. Each takes the first free one; a robot left without moves robots
-    // already seated along to others of their own (an augmenting path), so as
-    // many robots as can start in their own zone, where the fleet would send
-    // them to wait anyway, and the others keep the spots they took. The rest
-    // take any spot left.
-    let wanted: Vec<(usize, usize, Vec<usize>)> = site
-        .models
-        .iter()
-        .enumerate()
-        .flat_map(|(mi, m)| {
-            let own: Vec<usize> = (0..sorted.len())
-                .filter(|&i| {
-                    m.zones.is_empty()
-                        || site
-                            .strips
-                            .iter()
-                            .filter(|s| m.zones.contains(&s.id))
-                            .any(|s| sorted[i].0.starts_with(&format!("{}-", s.code)))
-                })
+    // works, in the bay the robot belongs to. Each takes the first free one; a
+    // robot left without moves robots already seated along to others of their
+    // own (an augmenting path), so as many robots as can start in their own
+    // zone, where the fleet would send them to wait anyway, and the others keep
+    // the spots they took. The rest take any spot left in their bay, then any.
+    let mut bay_of_robot = Vec::new();
+    let mut wanted: Vec<(usize, usize, Vec<usize>)> = Vec::new();
+    for (mi, m) in site.models.iter().enumerate() {
+        let in_zones: Vec<usize> = (0..sorted.len())
+            .filter(|&i| {
+                m.zones.is_empty()
+                    || site
+                        .strips
+                        .iter()
+                        .filter(|s| m.zones.contains(&s.id))
+                        .any(|s| sorted[i].0.starts_with(&format!("{}-", s.code)))
+            })
+            .collect();
+        let robot_bays = m
+            .bays
+            .iter()
+            .enumerate()
+            .flat_map(|(bay, &count)| std::iter::repeat_n(bay, count));
+        for (k, bay) in robot_bays.enumerate() {
+            let own = in_zones
+                .iter()
+                .copied()
+                .filter(|&i| bay_of_spot(i) == bay)
                 .collect();
-            (0..m.count).map(move |k| (mi, k, own.clone()))
-        })
-        .collect();
+            wanted.push((mi, k, own));
+            bay_of_robot.push(bay);
+        }
+    }
     let mut spot_of: Vec<Option<usize>> = vec![None; wanted.len()];
     let mut robot_on: Vec<Option<usize>> = vec![None; sorted.len()];
     for (r, (_, _, own)) in wanted.iter().enumerate() {
@@ -453,12 +464,16 @@ fn starts(name: &str, spec: &SiteSpec, site: &Site) -> Vec<Robot> {
             seat(r, &wanted, &mut seen, &mut spot_of, &mut robot_on);
         }
     }
-    for (r, spot) in spot_of.iter_mut().enumerate() {
-        if spot.is_none()
-            && let Some(i) = (0..sorted.len()).find(|&i| robot_on[i].is_none())
-        {
-            *spot = Some(i);
-            robot_on[i] = Some(r);
+    for same_bay in [true, false] {
+        for (r, spot) in spot_of.iter_mut().enumerate() {
+            if spot.is_none()
+                && let Some(i) = (0..sorted.len()).find(|&i| {
+                    robot_on[i].is_none() && (!same_bay || bay_of_spot(i) == bay_of_robot[r])
+                })
+            {
+                *spot = Some(i);
+                robot_on[i] = Some(r);
+            }
         }
     }
     wanted
@@ -552,7 +567,7 @@ pub fn report(
     let per_robot = site.width * site.height / robots.max(1) as f64;
     let _ = write!(
         out,
-        "- building {} × {} m · {per_robot:.0} m2 per robot\n- robots {robots}: {}\n- equipment {} · ports {ports} · chargers {} · wait spots {} · U-turns {}\n- nodes {} · links {} · shortest link {:.1} m\n- columns {} (left out {})\n\n",
+        "- building {} × {} m · {per_robot:.0} m2 per robot\n- robots {robots}: {}\n- equipment {} · ports {ports} · chargers {} · wait spots {} · U-turns {}\n- nodes {} · links {} · shortest link {:.1} m\n- columns {} (left out {})\n",
         site.width,
         site.height,
         site.models
@@ -573,7 +588,25 @@ pub fn report(
         background.columns,
         background.columns_left_out,
     );
-    out.push_str("## What the values rest on\n\n");
+    if site.bays > 1 {
+        let per_bay: Vec<String> = (0..site.bays)
+            .map(|bay| {
+                site.models
+                    .iter()
+                    .map(|m| m.bays[bay])
+                    .sum::<usize>()
+                    .to_string()
+            })
+            .collect();
+        let _ = writeln!(
+            out,
+            "- bays {} every {} m: robots {}",
+            site.bays,
+            site.pitch,
+            per_bay.join(" · ")
+        );
+    }
+    out.push_str("\n## What the values rest on\n\n");
     out.push_str(by_basis);
     out.push_str("\n## Layout checks in this process\n\n");
     for (key, status) in checks {

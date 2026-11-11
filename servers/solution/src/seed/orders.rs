@@ -2,7 +2,8 @@
 //! site, one per pair of units the process flow joins.
 //!
 //! A flow step names two kinds of equipment and the payload between them;
-//! every unit of the first feeds every unit of the second. A rule picks up at
+//! every unit of the first feeds every unit of the second in the same bay,
+//! since a bay is one process line. A rule picks up at
 //! the source unit's east-most port and sets down at the destination's
 //! west-most, since the flow runs west to east and ports are numbered that way.
 //! The robot model that carries the step is the fleet's model whose slot takes
@@ -194,8 +195,8 @@ struct Pair<'a> {
     robot: &'a str,
 }
 
-/// Every pair of units the flow joins and a model carries, in flow order, then
-/// unit order; a step or pair left out says why in `left_out`.
+/// Every pair of units in one bay the flow joins and a model carries, in flow
+/// order, then unit order; a step or pair left out says why in `left_out`.
 fn join<'a>(spec: &'a SiteSpec, site: &'a Site, left_out: &mut Vec<String>) -> Vec<Pair<'a>> {
     let units = |archetype: &str| -> Vec<&'a Placed> {
         site.equipment
@@ -230,7 +231,7 @@ fn join<'a>(spec: &'a SiteSpec, site: &'a Site, left_out: &mut Vec<String>) -> V
             continue;
         }
         for &from in &sources {
-            for &to in &destinations {
+            for &to in destinations.iter().filter(|to| to.bay == from.bay) {
                 let works = |zones: &[String]| {
                     zones.is_empty() || (zones.contains(&from.zone) && zones.contains(&to.zone))
                 };
