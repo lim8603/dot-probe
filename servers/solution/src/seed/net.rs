@@ -195,6 +195,8 @@ pub struct Net {
     crossings: Vec<(usize, usize, Pt)>,
     pub branches: Vec<Branch>,
     connectors: Vec<(Pt, Pt)>,
+    /// Nodes set on a lane for a robot to wait on between two junctions.
+    holds: Vec<Pt>,
     /// Turns left square because their arc would stand too near another stop.
     pub arcs_skipped: usize,
 }
@@ -214,6 +216,7 @@ impl Net {
             crossings: Vec::new(),
             branches: Vec::new(),
             connectors: Vec::new(),
+            holds: Vec::new(),
             arcs_skipped: 0,
         }
     }
@@ -256,6 +259,14 @@ impl Net {
             lo: y0,
             hi: y1,
         });
+    }
+
+    /// A node on whichever lanes `p` lies on, for a robot to wait on between
+    /// two junctions in a row: without one, the stretch between them is cut
+    /// wherever its link lengths fall, and the node a robot waits on for the
+    /// next junction can stand at that junction's very edge.
+    pub fn hold(&mut self, p: Pt) {
+        self.holds.push(p);
     }
 
     /// The lanes `p` lies on.
@@ -313,6 +324,7 @@ impl Net {
             let own = stops.entry(i).or_default();
             own.insert(lane.a);
             own.insert(lane.b);
+            own.extend(self.holds.iter().filter(|&&p| lane.along(p).is_some()));
         }
         for &(i, o, c) in &self.crossings {
             stops.entry(i).or_default().insert(c);
@@ -340,13 +352,14 @@ impl Net {
         }
     }
 
-    /// Every stop on lane `i`: its ends, crossings, arc ends, branch roots and
-    /// connector ends that lie on it.
+    /// Every stop on lane `i`: its ends, crossings, arc ends, branch roots,
+    /// connector ends and holds that lie on it.
     #[must_use]
     pub fn lane_points(&self, i: usize) -> BTreeSet<Pt> {
         let lane = &self.lanes[i];
         let mut points = BTreeSet::from([lane.a, lane.b]);
         let on = |p: Pt| lane.along(p).is_some();
+        points.extend(self.holds.iter().copied().filter(|&p| on(p)));
         points.extend(
             self.arcs
                 .iter()

@@ -475,11 +475,15 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
         height - p.perimeter_offset,
     );
     // With no wall between bays, a bay's north wall pockets face the next
-    // bay's south ones across the perimeter offsets; the bays stand apart by
-    // as much more as keeps those pocket ends a stop apart, on the half-metre
-    // grid.
+    // bay's south ones across the perimeter offsets, and a through aisle runs
+    // from a junction on one perimeter to a junction on the other. The bays
+    // stand apart by as much more as keeps those pocket ends a stop apart and
+    // those junction zones a shortest link apart, on the half-metre grid.
     let facing = 2.0 * (p.perimeter_offset - h - p.pocket_length);
-    let pitch = height + ((stop_gap - facing).max(0.0) * 2.0).ceil() / 2.0;
+    let apart = (stop_gap - facing)
+        .max(p.junction_zone + min_link - 2.0 * p.perimeter_offset)
+        .max(0.0);
+    let pitch = height + (apart * 2.0).ceil() / 2.0;
     #[allow(clippy::cast_precision_loss, reason = "a handful of bays")]
     let lift = |bay: usize| pitch * bay as f64;
     let halves = |bay: usize, half: Half| {
@@ -551,13 +555,19 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
         let together = merged.iter().map(|r| row_need(r)).fold(0.0, f64::max) + 2.0 * margin;
         other + apart.min(together)
     };
-    // Equipment across a boundary moves that half's aisle pairs apart.
+    // Equipment across a boundary moves that half's aisle pairs apart, on the
+    // half-metre grid. They cross the spine either side of the other half's
+    // aisle, and each crossing is a junction zone: the zones stand at least a
+    // shortest link apart, so a robot bound for the next one waits outside
+    // both rather than in the one it crosses, which would make the three one
+    // junction.
     let through = |id: &str| -> f64 {
         let depth = catalogue(id)
             .and_then(|e| e.values.get("depth"))
             .and_then(top)
             .unwrap_or(0.0);
-        depth / 2.0 + clear + h
+        let reach = (depth / 2.0 + clear + h).max(p.junction_zone + min_link);
+        (reach * 2.0).ceil() / 2.0
     };
     let zones = &spec.zones;
     let zmin: Vec<f64> = zones
@@ -627,7 +637,19 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
     // 3 The skeleton: perimeters and spine in every bay, a cross aisle at
     // every zone edge. A cross aisle no boundary equipment splits runs
     // through every bay, from the first's south perimeter to the last's north.
+    // Where aisles cross one aisle in a row, each crossing a junction zone,
+    // a hold midway between them is where a robot waits for the next: the
+    // zones stand a shortest link apart, so the hold keeps half a link, a
+    // robot's turning circle and side margin, clear of both.
     let (x_w, x_e) = (xs[0] - h, xs[xs.len() - 1] + h);
+    let hold_across = |net: &mut Net, x: f64, y: f64| {
+        net.hold(pt(x - h, y));
+        net.hold(pt(x + h, y));
+    };
+    let hold_along = |net: &mut Net, x: f64, y: f64| {
+        net.hold(pt(x, y - h));
+        net.hold(pt(x, y + h));
+    };
     for bay in 0..bays {
         let oy = lift(bay);
         net.h_pair(y_s + oy, x_w, x_e, LaneKind::Perimeter);
@@ -657,9 +679,30 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
             .collect();
         if split.is_empty() {
             net.v_pair(x, y_s - h, y_n + lift(bays - 1) + h, LaneKind::Cross);
+            for bay in 1..bays {
+                hold_across(
+                    &mut net,
+                    x,
+                    f64::midpoint(y_n + lift(bay - 1), y_s + lift(bay)),
+                );
+            }
             continue;
         }
+        // The spine is crossed at `x` from an unsplit half and either side of
+        // it from a split one.
+        let mut crossings: Vec<f64> = Half::BOTH
+            .into_iter()
+            .flat_map(|half| match boundary_at(i, half) {
+                Some(b) => vec![x - through(&b.equipment), x + through(&b.equipment)],
+                None => vec![x],
+            })
+            .collect();
+        crossings.sort_by(f64::total_cmp);
+        crossings.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
         for bay in 0..bays {
+            for w in crossings.windows(2) {
+                hold_along(&mut net, f64::midpoint(w[0], w[1]), y_c + lift(bay));
+            }
             for half in Half::BOTH {
                 let (y0, y1) = span(bay, half);
                 match boundary_at(i, half) {

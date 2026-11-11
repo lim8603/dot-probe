@@ -898,3 +898,129 @@ fn a_spec_without_bays_lays_out_one_bay() {
         assert_eq!(m.bays, vec![m.count], "{}", m.robot);
     }
 }
+
+/// Junction zones closer than this on one lane are in a row (m).
+const IN_A_ROW_M: f64 = 8.0;
+
+/// Where a lane runs from one junction zone into the next, with no node
+/// outside both between them, and pairs of zones in a row on a lane closer than
+/// the shortest link or with no node half a link clear of both between them.
+/// The fleet holds a robot bound for a zone on the node
+/// that starts the link meeting it; where that node lies inside the zone before,
+/// it asks for both zones at once, and zones in a row become one long junction.
+fn junctions_without_a_node_between(site: &Site) -> Vec<String> {
+    let zones: Vec<(&str, [f64; 4])> = site
+        .zones
+        .iter()
+        .filter(|z| z.taxonomy == "route")
+        .map(|z| (z.id.as_str(), z.rect))
+        .collect();
+    let inside = |p: [f64; 2], r: &[f64; 4]| {
+        p[0] >= r[0] - 1e-6 && p[0] <= r[2] + 1e-6 && p[1] >= r[1] - 1e-6 && p[1] <= r[3] + 1e-6
+    };
+    // A lane link runs along an axis: it meets a rectangle where both spans overlap.
+    let meets = |a: [f64; 2], b: [f64; 2], r: &[f64; 4]| {
+        a[0].min(b[0]) <= r[2] + 1e-6
+            && a[0].max(b[0]) >= r[0] - 1e-6
+            && a[1].min(b[1]) <= r[3] + 1e-6
+            && a[1].max(b[1]) >= r[1] - 1e-6
+    };
+    let lanes: Vec<([f64; 2], [f64; 2])> = site
+        .graph
+        .links
+        .iter()
+        .filter(|(_, e)| matches!(e.kind, EdgeKind::Lane(_)))
+        .map(|((a, b), _)| (xy(*a), xy(*b)))
+        .collect();
+    let mut found = Vec::new();
+    for &(a, b) in &lanes {
+        for (from, r1) in zones.iter().filter(|(_, r)| inside(a, r)) {
+            for (to, _) in zones
+                .iter()
+                .filter(|(id, r)| id != from && !inside(a, r) && meets(a, b, r))
+            {
+                found.push(format!(
+                    "{from} -> {to}: {a:?} -> {b:?} starts inside {r1:?}"
+                ));
+            }
+        }
+    }
+    for (i, (ia, a)) in zones.iter().enumerate() {
+        for (ib, b) in &zones[i + 1..] {
+            // `axis` 0: side by side along x, the lane horizontal; 1: along y.
+            for axis in [0, 1] {
+                let other = 1 - axis;
+                let aligned = (a[other] - b[other]).abs() < 1e-6
+                    && (a[other + 2] - b[other + 2]).abs() < 1e-6;
+                if !aligned {
+                    continue;
+                }
+                let (lo, hi) = if a[axis] < b[axis] {
+                    (a[axis + 2], b[axis])
+                } else {
+                    (b[axis + 2], a[axis])
+                };
+                let gap = hi - lo;
+                if !(0.0..IN_A_ROW_M).contains(&gap) {
+                    continue;
+                }
+                let mut centres: Vec<f64> = lanes
+                    .iter()
+                    .filter(|(p, q)| {
+                        (p[other] - q[other]).abs() < 1e-6
+                            && p[other] > a[other]
+                            && p[other] < a[other + 2]
+                            && p[axis].min(q[axis]) <= hi + 1e-6
+                            && p[axis].max(q[axis]) >= lo - 1e-6
+                    })
+                    .map(|(p, _)| p[other])
+                    .collect();
+                centres.sort_by(f64::total_cmp);
+                centres.dedup_by(|p, q| (*p - *q).abs() < 1e-6);
+                if centres.is_empty() {
+                    continue;
+                }
+                if gap < site.min_link - 1e-6 {
+                    found.push(format!("{ia} and {ib} stand {gap:.1} m apart on one lane"));
+                }
+                // A robot turning on the node keeps its body and side margin
+                // out of both zones.
+                let keep = site.min_link / 2.0;
+                for line in centres {
+                    let held = site.graph.nodes.keys().map(|&n| xy(n)).any(|n| {
+                        (n[other] - line).abs() < 1e-6
+                            && n[axis] >= lo + keep - 1e-6
+                            && n[axis] <= hi - keep + 1e-6
+                    });
+                    if !held {
+                        found.push(format!(
+                            "{ia} and {ib}: no node on the lane at {line} keeps {keep:.2} m from both"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Two junction zones in a row on one lane leave a node outside both between
+/// them, so a robot crossing one waits outside the next rather than inside the
+/// first, at any fleet size and with bays.
+#[test]
+fn junctions_in_a_row_leave_a_node_between_them() {
+    let mut sites: Vec<(String, Site)> = [50, 100, 200, 300]
+        .into_iter()
+        .map(|robots| (format!("{robots} robots"), battery(robots).1))
+        .collect();
+    sites.push(("three bays".to_owned(), battery_bays().1));
+    let found: Vec<String> = sites
+        .iter()
+        .flat_map(|(name, site)| {
+            junctions_without_a_node_between(site)
+                .into_iter()
+                .map(move |f| format!("{name}: {f}"))
+        })
+        .collect();
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
