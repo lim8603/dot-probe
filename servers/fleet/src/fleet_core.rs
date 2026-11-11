@@ -170,6 +170,10 @@ pub struct WorldContext {
     /// [`Self::traffic_zones`]. A path that keeps out of a zone's box neither
     /// enters nor touches the zone, so it is not measured against it.
     traffic_boxes: Vec<ZoneBox>,
+    /// Derived: where the zones of [`Self::traffic_zones`] lie, to tell the
+    /// zones holding a point without reading them all. Shared, as
+    /// [`Self::nearest`] is.
+    zones_near: Arc<crate::zone_grid::ZoneGrid>,
     /// Derived: the zones in force no route crosses, with the nodes and links
     /// of the graph above they cover.
     keep_outs: Vec<KeepOut>,
@@ -777,6 +781,9 @@ impl WorldContext {
         curved_links.dedup();
         let keep_outs = KeepOut::of(&graph, &zones);
         let (door_zones, traffic_boxes) = ZoneBox::door_zones_and_all(&doors, &graph, &zones);
+        let zones_near = Arc::new(crate::zone_grid::ZoneGrid::of(
+            zones.iter().chain(&door_zones).map(|z| &z.polygon),
+        ));
         let lanes = Lanes::of(&graph);
         let node_links = links_by_node(&graph);
         let nearest = Arc::new(crate::node_grid::NodeGrid::of(&graph));
@@ -797,6 +804,7 @@ impl WorldContext {
             doors,
             door_zones,
             traffic_boxes,
+            zones_near,
             keep_outs,
             lanes,
             wait_nodes: Vec::new(),
@@ -1575,10 +1583,23 @@ impl WorldContext {
         self.traffic_zones().zip(&self.traffic_boxes)
     }
 
-    /// The ids of every zone whose polygon contains `(x, y)`. Zones may
-    /// overlap, and a robot standing where they do holds them all.
+    /// The ids of every zone whose polygon contains `(x, y)`, in the order of
+    /// [`Self::traffic_zones`]. Zones may overlap, and a robot standing where
+    /// they do holds them all.
     fn zones_of(&self, x: f64, y: f64) -> Vec<&str> {
-        self.traffic_zones()
+        let Some(places) = self.zones_near.about(x, y) else {
+            return self
+                .traffic_zones()
+                .filter(|z| z.polygon.contains_point(x, y))
+                .map(|z| z.id.as_str())
+                .collect();
+        };
+        places
+            .map(|i| {
+                self.zones
+                    .get(i)
+                    .unwrap_or_else(|| &self.door_zones[i - self.zones.len()])
+            })
             .filter(|z| z.polygon.contains_point(x, y))
             .map(|z| z.id.as_str())
             .collect()

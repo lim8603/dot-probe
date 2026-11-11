@@ -106,6 +106,7 @@ pub mod witness;
 pub mod world_install;
 #[cfg(feature = "serve")]
 pub mod ws_auth;
+pub mod zone_grid;
 
 pub use error::FleetDomainError;
 pub use fleet_core::{
