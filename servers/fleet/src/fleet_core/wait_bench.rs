@@ -1,12 +1,16 @@
-//! What a tick of the wait-node step costs on a seed site, idle robots standing
-//! where a seed bundle puts them on the seed's route network, and what reading
-//! the traffic requests costs with robots on their routes as a run's frame has
-//! them.
+//! What a tick costs on a seed site: idle robots standing where a seed bundle puts
+//! them on the seed's route network, and robots on their routes as a run's frame
+//! has them.
 //!
-//! Ignored by default: it reads a seed directory named by `PROBE_SEED_DIR`
-//! (`overlay.json` and `bundle.json` as the seed tool writes them), and a frame
-//! the fleet published named by `PROBE_FRAME`, and prints timings rather than
-//! judging them.
+//! Two tests hold a whole tick under a ceiling on a 300-robot scene kept in
+//! `tests/data`, five times what it took when set, so a step that comes to sweep
+//! every link for each robot, or every robot against every other, fails them: the
+//! drive shadow sweeping every link for the 69 robots it could not place on their
+//! routes took the busy scene's tick from 35 to 189 ms. The rest are ignored by
+//! default: they read a seed directory named by
+//! `PROBE_SEED_DIR` (`overlay.json` and `bundle.json` as the seed tool writes
+//! them), and a frame the fleet published named by `PROBE_FRAME`, and print
+//! timings rather than judging them.
 
 use std::time::Instant;
 
@@ -26,6 +30,8 @@ struct Seed {
     zones: Vec<Zone>,
     chargers: Vec<(String, (f64, f64))>,
     robots: Vec<((f64, f64, f64), String, crate::node_pairs::Footprint)>,
+    /// Each robot's model id and body by its serial number, as a run's frame names it.
+    by_serial: HashMap<String, (String, crate::node_pairs::Footprint)>,
 }
 
 fn read_seed() -> Option<Seed> {
@@ -33,8 +39,12 @@ fn read_seed() -> Option<Seed> {
     let read = |name: &str| -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(dir.join(name)).expect("seed file")).expect("json")
     };
-    let overlay = read("overlay.json");
-    let bundle = read("bundle.json");
+    Some(seed_of(&read("overlay.json"), &read("bundle.json")))
+}
+
+/// The seed an overlay and a bundle describe, as the seed tool writes them or as
+/// [`SCENE`] keeps them.
+fn seed_of(overlay: &serde_json::Value, bundle: &serde_json::Value) -> Seed {
     let nodes = serde_json::from_value(overlay["nodes"].clone()).expect("nodes");
     let links = serde_json::from_value(overlay["links"].clone()).expect("links");
     let zones = overlay["zones"]
@@ -84,7 +94,7 @@ fn read_seed() -> Option<Seed> {
         })
         .collect();
     let models = bundle["robot_models"].as_array().expect("models");
-    let robots = bundle["robots"]
+    let robots: Vec<_> = bundle["robots"]
         .as_array()
         .expect("robots")
         .iter()
@@ -109,13 +119,23 @@ fn read_seed() -> Option<Seed> {
             )
         })
         .collect();
-    Some(Seed {
+    let by_serial = bundle["robots"]
+        .as_array()
+        .expect("robots")
+        .iter()
+        .zip(&robots)
+        .filter_map(|(robot, (_, model, body))| {
+            Some((robot["serial"].as_str()?.to_owned(), (model.clone(), *body)))
+        })
+        .collect();
+    Seed {
         nodes,
         links,
         zones,
         chargers,
         robots,
-    })
+        by_serial,
+    }
 }
 
 fn core_of(seed: &Seed) -> FleetCore {
@@ -450,17 +470,15 @@ fn on_its_route(
     releases: bool,
     said: bool,
 ) -> (RobotInput, RouteProgress) {
+    // It drives to the end of the route link it stands nearest, by the links' shapes.
     let world = core.world.as_ref().expect("a world");
-    let nearest = route
-        .iter()
-        .enumerate()
-        .filter_map(|(i, id)| {
-            let p = &world.graph.get_node(id)?.position;
-            Some((i, (p.x - at.0).hypot(p.y - at.1)))
+    let next = (1..route.len())
+        .filter_map(|i| {
+            let shape = world.graph.shape(&route[i - 1], &route[i])?;
+            Some((i, shape.place(at.0, at.1).0))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map_or(0, |(i, _)| i);
-    let next = (nearest + 1).min(route.len());
     let mut robot = RobotInput {
         theta: *theta,
         ..input(*id, at.0, at.1, false)
@@ -545,4 +563,202 @@ fn traffic_requests_on_a_frame() {
     if let Some(out) = std::env::var_os("PROBE_DECISIONS_OUT") {
         std::fs::write(out, written).expect("written");
     }
+}
+
+/// Every robot of `frame` as the fleet would read it on `core`: where the frame
+/// has it, with its seed model and body, its battery; a robot on a route drives it
+/// by releases and says how far along it is for the task the route is for, the
+/// rest stand idle.
+fn frame_inputs(core: &mut FleetCore, seed: &Seed, frame: &serde_json::Value) -> Vec<RobotInput> {
+    let mut inputs = Vec::new();
+    for robot in frame["robots"].as_array().expect("robots") {
+        let id: Uuid = robot["robot_id"]
+            .as_str()
+            .expect("id")
+            .parse()
+            .expect("uuid");
+        let at = (
+            robot["x"].as_f64().expect("x"),
+            robot["y"].as_f64().expect("y"),
+        );
+        let theta = robot["theta"].as_f64().unwrap_or(0.0);
+        let route: Vec<String> = serde_json::from_value(robot["route"].clone()).unwrap_or_default();
+        let mut input = if route.is_empty() {
+            RobotInput {
+                theta,
+                ..input(id, at.0, at.1, true)
+            }
+        } else {
+            let (mut input, progress) = on_its_route(core, &(id, at, theta, route), true, true);
+            if let RouteProgress::Next(next) = progress {
+                input.route_next = Some(next);
+            }
+            input.released_until = core.releases.get(&id).map(|r| r.until);
+            // Its word on how far it has got counts only for the task the route is for:
+            // without it the robot is placed as if it did not say.
+            let task = id;
+            core.route_heads.insert(
+                id,
+                RouteHead {
+                    task,
+                    from: [at.0, at.1],
+                    past_first: true,
+                },
+            );
+            input.reported_executing = Some(task);
+            input.reported_task = Some(task);
+            input
+        };
+        if let Some((model, body)) = robot["serial_number"]
+            .as_str()
+            .and_then(|serial| seed.by_serial.get(serial))
+        {
+            input.model_id = Some(model.clone());
+            input.footprint = Some(*body);
+        }
+        input.battery = robot["battery"].as_f64().unwrap_or(input.battery);
+        inputs.push(input);
+    }
+    inputs
+}
+
+/// The scene the tick ceilings are judged on: the `secondary_battery_300` reference
+/// seed's route network, chargers and robots, with the last frame of a 300-robot run
+/// on it, 204 robots on a route. Its `source` names the run. Made again with
+/// `python deploy/drills/fleet_bench_scene.py <seed dir> <redis dump> <out.json>
+/// [note]` from the seed directory and the run's rewind dump.
+const SCENE: &str = include_str!("../../tests/data/secondary_battery_300_run_end.json");
+
+/// [`SCENE`]'s seed and frame.
+fn scene() -> (Seed, serde_json::Value) {
+    let scene: serde_json::Value = serde_json::from_str(SCENE).expect("scene json");
+    (
+        seed_of(&scene["overlay"], &scene["bundle"]),
+        scene["frame"].clone(),
+    )
+}
+
+/// Runs `count` ticks of `inputs` on `core` after a first one, timing each step as a
+/// run's tick report does. The first is left out: it works out the drive shadow's
+/// and the node pairs' tables, which a run works out off its ticks. Returns each
+/// tick's `begin_tick`, ms, and the times by step.
+fn timed_ticks(
+    core: &mut FleetCore,
+    inputs: &[RobotInput],
+    count: usize,
+) -> (Vec<f64>, Arc<crate::tick_times::TickTimes>) {
+    use crate::tick_times::{Phase, TickTimes};
+    drop(core.begin_tick(inputs));
+    core.finish_tick();
+    let times = Arc::new(TickTimes::new(std::time::Duration::from_millis(200)));
+    core.set_tick_times(times.clone());
+    let ticks = (0..count)
+        .map(|_| {
+            let t = Instant::now();
+            drop(core.begin_tick(inputs));
+            let took = t.elapsed();
+            times.record(Phase::Core, took);
+            core.finish_tick();
+            took.as_secs_f64() * 1e3
+        })
+        .collect();
+    (ticks, times)
+}
+
+/// The middle of `ticks`, ms.
+fn median(ticks: &[f64]) -> f64 {
+    let mut sorted = ticks.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    sorted[sorted.len() / 2]
+}
+
+/// Each step `times` recorded, its median and largest, one per line.
+fn steps(times: &crate::tick_times::TickTimes) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for phase in crate::tick_times::Phase::ALL {
+        let exec = times.summary(phase).exec;
+        if exec.samples > 0 {
+            let ms = |us: u64| std::time::Duration::from_micros(us).as_secs_f64() * 1e3;
+            let _ = writeln!(
+                out,
+                "  {:<26} p50 {:7.1} ms · max {:7.1} ms",
+                phase.name(),
+                ms(exec.p50_us),
+                ms(exec.max_us)
+            );
+        }
+    }
+    out
+}
+
+/// The median tick on [`SCENE`]'s frame may take, ms: five times the 35 ms it
+/// took in a debug build when the ceiling was set, room for a slower machine.
+const BUSY_TICK_CEILING_MS: f64 = 5.0 * 35.0;
+
+/// The median tick of [`SCENE`]'s robots all standing idle where its seed puts
+/// them may take, ms: five times the 15 ms it took in a debug build when the
+/// ceiling was set.
+const IDLE_TICK_CEILING_MS: f64 = 5.0 * 15.0;
+
+/// A tick of 300 robots, 204 of them driving their routes, stays under its
+/// ceiling.
+#[test]
+fn a_tick_of_300_robots_on_their_routes_stays_under_its_ceiling() {
+    let (seed, frame) = scene();
+    let mut core = core_of(&seed);
+    let inputs = frame_inputs(&mut core, &seed, &frame);
+    assert_eq!(core.routes.len(), 204, "the frame's routes are laid");
+    let (ticks, times) = timed_ticks(&mut core, &inputs, 10);
+    let median = median(&ticks);
+    assert!(
+        median <= BUSY_TICK_CEILING_MS,
+        "a tick took {median:.1} ms, over {BUSY_TICK_CEILING_MS} ms; by step:\n{}",
+        steps(&times)
+    );
+}
+
+/// A tick of 300 robots standing idle where the seed puts them stays under its
+/// ceiling.
+#[test]
+fn a_tick_of_300_idle_robots_stays_under_its_ceiling() {
+    let (seed, _) = scene();
+    let mut core = core_of(&seed);
+    let inputs = inputs_of(&seed, seed.robots.len());
+    assert_eq!(inputs.len(), 300);
+    let (ticks, times) = timed_ticks(&mut core, &inputs, 20);
+    let median = median(&ticks);
+    assert!(
+        median <= IDLE_TICK_CEILING_MS,
+        "a tick took {median:.1} ms, over {IDLE_TICK_CEILING_MS} ms; by step:\n{}",
+        steps(&times)
+    );
+}
+
+/// What a whole `begin_tick` costs on [`SCENE`]'s frame, or on the frame at
+/// `PROBE_FRAME` on the seed at `PROBE_SEED_DIR` when both are set, and each timed
+/// step of it; then what each part costs called alone.
+#[test]
+#[ignore = "prints timings"]
+fn tick_on_a_frame() {
+    let (seed, frame) = match (read_seed(), std::env::var_os("PROBE_FRAME")) {
+        (Some(seed), Some(path)) => (
+            seed,
+            serde_json::from_slice(&std::fs::read(path).expect("frame file")).expect("json"),
+        ),
+        _ => scene(),
+    };
+    let mut core = core_of(&seed);
+    let inputs = frame_inputs(&mut core, &seed, &frame);
+    let routed = core.routes.len();
+    let (ticks, times) = timed_ticks(&mut core, &inputs, 20);
+    eprintln!(
+        "frame: {} robots, {routed} on a route ({} left after the ticks) · core p50 {:.1} ms · max {:.1}\n{}",
+        inputs.len(),
+        core.routes.len(),
+        median(&ticks),
+        ticks.iter().copied().fold(0.0, f64::max),
+        steps(&times)
+    );
+    print_parts(inputs.len(), &mut core, &inputs);
 }
