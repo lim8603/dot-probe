@@ -852,8 +852,10 @@ fn tick_with_work_waiting(waiting: usize) -> (f64, String) {
     let (seed, frame) = scene();
     let mut core = core_of(&seed);
     let inputs = frame_inputs(&mut core, &seed, &frame, true, Some(waiting));
+    order_each_mission(&mut core, &seed);
     assert_eq!(core.routes.len(), 204, "the frame's routes are laid");
     assert_eq!(core.missions.len(), 204 + waiting, "and its work");
+    assert_eq!(core.orders.records().len(), 204 + waiting, "as orders");
     let (ticks, times) = timed_ticks(&mut core, &inputs, 10);
     assert_eq!(core.task_robot.len(), 204, "the work in flight stays so");
     (median(&ticks), steps(&times))
@@ -924,6 +926,9 @@ fn tick_on_a_frame() {
     for (reports_task, waiting) in scenes {
         let mut core = core_of(&seed);
         let inputs = frame_inputs(&mut core, &seed, &frame, reports_task, waiting);
+        if waiting.is_some() {
+            order_each_mission(&mut core, &seed);
+        }
         let routed = core.routes.len();
         let (ticks, times) = timed_ticks(&mut core, &inputs, 20);
         eprintln!(

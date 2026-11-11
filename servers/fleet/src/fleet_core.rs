@@ -3950,12 +3950,6 @@ impl LedgerStamp {
     }
 }
 
-/// Each order's stamp and ledger row as a tick read them, for the next to read
-/// against (see [`FleetCore::witness_ledger`]).
-#[cfg(test)]
-#[derive(Default)]
-struct LedgerWitness(HashMap<Uuid, (LedgerStamp, OrderLedgerRow)>);
-
 /// What a tick hands the order ledger: every order the core holds with its
 /// stamp, and the rows of those the ledger asked for by their stamps.
 #[derive(Debug, Clone, Default)]
@@ -4209,10 +4203,9 @@ pub struct FleetCore {
     missions: MissionBook,
     /// Each order's stamp and ledger row as the tick before read them (see
     /// [`Self::witness_ledger`]); `None` where a test that times its ticks has
-    /// switched the reading off. Out of line: the core rides in the fleet loop's
-    /// future, which stays small.
+    /// switched the reading off.
     #[cfg(test)]
-    ledger_witness: Option<Box<LedgerWitness>>,
+    ledger_witness: Option<HashMap<Uuid, (LedgerStamp, OrderLedgerRow)>>,
     event_log: EventLog,
     /// Charge stations the fleet energy policy can reserve and command.
     chargers: Vec<Box<dyn ChargerPort>>,
@@ -4682,7 +4675,7 @@ impl FleetCore {
             traffic,
             missions: MissionBook::default(),
             #[cfg(test)]
-            ledger_witness: Some(Box::default()),
+            ledger_witness: Some(HashMap::new()),
             event_log: EventLog::new(),
             chargers: Vec::new(),
             charger_stands: Vec::new(),
@@ -5430,7 +5423,7 @@ impl FleetCore {
         let mut now = HashMap::with_capacity(rows.len());
         for ((order, stamp), row) in stamps.into_iter().zip(rows) {
             assert_eq!(order, row.order_id, "stamps and rows in one order");
-            if let Some((before, held)) = witness.0.get(&order)
+            if let Some((before, held)) = witness.get(&order)
                 && *before == stamp
             {
                 assert!(
@@ -5440,7 +5433,7 @@ impl FleetCore {
             }
             now.insert(order, (stamp, row));
         }
-        self.ledger_witness = Some(Box::new(LedgerWitness(now)));
+        self.ledger_witness = Some(now);
     }
 
     /// Configure the topology (route graph + zones) that enables in-tick
@@ -7398,12 +7391,7 @@ impl FleetCore {
         // order -> (external id, held as a restart suspect, held over its deadline)
         let mut held: BTreeMap<OrderId, (String, bool, bool)> = BTreeMap::new();
         for (mission, hold) in &self.held {
-            let Some(record) = self
-                .orders
-                .records()
-                .iter()
-                .find(|r| r.missions().contains(mission))
-            else {
+            let Some(record) = self.orders.record_of_mission(*mission) else {
                 continue;
             };
             let entry = held
@@ -7514,9 +7502,7 @@ impl FleetCore {
     fn note_ending(&mut self, mission_id: MissionId, reason: EndReason) {
         let Some(order_id) = self
             .orders
-            .records()
-            .iter()
-            .find(|r| r.missions().contains(&mission_id))
+            .record_of_mission(mission_id)
             .map(|r| r.order().id())
         else {
             return;
@@ -14713,9 +14699,7 @@ impl FleetCore {
     /// The payload type of the transport order `mission_id` serves, if any.
     fn payload_type_of(&self, mission_id: MissionId) -> Option<String> {
         self.orders
-            .records()
-            .iter()
-            .find(|r| r.missions().contains(&mission_id))
+            .record_of_mission(mission_id)
             .and_then(|r| match &r.order().spec().intent {
                 OrderIntent::Transport { payload_type, .. } => Some(payload_type.clone()),
                 _ => None,
@@ -14890,11 +14874,7 @@ impl FleetCore {
             _ => outcome,
         };
         let robot = *self.mission_robot.get(&mission_id)?;
-        let record = self
-            .orders
-            .records()
-            .iter()
-            .find(|r| r.missions().contains(&mission_id))?;
+        let record = self.orders.record_of_mission(mission_id)?;
         // A software update carries no payload, nor does a move without a pick
         // or drop: nothing to hold. A move pinned to a robot can carry steps
         // that take a payload off it.
@@ -15109,11 +15089,7 @@ impl FleetCore {
         self.held
             .iter()
             .filter_map(|(mission, hold)| {
-                let record = self
-                    .orders
-                    .records()
-                    .iter()
-                    .find(|r| r.missions().contains(mission))?;
+                let record = self.orders.record_of_mission(*mission)?;
                 Some(crate::wire::HeldMission {
                     order_id: record.order().id().to_string(),
                     external_id: record.external_id().to_owned(),
@@ -15144,9 +15120,7 @@ impl FleetCore {
     pub fn order_of_mission(&self, mission: Uuid) -> Option<Uuid> {
         let mission = MissionId::from_uuid(mission);
         self.orders
-            .records()
-            .iter()
-            .find(|r| r.missions().contains(&mission))
+            .record_of_mission(mission)
             .map(|r| r.order().id().as_uuid())
     }
 
@@ -15539,9 +15513,7 @@ impl FleetCore {
         let cause = hold.cause;
         let order = self
             .orders
-            .records()
-            .iter()
-            .find(|r| r.missions().contains(&mission_id))
+            .record_of_mission(mission_id)
             .map(|r| (r.order().id(), r.external_id().to_owned()));
         if let Some((order_id, external_id)) = order {
             self.report_held(&external_id, order_id, cause, place);
@@ -15995,14 +15967,9 @@ impl FleetCore {
             .find(|m| m.id() == mission_id)
             .is_some_and(Self::under_way);
         under_way
-            || self
-                .orders
-                .records()
-                .iter()
-                .find(|r| r.missions().contains(&mission_id))
-                .is_some_and(|r| {
-                    matches!(r.order().spec().intent, OrderIntent::SoftwareUpdate { .. })
-                })
+            || self.orders.record_of_mission(mission_id).is_some_and(|r| {
+                matches!(r.order().spec().intent, OrderIntent::SoftwareUpdate { .. })
+            })
     }
 
     /// The robot a task's mission is bound to, if that binding exists.
@@ -17020,9 +16987,7 @@ impl FleetCore {
             return 0;
         };
         self.orders
-            .records()
-            .iter()
-            .find(|r| r.missions().contains(&mission))
+            .record_of_mission(mission)
             .map_or(0, |r| r.order().spec().priority)
     }
 

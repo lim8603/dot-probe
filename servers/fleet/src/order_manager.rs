@@ -14,7 +14,7 @@
 //! while the implementation returns one element: a comprehensive model does not
 //! require a comprehensive implementation. See ADR-021.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use probe_fleet_interface::{HOST_EXTRA_KEY, capability};
 use serde::{Deserialize, Serialize};
@@ -343,6 +343,9 @@ pub struct OrderOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct OrderManager {
     records: Stamped<OrderRecord>,
+    /// Each linked mission's order by its place in `records`: the first that
+    /// names it, as reading them in order finds it.
+    place_of_mission: HashMap<MissionId, usize>,
 }
 
 impl OrderManager {
@@ -359,6 +362,10 @@ impl OrderManager {
         for record in records {
             let id = record.order.id();
             if !self.records.iter().any(|held| held.order.id() == id) {
+                let place = self.records.len();
+                for mission in &record.missions {
+                    self.place_of_mission.entry(*mission).or_insert(place);
+                }
                 self.records.push(record);
             }
         }
@@ -417,9 +424,13 @@ impl OrderManager {
         order_id: OrderId,
         missions: Vec<MissionId>,
     ) -> Result<(), FleetDomainError> {
-        let record = self.record_mut(order_id)?;
+        let place = self.place_of(order_id)?;
+        let record = &mut self.records[place];
         record.order.process()?;
-        record.missions = missions;
+        for mission in &missions {
+            self.place_of_mission.entry(*mission).or_insert(place);
+        }
+        self.records[place].missions = missions;
         Ok(())
     }
 
@@ -465,10 +476,25 @@ impl OrderManager {
     /// ultimately serves. See ADR-052 §4.
     #[must_use]
     pub fn external_id_for_mission(&self, mission_id: MissionId) -> Option<&str> {
-        self.records
-            .iter()
-            .find(|r| r.missions.contains(&mission_id))
+        self.record_of_mission(mission_id)
             .map(|r| r.external_id.as_str())
+    }
+
+    /// The order `mission_id` was linked to, if the fleet still holds it: the
+    /// first that names the mission.
+    #[must_use]
+    pub fn record_of_mission(&self, mission_id: MissionId) -> Option<&OrderRecord> {
+        self.records.get(*self.place_of_mission.get(&mission_id)?)
+    }
+
+    /// Notes afresh which order each linked mission is of, after orders left.
+    fn note_missions(&mut self) {
+        self.place_of_mission.clear();
+        for (place, record) in self.records.iter().enumerate() {
+            for mission in &record.missions {
+                self.place_of_mission.entry(*mission).or_insert(place);
+            }
+        }
     }
 
     /// The live orders whose exposure deadline has passed at `now_ms`, each as
@@ -530,12 +556,16 @@ impl OrderManager {
     }
 
     fn record_mut(&mut self, order_id: OrderId) -> Result<&mut OrderRecord, FleetDomainError> {
-        let place = self
-            .records
+        let place = self.place_of(order_id)?;
+        Ok(&mut self.records[place])
+    }
+
+    /// Where the order of `order_id` is among the records.
+    fn place_of(&self, order_id: OrderId) -> Result<usize, FleetDomainError> {
+        self.records
             .iter()
             .position(|r| r.order.id() == order_id)
-            .ok_or(FleetDomainError::OrderNotFound(order_id))?;
-        Ok(&mut self.records[place])
+            .ok_or(FleetDomainError::OrderNotFound(order_id))
     }
 
     /// Record that a linked mission reached a terminal state.
@@ -575,10 +605,19 @@ impl OrderManager {
         mission_id: MissionId,
         count: impl FnOnce(&mut OrderRecord),
     ) -> Option<OrderOutcome> {
+        // The mission's order by the index, or where that one has ended, the
+        // first live order that names it, read in order.
+        let live = |r: &OrderRecord| !r.order.state().is_terminal();
         let place = self
-            .records
-            .iter()
-            .position(|r| !r.order.state().is_terminal() && r.missions.contains(&mission_id))?;
+            .place_of_mission
+            .get(&mission_id)
+            .copied()
+            .filter(|place| self.records.get(*place).is_some_and(live))
+            .or_else(|| {
+                self.records
+                    .iter()
+                    .position(|r| live(r) && r.missions.contains(&mission_id))
+            })?;
         let record = &mut self.records[place];
         record.finished += 1;
         count(record);
@@ -632,8 +671,11 @@ impl OrderManager {
     /// Take out the terminal orders among `ids`, oldest first. Live orders
     /// named there stay.
     pub fn retire(&mut self, ids: &std::collections::HashSet<uuid::Uuid>) -> Vec<OrderRecord> {
-        self.records
-            .take_where(|r| r.order.state().is_terminal() && ids.contains(&r.order.id().as_uuid()))
+        let retired = self
+            .records
+            .take_where(|r| r.order.state().is_terminal() && ids.contains(&r.order.id().as_uuid()));
+        self.note_missions();
+        retired
     }
 
     /// Drop terminal orders older than the newest `keep` of them.
@@ -657,6 +699,7 @@ impl OrderManager {
             drop_count -= usize::from(dropped);
             dropped
         }));
+        self.note_missions();
     }
 }
 
@@ -1137,5 +1180,86 @@ mod tests {
         manager.link(id, vec![m]).expect("link");
         manager.note_mission_finished(m, true);
         assert!(manager.overdue(u64::MAX).is_empty());
+    }
+
+    /// What reading every order answers: the first that names the mission.
+    fn scanned(manager: &OrderManager, mission: MissionId) -> Option<OrderId> {
+        manager
+            .records()
+            .iter()
+            .find(|r| r.missions().contains(&mission))
+            .map(|r| r.order().id())
+    }
+
+    /// An order is found by any of its missions once they are linked, when it is
+    /// read back after a restart, and where it stands after other orders retire
+    /// or are dropped; a mission of an order that left, or of none, finds none.
+    #[test]
+    fn an_order_is_found_by_its_missions() {
+        let found = |manager: &OrderManager, mission| {
+            let order = manager.record_of_mission(mission).map(|r| r.order().id());
+            assert_eq!(order, scanned(manager, mission), "as reading every order");
+            order
+        };
+        let orders = [order(), order(), order()];
+        let ids = orders.each_ref().map(Order::id);
+        let missions = [(); 3].map(|()| [MissionId::new(), MissionId::new()]);
+        let [first, second, third] = orders;
+
+        let mut manager = OrderManager::new();
+        manager.accept(first, "MES-1", None);
+        assert!(found(&manager, missions[0][0]).is_none(), "not linked yet");
+        manager.link(ids[0], missions[0].to_vec()).expect("link");
+        manager.accept(second, "MES-2", None);
+        manager.link(ids[1], missions[1].to_vec()).expect("link");
+        let mut before_restart = OrderManager::new();
+        before_restart.accept(third, "MES-3", None);
+        before_restart
+            .link(ids[2], missions[2].to_vec())
+            .expect("link");
+        manager.restore(before_restart.records().to_vec());
+        for (id, of) in ids.iter().zip(&missions) {
+            for mission in of {
+                assert_eq!(found(&manager, *mission), Some(*id));
+            }
+        }
+        assert!(found(&manager, MissionId::new()).is_none());
+
+        for mission in missions[0] {
+            manager.note_mission_finished(mission, true);
+        }
+        let retired = manager.retire(&std::collections::HashSet::from([ids[0].as_uuid()]));
+        assert_eq!(retired.len(), 1);
+        assert!(found(&manager, missions[0][0]).is_none(), "retired");
+        for place in 1..3 {
+            for mission in missions[place] {
+                assert_eq!(found(&manager, mission), Some(ids[place]));
+            }
+        }
+
+        for mission in missions[1] {
+            manager.note_mission_finished(mission, true);
+        }
+        manager.retain_recent_terminal(0);
+        assert!(found(&manager, missions[1][1]).is_none(), "dropped");
+        assert_eq!(found(&manager, missions[2][1]), Some(ids[2]));
+    }
+
+    /// A mission that ends after its order did counts on no order, and the
+    /// order's tallies stay as they were.
+    #[test]
+    fn a_mission_of_an_ended_order_counts_on_none() {
+        let mut manager = OrderManager::new();
+        let order = order();
+        let id = order.id();
+        let missions = [MissionId::new(), MissionId::new()];
+        manager.accept(order, "MES-1", None);
+        manager.link(id, missions.to_vec()).expect("link");
+        manager.cancel(id, CancelKind::InFlight).expect("cancel");
+        assert!(manager.note_mission_finished(missions[0], true).is_none());
+        assert!(manager.note_mission_cancelled(missions[1], true).is_none());
+        let record = &manager.records()[0];
+        assert_eq!((record.finished, record.cancelled), (0, 0));
+        assert_eq!(record.order().state(), OrderState::Cancelled);
     }
 }
