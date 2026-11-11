@@ -108,3 +108,8 @@ applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
 date = 2026-10-24
 uncertain = true
 
+[[testimony]]
+id = "M-26"
+statement = "차선이 만나는 자리마다 교차로 구역을 둘 필요는 없다: 그림자(로봇이 곧 지나갈 자리) 제어가 있으면 두 로봇의 그림자가 겹칠 때 속도 조절과 우선순위로 풀어, 모든 교차 지점을 교차로 구역으로 만들지 않고도 운영할 수 있었다(그것만으로 충분한 까닭과, 구역을 둔 자리와 두지 않은 자리를 가르는 기준은 증언에 없다)."
+applies_to = { universal = true }
+date = 2026-11-11
