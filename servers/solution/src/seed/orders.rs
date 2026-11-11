@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::knowledge::{PackIssue, issue};
-use super::layout::{Placed, Site, number};
+use super::layout::{Placed, PlacedKind, Site, number};
 use super::spec::SiteSpec;
 
 /// One standing rule, in the order simulator's schedule format.
@@ -262,4 +262,45 @@ fn join<'a>(spec: &'a SiteSpec, site: &'a Site, left_out: &mut Vec<String>) -> V
         }
     }
     pairs
+}
+
+/// How busy an exit is: the set-downs an hour its rules send to its busiest
+/// port, and the share of the time a robot holds that port.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExitLoad {
+    pub exit: String,
+    pub per_hour: f64,
+    pub utilization: f64,
+}
+
+/// The load on every exit of `site` from `rules`, a robot holding a port
+/// `port_time` seconds per set-down: each rule sets down once a period.
+#[must_use]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "periods of minutes and a few hundred rules"
+)]
+pub fn exit_loads(site: &Site, rules: &[OrderRule], port_time: f64) -> Vec<ExitLoad> {
+    site.equipment
+        .iter()
+        .filter(|e| e.kind == PlacedKind::Exit)
+        .map(|e| {
+            let per_hour = e
+                .ports
+                .iter()
+                .map(|port| {
+                    rules
+                        .iter()
+                        .filter(|r| r.destination == port.id && r.period_secs > 0)
+                        .map(|r| 3600.0 / r.period_secs as f64)
+                        .sum::<f64>()
+                })
+                .fold(0.0, f64::max);
+            ExitLoad {
+                exit: e.id.clone(),
+                per_hour,
+                utilization: per_hour * port_time / 3600.0,
+            }
+        })
+        .collect()
 }

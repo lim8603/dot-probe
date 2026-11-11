@@ -58,6 +58,8 @@ heading_deviation = { value = 45, unit = "deg", basis = { assumption = "A-140" }
 order_utilization = { value = 0.7, unit = "ratio", basis = { assumption = "A-150" } }
 order_duration = { value = 300, unit = "s", basis = { assumption = "A-151" } }
 order_jitter = { value = 0.2, unit = "ratio", basis = { assumption = "A-152" } }
+exit_port_time = { value = 45, unit = "s", basis = { assumption = "A-161" } }
+exit_port_utilization = { value = 0.6, unit = "ratio", basis = { assumption = "A-162" } }
 support_width_ratio = { value = 0.8, unit = "ratio", basis = { assumption = "A-154" } }
 body_cog_height = { value = 0.3, unit = "m", basis = { assumption = "A-155" } }
 field_front_margin = { value = 0.81, unit = "m", basis = { assumption = "A-156" } }

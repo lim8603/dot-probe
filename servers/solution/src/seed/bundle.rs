@@ -19,7 +19,7 @@ use super::background::{Background, SEMANTICS};
 use super::knowledge::{KnowledgePack, PackIssue, issue};
 use super::layout::{PlacedKind, Site, number, top};
 use super::net::{NodeRole, xy};
-use super::orders::Orders;
+use super::orders::{Orders, exit_loads};
 use super::overlay::{model_stand_in, stand_in};
 use super::site::Handover;
 use super::spec::SiteSpec;
@@ -605,6 +605,23 @@ pub fn report(
             site.pitch,
             per_bay.join(" · ")
         );
+    }
+    if let Some(port) = site.exit_port {
+        let loads = exit_loads(site, &orders.rules, port.time);
+        if let Some(busiest) = loads
+            .iter()
+            .max_by(|a, b| a.utilization.total_cmp(&b.utilization))
+        {
+            let _ = writeln!(
+                out,
+                "- exits {}: the busiest, {}, takes {:.1} an hour, its port held {:.0} % of the time (at most {:.0} %)",
+                loads.len(),
+                busiest.exit,
+                busiest.per_hour,
+                busiest.utilization * 100.0,
+                port.utilization * 100.0
+            );
+        }
     }
     out.push_str("\n## What the values rest on\n\n");
     out.push_str(by_basis);

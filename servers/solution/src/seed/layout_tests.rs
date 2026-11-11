@@ -6,7 +6,7 @@ use super::bundle::{bundle, drive_jerk, field_front_margin, stand_decel};
 use super::knowledge::KnowledgePack;
 use super::layout::{Params, PlacedKind, Site, lay_out};
 use super::net::{EdgeKind, dist, xy};
-use super::orders::{OrderRule, ScheduleFile, orders, with_transfers};
+use super::orders::{OrderRule, ScheduleFile, exit_loads, orders, with_transfers};
 use super::overlay::{LAYOUT_CHECKS, judge, overlay};
 use super::render::{Sheet, layout_svg, sheet_svg};
 use super::spec::SiteSpec;
@@ -1023,4 +1023,85 @@ fn junctions_in_a_row_leave_a_node_between_them() {
         })
         .collect();
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// The 300-robot spec with `edit` made to its text, parsed and laid out.
+fn battery_bays_edited(edit: impl Fn(&str) -> String) -> Result<Site, Vec<String>> {
+    let pack = pack();
+    let text = std::fs::read_to_string(
+        repository().join("data/reference_seeds/secondary_battery_300.toml"),
+    )
+    .unwrap();
+    let (spec, _) = SiteSpec::parse(&edit(&text), &pack)
+        .map_err(|issues| issues.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    lay_out(&spec, &pack).map_err(|issues| issues.iter().map(ToString::to_string).collect())
+}
+
+const EXIT_TIME_LINE: &str =
+    "exit_port_time = { value = 45, unit = \"s\", basis = { assumption = \"A-161\" } }\n";
+const EXIT_SHARE_LINE: &str = "exit_port_utilization = { value = 0.6, unit = \"ratio\", basis = { assumption = \"A-162\" } }\n";
+
+/// The exits grow with the flow they take: one carries the 50-robot site, and
+/// each bay of a hundred robots needs two to keep every exit port within the
+/// share of the time the spec allows.
+#[test]
+fn the_exits_follow_the_flow() {
+    for (name, (spec, site, _), each) in [
+        ("50 robots", battery_50(), 1),
+        ("three bays", battery_bays(), 2),
+    ] {
+        let port = site.exit_port.expect("the spec sizes its exits");
+        assert_eq!(site.exits.len(), site.bays * spec.exits.len(), "{name}");
+        for group in &site.exits {
+            assert_eq!(group.wanted, each, "{name}, bay {}", group.bay);
+            assert_eq!(group.units.len(), each, "{name}, bay {}", group.bay);
+        }
+        let found = orders("battery", &spec, &site).unwrap();
+        let loads = exit_loads(&site, &found.rules, port.time);
+        assert_eq!(loads.len(), site.bays * each, "{name}");
+        for load in &loads {
+            assert!(load.per_hour > 0.0, "{name}: {} takes nothing", load.exit);
+            assert!(
+                load.utilization <= port.utilization + 1e-9,
+                "{name}: {} is held {:.2} of the time against {:.2}",
+                load.exit,
+                load.utilization,
+                port.utilization
+            );
+        }
+        assert!(
+            site.warnings.is_empty(),
+            "{name}: {}",
+            site.warnings.join("\n")
+        );
+    }
+}
+
+/// A spec that does not size its exits sets one per entry in each bay.
+#[test]
+fn a_spec_without_exit_values_sets_one_exit_per_entry() {
+    let site = battery_bays_edited(|text| {
+        assert!(text.contains(EXIT_TIME_LINE) && text.contains(EXIT_SHARE_LINE));
+        text.replacen(EXIT_TIME_LINE, "", 1)
+            .replacen(EXIT_SHARE_LINE, "", 1)
+    })
+    .unwrap();
+    assert!(site.exit_port.is_none());
+    assert_eq!(site.exits.len(), 3);
+    for group in &site.exits {
+        assert_eq!(group.units.len(), 1, "bay {}", group.bay);
+    }
+}
+
+/// The two exit values size the exits together: one alone is refused.
+#[test]
+fn the_exit_values_come_together() {
+    let issues = battery_bays_edited(|text| text.replacen(EXIT_SHARE_LINE, "", 1)).unwrap_err();
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.contains("values.exit_port_utilization")
+                && i.contains("give both or neither")),
+        "{issues:?}"
+    );
 }

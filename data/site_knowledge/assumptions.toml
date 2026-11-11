@@ -1234,7 +1234,7 @@ recorded = 2026-10-26
 
 [[assumption]]
 id = "A-149"
-statement = "이차전지 레퍼런스 현장의 완제품은 모듈 · 팩 구역 남쪽 반쪽(검사 · 포장 라인 쪽) 동쪽 끝의 출하 컨베이어 하나로 동쪽 벽을 관통해 나가며, 반입 · 출하 지게차 구역을 따로 나누기 전까지 출하 도크 자리를 이 컨베이어가 대신한다."
+statement = "이차전지 레퍼런스 현장의 완제품은 모듈 · 팩 구역 남쪽 반쪽(검사 · 포장 라인 쪽) 동쪽 끝의 출하 컨베이어로 동쪽 벽을 관통해 나가며, 컨베이어는 포트 하나의 사용률이 상한(A-162)을 넘지 않도록 물동량에 맞춘 수만큼 동쪽 벽을 따라 나란히 둔다. 반입 · 출하 지게차 구역을 따로 나누기 전까지 출하 도크 자리를 이 컨베이어가 대신한다."
 applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
 where_to_look = "완제품 창고 · 출하 도크(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
 recorded = 2026-10-26
@@ -1334,4 +1334,22 @@ value = 100
 unit = "robot"
 applies_to = { industry = ["secondary_battery"] }
 where_to_look = "라인 증설을 남북 병렬로 한 이차전지 · 제조 공장 사례 · 현장 도면 · 라인 한 줄이 맡는 로봇 대수 기록"
+recorded = 2026-11-11
+
+[[assumption]]
+id = "A-161"
+statement = "이차전지 레퍼런스 현장의 출하 컨베이어 포트는 완제품을 한 번 내려놓는 데 로봇이 45 s 를 쓴다고 둔다 — 진입과 도킹에 약 20 s, 이재 핸드셰이크에 약 13 s, 나머지는 이탈이다. 이 동안 다른 로봇은 그 포트에 들어갈 수 없다."
+value = 45
+unit = "s"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "현장 출하 포트의 사이클 타임 기록(도킹 · 이재 · 이탈 구간별) · 컨베이어 이재 핸드셰이크 사양 · 장비사 자료"
+recorded = 2026-11-11
+
+[[assumption]]
+id = "A-162"
+statement = "이차전지 레퍼런스 현장의 출하 컨베이어 포트 하나의 사용률은 0.6 을 넘지 않게 둔다 — 포트가 하나인 대기 줄은 사용률이 그보다 높으면 기다리는 로봇과 대기 시간이 급히 길어진다."
+value = 0.6
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "현장 출하 도크 · 출하 포트의 가동률과 대기 줄 길이 기록 · 물류 설비 설계 기준"
 recorded = 2026-11-11

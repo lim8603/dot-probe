@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use super::background::Frame;
 use super::knowledge::{KnowledgePack, PackIssue, issue};
 use super::net::{BranchKind, Graph, LaneKind, Net, Pt, pt, xy};
+use super::orders::{exit_loads, orders};
 use super::site::{Fill, Half, ZoneSpec};
 use super::spec::{SiteSpec, Valued};
 use crate::entities::robot_models::DEFAULT_FIELD_SIDE_MARGIN_MM;
@@ -60,6 +61,55 @@ pub struct Params {
     pub charger_ratio: f64,
     /// Robots one process line holds; `None` lays the site out as one line.
     pub bay_robots: Option<f64>,
+    /// How busy an exit's port may run; `None` sets one exit per entry.
+    pub exit_port: Option<ExitPort>,
+}
+
+/// What sizes the exits: as many stand side by side as keep each one's port
+/// within `utilization`, a robot holding it `time` per set-down.
+#[derive(Debug, Clone, Copy)]
+pub struct ExitPort {
+    /// Seconds a robot holds the port per set-down: in, docked, the transfer, out.
+    pub time: f64,
+    /// The largest share of the time one port may be held.
+    pub utilization: f64,
+}
+
+impl ExitPort {
+    /// Reads `exit_port_time` and `exit_port_utilization`, which come together
+    /// or not at all; a defect goes to `issues`.
+    fn read(spec: &SiteSpec, issues: &mut Vec<PackIssue>) -> Option<Self> {
+        match (
+            spec.values.get("exit_port_time").map(number),
+            spec.values.get("exit_port_utilization").map(number),
+        ) {
+            (None, None) => None,
+            (Some(Some(time)), Some(Some(utilization)))
+                if time > 0.0 && utilization > 0.0 && utilization <= 1.0 =>
+            {
+                Some(Self { time, utilization })
+            }
+            (Some(_), Some(_)) => {
+                issues.push(issue(
+                    "values.exit_port_time",
+                    "the exits are sized by one time above 0 and one share above 0 and at most 1",
+                ));
+                None
+            }
+            (time, _) => {
+                let missing = if time.is_none() {
+                    "exit_port_time"
+                } else {
+                    "exit_port_utilization"
+                };
+                issues.push(issue(
+                    format!("values.{missing}"),
+                    "`exit_port_time` and `exit_port_utilization` size the exits together; give both or neither",
+                ));
+                None
+            }
+        }
+    }
 }
 
 const GEOMETRY: [&str; 15] = [
@@ -162,6 +212,7 @@ impl Params {
             }
             None => None,
         };
+        let exit_port = ExitPort::read(spec, &mut issues);
         if !issues.is_empty() {
             return Err(issues);
         }
@@ -206,6 +257,7 @@ impl Params {
                 .and_then(number)
                 .unwrap_or(DEFAULT_CHARGER_RATIO),
             bay_robots,
+            exit_port,
         })
     }
 }
@@ -329,6 +381,10 @@ pub struct Site {
     pub pitch: f64,
     /// The bay each wait spot stands in, by the spot's id.
     pub wait_bays: BTreeMap<String, usize>,
+    /// The exits of each `[[exit]]` entry in each bay.
+    pub exits: Vec<ExitGroup>,
+    /// What sized the exits; `None` when the spec sets one per entry.
+    pub exit_port: Option<ExitPort>,
     pub strips: Vec<Strip>,
     pub equipment: Vec<Placed>,
     pub blocks: Vec<Block>,
@@ -342,6 +398,19 @@ pub struct Site {
     pub min_link: f64,
     pub notes: Vec<String>,
     pub warnings: Vec<String>,
+}
+
+/// The exits one `[[exit]]` entry sets in one bay, side by side along the
+/// east wall.
+#[derive(Debug, Clone)]
+pub struct ExitGroup {
+    /// The entry's index in the spec.
+    pub entry: usize,
+    pub bay: usize,
+    /// How many the exit sizing asked for.
+    pub wanted: usize,
+    /// The ids of those the wall had room for.
+    pub units: Vec<String>,
 }
 
 /// Rounds to the nearest half metre, the grid the building is set out on.
@@ -389,6 +458,65 @@ struct PendingBank {
 
 /// Lays the site out.
 ///
+/// With [`ExitPort`] values the exits are sized to the flow: each entry has
+/// one in each bay to begin with, the site is laid out and its order rules
+/// worked out, and an entry whose busiest exit port is held longer than the
+/// share allowed gets one more exit in that bay, until none is or the east
+/// wall has no room for another, which `warnings` names. Another exit adds
+/// rules and slows every period of its model, so each round reads the rules
+/// of its own layout; the same spec gives the same rounds.
+///
+/// # Errors
+/// Values the layout needs and the spec lacks, a fleet the lane pairs are too
+/// narrow for, or exits to size and no order values to size them by.
+pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIssue>> {
+    let mut counts: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    loop {
+        let mut site = place(spec, pack, &counts)?;
+        let Some(port) = site.exit_port else {
+            return Ok(site);
+        };
+        // A rule's name does not change how often it fires.
+        let found = orders("", spec, &site)?;
+        let loads = exit_loads(&site, &found.rules, port.time);
+        let busiest = |units: &[String]| {
+            loads
+                .iter()
+                .filter(|l| units.contains(&l.exit))
+                .map(|l| l.utilization)
+                .fold(0.0, f64::max)
+        };
+        let mut grown = false;
+        let mut short = Vec::new();
+        for group in &site.exits {
+            let held = busiest(&group.units);
+            if held <= port.utilization + 1e-9 {
+                continue;
+            }
+            if group.units.len() == group.wanted {
+                counts.insert((group.entry, group.bay), group.wanted + 1);
+                grown = true;
+            } else {
+                short.push(format!(
+                    "{} in bay {}: the east wall holds {} exit(s), the busiest port held {:.0} % of the time against {:.0} %",
+                    spec.exits[group.entry].equipment,
+                    group.bay,
+                    group.units.len(),
+                    held * 100.0,
+                    port.utilization * 100.0
+                ));
+            }
+        }
+        if !grown {
+            site.warnings.extend(short);
+            return Ok(site);
+        }
+    }
+}
+
+/// Lays the site out with `exits[(entry, bay)]` exits for each `[[exit]]`
+/// entry in each bay, one where it names none.
+///
 /// # Errors
 /// Values the layout needs and the spec lacks, or a fleet the lane pairs are
 /// too narrow for.
@@ -400,7 +528,11 @@ struct PendingBank {
     clippy::many_single_char_names,
     reason = "the geometry reads as its formulas: `h` half a lane pair, `p` the site values"
 )]
-pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIssue>> {
+fn place(
+    spec: &SiteSpec,
+    pack: &KnowledgePack,
+    exits: &BTreeMap<(usize, usize), usize>,
+) -> Result<Site, Vec<PackIssue>> {
     let p = Params::read(spec)?;
     let n = spec.robots as usize;
     #[allow(
@@ -1039,59 +1171,80 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
     // Exits: past the last cross aisle, docked into from its east lane where
     // the port keeps its distance from the aisle's stops, nearest the half's
     // middle, and running out through the east wall, which moves east to hold
-    // them.
+    // them. More than one of an entry stand side by side along the wall, the
+    // equipment gap between them, each in the next place nearest the middle.
     let east_lane = xs[xs.len() - 1] + h;
-    for (bay, exit) in (0..bays).flat_map(|bay| spec.exits.iter().map(move |e| (bay, e))) {
+    let mut exit_groups = Vec::new();
+    for (bay, (entry, exit)) in
+        (0..bays).flat_map(|bay| spec.exits.iter().enumerate().map(move |e| (bay, e)))
+    {
         let Some(arch) = catalogue(&exit.equipment) else {
             continue;
         };
+        let wanted = exits.get(&(entry, bay)).copied().unwrap_or(1);
+        let mut group = ExitGroup {
+            entry,
+            bay,
+            wanted,
+            units: Vec::new(),
+        };
         let face_w = arch.values.get("width").and_then(bottom).unwrap_or(0.0);
         let depth = arch.values.get("depth").and_then(top).unwrap_or(0.0);
+        let apart = face_w + gap_of(&exit.equipment);
         let (hy0, hy1) = halves(bay, exit.half);
         let middle = half_m(f64::midpoint(hy0, hy1));
-        let Some(yc) = search(middle, (hy1 - hy0 - face_w) / 2.0)
-            .into_iter()
-            .find(|&y| net.free(pt(east_lane, y), stop_gap, None))
-        else {
-            warnings.push(format!(
-                "{}: no place on the east aisle keeps its distance",
-                arch.label
-            ));
-            continue;
-        };
-        let x0 = east_lane + clear;
-        let wall = ((x0 + depth - p.wall_thickness) * 2.0).ceil() / 2.0;
-        if wall > width {
-            notes.push(format!(
-                "{} at the east end: the building grows from {width} m to {wall} m long",
-                arch.label
-            ));
-            width = wall;
+        let mut taken: Vec<f64> = Vec::new();
+        for _ in 0..wanted {
+            let Some(yc) = search(middle, (hy1 - hy0 - face_w) / 2.0)
+                .into_iter()
+                .find(|&y| {
+                    taken.iter().all(|&t| (y - t).abs() >= apart - 1e-6)
+                        && net.free(pt(east_lane, y), stop_gap, None)
+                })
+            else {
+                warnings.push(format!(
+                    "{}: no place on the east aisle keeps its distance",
+                    arch.label
+                ));
+                break;
+            };
+            taken.push(yc);
+            let x0 = east_lane + clear;
+            let wall = ((x0 + depth - p.wall_thickness) * 2.0).ceil() / 2.0;
+            if wall > width {
+                notes.push(format!(
+                    "{} at the east end: the building grows from {width} m to {wall} m long",
+                    arch.label
+                ));
+                width = wall;
+            }
+            let id = next_id(&strips[strips.len() - 1].code, &arch.code);
+            group.units.push(id.clone());
+            equipment.push(Placed {
+                id,
+                archetype: exit.equipment.clone(),
+                name: arch.label.clone(),
+                zone: exit.zone.clone(),
+                kind: PlacedKind::Exit,
+                // To the wall's outer face: at least its own depth, past the wall.
+                rect: [
+                    x0,
+                    yc - face_w / 2.0,
+                    width + p.wall_thickness,
+                    yc + face_w / 2.0,
+                ],
+                ports: Vec::new(),
+                restricted: restricted_of(&exit.equipment),
+                transfer_height: height_of(&exit.equipment),
+                bay,
+            });
+            pending.push(PendingPort {
+                equipment: equipment.len() - 1,
+                root: [east_lane, yc],
+                end: [x0 + p.dock_inset, yc],
+            });
         }
-        let id = next_id(&strips[strips.len() - 1].code, &arch.code);
-        equipment.push(Placed {
-            id,
-            archetype: exit.equipment.clone(),
-            name: arch.label.clone(),
-            zone: exit.zone.clone(),
-            kind: PlacedKind::Exit,
-            // To the wall's outer face: at least its own depth, past the wall.
-            rect: [
-                x0,
-                yc - face_w / 2.0,
-                width + p.wall_thickness,
-                yc + face_w / 2.0,
-            ],
-            ports: Vec::new(),
-            restricted: restricted_of(&exit.equipment),
-            transfer_height: height_of(&exit.equipment),
-            bay,
-        });
-        pending.push(PendingPort {
-            equipment: equipment.len() - 1,
-            root: [east_lane, yc],
-            end: [x0 + p.dock_inset, yc],
-        });
+        exit_groups.push(group);
     }
     for pp in pending {
         place_port(
@@ -1302,6 +1455,8 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
         bays,
         pitch,
         wait_bays,
+        exits: exit_groups,
+        exit_port: p.exit_port,
         strips,
         equipment,
         blocks,
