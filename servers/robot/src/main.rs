@@ -631,6 +631,22 @@ mod tests {
         assert!(!agent_respawns_on(None, SYSTEM_RESET_EXIT), "no agent");
     }
 
+    /// The release manifest asks the agent to start the robot again on the code a
+    /// system reset ends with; without it the agent would not pass the code on and
+    /// every system reset would be refused for want of an agent (ADR-048 Am.9).
+    #[test]
+    fn the_manifest_asks_for_a_start_after_a_system_reset() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../probe-manifest.json")).unwrap();
+        let codes: Vec<i64> = manifest["respawn_exit_codes"]
+            .as_array()
+            .expect("the manifest lists respawn_exit_codes")
+            .iter()
+            .filter_map(serde_json::Value::as_i64)
+            .collect();
+        assert!(codes.contains(&i64::from(SYSTEM_RESET_EXIT)), "{codes:?}");
+    }
+
     fn watched(
         already_stopping: bool,
     ) -> (

@@ -24,6 +24,12 @@ pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// An automatic rollback goes back only from a version installed this recently.
 pub const ROLLBACK_RECENT: Duration = Duration::from_hours(1);
 
+/// The exit code of a system reset a person asked for at the robot. Listed in a
+/// manifest's `respawn_exit_codes`, it is started again whatever the operator's
+/// restart option, since a person at the machine asked for it; any other code listed
+/// there is started again only while restarting is on. See ADR-048 Amendment 9.
+pub const SYSTEM_RESET_EXIT: i32 = 75;
+
 /// The operator's restart option for one managed program.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,6 +60,9 @@ pub enum Ended {
     /// A code its manifest lists in `respawn_exit_codes`: it asked to be started
     /// again, which is not a failure.
     Respawn,
+    /// [`SYSTEM_RESET_EXIT`], listed in its manifest: a person asked at the machine
+    /// for it to start over.
+    SystemReset,
     /// Any other code, a signal, or a start that failed.
     Failed,
 }
@@ -64,6 +73,9 @@ impl Ended {
     pub fn of(code: Option<i32>, respawn_exit_codes: &[i32]) -> Self {
         match code {
             Some(0) => Self::Clean,
+            Some(SYSTEM_RESET_EXIT) if respawn_exit_codes.contains(&SYSTEM_RESET_EXIT) => {
+                Self::SystemReset
+            }
             Some(c) if respawn_exit_codes.contains(&c) => Self::Respawn,
             _ => Self::Failed,
         }
@@ -73,7 +85,8 @@ impl Ended {
 /// What a death calls for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
-    /// Leave it stopped: it ended itself (code 0) or restarting is off.
+    /// Leave it stopped: it ended itself (code 0) or restarting is off and nobody
+    /// asked for a system reset.
     Leave,
     /// Start it again after this long.
     RestartAfter(Duration),
@@ -98,6 +111,9 @@ impl RestartBook {
         policy: RestartPolicy,
         now: Instant,
     ) -> Verdict {
+        if ended == Ended::SystemReset {
+            return Verdict::Respawn(FIRST_BACKOFF);
+        }
         if ended == Ended::Clean || policy == RestartPolicy::Off {
             return Verdict::Leave;
         }
@@ -144,6 +160,52 @@ mod tests {
         assert_eq!(
             book.on_exit("fleet", Ended::Failed, RestartPolicy::Off, now),
             Verdict::Leave
+        );
+    }
+
+    /// A system reset asked for at the robot starts it again with restarting off,
+    /// outside the count; another listed code still stays stopped (ADR-048 Am.4 and
+    /// Am.9).
+    #[test]
+    fn a_system_reset_starts_again_whatever_the_restart_option() {
+        let codes = [3, SYSTEM_RESET_EXIT];
+        assert_eq!(
+            Ended::of(Some(SYSTEM_RESET_EXIT), &codes),
+            Ended::SystemReset
+        );
+        assert_eq!(
+            Ended::of(Some(SYSTEM_RESET_EXIT), &[3]),
+            Ended::Failed,
+            "a program whose manifest does not list it ended in failure"
+        );
+        let mut book = RestartBook::default();
+        let now = Instant::now();
+        for policy in [
+            RestartPolicy::Off,
+            RestartPolicy::OnFailure,
+            RestartPolicy::OnFailureRollback,
+        ] {
+            for i in 0..5 {
+                assert_eq!(
+                    book.on_exit(
+                        "robot",
+                        Ended::SystemReset,
+                        policy,
+                        now + Duration::from_secs(i)
+                    ),
+                    Verdict::Respawn(FIRST_BACKOFF),
+                    "{policy:?}, reset {i}"
+                );
+            }
+        }
+        assert_eq!(
+            book.on_exit("fleet", Ended::of(Some(3), &codes), RestartPolicy::Off, now),
+            Verdict::Leave
+        );
+        assert_eq!(
+            book.on_exit("robot", Ended::Failed, RestartPolicy::OnFailure, now),
+            Verdict::RestartAfter(FIRST_BACKOFF),
+            "the resets were not counted"
         );
     }
 
