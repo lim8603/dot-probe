@@ -151,7 +151,12 @@ pub async fn assemble(
         .map(|sim| ((sim.set_up, sim.set_up_door), sim.transfer_peer))
         .unzip();
     let (set_up, set_up_door) = set_ups.unzip();
-    attach_attachment(&mut process, config, transfer_peer)?;
+    attach_attachment(
+        &mut process,
+        config,
+        transfer_peer,
+        fitted.work_until.clone(),
+    )?;
     let kept = keep_lifetime(&mut process, spec.data_dir, spec.robot_id).await;
     if let Some(limit) = config.self_test.release_test_limit_rad() {
         // A robot whose transfer device senses no load cannot tell it carries none.
@@ -314,7 +319,7 @@ pub fn attach_devices(
 
 /// Attaches the Direct-Control sub-runtime of the model's transfer device, if it
 /// has one; `transfer_peer` is where the device moves a payload on a simulated
-/// robot.
+/// robot, and `work_until` where it notes when it stops moving.
 ///
 /// # Errors
 /// [`factory::FactoryError`] if the device's selector is unknown or its feature
@@ -323,12 +328,13 @@ pub fn attach_attachment(
     process: &mut RobotProcess,
     config: &ModelConfig,
     transfer_peer: Option<TransferPeer>,
+    work_until: factory::WorkUntil,
 ) -> Result<(), factory::FactoryError> {
     let Some(att) = &config.attachment else {
         return Ok(());
     };
     let lowered = config.fork.as_ref().map(|fork| fork.lowered_mm);
-    let runtime = factory::build_attachment(att, transfer_peer, lowered)?;
+    let runtime = factory::build_attachment(att, transfer_peer, lowered, Some(work_until))?;
     process.attach_attachment_runtime(
         runtime,
         Box::new(PermissiveInterlock),
