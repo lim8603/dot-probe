@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-11 (#430 마감) |
-| 참조 세션 로그 | session_2026-11-11_003.md (#430) · session_2026-11-11_001.md (#428) · session_2026-11-10_001.md (#426) |
+| 마지막 갱신일 | 2026-11-12 (#432 마감) |
+| 참조 세션 로그 | session_2026-11-12_001.md (#432) · session_2026-11-11_003.md (#430) · session_2026-11-11_001.md (#428) |
 
 ---
 
@@ -57,7 +57,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#430 마감)」 — ① Pulse `pulse/next` merge · 게이트 ② 교차 지점 기아 = 코드 확인 → 시험대 재현 → 고침 ③ 리뷰 메인 고침 셋(P1-2 · U2 · U5 ②) ④ 300 대 다시 → 이재 넣은 판 ⑤ 50 대 ⑱ 새 기준선(Pulse) ⑥ 200 대 베이 사양
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#432 마감)」 — ① 풀리지 않는 고리 = 몸체 켠 시험대 장면 → 고침 ② 관제 release 스위치 · 200 대 판(충전은 Master 에게) ③ 300 대 맵을 675 m2 기준으로 다시 그림 ④ 기아 원인 ② · 「알람 없이 섬」 가르기 · 리뷰 메인 고침 셋.
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #396 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
@@ -68,6 +68,6 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-12_001.md](session_logs/session_2026-11-12_001.md) (#432) — 기아 원인 확인(가설 정정) · 고침 `7f3d409f` · 300f 판 · Master 「이 맵은 200 대 맵」 · 200 대 시드 · 200a 판(움직임 54 %) · 고리 조사 · Pulse merge 다섯
 - [session_2026-11-11_003.md](session_logs/session_2026-11-11_003.md) (#430) — Pulse `a1beb3ce` merge · 리뷰 11-11_001 처리 · 300 대 베이 맵 첫 판(움직임 33 %) · 교차 지점 기아 분석
 - [session_2026-11-11_001.md](session_logs/session_2026-11-11_001.md) (#428) — 100 대 시드 · 100 대 판(움직임 64 %) · 베이 생성기(Master 「남북으로」) · 붙은 교차로 고침 · 출구 = 물동량 · 증언 M-26 · 판 기록표 · Pulse 전수 순회 고침 넷 merge · 세 시드 재승격
-- [session_2026-11-10_001.md](session_logs/session_2026-11-10_001.md) (#426) — 리뷰 R1 녹화 추출기 · 필드 세트 미확인(Pulse) merge · 300 대 C 판 · 맵 밀도 · 쏠린 주문 진단 · order-sim spread · core 하위 계측 · 길 이탈 검사 링크 격자 · B153- 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
