@@ -542,6 +542,9 @@ fn on_its_route(
         );
     }
     core.routes.insert(*id, route.clone());
+    // Judged as a route stored for a task is, which a run's routes all are.
+    let known = core.world.as_ref().expect("a world").knows(route);
+    core.route_known.insert(*id, known);
     let progress = if said {
         RouteProgress::Next(next)
     } else {
