@@ -2558,16 +2558,15 @@ fn ring_of_three(round: &[&str]) -> (Vec<RouteNode>, Vec<RouteLink>) {
     (nodes, links)
 }
 
-/// Robots `A`, `B` and `C` idle at `a`, `b` and `c` of [`ring_of_three`], and
-/// an order for each place off the ring.
+/// Robots `A`, `B` and `C` at `a`, `b` and `c` of [`ring_of_three`], each
+/// already sent to the place reached from the next node, past that node.
+/// Sent, not ordered: given orders, each robot would be allocated the place it
+/// reaches soonest, by no other robot's node, and no ring would form.
 fn ring_scene(nodes: Vec<RouteNode>, links: &[RouteLink]) -> Scene {
     Scene::new(nodes, links, Vec::new())
-        .idle("A", "a")
-        .idle("B", "b")
-        .idle("C", "c")
-        .order("to Ta", 0, "Ta")
-        .order("to Tb", 0, "Tb")
-        .order("to Tc", 0, "Tc")
+        .sent("A", &["a", "b", "Ta"])
+        .sent("B", &["b", "c", "Tb"])
+        .sent("C", &["c", "a", "Tc"])
 }
 
 /// TC-14: three robots on a one-way ring of three nodes, each sent past the

@@ -630,22 +630,23 @@ fn sync_two_robots_contend_a_zone_one_waits() {
     let mut server = sync_server(graph, zones);
 
     // Robot 1 at A heads A→M→B; robot 2 at B heads B→M→A. They contend ZM.
+    // Each is given its work while the other is not free to take it: the robot
+    // already at a place would be given the work there.
     let (_, h1) = scripted_robot(&mut server, 0.0, 0.0, 1.0);
-    let (_, h2) = scripted_robot(&mut server, 20.0, 0.0, 1.0);
     server
         .submit_mission(nav_mission("B", 20.0, 0.0))
         .expect("m1");
+    let d1 = server.tick();
+    assert_eq!(d1.dispatched, 1);
+    let (_, h2) = scripted_robot(&mut server, 20.0, 0.0, 1.0);
     server
         .submit_mission(nav_mission("A", 0.0, 0.0))
         .expect("m2");
+    let d2 = server.tick();
+    assert_eq!(d2.dispatched, 1);
 
-    // Tick 1: both idle → allocate + dispatch (routes planned, gating issues
-    // nothing yet because allocation runs after gating on the first tick).
-    let d1 = server.tick();
-    assert_eq!(d1.dispatched, 2);
-
-    // Tick 2: both routed and want the middle zone ZM → the basic manager grants
-    // the first robot (r1) and pauses the second (r2).
+    // Both routed and want the middle zone ZM → the basic manager grants
+    // robot 1, asked first, and pauses robot 2.
     server.tick();
     assert_eq!(
         h1.pause_count(),

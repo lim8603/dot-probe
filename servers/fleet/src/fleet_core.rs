@@ -39,9 +39,9 @@ use probe_host_interface::{
     OrderStatusReport,
 };
 use probe_orchestration::{
-    Allocation, AllocationContext, ExecutionPlan, PlanError, PlanRequest, PlannerPort, RobotView,
-    SchedulerPort, TaskView, TrafficContext, TrafficDecision, TrafficPort, ZoneOccupancy,
-    ZoneRequest,
+    Allocation, AllocationContext, ExecutionPlan, PlaceEstimates, PlanError, PlanRequest,
+    PlannerPort, RobotView, SchedulerPort, TaskView, TrafficContext, TrafficDecision, TrafficPort,
+    ZoneOccupancy, ZoneRequest,
 };
 use probe_world::{
     BundleRef, Departure, Equipment, LayoutBundle, LinkShape, PathResult, PinnedProtocol, Port,
@@ -203,7 +203,7 @@ pub struct WorldContext {
 /// What of the network a robot's routes may take beyond what every robot may:
 /// curved links driven along their curve, and the doors it can pass. See
 /// ADR-096 and ADR-102.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Reach {
     pub follows_curves: bool,
     /// The PIO modules the robot passes a door over. Empty for one that does
@@ -251,6 +251,23 @@ impl Reach {
     fn passes(&self, pio: Option<&str>) -> bool {
         pio.is_some_and(|pio| self.door_pios.contains(&pio))
     }
+}
+
+/// The nodes and links closed to a route, by id and sorted (see
+/// [`WorldContext::closed_for`]).
+type Closed = (Vec<String>, Vec<String>);
+
+/// A node a robot can set off for, the metres it drives to reach it, and the
+/// start of the link it reaches it along when it stands on one (see
+/// [`WorldContext::exits`]).
+type Exit = (String, f64, Option<String>);
+
+/// The costs of routes to one goal from every node, with what was closed to
+/// them: read again only once that changes (see [`WorldContext::costs_back`]).
+#[derive(Debug, Clone)]
+struct RouteCosts {
+    closed: Closed,
+    costs: Arc<HashMap<String, f64>>,
 }
 
 /// How a wait node stands to a robot's model, in the order a robot is sent to
@@ -1093,6 +1110,63 @@ impl WorldContext {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
             .map(|(_, node, from)| (node, from))
+    }
+
+    /// What is closed to a route to `goal`, a node, for a robot that may take
+    /// what `reach` says and starts outside every zone routes keep out of (see
+    /// [`Self::closed_for`]). A route from a node inside such a zone is closed
+    /// otherwise.
+    fn closed_toward(&self, goal: &str, reach: &Reach) -> Closed {
+        self.closed_for("", goal, reach)
+    }
+
+    /// What a route to `goal` costs from each node with `closed` closed to it
+    /// (see [`Self::closed_toward`] and [`RouteGraph::costs_to`]).
+    fn costs_back(&self, goal: &str, closed: Closed) -> RouteCosts {
+        let costs = self.graph.costs_to(goal, &closed.0, &closed.1);
+        RouteCosts {
+            closed,
+            costs: Arc::new(costs),
+        }
+    }
+
+    /// Whether a restricted zone holds `goal`, a node: a route to it may enter
+    /// that zone, and a robot may set off into it ([`Bound::To`]), as to no
+    /// other node.
+    fn admits_toward(&self, goal: &str) -> bool {
+        self.keep_outs
+            .iter()
+            .any(|keep| !keep.safety && keep.nodes.contains(goal))
+    }
+
+    /// What the cheapest route to `goal`, a node, costs a robot that may take
+    /// what `reach` says and sets off by `exits` ([`Self::exits`] toward the
+    /// goal), counting the metres to the node it sets off from, as
+    /// [`Self::start_toward`] chooses that node: read off `back`, the costs to
+    /// the goal ([`Self::costs_back`]), except from a node inside a zone routes
+    /// keep out of, which is routed. `None` where there is no way there.
+    fn cost_from(
+        &self,
+        exits: &[Exit],
+        goal: &str,
+        reach: &Reach,
+        back: &RouteCosts,
+    ) -> Option<f64> {
+        exits
+            .iter()
+            .filter_map(|(node, lead, _)| {
+                let cost = if node == goal {
+                    0.0
+                } else if let Some(cost) = back.costs.get(node) {
+                    *cost
+                } else if self.kept_out(node, false) {
+                    self.route_for(node, goal, reach).ok()?.total_cost
+                } else {
+                    return None;
+                };
+                Some(lead + cost)
+            })
+            .min_by(f64::total_cmp)
     }
 
     /// The service point nearest `from` by route, where a robot may sit out a
@@ -3209,6 +3283,20 @@ const RELEASE_LATENCY_MS: u64 = 2 * DEFAULT_TICK_DT_MS + 200;
 /// The top speed a release window allows for on a link that names none (m/s).
 const UNLIMITED_LINK_SPEED_MPS: f64 = 2.0;
 
+/// The speed (m/s) a route's metres are read at to estimate how long a robot
+/// takes to drive it. Routes cost metres, so one speed for every link and
+/// robot ranks robots as their routes' lengths do. See ADR-109.
+const ESTIMATE_DRIVE_MPS: f64 = 1.0;
+
+/// How long driving `metres` takes at [`ESTIMATE_DRIVE_MPS`], ms.
+fn drive_ms(metres: f64) -> u64 {
+    // A route costs a finite, non-negative number of metres, far below what
+    // a u64 of milliseconds holds.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let ms = (metres.max(0.0) / ESTIMATE_DRIVE_MPS * 1000.0).round() as u64;
+    ms
+}
+
 /// Docking and undocking around a handshake a robot runs to its end after it
 /// was told to stop (sim ms), on top of the handshake's own longest run.
 const HANDSHAKE_STOP_MARGIN_MS: u64 = 60_000;
@@ -4511,6 +4599,10 @@ pub struct FleetCore {
     /// The robots [`FleetCore::reroute_blocked`] found this tick held by
     /// robots in their way with no way round them.
     no_way_round: HashSet<Uuid>,
+    /// The costs of routes to each goal work was estimated for, by the goal
+    /// and what the robot may take, kept while what is closed to them stays
+    /// as it was: an allocation reads them each tick. See ADR-109.
+    route_costs: HashMap<(String, Reach), RouteCosts>,
     /// Robots on their way to a wait node being called back for work, each with
     /// its move: its release is grown no further, and its move is cancelled
     /// once it stands at the end of what it was let drive. See ADR-106 D3.
@@ -4853,6 +4945,7 @@ impl FleetCore {
             yield_cancels: HashMap::new(),
             giving_way: HashMap::new(),
             no_way_round: HashSet::new(),
+            route_costs: HashMap::new(),
             calling_back: HashMap::new(),
             changed_at: HashMap::new(),
             node_wait_since: HashMap::new(),
@@ -5596,6 +5689,7 @@ impl FleetCore {
     fn install_world(&mut self, mut world: WorldContext) {
         world.set_overrides(self.overrides.clone());
         self.world = Some(world);
+        self.route_costs.clear();
         self.spots.clear();
         self.refresh_charger_stands();
         self.judge_routes_known();
@@ -9586,6 +9680,90 @@ impl FleetCore {
         }
     }
 
+    /// How soon each robot of `robots` would finish work at each place `tasks`
+    /// send their robots to, for the scheduler to pick by: the time it takes to
+    /// drive there, its route's metres read at [`ESTIMATE_DRIVE_MPS`], from the
+    /// node it would set off from as a dispatch would route it. A robot with no
+    /// way there is left out of the place's estimates. A place no robot has a
+    /// way to is not estimated: its work goes out as before, and the robot it
+    /// goes to finds no route and raises the alarm a drive with no route raises,
+    /// where left out of every estimate it would wait without a word. A task
+    /// with no place, and every task with no world, is not estimated either:
+    /// the scheduler allocates it knowing nothing of where the robots stand.
+    /// One estimate serves every
+    /// task sent to its place, and each robot's ways onto the network are read
+    /// once: a backlog of thousands of tasks to a few places costs a few
+    /// estimates. See ADR-109.
+    fn estimate(
+        &mut self,
+        tasks: &[TaskView],
+        robots: &[RobotView],
+        inputs: &[RobotInput],
+    ) -> Vec<PlaceEstimates> {
+        let Some(world) = self.world.as_ref() else {
+            return Vec::new();
+        };
+        let candidates: Vec<(&RobotInput, Reach, Vec<Exit>)> = robots
+            .iter()
+            .filter_map(|r| inputs.iter().find(|i| i.robot_id == r.robot_id))
+            .map(|input| (input, Reach::of(input), world.exits(input, Bound::Outside)))
+            .collect();
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let mut places: Vec<&str> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for place in tasks.iter().filter_map(|t| t.place.as_deref()) {
+            if seen.insert(place) {
+                places.push(place);
+            }
+        }
+        let mut closed_by: HashMap<(Reach, Option<String>), Closed> = HashMap::new();
+        let mut checked: HashSet<(String, Reach)> = HashSet::new();
+        let mut out = Vec::with_capacity(places.len());
+        for place in places {
+            let goal = world.ports.node_of(place).to_owned();
+            let admitted = world.admits_toward(&goal);
+            let mut estimated = Vec::new();
+            for (input, reach, outside) in &candidates {
+                let key = (goal.clone(), reach.clone());
+                if !checked.contains(&key) {
+                    let closed = closed_by
+                        .entry((reach.clone(), admitted.then(|| goal.clone())))
+                        .or_insert_with(|| world.closed_toward(&goal, reach))
+                        .clone();
+                    if self
+                        .route_costs
+                        .get(&key)
+                        .is_none_or(|c| c.closed != closed)
+                    {
+                        self.route_costs
+                            .insert(key.clone(), world.costs_back(&goal, closed));
+                    }
+                    checked.insert(key.clone());
+                }
+                let toward;
+                let exits = if admitted {
+                    toward = world.exits(input, Bound::To(&goal));
+                    &toward
+                } else {
+                    outside
+                };
+                if let Some(metres) = world.cost_from(exits, &goal, reach, &self.route_costs[&key])
+                {
+                    estimated.push((input.robot_id, drive_ms(metres)));
+                }
+            }
+            if !estimated.is_empty() {
+                out.push(PlaceEstimates {
+                    place: place.to_owned(),
+                    robots: estimated,
+                });
+            }
+        }
+        out
+    }
+
     /// Allocates this tick's work and turns it into dispatches, each with its
     /// route; settles what is held back. Returns how many allocations were made,
     /// the update-ready signals the dispatches raise, and the free tasks no robot
@@ -9616,13 +9794,20 @@ impl FleetCore {
         let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
 
         let free_tasks = self.hold_back_unstarted(free_tasks);
+        let robots: Vec<RobotView> = self
+            .gather_robot_views(inputs)
+            .into_iter()
+            .filter(|robot| !claimed.contains(&robot.robot_id))
+            .collect();
+        let estimates = if free_tasks.is_empty() {
+            Vec::new()
+        } else {
+            self.estimate(&free_tasks, &robots, inputs)
+        };
         let context = AllocationContext {
             tasks: free_tasks.clone(),
-            robots: self
-                .gather_robot_views(inputs)
-                .into_iter()
-                .filter(|robot| !claimed.contains(&robot.robot_id))
-                .collect(),
+            robots,
+            estimates,
         };
         allocations.extend(self.scheduler.allocate(&context));
 
@@ -9634,6 +9819,7 @@ impl FleetCore {
         let mut signals = self.dispatch_allocations(&allocations, inputs, dispatches, &mut held);
         signals.extend(self.offer_elsewhere(
             &free_tasks,
+            &context.estimates,
             inputs,
             &mut allocations,
             dispatches,
@@ -13326,14 +13512,17 @@ impl FleetCore {
     /// or reaches only through idle robots with no wait node to go to, to the
     /// robots left, one at a time, until one reaches it or none is left.
     ///
-    /// The scheduler does not plan routes, so it gives a task to the first robot
-    /// that can perform it. Without this a robot listed first that stands where
-    /// no route begins would take the same work every tick and never reach it,
-    /// while a robot that can stands idle. Work bound to a robot is not offered:
-    /// its payload is on that robot.
+    /// The scheduler does not plan routes: a task it could not estimate goes to
+    /// the first robot that can perform it, and an estimate does not see every
+    /// way a dispatch is held back. Without this a robot listed first that
+    /// stands where no route begins would take the same work every tick and
+    /// never reach it, while a robot that can stands idle. The robots left are
+    /// offered the task by its `estimates`, as the scheduler was. Work bound to
+    /// a robot is not offered: its payload is on that robot.
     fn offer_elsewhere(
         &mut self,
         free: &[TaskView],
+        estimates: &[PlaceEstimates],
         inputs: &[RobotInput],
         allocations: &mut Vec<Allocation>,
         dispatches: &mut Vec<DispatchIntent>,
@@ -13379,6 +13568,11 @@ impl FleetCore {
                 let context = AllocationContext {
                     tasks: vec![view.clone()],
                     robots,
+                    estimates: estimates
+                        .iter()
+                        .filter(|e| view.place.as_deref() == Some(e.place.as_str()))
+                        .cloned()
+                        .collect(),
                 };
                 let Some(allocation) = self.scheduler.allocate(&context).into_iter().next() else {
                     break;
@@ -15990,6 +16184,7 @@ impl FleetCore {
                     views.push(TaskView {
                         task_id: task.id().as_uuid(),
                         required_capabilities: required,
+                        place: task.target().map(str::to_owned),
                     });
                 }
             }
@@ -18820,26 +19015,80 @@ pub(crate) mod tests {
         assert_eq!(waits, ["S3"]);
     }
 
+    /// Work goes to the robot that reaches it soonest, not the first listed:
+    /// with a robot at each end of the line world, a drive to `B` goes to the
+    /// robot standing at `B`, listed second. A robot standing where no route
+    /// reaches the work is passed over for one a route reaches, though listed
+    /// first, and no alarm stands for a route not found. See ADR-109.
     #[test]
-    fn two_robots_contend_a_zone_one_waits() {
+    fn work_goes_to_the_robot_that_reaches_it_soonest() {
         let mut core = core_with_world();
-        let (m1, _) = nav_mission_to("B"); // robot 1 at A heads A→M→B
-        let (m2, _) = nav_mission_to("A"); // robot 2 at B heads B→M→A
-        core.submit_mission(m1).unwrap();
-        core.submit_mission(m2).unwrap();
-        let r1 = Uuid::new_v4();
-        let r2 = Uuid::new_v4();
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let (at_a, at_b) = (Uuid::new_v4(), Uuid::new_v4());
+        let d = core.begin_tick(&[input(at_a, 0.0, 0.0, true), input(at_b, 20.0, 0.0, true)]);
+        assert_eq!(d.dispatches.len(), 1);
+        assert_eq!(d.dispatches[0].robot_id, at_b, "the robot at B");
 
-        // Tick 1: both idle at opposite ends → allocate + dispatch (routes planned).
-        let d1 = core.begin_tick(&[input(r1, 0.0, 0.0, true), input(r2, 20.0, 0.0, true)]);
-        assert_eq!(d1.dispatches.len(), 2);
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        let links = graph.links().to_vec();
+        core.set_world(RouteGraph::from_nodes_and_links(nodes, &links), zones);
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let (islanded, at_a) = (Uuid::new_v4(), Uuid::new_v4());
+        let d = core.begin_tick(&[
+            input(islanded, 100.0, 0.0, true),
+            input(at_a, 0.0, 0.0, true),
+        ]);
+        assert_eq!(d.dispatches.len(), 1);
+        assert_eq!(d.dispatches[0].robot_id, at_a, "the robot a route reaches");
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE),
+            "no route was looked for in vain"
+        );
+    }
+
+    /// Robot 1 at `A` sent to `B` and robot 2 at `B` sent to `A` on the line
+    /// world, each across the middle zone `ZM`: each is given its work while the
+    /// other is not free to take it, as the robot already at a place would be
+    /// given the work there. Robot 1 is given its work first, robot 2 the tick
+    /// after, as robot 1 is routed into `ZM`. Returns the two robots and their
+    /// missions.
+    fn sent_across(core: &mut FleetCore) -> ([Uuid; 2], [Uuid; 2]) {
+        let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
+        let (m1, _) = nav_mission_to("B");
+        let m1_id = m1.id().as_uuid();
+        core.submit_mission(m1).unwrap();
+        let d1 = core.begin_tick(&[input(r1, 0.0, 0.0, true)]);
+        assert_eq!(d1.dispatches.len(), 1);
         for intent in &d1.dispatches {
             core.confirm_dispatch(intent.task_uuid, intent.robot_id);
         }
-        assert!(d1.interrupts.is_empty());
+        let (m2, _) = nav_mission_to("A");
+        let m2_id = m2.id().as_uuid();
+        core.submit_mission(m2).unwrap();
+        let d2 = core.begin_tick(&[input(r1, 0.0, 0.0, false), input(r2, 20.0, 0.0, true)]);
+        assert_eq!(d2.dispatches.len(), 1);
+        assert_eq!(d2.dispatches[0].robot_id, r2);
+        for intent in &d2.dispatches {
+            core.confirm_dispatch(intent.task_uuid, intent.robot_id);
+        }
+        assert!(d2.interrupts.is_empty(), "{:?}", d2.interrupts);
+        ([r1, r2], [m1_id, m2_id])
+    }
 
-        // Tick 2: both still at their ends, now routed, both want the middle zone
-        // ZM. The basic manager grants the first (r1) and makes r2 wait → Pause r2.
+    #[test]
+    fn two_robots_contend_a_zone_one_waits() {
+        let mut core = core_with_world();
+        let ([r1, r2], _) = sent_across(&mut core);
+
+        // Both at their ends, routed, both want the middle zone ZM. Robot 1
+        // holds it, asked first, and robot 2 waits: Pause r2.
         let d2 = core.begin_tick(&[input(r1, 0.0, 0.0, false), input(r2, 20.0, 0.0, false)]);
         assert_eq!(d2.interrupts.len(), 1);
         assert_eq!(d2.interrupts[0].robot_id, r2);
@@ -19031,16 +19280,7 @@ pub(crate) mod tests {
     /// second back. Returns the core, the robot let through and the robot held.
     fn contended() -> (FleetCore, Uuid, Uuid) {
         let mut core = core_with_world();
-        let (m1, _) = nav_mission_to("B");
-        let (m2, _) = nav_mission_to("A");
-        core.submit_mission(m1).unwrap();
-        core.submit_mission(m2).unwrap();
-        let r1 = Uuid::new_v4();
-        let r2 = Uuid::new_v4();
-        let d1 = core.begin_tick(&[input(r1, 0.0, 0.0, true), input(r2, 20.0, 0.0, true)]);
-        for intent in &d1.dispatches {
-            core.confirm_dispatch(intent.task_uuid, intent.robot_id);
-        }
+        let ([r1, r2], _) = sent_across(&mut core);
         let d2 = core.begin_tick(&[input(r1, 0.0, 0.0, false), input(r2, 20.0, 0.0, false)]);
         assert_eq!(d2.interrupts.len(), 1);
         (core, r1, r2)
@@ -19093,17 +19333,7 @@ pub(crate) mod tests {
     #[test]
     fn a_robot_held_by_traffic_is_released_when_its_task_ends() {
         let mut core = core_with_world();
-        let (m1, _) = nav_mission_to("B");
-        let (m2, _) = nav_mission_to("A");
-        let m2_id = m2.id().as_uuid();
-        core.submit_mission(m1).unwrap();
-        core.submit_mission(m2).unwrap();
-        let r1 = Uuid::new_v4();
-        let r2 = Uuid::new_v4();
-        let d1 = core.begin_tick(&[input(r1, 0.0, 0.0, true), input(r2, 20.0, 0.0, true)]);
-        for intent in &d1.dispatches {
-            core.confirm_dispatch(intent.task_uuid, intent.robot_id);
-        }
+        let ([r1, r2], [_, m2_id]) = sent_across(&mut core);
         let still = [input(r1, 0.0, 0.0, false), input(r2, 20.0, 0.0, false)];
         let d2 = core.begin_tick(&still);
         assert_eq!(sole_interrupt(&d2).1, Interrupt::Pause);

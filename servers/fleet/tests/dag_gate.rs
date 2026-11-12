@@ -44,6 +44,7 @@ fn a_vda5050_robot_is_refused_a_nonlinear_mission_a_conduit_robot_takes_it() {
         let view = TaskView {
             task_id: task.id().as_uuid(),
             required_capabilities: task.required_capabilities().to_vec(),
+            place: task.target().map(str::to_owned),
         };
         assert!(
             view.required_capabilities.contains(&dag_exec),

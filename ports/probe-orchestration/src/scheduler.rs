@@ -11,6 +11,11 @@ pub struct TaskView {
     pub task_id: Uuid,
     /// Capabilities the task requires; a robot must declare all of them.
     pub required_capabilities: Vec<CapabilityId>,
+    /// Where the task sends its robot first, a node or a port, for the
+    /// caller's estimates ([`AllocationContext::estimates`]); `None` where it
+    /// is not known.
+    #[serde(default)]
+    pub place: Option<String>,
 }
 
 /// A robot a scheduler may allocate work to.
@@ -38,13 +43,32 @@ impl RobotView {
     }
 }
 
+/// How soon each robot that can reach a place would finish work there, as the
+/// caller estimates it: the strategy picks among these for every task sent
+/// there, and a robot left out has no way there. Estimated by place, not by
+/// task, as many tasks wait to go to one place. See ADR-109.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceEstimates {
+    /// The place, as tasks name it ([`TaskView::place`]).
+    pub place: String,
+    /// Each robot that can reach the place, with how long it would take to
+    /// finish work there from now, ms.
+    pub robots: Vec<(Uuid, u64)>,
+}
+
 /// Inputs to a single scheduling decision (one tick).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AllocationContext {
-    /// Tasks eligible to run (dependencies satisfied).
+    /// Tasks eligible to run (dependencies satisfied), in the order they wait
+    /// to be allocated.
     pub tasks: Vec<TaskView>,
     /// Robots considered for allocation.
     pub robots: Vec<RobotView>,
+    /// The estimates of the places the caller could estimate, one each. A task
+    /// whose place has none is allocated without: to whichever robot the
+    /// strategy would pick knowing nothing of where the robots stand.
+    #[serde(default)]
+    pub estimates: Vec<PlaceEstimates>,
 }
 
 /// One task assigned to one robot.
@@ -88,6 +112,7 @@ mod tests {
         TaskView {
             task_id: Uuid::new_v4(),
             required_capabilities: caps.iter().map(|c| CapabilityId::new(*c)).collect(),
+            place: None,
         }
     }
 
@@ -134,6 +159,7 @@ mod tests {
         let ctx = AllocationContext {
             tasks: vec![task(&[capability::NAVIGATION])],
             robots: vec![robot(true, &[capability::NAVIGATION])],
+            ..AllocationContext::default()
         };
         let mut scheduler: Box<dyn SchedulerPort> = Box::new(FirstFit);
         let allocations = scheduler.allocate(&ctx);

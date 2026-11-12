@@ -174,6 +174,9 @@ pub struct RouteGraph {
     links: Vec<RouteLink>,
     /// Adjacency list: node ID → list of (neighbor, cost, link).
     adjacency: HashMap<String, Vec<Neighbor>>,
+    /// The same links the other way: node ID → the nodes with a link into it,
+    /// for a search back from a goal ([`costs_to`](Self::costs_to)).
+    reverse: HashMap<String, Vec<Neighbor>>,
     /// Each link's shape by its `(from, to)` nodes: one link per pair (ADR-096
     /// D4), so a route given as node ids finds the line between two of them.
     shapes: HashMap<(String, String), LinkShape>,
@@ -255,6 +258,7 @@ impl RouteGraph {
             nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
 
         let mut adjacency: HashMap<String, Vec<Neighbor>> = HashMap::new();
+        let mut reverse: HashMap<String, Vec<Neighbor>> = HashMap::new();
         let mut shapes = HashMap::new();
         let mut heuristic_scale: f64 = 1.0;
         for link in links {
@@ -289,12 +293,18 @@ impl RouteGraph {
                     cost,
                     link_id: link.id.clone(),
                 });
+            reverse.entry(link.to.clone()).or_default().push(Neighbor {
+                node_id: link.from.clone(),
+                cost,
+                link_id: link.id.clone(),
+            });
         }
 
         Self {
             nodes: node_map,
             links: links.to_vec(),
             adjacency,
+            reverse,
             shapes,
             heuristic_scale,
             node_arrival_radius: None,
@@ -475,6 +485,71 @@ impl RouteGraph {
             from: start.to_owned(),
             to: goal.to_owned(),
         })
+    }
+
+    /// What the cheapest path from each node to `goal` costs, as
+    /// [`shortest_path_avoiding`](Self::shortest_path_avoiding) would find it
+    /// from that node without the nodes and links in `closed_nodes` and
+    /// `closed_links`: one search back from `goal` in place of one from each
+    /// node. `goal` costs 0; a node with no way there is left out, and a closed
+    /// or unknown `goal` leaves every node out. A node kept for charging is
+    /// costed as a start, but no path passes through it, as on a path found
+    /// forward.
+    #[must_use]
+    pub fn costs_to(
+        &self,
+        goal: &str,
+        closed_nodes: &[String],
+        closed_links: &[String],
+    ) -> HashMap<String, f64> {
+        let closed_nodes: HashSet<&str> = closed_nodes.iter().map(String::as_str).collect();
+        let closed_links: HashSet<&str> = closed_links.iter().map(String::as_str).collect();
+        let mut costs: HashMap<String, f64> = HashMap::new();
+        if !self.nodes.contains_key(goal) || closed_nodes.contains(goal) {
+            return costs;
+        }
+        costs.insert(goal.to_owned(), 0.0);
+        let mut open = BinaryHeap::new();
+        open.push(AStarEntry {
+            node_id: goal.to_owned(),
+            f_score: 0.0,
+        });
+        while let Some(current) = open.pop() {
+            let cost = costs
+                .get(&current.node_id)
+                .copied()
+                .unwrap_or(f64::INFINITY);
+            if current.f_score > cost + 1e-9 {
+                continue;
+            }
+            // A path from a node before this one drives on through it, which
+            // only the goal is spared.
+            if current.node_id != goal
+                && !self
+                    .nodes
+                    .get(&current.node_id)
+                    .is_some_and(RouteNode::passable)
+            {
+                continue;
+            }
+            for back in self.reverse.get(&current.node_id).into_iter().flatten() {
+                if closed_links.contains(back.link_id.as_str())
+                    || closed_nodes.contains(back.node_id.as_str())
+                    || !self.nodes.contains_key(&back.node_id)
+                {
+                    continue;
+                }
+                let through = cost + back.cost;
+                if through < costs.get(&back.node_id).copied().unwrap_or(f64::INFINITY) {
+                    costs.insert(back.node_id.clone(), through);
+                    open.push(AStarEntry {
+                        node_id: back.node_id.clone(),
+                        f_score: through,
+                    });
+                }
+            }
+        }
+        costs
     }
 
     /// Get a node by ID.

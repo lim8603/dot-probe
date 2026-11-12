@@ -140,6 +140,17 @@ fn reference(case: &Case) -> Option<f64> {
 }
 
 fn route(case: &Case) -> Result<PathResult, WorldError> {
+    let (graph, closed_nodes, closed_links) = graph_of(case);
+    graph.shortest_path_avoiding(
+        &node_id(case.start),
+        &node_id(case.goal),
+        &closed_nodes,
+        &closed_links,
+    )
+}
+
+/// The case's graph, with what is closed in it by id.
+fn graph_of(case: &Case) -> (RouteGraph, Vec<String>, Vec<String>) {
     let nodes = case
         .positions
         .iter()
@@ -155,12 +166,7 @@ fn route(case: &Case) -> Result<PathResult, WorldError> {
     let graph = RouteGraph::from_nodes_and_links(nodes, &links);
     let closed_nodes: Vec<String> = case.closed_nodes.iter().map(|&i| node_id(i)).collect();
     let closed_links: Vec<String> = case.closed_links.iter().map(|&i| link_id(i)).collect();
-    graph.shortest_path_avoiding(
-        &node_id(case.start),
-        &node_id(case.goal),
-        &closed_nodes,
-        &closed_links,
-    )
+    (graph, closed_nodes, closed_links)
 }
 
 fn close(a: f64, b: f64) -> bool {
@@ -194,6 +200,32 @@ proptest! {
                 };
                 prop_assert!(close(path.total_cost, best), "A* {} vs Dijkstra {best}", path.total_cost);
                 check_path(&case, &path)?;
+            }
+        }
+    }
+
+    /// The search back from the goal costs every node as A* does forward from
+    /// it: the same cost where A* finds a route, and no cost where it finds none.
+    #[test]
+    fn costs_to_match_a_star(case in case()) {
+        let (graph, closed_nodes, closed_links) = graph_of(&case);
+        let goal = node_id(case.goal);
+        let costs = graph.costs_to(&goal, &closed_nodes, &closed_links);
+        for start in 0..case.positions.len() {
+            let from = node_id(start);
+            let forward = graph.shortest_path_avoiding(&from, &goal, &closed_nodes, &closed_links);
+            match (forward, costs.get(&from)) {
+                (Ok(path), Some(back)) => prop_assert!(
+                    close(path.total_cost, *back),
+                    "{from}: A* {} vs back {back}",
+                    path.total_cost
+                ),
+                (Err(_), None) => {}
+                (forward, back) => {
+                    return Err(TestCaseError::fail(format!(
+                        "{from}: A* {forward:?} vs back {back:?}"
+                    )));
+                }
             }
         }
     }
