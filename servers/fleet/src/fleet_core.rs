@@ -188,6 +188,10 @@ pub struct WorldContext {
     /// for a robot standing short of a node to be read on the link it stands
     /// on ([`Self::standing_short_of`]) without a pass over every link.
     node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>>,
+    /// Derived: the top speed (m/s) of each link of the graph above, by its
+    /// `from` node and then its `to` node, for a release window to read the
+    /// links of a route without a pass over every link.
+    link_speeds: HashMap<String, HashMap<String, f64>>,
     /// Derived with the robots that drive the graph above: the nodes traffic
     /// holds together. Worked out again for a new graph or new robots.
     node_pairs: crate::node_pairs::NodePairs,
@@ -426,6 +430,21 @@ fn links_by_node(graph: &RouteGraph) -> HashMap<String, Vec<crate::drive_shadow:
         node_links.entry(l.to.clone()).or_default().push(key);
     }
     node_links
+}
+
+/// The top speed (m/s) of each link of `graph`, by its `from` node and then its
+/// `to` node: a link with none is taken at [`UNLIMITED_LINK_SPEED_MPS`], and of
+/// two links between the same nodes the first as authored stands.
+fn link_speeds(graph: &RouteGraph) -> HashMap<String, HashMap<String, f64>> {
+    let mut speeds: HashMap<String, HashMap<String, f64>> = HashMap::new();
+    for l in graph.links() {
+        speeds
+            .entry(l.from.clone())
+            .or_default()
+            .entry(l.to.clone())
+            .or_insert_with(|| l.speed_limit.unwrap_or(UNLIMITED_LINK_SPEED_MPS));
+    }
+    speeds
 }
 
 /// The least a route on `graph` costs per straight metre between its ends: 1,
@@ -786,6 +805,7 @@ impl WorldContext {
         ));
         let lanes = Lanes::of(&graph);
         let node_links = links_by_node(&graph);
+        let link_speeds = link_speeds(&graph);
         let nearest = Arc::new(crate::node_grid::NodeGrid::of(&graph));
         let links_near = Arc::new(crate::link_grid::LinkGrid::of(&graph));
         let cost_floor = cost_floor(&graph);
@@ -809,6 +829,7 @@ impl WorldContext {
             lanes,
             wait_nodes: Vec::new(),
             node_links,
+            link_speeds,
             node_pairs: crate::node_pairs::NodePairs::default(),
             // A unit test ticks the core on its own thread: a table coming in
             // between two ticks would change what the next one judges.
@@ -2148,11 +2169,10 @@ impl WorldContext {
     /// and pairs the graph has no link for, are taken at
     /// [`UNLIMITED_LINK_SPEED_MPS`].
     fn link_speed(&self, from: &str, to: &str) -> f64 {
-        self.graph
-            .links()
-            .iter()
-            .find(|link| link.from == from && link.to == to)
-            .and_then(|link| link.speed_limit)
+        self.link_speeds
+            .get(from)
+            .and_then(|by_to| by_to.get(to))
+            .copied()
             .unwrap_or(UNLIMITED_LINK_SPEED_MPS)
     }
 }
@@ -32225,6 +32245,45 @@ pub(crate) mod tests {
             7,
             "the way to stop from 2 m/s, a release arriving late"
         );
+    }
+
+    /// Of two links between the same nodes the first as authored gives the
+    /// pair its top speed, limited or not, and nodes no link joins are taken
+    /// at the unlimited speed.
+    #[test]
+    fn a_link_pair_drives_at_its_first_links_speed() {
+        let nodes = (0..4)
+            .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+            .collect();
+        let at = |id: &str, from: &str, to: &str, speed| RouteLink {
+            speed_limit: speed,
+            ..link(id, from, to)
+        };
+        let links = [
+            at("slow-first", "N0", "N1", Some(0.5)),
+            at("fast-second", "N0", "N1", Some(1.5)),
+            at("free-first", "N1", "N2", None),
+            at("slow-second", "N1", "N2", Some(0.5)),
+            at("back", "N1", "N0", Some(0.7)),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let core = core_on_line(&graph, Vec::new());
+        let world = core.world.as_ref().expect("a world");
+        let speeds = [
+            ("N0", "N1", 0.5),
+            ("N1", "N2", UNLIMITED_LINK_SPEED_MPS),
+            ("N1", "N0", 0.7),
+            ("N2", "N3", UNLIMITED_LINK_SPEED_MPS),
+            ("N2", "N1", UNLIMITED_LINK_SPEED_MPS),
+            ("N9", "N0", UNLIMITED_LINK_SPEED_MPS),
+        ];
+        for (from, to, speed) in speeds {
+            assert!(
+                (world.link_speed(from, to) - speed).abs() < f64::EPSILON,
+                "{from} to {to}: {}",
+                world.link_speed(from, to)
+            );
+        }
     }
 
     /// A release never ends between the node in front of a door and the node
