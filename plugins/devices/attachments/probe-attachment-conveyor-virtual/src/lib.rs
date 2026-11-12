@@ -82,6 +82,9 @@ pub struct VirtualConveyor {
     /// The robot's own load sensor.
     loaded: Arc<AtomicBool>,
     runs: Mutex<Runs>,
+    /// Where it notes when the motion it acts on ends, for whoever draws power
+    /// for it (a simulated battery).
+    work_until: Option<Arc<Mutex<Instant>>>,
 }
 
 impl VirtualConveyor {
@@ -105,7 +108,16 @@ impl VirtualConveyor {
                 run: Run::begin(ConveyorMotion::Stop, Instant::now(), false),
                 next: None,
             }),
+            work_until: None,
         }
+    }
+
+    /// Notes in `until`, as it acts on each command, when the run ends: a
+    /// transfer's time after it starts, at once for a stop.
+    #[must_use]
+    pub fn with_work_until(mut self, until: Option<Arc<Mutex<Instant>>>) -> Self {
+        self.work_until = until;
+        self
     }
 
     /// Acts on each command `response` after it is given, in place of
@@ -185,6 +197,12 @@ impl VirtualConveyor {
     fn command(&mut self, motion: ConveyorMotion) {
         self.settle();
         let at = Instant::now() + self.response;
+        if let Some(until) = &self.work_until {
+            *until.lock().unwrap_or_else(PoisonError::into_inner) = match motion {
+                ConveyorMotion::Stop => at,
+                _ => at + self.transfer,
+            };
+        }
         self.runs().next = Some((motion, at));
         if self.response.is_zero() {
             self.settle();

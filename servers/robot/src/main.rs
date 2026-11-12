@@ -291,9 +291,14 @@ async fn port_demo_run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let docking = assembly::docking_model(config)?;
     let (mut process, _) = assembly::spawn_robot(config, robot_id, restarted_on_reset)?;
-    assembly::attach_devices(&mut process, config)?;
+    let work_until = assembly::attach_devices(&mut process, config)?.work_until;
     let port_demo = probe_robot_server::port_demo::PortDemo::set_up(&mut process, step, equipment)?;
-    assembly::attach_attachment(&mut process, config, Some(port_demo.transfer_peer()))?;
+    assembly::attach_attachment(
+        &mut process,
+        config,
+        Some(port_demo.transfer_peer()),
+        work_until,
+    )?;
     let senses_load = config
         .attachment
         .as_ref()

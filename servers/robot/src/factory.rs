@@ -313,6 +313,11 @@ pub struct Causes {
     _nothing: (),
 }
 
+/// When the motion the transfer device acts on ends. The virtual lift and
+/// conveyor note it as they act on each command; a virtual battery draws its
+/// work share until then.
+pub type WorkUntil = std::sync::Arc<std::sync::Mutex<std::time::Instant>>;
+
 /// The devices of a model, running.
 pub struct Fitted {
     /// Each device's role, in declaration order.
@@ -325,6 +330,8 @@ pub struct Fitted {
     pub sim: Option<SimPorts>,
     /// Its payload sensors, layer by layer.
     pub sensing: TransferSensing,
+    /// Handed to the transfer device so the battery knows when it works.
+    pub work_until: WorkUntil,
 }
 
 /// A PIO module, running.
@@ -386,6 +393,7 @@ pub fn attach_devices(
     let mut sensing = TransferSensing::default();
     let mut causes = Causes::default();
     let circuit = Circuit::default();
+    let work_until = WorkUntil::new(std::sync::Mutex::new(std::time::Instant::now()));
     let equipment = simulated_equipment(config, &circuit)?;
     let mut on_main_contactor = Vec::new();
     for device in &config.devices {
@@ -438,7 +446,7 @@ pub fn attach_devices(
                     process,
                     device,
                     task(cycle_ms),
-                    (&circuit, &mut causes),
+                    (&circuit, &mut causes, &work_until),
                 )?);
             }
         }
@@ -470,6 +478,7 @@ pub fn attach_devices(
         pio,
         sim: equipment.map(sim_ports),
         sensing,
+        work_until,
     })
 }
 
@@ -726,6 +735,13 @@ const IDLE_SHARE: f64 = 0.1;
 #[cfg(feature = "virtual")]
 const FULL_DRAW_MPS: f64 = 1.5;
 
+/// The share of its full draw a virtual battery drains while the transfer device
+/// moves, when its model names none, added to what driving draws: a lift or
+/// conveyor motor of about 10 A against the 20 A of driving flat out (assumed
+/// values, to be measured on a real one).
+#[cfg(feature = "virtual")]
+const WORK_SHARE: f64 = 0.5;
+
 /// The metres of travel a turn on the spot draws as much as, per radian: half a
 /// development robot's wheelbase, its wheels' path round its centre.
 #[cfg(feature = "virtual")]
@@ -733,13 +749,15 @@ const TURN_DRAW_M: f64 = 0.25;
 
 /// How hard a simulated robot works its virtual battery: the speed its odometry
 /// measured over the last tick, turning included, over the speed it draws its
-/// full current at. The motion it reads is the runtime's latest; a virtual
+/// full current at, and its work share while the transfer device moves. The motion it reads is the runtime's latest; a virtual
 /// device's alone, a real pack reporting its own current.
 #[cfg(feature = "virtual")]
 #[derive(Debug)]
 struct DrivingLoad {
     motion: tokio::sync::watch::Receiver<probe_runtime::control_thread::MotionSample>,
     full_mps: f64,
+    work_until: WorkUntil,
+    work_share: f64,
 }
 
 #[cfg(feature = "virtual")]
@@ -747,8 +765,13 @@ impl probe_device_bms_virtual::Load for DrivingLoad {
     fn share(&mut self) -> f32 {
         let v = self.motion.borrow().velocity;
         let travel = v.omega.abs().mul_add(TURN_DRAW_M, v.vx.hypot(v.vy));
+        let working = self
+            .work_until
+            .lock()
+            .is_ok_and(|until| std::time::Instant::now() < *until);
+        let work = if working { self.work_share } else { 0.0 };
         #[allow(clippy::cast_possible_truncation, reason = "a share in [0, 1]")]
-        let share = (travel / self.full_mps).min(1.0) as f32;
+        let share = (travel / self.full_mps + work).min(1.0) as f32;
         share
     }
 }
@@ -767,7 +790,7 @@ fn attach_device(
     process: &mut RobotProcess,
     section: &DeviceSection,
     task: DeviceTaskConfig,
-    (circuit, causes): (&Circuit, &mut Causes),
+    (circuit, causes, work_until): (&Circuit, &mut Causes, &WorkUntil),
 ) -> Result<DeviceRole, FactoryError> {
     let refused = |e: probe_runtime::RuntimeError| FactoryError::Attach {
         device: section.id.clone(),
@@ -778,7 +801,8 @@ fn attach_device(
         "virtual_battery" => {
             let cause = causes.bms.get_or_insert_default().clone();
             let motion = process.async_handle.motion_rx.clone();
-            let battery = virtual_battery(section, motion, circuit)?
+            let load = (motion, std::sync::Arc::clone(work_until));
+            let battery = virtual_battery(section, load, circuit)?
                 .with_cause(cause)
                 .with_link(causes.link(id, DeviceRole::Bms));
             process.attach_bms(battery, task).map_err(refused)?;
@@ -866,7 +890,7 @@ fn attach_device(
     _process: &mut RobotProcess,
     section: &DeviceSection,
     _task: DeviceTaskConfig,
-    _fitted: (&Circuit, &mut Causes),
+    _fitted: (&Circuit, &mut Causes, &WorkUntil),
 ) -> Result<DeviceRole, FactoryError> {
     Err(FactoryError::FeatureDisabled {
         slot: "device",
@@ -875,12 +899,16 @@ fn attach_device(
     })
 }
 
-/// The virtual battery `section` describes, drained as hard as `motion` says the
-/// robot works and charged through `circuit`.
+/// The virtual battery `section` describes, drained as hard as `load` (the
+/// robot's motion and when its transfer device stops moving) says the robot works
+/// and charged through `circuit`.
 #[cfg(feature = "virtual")]
 fn virtual_battery(
     section: &DeviceSection,
-    motion: tokio::sync::watch::Receiver<probe_runtime::control_thread::MotionSample>,
+    (motion, work_until): (
+        tokio::sync::watch::Receiver<probe_runtime::control_thread::MotionSample>,
+        WorkUntil,
+    ),
     circuit: &Circuit,
 ) -> Result<probe_device_bms_virtual::VirtualBattery, FactoryError> {
     let soc = ratio_param(section, "initial_soc", 0.9)?;
@@ -888,6 +916,7 @@ fn virtual_battery(
     let charge = ratio_param(section, "charge_per_cycle", drain)?;
     let idle = ratio_param(section, "idle_drain_per_cycle", drain * IDLE_SHARE)?;
     let full_mps = positive_param(section, "full_draw_mps", FULL_DRAW_MPS)?;
+    let work_share = ratio_param(section, "work_share", WORK_SHARE)?;
     #[allow(clippy::cast_possible_truncation)]
     // RATIONALE: SOC / drain / charge are [0, 1] ratios; the f64→f32
     // narrowing for the VirtualBattery API loses no meaningful precision.
@@ -895,7 +924,15 @@ fn virtual_battery(
         probe_device_bms_virtual::VirtualBattery::new(section.id.clone(), soc as f32, drain as f32)
             .with_charge_rate(charge as f32)
             .with_supply(Box::new(circuit.supply()))
-            .with_load(Box::new(DrivingLoad { motion, full_mps }), idle as f32);
+            .with_load(
+                Box::new(DrivingLoad {
+                    motion,
+                    full_mps,
+                    work_until,
+                    work_share,
+                }),
+                idle as f32,
+            );
     Ok(battery)
 }
 
@@ -1144,9 +1181,10 @@ pub fn build_attachment(
     section: &AttachmentSection,
     transfer_peer: Option<TransferPeer>,
     fork_lowered_mm: Option<i32>,
+    work_until: Option<WorkUntil>,
 ) -> Result<AttachmentRuntime, FactoryError> {
     #[cfg(not(feature = "virtual"))]
-    drop((transfer_peer, fork_lowered_mm));
+    drop((transfer_peer, fork_lowered_mm, work_until));
     #[cfg(feature = "virtual")]
     let invalid = |key, expected| FactoryError::InvalidParam {
         device: section.id.clone(),
@@ -1179,7 +1217,8 @@ pub fn build_attachment(
             let up = float_param(&section.params, "up_limit_m", 1.0);
             let mut lift =
                 probe_attachment_lift_virtual::VirtualLift::new(section.id.clone(), rate, up)
-                    .with_response(response(probe_attachment_lift_virtual::RESPONSE_MS)?);
+                    .with_response(response(probe_attachment_lift_virtual::RESPONSE_MS)?)
+                    .with_work_until(work_until);
             if senses_load(section) {
                 let carried = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(loaded));
                 lift = lift.with_payload(
@@ -1223,7 +1262,8 @@ pub fn build_attachment(
                         None => Box::new(|| None),
                     },
                 )
-                .with_response(response(probe_attachment_conveyor_virtual::RESPONSE_MS)?),
+                .with_response(response(probe_attachment_conveyor_virtual::RESPONSE_MS)?)
+                .with_work_until(work_until),
             ))
         }
         #[cfg(not(feature = "virtual"))]
@@ -1412,7 +1452,7 @@ situations = ["forward"]
             vec![DeviceRole::Bms]
         );
         let att = cfg.attachment.expect("attachment section present");
-        let rt = build_attachment(&att, None, None).unwrap();
+        let rt = build_attachment(&att, None, None, None).unwrap();
         assert_eq!(rt.attachment_type(), probe_attachment::AttachmentType::Lift);
     }
 
@@ -1427,13 +1467,16 @@ situations = ["forward"]
         let mut conveyor = lift.clone();
         conveyor.kind = "virtual_conveyor".into();
         for section in [lift, conveyor] {
-            assert!(build_attachment(&section, None, None).is_ok(), "absent");
+            assert!(
+                build_attachment(&section, None, None, None).is_ok(),
+                "absent"
+            );
             for (ms, fits) in [(0, true), (60_000, true), (-1, false), (60_001, false)] {
                 let mut section = section.clone();
                 section
                     .params
                     .insert("response_ms".into(), toml::Value::Integer(ms));
-                match build_attachment(&section, None, None) {
+                match build_attachment(&section, None, None, None) {
                     Ok(_) => assert!(fits, "{} took {ms}", section.kind),
                     Err(e) => {
                         assert!(!fits, "{} refused {ms}", section.kind);
@@ -1637,7 +1680,8 @@ situations = ["forward"]
 
     /// A virtual battery's load is the speed the robot's odometry measured, a
     /// turn on the spot counted as travel, over the speed it draws its full
-    /// current at; a robot standing draws none of it.
+    /// current at, and its work share while the transfer device moves; a robot
+    /// standing idle draws none of it.
     #[cfg(feature = "virtual")]
     #[test]
     fn a_virtual_batterys_load_is_the_speed_the_robot_measures() {
@@ -1645,10 +1689,40 @@ situations = ["forward"]
         use probe_robot::types::RobotVelocity;
         use probe_runtime::control_thread::MotionSample;
         let (tx, motion) = tokio::sync::watch::channel(MotionSample::REST);
+        let work_until = WorkUntil::new(std::sync::Mutex::new(std::time::Instant::now()));
         let mut load = DrivingLoad {
             motion,
             full_mps: 1.5,
+            work_until: std::sync::Arc::clone(&work_until),
+            work_share: 0.4,
         };
+        let working = |on: bool| {
+            let now = std::time::Instant::now();
+            *work_until.lock().unwrap() = if on {
+                now + std::time::Duration::from_mins(1)
+            } else {
+                now
+            };
+        };
+        working(true);
+        assert!(
+            (load.share() - 0.4).abs() < 1e-6,
+            "standing while the lift moves"
+        );
+        tx.send_replace(MotionSample {
+            velocity: RobotVelocity {
+                vx: 1.2,
+                vy: 0.0,
+                omega: 0.0,
+            },
+            ..MotionSample::REST
+        });
+        assert!(
+            (load.share() - 1.0).abs() < 1e-6,
+            "no more than full with driving"
+        );
+        tx.send_replace(MotionSample::REST);
+        working(false);
         let at = |vx: f64, omega: f64| MotionSample {
             velocity: RobotVelocity { vx, vy: 0.0, omega },
             ..MotionSample::REST

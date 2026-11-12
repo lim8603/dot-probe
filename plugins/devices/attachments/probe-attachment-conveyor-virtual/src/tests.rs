@@ -35,6 +35,31 @@ fn facing(run_ms: u64, loaded: bool, on_equipment: bool) -> (VirtualConveyor, Ar
     (conveyor, material)
 }
 
+/// A conveyor notes when the run it acts on ends: a transfer's time after it
+/// starts, and the moment it is told to stop.
+#[test]
+fn it_notes_when_its_run_ends() {
+    let until = Arc::new(std::sync::Mutex::new(Instant::now()));
+    let (conveyor, _) = facing(SLOW_RUN_MS, false, true);
+    let mut conveyor = conveyor.with_work_until(Some(Arc::clone(&until)));
+    let ends_in = || {
+        until
+            .lock()
+            .unwrap()
+            .saturating_duration_since(Instant::now())
+    };
+
+    conveyor.set_motion(ConveyorMotion::Forward).unwrap();
+    let left = ends_in();
+    assert!(
+        left > Duration::from_millis(SLOW_RUN_MS - 100)
+            && left <= Duration::from_millis(SLOW_RUN_MS),
+        "{left:?}"
+    );
+    conveyor.set_motion(ConveyorMotion::Stop).unwrap();
+    assert!(ends_in() < Duration::from_millis(100), "a stop ends it");
+}
+
 #[test]
 fn running_forward_takes_the_payload_from_the_equipment_and_stops_loaded() {
     let (mut conveyor, material) = facing(RUN_MS, false, true);

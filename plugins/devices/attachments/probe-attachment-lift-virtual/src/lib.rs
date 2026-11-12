@@ -93,6 +93,9 @@ pub struct VirtualLift {
     /// The command given and not yet acted on.
     next: Option<Segment>,
     payload: Option<Payload>,
+    /// Where it notes when the motion it acts on ends, for whoever draws power
+    /// for it (a simulated battery).
+    work_until: Option<Arc<Mutex<Instant>>>,
 }
 
 impl std::fmt::Debug for VirtualLift {
@@ -128,7 +131,16 @@ impl VirtualLift {
             },
             next: None,
             payload: None,
+            work_until: None,
         }
+    }
+
+    /// Notes in `until`, as it acts on each command, when the motion ends: at the
+    /// target or the end-stop it travels to, at once for a stop.
+    #[must_use]
+    pub fn with_work_until(mut self, until: Option<Arc<Mutex<Instant>>>) -> Self {
+        self.work_until = until;
+        self
     }
 
     /// Acts on each command `response` after it is given, in place of
@@ -240,12 +252,34 @@ impl VirtualLift {
     /// Gives a motion, acted on [`with_response`](Self::with_response) from now.
     fn command(&mut self, motion: LiftMotion, target: Option<f64>) {
         let (from, from_m) = self.next_turn();
-        self.next = Some(Segment {
+        let segment = Segment {
             motion,
             target,
             from_m,
             from,
-        });
+        };
+        self.note_work(&segment);
+        self.next = Some(segment);
+    }
+
+    /// Notes when `segment`'s motion ends, where [`with_work_until`](Self::with_work_until)
+    /// asked: the latest command decides it, a stop ending it where it begins.
+    fn note_work(&self, segment: &Segment) {
+        let Some(until) = &self.work_until else {
+            return;
+        };
+        let distance_m = match (segment.motion, segment.target) {
+            (LiftMotion::Stop, _) => 0.0,
+            (_, Some(target)) => (target - segment.from_m).abs(),
+            (LiftMotion::Up, None) => self.up_limit_m - segment.from_m,
+            (LiftMotion::Down, None) => segment.from_m - self.down_limit_m,
+        };
+        let travel = if self.rate_m_s > 0.0 {
+            Duration::try_from_secs_f64(distance_m.max(0.0) / self.rate_m_s).unwrap_or_default()
+        } else {
+            Duration::ZERO
+        };
+        *until.lock().unwrap_or_else(PoisonError::into_inner) = segment.from + travel;
     }
 }
 
@@ -325,12 +359,14 @@ impl LiftPort for VirtualLift {
         } else {
             LiftMotion::Down
         };
-        self.next = Some(Segment {
+        let segment = Segment {
             motion,
             target: Some(height_m),
             from_m,
             from,
-        });
+        };
+        self.note_work(&segment);
+        self.next = Some(segment);
         Ok(())
     }
 
@@ -368,6 +404,38 @@ mod tests {
     /// A lift that acts on its commands at once, for the tests of its motion.
     fn instant(id: &str, rate_m_s: f64, up_limit_m: f64) -> VirtualLift {
         VirtualLift::new(id, rate_m_s, up_limit_m).with_response(Duration::ZERO)
+    }
+
+    /// A lift notes when the motion it acts on ends: the travel to a target or an
+    /// end-stop at its rate, and the moment it is told to stop.
+    #[test]
+    fn it_notes_when_its_motion_ends() {
+        let until = Arc::new(Mutex::new(Instant::now()));
+        let mut lift = instant("lift", 0.1, 1.0).with_work_until(Some(Arc::clone(&until)));
+        let ends_in = |until: &Arc<Mutex<Instant>>| {
+            until
+                .lock()
+                .unwrap()
+                .saturating_duration_since(Instant::now())
+        };
+
+        lift.set_target(0.5).unwrap();
+        let remaining = ends_in(&until);
+        assert!(
+            remaining > Duration::from_millis(4_900) && remaining <= Duration::from_secs(5),
+            "half a metre at 0.1 m/s: {remaining:?}"
+        );
+        lift.set_motion(LiftMotion::Up).unwrap();
+        let remaining = ends_in(&until);
+        assert!(
+            remaining > Duration::from_millis(9_900) && remaining <= Duration::from_secs(10),
+            "to the up end-stop from the floor: {remaining:?}"
+        );
+        lift.set_motion(LiftMotion::Stop).unwrap();
+        assert!(
+            ends_in(&until) < Duration::from_millis(100),
+            "a stop ends it"
+        );
     }
 
     /// A lift acts on a command a response time after it is given, and moves as
