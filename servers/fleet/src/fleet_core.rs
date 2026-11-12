@@ -1604,6 +1604,33 @@ impl WorldContext {
         self.traffic_zones().zip(&self.traffic_boxes)
     }
 
+    /// The zones of [`Self::traffic_zones`] whose box the box around `way`
+    /// overlaps, in their order: those [`ZoneBox::meets`] tells of a pass over
+    /// every zone, read off the grid of zones.
+    fn zones_meeting(&self, way: &[[f64; 2]]) -> Vec<&Zone> {
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in way {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        let Some(places) = self.zones_near.across(lo, hi) else {
+            return self
+                .traffic_zones_boxed()
+                .filter(|(_, around)| around.meets(way))
+                .map(|(z, _)| z)
+                .collect();
+        };
+        places
+            .into_iter()
+            .filter(|&i| self.traffic_boxes[i].meets(way))
+            .map(|i| {
+                self.zones
+                    .get(i)
+                    .unwrap_or_else(|| &self.door_zones[i - self.zones.len()])
+            })
+            .collect()
+    }
+
     /// The ids of every zone whose polygon contains `(x, y)`, in the order of
     /// [`Self::traffic_zones`]. Zones may overlap, and a robot standing where
     /// they do holds them all.
@@ -1968,12 +1995,10 @@ impl WorldContext {
         let mut entries: Vec<(usize, Vec<String>)> = Vec::new();
         for (stop, way) in first.into_iter().chain(rest) {
             let met: Vec<&Zone> = self
-                .traffic_zones_boxed()
-                .filter(|(z, _)| !seen.contains(&z.id.as_str()))
-                .filter(|(z, around)| {
-                    around.meets(&way) && z.polygon.entry_along_path(&way).is_some()
-                })
-                .map(|(z, _)| z)
+                .zones_meeting(&way)
+                .into_iter()
+                .filter(|z| !seen.contains(&z.id.as_str()))
+                .filter(|z| z.polygon.entry_along_path(&way).is_some())
                 .collect();
             if met.is_empty() {
                 continue;
