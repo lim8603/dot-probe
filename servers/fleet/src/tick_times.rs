@@ -112,11 +112,22 @@ pub enum Phase {
     /// The frame built, encoded and handed to the console, the recorder, the
     /// event stream and the ops index.
     Fanout,
+    /// Within the fan-out: the tick's events taken and named, and the frame
+    /// built from the runtime. Each fan-out part is part of `fanout` too.
+    FanoutBuild,
+    /// Within the fan-out: the frame encoded as the text every reader shares.
+    FanoutEncode,
+    /// Within the fan-out: the tick's events and its frame batched and handed
+    /// to the rewind recorder and the event stream.
+    FanoutRecord,
+    /// Within the fan-out: the events handed to the ops index, and the frame
+    /// to the console sockets and the in-process readers.
+    FanoutSend,
 }
 
 impl Phase {
     /// Every phase, in the order the file lists them.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 30] = [
         Self::Loop,
         Self::Commands,
         Self::Tick,
@@ -143,6 +154,10 @@ impl Phase {
         Self::Answers,
         Self::LedgerOffer,
         Self::Fanout,
+        Self::FanoutBuild,
+        Self::FanoutEncode,
+        Self::FanoutRecord,
+        Self::FanoutSend,
     ];
 
     /// The phase's name in the file.
@@ -175,6 +190,10 @@ impl Phase {
             Self::Answers => "answers",
             Self::LedgerOffer => "ledger_offer",
             Self::Fanout => "fanout",
+            Self::FanoutBuild => "fanout.build",
+            Self::FanoutEncode => "fanout.encode",
+            Self::FanoutRecord => "fanout.record",
+            Self::FanoutSend => "fanout.send",
         }
     }
 }

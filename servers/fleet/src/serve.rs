@@ -715,6 +715,7 @@ pub fn spawn_fleet_loop(
             publish_status(&runtime);
 
             let lap = Lap::start(tick_times.as_ref());
+            let part = Lap::start(tick_times.as_ref());
             // Taken, not read: the fan-out is the log's only reader here, and a
             // log kept whole would grow for the life of the process.
             let fresh_events = runtime.take_events();
@@ -723,6 +724,8 @@ pub fn spawn_fleet_loop(
             enrich_events(&runtime, &mut fresh);
 
             let update = build_update(&runtime, report.sim_time_ms, fresh);
+            part.end(Phase::FanoutBuild);
+            let part = Lap::start(tick_times.as_ref());
             // Serialized once for every reader of the frame: the rewind batch
             // and each console socket share this text.
             let json: Option<Arc<str>> =
@@ -734,6 +737,8 @@ pub fn spawn_fleet_loop(
                             .ok()
                     })
                     .map(Arc::from);
+            part.end(Phase::FanoutEncode);
+            let part = Lap::start(tick_times.as_ref());
 
             // Layer 2 (ADR-003): publish this tick's fresh events plus one
             // full-frame snapshot of the same instant — Live Rewind replays the
@@ -802,6 +807,9 @@ pub fn spawn_fleet_loop(
                 }
             }
 
+            part.end(Phase::FanoutRecord);
+            let part = Lap::start(tick_times.as_ref());
+
             // Third sink (ADR-056): fork this tick's domain events into the ops
             // history index for daily counts/list. Non-blocking like the others;
             // a dropped batch is a gap in the index, never a stalled tick. Built
@@ -834,6 +842,7 @@ pub fn spawn_fleet_loop(
             if let Some(json) = json {
                 let _ = frames.send(json);
             }
+            part.end(Phase::FanoutSend);
             lap.end(Phase::Fanout);
             if let (Some(times), Some((late, at))) = (&tick_times, awake) {
                 times.pass(late, at.elapsed(), quiet);
