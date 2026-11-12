@@ -558,18 +558,7 @@ impl RobotProcess {
     where
         D: Connectable + ProtectiveStopPort + Send + 'static,
     {
-        if let Some(confirm) = self.field_confirm {
-            let path_ms = config
-                .cycle_interval_ms
-                .saturating_mul(2)
-                .saturating_add(confirm.loops_ms);
-            if confirm.timeout_ms <= path_ms {
-                return Err(RuntimeError::DeviceFeed(format!(
-                    "the field sets' confirm timeout of {} ms is no longer than the {path_ms} ms a set takes to be confirmed at a device cycle of {} ms",
-                    confirm.timeout_ms, config.cycle_interval_ms
-                )));
-            }
-        }
+        self.fit_field_confirm(config.cycle_interval_ms)?;
         let deadline = self
             .device_boot
             .get(&config.device_id)
@@ -588,13 +577,32 @@ impl RobotProcess {
         )
     }
 
+    /// Fails when the model selects field sets and their confirm timeout is no longer
+    /// than the path a set asked for takes to be confirmed by a protective-stop device
+    /// written and read every `cycle_ms`: two of its cycles, then the safety thread's
+    /// period and the control loop's. See ADR-108.
+    fn fit_field_confirm(&self, cycle_ms: u64) -> Result<(), RuntimeError> {
+        let Some(confirm) = self.field_confirm else {
+            return Ok(());
+        };
+        let path_ms = cycle_ms.saturating_mul(2).saturating_add(confirm.loops_ms);
+        if confirm.timeout_ms <= path_ms {
+            return Err(RuntimeError::DeviceFeed(format!(
+                "the field sets' confirm timeout of {} ms is no longer than the {path_ms} ms a set takes to be confirmed at a device cycle of {cycle_ms} ms",
+                confirm.timeout_ms
+            )));
+        }
+        Ok(())
+    }
+
     /// A protective-stop device on a fieldbus:
     /// [`attach_safety_scanner`](Self::attach_safety_scanner)'s work for slave `index`, to
     /// pass to [`attach_fieldbus`](Self::attach_fieldbus).
     ///
     /// # Errors
-    /// As [`attach_safety_scanner`](Self::attach_safety_scanner), except the watch,
-    /// which [`attach_fieldbus`](Self::attach_fieldbus) takes.
+    /// As [`attach_safety_scanner`](Self::attach_safety_scanner), except the watch and
+    /// the confirm timeout, which [`attach_fieldbus`](Self::attach_fieldbus) takes at the
+    /// bus's cycle.
     pub fn bus_safety_scanner<S>(
         &mut self,
         index: usize,
@@ -617,7 +625,8 @@ impl RobotProcess {
                     scanner.select_field_set(set);
                 }
             },
-        ))
+        )
+        .confirming_field_sets())
     }
 
     /// What publishes a protective-stop device's report each cycle, and the safety
@@ -1069,8 +1078,11 @@ impl RobotProcess {
     /// manager.
     ///
     /// # Errors
-    /// [`RuntimeError::DeviceFeed`] when two bindings name the same slave or the
-    /// safety thread cannot watch every slave, or once `Initialize` was sent.
+    /// [`RuntimeError::DeviceFeed`] when two bindings name the same slave, a slave
+    /// confirms field sets and the model's confirm timeout is no longer than the path a
+    /// set takes to be confirmed at the bus's cycle (see
+    /// [`attach_safety_scanner`](Self::attach_safety_scanner)), or the safety thread
+    /// cannot watch every slave, or once `Initialize` was sent.
     pub fn attach_fieldbus<F>(
         &mut self,
         bus: F,
@@ -1087,6 +1099,9 @@ impl RobotProcess {
                     slave.index()
                 )));
             }
+        }
+        if slaves.iter().any(SlaveBinding::confirms_field_sets) {
+            self.fit_field_confirm(config.cycle_interval_ms)?;
         }
         let boot = self.device_boot(&config.device_id, None);
         for slave in &slaves {
@@ -3042,6 +3057,95 @@ mod tests {
             .attach_safety_scanner(TestScanner::new(fields).0, cycle(80))
             .unwrap();
         process.shutdown().await.unwrap();
+    }
+
+    /// A safety scanner on a fieldbus that takes field sets and reports nothing breached.
+    struct BusScanner {
+        inner: probe_device::protective_stop::StubProtectiveStop,
+    }
+
+    impl BusScanner {
+        fn new() -> Self {
+            Self {
+                inner: probe_device::protective_stop::StubProtectiveStop::new(
+                    "scanner",
+                    ProtectiveStopCapability::ZONE_MONITORING
+                        | ProtectiveStopCapability::FIELD_SETS,
+                ),
+            }
+        }
+    }
+
+    impl DeviceInfo for BusScanner {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl probe_device::BusSlave for BusScanner {
+        fn decode(&mut self, _inputs: &[u8]) -> Result<(), DeviceError> {
+            Ok(())
+        }
+        fn encode(&mut self, _outputs: &mut [u8]) {}
+    }
+
+    impl ProtectiveStopPort for BusScanner {
+        fn capabilities(&self) -> ProtectiveStopCapability {
+            self.inner.capabilities()
+        }
+        fn emergency_stop_active(&self) -> bool {
+            self.inner.emergency_stop_active()
+        }
+        fn is_zone_violated(&self, zone: probe_device::protective_stop::SafetyZone) -> bool {
+            self.inner.is_zone_violated(zone)
+        }
+        fn warning_fields_violated(&self) -> u16 {
+            self.inner.warning_fields_violated()
+        }
+        fn active_field_set(&self) -> Option<u8> {
+            self.inner.active_field_set()
+        }
+        fn select_field_set(&mut self, set: u8) {
+            self.inner.select_field_set(set);
+        }
+    }
+
+    /// A scanner on a bus is confirmed through the bus's cycle, so the bus is held to
+    /// the confirm timeout as a scanner on its own thread is to its device cycle. The
+    /// binding takes the field end, so each case has a process of its own.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_confirm_timeout_must_outlast_the_path_at_the_cycle_of_the_bus_a_scanner_is_on() {
+        let bus_at = |ms| async move {
+            let mut process = RobotProcess::spawn(
+                test_process_config().with_field_sets(field_sets()),
+                Box::new(StubLocalization::new(Pose::ORIGIN)),
+                Box::new(StubNavigation::new()),
+                Box::new(StubPerception::new()),
+            );
+            let (bus, _) = probe_device::StubFieldbus::new("bus", &[(1, 0)]);
+            let scanner = process.bus_safety_scanner(0, BusScanner::new()).unwrap();
+            let attached = process.attach_fieldbus(
+                bus,
+                DeviceTaskConfig {
+                    cycle_interval_ms: ms,
+                    ..bms_task()
+                },
+                vec![scanner],
+            );
+            process.shutdown().await.unwrap();
+            attached
+        };
+        // Two cycles of 85 ms, the safety thread's 10 ms and the control loop's 20 ms
+        // reach the 200 ms timeout.
+        let err = bus_at(85).await.unwrap_err();
+        assert!(matches!(err, RuntimeError::DeviceFeed(_)), "{err}");
+        bus_at(80).await.unwrap();
     }
 
     /// The cycle and the selected set of every write, in order.

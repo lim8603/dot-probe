@@ -35,6 +35,9 @@ pub struct SlaveBinding {
     code: AlarmCode,
     heartbeat: Heartbeat,
     first_report: Option<FirstReport>,
+    /// Whether the slave confirms the field sets the control loop asks for, so the bus's
+    /// cycle must leave the confirmation room within the model's timeout.
+    confirms_field_sets: bool,
     cycle: SlaveCycle,
 }
 
@@ -69,6 +72,7 @@ impl SlaveBinding {
             code,
             heartbeat: Heartbeat::new(),
             first_report: None,
+            confirms_field_sets: false,
             cycle: Box::new(move |inputs, outputs, carried| {
                 let decoded = carried
                     && slave.decode(inputs).map_or_else(
@@ -107,6 +111,16 @@ impl SlaveBinding {
 
     pub(crate) fn first_report(&self) -> Option<FirstReport> {
         self.first_report.clone()
+    }
+
+    /// Marks the slave as one that confirms the field sets asked of it.
+    pub(crate) fn confirming_field_sets(mut self) -> Self {
+        self.confirms_field_sets = true;
+        self
+    }
+
+    pub(crate) fn confirms_field_sets(&self) -> bool {
+        self.confirms_field_sets
     }
 
     pub(crate) fn code(&self) -> AlarmCode {

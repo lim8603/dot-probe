@@ -440,6 +440,12 @@ fn print_parts(count: usize, core: &mut FleetCore, inputs: &[RobotInput]) {
     time("send_rejoins", &mut |c| {
         drop(c.send_rejoins(inputs, &given));
     });
+    // Not a step of the tick: the console frame reads it once a tick after it.
+    let positions: Vec<(Uuid, f64, f64)> = inputs
+        .iter()
+        .map(|i| (i.robot_id, i.position.0, i.position.1))
+        .collect();
+    time("zone_states", &mut |c| drop(c.zone_states(&positions)));
     parts.sort_by(|a, b| b.1.total_cmp(&a.1));
     eprintln!(
         "{count} robots, parts (ms per call): {}",
@@ -964,6 +970,51 @@ fn the_links_by_each_robot_of_the_scene_are_those_a_scan_reads() {
         by_a_link += usize::from(!scanned.is_empty());
     }
     assert!(by_a_link > 100, "{by_a_link} robots stand by a link");
+}
+
+/// Where each robot of [`SCENE`]'s frame is, and on each zone's corners and
+/// middle, the zones holding the point read off the grid are those a pass over
+/// every zone reads, in its order.
+#[test]
+fn the_zones_holding_each_robot_of_the_scene_are_those_a_scan_reads() {
+    let (seed, frame) = scene();
+    let core = core_of(&seed);
+    let world = core.world.as_ref().expect("a world");
+    let robots = frame["robots"].as_array().expect("robots");
+    let at_robots = robots.iter().map(|robot| {
+        (
+            robot["x"].as_f64().expect("x"),
+            robot["y"].as_f64().expect("y"),
+        )
+    });
+    let on_zones: Vec<(f64, f64)> = world
+        .traffic_zones()
+        .flat_map(|z| {
+            let v = &z.polygon.vertices;
+            #[expect(clippy::cast_precision_loss, reason = "a handful of vertices")]
+            let n = v.len() as f64;
+            let middle = (
+                v.iter().map(|p| p[0]).sum::<f64>() / n,
+                v.iter().map(|p| p[1]).sum::<f64>() / n,
+            );
+            v.iter()
+                .map(|p| (p[0], p[1]))
+                .chain([middle])
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(world.traffic_zones().count() > 50, "the scene's zones");
+    let mut in_a_zone = 0;
+    for (x, y) in at_robots.chain(on_zones) {
+        let scanned: Vec<&str> = world
+            .traffic_zones()
+            .filter(|z| z.polygon.contains_point(x, y))
+            .map(|z| z.id.as_str())
+            .collect();
+        assert_eq!(world.zones_of(x, y), scanned, "at ({x}, {y})");
+        in_a_zone += usize::from(!scanned.is_empty());
+    }
+    assert!(in_a_zone > 50, "{in_a_zone} points in a zone");
 }
 
 /// What shaping every order for the ledger costs, and telling which of them
