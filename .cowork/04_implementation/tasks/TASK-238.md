@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#434) — S0 Done = [ADR-109](../../03_design_artifacts/adrs/ADR-109_Work_Goes_To_The_Robot_That_Finishes_It_Soonest.md) Accepted(Master 「승인」) · 다음 = 위치를 보는 할당(D2 · D5 · D6)** — Master 「가까운 로봇이 반드시 빨리 처리하는 건 아니니까」 · 「직각 코너가 많으면 링크 가중치」(#371) · #434 Master 「실시간 링크 가중치 경로 · 최단 시간 작업 할당」 → 「관제 계획 고도화를 언제할지는 너가 결정」 → AI 결정 = 200b 판 뒤 · 300 대 맵 다시 그리기 앞 |
+| 상태 | **In Progress (#434) — S0 Done = [ADR-109](../../03_design_artifacts/adrs/ADR-109_Work_Goes_To_The_Robot_That_Finishes_It_Soonest.md) Accepted(Master 「승인」) · 위치를 보는 할당(D2 · D5 · D6) Done `23d9b38d`(경로 미터 ÷ 1 m/s · 자리 단위 예상) · 다음 = Pulse merge + WSL 게이트 → 200c 판(200b 와 비교) → D1 시간 비용** — Master 「가까운 로봇이 반드시 빨리 처리하는 건 아니니까」 · 「직각 코너가 많으면 링크 가중치」(#371) · #434 Master 「실시간 링크 가중치 경로 · 최단 시간 작업 할당」 → 「관제 계획 고도화를 언제할지는 너가 결정」 → AI 결정 = 200b 판 뒤 · 300 대 맵 다시 그리기 앞 |
 | Milestone | MS-016 관제 계획 고도화 |
 | 담당 | Forge + Sage · 모델 주행 특성 = 로봇 쪽 Pulse |
 | 연결 | TASK-215(배정 대기 우선순위 · aging) · 이월 B112(KPI 평균 임무 소요) · ADR-096 곡선 링크 · TASK-237 시험대(비교 주행) |
