@@ -1973,7 +1973,18 @@ impl WorldContext {
         next: usize,
         stop_by: usize,
     ) -> Vec<(usize, Vec<String>)> {
-        let node = |i: usize| self.graph.get_node(route.get(i)?);
+        // A link starts at the node the link before it ended at, looked up once.
+        let last = std::cell::Cell::new(None::<(usize, &RouteNode)>);
+        let node = |i: usize| {
+            if let Some((at, node)) = last.get()
+                && at == i
+            {
+                return Some(node);
+            }
+            let node = self.graph.get_node(route.get(i)?)?;
+            last.set(Some((i, node)));
+            Some(node)
+        };
         let point = |n: &RouteNode| [n.position.x, n.position.y];
         let leg = |i: usize| -> Option<Cow<'_, LinkShape>> {
             let (from, to) = (node(i)?, node(i + 1)?);
