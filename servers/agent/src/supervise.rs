@@ -661,11 +661,14 @@ impl Supervisor {
         // programs with it, the delegate would be holding what it manages hostage.
         command.kill_on_drop(false);
 
-        let child = command.spawn().map_err(|source| SuperviseError::Spawn {
-            package_name: package_name.to_owned(),
-            executable: entry.executable.display().to_string(),
-            source,
-        })?;
+        // A program an install has just written may be held busy for a moment.
+        let child = crate::spawn_busy::spawn_unbusy(|| command.spawn())
+            .await
+            .map_err(|source| SuperviseError::Spawn {
+                package_name: package_name.to_owned(),
+                executable: entry.executable.display().to_string(),
+                source,
+            })?;
         // Persist the pid before storing the handle: it is what lets a restarted agent find this
         // process in the OS list and tell *running but unresponsive* from *gone*.
         let pid = child.id();

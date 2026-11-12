@@ -313,7 +313,8 @@ pub async fn run(prepared: Prepared, sink: &OutputSink) {
     command.wrap(process_wrap::tokio::JobObject);
     #[cfg(unix)]
     command.wrap(process_wrap::tokio::ProcessGroup::leader());
-    let mut child = match command.spawn() {
+    // The shipped file was written a moment ago and may be held busy for a moment.
+    let mut child = match crate::spawn_busy::spawn_unbusy(|| command.spawn()).await {
         Ok(child) => child,
         Err(e) => {
             let _ = sink
