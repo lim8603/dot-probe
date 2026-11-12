@@ -109,6 +109,12 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -ReleaseFleet
 #
+# The same for the robots: -ReleaseRobotSim builds and runs target/release's
+# robot-sim-serve, so the time the fleet waits on a robot's answer is a
+# release robot's, not a debug one's. The two switches go together or alone.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -ReleaseFleet -ReleaseRobotSim
+#
 # NOTE on ports (ADR-057): every listener this stack binds now
 # sits below every OS's dynamic/ephemeral range — Linux 32768-60999, Windows/macOS
 # 49152-65535 — Fleet gRPC 21061, order-sim 21071/21081/21091, Solution agent 27420
@@ -122,6 +128,7 @@ param(
     [switch]$Plaintext,   # cert-free dev loop (insecure-plaintext feature)
     [switch]$NoBuild,     # skip cargo build (use existing target/debug binaries)
     [switch]$ReleaseFleet, # build and run the fleet from target/release, the rest still debug
+    [switch]$ReleaseRobotSim, # (with -Conduit) build and run robot-sim from target/release, the rest still debug
     [switch]$Stop,        # kill a stack started by a previous run and exit
     [switch]$RestartFleet, # recovery drill: kill only the Fleet mid-flight and restart it against the same order ledger (Solution + order-sim stay up)
     [switch]$ResetLedger, # full start only: empty the local dev order ledger (probe_fleet on probe-timescale) instead of restoring the previous run's orders
@@ -294,6 +301,7 @@ $jwt = (Get-Content -Raw $jwtFile).Trim()
 $otaKey = Join-Path $runtime "ota-signing.key"
 $signBin = Join-Path $repo "target\debug\solution-sign-package.exe"
 $fleetBin = Join-Path $repo $(if ($ReleaseFleet) { "target\release\fleet-serve.exe" } else { "target\debug\fleet-serve.exe" })
+$robotSimBin = Join-Path $repo $(if ($ReleaseRobotSim) { "target\release\robot-sim-serve.exe" } else { "target\debug\robot-sim-serve.exe" })
 
 # --- build (mTLS variant unless -Plaintext) ---------------------------------
 $feat = if ($Plaintext) { "insecure-plaintext" } else { "" }
@@ -321,8 +329,8 @@ if (-not $NoBuild -and -not $RestartFleet) {
     & cargo build -p probe-order-sim-server --features $simFeat --bin order-sim-serve
     if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (order-sim) failed" }
     if ($Conduit) {
-        & cargo build -p probe-robot-sim-server $(if($feat){"--features"}) $feat --bin robot-sim-serve
-        if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (robot-sim-serve) failed" }
+        & cargo build $(if($ReleaseRobotSim){"--release"}) -p probe-robot-sim-server $(if($feat){"--features"}) $feat --bin robot-sim-serve
+        if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (robot-sim-serve$(if($ReleaseRobotSim){', release'})) failed" }
     }
     Pop-Location
 }
@@ -606,7 +614,7 @@ if ($Conduit) {
     # The robots' own lines (tasks taken, done and failed) are at info. The entrance for
     # causes inside the robots (ADR-101) listens on 21111 and takes the fleet's token.
     $simEnv = @{ RUST_LOG = "info"; JWT_SECRET = $jwt } + $tlsServer
-    Launch "robot-sim" (Join-Path $repo "target\debug\robot-sim-serve.exe") $simEnv `
+    Launch "robot-sim" $robotSimBin $simEnv `
         (Join-Path $runtime "robot-sim.log") @("--roster", $rosterFile) | Out-Null
 } else {
     # order-sim binds its own defaults (21071/21081/21091, all below the ephemeral
