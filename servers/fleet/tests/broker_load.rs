@@ -212,7 +212,8 @@ fn steady(
             std::thread::spawn(move || {
                 let mut lat = Vec::new();
                 while let Ok(state) = s.recv_timeout(Duration::from_secs(2)) {
-                    lat.push(since_base().saturating_sub(state.x as u64));
+                    let sent = state.x as u64;
+                    lat.push((sent, since_base().saturating_sub(sent)));
                 }
                 lat
             })
@@ -222,6 +223,7 @@ fn steady(
     let slot = REPORT_EVERY / u32::try_from(n).unwrap();
     let from = cpu.read();
     let t = Instant::now();
+    let begun = since_base();
     let mut late = Duration::ZERO;
     for round in 0..rounds {
         for (i, r) in (0_u32..).zip(robots.iter_mut()) {
@@ -237,11 +239,28 @@ fn steady(
         }
     }
     let wall = t.elapsed();
-    let mut lat: Vec<u64> = collectors
+    let timed: Vec<(usize, u64, u64)> = collectors
         .into_iter()
-        .flat_map(|c| c.join().unwrap())
+        .enumerate()
+        .flat_map(|(robot, c)| {
+            c.join()
+                .unwrap()
+                .into_iter()
+                .map(move |(sent, lat)| (robot, sent, lat))
+        })
         .collect();
+    let mut lat: Vec<u64> = timed.iter().map(|&(_, _, lat)| lat).collect();
     lat.sort_unstable();
+    // Whether a slow report stood alone or every timed robot's report sent then
+    // was held up with it.
+    for &(robot, sent, lat) in timed.iter().filter(|&&(_, _, lat)| lat > 10_000_000) {
+        println!(
+            "{n:5} {:<8} slow: robot {robot} sent at {:.1} ms into the phase, took {:.1} ms",
+            "",
+            sent.saturating_sub(begun) as f64 / 1e6,
+            lat as f64 / 1e6,
+        );
+    }
     // The collectors wait out their two-second timeout before the CPU is read;
     // the router is idle in that time.
     cpu.line("steady", n, wall, rounds as usize * n, from);
