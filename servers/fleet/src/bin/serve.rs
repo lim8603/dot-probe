@@ -209,6 +209,28 @@ fn env_positive_f64(
     }
 }
 
+/// One drive grade's times from `FLEET_<grade>_CRUISE_MM_S`,
+/// `FLEET_<grade>_TURN_MS_PER_RAD` and `FLEET_<grade>_TURN_STOP_MS`, each
+/// `default`'s when unset.
+fn env_drive_times(
+    grade: &str,
+    default: probe_orchestration::DriveTimes,
+) -> Result<probe_orchestration::DriveTimes, Box<dyn std::error::Error + Send + Sync>> {
+    let field = |name: &str,
+                 default: u32,
+                 unit: &str|
+     -> Result<u32, Box<dyn std::error::Error + Send + Sync>> {
+        let name = format!("FLEET_{grade}_{name}");
+        let value = env_positive_u64(&name, u64::from(default), unit)?;
+        u32::try_from(value).map_err(|_| format!("{name} is too large ({unit})").into())
+    };
+    Ok(probe_orchestration::DriveTimes {
+        cruise_mm_s: field("CRUISE_MM_S", default.cruise_mm_s, "mm/s")?,
+        turn_ms_per_rad: field("TURN_MS_PER_RAD", default.turn_ms_per_rad, "ms per radian")?,
+        stop_ms: field("TURN_STOP_MS", default.stop_ms, "ms")?,
+    })
+}
+
 /// How a robot of each drive grade spends time on a route: what a dispatch is
 /// routed by and work is allocated by (ADR-109). The defaults are measured on
 /// the simulation server; a site whose robots drive otherwise sets its own.
@@ -217,24 +239,10 @@ fn wire_drive_times(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use probe_fleet_server::fleet_core::GradeTimes;
     use probe_orchestration::DriveTimes;
-    let read = |grade: &str,
-                default: DriveTimes|
-     -> Result<DriveTimes, Box<dyn std::error::Error + Send + Sync>> {
-        let field = |name: &str, default: u32, unit: &str| {
-            let name = format!("FLEET_{grade}_{name}");
-            let value = env_positive_u64(&name, u64::from(default), unit)?;
-            u32::try_from(value).map_err(|_| format!("{name} is too large ({unit})").into())
-        };
-        Ok(DriveTimes {
-            cruise_mm_s: field("CRUISE_MM_S", default.cruise_mm_s, "mm/s")?,
-            turn_ms_per_rad: field("TURN_MS_PER_RAD", default.turn_ms_per_rad, "ms per radian")?,
-            stop_ms: field("TURN_STOP_MS", default.stop_ms, "ms")?,
-        })
-    };
     let defaults = GradeTimes::default();
     let times = GradeTimes {
-        pivots: read("PIVOT", defaults.pivots)?,
-        steers: read("STEER", defaults.steers)?,
+        pivots: env_drive_times("PIVOT", defaults.pivots)?,
+        steers: env_drive_times("STEER", defaults.steers)?,
     };
     runtime.set_drive_times(times);
     let line = |t: DriveTimes| {
