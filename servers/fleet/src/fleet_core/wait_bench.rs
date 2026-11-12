@@ -972,6 +972,50 @@ fn the_links_by_each_robot_of_the_scene_are_those_a_scan_reads() {
     assert!(by_a_link > 100, "{by_a_link} robots stand by a link");
 }
 
+/// Between the ends of each link of [`SCENE`]'s network, either way round, and
+/// from each link's start to its neighbour's end, the top speed read off the
+/// index is that of the first such link a pass over every link finds. The
+/// scene's links have no top speed of their own, so two in three are given
+/// one here, seven speeds in turn.
+#[test]
+fn the_speed_of_each_link_of_the_scene_is_that_a_scan_reads() {
+    let (mut seed, _) = scene();
+    for (i, link) in seed.links.iter_mut().enumerate() {
+        if i % 3 != 0 {
+            link.speed_limit = Some(0.3 + 0.2 * f64::from(u8::try_from(i % 7).expect("under 7")));
+        }
+    }
+    let core = core_of(&seed);
+    let world = core.world.as_ref().expect("a world");
+    let links = world.graph.links();
+    assert!(links.len() > 1_000, "the scene's links");
+    let scanned = |from: &str, to: &str| {
+        links
+            .iter()
+            .find(|link| link.from == from && link.to == to)
+            .and_then(|link| link.speed_limit)
+            .unwrap_or(UNLIMITED_LINK_SPEED_MPS)
+    };
+    let mut limited = 0;
+    for (i, link) in links.iter().enumerate() {
+        let next = &links[(i + 1) % links.len()];
+        let pairs = [
+            (&link.from, &link.to),
+            (&link.to, &link.from),
+            (&link.from, &next.to),
+        ];
+        for (from, to) in pairs {
+            assert_eq!(
+                world.link_speed(from, to).to_bits(),
+                scanned(from, to).to_bits(),
+                "{from} to {to}"
+            );
+        }
+        limited += usize::from(link.speed_limit.is_some());
+    }
+    assert!(limited > 100, "{limited} links have a top speed");
+}
+
 /// Where each robot of [`SCENE`]'s frame is, and on each zone's corners and
 /// middle, the zones holding the point read off the grid are those a pass over
 /// every zone reads, in its order.
