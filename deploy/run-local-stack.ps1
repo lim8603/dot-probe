@@ -102,6 +102,13 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -SwInstanceId <install id>
 #
+# The fleet's build: the stack runs debug builds, quick to build again while
+# working. A run measured for its tick (a baseline of many robots, say) wants
+# the fleet as a site runs it: -ReleaseFleet builds and runs target/release's
+# fleet-serve, its tick several times quicker than debug's, the rest as before.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -ReleaseFleet
+#
 # NOTE on ports (ADR-057): every listener this stack binds now
 # sits below every OS's dynamic/ephemeral range — Linux 32768-60999, Windows/macOS
 # 49152-65535 — Fleet gRPC 21061, order-sim 21071/21081/21091, Solution agent 27420
@@ -114,6 +121,7 @@
 param(
     [switch]$Plaintext,   # cert-free dev loop (insecure-plaintext feature)
     [switch]$NoBuild,     # skip cargo build (use existing target/debug binaries)
+    [switch]$ReleaseFleet, # build and run the fleet from target/release, the rest still debug
     [switch]$Stop,        # kill a stack started by a previous run and exit
     [switch]$RestartFleet, # recovery drill: kill only the Fleet mid-flight and restart it against the same order ledger (Solution + order-sim stay up)
     [switch]$ResetLedger, # full start only: empty the local dev order ledger (probe_fleet on probe-timescale) instead of restoring the previous run's orders
@@ -285,15 +293,22 @@ $jwt = (Get-Content -Raw $jwtFile).Trim()
 
 $otaKey = Join-Path $runtime "ota-signing.key"
 $signBin = Join-Path $repo "target\debug\solution-sign-package.exe"
+$fleetBin = Join-Path $repo $(if ($ReleaseFleet) { "target\release\fleet-serve.exe" } else { "target\debug\fleet-serve.exe" })
 
 # --- build (mTLS variant unless -Plaintext) ---------------------------------
 $feat = if ($Plaintext) { "insecure-plaintext" } else { "" }
 if (-not $NoBuild -and -not $RestartFleet) {
-    Info "building server binaries$(if ($Plaintext){' (insecure-plaintext)'})..."
+    Info "building server binaries$(if ($Plaintext){' (insecure-plaintext)'})$(if ($ReleaseFleet){' (fleet release)'})..."
     Push-Location $repo
     $fleetFeat = if ($Plaintext) { "serve,insecure-plaintext" } else { "serve" }
     $solFeat   = if ($Plaintext) { "insecure-plaintext" } else { "" }
-    & cargo build -p probe-fleet-server --features $fleetFeat --bin fleet-serve `
+    $fleetBuild = @("-p", "probe-fleet-server", "--features", $fleetFeat, "--bin", "fleet-serve")
+    if ($ReleaseFleet) {
+        & cargo build --release @fleetBuild
+        if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (fleet, release) failed" }
+        $fleetBuild = @()
+    }
+    & cargo build @fleetBuild `
         -p probe-solution-server $(if($solFeat){"--features"}) $solFeat --bin solution-serve --bin solution-sign-package
     if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build failed" }
     # order-sim builds on its own because it needs one feature the others do not:
@@ -459,7 +474,7 @@ if ($RestartFleet) {
     else { Warn "fleet pid $fleetPid already gone — relaunching anyway" }
     Ok ("ledger holds {0} unfinished orders at the kill" -f (Unfinished-Orders))
     $fleetLog = Join-Path $runtime "fleet.log"
-    $p = Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") (Get-FleetEnv) $fleetLog
+    $p = Launch "fleet" $fleetBin (Get-FleetEnv) $fleetLog
     # rewrite stack.pids with the new fleet pid so -Stop still tears the stack down
     ($lines | ForEach-Object { if ($_ -match "\bfleet$") { "{0} fleet" -f $p.Id } else { $_ } }) | Set-Content $pidFile
     $banner = $null
@@ -523,7 +538,7 @@ if ($ResetLedger) {
     }
 }
 Start-Sleep -Seconds 2
-Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") (Get-FleetEnv) (Join-Path $runtime "fleet.log") | Out-Null
+Launch "fleet" $fleetBin (Get-FleetEnv) (Join-Path $runtime "fleet.log") | Out-Null
 
 # --- 3) third process: conduit robot (conduit mode) or order-sim -------------
 Start-Sleep -Seconds 3
