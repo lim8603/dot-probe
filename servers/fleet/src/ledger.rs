@@ -15,6 +15,8 @@ use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
+use crate::robot_counters::{CountersKept, KeptCounters};
+
 /// Embedded ledger migrations (`migrations/`).
 ///
 /// `sqlx::migrate!` validates the directory at compile time, so a malformed
@@ -727,6 +729,78 @@ impl Ledger {
     ) -> Result<(), sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
         insert_act(&mut conn, order_id, kind, body, actor).await
+    }
+
+    /// Keeps `row` as the fleet's copy of its robot's counters, replacing the
+    /// row kept before. Returns what was replaced, or [`CountersKept::Same`] when
+    /// the kept row is this one already (MQTT delivers at least once, and a robot
+    /// sends its newest row again on connecting). See ADR-091.
+    ///
+    /// The newest row to arrive is kept even when its number is lower: a robot
+    /// whose store started over counts from the start again, and judging that is
+    /// the Solution's, which checks the chain.
+    ///
+    /// # Errors
+    ///
+    /// Any database error, a ledger not yet migrated to hold counters among them.
+    pub async fn record_robot_counters(
+        &self,
+        row: &probe_fleet_interface::RobotCounters,
+    ) -> Result<CountersKept, sqlx::Error> {
+        let seq = i64::try_from(row.seq).unwrap_or(i64::MAX);
+        // `before` reads the table as it stood when the statement began, so it
+        // names the row this one replaces.
+        let replaced: Option<(Option<i64>,)> = sqlx::query_as(
+            "WITH before AS (SELECT seq FROM ledger.robot_counters WHERE robot_id = $1) \
+             INSERT INTO ledger.robot_counters (robot_id, seq, kind, body, hash) \
+             VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (robot_id) DO UPDATE \
+                SET seq = EXCLUDED.seq, kind = EXCLUDED.kind, body = EXCLUDED.body, \
+                    hash = EXCLUDED.hash, received_at = now() \
+              WHERE (ledger.robot_counters.seq, ledger.robot_counters.hash) \
+                    IS DISTINCT FROM (EXCLUDED.seq, EXCLUDED.hash) \
+             RETURNING (SELECT seq FROM before)",
+        )
+        .bind(row.robot_id)
+        .bind(seq)
+        .bind(row.kind.as_str().as_ref())
+        .bind(&row.body)
+        .bind(&row.hash)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(match replaced {
+            None => CountersKept::Same,
+            Some((None,)) => CountersKept::First,
+            Some((Some(before),)) => CountersKept::Replaced {
+                before: u64::try_from(before).unwrap_or(0),
+            },
+        })
+    }
+
+    /// The fleet's copy of `robot`'s counters: the newest row it reported, when
+    /// it reported one. See ADR-091.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn robot_counters(&self, robot: Uuid) -> Result<Option<KeptCounters>, sqlx::Error> {
+        type Row = (i64, String, Vec<u8>, Vec<u8>, chrono::DateTime<chrono::Utc>);
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT seq, kind, body, hash, received_at FROM ledger.robot_counters \
+                 WHERE robot_id = $1",
+        )
+        .bind(robot)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(
+            row.map(|(seq, kind, body, hash, received_at)| KeptCounters {
+                seq: u64::try_from(seq).unwrap_or(0),
+                kind,
+                body,
+                hash,
+                received_at,
+            }),
+        )
     }
 
     /// Records that a person saw `door` closed on site, clearing the alarm a

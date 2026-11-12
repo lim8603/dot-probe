@@ -134,6 +134,10 @@ impl DispatchGate for NoGate {
 
 const COMMAND_BUFFER: usize = 32;
 const EVENTS_BUFFER: usize = 1024;
+/// Counter rows on their way to the ledger. A robot reports one every few
+/// minutes and again on connecting, so this holds every robot reconnecting at
+/// once with room to spare.
+const COUNTERS_BUFFER: usize = 4096;
 const SAFETY_BUFFER: usize = 256;
 
 /// Bound on how long an interrupt send may wait on a saturated Actor command
@@ -338,6 +342,7 @@ struct RobotActor {
     /// Interrupts the robot did not take, handed back to the tick.
     undelivered_tx: mpsc::UnboundedSender<(Uuid, Interrupt)>,
     safety_tx: mpsc::Sender<SafetyEvent>,
+    counters_tx: mpsc::Sender<probe_fleet_interface::RobotCounters>,
     command_rx: mpsc::Receiver<Command>,
     /// Fleet-wide Fast Path interrupts (e.g. emergency stop) — bypasses the tick.
     estop_rx: broadcast::Receiver<Interrupt>,
@@ -553,6 +558,18 @@ impl RobotActor {
             off_worker(|| self.interrupt(&Interrupt::EmergencyStop));
         }
 
+        for row in self.session.take_counters() {
+            // A row dropped here is not lost: the robot keeps its whole chain
+            // and sends the newest row again on connecting (ADR-091). A closed
+            // channel is a fleet that keeps no copy.
+            if let Err(mpsc::error::TrySendError::Full(row)) = self.counters_tx.try_send(row) {
+                tracing::warn!(
+                    robot = %robot_id, seq = row.seq,
+                    "counter row dropped: the ledger's counter channel is full",
+                );
+            }
+        }
+
         for event in events {
             // try_send: events are bounded; on overflow the tick is far behind and
             // this event is dropped (the queued older ones are kept).
@@ -620,6 +637,9 @@ pub struct FleetRuntime {
     undelivered_rx: mpsc::UnboundedReceiver<(Uuid, Interrupt)>,
     safety_tx: mpsc::Sender<SafetyEvent>,
     safety_log: Arc<Mutex<Vec<SafetyEvent>>>,
+    counters_tx: mpsc::Sender<probe_fleet_interface::RobotCounters>,
+    /// Taken once by whoever keeps the fleet's copy of the counters.
+    counters_rx: Option<mpsc::Receiver<probe_fleet_interface::RobotCounters>>,
     /// Fleet-wide Fast Path interrupt bus — Actors subscribe, the Fast Path
     /// broadcasts an emergency stop on it.
     estop_tx: broadcast::Sender<Interrupt>,
@@ -1008,6 +1028,7 @@ impl FleetRuntime {
         let (safety_tx, safety_rx) = mpsc::channel(SAFETY_BUFFER);
         let safety_log = Arc::new(Mutex::new(Vec::new()));
         let (estop_tx, _) = broadcast::channel(SAFETY_BUFFER);
+        let (counters_tx, counters_rx) = mpsc::channel(COUNTERS_BUFFER);
         let estop_latch = Arc::new(EstopLatch::default());
         let fast_path = tokio::spawn(fast_path_loop(safety_rx, Arc::clone(&safety_log)));
 
@@ -1021,6 +1042,8 @@ impl FleetRuntime {
             undelivered_rx,
             safety_tx,
             safety_log,
+            counters_tx,
+            counters_rx: Some(counters_rx),
             estop_tx,
             estop_latch,
             fleet_epoch: Uuid::new_v4().to_string(),
@@ -2410,6 +2433,7 @@ impl FleetRuntime {
             events_tx: self.events_tx.clone(),
             undelivered_tx: self.undelivered_tx.clone(),
             safety_tx: self.safety_tx.clone(),
+            counters_tx: self.counters_tx.clone(),
             command_rx,
             estop_rx: self.estop_tx.subscribe(),
             poll_dt_ms: self.poll_dt_ms,
@@ -2597,6 +2621,15 @@ impl FleetRuntime {
     #[cfg(feature = "serve")]
     pub fn set_loop_beat(&mut self, beat: crate::lease::LoopBeat) {
         self.loop_beat = Some(beat);
+    }
+
+    /// The robots' counter rows as they come, taken once by whoever keeps the
+    /// fleet's copy. Rows go past the tick: nothing the fleet decides reads
+    /// them. Dropping the receiver keeps no copy. See ADR-091.
+    pub fn take_counters_rx(
+        &mut self,
+    ) -> Option<mpsc::Receiver<probe_fleet_interface::RobotCounters>> {
+        self.counters_rx.take()
     }
 
     /// The beat the fleet loop is to keep, taken once by the loop.
@@ -6052,6 +6085,85 @@ mod tests {
             self.inits.lock().unwrap().push(init.clone());
             Ok(probe_fleet_interface::AdapterAck::Accepted)
         }
+    }
+
+    /// An announcing robot that also reports its lifetime counters.
+    struct CountingPort {
+        inner: AnnouncingPort,
+        counters_rx: Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotCounters>>>,
+    }
+
+    impl FleetInterfacePort for CountingPort {
+        fn adapter_id(&self) -> Uuid {
+            self.inner.adapter_id()
+        }
+        fn robot_id(&self) -> Uuid {
+            self.inner.robot_id()
+        }
+        fn capabilities(&self) -> &Capabilities {
+            self.inner.capabilities()
+        }
+        fn dispatch(
+            &mut self,
+            task: &TaskSpec,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            self.inner.dispatch(task)
+        }
+        fn interrupt(
+            &mut self,
+            interrupt: &Interrupt,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            self.inner.interrupt(interrupt)
+        }
+        fn subscribe_state(
+            &self,
+        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
+            self.inner.subscribe_state()
+        }
+        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
+            self.inner.subscribe_events()
+        }
+        fn subscribe_counters(
+            &self,
+        ) -> Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotCounters>> {
+            self.counters_rx.lock().unwrap().take()
+        }
+    }
+
+    /// The counter rows a robot reports reach whoever keeps the fleet's copy, in
+    /// the order they came, without a tick (ADR-091).
+    #[tokio::test]
+    async fn a_robots_counter_rows_reach_the_keeper_without_a_tick() {
+        let robot_id = Uuid::new_v4();
+        let (counters_tx, counters_rx) = std::sync::mpsc::channel();
+        let row = |seq| probe_fleet_interface::RobotCounters {
+            robot_id,
+            seq,
+            kind: probe_fleet_interface::CounterRowKind::Report,
+            body: vec![u8::try_from(seq).unwrap()],
+            hash: vec![0; 32],
+        };
+        counters_tx.send(row(1)).unwrap();
+        counters_tx.send(row(2)).unwrap();
+        let port = CountingPort {
+            inner: AnnouncingPort::new(robot_id, Arc::new(Mutex::new(Vec::new()))),
+            counters_rx: Mutex::new(Some(counters_rx)),
+        };
+        let mut runtime = runtime();
+        let mut keeper = runtime.take_counters_rx().expect("taken once");
+        assert!(runtime.take_counters_rx().is_none(), "taken only once");
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+
+        for seq in [1, 2] {
+            let got = tokio::time::timeout(Duration::from_secs(5), keeper.recv())
+                .await
+                .expect("the row comes")
+                .expect("the actor holds the channel");
+            assert_eq!(got, row(seq));
+        }
+        runtime.shutdown().await;
     }
 
     /// A handover names the layout of the world the fleet runs on, the bytes

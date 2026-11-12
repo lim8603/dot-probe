@@ -82,6 +82,8 @@ pub mod replay;
 pub mod replication;
 #[cfg(feature = "serve")]
 pub mod retention_config;
+#[cfg(feature = "serve")]
+pub mod robot_counters;
 pub mod robot_handover;
 pub mod runtime;
 #[cfg(feature = "serve")]
