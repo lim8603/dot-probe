@@ -1086,6 +1086,126 @@ fn zone_kept_from_a_robot_by_a_stream() {
     }
 }
 
+/// A junction of two one-way aisles side by side, `s0` – `s19` driven down
+/// column 2 and `n0` – `n19` driven up column 3, under one zone over rows 0
+/// and 1, with a lane `w0` – `w1` into it from the west at row 0: across the
+/// first aisle at `s8`, onto the second at `n8`, up it to `n10` past the
+/// zone, and off it east to `e1` and `e2`.
+fn junction_of_two_aisles() -> (Vec<RouteNode>, Vec<RouteLink>, Vec<Zone>) {
+    let mut nodes = vec![
+        at("w0", 0.0, 0.0),
+        at("w1", 1.0, 0.0),
+        at("e1", 4.0, 2.0),
+        at("e2", 5.0, 2.0),
+    ];
+    let mut links = vec![
+        link("w0w1", "w0", "w1"),
+        link("w1s8", "w1", "s8"),
+        link("n10e1", "n10", "e1"),
+        link("e1e2", "e1", "e2"),
+    ];
+    for i in 0..20_u32 {
+        nodes.push(at(&format!("s{i}"), 2.0, 8.0 - f64::from(i)));
+        nodes.push(at(&format!("n{i}"), 3.0, f64::from(i) - 8.0));
+        if i > 0 {
+            links.push(link(
+                &format!("sL{i}"),
+                &format!("s{}", i - 1),
+                &format!("s{i}"),
+            ));
+            links.push(link(
+                &format!("nL{i}"),
+                &format!("n{}", i - 1),
+                &format!("n{i}"),
+            ));
+        }
+    }
+    links.push(link("s8n8", "s8", "n8"));
+    let mut zone = columns("J", 1.5, 3.5);
+    zone.polygon = probe_world::Polygon::new(vec![
+        [1.5 * STEP, -0.5 * STEP],
+        [3.5 * STEP, -0.5 * STEP],
+        [3.5 * STEP, 1.5 * STEP],
+        [1.5 * STEP, 1.5 * STEP],
+    ]);
+    (nodes, links, vec![zone])
+}
+
+/// A robot that crosses a junction of two aisles, over one and up the other,
+/// while a stream of robots drives each aisle through it. Its way through the
+/// junction runs over a node of each aisle, so it can go only when both
+/// streams leave them free at once, while each robot of a stream needs its
+/// own aisle alone. The streams are under way when it comes to the junction,
+/// each robot ending a node short of the one ahead; having waited longer than
+/// the robots behind, it goes before the fourth of either stream.
+#[test]
+fn junction_kept_from_a_robot_by_two_streams() {
+    const S: [&str; 20] = [
+        "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12", "s13",
+        "s14", "s15", "s16", "s17", "s18", "s19",
+    ];
+    const N: [&str; 20] = [
+        "n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n11", "n12", "n13",
+        "n14", "n15", "n16", "n17", "n18", "n19",
+    ];
+    const DOWN: [&str; 6] = ["d1", "d2", "d3", "d4", "d5", "d6"];
+    const UP: [&str; 6] = ["u1", "u2", "u3", "u4", "u5", "u6"];
+    let (nodes, links, zones) = junction_of_two_aisles();
+    let mut scene = Scene::new(nodes, &links, zones).legs(
+        "cross",
+        &[(4, &["w0", "w1", "s8", "n8", "n9", "n10", "e1", "e2"])],
+    );
+    for k in 0..6 {
+        let tick = 3 * u32::try_from(k).unwrap();
+        scene = scene
+            .legs(DOWN[k], &[(tick, &S[6 - k..=19 - k])])
+            .legs(UP[k], &[(tick, &N[7 - k..=19 - k])]);
+    }
+    for reversed in [false, true] {
+        let outcome = scene.run(reversed);
+        assert!(
+            outcome.clash.is_none() && outcome.stuck.is_empty(),
+            "judged reversed = {reversed}: {outcome:#?}"
+        );
+        assert!(
+            outcome.finished["cross"] < outcome.finished["d4"]
+                && outcome.finished["cross"] < outcome.finished["u4"],
+            "judged reversed = {reversed}: the crossing robot waits out the streams: {outcome:#?}"
+        );
+    }
+}
+
+/// A robot comes down the first aisle to the junction while the node it
+/// leaves it by, `s9`, is held by a robot that drives on from there but
+/// stands in a queue: the one ahead of it at `s10` sets off only at tick 60.
+/// Let in, the robot would stand on `s8` inside the junction until the queue
+/// moved, across the way of a robot crossing from the west that needs nothing
+/// of the queue's. Kept out until the queue moves, the crossing robot goes at
+/// once.
+#[test]
+fn junction_not_entered_behind_a_queue_past_it() {
+    let (nodes, links, zones) = junction_of_two_aisles();
+    let scene = Scene::new(nodes, &links, zones)
+        .legs("ahead", &[(60, &["s10", "s11", "s12", "s13", "s14"])])
+        .robot("queued", &["s9", "s10", "s11", "s12", "s13"])
+        .robot("down", &["s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12"])
+        .legs(
+            "cross",
+            &[(4, &["w0", "w1", "s8", "n8", "n9", "n10", "e1", "e2"])],
+        );
+    for reversed in [false, true] {
+        let outcome = scene.run(reversed);
+        assert!(
+            outcome.clash.is_none() && outcome.stuck.is_empty(),
+            "judged reversed = {reversed}: {outcome:#?}"
+        );
+        assert!(
+            outcome.finished["cross"] < 60,
+            "judged reversed = {reversed}: the crossing robot waits for the queue: {outcome:#?}"
+        );
+    }
+}
+
 /// TC-24: a robot with no route that stands on a link, off both its nodes:
 /// stopped there, or with its task taken back mid-link and still stopping.
 /// Holding nothing, another robot would be let drive to either end and through

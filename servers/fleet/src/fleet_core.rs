@@ -4461,6 +4461,9 @@ pub struct FleetCore {
     /// The robots whose release was held short of another robot's node this
     /// tick, each with that node.
     node_waits: HashMap<Uuid, NodeWait>,
+    /// What [`Self::node_waits`] held as the last tick ended: what each robot
+    /// stood waiting for as this tick's traffic began.
+    node_waits_before: HashMap<Uuid, NodeWait>,
     /// Each robot in a ring of this tick's waits, with the ring's robots in id
     /// order (see [`FleetCore::find_wait_rings`]).
     traffic_rings: HashMap<Uuid, Vec<Uuid>>,
@@ -4772,6 +4775,7 @@ impl FleetCore {
             drive_watch: HashMap::new(),
             traffic_waits: HashMap::new(),
             node_waits: HashMap::new(),
+            node_waits_before: HashMap::new(),
             traffic_rings: HashMap::new(),
             field_waits: HashMap::new(),
             unpushed: HashSet::new(),
@@ -11859,8 +11863,9 @@ impl FleetCore {
     }
 
     fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        self.node_waits_before = std::mem::take(&mut self.node_waits);
         let held_short: HashMap<Uuid, String> = self
-            .node_waits
+            .node_waits_before
             .iter()
             .map(|(robot, wait)| (*robot, wait.node.clone()))
             .collect();
@@ -12075,14 +12080,18 @@ impl FleetCore {
     /// [`ReleaseStep::way_out`]); `None` for a robot with no route or release.
     ///
     /// A way out held, past the zones' first node, only by robots that drive on
-    /// past the node clear of the zones (see [`Self::drives_on_clear`]) is no
-    /// bar: let in, the robot waits inside, short of the node, for robots that
-    /// need nothing it holds. Kept out, it would stand where it is, as on the
-    /// node such a robot waits for. A robot that may stay on the node or turn
-    /// into the zones still bars it, as it may wait for the zones the robot
-    /// would hold. So does any robot on the way to the zones or on their first
-    /// node: the robot would wait for it short of the zones, holding them
-    /// against a robot at their edge.
+    /// past the node clear of the zones (see [`Self::drives_on_clear`]) and
+    /// can go on from it (see [`Self::goes_on`]) is no bar: let in, the robot
+    /// waits inside, short of the node, for robots that need nothing it holds.
+    /// Kept out, it would stand where it is, as on the node such a robot waits
+    /// for. A robot that may stay on the node or turn into the zones still
+    /// bars it, as it may wait for the zones the robot would hold. So does one
+    /// that stands there behind other robots: the robot would stand inside
+    /// the zones for as long as that queue stood, across the way of every
+    /// robot that crosses them and needs nothing of the queue's. So does any
+    /// robot on the way to the zones or on their first node: the robot would
+    /// wait for it short of the zones, holding them against a robot at their
+    /// edge.
     fn way_out(
         &self,
         step: &ReleaseStep,
@@ -12096,11 +12105,55 @@ impl FleetCore {
         let (short, zones) = step.first.as_ref()?;
         let node = &route[held.index];
         let leaving = held.index > short + 1
-            && held
-                .holders
-                .iter()
-                .all(|holder| self.drives_on_clear(*holder, node, zones, progress, world));
+            && held.holders.iter().all(|holder| {
+                self.drives_on_clear(*holder, node, zones, progress, world)
+                    && self.goes_on(*holder, node, step.robot, progress)
+            });
         (!leaving).then_some(held)
+    }
+
+    /// Whether `holder` can go on from `node` once `robot` has moved: it was
+    /// let drive past the node already, or it stood held short as the tick
+    /// began with every robot it waited for being `robot`, or waiting in turn
+    /// only for `robot`. One that waits for any other robot stands in a queue
+    /// that `robot` moving does not free, and one neither let on nor held
+    /// short waits for something else: zones, a door, its own work.
+    fn goes_on(
+        &self,
+        holder: Uuid,
+        node: &str,
+        robot: Uuid,
+        progress: &HashMap<Uuid, RouteProgress>,
+    ) -> bool {
+        let let_past = || {
+            let route = self.routes.get(&holder)?;
+            let release = self.releases.get(&holder)?;
+            let Some(RouteProgress::Next(next)) = progress.get(&holder) else {
+                return None;
+            };
+            let from = next.saturating_sub(1);
+            let at = from + route.get(from..)?.iter().position(|n| n == node)?;
+            Some(release.until > at)
+        };
+        if let_past() == Some(true) {
+            return true;
+        }
+        let mut seen = HashSet::from([holder]);
+        let mut waiting = vec![holder];
+        while let Some(one) = waiting.pop() {
+            let Some(wait) = self.node_waits_before.get(&one) else {
+                return false;
+            };
+            if wait.holders.is_empty() {
+                return false;
+            }
+            for other in &wait.holders {
+                if *other != robot && seen.insert(*other) {
+                    waiting.push(*other);
+                }
+            }
+        }
+        true
     }
 
     /// Whether `robot` drives on from `node` clear of the zones `zones`: it does
