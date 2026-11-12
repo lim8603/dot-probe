@@ -42,7 +42,7 @@ Milestone은 `Phase`와 다르다.
 | MS-012 | Advanced Localization Algorithms | INT-008 | Build | Planned | TASK-042~043 + 113~116 + 156 | MS-004 | `milestones/MS-012_Advanced_Localization.md` | FAST-LIO2, Voxel-SLAM, Relocalization (MS-004에서 이관) + **로봇↔CAD 프레임 정합(TASK-156, ADR-027, #106)** |
 | MS-014 | 운영 준비 (관측성 · 백업/복구 · 설정 통합) | INT-001~007 | Verify | **Planned (#218)** — 트리거 = **#290 축별 재걸기**(관측성 = TASK-211 S5 전 · 되돌리기 = TASK-211 S6 · 설치 절차 · 설정 = 첫 출시 준비 · ADR-093) | 트리거 뒤 실사로 분해 | — | `milestones/MS-014_Operational_Readiness.md` | PROP-004 Approved(#218) · B31 흡수 · 원장 복제 = TASK-193 R11 · Fleet 헬스 = TASK-193 R2 |
 | MS-015 | 교통 정책 (노드 · 링크 자원 · 창 갱신 · 교차로 · 주행 그림자 · 양보 · 링크 회피) | INT-004 | Build | **In Progress (#367)** — Master 「스케줄은 권고대로」 | TASK-134 · TASK-135 · TASK-236 · TASK-237 | MS-005 | `milestones/MS-015_Traffic_Policy.md` | ADR-103 · RSK-013 · B15 흡수 · 50 대 주행 교착 넷 |
-| MS-016 | 관제 계획 고도화 (시간 기반 경로 비용 · 예상 완료 시간 배정 · 실측 보정) | INT-004 | Build | **Planned (#371)** — Master 「고급 관제 정책 · 스케줄 정리」 | TASK-238 · 연결 TASK-215 · B112 | MS-015 · TASK-237 | `milestones/MS-016_Fleet_Planning.md` | 교통 = 「어떻게 안 막히게」 · 이 MS = 「누구를 어느 길로」 |
+| MS-016 | 관제 계획 고도화 (시간 기반 경로 비용 · 예상 완료 시간 배정 · 실측 보정) | INT-004 | Build | **In Progress (#434)** — Master 「고급 관제 정책 · 스케줄 정리」(#371) · #434 ADR-109 Accepted · 시기 AI 위임 | TASK-238 · 연결 TASK-215 · B112 | MS-015 · TASK-237 | `milestones/MS-016_Fleet_Planning.md` | 교통 = 「어떻게 안 막히게」 · 이 MS = 「누구를 어느 길로」 |
 | MS-013 | Sensor Simulation & Tier 3 | INT-008 | Build | Planned | TASK-117~121 | MS-012 | `milestones/MS-013_Sensor_Simulation_Tier3.md` | SensorSimPlugin, 레이캐스팅, Neural Sensor Model |
 
 - `주 Phase`: `Define` / `Design` / `Build` / `Verify` / `Evolve` / `Deliver`
