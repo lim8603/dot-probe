@@ -2348,6 +2348,12 @@ impl FleetRuntime {
         self.core.set_park_limit_m(limit_m);
     }
 
+    /// How a robot of each drive grade spends time on a route. See
+    /// [`FleetCore::set_drive_times`](crate::fleet_core::FleetCore::set_drive_times).
+    pub fn set_drive_times(&mut self, times: crate::fleet_core::GradeTimes) {
+        self.core.set_drive_times(times);
+    }
+
     /// How far a robot may stand from the route network. See
     /// [`FleetCore::set_off_graph_tolerance`](crate::fleet_core::FleetCore::set_off_graph_tolerance).
     pub fn set_off_graph_tolerance(&mut self, default_m: f64, factor: f64) {

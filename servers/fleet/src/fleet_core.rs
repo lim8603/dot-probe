@@ -145,6 +145,9 @@ pub struct WorldContext {
     /// Derived: the least a route on the graph above costs per straight metre
     /// (see [`cost_floor`]), so a straight run bounds a route's cost from below.
     cost_floor: f64,
+    /// How a robot of each drive grade spends time on a route: what a route
+    /// costs in time, here and in a plan request alike.
+    drive_times: GradeTimes,
     /// Derived: the zones whose rules apply. A disabled zone keeps its area
     /// and loses its rules, so it is simply absent here.
     zones: Vec<Zone>,
@@ -225,12 +228,43 @@ impl DriveGrade {
             Some(Kinematics::Differential | Kinematics::Mecanum) | None => Self::Pivots,
         }
     }
+}
 
-    /// How a robot of this grade spends time on a route.
-    fn times(self) -> DriveTimes {
-        match self {
-            Self::Pivots => PIVOT_DRIVE_TIMES,
-            Self::Steers => STEER_DRIVE_TIMES,
+/// How a robot of each drive grade spends time on a route. The fleet does not
+/// hear a model's own figures, so one set stands for every robot of a grade.
+/// See ADR-109.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GradeTimes {
+    pub pivots: DriveTimes,
+    pub steers: DriveTimes,
+}
+
+impl Default for GradeTimes {
+    /// What a differential model measured on the simulation server: 36 m of
+    /// straight link, and turns of 45, 90 and 180 degrees on a node. The
+    /// steering figures come from that model given a steering drive and turns
+    /// of 45 and 90 degrees only: it rounds a corner off without stopping.
+    fn default() -> Self {
+        Self {
+            pivots: DriveTimes {
+                cruise_mm_s: 1460,
+                turn_ms_per_rad: 1270,
+                stop_ms: 2800,
+            },
+            steers: DriveTimes {
+                cruise_mm_s: 1460,
+                turn_ms_per_rad: 110,
+                stop_ms: 1170,
+            },
+        }
+    }
+}
+
+impl GradeTimes {
+    fn of(&self, grade: DriveGrade) -> DriveTimes {
+        match grade {
+            DriveGrade::Pivots => self.pivots,
+            DriveGrade::Steers => self.steers,
         }
     }
 }
@@ -746,7 +780,10 @@ impl WorldContext {
     pub fn with_protocols(mut self, protocols: Vec<PinnedProtocol>) -> Self {
         self.design.protocols = protocols.into_iter().map(|p| (p.id.clone(), p)).collect();
         // Which ports stand at a door is read from their protocols.
-        Self::build(self.design, self.overrides)
+        let drive_times = self.drive_times;
+        let mut world = Self::build(self.design, self.overrides);
+        world.drive_times = drive_times;
+        world
     }
 
     /// Name the map this world's network is drawn on, which gives the world
@@ -777,7 +814,10 @@ impl WorldContext {
     /// state, because merging would make "this override was removed" unsayable.
     pub fn set_overrides(&mut self, overrides: Overrides) {
         let design = std::mem::take(&mut self.design);
+        let drive_times = self.drive_times;
         *self = Self::build(design, overrides);
+        // Not the site's design nor its live layer: a rebuild keeps them.
+        self.drive_times = drive_times;
     }
 
     /// What the live layer says right now — the console reads it to mark the
@@ -863,14 +903,14 @@ impl WorldContext {
         let link_speeds = link_speeds(&graph);
         let nearest = Arc::new(crate::node_grid::NodeGrid::of(&graph));
         let links_near = Arc::new(crate::link_grid::LinkGrid::of(&graph));
-        let cost_floor = cost_floor(&graph);
         let mut world = Self {
             design,
             overrides,
+            cost_floor: cost_floor(&graph),
             graph,
             nearest,
             links_near,
-            cost_floor,
+            drive_times: GradeTimes::default(),
             zones,
             ports,
             closed_nodes,
@@ -980,6 +1020,14 @@ impl WorldContext {
             .shortest_path_avoiding(origin, destination, &nodes, &links)
     }
 
+    /// How a robot of `reach`'s drive grade spends time on a route, as the
+    /// route graph reads it: the same times a plan request carries, so a route
+    /// costed here is the one the planner finds.
+    fn travel(&self, reach: &Reach) -> TravelTime {
+        let times = self.drive_times.of(reach.grade);
+        TravelTime::from_millis(times.cruise_mm_s, times.turn_ms_per_rad, times.stop_ms)
+    }
+
     /// The route from `origin` to `destination` that takes a robot of `reach`'s
     /// drive grade the least time, by the rules of [`Self::route_for`]: the
     /// route a dispatch is planned along, and its `total_cost` is seconds. See
@@ -995,7 +1043,7 @@ impl WorldContext {
     ) -> Result<PathResult, WorldError> {
         let (nodes, links) = self.closed_for(origin, destination, reach);
         self.graph
-            .quickest_path_avoiding(origin, destination, &nodes, &links, &travel_of(reach))
+            .quickest_path_avoiding(origin, destination, &nodes, &links, &self.travel(reach))
     }
 
     /// The nodes `input`'s robot can set off for from where it stands, each
@@ -1154,7 +1202,7 @@ impl WorldContext {
     ) -> Option<(String, Option<String>)> {
         let goal = self.ports.node_of(destination);
         let reach = Reach::of(input);
-        let travel = travel_of(&reach);
+        let travel = self.travel(&reach);
         self.exits(input, Bound::To(goal))
             .into_iter()
             .filter_map(|(node, lead, from)| {
@@ -1185,7 +1233,7 @@ impl WorldContext {
     fn costs_back(&self, goal: &str, closed: Closed, reach: &Reach) -> RouteCosts {
         let costs = self
             .graph
-            .times_to(goal, &closed.0, &closed.1, &travel_of(reach));
+            .times_to(goal, &closed.0, &closed.1, &self.travel(reach));
         RouteCosts {
             closed,
             costs: Arc::new(costs),
@@ -1214,7 +1262,7 @@ impl WorldContext {
         reach: &Reach,
         back: &RouteCosts,
     ) -> Option<f64> {
-        let travel = travel_of(reach);
+        let travel = self.travel(reach);
         exits
             .iter()
             .filter_map(|(node, lead, _)| {
@@ -1292,7 +1340,7 @@ impl WorldContext {
             destination,
             closed_nodes,
             closed_links,
-            travel: Some(reach.grade.times()),
+            travel: Some(self.drive_times.of(reach.grade)),
         }
     }
 
@@ -3348,30 +3396,6 @@ const RELEASE_LATENCY_MS: u64 = 2 * DEFAULT_TICK_DT_MS + 200;
 /// The top speed a release window allows for on a link that names none (m/s).
 const UNLIMITED_LINK_SPEED_MPS: f64 = 2.0;
 
-/// How a robot that turns on the spot spends time on a route: the fleet does
-/// not hear a model's own figures, so these stand for every such robot. See
-/// ADR-109.
-const PIVOT_DRIVE_TIMES: DriveTimes = DriveTimes {
-    cruise_mm_s: 1000,
-    turn_ms_per_rad: 1000,
-    stop_ms: 2000,
-};
-
-/// [`PIVOT_DRIVE_TIMES`] for a robot that steers round a corner.
-const STEER_DRIVE_TIMES: DriveTimes = DriveTimes {
-    cruise_mm_s: 1000,
-    turn_ms_per_rad: 1000,
-    stop_ms: 2000,
-};
-
-/// How a robot of `reach`'s drive grade spends time on a route, as the route
-/// graph reads it: the same times a plan request carries, so a route costed
-/// here is the one the planner finds.
-fn travel_of(reach: &Reach) -> TravelTime {
-    let times = reach.grade.times();
-    TravelTime::from_millis(times.cruise_mm_s, times.turn_ms_per_rad, times.stop_ms)
-}
-
 /// `seconds` of driving as whole milliseconds.
 fn drive_ms(seconds: f64) -> u64 {
     // A route takes a finite, non-negative number of seconds, far below what
@@ -4535,6 +4559,8 @@ pub struct FleetCore {
     wait_retry: HashMap<Uuid, u64>,
     /// See [`set_park_limit_m`](Self::set_park_limit_m).
     park_limit_m: f64,
+    /// See [`set_drive_times`](Self::set_drive_times).
+    drive_times: GradeTimes,
     /// Stopping for the solution it serves: no order is taken and
     /// no new work starts until [`resume_service`](Self::resume_service).
     stopping: bool,
@@ -4987,6 +5013,7 @@ impl FleetCore {
             wait_moves: HashMap::new(),
             wait_retry: HashMap::new(),
             park_limit_m: DEFAULT_PARK_LIMIT_M,
+            drive_times: GradeTimes::default(),
             stopping: false,
             awaiting_handover: false,
             unstarted_on_stop: UnstartedOnStop::Cancel,
@@ -5549,6 +5576,20 @@ impl FleetCore {
         self.park_limit_m = limit_m;
     }
 
+    /// How a robot of each drive grade spends time on a route: what dispatches
+    /// are routed by and how soon a robot is estimated to reach its work. Holds
+    /// for the world in force and every world put in after. See ADR-109.
+    pub fn set_drive_times(&mut self, times: GradeTimes) {
+        self.drive_times = times;
+        if let Some(world) = self.world.as_mut() {
+            world.drive_times = times;
+        }
+        if let Some(reserved) = self.reserved_world.as_mut() {
+            reserved.world.drive_times = times;
+        }
+        self.route_costs.clear();
+    }
+
     /// How long (sim time) a restored mission waits for its robot to reclaim it
     /// before it fails. Takes effect at the next [`restore`](Self::restore).
     pub fn set_claim_window_ms(&mut self, window_ms: u64) {
@@ -5772,6 +5813,7 @@ impl FleetCore {
     /// end because the topology was reloaded.
     fn install_world(&mut self, mut world: WorldContext) {
         world.set_overrides(self.overrides.clone());
+        world.drive_times = self.drive_times;
         self.world = Some(world);
         self.route_costs.clear();
         self.spots.clear();
@@ -5948,6 +5990,7 @@ impl FleetCore {
         .with_protocols(parts.protocols)
         .on_map(&parts.map);
         world.set_overrides(self.overrides.clone());
+        world.drive_times = self.drive_times;
         self.reserved_world = Some(ReservedWorld {
             world,
             planner: parts.planner,
@@ -19184,6 +19227,24 @@ pub(crate) mod tests {
         assert_eq!(
             dispatched_route(&mut core, "B"),
             serde_json::json!(["A", "U", "V", "B"])
+        );
+
+        // A robot slower than the limit gains nothing by going round.
+        let mut crawling = core_with_a_slow_straight_way();
+        let slow = DriveTimes {
+            cruise_mm_s: 100,
+            ..GradeTimes::default().pivots
+        };
+        crawling.set_drive_times(GradeTimes {
+            pivots: slow,
+            steers: slow,
+        });
+        // The live layer rebuilds the world; the times set stay.
+        crawling.set_overrides(Overrides::from_wire([("node", "F", false)]));
+        assert_eq!(
+            dispatched_route(&mut crawling, "B"),
+            serde_json::json!(["A", "M", "B"]),
+            "the times set are the times routed by"
         );
     }
 

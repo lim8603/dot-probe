@@ -209,6 +209,49 @@ fn env_positive_f64(
     }
 }
 
+/// How a robot of each drive grade spends time on a route: what a dispatch is
+/// routed by and work is allocated by (ADR-109). The defaults are measured on
+/// the simulation server; a site whose robots drive otherwise sets its own.
+fn wire_drive_times(
+    runtime: &mut FleetRuntime,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use probe_fleet_server::fleet_core::GradeTimes;
+    use probe_orchestration::DriveTimes;
+    let read = |grade: &str,
+                default: DriveTimes|
+     -> Result<DriveTimes, Box<dyn std::error::Error + Send + Sync>> {
+        let field = |name: &str, default: u32, unit: &str| {
+            let name = format!("FLEET_{grade}_{name}");
+            let value = env_positive_u64(&name, u64::from(default), unit)?;
+            u32::try_from(value).map_err(|_| format!("{name} is too large ({unit})").into())
+        };
+        Ok(DriveTimes {
+            cruise_mm_s: field("CRUISE_MM_S", default.cruise_mm_s, "mm/s")?,
+            turn_ms_per_rad: field("TURN_MS_PER_RAD", default.turn_ms_per_rad, "ms per radian")?,
+            stop_ms: field("TURN_STOP_MS", default.stop_ms, "ms")?,
+        })
+    };
+    let defaults = GradeTimes::default();
+    let times = GradeTimes {
+        pivots: read("PIVOT", defaults.pivots)?,
+        steers: read("STEER", defaults.steers)?,
+    };
+    runtime.set_drive_times(times);
+    let line = |t: DriveTimes| {
+        format!(
+            "{} mm/s, a turn {} ms + {} ms/rad",
+            t.cruise_mm_s, t.stop_ms, t.turn_ms_per_rad
+        )
+    };
+    println!(
+        "route time: a robot that turns on the spot {}; one that steers {} \
+         (FLEET_PIVOT_ and FLEET_STEER_ with CRUISE_MM_S, TURN_STOP_MS, TURN_MS_PER_RAD)",
+        line(times.pivots),
+        line(times.steers)
+    );
+    Ok(())
+}
+
 /// A robot farther than the tolerance from the route network is off the graph and
 /// held out of assignment (ADR-039).
 fn wire_off_graph(
@@ -2280,13 +2323,14 @@ fn wire_tick_report(runtime: &mut FleetRuntime) {
 
 /// The fleet loop's options the environment sets, read once the ledger has
 /// restored the work: the live-order guard, the tick report, the off-graph
-/// judgement and the stop policy.
+/// judgement, the drive times and the stop policy.
 fn wire_runtime_options(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     wire_max_live_orders(runtime)?;
     wire_tick_report(runtime);
     wire_off_graph(runtime)?;
+    wire_drive_times(runtime)?;
     wire_stop_policy(runtime)
 }
 
