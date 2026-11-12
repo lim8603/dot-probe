@@ -39,13 +39,14 @@ use probe_host_interface::{
     OrderStatusReport,
 };
 use probe_orchestration::{
-    Allocation, AllocationContext, ExecutionPlan, PlaceEstimates, PlanError, PlanRequest,
-    PlannerPort, RobotView, SchedulerPort, TaskView, TrafficContext, TrafficDecision, TrafficPort,
-    ZoneOccupancy, ZoneRequest,
+    Allocation, AllocationContext, DriveTimes, ExecutionPlan, PlaceEstimates, PlanError,
+    PlanRequest, PlannerPort, RobotView, SchedulerPort, TaskView, TrafficContext, TrafficDecision,
+    TrafficPort, ZoneOccupancy, ZoneRequest,
 };
 use probe_world::{
     BundleRef, Departure, Equipment, LayoutBundle, LinkShape, PathResult, PinnedProtocol, Port,
-    ProtocolExecutor, RouteGraph, RouteNode, WorldError, Zone, ZoneTaxonomy, node_constraint,
+    ProtocolExecutor, RouteGraph, RouteNode, TravelTime, WorldError, Zone, ZoneTaxonomy,
+    node_constraint,
 };
 
 use crate::overrides::{OverrideKind, Overrides};
@@ -200,12 +201,47 @@ pub struct WorldContext {
     shadow: crate::drive_shadow::ShadowTable,
 }
 
-/// What of the network a robot's routes may take beyond what every robot may:
-/// curved links driven along their curve, and the doors it can pass. See
-/// ADR-096 and ADR-102.
+/// How a robot gets round a corner between two links, which sets what a route
+/// costs it in time. See ADR-109.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DriveGrade {
+    /// It stops on the node and turns on the spot. A robot that has not said
+    /// how it drives is taken to.
+    Pivots,
+    /// It steers round the corner without turning on the spot.
+    Steers,
+}
+
+impl DriveGrade {
+    fn of(input: &RobotInput) -> Self {
+        let kinematics = input
+            .handover
+            .announce
+            .as_ref()
+            .and_then(|announce| announce.drive.as_ref())
+            .map(|drive| drive.kinematics);
+        match kinematics {
+            Some(Kinematics::SingleSteer | Kinematics::DoubleSteer) => Self::Steers,
+            Some(Kinematics::Differential | Kinematics::Mecanum) | None => Self::Pivots,
+        }
+    }
+
+    /// How a robot of this grade spends time on a route.
+    fn times(self) -> DriveTimes {
+        match self {
+            Self::Pivots => PIVOT_DRIVE_TIMES,
+            Self::Steers => STEER_DRIVE_TIMES,
+        }
+    }
+}
+
+/// What of the network a robot's routes may take beyond what every robot may,
+/// and how it drives them: curved links driven along their curve, the doors it
+/// can pass, and its drive grade. See ADR-096, ADR-102 and ADR-109.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Reach {
     pub follows_curves: bool,
+    pub grade: DriveGrade,
     /// The PIO modules the robot passes a door over. Empty for one that does
     /// not read the doors on its route: given one, it would drive into the
     /// door shut.
@@ -219,6 +255,7 @@ impl Reach {
     pub fn any() -> Self {
         Self {
             follows_curves: true,
+            grade: DriveGrade::Pivots,
             door_pios: vec![capability::PIO_RF, capability::PIO_IR],
         }
     }
@@ -244,6 +281,7 @@ impl Reach {
         };
         Self {
             follows_curves: follows_curves(input),
+            grade: DriveGrade::of(input),
             door_pios,
         }
     }
@@ -942,6 +980,24 @@ impl WorldContext {
             .shortest_path_avoiding(origin, destination, &nodes, &links)
     }
 
+    /// The route from `origin` to `destination` that takes a robot of `reach`'s
+    /// drive grade the least time, by the rules of [`Self::route_for`]: the
+    /// route a dispatch is planned along, and its `total_cost` is seconds. See
+    /// ADR-109.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    pub fn quickest_route_for(
+        &self,
+        origin: &str,
+        destination: &str,
+        reach: &Reach,
+    ) -> Result<PathResult, WorldError> {
+        let (nodes, links) = self.closed_for(origin, destination, reach);
+        self.graph
+            .quickest_path_avoiding(origin, destination, &nodes, &links, &travel_of(reach))
+    }
+
     /// The nodes `input`'s robot can set off for from where it stands, each
     /// with the metres it drives to reach it: the node it stands at, as
     /// [`Self::node_at`] reads it, else the far ends of the links it stands on
@@ -1088,25 +1144,28 @@ impl WorldContext {
     }
 
     /// Of [`Self::exits`], the node a route to `destination`, a node or a port,
-    /// is cheapest from, counting the metres to it, and the start of the link
-    /// the robot reaches it along when it stands on one. Ties break on node id.
+    /// is quickest from, counting the time to drive to it, and the start of the
+    /// link the robot reaches it along when it stands on one. Ties break on
+    /// node id.
     fn start_toward(
         &self,
         input: &RobotInput,
         destination: &str,
     ) -> Option<(String, Option<String>)> {
         let goal = self.ports.node_of(destination);
+        let reach = Reach::of(input);
+        let travel = travel_of(&reach);
         self.exits(input, Bound::To(goal))
             .into_iter()
             .filter_map(|(node, lead, from)| {
                 let cost = if node == goal {
                     0.0
                 } else {
-                    self.route_for(&node, goal, &Reach::of(input))
+                    self.quickest_route_for(&node, goal, &reach)
                         .ok()?
                         .total_cost
                 };
-                Some((lead + cost, node, from))
+                Some((lead / travel.cruise_mps + cost, node, from))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
             .map(|(_, node, from)| (node, from))
@@ -1120,10 +1179,13 @@ impl WorldContext {
         self.closed_for("", goal, reach)
     }
 
-    /// What a route to `goal` costs from each node with `closed` closed to it
-    /// (see [`Self::closed_toward`] and [`RouteGraph::costs_to`]).
-    fn costs_back(&self, goal: &str, closed: Closed) -> RouteCosts {
-        let costs = self.graph.costs_to(goal, &closed.0, &closed.1);
+    /// How long the quickest route to `goal` takes a robot of `reach`'s drive
+    /// grade from each node, in seconds, with `closed` closed to it (see
+    /// [`Self::closed_toward`] and [`RouteGraph::times_to`]).
+    fn costs_back(&self, goal: &str, closed: Closed, reach: &Reach) -> RouteCosts {
+        let costs = self
+            .graph
+            .times_to(goal, &closed.0, &closed.1, &travel_of(reach));
         RouteCosts {
             closed,
             costs: Arc::new(costs),
@@ -1139,12 +1201,12 @@ impl WorldContext {
             .any(|keep| !keep.safety && keep.nodes.contains(goal))
     }
 
-    /// What the cheapest route to `goal`, a node, costs a robot that may take
-    /// what `reach` says and sets off by `exits` ([`Self::exits`] toward the
-    /// goal), counting the metres to the node it sets off from, as
-    /// [`Self::start_toward`] chooses that node: read off `back`, the costs to
-    /// the goal ([`Self::costs_back`]), except from a node inside a zone routes
-    /// keep out of, which is routed. `None` where there is no way there.
+    /// How long the quickest route to `goal`, a node, takes a robot that may
+    /// take what `reach` says and sets off by `exits` ([`Self::exits`] toward
+    /// the goal), in seconds, counting the drive to the node it sets off from,
+    /// as [`Self::start_toward`] chooses that node: read off `back`, the times
+    /// to the goal ([`Self::costs_back`]), except from a node inside a zone
+    /// routes keep out of, which is routed. `None` where there is no way there.
     fn cost_from(
         &self,
         exits: &[Exit],
@@ -1152,6 +1214,7 @@ impl WorldContext {
         reach: &Reach,
         back: &RouteCosts,
     ) -> Option<f64> {
+        let travel = travel_of(reach);
         exits
             .iter()
             .filter_map(|(node, lead, _)| {
@@ -1160,11 +1223,11 @@ impl WorldContext {
                 } else if let Some(cost) = back.costs.get(node) {
                     *cost
                 } else if self.kept_out(node, false) {
-                    self.route_for(node, goal, reach).ok()?.total_cost
+                    self.quickest_route_for(node, goal, reach).ok()?.total_cost
                 } else {
                     return None;
                 };
-                Some(lead + cost)
+                Some(lead / travel.cruise_mps + cost)
             })
             .min_by(f64::total_cmp)
     }
@@ -1211,7 +1274,8 @@ impl WorldContext {
     }
 
     /// A request to plan `task_id` for `robot_id` from `origin` to `destination`
-    /// on this world as it is now, naming what it may not use.
+    /// on this world as it is now, naming what it may not use and how the
+    /// robot's drive grade spends time, so the route is its quickest.
     fn plan_request(
         &self,
         task_id: Uuid,
@@ -1228,6 +1292,7 @@ impl WorldContext {
             destination,
             closed_nodes,
             closed_links,
+            travel: Some(reach.grade.times()),
         }
     }
 
@@ -3283,17 +3348,36 @@ const RELEASE_LATENCY_MS: u64 = 2 * DEFAULT_TICK_DT_MS + 200;
 /// The top speed a release window allows for on a link that names none (m/s).
 const UNLIMITED_LINK_SPEED_MPS: f64 = 2.0;
 
-/// The speed (m/s) a route's metres are read at to estimate how long a robot
-/// takes to drive it. Routes cost metres, so one speed for every link and
-/// robot ranks robots as their routes' lengths do. See ADR-109.
-const ESTIMATE_DRIVE_MPS: f64 = 1.0;
+/// How a robot that turns on the spot spends time on a route: the fleet does
+/// not hear a model's own figures, so these stand for every such robot. See
+/// ADR-109.
+const PIVOT_DRIVE_TIMES: DriveTimes = DriveTimes {
+    cruise_mm_s: 1000,
+    turn_ms_per_rad: 1000,
+    stop_ms: 2000,
+};
 
-/// How long driving `metres` takes at [`ESTIMATE_DRIVE_MPS`], ms.
-fn drive_ms(metres: f64) -> u64 {
-    // A route costs a finite, non-negative number of metres, far below what
+/// [`PIVOT_DRIVE_TIMES`] for a robot that steers round a corner.
+const STEER_DRIVE_TIMES: DriveTimes = DriveTimes {
+    cruise_mm_s: 1000,
+    turn_ms_per_rad: 1000,
+    stop_ms: 2000,
+};
+
+/// How a robot of `reach`'s drive grade spends time on a route, as the route
+/// graph reads it: the same times a plan request carries, so a route costed
+/// here is the one the planner finds.
+fn travel_of(reach: &Reach) -> TravelTime {
+    let times = reach.grade.times();
+    TravelTime::from_millis(times.cruise_mm_s, times.turn_ms_per_rad, times.stop_ms)
+}
+
+/// `seconds` of driving as whole milliseconds.
+fn drive_ms(seconds: f64) -> u64 {
+    // A route takes a finite, non-negative number of seconds, far below what
     // a u64 of milliseconds holds.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let ms = (metres.max(0.0) / ESTIMATE_DRIVE_MPS * 1000.0).round() as u64;
+    let ms = (seconds.max(0.0) * 1000.0).round() as u64;
     ms
 }
 
@@ -9682,8 +9766,8 @@ impl FleetCore {
 
     /// How soon each robot of `robots` would finish work at each place `tasks`
     /// send their robots to, for the scheduler to pick by: the time it takes to
-    /// drive there, its route's metres read at [`ESTIMATE_DRIVE_MPS`], from the
-    /// node it would set off from as a dispatch would route it. A robot with no
+    /// drive there by the quickest route for its drive grade, from the node it
+    /// would set off from, as a dispatch would route it. A robot with no
     /// way there is left out of the place's estimates. A place no robot has a
     /// way to is not estimated: its work goes out as before, and the robot it
     /// goes to finds no route and raises the alarm a drive with no route raises,
@@ -9738,7 +9822,7 @@ impl FleetCore {
                         .is_none_or(|c| c.closed != closed)
                     {
                         self.route_costs
-                            .insert(key.clone(), world.costs_back(&goal, closed));
+                            .insert(key.clone(), world.costs_back(&goal, closed, reach));
                     }
                     checked.insert(key.clone());
                 }
@@ -9749,9 +9833,9 @@ impl FleetCore {
                 } else {
                     outside
                 };
-                if let Some(metres) = world.cost_from(exits, &goal, reach, &self.route_costs[&key])
+                if let Some(seconds) = world.cost_from(exits, &goal, reach, &self.route_costs[&key])
                 {
-                    estimated.push((input.robot_id, drive_ms(metres)));
+                    estimated.push((input.robot_id, drive_ms(seconds)));
                 }
             }
             if !estimated.is_empty() {
@@ -19051,6 +19135,70 @@ pub(crate) mod tests {
                 .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE),
             "no route was looked for in vain"
         );
+    }
+
+    /// `A` (0, 0) → `M` (10, 0) → `B` (20, 0) straight but limited to 0.2 m/s,
+    /// a way round it at full speed with two right-angle corners, `A` → `U`
+    /// (0, 5) → `V` (20, 5) → `B`, and `F` (50, 0) → `B` straight at full speed.
+    fn core_with_a_slow_straight_way() -> FleetCore {
+        let nodes = vec![
+            node("A", 0.0, 0.0),
+            node("M", 10.0, 0.0),
+            node("B", 20.0, 0.0),
+            node("U", 0.0, 5.0),
+            node("V", 20.0, 5.0),
+            node("F", 50.0, 0.0),
+        ];
+        let slow = |id: &str, from: &str, to: &str| RouteLink {
+            speed_limit: Some(0.2),
+            ..link(id, from, to)
+        };
+        let links = [
+            slow("AM", "A", "M"),
+            slow("MB", "M", "B"),
+            link("AU", "A", "U"),
+            link("UV", "U", "V"),
+            link("VB", "V", "B"),
+            link("FB", "F", "B"),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![])
+    }
+
+    /// A drive is routed the way that takes the robot the least time: round the
+    /// slow links, though the way along them is shorter. See ADR-109.
+    #[test]
+    fn a_drive_is_routed_the_quickest_way_not_the_shortest() {
+        let mut core = core_with_a_slow_straight_way();
+        let world = core.world.as_ref().expect("a world");
+        assert_eq!(
+            world.route("A", "B").unwrap().node_ids,
+            ["A", "M", "B"],
+            "the shortest way"
+        );
+        assert_eq!(
+            dispatched_route(&mut core, "B"),
+            serde_json::json!(["A", "U", "V", "B"])
+        );
+    }
+
+    /// Work goes to the robot that gets there soonest, not the one nearest by
+    /// route: the robot at `M` is 10 m from `B` along a link limited to
+    /// 0.2 m/s, the one at `F` 30 m at full speed. See ADR-109.
+    #[test]
+    fn work_goes_to_the_robot_that_drives_there_soonest_not_the_nearest() {
+        let mut core = core_with_a_slow_straight_way();
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let (near, far) = (Uuid::new_v4(), Uuid::new_v4());
+        let d = core.begin_tick(&[input(near, 10.0, 0.0, true), input(far, 50.0, 0.0, true)]);
+        assert_eq!(d.dispatches.len(), 1);
+        assert_eq!(d.dispatches[0].robot_id, far, "the robot at F");
     }
 
     /// Robot 1 at `A` sent to `B` and robot 2 at `B` sent to `A` on the line
@@ -31968,8 +32116,8 @@ pub(crate) mod tests {
 
     fn reach(door_pios: &[&'static str]) -> Reach {
         Reach {
-            follows_curves: true,
             door_pios: door_pios.to_vec(),
+            ..Reach::any()
         }
     }
 

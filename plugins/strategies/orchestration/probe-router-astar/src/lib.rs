@@ -1,8 +1,9 @@
 //! A* Fleet-routing [`PlannerPort`] reference implementation.
 //!
 //! This is a thin adapter, not a new pathfinder: it delegates to the tested A*
-//! in [`probe_world::RouteGraph::shortest_path`] (shared kernel) and maps the
-//! result into the orchestration port's [`ExecutionPlan`] / [`PlanError`].
+//! in [`probe_world::RouteGraph::shortest_path`] (shared kernel), or to its
+//! search by time for a request that carries the robot's drive times, and maps
+//! the result into the orchestration port's [`ExecutionPlan`] / [`PlanError`].
 //! Reusing the kernel graph keeps Fleet routing consistent with the world IR
 //! and avoids a second A* to maintain.
 //!
@@ -13,7 +14,7 @@
 //! with each request instead.
 
 use probe_orchestration::{ExecutionPlan, PlanError, PlanRequest, PlannerPort};
-use probe_world::{RouteGraph, WorldError};
+use probe_world::{RouteGraph, TravelTime, WorldError};
 
 /// A* router backed by a `probe-world` [`RouteGraph`].
 #[derive(Debug, Clone)]
@@ -37,12 +38,22 @@ impl AstarRouter {
 
 impl PlannerPort for AstarRouter {
     fn plan(&mut self, req: &PlanRequest) -> Result<ExecutionPlan, PlanError> {
-        match self.graph.shortest_path_avoiding(
-            &req.origin,
-            &req.destination,
-            &req.closed_nodes,
-            &req.closed_links,
-        ) {
+        let found = match req.travel {
+            Some(times) => self.graph.quickest_path_avoiding(
+                &req.origin,
+                &req.destination,
+                &req.closed_nodes,
+                &req.closed_links,
+                &TravelTime::from_millis(times.cruise_mm_s, times.turn_ms_per_rad, times.stop_ms),
+            ),
+            None => self.graph.shortest_path_avoiding(
+                &req.origin,
+                &req.destination,
+                &req.closed_nodes,
+                &req.closed_links,
+            ),
+        };
+        match found {
             Ok(path) => Ok(ExecutionPlan {
                 task_id: req.task_id,
                 robot_id: req.robot_id,
@@ -114,7 +125,43 @@ mod tests {
             destination: destination.into(),
             closed_nodes: Vec::new(),
             closed_links: Vec::new(),
+            travel: None,
         }
+    }
+
+    /// A --- B --- C straight but slow, and A --- D --- C round a corner at
+    /// full speed: asked with the robot's times the router takes the way that
+    /// is quicker, asked without them the shorter.
+    #[test]
+    fn a_request_with_drive_times_is_planned_by_time() {
+        let nodes = vec![
+            node("A", 0.0, 0.0),
+            node("B", 10.0, 0.0),
+            node("C", 20.0, 0.0),
+            node("D", 10.0, 5.0),
+        ];
+        let slow = |id: &str, from: &str, to: &str| RouteLink {
+            speed_limit: Some(0.2),
+            ..link(id, from, to)
+        };
+        let links = vec![
+            slow("L1", "A", "B"),
+            slow("L2", "B", "C"),
+            link("L3", "A", "D"),
+            link("L4", "D", "C"),
+        ];
+        let mut router = AstarRouter::new(RouteGraph::from_nodes_and_links(nodes, &links));
+
+        let by_metres = request("A", "C");
+        assert_eq!(router.plan(&by_metres).unwrap().waypoints, ["A", "B", "C"]);
+
+        let mut by_time = request("A", "C");
+        by_time.travel = Some(probe_orchestration::DriveTimes {
+            cruise_mm_s: 1000,
+            turn_ms_per_rad: 1000,
+            stop_ms: 2000,
+        });
+        assert_eq!(router.plan(&by_time).unwrap().waypoints, ["A", "D", "C"]);
     }
 
     #[test]

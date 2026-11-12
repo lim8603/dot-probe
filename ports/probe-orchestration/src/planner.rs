@@ -24,6 +24,27 @@ pub struct PlanRequest {
     /// Links switched off right now, by id: the route does not take them.
     #[serde(default)]
     pub closed_links: Vec<String>,
+    /// How the robot spends time driving, for a route that takes it the least
+    /// time. `None` asks for the shortest route, as a caller that knows nothing
+    /// of the robot's drive does. See ADR-109.
+    #[serde(default)]
+    pub travel: Option<DriveTimes>,
+}
+
+/// How a robot spends time driving a route: what a planner reads the route's
+/// links and corners as seconds by. See ADR-109.
+///
+/// Whole millimetres per second and milliseconds: a request is compared for
+/// equality, and a float would leave it without `Eq`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DriveTimes {
+    /// The speed it drives a link at where the link's limit allows it, mm/s.
+    pub cruise_mm_s: u32,
+    /// How long it takes to turn one radian on a node, ms.
+    pub turn_ms_per_rad: u32,
+    /// What a turn on a node costs beyond the turning, ms: braking to a stop
+    /// before it and getting back to speed after.
+    pub stop_ms: u32,
 }
 
 /// A planned route: an ordered list of node identifiers.
@@ -86,6 +107,7 @@ mod tests {
             destination: destination.into(),
             closed_nodes: Vec::new(),
             closed_links: Vec::new(),
+            travel: None,
         }
     }
 

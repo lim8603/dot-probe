@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use petgraph::algo::dijkstra;
 use petgraph::graph::{DiGraph, NodeIndex};
 use probe_world::entity::node_constraint;
-use probe_world::{PathResult, Pose, RouteGraph, RouteLink, RouteNode, WorldError};
+use probe_world::{PathResult, Pose, RouteGraph, RouteLink, RouteNode, TravelTime, WorldError};
 use proptest::prelude::*;
 
 /// One generated world: node positions, which nodes are kept for charging, and
@@ -264,4 +264,250 @@ fn check_path(case: &Case, path: &PathResult) -> Result<(), TestCaseError> {
         path.total_cost
     );
     Ok(())
+}
+
+/// How fast each generated link may be driven, by link index: a limit or none.
+fn speed_limits() -> impl Strategy<Value = Vec<Option<f64>>> {
+    prop::collection::vec(prop_oneof![Just(None), (0.1f64..3.0).prop_map(Some)], 36)
+}
+
+fn travel() -> impl Strategy<Value = TravelTime> {
+    (0.2f64..3.0, 0.0f64..4.0, 0.0f64..5.0).prop_map(|(cruise_mps, turn_s_per_rad, stop_s)| {
+        TravelTime {
+            cruise_mps,
+            turn_s_per_rad,
+            stop_s,
+        }
+    })
+}
+
+/// The case's graph with `limits` on its links, and what is closed in it by id.
+fn timed_graph_of(case: &Case, limits: &[Option<f64>]) -> (RouteGraph, Vec<String>, Vec<String>) {
+    let nodes = case
+        .positions
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| node(i, p, case.charging[i]))
+        .collect();
+    let links: Vec<RouteLink> = case
+        .links
+        .iter()
+        .enumerate()
+        .map(|(i, &(from, to, cost))| RouteLink {
+            speed_limit: limits[i],
+            ..link(i, from, to, cost)
+        })
+        .collect();
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+    let closed_nodes: Vec<String> = case.closed_nodes.iter().map(|&i| node_id(i)).collect();
+    let closed_links: Vec<String> = case.closed_links.iter().map(|&i| link_id(i)).collect();
+    (graph, closed_nodes, closed_links)
+}
+
+/// The least seconds from start to goal by the routing rules, or `None` when the
+/// goal cannot be reached: every link relaxed against every link that follows
+/// it, as many times as there are links. A link takes its cost at the slower of
+/// its limit and the cruise speed; two links that head different ways take a
+/// stop and a turn between them.
+fn quickest_reference(case: &Case, limits: &[Option<f64>], travel: &TravelTime) -> Option<f64> {
+    if case.start == case.goal {
+        return Some(0.0);
+    }
+    let open = |i: usize| {
+        let (from, to, _) = case.links[i];
+        !case.closed_links.contains(&i)
+            && !case.closed_nodes.contains(&from)
+            && !case.closed_nodes.contains(&to)
+    };
+    let along = |i: usize| {
+        let speed = limits[i].map_or(travel.cruise_mps, |limit| limit.min(travel.cruise_mps));
+        cost_of(case, case.links[i]) / speed
+    };
+    let heading = |i: usize| {
+        let (from, to, _) = case.links[i];
+        let (a, b) = (case.positions[from], case.positions[to]);
+        (b.1 - a.1).atan2(b.0 - a.0)
+    };
+    let corner = |i: usize, j: usize| {
+        let off = heading(j) - heading(i);
+        let turned = off.sin().atan2(off.cos()).abs();
+        if turned <= 0.05 {
+            0.0
+        } else {
+            travel.stop_s + turned * travel.turn_s_per_rad
+        }
+    };
+    let count = case.links.len();
+    let mut best = vec![f64::INFINITY; count];
+    for (i, slot) in best.iter_mut().enumerate() {
+        if case.links[i].0 == case.start && open(i) {
+            *slot = along(i);
+        }
+    }
+    for _ in 0..count {
+        for i in 0..count {
+            let joint = case.links[i].1;
+            if !best[i].is_finite() || case.charging[joint] {
+                continue;
+            }
+            for j in 0..count {
+                if case.links[j].0 == joint && open(j) {
+                    let through = best[i] + corner(i, j) + along(j);
+                    if through < best[j] {
+                        best[j] = through;
+                    }
+                }
+            }
+        }
+    }
+    (0..count)
+        .filter(|&i| case.links[i].1 == case.goal)
+        .map(|i| best[i])
+        .filter(|s| s.is_finite())
+        .min_by(f64::total_cmp)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2_000))]
+
+    /// The search by time finds a route exactly when the reference does, and one
+    /// that takes the reference's seconds.
+    #[test]
+    fn quickest_path_matches_the_reference(
+        case in case(),
+        limits in speed_limits(),
+        travel in travel(),
+    ) {
+        let (graph, closed_nodes, closed_links) = timed_graph_of(&case, &limits);
+        let found = graph.quickest_path_avoiding(
+            &node_id(case.start),
+            &node_id(case.goal),
+            &closed_nodes,
+            &closed_links,
+            &travel,
+        );
+        let closed_start_or_goal =
+            case.closed_nodes.contains(&case.start) || case.closed_nodes.contains(&case.goal);
+        match (found, quickest_reference(&case, &limits, &travel)) {
+            (Err(WorldError::RouteNodeNotFound(_)), _) => prop_assert!(closed_start_or_goal),
+            (Err(WorldError::NoPath { .. }), best) => {
+                prop_assert!(!closed_start_or_goal);
+                prop_assert_eq!(best, None, "the reference reaches the goal");
+            }
+            (Err(other), _) => {
+                return Err(TestCaseError::fail(format!("unexpected error {other:?}")));
+            }
+            (Ok(path), best) => {
+                prop_assert!(!closed_start_or_goal);
+                let Some(best) = best else {
+                    return Err(TestCaseError::fail("reached a goal the reference cannot"));
+                };
+                prop_assert!(close(path.total_cost, best), "{} vs reference {best}", path.total_cost);
+                prop_assert_eq!(path.node_ids.first(), Some(&node_id(case.start)));
+                prop_assert_eq!(path.node_ids.last(), Some(&node_id(case.goal)));
+                prop_assert_eq!(path.link_ids.len() + 1, path.node_ids.len());
+            }
+        }
+    }
+
+    /// The search back from the goal times every node as the search by time
+    /// does forward from it.
+    #[test]
+    fn times_to_match_the_quickest_path(
+        case in case(),
+        limits in speed_limits(),
+        travel in travel(),
+    ) {
+        let (graph, closed_nodes, closed_links) = timed_graph_of(&case, &limits);
+        let goal = node_id(case.goal);
+        let times = graph.times_to(&goal, &closed_nodes, &closed_links, &travel);
+        for start in 0..case.positions.len() {
+            let from = node_id(start);
+            let forward =
+                graph.quickest_path_avoiding(&from, &goal, &closed_nodes, &closed_links, &travel);
+            match (forward, times.get(&from)) {
+                (Ok(path), Some(back)) => prop_assert!(
+                    close(path.total_cost, *back),
+                    "{from}: forward {} vs back {back}",
+                    path.total_cost
+                ),
+                (Err(_), None) => {}
+                (forward, back) => {
+                    return Err(TestCaseError::fail(format!(
+                        "{from}: forward {forward:?} vs back {back:?}"
+                    )));
+                }
+            }
+        }
+    }
+}
+
+/// A slow straight way east and a longer way round it with two right-angle
+/// corners: `A → M → D` along y = 0 limited to 0.5 m/s, `A → U → V → D` round by
+/// y = 5 with no limit.
+fn slow_straight_or_round() -> RouteGraph {
+    let at = [
+        ("A", 0.0, 0.0),
+        ("M", 10.0, 0.0),
+        ("D", 20.0, 0.0),
+        ("U", 0.0, 5.0),
+        ("V", 20.0, 5.0),
+    ];
+    let nodes = at
+        .iter()
+        .map(|&(id, x, y)| RouteNode {
+            id: id.to_owned(),
+            ..node(0, (x, y), false)
+        })
+        .collect();
+    let named = |id: &str, from: &str, to: &str, speed_limit: Option<f64>| RouteLink {
+        id: id.to_owned(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+        speed_limit,
+        ..link(0, 0, 0, None)
+    };
+    let links = [
+        named("AM", "A", "M", Some(0.5)),
+        named("MD", "M", "D", Some(0.5)),
+        named("AU", "A", "U", None),
+        named("UV", "U", "V", None),
+        named("VD", "V", "D", None),
+    ];
+    RouteGraph::from_nodes_and_links(nodes, &links)
+}
+
+/// By metres the straight way is shorter; by time the way round is quicker,
+/// until its corners cost more than the slow links do.
+#[test]
+fn time_takes_the_longer_way_when_it_is_quicker() {
+    let graph = slow_straight_or_round();
+    let by_metres = graph.shortest_path("A", "D").unwrap();
+    assert_eq!(by_metres.node_ids, ["A", "M", "D"]);
+
+    let quick_turns = TravelTime {
+        cruise_mps: 1.0,
+        turn_s_per_rad: 1.0,
+        stop_s: 2.0,
+    };
+    let round = graph
+        .quickest_path_avoiding("A", "D", &[], &[], &quick_turns)
+        .unwrap();
+    assert_eq!(round.node_ids, ["A", "U", "V", "D"]);
+    let corners = 2.0 * (2.0 + std::f64::consts::FRAC_PI_2);
+    assert!(
+        close(round.total_cost, 30.0 + corners),
+        "{}",
+        round.total_cost
+    );
+
+    let slow_turns = TravelTime {
+        stop_s: 5.0,
+        ..quick_turns
+    };
+    let straight = graph
+        .quickest_path_avoiding("A", "D", &[], &[], &slow_turns)
+        .unwrap();
+    assert_eq!(straight.node_ids, ["A", "M", "D"]);
+    assert!(close(straight.total_cost, 40.0), "{}", straight.total_cost);
 }

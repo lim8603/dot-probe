@@ -163,6 +163,137 @@ pub struct LinkExit {
     pub left: f64,
 }
 
+/// How a robot spends time driving the network: what reads a route's links and
+/// corners as seconds. See ADR-109.
+///
+/// A link takes its cost in metres at the slower of the link's speed limit and
+/// `cruise_mps`. A node where the robot's facing changes between the link it
+/// arrives by and the one it leaves by takes `stop_s` and `turn_s_per_rad` for
+/// each radian turned; links that join facing the same way take nothing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TravelTime {
+    /// The speed it drives a link at where the link allows it, m/s. Above zero.
+    pub cruise_mps: f64,
+    /// Seconds it takes to turn one radian on a node.
+    pub turn_s_per_rad: f64,
+    /// Seconds a turn costs beyond the turning: braking to a stop before it and
+    /// getting back to speed after.
+    pub stop_s: f64,
+}
+
+/// The change of facing between two links, radians, below which a robot drives
+/// on through the node without stopping to turn.
+const STRAIGHT_ON_RAD: f64 = 0.05;
+
+impl TravelTime {
+    /// From whole millimetres per second and milliseconds, as a request that
+    /// must compare equal carries them. A speed of zero is read as 1 mm/s.
+    #[must_use]
+    pub fn from_millis(cruise_mm_s: u32, turn_ms_per_rad: u32, stop_ms: u32) -> Self {
+        Self {
+            cruise_mps: f64::from(cruise_mm_s.max(1)) / 1000.0,
+            turn_s_per_rad: f64::from(turn_ms_per_rad) / 1000.0,
+            stop_s: f64::from(stop_ms) / 1000.0,
+        }
+    }
+
+    /// Seconds along `leg`. A limit of zero is read as no limit: no robot
+    /// drives at it.
+    fn along(&self, leg: &Leg) -> f64 {
+        let speed = leg
+            .speed_limit
+            .filter(|limit| *limit > 0.0)
+            .map_or(self.cruise_mps, |limit| limit.min(self.cruise_mps));
+        leg.cost / speed
+    }
+
+    /// Seconds on the node between `arrive` and `leave`, the facings a robot
+    /// reaches it and leaves it with.
+    fn corner(&self, arrive: f64, leave: f64) -> f64 {
+        let off = leave - arrive;
+        let turned = off.sin().atan2(off.cos()).abs();
+        if turned <= STRAIGHT_ON_RAD {
+            0.0
+        } else {
+            turned.mul_add(self.turn_s_per_rad, self.stop_s)
+        }
+    }
+}
+
+/// A link as a search by time walks it: its ends, what it costs, and the way a
+/// robot faces at each end of it.
+#[derive(Debug, Clone)]
+struct Leg {
+    from: String,
+    to: String,
+    link_id: String,
+    /// As [`Neighbor::cost`]: metres, unless the link names its own.
+    cost: f64,
+    speed_limit: Option<f64>,
+    /// Radians: the robot's facing as it sets off from `from`.
+    leave: f64,
+    /// Radians: the robot's facing as it reaches `to`.
+    arrive: f64,
+}
+
+impl Leg {
+    fn of(link: &RouteLink, from: &Pose, to: &Pose, cost: f64) -> Self {
+        let straight = (to.y - from.y).atan2(to.x - from.x);
+        let (leave, arrive) = link
+            .trajectory
+            .as_ref()
+            .filter(|c| c.validate().is_ok())
+            .map_or((straight, straight), |curve| {
+                (curve.start_heading(), curve.end_heading())
+            });
+        let drive = link.drive.unwrap_or_default();
+        let facing = |heading: f64| match drive.orientation_type {
+            OrientationType::Tangential => heading + drive.orientation,
+            OrientationType::Global => drive.orientation,
+        };
+        Self {
+            from: link.from.clone(),
+            to: link.to.clone(),
+            link_id: link.id.clone(),
+            cost,
+            speed_limit: link.speed_limit,
+            leave: facing(leave),
+            arrive: facing(arrive),
+        }
+    }
+}
+
+/// Open-set entry of a search by time: a leg and the least seconds known for it.
+struct LegEntry {
+    leg: usize,
+    score: f64,
+}
+
+impl PartialEq for LegEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for LegEntry {}
+
+impl PartialOrd for LegEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for LegEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Reversed for a min-heap; equal scores go by leg, so every run takes
+        // them in the same order.
+        other
+            .score
+            .total_cmp(&self.score)
+            .then_with(|| other.leg.cmp(&self.leg))
+    }
+}
+
 /// Route graph with A* pathfinding.
 #[derive(Debug, Clone, Default)]
 pub struct RouteGraph {
@@ -177,6 +308,14 @@ pub struct RouteGraph {
     /// The same links the other way: node ID → the nodes with a link into it,
     /// for a search back from a goal ([`costs_to`](Self::costs_to)).
     reverse: HashMap<String, Vec<Neighbor>>,
+    /// Every link with both its nodes, for a search by time
+    /// ([`quickest_path_avoiding`](Self::quickest_path_avoiding)): a corner's
+    /// time lies between two links, so that search walks links, not nodes.
+    legs: Vec<Leg>,
+    /// Node ID → the [`legs`](Self::legs) that leave it, by index.
+    legs_out: HashMap<String, Vec<usize>>,
+    /// Node ID → the [`legs`](Self::legs) that end on it, by index.
+    legs_in: HashMap<String, Vec<usize>>,
     /// Each link's shape by its `(from, to)` nodes: one link per pair (ADR-096
     /// D4), so a route given as node ids finds the line between two of them.
     shapes: HashMap<(String, String), LinkShape>,
@@ -260,6 +399,9 @@ impl RouteGraph {
         let mut adjacency: HashMap<String, Vec<Neighbor>> = HashMap::new();
         let mut reverse: HashMap<String, Vec<Neighbor>> = HashMap::new();
         let mut shapes = HashMap::new();
+        let mut legs = Vec::new();
+        let mut legs_out: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut legs_in: HashMap<String, Vec<usize>> = HashMap::new();
         let mut heuristic_scale: f64 = 1.0;
         for link in links {
             let ends = (node_map.get(&link.from), node_map.get(&link.to));
@@ -279,6 +421,12 @@ impl RouteGraph {
                 if length > 0.0 {
                     heuristic_scale = heuristic_scale.min((cost / length).max(0.0));
                 }
+                legs_out
+                    .entry(link.from.clone())
+                    .or_default()
+                    .push(legs.len());
+                legs_in.entry(link.to.clone()).or_default().push(legs.len());
+                legs.push(Leg::of(link, &a.position, &b.position, cost));
             }
             if let Some(shape) = shape {
                 shapes.insert((link.from.clone(), link.to.clone()), shape);
@@ -305,6 +453,9 @@ impl RouteGraph {
             links: links.to_vec(),
             adjacency,
             reverse,
+            legs,
+            legs_out,
+            legs_in,
             shapes,
             heuristic_scale,
             node_arrival_radius: None,
@@ -550,6 +701,182 @@ impl RouteGraph {
             }
         }
         costs
+    }
+
+    /// The path from `start` to `goal` that takes a robot the least time, as
+    /// `travel` reads the links and the corners between them, without the nodes
+    /// and links in `closed_nodes` and `closed_links`. The rules are those of
+    /// [`shortest_path_avoiding`](Self::shortest_path_avoiding); the path's
+    /// `total_cost` is seconds. The robot's facing at `start` is not counted:
+    /// the first link costs no turn. See ADR-109.
+    ///
+    /// # Errors
+    ///
+    /// As [`shortest_path_avoiding`](Self::shortest_path_avoiding).
+    pub fn quickest_path_avoiding(
+        &self,
+        start: &str,
+        goal: &str,
+        closed_nodes: &[String],
+        closed_links: &[String],
+        travel: &TravelTime,
+    ) -> Result<PathResult, WorldError> {
+        let closed_nodes: HashSet<&str> = closed_nodes.iter().map(String::as_str).collect();
+        let closed_links: HashSet<&str> = closed_links.iter().map(String::as_str).collect();
+        for end in [start, goal] {
+            if !self.nodes.contains_key(end) || closed_nodes.contains(end) {
+                return Err(WorldError::RouteNodeNotFound(end.to_owned()));
+            }
+        }
+        if start == goal {
+            return Ok(PathResult {
+                node_ids: vec![start.to_owned()],
+                link_ids: Vec::new(),
+                total_cost: 0.0,
+            });
+        }
+
+        // No link is driven faster than the cruise speed, so the estimate of
+        // the cost left in metres, read at that speed, stays under the seconds
+        // left.
+        let goal_pos = &self.nodes[goal].position;
+        let left = |node: &str| self.heuristic(node, goal_pos) / travel.cruise_mps;
+        let open_leg = |leg: &Leg| {
+            !closed_links.contains(leg.link_id.as_str()) && !closed_nodes.contains(leg.to.as_str())
+        };
+
+        // Seconds from the start to the far end of each leg, and the leg before
+        // it on that path.
+        let mut reached = vec![f64::INFINITY; self.legs.len()];
+        let mut came_by: Vec<Option<usize>> = vec![None; self.legs.len()];
+        let mut open = BinaryHeap::new();
+        for &first in self.legs_out.get(start).into_iter().flatten() {
+            let leg = &self.legs[first];
+            if open_leg(leg) {
+                reached[first] = travel.along(leg);
+                open.push(LegEntry {
+                    leg: first,
+                    score: reached[first] + left(&leg.to),
+                });
+            }
+        }
+
+        while let Some(current) = open.pop() {
+            let leg = &self.legs[current.leg];
+            let so_far = reached[current.leg];
+            if current.score > so_far + left(&leg.to) + 1e-9 {
+                continue;
+            }
+            if leg.to == goal {
+                let mut node_ids = vec![leg.to.clone()];
+                let mut link_ids = Vec::new();
+                let mut at = Some(current.leg);
+                while let Some(i) = at {
+                    node_ids.push(self.legs[i].from.clone());
+                    link_ids.push(self.legs[i].link_id.clone());
+                    at = came_by[i];
+                }
+                node_ids.reverse();
+                link_ids.reverse();
+                return Ok(PathResult {
+                    node_ids,
+                    link_ids,
+                    total_cost: so_far,
+                });
+            }
+            if !self.nodes[&leg.to].passable() {
+                continue;
+            }
+            for &next in self.legs_out.get(&leg.to).into_iter().flatten() {
+                let onward = &self.legs[next];
+                if !open_leg(onward) {
+                    continue;
+                }
+                let through =
+                    so_far + travel.corner(leg.arrive, onward.leave) + travel.along(onward);
+                if through < reached[next] {
+                    reached[next] = through;
+                    came_by[next] = Some(current.leg);
+                    open.push(LegEntry {
+                        leg: next,
+                        score: through + left(&onward.to),
+                    });
+                }
+            }
+        }
+
+        Err(WorldError::NoPath {
+            from: start.to_owned(),
+            to: goal.to_owned(),
+        })
+    }
+
+    /// How long the quickest path from each node to `goal` takes, in seconds,
+    /// as [`quickest_path_avoiding`](Self::quickest_path_avoiding) would find
+    /// it from that node: one search back from `goal` in place of one from each
+    /// node, leaving out what [`costs_to`](Self::costs_to) leaves out.
+    #[must_use]
+    pub fn times_to(
+        &self,
+        goal: &str,
+        closed_nodes: &[String],
+        closed_links: &[String],
+        travel: &TravelTime,
+    ) -> HashMap<String, f64> {
+        let closed_nodes: HashSet<&str> = closed_nodes.iter().map(String::as_str).collect();
+        let closed_links: HashSet<&str> = closed_links.iter().map(String::as_str).collect();
+        let mut times: HashMap<String, f64> = HashMap::new();
+        if !self.nodes.contains_key(goal) || closed_nodes.contains(goal) {
+            return times;
+        }
+        times.insert(goal.to_owned(), 0.0);
+        let open_leg = |leg: &Leg| {
+            !closed_links.contains(leg.link_id.as_str())
+                && !closed_nodes.contains(leg.from.as_str())
+        };
+
+        // Seconds from setting off along each leg to the goal.
+        let mut left = vec![f64::INFINITY; self.legs.len()];
+        let mut open = BinaryHeap::new();
+        for &last in self.legs_in.get(goal).into_iter().flatten() {
+            let leg = &self.legs[last];
+            if open_leg(leg) {
+                left[last] = travel.along(leg);
+                open.push(LegEntry {
+                    leg: last,
+                    score: left[last],
+                });
+            }
+        }
+        while let Some(current) = open.pop() {
+            let leg = &self.legs[current.leg];
+            let onward = left[current.leg];
+            if current.score > onward + 1e-9 {
+                continue;
+            }
+            let known = times.entry(leg.from.clone()).or_insert(f64::INFINITY);
+            *known = known.min(onward);
+            // A path from a node before this leg drives on through its start,
+            // which a charger's node does not allow and the goal ends.
+            if leg.from == goal || !self.nodes[&leg.from].passable() {
+                continue;
+            }
+            for &before in self.legs_in.get(&leg.from).into_iter().flatten() {
+                let back = &self.legs[before];
+                if !open_leg(back) {
+                    continue;
+                }
+                let through = travel.along(back) + travel.corner(back.arrive, leg.leave) + onward;
+                if through < left[before] {
+                    left[before] = through;
+                    open.push(LegEntry {
+                        leg: before,
+                        score: through,
+                    });
+                }
+            }
+        }
+        times
     }
 
     /// Get a node by ID.

@@ -638,6 +638,7 @@ mod tests {
                 destination: "B".into(),
                 closed_nodes: Vec::new(),
                 closed_links: Vec::new(),
+                travel: None,
             })
             .unwrap();
         assert_eq!(plan.waypoints, vec!["A", "B"]);

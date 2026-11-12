@@ -45,7 +45,7 @@ pub use layout_bundle::{
 /// judges a curve the same way. See ADR-096.
 pub use probe_math::nurbs;
 pub use protocol::{PinnedProtocol, ProtocolBody, SignalRole, StageAction};
-pub use route_graph::{Departure, LinkExit, LinkShape, PathResult, RouteGraph};
+pub use route_graph::{Departure, LinkExit, LinkShape, PathResult, RouteGraph, TravelTime};
 pub use types::{Polygon, Pose, ZoneTaxonomy};
 pub use world_model::WorldModel;
 pub use world_pack::{WorldPack, WorldPackHash, WorldPackManifest};
