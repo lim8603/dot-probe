@@ -36,7 +36,7 @@ use probe_fleet_interface::state::{
 use probe_fleet_interface::types::{
     AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec, capability,
 };
-use probe_fleet_interface::{DispatchReceipt, FleetInterfacePort};
+use probe_fleet_interface::{CounterRowKind, DispatchReceipt, FleetInterfacePort, RobotCounters};
 use uuid::Uuid;
 
 /// The tonic-generated `conduit` protocol module.
@@ -453,6 +453,26 @@ fn task_failed_from_pb(robot_id: Uuid, msg: &pb::TaskFailed) -> Option<RobotTask
                 .map(|failure| Box::new(equipment::door_failure_from_pb(failure))),
             attempt: msg.attempt,
         })
+}
+
+/// Map a robot's [`pb::RobotCounters`] to the port's row, for `robot_id`: the
+/// robot the channel belongs to, whatever the message names. A message with no
+/// row maps to nothing.
+fn counters_from_pb(robot_id: Uuid, msg: &pb::RobotCounters) -> Option<RobotCounters> {
+    let row = msg.head.as_ref()?;
+    let kind = match pb::CounterRowKind::try_from(row.kind) {
+        Ok(pb::CounterRowKind::Report) => CounterRowKind::Report,
+        Ok(pb::CounterRowKind::PartReplaced) => CounterRowKind::PartReplaced,
+        Ok(pb::CounterRowKind::Baseline) => CounterRowKind::Baseline,
+        Ok(pb::CounterRowKind::Unspecified) | Err(_) => CounterRowKind::Other(row.kind),
+    };
+    Some(RobotCounters {
+        robot_id,
+        seq: row.seq,
+        kind,
+        body: row.body.clone(),
+        hash: row.hash.clone(),
+    })
 }
 
 /// The port's acknowledgment for a robot's yes or no.
@@ -1328,6 +1348,7 @@ pub struct MqttConduitAdapter {
     /// Interrupt replies, which `interrupt` blocks on the same way.
     interrupt_ack_rx: Mutex<mpsc::Receiver<pb::InterruptAck>>,
     announce_rx: Mutex<Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>>>,
+    counters_rx: Mutex<Option<mpsc::Receiver<RobotCounters>>>,
     /// Dropped when the adapter drops — the I/O thread selects on it and stops,
     /// so the event loop does not linger reconnecting after the adapter is gone.
     _shutdown: tokio::sync::oneshot::Sender<()>,
@@ -1342,13 +1363,14 @@ const DISPATCH_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The robot topics the fleet's dialing adapter listens on.
-fn report_filters(robot_id: Uuid) -> [SubscribeFilter; 5] {
+fn report_filters(robot_id: Uuid) -> [SubscribeFilter; 6] {
     [
         state_topic(robot_id),
         ack_topic(robot_id),
         interrupt_ack_topic(robot_id),
         event_topic(robot_id),
         announce_topic(robot_id),
+        counters_topic(robot_id),
     ]
     .map(|topic| SubscribeFilter::new(topic, QoS::AtLeastOnce))
 }
@@ -1361,6 +1383,7 @@ struct Inbound {
     interrupt_ack: mpsc::Sender<pb::InterruptAck>,
     event: mpsc::Sender<RobotTaskEvent>,
     announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
+    counters: mpsc::Sender<RobotCounters>,
 }
 
 impl Inbound {
@@ -1402,6 +1425,14 @@ impl Inbound {
                 {
                     announce.robot_id = self.robot_id;
                     let _ = self.announce.send(announce);
+                }
+            }
+            Some("counters") => {
+                if let Some(counters) = pb::RobotCounters::decode(payload)
+                    .ok()
+                    .and_then(|msg| counters_from_pb(self.robot_id, &msg))
+                {
+                    let _ = self.counters.send(counters);
                 }
             }
             _ => {}
@@ -1484,6 +1515,7 @@ impl MqttConduitAdapter {
         let (interrupt_ack_tx, interrupt_ack_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let (announce_tx, announce_rx) = mpsc::channel();
+        let (counters_tx, counters_rx) = mpsc::channel();
         let inbound = Inbound {
             robot_id,
             state: state_tx,
@@ -1491,6 +1523,7 @@ impl MqttConduitAdapter {
             interrupt_ack: interrupt_ack_tx,
             event: event_tx,
             announce: announce_tx,
+            counters: counters_tx,
         };
         // `ready` carries the handshake outcome back to `connect`: `Ok` on the
         // first SubAck (connected + subscribed), `Err` if the event loop dies
@@ -1578,6 +1611,7 @@ impl MqttConduitAdapter {
             acks,
             interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
             announce_rx: Mutex::new(Some(announce_rx)),
+            counters_rx: Mutex::new(Some(counters_rx)),
             _shutdown: shutdown_tx,
         })
     }
@@ -1666,6 +1700,16 @@ impl FleetInterfacePort for MqttConduitAdapter {
                 .expect("poisoned")
                 .take()
                 .expect("subscribe_announce called twice (exactly-once contract)"),
+        )
+    }
+
+    fn subscribe_counters(&self) -> Option<mpsc::Receiver<RobotCounters>> {
+        Some(
+            self.counters_rx
+                .lock()
+                .expect("poisoned")
+                .take()
+                .expect("subscribe_counters called twice (exactly-once contract)"),
         )
     }
 

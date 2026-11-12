@@ -866,6 +866,64 @@ async fn a_door_closure_is_written_with_who() {
     assert_eq!(role, "Operator");
 }
 
+/// The fleet keeps the newest counter row each robot reported, byte for byte,
+/// even one numbered lower than the row before; the same row again changes
+/// nothing (ADR-091).
+#[tokio::test]
+async fn a_robots_counters_are_kept_as_its_newest_row() {
+    use probe_fleet_interface::{CounterRowKind, RobotCounters};
+    use probe_fleet_server::robot_counters::CountersKept;
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool);
+    let robot = Uuid::new_v4();
+    let row = |seq: u64, kind, body: &[u8]| RobotCounters {
+        robot_id: robot,
+        seq,
+        kind,
+        body: body.to_vec(),
+        hash: vec![u8::try_from(seq).unwrap(); 32],
+    };
+    assert_eq!(ledger.robot_counters(robot).await.unwrap(), None);
+
+    let first = row(4, CounterRowKind::Report, b"\x08\x04body");
+    assert_eq!(
+        ledger.record_robot_counters(&first).await.unwrap(),
+        CountersKept::First
+    );
+    assert_eq!(
+        ledger.record_robot_counters(&first).await.unwrap(),
+        CountersKept::Same,
+        "a row delivered twice is kept once"
+    );
+    let replaced = row(5, CounterRowKind::PartReplaced, b"\x08\x05");
+    assert_eq!(
+        ledger.record_robot_counters(&replaced).await.unwrap(),
+        CountersKept::Replaced { before: 4 }
+    );
+    let kept = ledger.robot_counters(robot).await.unwrap().unwrap();
+    assert_eq!(
+        (
+            kept.seq,
+            kept.kind.as_str(),
+            kept.body.as_slice(),
+            kept.hash
+        ),
+        (5, "part_replaced", &b"\x08\x05"[..], vec![5; 32])
+    );
+
+    // A store that started over counts from the start: kept, for the Solution
+    // to judge.
+    let again = row(1, CounterRowKind::Other(9), b"\x08\x01");
+    assert_eq!(
+        ledger.record_robot_counters(&again).await.unwrap(),
+        CountersKept::Replaced { before: 5 }
+    );
+    let kept = ledger.robot_counters(robot).await.unwrap().unwrap();
+    assert_eq!((kept.seq, kept.kind.as_str()), (1, "kind_9"));
+}
+
 /// A TCP forwarder to the database that can be cut and restored, or muted:
 /// connections stay open and the database's answers are dropped.
 struct Proxy {

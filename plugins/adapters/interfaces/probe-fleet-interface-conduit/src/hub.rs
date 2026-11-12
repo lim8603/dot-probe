@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{RobotStateUpdated, RobotTaskEvent};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
-use probe_fleet_interface::{DispatchReceipt, FleetInterfacePort};
+use probe_fleet_interface::{DispatchReceipt, FleetInterfacePort, RobotCounters};
 use prost::Message as _;
 use rumqttd::local::{LinkRx, LinkTx};
 use rumqttd::{Broker, Notification};
@@ -22,9 +22,9 @@ use uuid::Uuid;
 
 use crate::{
     DispatchAcks, ack_topic, announce_from_pb, announce_topic, await_interrupt_ack, awaits_ack,
-    cmd_topic, drop_unawaited_acks, event_topic, from_pb_state, init_to_pb, init_topic,
-    interrupt_ack_topic, interrupt_topic, not_in_contract, pb, state_topic, sync_to_pb, sync_topic,
-    task_failed_from_pb, tenant, to_pb_dispatch, to_pb_interrupt,
+    cmd_topic, counters_from_pb, counters_topic, drop_unawaited_acks, event_topic, from_pb_state,
+    init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic, not_in_contract, pb, state_topic,
+    sync_to_pb, sync_topic, task_failed_from_pb, tenant, to_pb_dispatch, to_pb_interrupt,
 };
 
 /// The client id of the fleet's link, as the broker's logs name it.
@@ -57,16 +57,18 @@ struct Route {
     interrupt_ack: mpsc::Sender<pb::InterruptAck>,
     event: mpsc::Sender<RobotTaskEvent>,
     announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
+    counters: mpsc::Sender<RobotCounters>,
 }
 
 /// The topics the fleet's link listens on for one robot.
-fn report_topics(robot_id: Uuid) -> [String; 5] {
+fn report_topics(robot_id: Uuid) -> [String; 6] {
     [
         state_topic(robot_id),
         ack_topic(robot_id),
         interrupt_ack_topic(robot_id),
         event_topic(robot_id),
         announce_topic(robot_id),
+        counters_topic(robot_id),
     ]
 }
 
@@ -121,6 +123,7 @@ impl ConduitHub {
         let (interrupt_ack_tx, interrupt_ack_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let (announce_tx, announce_rx) = mpsc::channel();
+        let (counters_tx, counters_rx) = mpsc::channel();
 
         {
             // The routes stay locked until the subscriptions are pushed, so an older
@@ -138,6 +141,7 @@ impl ConduitHub {
                     interrupt_ack: interrupt_ack_tx,
                     event: event_tx,
                     announce: announce_tx,
+                    counters: counters_tx,
                 },
             );
             let mut tx = self.inner.tx();
@@ -165,6 +169,7 @@ impl ConduitHub {
             acks,
             interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
             announce_rx: Mutex::new(Some(announce_rx)),
+            counters_rx: Mutex::new(Some(counters_rx)),
         })
     }
 }
@@ -230,6 +235,14 @@ impl Inner {
                     let _ = route.announce.send(announce);
                 }
             }
+            "counters" => {
+                if let Some(counters) = pb::RobotCounters::decode(payload)
+                    .ok()
+                    .and_then(|msg| counters_from_pb(route.robot_id, &msg))
+                {
+                    let _ = route.counters.send(counters);
+                }
+            }
             _ => {}
         }
     }
@@ -275,6 +288,7 @@ pub struct HubConduitAdapter {
     /// Interrupt replies the hub routes here.
     interrupt_ack_rx: Mutex<mpsc::Receiver<pb::InterruptAck>>,
     announce_rx: Mutex<Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>>>,
+    counters_rx: Mutex<Option<mpsc::Receiver<RobotCounters>>>,
 }
 
 impl std::fmt::Debug for HubConduitAdapter {
@@ -380,6 +394,16 @@ impl FleetInterfacePort for HubConduitAdapter {
         )
     }
 
+    fn subscribe_counters(&self) -> Option<mpsc::Receiver<RobotCounters>> {
+        Some(
+            self.counters_rx
+                .lock()
+                .expect("poisoned")
+                .take()
+                .expect("subscribe_counters called twice (exactly-once contract)"),
+        )
+    }
+
     /// Accepted once the router has it: the robot takes it by reporting the boot
     /// back in its state.
     fn init(
@@ -443,6 +467,51 @@ mod tests {
         drop(stalled);
 
         await_state(&states, "from the end of the burst", |s| s.x >= 999.0);
+    }
+
+    /// A counter row the robot reports reaches its adapter as it came, under
+    /// the robot the topic names whatever the row's message says.
+    #[test]
+    fn a_counter_row_reaches_the_adapter_of_the_robot_the_topic_names() {
+        let (port, hub) = test_broker::start(None);
+        let robot_id = Uuid::new_v4();
+        let adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
+        let rows = adapter
+            .subscribe_counters()
+            .expect("a hub carries counters");
+
+        let (client, _seen) = raw_client("counters", port, None);
+        let msg = pb::RobotCounters {
+            robot_id: Uuid::new_v4().to_string(),
+            head: Some(pb::CounterChainRow {
+                seq: 7,
+                kind: pb::CounterRowKind::Baseline as i32,
+                body: vec![1, 2, 3],
+                hash: vec![9; 32],
+            }),
+        };
+        client
+            .publish(
+                counters_topic(robot_id),
+                rumqttc::QoS::AtLeastOnce,
+                true,
+                msg.encode_to_vec(),
+            )
+            .unwrap();
+
+        let row = rows
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the row reaches the adapter");
+        assert_eq!(
+            row,
+            RobotCounters {
+                robot_id,
+                seq: 7,
+                kind: probe_fleet_interface::CounterRowKind::Baseline,
+                body: vec![1, 2, 3],
+                hash: vec![9; 32],
+            }
+        );
     }
 
     /// Two dispatches awaited at once each take their own ack, whichever the

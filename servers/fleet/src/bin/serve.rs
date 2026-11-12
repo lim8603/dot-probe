@@ -75,7 +75,9 @@ use probe_fleet_server::wire::BootPhase;
 use probe_fleet_server::witness::{self, HaDb, Witness};
 use probe_fleet_server::world_install::{BOOT_WORLD_MAP, world_install};
 use probe_fleet_server::ws_auth::WsAuth;
-use probe_fleet_server::{ledger_outbox, ledger_restore, ledger_retention, ledger_stream};
+use probe_fleet_server::{
+    ledger_outbox, ledger_restore, ledger_retention, ledger_stream, robot_counters,
+};
 use probe_host_interface::HostSystem;
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -922,6 +924,25 @@ fn spawn_retention_sweep(intake: &Intake, host: &QueuedHost) {
         }
         Intake::Connecting(opened) => ledger_retention::spawn(opened.clone(), host.clone()),
         Intake::Volatile | Intake::Unavailable => {}
+    }
+}
+
+/// The robots' lifetime counters go to the ledger as the fleet's copy, once it
+/// is reached. A fleet without a ledger keeps no copy: the robot keeps the whole
+/// chain and sends its newest row again to whichever fleet it connects to. See
+/// ADR-091.
+fn spawn_counters_copy(intake: &Intake, runtime: &mut FleetRuntime) {
+    let Some(rows) = runtime.take_counters_rx() else {
+        return;
+    };
+    match intake {
+        Intake::Ledger(ledger) => {
+            robot_counters::spawn(watch::channel(Some(ledger.clone())).1, rows);
+        }
+        Intake::Connecting(opened) => {
+            robot_counters::spawn(opened.clone(), rows);
+        }
+        Intake::Volatile | Intake::Unavailable => drop(rows),
     }
 }
 
@@ -2334,6 +2355,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (order_host, outbox) = wire_order_host(&mut runtime, &intake);
     let last_solution = restore_from_ledger(&mut runtime, &intake, &order_host, epoch).await?;
     spawn_retention_sweep(&intake, &order_host);
+    spawn_counters_copy(&intake, &mut runtime);
 
     wire_runtime_options(&mut runtime)?;
 

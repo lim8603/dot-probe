@@ -4,5 +4,6 @@
   "executable": "robot-serve",
   "args": ["/etc/probe/robot/model.toml"],
   "peer_port": 21101,
+  "respawn_exit_codes": [75],
   "memory_protected": true
 }

@@ -6,6 +6,7 @@
 //! `probe-fleet-interface-vda5050`, `probe-fleet-interface-conduit`).
 
 pub mod adapter;
+pub mod counters;
 pub mod drive_report;
 pub mod equipment;
 pub mod error;
@@ -15,6 +16,7 @@ pub mod state;
 pub mod types;
 
 pub use adapter::{DispatchReceipt, FleetInterfacePort};
+pub use counters::{CounterRowKind, RobotCounters};
 pub use drive_report::{DriveLimitsReport, LimitSource, ReportedLimit};
 pub use equipment::{
     ContactOffset, DockTolerance, DoorFailure, DoorLeftOpen, DoorPass, DoorPlace, EquipmentStep,

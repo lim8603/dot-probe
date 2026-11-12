@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use uuid::Uuid;
 
+use crate::counters::RobotCounters;
 use crate::error::AdapterError;
 use crate::handover::{InitRobot, RobotAnnounce, SyncRobot};
 use crate::state::{RobotStateUpdated, RobotTaskEvent};
@@ -198,6 +199,19 @@ pub trait FleetInterfacePort: Send + Sync {
     /// [`subscribe_state`](Self::subscribe_state): a second call that would hand
     /// out another receiver must panic.
     fn subscribe_announce(&self) -> Option<mpsc::Receiver<RobotAnnounce>> {
+        None
+    }
+
+    /// Take the receiver of the robot's lifetime counters: the newest row of its
+    /// report chain each time it reports one, and again whenever it connects
+    /// (ADR-091). `None` for a robot that does not report them.
+    ///
+    /// # Panics
+    ///
+    /// Same exactly-once contract as
+    /// [`subscribe_state`](Self::subscribe_state): a second call that would hand
+    /// out another receiver must panic.
+    fn subscribe_counters(&self) -> Option<mpsc::Receiver<RobotCounters>> {
         None
     }
 

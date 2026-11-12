@@ -219,6 +219,28 @@ async fn an_exit_code_that_asks_for_a_restart_never_ends_in_a_crash_loop() {
     let _ = agent.supervisor().stop("p").await;
 }
 
+/// A program that ends for a system reset a person asked for at the robot comes back
+/// with restarting off, each time (ADR-048 Am.9).
+#[tokio::test]
+async fn a_system_reset_comes_back_with_restarting_off() {
+    let exit = probe_agent_server::restart::SYSTEM_RESET_EXIT;
+    let mut resetting = entry("p", 50, exit, RestartPolicy::Off);
+    resetting.respawn_exit_codes = vec![exit];
+    let agent = agent(resetting);
+    assert!(
+        control(&agent, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    for reset in 1..=4 {
+        assert!(
+            watch_until_restarted(&agent, Duration::from_secs(5)).await,
+            "back after reset {reset}"
+        );
+    }
+    let _ = agent.supervisor().stop("p").await;
+}
+
 /// A restart that cannot even start the program counts toward the crash loop, and the
 /// loop it ends in is handed back like a death, where the automatic rollback looks for it.
 #[tokio::test]

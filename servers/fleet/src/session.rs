@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, FleetInterfacePort, InitRobot, Interrupt,
-    RobotAnnounce, RobotTaskEvent, SyncRobot, TaskSpec,
+    RobotAnnounce, RobotCounters, RobotTaskEvent, SyncRobot, TaskSpec,
 };
 use uuid::Uuid;
 
@@ -38,6 +38,8 @@ pub struct RobotSession {
     /// `None` for an adapter that carries no announcements: its robot is one
     /// without a handover. See ADR-088.
     announce_rx: Option<Receiver<RobotAnnounce>>,
+    /// `None` for an adapter that carries no lifetime counters. See ADR-091.
+    counters_rx: Option<Receiver<RobotCounters>>,
     snapshot: RobotSnapshot,
     consecutive_failures: u32,
     /// The task the fleet itself ended with an interrupt the robot took. Its
@@ -81,11 +83,13 @@ impl RobotSession {
         let state_rx = port.subscribe_state();
         let event_rx = port.subscribe_events();
         let announce_rx = port.subscribe_announce();
+        let counters_rx = port.subscribe_counters();
         Self {
             port,
             state_rx,
             event_rx,
             announce_rx,
+            counters_rx,
             snapshot: RobotSnapshot::initial(robot_id),
             consecutive_failures: 0,
             ended_by_fleet: None,
@@ -246,6 +250,16 @@ impl RobotSession {
             events.push(event);
         }
         events
+    }
+
+    /// Takes the counter rows the robot reported since the last call, oldest
+    /// first. The fleet keeps them as a copy and judges nothing by them, so they
+    /// go past the snapshot and the core. See ADR-091.
+    pub fn take_counters(&mut self) -> Vec<RobotCounters> {
+        self.counters_rx
+            .as_ref()
+            .map(|rx| rx.try_iter().collect())
+            .unwrap_or_default()
     }
 
     /// Dispatch a task to the robot. Returns whether the adapter accepted it.

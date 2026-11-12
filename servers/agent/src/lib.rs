@@ -40,6 +40,8 @@ pub mod peers;
 #[cfg(feature = "serve")]
 pub mod reporting;
 pub mod restart;
+#[cfg(feature = "serve")]
+pub mod spawn_busy;
 pub mod store;
 pub mod supervise;
 pub mod timesvc;

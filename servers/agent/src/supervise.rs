@@ -100,6 +100,11 @@ pub struct ManagedEntry {
     pub autostart: crate::autostart::AutostartOptions,
 }
 
+/// The variable a managed program reads its manifest's `respawn_exit_codes` from,
+/// comma separated: a program that ends with one of them to be started again learns
+/// from it that an agent will (ADR-048 Amendment 9).
+pub const RESPAWN_EXIT_CODES_ENV: &str = "PROBE_RESPAWN_EXIT_CODES";
+
 /// The variable a managed program reads its install's ledger id from.
 pub const SW_INSTANCE_ID_ENV: &str = "PROBE_SW_INSTANCE_ID";
 
@@ -111,11 +116,19 @@ fn loopback() -> String {
 }
 
 impl ManagedEntry {
-    /// The environment the program starts with: the instance values, and the install's
-    /// ledger id once Solution has sent it.
+    /// The environment the program starts with: the instance values, the exit codes
+    /// it is started again on, and the install's ledger id once Solution has sent it.
     #[must_use]
     pub fn launch_env(&self) -> BTreeMap<String, String> {
         let mut env = self.env.clone();
+        if !self.respawn_exit_codes.is_empty() {
+            let codes: Vec<String> = self
+                .respawn_exit_codes
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            env.insert(RESPAWN_EXIT_CODES_ENV.to_owned(), codes.join(","));
+        }
         if let Some(id) = &self.sw_instance_id {
             env.insert(SW_INSTANCE_ID_ENV.to_owned(), id.clone());
         }
@@ -648,11 +661,14 @@ impl Supervisor {
         // programs with it, the delegate would be holding what it manages hostage.
         command.kill_on_drop(false);
 
-        let child = command.spawn().map_err(|source| SuperviseError::Spawn {
-            package_name: package_name.to_owned(),
-            executable: entry.executable.display().to_string(),
-            source,
-        })?;
+        // A program an install has just written may be held busy for a moment.
+        let child = crate::spawn_busy::spawn_unbusy(|| command.spawn())
+            .await
+            .map_err(|source| SuperviseError::Spawn {
+                package_name: package_name.to_owned(),
+                executable: entry.executable.display().to_string(),
+                source,
+            })?;
         // Persist the pid before storing the handle: it is what lets a restarted agent find this
         // process in the OS list and tell *running but unresponsive* from *gone*.
         let pid = child.id();
@@ -948,6 +964,22 @@ mod tests {
             sw_instance_id: None,
             autostart: crate::autostart::AutostartOptions::default(),
         }
+    }
+
+    /// A program is told the codes it is started again on, and a program whose
+    /// manifest lists none is told nothing, so it knows no agent will (ADR-048 Am.9).
+    #[test]
+    fn a_program_is_told_the_exit_codes_it_is_started_again_on() {
+        let mut robot = entry("probe-robot", 0);
+        assert!(!robot.launch_env().contains_key(RESPAWN_EXIT_CODES_ENV));
+        robot.respawn_exit_codes = vec![75, 3];
+        assert_eq!(
+            robot
+                .launch_env()
+                .get(RESPAWN_EXIT_CODES_ENV)
+                .map(String::as_str),
+            Some("75,3")
+        );
     }
 
     #[test]

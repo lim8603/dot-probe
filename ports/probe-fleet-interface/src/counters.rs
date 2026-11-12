@@ -1,0 +1,52 @@
+//! A robot's lifetime counters as it reports them: the newest row of its report
+//! chain. See ADR-091.
+
+use uuid::Uuid;
+
+/// What a row of a robot's report chain records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CounterRowKind {
+    /// The values as the robot committed them.
+    Report,
+    /// A part was replaced: the old part keeps its count.
+    PartReplaced,
+    /// The values at this moment became the baseline.
+    Baseline,
+    /// A kind this build does not know, by its number: a newer robot's row is
+    /// still kept as it came.
+    Other(i32),
+}
+
+impl CounterRowKind {
+    /// The name the fleet stores the kind under.
+    #[must_use]
+    pub fn as_str(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Report => "report".into(),
+            Self::PartReplaced => "part_replaced".into(),
+            Self::Baseline => "baseline".into(),
+            Self::Other(n) => format!("kind_{n}").into(),
+        }
+    }
+}
+
+/// The newest row of a robot's report chain, as the robot sent it.
+///
+/// The fleet keeps it as a copy and judges nothing by it: the robot counts and
+/// keeps the whole chain, and the Solution checks the chain. `body` is the
+/// robot's encoding of the counters and `hash` its SHA-256; both are kept as the
+/// bytes that came, never encoded again, so the hash still checks against them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RobotCounters {
+    /// Taken from the channel the row came on, not from what the robot wrote.
+    pub robot_id: Uuid,
+    /// The row's number in the robot's chain; it only rises while the robot's
+    /// store lives.
+    pub seq: u64,
+    /// What the row records.
+    pub kind: CounterRowKind,
+    /// The robot's encoding of the counters.
+    pub body: Vec<u8>,
+    /// The SHA-256 of `body`.
+    pub hash: Vec<u8>,
+}
