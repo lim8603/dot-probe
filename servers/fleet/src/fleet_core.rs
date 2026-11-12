@@ -32820,6 +32820,92 @@ pub(crate) mod tests {
         assert_eq!(first_release(Some(carrier)), Some(3), "short of N4");
     }
 
+    /// A robot let onto a curve holds the node off it that its bulge reaches
+    /// from the tick it is let on: a robot judged after it in that tick is not
+    /// let drive to the node, whichever of the two is judged first. The robot
+    /// stands at the curve's start, let drive that far and no further, so its
+    /// release grows by the curve alone. Held only from the next tick, the
+    /// node would look free to the second robot, which would come to stand in
+    /// the way of the first on the curve while waiting for the node the curve
+    /// ends at. The graph is that of
+    /// `a_curve_and_a_node_its_bulge_reaches_are_held_as_one`. See ADR-105.
+    #[test]
+    fn a_curve_let_on_holds_the_node_beside_it_within_the_tick() {
+        use probe_fleet_interface::{AnnouncedDrive, Kinematics};
+        let half_circle =
+            probe_world::nurbs::Nurbs::arc([95.0, 5.0], 0.0, [95.0, 9.0]).expect("a half circle");
+        let nodes = vec![
+            node("S0", 95.0, 1.0),
+            node("S", 95.0, 5.0),
+            node("E", 95.0, 9.0),
+            node("W", 91.0, 9.0),
+            node("C", 98.0, 9.0),
+            node("C2", 101.0, 9.0),
+        ];
+        let links = vec![
+            link("S0S", "S0", "S"),
+            RouteLink {
+                trajectory: Some(half_circle),
+                ..link("SE", "S", "E")
+            },
+            link("EW", "E", "W"),
+            link("C2C", "C2", "C"),
+            link("CE", "C", "E"),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let route = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        let carrier = crate::node_pairs::Footprint {
+            length_m: 2.1,
+            width_m: 1.3,
+            field_side_margin_m: 0.3,
+            field_front_margin_m: 0.3,
+        };
+        let driving = |robot, (x, y): (f64, f64), next, task| {
+            let mut robot = handed_over(input(robot, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+            robot.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
+                kinematics: Kinematics::Differential,
+                transfer_sides_mrad: Vec::new(),
+                depart_mrad: 87,
+                follows_curves: true,
+                joins_links: false,
+            });
+            robot.route_next = Some(next);
+            robot.reported_executing = Some(task);
+            robot.footprint = Some(carrier);
+            robot
+        };
+        for curve_first in [true, false] {
+            let mut core = core_on_line(&graph, Vec::new());
+            let (a, b, a_task, b_task) = (
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+            );
+            hold_release(&mut core, a, a_task, route(&["S0", "S", "E"]), 1);
+            hold_release(&mut core, b, b_task, route(&["C2", "C", "E", "W"]), 0);
+            let on_curve = driving(a, (95.0, 5.0), 2, a_task);
+            let on_lane = driving(b, (101.0, 9.0), 1, b_task);
+            let inputs = if curve_first {
+                [on_curve, on_lane]
+            } else {
+                [on_lane, on_curve]
+            };
+            let verdicts = core.gate_traffic(&inputs);
+            let (a_let, b_let) = (released(&verdicts, a), released(&verdicts, b));
+            let onto_curve = a_let.iter().any(|(_, until)| *until >= 2);
+            let to_the_node = b_let.iter().any(|(_, until)| *until >= 1);
+            assert!(
+                !(onto_curve && to_the_node),
+                "curve first = {curve_first}: both let on, the curve {a_let:?} and the node {b_let:?}"
+            );
+            assert!(
+                onto_curve || to_the_node,
+                "curve first = {curve_first}: neither let on, {a_let:?} and {b_let:?}"
+            );
+        }
+    }
+
     /// A robot driving a curve holds the node off it that its bulge reaches,
     /// and a robot on that node keeps others off the curve: the half circle
     /// `S`–`E` bulges east, and `C`, 3 m east of `E`, lies clear of `E` but in
