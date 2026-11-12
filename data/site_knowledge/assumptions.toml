@@ -1353,3 +1353,21 @@ unit = "ratio"
 applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
 where_to_look = "현장 출하 도크 · 출하 포트의 가동률과 대기 줄 길이 기록 · 물류 설비 설계 기준"
 recorded = 2026-11-11
+
+[[assumption]]
+id = "A-163"
+statement = "공정 라인 세 줄을 나란히 놓은 이차전지 레퍼런스 건물(13.5 만 m2)은 로봇 200 대가 쓰는 것으로 보고, 로봇 한 대당 바닥 면적을 675 m2 로 둔다 — 같은 건물에 300 대(450 m2)를 넣은 주행 판 둘은 교차로 한 자리의 막힘을 고친 뒤에도 일하는 로봇의 32 ~ 33 % 만 움직였고, 100 대(1,350 m2)는 64 % 가 움직였다. 현장 판단으로 이 건물은 200 대 안팎의 규모다. 공개 제조 사례 범위(약 446 ~ 3,335 m2) 안의 값이다."
+value = 675
+unit = "m2/robot"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 대수와 건물 면적을 함께 공개한 이차전지 · 제조 공장 사례 · 현장 도면 · 200 대 주행 판의 움직임 비율"
+recorded = 2026-11-12
+
+[[assumption]]
+id = "A-164"
+statement = "로봇 200 대가 공정 라인 세 줄을 쓰는 이차전지 레퍼런스 현장은 라인 한 줄에 로봇 67 대까지를 둔다(67 · 67 · 66) — 라인 수는 건물이 정하고(A-160 의 100 대 라인과 같은 건물), 로봇은 라인에 고르게 나눈다."
+value = 67
+unit = "robot"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "라인 한 줄이 맡는 로봇 대수 기록 · 현장 도면"
+recorded = 2026-11-12
