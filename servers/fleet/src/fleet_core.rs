@@ -2573,16 +2573,18 @@ impl NodeHolds {
     }
 
     /// The robots other than `robot` on the nodes off the link `from` → `to`
-    /// that its way reaches, where the two would interfere: on such a node or
-    /// let drive to it, a robot stands in the way of one driving the link.
-    fn across_link(&self, from: &str, to: &str, robot: Uuid) -> Vec<Uuid> {
+    /// that its way reaches with its centre within `along_m` of the link (m
+    /// from `from`), where the two would interfere: on such a node or let
+    /// drive to it, a robot stands in the way of one driving that stretch. One
+    /// it has passed no longer does.
+    fn across_link(&self, from: &str, to: &str, robot: Uuid, along_m: (f64, f64)) -> Vec<Uuid> {
         let own = self.outlines.get(&robot).copied();
         let mut holders = Vec::new();
         let link = (from.to_owned(), to.to_owned());
         for partner in self.link_partners.get(&link).into_iter().flatten() {
             for other in self.nodes.get(&partner.node).into_iter().flatten() {
                 if *other != robot
-                    && partner.between(own, self.outlines.get(other).copied())
+                    && partner.within(own, self.outlines.get(other).copied(), along_m)
                     && !holders.contains(other)
                 {
                     holders.push(*other);
@@ -2733,7 +2735,8 @@ impl NodeHolds {
         for i in from..=last {
             if i > from {
                 let mut others = self.holders_of(&route[i], robot);
-                for other in self.across_link(&route[i - 1], &route[i], robot) {
+                let whole = (f64::NEG_INFINITY, f64::INFINITY);
+                for other in self.across_link(&route[i - 1], &route[i], robot, whole) {
                     if !others.contains(&other) {
                         others.push(other);
                     }
@@ -11798,7 +11801,7 @@ impl FleetCore {
                     standing
                         .holders_of(to, robot)
                         .into_iter()
-                        .chain(standing.across_link(from, to, robot))
+                        .chain(standing.across_link(from, to, robot, (place.from_m, place.to_m)))
                 });
                 for other in on_the_way(&world.graph, ahead, robot, &bodies, |k| mine + back_of(k))
                     .into_iter()
@@ -33015,6 +33018,106 @@ pub(crate) mod tests {
             "without footprints, round it"
         );
         assert!(curve_beside_robot(Some(carrier)).is_empty(), "held at S");
+    }
+
+    /// A robot paused on a curve for a robot standing on a node its bulge
+    /// reaches is let go once it is past the stretch where the two meet, though
+    /// the other still stands there: the shadow judges the way it has still to
+    /// go, not the whole curve. Short of that stretch, it stays paused. Held to
+    /// the curve's end, it would stand for good beside one waiting for the node
+    /// the curve ends at. The graph is that of
+    /// `a_curve_and_a_node_its_bulge_reaches_are_held_as_one`. See ADR-105.
+    #[test]
+    fn a_robot_paused_on_a_curve_is_let_go_past_the_stretch_beside_a_robot() {
+        use probe_fleet_interface::{AnnouncedDrive, Kinematics};
+        let half_circle =
+            probe_world::nurbs::Nurbs::arc([95.0, 5.0], 0.0, [95.0, 9.0]).expect("a half circle");
+        let nodes = vec![
+            node("S0", 95.0, 1.0),
+            node("S", 95.0, 5.0),
+            node("E", 95.0, 9.0),
+            node("W", 91.0, 9.0),
+            node("C", 98.0, 9.0),
+            node("C2", 101.0, 9.0),
+        ];
+        let links = vec![
+            link("S0S", "S0", "S"),
+            RouteLink {
+                trajectory: Some(half_circle),
+                ..link("SE", "S", "E")
+            },
+            link("EW", "E", "W"),
+            link("C2C", "C2", "C"),
+            link("CE", "C", "E"),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let carrier = crate::node_pairs::Footprint {
+            length_m: 2.1,
+            width_m: 1.3,
+            field_side_margin_m: 0.3,
+            field_front_margin_m: 0.3,
+        };
+        // `a` stands paused `degrees` round the half circle about (95, 7) from
+        // `S`, let on to `E`, the end of its route; `b` stands at `C`.
+        let still_paused = |degrees: f64| {
+            let mut core = core_on_line(&graph, Vec::new());
+            let (a, b, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+            core.wait_moves.insert(
+                a,
+                ParkMove {
+                    task,
+                    node: "E".to_owned(),
+                    accepted: true,
+                },
+            );
+            let route = ["S0", "S", "E"].map(str::to_owned).to_vec();
+            hold_release(&mut core, a, task, route, 2);
+            core.shadow_paused.insert(a, vec![b]);
+            let (sin, cos) = (degrees - 90.0_f64).to_radians().sin_cos();
+            let mut on_curve = handed_over(
+                input(
+                    a,
+                    2.0f64.mul_add(cos, 95.0),
+                    2.0f64.mul_add(sin, 7.0),
+                    false,
+                ),
+                ROUTE_WINDOW_CONTRACT,
+                &[],
+            );
+            on_curve
+                .handover
+                .announce
+                .as_mut()
+                .expect("announced")
+                .drive = Some(AnnouncedDrive {
+                kinematics: Kinematics::Differential,
+                transfer_sides_mrad: Vec::new(),
+                depart_mrad: 87,
+                follows_curves: true,
+                joins_links: false,
+            });
+            on_curve.route_next = Some(2);
+            on_curve.reported_task = Some(task);
+            on_curve.reported_executing = Some(task);
+            on_curve.released_until = Some(2);
+            on_curve.footprint = Some(carrier);
+            on_curve.paused = true;
+            let standing = RobotInput {
+                footprint: Some(carrier),
+                ..input(b, 98.0, 9.0, true)
+            };
+            let d = core.begin_tick(&[on_curve, standing]);
+            let paused = core.shadow_paused.contains_key(&a);
+            assert_eq!(
+                paused,
+                !sent_to(&d, a, &Interrupt::Resume),
+                "{degrees}°: {:?}",
+                d.interrupts
+            );
+            paused
+        };
+        assert!(still_paused(30.0), "short of the crown");
+        assert!(!still_paused(175.0), "past it");
     }
 
     /// A robot held short of a node is not let stand beside it either, or it

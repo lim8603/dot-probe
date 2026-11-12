@@ -85,9 +85,51 @@ impl Partner {
     }
 }
 
+/// A node off a link that a robot driving the link interferes with, for which
+/// robots and where along the link.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkPartner {
+    pub node: String,
+    /// Each two outlines, by [`NodePairs::index_of`], one driving the link and
+    /// the other on the node, that interfere there.
+    pub outlines: Vec<(usize, usize)>,
+    /// For each of `outlines`, the stretch of the link, m from its `from`
+    /// node, the driving robot's centre is within when they interfere (see
+    /// [`probe_world::LinkNodePair::along_m`]).
+    pub along_m: Vec<(f64, f64)>,
+}
+
+impl LinkPartner {
+    /// Whether a robot of outline `here` driving the link interferes with one
+    /// of outline `there` on the node anywhere along it. A robot whose outline
+    /// is not known interferes with any it could.
+    #[must_use]
+    pub fn between(&self, here: Option<usize>, there: Option<usize>) -> bool {
+        self.within(here, there, (f64::NEG_INFINITY, f64::INFINITY))
+    }
+
+    /// Whether a robot of outline `here` with its centre within `along_m` of
+    /// the link (m from its `from` node) interferes with one of outline
+    /// `there` on the node: a robot past the stretch where the two meet no
+    /// longer reaches it.
+    #[must_use]
+    pub fn within(&self, here: Option<usize>, there: Option<usize>, along_m: (f64, f64)) -> bool {
+        let (lo, hi) = (along_m.0.min(along_m.1), along_m.0.max(along_m.1));
+        self.outlines
+            .iter()
+            .zip(&self.along_m)
+            .any(|((h, t), (from, to))| {
+                here.is_none_or(|here| here == *h)
+                    && there.is_none_or(|there| there == *t)
+                    && *from <= hi
+                    && lo <= *to
+            })
+    }
+}
+
 /// Link `(from, to)` → the nodes off it, each with the outlines, one driving
 /// the link and the other on the node, that interfere there.
-pub type LinkPartners = HashMap<(String, String), Vec<Partner>>;
+pub type LinkPartners = HashMap<(String, String), Vec<LinkPartner>>;
 
 /// Node id → the nodes it interferes with, for the outlines it was worked out
 /// for, and link → the nodes off it a robot driving it interferes with (see
@@ -134,9 +176,10 @@ impl NodePairs {
             by_link
                 .entry((pair.from, pair.to))
                 .or_default()
-                .push(Partner {
+                .push(LinkPartner {
                     node: pair.node,
                     outlines: pair.models,
+                    along_m: pair.along_m,
                 });
         }
         self.links = Arc::new(by_link);

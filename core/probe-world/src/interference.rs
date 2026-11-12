@@ -132,7 +132,7 @@ pub fn interfering_pairs(
 /// to `to`, would reach with its safety fields into a robot standing or
 /// turning on `node`, or that robot into it. Its ends are not counted: a
 /// robot there is on the node, as [`interfering_pairs`] reads it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LinkNodePair {
     pub from: String,
     pub to: String,
@@ -140,6 +140,11 @@ pub struct LinkNodePair {
     /// Each two models, by index, one driving the link and the other on the
     /// node, that interfere there, in order.
     pub models: Vec<(usize, usize)>,
+    /// For each of `models`, the stretch of the link, m from its `from` end,
+    /// that the driving robot's centre is within when the two interfere,
+    /// widened to the readings either side so a robot between two is not
+    /// missed. A robot past it no longer reaches the node.
+    pub along_m: Vec<(f64, f64)>,
 }
 
 /// How far apart (m), at most, a curved link is read along for the ground a
@@ -183,7 +188,7 @@ pub fn interfering_link_nodes(
             continue;
         };
         let poses = link_poses(link, &nodes[from], &nodes[to]);
-        let covers: Vec<(usize, Vec<Cover>)> = models
+        let covers: Vec<(usize, Vec<CoverAlong>)> = models
             .iter()
             .enumerate()
             .filter(|(m, _)| drives(*m, i))
@@ -195,7 +200,7 @@ pub fn interfering_link_nodes(
         let Some((x0, y0, x1, y1)) = covers
             .iter()
             .flat_map(|(_, list)| list)
-            .map(|cover| cover.fields.bounds())
+            .map(|(cover, _)| cover.fields.bounds())
             .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
         else {
             continue;
@@ -209,9 +214,9 @@ pub fn interfering_link_nodes(
             .flat_map(|k| grid.get(&k).into_iter().flatten().copied())
             .filter(|&j| outlines[j].id != link.from && outlines[j].id != link.to)
             .collect();
-        let mut hits: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+        let mut hits: HashMap<usize, Vec<MetAlong>> = HashMap::new();
         for (m, list) in &covers {
-            for cover in list {
+            for (cover, (lo, hi)) in list {
                 let (cx, cy, reach) = cover.fields.circle();
                 for &j in &near {
                     let node = &outlines[j];
@@ -228,28 +233,41 @@ pub fn interfering_link_nodes(
                     let pairs = hits.entry(j).or_default();
                     for on in &node.covers {
                         // Poses along a curve meet the same node over and over:
-                        // a pair found once is not tested again.
-                        if !pairs.contains(&(*m, on.model))
-                            && (cover.fields.overlaps(&on.body) || on.fields.overlaps(&cover.body))
+                        // a pair found already only widens its stretch, which
+                        // a pose within it cannot.
+                        let known = pairs.iter().position(|(p, _)| *p == (*m, on.model));
+                        let within =
+                            known.is_some_and(|i| pairs[i].1.0 <= *lo && *hi <= pairs[i].1.1);
+                        if within
+                            || !(cover.fields.overlaps(&on.body) || on.fields.overlaps(&cover.body))
                         {
-                            pairs.push((*m, on.model));
+                            continue;
+                        }
+                        match known {
+                            Some(i) => {
+                                let along = &mut pairs[i].1;
+                                *along = (along.0.min(*lo), along.1.max(*hi));
+                            }
+                            None => pairs.push(((*m, on.model), (*lo, *hi))),
                         }
                     }
                 }
             }
         }
-        let mut hits: Vec<(usize, Vec<(usize, usize)>)> = hits
+        let mut hits: Vec<(usize, Vec<MetAlong>)> = hits
             .into_iter()
             .filter(|(_, pairs)| !pairs.is_empty())
             .collect();
         hits.sort_by(|a, b| outlines[a.0].id.cmp(outlines[b.0].id));
         for (j, mut pairs) in hits {
-            pairs.sort_unstable();
+            pairs.sort_unstable_by_key(|(models, _)| *models);
+            let (models, along_m) = pairs.into_iter().unzip();
             found.push(LinkNodePair {
                 from: link.from.to_owned(),
                 to: link.to.to_owned(),
                 node: outlines[j].id.to_owned(),
-                models: pairs,
+                models,
+                along_m,
             });
         }
     }
@@ -599,11 +617,17 @@ fn link_poses(link: &SiteLink<'_>, from: &SiteNode<'_>, to: &SiteNode<'_>) -> Ve
     vec![(from.x, from.y, heading), (to.x, to.y, heading)]
 }
 
-/// What `model` covers driving `link` through `poses` (see [`link_poses`]):
-/// on a straight link, facing along it or within [`SAME_HEADING_RAD`] of it, one
-/// rectangle from end to end wide enough for the body as it faces; else its
-/// body at each pose.
-fn link_covers(poses: &[(f64, f64, f64)], link: &SiteLink<'_>, model: &ModelOutline) -> Vec<Cover> {
+/// What `model` covers driving `link` through `poses` (see [`link_poses`]),
+/// each cover with the stretch of the link, m from its `from` end, its centre
+/// is within there: on a straight link, facing along it or within
+/// [`SAME_HEADING_RAD`] of it, one rectangle from end to end wide enough for
+/// the body as it faces, for the whole link; else its body at each pose, for
+/// the way from the pose before to the pose after.
+fn link_covers(
+    poses: &[(f64, f64, f64)],
+    link: &SiteLink<'_>,
+    model: &ModelOutline,
+) -> Vec<CoverAlong> {
     let facing = |travel: f64| match link.drive.orientation_type {
         OrientationType::Tangential => travel + link.drive.orientation,
         OrientationType::Global => link.drive.orientation,
@@ -648,34 +672,53 @@ fn link_covers(poses: &[(f64, f64, f64)], link: &SiteLink<'_>, model: &ModelOutl
                     aside,
                 ))
             };
-            return vec![Cover {
+            let cover = Cover {
                 model: 0,
                 fields: along_way(margin),
                 body: along_way(0.0),
-            }];
+            };
+            return vec![(cover, (0.0, run))];
         }
         // Facing across its way, it is read pose by pose as on a curve.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let steps = (run / CURVE_STEP_M).ceil().max(1.0) as usize;
+        #[allow(clippy::cast_precision_loss)]
+        let step = run / steps as f64;
         return (0..=steps)
             .map(|k| {
                 #[allow(clippy::cast_precision_loss)]
                 let t = k as f64 / steps as f64;
                 let (px, py) = (x + (x1 - x) * t, y + (y1 - y) * t);
-                Cover {
+                let cover = Cover {
                     model: 0,
                     fields: rect(px, py, face, 0.0, margin),
                     body: rect(px, py, face, 0.0, 0.0),
-                }
+                };
+                let s = run * t;
+                (cover, ((s - step).max(0.0), (s + step).min(run)))
             })
             .collect();
     }
+    let mut along = Vec::with_capacity(poses.len());
+    let mut s = 0.0;
+    for (k, (x, y, _)) in poses.iter().enumerate() {
+        if let Some((px, py, _)) = k.checked_sub(1).map(|j| poses[j]) {
+            s += (x - px).hypot(y - py);
+        }
+        along.push(s);
+    }
     poses
         .iter()
-        .map(|(x, y, travel)| Cover {
-            model: 0,
-            fields: rect(*x, *y, facing(*travel), 0.0, margin),
-            body: rect(*x, *y, facing(*travel), 0.0, 0.0),
+        .enumerate()
+        .map(|(k, (x, y, travel))| {
+            let cover = Cover {
+                model: 0,
+                fields: rect(*x, *y, facing(*travel), 0.0, margin),
+                body: rect(*x, *y, facing(*travel), 0.0, 0.0),
+            };
+            let before = along[k.saturating_sub(1)];
+            let after = along[(k + 1).min(along.len() - 1)];
+            (cover, (before, after))
         })
         .collect()
 }
@@ -809,6 +852,15 @@ struct Cover {
     fields: Shape,
     body: Shape,
 }
+
+/// What a model covers driving a link, with the stretch of the link, m from
+/// its `from` end, its centre is within there (see [`link_covers`]).
+type CoverAlong = (Cover, (f64, f64));
+
+/// Two models, one driving a link and the other on a node off it, that
+/// interfere, with the stretch of the link the first one's centre is within
+/// when they do.
+type MetAlong = ((usize, usize), (f64, f64));
 
 /// How far `(x, y)` lies from `rect`; 0 inside it.
 fn rect_distance(rect: &OrientedRect, x: f64, y: f64) -> f64 {
@@ -1308,6 +1360,16 @@ mod tests {
             pairs.iter().all(|p| p.node != p.from && p.node != p.to),
             "{pairs:?}"
         );
+        // The half circle, 2π m round, meets `c`, level with `e`, over its half
+        // from the crown, π m along, on toward `e`, and not at either end.
+        let along = link_node(&pairs, "s", "e", "c").map(|p| p.along_m.clone());
+        assert!(
+            along.as_deref().is_some_and(|along| {
+                let (lo, hi) = along[0];
+                2.5 < lo && lo < PI + 0.5 && 5.0 < hi && hi < TAU - 0.2
+            }),
+            "{along:?}"
+        );
 
         let far = [
             node("s", 95.0, 5.0),
@@ -1338,7 +1400,13 @@ mod tests {
         let links = [link("a", "b"), link("c", "d")];
         let near = nodes(1.5);
         let pairs = interfering_link_nodes(&near, &links, &[carrier()], every);
-        assert!(link_node(&pairs, "a", "b", "c").is_some(), "{pairs:?}");
+        // Read as one rectangle from end to end, it meets the node along its
+        // whole length.
+        assert_eq!(
+            link_node(&pairs, "a", "b", "c").map(|p| p.along_m.clone()),
+            Some(vec![(0.0, 10.0)]),
+            "{pairs:?}"
+        );
         assert!(link_node(&pairs, "c", "d", "a").is_none(), "{pairs:?}");
 
         let clear = nodes(3.0);
