@@ -133,6 +133,8 @@ body = {{ length_m = 1.45, width_m = 0.99 }}
         .arg(dir.join("roster.toml"))
         .env("ROBOT_SIM_HTTP_ADDR", "off")
         .env("NO_COLOR", "1")
+        // The set changes the test reads are debug lines.
+        .env("RUST_LOG", "warn,robot_sim_serve=debug")
         .stdout(std::fs::File::create(&log_path).unwrap())
         .stderr(Stdio::null())
         .spawn()

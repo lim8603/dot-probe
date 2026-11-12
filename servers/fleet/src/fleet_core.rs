@@ -9423,11 +9423,13 @@ impl FleetCore {
         #[cfg(test)]
         self.witness_ledger(inputs);
         let lap = Lap::start(self.tick_times.as_ref());
+        let part = Lap::start(self.tick_times.as_ref());
         // Handovers are answered even while the clock is paused: a robot that
         // connects then still learns the fleet's state, and why it is given no
         // work.
         self.judge_readiness(inputs);
         let inits = self.plan_handovers(inputs);
+        part.end(Phase::ReportsHandover);
         // Advance sim time by one tick. A paused clock returns `Err` and does
         // not advance: the fleet is frozen — no reconcile, decide, or dispatch
         // this tick (so pause() freezes every driver, not just the serve loop).
@@ -9435,13 +9437,18 @@ impl FleetCore {
             return self.frozen_tick(inits);
         }
 
+        let part = Lap::start(self.tick_times.as_ref());
         let report_stops = self.reconcile_reports(inputs);
+        part.end(Phase::ReportsReconcile);
 
+        let part = Lap::start(self.tick_times.as_ref());
         // Fold each robot's reported alarm set into the standing `AlarmManager`,
         // then check each report against the alarms⟺fault invariant (ADR-055).
         self.fold_reported_alarms(inputs);
         self.watch_doors(inputs);
         self.detect_state_mismatches(inputs);
+        part.end(Phase::ReportsAlarms);
+        let part = Lap::start(self.tick_times.as_ref());
         // A reserved world goes in before orders enter: they meet the world they
         // run on, and so does the off-graph check.
         self.try_swap_world(inputs);
@@ -9449,6 +9456,7 @@ impl FleetCore {
         self.detect_off_network(inputs);
         self.detect_comms_lost(inputs);
         self.signal_readiness(inputs);
+        part.end(Phase::ReportsPlaces);
         lap.end(Phase::CoreReports);
 
         // Orders enter before anything else this tick, so an order that arrives
@@ -26822,6 +26830,10 @@ pub(crate) mod tests {
         core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
         for phase in [
             Phase::CoreReports,
+            Phase::ReportsHandover,
+            Phase::ReportsReconcile,
+            Phase::ReportsAlarms,
+            Phase::ReportsPlaces,
             Phase::CoreOrders,
             Phase::CoreEvents,
             Phase::CoreRoutes,

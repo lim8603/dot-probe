@@ -56,6 +56,18 @@ pub enum Phase {
     /// Within the core, before the orders: handovers, the robots' reports and
     /// alarms folded in, doors, the world swap, spots, off-network and lost links.
     CoreReports,
+    /// Within the reports: each robot's readiness judged and its handover
+    /// planned. Each part below is part of `core.reports` too.
+    ReportsHandover,
+    /// Within the reports: what each robot says of its task set against what
+    /// the fleet holds.
+    ReportsReconcile,
+    /// Within the reports: the robots' alarms folded in, doors watched, and
+    /// each report checked against the state it claims.
+    ReportsAlarms,
+    /// Within the reports: a reserved world put in, where each robot stands
+    /// read, robots off the network and lost links found, readiness signalled.
+    ReportsPlaces,
     /// Within the core: orders taken in, withdrawals, and orders past their
     /// payload's deadline.
     CoreOrders,
@@ -127,12 +139,16 @@ pub enum Phase {
 
 impl Phase {
     /// Every phase, in the order the file lists them.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 34] = [
         Self::Loop,
         Self::Commands,
         Self::Tick,
         Self::Core,
         Self::CoreReports,
+        Self::ReportsHandover,
+        Self::ReportsReconcile,
+        Self::ReportsAlarms,
+        Self::ReportsPlaces,
         Self::CoreOrders,
         Self::CoreEvents,
         Self::CoreRoutes,
@@ -169,6 +185,10 @@ impl Phase {
             Self::Tick => "tick",
             Self::Core => "core",
             Self::CoreReports => "core.reports",
+            Self::ReportsHandover => "core.reports.handover",
+            Self::ReportsReconcile => "core.reports.reconcile",
+            Self::ReportsAlarms => "core.reports.alarms",
+            Self::ReportsPlaces => "core.reports.places",
             Self::CoreOrders => "core.orders",
             Self::CoreEvents => "core.events",
             Self::CoreRoutes => "core.routes",

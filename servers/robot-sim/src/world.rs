@@ -69,7 +69,16 @@ pub struct World {
     watches: Vec<FieldWatch>,
     /// How long each set written since the last minute's log took to be reported, ms.
     reported_after: Vec<u64>,
+    /// When the world was made. The field-set diagnostics time their spells from
+    /// it and not by the wall clock, which a time service may step while a spell
+    /// runs: every spell under way then reads as long as the step.
+    began: std::time::Instant,
 }
+
+/// How long (ms) the world judging in a set other than the one the scanner reports
+/// is worth a line of its own: ten times the 100 ms nearly every change is
+/// confirmed within.
+const LONG_APART_MS: u64 = 1_000;
 
 /// What one robot's field-set diagnostics remember between cycles. They only log:
 /// nothing here changes what a scanner sees.
@@ -77,13 +86,13 @@ pub struct World {
 struct FieldWatch {
     /// The set the scanner reported active to the robot as of the last cycle.
     reported: Option<u8>,
-    /// Since when (ms since the Unix epoch) the world has judged in a set other than
-    /// the one the scanner reports, with the two; `None` while they agree.
+    /// Since when (ms since the world was made) the world has judged in a set other
+    /// than the one the scanner reports, with the two; `None` while they agree.
     apart: Option<(u64, Option<u8>, Option<u8>)>,
     /// The set the scanner had written as of the last cycle.
     written: Option<u8>,
     /// A set written and not yet reported back, with when the world first saw it
-    /// written (ms since the Unix epoch, up to one world cycle late).
+    /// written (ms since the world was made, up to one world cycle late).
     unreported: Option<(Option<u8>, u64)>,
 }
 
@@ -99,6 +108,7 @@ impl World {
             touching: HashMap::new(),
             watches,
             reported_after: Vec::new(),
+            began: std::time::Instant::now(),
         }
     }
 
@@ -194,7 +204,7 @@ impl World {
                 scanner.see(*set, seen.protective, seen.warnings, seen.contact);
             }
         }
-        self.watch_fields(&sets, &seen, now_ms);
+        self.watch_fields(&sets, &seen, self.began.elapsed());
         self.record(&touching, &poses, now_ms);
     }
 
@@ -202,7 +212,13 @@ impl World {
     /// its speed and the nearest warning field breached, and each spell the world
     /// judged in a set other than the reported one once it ends. Diagnostics alone,
     /// off the robots' real-time threads.
-    fn watch_fields(&mut self, sets: &[Option<u8>], seen: &[Seen], now_ms: u64) {
+    ///
+    /// Both are debug lines: every robot changes set as it changes speed, and
+    /// each change is a spell of a cycle or two until the scanner confirms it,
+    /// which the minute's summary counts. A spell of [`LONG_APART_MS`] or more
+    /// is no such wait and is logged at info.
+    fn watch_fields(&mut self, sets: &[Option<u8>], seen: &[Seen], since_began: Duration) {
+        let now_ms = u64::try_from(since_began.as_millis()).unwrap_or(u64::MAX);
         for (((robot, watch), judged), seen) in self
             .robots
             .iter()
@@ -240,7 +256,7 @@ impl World {
                             .copied();
                         Some((field + 1, bound))
                     });
-                tracing::info!(
+                tracing::debug!(
                     robot = %robot.id,
                     from = ?watch.reported,
                     to = ?reported,
@@ -255,13 +271,24 @@ impl World {
             match watch.apart {
                 None if *judged != reported => watch.apart = Some((now_ms, *judged, reported)),
                 Some((since, was_judged, was_reported)) if *judged == reported => {
-                    tracing::info!(
-                        robot = %robot.id,
-                        judged = ?was_judged,
-                        reported = ?was_reported,
-                        ms = now_ms.saturating_sub(since),
-                        "field set: the world judged in another set than the scanner reported"
-                    );
+                    let ms = now_ms.saturating_sub(since);
+                    if ms >= LONG_APART_MS {
+                        tracing::info!(
+                            robot = %robot.id,
+                            judged = ?was_judged,
+                            reported = ?was_reported,
+                            ms,
+                            "field set: the world judged in another set than the scanner reported"
+                        );
+                    } else {
+                        tracing::debug!(
+                            robot = %robot.id,
+                            judged = ?was_judged,
+                            reported = ?was_reported,
+                            ms,
+                            "field set: the world judged in another set than the scanner reported"
+                        );
+                    }
                     watch.apart = None;
                 }
                 _ => {}
