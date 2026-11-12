@@ -116,6 +116,7 @@ async fn migrations_create_the_ledger_tables() {
             "fleet_settings",
             "order_events",
             "orders",
+            "robot_counters",
             "robot_payload"
         ]
     );
