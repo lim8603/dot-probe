@@ -1604,6 +1604,33 @@ impl WorldContext {
         self.traffic_zones().zip(&self.traffic_boxes)
     }
 
+    /// The zones of [`Self::traffic_zones`] whose box the box around `way`
+    /// overlaps, in their order: those [`ZoneBox::meets`] tells of a pass over
+    /// every zone, read off the grid of zones.
+    fn zones_meeting(&self, way: &[[f64; 2]]) -> Vec<&Zone> {
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in way {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        let Some(places) = self.zones_near.across(lo, hi) else {
+            return self
+                .traffic_zones_boxed()
+                .filter(|(_, around)| around.meets(way))
+                .map(|(z, _)| z)
+                .collect();
+        };
+        places
+            .into_iter()
+            .filter(|&i| self.traffic_boxes[i].meets(way))
+            .map(|i| {
+                self.zones
+                    .get(i)
+                    .unwrap_or_else(|| &self.door_zones[i - self.zones.len()])
+            })
+            .collect()
+    }
+
     /// The ids of every zone whose polygon contains `(x, y)`, in the order of
     /// [`Self::traffic_zones`]. Zones may overlap, and a robot standing where
     /// they do holds them all.
@@ -1922,16 +1949,45 @@ impl WorldContext {
         next: usize,
         stop_by: usize,
     ) -> Vec<(usize, Vec<String>)> {
-        let nodes: Vec<&RouteNode> = route
-            .iter()
-            .filter_map(|id| self.graph.get_node(id))
-            .collect();
-        if nodes.len() != route.len() {
+        if !self.knows(route) {
             return Vec::new();
         }
+        self.known_route_entries(route, x, y, current, next, stop_by)
+    }
+
+    /// Whether the graph holds every node of `route`.
+    fn knows(&self, route: &[String]) -> bool {
+        route.iter().all(|id| self.graph.get_node(id).is_some())
+    }
+
+    /// [`Self::route_entries`] of a route the graph holds every node of
+    /// ([`Self::knows`]), which the caller has seen to: only the nodes of the
+    /// links the walk reaches are looked up, where a route runs on for a
+    /// hundred nodes and more and each robot on one is read each tick.
+    fn known_route_entries(
+        &self,
+        route: &[String],
+        x: f64,
+        y: f64,
+        current: &[&str],
+        next: usize,
+        stop_by: usize,
+    ) -> Vec<(usize, Vec<String>)> {
+        // A link starts at the node the link before it ended at, looked up once.
+        let last = std::cell::Cell::new(None::<(usize, &RouteNode)>);
+        let node = |i: usize| {
+            if let Some((at, node)) = last.get()
+                && at == i
+            {
+                return Some(node);
+            }
+            let node = self.graph.get_node(route.get(i)?)?;
+            last.set(Some((i, node)));
+            Some(node)
+        };
         let point = |n: &RouteNode| [n.position.x, n.position.y];
         let leg = |i: usize| -> Option<Cow<'_, LinkShape>> {
-            let (from, to) = (nodes.get(i)?, nodes.get(i + 1)?);
+            let (from, to) = (node(i)?, node(i + 1)?);
             Some(self.graph.shape(&from.id, &to.id).map_or_else(
                 || {
                     Cow::Owned(LinkShape {
@@ -1944,9 +2000,7 @@ impl WorldContext {
         };
         let here = [x, y];
         let first: Option<(usize, Cow<'_, [[f64; 2]]>)> = if next == 0 {
-            nodes
-                .first()
-                .map(|first| (0, Cow::Owned(vec![here, point(first)])))
+            node(0).map(|first| (0, Cow::Owned(vec![here, point(first)])))
         } else {
             leg(next - 1).map(|shape| {
                 let mut way = vec![here];
@@ -1955,7 +2009,7 @@ impl WorldContext {
             })
         };
         // Each link is laid out only once the walk reaches it.
-        let rest = (next..nodes.len().saturating_sub(1)).filter_map(|i| {
+        let rest = (next..route.len().saturating_sub(1)).filter_map(|i| {
             leg(i).map(|shape| {
                 let points = match shape {
                     Cow::Borrowed(shape) => Cow::Borrowed(shape.points.as_slice()),
@@ -1968,19 +2022,20 @@ impl WorldContext {
         let mut entries: Vec<(usize, Vec<String>)> = Vec::new();
         for (stop, way) in first.into_iter().chain(rest) {
             let met: Vec<&Zone> = self
-                .traffic_zones_boxed()
-                .filter(|(z, _)| !seen.contains(&z.id.as_str()))
-                .filter(|(z, around)| {
-                    around.meets(&way) && z.polygon.entry_along_path(&way).is_some()
-                })
-                .map(|(z, _)| z)
+                .zones_meeting(&way)
+                .into_iter()
+                .filter(|z| !seen.contains(&z.id.as_str()))
+                .filter(|z| z.polygon.entry_along_path(&way).is_some())
                 .collect();
             if met.is_empty() {
                 continue;
             }
+            // The node is the start of the link just laid out.
+            let Some(at) = node(stop).map(point) else {
+                continue;
+            };
             seen.extend(met.iter().map(|z| z.id.as_str()));
             let met = met.iter().map(|z| z.id.clone());
-            let at = point(nodes[stop]);
             match entries.last_mut() {
                 Some((_, before)) if self.any_contains(before, at) => before.extend(met),
                 _ => {
@@ -2091,11 +2146,13 @@ impl WorldContext {
     /// zones the release already reaches into, which are the robot's (a release
     /// is never taken back, so no other robot may be let in), the window it may
     /// have where nothing stops it, and the zones ahead in that window it asks
-    /// for next. See ADR-103.
+    /// for next. `known`: whether the graph holds every node of the route
+    /// ([`Self::knows`]); a route it does not enters no zone. See ADR-103.
     fn release_step(
         &self,
         input: &RobotInput,
         route: &[String],
+        known: bool,
         release: &RouteRelease,
         progress: RouteProgress,
         current: &[&str],
@@ -2106,7 +2163,11 @@ impl WorldContext {
             RouteProgress::Unsaid { .. } => release.floor,
         };
         let window = self.release_window(route, next).max(release.until);
-        let entries = self.route_entries(route, x, y, current, next, window);
+        let entries = if known {
+            self.known_route_entries(route, x, y, current, next, window)
+        } else {
+            Vec::new()
+        };
         let held = entries
             .iter()
             .filter(|(stop, _)| *stop < release.until)
@@ -4340,6 +4401,13 @@ pub struct FleetCore {
     /// Whose each route in [`Self::routes`] is and where its robot stood when
     /// given it: set, replaced and dropped with the route.
     route_heads: HashMap<Uuid, RouteHead>,
+    /// Whether the world's graph holds every node of each route in
+    /// [`Self::routes`]: judged as the route is stored and again for every
+    /// route whenever the world or its live layer changes, as a node switched
+    /// off leaves the graph. Traffic reads each route every tick and does not
+    /// look its nodes up again to tell. A route with no entry is judged where
+    /// it is read.
+    route_known: HashMap<Uuid, bool>,
     /// Robots currently paused by traffic gating (so we only Pause/Resume on edges).
     paused: HashSet<Uuid>,
     /// Since when (sim ms) each robot has reported holding still otherwise than
@@ -4754,6 +4822,7 @@ impl FleetCore {
             overrides_generation: 0,
             routes: HashMap::new(),
             route_heads: HashMap::new(),
+            route_known: HashMap::new(),
             paused: HashSet::new(),
             released: BTreeSet::new(),
             hold_mismatch_since: HashMap::new(),
@@ -5526,6 +5595,20 @@ impl FleetCore {
         self.world = Some(world);
         self.spots.clear();
         self.refresh_charger_stands();
+        self.judge_routes_known();
+    }
+
+    /// Judges again whether the world's graph holds every node of each route
+    /// ([`Self::route_known`]): for a world, or a live layer, just put in.
+    fn judge_routes_known(&mut self) {
+        self.route_known = match self.world.as_ref() {
+            Some(world) => self
+                .routes
+                .iter()
+                .map(|(robot, route)| (*robot, world.knows(route)))
+                .collect(),
+            None => HashMap::new(),
+        };
     }
 
     /// Install the live `enabled` layer (ADR-068), replacing what stands, and
@@ -5545,6 +5628,7 @@ impl FleetCore {
             // Which links are enabled is part of where a robot stands.
             self.spots.clear();
             self.refresh_charger_stands();
+            self.judge_routes_known();
         }
         if let Some(reserved) = self.reserved_world.as_mut() {
             reserved.world.set_overrides(self.overrides.clone());
@@ -5663,6 +5747,7 @@ impl FleetCore {
         // Routes name nodes of the old graph.
         self.routes.clear();
         self.route_heads.clear();
+        self.route_known.clear();
     }
 
     /// Reserve `parts` to replace the current world once nothing runs on it
@@ -5920,6 +6005,7 @@ impl FleetCore {
         };
         std::mem::swap(current, &mut reserved.world);
         self.refresh_charger_stands();
+        self.judge_routes_known();
         true
     }
 
@@ -11862,7 +11948,12 @@ impl FleetCore {
                     .get(&input.robot_id)
                     .filter(|_| drives_by_release(input)),
             ) {
-                let step = world.release_step(input, route, release, progress, &current);
+                let known = self
+                    .route_known
+                    .get(&input.robot_id)
+                    .copied()
+                    .unwrap_or_else(|| world.knows(route));
+                let step = world.release_step(input, route, known, release, progress, &current);
                 occupancy.extend(step.holds());
                 turns.push(TrafficTurn::Release(step));
                 continue;
@@ -16200,6 +16291,10 @@ impl FleetCore {
     /// Store `route` as the one `robot_id` drives for `task`, given to it where
     /// it stands at `from`.
     fn take_route(&mut self, robot_id: Uuid, task: Uuid, route: Vec<String>, from: (f64, f64)) {
+        match self.world.as_ref() {
+            Some(world) => self.route_known.insert(robot_id, world.knows(&route)),
+            None => self.route_known.remove(&robot_id),
+        };
         self.routes.insert(robot_id, route);
         self.route_heads.insert(
             robot_id,
@@ -16254,6 +16349,7 @@ impl FleetCore {
     fn clear_route(&mut self, robot_id: Uuid) {
         self.routes.remove(&robot_id);
         self.route_heads.remove(&robot_id);
+        self.route_known.remove(&robot_id);
         self.releases.remove(&robot_id);
         if self.paused.remove(&robot_id) | self.shadow_paused.remove(&robot_id).is_some() {
             self.released.insert(robot_id);
@@ -17338,6 +17434,21 @@ pub(crate) mod tests {
         [link(id, a, b), link(&format!("{id}~r"), b, a)]
     }
 
+    /// How many routes `core` holds, each judged known to the world's graph or
+    /// not as a pass over its nodes judges it now.
+    fn routes_judged(core: &FleetCore) -> usize {
+        let world = core.world.as_ref().expect("a world");
+        assert_eq!(core.route_known.len(), core.routes.len());
+        for (robot, route) in &core.routes {
+            assert_eq!(
+                core.route_known.get(robot),
+                Some(&world.knows(route)),
+                "{route:?}"
+            );
+        }
+        core.routes.len()
+    }
+
     pub(super) fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
         Zone {
             enabled: true,
@@ -18272,6 +18383,7 @@ pub(crate) mod tests {
         core.submit_mission(mission).unwrap();
         let decision = core.begin_tick(&[robot]);
         assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+        assert_eq!(routes_judged(core), 1, "the route of the drive sent");
         decision.dispatches[0].spec.parameters["route"].clone()
     }
 
@@ -26902,6 +27014,7 @@ pub(crate) mod tests {
         let recovered = core.begin_tick(&[found]);
 
         assert!(core.route_of(robot).is_some(), "routed again");
+        assert_eq!(routes_judged(&core), 1, "the route taken back");
         assert!(sent_to(&recovered, robot, &Interrupt::Resume));
         let resumes = recovered
             .interrupts
@@ -32284,6 +32397,71 @@ pub(crate) mod tests {
                 world.link_speed(from, to)
             );
         }
+    }
+
+    /// Whether the graph holds every node of a robot's route is judged as the
+    /// route is stored, new or in place of another, and again when the live
+    /// layer switches one of its nodes off or on and when the world is
+    /// replaced or exchanged for a reserved one; it goes with the route.
+    /// Traffic asks for the zone ahead of a route the graph knows and for none
+    /// ahead of one it does not, as a pass over the route's nodes has it.
+    #[test]
+    fn whether_the_graph_knows_a_route_is_judged_at_each_way_in() {
+        let graph = line_graph(10, None);
+        let zones = vec![square_zone("Z", 6.5, 7.5)];
+        let mut core = core_on_line(&graph, zones.clone());
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        let at = releasing(robot, 0.5, 1, task);
+        let judged = |core: &FleetCore| {
+            assert_eq!(routes_judged(core), 1);
+            core.route_known[&robot]
+        };
+        let asked = |core: &FleetCore| {
+            let progress = HashMap::from([(robot, RouteProgress::Next(1))]);
+            let (_, turns, _) = core
+                .traffic_requests(std::slice::from_ref(&at), &progress)
+                .expect("a world");
+            match turns.as_slice() {
+                [TrafficTurn::Release(step)] => step.first.clone(),
+                _ => panic!("one release step"),
+            }
+        };
+        let ahead = Some((6, vec!["Z".to_owned()]));
+
+        hold_release(&mut core, robot, task, line_route(10), 1);
+        assert!(judged(&core), "a new route");
+        assert_eq!(asked(&core), ahead);
+
+        let mut through_a_stranger = line_route(10);
+        through_a_stranger[8] = "X".to_owned();
+        core.take_route(robot, task, through_a_stranger, (0.0, 0.0));
+        assert!(!judged(&core), "one in its place, through a node unknown");
+        assert_eq!(asked(&core), None);
+        core.take_route(robot, task, line_route(10), (0.0, 0.0));
+        assert!(judged(&core), "and one the graph knows again");
+
+        core.set_overrides(Overrides::from_wire([("node", "N8", false)]));
+        assert!(!judged(&core), "a node of it switched off");
+        assert_eq!(asked(&core), None);
+        core.set_overrides(Overrides::from_wire([("node", "N8", true)]));
+        assert!(judged(&core), "and on again");
+        assert_eq!(asked(&core), ahead);
+
+        core.set_world(line_graph(8, None), zones.clone());
+        assert!(!judged(&core), "a world without its last nodes");
+        assert_eq!(asked(&core), None);
+        core.set_world(graph.clone(), zones.clone());
+        assert!(judged(&core), "the world it was planned on");
+
+        core.reserve_world(parts_of(line_graph(8, None), zones.clone()));
+        assert!(core.swap_in_reserved_world());
+        assert!(!judged(&core), "the reserved world lent");
+        assert!(core.swap_in_reserved_world());
+        assert!(judged(&core), "and given back");
+        assert_eq!(asked(&core), ahead);
+
+        core.clear_route(robot);
+        assert!(core.route_known.is_empty(), "dropped with the route");
     }
 
     /// A release never ends between the node in front of a door and the node

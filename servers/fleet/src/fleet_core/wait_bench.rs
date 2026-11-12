@@ -542,6 +542,9 @@ fn on_its_route(
         );
     }
     core.routes.insert(*id, route.clone());
+    // Judged as a route stored for a task is, which a run's routes all are.
+    let known = core.world.as_ref().expect("a world").knows(route);
+    core.route_known.insert(*id, known);
     let progress = if said {
         RouteProgress::Next(next)
     } else {
@@ -1014,6 +1017,125 @@ fn the_speed_of_each_link_of_the_scene_is_that_a_scan_reads() {
         limited += usize::from(link.speed_limit.is_some());
     }
     assert!(limited > 100, "{limited} links have a top speed");
+}
+
+/// [`WorldContext::route_entries`] as a pass over every zone for each link
+/// reads it: what the grid of zones is held to.
+fn route_entries_scanned(
+    world: &WorldContext,
+    route: &[String],
+    (x, y): (f64, f64),
+    current: &[&str],
+    next: usize,
+    stop_by: usize,
+) -> Vec<(usize, Vec<String>)> {
+    let nodes: Vec<&RouteNode> = route
+        .iter()
+        .filter_map(|id| world.graph.get_node(id))
+        .collect();
+    if nodes.len() != route.len() {
+        return Vec::new();
+    }
+    let point = |n: &RouteNode| [n.position.x, n.position.y];
+    let leg = |i: usize| -> Option<Vec<[f64; 2]>> {
+        let (from, to) = (nodes.get(i)?, nodes.get(i + 1)?);
+        Some(world.graph.shape(&from.id, &to.id).map_or_else(
+            || vec![point(from), point(to)],
+            |shape| shape.points.clone(),
+        ))
+    };
+    let first = if next == 0 {
+        nodes.first().map(|first| (0, vec![[x, y], point(first)]))
+    } else {
+        let (from, to) = (nodes[next - 1], nodes.get(next));
+        to.map(|to| {
+            let ahead = world.graph.shape(&from.id, &to.id).map_or_else(
+                || {
+                    LinkShape {
+                        points: vec![point(from), point(to)],
+                        length: distance(&point(from), &point(to)),
+                    }
+                    .ahead_of(x, y)
+                },
+                |shape| shape.ahead_of(x, y),
+            );
+            let mut way = vec![[x, y]];
+            way.extend(ahead.into_iter().skip(1));
+            (next - 1, way)
+        })
+    };
+    let rest = (next..nodes.len().saturating_sub(1)).filter_map(|i| leg(i).map(|way| (i, way)));
+    let mut seen: Vec<&str> = current.to_vec();
+    let mut entries: Vec<(usize, Vec<String>)> = Vec::new();
+    for (stop, way) in first.into_iter().chain(rest) {
+        let met: Vec<&Zone> = world
+            .traffic_zones_boxed()
+            .filter(|(z, _)| !seen.contains(&z.id.as_str()))
+            .filter(|(z, around)| around.meets(&way) && z.polygon.entry_along_path(&way).is_some())
+            .map(|(z, _)| z)
+            .collect();
+        if met.is_empty() {
+            continue;
+        }
+        seen.extend(met.iter().map(|z| z.id.as_str()));
+        let met = met.iter().map(|z| z.id.clone());
+        let at = point(nodes[stop]);
+        match entries.last_mut() {
+            Some((_, before)) if world.any_contains(before, at) => before.extend(met),
+            _ => {
+                entries.push((stop, met.collect()));
+                if stop >= stop_by {
+                    break;
+                }
+            }
+        }
+    }
+    entries
+}
+
+/// For each robot of [`SCENE`]'s frame on a route, from where it stands and from
+/// a point off to its side, heading for every fourth node of its route, read to
+/// the route's end and to a node short of it, with and without the zones it
+/// stands in left out, the zones its route enters are those a pass over every
+/// zone for each link reads, in its order.
+#[test]
+fn the_zones_each_route_of_the_scene_enters_are_those_a_scan_reads() {
+    let (seed, frame) = scene();
+    let mut core = core_of(&seed);
+    let inputs = frame_inputs(&mut core, &seed, &frame, true, None);
+    assert_eq!(core.routes.len(), 204, "the frame's routes are laid");
+    let world = core.world.as_ref().expect("a world");
+    let (mut read, mut listed, mut joined) = (0, 0, 0);
+    for input in &inputs {
+        let Some(route) = core.routes.get(&input.robot_id) else {
+            continue;
+        };
+        let (x, y) = input.position;
+        for at in [(x, y), (x + 3.7, y - 2.9)] {
+            let standing = world.zones_of(at.0, at.1);
+            for current in [standing.as_slice(), &[]] {
+                for next in (0..route.len()).step_by(4) {
+                    for stop_by in [route.len(), next + 2] {
+                        let entries =
+                            world.route_entries(route, at.0, at.1, current, next, stop_by);
+                        assert_eq!(
+                            entries,
+                            route_entries_scanned(world, route, at, current, next, stop_by),
+                            "robot {} at {at:?}, next {next}, read to {stop_by}",
+                            input.robot_id
+                        );
+                        read += 1;
+                        listed += entries.len();
+                        joined += entries.iter().filter(|(_, zones)| zones.len() > 1).count();
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        read > 30_000 && listed > 70_000 && joined > 5_000,
+        "{read} routes read, {listed} entries listed, {joined} of more than one zone"
+    );
 }
 
 /// Where each robot of [`SCENE`]'s frame is, and on each zone's corners and

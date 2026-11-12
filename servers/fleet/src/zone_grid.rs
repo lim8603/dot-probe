@@ -13,6 +13,10 @@
 //! that outgrows the rounding of where the ray meets an edge. A point that is not
 //! finite, or a zone whose vertices are not finite or that has none, is answered
 //! by reading every zone.
+//!
+//! It also lists the zones a stretch of a route may meet, by the box around the
+//! stretch: a route is read link by link against the zones each tick, and nearly
+//! every link lies far from nearly every zone.
 
 use probe_world::Polygon;
 
@@ -33,6 +37,11 @@ struct Bounds {
 impl Bounds {
     fn holds(&self, x: f64, y: f64) -> bool {
         x >= self.min[0] && x <= self.max[0] && y >= self.min[1] && y <= self.max[1]
+    }
+
+    /// Whether the box from `lo` to `hi` overlaps this one.
+    fn overlaps(&self, lo: [f64; 2], hi: [f64; 2]) -> bool {
+        lo[0] <= self.max[0] && hi[0] >= self.min[0] && lo[1] <= self.max[1] && hi[1] >= self.min[1]
     }
 }
 
@@ -142,6 +151,36 @@ impl ZoneGrid {
                 .copied()
                 .filter(move |&i| self.boxes[i].holds(x, y)),
         )
+    }
+
+    /// The zones a path may meet whose points lie in the box from `lo` to
+    /// `hi`, by their place among the zones and in that order: every zone
+    /// whose box overlaps that one, for the caller to test. `None` where the
+    /// grid cannot tell and every zone is to be read: a corner that is not
+    /// finite, or no grid.
+    #[must_use]
+    pub fn across(&self, lo: [f64; 2], hi: [f64; 2]) -> Option<Vec<usize>> {
+        let finite = [lo[0], lo[1], hi[0], hi[1]].iter().all(|c| c.is_finite());
+        if self.scan_only || !finite {
+            return None;
+        }
+        let (c0, r0) = self.cell_of(lo[0], lo[1]);
+        let (c1, r1) = self.cell_of(hi[0], hi[1]);
+        let mut places = Vec::new();
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                places.extend(
+                    self.cells[r * self.cols + c]
+                        .iter()
+                        .copied()
+                        .filter(|&i| self.boxes[i].overlaps(lo, hi)),
+                );
+            }
+        }
+        // A zone over several of the cells is listed once, in the zones' order.
+        places.sort_unstable();
+        places.dedup();
+        Some(places)
     }
 
     /// The cell holding a point, clamped onto the grid. A point off the grid
@@ -302,7 +341,85 @@ mod tests {
         }
     }
 
+    /// The zones whose vertices' box overlaps the box from `lo` to `hi`, read
+    /// zone by zone, by place.
+    fn overlapping(polygons: &[Polygon], lo: [f64; 2], hi: [f64; 2]) -> Vec<usize> {
+        (0..polygons.len())
+            .filter(|&i| {
+                let v = &polygons[i].vertices;
+                let min = |k: usize| v.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min);
+                let max = |k: usize| v.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max);
+                lo[0] <= max(0) && hi[0] >= min(0) && lo[1] <= max(1) && hi[1] >= min(1)
+            })
+            .collect()
+    }
+
+    /// A box over several cells lists each zone it overlaps once, in the zones'
+    /// order, one that only touches a zone's box among them; a box off the
+    /// bounds lists none, and one with a corner not finite, or on no grid, is
+    /// not answered.
+    #[test]
+    fn a_box_lists_the_zones_it_overlaps_once_in_their_order() {
+        let square = |x: f64, y: f64, side: f64| {
+            polygon(&[(x, y), (x + side, y), (x + side, y + side), (x, y + side)])
+        };
+        let polygons = [
+            square(40.0, 40.0, 5.0),
+            square(0.0, 0.0, 50.0),
+            square(10.0, 10.0, 5.0),
+            square(30.0, 0.0, 5.0),
+        ];
+        let grid = ZoneGrid::of(&polygons);
+        assert_eq!(
+            grid.across([-5.0, -5.0], [60.0, 60.0]),
+            Some(vec![0, 1, 2, 3])
+        );
+        assert_eq!(grid.across([12.0, 12.0], [42.0, 42.0]), Some(vec![0, 1, 2]));
+        assert_eq!(grid.across([35.0, 5.0], [36.0, 6.0]), Some(vec![1, 3]));
+        assert_eq!(grid.across([-9.0, -9.0], [-1.0, -1.0]), Some(Vec::new()));
+        assert_eq!(grid.across([f64::NAN, 0.0], [1.0, 1.0]), None);
+        assert_eq!(grid.across([0.0, 0.0], [f64::INFINITY, 1.0]), None);
+        assert_eq!(
+            ZoneGrid::of(&[] as &[Polygon]).across([0.0, 0.0], [1.0, 1.0]),
+            None
+        );
+    }
+
     proptest! {
+        /// On any scatter of zones, the zones a box lists are in the zones'
+        /// order, each once, with every zone whose vertices' box it overlaps
+        /// among them: for boxes about the zones, thin as a link and wide.
+        #[test]
+        fn the_zones_a_box_lists_hold_every_zone_it_overlaps(
+            zones in prop::collection::vec(
+                ((0.0f64..300.0, 0.0f64..180.0), prop::collection::vec((-20.0f64..20.0, -20.0f64..20.0), 3..9)),
+                1..80,
+            ),
+            boxes in prop::collection::vec(
+                ((-30.0f64..330.0, -30.0f64..210.0), (0.0f64..60.0, 0.0f64..60.0)),
+                1..60,
+            ),
+        ) {
+            let polygons: Vec<Polygon> = zones
+                .iter()
+                .map(|((cx, cy), offsets)| Polygon {
+                    vertices: offsets.iter().map(|(dx, dy)| [cx + dx, cy + dy]).collect(),
+                })
+                .collect();
+            let grid = ZoneGrid::of(&polygons);
+            let on_corners = polygons.iter().flat_map(|p| {
+                p.vertices.iter().map(|v| ((v[0], v[1]), (0.0, 0.0)))
+            });
+            for ((x, y), (w, h)) in boxes.iter().copied().chain(on_corners) {
+                let (lo, hi) = ([x, y], [x + w, y + h]);
+                let listed = grid.across(lo, hi).expect("a grid");
+                prop_assert!(listed.windows(2).all(|w| w[0] < w[1]), "in order, once: {:?}", listed);
+                for i in overlapping(&polygons, lo, hi) {
+                    prop_assert!(listed.contains(&i), "zone {} from {:?} to {:?}", i, lo, hi);
+                }
+            }
+        }
+
         /// On any scatter of zones, small or large, convex or not, overlapping
         /// or apart, the zones holding a point read off the grid are those a
         /// pass over every zone reads, in its order: for points about them, on
