@@ -233,8 +233,8 @@ fn env_drive_times(
 
 /// How a robot of each drive grade spends time on a route: what a dispatch is
 /// routed by and work is allocated by (ADR-109). The defaults are measured on
-/// the simulation server; a site whose robots drive otherwise sets its own, and
-/// `FLEET_ROUTE_BY=metres` routes by the shortest way instead.
+/// the simulation server; a site whose robots drive otherwise sets its own.
+/// Routes are costed by metres unless `FLEET_ROUTE_BY=time`.
 fn wire_drive_times(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -242,7 +242,8 @@ fn wire_drive_times(
     use probe_orchestration::DriveTimes;
     let defaults = GradeTimes::default();
     let by_time = match std::env::var("FLEET_ROUTE_BY").as_deref() {
-        Err(_) | Ok("time") => true,
+        Err(_) => defaults.by_time,
+        Ok("time") => true,
         Ok("metres") => false,
         Ok(other) => {
             return Err(format!("FLEET_ROUTE_BY must be `time` or `metres`, got `{other}`").into());
@@ -254,9 +255,10 @@ fn wire_drive_times(
         by_time,
     };
     runtime.set_drive_times(times);
-    if !by_time {
-        println!("route time: routes are costed by metres (FLEET_ROUTE_BY=metres)");
-    }
+    println!(
+        "route cost: routes are costed by {} (FLEET_ROUTE_BY=time|metres)",
+        if by_time { "time" } else { "metres" }
+    );
     let line = |t: DriveTimes| {
         format!(
             "{} mm/s, a turn {} ms + {} ms/rad",

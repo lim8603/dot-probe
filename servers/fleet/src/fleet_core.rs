@@ -248,19 +248,24 @@ impl Default for GradeTimes {
     /// straight link, and turns of 45, 90 and 180 degrees on a node. The
     /// steering figures come from that model given a steering drive and turns
     /// of 45 and 90 degrees only: it rounds a corner off without stopping.
+    ///
+    /// Routes are costed by metres: costed by time alone, every robot takes
+    /// the way with the fewest turns and the main aisles fill, which a run of
+    /// 200 robots finished fewer orders by. Time is for a fleet that also
+    /// weighs how busy the way is. See ADR-109.
     fn default() -> Self {
         Self {
             pivots: DriveTimes {
-                cruise_mm_s: 1460,
-                turn_ms_per_rad: 1270,
-                stop_ms: 2800,
+                cruise_mm_s: 1500,
+                turn_ms_per_rad: 1260,
+                stop_ms: 2680,
             },
             steers: DriveTimes {
-                cruise_mm_s: 1460,
-                turn_ms_per_rad: 110,
-                stop_ms: 1170,
+                cruise_mm_s: 1500,
+                turn_ms_per_rad: 107,
+                stop_ms: 1140,
             },
-            by_time: true,
+            by_time: false,
         }
     }
 }
@@ -19230,16 +19235,22 @@ pub(crate) mod tests {
             link("FB", "F", "B"),
         ];
         let graph = RouteGraph::from_nodes_and_links(nodes, &links);
-        FleetCore::new(
+        let mut core = FleetCore::new(
             Box::new(GreedyScheduler::new()),
             Box::new(AstarRouter::new(graph.clone())),
             Box::new(BasicTrafficManager::new()),
         )
-        .with_world(graph, vec![])
+        .with_world(graph, vec![]);
+        core.set_drive_times(GradeTimes {
+            by_time: true,
+            ..GradeTimes::default()
+        });
+        core
     }
 
-    /// A drive is routed the way that takes the robot the least time: round the
-    /// slow links, though the way along them is shorter. See ADR-109.
+    /// A drive costed by time is routed the way that takes the robot the least
+    /// time: round the slow links, though the way along them is shorter. See
+    /// ADR-109.
     #[test]
     fn a_drive_is_routed_the_quickest_way_not_the_shortest() {
         let mut core = core_with_a_slow_straight_way();
