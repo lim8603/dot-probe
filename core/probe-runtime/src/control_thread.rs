@@ -673,6 +673,8 @@ fn control_loop(
 
     let mut last_tick = std::time::Instant::now();
     let epoch = last_tick;
+    // The part of a millisecond the last tick did not run for.
+    let mut left_over = std::time::Duration::ZERO;
     // Safety cycles that sampled before the last E-Stop clear this loop made
     // still carry that E-Stop; they must not latch it again.
     let mut clears_seen = safety_inputs.estop_clears();
@@ -685,8 +687,11 @@ fn control_loop(
     while !shutdown.is_triggered() {
         let started = timer.begin();
         // Use actual elapsed time for physics accuracy.
-        let actual_delta = started.duration_since(last_tick);
-        let delta_ms = (actual_delta.as_millis() as u64).clamp(1, config.interval_ms * 2);
+        let (delta_ms, rest) = tick_span(
+            started.duration_since(last_tick) + left_over,
+            config.interval_ms * 2,
+        );
+        left_over = rest;
         last_tick = started;
 
         // One tick under the allocation guard (ADR-078 P4): debug builds and
@@ -803,6 +808,27 @@ fn control_loop(
         tracing::warn!("ControlThread: {dropped_events} RuntimeEvents dropped on a full queue");
     }
     tracing::info!("ControlThread shutting down");
+}
+
+/// The whole milliseconds a tick runs for and the rest for the next one, out of
+/// `elapsed`: the time since the last tick began with what that tick left over.
+/// Ticks that hand the rest on run, summed, for as long as the clock ran; one
+/// that drops it runs half a millisecond short on average, and the robot's
+/// motion and its timers with it.
+///
+/// A tick runs for at least 1 ms and at most `most_ms`. Past either bound the
+/// rest is dropped: the tick has run for more than the clock did, or the loop
+/// stalled and its lost time is not made up.
+fn tick_span(elapsed: std::time::Duration, most_ms: u64) -> (u64, std::time::Duration) {
+    let whole = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    if whole == 0 {
+        return (1, std::time::Duration::ZERO);
+    }
+    if whole > most_ms {
+        return (most_ms, std::time::Duration::ZERO);
+    }
+    let rest = std::time::Duration::from_nanos(u64::from(elapsed.subsec_nanos() % 1_000_000));
+    (whole, rest)
 }
 
 /// Whether perception's latest output shows a target, which raises
@@ -1399,6 +1425,40 @@ mod tests {
     use probe_perception::StubPerception;
     fn link(handle: &mut ControlThreadHandle) -> &mut ControlLink {
         handle.link.as_mut().expect("control link")
+    }
+
+    /// The milliseconds a run of ticks runs for in all, each begun `micros` after
+    /// the one before.
+    fn ticked_ms(micros: impl Iterator<Item = u64>) -> u64 {
+        let mut left_over = std::time::Duration::ZERO;
+        micros
+            .map(|us| {
+                let (ms, rest) = tick_span(std::time::Duration::from_micros(us) + left_over, 40);
+                left_over = rest;
+                ms
+            })
+            .sum()
+    }
+
+    #[test]
+    fn ticks_a_hair_early_and_late_run_for_as_long_as_the_clock() {
+        // A 20 ms loop woken 30 us early and late by turns: cut to whole
+        // milliseconds with nothing carried, its ticks run 19 and 20 ms.
+        let jitter = (0..1_000).map(|i| if i % 2 == 0 { 19_970 } else { 20_030 });
+        assert_eq!(ticked_ms(jitter), 20_000);
+        // Ticks all a hair short of 20 ms still add up, to within the last rest.
+        assert_eq!(ticked_ms(std::iter::repeat_n(19_999, 1_000)), 19_999);
+    }
+
+    #[test]
+    fn a_tick_out_of_bounds_carries_nothing_on() {
+        let us = std::time::Duration::from_micros;
+        assert_eq!(tick_span(us(20_400), 40), (20, us(400)));
+        // Under a millisecond the tick still runs for one, which uses the time up.
+        assert_eq!(tick_span(us(900), 40), (1, us(0)));
+        // A stall is cut to the bound, and its lost time is not made up later.
+        assert_eq!(tick_span(us(95_700), 40), (40, us(0)));
+        assert_eq!(tick_span(us(40_700), 40), (40, us(700)));
     }
 
     fn send(handle: &mut ControlThreadHandle, cmd: ControlCommand) {
