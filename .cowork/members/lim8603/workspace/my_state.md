@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
-| 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-13 (#434 마감) |
-| 참조 세션 로그 | session_2026-11-12_003.md (#434) · session_2026-11-12_001.md (#432) · session_2026-11-11_003.md (#430) |
+| 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
+| 마지막 갱신일 | 2026-11-13 (#436 마감) |
+| 참조 세션 로그 | session_2026-11-13_001.md (#436) · session_2026-11-12_003.md (#434) · session_2026-11-12_001.md (#432) |
 
 ---
 
@@ -29,8 +29,11 @@
 | **ADR-107** | 망 재합류(정위치 회전 · 선 추종 출발 · 맞춤 구간) | Accepted · 관제 F1 · F2 Done · **R3 Done #405**(merge `adc3962e`) · 맞춤 허용각 `c613cc1f` · V = ⑱-41 + 맞춤 드릴 합격 | **R1 Done #406**(merge `921da911` · ⑱-42 서고 도는 자리 모두 50 mm 안) · 남음 R2(Pulse) → ⑱ · R2 |
 | **ADR-108** | 장치는 늦게 답한다: 요청 뒤에 읽은 값만 확인으로 | Accepted (#398) · P1 · P2a · P2b · P2c · P3 · P5 · P6 · L2 · L10 · **L8 · L9(#416 merge `a1332ec3` · ⑱-54 이송 오판 0)** Done(merge `4e85d2fd` · `8aad36b6` · `71dac37e` · `65ebbe86`) · ⑱-40 새 기준선(#403) | 리뷰 REQ-107 보고서 처리 |
 | **TASK-234** | 경로 위 문 통과 (ADR-102) | In Progress (#362) — S1 – S5 Done · **S5c 사람 해제 · 문 점유 `972f396e` · `24592489`** | e2e 문 시나리오 → Done 판정 |
-| **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#434) — **300f 고리 고침 `630d5703` · 관제 release 판 200b · 200c(ADR-109 할당 · 완료 +19 %)** · 다음 = 200d(ADR-109 D1 뒤) → 300 대 맵 다시 그리기 · 〔#430〕 300e 판 · 교차 지점 기아 · 〔#428〕 S2 100 대 시드 `33989256` · 300 대 베이 맵 `e24d49f9` · 붙은 교차로 `fa8e7255` · 출구 = 물동량 `680d8aa1` · 〔#365〕 S1e 50 대 주행 셋 → 고침(틱 보고 · holders · Redis · 시드 구역 겹침 · 루프 주기 · 메모리 누수) · 내일 = 시드 재승격 · ⑱-4 · 〔#362〕 S0 · S1a · S1c · **S1d Done**(주문 규칙 `312dfb2a` · 넘어짐 값 `e2d7ac56`) · **S1e 명단 `ffec57a9`** · Pulse ⑱ 첫 주행 · 라이브록 고침 `734434ab`(#364) | merge → Pulse ⑱ 재주행 → 판정(교착 = Master · 이재 단계 · Redis) → S1f 기둥 먼저 → S1b |
-| **TASK-238** | 시간 기반 경로 비용 · 예상 완료 시간 배정 · 실측 보정 (ADR-109 · MS-016) | In Progress (#434) — S0 Done(ADR-109 승인) · 위치를 보는 할당 `23d9b38d` · 200c 판 확인 | D1 시간 비용 → 200d → D4 혼잡 가중 → D3 실측 보정 |
+| **TASK-220** | 규모별 리허설 현장 — 레퍼런스 시드 | In Progress (#436) — **200 대 판 여섯: 200d · 200e(시간 636 · 629) ↔ 200f(미터 665) · 200g(시간 + 혼잡 가중 703) ↔ 200h(미터 681 · 로봇 제어 주기 고침 뒤 새 기준값)** · 판 사이 흔들림 ≈ 1 % | 반복 판(200g ↔ 200h) → 300 대 맵 다시 그리기(675 m2) · 판 도구 `storages/bench/run-tools/run-one.sh` |
+| **TASK-238** | 시간 기반 경로 비용 · 예상 완료 시간 배정 · 실측 보정 (ADR-109 · MS-016) | In Progress (#436) — D1 시간 탐색 · **D4 혼잡 가중 `a93cbd2f`**(`fleet_core/congestion.rs`) Done · 기본은 아직 미터(`FLEET_ROUTE_BY=time`) | TASK-238 §4 개선 사항 = 반복 판 → 기본 전환 → 항별 기여 → 곡선 감속 · 급한 꺾임 → D3 실측 |
+| **TASK-245** | `.cowork` 위생 정리 (ADR · 마일스톤 · Task 문서와 상태 문서) | Planned (#436) — Master 순서 ① | **다음 세션 첫 일** — S0 재기(분포) → Master 가 범위 고름 |
+| **TASK-246** | 프런트엔드 전담 좌석 세우기 | Planned (#436) — Master 순서 ② | TASK-245 뒤 — S0 준비(worktree · 지시 칸 · 경계 · 판 ↔ e2e · 디자인 창구 · 전역 지침 문구) |
+| **TASK-244** | 관제 코어 파일 분리 (`fleet_core.rs` 35,427 줄 · 동작 불변) | Planned (#436) — Master 「권고대로」 | 업무 복귀(TASK-238 §4) 뒤 · Pulse merge 대기 0 · Pulse 멈춘 창 |
 | **TASK-233** | 관제가 로봇을 불변 id 로 페어링한다 (시리얼은 표시) | Planned (#350) — 콘솔 안내 `40f69235` · 오버라이드 행 이동 `f14e65cb`(임시) | 진행 중 축(TASK-207 S4 · TASK-222) 뒤 첫 순서 · S0 실사부터 |
 | TASK-230 | 운반물에 따른 주행 프로파일 (ADR-099) | **Done (#346)** — S0 – S4 · 조각 18 `b7de38c4` · ADR-099 Am.4 · 실제 스택 드릴 PASS(58 · 63 · 70 s) | — (알람 번역 = B20) |
 | TASK-232 | 배차 응답 대기가 틱과 비상정지를 붙잡지 않는다 | **Done (#346)** — S1 `68bd0f1b` · S2 `699fabc1`(포트 `send_dispatch` · ADR-015 §11 Am.) · S3 `8642e0ab` | — (VDA5050 어댑터가 오면 `send_dispatch` 구현) |
@@ -58,7 +61,7 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#434 마감)」 — ① ADR-109 D1 시간 기반 경로 비용(링크 시간 + 코너 시간 · 관제 예상도 같은 시간) ② 200d 판(판 스크립트에 `-ReleaseRobotSim`) ③ D4 혼잡 가중 → D3 실측 보정 ④ 300 대 맵을 675 m2 기준으로 다시 그림 ⑤ 「알람 없이 섬」 가르기 · 기아 원인 ② ⑥ 리뷰 메인 고침 셋 ⑦ CI 정기 11/15 무렵
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#436 마감)」 — Master 순서: ⓪ `cargo audit` 22 건의 자리(❓ 물음 대기) ① TASK-245 `.cowork` 위생 정리 ② TASK-246 프런트엔드 전담 좌석 ③ 업무 복귀 = TASK-238 §4(반복 판 → 기본을 시간 기준으로 → 항별 기여) ④ TASK-244 관제 코어 파일 분리 ⑤ 300 대 맵 · 「알람 없이 섬」 · 리뷰 고침 셋 · CI 정기 11/15 무렵.
 - 게이트 = 관제는 `gates.py`(fmt · clippy 둘 · `test-fleet`) · 교통 규칙을 바꾸면 시험대 `traffic_bench` + 변이(스크립트 꼴 = `session_2026-10-31_005.md` §2b · §2e · 원래 바이트 sha256 복원) · `probe-world` 변경 = wasm clippy + `gen:wasm` · e2e 전체 미실행(#362 문 · #373 G3 · #375 ADR-104) · WSL 리눅스 게이트 미실행(#360 – #396 코드) · **정기 CI = 11/1(내일)**
 - 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다(#371 · #373) — Pulse 주행 전에 데이터 티어 확인.
 
@@ -69,6 +72,6 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-13_001.md](session_logs/session_2026-11-13_001.md) (#436) — ADR-109 D1 시간 탐색 · 판 200d – 200f(시간만 켜면 −5 %) · D4 혼잡 가중 · 판 200g ↔ 200h(+3.2 %) · Pulse 제어 주기 고침 · B153 산출물 정리 · TASK-244 · 245 · 246 등재 · `cargo audit` 22 건 · Master 「보고에 MS · TASK 명시」
 - [session_2026-11-12_003.md](session_logs/session_2026-11-12_003.md) (#434) — 300f 고리 고침(그림자 구간) · 관제 release 스위치 · 200b 판 · Master 「최단 시간 할당 · 실시간 가중」 → ADR-109 승인 · 위치를 보는 할당 · 200c 판(완료 +19 %) · Pulse merge 둘
 - [session_2026-11-12_001.md](session_logs/session_2026-11-12_001.md) (#432) — 기아 원인 확인(가설 정정) · 고침 `7f3d409f` · 300f 판 · Master 「이 맵은 200 대 맵」 · 200 대 시드 · 200a 판(움직임 54 %) · 고리 조사 · Pulse merge 다섯
-- [session_2026-11-11_003.md](session_logs/session_2026-11-11_003.md) (#430) — Pulse `a1beb3ce` merge · 리뷰 11-11_001 처리 · 300 대 베이 맵 첫 판(움직임 33 %) · 교차 지점 기아 분석
