@@ -14,7 +14,7 @@
 //! with each request instead.
 
 use probe_orchestration::{ExecutionPlan, PlanError, PlanRequest, PlannerPort};
-use probe_world::{RouteGraph, TravelTime, WorldError};
+use probe_world::{Congestion, RouteGraph, TravelTime, WorldError};
 
 /// A* router backed by a `probe-world` [`RouteGraph`].
 #[derive(Debug, Clone)]
@@ -45,6 +45,7 @@ impl PlannerPort for AstarRouter {
                 &req.closed_nodes,
                 &req.closed_links,
                 &TravelTime::from_millis(times.cruise_mm_s, times.turn_ms_per_rad, times.stop_ms),
+                &congestion(&req.busy),
             ),
             None => self.graph.shortest_path_avoiding(
                 &req.origin,
@@ -71,6 +72,20 @@ impl PlannerPort for AstarRouter {
                 destination: req.destination.clone(),
             }),
         }
+    }
+}
+
+/// `busy` as the route graph reads it, in seconds.
+fn congestion(busy: &probe_orchestration::Busy) -> Congestion {
+    let seconds = |places: &[(String, u32)]| {
+        places
+            .iter()
+            .map(|(id, ms)| (id.clone(), f64::from(*ms) / 1000.0))
+            .collect()
+    };
+    Congestion {
+        nodes: seconds(&busy.nodes),
+        links: seconds(&busy.links),
     }
 }
 
@@ -126,6 +141,7 @@ mod tests {
             closed_nodes: Vec::new(),
             closed_links: Vec::new(),
             travel: None,
+            busy: probe_orchestration::Busy::default(),
         }
     }
 
@@ -162,6 +178,10 @@ mod tests {
             stop_ms: 2000,
         });
         assert_eq!(router.plan(&by_time).unwrap().waypoints, ["A", "D", "C"]);
+
+        // A robot standing on the way round for longer than the slow links cost.
+        by_time.busy.nodes = vec![("D".to_owned(), 120_000)];
+        assert_eq!(router.plan(&by_time).unwrap().waypoints, ["A", "B", "C"]);
     }
 
     #[test]

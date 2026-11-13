@@ -106,6 +106,9 @@ pub enum Phase {
     TrafficStalls,
     /// The core's energy step: charge cycles advanced and started.
     Energy,
+    /// The core's reading of what stands in the way of routes, taken every
+    /// few seconds.
+    Congestion,
     /// The core's allocation of tasks to robots.
     Allocate,
     /// The core's search for wait nodes: idle robots in the way moved aside and
@@ -139,7 +142,7 @@ pub enum Phase {
 
 impl Phase {
     /// Every phase, in the order the file lists them.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Loop,
         Self::Commands,
         Self::Tick,
@@ -163,6 +166,7 @@ impl Phase {
         Self::TrafficRings,
         Self::TrafficStalls,
         Self::Energy,
+        Self::Congestion,
         Self::Allocate,
         Self::WaitNodes,
         Self::CoreAfter,
@@ -203,6 +207,7 @@ impl Phase {
             Self::TrafficRings => "core.traffic.rings",
             Self::TrafficStalls => "core.traffic.stalls",
             Self::Energy => "core.energy",
+            Self::Congestion => "core.congestion",
             Self::Allocate => "core.allocate",
             Self::WaitNodes => "core.wait_nodes",
             Self::CoreAfter => "core.after",

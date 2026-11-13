@@ -29,6 +29,24 @@ pub struct PlanRequest {
     /// of the robot's drive does. See ADR-109.
     #[serde(default)]
     pub travel: Option<DriveTimes>,
+    /// What stands in the way right now, for a route by time to weigh against
+    /// the time it saves. Read only with `travel`. See ADR-109.
+    #[serde(default)]
+    pub busy: Busy,
+}
+
+/// What stands in the way of a route right now, as the time it adds: the
+/// caller's reading of how busy each place is. See ADR-109.
+///
+/// A route adds a node's milliseconds for each node it enters after its start
+/// and a link's for each link it drives. Both lists are sorted by id and name
+/// a place once, so two requests over the same reading compare equal.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Busy {
+    /// Milliseconds added for entering a node, by node id.
+    pub nodes: Vec<(String, u32)>,
+    /// Milliseconds added for driving a link, by link id.
+    pub links: Vec<(String, u32)>,
 }
 
 /// How a robot spends time driving a route: what a planner reads the route's
@@ -108,6 +126,7 @@ mod tests {
             closed_nodes: Vec::new(),
             closed_links: Vec::new(),
             travel: None,
+            busy: Busy::default(),
         }
     }
 

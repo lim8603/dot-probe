@@ -220,6 +220,32 @@ impl TravelTime {
     }
 }
 
+/// What stands in the way of a route right now, as the seconds it adds: how
+/// busy the network is, beside how long it takes to drive empty. See ADR-109.
+///
+/// A route by time adds a node's seconds for each node it enters after its
+/// start, and a link's for each link it drives. The caller decides what makes
+/// a place busy; a place it does not name adds nothing, and no value is
+/// negative.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Congestion {
+    /// Seconds added for entering a node, by node id.
+    pub nodes: HashMap<String, f64>,
+    /// Seconds added for driving a link, by link id.
+    pub links: HashMap<String, f64>,
+}
+
+impl Congestion {
+    /// Seconds `leg` adds: its link's and those of the node it ends on.
+    fn on(&self, leg: &Leg) -> f64 {
+        if self.nodes.is_empty() && self.links.is_empty() {
+            return 0.0;
+        }
+        self.links.get(&leg.link_id).copied().unwrap_or(0.0)
+            + self.nodes.get(&leg.to).copied().unwrap_or(0.0)
+    }
+}
+
 /// A link as a search by time walks it: its ends, what it costs, and the way a
 /// robot faces at each end of it.
 #[derive(Debug, Clone)]
@@ -704,8 +730,9 @@ impl RouteGraph {
     }
 
     /// The path from `start` to `goal` that takes a robot the least time, as
-    /// `travel` reads the links and the corners between them, without the nodes
-    /// and links in `closed_nodes` and `closed_links`. The rules are those of
+    /// `travel` reads the links and the corners between them and `busy` what
+    /// stands in the way, without the nodes and links in `closed_nodes` and
+    /// `closed_links`. The rules are those of
     /// [`shortest_path_avoiding`](Self::shortest_path_avoiding); the path's
     /// `total_cost` is seconds. The robot's facing at `start` is not counted:
     /// the first link costs no turn. See ADR-109.
@@ -720,7 +747,9 @@ impl RouteGraph {
         closed_nodes: &[String],
         closed_links: &[String],
         travel: &TravelTime,
+        busy: &Congestion,
     ) -> Result<PathResult, WorldError> {
+        let along = |leg: &Leg| travel.along(leg) + busy.on(leg);
         let closed_nodes: HashSet<&str> = closed_nodes.iter().map(String::as_str).collect();
         let closed_links: HashSet<&str> = closed_links.iter().map(String::as_str).collect();
         for end in [start, goal] {
@@ -753,7 +782,7 @@ impl RouteGraph {
         for &first in self.legs_out.get(start).into_iter().flatten() {
             let leg = &self.legs[first];
             if open_leg(leg) {
-                reached[first] = travel.along(leg);
+                reached[first] = along(leg);
                 open.push(LegEntry {
                     leg: first,
                     score: reached[first] + left(&leg.to),
@@ -792,8 +821,7 @@ impl RouteGraph {
                 if !open_leg(onward) {
                     continue;
                 }
-                let through =
-                    so_far + travel.corner(leg.arrive, onward.leave) + travel.along(onward);
+                let through = so_far + travel.corner(leg.arrive, onward.leave) + along(onward);
                 if through < reached[next] {
                     reached[next] = through;
                     came_by[next] = Some(current.leg);
@@ -822,7 +850,9 @@ impl RouteGraph {
         closed_nodes: &[String],
         closed_links: &[String],
         travel: &TravelTime,
+        busy: &Congestion,
     ) -> HashMap<String, f64> {
+        let along = |leg: &Leg| travel.along(leg) + busy.on(leg);
         let closed_nodes: HashSet<&str> = closed_nodes.iter().map(String::as_str).collect();
         let closed_links: HashSet<&str> = closed_links.iter().map(String::as_str).collect();
         let mut times: HashMap<String, f64> = HashMap::new();
@@ -841,7 +871,7 @@ impl RouteGraph {
         for &last in self.legs_in.get(goal).into_iter().flatten() {
             let leg = &self.legs[last];
             if open_leg(leg) {
-                left[last] = travel.along(leg);
+                left[last] = along(leg);
                 open.push(LegEntry {
                     leg: last,
                     score: left[last],
@@ -866,7 +896,7 @@ impl RouteGraph {
                 if !open_leg(back) {
                     continue;
                 }
-                let through = travel.along(back) + travel.corner(back.arrive, leg.leave) + onward;
+                let through = along(back) + travel.corner(back.arrive, leg.leave) + onward;
                 if through < left[before] {
                     left[before] = through;
                     open.push(LegEntry {

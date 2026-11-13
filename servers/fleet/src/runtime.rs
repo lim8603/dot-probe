@@ -2354,6 +2354,12 @@ impl FleetRuntime {
         self.core.set_drive_times(times);
     }
 
+    /// What each thing in the way of a route adds to it. See
+    /// [`FleetCore::set_busy_weights`](crate::fleet_core::FleetCore::set_busy_weights).
+    pub fn set_busy_weights(&mut self, weights: crate::fleet_core::BusyWeights) {
+        self.core.set_busy_weights(weights);
+    }
+
     /// How far a robot may stand from the route network. See
     /// [`FleetCore::set_off_graph_tolerance`](crate::fleet_core::FleetCore::set_off_graph_tolerance).
     pub fn set_off_graph_tolerance(&mut self, default_m: f64, factor: f64) {

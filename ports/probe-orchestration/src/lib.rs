@@ -26,7 +26,7 @@ pub mod planner;
 pub mod scheduler;
 pub mod traffic;
 
-pub use planner::{DriveTimes, ExecutionPlan, PlanError, PlanRequest, PlannerPort};
+pub use planner::{Busy, DriveTimes, ExecutionPlan, PlanError, PlanRequest, PlannerPort};
 pub use scheduler::{
     Allocation, AllocationContext, PlaceEstimates, RobotView, SchedulerPort, TaskView,
 };

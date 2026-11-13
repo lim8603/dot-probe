@@ -1,0 +1,507 @@
+//! What stands in the way of a route right now: the time the fleet adds to a
+//! route for the robots standing on it, driving it and bound for it, so that
+//! routes costed by time spread over the network instead of all taking the
+//! way that is quickest when empty. See ADR-109.
+//!
+//! The reading is taken every few seconds, not every tick, and is used only
+//! when a robot is given work: to estimate how soon it gets there and to plan
+//! its route. A robot under way keeps its route. Both hold the fleet from
+//! swinging every robot onto whichever way looked empty a moment ago.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use probe_orchestration::Busy;
+use probe_world::Congestion;
+use uuid::Uuid;
+
+use super::{FleetCore, GradeTimes, RobotInput, WorldContext};
+
+/// What a route's time is costed by: how robots of each drive grade spend
+/// time, and what stands in the way right now. Not the site's design nor its
+/// live layer: a rebuild of the world keeps it.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Costing {
+    pub(super) times: GradeTimes,
+    pub(super) busy: Arc<Busyness>,
+}
+
+/// One reading of what stands in the way, as a plan request carries it and as
+/// the route graph reads it: the same values, so a route costed here is the one
+/// the planner finds.
+#[derive(Debug, Default)]
+pub(super) struct Busyness {
+    pub(super) ms: Busy,
+    pub(super) seconds: Congestion,
+}
+
+/// What each thing in the way of a route adds to it, ms. See ADR-109.
+///
+/// The values are a site's to tune: what a standing robot costs depends on how
+/// long robots stand there, and what a busy aisle costs on how wide the site's
+/// other ways round are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BusyWeights {
+    /// How long one reading is used before the next is taken.
+    pub every_ms: u32,
+    /// The least a robot standing on a node or a link adds to it. One that has
+    /// stood longer adds the time it has stood: a robot that has waited long is
+    /// likely to wait as long again.
+    pub standing_ms: u32,
+    /// What a robot driving a link adds to it for one that follows.
+    pub following_ms: u32,
+    /// What a robot driving a link adds to the link back the other way.
+    pub opposing_ms: u32,
+    /// What each robot adds to a node its route has yet to pass.
+    pub bound_ms: u32,
+    /// What each robot holding or waiting for a zone adds to a way into it.
+    pub zone_turn_ms: u32,
+    /// The most any one node or link adds.
+    pub cap_ms: u32,
+}
+
+impl Default for BusyWeights {
+    fn default() -> Self {
+        Self {
+            every_ms: 3_000,
+            standing_ms: 5_000,
+            following_ms: 1_000,
+            opposing_ms: 20_000,
+            bound_ms: 500,
+            zone_turn_ms: 8_000,
+            cap_ms: 60_000,
+        }
+    }
+}
+
+/// The weights in force and when the reading in force was taken.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct BusyReader {
+    pub(super) weights: BusyWeights,
+    /// Sim time of the last reading, ms; `None` before the first.
+    read_ms: Option<u64>,
+}
+
+/// A speed (m/s) below which a robot counts as standing.
+const STANDING_MPS: f64 = 0.05;
+
+/// Milliseconds a place adds, summed as robots are read and capped at the end.
+#[derive(Default)]
+struct Tally {
+    nodes: HashMap<String, u32>,
+    links: HashMap<String, u32>,
+}
+
+impl Tally {
+    fn node(&mut self, id: &str, ms: u32) {
+        let at = self.nodes.entry(id.to_owned()).or_default();
+        *at = at.saturating_add(ms);
+    }
+
+    fn link(&mut self, id: &str, ms: u32) {
+        let at = self.links.entry(id.to_owned()).or_default();
+        *at = at.saturating_add(ms);
+    }
+
+    fn capped(self, cap_ms: u32) -> Busyness {
+        let sorted = |places: HashMap<String, u32>| {
+            let mut places: Vec<(String, u32)> = places
+                .into_iter()
+                .filter(|(_, ms)| *ms > 0)
+                .map(|(id, ms)| (id, ms.min(cap_ms)))
+                .collect();
+            places.sort();
+            places
+        };
+        let ms = Busy {
+            nodes: sorted(self.nodes),
+            links: sorted(self.links),
+        };
+        let seconds = |places: &[(String, u32)]| {
+            places
+                .iter()
+                .map(|(id, ms)| (id.clone(), f64::from(*ms) / 1000.0))
+                .collect()
+        };
+        Busyness {
+            seconds: Congestion {
+                nodes: seconds(&ms.nodes),
+                links: seconds(&ms.links),
+            },
+            ms,
+        }
+    }
+}
+
+impl FleetCore {
+    /// What each thing in the way of a route adds to it, from the next reading
+    /// on. See ADR-109.
+    pub fn set_busy_weights(&mut self, weights: BusyWeights) {
+        self.busy.weights = weights;
+        self.busy.read_ms = None;
+    }
+
+    /// Takes a new reading of what stands in the way once the one in force is
+    /// [`BusyWeights::every_ms`] old, for a world whose routes are costed by
+    /// time. The estimates read off the old one are worked out again as they
+    /// are next asked for.
+    pub(super) fn weigh_the_way(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        let due = self
+            .busy
+            .read_ms
+            .is_none_or(|at| now.saturating_sub(at) >= u64::from(self.busy.weights.every_ms));
+        let Some(world) = self.world.as_ref().filter(|w| w.costing.times.by_time) else {
+            return;
+        };
+        if !due {
+            return;
+        }
+        let reading = Arc::new(self.read_the_way(world, inputs, now));
+        self.busy.read_ms = Some(now);
+        if let Some(world) = self.world.as_mut() {
+            world.costing.busy = reading;
+        }
+    }
+
+    /// One reading: every localized robot adds to where it stands or drives
+    /// and to the nodes its route has yet to pass, and every zone robots wait
+    /// for adds to the ways into it.
+    fn read_the_way(&self, world: &WorldContext, inputs: &[RobotInput], now: u64) -> Busyness {
+        let weights = self.busy.weights;
+        let link_ids: HashMap<(&str, &str), &str> = world
+            .graph
+            .links()
+            .iter()
+            .map(|l| ((l.from.as_str(), l.to.as_str()), l.id.as_str()))
+            .collect();
+        let mut tally = Tally::default();
+
+        for input in inputs.iter().filter(|i| i.localized && !i.silent) {
+            let robot = input.robot_id;
+            let node = self.spots.get(&robot).and_then(|spot| spot.node.as_deref());
+            let on_links = self
+                .robot_places
+                .get(&robot)
+                .map(|places| places.body.as_slice())
+                .unwrap_or_default();
+            if input.drive.speed.abs() < STANDING_MPS {
+                // Stood this long, it is likely to stand as long again.
+                let stood = self
+                    .drive_watch
+                    .get(&robot)
+                    .map_or(0, |watch| now.saturating_sub(watch.since_ms));
+                let ms = u32::try_from(stood)
+                    .unwrap_or(u32::MAX)
+                    .max(weights.standing_ms);
+                match node {
+                    Some(node) => tally.node(node, ms),
+                    None => {
+                        for place in on_links {
+                            let (from, to) = (place.link.0.as_str(), place.link.1.as_str());
+                            if let Some(id) = link_ids.get(&(from, to)) {
+                                tally.link(id, ms);
+                            }
+                        }
+                    }
+                }
+            } else {
+                for place in on_links {
+                    let (from, to) = (place.link.0.as_str(), place.link.1.as_str());
+                    if let Some(id) = link_ids.get(&(from, to)) {
+                        tally.link(id, weights.following_ms);
+                    }
+                    if let Some(id) = link_ids.get(&(to, from)) {
+                        tally.link(id, weights.opposing_ms);
+                    }
+                }
+            }
+            // The nodes it has yet to reach: the one it drives to and on.
+            if let (Some(route), Some(next)) = (self.routes.get(&robot), input.route_next) {
+                for node in route.iter().skip(next) {
+                    tally.node(node, weights.bound_ms);
+                }
+            }
+        }
+
+        for (zone, turns) in self.zone_turns() {
+            let ms = weights
+                .zone_turn_ms
+                .saturating_mul(u32::try_from(turns).unwrap_or(u32::MAX));
+            for link in ways_into(world, &zone) {
+                tally.link(link, ms);
+            }
+        }
+        tally.capped(weights.cap_ms)
+    }
+
+    /// How many robots hold or wait for each zone that some robot waits for,
+    /// sorted by zone: a robot let into such a zone goes in after them all.
+    fn zone_turns(&self) -> Vec<(String, usize)> {
+        let mut robots: HashMap<&str, HashSet<Uuid>> = HashMap::new();
+        for (waiting, waits) in &self.traffic_waits {
+            for wait in waits {
+                let turns = robots.entry(wait.zone.as_str()).or_default();
+                turns.insert(*waiting);
+                turns.extend(wait.standing.iter().chain(&wait.granted));
+            }
+        }
+        let mut turns: Vec<(String, usize)> = robots
+            .into_iter()
+            .map(|(zone, robots)| (zone.to_owned(), robots.len()))
+            .collect();
+        turns.sort();
+        turns
+    }
+}
+
+/// The links that lead into `zone` from outside it, by id: those that end on a
+/// node inside the zone and start on one outside. Empty for a zone the world
+/// does not have.
+fn ways_into<'w>(world: &'w WorldContext, zone: &str) -> Vec<&'w str> {
+    let Some(zone) = world
+        .zones
+        .iter()
+        .chain(&world.door_zones)
+        .find(|z| z.id == zone)
+    else {
+        return Vec::new();
+    };
+    let inside: HashSet<&str> = world
+        .graph
+        .nodes()
+        .filter(|n| zone.polygon.contains_point(n.position.x, n.position.y))
+        .map(|n| n.id.as_str())
+        .collect();
+    world
+        .graph
+        .links()
+        .iter()
+        .filter(|l| inside.contains(l.to.as_str()) && !inside.contains(l.from.as_str()))
+        .map(|l| l.id.as_str())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use probe_router_astar::AstarRouter;
+    use probe_scheduler_greedy::GreedyScheduler;
+    use probe_traffic_basic::BasicTrafficManager;
+    use probe_world::RouteGraph;
+
+    use super::super::tests::{input, link, nav_mission_to, node};
+    use super::*;
+
+    /// `A` (0, 0) → `M` (10, 0) → `B` (20, 0) straight, and a way round it with
+    /// two right-angle corners, `A` → `U` (0, 5) → `V` (20, 5) → `B`; routes
+    /// costed by time, so the straight way is the quicker by far.
+    fn core_with_a_way_round() -> FleetCore {
+        let nodes = vec![
+            node("A", 0.0, 0.0),
+            node("M", 10.0, 0.0),
+            node("B", 20.0, 0.0),
+            node("U", 0.0, 5.0),
+            node("V", 20.0, 5.0),
+        ];
+        let links = [
+            link("AM", "A", "M"),
+            link("MB", "M", "B"),
+            link("AU", "A", "U"),
+            link("UV", "U", "V"),
+            link("VB", "V", "B"),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![]);
+        core.set_drive_times(GradeTimes {
+            by_time: true,
+            ..GradeTimes::default()
+        });
+        core
+    }
+
+    /// The route a drive to `B` is sent along for a robot at `A`, with `others`
+    /// on the site and not free to take it.
+    fn route_to_b(core: &mut FleetCore, others: &[RobotInput]) -> serde_json::Value {
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let mut inputs = vec![input(Uuid::new_v4(), 0.0, 0.0, true)];
+        inputs.extend_from_slice(others);
+        let decision = core.begin_tick(&inputs);
+        assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+        decision.dispatches[0].spec.parameters["route"].clone()
+    }
+
+    fn busy_ms(core: &FleetCore) -> &Busy {
+        &core.world.as_ref().expect("a world").costing.busy.ms
+    }
+
+    /// A robot standing on the quick way costs a route through it the time it
+    /// is taken to stand: where that passes what the way round costs, the drive
+    /// goes round. See ADR-109.
+    #[test]
+    fn a_drive_goes_round_a_robot_standing_on_the_quick_way() {
+        let standing = input(Uuid::new_v4(), 10.0, 0.0, false);
+        let mut core = core_with_a_way_round();
+        assert_eq!(
+            route_to_b(&mut core, &[]),
+            serde_json::json!(["A", "M", "B"]),
+            "nothing in the way"
+        );
+
+        let mut core = core_with_a_way_round();
+        assert_eq!(
+            route_to_b(&mut core, std::slice::from_ref(&standing)),
+            serde_json::json!(["A", "M", "B"]),
+            "a short stand costs less than the corners round it"
+        );
+        assert_eq!(
+            busy_ms(&core).nodes,
+            [("A".to_owned(), 5_000), ("M".to_owned(), 5_000)],
+            "the robot given the drive stands at A, which its own route does not enter"
+        );
+
+        let mut core = core_with_a_way_round();
+        core.set_busy_weights(BusyWeights {
+            standing_ms: 30_000,
+            ..BusyWeights::default()
+        });
+        assert_eq!(
+            route_to_b(&mut core, &[standing]),
+            serde_json::json!(["A", "U", "V", "B"])
+        );
+    }
+
+    /// Each robot adds to the nodes its route has yet to pass, and no place
+    /// adds more than the cap.
+    #[test]
+    fn a_reading_adds_up_the_robots_bound_for_a_place() {
+        let mut core = core_with_a_way_round();
+        let mut bound: Vec<RobotInput> = (0..3)
+            .map(|_| {
+                let mut robot = input(Uuid::new_v4(), 0.0, 0.0, false);
+                robot.route_next = Some(1);
+                robot.drive.speed = 1.0;
+                robot
+            })
+            .collect();
+        for robot in &bound {
+            core.routes.insert(
+                robot.robot_id,
+                vec!["A".to_owned(), "M".to_owned(), "B".to_owned()],
+            );
+        }
+        let world = core.world.as_ref().expect("a world");
+        let reading = core.read_the_way(world, &bound, 0);
+        assert_eq!(
+            reading.ms.nodes,
+            [("B".to_owned(), 1_500), ("M".to_owned(), 1_500)],
+            "three robots bound for each"
+        );
+
+        core.set_busy_weights(BusyWeights {
+            cap_ms: 1_000,
+            ..BusyWeights::default()
+        });
+        bound[0].drive.speed = 0.0;
+        let world = core.world.as_ref().expect("a world");
+        let reading = core.read_the_way(world, &bound, 0);
+        assert!(
+            reading.ms.nodes.iter().all(|(_, ms)| *ms <= 1_000),
+            "{:?}",
+            reading.ms.nodes
+        );
+    }
+
+    /// A robot driving a link adds a little to it for one that follows and
+    /// much to the link back the other way; each robot holding or waiting for
+    /// a zone adds a turn to the links into it.
+    #[test]
+    fn a_reading_weighs_a_driven_link_and_the_way_into_a_zone_waited_for() {
+        let nodes = vec![
+            node("A", 0.0, 0.0),
+            node("M", 10.0, 0.0),
+            node("B", 20.0, 0.0),
+        ];
+        let links = [
+            link("AM", "A", "M"),
+            link("MA", "M", "A"),
+            link("MB", "M", "B"),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let around_m = super::super::tests::square_zone("Z", 8.0, 12.0);
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![around_m]);
+
+        let mut driving = input(Uuid::new_v4(), 5.0, 0.0, false);
+        driving.drive.speed = 1.0;
+        core.robot_places.insert(
+            driving.robot_id,
+            crate::drive_shadow::RobotPlaces {
+                body: vec![crate::drive_shadow::Place {
+                    link: ("A".to_owned(), "M".to_owned()),
+                    from_m: 5.0,
+                    to_m: 5.0,
+                }],
+                ..Default::default()
+            },
+        );
+        let world = core.world.as_ref().expect("a world");
+        let reading = core.read_the_way(world, std::slice::from_ref(&driving), 0);
+        assert_eq!(
+            reading.ms.links,
+            [("AM".to_owned(), 1_000), ("MA".to_owned(), 20_000)]
+        );
+
+        let (waiting, holding) = (Uuid::new_v4(), Uuid::new_v4());
+        core.traffic_waits.insert(
+            waiting,
+            vec![super::super::ZoneWait {
+                zone: "Z".to_owned(),
+                standing: vec![holding],
+                granted: Vec::new(),
+            }],
+        );
+        let world = core.world.as_ref().expect("a world");
+        let reading = core.read_the_way(world, &[], 0);
+        assert_eq!(
+            reading.ms.links,
+            [("AM".to_owned(), 16_000)],
+            "two turns before a robot let in by the one link into the zone"
+        );
+    }
+
+    /// One reading stands until it is `every_ms` old, and a world whose routes
+    /// are costed by metres is not read at all.
+    #[test]
+    fn the_way_is_read_again_only_once_the_reading_is_old() {
+        let standing = input(Uuid::new_v4(), 10.0, 0.0, false);
+        let mut core = core_with_a_way_round();
+        core.begin_tick(std::slice::from_ref(&standing));
+        let first = Arc::clone(&core.world.as_ref().expect("a world").costing.busy);
+        assert_eq!(first.ms.nodes.len(), 1);
+
+        core.clock.advance(1_000).unwrap();
+        core.begin_tick(&[]);
+        let held = &core.world.as_ref().expect("a world").costing.busy;
+        assert!(Arc::ptr_eq(&first, held), "a second old");
+
+        core.clock.advance(2_000).unwrap();
+        core.begin_tick(&[]);
+        let read = &core.world.as_ref().expect("a world").costing.busy;
+        assert!(read.ms.nodes.is_empty(), "read again with nobody there");
+
+        let mut by_metres = core_with_a_way_round();
+        by_metres.set_drive_times(GradeTimes::default());
+        by_metres.begin_tick(&[standing]);
+        assert!(busy_ms(&by_metres).nodes.is_empty());
+    }
+}

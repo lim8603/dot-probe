@@ -39,7 +39,7 @@ use probe_host_interface::{
     OrderStatusReport,
 };
 use probe_orchestration::{
-    Allocation, AllocationContext, DriveTimes, ExecutionPlan, PlaceEstimates, PlanError,
+    Allocation, AllocationContext, Busy, DriveTimes, ExecutionPlan, PlaceEstimates, PlanError,
     PlanRequest, PlannerPort, RobotView, SchedulerPort, TaskView, TrafficContext, TrafficDecision,
     TrafficPort, ZoneOccupancy, ZoneRequest,
 };
@@ -145,9 +145,9 @@ pub struct WorldContext {
     /// Derived: the least a route on the graph above costs per straight metre
     /// (see [`cost_floor`]), so a straight run bounds a route's cost from below.
     cost_floor: f64,
-    /// How a robot of each drive grade spends time on a route: what a route
-    /// costs in time, here and in a plan request alike.
-    drive_times: GradeTimes,
+    /// What a route costs in time, here and in a plan request alike: how a
+    /// robot of each drive grade spends time, and what stands in the way.
+    costing: congestion::Costing,
     /// Derived: the zones whose rules apply. A disabled zone keeps its area
     /// and loses its rules, so it is simply absent here.
     zones: Vec<Zone>,
@@ -345,10 +345,12 @@ type Closed = (Vec<String>, Vec<String>);
 type Exit = (String, f64, Option<String>);
 
 /// The costs of routes to one goal from every node, with what was closed to
-/// them: read again only once that changes (see [`WorldContext::costs_back`]).
+/// them and the reading of what stood in the way: worked out again only once
+/// either changes (see [`WorldContext::costs_back`]).
 #[derive(Debug, Clone)]
 struct RouteCosts {
     closed: Closed,
+    busy: Arc<congestion::Busyness>,
     costs: Arc<HashMap<String, f64>>,
 }
 
@@ -790,9 +792,9 @@ impl WorldContext {
     pub fn with_protocols(mut self, protocols: Vec<PinnedProtocol>) -> Self {
         self.design.protocols = protocols.into_iter().map(|p| (p.id.clone(), p)).collect();
         // Which ports stand at a door is read from their protocols.
-        let drive_times = self.drive_times;
+        let costing = self.costing;
         let mut world = Self::build(self.design, self.overrides);
-        world.drive_times = drive_times;
+        world.costing = costing;
         world
     }
 
@@ -824,10 +826,9 @@ impl WorldContext {
     /// state, because merging would make "this override was removed" unsayable.
     pub fn set_overrides(&mut self, overrides: Overrides) {
         let design = std::mem::take(&mut self.design);
-        let drive_times = self.drive_times;
+        let costing = std::mem::take(&mut self.costing);
         *self = Self::build(design, overrides);
-        // Not the site's design nor its live layer: a rebuild keeps them.
-        self.drive_times = drive_times;
+        self.costing = costing;
     }
 
     /// What the live layer says right now — the console reads it to mark the
@@ -920,7 +921,7 @@ impl WorldContext {
             graph,
             nearest,
             links_near,
-            drive_times: GradeTimes::default(),
+            costing: congestion::Costing::default(),
             zones,
             ports,
             closed_nodes,
@@ -1034,7 +1035,7 @@ impl WorldContext {
     /// route graph reads it: the same times a plan request carries, so a route
     /// costed here is the one the planner finds.
     fn travel(&self, reach: &Reach) -> TravelTime {
-        let times = self.drive_times.of(reach.grade);
+        let times = self.costing.times.of(reach.grade);
         TravelTime::from_millis(times.cruise_mm_s, times.turn_ms_per_rad, times.stop_ms)
     }
 
@@ -1054,10 +1055,16 @@ impl WorldContext {
     ) -> Result<PathResult, WorldError> {
         let (nodes, links) = self.closed_for(origin, destination, reach);
         let travel = self.travel(reach);
-        if self.drive_times.by_time {
-            return self
-                .graph
-                .quickest_path_avoiding(origin, destination, &nodes, &links, &travel);
+        if self.costing.times.by_time {
+            let busy = &self.costing.busy.seconds;
+            return self.graph.quickest_path_avoiding(
+                origin,
+                destination,
+                &nodes,
+                &links,
+                &travel,
+                busy,
+            );
         }
         let mut path = self
             .graph
@@ -1248,12 +1255,15 @@ impl WorldContext {
     }
 
     /// How long the quickest route to `goal` takes a robot of `reach`'s drive
-    /// grade from each node, in seconds, with `closed` closed to it (see
-    /// [`Self::closed_toward`] and [`RouteGraph::times_to`]).
+    /// grade from each node, in seconds, with `closed` closed to it and what
+    /// stands in the way as last read (see [`Self::closed_toward`] and
+    /// [`RouteGraph::times_to`]).
     fn costs_back(&self, goal: &str, closed: Closed, reach: &Reach) -> RouteCosts {
         let travel = self.travel(reach);
-        let costs = if self.drive_times.by_time {
-            self.graph.times_to(goal, &closed.0, &closed.1, &travel)
+        let busy = Arc::clone(&self.costing.busy);
+        let costs = if self.costing.times.by_time {
+            self.graph
+                .times_to(goal, &closed.0, &closed.1, &travel, &busy.seconds)
         } else {
             let mut metres = self.graph.costs_to(goal, &closed.0, &closed.1);
             for cost in metres.values_mut() {
@@ -1263,6 +1273,7 @@ impl WorldContext {
         };
         RouteCosts {
             closed,
+            busy,
             costs: Arc::new(costs),
         }
     }
@@ -1360,6 +1371,7 @@ impl WorldContext {
         reach: &Reach,
     ) -> PlanRequest {
         let (closed_nodes, closed_links) = self.closed_for(&origin, &destination, reach);
+        let by_time = self.costing.times.by_time;
         PlanRequest {
             task_id,
             robot_id,
@@ -1367,10 +1379,12 @@ impl WorldContext {
             destination,
             closed_nodes,
             closed_links,
-            travel: self
-                .drive_times
-                .by_time
-                .then(|| self.drive_times.of(reach.grade)),
+            travel: by_time.then(|| self.costing.times.of(reach.grade)),
+            busy: if by_time {
+                self.costing.busy.ms.clone()
+            } else {
+                Busy::default()
+            },
         }
     }
 
@@ -4591,6 +4605,9 @@ pub struct FleetCore {
     park_limit_m: f64,
     /// See [`set_drive_times`](Self::set_drive_times).
     drive_times: GradeTimes,
+    /// What each thing in the way of a route adds to it, and when it was last
+    /// read. See [`set_busy_weights`](Self::set_busy_weights).
+    busy: congestion::BusyReader,
     /// Stopping for the solution it serves: no order is taken and
     /// no new work starts until [`resume_service`](Self::resume_service).
     stopping: bool,
@@ -5044,6 +5061,7 @@ impl FleetCore {
             wait_retry: HashMap::new(),
             park_limit_m: DEFAULT_PARK_LIMIT_M,
             drive_times: GradeTimes::default(),
+            busy: congestion::BusyReader::default(),
             stopping: false,
             awaiting_handover: false,
             unstarted_on_stop: UnstartedOnStop::Cancel,
@@ -5612,10 +5630,10 @@ impl FleetCore {
     pub fn set_drive_times(&mut self, times: GradeTimes) {
         self.drive_times = times;
         if let Some(world) = self.world.as_mut() {
-            world.drive_times = times;
+            world.costing.times = times;
         }
         if let Some(reserved) = self.reserved_world.as_mut() {
-            reserved.world.drive_times = times;
+            reserved.world.costing.times = times;
         }
         self.route_costs.clear();
     }
@@ -5843,7 +5861,7 @@ impl FleetCore {
     /// end because the topology was reloaded.
     fn install_world(&mut self, mut world: WorldContext) {
         world.set_overrides(self.overrides.clone());
-        world.drive_times = self.drive_times;
+        world.costing.times = self.drive_times;
         self.world = Some(world);
         self.route_costs.clear();
         self.spots.clear();
@@ -6020,7 +6038,7 @@ impl FleetCore {
         .with_protocols(parts.protocols)
         .on_map(&parts.map);
         world.set_overrides(self.overrides.clone());
-        world.drive_times = self.drive_times;
+        world.costing.times = self.drive_times;
         self.reserved_world = Some(ReservedWorld {
             world,
             planner: parts.planner,
@@ -9760,6 +9778,11 @@ impl FleetCore {
         // graph are moved onto it, and the swap waits for them.
         dispatches.extend(self.park_for_swap(inputs));
 
+        // After traffic has judged this tick, so the reading holds who waits
+        // now, and before work is given by it.
+        let lap = Lap::start(self.tick_times.as_ref());
+        self.weigh_the_way(inputs);
+        lap.end(Phase::Congestion);
         let lap = Lap::start(self.tick_times.as_ref());
         let (allocations, mut signals, left) = self.allocate(inputs, &mut dispatches, unroutable);
         lap.end(Phase::Allocate);
@@ -9889,11 +9912,9 @@ impl FleetCore {
                         .entry((reach.clone(), admitted.then(|| goal.clone())))
                         .or_insert_with(|| world.closed_toward(&goal, reach))
                         .clone();
-                    if self
-                        .route_costs
-                        .get(&key)
-                        .is_none_or(|c| c.closed != closed)
-                    {
+                    if self.route_costs.get(&key).is_none_or(|c| {
+                        c.closed != closed || !Arc::ptr_eq(&c.busy, &world.costing.busy)
+                    }) {
                         self.route_costs
                             .insert(key.clone(), world.costs_back(&goal, closed, reach));
                     }
@@ -17743,7 +17764,10 @@ impl FleetCore {
     }
 }
 
+mod congestion;
 mod wait_rings;
+
+pub use congestion::BusyWeights;
 
 #[cfg(test)]
 mod traffic_bench;

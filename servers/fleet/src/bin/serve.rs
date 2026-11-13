@@ -271,6 +271,44 @@ fn wire_drive_times(
         line(times.pivots),
         line(times.steers)
     );
+    wire_busy_weights(runtime)
+}
+
+/// What each thing in the way of a route adds to a route costed by time
+/// (ADR-109): a site tunes these to how long its robots stand and how many
+/// ways round its aisles have.
+fn wire_busy_weights(
+    runtime: &mut FleetRuntime,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use probe_fleet_server::fleet_core::BusyWeights;
+    let ms = |name: &str, default: u32| -> Result<u32, Box<dyn std::error::Error + Send + Sync>> {
+        let name = format!("FLEET_BUSY_{name}_MS");
+        let value = env_positive_u64(&name, u64::from(default), "ms")?;
+        u32::try_from(value).map_err(|_| format!("{name} is too large (ms)").into())
+    };
+    let defaults = BusyWeights::default();
+    let weights = BusyWeights {
+        every_ms: ms("EVERY", defaults.every_ms)?,
+        standing_ms: ms("STANDING", defaults.standing_ms)?,
+        following_ms: ms("FOLLOWING", defaults.following_ms)?,
+        opposing_ms: ms("OPPOSING", defaults.opposing_ms)?,
+        bound_ms: ms("BOUND", defaults.bound_ms)?,
+        zone_turn_ms: ms("ZONE_TURN", defaults.zone_turn_ms)?,
+        cap_ms: ms("CAP", defaults.cap_ms)?,
+    };
+    runtime.set_busy_weights(weights);
+    println!(
+        "route cost by time adds, read every {} ms: a standing robot {} ms at least, one driving \
+         {} ms behind it and {} ms the other way, one bound for a node {} ms, each turn at a zone \
+         {} ms, {} ms at most (FLEET_BUSY_EVERY|STANDING|FOLLOWING|OPPOSING|BOUND|ZONE_TURN|CAP_MS)",
+        weights.every_ms,
+        weights.standing_ms,
+        weights.following_ms,
+        weights.opposing_ms,
+        weights.bound_ms,
+        weights.zone_turn_ms,
+        weights.cap_ms
+    );
     Ok(())
 }
 

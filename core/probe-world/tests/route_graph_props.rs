@@ -11,7 +11,9 @@ use std::collections::HashSet;
 use petgraph::algo::dijkstra;
 use petgraph::graph::{DiGraph, NodeIndex};
 use probe_world::entity::node_constraint;
-use probe_world::{PathResult, Pose, RouteGraph, RouteLink, RouteNode, TravelTime, WorldError};
+use probe_world::{
+    Congestion, PathResult, Pose, RouteGraph, RouteLink, RouteNode, TravelTime, WorldError,
+};
 use proptest::prelude::*;
 
 /// One generated world: node positions, which nodes are kept for charging, and
@@ -271,6 +273,32 @@ fn speed_limits() -> impl Strategy<Value = Vec<Option<f64>>> {
     prop::collection::vec(prop_oneof![Just(None), (0.1f64..3.0).prop_map(Some)], 36)
 }
 
+/// Seconds something in the way adds, by node and by link index: none for
+/// most places, as on a site where a few of them are busy.
+fn busy() -> impl Strategy<Value = (Vec<f64>, Vec<f64>)> {
+    let seconds = || prop_oneof![3 => Just(0.0), 1 => 0.0f64..60.0];
+    (
+        prop::collection::vec(seconds(), 12),
+        prop::collection::vec(seconds(), 36),
+    )
+}
+
+/// `busy` as the route graph takes it, by id.
+fn congestion((nodes, links): &(Vec<f64>, Vec<f64>)) -> Congestion {
+    let named = |seconds: &[f64], id: fn(usize) -> String| {
+        seconds
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| **s > 0.0)
+            .map(|(i, s)| (id(i), *s))
+            .collect()
+    };
+    Congestion {
+        nodes: named(nodes, node_id),
+        links: named(links, link_id),
+    }
+}
+
 fn travel() -> impl Strategy<Value = TravelTime> {
     (0.2f64..3.0, 0.0f64..4.0, 0.0f64..5.0).prop_map(|(cruise_mps, turn_s_per_rad, stop_s)| {
         TravelTime {
@@ -308,8 +336,14 @@ fn timed_graph_of(case: &Case, limits: &[Option<f64>]) -> (RouteGraph, Vec<Strin
 /// goal cannot be reached: every link relaxed against every link that follows
 /// it, as many times as there are links. A link takes its cost at the slower of
 /// its limit and the cruise speed; two links that head different ways take a
-/// stop and a turn between them.
-fn quickest_reference(case: &Case, limits: &[Option<f64>], travel: &TravelTime) -> Option<f64> {
+/// stop and a turn between them. A link adds the seconds `busy` names for it
+/// and for the node it ends on.
+fn quickest_reference(
+    case: &Case,
+    limits: &[Option<f64>],
+    travel: &TravelTime,
+    busy: &(Vec<f64>, Vec<f64>),
+) -> Option<f64> {
     if case.start == case.goal {
         return Some(0.0);
     }
@@ -321,7 +355,7 @@ fn quickest_reference(case: &Case, limits: &[Option<f64>], travel: &TravelTime) 
     };
     let along = |i: usize| {
         let speed = limits[i].map_or(travel.cruise_mps, |limit| limit.min(travel.cruise_mps));
-        cost_of(case, case.links[i]) / speed
+        cost_of(case, case.links[i]) / speed + busy.1[i] + busy.0[case.links[i].1]
     };
     let heading = |i: usize| {
         let (from, to, _) = case.links[i];
@@ -377,6 +411,7 @@ proptest! {
         case in case(),
         limits in speed_limits(),
         travel in travel(),
+        busy in busy(),
     ) {
         let (graph, closed_nodes, closed_links) = timed_graph_of(&case, &limits);
         let found = graph.quickest_path_avoiding(
@@ -385,10 +420,11 @@ proptest! {
             &closed_nodes,
             &closed_links,
             &travel,
+            &congestion(&busy),
         );
         let closed_start_or_goal =
             case.closed_nodes.contains(&case.start) || case.closed_nodes.contains(&case.goal);
-        match (found, quickest_reference(&case, &limits, &travel)) {
+        match (found, quickest_reference(&case, &limits, &travel, &busy)) {
             (Err(WorldError::RouteNodeNotFound(_)), _) => prop_assert!(closed_start_or_goal),
             (Err(WorldError::NoPath { .. }), best) => {
                 prop_assert!(!closed_start_or_goal);
@@ -417,14 +453,16 @@ proptest! {
         case in case(),
         limits in speed_limits(),
         travel in travel(),
+        busy in busy(),
     ) {
         let (graph, closed_nodes, closed_links) = timed_graph_of(&case, &limits);
         let goal = node_id(case.goal);
-        let times = graph.times_to(&goal, &closed_nodes, &closed_links, &travel);
+        let busy = congestion(&busy);
+        let times = graph.times_to(&goal, &closed_nodes, &closed_links, &travel, &busy);
         for start in 0..case.positions.len() {
             let from = node_id(start);
             let forward =
-                graph.quickest_path_avoiding(&from, &goal, &closed_nodes, &closed_links, &travel);
+                graph.quickest_path_avoiding(&from, &goal, &closed_nodes, &closed_links, &travel, &busy);
             match (forward, times.get(&from)) {
                 (Ok(path), Some(back)) => prop_assert!(
                     close(path.total_cost, *back),
@@ -491,7 +529,7 @@ fn time_takes_the_longer_way_when_it_is_quicker() {
         stop_s: 2.0,
     };
     let round = graph
-        .quickest_path_avoiding("A", "D", &[], &[], &quick_turns)
+        .quickest_path_avoiding("A", "D", &[], &[], &quick_turns, &Congestion::default())
         .unwrap();
     assert_eq!(round.node_ids, ["A", "U", "V", "D"]);
     let corners = 2.0 * (2.0 + std::f64::consts::FRAC_PI_2);
@@ -506,8 +544,28 @@ fn time_takes_the_longer_way_when_it_is_quicker() {
         ..quick_turns
     };
     let straight = graph
-        .quickest_path_avoiding("A", "D", &[], &[], &slow_turns)
+        .quickest_path_avoiding("A", "D", &[], &[], &slow_turns, &Congestion::default())
         .unwrap();
     assert_eq!(straight.node_ids, ["A", "M", "D"]);
     assert!(close(straight.total_cost, 40.0), "{}", straight.total_cost);
+
+    // Something standing on the way round costs the route its wait, and past
+    // what the slow links cost the route goes straight again.
+    let standing = |seconds: f64| Congestion {
+        nodes: [("V".to_owned(), seconds)].into(),
+        ..Congestion::default()
+    };
+    let short_wait = graph
+        .quickest_path_avoiding("A", "D", &[], &[], &quick_turns, &standing(2.0))
+        .unwrap();
+    assert_eq!(short_wait.node_ids, ["A", "U", "V", "D"]);
+    assert!(
+        close(short_wait.total_cost, 32.0 + corners),
+        "{}",
+        short_wait.total_cost
+    );
+    let long_wait = graph
+        .quickest_path_avoiding("A", "D", &[], &[], &quick_turns, &standing(30.0))
+        .unwrap();
+    assert_eq!(long_wait.node_ids, ["A", "M", "D"]);
 }
