@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#434) — S0 Done = [ADR-109](../../03_design_artifacts/adrs/ADR-109_Work_Goes_To_The_Robot_That_Finishes_It_Soonest.md) Accepted(Master 「승인」) · 위치를 보는 할당(D2 · D5 · D6) Done `23d9b38d`(경로 미터 ÷ 1 m/s · 자리 단위 예상) · 200c 판 확인(200b 대비 완료 +19 % · 노드 대기 정체 14.4 → 5.9 % · 충돌 0 · `core.allocate` p50 +0.08 ms · TASK-220 판 기록표) · 다음 = D1 시간 비용 → 200d 판** — Master 「가까운 로봇이 반드시 빨리 처리하는 건 아니니까」 · 「직각 코너가 많으면 링크 가중치」(#371) · #434 Master 「실시간 링크 가중치 경로 · 최단 시간 작업 할당」 → 「관제 계획 고도화를 언제할지는 너가 결정」 → AI 결정 = 200b 판 뒤 · 300 대 맵 다시 그리기 앞 |
+| 상태 | **In Progress (#436) — D1 구현 Done(`ef4190b0` · `48d4ce9d` · `fb85e533` · `6ea3e817`) · 판 200d · 200e(시간 기준 636 · 629) ↔ 200f(미터 665 · 200c 671) → 시간 기준은 코너 적은 길로 로봇을 모아 주 통로를 막음 → 기본 = 미터 · `FLEET_ROUTE_BY=time` · 다음 = D4 혼잡 가중과 함께 시간 기준을 다시 켜고 판(ADR-109 §구현 기록)** — 〔#434〕 S0 Done = [ADR-109](../../03_design_artifacts/adrs/ADR-109_Work_Goes_To_The_Robot_That_Finishes_It_Soonest.md) Accepted(Master 「승인」) · 위치를 보는 할당(D2 · D5 · D6) Done `23d9b38d`(경로 미터 ÷ 1 m/s · 자리 단위 예상) · 200c 판 확인(200b 대비 완료 +19 % · 노드 대기 정체 14.4 → 5.9 % · 충돌 0 · `core.allocate` p50 +0.08 ms · TASK-220 판 기록표) · 다음 = D1 시간 비용 → 200d 판** — Master 「가까운 로봇이 반드시 빨리 처리하는 건 아니니까」 · 「직각 코너가 많으면 링크 가중치」(#371) · #434 Master 「실시간 링크 가중치 경로 · 최단 시간 작업 할당」 → 「관제 계획 고도화를 언제할지는 너가 결정」 → AI 결정 = 200b 판 뒤 · 300 대 맵 다시 그리기 앞 |
 | Milestone | MS-016 관제 계획 고도화 |
 | 담당 | Forge + Sage · 모델 주행 특성 = 로봇 쪽 Pulse |
 | 연결 | TASK-215(배정 대기 우선순위 · aging) · 이월 B112(KPI 평균 임무 소요) · ADR-096 곡선 링크 · TASK-237 시험대(비교 주행) |
