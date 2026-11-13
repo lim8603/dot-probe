@@ -406,6 +406,33 @@ fn decode_link(byte: u8) -> Option<PioLink> {
     }
 }
 
+/// Whether the worst grade changing from `was` to `now` takes the robot into or
+/// out of a grade it stands under. A change among the grades it keeps driving
+/// under is routine: a warning field is entered and left many times a minute
+/// among other robots.
+fn stands_across(was: Option<AlarmGrade>, now: Option<AlarmGrade>) -> bool {
+    was.max(now) >= Some(AlarmGrade::Danger)
+}
+
+/// Logs the worst grade changing from `was` to `now`, for the audit trail: a
+/// warning for a change that stands the robot or lets it go again
+/// ([`stands_across`]), a debug line for the rest.
+fn log_grade_change(was: Option<AlarmGrade>, now: Option<AlarmGrade>, soc: f32, estop: bool) {
+    let stands = stands_across(was, now);
+    // Permitted: a log subscriber formats on the heap.
+    permit_alloc(|| {
+        if stands {
+            tracing::warn!(
+                "SafetyThread: alarm transition {was:?} → {now:?} (soc={soc:.3}, estop={estop})"
+            );
+        } else {
+            tracing::debug!(
+                "SafetyThread: alarm transition {was:?} → {now:?} (soc={soc:.3}, estop={estop})"
+            );
+        }
+    });
+}
+
 fn encode_host_memory(grade: Option<AlarmGrade>) -> u8 {
     match grade {
         None => 0,
@@ -2931,19 +2958,9 @@ fn safety_loop(
                 estop_clears,
             );
 
-            // Log alarm state transitions for audit trail.
             let previous = health.last();
             if previous.grade != final_alarm {
-                // Permitted: a log subscriber formats on the heap.
-                permit_alloc(|| {
-                    tracing::warn!(
-                        "SafetyThread: alarm transition {:?} → {:?} (soc={:.3}, estop={})",
-                        previous.grade,
-                        final_alarm,
-                        battery.preferred_soc,
-                        estop,
-                    );
-                });
+                log_grade_change(previous.grade, final_alarm, battery.preferred_soc, estop);
             }
 
             // Publish the cycle's whole output as one value — a reader can never
@@ -3058,6 +3075,31 @@ mod tests {
             first_answer_ms: 60_000,
             rail: PowerRail::Control,
             first_report: None,
+        }
+    }
+
+    #[test]
+    fn a_grade_change_is_a_warning_when_it_stands_the_robot_or_lets_it_go() {
+        use AlarmGrade::{Caution, Danger, Emergency, Warning};
+        // Into a standing grade, from any grade the robot drove under.
+        for was in [None, Some(Caution), Some(Warning)] {
+            assert!(stands_across(was, Some(Danger)), "{was:?} to Danger");
+            assert!(stands_across(was, Some(Emergency)), "{was:?} to Emergency");
+        }
+        // Out of one, and between the two.
+        assert!(stands_across(Some(Danger), None));
+        assert!(stands_across(Some(Emergency), Some(Warning)));
+        assert!(stands_across(Some(Danger), Some(Emergency)));
+        assert!(stands_across(Some(Emergency), Some(Danger)));
+        // Among the grades it keeps driving under, either way.
+        for (was, now) in [
+            (None, Some(Warning)),
+            (Some(Warning), None),
+            (None, Some(Caution)),
+            (Some(Caution), Some(Warning)),
+            (Some(Warning), Some(Caution)),
+        ] {
+            assert!(!stands_across(was, now), "{was:?} to {now:?}");
         }
     }
 
