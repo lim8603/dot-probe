@@ -237,6 +237,10 @@ impl DriveGrade {
 pub struct GradeTimes {
     pub pivots: DriveTimes,
     pub steers: DriveTimes,
+    /// Whether routes are costed by these times. Off, a route is the shortest
+    /// in metres, and how soon a robot reaches its work is its route's metres
+    /// read at the cruise speed.
+    pub by_time: bool,
 }
 
 impl Default for GradeTimes {
@@ -256,6 +260,7 @@ impl Default for GradeTimes {
                 turn_ms_per_rad: 110,
                 stop_ms: 1170,
             },
+            by_time: true,
         }
     }
 }
@@ -1030,8 +1035,9 @@ impl WorldContext {
 
     /// The route from `origin` to `destination` that takes a robot of `reach`'s
     /// drive grade the least time, by the rules of [`Self::route_for`]: the
-    /// route a dispatch is planned along, and its `total_cost` is seconds. See
-    /// ADR-109.
+    /// route a dispatch is planned along, and its `total_cost` is seconds.
+    /// With routes costed by metres ([`GradeTimes::by_time`] off) it is the
+    /// shortest route, its metres read at the cruise speed. See ADR-109.
     ///
     /// # Errors
     /// As [`RouteGraph::shortest_path_avoiding`].
@@ -1042,8 +1048,17 @@ impl WorldContext {
         reach: &Reach,
     ) -> Result<PathResult, WorldError> {
         let (nodes, links) = self.closed_for(origin, destination, reach);
-        self.graph
-            .quickest_path_avoiding(origin, destination, &nodes, &links, &self.travel(reach))
+        let travel = self.travel(reach);
+        if self.drive_times.by_time {
+            return self
+                .graph
+                .quickest_path_avoiding(origin, destination, &nodes, &links, &travel);
+        }
+        let mut path = self
+            .graph
+            .shortest_path_avoiding(origin, destination, &nodes, &links)?;
+        path.total_cost /= travel.cruise_mps;
+        Ok(path)
     }
 
     /// The nodes `input`'s robot can set off for from where it stands, each
@@ -1231,9 +1246,16 @@ impl WorldContext {
     /// grade from each node, in seconds, with `closed` closed to it (see
     /// [`Self::closed_toward`] and [`RouteGraph::times_to`]).
     fn costs_back(&self, goal: &str, closed: Closed, reach: &Reach) -> RouteCosts {
-        let costs = self
-            .graph
-            .times_to(goal, &closed.0, &closed.1, &self.travel(reach));
+        let travel = self.travel(reach);
+        let costs = if self.drive_times.by_time {
+            self.graph.times_to(goal, &closed.0, &closed.1, &travel)
+        } else {
+            let mut metres = self.graph.costs_to(goal, &closed.0, &closed.1);
+            for cost in metres.values_mut() {
+                *cost /= travel.cruise_mps;
+            }
+            metres
+        };
         RouteCosts {
             closed,
             costs: Arc::new(costs),
@@ -1340,7 +1362,10 @@ impl WorldContext {
             destination,
             closed_nodes,
             closed_links,
-            travel: Some(self.drive_times.of(reach.grade)),
+            travel: self
+                .drive_times
+                .by_time
+                .then(|| self.drive_times.of(reach.grade)),
         }
     }
 
@@ -19238,6 +19263,7 @@ pub(crate) mod tests {
         crawling.set_drive_times(GradeTimes {
             pivots: slow,
             steers: slow,
+            by_time: true,
         });
         // The live layer rebuilds the world; the times set stay.
         crawling.set_overrides(Overrides::from_wire([("node", "F", false)]));
@@ -19246,6 +19272,27 @@ pub(crate) mod tests {
             serde_json::json!(["A", "M", "B"]),
             "the times set are the times routed by"
         );
+
+        // Costed by metres, the route is the shortest and work goes to the
+        // robot nearest by route.
+        let by_metres = || {
+            let mut core = core_with_a_slow_straight_way();
+            core.set_drive_times(GradeTimes {
+                by_time: false,
+                ..GradeTimes::default()
+            });
+            core
+        };
+        assert_eq!(
+            dispatched_route(&mut by_metres(), "B"),
+            serde_json::json!(["A", "M", "B"])
+        );
+        let mut core = by_metres();
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let (near, far) = (Uuid::new_v4(), Uuid::new_v4());
+        let d = core.begin_tick(&[input(far, 50.0, 0.0, true), input(near, 10.0, 0.0, true)]);
+        assert_eq!(d.dispatches[0].robot_id, near, "the robot at M");
     }
 
     /// Work goes to the robot that gets there soonest, not the one nearest by
