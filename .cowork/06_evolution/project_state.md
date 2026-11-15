@@ -20,7 +20,7 @@
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축 · MS-015 교통 정책(#367 신설) · MS-016 관제 계획 고도화(#434 In Progress) · MS-006 현장 시뮬레이션(TASK-220 · 213 등) · MS-010 후속(TASK-206 · 207)** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
 | 활성 Task | **#442 = 리뷰 2026-11-15 001 처리(R1 · R2 메인 `5cdab054` · R3 Pulse `13e6bbb7` · 처리 절 `ecaf9312`) + TASK-246 Done(스택 옆 e2e 173 · S2 = 각 Task 의 콘솔 몫) + Solution 시작 가드(설치본 없는 초안이 서버 관제 주소로 라이브 관제를 넘겨받던 길 · Lux 발견 · `255fbfab`)** · 좌석 = Lux #444(진단 4 `5fcf4ff5` → 7 → 8 → 3) · Pulse #443(쉼) · 리뷰 요청 REQ-112 · 113 · 114 · **다음 = A6 개발 DB 정리(Master 확인) → TASK-238 §4 항별 기여 판** · 상세 = 세션 로그 #442 |
-| 상태 | **Yellow — #442(2026-11-15)**: 통과 = Windows 관제 통합 1,213(`test-fleet` · DB) · 관제 lib 854 · Solution 676(DB) · fmt · 작업공간 clippy · 클라이언트 tsc · eslint · vitest 564 · e2e 173(Lux · 로컬 스택 옆) · 컨베이어 19 · WSL 전체 = 아래 마감 줄 · **미확인 = 실스택 걸쇠 띠(TASK-203 S6) · macOS 레그 전체(11/29 정기 · 상한 40 분) · 배터리 든 판의 에너지 몫 · 「알람 없이 섬」 28 – 32 %** |
+| 상태 | **Yellow — #442(2026-11-15)**: 통과 = Windows 관제 통합 1,213(`test-fleet` · DB) · 관제 lib 854 · Solution 676(DB) · fmt · 작업공간 clippy · 클라이언트 tsc · eslint · vitest 564 · e2e 173(Lux · 로컬 스택 옆) · 컨베이어 19 · **WSL 전체 초록**(`255fbfab` · 19:51 – 20:05 · fmt · clippy 셋 · Solution 676 · agent 199 · fleet 1,213 · workspace 5,117 · tsc · eslint · vitest 564) · **미확인 = 실스택 걸쇠 띠(TASK-203 S6) · macOS 레그 전체(11/29 정기 · 상한 40 분) · 배터리 든 판의 에너지 몫 · 「알람 없이 섬」 28 – 32 %** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
