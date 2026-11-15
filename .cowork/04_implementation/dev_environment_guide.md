@@ -220,11 +220,15 @@ $env:SOLUTION_FLEET_GRPC_ADDR = "127.0.0.1:27521"
 $env:DATABASE_URL     = "postgresql://probe:probe@localhost:5432/probe_solution_e2e"   # 기동 때 스스로 마이그레이션
 $env:OTA_STORAGE_ROOT = "storages/e2e/ota"
 $env:MAP_STORAGE_ROOT = "storages/e2e/map"
-# JWT_SECRET · OTA_PUBLIC_KEY = client/playwright.config.ts 머리 그대로
+# JWT_SECRET = 32 바이트 이상 아무 값 · OTA_PUBLIC_KEY = client/playwright.config.ts 머리 그대로
 cargo run -p probe-solution-server --bin solution-serve-test --features test-support,insecure-plaintext
-# client/: vite 5273 · 프록시 → 8180 (playwright.config.ts 가 이 env 를 읽게 하는 것이 Lux 의 첫 고침 — TASK-246 S0)
+# client/ (대문자 드라이브 경로에서 — §4): vite 5273 · 프록시 → 8180
+$env:E2E_VITE_PORT = "5273"
 $env:VITE_API_PROXY_TARGET = "http://localhost:8180"
+npm run e2e
 ```
+
+`E2E_VITE_PORT` 를 주고 `VITE_API_PROXY_TARGET` 을 빠뜨리면 `playwright.config.ts` 가 시작을 거부한다(새 vite 가 판 스택의 8080 으로 프록시하는 사고 방지 · #441). vite 는 `--strictPort` 로 떠서 포트가 차 있으면 다음 포트로 옮기지 않고 바로 실패한다. 첫 바퀴 = 169 통과 · 1 건너뜀(살아 있는 order-sim 이 필요한 `simulation-sync.spec.ts`) · 9.1 분 · 개발 DB 변화 없음(#441 실측).
 
 `probe_solution_e2e` 는 한 번 만든다: `docker compose exec postgres psql -U probe -d postgres -c 'CREATE DATABASE probe_solution_e2e OWNER probe;'`.
 
@@ -377,6 +381,7 @@ wasm-pack build core/probe-world --target web --features wasm && wasm-pack build
 | openapi 재생성 | `solution-openapi` · `fleet-openapi`(`--features serve`)는 **stdout** 으로 낸다 — 그냥 돌리면 파일이 안 바뀐다 · 실패한 리다이렉트는 커밋본을 빈 파일로 덮는다 | 임시 파일로 받아 exit 0 일 때만 `servers/<svc>/openapi.json` 에 복사 → `npm run gen:api[:fleet]`. 관제 REST 추가 = `wire.rs` 구조체 · 데이터층 · `serve.rs` 라우트 · `openapi.rs` 스텁 + `paths` + `schemas` · 재생성 · 테스트 두 목록(`all_wire_schemas_are_registered` · 경로 목록) |
 | client 에서 `prettier` 실행 | 설정 파일이 없어 기본값(큰따옴표)으로 전 파일 재포맷 | 포맷 게이트는 `eslint .` 하나 · 관례는 작은따옴표 · 2칸. 이미 돌렸으면 `git show HEAD:<path> > <path>` 로 원복 |
 | vitest 를 저장소 루트에서 실행 | 가짜 `node_modules` 캐시가 남는다 | 언제나 `client/` 에서 |
+| vitest 를 **소문자 드라이브** 경로(`d:\…` — VS Code 가 주는 작업 폴더)에서 실행 | 테스트 파일 전부가 `TypeError: Cannot read properties of undefined (reading 'config')`(`describe` 자리)로 실패 · 테스트 0 실행 — 경로 대소문자가 달라 vitest 모듈이 두 벌 올라오는 것으로 본다(#441) | `cd 'D:/…/client'`(대문자)에서 실행 · Git Bash 의 `/d/…` 는 괜찮다(#439 메인 실측 564 통과) |
 | 목록 API 의 `page=1` | 첫 페이지가 비어 「데이터 없음」 오판 | 페이지는 **0-based** |
 | MUI 요소를 역할로 찾음 | `Select` 는 숨은 input 이 라벨을 받아 `getByLabel` 실패 · `Typography` 는 heading 이 아니다 | `getByRole('combobox', { name })` · 다이얼로그는 `role='dialog'` |
 | 프롭 이름 `valueOf` · `toString` | TS 가 JSX 프롭 전체를 거절(「The 'Object' type is assignable to very few other types」) | `Object.prototype` 멤버 이름을 프롭으로 쓰지 않는다 |

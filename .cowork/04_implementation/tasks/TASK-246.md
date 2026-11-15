@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#439)** — S0 메인 몫 Done: worktree `D:\GitHub\lim8603\dot-probe-lux`(`lux/next`) · 좌석 문서(`members/lux/profile.md` · 네 진입점 · 좌석 표) · 지시 칸(`project_state.md` 🖌) · 빌드 표 `dev_environment_guide.md` §2-5(피처 · 산출물 자리 · e2e 를 판 스택과 따로) · 첫 일감 TASK-247 · 전역 지침 문구 「모은다」 → 「Lux 에 넘긴다」(Master 승인 #439) · 디자인 로그인(Master 터미널 CLI · 12/14 까지 = B156) · 남음 = Master 가 Lux 세션 띄우기 · Lux 첫 고침(`playwright.config.ts` 가 포트 env 를 읽게) → S1 TASK-247 첫 조각의 merge 왕복 → S2 |
+| 상태 | **In Progress (#439)** — S0 Done(메인 몫 · 전역 지침 「Lux 에 넘긴다」 · 디자인 로그인 = 12/14 까지 B156 · Lux 첫 고침 = e2e 를 판 스택과 따로 `d111153b`) · **S1 첫 왕복 Done**: Lux #441 merge 요청 → 메인 merge `5d6ba98a` · 클라이언트 게이트(tsc · eslint · vitest 564) · e2e 169 통과(Lux · 8180 · `probe_solution_e2e` · 개발 DB 변화 없음) · 남음 = 판 스택이 떠 있는 동안 e2e 한 바퀴(반복 판 측정이 끝난 뒤 스택을 내리기 전) → S2 계약 얽힌 조각(TASK-214 앞쪽 · TASK-191 · TASK-239 S5) |
 | 경위 | Master #436 「서버에 관제 도메인 로직이나 알고리즘 몰두하는 메인이 프론트엔드까지 순차적으로 담당하는게 맞나 싶어서」 → 권고(전담 세션 병행 · 「화면 결함은 모은다」 규칙은 한 세션이 순차로 맡아 생긴 임시방편) → Master 「.cowork 위생 정리 → 프론트엔드 전용 좌석 늘리기 → 업무 복귀」 · 「각각 하나씩 새로운 TASK 로 예약해줘」 → #439 「TASK-246 시작 · 리뷰 내용도 프런트엔드 좌석의 업무로」 · 「rust 프로젝트들의 피처랑 타겟도 정리」→ 「권고대로」(빌드 표 하나 · 피처 자체의 정리는 표를 본 뒤) |
 | Milestone | 협업 과정 · 첫 일감은 MS-007 Solution Client |
 | 담당 | 메인(세우기 · 지시) · Master(전역 지침 문구 · 디자인 로그인) |
