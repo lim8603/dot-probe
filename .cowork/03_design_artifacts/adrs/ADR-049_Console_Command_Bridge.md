@@ -7,7 +7,7 @@
 관제 콘솔(브라우저)이 Fleet 에 **명령**(첫 소비자 = SW 업데이트 주문 제출)을 내는 길을, **Fleet 의 브라우저-대면 axum 표면(`ws_router`)에 `POST` 라우트를 얹어** 세운다. Solution 프록시도, gRPC-web 게이트웨이도 아니다. 명령의 출처는 `OrderSource::Console`(B27)로 원장에 남고, 전송 보안은 `/ws` 와 **하나의 TLS 결정**을 공유한다(ADR-041).
 
 ## 상태
-**Accepted (#157)** — Master 결정(브리지 = Fleet HTTP 직결 · 범위 = 한 슬라이스). 실행 완료(`POST /orders` · `OrderSource::Console` · 실 브라우저 E2E 6/6). 구현 상세 = [design_decisions_sw_update_order.md §11](../design_decisions_sw_update_order.md).
+**Accepted (#157)** — Master 결정(브리지 = Fleet HTTP 직결 · 범위 = 한 슬라이스). 실행 완료(`POST /orders` · `OrderSource::Console` · 실 브라우저 E2E 6/6). 구현 상세 = [design_decisions_sw_update_order.md §11](../design_notes/design_decisions_sw_update_order.md).
 
 ## 날짜
 2026-08-14

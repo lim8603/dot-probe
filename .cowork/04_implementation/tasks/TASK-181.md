@@ -70,7 +70,7 @@
 
 ## 관련
 
-- **ADR-070**(이 TASK 의 근거) · [design_decisions_simulation_start_trigger.md](../../03_design_artifacts/design_decisions_simulation_start_trigger.md)
+- **ADR-070**(이 TASK 의 근거) · [design_decisions_simulation_start_trigger.md](../../03_design_artifacts/design_notes/design_decisions_simulation_start_trigger.md)
 - TASK-180 **S13**(소유권 계약 · 추가 다이얼로그) — 한 벌로 간다
 - MS-006 · TASK-052 · TASK-130 · TASK-163 · TASK-164 (단계 C)
 - 이월 B33 · B11 · B27

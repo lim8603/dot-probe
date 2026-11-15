@@ -643,7 +643,7 @@ RF/IR 프로브 표준 2벌 + STK 벤더 IR 2벌, 총 6개 규약으로 찼다(+
 
 > **성격:** 작업 요청. **기존 화면 2장 수정 + 1장 무변경 확인.** 설비 한 대가 AppShell 기준정보와 레이아웃 오버레이에
 > 각자 신원을 갖던 것을 세 층으로 확정했다(ADR-062 Accepted). 상세 모델 =
-> `.cowork/03_design_artifacts/design_decisions_equipment_identity.md`.
+> `.cowork/03_design_artifacts/design_notes/design_decisions_equipment_identity.md`.
 
 ### 배경 — 만들기와 놓기를 갈랐다
 
@@ -767,7 +767,7 @@ RF/IR 프로브 표준 2벌 + STK 벤더 IR 2벌, 총 6개 규약으로 찼다(+
 ## 🎨 새 요청 — 레이아웃 편집기 **통신 탭 재설계**: 직접 통신 프로파일 = 단계 시퀀스 (2026-09-02 #180, ADR-061)
 
 > PIO 소스 교차 분석**으로 바뀌었다(ADR-061 Accepted). 통신 속성의 위치, 프로파일의 본체, 라이트 커튼 처리
-> 세 가지가 달라진다. 상세 모델 = `.cowork/03_design_artifacts/design_decisions_direct_comm_profile.md`.
+> 세 가지가 달라진다. 상세 모델 = `.cowork/03_design_artifacts/design_notes/design_decisions_direct_comm_profile.md`.
 
 ### 배경 — 프로파일은 비트맵이 아니라 "단계 시퀀스"였다
 

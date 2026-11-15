@@ -518,7 +518,23 @@ Working → Idle (작업 완료)
 ⚠ **인터럽트 축은 아직 없다** — 우리는 `Interrupt`(Pause/Resume/EmergencyStop/CancelTask)를
 **명령**으로만 들고 그 **진행 상태**를 원장에 두지 않는다. 인터럽트마다 요청→진행→완료 3단을
 원장에 두는 설계가 가능하고(현장 관행 · Master), 그 축을 세우면 `paused` 불이 거기로 흡수된다.
-근거·결정거리 전문 = [design_decisions_robot_state_axes.md](design_decisions_robot_state_axes.md).
+근거·결정거리 전문 = [design_decisions_robot_state_axes.md](design_notes/design_decisions_robot_state_axes.md).
+
+**로봇 층도 같은 세 축이다 (TASK-168 · Master #151)** — `probe-robot` 은 실행 · 모드 · 이상을
+자기 타입으로 든다(`core/probe-robot/src/state.rs` `RobotRunState` · `RobotModeState` ·
+`RobotFaultState`). 네 가지가 정해져 있다.
+
+- **어휘는 로봇 층이 자기 것을 들고 어댑터가 번역한다.** 로봇 도메인이 관제 포트 크레이트에 매이지
+  않게 하려는 것이다. 번역표는 한 곳(`probe-tests` 의 `robot_fleet_axes`)에만 있고, 양방향 전수
+  시험이 두 층이 같은 말을 하는지를 지킨다.
+- **실행 축은 관제와 한 값 다르다.** 로봇 층에는 `Avoiding` 이 남는다 — 지역 회피는 로봇 자신에게는
+  주행과 다른 일이다. `Working` 도 남긴다(작업 스텝이 로봇 층에 오는 자리).
+- **모드는 전이가 아니라 입력이다.** 사람이 돌린 열쇠를 소프트웨어가 거절할 문법이 없다 — 모드는
+  실행 상태 전이의 인자가 아니라 별도 칸이다.
+- **작업을 받을 수 있는가는 허용 조건 한 줄이다** — 자동 모드 · 이상 없음 · 쉬는 중
+  (`RobotRuntime::can_dispatch`). 거부 목록이 아니라서, 축에 값이 더해지면 안전한 쪽으로 떨어진다.
+
+근거 전문 = [design_decisions_robot_layer_axes.md](design_notes/design_decisions_robot_layer_axes.md).
 
 **도메인 이벤트:**
 

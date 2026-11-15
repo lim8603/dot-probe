@@ -1,5 +1,7 @@
 # SW 업데이트 주문 — 오더 축 결선 설계 (TASK-064 ④)
 
+> **근거 노트(번호 없는 문서)** — 현재 결정의 정본 = ADR-039 · ADR-049. 이 문서는 그 결정에 이른 논의 기록이며, 정본과 다르면 정본이 맞다.
+
 > ADR-048 이 **무엇을** 지을지 정했다. 이 문서는 실사 위에서 **어디에 붙일지**를 정한다.
 
 ---
@@ -370,7 +372,7 @@ Solution 이 양식 1건을 `InitFleet` 로 내려주고 → 상위가
 ### 6-1. ⚠ 발견 — 「배차 전 로봇 핀」이 미구현
 
 `SoftwareUpdate { release_id, robots }` 는 **지목된 로봇들**을 대상으로 한다. 그런데
-`mission_robot` 바인딩은 [`fleet_core.rs:1701`](../../servers/fleet/src/fleet_core.rs) 에서
+`mission_robot` 바인딩은 [`fleet_core.rs:1701`](../../../servers/fleet/src/fleet_core.rs) 에서
 **첫 배차 시점에만** 걸린다(`entry().or_insert`). 즉 지금은 **주문이 지목한 로봇을 미션에
 미리 묶는 경로가 없다** — `allocate_pinned` 은 `mission_robot` 에 **이미 있는 것만** 우선
 배정하고, 없으면 일반 배정(아무 능력 로봇)으로 흐른다. ④-a 의 `OrderIntent::Move { robot }`
@@ -404,7 +406,7 @@ Solution 이 양식 1건을 `InitFleet` 로 내려주고 → 상위가
 
 **실사가 굳힌 것** — 핀은 `mission_robot` 재사용이 맞았다. `begin_tick` 이 이미
 `gather_task_views().partition(|v| self.pinned_robot(v).is_some())` 로 **핀된 작업을 일반
-스케줄러에서 떼어** `allocate_pinned` 에만 준다([`fleet_core.rs:1232`](../../servers/fleet/src/fleet_core.rs)).
+스케줄러에서 떼어** `allocate_pinned` 에만 준다([`fleet_core.rs:1232`](../../../servers/fleet/src/fleet_core.rs)).
 그동안 그 맵은 `confirm_dispatch` 에서만 채워져 **첫 배차 후에만** 존재했다 — 그래서
 「주문이 지목한 로봇」을 미리 묶을 자리가 없었다. **인테이크에서 채우자 배정 코드는 한 줄도
 안 바뀌고** 핀이 선다.

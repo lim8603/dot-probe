@@ -110,7 +110,7 @@
 ## 5. 참조
 
 - [ia_map.md](ia_map.md) §6 (패턴 매핑 — 계보/딥링크 적용 대상) · [ui_spec.md](ui_spec.md) §3.1.1(패턴 카탈로그)·§7.3~7.4(토스트·폼·낙관적 잠금)
-- [design_decisions_solution_client.md](design_decisions_solution_client.md) §10(카탈로그)·§11(런타임 배제)·§13(JIT 원칙)
+- [design_decisions_solution_client.md](design_notes/design_decisions_solution_client.md) §10(카탈로그)·§11(런타임 배제)·§13(JIT 원칙)
 - ADR-020(버전 불변+해시 핀·배경 업데이트) · BR-SOL-03/04/08
 - 현행 시안 세트(#086): AppShell · 기준정보 9종 MasterDetail · GatePanel · LayoutEditorPanel · SolutionAssign · Login
 
@@ -196,7 +196,7 @@
 
 - [design_brief_058A.md](design_brief_058A.md) J1 CrudFormFrame(폼 골격 준용) · J2 VersionLineagePanel(SW 계보 — 구현은 후속)
 - [ui_spec.md](ui_spec.md) §3.1.1(설비·SW 행) · §7.3~7.4(폼·낙관적 잠금) / [ia_map.md](ia_map.md) §6
-- [design_decisions_solution_client.md](design_decisions_solution_client.md) §10(패턴 카탈로그) · §11(런타임 배제) · §13(JIT 원칙)
+- [design_decisions_solution_client.md](design_notes/design_decisions_solution_client.md) §10(패턴 카탈로그) · §11(런타임 배제) · §13(JIT 원칙)
 - domain_model §3.7(EquipmentType 7종·EquipmentProperties=타입별 JSON) · BR-SOL-04(서명 검증)
 - 서버 현행: `servers/solution/src/entities/sw_packages.rs`(multipart 업로드·Ed25519·SHA-256·256 MiB 상한)
 
@@ -283,7 +283,7 @@
 
 - [design_brief_058A.md](design_brief_058A.md) J1 CrudFormFrame(폼 골격) · **J2 VersionLineagePanel(기제작 — 058E에서 구현)**
 - [ui_spec.md](ui_spec.md) §3.1.2(솔루션 라이프사이클 — 화면 4행·상태 모델·불변식) / [ia_map.md](ia_map.md)
-- [design_decisions_solution_client.md](design_decisions_solution_client.md) §13(JIT 원칙)
+- [design_decisions_solution_client.md](design_notes/design_decisions_solution_client.md) §13(JIT 원칙)
 - ADR-020(핀 통일·게이트=검증+전환·롤백=재활성화) · ADR-022(배경당 단일 라이브 "관제 연결")
 
 
@@ -430,7 +430,7 @@
 - [ui_spec.md](ui_spec.md) §4.1(편집기 구조)·§4.2(도구·단축키)·§4.3(배경→오버레이 흐름) — **단, §4/§5의 "MapLibre" 표기는 stale이며 ADR-023으로 OpenLayers로 대체됨**
 - [ia_map.md](ia_map.md) — 라우트 `/solutions/:id/layout`, RBAC = 솔루션 관리 상속
 - ADR-020(배경/오버레이 소유 분리 · 핀 통일 · Layout Integrity) · **ADR-023(OpenLayers 단일 엔진 — 네이티브 m CRS · Modify/Draw/Snap 내장 · 배경=래스터 타일)**
-- [design_decisions_solution_client.md](design_decisions_solution_client.md) §4(명명: "배경"·"레이아웃")·§11.1(배경 미리보기=배경만)·§13(JIT 원칙)
+- [design_decisions_solution_client.md](design_notes/design_decisions_solution_client.md) §4(명명: "배경"·"레이아웃")·§11.1(배경 미리보기=배경만)·§13(JIT 원칙)
 - [design_brief_058E.md](design_brief_058E.md) — J5/J6 선례(헤더 밴드·핀 표시·412 안무 문법 준용)
 
 
@@ -538,7 +538,7 @@
 - [ui_spec.md](ui_spec.md) §3.1(기준정보 배경)·§4.3(배경→오버레이 흐름)·§5.2(타일 피라미드)
 - ADR-020(배경 버전 불변+해시 핀) · ADR-023(OpenLayers·m CRS·래스터 타일 z0~z9) · ADR-024(어휘 "배경", 소스 중립)
 - [design_brief_059.md](design_brief_059.md) — 편집기 셸 선례(핀 표시·읽기 전용 문법)
-- [design_decisions_solution_client.md](design_decisions_solution_client.md) §13(JIT 원칙)
+- [design_decisions_solution_client.md](design_notes/design_decisions_solution_client.md) §13(JIT 원칙)
 
 
 ---
@@ -1207,7 +1207,7 @@ v1 의 `dark` · `simRunning`(stopped/running/paused) · `injectionOn` 을 유�
 - [design_brief_058C.md](design_brief_058C.md) J3 SchemaFields(스텝 파라미터 동적 폼 준용)
 - [ui_spec.md](ui_spec.md) §3.1.1(작업지시서 행 = 패턴 A, Step 편집기, 버전·승인) / [ia_map.md](ia_map.md) §3·§6(`/master/work-instructions`, 패턴 A + 버전/승인)
 - domain_model §WorkInstructionPack(Root + PackHash·ApprovalState·ZoneBinding, 불변식 3) · BR-SOL-08 · BR-ROB-06
-- [design_decisions_task_command.md](design_decisions_task_command.md)(작업지시서 명명·StepKind) · task_command_domain_model(StepKind Primitive/PackRef)
+- [design_decisions_task_command.md](design_notes/design_decisions_task_command.md)(작업지시서 명명·StepKind) · task_command_domain_model(StepKind Primitive/PackRef)
 - 서버 스키마: `servers/solution/migrations/0009_create_work_instruction_packs.sql`·`0010_create_instruction_steps.sql` (구현 = TASK-137, family_id 는 migration 0017 신설)
 
 

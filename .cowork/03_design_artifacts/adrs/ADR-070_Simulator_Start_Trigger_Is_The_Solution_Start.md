@@ -7,7 +7,7 @@
 오더 시뮬레이터와 로봇 시뮬레이터의 시작 트리거를 **솔루션 시작(실행 모드 선택)** 하나로 일원화하고,
 프로세스 기동·환경변수·파일 설정으로 발현하던 나머지 트리거를 거둬들인다. 라이브 차단은 별도 장치가
 아니라 **기동 경로가 모드로 갈라지는 구조**로 성립한다. 상세 =
-[design_decisions_simulation_start_trigger.md](../design_decisions_simulation_start_trigger.md).
+[design_decisions_simulation_start_trigger.md](../design_notes/design_decisions_simulation_start_trigger.md).
 
 ## 상태
 **Accepted (#197 · Am.3 정지 순서 = #216 · Am.4 가상 로봇 = 로봇 서버 조립 = #264 · Am.5 주행 시뮬레이터 실행 · 이름 `robot-sim` = #296)** — Master 결정(「권고대로 진행하자」). 이월 **B33** 이 「착수 시 ADR 후보」라 적은 자리.

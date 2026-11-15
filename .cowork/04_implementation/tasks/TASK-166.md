@@ -394,7 +394,7 @@ B26 이 *"`InFlight` 는 「배차됨」의 뜻이지 「운반 중」이 아니
 **층을 갈라 쓴다** — 안전·모드 어휘 = **ISO 3691-4 · IEC 60204-1**(규제·인증이 걸린 실제 권위) ·
 전선 하한선 = **VDA5050**(*"벤더가 실제로 무엇을 보내는가"* 라는 사실에만) · **도메인 축의 존재
 여부 = 우리 + 현장 경험**. 전문 =
-[design_decisions_robot_state_axes.md](../../03_design_artifacts/design_decisions_robot_state_axes.md) §6.
+[design_decisions_robot_state_axes.md](../../03_design_artifacts/design_notes/design_decisions_robot_state_axes.md) §6.
 
 ### 검증 (#148 후반)
 

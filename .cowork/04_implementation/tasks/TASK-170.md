@@ -8,7 +8,7 @@
 | Intent | INT-002 · INT-006 · INT-007 |
 | 선행 | TASK-066 ④ (종결) |
 | ADR | [ADR-051](../03_design_artifacts/adrs/ADR-051_Fleet_Restart_Recovery.md) (Proposed) |
-| 설계 노트 | [design_decisions_fleet_restart_recovery.md](../03_design_artifacts/design_decisions_fleet_restart_recovery.md) |
+| 설계 노트 | [design_decisions_fleet_restart_recovery.md](../03_design_artifacts/design_notes/design_decisions_fleet_restart_recovery.md) |
 
 ---
 

@@ -1,5 +1,7 @@
 # 로봇 상태 축 — 설계 결정과 근거
 
+> **근거 노트(번호 없는 문서)** — 현재 결정의 정본 = `domain_model.md` 「상태는 한 칸이 아니라 세 축이다」 절 · 알람 축은 ADR-050 · ADR-054 · 누적 데이터는 ADR-091. 이 문서는 그 결정에 이른 논의 기록이며, 정본과 다르면 정본이 맞다.
+
 > **문서 역할:** Instance (설계 논의 기록). 결정은 ADR·`domain_model` 이 든다.
 > **작성 계기 (#148)** — TASK-166 이 한 칸에 접혀 있던 축을 갈랐고, 이 문서는 **그 분할의 근거와
 > 남은 결정거리**를 든다. 근거는 셋뿐이다: **안전 규격** · **우리 코드 실측** · **Master 현장 지식**.
@@ -32,7 +34,7 @@ mode.is_automatic() && fault.is_clear() && current_task.is_none()
 
 ## 2. 어휘와 배타성은 안전 규격에서 왔다
 
-조사 전문 = [`docs/safety/machine_safety_requirements.md`](../../docs/safety/machine_safety_requirements.md).
+조사 전문 = [`docs/safety/machine_safety_requirements.md`](../../../docs/safety/machine_safety_requirements.md).
 
 | 규격 | 무엇을 정해 주는가 |
 |---|---|
@@ -189,7 +191,7 @@ safetyState {
 > 오래 사용하고, 수리 시기가 다가오고… **예지보전에 사용될 수 있는 KPI**."* ·
 > *"배터리도 수명이 있고, 모터도 수명이 있고, **소모품**도 있을 수 있으니."*
 
-**첫 실입력이 이미 있다** — [`bms/types.rs`](../../ports/probe-device/src/bms/types.rs) 의
+**첫 실입력이 이미 있다** — [`bms/types.rs`](../../../ports/probe-device/src/bms/types.rs) 의
 **`soh: f32`**(State of Health). 배터리는 수명 있는 부품 중 **이미 측정값이 오는 유일한 것**인데
 계약에는 SoC 만 나른다.
 
@@ -225,7 +227,7 @@ safetyState {
 | **로봇 자신** | **우리에게 없다** |
 
 **충전 실측 — 내 의심은 틀렸고 더 나은 것이 나왔다.**
-[`fleet_core.rs`](../../servers/fleet/src/fleet_core.rs) 의 충전 사이클 시작 조건에
+[`fleet_core.rs`](../../../servers/fleet/src/fleet_core.rs) 의 충전 사이클 시작 조건에
 **`!input.available` 이면 건너뛴다**가 있다 → **작업 중인 로봇에 충전을 예약하지 않는다.**
 로봇이 **이미 idle 이 된 뒤** 반응한다.
 
@@ -253,8 +255,8 @@ safetyState {
 
 | 우리 것 | 값 | 어디에 |
 |---|---|---|
-| **`AlarmGrade`** | `Caution`(0.8배속) · `Warning`(0.5배) · `Danger`(0.2배) · `Emergency`(정지, **복구 가능**) · `Critical`(**정비 필요**, 자동 복구 불가) | [`probe-robot/types.rs`](../../core/probe-robot/src/types.rs) |
-| **`SafetyZone`** | `HardwareProtective`(래치 — **물리 Reset 버튼** 필요) · `SoftwareProtective`(물체가 나가면 **자동 복귀**) · `Warning`(감속) … | [`probe-device/protective_stop/types.rs`](../../ports/probe-device/src/protective_stop/types.rs) |
+| **`AlarmGrade`** | `Caution`(0.8배속) · `Warning`(0.5배) · `Danger`(0.2배) · `Emergency`(정지, **복구 가능**) · `Critical`(**정비 필요**, 자동 복구 불가) | [`probe-robot/types.rs`](../../../core/probe-robot/src/types.rs) |
+| **`SafetyZone`** | `HardwareProtective`(래치 — **물리 Reset 버튼** 필요) · `SoftwareProtective`(물체가 나가면 **자동 복귀**) · `Warning`(감속) … | [`probe-device/protective_stop/types.rs`](../../../ports/probe-device/src/protective_stop/types.rs) |
 
 **그리고 Fleet 계약에는 그 어느 것도 도달하지 않는다.** 지금 관제는 —
 

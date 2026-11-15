@@ -7,7 +7,7 @@
 설비를 **① 타입(레퍼런스·글로벌) → ② 개체(인스턴스·글로벌) → ③ 배치(솔루션 오버레이)** 세 층으로 세운다.
 타입과 개체는 **AppShell 에서만** 만들고, 레이아웃 편집기는 개체를 **고르고 놓기만** 한다(배치는 편집기에서만).
 오버레이 설비는 자기 UUID 를 발급하지 않고 **개체를 가리킨다.** 상세 =
-[design_decisions_equipment_identity.md](../design_decisions_equipment_identity.md).
+[design_decisions_equipment_identity.md](../design_notes/design_decisions_equipment_identity.md).
 
 ## 상태
 **Accepted (#182)** — Master 결정("이대로 확정"), 같은 세션에서 **정련 1건**: 편집기의 개체 신설도 뺀다("레이아웃 편집기에서도

@@ -1,8 +1,10 @@
 # 설계 노트 — 설비의 층 (타입 / 개체 / 배치)
 
-> **역할**: Instance (설계 결정 노트) · **상태**: **확정 (#182, 2026-09-03) → [ADR-062](adrs/ADR-062_Equipment_Is_Type_Instance_Placement.md) · 실행 = [TASK-173](../04_implementation/tasks/TASK-173.md)**
-> **막고 있는 것**: [ADR-060](adrs/ADR-060_Task_Target_Is_A_Structured_Binding.md) Slice 2(포트 소유) ·
-> [ADR-061](adrs/ADR-061_Direct_Communication_Profile_Model.md)(직접 통신이 걸리는 "설비" 가 어느 층인가)
+> **근거 노트(번호 없는 문서)** — 현재 결정의 정본 = ADR-062. 이 문서는 그 결정에 이른 논의 기록이며, 정본과 다르면 정본이 맞다.
+
+> **역할**: Instance (설계 결정 노트) · **상태**: **확정 (#182, 2026-09-03) → [ADR-062](../adrs/ADR-062_Equipment_Is_Type_Instance_Placement.md) · 실행 = [TASK-173](../../04_implementation/tasks/TASK-173.md)**
+> **막고 있는 것**: [ADR-060](../adrs/ADR-060_Task_Target_Is_A_Structured_Binding.md) Slice 2(포트 소유) ·
+> [ADR-061](../adrs/ADR-061_Direct_Communication_Profile_Model.md)(직접 통신이 걸리는 "설비" 가 어느 층인가)
 
 ---
 
@@ -70,7 +72,7 @@ graph TB
 ```
 
 **빨간 자리 하나가 전부다** — ③ 이 ② 를 가리키지 않고 자기 UUID 를 발급한다
-([LayoutEditorView.tsx:216](../../client/src/features/layout/LayoutEditorView.tsx) `crypto.randomUUID()`).
+([LayoutEditorView.tsx:216](../../../client/src/features/layout/LayoutEditorView.tsx) `crypto.randomUUID()`).
 
 ## Master 의 두 번째 걱정에 대한 답
 

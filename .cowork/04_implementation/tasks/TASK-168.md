@@ -9,7 +9,7 @@
 | 상태 | **Done (#151)** |
 | 신설 | 2026-08-10 (#148 에서 발견 · #151 착수·완료) |
 | 선행 | TASK-166 (Fleet 축 분리 — 어휘와 판단 도구가 거기서 왔다) |
-| 설계 근거 | [design_decisions_robot_layer_axes.md](../../03_design_artifacts/design_decisions_robot_layer_axes.md) |
+| 설계 근거 | [design_decisions_robot_layer_axes.md](../../03_design_artifacts/design_notes/design_decisions_robot_layer_axes.md) |
 
 ---
 

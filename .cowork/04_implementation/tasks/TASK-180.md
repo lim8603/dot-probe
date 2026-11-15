@@ -42,7 +42,7 @@ Master 3차 요청 중 **코드가 바꿀 것**을 한 TASK 로 든다. 시안�
 > 실사로 **원 요청(11.6)의 취지가 화면 배치가 아니라 「솔루션이 어느 시뮬레이터를 쓰는지 소유한다」**임이
 > 드러났다(개념설계 SOL-SLN-003 — 솔루션 시작이 시뮬레이터에 **기동 요청**을 보낸다). D10 권고가 그
 > 대조를 빠뜨렸다. Master 승인(#197)으로 **D10 을 뒤집는다.** 짝 TASK = **TASK-181**(트리거를 거두는 쪽) ·
-> 근거 = **ADR-070** · [설계 노트](../../03_design_artifacts/design_decisions_simulation_start_trigger.md).
+> 근거 = **ADR-070** · [설계 노트](../../03_design_artifacts/design_notes/design_decisions_simulation_start_trigger.md).
 
 ## 시안
 

@@ -217,5 +217,5 @@ D2 의 「어디까지 진행됐는가는 로봇이 진실을 든다(`lastNodeId
 
 ## 참조
 - **ADR-039** 플릿 데이터 정합(해시 no-op = 재동기화 공짜 · push 유지) · **ADR-038** 능력 관통(선언 vs 보고 truth 경계)
-- **TASK-066 ④** `fleet-epoch` 신호 + order-sim 고아 정리 · [design_decisions_fleet_restart_recovery.md](../design_decisions_fleet_restart_recovery.md)(이 결정의 설계 노트)
+- **TASK-066 ④** `fleet-epoch` 신호 + order-sim 고아 정리 · [design_decisions_fleet_restart_recovery.md](../design_notes/design_decisions_fleet_restart_recovery.md)(이 결정의 설계 노트)
 - 코드 앵커: `fleet_core.rs:384-442,413,421` · `runtime.rs:280-312,591-628` · `session.rs:101-143` · `serve.rs:782,1042` · `ports/probe-fleet-interface/src/state.rs:145`

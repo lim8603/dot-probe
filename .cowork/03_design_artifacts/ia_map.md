@@ -10,7 +10,7 @@
 |------|------|
 | 관련 Intent | INT-005 (Solution Client) |
 | 상위 문서 | [ui_spec.md](ui_spec.md) (§2 앱 구조, §3 화면 명세, §7.1 RBAC) |
-| 원천 결정 | [design_decisions_solution_client.md](design_decisions_solution_client.md) §1~13 · ADR-020(핀 통일) · ADR-021(작업 명령) · ADR-022(크로스맵/라이브 경계) |
+| 원천 결정 | [design_decisions_solution_client.md](design_notes/design_decisions_solution_client.md) §1~13 · ADR-020(핀 통일) · ADR-021(작업 명령) · ADR-022(크로스맵/라이브 경계) |
 | 관련 Task | TASK-141 (캐노니컬 반영, #087) → TASK-058 §A–E (구현) |
 | 버전 | 1.0 |
 | 상태 | Active (TASK-141 반영, 2026-07-14 #087) |

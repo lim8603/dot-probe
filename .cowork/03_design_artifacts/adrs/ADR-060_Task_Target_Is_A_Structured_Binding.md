@@ -15,6 +15,16 @@ tracer 범위 = Node·Port 두 변형뿐 — payload·zone·다중로봇 슬롯�
 **Accepted (#179)** — Master 결정("동의 그 방향으로"). 구조화 방향 = Accepted. 포트 **소유
 개념의 폭**(설비 / 더 넓은 상호작용 대상)과 **필수 여부**는 Slice 2 에서 확정하는 하위 결정.
 
+**Slice 2 확정 (#182 · #183)** — 미뤄 둔 두 하위 결정이 정해졌다. 2026-11-15(#438)에 근거 노트에서
+이 문서로 옮겨 적었다.
+
+- **소유의 폭 = 설비 한정.** `Port.equip_id: Option<String>` 은 같은 오버레이의 설비 **배치** id 를
+  가리킨다([ADR-062](ADR-062_Equipment_Is_Type_Instance_Placement.md) 결정 3). 랙 · 컨베이어는 설비 타입으로 등재한다.
+- **필수 여부 = 선택 + 검증.** `None` 은 물리만 있는 포트다. 서버는 매달린 소유(없는 배치 id)만
+  거부한다. 「직접통신을 켠 설비의 포트는 소속 필수」 검증은 직접통신 구현 쪽의 몫이다.
+
+근거 = [design_decisions_port_ownership.md](../design_notes/design_decisions_port_ownership.md).
+
 ## 날짜
 2026-08-30
 
@@ -31,7 +41,7 @@ target `{dock}-in` 함정이 이를 못 박는다.
 "포트 id → 접점 노드"로 풀고, 같은 노드 연속 포트는 드라이브 1회로 합친다. 그래서 구조화의
 파급은 **로봇이 어떻게 가느냐(물리)가 아니라 target 을 어떻게 표현·저작·검증하느냐**에 몰린다.
 
-작업 명령 도메인 설계([task_command_domain_model.md](../task_command_domain_model.md) §E1)가 이미
+작업 명령 도메인 설계([task_command_domain_model.md](../design_notes/task_command_domain_model.md) §E1)가 이미
 이 방향을 적어 뒀다: `TaskBinding{node?,zone?,equipment_id?,payload?,slot?}`·`JobTemplate.ParamSlot`.
 이 ADR 은 그중 **실 소비자가 있는 최소분(Node·Port)** 을 정본으로 착수한다.
 

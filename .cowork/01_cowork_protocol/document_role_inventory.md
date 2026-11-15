@@ -126,6 +126,7 @@
 | 경로 | 분류 | 누적 규모 | 비고 |
 |------|------|----------|------|
 | `03_design_artifacts/adr_registry.md` | 목록 문서 | 중간 | 승인된 결정 인덱스 |
+| `03_design_artifacts/design_notes/*.md` | 로그 / 아카이브 | 중간 | 번호 없는 근거 노트(#438 신설 · Master 승인) — ADR · 기준 본문에 이른 논의 기록. 머리에 「현재 결정의 정본」을 적는다 · 결정을 여기에만 두지 않는다 |
 | `03_design_artifacts/data_model.md` | 기준 본문 | 중간 | 데이터 구조 기준 |
 | `03_design_artifacts/domain_model.md` | 기준 본문 | 중간 | 도메인 구조 기준 |
 | `03_design_artifacts/domain_principles.md` | 기준 본문 | 낮음 | 현장 사실 · 설계 판정 원칙(#239 신설 · Master 승인). 새 원칙은 Master 확정 때만 |

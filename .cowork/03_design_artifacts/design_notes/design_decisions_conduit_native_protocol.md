@@ -1,5 +1,7 @@
 # 설계 노트 — `conduit` 네이티브 로봇 프로토콜 (VDA5050 강등 · 충실도=Capability)
 
+> **근거 노트(번호 없는 문서)** — 현재 결정의 정본 = ADR-052. 이 문서는 그 결정에 이른 논의 기록이며, 정본과 다르면 정본이 맞다.
+
 > 상태: **탐색 정리(pre-ADR)** — 2026-08-21 #004 논의 산출. 코드 변경 0. 이 노트가 향후 conduit **ADR 의 바탕**이다.
 > 관련: ADR-021(L0~L4 레이어링) · ADR-051(재시작 복구·`RecoveryPolicy`) · ADR-038(실행=보고 truth) · ADR-039(플릿 동기 no-op) · ADR-002 Amendment(factsheet=capability 원천) · ADR-001/BR-003(어댑터 계약·sim-agnostic)
 

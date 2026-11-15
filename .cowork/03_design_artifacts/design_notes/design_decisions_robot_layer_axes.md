@@ -1,5 +1,7 @@
 # 로봇 층 상태 축 — 설계 결정과 근거 (TASK-168)
 
+> **근거 노트(번호 없는 문서)** — 현재 결정의 정본 = `domain_model.md` 「로봇 층도 같은 세 축이다」 문단. 이 문서는 그 결정에 이른 논의 기록이며, 정본과 다르면 정본이 맞다.
+
 > **자매 문서** = [design_decisions_robot_state_axes.md](design_decisions_robot_state_axes.md)
 > (#148, Fleet 축). 이 문서는 **같은 병이 로봇 층에도 있다**는 것과, 그 층의 폭발
 > 반경이 달라 답이 어떻게 갈리는지를 적는다.

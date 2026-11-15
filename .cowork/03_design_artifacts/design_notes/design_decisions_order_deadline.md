@@ -1,5 +1,7 @@
 # 설계 노트 — 오더 기한 축 (TASK-066 슬라이스 ③-a, deadline tracer)
 
+> **근거 노트(번호 없는 문서)** — 현재 결정의 정본 = ADR-050. 이 문서는 그 결정에 이른 논의 기록이며, 정본과 다르면 정본이 맞다.
+
 > ADR-033 슬라이스 ③ 중 **deadline tracer** 부분. 알람(B20 `OrderFailed→Alarm`)은 ③-b 로 분리(Master #159).
 > 실사 지도 = 세션로그 #159 · Explore 정찰. 정본 착수 전 **구조 + 결정 포인트** 합의용.
 
@@ -83,4 +85,4 @@ order-sim **56** 그린(신규 tally 1) · workspace check · clippy/fmt 0.
 - ⚠ **solution DB 왕복 + 실 3프로세스 InitFleet 전달 미실시**(도커 미기동) → **TASK-067** 게이트(④-c/④-d 와 같은 자리).
 - **order-sim 대조 뷰**(`orderSimTypes.ts` union + `Tally` + 라벨 ko/en/zh + 분포 행)에 `deadline_exceeded` 추가 → **프론트 뷰 슬라이스**(현재는 백엔드 tracer라 화면 미반영).
 - **실패 보고 페이로드 위치**(D2) → **TASK-169**(ADR-035 증거 사다리).
-- ~~**`OrderFailed→Alarm`**(B20) → **③-b**~~ **✅ ③-b Done (#159, [ADR-050](adrs/ADR-050_Order_Alarms_Are_Events.md))** — 오더 알람=이벤트(`AlarmRaised`), 기한 초과=Danger·실패=Warning, 관제 알람 칩 표시. AlarmManager·상시 활성 패널은 로봇 fault 축 B20 으로.
+- ~~**`OrderFailed→Alarm`**(B20) → **③-b**~~ **✅ ③-b Done (#159, [ADR-050](../adrs/ADR-050_Order_Alarms_Are_Events.md))** — 오더 알람=이벤트(`AlarmRaised`), 기한 초과=Danger·실패=Warning, 관제 알람 칩 표시. AlarmManager·상시 활성 패널은 로봇 fault 축 B20 으로.

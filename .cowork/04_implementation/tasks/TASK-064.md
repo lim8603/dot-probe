@@ -9,7 +9,7 @@
 | 관련 Milestone | MS-008 |
 | 관련 Intent | INT-006 (AGT-001~009 · BR-AGT-01~03) |
 | 담당 | Forge |
-| 상태 | **Done (#157) — ①②③ (#142·#143·#144) · ④ 전부(a·b·c·d).** ④-a `OrderIntent` 4변형 포트 계약 (#151) · ④-b-① 작업양식 펼치기 (#153) · ④-b-②a 배차 전 로봇 핀 (#154) · ④-b-②b `service_point` 최근접 핀 이동 (#155) · ④-c 준비 신호→설치 트리거→완료 loopback + 전송 mTLS (#155·#156) · **④-d 콘솔 SW 업데이트 주문 다이얼로그 + Fleet `POST /orders` 브리지 (#157)** — 주문 하나가 사람 손에서 나 로봇을 업데이트하고 되돌린다(실 브라우저 E2E 6/6). ④ 상세 = [design_decisions_sw_update_order.md §5~§11](../../03_design_artifacts/design_decisions_sw_update_order.md) · 이월 라우팅 = 아래 **§종결 (#158)**. ⚠ 실 3서버 왕복+실 mTLS 실기동은 **TASK-067** 로 이관 |
+| 상태 | **Done (#157) — ①②③ (#142·#143·#144) · ④ 전부(a·b·c·d).** ④-a `OrderIntent` 4변형 포트 계약 (#151) · ④-b-① 작업양식 펼치기 (#153) · ④-b-②a 배차 전 로봇 핀 (#154) · ④-b-②b `service_point` 최근접 핀 이동 (#155) · ④-c 준비 신호→설치 트리거→완료 loopback + 전송 mTLS (#155·#156) · **④-d 콘솔 SW 업데이트 주문 다이얼로그 + Fleet `POST /orders` 브리지 (#157)** — 주문 하나가 사람 손에서 나 로봇을 업데이트하고 되돌린다(실 브라우저 E2E 6/6). ④ 상세 = [design_decisions_sw_update_order.md §5~§11](../../03_design_artifacts/design_notes/design_decisions_sw_update_order.md) · 이월 라우팅 = 아래 **§종결 (#158)**. ⚠ 실 3서버 왕복+실 mTLS 실기동은 **TASK-067** 로 이관 |
 | 의존 | TASK-002, TASK-014, TASK-100, **TASK-159 Done** · 실질 선행 = **TASK-149**(서명 발급) |
 | 근거 문서 | **ADR-048**(두 채널·두 국면·대리인) · **ADR-047**(발견·빌드 서명 키) · **ADR-046**(3층·권한 rung) · ADR-041(TLS·mTLS) · INT-006 |
 
@@ -519,7 +519,7 @@ stateDiagram-v2
 
 ## 슬라이스 ④ 실행 기록 (#151~#157) — 오더 축
 
-> **상세는 [design_decisions_sw_update_order.md §5~§11](../../03_design_artifacts/design_decisions_sw_update_order.md)**
+> **상세는 [design_decisions_sw_update_order.md §5~§11](../../03_design_artifacts/design_notes/design_decisions_sw_update_order.md)**
 > 과 각 세션 로그가 든다. 여기는 재개 핵심만 — registry 셀도 같은 서사를 든다(SSOT).
 
 | 슬라이스 | 세션 | 무엇 | 상세 |

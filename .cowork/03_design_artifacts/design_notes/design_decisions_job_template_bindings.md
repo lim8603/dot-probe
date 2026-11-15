@@ -1,5 +1,7 @@
 # 설계 노트 — 작업양식 자리(placeholder) 형식화
 
+> **근거 노트(번호 없는 문서)** — 현재 결정의 정본 = ADR-037 Amendment 3. 이 문서는 그 결정에 이른 논의 기록이며, 정본과 다르면 정본이 맞다.
+
 > TASK-060 작업 탭(Q2 잔여) 선행. #178(2026-08-30) 실사로 연 노트.
 > 관련 = ADR-037(가변 길이 시퀀스 · 자리는 범위 밖) · TASK-146(스켈레톤 형식화 이월 B5).
 
@@ -12,13 +14,13 @@
 확정했다: **자리라는 개념이 스택 어디에도 형식화되어 있지 않다.**
 
 - 자리는 `HostOrderStep.target` 문자열 안 `{name}` 토큰으로 **암묵적으로만** 산다
-  ([template.rs:122-155](../../servers/fleet/src/template.rs#L122-L155) `substitute` = 순수 문자열 치환).
+  ([template.rs:122-155](../../../servers/fleet/src/template.rs#L122-L155) `substitute` = 순수 문자열 치환).
 - Solution `validate_skeleton` 이 검증하는 필드는 `kind`·`action`·`pack_id` 뿐 —
-  `target`/자리는 **계약 밖** ([job_templates.rs:69-102](../../servers/solution/src/entities/job_templates.rs#L69-L102)).
+  `target`/자리는 **계약 밖** ([job_templates.rs:69-102](../../../servers/solution/src/entities/job_templates.rs#L69-L102)).
 - InitFleet 변환기가 `target` 을 best-effort 로만 읽는다
-  ([fleet_client.rs:341-374](../../servers/solution/src/fleet_client.rs#L341-L374)) — 주석이 "형식화는 TASK-146" 이라 못 박음.
+  ([fleet_client.rs:341-374](../../../servers/solution/src/fleet_client.rs#L341-L374)) — 주석이 "형식화는 TASK-146" 이라 못 박음.
 - **편집기가 `target` 을 저작하지 못한다** — `SkeletonStep` 은 `kind`/`action`/`pack_id` 뿐
-  ([jobTemplateMeta.ts:14-24](../../client/src/features/master/jobTemplateMeta.ts#L14-L24)).
+  ([jobTemplateMeta.ts:14-24](../../../client/src/features/master/jobTemplateMeta.ts#L14-L24)).
 - **시드에 자리를 쓰는 템플릿이 없다** — 메커니즘은 Fleet tracer 로만 존재.
 
 하류(제출·치환)는 이미 완성되어 대기한다: `SubmitOrderBody{template_id, bindings}`

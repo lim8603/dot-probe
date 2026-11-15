@@ -7,7 +7,7 @@
 설비 ↔ 로봇 직접 통신(PIO 계열)을 **단계 시퀀스 테이블 프로파일 + 계층 매체**로 모델링한다.
 프로파일 = 솔루션 소유 공유 자원(방향별 8비트 신호맵 + 단계별 기대입력·출력·타임아웃) · 설비 = 소비자
 (직접통신 여부 · 매체 · 프로파일 참조) · 포트 = 물리 엔드포인트(통신 ID). 상세 =
-[design_decisions_direct_comm_profile.md](../design_decisions_direct_comm_profile.md).
+[design_decisions_direct_comm_profile.md](../design_notes/design_decisions_direct_comm_profile.md).
 
 ## 상태
 **#253 개정 → [ADR-085](ADR-085_Equipment_Protocol_Execution.md) D7** — 결정 4(「5 초 자동 리셋 · 재시도 · `PIO_TIMEOUT` 원천 Control 고정」)를 대체한다: 원천 = 실행 주체(기본 로봇 카탈로그 알람) · 이재 전 = 재시도 기본 0 · 원래 위치 복귀 → ALL_OFF → 1 단계 · 이재 중 = 무조건 비상정지.
