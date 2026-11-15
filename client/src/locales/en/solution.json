@@ -805,23 +805,15 @@
   "settings": {
     "title": "Settings",
     "readOnly": "Read only",
-    "scope": "Applies to every solution on this server",
-    "sectionMeta": "Server-wide",
     "readOnlyBanner": "Read only — you cannot edit these",
-    "readOnlyDetail": "Only administrators edit settings — your role sees the values.",
-    "previewLabel": "Preview",
     "note": {
-      "readOnly": "Read only — you cannot edit these",
-      "empty": "An empty prefix cannot be saved",
-      "idle": "Saved values apply from the next batch add and gate check",
-      "saved": "Saved — applies from the next batch add and gate check"
+      "empty": "An empty prefix cannot be saved"
     },
     "batchPrefix": {
       "title": "Default prefixes for batch creation",
-      "robot": "Robot instances",
-      "equipment": "Equipment instances",
-      "payload": "Payload instances",
-      "why": "The batch dialog opens with this value — changing it there affects that batch only."
+      "robot": "Robots",
+      "equipment": "Equipment",
+      "payload": "Payloads"
     },
     "gate": {
       "title": "Promotion gate",

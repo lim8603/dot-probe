@@ -805,23 +805,15 @@
   "settings": {
     "title": "设置",
     "readOnly": "只读",
-    "scope": "适用于本服务器上的所有解决方案",
-    "sectionMeta": "服务器全局",
     "readOnlyBanner": "只读 — 没有编辑权限",
-    "readOnlyDetail": "仅 administrator 可编辑 — 当前权限只能查看值。",
-    "previewLabel": "预览",
     "note": {
-      "readOnly": "只读 — 没有编辑权限",
-      "empty": "前缀为空时无法保存",
-      "idle": "保存后，从下一次批量添加 · 升级判定起使用此值",
-      "saved": "已保存 — 从下一次批量添加 · 升级判定起生效"
+      "empty": "前缀为空时无法保存"
     },
     "batchPrefix": {
       "title": "批量添加前缀默认值",
-      "robot": "机器人实例",
-      "equipment": "设备实例",
-      "payload": "载运物实例",
-      "why": "批量添加对话框将以此值打开 — 在那里修改只影响那一批。"
+      "robot": "机器人",
+      "equipment": "设备",
+      "payload": "载运物"
     },
     "gate": {
       "title": "晋级门禁",
