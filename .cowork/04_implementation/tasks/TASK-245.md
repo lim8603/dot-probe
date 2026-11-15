@@ -61,7 +61,7 @@
 
 ### 6-3. Master 판정 대기 (메인이 정하지 않은 것)
 
-- **TASK-240 을 닫을지** — S1 – S6 Done · S7 ⑱-27 판정은 불합격(#388) 뒤 Pulse 가 고쳤고 그 뒤 주행은 가상 스캐너를 켠 채 돌았다. 남은 몫(S3b 짐 확장 · dev 모델 스캐너)이 이 Task 의 일인지.
+- ~~TASK-240 을 닫을지~~ ✅ Master 「권고대로」(#438) — Done · 남은 몫 둘은 이월 B154. 원래 물음 — S1 – S6 Done · S7 ⑱-27 판정은 불합격(#388) 뒤 Pulse 가 고쳤고 그 뒤 주행은 가상 스캐너를 켠 채 돌았다. 남은 몫(S3b 짐 확장 · dev 모델 스캐너)이 이 Task 의 일인지.
 - ~~ADR-046 · ADR-047 을 Accepted 로 올릴지~~ ✅ Master 「권고대로」(#438) — 둘 다 Accepted.
 - **MS-004 를 닫을지** — 진행 중 Task 없음 · Planned 3(TASK-040 · 041 · 099)만 남음.
 - **흡수된 것으로 보이는 Planned 8 행** — TASK-063(WASM 통합) · 094(문 PLC → ADR-102) · 092(HmiPanelPort) · 052 · 129(시뮬 엔진 → robot-sim) · 143(정량 능력 매칭 → TASK-201 S3) · 145(PayloadInstance → TASK-205 · 218) · 090 §A(HostInterfacePort — `ports/probe-host-interface` 가 이미 있음). 원장 한 줄과 코드 위치로 짐작한 것이라 ADR 대조 전이다.
