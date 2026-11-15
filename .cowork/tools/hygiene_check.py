@@ -14,6 +14,7 @@ import io
 import os
 import posixpath
 import re
+import subprocess
 import sys
 
 COWORK = ".cowork"
@@ -133,9 +134,26 @@ def check_open_tasks(rows):
     return out
 
 
+def main_checkout():
+    """메인 checkout 의 루트 — worktree 에서 돌면 그 바깥, 메인에서 돌면 None.
+
+    세션 로그 같은 gitignore 대상은 메인 checkout 에만 있어서, worktree(Lux · Pulse 좌석)에서
+    그 링크를 재면 대상이 없다. 그때는 메인 checkout 에서 한 번 더 찾는다."""
+    try:
+        common = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    root = os.path.dirname(os.path.normpath(common))
+    return None if os.path.normcase(root) == os.path.normcase(os.getcwd()) else root
+
+
 def check_links(documents):
-    """H5 — 살아 있는 문서의 상대 링크는 있는 파일을 가리킨다."""
+    """H5 — 살아 있는 문서의 상대 링크는 있는 파일을 가리킨다(worktree 에서는 메인 checkout 까지 본다)."""
     out = []
+    main = main_checkout()
     pattern = re.compile(r"\]\(([^)\s#]+)(#[^)\s]*)?\)")
     for path, text in documents.items():
         fenced = False
@@ -149,7 +167,7 @@ def check_links(documents):
                 if re.match(r"[a-z][a-z0-9+.-]*:", target) or target.startswith("/") or "<" in target or "{" in target:
                     continue
                 resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-                if not os.path.exists(resolved):
+                if not os.path.exists(resolved) and not (main and os.path.exists(os.path.join(main, resolved))):
                     out.append(("E", "H5", f"{path}:{number} 죽은 링크 → {target}"))
     return out
 
