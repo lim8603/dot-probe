@@ -168,7 +168,7 @@ mcap = { version = "0.25", default-features = false, features = ["zstd"] }
 # system (MES, WMS) fills order parameters with, in six sheets; csv and json are
 # written by hand. Pure Rust, MIT. It adds four crates (rust_xlsxwriter, zip, zlib-rs,
 # typed-path) to a shipped binary, so they appear in the SBOM (ADR-040).
-rust_xlsxwriter = { version = "0.99", default-features = false }
+rust_xlsxwriter = { version = "0.102", default-features = false }
 
 # Common value types (DB rows / JSON DTOs)
 uuid = { version = "1", features = ["v4", "serde"] }

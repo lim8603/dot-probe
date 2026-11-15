@@ -669,7 +669,10 @@ fn unpack_within(artifact: &[u8], version_dir: &Path, limit: u64) -> Result<(), 
         let mut entry = archive
             .by_index(index)
             .map_err(|e| InstallError::Unpack(e.to_string()))?;
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .map_err(|e| InstallError::Unpack(e.to_string()))?
+            .into_owned();
         if name.ends_with('/') || name.ends_with('\\') {
             continue; // Directory entries are created along with their files.
         }
@@ -700,12 +703,20 @@ fn unpack_within(artifact: &[u8], version_dir: &Path, limit: u64) -> Result<(), 
 /// Zip carries permission bits only optionally, and archives made on Windows have none. When
 /// missing, the agent sets them: without the execute bit on a Linux host, the install
 /// succeeds and only the start fails.
+///
+/// Only the read, write and execute bits are taken from the archive: a release never
+/// installs a setuid, setgid or sticky file.
 #[cfg(unix)]
 fn set_executable_bit(path: &Path, mode: Option<u32>) {
     use std::os::unix::fs::PermissionsExt as _;
-    let mode = mode.unwrap_or(0o755);
     // Best effort: failing the start with a clear reason beats failing the install here.
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o755));
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(unpacked_mode(mode)));
+}
+
+/// The permission bits an unpacked file gets from the mode its archive entry carries.
+#[cfg(any(unix, test))]
+fn unpacked_mode(mode: Option<u32>) -> u32 {
+    (mode.unwrap_or(0o755) & 0o777) | 0o755
 }
 
 #[cfg(not(unix))]
@@ -881,6 +892,16 @@ mod tests {
         unpack_within(&bomb, &dir, 6000).expect("6000 bytes within 6000");
         assert_eq!(std::fs::read(dir.join("b.bin")).unwrap().len(), 3000);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An entry's special bits are dropped, and every unpacked file can be run.
+    #[test]
+    fn an_unpacked_file_never_gets_setuid_setgid_or_sticky() {
+        assert_eq!(unpacked_mode(Some(0o104_755)), 0o755, "setuid");
+        assert_eq!(unpacked_mode(Some(0o102_755)), 0o755, "setgid");
+        assert_eq!(unpacked_mode(Some(0o101_777)), 0o777, "sticky");
+        assert_eq!(unpacked_mode(Some(0o100_644)), 0o755);
+        assert_eq!(unpacked_mode(None), 0o755);
     }
 
     /// A hold the software gave a code for reaches the stream with it and its retry hint.

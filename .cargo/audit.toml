@@ -36,10 +36,36 @@ ignore = [
     "RUSTSEC-2026-0098",
     "RUSTSEC-2026-0049",
     "RUSTSEC-2026-0104",
+
+    # RUSTSEC-2026-0382 — rustls-webpki 0.102.8, distrusted emSign intermediates.
+    #
+    # Verdict: **the same unfixable pin, and no path to the defect.** The copy
+    # only verifies robot certificates at the conduit MQTT broker, whose single
+    # trust anchor is the site's private CA; a chain through a public emSign
+    # intermediate cannot end there. Reasoning: vulnerability_management.md §4.1.
+    "RUSTSEC-2026-0382",
+
+    # RUSTSEC-2026-0346 · -0349 — rustls 0.22.4, client session values.
+    #
+    # Verdict: **client-side defects in a copy that only serves.** rustls 0.22.4
+    # comes through tokio-rustls 0.25 from rumqttd alone, the broker's listener.
+    # Every TLS client in the workspace, rumqttc included, is on the patched
+    # 0.23 line. Reasoning: vulnerability_management.md §4.1.
+    "RUSTSEC-2026-0346",
+    "RUSTSEC-2026-0349",
+
+    # RUSTSEC-2026-0459 — libsqlite3-sys 0.30.1, bundled SQLite before 3.54.0.
+    #
+    # Verdict: **an unfixable pin, reachable only by one who already owns the
+    # data folder.** The fix (>= 0.39) cannot be selected: sqlx-sqlite sits in
+    # the lockfile, never compiled, and caps the one `links = "sqlite3"` crate
+    # below 0.38 (sqlx 0.9.0 still does). The defect needs a crafted database
+    # and `-wal` pair; ours are files the server itself creates in its own data
+    # folder. Reasoning: vulnerability_management.md §4.1.
+    "RUSTSEC-2026-0459",
 ]
 
-# unsound and yanked warnings do not fail the run: the five current ones
-# (anyhow, event-listener, rand ×2, spin) are upstream internals we cannot fix.
-# They stay **visible** instead: they must show in the log so we notice when
-# upstream fixes them.
+# unmaintained, unsound and yanked warnings do not fail the run. They stay
+# **visible** instead: they must show in the log so we notice when upstream
+# moves. The current ones are listed in vulnerability_management.md §4.2.
 informational_warnings = ["unmaintained", "unsound", "yanked"]

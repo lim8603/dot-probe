@@ -247,11 +247,8 @@ fn archive_entry(artifact: &[u8], relative: &Path) -> Result<Vec<u8>, String> {
         if file.is_dir() {
             continue;
         }
-        let parts: Vec<&str> = file
-            .name()
-            .split(['/', '\\'])
-            .filter(|p| !p.is_empty())
-            .collect();
+        let name = file.name().map_err(|e| e.to_string())?.into_owned();
+        let parts: Vec<&str> = name.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
         if parts == wanted {
             let mut bytes = Vec::new();
             file.take(MAX_FILE_BYTES + 1)
