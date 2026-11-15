@@ -9943,6 +9943,49 @@ impl FleetCore {
         out
     }
 
+    /// Takes the place off each task that no robot in its place's estimate
+    /// could perform, so it is allocated as work to a place no robot has a way
+    /// to: to the first robot that can perform it, which finds no route and
+    /// raises the alarm. Estimates are by place, not by task, so a robot that
+    /// reaches the place but cannot do the work would otherwise keep the place
+    /// estimated, and the work would wait among robots none of which takes it,
+    /// without a word.
+    ///
+    /// Only capabilities are judged, not whether the robot is free this tick:
+    /// work an estimated robot can perform waits for it as any work waits for
+    /// a robot. See ADR-109.
+    fn unestimated_where_none_can(
+        tasks: Vec<TaskView>,
+        robots: &[RobotView],
+        estimates: &[PlaceEstimates],
+    ) -> Vec<TaskView> {
+        tasks
+            .into_iter()
+            .map(|mut task| {
+                let none_can = task
+                    .place
+                    .as_deref()
+                    .and_then(|place| estimates.iter().find(|e| e.place == place))
+                    .is_some_and(|estimate| {
+                        !estimate.robots.iter().any(|(robot, _)| {
+                            robots
+                                .iter()
+                                .find(|r| r.robot_id == *robot)
+                                .is_some_and(|r| {
+                                    task.required_capabilities
+                                        .iter()
+                                        .all(|cap| r.capabilities.has(cap.as_str()))
+                                })
+                        })
+                    });
+                if none_can {
+                    task.place = None;
+                }
+                task
+            })
+            .collect()
+    }
+
     /// Allocates this tick's work and turns it into dispatches, each with its
     /// route; settles what is held back. Returns how many allocations were made,
     /// the update-ready signals the dispatches raise, and the free tasks no robot
@@ -9983,6 +10026,7 @@ impl FleetCore {
         } else {
             self.estimate(&free_tasks, &robots, inputs)
         };
+        let free_tasks = Self::unestimated_where_none_can(free_tasks, &robots, &estimates);
         let context = AllocationContext {
             tasks: free_tasks.clone(),
             robots,
@@ -12625,22 +12669,29 @@ impl FleetCore {
         if let_past() == Some(true) {
             return true;
         }
-        let mut seen = HashSet::from([holder]);
-        let mut waiting = vec![holder];
-        while let Some(one) = waiting.pop() {
-            let Some(wait) = self.node_waits_before.get(&one) else {
-                return false;
-            };
-            if wait.holders.is_empty() {
-                return false;
-            }
-            for other in &wait.holders {
-                if *other != robot && seen.insert(*other) {
-                    waiting.push(*other);
-                }
-            }
+        self.freed_by(holder, robot, &mut HashMap::new())
+    }
+
+    /// Whether every wait `one` stands in, as the tick began, ends at `robot`.
+    ///
+    /// `walked` holds each robot's answer once known, and `false` while its
+    /// own waits are being walked: a wait that comes back to a robot still
+    /// being walked is a ring `robot` is not in, which `robot` moving does not
+    /// break. A robot two waits meet at is answered once for both.
+    fn freed_by(&self, one: Uuid, robot: Uuid, walked: &mut HashMap<Uuid, bool>) -> bool {
+        if let Some(&known) = walked.get(&one) {
+            return known;
         }
-        true
+        walked.insert(one, false);
+        let freed = self.node_waits_before.get(&one).is_some_and(|wait| {
+            !wait.holders.is_empty()
+                && wait
+                    .holders
+                    .iter()
+                    .all(|other| *other == robot || self.freed_by(*other, robot, walked))
+        });
+        walked.insert(one, freed);
+        freed
     }
 
     /// Whether `robot` drives on from `node` clear of the zones `zones`: it does
@@ -24956,6 +25007,99 @@ pub(crate) mod tests {
         core.begin_tick(&[input(robot, 100.0, 0.0, false)]);
         core.begin_tick(&[input(robot, 100.0, 0.0, false)]);
         assert!(!alarm_up(&core), "nothing waits for a route any more");
+    }
+
+    /// Work no robot that can perform it has a way to raises the route alarm,
+    /// though a robot that cannot perform it reaches its place: that robot's
+    /// way is no way for the work. Left to the place's estimate, the work
+    /// would wait for a robot that never takes it, without a word. Once a way
+    /// opens, the capable robot takes it and the alarm goes. See ADR-109.
+    #[test]
+    fn work_no_capable_robot_reaches_raises_the_route_alarm() {
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        let links = [graph.links().to_vec(), two_way("IB", "I", "B").to_vec()].concat();
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones);
+        core.set_overrides(Overrides::from_wire([
+            ("link", "IB", false),
+            ("link", "IB~r", false),
+        ]));
+        let task = Task::new("navigate")
+            .with_target("B")
+            .with_capability(capability::NAVIGATION)
+            .with_capability(capability::MANIPULATION);
+        let mission = Mission::new(MissionSpec::new("m"), TaskDag::new(vec![task]).unwrap());
+        core.submit_mission(mission).unwrap();
+        let reaching = input(Uuid::new_v4(), 0.0, 0.0, true);
+        let mut capable = input(Uuid::new_v4(), 100.0, 0.0, true);
+        capable.capabilities.add(capability::MANIPULATION);
+        let alarm_up = |core: &FleetCore| {
+            core.active_alarms()
+                .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE)
+        };
+
+        for _ in 0..2 {
+            let d = core.begin_tick(&[reaching.clone(), capable.clone()]);
+            assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+        }
+        assert!(alarm_up(&core), "the work waits for a way, and says so");
+        assert_eq!(core.missions().len(), 1, "the work is kept");
+
+        core.set_overrides(Overrides::from_wire([
+            ("link", "IB", true),
+            ("link", "IB~r", true),
+        ]));
+        let d = core.begin_tick(&[reaching, capable.clone()]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(d.dispatches[0].robot_id, capable.robot_id);
+        assert!(!alarm_up(&core));
+    }
+
+    /// A robot holding a way out goes on once the robot asking moves only if
+    /// every wait it stands in ends at that robot. A ring of waits the asking
+    /// robot is not in stands as it is when it moves, though each robot in the
+    /// ring is met twice on the walk; two waits that meet at one robot that
+    /// waits for the asking robot both end there.
+    #[test]
+    fn a_holder_in_a_ring_of_waits_does_not_go_on() {
+        let mut core = core_with_world();
+        let [asking, holder, other, third] = [(); 4].map(|()| Uuid::new_v4());
+        let wait = |holders: Vec<Uuid>| NodeWait {
+            node: "M".into(),
+            holders,
+            kind: WaitKind::Node,
+        };
+        let progress = HashMap::new();
+
+        core.node_waits_before.insert(holder, wait(vec![other]));
+        core.node_waits_before.insert(other, wait(vec![holder]));
+        assert!(!core.goes_on(holder, "B", asking, &progress), "a ring");
+
+        core.node_waits_before
+            .insert(holder, wait(vec![asking, other]));
+        assert!(
+            !core.goes_on(holder, "B", asking, &progress),
+            "a ring beside"
+        );
+
+        core.node_waits_before
+            .insert(holder, wait(vec![other, third]));
+        core.node_waits_before.insert(other, wait(vec![asking]));
+        core.node_waits_before.insert(third, wait(vec![other]));
+        assert!(
+            core.goes_on(holder, "B", asking, &progress),
+            "two waits, one end"
+        );
+
+        core.node_waits_before.insert(holder, wait(vec![asking]));
+        assert!(core.goes_on(holder, "B", asking, &progress));
     }
 
     // ── Job template expansion ──────────────────────────────────────────────
