@@ -32,7 +32,7 @@
 //! | `ORDER_SIM_SEED` | `1` | Fallback RNG seed (BR-004) — a synced scenario carries its own |
 //! | `ORDER_SIM_RATE` | `1.0` | Fallback speed multiplier — `10` runs a 10-min cycle in 1 min |
 //! | `ORDER_SIM_CANCEL_RATE` | `0.0` | Fallback share of publications withdrawn on purpose (ADR-034) |
-//! | `ORDER_SIM_START` | `one-period-out` | With `ORDER_SIM_SCHEDULE` only: when each rule fires first — `spread` draws it evenly over the rule's first period, so rules slower than the run still fire in it |
+//! | `ORDER_SIM_START` | `one-period-out` | When each rule fires first, for a synced scenario and a schedule file alike — `spread` draws it evenly over the rule's first period, so rules slower than the run still fire in it |
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -42,9 +42,9 @@ use probe_order_sim_server::http::{
     TokenVerifier,
 };
 use probe_order_sim_server::{
-    CancelInjector, CancelKind, ConfigSource, DueOrder, EndReason, Journal, OrderProgress, Outcome,
-    PayloadLocation, Publication, RejectionReason, Schedule, ScheduleSet, ScheduleStep,
-    SimSnapshot, StatusUpdate, SyncDecision, sync_decision,
+    CancelInjector, CancelKind, ConfigSource, DueOrder, EndReason, FirstFiring, Journal,
+    OrderProgress, Outcome, PayloadLocation, Publication, RejectionReason, Schedule, ScheduleSet,
+    ScheduleStep, SimSnapshot, StatusUpdate, SyncDecision, sync_decision,
 };
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
@@ -254,9 +254,34 @@ fn schedules_from(snapshot: &SimulationSnapshot) -> Result<Vec<Schedule>, String
         .collect()
 }
 
+/// The scenario a pushed snapshot describes, checked in full before it may replace
+/// the running one. Its rules first fire as `ORDER_SIM_START` says, the same as a
+/// schedule file's.
+///
+/// # Errors
+///
+/// Every error is an invalid argument: the snapshot, not the simulator, is wrong.
+fn scenario(
+    snap: &SimulationSnapshot,
+    start: FirstFiring,
+) -> Result<(ScheduleSet, f64, f64, u64), String> {
+    if !(snap.rate.is_finite() && snap.rate > 0.0) {
+        return Err("rate must be a positive number".to_owned());
+    }
+    if !(snap.cancel_rate.is_finite() && (0.0..=1.0).contains(&snap.cancel_rate)) {
+        return Err("cancel_rate must be between 0.0 and 1.0".to_owned());
+    }
+    let set = ScheduleSet::new(schedules_from(snap)?, snap.seed)
+        .map_err(|e| e.to_string())?
+        .with_start(start, snap.seed);
+    Ok((set, snap.rate, snap.cancel_rate, snap.seed))
+}
+
 /// The Solution's push surface (ADR-043) — `SyncSimulation` over gRPC.
 struct SyncService {
     runtime: Arc<Mutex<Runtime>>,
+    /// When a synced scenario's rules first fire (`ORDER_SIM_START`, read at startup).
+    start: FirstFiring,
 }
 
 #[tonic::async_trait]
@@ -274,27 +299,12 @@ impl OrderSimSyncService for SyncService {
         }
         // Built and validated before the lock — a bad snapshot must not stall
         // the publish loop, and refusing it must leave the running one intact.
-        let prepared = match &body.snapshot {
-            Some(snap) => {
-                if !(snap.rate.is_finite() && snap.rate > 0.0) {
-                    return Err(tonic::Status::invalid_argument(
-                        "rate must be a positive number",
-                    ));
-                }
-                if !(snap.cancel_rate.is_finite() && (0.0..=1.0).contains(&snap.cancel_rate)) {
-                    return Err(tonic::Status::invalid_argument(
-                        "cancel_rate must be between 0.0 and 1.0",
-                    ));
-                }
-                let set = ScheduleSet::new(
-                    schedules_from(snap).map_err(tonic::Status::invalid_argument)?,
-                    snap.seed,
-                )
-                .map_err(|e| tonic::Status::invalid_argument(e.to_string()))?;
-                Some((set, snap.rate, snap.cancel_rate, snap.seed))
-            }
-            None => None,
-        };
+        let prepared = body
+            .snapshot
+            .as_ref()
+            .map(|snap| scenario(snap, self.start))
+            .transpose()
+            .map_err(tonic::Status::invalid_argument)?;
 
         let mut rt = lock(&self.runtime);
         let response = match sync_decision(
@@ -343,6 +353,7 @@ impl OrderSimSyncService for SyncService {
 /// that matters is a certificate.
 fn serve_sync(
     runtime: Arc<Mutex<Runtime>>,
+    start: FirstFiring,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let addr =
         std::env::var("ORDER_SIM_GRPC_ADDR").unwrap_or_else(|_| DEFAULT_GRPC_ADDR.to_string());
@@ -373,7 +384,10 @@ fn serve_sync(
 
     tokio::spawn(async move {
         if let Err(e) = builder
-            .add_service(OrderSimSyncServiceServer::new(SyncService { runtime }))
+            .add_service(OrderSimSyncServiceServer::new(SyncService {
+                runtime,
+                start,
+            }))
             .serve(socket)
             .await
         {
@@ -493,10 +507,7 @@ fn seed() -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
 /// `ORDER_SIM_START`, defaulted to one period out. A set-but-unknown value is a
 /// startup error: a run meant to start spread that quietly started one period out
 /// would leave the slow rules' equipment idle and look like a traffic problem.
-#[cfg(feature = "dev-schedule")]
-fn start() -> Result<probe_order_sim_server::FirstFiring, Box<dyn std::error::Error + Send + Sync>>
-{
-    use probe_order_sim_server::FirstFiring;
+fn start() -> Result<FirstFiring, Box<dyn std::error::Error + Send + Sync>> {
     match std::env::var("ORDER_SIM_START").as_deref() {
         Err(_) | Ok("one-period-out") => Ok(FirstFiring::OnePeriodOut),
         Ok("spread") => Ok(FirstFiring::Spread),
@@ -954,7 +965,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         verifier,
     )
     .await?;
-    serve_sync(Arc::clone(&runtime))?;
+    serve_sync(Arc::clone(&runtime), start()?)?;
     // The agent's lower axis. Opened last of the three so the two surfaces that
     // actually run the simulation are up before anything can be asked whether
     // it is safe to take them down.
@@ -1275,6 +1286,45 @@ fn settle_after_restart(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pushed scenario of two hourly rules, slower than any test run.
+    fn hourly_snapshot() -> SimulationSnapshot {
+        let rule = |name: &str| probe_proto::ordersim::ReservationRule {
+            name: name.to_owned(),
+            origin: "A".to_owned(),
+            destination: "B".to_owned(),
+            payload_type: "tote".to_owned(),
+            period_secs: 3_600,
+            ..Default::default()
+        };
+        SimulationSnapshot {
+            rate: 1.0,
+            seed: 42,
+            reservations: vec![rule("first"), rule("second")],
+            ..Default::default()
+        }
+    }
+
+    /// `ORDER_SIM_START` reaches a scenario the Solution pushes, not only a schedule
+    /// file: set to spread, a synced run's rules first fire inside their first period
+    /// instead of all at one period out.
+    #[test]
+    fn a_synced_scenario_first_fires_as_order_sim_start_says() {
+        let first_due = |start| {
+            let (set, ..) = scenario(&hourly_snapshot(), start).expect("a valid snapshot");
+            set.views(0)
+                .into_iter()
+                .map(|v| v.next_due_in_ms.expect("an active rule"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(first_due(FirstFiring::OnePeriodOut), [3_600_000, 3_600_000]);
+        let spread = first_due(FirstFiring::Spread);
+        assert!(
+            spread.iter().all(|&ms| ms < 3_600_000),
+            "spread first firings fall inside the first period: {spread:?}"
+        );
+        assert_ne!(spread[0], spread[1], "each rule draws its own first firing");
+    }
 
     /// A journal with `ids` accepted and open.
     fn open_orders(ids: &[&str]) -> Journal {
