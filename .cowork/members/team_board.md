@@ -30,7 +30,7 @@
 |---------|--------|----------|----------|----------|------|
 | Master | 프로젝트 오너 | 의사결정, 도메인 지식 | 전체 승인·방향 | lim8603 | 배정완료 |
 | Forge | Backend 개발 | Rust, gRPC, DB | Core/Server 크레이트, 서버 구현 | AI (Claude Code) | 배정완료 |
-| Lux | Frontend 개발 | React, TypeScript, MUI | 클라이언트 4개 뷰, WASM 통합 | AI (Claude Code) | 배정완료 |
+| Lux | Frontend 개발 | React, TypeScript, MUI | 클라이언트(`client/`) · 디자인 왕복(`design/`) — 서버 · 계약 · 생성물은 메인에 요청([profile](lux/profile.md)) | AI (Claude Code · worktree `dot-probe-lux`) | 배정완료 · 별도 세션 #439(TASK-246) |
 | Sage | Reviewer | 코드 리뷰, 테스트 | 리뷰, E2E/통합 테스트, 검증 | AI (Claude Code) | 배정완료 |
 | Pulse | 로봇 측 실시간 개발 | Rust 실시간 · PREEMPT_RT · 장치 I/O | 로봇 실행 코드(`servers/robot` · `core/probe-runtime` · `core/probe-robot` · 장치 · 드라이버) · RT PC 설정 · 측정 · ADR-078. 공유 크레이트 · Fleet ↔ 로봇 계약은 요청으로 넘긴다([profile](pulse/profile.md)) | AI (Claude Code · worktree `dot-probe-rt`) | 배정완료 (#243) |
 
@@ -75,6 +75,7 @@
 |------|------|------|------|------|
 | 2026-04-04 | 전 역할 초기 배정 | (미배정) | Master/Forge/Lux/Sage | 프로젝트 팀 구성 확정 |
 | 2026-10-03 | Pulse 신설 · TASK-195 P5 ~ P7 · TASK-199 S9 배정 | Forge(S9) | Pulse | #243 Master — RT 리눅스 쪽 로봇 실행 코드만 |
+| 2026-11-15 | Lux 별도 세션 · TASK-247 배정 | 메인(Forge 겸임) | Lux | #439 Master(TASK-246) — `client/` · `design/` 만 |
 
 ---
 

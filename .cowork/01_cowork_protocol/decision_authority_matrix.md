@@ -83,7 +83,7 @@ AI와 Human이 협업할 때, 모든 결정에 동일한 수준의 검증이 필
 - 1인 프로젝트라도 **동료 합류가 현실적 시야에 있으면** 좌석 정의를 적극적으로 갖춘다(team 정의 + solo 부기가 기본 조합).
 - 합류 시야가 막연하면 좌석을 최소로 두거나 단일 Master 좌석만 유지한다 — 쓰지 않을 조직도를 매 세션 관리하지 않는다.
 
-**Probe 적용:** `협업 실행 모드 = solo` — Master(lim8603) 1인이 Forge/Lux/Sage/Pulse 좌석을 겸한다(Pulse = 로봇 측 실시간 · #243). 좌석 정의는 미래 동료 온보딩용으로 유지, 매 세션 역할별 부기는 생략. 관련 실행 방식은 [role_realization.md](role_realization.md)(F-07).
+**Probe 적용:** `협업 실행 모드 = solo` — Master(lim8603) 1인이 Forge/Lux/Sage/Pulse 좌석을 겸한다(Pulse = 로봇 측 실시간 · #243 · Lux = 프런트엔드 별도 세션 · #439 TASK-246 — 두 좌석의 작업은 메인 세션이 `project_state.md` 의 📨 · 🖌 칸으로 지시한다). 좌석 정의는 미래 동료 온보딩용으로 유지, 매 세션 역할별 부기는 생략. 관련 실행 방식은 [role_realization.md](role_realization.md)(F-07).
 
 ---
 

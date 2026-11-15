@@ -173,6 +173,61 @@ docker compose exec timescale psql -U probe -d postgres -c 'CREATE DATABASE prob
 
 시험 DB 이름은 `_test` 로 끝나야 한다 — 관제 원장 스위트는 다른 이름을 거부한다(개발 DB 보호). 마이그레이션은 시험이 접속할 때 스스로 적용한다.
 
+### 2-5. 빌드 표 — 바이너리 · 피처 · 좌석 · 산출물 자리 (#439 · TASK-246 S0)
+
+피처를 빠뜨리면 조용히 다른 것이 뜬다(`insecure-plaintext` 없이 = TLS 전용으로 기동 거부 #129 · `serve` 조합의 컴파일 오류를 WSL 게이트가 늦게 잡음 #436). **빌드 명령의 정본은 이 표다** — 스크립트(`run-local-stack.ps1` · `start-stack-*.ps1` · `gates.py`)가 이 표와 다르면 스크립트를 이 표에 맞춘다. 워크스페이스 58 패키지 · 바이너리 14 · 손으로 쓴 피처 22(2026-11-15 `cargo metadata`).
+
+**바이너리**
+
+| 바이너리 (패키지) | 피처 — 로컬 · 판 | 무엇에 | 빌드하는 좌석 |
+|---|---|---|---|
+| `solution-serve` (`probe-solution-server`) | `insecure-plaintext` (현장 = 없음 · TLS) | 로컬 스택 · 판의 Solution(8080 · 에이전트 27420 · 관제 신호 27421) | 메인 |
+| `solution-serve-test` (같은 패키지) | `test-support,insecure-plaintext` | **e2e 전용** — 강제 삭제 경로가 있다(`solution-serve` 로는 e2e 셋업이 일부러 멈춘다 · §4) | Lux · 메인 |
+| `solution-migrate` · `solution-seed` · `solution-sign-package` | 없음 | 스키마 · 시드 · 패키지 서명(로컬 스택이 `sign-package` 를 함께 빌드) | 메인 |
+| `solution-openapi` · `fleet-openapi` | 없음 · `serve` | `servers/<svc>/openapi.json` → `npm run gen:api[:fleet]`(§4 「openapi 재생성」) | 메인(아래 생성물 규칙) |
+| `fleet-serve` (`probe-fleet-server`) | `serve,insecure-plaintext` · 판 = `--release` | 관제 | 메인 |
+| `agent-serve` (`probe-agent-server`) | `serve,insecure-plaintext` | 에이전트 | 메인 |
+| `order-sim-serve` (`probe-order-sim-server`) | `serve,insecure-plaintext,dev-schedule` | 판의 주문 발생기(파일 스케줄) | 메인 |
+| `robot-sim-serve` (`probe-robot-sim-server`) | `insecure-plaintext` · 판 = `--release` | 판의 가상 로봇 N 대 | 메인 · Pulse |
+| `robot-serve` (`probe-robot-server`) | 기본 = `reflector,virtual` · 실기 = `--no-default-features` | 로봇 서버 · RT PC | Pulse |
+| `conduit-robot` (`probe-fleet-interface-conduit`) | 없음 | 이중화 드릴(`deploy/drills/r8_redundancy.py`) | 메인 |
+| `probe-cert-issue` (`probe-tls`) | 기본 = `issue` | 로컬 인증서 발급 | 모두 |
+| wasm `probe-world` (`wasm-pack` · `wasm32-unknown-unknown` · `--release`) | `wasm` | `client/src/wasm/probe-world/`(커밋 · ADR-096) ← `npm run gen:wasm` | 메인(아래 생성물 규칙) |
+
+**라이브러리 피처**(바이너리를 직접 만들지 않는 것): `probe-world` `seeded-protocols`(핸드셰이크 · conduit · 가상 PIO · 로봇 · robot-sim 이 켬) · `openapi` · `wasm` · `probe-event` `wasm` · `probe-runtime` `test-support`(로봇 서버 시험) · `probe-fleet-server` `test-support` · `probe-tls` `grpc` · `issue` · conduit `embedded-broker`(관제가 켬). 게이트의 피처 조합 = `gates.py` — 기본 · `--all-features` clippy 둘 · 로봇 `--no-default-features` clippy · 관제 · 에이전트 시험 `serve,insecure-plaintext`.
+
+**생성물 규칙(누가 다시 만드는가)** — 서버 계약(REST · wasm 소스)을 바꾼 **메인이 같은 커밋에서** `openapi.json` · `client/src/api/generated*.ts` · `client/src/wasm/probe-world/` 를 다시 만든다. Lux 는 생성물을 고치지 않고, 계약이 필요하면 메인에 요청한다(TASK-246). 그래서 Lux 좌석이 빌드하는 Rust 는 e2e 용 `solution-serve-test` 하나다.
+
+**산출물 자리(`target/`) — worktree 마다 따로 생긴다**
+
+| 자리 | 경로 | 2026-11-15 | 지침 |
+|---|---|---|---|
+| 메인 | `D:\GitHub\lim8603\dot-probe\target` | 68.3 GB | 60 GB(Master #305 · #319 — 넘으면 묻지 않고 지운 뒤 알린다) |
+| Pulse | `D:\GitHub\lim8603\dot-probe-rt\target` | 48.4 GB | 60 GB(메인과 같게 · Pulse 마감 때 잰다) |
+| Lux | `D:\GitHub\lim8603\dot-probe-lux\target` | 0 | 15 GB(`solution-serve-test` 하나) |
+| WSL 클론 | `~/…/target` | — | 20 GB(§3-3) |
+
+- 한 Windows 안에서 좌석끼리 `CARGO_TARGET_DIR` 을 함께 쓰지 않는다 — 소스 경로가 달라 산출물이 겹치지 않고(크기는 그대로) 빌드 잠금만 서로 기다린다.
+- **Pulse 가 지연 · RT 를 재는 동안에는 어느 좌석도 빌드하지 않는다**(전역 지침 · 메모리 `real-fleet-drill`) — Lux 는 e2e 서버 빌드 전에 메인에 시점 신호를 받는다.
+
+**Lux 의 e2e 는 판 스택과 따로 띄운다** — 판 스택이 8080 · 27420 · 27421 · 5173 · 개발 DB(`probe_solution`)를 쓰고, e2e 가 개발 DB 에 남긴 솔루션이 첫 화면을 차지한 일이 있었다(B147 ⑥).
+
+```powershell
+# Lux worktree 에서 — 포트 · DB · 저장소를 모두 판 스택과 다르게
+$env:BIND_ADDR                = "127.0.0.1:8180"
+$env:SOLUTION_AGENT_GRPC_ADDR = "127.0.0.1:27520"
+$env:SOLUTION_FLEET_GRPC_ADDR = "127.0.0.1:27521"
+$env:DATABASE_URL     = "postgresql://probe:probe@localhost:5432/probe_solution_e2e"   # 기동 때 스스로 마이그레이션
+$env:OTA_STORAGE_ROOT = "storages/e2e/ota"
+$env:MAP_STORAGE_ROOT = "storages/e2e/map"
+# JWT_SECRET · OTA_PUBLIC_KEY = client/playwright.config.ts 머리 그대로
+cargo run -p probe-solution-server --bin solution-serve-test --features test-support,insecure-plaintext
+# client/: vite 5273 · 프록시 → 8180 (playwright.config.ts 가 이 env 를 읽게 하는 것이 Lux 의 첫 고침 — TASK-246 S0)
+$env:VITE_API_PROXY_TARGET = "http://localhost:8180"
+```
+
+`probe_solution_e2e` 는 한 번 만든다: `docker compose exec postgres psql -U probe -d postgres -c 'CREATE DATABASE probe_solution_e2e OWNER probe;'`.
+
 ---
 
 ## 3. 검증 — "현재처럼" 이 됐는가
