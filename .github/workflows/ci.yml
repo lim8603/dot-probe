@@ -88,10 +88,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A test that hangs would otherwise run to GitHub's 360-minute default, and
     # the macOS leg bills 10x. Bounds sit above the slowest runs measured
-    # (Windows 44, Linux 26, macOS 16 minutes warm). A Windows run with no
+    # (Windows 44, Linux 26 minutes; macOS ran past 25, its slow runner
+    # stretching the robot drills about tenfold). A Windows run with no
     # cache took longer than 60, and a cancelled run saves no cache, so every
     # later one starts cold again: its bound leaves room for a cold build.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || matrix.os == 'windows-latest' && 90 || 60 }}
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 40 || matrix.os == 'windows-latest' && 90 || 60 }}
     strategy:
       fail-fast: false
       matrix:

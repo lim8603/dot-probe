@@ -77,7 +77,7 @@ Gemini Antigravity는 기록이 필요한 작업(결정 · 파일 변경 · 미�
 리포가 비공개라 CI 는 계정의 **GitHub Free 월 2,000분**을 쓴다(청구 환산 = Linux 1× · Windows 2× · macOS 10× · 잡마다 분 단위
 올림). 초과하면 요금이 아니라 **실행 차단**이므로 판단 기준은 가용성이다: *지금 태우면 정작 필요할 때 못 도는가.*
 
-- **풀런 한 번 ≈ 180~240 환산분**(2026-10-02 실측 셋: Windows 24~44분 × 2 · macOS 9~16분 × 10 · ubuntu 15~26 · solution-db 8~10 · 09-20 은 288). 줄일 자리는 ① macOS 레그 ② Windows 캐시 단계 순.
+- **풀런 한 번 ≈ 180~240 환산분**(2026-10-02 실측 셋: Windows 24~44분 × 2 · macOS 9~16분 × 10 · ubuntu 15~26 · solution-db 8~10 · 09-20 은 288) · **2026-11-15 부터 macOS 레그가 25 분을 넘는다**(로봇 드릴이 느린 러너에서 WSL 의 약 10 배 · 상한 40 분 = Master #439) → 풀런은 300 – 450 으로 본다. 줄일 자리는 ① macOS 레그 ② Windows 캐시 단계 순.
 - **정기 = 2주마다 한 번**(Master #235 — 다음은 11/15 무렵 · Master #388 「11/1 정기 뒤 이번이 마지막 · 다음 CI 는 2주 뒤」). 그 사이 코드 푸시는 `[skip ci]` 이고 로컬 게이트(fmt · clippy `-D warnings` · 전 스위트 `PROBE_REQUIRE_DB=1` · tsc · eslint · vitest · e2e)가 CI 대신이다 — 자리는 **WSL 전체 = 기본 · Windows = 서버 게이트(clippy 둘 + Solution · 관제 · 에이전트 스위트 + `probe-system`)**(현장 서버 = Windows 가 주 · `dev_environment_guide.md` §3-2 · #287 확정). 정기 실행 = 그날의 코드 푸시를 마커 없이, 코드 푸시가 없으면 `gh workflow run ci.yml --ref develop`.
 - **정기를 기다리지 않는다** — 크로스 OS 위험(경로 · 개행 · 시간 · 프로세스 · 파일시스템) · `Cargo.lock` · `rust-toolchain.toml` · `.github/` 변경 · CI 의 마지막 판정이 red 이거나 오래됐을 때. 태울 때는 Master 에게 잔여분과 예상 소모를 먼저 말한다.
 - **스킵한다** — 문서 · 기록만 바꾼 푸시(마커는 늘 붙인다 — `paths-ignore` 는 `ci.yml` 에만 있고 `security.yml` 에는 없다) · 직전 코드 푸시가 이미 통과했고 코드가 안 바뀐 경우 · 잔여분이 바닥인데 릴리즈 · 크로스 OS 검증이 예정된 경우.
