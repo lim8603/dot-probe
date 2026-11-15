@@ -4,10 +4,17 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test';
 /**
  * Shared helpers for the live-server e2e specs.
  *
- * Assumes the Solution server (:8080) runs with PostgreSQL (the bootstrap admin/admin
- * account is seeded on start) and vite dev (:5173) proxies /api; see playwright.config.ts.
+ * Assumes the Solution server runs with PostgreSQL (the bootstrap admin/admin account is
+ * seeded on start) and vite dev (E2E_BASE_URL) proxies /api to it; see playwright.config.ts.
  * UI text is matched in the default language (ko).
  */
+
+/**
+ * Port of the vite dev server the specs drive. Set E2E_VITE_PORT to run beside a stack that
+ * already holds 5173; playwright.config.ts then also requires VITE_API_PROXY_TARGET.
+ */
+export const E2E_VITE_PORT = Number(process.env.E2E_VITE_PORT ?? 5173);
+export const E2E_BASE_URL = `http://localhost:${E2E_VITE_PORT}`;
 
 export const ADMIN_USER = process.env.E2E_ADMIN_USERNAME ?? 'admin';
 export const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD ?? 'admin';
