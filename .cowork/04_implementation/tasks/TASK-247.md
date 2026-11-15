@@ -68,7 +68,7 @@ C4 · C5 는 화면 동작이 바뀌는 조각이라 시작 전에 디자인 창
 | # | 무엇을 | 판정 · 몫 |
 |---|---|---|
 | D1 | 로그아웃이 `POST /auth/logout` 을 부르지 않는다 — best-effort 로 부르고 실패해도 로컬 정리(서버는 무상태 응답 · 토큰 폐기 없음) | U2 · #430 에 메인 몫이던 것을 이 좌석으로 옮김(#439) |
-| D2 | 관제 `POST /orders` 의 손으로 쓴 타입(`orderApi.ts`) → 생성 타입 | U5 ② · **메인이 먼저** `submit_order` 경로 등록 + `gen:api:fleet` → 그 뒤 Lux 가 손 타입을 걷는다 |
+| D2 | 관제 `POST /orders` 의 손으로 쓴 타입(`orderApi.ts`) → 생성 타입 | U5 ② · 메인 몫(경로 등록 · `generatedFleet.ts` 재생성) **Done `0831a8b2`(#439)** → Lux 가 손 타입을 걷는다(생성 타입 = `SubmitOrderBody` · `SubmitOrderReceipt` · `ConsoleOrderKind`) |
 | D3 | 화면에 안 보이는 DTO 필드 — `DriveLimitsLive.load_mass` · `Payload.max_exposure_secs` · `WorkInstructionPack.zone_binding` · `OrderLive.rejection_reason` · `type_swapped_from` · 감사 필드 · 시뮬레이션 잡 수정 · 삭제 · 비활성화 | U6 · 어떤 필드를 보일지는 그 화면을 손질할 때 정한다(`rejection_reason` 은 운영자가 거절을 알아야 하므로 먼저) |
 | D4 | 로봇 알람 코드의 콘솔 번역 — 로봇 알람 카탈로그 169 종(#439 셈 · `core/probe-robot/src/alarm.rs` · Emergency 38 · Danger 23 · Critical 11 · Warning 90 · Caution 7) 중 번역 1 종(`RT_TICKS_LATE`) · 나머지는 영문 원문 · 등급이 높은 것부터 | 2-B · 이월 B20 의 남은 몫 · 낱말은 메모리 `korean-wording` 과 기존 `fleet.json` 관례를 따른다 |
 
