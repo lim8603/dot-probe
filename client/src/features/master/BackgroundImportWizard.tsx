@@ -38,7 +38,6 @@ import { withUnit } from '../../components/master/withUnit';
 import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 import { formatFileSize } from './swPackageMeta';
 import { awaitMapVersionJob } from './mapVersionJobs';
-import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
 
 type ImportAnalysis = components['schemas']['ImportAnalysis'];
@@ -716,8 +715,8 @@ export default function BackgroundImportWizard({
                     <Typography variant="body2" fontWeight={700}>
                       {t('backgrounds.import.generate.doneTitle')}
                     </Typography>
-                    <Typography variant="body2" sx={{ fontFamily: MONO_FONT, mt: 0.25 }}>
-                      v{published.version_no} @{published.content_hash.slice(0, 8)}
+                    <Typography variant="body2" sx={{ mt: 0.25 }}>
+                      v{published.version_no}
                     </Typography>
                   </Alert>
                   <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 1.5 }}>

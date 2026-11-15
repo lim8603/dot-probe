@@ -24,6 +24,7 @@ import { useOrganizations } from './useOrganizations';
 import { SW_HOST_KINDS, formatFileSize, type SwHostKind } from './swPackageMeta';
 import { MONO_FONT } from '../../theme/theme';
 import { SearchField } from '../../components/master/FilterField';
+import HintLabel from '../../components/master/HintLabel';
 import { fs } from '../../theme/tokens';
 import { usePermission } from '../auth/usePermission';
 
@@ -707,8 +708,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       select
                       fullWidth
                       required
-                      label={t('software.discovery.rebindTarget')}
-                      helperText={t('software.discovery.rebindHelp')}
+                      label={<HintLabel label={t('software.discovery.rebindTarget')} hint={t('software.discovery.rebindHelp')} />}
                       value={rebindTo}
                       onChange={(e) => setRebindTo(e.target.value)}
                     >
@@ -756,16 +756,14 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     <TextField
                       fullWidth
                       required
-                      label={t('software.discovery.hostName')}
-                      helperText={t('software.discovery.hostNameHelp')}
+                      label={<HintLabel label={t('software.discovery.hostName')} hint={t('software.discovery.hostNameHelp')} />}
                       value={draft.hostName}
                       onChange={(e) => setDraft({ ...draft, hostName: e.target.value })}
                     />
                     {draft.manual && (
                       <TextField
                         fullWidth
-                        label={t('software.discovery.hostAddress')}
-                        helperText={t('software.discovery.hostAddressHelp')}
+                        label={<HintLabel label={t('software.discovery.hostAddress')} hint={t('software.discovery.hostAddressHelp')} />}
                         placeholder="10.20.4.11:47412"
                         value={draft.hostAddress}
                         onChange={(e) => setDraft({ ...draft, hostAddress: e.target.value })}
@@ -838,12 +836,16 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       select
                       fullWidth
                       required
-                      label={t('software.discovery.release')}
-                      helperText={t(
-                        draft.manual
-                          ? 'software.discovery.releaseManualHelp'
-                          : 'software.discovery.releaseHelp',
-                      )}
+                      label={
+                        <HintLabel
+                          label={t('software.discovery.release')}
+                          hint={t(
+                            draft.manual
+                              ? 'software.discovery.releaseManualHelp'
+                              : 'software.discovery.releaseHelp',
+                          )}
+                        />
+                      }
                       value={draft.releaseId}
                       onChange={(e) =>
                         setDraft({
@@ -886,7 +888,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       organizations={organizations}
                       value={draft.organizationId}
                       onChange={(value) => setDraft({ ...draft, organizationId: value })}
-                      helperText={t(
+                      hint={t(
                         draft.manual
                           ? 'software.discovery.organizationManualHelp'
                           : 'software.discovery.organizationHelp',

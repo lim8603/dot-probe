@@ -75,10 +75,10 @@ test('software release registration: signature verified, listed, deleted', async
   await dialog.getByLabel('서명').fill(signHex(fileBytes));
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
 
-  // Success banner: verified chip and the shortened SHA-256 hash.
+  // Success banner: verified chip and a button that copies the hash (the hash itself is not shown).
   await expect(dialog.getByText('릴리즈가 추가되었습니다')).toBeVisible();
   await expect(dialog.getByText('서명 검증됨')).toBeVisible();
-  await expect(dialog.getByText('SHA-256')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '해시 복사' })).toBeVisible();
   await dialog.getByRole('button', { name: '닫기', exact: true }).first().click();
 
   // It shows in the list; selecting the row shows the detail header (series + version) with

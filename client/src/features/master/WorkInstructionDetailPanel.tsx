@@ -253,18 +253,9 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
             />
           ) : undefined
         }
-        // Header shows `v{n}` and the pinned count. The hash is not shown (see ADR-065).
-        titleAdornment={
-          <Stack direction="row" spacing={0.5}>
-            <Chip color="primary" variant="outlined" label={`v${detail.pack.version}`} />
-            {detail.pack.referenced_by_count > 0 && (
-              <Chip
-                variant="outlined"
-                label={t('workInstructions.detail.pinnedBy', { count: detail.pack.referenced_by_count })}
-              />
-            )}
-          </Stack>
-        }
+        // Header shows `v{n}` only: the hash is not shown (see ADR-065), and how many solutions use it is
+        // the references tab's count.
+        titleAdornment={<Chip color="primary" variant="outlined" label={`v${detail.pack.version}`} />}
         subtitle={detail.pack.organization_id ? orgLabel(detail.pack.organization_id) : undefined}
         editing={editing}
         tabs={{
@@ -272,7 +263,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
           onChange: setTab,
           items: [
             { key: 'compose', label: tc('detail.compose') },
-            { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
+            { key: 'versions', label: tc('versions.tab') },
             // References are the third tab.
             { key: 'references', label: t('references.tab'), count: references.items?.length },
           ],

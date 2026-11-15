@@ -466,7 +466,7 @@ export default function BackgroundsView() {
                 onChange: (key) => setTabFor({ id: selectedBackground.id, tab: key }),
                 items: [
                   { key: 'compose', label: tc('detail.compose') },
-                  { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
+                  { key: 'versions', label: tc('versions.tab') },
                   // References are the third tab; compose holds only the property grid.
                   { key: 'references', label: t('references.tab'), count: referenceRows?.length },
                 ],

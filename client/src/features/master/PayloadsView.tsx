@@ -710,6 +710,7 @@ export default function PayloadsView() {
               key={selectedPayload.id}
               payload={selectedPayload}
               canWrite={canWrite}
+              namedByTab={{ count: selectedPayload.instance_count, onCountDrift: crud.refresh }}
             />
           ) : (
             // Untracked type: one line of text where the instance list would be.

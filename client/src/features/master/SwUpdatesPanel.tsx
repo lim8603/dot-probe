@@ -220,11 +220,7 @@ export default function SwUpdatesPanel() {
                         : t('software.updates.fleetOwed'),
                 },
               ]}
-            >
-              <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
-                {t('software.updates.why')}
-              </Typography>
-            </MasterDetailShell>
+            />
           ) : null
         }
       />

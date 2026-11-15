@@ -43,7 +43,7 @@ test('the prefix default in settings prefills the batch add dialog', async ({ pa
     await page.goto('/master/robots');
     await page.getByPlaceholder('모델명으로 검색…').fill(SEED.robotModel);
     await page.getByRole('gridcell', { name: SEED.robotModel, exact: true }).click();
-    await expect(page.getByRole('heading', { name: '개체', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /^개체/ })).toBeVisible();
     await page.getByRole('button', { name: '추가' }).last().click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('개체 추가 · ')).toBeVisible();

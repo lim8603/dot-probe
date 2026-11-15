@@ -18,6 +18,7 @@ import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
+import { useCountDrift } from '../../hooks/useCountDrift';
 import { asStringArray, mergeCapabilities } from './capabilityList';
 import { normalizeChips } from '../../components/chips';
 import { apiClient } from '../../api/client';
@@ -30,6 +31,7 @@ import { useOrganizationLabel, useOrganizations } from './useOrganizations';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { isFixedKind, robotKindOf } from './robotKind';
 import { withUnit } from '../../components/master/withUnit';
+import HintLabel from '../../components/master/HintLabel';
 import { fs } from '../../theme/tokens';
 import { systemName } from '../../lib/systemNames';
 import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidth';
@@ -164,14 +166,17 @@ function SeedNodePicker({
   );
 }
 
-/** One line under the three position fields: the first error if any, otherwise the "leave empty for unset" hint. */
+/**
+ * One line under the three position fields: the first error, when there is one. What an empty
+ * position means is on the section title's tooltip.
+ */
 function PoseHelpLine({ control }: { control: Control<InstanceFormValues> }) {
-  const { t } = useTranslation('solution');
   const { errors } = useFormState({ control, name: ['seed_x', 'seed_y', 'seed_theta'] });
   const message = errors.seed_x?.message ?? errors.seed_y?.message ?? errors.seed_theta?.message;
+  if (!message) return null;
   return (
-    <FormHelperText error={!!message} sx={{ mx: 0 }}>
-      {message ?? t('robots.instances.form.seedHelp')}
+    <FormHelperText error sx={{ mx: 0 }}>
+      {message}
     </FormHelperText>
   );
 }
@@ -207,11 +212,17 @@ export default function RobotInstancePanel({
   model,
   canWrite,
   globalPrefix,
+  namedByTab,
 }: {
   model: RobotModel;
   canWrite: boolean;
   /** Global robot batch prefix, read once by the parent so a model switch does not refetch settings. */
   globalPrefix: string | undefined;
+  /**
+   * Set when the card's tab already names this list with its count: the list drops its own title and
+   * count, and asks the parent to re-read when its count moves so the tab stays true.
+   */
+  namedByTab?: { count: number; onCountDrift: () => void };
 }) {
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
@@ -220,6 +231,16 @@ export default function RobotInstancePanel({
     filters: { model_id: model.id },
   });
   const grid = useCrudGridModels(crud);
+  useCountDrift(
+    {
+      total: crud.total,
+      loading: crud.loading,
+      narrowed: crud.narrowed,
+      failed: crud.listError !== null,
+      known: namedByTab?.count,
+    },
+    namedByTab?.onCountDrift,
+  );
   const [boxRef, boxWidth] = useElementWidth();
   const fixed = isFixedKind(robotKindOf(model.robot_kind));
   const [batchOpen, setBatchOpen] = useState(false);
@@ -500,12 +521,14 @@ export default function RobotInstancePanel({
     <Box ref={boxRef}>
       <CrudTable
         header={
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-              {t('robots.instances.title')}
-            </Typography>
-            <Chip label={crud.total} color="primary" variant="outlined" />
-          </Stack>
+          namedByTab ? undefined : (
+            <Stack direction="row" alignItems="center" spacing={1}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                {t('robots.instances.title')}
+              </Typography>
+              <Chip label={crud.total} color="primary" variant="outlined" />
+            </Stack>
+          )
         }
         columns={visibleColumns}
         rows={crud.items}
@@ -611,8 +634,7 @@ export default function RobotInstancePanel({
               renderInput={(params) => (
                 <TextField
                   {...params}
-                  label={t('robots.instances.form.override')}
-                  helperText={t('robots.instances.form.overrideHelp')}
+                  label={<HintLabel label={t('robots.instances.form.override')} hint={t('robots.instances.form.overrideHelp')} />}
                 />
               )}
             />
@@ -620,8 +642,18 @@ export default function RobotInstancePanel({
         />
         <Box>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-            {fixed ? t('robots.instances.form.installPoseTitle') : t('robots.instances.form.seedPoseTitle')}
-            {fixed && model.reach_mm != null ? ` · ${t('robots.instances.form.reachNote', { reach: model.reach_mm })}` : ''}
+            {fixed ? (
+              model.reach_mm != null ? (
+                <HintLabel
+                  label={t('robots.instances.form.installPoseTitle')}
+                  hint={t('robots.instances.form.reachNote', { reach: model.reach_mm })}
+                />
+              ) : (
+                t('robots.instances.form.installPoseTitle')
+              )
+            ) : (
+              <HintLabel label={t('robots.instances.form.seedPoseTitle')} hint={t('robots.instances.form.seedHelp')} />
+            )}
           </Typography>
           {editingPlacements.length > 0 && (
             <SeedNodePicker

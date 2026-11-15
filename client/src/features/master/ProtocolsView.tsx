@@ -510,7 +510,7 @@ export default function ProtocolsView() {
                 onChange: (key) => setTabFor({ id: selected.id, tab: key }),
                 items: [
                   { key: 'compose', label: tc('detail.compose') },
-                  { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
+                  { key: 'versions', label: tc('versions.tab') },
                   // References are the third tab.
                   {
                     key: 'references',

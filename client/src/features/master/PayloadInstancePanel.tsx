@@ -15,6 +15,7 @@ import TypeSwapDialog, { type SwapOption } from '../../components/master/TypeSwa
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
+import { useCountDrift } from '../../hooks/useCountDrift';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
@@ -67,9 +68,15 @@ const EMPTY_FORM: InstanceFormValues = {
 export default function PayloadInstancePanel({
   payload,
   canWrite,
+  namedByTab,
 }: {
   payload: Payload;
   canWrite: boolean;
+  /**
+   * Set when the card's tab already names this list with its count: the list drops its own title and
+   * count, and asks the parent to re-read when its count moves so the tab stays true.
+   */
+  namedByTab?: { count: number; onCountDrift: () => void };
 }) {
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
@@ -78,6 +85,16 @@ export default function PayloadInstancePanel({
     filters: { payload_id: payload.id },
   });
   const grid = useCrudGridModels(crud);
+  useCountDrift(
+    {
+      total: crud.total,
+      loading: crud.loading,
+      narrowed: crud.narrowed,
+      failed: crud.listError !== null,
+      known: namedByTab?.count,
+    },
+    namedByTab?.onCountDrift,
+  );
   const [boxRef, boxWidth] = useElementWidth();
 
   // Swap type (ADR-069): candidates are the other types that track instances. A generic type is a
@@ -295,13 +312,14 @@ export default function PayloadInstancePanel({
     <Box ref={boxRef}>
       <CrudTable
         header={
-          // Header: title and count on one line; the explanation of operations-maintained values lives in the '?' help.
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-              {t('payloads.instances.title')}
-            </Typography>
-            <Chip label={crud.total} color="primary" variant="outlined" />
-          </Stack>
+          namedByTab ? undefined : (
+            <Stack direction="row" alignItems="center" spacing={1}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                {t('payloads.instances.title')}
+              </Typography>
+              <Chip label={crud.total} color="primary" variant="outlined" />
+            </Stack>
+          )
         }
         columns={visibleColumns}
         rows={crud.items}

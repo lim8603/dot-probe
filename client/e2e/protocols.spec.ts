@@ -352,12 +352,11 @@ test('instance port protocol -> read by the editor -> save -> protocol pin row o
   const mine = refs.find((r) => r.solution_id === solutionId);
   expect(mine).toMatchObject({ lifecycle: 'draft', version: null, placements: 1 });
 
-  // Solution detail (compose tab): a draft shows a dashed "planned" chip and "pins the head version on promotion".
+  // Solution detail (compose tab): a draft shows a dashed "planned" chip.
   await page.goto(`/solutions/${solutionId}`);
   const draftPins = page.locator('[data-protocol-pins="draft"]');
   await expect(draftPins).toContainText('프로브 표준 이재 RF');
   await expect(draftPins).toContainText('예정');
-  await expect(draftPins).toContainText('승격 시 head 버전으로 핀합니다');
 
   // Protocol detail "referencing solutions": this draft appears as planned (dashed).
   await page.goto('/master/protocols');

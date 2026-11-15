@@ -49,6 +49,7 @@ import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
+import HintLabel from '../../components/master/HintLabel';
 
 type User = components['schemas']['User'];
 type CreateUser = components['schemas']['CreateUser'];
@@ -1074,10 +1075,10 @@ export default function UsersView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                label={t('users.form.username')}
+                label={<HintLabel label={t('users.form.username')} hint={t('users.form.usernameHelp')} />}
                 required
                 error={!!fieldState.error}
-                helperText={fieldState.error?.message ?? t('users.form.usernameHelp')}
+                helperText={fieldState.error?.message}
                 autoFocus
                 slotProps={{ input: { autoComplete: 'off' } }}
               />
@@ -1089,8 +1090,7 @@ export default function UsersView() {
             render={({ field }) => (
               <TextField
                 {...field}
-                label={t('users.form.contact')}
-                helperText={t('users.form.contactHelp')}
+                label={<HintLabel label={t('users.form.contact')} hint={t('users.form.contactHelp')} />}
                 slotProps={{ input: { autoComplete: 'off' } }}
               />
             )}

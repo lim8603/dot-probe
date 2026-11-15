@@ -410,7 +410,7 @@ test('background editor -> repin - drag an endpoint + save v2, the solution keep
   // Version option = "v{n} · date (latest)"; no hash.
   await page.getByRole('option', { name: /^v2 · \d{4}-\d{2}-\d{2} \(최신\)$/ }).click();
   // The selected version shows publisher and source; v2 was published by the editor.
-  await expect(dialog.getByTestId('repin-selected')).toContainText('· 편집기 ·');
+  await expect(dialog.getByTestId('repin-selected')).toContainText('· 편집기');
   await dialog.getByRole('button', { name: '배경 바꾸기', exact: true }).click();
   await expect(page.getByText('배경 버전을 바꿨습니다')).toBeVisible();
   expect(await pinned()).toBe(v2);

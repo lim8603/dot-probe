@@ -99,8 +99,8 @@ export interface MasterDetailShellProps {
    * ends through the save bar in `footer`, `EditToggleBar`). Outside editing the card is read-only.
    */
   editing?: boolean;
-  /** Body: the instance sub-list panel or a substitute notice. */
-  children: ReactNode;
+  /** Body: the instance sub-list panel or a substitute notice. A card of attributes alone has none. */
+  children?: ReactNode;
   /** Fixed slot under the body, outside the scroll so it always shows (where the save bar goes). */
   footer?: ReactNode;
 }
@@ -131,6 +131,7 @@ export default function MasterDetailShell({
 }: MasterDetailShellProps) {
   const { t } = useTranslation('common');
   const inBody = tabs?.placement === 'body';
+  const hasBody = children !== undefined && children !== null && children !== false;
   const tabRow = tabs && (
     // The tab row doubles as the underline of what stands above it (a single border-bottom).
     <Tabs
@@ -279,12 +280,12 @@ export default function MasterDetailShell({
                 {t('pendingContract.legend')}
               </Typography>
             )}
-            {!(inBody && !extra) && <Divider />}
+            {(inBody ? Boolean(extra) : Boolean(extra) || hasBody) && <Divider />}
           </>
         )}
         {extra && <Box sx={{ px: 2.5, pt: 1.75, pb: inBody ? 1.75 : 0 }}>{extra}</Box>}
         {inBody && tabRow}
-        <Box sx={{ px: 2.5, pt: 1.75, pb: 2.5 }}>{children}</Box>
+        {hasBody && <Box sx={{ px: 2.5, pt: 1.75, pb: 2.5 }}>{children}</Box>}
       </Box>
       {footer}
     </Stack>

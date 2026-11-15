@@ -171,9 +171,8 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
     await swPicker.click();
     await page.getByRole('option', { name: swName }).click();
     await page.keyboard.press('Escape');
-    await expect(page.getByTestId('solution-detail')).toContainText(
-      '승격 시 각 계열의 최신 버전으로 핀합니다',
-    );
+    // The draft names the package; how promotion fixes its version lives in the page guide.
+    await expect(page.getByTestId('solution-detail')).toContainText(swName);
   }
 
   // ── Declarations: the draft declares, promotion freezes them to the head version ──
@@ -183,14 +182,14 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   await expect(page.getByRole('option', { name: SEED.jobTemplate })).toHaveCount(0);
   await page.getByRole('option', { name: wiName }).click();
   await page.keyboard.press('Escape');
-  await expect(wiPicker).toContainText('승격 시 head 버전으로 핀합니다');
+  await expect(wiPicker).toContainText(wiName);
 
-  // ── Payload declaration: payloads have no versions, so there is no pin; live reads the declaration as is ──
+  // ── Payload declaration: payloads have no versions; live reads the declaration as is ──
   const payloadPicker = page.getByTestId('solution-payloads-editor');
   await payloadPicker.getByRole('combobox').click();
   await page.getByRole('option', { name: SEED.payload }).click();
   await page.keyboard.press('Escape');
-  await expect(payloadPicker).not.toContainText('승격 시 head 버전으로 핀합니다');
+  await expect(payloadPicker).toContainText(SEED.payload);
   await detail.getByTestId('edit-toggle-save').click();
   await expect(page.getByText('솔루션을 저장했습니다')).toBeVisible();
   await expect(detail.getByTestId('edit-toggle-bar')).toHaveCount(0);
@@ -500,7 +499,7 @@ test('run mode - not asked at creation, read-only on the compose tab, live is se
   // (1) There is **no** mode field: a new solution is a draft and a draft is simulation.
   //    Only the two simulator fields appear; the way to live is the promotion gate.
   await expect(dialog.getByTestId('solution-run-mode')).toHaveCount(0);
-  await expect(dialog.getByRole('combobox', { name: /오더 시뮬레이터/ })).toBeVisible();
+  await expect(dialog.getByRole('combobox', { name: /주문 시뮬레이터/ })).toBeVisible();
   await expect(dialog.getByRole('combobox', { name: /로봇 시뮬레이터/ })).toBeVisible();
 
   // (2) It is created without simulators: some sites have no installation yet.
@@ -535,14 +534,15 @@ test('run mode - not asked at creation, read-only on the compose tab, live is se
   await page.getByRole('button', { name: '시작', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('오더 시뮬레이터 · 로봇 시뮬레이터');
 
-  // (4) The compose tab's mode is **read-only**: both options show but are disabled, with the way to change it beside them.
+  // (4) The compose tab's mode is **read-only**: both options show but are disabled, and the tooltip says how it changes.
   const segment = runModeRow.getByTestId('solution-run-mode');
   await expect(segment.getByRole('button', { name: '라이브' })).toBeDisabled();
   await expect(segment.getByRole('button', { name: '시뮬레이션' })).toBeDisabled();
-  await expect(runModeRow).toContainText('라이브로 올리는 것은 승격 게이트입니다');
+  await segment.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('라이브로 올리는 것은 승격 게이트입니다');
   // Simulators are edited on a draft through "Edit" (the list is just empty when this dev DB has no installation).
   await page.getByTestId('detail-edit').click();
-  await expect(runModeRow.getByRole('combobox', { name: /오더 시뮬레이터/ })).toBeVisible();
+  await expect(runModeRow.getByRole('combobox', { name: /주문 시뮬레이터/ })).toBeVisible();
   await page.getByTestId('edit-toggle-bar').getByRole('button', { name: '취소' }).click();
 
   // The assignment tab mirrors the same fact **read-only**.

@@ -35,7 +35,6 @@
       "saved": "Saved",
       "conflict": "It was changed elsewhere first — the latest content has been reloaded",
       "readonlyViewer": "Read-only — you do not have edit permission",
-      "pinnedBy": "Fixed by {{count}}",
       "referencedHint": "A solution references this pack, so it cannot be deleted",
       "placeholderTitle": "Select a work instruction"
     },
@@ -88,7 +87,6 @@
       "location": "Location",
       "locationHelper": "Site, building — free text (optional)",
       "description": "Description",
-      "descriptionHelper": "One line for whoever reads this card (optional)",
       "state": "State"
     },
     "validation": {
@@ -293,6 +291,7 @@
       "failTitle": "Signature verification failed — the release was not added",
       "failCaption": "Check the signature value and add again. Your input is kept.",
       "successTitle": "Release added",
+      "copyHash": "Copy hash",
       "verifiedChip": "Signature verified",
       "errorTitle": "Adding failed",
       "series": "Package",
@@ -839,7 +838,6 @@
     "countHelp": "1 – {{max}}",
     "preview": "Serials to create ({{count}})",
     "previewAsset": "Asset numbers to create ({{count}})",
-    "footNote": "All or nothing — an existing serial rejects the whole batch",
     "created": "Created {{count}} instance(s).",
     "validation": {
       "prefixRequired": "This field is required",
@@ -1148,6 +1146,7 @@
     },
     "state": {
       "created": "Created",
+      "running": "Running",
       "runningSimulation": "Running (simulation)",
       "runningLive": "Running (live)",
       "stopped": "Stopped",
@@ -1251,7 +1250,6 @@
       "colItem": "Item",
       "colValue": "Value",
       "background": "Background",
-      "packPending": "The world pack is produced at promotion",
       "viewLineage": "View version lineage",
       "policies": "Policies & rules",
       "policyCount": "{{count}} item(s)",
@@ -1261,7 +1259,6 @@
       "protocolPins": "Fixed protocol versions",
       "noProtocolPins": "No fixed protocols",
       "protocolPinsPlanned": "pending",
-      "protocolPinsDraftNote": "Fixed at the latest version on promotion",
       "protocolPinsDraftNone": "The overlay references no protocol",
       "workInstructions": "Work instructions",
       "jobTemplates": "Job templates",
@@ -1269,10 +1266,8 @@
       "declarePlaceholder": "Select",
       "noDeclaration": "Nothing declared",
       "noMasterPins": "Nothing fixed",
-      "declareNote": "Fixed at the latest version on promotion",
       "swPlaceholder": "Select SW packages",
       "swPreserved": "{{count}} existing fixed version(s) not in this list are kept on save",
-      "swDraftNote": "Fixed at each family's latest version on promotion",
       "overlay": "Overlay",
       "overlayLoading": "Loading…",
       "overlayCounts": "{{nodes}} nodes · {{links}} links · {{zones}} zones · {{equipments}} equipment · {{ports}} ports",
@@ -1784,8 +1779,7 @@
       "createTitle": "Add background",
       "name": "Name",
       "description": "Background description",
-      "descriptionPlaceholder": "What this background is — e.g. Plant 3, 3F automated warehouse",
-      "descriptionHelp": "Describes the background itself — not written per version"
+      "descriptionPlaceholder": "What this background is — e.g. Plant 3, 3F automated warehouse"
     },
     "validation": {
       "required": "This field is required"
@@ -1854,8 +1848,7 @@
       "slots": "Slots the order fills",
       "slotKindNode": "node",
       "noSteps": "No steps registered",
-      "unknownPack": "Reference not found ({{id}}…)",
-      "pinnedBy": "Fixed by {{count}}",
+      "unknownPack": "Deleted work instruction",
       "referencedHint": "A solution references this template, so it cannot be deleted"
     }
   },
@@ -2147,8 +2140,7 @@
       "settledLocked": "This update has already ended",
       "cancelTitle": "Cancel update",
       "cancelMessage": "Cancel the update for {{name}} and return the robot to work.",
-      "cancelCaption": "The update order ends as cancelled and cannot be undone. To update after all, place a new update order. The robot keeps running the version it had.",
-      "why": "When an install fails the robot stays at its service point with an alarm in the fleet view. Install again or cancel the update."
+      "cancelCaption": "The update order ends as cancelled and cannot be undone. To update after all, place a new update order. The robot keeps running the version it had."
     },
     "tabs": {
       "packages": "Packages",
@@ -2208,7 +2200,6 @@
       "artifactColumns": {
         "os": "OS",
         "size": "Size",
-        "hash": "SHA-256",
         "signature": "Signature"
       },
       "placeholderTitle": "Select a release",
@@ -2682,6 +2673,10 @@
           "s5": {
             "title": "Permissions",
             "body": "Only Developers add packages and releases. Install, start and stop need Administrator or above; force stop is Developer only."
+          },
+          "s6": {
+            "title": "When an update fails",
+            "body": "When an install fails the robot stays at its service point with an alarm in the fleet view. Install again or cancel the update."
           }
         }
       },
@@ -2691,7 +2686,8 @@
           "s1": { "title": "Lifecycle", "body": "A solution starts as a draft and goes live once it passes the promotion gate. When another solution on the same background goes live, the previous live one is retired — stop it first." },
           "s2": { "title": "Add", "body": "Pick a background and a published version to start a draft. The draft is drawn on that version and does not move when a newer one is published — use \"Update background\" to move it. Copy takes the original composition." },
           "s3": { "title": "Permissions", "body": "Admin promotes; Dev or Admin makes every other change. Without the permission a button is hidden; a button the current state blocks stays visible, locked, with the reason in its tooltip." },
-          "s4": { "title": "Editing", "body": "Composition, robot assignments and policies change inside the card after “Edit”; “Save” at the bottom stores them together. A live solution changes robot assignments only. Policies are the rules & traffic policy JSON — rule authoring lives in Operations > Rules." }
+          "s4": { "title": "Editing", "body": "Composition, robot assignments and policies change inside the card after “Edit”; “Save” at the bottom stores them together. A live solution changes robot assignments only. Policies are the rules & traffic policy JSON — rule authoring lives in Operations > Rules." },
+          "s5": { "title": "Fixed versions", "body": "The software, protocols, work instructions and job templates a draft names are fixed at their latest version when it is promoted. A live solution runs on the fixed versions." }
         }
       },
       "layoutEditor": {
