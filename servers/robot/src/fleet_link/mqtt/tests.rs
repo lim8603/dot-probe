@@ -29,7 +29,7 @@ use probe_world::{
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
-use super::{Brokers, Ending, RobotFeed, changed, count_transfer, spawn};
+use super::{Brokers, Ending, RobotFeed, changed, count_transfer, ending_level, spawn};
 use crate::boot::Boot;
 use crate::counters::{CounterBook, items};
 use crate::dock_marker::DockMarker;
@@ -1293,4 +1293,25 @@ fn the_robot_publishes_its_counters_report_chain_and_names_its_head_in_the_frame
     assert_eq!(sha2::Sha256::digest(&second.body).as_slice(), second.hash);
     runtime.block_on(writer.join());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The fleet's cancel ends a task without failing it and is logged at info; every
+/// ending that is a failure stays a warning.
+#[test]
+fn a_cancelled_task_is_logged_at_info_and_every_failure_as_a_warning() {
+    use probe_fleet_interface::{
+        CANCELLED, CHARGE_STOPPED, EMERGENCY_STOP, HANDSHAKE, PATH_DROPPED, PATH_FAILED,
+        PATH_REFUSED,
+    };
+    assert_eq!(ending_level(CANCELLED), tracing::Level::INFO);
+    for failure in [
+        PATH_REFUSED,
+        PATH_FAILED,
+        PATH_DROPPED,
+        EMERGENCY_STOP,
+        HANDSHAKE,
+        CHARGE_STOPPED,
+    ] {
+        assert_eq!(ending_level(failure), tracing::Level::WARN, "{failure}");
+    }
 }
