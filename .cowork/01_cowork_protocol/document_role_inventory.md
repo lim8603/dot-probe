@@ -79,6 +79,7 @@
 | `07_delivery/user_manual.md` | 기준 본문 | 중간~높음 | 기능 폭이 커지면 사용자 역할별 분리 검토 |
 | `07_delivery/operation_guide.md` | 기준 본문 | 중간~높음 | 운영 환경이 복수면 환경별 분리 검토 |
 | `members/team_board.md` | 기준 본문 | 중간~높음 | 팀 규모가 커지면 역할 / 스프린트 보드 분리 검토 |
+| `members/lux/master_frontend_style.md` | 기준 본문(좌석) | 중간 | Master 의 화면 판단 기준(원칙 · 일하는 방식 · 끝내기 전 대 볼 목록) — Lux 가 일하기 전에 읽는다(#441 · `frontend_ux_conventions.md` 의 규칙 39 뒤에 있는 원칙). 규칙이 되는 줄은 `frontend_ux_conventions.md` 로 올리고 이 문서는 근거로 남긴다 |
 
 ---
 
