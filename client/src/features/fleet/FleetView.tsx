@@ -936,6 +936,8 @@ export default function FleetView() {
   const fleetStopping = Boolean(live) && !frame && connectionStatus === 'connected' && runPhase === 'stopping';
   // The fleet's database is not taking writes: new orders are refused until it answers again.
   const fleetLedgerStalled = Boolean(live) && !frame && connectionStatus === 'connected' && ledgerStalled;
+  // No live stream: nothing on screen is current, so an order would be sent blind.
+  const fleetDisconnected = Boolean(live) && !frame && connectionStatus !== 'connected';
   // The fleet holds its emergency stop: nothing is assigned or resumed until an administrator releases it.
   const fleetEstopLatched = Boolean(live) && !frame && connectionStatus === 'connected' && estopLatched;
   // Connection chip: a floor switch and an unknown console address come before the socket's state.
@@ -1266,12 +1268,15 @@ export default function FleetView() {
             onClear={() => dispatch(timelineCleared())}
             onAddOrder={() => setOrderOpen(true)}
             addOrderBlocked={
-              fleetStopping
-                ? t('live.stoppingNoOrders')
-                : fleetLedgerStalled
-                  ? t('live.ledgerStalledNoOrders')
-                  : null
+              fleetDisconnected
+                ? t('live.disconnectedNoOrders')
+                : fleetStopping
+                  ? t('live.stoppingNoOrders')
+                  : fleetLedgerStalled
+                    ? t('live.ledgerStalledNoOrders')
+                    : null
             }
+            countsKnown={Boolean(frame) || connectionStatus === 'connected'}
             rewindAt={playClock}
             hiddenAhead={hiddenAhead}
             toWall={toWall}

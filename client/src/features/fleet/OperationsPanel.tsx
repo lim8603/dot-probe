@@ -67,7 +67,7 @@ const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
  */
 // `as const` narrows the i18n keys to literals so `t()` accepts them.
 const PRIMARY_ACTION = {
-  all: { key: 'control.addItem', icon: 'add' },
+  all: { key: 'control.addOrder', icon: 'add' },
   order: { key: 'control.addOrder', icon: 'add' },
   mission: { key: 'control.addMission', icon: 'add' },
   robot: { key: 'control.registerRobot', icon: 'add' },
@@ -153,6 +153,8 @@ export interface OperationsPanelProps {
   onAddOrder?: () => void;
   /** Why adding an order is refused right now (the fleet server is stopping); null = allowed. */
   addOrderBlocked?: string | null;
+  /** False while no stream feeds the panel: its counts are unknown and show as a dash, not as zero. */
+  countsKnown?: boolean;
   /** Collapsed state, which yields the space to the map. */
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -211,6 +213,7 @@ export default function OperationsPanel({
   onClear,
   onAddOrder,
   addOrderBlocked = null,
+  countsKnown = true,
   collapsed,
   onToggleCollapse,
   rewindAt = null,
@@ -248,8 +251,6 @@ export default function OperationsPanel({
   }, [onFilterChange, onStatusFilterToggle]);
 
   const stats = useMemo<Stat[]>(() => {
-    const lane = (category: FleetEvent['category']) =>
-      allEvents.filter((e) => e.category === category).length;
     const byStatus = (status: RobotStatus) => allRobots.filter((r) => r.status === status).length;
 
     switch (filter) {
@@ -307,7 +308,8 @@ export default function OperationsPanel({
           { key: 'order', label: t('stats.orders'), value: orders.filter(orderIsOpen).length, action: { kind: 'chip', to: 'order' } },
           { key: 'mission', label: t('stats.missions'), value: missions.length, action: { kind: 'chip', to: 'mission' } },
           { key: 'robot', label: t('stats.robots'), value: allRobots.length, action: { kind: 'chip', to: 'robot' } },
-          { key: 'alarm', label: t('stats.alarms'), value: lane('Alarm'), action: { kind: 'chip', to: 'alarm' }, tone: 'error' },
+          // Standing alarms, like the other cells here (state now, not history) and like the top bar bell.
+          { key: 'alarm', label: t('stats.alarms'), value: activeAlarms.length, action: { kind: 'chip', to: 'alarm' }, tone: activeAlarms.length > 0 ? 'error' : 'muted' },
         ];
     }
   }, [filter, allEvents, allRobots, missions, orders, activeAlarms, severityCounts, held, t]);
@@ -558,6 +560,7 @@ export default function OperationsPanel({
           <StatBox
             key={stat.key}
             stat={stat}
+            known={countsKnown}
             dense={stats.length >= 4}
             active={stat.action?.kind === 'status' && statusFilter === stat.action.value}
             onClick={
@@ -882,18 +885,21 @@ function ActiveAlarmList({
 
 function StatBox({
   stat,
+  known,
   dense,
   active,
   onClick,
 }: {
   stat: Stat;
+  known: boolean;
   dense: boolean;
   active: boolean;
   onClick?: () => void;
 }) {
   const theme = useTheme();
-  const color =
-    stat.tone === 'error'
+  const color = !known
+    ? theme.palette.text.disabled
+    : stat.tone === 'error'
       ? theme.palette.error.main
       : stat.tone === 'warning'
         ? theme.palette.warning.dark
@@ -930,7 +936,7 @@ function StatBox({
       <Typography
         sx={{ fontSize: dense ? fs.pageTitle : 20, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}
       >
-        {stat.value}
+        {known ? stat.value : '—'}
       </Typography>
       <Typography noWrap sx={{ fontSize: fs.badge, color: 'probe.textFaint', maxWidth: '100%' }}>
         {stat.label}

@@ -1340,7 +1340,8 @@ test('monitor view - switching chips changes the stats row and primary action to
 
   // Showing "add mission" while viewing all would misalign list and action.
   const expected: Array<[string, string, string[]]> = [
-    ['all', ko.control.addItem, [ko.stats.orders, ko.stats.missions, ko.stats.robots, ko.stats.alarms]],
+    // All and order both open the order dialog, so both say so.
+    ['all', ko.control.addOrder, [ko.stats.orders, ko.stats.missions, ko.stats.robots, ko.stats.alarms]],
     ['order', ko.control.addOrder, [ko.stats.assigned, ko.stats.unassigned]],
     ['mission', ko.control.addMission, [ko.stats.inProgress, ko.stats.waiting]],
     ['robot', ko.control.registerRobot, [ko.stats.ready, ko.stats.working, ko.stats.charging, ko.stats.fault, ko.stats.offline]],
@@ -2192,6 +2193,26 @@ test('fleet stopping - the connection says so and adding an order is refused wit
 
   await expect(page.getByTestId('fleet-connection')).toContainText(ko.live.stopping);
   await expect(page.locator('[data-primary-action]')).toBeDisabled();
+});
+
+test('fleet unreachable - counts read as unknown, not zero, and adding an order is refused', async ({ page }) => {
+  // The socket closes as soon as it opens: the console has no live stream.
+  await page.routeWebSocket(WS_URL, (ws) => ws.close());
+  await page.goto('/fleet');
+
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await expect(ops.locator('[data-stat="alarm"]')).toContainText('—');
+  await expect(ops.locator('[data-stat="robot"]')).toContainText('—');
+  await expect(page.locator('[data-primary-action]')).toBeDisabled();
+});
+
+test('the all tab counts standing alarms, the same number the top bar bell shows', async ({ page }) => {
+  // Two standing alarms and one raised event in the history: the cell follows the standing set.
+  await mockFleetSocket(page, frame({ alarms: ACTIVE_ALARMS }));
+  await page.goto('/fleet');
+
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await expect(ops.locator('[data-stat="alarm"]')).toContainText(String(ACTIVE_ALARMS.length));
 });
 
 test('fleet database stalled - a banner says orders wait and adding an order is refused with the reason', async ({ page }) => {
