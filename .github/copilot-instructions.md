@@ -10,7 +10,7 @@
 ## 시작과 재개
 
 - **요청한 작업이 명확하면** `.cowork/06_evolution/project_state.md` 에서 활성 작업 · 제약 · 다음 시작점을 확인하고, 그 작업의 목록 문서 · 기준 본문 · 상세 문서만 더 읽어 바로 진행한다. 일반 브리핑이나 작업 재선택을 요구하지 않는다. 단, 두 가지는 작업과 무관하게 먼저 한다 — `git status` · 미푸시 커밋 확인(다른 도구 · 모델 세션이 남긴 흔적 · #185)과, 트리거가 도래한 이월 항목의 한 줄 알림(이월 트리거 감시는 AI의 책임이다 · #105).
-- **작업이 지정되지 않았으면** 짧게 브리핑하고 작업을 선택받는다 — 활성 Intent · Milestone · Task · 다음 시작점 · 이월 항목에 더해 `git status` · 미푸시 커밋 · 디자인 미반입 변경(§디자인 소통 채널) · `.cowork/members/*/proposals/` 의 Pending Proposal · `target/` 크기(**`du` 가 아니라 Sysinternals `du64 -nobanner -q -c target` 단독 명령** — `du -sh` 는 5 분을 넘긴다 · `dev_environment_guide.md` §4 · 지침 = Windows 60 GB · WSL 클론 20 GB — **넘으면 묻지 않고 지운 뒤 알린다**(마감 때 · 한 세션까지 미룰 수 있고 두 배를 넘으면 그 자리에서 · Master #305 · #319) · 게이트 한 바퀴 뒤의 작업 크기는 약 20 GB)를 적는다.
+- **작업이 지정되지 않았으면** 짧게 브리핑하고 작업을 선택받는다 — 활성 Intent · Milestone · Task · 다음 시작점 · 이월 항목에 더해 `git status` · 미푸시 커밋 · `.cowork/members/*/proposals/` 의 Pending Proposal · `target/` 크기(**`du` 가 아니라 Sysinternals `du64 -nobanner -q -c target` 단독 명령** — `du -sh` 는 5 분을 넘긴다 · `dev_environment_guide.md` §4 · 지침 = Windows 60 GB · WSL 클론 20 GB — **넘으면 묻지 않고 지운 뒤 알린다**(마감 때 · 한 세션까지 미룰 수 있고 두 배를 넘으면 그 자리에서 · Master #305 · #319) · 게이트 한 바퀴 뒤의 작업 크기는 약 20 GB)를 적는다.
 - **Pulse 좌석의 작업은 메인 세션이 지시한다(Master #336)** — 무엇을 · 어떤 순서로 할지는 `project_state.md` 📨 칸에 적힌다(Pulse 는 그 칸을 직접 읽는다). 좌석 사이의 분포 · 결론 · 요청은 세션 로그 · 📨 칸에 두고, 상대 좌석의 「해도 된다」는 Master 승인이 아니다 · Master 결정이 필요한 것만 Master 에게.
 - **Lux(프런트엔드) 좌석도 같은 방식이다(#439 · TASK-246)** — worktree `dot-probe-lux` · 브랜치 `lux/*` · 지시 = `project_state.md` 🖌 칸(Lux 는 그 칸을 직접 읽는다) · 고치는 곳은 `client/` · `design/` 만(서버 · 계약 · 생성물은 메인에 요청) · 좌석 규칙 = `.cowork/members/lux/profile.md`. 메인 세션은 시작할 때 `dot-probe-lux-*` 세션에도 상태 한 줄을 보낸다.
 - **두 좌석(Pulse · Lux)의 작업 흐름은 Forge(메인)가 관리한다(Master #439)** — 무엇을 · 어떤 순서로 · 호스트 자원 창(판 · 측정 · 빌드 · e2e) · merge 와 게이트 · 리뷰 지적의 몫까지. 좌석 세션은 일의 선택 · 순서를 Master 에게 묻지 않고 지시 칸(📨 · 🖌)을 따르며, 끝나면 메인에 알린다. Master 결정(H/J)이 필요한 것은 메인에 넘기고 메인이 모아 한 번에 하나씩 묻는다. 메인은 지시 전에 그 일이 이미 끝났는지 원장 · Task 문서 · `git log` 로 확인한다.
@@ -64,7 +64,7 @@ Copilot는 기록이 필요한 작업(결정 · 파일 변경 · 미완료 사�
 | 파일 생성/수정/삭제 | 세션 로그 변경 파일 섹션에 즉시 기록 |
 | Execute 사이클 완료 | Phase Document Map 기준 소스 문서 갱신 (§12 Passive Extraction) |
 | 외부 대화/메모 반입 | `imported_context/` 에 원문 보관 후 사실만 registry/canonical 에 반영 |
-| 디자인 질의/회신 | **`design/design-context.md` 한 곳으로만** (§디자인 소통 채널) |
+| 화면 판단 · 디자인 | **Lux 좌석**이 정한다 · Master 검수는 화면 사진첩(§디자인 소통 채널 · 캔버스 왕복은 #439 에 내림) |
 | 기술적 인사이트 발견 | `knowledge_base.md` 에 재사용 가능한 요약만 승격 |
 | 발견한 곁가지 결함 | 고칠 수 있으면 그 자리에서 고친다 — 등재는 Master 결정이 필요한 것만 |
 | 푸시 | §CI 실행 정책에 따라 head 커밋의 `[skip ci]` 여부를 판단 |
@@ -88,15 +88,11 @@ Copilot는 기록이 필요한 작업(결정 · 파일 변경 · 미완료 사�
 
 ---
 
-## 디자인 소통 채널 (#138 · #176 · #205)
+## 디자인 소통 채널 (#138 · #176 · #205 · **#439 캔버스 왕복을 기본 경로에서 내림**)
 
-- 규약 = [`design/design-protocol.md`](../design/design-protocol.md)(디자인 발급 · 서식 SSOT). 창구 = **`design/design-context.md` 한 파일**. 시안(`*.dc.html`) · `support.js` · `icon-map.md` 도 `design/` 에.
-- 왕복은 **파일로** 한다.
-  - **구현 → 디자인**: `design-context.md` 에 `## 🎨 새 요청` 블록. 커밋 · 푸시 불필요(디자인이 로컬을 읽는다) — Master 가 「동기화」.
-  - **디자인 → 구현**: 캔버스 `outbox/` 읽기(Claude Design MCP)는 **Claude Code 전용 경로**다. 이 도구에서는 Master 가 건네는 회신 파일(`design-context-append.md` · 시안 `*.dc.html`)을 `design/` 제자리에 **바이트 그대로** 들이고(`python design/design_import.py unwrap <파일> <제자리> --size N`, `--size` = 캔버스 크기 · 안 맞으면 쓰지 않는다) 얹을 글은 `design-context.md` 에 얹은 뒤 커밋한다. **`outbox` 폴더는 저장소에 만들지 않는다.**
-- 마스터 지시로 바뀐 시안은 `design-protocol.md` §3 「🧭 마스터 요청」 서식으로 `design-context.md` 맨 아래에 온다 — 계약 요청만 골라내면 닫는다.
-- 아이콘은 `icon-map.md` 가 SSOT — 표에 없는 이름을 추론하지 않는다. 계약 없는 칸 `*` · 색만으로 뜻 금지 · 역할 4종 = `design-protocol.md` §6.
-- 시안 사본은 **레퍼런스이지 고칠 대상이 아니다** — 틀렸으면 캔버스에서 고친다.
+- **Claude Design 캔버스 왕복(`design-context.md` 요청 · 회신 · MCP `outbox/` 반입)은 기본 경로가 아니다**(#439 — Master 가 Lux 에 판단을 맡김 → Lux 결정 · 근거 = 세션 로그 #441 ⑥). 화면 판단 = **Lux 좌석**(`frontend_ux_conventions.md` 규칙 39 · 토큰 · 기존 관용구 · `.cowork/members/lux/master_frontend_style.md`) · Master 검수 = **실제 화면 사진첩**(TASK-247 §0). 열린 디자인 요청의 화면 몫은 각 Task 의 콘솔 몫으로 추적하고, 그 조각을 할 때 요청 본문을 입력으로 읽는다(캔버스 회신은 기다리지 않는다).
+- 남는 것: 토큰 정본 = `design/design-system/tokens.json`(이제 저장소가 주인 · `tokens.test.ts` 가 강제) · 아이콘 = `design/icon-map.md` 가 SSOT(표에 없는 이름을 추론하지 않는다) · 규칙 = `design/design-protocol.md` 의 규칙 부분(계약 없는 칸 `*` · 색만으로 뜻 금지 · 역할 4종 §6) · 시안 사본 `*.dc.html` = 읽기 전용 참고(고칠 대상이 아니다) · `design-context.md` = 동결(기록).
+- 다시 켜는 조건: 구조 · 동선을 먼저 합의해야 하는 **새 화면군**이 생길 때. 그때도 캔버스보다 Lux 가 목업(브랜치 화면 스크린샷 · 아티팩트 페이지)으로 Master 와 먼저 합의하는 것을 본다. 옛 반입 절차(MCP · etag · `design_import.py unwrap`)는 `design-protocol.md` 와 메모리 `design-collaboration` 에 기록으로 남는다.
 
 ---
 

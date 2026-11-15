@@ -23,7 +23,7 @@
 - **지시 방식**: Pulse 와 같게 — `project_state.md` 에 프런트엔드 지시 칸 · 메시지는 시점 신호만 · 결론은 파일에.
 - **경계**: `client/` · `design/` 만. 서버 API 가 필요하면 고치지 않고 메인에 요청(계약 변경) → 메인이 일정에 넣음. OpenAPI · wasm 생성물은 메인의 서버 변경 뒤 재생성 순서를 정한다.
 - **이 호스트 자원**: e2e 는 Solution 서버(8080) · DB 가 필요하고 판 스택이 같은 포트를 쓴다 → 판 동안 e2e · 빌드 멈춤(시작 · 끝 메시지) 또는 e2e 용 포트 분리.
-- **디자인 창구**: `design/design-context.md` 왕복을 그 좌석이 맡는다. `claude_design` MCP 가 403 으로 연결 실패 중(#434 · #436) → Master `/design-login` 뒤 미반입 변경부터 반입.
+- **디자인 창구**(→ #439 에 캔버스 왕복을 내림 · §3A): `design/design-context.md` 왕복을 그 좌석이 맡는다. `claude_design` MCP 가 403 으로 연결 실패 중(#434 · #436) → Master `/design-login` 뒤 미반입 변경부터 반입.
 - **규칙 바꿈(Master 몫)**: 전역 `~/.claude/CLAUDE.md` 의 「Probe 의 화면(GUI) 결함은 지금 고치지 않고 모은다」 · 메모리 `design-collaboration` 의 「GUI 는 나중 MS」 → 「메인은 화면 결함을 프런트엔드 지시 칸에 적고, 프런트엔드 좌석이 고친다」로. 문구는 메인이 제안 · Master 가 고친다.
 - **문서로 시작할 수 있는지**: TASK-245 §4 의 확인(새 좌석이 상태 문서 → 원장 → Task 문서로 읽어 낡은 사실 없이 시작).
 
@@ -43,7 +43,7 @@
 | 피처 · 산출물 자리 | `dev_environment_guide.md` §2-5 빌드 표(바이너리 14 · 피처 · 좌석 · `target/` 자리마다 지침 · Lux 15 GB) | Master #439 — 피처를 빠뜨린 사고(#129 · #436)와 worktree 마다 커지는 `target/` |
 | 판 ↔ e2e | **포트 분리**(Solution 8180 · 27520 · 27521 · vite 5273) + **e2e 전용 DB** `probe_solution_e2e` + 저장소 `storages/e2e/` | 멈추고 기다리는 방식은 판(30 분 이상)마다 Lux 를 세운다 · 개발 DB 에 남은 e2e 데이터가 첫 화면을 차지했다(B147 ⑥) · `playwright.config.ts` 의 `reuseExistingServer` 가 판 스택의 vite(5173)를 그대로 쓸 수 있다 |
 | 측정 창 | Lux 는 측정 창(메인 판 · Pulse 측정) 동안 무거운 실행(cargo · vite · tsc · eslint · vitest · e2e · 브라우저 · npm)만 하지 않는다 · `.ts` 편집 · git 은 된다 · `.rs` 는 금지 · 시작 · 끝 = 메인 「멈춤」 · 「재개」(#439 Lux 제안 → 메인 판단) | 전역 지침(#388 ⑱-27) · 편집은 짧은 순간 부하 · 이 호스트 32 코어 |
-| 디자인 창구 | Lux 가 `design/design-context.md` 왕복을 맡는다 · `/design-login` 은 VS Code 확장에 없어 Master 가 터미널 CLI 에서 승인(#439) · 그 로그인은 단독 Claude Design 용이라 2026-12-14 까지 = 이월 B156 | Master 몫 Done |
+| 디자인 창구 | **캔버스 왕복을 기본 경로에서 내림(#439 · Master 가 Lux 에 판단을 맡김 → Lux 결정)** — 화면 판단 = Lux · Master 검수 = 화면 사진첩(TASK-247 §0) · 남는 것 = 토큰 정본 · 아이콘 표 · 규약의 규칙 부분 · `design-context.md` 동결 · 로그인 만료(B156)는 종결 | 정본 = 네 진입점 §디자인 소통 채널 · 근거 = 세션 로그 #441 ⑥ |
 | 첫 일감 | TASK-247(B147 + 리뷰 2026-11-11 2부 · 3부) | Master #439 |
 
 ## 4. 확인 (끝났다고 말할 조건)
