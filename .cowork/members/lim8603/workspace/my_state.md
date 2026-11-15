@@ -22,7 +22,7 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ① | **TASK-245** `.cowork` 위생 정리 | In Progress (#438) — 구조 · 내용 · 도구(H1 – H9) · ADR 다섯 통합 Done · 남음 = Master 확인 넷(TASK-245 §6-5) |
+| ① | **TASK-245** `.cowork` 위생 정리 | In Progress (#438) — 구조 · 내용 · 도구(H1 – H10) · ADR 다섯 통합 Done · 남음 = Master 확인 넷(TASK-245 §6-5) |
 | ② | **TASK-246** 프런트엔드 전담 좌석 세우기 | Planned — TASK-245 뒤 · S0 준비(worktree · 지시 칸 · `client/` 경계 · 디자인 창구) |
 | ③ | **TASK-238** 시간 기반 경로 비용(MS-016) | In Progress — 업무 복귀 첫 일 = 반복 판(200g ↔ 200h) |
 | ④ | **TASK-244** 관제 코어 파일 분리 | Planned — ③ 뒤 · Pulse 멈춘 창 |
@@ -30,7 +30,7 @@
 ## 다음 시작점
 
 - 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점.
-- 마감 점검 = `python .cowork/tools/task_status_check.py`(상태 칸 대조 + 이월 + 문서 위생 H1 – H9 · 어긋남 0 으로 마감).
+- 마감 점검 = `python .cowork/tools/task_status_check.py`(상태 칸 대조 + 이월 + 문서 위생 H1 – H10 · 어긋남 0 으로 마감).
 - 게이트 요령 = `dev_environment_guide.md` §3 · 세션 시작 때 Docker Desktop 이 꺼져 있을 수 있다.
 
 ## 이월 항목 (개인)

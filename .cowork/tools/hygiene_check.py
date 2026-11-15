@@ -1,4 +1,4 @@
-""".cowork 문서의 위생을 잰다 — 규칙은 `.cowork/01_cowork_protocol/document_hygiene.md`(H1 – H9)가 정본이다.
+""".cowork 문서의 위생을 잰다 — 규칙은 `.cowork/01_cowork_protocol/document_hygiene.md`(H1 – H10)가 정본이다.
 
 왜 있는가 — #436 에 상태 문서의 낡은 「다음」 칸 하나가 끝난 일을 다시 지시하게 했고, #438 재기에서
 같은 종류가 원장 8 행 · 상태 문서 9 행 · Task 문서 7 개에 있었다. 규칙을 적어 두는 것만으로는 막지
@@ -292,10 +292,30 @@ def print_milestones():
                 print(f"        {word}: {' · '.join(sorted(by[word]))}")
 
 
+def check_stop_wording(documents):
+    """H10 — 멈춤에 「무언정지가 아니다」라고 결론을 붙이지 않는다.
+
+    그 말은 무언정지를 감싸는 표현이 된다. 멈춤마다 어떤 알람이 서고 · 누구에게 보이고 · 무엇이 끝내는지를 적는다.
+    원칙의 정의(`domain_principles.md`)와 이 규칙을 적은 문서 · 근거 노트는 재지 않는다.
+    """
+    out = []
+    pattern = re.compile(r"무언정지(가|는)? ?아니|무언정지 ?아님")
+    for path, text in documents.items():
+        if path.endswith(("domain_principles.md", "document_hygiene.md")) or "/design_notes/" in path:
+            continue
+        if posixpath.basename(path) == "TASK-245.md":
+            continue
+        for number, line in enumerate(text.split("\n"), 1):
+            if pattern.search(line):
+                out.append(("E", "H10", f"{path}:{number} 「무언정지가 아니다」 — 알람 · 보이는 곳 · 끝나는 길로 적는다"))
+    return out
+
+
 def findings():
     documents = {path: read(path) for path in sorted(set(living_documents()))}
     rows = registry_rows()
     out = []
+    out += check_stop_wording(documents)
     out += check_milestones(rows)
     out += check_task_file_names()
     out += check_suffixed_ids(documents)
