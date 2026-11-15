@@ -37,11 +37,16 @@ export function stepBody(parameters: unknown): string {
 
 /** Server steps -> editor working copies. */
 export function toEditSteps(steps: InstructionStep[]): InstructionEditStep[] {
-  return steps.map((s, i) => ({
-    key: s.id ?? `seed-${i}`,
-    step_type: s.step_type ?? '',
-    body: stepBody(s.parameters),
-  }));
+  return steps.map((s, i) => {
+    const category = stepCategoryOf(s.step_type ?? '');
+    return {
+      key: s.id ?? `seed-${i}`,
+      // A known category in another case opens as that category in the picker; an unknown type
+      // stays as written rather than being dropped.
+      step_type: (STEP_CATEGORIES as readonly string[]).includes(category) ? category : (s.step_type ?? ''),
+      body: stepBody(s.parameters),
+    };
+  });
 }
 
 /** Editor working copies -> server input. Array order is the sequence (the server renumbers). */
@@ -49,9 +54,17 @@ export function toStepInputs(steps: InstructionEditStep[]): StepInput[] {
   return steps.map((s) => ({ step_type: s.step_type, parameters: { body: s.body } }));
 }
 
+/**
+ * A step type as the category key the screen translates and colours by. Packs from files or the API
+ * may spell it `Move`; the keys are lower case.
+ */
+export function stepCategoryOf(stepType: string): string {
+  return stepType.trim().toLowerCase();
+}
+
 /** Step category -> chip color. */
 export function categoryChipColor(category: string): ChipProps['color'] {
-  switch (category) {
+  switch (stepCategoryOf(category)) {
     case 'move':
       return 'info';
     case 'perceive':

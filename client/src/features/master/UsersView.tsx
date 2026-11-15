@@ -133,7 +133,9 @@ const ROLE_LABEL_KEYS = {
   manager: 'users.roles.Manager',
   operator: 'users.roles.Operator',
 } as const satisfies Record<Role, string>;
-const MATRIX_COLUMNS = 'minmax(180px, 1.6fr) repeat(4, minmax(0, 1fr))';
+// Role columns hold only "allowed" or a dash, so the permission name takes the width and stays on
+// one line.
+const MATRIX_COLUMNS = 'minmax(240px, 3fr) repeat(4, minmax(64px, 1fr))';
 const mineBg = (th: { palette: { primary: { main: string } } }) => alpha(th.palette.primary.main, 0.06);
 
 /**
@@ -148,22 +150,17 @@ function UserPermissionMatrix({ role }: { role: string }) {
   const mine = normalizeRole(role);
   const cell = { display: 'flex', alignItems: 'center', justifyContent: 'center', alignSelf: 'stretch' } as const;
   return (
-    <Box
-      sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}
-      data-testid="user-permission-matrix"
-    >
+    // The table stands on the detail card: no frame or shaded header of its own (a card inside the
+    // card), only row rules.
+    <Box data-testid="user-permission-matrix">
       <Box
         sx={{
           display: 'grid',
           gridTemplateColumns: MATRIX_COLUMNS,
-          px: 1.75,
-          bgcolor: 'action.hover',
           borderBottom: '1px solid',
           borderColor: 'divider',
           fontSize: fs.tableHead,
           fontWeight: 700,
-          textTransform: 'uppercase',
-          letterSpacing: '.03em',
           color: 'probe.textFaint',
         }}
       >
@@ -202,7 +199,6 @@ function UserPermissionMatrix({ role }: { role: string }) {
             display: 'grid',
             gridTemplateColumns: MATRIX_COLUMNS,
             alignItems: 'center',
-            px: 1.75,
             minHeight: 40,
             borderBottom: '1px solid',
             borderColor: 'divider',

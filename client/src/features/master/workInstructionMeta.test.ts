@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { PackFileError, parsePackFile } from './workInstructionMeta';
+import { PackFileError, categoryChipColor, parsePackFile, toEditSteps } from './workInstructionMeta';
+
+describe('step categories spelled in another case', () => {
+  const step = (step_type: string) => ({ id: 's', step_type, parameters: {} }) as Parameters<typeof toEditSteps>[0][number];
+
+  it('opens a known category in another case as that category', () => {
+    expect(toEditSteps([step('Move')])[0].step_type).toBe('move');
+    expect(categoryChipColor('Move')).toBe(categoryChipColor('move'));
+  });
+
+  it('keeps an unknown step type as written', () => {
+    expect(toEditSteps([step('Weld')])[0].step_type).toBe('Weld');
+  });
+});
 
 describe('parsePackFile: pack file (JSON) round trip', () => {
   it('reads back the PackDetail shape the server returns (name and steps)', () => {

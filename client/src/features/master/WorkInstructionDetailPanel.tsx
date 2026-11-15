@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, CircularProgress, Divider, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
@@ -18,6 +18,7 @@ import { useReferenceList, useVersionList } from './useVersions';
 import {
   categoryChipColor,
   stepBody,
+  stepCategoryOf,
   toEditSteps,
   toStepInputs,
   type InstructionEditStep,
@@ -51,15 +52,11 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
     );
   }
   return (
-    // Each step is a lightly shaded card: numbered circle, optional category chip and body.
-    <Stack spacing={1}>
+    // Steps are rows on the card itself, parted by a divider: a framed box per step would be a card
+    // inside the card.
+    <Stack divider={<Divider flexItem />}>
       {steps.map((step, index) => (
-        <Stack
-          key={step.id}
-          direction="row"
-          spacing={1.5}
-          sx={{ alignItems: 'flex-start', border: 1, borderColor: 'divider', borderRadius: 1.5, bgcolor: 'probe.bgSubtle', px: 1.5, py: 1.25 }}
-        >
+        <Stack key={step.id} direction="row" spacing={1.5} sx={{ alignItems: 'flex-start', py: 1.25 }}>
           <Box
             sx={{
               flex: 'none',
@@ -80,7 +77,7 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
             {step.step_type && (
               <Chip
                 color={categoryChipColor(step.step_type)}
-                label={t(`workInstructions.steps.categories.${step.step_type}`, step.step_type)}
+                label={t(`workInstructions.steps.categories.${stepCategoryOf(step.step_type)}`, step.step_type)}
                 sx={{ alignSelf: 'flex-start', height: 20, fontSize: fs.tag }}
               />
             )}
