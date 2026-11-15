@@ -201,7 +201,7 @@ strategy:
 | 타입 | `interface` 우선 (`type`은 유니온/인터섹션에만) |
 | import 순서 | React → 외부 라이브러리 → 내부 모듈 → 타입 |
 
-### API 계약 — 스키마 우선 (TASK-058A, #087 · Fleet 실시간 채널 ADR-025, #101)
+### API 계약 — 스키마 우선 (TASK-058 §A, #087 · Fleet 실시간 채널 ADR-025, #101)
 
 서버 엔티티 DTO 가 계약의 SSOT 다. Rust/TS 이중 정의 드리프트(갭 G1) 재발 방지.
 **같은 규칙이 Fleet 실시간 채널(WS 페이로드)에도 적용된다(ADR-025)** — 두 파이프라인 모두 서버 측 드리프트 가드 테스트(`openapi::tests::committed_openapi_json_is_current`)와 CI `gen:api*` diff 가드가 지킨다.
@@ -222,8 +222,8 @@ strategy:
 
 ## Appendix C — Clippy Policy & `#[allow]` Convention (Rust)
 
-> 최초 확정: 2026-04-20 (세션 #038, TASK-123A).
-> 참조: TASK-123A~H 시리즈 (Workspace Pedantic Drift 전량 정리, clippy 1.94.1 기준).
+> 최초 확정: 2026-04-20 (세션 #038, TASK-123 §A).
+> 참조: TASK-123 §A–H 시리즈 (Workspace Pedantic Drift 전량 정리, clippy 1.94.1 기준).
 > 재사용 범위: 이후 rustc/clippy 업그레이드 (1.95, 1.96, ...) 에서도 동일 정책 적용. 본 Appendix 는 "언어/프레임워크별 컨벤션 → Rust" 섹션의 구체 규약으로서 작동한다.
 
 ### C.1 Lint Group 정책 (Workspace Baseline)
@@ -238,7 +238,7 @@ strategy:
 - `cargo clippy --workspace --all-targets` 기준.
 - `tests` 포함 (`--all-targets` 가 포함).
 - 새로 추가되는 코드도 동일 기준 — PR 머지 전 clippy 통과 필수.
-- TASK-123H 완료 후 CI 에 `-D warnings` 을 추가하여 회귀 방지.
+- TASK-123 §H 완료 후 CI 에 `-D warnings` 을 추가하여 회귀 방지.
 
 ### C.2 `#[allow]` 사용 규약 (5원칙)
 
@@ -331,7 +331,7 @@ let idx = (y * width + x) as usize;
 | `neg_cmp_on_partial_ord` | NaN 가드 의도 보존 (`is_finite() && > 0.0`) | NaN 시 false 반환 의도 명시 |
 | `manual_range_contains` | 실제 fix (`(a..=b).contains(&v)`) | auto-fix 안전 |
 
-### C.4 Auto-fix 프로세스 규약 (TASK-123B 참조)
+### C.4 Auto-fix 프로세스 규약 (TASK-123 §B 참조)
 
 - `cargo clippy --fix --workspace --allow-dirty --all-targets` 로 일괄 적용 가능. 단, 아래 조건 충족 후:
   1. Baseline 테스트 pass 확인 (`cargo test --workspace`)
@@ -437,24 +437,24 @@ mod tests {
 
 ### C.7 TASK-123 시리즈 참조 링크
 
-- `.cowork/04_implementation/tasks/TASK-123A.md` — Policy & Convention (이 Appendix 의 정문)
-- `.cowork/04_implementation/tasks/TASK-123B.md` — Workspace auto-fix pass
-- `.cowork/04_implementation/tasks/TASK-123C.md` — probe-device + probe-math
-- `.cowork/04_implementation/tasks/TASK-123D.md` — probe-robot
-- `.cowork/04_implementation/tasks/TASK-123E.md` — probe-localization-reflector + probe-perception-traversal-grid
-- `.cowork/04_implementation/tasks/TASK-123F.md` — probe-navigation-hierarchical-mppi + probe-runtime
-- `.cowork/04_implementation/tasks/TASK-123G.md` — probe-tests + 나머지 작은 크레이트
-- `.cowork/04_implementation/tasks/TASK-123H.md` — 최종 검증 + CI `-D warnings` gate
+- `.cowork/04_implementation/tasks/TASK-123.md` — Policy & Convention (이 Appendix 의 정문)
+- `.cowork/04_implementation/tasks/TASK-123.md` — Workspace auto-fix pass
+- `.cowork/04_implementation/tasks/TASK-123.md` — probe-device + probe-math
+- `.cowork/04_implementation/tasks/TASK-123.md` — probe-robot
+- `.cowork/04_implementation/tasks/TASK-123.md` — probe-localization-reflector + probe-perception-traversal-grid
+- `.cowork/04_implementation/tasks/TASK-123.md` — probe-navigation-hierarchical-mppi + probe-runtime
+- `.cowork/04_implementation/tasks/TASK-123.md` — probe-tests + 나머지 작은 크레이트
+- `.cowork/04_implementation/tasks/TASK-123.md` — 최종 검증 + CI `-D warnings` gate
 
 ### C.8 검증 상태
 
-- **2026-04-20 (세션 #038)**: Appendix 확정. TASK-123B~H 실행 전이므로 "workspace 0 warnings" 는 미달성 상태.
-- **2026-04-22 (세션 #045)** — **VERIFIED at commit `55fa969`** (TASK-123H H1 완료 시점, 이 Appendix 의 이후 docs 커밋 직전):
+- **2026-04-20 (세션 #038)**: Appendix 확정. TASK-123 §B–H 실행 전이므로 "workspace 0 warnings" 는 미달성 상태.
+- **2026-04-22 (세션 #045)** — **VERIFIED at commit `55fa969`** (TASK-123 §H H1 완료 시점, 이 Appendix 의 이후 docs 커밋 직전):
   - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings, 0 errors**
   - `cargo test --workspace`: **1162 passed / 0 failed / 2 ignored**
   - `cargo fmt --all -- --check`: **clean**
   - `cargo build --workspace --release`: **clean**
-  - 시리즈 누적: 537 → 0 warnings (TASK-123A ~ TASK-123H)
+  - 시리즈 누적: 537 → 0 warnings (TASK-123 §A–H)
   - CI gate (`.github/workflows/ci.yml`): `cargo clippy --workspace --all-targets -- -D warnings` 3-OS matrix (Ubuntu / Windows / macOS) 에서 강제
   - Over-allow audit (H1): 101건 `#[allow(clippy::...)]` 전수 감사 결과 → unnecessary allow 1건 제거 (probe-device `pixel_to_point`), cast_* SAFETY 주석 누락 9건 보강, stub `unnecessary_literal_bound` RATIONALE 3건 추가. 시리즈 누적 100건 `#[allow]` 모두 rationale 존재 확인
   - Proto 예외: `proto/probe-proto` 는 tonic-build auto-generated 이므로 workspace lints 미적용 (명시적 NOTE 주석 추가)

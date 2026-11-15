@@ -170,7 +170,7 @@ pub struct AStarConfig {
 | 100×100 그리드 | 단거리 | 수 ms |
 | 500×500 그리드 | 중거리 | 수십 ms |
 
-> TASK-030A(Local Costmap 전환)에서 로봇 주변 50×50m (1000×1000 cells at 5cm)만
+> TASK-030 §A(Local Costmap 전환)에서 로봇 주변 50×50m (1000×1000 cells at 5cm)만
 > 탐색하도록 제한하면 대부분 **10ms 이내**에 완료될 것으로 예상.
 
 ---

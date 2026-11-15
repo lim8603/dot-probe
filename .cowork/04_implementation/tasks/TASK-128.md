@@ -20,7 +20,7 @@
 
 ### 발견 1 — Hexagonal 정통/변종 의식화 누락
 
-`probe-adapter*` → `probe-interface*` 리네임 (긴급 스프린트 TASK-127B Phase B2) 진입 직전에 다음 사실들이 한꺼번에 드러남:
+`probe-adapter*` → `probe-interface*` 리네임 (긴급 스프린트 TASK-127 §B Phase B2) 진입 직전에 다음 사실들이 한꺼번에 드러남:
 
 1. **AI(이전 세션들) 와 Human 이 "Adapter / Interface / Port" 단어의 사전적 정의를 다르게 사용**해 왔음. 같은 단어로 다른 그림을 그리고 있었음 → ADR/코드/디렉토리에 두 모델이 섞여 stale precedent 누적.
 2. **Hexagonal 정통 (Cockburn 2005, driving/driven 이분법) 은 Probe 의 양방향 메시지 도메인 (host ↔ fleet ↔ robot) 에 정합하지 않음**. Probe 는 양방향 Actor Port 변종을 사용해야 하지만 그게 *변종*임을 의식적으로 명시한 적 없음.
@@ -43,7 +43,7 @@
 
 ### 메타 발견
 
-- 직전까지 진행한 긴급 스프린트 TASK-127A~D 의 전제 (단순 명명 정정 + ADR amendment trail hard reset) 가 본 발견들로 **기반 부족** 상태.
+- 직전까지 진행한 긴급 스프린트 TASK-127 §A–D 의 전제 (단순 명명 정정 + ADR amendment trail hard reset) 가 본 발견들로 **기반 부족** 상태.
 - 아키텍처 룰북이 미정인 상태에서 코드 mv/rename 을 강행하면 새 stale precedent 만 만들 위험 (`feedback_yagni_deferred_decisions.md` 가 정확히 막으려는 함정).
 - → **긴급 스프린트 전면 취소 + 본 TASK 신설**.
 
@@ -78,9 +78,9 @@
 
 | 항목 | 영향 | 처리 |
 |------|------|------|
-| 긴급 스프린트 TASK-127A | Done 유지 | 산출물 (`deferred_decisions_inventory.md`(#327 삭제 · git 이력)) 보존 — 룰북 확정 시 재참고 |
-| 긴급 스프린트 TASK-127B | **Cancelled** | B0/B1/B4 부분 산출물 (decision_authority_matrix Rule 1+2, TASK-081D stale 정리, slot_common 메모리 갱신) 보존 — 룰북 결정 시 재흡수 |
-| 긴급 스프린트 TASK-127C, 127D | **Cancelled** | TASK-127C 의 device 크레이트 결정은 룰북 확정 후 본 TASK 산하로 재정의. TASK-127D (DeviceFactory) 도 동일 |
+| 긴급 스프린트 TASK-127 §A | Done 유지 | 산출물 (`deferred_decisions_inventory.md`(#327 삭제 · git 이력)) 보존 — 룰북 확정 시 재참고 |
+| 긴급 스프린트 TASK-127 §B | **Cancelled** | B0/B1/B4 부분 산출물 (decision_authority_matrix Rule 1+2, TASK-081 §D stale 정리, slot_common 메모리 갱신) 보존 — 룰북 결정 시 재흡수 |
+| 긴급 스프린트 TASK-127 §C, 127D | **Cancelled** | TASK-127 §C 의 device 크레이트 결정은 룰북 확정 후 본 TASK 산하로 재정의. TASK-127 §D (DeviceFactory) 도 동일 |
 | MS-005 (Fleet Server) | 진행 보류 | 룰북 확정 후 Actor Port 정의에 맞춰 재계획 |
 | MS-010 Phase 2~3 (Device & Attachment Framework) | 진행 보류 | Layer 2 supertrait 패턴 (TASK-082 후속) + DeviceFactory (TASK-086) 모두 룰북 영향 |
 | MS-011 (External Integration Framework) | 진행 보류 | adapter→interface 리네임이 룰북의 직접 산물 |
@@ -99,7 +99,7 @@
 4. **ADR-006 hard reset** — Robot Port Architecture 의 새 분류축 적용
 5. **ADR-013 hard reset** — Plugin Architecture 의 새 디렉토리 구조 + 4단 동치 + 예외 명시
 6. **코드/디렉토리 재정렬 commit(s)** — 룰북 정합 mv/rename
-7. **기존 ADR 들의 amendment trail 정리** — Decision authority Rule 1 (ADR Hard Reset 원칙, TASK-127B B0 산출) 적용
+7. **기존 ADR 들의 amendment trail 정리** — Decision authority Rule 1 (ADR Hard Reset 원칙, TASK-127 §B B0 산출) 적용
 
 ---
 
@@ -231,7 +231,7 @@ robot hexagon LocalizationPort 수직 슬라이스 코드 전량 적용 (git mv 
 - **MS-011**: "별도 크레이트"→`ports/` 모듈 + `plugins/adapters/`, `probe-adapter*`/`RobotAdapter`→`probe-fleet-interface`/`FleetInterfacePort`, `builtins/`→`plugins/adapters/builtins/`, Phase preamble ADR-016 보강.
 - **MS-005**: `core/`→`ports/` Trait, orchestration→`plugins/strategies/orchestration/`, Fleet sim-agnostic 명시.
 - **MS-003**: ADR-017 Solution=`SimulatorControlPort` driver 책임 본문 + 연계노트 신설 (GAP 해소).
-- **task_registry / milestone_registry**: TASK-080/081 umbrella naming, TASK-081D ADR-016 인용, Done행 현재-진실 주석, MS-005/010/011/003 unblock 노트.
+- **task_registry / milestone_registry**: TASK-080/081 umbrella naming, TASK-081 §D ADR-016 인용, Done행 현재-진실 주석, MS-005/010/011/003 unblock 노트.
 
 **Review (Sage) — 실측 검증**: `ports/` 6종 · `RobotAdapter`/`probe-adapter` 잔존 0 · ADR-013 Superseded(L5) · git 9커밋 일관 · 워크스페이스 Cargo.toml R1/R2/R3 정합. 검증 기준 **6/6 충족** (#3은 "이주 완료분 정합 + per-MS 잔여"로 재해석). Findings: **F1** (Cargo.toml:23 주석 `plugins/interfaces/`→`plugins/adapters/interfaces/` 정정 — 반영), **F2** (기준 #3 범위 명료화), **F3** (정합화는 docs-only, 코드 0).
 

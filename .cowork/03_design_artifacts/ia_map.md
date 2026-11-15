@@ -11,7 +11,7 @@
 | 관련 Intent | INT-005 (Solution Client) |
 | 상위 문서 | [ui_spec.md](ui_spec.md) (§2 앱 구조, §3 화면 명세, §7.1 RBAC) |
 | 원천 결정 | [design_decisions_solution_client.md](design_decisions_solution_client.md) §1~13 · ADR-020(핀 통일) · ADR-021(작업 명령) · ADR-022(크로스맵/라이브 경계) |
-| 관련 Task | TASK-141 (캐노니컬 반영, #087) → TASK-058A~E (구현) |
+| 관련 Task | TASK-141 (캐노니컬 반영, #087) → TASK-058 §A–E (구현) |
 | 버전 | 1.0 |
 | 상태 | Active (TASK-141 반영, 2026-07-14 #087) |
 
@@ -40,7 +40,7 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 
 ## 2. 사이트맵 (Sitemap)
 
-> 상태 = 🟢구현 · 🟡Placeholder · ⚪미착수 · ⛔후속(범위 외). **라우트 경로 확정(#087 TASK-058A, IA-Q4 해소)** — 전 노드 라우트 골격 + Placeholder 구현됨, 설비(`/master/equipments`) = 공통 CRUD 프레임 레퍼런스 🟢.
+> 상태 = 🟢구현 · 🟡Placeholder · ⚪미착수 · ⛔후속(범위 외). **라우트 경로 확정(#087 TASK-058 §A, IA-Q4 해소)** — 전 노드 라우트 골격 + Placeholder 구현됨, 설비(`/master/equipments`) = 공통 CRUD 프레임 레퍼런스 🟢.
 
 ```
 /                                     → redirect → /fleet (인증 시) | /login
@@ -81,7 +81,7 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 └─ /settings                          사용자 설정/프로필                    🟡
 ```
 
-- **MS-007 / TASK-058A~E 범위:** 공통 CRUD 프레임 + 기준정보 셸(058A) → 사용자(058B) → 설비·SW(058C) → 로봇·운반물(058D) → 솔루션 라이프사이클(058E). **작업지시서(TASK-137)·작업양식·배경 임포트 상세·레이아웃 편집기(TASK-059)·배포(OTA)·규칙 뷰는 범위 외/후속.**
+- **MS-007 / TASK-058 §A–E 범위:** 공통 CRUD 프레임 + 기준정보 셸(058A) → 사용자(058B) → 설비·SW(058C) → 로봇·운반물(058D) → 솔루션 라이프사이클(058E). **작업지시서(TASK-137)·작업양식·배경 임포트 상세·레이아웃 편집기(TASK-059)·배포(OTA)·규칙 뷰는 범위 외/후속.**
 - 로봇/운반물/설비/소프트웨어 인스턴스는 각 레퍼런스 화면의 **마스터-디테일 하위 목록**(별도 최상위 메뉴 아님). Pattern B, §5.
 - `/solutions/:id` 와 `/solutions/compare` 등의 라우트 충돌은 정적 세그먼트 우선 매칭으로 해소(구현 시 확인).
 
@@ -143,7 +143,7 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 
 - 클라: 쓰기 액션(추가/편집/삭제 버튼)은 `usePermission`으로 가림(hide), 라우트 진입은 조회 권한으로 허용.
 - **시뮬레이션만 조회가 전 역할이 아니다** — 권한 없는 역할에게는 항목이 전부 걸러져 **섹션 자체가 사라진다**(비활성 자리표시자를 남기지 않는다). 시안은 축을 `Engineer · Developer` 로 적었으나 우리 역할 4종에 **Engineer 는 없다**(§7 IA-Q8).
-- **정합 메모(IA-Q1, 해소 #088):** [rbac.ts](../../client/src/features/auth/rbac.ts)에 `users:manage` 키 신설(TASK-058B) — 사용자 쓰기 액션은 `usePermission('users:manage')` 게이팅. 규칙 권한 키는 규칙 뷰 구현 시 동일 패턴.
+- **정합 메모(IA-Q1, 해소 #088):** [rbac.ts](../../client/src/features/auth/rbac.ts)에 `users:manage` 키 신설(TASK-058 §B) — 사용자 쓰기 액션은 `usePermission('users:manage')` 게이팅. 규칙 권한 키는 규칙 뷰 구현 시 동일 패턴.
 
 ---
 
@@ -198,8 +198,8 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 
 | ID | 항목 | 상태 |
 |----|------|------|
-| ~~IA-Q1~~ | ~~사용자관리 admin-only 권한 키 표현~~ — **해소(#088 TASK-058B)**: `users:manage` 키 신설(rbac.ts, Developer/Administrator만) — 서버 `require_user_admin`과 1:1 대응. 규칙 권한 키(`rules:*`)는 규칙 뷰 구현 시 같은 방식으로 신설 | Resolved |
-| ~~IA-Q4~~ | ~~라우트 경로 확정~~ — **해소(#087 TASK-058A)**: `/master/*` 프리픽스 + `/rules` + `/solutions/{compare,promote,deploy}` 확정, App.tsx/navConfig 구현 | Resolved |
+| ~~IA-Q1~~ | ~~사용자관리 admin-only 권한 키 표현~~ — **해소(#088 TASK-058 §B)**: `users:manage` 키 신설(rbac.ts, Developer/Administrator만) — 서버 `require_user_admin`과 1:1 대응. 규칙 권한 키(`rules:*`)는 규칙 뷰 구현 시 같은 방식으로 신설 | Resolved |
+| ~~IA-Q4~~ | ~~라우트 경로 확정~~ — **해소(#087 TASK-058 §A)**: `/master/*` 프리픽스 + `/rules` + `/solutions/{compare,promote,deploy}` 확정, App.tsx/navConfig 구현 | Resolved |
 | IA-Q5 | 규칙 노드 라벨 확정(규칙/스케줄/자동화) | 규칙 뷰 구현 전(저위험) |
 | ~~IA-Q6~~ | ~~플릿 전역 작업 큐 노출 위치~~ — **해소 (#208, Master 결정)**: **관제 화면의 축을 흔들지 않는다.** 맵은 라이브 하나를 그대로 그리고, 라이브 셀렉터에 「전체」를 두지 않는다(배경이 여럿이라 그릴 수 없는 것을 억지로 그리게 된다). 맵을 넘은 임무는 현재 층 목록에 **섞지 않고** 「**중계임무**」라는 **별도 항목**으로 관리한다(Master 의견 — 섞으면 어느 층 것인지 목록이 말하지 못한다). ⚠ **지을 것은 아직 없다** — 크로스맵 미션은 계약에 없다(`mission.rs` 에 맵·층 축이 없고 ADR-022 가 *「맵 전환 조율은 구현 후속」* 이라 적었다). 이 결정은 **TASK-144 의 설계 입력**으로 간다. | **Resolved (#208)** |
 | IA-Q7 | 소프트웨어 라벨 재검토(실제 스코프 = 배포·에이전트·서버 구성 축) | 파킹(#084 §9.3) |

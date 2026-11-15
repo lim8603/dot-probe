@@ -27,7 +27,7 @@ Accepted (2026-07-03) · 개정 (2026-07-08 #084) · **§4 배경 버전 핀 구
 
 ## Context (맥락)
 
-MS-007 Solution Client 의 TASK-058A 착수 전, Master 가 Claude Design 으로 솔루션 관리 화면 시안(기준정보 허브·솔루션 상세·로봇 배정·승격 게이트)을 제작. 시안 검토 중 **맵/레이아웃 도메인이 통째로 누락**된 것이 발견됨 (시안 프롬프트가 058A = 기준정보 CRUD 범위에 맞춰졌던 탓; `ui_spec` §2.2 SideNav·§2.1 라우트·§4·§5 에는 이미 1급으로 존재).
+MS-007 Solution Client 의 TASK-058 §A 착수 전, Master 가 Claude Design 으로 솔루션 관리 화면 시안(기준정보 허브·솔루션 상세·로봇 배정·승격 게이트)을 제작. 시안 검토 중 **맵/레이아웃 도메인이 통째로 누락**된 것이 발견됨 (시안 프롬프트가 058A = 기준정보 CRUD 범위에 맞춰졌던 탓; `ui_spec` §2.2 SideNav·§2.1 라우트·§4·§5 에는 이미 1급으로 존재).
 
 이를 계기로 "솔루션과 레이아웃의 관계"를 재점검하면서 현행 스펙(`/solutions/:id/layout` = **솔루션이 자기 레이아웃을 전용 소유**)이 Master 의도와 어긋남을 확인:
 
@@ -168,4 +168,4 @@ MS-007 Solution Client 의 TASK-058A 착수 전, Master 가 Claude Design 으로
 | 관련 Intent | `INT-001` (Solution Management — 기준정보/라이프사이클), `INT-005` (Solution Client), `INT-002` (Core/Determinism — Run Bundle) |
 | 관련 Milestone | `MS-007` (Solution Client), `MS-006` (Simulation & Replay — 번들 재현), `MS-003` (Solution 서버 — 기준정보/World Pack 권위) |
 | 관련 ADR | `ADR-017` (World Pack/SimulatorControlPort — 본 ADR 이 구체화), `ADR-014` (Bundle Architecture — **다른 개념** 용어 구분), `ADR-016` (hexagon 구조) |
-| 관련 Task | `TASK-059` (레이아웃 편집기), `TASK-138` (초대형 CAD 타일 스파이크 — 배경 렌더링 선행), `TASK-058A~E` (솔루션 관리 CRUD), 후속: 스펙 반영 Task(신규), 데이터모델 상세 Task(신규) |
+| 관련 Task | `TASK-059` (레이아웃 편집기), `TASK-138` (초대형 CAD 타일 스파이크 — 배경 렌더링 선행), `TASK-058 §A–E` (솔루션 관리 CRUD), 후속: 스펙 반영 Task(신규), 데이터모델 상세 Task(신규) |

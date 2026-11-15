@@ -82,7 +82,7 @@
 | **TASK-202** | **관제 → 로봇 레이아웃 꾸러미 받기 (ADR-087)** | Forge + Lux + Sage · 로봇 쪽 Pulse | **In Progress (#271) — S1 · S3 Done · S2 = TASK-203 S1** | 2026-10-09 (#271) | S3 = `82d6aae9`(`CONDUIT_FILES_LISTEN` · `CONDUIT_FILES_URL` · 로봇 인증서만 · `Range` · 대기 관제는 열지 않음 · 인계가 `{kind, map, hash, size, url}` 를 싣는다 · 세대 0). **다음 = S4 관제 판단**(받기 순서 · 교체 대기 · 할당 가드 · 알람) → S5 옵션 + 콘솔 → S6 드릴 → S7 문서. 근거 = [TASK-202.md](../04_implementation/tasks/TASK-202.md) |
 | **TASK-191** | **자가 등록 + 관리자 활성화** | Forge + Lux + Sage | **Planned (#212)** | 2026-09-24 (#212) | #140 확정 정책(Inactive 로 등록 · developer/administrator 가 사용자 화면에서 역할 · 조직과 함께 활성화)이 Task 없이 비어 있었다. 등록 API · Inactive 로그인 차단 · 활성화 API · `/signup` · 목록 「대기」. 근거 = [tasks/TASK-191.md](../04_implementation/tasks/TASK-191.md) |
 
-> 완료 행은 이 표에서 퇴장한다(#434 = TASK-209 Done #352 낡은 행 · #360 = TASK-235 Done · #310 = TASK-221 Done · #291 정리 = Done: TASK-059 · 060 · 065 · 149 · 152 · 165 · 169 · 171 · 186 · 193 · 194 · 195 · 199 · 205 · Parked: TASK-197 · 150 · 신설 Planned: TASK-214 · 215 · 216 — 잔여 주인 = 원장 비고 · #285: #285: TASK-208 · #218: TASK-190(#214) · #213: TASK-189 · #209: TASK-175(#205) · TASK-180(#198) · TASK-181(#198) · TASK-183(#198) · TASK-182(#198) · TASK-178(#199) · TASK-179(#198) · TASK-064(#157) · TASK-160(#165) · TASK-166(#148) · TASK-161(#141) · TASK-066(#159) · TASK-058E(#092) → 원문 `#209 다이어트 이관분`). 현재 상태 SSOT = [task_registry.md](../04_implementation/task_registry.md).
+> 완료 행은 이 표에서 퇴장한다(#434 = TASK-209 Done #352 낡은 행 · #360 = TASK-235 Done · #310 = TASK-221 Done · #291 정리 = Done: TASK-059 · 060 · 065 · 149 · 152 · 165 · 169 · 171 · 186 · 193 · 194 · 195 · 199 · 205 · Parked: TASK-197 · 150 · 신설 Planned: TASK-214 · 215 · 216 — 잔여 주인 = 원장 비고 · #285: #285: TASK-208 · #218: TASK-190(#214) · #213: TASK-189 · #209: TASK-175(#205) · TASK-180(#198) · TASK-181(#198) · TASK-183(#198) · TASK-182(#198) · TASK-178(#199) · TASK-179(#198) · TASK-064(#157) · TASK-160(#165) · TASK-166(#148) · TASK-161(#141) · TASK-066(#159) · TASK-058 §E(#092) → 원문 `#209 다이어트 이관분`). 현재 상태 SSOT = [task_registry.md](../04_implementation/task_registry.md).
 
 - `상태` 값은 `Planned` / `In Progress` / `Parked` / `Review` / `Done`(In Progress · Parked 의 뜻 = `task_registry.md` §Task 목록 아래 `상태` 규칙 · #291). `담당` · `상태` · `마지막 갱신일` · `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
 
@@ -359,7 +359,7 @@
 
 | 파일 | 변경 요약 | 관련 작업 |
 |------|----------|----------|
-| — | 최근 변경 파일 / 산출물 상세 이력(TASK-020 ~ TASK-123D)은 세션 로그 및 [state_archive.md](state_archive.md)로 이관 (MS-005/003/010/004 누적) | 이관됨(#074) |
+| — | 최근 변경 파일 / 산출물 상세 이력(TASK-020 ~ TASK-123 §D)은 세션 로그 및 [state_archive.md](state_archive.md)로 이관 (MS-005/003/010/004 누적) | 이관됨(#074) |
 
 ---
 

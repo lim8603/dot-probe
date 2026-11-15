@@ -131,7 +131,7 @@ AI와 Human이 협업할 때, 모든 결정에 동일한 수준의 검증이 필
 
 > 의사결정 매트릭스를 보완하는 cowork 운영상 강제 룰. 모든 멤버 (Human + AI) 가 준수.
 
-### Rule 1 — ADR Hard Reset 원칙 (2026-04-25 #059, TASK-127B 등록)
+### Rule 1 — ADR Hard Reset 원칙 (2026-04-25 #059, TASK-127 §B 등록)
 
 **ADR 본문 변경 시 amendment 박스를 누적시키지 않는다. Hard reset 방식으로 처리한다.**
 
@@ -141,9 +141,9 @@ AI와 Human이 협업할 때, 모든 결정에 동일한 수준의 검증이 필
   - Amendment 누적이 stale precedent 로 잘못 인용되어 새 결정의 토대를 무너뜨리는 메타 패턴 (#057 발견) 방지.
   - 외부 독자가 ADR 을 읽을 때 "현 결정" 을 즉시 파악 가능.
 - **예외 없음**: 도메인 본질이 진화한 amendment (예: ADR-005 #1~#3 의 5-grade → MotionEnvelope → Thermal) 도 본문 통합. 진화 이력은 commit/세션 로그로 충분히 추적 가능.
-- **신규 ADR 부터 즉시 적용**. 기존 amendment trail 누적 ADR 은 TASK-127B Phase B3 + TASK-127C 에서 일괄 정리.
+- **신규 ADR 부터 즉시 적용**. 기존 amendment trail 누적 ADR 은 TASK-127 §B Phase B3 + TASK-127 §C 에서 일괄 정리.
 
-### Rule 2 — Deferred Precedent 인용 금지 (2026-04-25 #059, TASK-127B 등록)
+### Rule 2 — Deferred Precedent 인용 금지 (2026-04-25 #059, TASK-127 §B 등록)
 
 **deferred 상태로 미실행된 결정은 새 결정의 precedent (선례) 로 인용 금지.**
 
@@ -152,4 +152,4 @@ AI와 Human이 협업할 때, 모든 결정에 동일한 수준의 검증이 필
 - **새 결정 시 검증 절차** (AI):
   1. 인용하려는 선례가 **실행 완료** 상태인지 우선 확인 (코드/문서 실태 점검).
   2. 상태가 deferred 또는 미실행이면 **선례로 사용하지 말고**, 결정 자체를 다시 펼쳐 검토.
-- **이유**: stale precedent 가 새 결정의 토대를 무너뜨리는 메타 패턴 (#057 TASK-081D Cancelled 잔재 인용 / adapter→interface deferred 인용) 방지.
+- **이유**: stale precedent 가 새 결정의 토대를 무너뜨리는 메타 패턴 (#057 TASK-081 §D Cancelled 잔재 인용 / adapter→interface deferred 인용) 방지.

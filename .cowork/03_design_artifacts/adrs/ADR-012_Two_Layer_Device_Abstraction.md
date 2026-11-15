@@ -14,7 +14,7 @@
 
 ## 컨텍스트
 
-ADR-006에서 Robot Port Architecture를 확정하며, MS-010에서 디바이스별 Port trait을 정의하기로 했다. 초기 계획(TASK-081A~081D)은 하드웨어 타입별로 세분화된 Port trait을 15+ 종 정의하는 것이었다:
+ADR-006에서 Robot Port Architecture를 확정하며, MS-010에서 디바이스별 Port trait을 정의하기로 했다. 초기 계획(TASK-081 §A~081D)은 하드웨어 타입별로 세분화된 Port trait을 15+ 종 정의하는 것이었다:
 
 - DetectSensorPort (E-Stop 이중화, 근접/광전/테이프/마이크로/리드 스위치, 경사센서)
 - IndicatorPort (Tower Lamp RGBY, Safety Lamp, Direction Lamp, Buzzer, Speaker)
@@ -148,7 +148,7 @@ Layer 2는 현재 MS/TASK에 명시적으로 계획되지 않음. 실로봇 프�
 
 ## 결과
 
-1. MS-010 TASK-081A~D → TASK-107 + TASK-108로 압축 (Layer 1 행동 포트 5종)
+1. MS-010 TASK-081 §A–D → TASK-107 + TASK-108로 압축 (Layer 1 행동 포트 5종)
 2. 시뮬레이션(MS-006)은 Layer 1만 구현하면 동작 — Tier 1/2 즉시 가능
 3. 실로봇 디바이스 크레이트는 Layer 2 supertrait으로 자연 확장
 4. ADR-006 §1.2의 Port 카테고리는 Layer 1으로 재해석, 원칙 유지

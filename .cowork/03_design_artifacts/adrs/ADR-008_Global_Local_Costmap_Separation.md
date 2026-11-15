@@ -108,6 +108,6 @@ Nav2의 표준 접근. 전체 맵을 10~20cm 해상도로 커버하는 Global co
 
 | 항목 | 상태 |
 |------|------|
-| TASK-030A | TraversalGrid 롤링 윈도우 전환 (Local Costmap) — Done |
+| TASK-030 §A | TraversalGrid 롤링 윈도우 전환 (Local Costmap) — Done |
 | TASK-033 | Node-Link 그래프 (기존 계획, 글로벌 레벨 담당 확인) |
 | A* Planner | 변경 없음 (Local costmap 위에서 그대로 동작) |

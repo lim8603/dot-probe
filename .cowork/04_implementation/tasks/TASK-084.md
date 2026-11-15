@@ -7,7 +7,7 @@
 | 관련 ADR | ADR-006 §1.3 (Attachment Port), ADR-016 R2(ports/)/R4, ADR-018 Amendment(인터록) |
 | 담당 | Forge |
 | 상태 | **Done (2026-06-16 #063)** |
-| 의존 | TASK-081A (Done, DeviceInfo) |
+| 의존 | TASK-081 §A (Done, DeviceInfo) |
 | D2 결정 | **신규 크레이트 `ports/probe-attachment`** (Human 승인) — 어태치먼트 = device와 별개 도메인 |
 
 ---

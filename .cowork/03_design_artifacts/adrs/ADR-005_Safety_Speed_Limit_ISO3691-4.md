@@ -361,7 +361,7 @@ Amendment #3 의 `classify_thermal` 은 **BMS driver 의 transient-loss 흡수 �
 **핵심 안전 경계 (이 amendment 의 본질):**
 
 - `max_regen_accel` 은 **정상 (comfort) 모터 회생 제동** 만 캡한다. `shape_with_envelope` 의 linear/lateral 감속이 `min(profile.linear_decel, max_regen_accel)` 로 제한된다.
-- **비상정지·`FULL_STOP` 은 regen 에 묶이지 않는다.** 멈추는 힘은 기계식 브레이크 (`brake_binding`, TASK-103S) 가 제공하며, 이는 운동에너지를 **열로 소산** 하므로 팩 충전 수용량과 무관하다. 따라서:
+- **비상정지·`FULL_STOP` 은 regen 에 묶이지 않는다.** 멈추는 힘은 기계식 브레이크 (`brake_binding`, TASK-103 §S) 가 제공하며, 이는 운동에너지를 **열로 소산** 하므로 팩 충전 수용량과 무관하다. 따라서:
   - `MotionEnvelope::FULL_STOP.max_regen_accel = INFINITY` (0 이 아님 — 0 이면 감속 불가로 못 멈추는 위험).
   - `MotionEnvelope::new()` (3-arg) 기본값 `max_regen_accel = INFINITY` → 기존 동작 bit-identical 보존.
 - **불변식:** "tighter envelope 가 *멈추는 속도* 를 늦춰선 안 된다" (본문 Amendment #2 의 감속 불간섭 원칙). regen cap 은 정상 주행 감속만 늦추고, 안전 정지 경로 (Emergency grade → SafetySpeedLimit factor 0 + brake engage) 는 무영향.

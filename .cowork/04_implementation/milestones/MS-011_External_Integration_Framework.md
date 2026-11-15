@@ -47,14 +47,14 @@
 
 ---
 
-## Phase 1: 통신 Port Traits (TASK-090~092, 090A)
+## Phase 1: 통신 Port Traits (TASK-090~092(090 §A 포함))
 
 > 📌 **구현 전 ADR-016 (헥사곤·플러그인 구조) 및 ADR-006 §1.4, §1.5, §1.7 참조 필수** — 통신 Port 전체 목록, 우선순위 규칙, 상위 시스템 연동.
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
 | TASK-090 | FleetInterfacePort 확장 (양방향 전체) | Planned | `ports/probe-fleet-interface`, 프로토콜 독립 trait |
-| TASK-090A | HostInterfacePort (Fleet↔상위 시스템 주문 수신/상태 보고) | Planned | MES/MCS/WMS 공통 계약, `ports/probe-host-interface` (기본 모듈; order-sim 헥사곤 연동) |
+| TASK-090 §A | HostInterfacePort (Fleet↔상위 시스템 주문 수신/상태 보고) | Planned | MES/MCS/WMS 공통 계약, `ports/probe-host-interface` (기본 모듈; order-sim 헥사곤 연동) |
 | TASK-091 | HmiRemotePort (주행 UI 통신, 현장 엔지니어용) | Planned | WebSocket/REST, 모드 전환, 파라미터 튜닝 |
 | TASK-092 | HmiPanelPort (물리 패널 / 터치 LCD / 더미) + 우선순위 규칙 | Planned | IoMap relay 또는 로컬 웹서버 |
 

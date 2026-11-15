@@ -7,7 +7,7 @@
 | 관련 Intent | INT-003 |
 | 담당 | Forge |
 | 상태 | **Done (2026-06-16 #063)** |
-| 의존 | TASK-081A (Done), TASK-028 (Done) |
+| 의존 | TASK-081 §A (Done), TASK-028 (Done) |
 | 시작일 | 2026-04-25 |
 | 완료일 | 2026-06-16 |
 | 참조 세션 | #055 (Phase A), #056 (Phase B~D 구현+리뷰), #063 (Phase D 종결) |

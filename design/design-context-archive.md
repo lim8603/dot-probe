@@ -1994,7 +1994,7 @@ A공장 바닥의 로봇은 누가 만들었든 A공장 것이다.
 | --- | --- |
 | **로봇** | `robot_models` ↔ `robot_instances` — **갈려 있다** |
 | **설비** | `equipments` **표 하나** — 모델 층이 없다 |
-| `equipment_types` | **DB 표가 아니다.** `EquipmentType` 값 객체의 거울인 **정적 목록**이고, 타입별 JSON Schema 를 내려 주는 용도다(TASK-058C, `domain_model` §3.7) |
+| `equipment_types` | **DB 표가 아니다.** `EquipmentType` 값 객체의 거울인 **정적 목록**이고, 타입별 JSON Schema 를 내려 주는 용도다(TASK-058 §C, `domain_model` §3.7) |
 
 그래서 `manufacturer_id` 는 0033 에서 **`equipments` 개체**에 붙었다. 시안이 콤보를 올려 둔
 「모델 층」이 서버의 무엇에 해당하는지 확인이 필요하다 — 후보가 둘뿐인데 둘 다 문제다:

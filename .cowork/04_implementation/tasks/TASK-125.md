@@ -12,7 +12,7 @@
 | 시작일 | 2026-04-23 (#048) |
 | 완료일 | 2026-04-23 (#048) |
 | 의존 | TASK-103 (Done) — SafetyMonitor / SafetyInputs / SharedHealthState 기반 확장 |
-| 후속 의존자 | TASK-103R (thermal ladder 통합 케이스는 본 TASK 에서 흡수, 잔여는 TASK-103R 에서 커버) |
+| 후속 의존자 | TASK-103 §R (thermal ladder 통합 케이스는 본 TASK 에서 흡수, 잔여는 TASK-103 §R 에서 커버) |
 
 ---
 

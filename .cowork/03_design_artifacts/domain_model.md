@@ -824,7 +824,7 @@ Master: *"설비에 해당하는 **스토커, STK** 로 많이 부르는데 제�
 **즉 종류는 열고, 판정은 능력이 든다.** 실측이 이를 지지한다 — `equipment_type` 을
 **판정에** 쓰는 곳은 `fleet/src/bin/serve.rs` 의 `CHARGER` 문자열 비교 **두 줄뿐**이고
 그것도 원래 능력으로 물어야 맞다. 나머지 소비처는 필터·표시·동적 폼 스키마이며,
-`equipment_types` 는 **정적 목록 + null 스키마 raw-JSON 폴백**을 이미 갖고 있다(TASK-058C).
+`equipment_types` 는 **정적 목록 + null 스키마 raw-JSON 폴백**을 이미 갖고 있다(TASK-058 §C).
 
 ⚠ **그런데 그 낱말이 지금 없다** — 능력 카탈로그 12종 중 **설비가 선언 가능한 것은
 `payload-presence-detection` 하나**다(`def(id, robot, equipment)` 에서 `equipment: true`

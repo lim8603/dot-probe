@@ -13,7 +13,7 @@
 | 관련 ADR | ADR-016 (Probe Variant Hexagonal — R3/R4 권위), ADR-017 (Simulation — 가상 device), ADR-012 (2-Layer Device), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016), **ADR-018 (Teleop Input Binding — JoystickPort 후속 3계층)** |
 | 의존 | MS-004 (Robot Control Enrichment) |
 | 상태 | **Done (2026-06-24 #065)** — Phase 1~3 + 데이터기록/예지보전(089) + Safety Brake(103S) + 통합테스트(110) 전부 Done |
-| Task 범위 | TASK-081 ~ TASK-089 + TASK-103S + TASK-107~110 |
+| Task 범위 | TASK-081 ~ TASK-089 + TASK-103 §S + TASK-107~110 |
 | 설계 원칙 | **2-Layer Device 추상화** — Layer 1 행동 계약 (시뮬/관제 의존), Layer 2 하드웨어 상세 (실로봇 확장) |
 
 ---
@@ -46,21 +46,21 @@ Port 계약과 구현(드라이버)을 한곳에 섞으면 디바이스 추가�
 
 ---
 
-## Phase 1: Layer 1 행동 포트 + 인프라 (TASK-081, 107, 108, 089B, 082, 083)
+## Phase 1: Layer 1 행동 포트 + 인프라 (TASK-081, 107, 108, 089 §B, 082, 083)
 
 > 📌 **구현 전 ADR-006 §1.2, §2 참조 필수** — 디바이스 Port 전체 목록, 스레드/태스크 아키텍처.
 > **2-Layer 설계**: Layer 1(행동 계약)을 먼저 정의. Layer 2(하드웨어 상세)는 실로봇 연동 시점에 supertrait 확장.
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-081 | DeviceInfo 공통 trait + Connectable lifecycle + VisionPort + IoMapPort (umbrella) | Planned (Phase-series) | 081A (supertrait 흡수) / 081B (VisionPort + IoMapPort) 로 분할 — 2026-04-24 #051 (081D 크레이트 해체는 **Cancelled** — ADR-016 R4 YAGNI: probe-device 단일 크레이트 영구 유지) |
-| TASK-081A | DeviceInfo supertrait 흡수 (BmsPort / ContactorPort / BrakePort 3종 통합) | **Done (2026-04-24 #051)** | 단일 세션 A→B→C. `core/probe-device/src/device_info.rs` 신규 + 3 Port supertrait 전환 + 4 Stub impl 분리. workspace 1247 → 1255 tests (+8), clippy 0 |
-| TASK-081B | VisionPort + IoMapPort 신규 정의 | **Done (2026-04-24 #053)** | 단일 세션 A→B→C. `vision/` + `iomap/` 각 4-파일 slot 모듈 8 신규 + `Point3D`/`CameraIntrinsics` `crate::types` 승격 + error.rs 3 variants. 7 Port `: DeviceInfo` 통일 완성. workspace 1256 → 1310 tests (+54), clippy 0 warnings, fmt clean |
-| TASK-081C | Scanner + IMU slot 모듈 분리 + 공통 types.rs 정돈 | **Done (2026-04-24 #052)** | 단일 세션 A→B→C. `scanner/` + `imu/` 8 신규 + types.rs 축소 (3종 공통만, 754→210 lines) + sensor.rs 삭제 (1252 lines). 5 Port `: DeviceInfo` 통일 완성. workspace 1255 → 1256 tests (+1), clippy 0 warnings, fmt clean. 호출처 touch 1줄 |
-| TASK-081D | ~~probe-device 크레이트 해체~~ | **Cancelled (2026-04-25 #055)** | ADR-016 R4 YAGNI 확정 (구 ADR-013 Amendment, ADR-013 은 ADR-016 으로 Superseded) — device 포트는 `ports/probe-device` 단일 크레이트 내 12 모듈로 영구 유지. 분리 실익 없음 |
+| TASK-081 | DeviceInfo 공통 trait + Connectable lifecycle + VisionPort + IoMapPort (umbrella) | Planned (Phase-series) | §A (supertrait 흡수) / §B (VisionPort + IoMapPort) 로 분할 — 2026-04-24 #051 (§D 크레이트 해체는 **Cancelled** — ADR-016 R4 YAGNI: probe-device 단일 크레이트 영구 유지) |
+| TASK-081 §A | DeviceInfo supertrait 흡수 (BmsPort / ContactorPort / BrakePort 3종 통합) | **Done (2026-04-24 #051)** | 단일 세션 A→B→C. `core/probe-device/src/device_info.rs` 신규 + 3 Port supertrait 전환 + 4 Stub impl 분리. workspace 1247 → 1255 tests (+8), clippy 0 |
+| TASK-081 §B | VisionPort + IoMapPort 신규 정의 | **Done (2026-04-24 #053)** | 단일 세션 A→B→C. `vision/` + `iomap/` 각 4-파일 slot 모듈 8 신규 + `Point3D`/`CameraIntrinsics` `crate::types` 승격 + error.rs 3 variants. 7 Port `: DeviceInfo` 통일 완성. workspace 1256 → 1310 tests (+54), clippy 0 warnings, fmt clean |
+| TASK-081 §C | Scanner + IMU slot 모듈 분리 + 공통 types.rs 정돈 | **Done (2026-04-24 #052)** | 단일 세션 A→B→C. `scanner/` + `imu/` 8 신규 + types.rs 축소 (3종 공통만, 754→210 lines) + sensor.rs 삭제 (1252 lines). 5 Port `: DeviceInfo` 통일 완성. workspace 1255 → 1256 tests (+1), clippy 0 warnings, fmt clean. 호출처 touch 1줄 |
+| TASK-081 §D | ~~probe-device 크레이트 해체~~ | **Cancelled (2026-04-25 #055)** | ADR-016 R4 YAGNI 확정 (구 ADR-013 Amendment, ADR-013 은 ADR-016 으로 Superseded) — device 포트는 `ports/probe-device` 단일 크레이트 내 12 모듈로 영구 유지. 분리 실익 없음 |
 | TASK-107 | Layer 1: Protective Stop/Power 행동 포트 (ProtectiveStopPort, PowerStatePort) | **Done (2026-04-25 #055)** | 단일 세션 A→B→C. `protective_stop/` + `power_state/` 각 4-파일 slot 모듈 8 신규. Telemetry frame 미적용 (행동 요약 포트). SafetyZone 4 variants (HW/SW/Warning/Custom, `Ord` derive — 긴급도 순). 9 Port `: DeviceInfo` 통일. workspace 1310 → 1355 tests (+45), clippy 0, fmt clean. 호출처 touch 0 |
 | TASK-108 | Layer 1: Operational 행동 포트 (IdentificationPort, IndicatorPort, PositionFeedbackPort) | **Done (2026-04-25 #055)** | ADR-012 Layer 1 5종 완성. 12 Port DeviceInfo 통일. workspace 1355 → 1397 tests (+42), clippy 0, fmt clean |
-| TASK-089B | BrakePort + power-logic 옵션 (Off-브레이크 / On-브레이크 fail-safe semantic) | **Done (2026-04-24 #050)** | `probe-device::brake` 모듈 4 files + error.rs 수정. 단일 세션 A→B→C. StubBrake + StubBrakeNone. workspace 1213 → 1247 tests (+34), clippy 0 warnings. 후속: Safety runtime 통합 + DeviceInfo supertrait 흡수 (TASK-081A 진행 중) |
+| TASK-089 §B | BrakePort + power-logic 옵션 (Off-브레이크 / On-브레이크 fail-safe semantic) | **Done (2026-04-24 #050)** | `probe-device::brake` 모듈 4 files + error.rs 수정. 단일 세션 A→B→C. StubBrake + StubBrakeNone. workspace 1213 → 1247 tests (+34), clippy 0 warnings. 후속: Safety runtime 통합 + DeviceInfo supertrait 흡수 (TASK-081 §A 진행 중) |
 | TASK-082 | SensorUpdateTask (IoMap 폴링) + DeviceManager (Connectable lifecycle) | **Done (2026-06-16 #063)** | `device_task.rs` + `device_manager.rs` 신규 + DeviceDriver/Connectable trait + 이중 카운터 + auto_connect + RobotProcess 통합. 착수 #055, 구현+리뷰 #056, 종결 #063. workspace → 1432 tests (+24), clippy 0 |
 | TASK-083 | JoystickThread RT 스레드 (10ms 전용) + JoystickPort | **Done (2026-06-16 #063)** | 단일 세션 A→B→C→D. `joystick/` 4-파일 slot (13번째 device 포트) + `joystick_thread.rs` 전용 std::thread (staleness/deadman fail-safe→NEUTRAL) + RobotProcess attach_joystick post-spawn 통합. workspace 1432 → 1455 tests (+23), clippy 0. 후속: control auto/manual 중재 |
 
@@ -243,20 +243,20 @@ TASK-089 은 **인프라(Port + Task + 실드라이버)만** 완성. 데이터�
 
 ---
 
-## Safety 통합 (TASK-103S)
+## Safety 통합 (TASK-103 §S)
 
-> TASK-089B (BrakePort) 완료 후 safety runtime 소비 경로 연결. MS-010 Phase 1 진행과 병행 또는 후속.
+> TASK-089 §B (BrakePort) 완료 후 safety runtime 소비 경로 연결. MS-010 Phase 1 진행과 병행 또는 후속.
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-103S | Safety Integration — Brake Binding (E-Stop / `AlarmGrade::Critical·Emergency` → `BrakeState::Engaged` + RELEASE/ENGAGE_TIMEOUT → health degrade) | **Done (2026-06-24 #065)** | `core/probe-runtime/brake_binding.rs` — SafetyThread 내부 결선(Essence 승인). one-way override(Engaged only) + ENGAGE_TIMEOUT→Critical / 기타→Danger 피드포워드 + panic·종료 safe-rest engage. RobotProcessConfig `with_brake` |
+| TASK-103 §S | Safety Integration — Brake Binding (E-Stop / `AlarmGrade::Critical·Emergency` → `BrakeState::Engaged` + RELEASE/ENGAGE_TIMEOUT → health degrade) | **Done (2026-06-24 #065)** | `core/probe-runtime/brake_binding.rs` — SafetyThread 내부 결선(Essence 승인). one-way override(Engaged only) + ENGAGE_TIMEOUT→Critical / 기타→Danger 피드포워드 + panic·종료 safe-rest engage. RobotProcessConfig `with_brake` |
 
 ---
 
 ## Open Risks / Design Gaps
 
-- **DeviceInfo supertrait 흡수**: 2026-04-24 #051 에 **TASK-081A** 로 분리 후 착수. 현 `probe-device::{bms,contactor,brake}` 모듈 구조 유지, trait 계층만 통합
-- ~~**probe-device 크레이트 해체**~~: **TASK-081D Cancelled (2026-04-25 #055)**. ADR-016 R4 YAGNI 확정으로 device 포트는 `ports/probe-device` 단일 크레이트 내 12 모듈로 **영구 유지** (구 ADR-013 Amendment, ADR-013 Superseded). 분리 실익 없음
+- **DeviceInfo supertrait 흡수**: 2026-04-24 #051 에 **TASK-081 §A** 로 분리 후 착수. 현 `probe-device::{bms,contactor,brake}` 모듈 구조 유지, trait 계층만 통합
+- ~~**probe-device 크레이트 해체**~~: **TASK-081 §D Cancelled (2026-04-25 #055)**. ADR-016 R4 YAGNI 확정으로 device 포트는 `ports/probe-device` 단일 크레이트 내 12 모듈로 **영구 유지** (구 ADR-013 Amendment, ADR-013 Superseded). 분리 실익 없음
 - **회생 제동 CCL 통합 (RSK-012)**: `MotionEnvelope` 단일 `max_accel` 필드로 regen 제약 표현 불가. TASK-104 (Fleet ChargerPort) spec 시점에 해소 + ADR-005 후속 Amendment 수반
 
 ---

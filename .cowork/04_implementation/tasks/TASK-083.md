@@ -7,7 +7,7 @@
 | 관련 Intent | INT-003 |
 | 담당 | Forge |
 | 상태 | **Done (2026-06-16 #063)** |
-| 의존 | TASK-081A (Done), TASK-082 (Done, Connectable/DeviceDriver), TASK-028 (Done) |
+| 의존 | TASK-081 §A (Done), TASK-082 (Done, Connectable/DeviceDriver), TASK-028 (Done) |
 | 시작일 | 2026-06-16 |
 | 완료일 | 2026-06-16 |
 | 참조 세션 | #063 (단일 세션 A→B→C→D) |

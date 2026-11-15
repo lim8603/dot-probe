@@ -37,7 +37,7 @@
 
 > **원본 파일:** `design_brief_058A.md` — 은퇴 전 경로 `.cowork/03_design_artifacts/`. 앵커 `#brief-058a`.
 
-# Design Brief — TASK-058A JIT 시안 2장 (Claude Design 핸드오프)
+# Design Brief — TASK-058 §A JIT 시안 2장 (Claude Design 핸드오프)
 
 > Claude Design(프로젝트 "프로브")이 읽고 시안을 제작하기 위한 작업 계획서. 산출물(`.dc.html`)은 DesignSync `get_file`로 임포트되어 React+MUI로 구현된다.
 > **v2 (#087 개정)** — 구 W1~W4(#078)는 시효 종료: W1 허브는 3섹션 IA로 소멸, W2~W4는 1차 뎁스 시안(#086, RobotMasterDetail·SolutionDetail·GatePanel)으로 커버됨. 058A 착수 직전 JIT 시안은 **공통 컴포넌트 2장만** 제작한다(design_decisions §13: 신규 패턴만 선행, 반복 패턴은 구현+Storybook).
@@ -123,7 +123,7 @@
 
 > **원본 파일:** `design_brief_058C.md` — 은퇴 전 경로 `.cowork/03_design_artifacts/`. 앵커 `#brief-058c`.
 
-# Design Brief — TASK-058C JIT 시안 2장 (Claude Design 핸드오프)
+# Design Brief — TASK-058 §C JIT 시안 2장 (Claude Design 핸드오프)
 
 > Claude Design(프로젝트 "프로브")이 읽고 시안을 제작하기 위한 작업 계획서. 산출물(`.dc.html`)은 DesignSync `get_file`로 임포트되어 React+MUI로 구현된다.
 > **v1 (#089)** — 058C(설비 확장·소프트웨어 뷰) 착수 직전 JIT 시안. 신규 패턴 2종만 제작한다(design_decisions §13): **J3 스키마 동적 폼** · **J4 파일 업로드+서명 검증**. 목록/편집/삭제/412 안무는 기존 CrudFormFrame(J1) 준용이라 재제작하지 않는다.
@@ -209,7 +209,7 @@
 
 > **원본 파일:** `design_brief_058E.md` — 은퇴 전 경로 `.cowork/03_design_artifacts/`. 앵커 `#brief-058e`.
 
-# Design Brief — TASK-058E JIT 시안 2장 (Claude Design 핸드오프)
+# Design Brief — TASK-058 §E JIT 시안 2장 (Claude Design 핸드오프)
 
 > Claude Design(프로젝트 "프로브")이 읽고 시안을 제작하기 위한 작업 계획서. 산출물(`.dc.html`)은 DesignSync `get_file`로 임포트되어 React+MUI로 구현된다.
 > **v1 (#092)** — 058E(솔루션 라이프사이클 뷰) 착수 직전 JIT 시안. 신규 패턴 2종만 제작한다(design_decisions §13): **J5 탭 상세 레이아웃** · **J6 Promotion Gate 체크리스트**. 솔루션 목록(DataGrid+상태 Chip)·폼·삭제는 기존 패턴(J1 CrudFormFrame·Pattern A/B) 준용이라 재제작하지 않고, 계보 패널은 J2(VersionLineagePanel, 기제작) 구현으로 충당한다.

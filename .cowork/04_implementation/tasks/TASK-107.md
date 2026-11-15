@@ -7,7 +7,7 @@
 | 관련 Intent | INT-003 |
 | 담당 | Forge |
 | 상태 | **Done** |
-| 의존 | TASK-081A (DeviceInfo supertrait — Done) |
+| 의존 | TASK-081 §A (DeviceInfo supertrait — Done) |
 | 시작일 | 2026-04-25 |
 | 완료일 | 2026-04-25 |
 | 참조 세션 | #055 (2026-04-25) |
@@ -35,7 +35,7 @@ ADR-012 Layer 1 5개 행동 포트 중 **ProtectiveStopPort** + **PowerStatePort
 | **Q4** PowerStatePort 행동 계약 | `capabilities()` + `soc()` + `is_charging()` + `can_operate()` 4 메서드. soc() 0.0~1.0 비율. Telemetry frame 미적용 | ADR-012 원문. BmsPort와 독립 계약 — driver가 두 trait 동시 구현 가능 |
 | **Q5** PowerStateCapability | `SOC_REPORTING` / `CHARGING_DETECTION` / `TEMPERATURE_AWARE` 3 flags | SOC 미지원 시 driver가 보수적 고정값 반환 (Layer 1 행동 계약 정신) |
 | **Q6** Stub | StubProtectiveStop + StubProtectiveStopNone + StubPowerState + StubPowerStateNone (4 struct) | BrakePort Stub 선례 답습. None variant = 미설치 로봇 |
-| **Q7** 검증 | workspace 1310 + N tests (30~50 예상), clippy 0, fmt clean, 호출처 touch 0. feat + docs 2 커밋 분리 | TASK-081B/089B 선례 |
+| **Q7** 검증 | workspace 1310 + N tests (30~50 예상), clippy 0, fmt clean, 호출처 touch 0. feat + docs 2 커밋 분리 | TASK-081 §B/089B 선례 |
 
 ---
 
