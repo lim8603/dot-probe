@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Box, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { useLocation } from 'react-router-dom';
 import { useAppSelector } from '../../app/hooks';
 import { robotsSelectors } from '../../features/fleet/fleetSlice';
 
@@ -32,9 +33,13 @@ export const STATUS_BAR_HEIGHT = 28;
  * Robot summary and latency show **only while connected**. Leaving the fleet screen closes the
  * socket but the store keeps its last snapshot; showing it would have a master data screen say
  * "2 robots online" while nothing is connected.
+ *
+ * The connection itself shows only on the fleet screen. Elsewhere the socket is closed on purpose,
+ * and "fleet server disconnected" there read as an outage of a server that was up.
  */
 export default function StatusBar() {
   const { t } = useTranslation();
+  const onFleet = useLocation().pathname.startsWith('/fleet');
   const connectionStatus = useAppSelector((s) => s.fleet.connectionStatus);
   const latencyMs = useAppSelector((s) => s.fleet.latencyMs);
   const robots = useAppSelector(robotsSelectors.selectAll);
@@ -66,14 +71,16 @@ export default function StatusBar() {
         gap: 2.25,
       }}
     >
-      <Stack direction="row" alignItems="center" spacing={0.75}>
-        <Box
-          sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: DOT_COLOR[connectionStatus] }}
-        />
-        <Typography variant="caption" color={live ? 'success.main' : 'text.secondary'} fontWeight={600}>
-          {t(`connection.${connectionStatus}`)}
-        </Typography>
-      </Stack>
+      {onFleet && (
+        <Stack direction="row" alignItems="center" spacing={0.75} data-testid="status-connection">
+          <Box
+            sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: DOT_COLOR[connectionStatus] }}
+          />
+          <Typography variant="caption" color={live ? 'success.main' : 'text.secondary'} fontWeight={600}>
+            {t(`connection.${connectionStatus}`)}
+          </Typography>
+        </Stack>
+      )}
       {live && (
         <Typography variant="caption" color="text.secondary">
           {t('status.robots', { online: robots.length, charging })}

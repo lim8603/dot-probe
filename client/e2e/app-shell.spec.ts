@@ -26,6 +26,26 @@ test('the app bar shows the product name, not the screen name', async ({ page })
   await expect(banner.getByText(ko.app.brand, { exact: true })).toBeVisible();
 });
 
+test('off the fleet view the bell still counts standing alarms and no outage is claimed', async ({ page }) => {
+  // The live demo floor's fleet answers its status read with three standing alarms.
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+  await page.route(/:8081\/status$/, (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill({ status: 204, headers: cors })
+      : route.fulfill({
+          status: 200,
+          headers: cors,
+          contentType: 'application/json',
+          body: JSON.stringify({ epoch: 'e', handover_overdue: false, host: 'h', phase: 'serving', version: '0', active_alarms: 3 }),
+        }),
+  );
+  await page.goto('/master/users');
+
+  await expect(page.getByTestId('appbar-alarms').locator('.MuiBadge-badge')).toHaveText('3');
+  // The socket is closed here on purpose; the status bar does not call that a disconnection.
+  await expect(page.getByTestId('status-connection')).toHaveCount(0);
+});
+
 test('the breadcrumb follows section / screen', async ({ page }) => {
   await page.goto('/fleet');
   const crumb = page.getByLabel(ko.nav.breadcrumb);

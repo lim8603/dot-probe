@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { currentFleetToken } from '../../api/client';
 import { fetchFleetRunStatus } from './fleetRunApi';
-import { pickLive, type LiveSolution } from './useLiveSolutions';
+import { pickLive, useLiveSolutions, type LiveSolution } from './useLiveSolutions';
 
 /** How often the other floors' fleets are asked for their active alarm count. */
 export const FLOOR_ALARM_POLL_MS = 10_000;
@@ -37,32 +37,17 @@ export interface OtherLiveAlarms {
 }
 
 /**
- * Active alarm counts of the live floors other than the visible one.
+ * Polls each floor's fleets for their `GET /status` `active_alarms` every {@link FLOOR_ALARM_POLL_MS}
+ * while the tab is visible.
  *
- * The bell counts only the visible floor, whose socket carries its alarms. The other floors have no
- * socket, so their fleets' `GET /status` `active_alarms` is read every {@link FLOOR_ALARM_POLL_MS}
- * while the view is mounted and the tab is visible. A floor whose fleet does not answer, or whose
- * console address is unknown, is absent from the result.
+ * `floorsKey` is the JSON of `{ id, urls }[]`; a string, so a list refetched unchanged does not
+ * restart the polling. A floor none of whose fleet URLs answered is absent from the result.
  */
-export function useOtherLiveAlarms(
-  lives: readonly LiveSolution[],
-  pickedId: string | null,
-): OtherLiveAlarms {
+function useFloorAlarmCounts(floorsKey: string): Record<string, number> {
   const [counts, setCounts] = useState<Record<string, number>>({});
-  const visible = pickLive(lives, pickedId);
-  const visibleId = visible?.id ?? null;
-  const visibleUrls = visible?.consoleUrls?.join(' ') ?? null;
-
-  // A floor on the visible floor's own fleet (both on the console's own fleet address, say) is left out: its
-  // alarms are the ones the bell already counts. A string key keeps the effect from restarting when
-  // the list is refetched unchanged.
-  const others = lives.filter(
-    (l) => l.id !== visibleId && l.consoleUrls !== null && l.consoleUrls.join(' ') !== visibleUrls,
-  );
-  const key = JSON.stringify(others.map((l) => ({ id: l.id, urls: l.consoleUrls ?? [] })));
 
   useEffect(() => {
-    const floors = JSON.parse(key) as Array<{ id: string; urls: string[] }>;
+    const floors = JSON.parse(floorsKey) as Array<{ id: string; urls: string[] }>;
     if (floors.length === 0) return undefined;
     let cancelled = false;
     let inFlight = false;
@@ -100,7 +85,33 @@ export function useOtherLiveAlarms(
       cancelled = true;
       clearInterval(timer);
     };
-  }, [key]);
+  }, [floorsKey]);
+
+  return counts;
+}
+
+/**
+ * Active alarm counts of the live floors other than the visible one.
+ *
+ * The bell counts only the visible floor, whose socket carries its alarms. The other floors have no
+ * socket, so their fleets are polled while the view is mounted. A floor whose fleet does not answer,
+ * or whose console address is unknown, is absent from the result.
+ */
+export function useOtherLiveAlarms(
+  lives: readonly LiveSolution[],
+  pickedId: string | null,
+): OtherLiveAlarms {
+  const visible = pickLive(lives, pickedId);
+  const visibleId = visible?.id ?? null;
+  const visibleUrls = visible?.consoleUrls?.join(' ') ?? null;
+
+  // A floor on the visible floor's own fleet (both on the console's own fleet address, say) is left
+  // out: its alarms are the ones the bell already counts.
+  const others = lives.filter(
+    (l) => l.id !== visibleId && l.consoleUrls !== null && l.consoleUrls.join(' ') !== visibleUrls,
+  );
+  const key = JSON.stringify(others.map((l) => ({ id: l.id, urls: l.consoleUrls ?? [] })));
+  const counts = useFloorAlarmCounts(key);
 
   // Counts of a floor that became visible, or left the list, are not other floors' any more.
   return useMemo(() => {
@@ -108,4 +119,40 @@ export function useOtherLiveAlarms(
     const current = Object.fromEntries(Object.entries(counts).filter(([id]) => ids.has(id)));
     return { counts: current, total: otherLiveAlarmTotal(current, visibleId) };
   }, [counts, key, visibleId]);
+}
+
+/**
+ * Active alarms on every live floor, for the screens where no fleet socket is open.
+ *
+ * Off the fleet view the console holds no socket, so without this the bell would read zero while a
+ * floor stands on an alarm. Floors on one fleet address are one fleet and count once. `null` until
+ * some fleet answers: the bell then shows nothing rather than a zero it does not know. The running
+ * solutions are read again each time `enabled` turns on, so a floor started meanwhile counts.
+ */
+export function useAllLiveAlarmTotal(enabled: boolean): number | null {
+  const { lives, reload } = useLiveSolutions();
+  useEffect(() => {
+    if (enabled) reload();
+  }, [enabled, reload]);
+
+  const seen = new Set<string>();
+  const floors = enabled
+    ? lives.filter((l) => {
+        if (l.consoleUrls === null) return false;
+        const urls = l.consoleUrls.join(' ');
+        if (seen.has(urls)) return false;
+        seen.add(urls);
+        return true;
+      })
+    : [];
+  const key = JSON.stringify(floors.map((l) => ({ id: l.id, urls: l.consoleUrls ?? [] })));
+  const counts = useFloorAlarmCounts(key);
+
+  return useMemo(() => {
+    const ids = new Set((JSON.parse(key) as Array<{ id: string }>).map((floor) => floor.id));
+    const known = Object.entries(counts)
+      .filter(([id]) => ids.has(id))
+      .map(([, n]) => n);
+    return known.length > 0 ? known.reduce((sum, n) => sum + n, 0) : null;
+  }, [counts, key]);
 }

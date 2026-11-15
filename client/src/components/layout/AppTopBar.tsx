@@ -2,9 +2,10 @@ import { AppBar, Badge, Box, IconButton, Stack, Toolbar, Tooltip, Typography } f
 import { Menu as MenuIcon, NotificationsNone as BellIcon } from '../icons';
 import { useTheme } from '@mui/material/styles';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { feedFilterChanged, statusFilterToggled } from '../../features/fleet/fleetSlice';
+import { useAllLiveAlarmTotal } from '../../features/fleet/liveAlarms';
 import { opsPanelCollapseToggled, sidebarToggled } from '../../features/ui/uiSlice';
 import BrandMark from '../BrandMark';
 import LanguageSwitcher from '../LanguageSwitcher';
@@ -24,11 +25,15 @@ export default function AppTopBar() {
   const theme = useTheme();
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  // Active fleet alarm count. The socket is open only on the fleet screen, so count only while
-  // connected; a snapshot after disconnect is not the truth.
-  const alarms = useAppSelector((s) =>
+  // Active fleet alarm count. On the fleet screen the visible floor's socket carries it (a snapshot
+  // after disconnect is not the truth). Elsewhere no socket is open, so every live floor's fleet is
+  // asked instead; without that the bell read zero while a floor stood on an alarm.
+  const onFleet = useLocation().pathname.startsWith('/fleet');
+  const socketAlarms = useAppSelector((s) =>
     s.fleet.connectionStatus === 'connected' ? s.fleet.alarms.length : 0,
   );
+  const polledAlarms = useAllLiveAlarmTotal(!onFleet);
+  const alarms = onFleet ? socketAlarms : (polledAlarms ?? 0);
   const opsPanelCollapsed = useAppSelector((s) => s.ui.opsPanelCollapsed);
 
   // The bell goes to the "Active" filter of the alarm tab in the operations panel.
