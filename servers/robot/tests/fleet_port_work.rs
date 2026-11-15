@@ -1091,8 +1091,9 @@ fn a_robot_with_a_charge_contactor_charges_at_a_charger_until_its_battery_is_ful
         capability::CHARGE_CONTACTOR,
         linked.capabilities
     );
-    let before = linked.await_state("with the battery read", |s| s.battery > 0.0);
-    assert!(before.battery < 0.95, "{}", before.battery);
+    // The fleet's port reads a battery full until its first frame, which comes late
+    // on a loaded host: the charge starts from the level the model gives it.
+    linked.await_state("with the battery read", |s| s.battery < 0.95);
 
     let charge = linked.work("charge", charge_step());
     let charged = linked.done(charge);

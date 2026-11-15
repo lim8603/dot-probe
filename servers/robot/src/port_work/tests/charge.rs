@@ -860,6 +860,22 @@ fn a_steering_check_never_reported_is_unconfirmed_and_the_robot_goes_on() {
     assert_eq!(robot.legs.len(), 2, "in and out");
 }
 
+/// A check the runtime keeps counting on past the check's limit and the wait for
+/// its report, as with a start warning first or on a loaded host, is waited for:
+/// it passes, and the robot goes on.
+#[test]
+fn a_steering_check_the_runtime_still_counts_on_is_waited_for() {
+    let (mut robot, step, link) = at_charger();
+    let slow = STEER_LIMIT_MS + STEER_REPORT_WAIT_MS + 2_000;
+    robot.steer_answer = Some((SteerOutcome::Passed, slow));
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_steering_after_charge(STEER_LIMIT_MS);
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.steer_checks[0].1, SteerOutcome::Passed);
+    assert_eq!(robot.legs.len(), 2, "in and out");
+}
+
 /// A report from a round before the one asked for is not this check's: it waits
 /// for its own.
 #[test]
