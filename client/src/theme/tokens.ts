@@ -62,22 +62,28 @@ export interface TypeStyle {
   readonly letterSpacing?: string;
 }
 
-/** The fifteen text styles, `page-title` through `code`, flattened from the canonical groups. */
+/**
+ * The fifteen text styles, `page-title` through `code`, flattened from the canonical groups.
+ *
+ * Fifteen names share five sizes (18, 14, 13, 12 and 11 px). The names say where a size is used;
+ * the sizes stay few enough that the eye tells them apart, so hierarchy comes from size and weight
+ * rather than from borders and grey panels drawn around text.
+ */
 export const typeStyle = {
-  'page-title': { fontSize: '16px', fontWeight: 600 },
-  'panel-title': { fontSize: '15px', fontWeight: 600 },
-  'kpi-value': { fontSize: '16.5px', fontWeight: 700, lineHeight: 1 },
-  'body-strong': { fontSize: '13.5px', fontWeight: 600 },
+  'page-title': { fontSize: '18px', fontWeight: 600 },
+  'panel-title': { fontSize: '14px', fontWeight: 600 },
+  'kpi-value': { fontSize: '18px', fontWeight: 700, lineHeight: 1 },
+  'body-strong': { fontSize: '13px', fontWeight: 600 },
   body: { fontSize: '13px', fontWeight: 400, lineHeight: 1.5 },
   button: { fontSize: '13px', fontWeight: 600 },
-  label: { fontSize: '12.5px', fontWeight: 600 },
+  label: { fontSize: '12px', fontWeight: 600 },
   caption: { fontSize: '12px', fontWeight: 400, lineHeight: 1.5 },
-  help: { fontSize: '11.5px', fontWeight: 400, lineHeight: 1.5 },
-  'table-head': { fontSize: '11.5px', fontWeight: 600, letterSpacing: '0.03em' },
+  help: { fontSize: '12px', fontWeight: 400, lineHeight: 1.5 },
+  'table-head': { fontSize: '12px', fontWeight: 600, letterSpacing: '0.03em' },
   chip: { fontSize: '12px', fontWeight: 500 },
-  tag: { fontSize: '11.5px', fontWeight: 500 },
-  badge: { fontSize: '10.5px', fontWeight: 700 },
-  micro: { fontSize: '10px', fontWeight: 700, letterSpacing: '0.02em' },
+  tag: { fontSize: '11px', fontWeight: 500 },
+  badge: { fontSize: '11px', fontWeight: 700 },
+  micro: { fontSize: '11px', fontWeight: 700, letterSpacing: '0.02em' },
   code: { fontSize: '12px', fontWeight: 400 },
 } as const satisfies Record<string, TypeStyle>;
 
@@ -89,6 +95,8 @@ export const spacing = {
   'space-3': '12px',
   'space-4': '16px',
   'space-5': '20px',
+  'space-6': '24px',
+  'space-8': '32px',
 } as const;
 
 export const radius = {
