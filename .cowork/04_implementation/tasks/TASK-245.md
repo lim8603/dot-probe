@@ -64,9 +64,9 @@
 - ~~TASK-240 을 닫을지~~ ✅ Master 「권고대로」(#438) — Done · 남은 몫 둘은 이월 B154. 원래 물음 — S1 – S6 Done · S7 ⑱-27 판정은 불합격(#388) 뒤 Pulse 가 고쳤고 그 뒤 주행은 가상 스캐너를 켠 채 돌았다. 남은 몫(S3b 짐 확장 · dev 모델 스캐너)이 이 Task 의 일인지.
 - ~~ADR-046 · ADR-047 을 Accepted 로 올릴지~~ ✅ Master 「권고대로」(#438) — 둘 다 Accepted.
 - ~~MS-004 를 닫을지~~ ✅ Master 「권고대로」(#438) — 「MVP Done · 후속 Planned 3」 · 문서의 단계 제목도 Task 상태로. 원래 물음 — 진행 중 Task 없음 · Planned 3(TASK-040 · 041 · 099)만 남음.
-- **흡수된 것으로 보이는 Planned 8 행** — TASK-063(WASM 통합) · 094(문 PLC → ADR-102) · 092(HmiPanelPort) · 052 · 129(시뮬 엔진 → robot-sim) · 143(정량 능력 매칭 → TASK-201 S3) · 145(PayloadInstance → TASK-205 · 218) · 090 §A(HostInterfacePort — `ports/probe-host-interface` 가 이미 있음). 원장 한 줄과 코드 위치로 짐작한 것이라 ADR 대조 전이다.
-- **TASK-135 · TASK-210 S3** — TASK-134(P3 돌아가기) · TASK-220(300 대 판)과 범위가 겹친다.
-- **PROP-003** — ② 는 끝났고 ① 은 #216 뒤 진척이 없다. 활성 표에 둘지.
+- ~~흡수된 것으로 보이는 Planned 8 행~~ ✅ 코드로 대조함(#438) — 끝난 것은 TASK-090 §A 하나(Done 표시) · 여섯은 남는 일이 있어 그대로 Planned(원장 비고에 대조 결과) · **TASK-052 · 129 만 판정 대기**(주행 시뮬레이션이 다른 설계로 섬). 원래 목록 — TASK-063(WASM 통합) · 094(문 PLC → ADR-102) · 092(HmiPanelPort) · 052 · 129(시뮬 엔진 → robot-sim) · 143(정량 능력 매칭 → TASK-201 S3) · 145(PayloadInstance → TASK-205 · 218) · 090 §A(HostInterfacePort — `ports/probe-host-interface` 가 이미 있음). 원장 한 줄과 코드 위치로 짐작한 것이라 ADR 대조 전이다.
+- ~~TASK-135 · TASK-210 S3~~ ✅ 대조함(#438) — 135 는 T4 가 남아 그대로 Planned · 210 S3 은 TASK-220 판이 대신했다고 원장에 적음. 원래 물음 — TASK-134(P3 돌아가기) · TASK-220(300 대 판)과 범위가 겹친다.
+- ~~PROP-003~~ ✅ 활성 표에서 내리고 남은 조각을 이월 B155 로(#438 · 메인 판단: 활성 표는 지금 재개할 일만). 원래 물음 — ② 는 끝났고 ① 은 #216 뒤 진척이 없다. 활성 표에 둘지.
 
 ### 6-4. 남은 것
 
