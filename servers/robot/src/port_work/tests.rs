@@ -638,20 +638,24 @@ impl SimRobot {
     }
 
     /// The runtime takes a steering check asked for at `now`, as a new round with
-    /// nothing found yet, and finds [`steer_answer`](Self::steer_answer) its time
-    /// after.
+    /// nothing found yet, counts it on while it runs, and finds
+    /// [`steer_answer`](Self::steer_answer) its time after. With no answer it takes
+    /// the check and goes quiet on it.
     fn answer_steering(&mut self, asked: bool, now: u64) {
         if asked {
             self.steer_asks += 1;
             self.steer_asked_at = Some(now);
             self.duty.steer_check.round += 1;
             self.duty.steer_check.outcome = None;
+            self.duty.steer_check.elapsed_ms = 0;
         }
-        if let (Some(at), Some((found, after))) = (self.steer_asked_at, self.steer_answer)
-            && now >= at + after
-        {
-            self.duty.steer_check.outcome = Some(found);
-            self.steer_asked_at = None;
+        if let (Some(at), Some((found, after))) = (self.steer_asked_at, self.steer_answer) {
+            if now >= at + after {
+                self.duty.steer_check.outcome = Some(found);
+                self.steer_asked_at = None;
+            } else {
+                self.duty.steer_check.elapsed_ms = now - at;
+            }
         }
     }
 

@@ -144,7 +144,9 @@ pub struct SteerCheckReport {
     pub round: u32,
     /// What the latest check found; `None` while it runs, and before any.
     pub outcome: Option<SteerOutcome>,
-    /// How long the latest check has turned the wheels (ms).
+    /// How long the latest check has gone on since it was asked for, its start
+    /// warning included (ms): it grows every control tick the check goes on, so a
+    /// reader on another clock can tell a check under way from a runtime gone quiet.
     pub elapsed_ms: u64,
 }
 

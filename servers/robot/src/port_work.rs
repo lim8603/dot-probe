@@ -143,9 +143,9 @@ pub const CONTACTOR_SILENT_MS: u64 = probe_runtime::process::DEVICE_STALE_MS as 
 /// the fleet link reads alarms, in ms: it comes within a few cycles, and past this
 /// the end is not held any longer.
 pub const CHECK_ALARM_WAIT_MS: u64 = 1_000;
-/// How long past its own limit the check of the steering after a charge may go
-/// unreported before it counts as unconfirmed, in ms: the runtime reports it within
-/// a control tick or two.
+/// How long past its own limit the runtime may go quiet on the check of the steering
+/// after a charge, neither taking it nor counting it on, before it counts as
+/// unconfirmed, in ms: a runtime that ticks reports it every control tick.
 pub const STEER_REPORT_WAIT_MS: u64 = 1_000;
 
 /// What the robot senses on one cycle.
@@ -351,6 +351,9 @@ struct SteerWatch {
     /// The round the runtime's checks read when this one was asked for, and since
     /// when, in ms.
     asked: Option<(u32, u64)>,
+    /// How long the runtime last reported the check under way, and when that report
+    /// last grew, in ms.
+    heard: Option<(u64, u64)>,
     found: Option<SteerOutcome>,
     /// When the check failed, in ms.
     failed_at: Option<u64>,
@@ -366,6 +369,7 @@ impl SteerWatch {
             charge: ChargeSeen::Before,
             skipped: false,
             asked: None,
+            heard: None,
             found: None,
             failed_at: None,
             failure_out: false,
@@ -717,8 +721,14 @@ impl PortWork {
     /// check finds, if it finds it now: once the run stood where it leaves on the
     /// last cycle, held there, the contactor's check done and not failed, it asks;
     /// then it reads the runtime's report of a later round than the one it saw as it
-    /// asked. No report within the check's limit and [`STEER_REPORT_WAIT_MS`] is
-    /// unconfirmed. A failure keeps the robot on the charger.
+    /// asked. A failure keeps the robot on the charger.
+    ///
+    /// The runtime bounds the check in its own time, the start warning before the
+    /// turns included, and its ticks may come slower than this cycle's clock on a
+    /// loaded host: so the check is waited for as long as the runtime's report of it
+    /// keeps growing. Only a runtime quiet on it, not taking it or no longer counting
+    /// it, for the check's limit and [`STEER_REPORT_WAIT_MS`] leaves it unconfirmed:
+    /// slow is not unconfirmed.
     fn judge_steer(&mut self, sensed: &Sensed<'_>) -> (bool, Option<SteerOutcome>) {
         let contactor = self.contactor_check;
         let people = self.stopped() == Some(ChargeStop::Person);
@@ -753,12 +763,21 @@ impl PortWork {
             }
             Some((round, since)) => {
                 let report = sensed.duty.steer_check;
-                match report.outcome.filter(|_| report.round != round) {
-                    Some(found) => found,
-                    None if now.saturating_sub(since) > watch.limit_ms + STEER_REPORT_WAIT_MS => {
-                        SteerOutcome::Unconfirmed(SteerUnconfirmed::Interrupted)
+                let taken = report.round != round;
+                if let Some(found) = report.outcome.filter(|_| taken) {
+                    found
+                } else {
+                    let grew = watch
+                        .heard
+                        .map_or(report.elapsed_ms > 0, |(ms, _)| report.elapsed_ms > ms);
+                    if taken && grew {
+                        watch.heard = Some((report.elapsed_ms, now));
                     }
-                    None => return (false, None),
+                    let quiet_since = watch.heard.map_or(since, |(_, at)| at);
+                    if now.saturating_sub(quiet_since) <= watch.limit_ms + STEER_REPORT_WAIT_MS {
+                        return (false, None);
+                    }
+                    SteerOutcome::Unconfirmed(SteerUnconfirmed::Interrupted)
                 }
             }
         };

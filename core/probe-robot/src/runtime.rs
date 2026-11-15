@@ -1976,7 +1976,6 @@ impl RobotRuntime {
             .drive(&steering_still(model, check.asked(spec)), dt);
         let read = steering_angles(&feedback);
         let found = check.step(spec, read, self.drive.steer_switches(), delta_ms);
-        self.steering.report.elapsed_ms = check.elapsed_ms();
         self.steering.turned = true;
         if let Some(found) = found {
             self.end_steer_check(found);
@@ -2025,6 +2024,8 @@ impl RobotRuntime {
             self.interrupt_steer_check();
             return false;
         }
+        let report = &mut self.steering.report;
+        report.elapsed_ms = report.elapsed_ms.saturating_add(delta_ms);
         if matches!(self.steering.asked, Some(SteerRun::Warning))
             && !self.start_warning.hold(delta_ms)
         {

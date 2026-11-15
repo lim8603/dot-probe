@@ -86,20 +86,22 @@ fn a_reversed_rear_wheel_fails_the_check() {
     );
 }
 
-/// The wheels turn only once the start warning is given, and the drive straight
-/// after the check is not warned again: the robot did not stand through it.
+/// The wheels turn only once the start warning is given, the check counted on
+/// through it, and the drive straight after the check is not warned again: the
+/// robot did not stand through it.
 #[test]
 fn the_check_waits_for_the_start_warning_and_the_drive_after_it_is_not_warned_again() {
     let warning_ms = 400;
     let mut rt = steering_robot(KinematicsModel::SingleSteer, warning_ms);
     rt.check_steering();
-    for _ in 0..warning_ms / TICK_MS {
+    for tick in 1..=warning_ms / TICK_MS {
         rt.tick(TICK_MS);
         assert!(rt.start_warning.is_warning(), "warning first");
         assert!(
             steering_angles(&rt.drive.feedback())[0].abs() < 1e-12,
             "turned early"
         );
+        assert_eq!(rt.steer_check().elapsed_ms, tick * TICK_MS, "counted on");
     }
     let (found, _) = until_found(&mut rt);
     assert_eq!(found, SteerOutcome::Passed);
