@@ -259,6 +259,19 @@ powershell -ExecutionPolicy Bypass -File deploy/doctor.ps1
 
 - 다른 세션(Pulse)이 아직 커밋하는 중이면 게이트를 시작하지 않는다 — 「끝」을 받고 병합한 뒤 한 번.
 
+**좌석 셋의 게이트 단계(#439 · Master 「좌석이 늘어 게이트나 시험 확인이 늦으면 진도가 못 나간다」)** — 위 표의 「병합을 모은 뒤 한 번」을 네 단계로 나눠, 게이트가 메인 한 곳에 몰려 merge 를 막지 않게 한다.
+
+| 단계 | 누가 · 언제 | 무엇 | 실측 |
+|---|---|---|---|
+| ① 좌석 자기 게이트 | 좌석이 merge 신호 전 | Pulse = 바뀐 로봇 크레이트 fmt · clippy `-D warnings`(+ 로봇 `--no-default-features`) · 시험(Windows 또는 RT PC) · Lux = tsc · eslint · vitest + 바뀐 화면의 e2e spec | — |
+| ② 메인 merge 게이트 | merge 때마다 | 좌석이 돌지 않은 OS 에서 **같은 범위만** — Pulse → WSL 로봇 크레이트 fmt · clippy · 시험 · Lux → 클라이언트 tsc · eslint · vitest · 문서만 → 없음 | #439 merge 여섯 번 = 각 2 – 4 분 |
+| ③ 메인 자기 코드 | 커밋 전 | 바뀐 크레이트 clippy 둘(기본 · `--all-features`) + 그 크레이트 전체 시험(`PROBE_REQUIRE_DB=1`) · 계약을 바꿨으면 생성물 + 클라이언트 tsc · vitest | 관제 ≈ 3.5 분 |
+| ④ 하루 묶음 | 마감 때(그날 코드 merge 가 있었으면) | WSL 전체(위 표 첫 줄) · 서버 코드가 바뀐 날은 Windows 서버 게이트 · e2e 전체 = Lux 가 하루 한 번 | 11 – 35 분 |
+
+- 측정 창(메인 판 · Pulse 측정)에는 ② – ④ 를 돌리지 않는다.
+- ④ 가 빨강이면 그 범위 좌석의 지시 칸에 고침을 넣는다 — merge 를 되돌리지 않고 다음 커밋으로.
+- 묶음을 기다리지 않는 것 = 위 표 「Windows 전체」의 조건(크로스 OS 위험 · `Cargo.lock` · 툴체인) — 그날 바로.
+
 **한 번에 = `python .cowork/tools/gates.py`**(#231) — 아래 명령을 꼬리표까지 그대로 돌리고 게이트마다 따로 판정한다(종료 코드 · 통과 · 실패 · 바이너리 수 · 로그 = `target/gates/`). `--only fmt,client` · `--skip rust` · `--list`. 새 테스트의 판별력은 **`python .cowork/tools/mutate.py <명세.json>`** — 한 줄 앵커를 틀리게 바꾸고 테스트가 잡는지(잡힘 · 살아남음 · 깨짐) 본 뒤 원본을 바이트 그대로 되돌린다(명세 모양 = 파일 머리).
 
 ⚠ **아래 명령의 꼬리표를 빼면 초록이 거짓말을 한다.** 셋 다 실측 이력이 있다(#146):
