@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#275) — S0 · S1 · S3 Done · S2 Done(시계 문턱 관제 옵션 남음 · 짐 = TASK-205 S3) · 리뷰 003 Done** |
+| 상태 | **In Progress (#439) — S0 · S1 · S3 Done · S2 Done(시계 문턱 관제 옵션 남음 · 짐 = TASK-205 S3) · 리뷰 003 Done · S5 의 걸린 비상정지 표시 · 해제 Done `dffa47df`(Lux #441 · 리뷰 2026-11-11 U1)** · 남음 = S2 시계 문턱 옵션 → S4 SyncRobot `layout` → S5 나머지(투입 조건 · 프로토콜 라벨) → S6 드릴 · 문서 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |
