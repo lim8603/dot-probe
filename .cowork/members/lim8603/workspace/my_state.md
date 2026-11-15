@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-15 (#438 마감) |
-| 참조 세션 로그 | session_2026-11-15_001.md (#438) · session_2026-11-13_001.md (#436) · session_2026-11-12_003.md (#434) |
+| 마지막 갱신일 | 2026-11-15 (#439 마감) |
+| 참조 세션 로그 | session_2026-11-15_002.md (#439) · session_2026-11-15_001.md (#438) · session_2026-11-13_001.md (#436) |
 
 ---
 
@@ -22,9 +22,9 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ① | ~~TASK-245 `.cowork` 위생 정리~~ | **Done (#438)** |
-| ② | **TASK-246** 프런트엔드 전담 좌석 세우기 | Planned — TASK-245 뒤 · S0 준비(worktree · 지시 칸 · `client/` 경계 · 디자인 창구) |
-| ③ | **TASK-238** 시간 기반 경로 비용(MS-016) | In Progress — 업무 복귀 첫 일 = 반복 판(200g ↔ 200h) |
+| ① | **TASK-246** 프런트엔드 전담 좌석 | In Progress — S0 · S1 첫 왕복 Done · 남음 = 작은 스택 옆 e2e 한 바퀴 → Done |
+| ② | **TASK-247** 콘솔 화면 정리(Lux) | Planned — Lux 가 §0 사진첩부터 · 메인 몫 = A6 개발 DB 정리 |
+| ③ | **TASK-238** 시간 기반 경로 비용(MS-016) | In Progress — 기본 = 시간 Done · 다음 = 항별 기여 판 · 에너지(배터리 든 판) |
 | ④ | **TASK-244** 관제 코어 파일 분리 | Planned — ③ 뒤 · Pulse 멈춘 창 |
 
 ## 다음 시작점
@@ -40,6 +40,6 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-15_002.md](session_logs/session_2026-11-15_002.md) (#439) — TASK-246 Lux 좌석(S0 · S1 첫 왕복) · TASK-247 · 빌드 표 · Pulse #440 merge 여섯 · 반복 판 → 기본 = 시간 기준 · 좌석 운영 규칙(흐름 관리 · 리뷰 좌석별 · 게이트 네 단계) · REQ-109 – 111
 - [session_2026-11-15_001.md](session_logs/session_2026-11-15_001.md) (#438) — `cargo audit` 22 → 0 · TASK-245 `.cowork` 위생 정리 Done(규칙 `document_hygiene.md` · 도구 H1 – H10 · ADR 다섯 통합) · 정기 CI(macOS 만 실패 · Pulse 첫 일) · Master 「맞선 로봇은 맵이 막는다」 · 「무언정지를 감싸는 표현 금지」 · 메모리 정리
 - [session_2026-11-13_001.md](session_logs/session_2026-11-13_001.md) (#436) — ADR-109 D1 시간 탐색 · 판 200d – 200f(시간만 켜면 −5 %) · D4 혼잡 가중 · 판 200g ↔ 200h(+3.2 %) · Pulse 제어 주기 고침 · B153 산출물 정리 · TASK-244 · 245 · 246 등재 · `cargo audit` 22 건 · Master 「보고에 MS · TASK 명시」
-- [session_2026-11-12_003.md](session_logs/session_2026-11-12_003.md) (#434) — 300f 고리 고침(그림자 구간) · 관제 release 스위치 · 200b 판 · Master 「최단 시간 할당 · 실시간 가중」 → ADR-109 승인 · 위치를 보는 할당 · 200c 판(완료 +19 %) · Pulse merge 둘
