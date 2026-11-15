@@ -70,7 +70,6 @@ export default function EstopLatchBand({ onRelease }: EstopLatchBandProps) {
           onClose={() => setConfirming(false)}
           busy={busy}
           submitLabel={t('live.estopRelease')}
-          submitColor="warning"
           banner={
             error ? (
               <Alert severity="error" sx={{ mb: 2 }}>

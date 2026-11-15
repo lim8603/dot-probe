@@ -47,7 +47,7 @@
     "stoppingNoOrders": "The fleet server is stopping and takes no new orders",
     "ledgerStalled": "The fleet database is not taking writes — new orders are refused and robot commands for unwritten orders wait. This clears on its own once the database answers again.",
     "ledgerStalledNoOrders": "New orders are refused while the fleet database is not taking writes",
-    "estopLatched": "The fleet is holding its emergency stop — no work is assigned to robots and stopped work does not resume. An administrator releases it once the site is safe. Each robot's own emergency stop is released at the vehicle.",
+    "estopLatched": "The fleet is holding its emergency stop, so no work is assigned or resumed. An administrator releases it.",
     "estopRelease": "Release emergency stop",
     "estopReleaseLine": "Ends the fleet's hold on its emergency stop. Assigning and resuming start again. A robot whose own emergency stop is set moves only once it is released at the vehicle.",
     "estopReleaseFailed": "Could not release — {{reason}}",
