@@ -358,7 +358,7 @@ fn protocols_of(
     }
     if !missing.is_empty() {
         return Err(format!(
-            "규약 본문이 핀되지 않은 포트 {}: {}",
+            "규약 본문이 고정되지 않은 포트 {}: {}",
             missing.len(),
             summarise(&missing)
         ));
@@ -858,7 +858,7 @@ mod tests {
         assert!(ports[0]["direct_comm"].get("retries").is_none());
 
         let err = assemble(&background(), &ov, &[unit()], &[pinned("p-9")]).unwrap_err();
-        assert!(err.contains("규약 본문이 핀되지 않은 포트 3"), "{err}");
+        assert!(err.contains("규약 본문이 고정되지 않은 포트 3"), "{err}");
 
         let plain = assemble(&background(), &overlay(), &[unit()], &[pinned("p-1")]).unwrap();
         assert!(plain.world_ir.get("protocols").is_none());

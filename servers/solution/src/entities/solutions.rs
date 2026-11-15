@@ -748,7 +748,7 @@ async fn assemble_pack(
 ) -> ApiResult<Result<super::world_ir::Assembled, String>> {
     let Some(version_id) = current.map_version_id else {
         return Ok(Err(
-            "핀된 배경 버전이 없습니다 — 배경을 발행하고 그 버전을 핀해야 승격할 수 있습니다"
+            "고정된 배경 버전이 없습니다 — 배경을 발행하고 그 버전을 고정해야 승격할 수 있습니다"
                 .to_owned(),
         ));
     };
@@ -762,7 +762,7 @@ async fn assemble_pack(
     .await?;
     let Some(bg) = background else {
         return Ok(Err(
-            "핀된 배경 버전이 이 배경의 발행 버전이 아닙니다".to_owned()
+            "고정된 배경 버전이 이 배경의 발행 버전이 아닙니다".to_owned()
         ));
     };
     let refs = super::overlays::equipment_refs(overlay);
@@ -1381,7 +1381,7 @@ fn missing_simulators(current: &Solution) -> Vec<&'static str> {
         current
             .sim_order_sw_instance_id
             .is_none()
-            .then_some("오더 시뮬레이터"),
+            .then_some("주문 시뮬레이터"),
         current
             .sim_robot_sw_instance_id
             .is_none()
@@ -2597,7 +2597,7 @@ async fn evaluate_gate(
     } else {
         CheckResult::failed(
             gate_catalog::PINS_RESOLVE,
-            "핀된 소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 중 해석되지 않는 것이 있습니다",
+            "고정된 소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 중 해석되지 않는 것이 있습니다",
         )
     };
     checks.extend([

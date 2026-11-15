@@ -189,7 +189,7 @@ async fn a_simulation_start_needs_both_simulators() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
     let message = body.to_string();
-    assert!(message.contains("오더 시뮬레이터"), "names both: {message}");
+    assert!(message.contains("주문 시뮬레이터"), "names both: {message}");
     assert!(message.contains("로봇 시뮬레이터"), "names both: {message}");
 
     // 2. With one filled in, **only the missing one** is named.
@@ -212,7 +212,7 @@ async fn a_simulation_start_needs_both_simulators() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
     let message = body.to_string();
     assert!(
-        !message.contains("오더 시뮬레이터"),
+        !message.contains("주문 시뮬레이터"),
         "only the missing one: {message}"
     );
     assert!(

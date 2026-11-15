@@ -211,7 +211,7 @@ fn links_avoid_walls(segments: &[Seg<'_>], walls: Option<&[[[f64; 2]; 2]]>) -> C
     let Some(walls) = walls else {
         return CheckResult::skipped(
             cat::LINKS_AVOID_WALLS,
-            "핀된 배경의 벽을 읽을 수 없습니다 — 배경 버전을 다시 발행하세요",
+            "고정된 배경의 벽을 읽을 수 없습니다 — 배경 버전을 다시 발행하세요",
         );
     };
     let through: Vec<String> = segments
