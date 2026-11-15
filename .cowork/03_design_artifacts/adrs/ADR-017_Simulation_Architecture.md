@@ -9,6 +9,8 @@
 Simulation Architecture — 2평면 분리 (로봇 제어 통일 vs 시뮬레이터 관리), 디바이스 계층 스왑, `SimulatorControlPort` (Solution↔Simulator)
 
 ## 상태
+**다른 ADR 이 정정한 결정이 있다** — ADR-070(시뮬레이터를 켜는 길은 솔루션 시작 하나이고 솔루션이 시뮬레이터를 소유한다 · 가상 로봇 한 대 = 로봇 서버와 같은 조립). 이 문서의 `SimulatorControlPort` 는 세우지 않았다(TASK-129 Cancelled #438) — 두 평면을 가른다는 결정과 장치 계층 스왑은 그대로다.
+
 Accepted (2026-06-15) — 메서드 레벨 설계는 TASK-129 에 위임
 
 > **#215 포인터 (PROP-003 D5)** — 평면 ② 의 wire 초안 `proto/simulation.proto`(`SimulationService`)는 쓰이지 않아 걷었다. 오더 시뮬레이터는 `OrderSimSyncService.SyncSimulation`(ADR-043 · ADR-070)이 맡고, 주행 시뮬레이터 기동 요청은 ADR-070 단계 C(MS-006)에서 **`SimulatorSwitchService`**(`SwitchOn` · `SwitchOff` · `GetSwitch`)로 새로 만든다. 평면 분리 결정 자체는 그대로다.
