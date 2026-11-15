@@ -72,7 +72,8 @@ import {
 import { hasRobot, oldestHeldMinutes } from './heldText';
 import WorldSwapBand from './WorldSwapBand';
 import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldApi';
-import { fetchFleetRunStatus, type FleetRunStatus } from './fleetRunApi';
+import { fetchFleetRunStatus, releaseFleetEstop, type FleetRunStatus } from './fleetRunApi';
+import EstopLatchBand from './EstopLatchBand';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import {
   fetchRewindManifest,
@@ -115,6 +116,11 @@ interface LiveOps {
   runPhase?: FleetRunStatus['phase'] | null;
   /** The fleet's order ledger is not taking writes; orders are refused until it clears. */
   ledgerStalled?: boolean | null;
+  /**
+   * The fleet holds its emergency stop until an administrator releases it. A failed read keeps the
+   * last value: not knowing is not a release.
+   */
+  estopLatched?: boolean | null;
 }
 
 /** Zone occupancy as drawn: the same kind and chip text need no repaint. */
@@ -406,6 +412,7 @@ export default function FleetView() {
   const world = ops?.world ?? null;
   const runPhase = ops?.runPhase ?? null;
   const ledgerStalled = ops?.ledgerStalled === true;
+  const estopLatched = ops?.estopLatched === true;
   // Periodic and alarm-triggered refreshes may overlap; a late response to an earlier request would
   // overwrite newer counts, so each request is numbered and only the latest is applied.
   const opsSeqRef = useRef(0);
@@ -437,7 +444,9 @@ export default function FleetView() {
       .then((next) => put({ world: next }))
       .catch(() => put({ world: null }));
     fetchFleetRunStatus(token)
-      .then((next) => put({ runPhase: next.phase, ledgerStalled: next.ledger_stalled }))
+      .then((next) =>
+        put({ runPhase: next.phase, ledgerStalled: next.ledger_stalled, estopLatched: next.estop_latched }),
+      )
       .catch(() => put({ runPhase: null, ledgerStalled: null }));
   }, [opsBase, dispatch, shownLiveId]);
   useEffect(() => {
@@ -900,6 +909,12 @@ export default function FleetView() {
     await withdrawWorld(token);
     refreshOpsCounts();
   }, [refreshOpsCounts]);
+  const releaseEstop = useCallback(async () => {
+    const token = currentFleetToken();
+    if (!token) throw new Error('no session');
+    await releaseFleetEstop(token);
+    refreshOpsCounts();
+  }, [refreshOpsCounts]);
   // The KPI cell opens the held list: the order lane, its held filter, the panel expanded.
   const openHeld = useCallback(() => {
     dispatch(feedFilterChanged('order'));
@@ -921,6 +936,8 @@ export default function FleetView() {
   const fleetStopping = Boolean(live) && !frame && connectionStatus === 'connected' && runPhase === 'stopping';
   // The fleet's database is not taking writes: new orders are refused until it answers again.
   const fleetLedgerStalled = Boolean(live) && !frame && connectionStatus === 'connected' && ledgerStalled;
+  // The fleet holds its emergency stop: nothing is assigned or resumed until an administrator releases it.
+  const fleetEstopLatched = Boolean(live) && !frame && connectionStatus === 'connected' && estopLatched;
   // Connection chip: a floor switch and an unknown console address come before the socket's state.
   const liveName = live?.name ?? '';
   const connection = useMemo(() => {
@@ -1273,6 +1290,7 @@ export default function FleetView() {
         )}
       </Stack>
 
+      {fleetEstopLatched && <EstopLatchBand onRelease={releaseEstop} />}
       {fleetLedgerStalled && (
         <Alert
           data-ledger-stalled
