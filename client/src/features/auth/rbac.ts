@@ -88,6 +88,12 @@ export type Permission =
    */
   | 'fleet:withdrawWorld'
   /**
+   * Releasing the emergency stop the fleet holds, so it assigns and resumes work again.
+   * Administrator and above, matching the fleet server's `role_at_least_administrator`. Everyone
+   * sees that the stop is held; only the release is gated. See ADR-088.
+   */
+  | 'fleet:releaseEstop'
+  /**
    * Settling a solution's stop without its fleet's confirmation, for a fleet that will not come
    * back. Administrator and above, matching the server's `require_stop_confirm`; audited. See
    * PROP-003 D5.
@@ -137,6 +143,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'fleet:configSwUpdate': 'administrator',
   'fleet:configDriveStall': 'administrator',
   'fleet:withdrawWorld': 'administrator',
+  'fleet:releaseEstop': 'administrator',
   'solution:confirmStop': 'administrator',
   'solution:sw:install': 'administrator',
   'settings:write': 'administrator',

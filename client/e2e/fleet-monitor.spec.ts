@@ -2222,6 +2222,58 @@ test('fleet database stalled - a banner says orders wait and adding an order is 
   await expect(page.locator('[data-primary-action]')).toBeDisabled();
 });
 
+test('fleet emergency stop held - a banner says so, and an administrator releases it after confirming', async ({
+  page,
+}) => {
+  let latched = true;
+  const released: string[] = [];
+  await page.route(/:8081\/(status|estop\/release)$/, (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    if (request.method() === 'POST') {
+      released.push(new URL(request.url()).pathname);
+      latched = false;
+      return route.fulfill({ status: 200, headers: CORS });
+    }
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        epoch: 'e',
+        handover_overdue: false,
+        host: 'h',
+        phase: 'serving',
+        version: '0',
+        active_alarms: 0,
+        ledger_stalled: false,
+        estop_latched: latched,
+      }),
+    });
+  });
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+
+  // Said in words with an icon, not by colour alone; no alarm stands for it.
+  const banner = page.locator('[data-estop-latched]');
+  await expect(banner).toContainText(ko.live.estopLatched);
+  await expect(banner.locator('svg').first()).toBeVisible();
+
+  // Closing the confirmation sends nothing.
+  await banner.locator('[data-estop-release]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(ko.live.estopReleaseLine);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(released).toEqual([]);
+
+  // The signed-in administrator releases it; the status is read again at once and the banner goes.
+  await banner.locator('[data-estop-release]').click();
+  await dialog.getByRole('button', { name: ko.live.estopRelease }).click();
+  await expect(banner).toHaveCount(0);
+  expect(released).toEqual(['/estop/release']);
+});
+
 // ── Doors (ADR-102) ────────────────────────────────────────────────────
 
 test('monitor - a door left open: the alarm row opens the door, which a person confirms closed', async ({
