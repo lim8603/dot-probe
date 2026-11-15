@@ -794,15 +794,19 @@ impl Seat {
                 self.report();
             }
             Err(ending) => {
-                tracing::warn!(
-                    "fleet link: task {} failed: {}{}",
-                    job.task_id,
-                    ending.error,
-                    ending
-                        .handshake
-                        .as_ref()
-                        .map_or(String::new(), |h| format!(" ({h:?})"))
-                );
+                if ending_level(&ending.error) == tracing::Level::INFO {
+                    tracing::info!("fleet link: task {} cancelled", job.task_id);
+                } else {
+                    tracing::warn!(
+                        "fleet link: task {} failed: {}{}",
+                        job.task_id,
+                        ending.error,
+                        ending
+                            .handshake
+                            .as_ref()
+                            .map_or(String::new(), |h| format!(" ({h:?})"))
+                    );
+                }
                 let ended = self.link().failed(
                     run,
                     &ending.error,
@@ -1198,6 +1202,17 @@ pub(super) async fn watch_path(
                 TAKE_UP.as_millis()
             );
         }
+    }
+}
+
+/// The level a task that ended with `error` is logged at: a cancel the fleet asked
+/// for is no failure and is told at info, and every other ending is a failure, told
+/// as a warning for the people who look.
+fn ending_level(error: &str) -> tracing::Level {
+    if error == CANCELLED {
+        tracing::Level::INFO
+    } else {
+        tracing::Level::WARN
     }
 }
 
