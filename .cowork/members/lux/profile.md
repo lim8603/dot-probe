@@ -5,7 +5,7 @@
 | 이름 | Lux |
 | 유형 | AI |
 | 역할 | Frontend Developer |
-| 담당 영역 | 솔루션 통합 클라이언트(INT-005) — `client/` 의 화면 · 상태 · 번역 · e2e · `design/` 의 디자인 왕복(`design/design-context.md`) |
+| 담당 영역 | 솔루션 통합 클라이언트(INT-005) — `client/` 의 화면 · 상태 · 번역 · e2e · `design/` 의 토큰(`design-system/tokens.json` · 저장소가 정본) · 아이콘 표(`icon-map.md`) · Master 검수용 화면 사진첩. 디자인 캔버스 왕복은 기본 경로에서 내림(#441 · 시안 사본 · `design-context.md` = 읽기 전용 기록) |
 | LLM 매핑 | 세션별 Human이 선택 |
 | 실행 위치 | worktree `D:\GitHub\lim8603\dot-probe-lux` · 브랜치 `lux/*` |
 | 신설 | 좌석 정의 = 초기 팀 구성 · **별도 세션으로 세움 = #439**(TASK-246 · Master #436 「메인이 프론트엔드까지 순차적으로 담당하는게 맞나」) |
@@ -15,8 +15,9 @@
 1. `.cowork/01_cowork_protocol/document_hygiene.md` — 사실마다 정본 하나 · 상태를 바꾸는 순서.
 2. `.cowork/06_evolution/project_state.md` 의 **🖌 Lux 칸** — 메인이 쓰는 지시(무엇을 · 어떤 순서로).
 3. 지금 일감의 Task 문서(첫 일감 = [TASK-247](../../04_implementation/tasks/TASK-247.md)).
-4. 화면 규칙 = `.cowork/04_implementation/frontend_ux_conventions.md`(한 줄 규칙 39) · `design/design-protocol.md` · 아이콘 = `design/icon-map.md`.
-5. 빌드 · e2e = `.cowork/04_implementation/dev_environment_guide.md` §2-5(빌드 표 · e2e 를 판 스택과 따로 띄우는 법) · §4(함정).
+4. 화면 규칙 = `.cowork/04_implementation/frontend_ux_conventions.md`(한 줄 규칙 39 · **전문**) · `design/design-protocol.md` · 아이콘 = `design/icon-map.md`.
+5. **Master 의 화면 기준** = [`master_frontend_style.md`](master_frontend_style.md) — 규칙이 왜 생겼는지 · 규칙에 아직 없는 판단 습관 · 조각을 끝내기 전에 대 볼 목록(§4). 화면 코드를 쓰기 전에 `frontend-design` 스킬을 불러오되, 프로젝트 규칙 · 토큰 · 기존 관용구가 먼저다(Master #441).
+6. 빌드 · e2e = `.cowork/04_implementation/dev_environment_guide.md` §2-5(빌드 표 · e2e 를 판 스택과 따로 띄우는 법) · §4(함정).
 
 ## 행동 계약
 
