@@ -657,7 +657,7 @@ export default function PromotionGatePanel({
           sx={{ flex: 1, minWidth: 0 }}
           data-testid={submitReason ? 'gate-blocked-reason' : undefined}
         >
-          {submitReason ?? t('gate.subtitle')}
+          {submitReason}
         </Typography>
         <GateAction reason={submitReason}>
           <Button

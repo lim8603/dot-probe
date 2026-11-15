@@ -106,12 +106,14 @@ export function genericRowByName(page: Page, label: string) {
 }
 
 /**
- * Clicks a tool and waits for its hint text to switch, so a following map click is not
- * lost before the tool attaches.
+ * Clicks a tool and waits until it reads as pressed (and, for a drawing tool, its hint shows), so a
+ * following map click is not lost before the tool attaches.
  */
-export async function selectTool(page: Page, name: string, hint: string): Promise<void> {
-  await page.getByRole('button', { name, exact: true }).click();
-  await expect(page.getByText(hint)).toBeVisible();
+export async function selectTool(page: Page, name: string, hint?: string): Promise<void> {
+  const button = page.getByRole('button', { name, exact: true });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  if (hint) await expect(page.getByText(hint)).toBeVisible();
 }
 
 /**

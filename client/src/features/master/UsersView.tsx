@@ -964,7 +964,6 @@ export default function UsersView() {
               footer={
                 editing ? (
                   <EditToggleBar
-                    note={t('users.detail.roleNote')}
                     onCancel={cancelEdit}
                     onSave={() => void saveInline()}
                     saving={inlineSaving}

@@ -548,13 +548,7 @@ export default function RewindBar({
          */}
         <Box data-rewind-off-slot sx={{ display: 'flex', alignItems: 'center', flex: 'none' }} />
 
-        {isLive ? (
-          <Typography noWrap sx={{ flex: 1, minWidth: 0, textAlign: 'right', fontSize: '11.5px', color: 'probe.textFaint' }}>
-            {offline ? '' : t('rewind.liveHint')}
-          </Typography>
-        ) : (
-          <Box sx={{ flex: 1 }} />
-        )}
+        <Box sx={{ flex: 1 }} />
 
         {!isLive && (
           <ButtonBase

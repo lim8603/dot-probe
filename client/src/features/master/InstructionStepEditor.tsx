@@ -6,6 +6,7 @@ import {
   MenuItem,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { Add as AddIcon, AttachFile as AttachFileIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as ArrowUpwardIcon, DeleteOutline as DeleteOutlineIcon, Edit as EditIcon } from '../../components/icons';
@@ -187,15 +188,17 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
 
                     {/* Attachments are designed but have no server contract yet (rule 30). */}
                     <Stack direction="row" spacing={1} alignItems="center">
-                      <Chip
-                        variant="outlined"
-                        icon={<AttachFileIcon />}
-                        label={t('workInstructions.steps.attach')}
-                        disabled
-                      />
-                      <Typography variant="caption" color="probe.textFaint">
-                        {t('workInstructions.steps.attachHint')}
-                      </Typography>
+                      {/* Attachments are not built yet: the chip stays disabled and says so on hover. */}
+                      <Tooltip title={t('workInstructions.steps.attachHint')}>
+                        <span>
+                          <Chip
+                            variant="outlined"
+                            icon={<AttachFileIcon />}
+                            label={t('workInstructions.steps.attach')}
+                            disabled
+                          />
+                        </span>
+                      </Tooltip>
                     </Stack>
                   </Stack>
                 )}

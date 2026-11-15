@@ -71,7 +71,6 @@ test('user CRUD, 412 conflict and soft delete', async ({ page, request, cleanup 
   await expect(page.getByRole('heading', { name: username })).toBeVisible();
   await page.getByTestId('detail-edit').click();
   await expect(page.getByTestId('detail-editing')).toBeVisible();
-  await expect(page.getByText('역할을 바꾸면 권한 표가 함께 바뀝니다')).toBeVisible();
 
   // While the card is open, another session (the API) edits the same user first.
   const token = await apiToken(request);

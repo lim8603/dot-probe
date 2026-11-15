@@ -13,7 +13,7 @@
     },
     "error": {
       "noSerial": "This robot has no serial number, so its initial pose cannot be stored.",
-      "unregistered": "No baseline-data robot matches {{serial}}. Register the robot instance before setting an initial pose.",
+      "unregistered": "No baseline-data robot matches {{serial}}. Register the robot before setting an initial pose.",
       "saveFailed": "Could not save the initial pose."
     }
   },
@@ -549,7 +549,6 @@
     "pill": "Rewind {{time}} — not real-time",
     "pillSub": "Real-time frames on hold",
     "returnLive": "Back to real-time",
-    "liveHint": "Receiving live frames — recent window rewindable",
     "play": "Play",
     "pause": "Pause",
     "enterPause": "Pause (enter rewind)",

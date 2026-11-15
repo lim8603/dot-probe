@@ -372,7 +372,6 @@
       "outOfReach": "{{role}} 계정은 {{viewer}} 권한으로 고칠 수 없습니다",
       "alreadyDeleted": "이미 삭제된 계정입니다",
       "selfBlocked": "자기 계정은 지우거나 잠글 수 없습니다",
-      "roleNote": "역할을 바꾸면 권한 표가 함께 바뀝니다",
       "lockedIndefinite": "관리자 잠금 (무기한)",
       "notLocked": "잠금 없음"
     },
@@ -1280,7 +1279,6 @@
       "overlayEmpty": "아직 그린 레이아웃이 없습니다"
     },
     "robots": {
-      "runModeNote": "실행 모드와 시뮬레이터는 구성 탭에서 바꿉니다",
       "retiredNote": "보관된 솔루션 — 배정 내역은 읽기 전용입니다",
       "model": "로봇 모델",
       "robots": "로봇",
@@ -1318,7 +1316,6 @@
       "selected": "고른 버전",
       "noNewer": "지금 버전 말고 발행된 버전이 없습니다",
       "selectedValue": "v{{version}} · {{date}}",
-      "caption": "월드팩은 승격 때 다시 만들어집니다",
       "mapVersion": "배경 버전",
       "current": "현재",
       "latest": "최신",
@@ -1336,7 +1333,6 @@
     "softwareNone": "없음",
     "summary": { "title": "대상 요약", "background": "핀한 배경", "overlay": "오버레이", "software": "소프트웨어" },
     "overall": { "none": "판정 전", "blocked": "승격 차단됨", "passed": "통과" },
-    "subtitle": "게이트 통과 시 이 배경의 라이브가 전환됩니다",
     "replaceLive": "현재 라이브: {{name}} → 전환됨",
     "firstLive": "이 배경의 첫 라이브입니다",
     "candidate": "{{name}} · v{{version}}",
@@ -1877,7 +1873,7 @@
     "save": "저장",
     "saved": "오버레이를 저장했습니다",
     "saveFailed": "오버레이 저장에 실패했습니다",
-    "unitWriteFailed": "설비 개체에 쓰지 못했습니다 — {{detail}}",
+    "unitWriteFailed": "설비에 쓰지 못했습니다 — {{detail}}",
     "savedState": "저장됨",
     "unsaved": "변경사항 있음",
     "undo": "되돌리기",
@@ -1899,7 +1895,6 @@
     },
     "hint": {
       "drawing": "클릭으로 점 추가, 더블클릭으로 완성, Esc 취소",
-      "idle": "배경 {{name}} 위 오버레이 편집",
       "node": "클릭으로 노드 배치, Esc 취소",
       "link": "노드 → 노드 순서로 클릭해 연결, Esc 취소",
       "port": "노드를 클릭해 포트 추가, Esc 취소",

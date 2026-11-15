@@ -341,8 +341,6 @@ test('gate failure -> forced approval path (Layout Integrity)', async ({ page, r
 
   await page.goto(`/solutions/${sol.id}`);
   await expect(page.getByRole('heading', { name: solName })).toBeVisible();
-  // A draft has no world pack yet; one line in its place says it is a promotion output.
-  await expect(page.getByTestId('solution-pack-pending')).toContainText('월드팩은 승격 시 생성됩니다');
 
   // Try promotion -> Layout Integrity failure row (server reason = no pinned background version) + forced approval section.
   await page.getByRole('tab', { name: '승격 게이트' }).click();
@@ -547,10 +545,9 @@ test('run mode - not asked at creation, read-only on the compose tab, live is se
   await expect(runModeRow.getByRole('combobox', { name: /오더 시뮬레이터/ })).toBeVisible();
   await page.getByTestId('edit-toggle-bar').getByRole('button', { name: '취소' }).click();
 
-  // The assignment tab mirrors the same fact **read-only** and points to where it is changed.
+  // The assignment tab mirrors the same fact **read-only**.
   await page.getByRole('tab', { name: '로봇 배정' }).click();
   await expect(page.getByTestId('solution-run-mode-mirror')).toContainText('시뮬레이션');
-  await expect(page.getByText('실행 모드와 시뮬레이터는 구성 탭에서 바꿉니다')).toBeVisible();
 });
 
 /**

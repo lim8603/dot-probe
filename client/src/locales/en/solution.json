@@ -372,7 +372,6 @@
       "outOfReach": "A {{role}} account cannot be changed with {{viewer}} rights",
       "alreadyDeleted": "This account is already deleted",
       "selfBlocked": "You cannot delete or lock your own account",
-      "roleNote": "Changing the role changes the permission table with it",
       "lockedIndefinite": "Locked by administrator (indefinite)",
       "notLocked": "Not locked"
     },
@@ -1280,7 +1279,6 @@
       "overlayEmpty": "No layout drawn yet"
     },
     "robots": {
-      "runModeNote": "The run mode and its simulators change on the composition tab",
       "retiredNote": "Retired solution — assignments are read-only",
       "model": "Robot model",
       "robots": "Robots",
@@ -1318,7 +1316,6 @@
       "selected": "Selected version",
       "noNewer": "No published version other than the current one",
       "selectedValue": "v{{version}} · {{date}}",
-      "caption": "The world pack is rebuilt at promotion",
       "mapVersion": "Background version",
       "current": "current",
       "latest": "latest",
@@ -1336,7 +1333,6 @@
     "softwareNone": "None",
     "summary": { "title": "Target summary", "background": "Pinned background", "overlay": "Overlay", "software": "Software" },
     "overall": { "none": "Not checked", "blocked": "Promotion blocked", "passed": "Passed" },
-    "subtitle": "Passing the gate switches this background's live solution",
     "replaceLive": "Current live: {{name}} → will be switched out",
     "firstLive": "This will be the first live solution for this background",
     "candidate": "{{name}} · v{{version}}",
@@ -1877,7 +1873,7 @@
     "save": "Save",
     "saved": "Overlay saved",
     "saveFailed": "Could not save the overlay",
-    "unitWriteFailed": "Could not write the equipment unit — {{detail}}",
+    "unitWriteFailed": "Could not write the equipment — {{detail}}",
     "savedState": "Saved",
     "unsaved": "Unsaved changes",
     "undo": "Undo",
@@ -1899,7 +1895,6 @@
     },
     "hint": {
       "drawing": "Click to add points, double-click to finish, Esc to cancel",
-      "idle": "Editing the overlay on background {{name}}",
       "node": "Click to place a node, Esc to cancel",
       "link": "Click node → node to connect, Esc to cancel",
       "port": "Click a node to add a port, Esc to cancel",

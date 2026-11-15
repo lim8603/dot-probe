@@ -483,7 +483,7 @@ test('layout editor - place nodes -> connect a link -> save -> stored on the ser
   // Deleting a selected node takes its links along (batch command) and one undo restores
   // both: one user action = one history entry. p1 is where the node was just placed, so the
   // re-click is sure to hit it.
-  await selectTool(page, '선택', '위 오버레이 편집');
+  await selectTool(page, '선택');
   await page.mouse.click(...p1);
   await expect(page.getByText(/선택: 노드/)).toBeVisible();
   await page.getByTestId('node-card').getByRole('button', { name: '삭제' }).click();
@@ -532,7 +532,7 @@ test('layout editor - wait models: a node in a wait zone follows the zone, sets 
   await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
   await page.mouse.click(...p1);
   await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
-  await selectTool(page, '선택', '위 오버레이 편집');
+  await selectTool(page, '선택');
   await page.mouse.click(...p1);
   await expect(page.getByText(/선택: 노드/)).toBeVisible();
 
@@ -753,7 +753,7 @@ test('layout editor - an edited instance port offset is written to the instance 
     await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
     await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
     await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
-    await selectTool(page, '선택', '위 오버레이 편집');
+    await selectTool(page, '선택');
     await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
     await expect(page.getByTestId('equipment-unit-ports')).toBeVisible();
 
@@ -826,7 +826,7 @@ test('layout editor - move lock, "enabled" and position input', async ({ page, r
   const x0 = await posX.inputValue();
 
   // Positive control: with the lock off, a drag moves the node.
-  await selectTool(page, '선택', '위 오버레이 편집');
+  await selectTool(page, '선택');
   await waitForNodeHitTestable(page, at);
   await lock.click();
   await expect(lock).toHaveText('이동 가능');
@@ -969,7 +969,7 @@ test('layout editor - one edit card frame: id edit, link ends, multi-node align'
   await expect(linkCard.getByRole('combobox', { name: '도착 노드' })).toHaveText('dock-3');
 
   // Renaming the second node to "gate-1" shows the duplicate id error and the value stays.
-  await selectTool(page, '선택', '위 오버레이 편집');
+  await selectTool(page, '선택');
   await page.waitForTimeout(400);
   await waitForNodeHitTestable(page, await at(...P2));
   await page.mouse.click(...(await at(...P2)));
@@ -1060,7 +1060,7 @@ test('layout editor - a curved link draws along its curve, shows its length and 
   await page.goto(`/solutions/${seed.solutionId}/layout`);
   const canvas = page.getByTestId('layout-canvas');
   await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
-  await selectTool(page, '선택', '위 오버레이 편집');
+  await selectTool(page, '선택');
 
   // On the curve: the link is picked and its card measures the curve.
   const middle = await worldToScreen(page, [200 + 200 * Math.SQRT1_2, 300 - 200 * Math.SQRT1_2]);
@@ -1139,7 +1139,7 @@ test('layout editor - a curved link re-pointed to another node follows it, by co
   await page.goto(`/solutions/${seed.solutionId}/layout`);
   const canvas = page.getByTestId('layout-canvas');
   await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
-  await selectTool(page, '선택', '위 오버레이 편집');
+  await selectTool(page, '선택');
 
   const middle = await worldToScreen(page, [200 + 200 * Math.SQRT1_2, 300 - 200 * Math.SQRT1_2]);
   await expect
@@ -1204,7 +1204,7 @@ test('layout editor - a free curve is bent by dragging a control point, both way
   await page.goto(`/solutions/${seed.solutionId}/layout`);
   const canvas = page.getByTestId('layout-canvas');
   await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
-  await selectTool(page, '선택', '위 오버레이 편집');
+  await selectTool(page, '선택');
 
   // The two lanes are drawn 5 px either side of the centre line; the click lands on the lower one, A → B.
   const onLink = await worldToScreen(page, [300, 300]);
@@ -1278,7 +1278,7 @@ test('layout editor - a corner is rounded and a lane change becomes an S, and th
   await page.goto(`/solutions/${seed.solutionId}/layout`);
   const canvas = page.getByTestId('layout-canvas');
   await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
-  await selectTool(page, '선택', '위 오버레이 편집');
+  await selectTool(page, '선택');
 
   // Round the corner at C: radius 20 m with 5 m transitions; the new curve is selected and measured.
   const atC = await worldToScreen(page, [200, 100]);

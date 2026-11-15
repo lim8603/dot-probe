@@ -1268,16 +1268,6 @@ function CompositionTab({
           <Typography variant="body2" data-testid="solution-background-pin">
             {map?.name ?? ''}{' '}
             {pinnedVersion && <Box component="span" data-testid="solution-pinned-version">v{pinnedVersion.version_no} </Box>}
-            {/* The hash is a promotion artifact (ADR-067): only live and retired have one; a draft gets it on promotion. */}
-            {solution.world_pack_hash ? (
-              <Box component="span" sx={{ fontFamily: MONO_FONT, color: 'text.secondary' }}>
-                @{shortHash(solution.world_pack_hash)}
-              </Box>
-            ) : (
-              <Box component="span" sx={{ color: 'text.secondary' }} data-testid="solution-pack-pending">
-                · {t('detail.manifest.packPending')}
-              </Box>
-            )}
           </Typography>
           <Link component="button" type="button" variant="body2" onClick={onOpenLineage}>
             {t('detail.manifest.viewLineage')}
@@ -1607,10 +1597,6 @@ function RobotsTab({
             {simNames.length > 0 ? simNames.join(' · ') : t('detail.manifest.runModeSimulators')}
           </Typography>
         )}
-        <Box sx={{ flex: 1 }} />
-        <Typography variant="caption" color="probe.textFaint">
-          {t('detail.robots.runModeNote')}
-        </Typography>
       </Stack>
       {solution.lifecycle === 'retired' && (
         <Typography variant="caption" color="probe.textFaint">
@@ -1916,8 +1902,7 @@ function RepinDialog({
               version: selected.version_no,
               date: formatDate(selected.created_at),
             })}
-            {selected.created_by_name ? ` · ${selected.created_by_name}` : ''} · {originLabel(originOf(selected), tc)} ·{' '}
-            {t('detail.repin.caption')}
+            {selected.created_by_name ? ` · ${selected.created_by_name}` : ''} · {originLabel(originOf(selected), tc)}
           </Typography>
         </Box>
       )}

@@ -13,7 +13,7 @@
     },
     "error": {
       "noSerial": "该机器人没有序列号，无法保存初始位置。",
-      "unregistered": "基准信息中没有匹配 {{serial}} 的机器人。请先登记机器人个体。",
+      "unregistered": "基准信息中没有匹配 {{serial}} 的机器人。请先登记机器人。",
       "saveFailed": "初始位置保存失败。"
     }
   },
@@ -549,7 +549,6 @@
     "pill": "回放 {{time}} — 非实时",
     "pillSub": "实时帧暂存中",
     "returnLive": "返回实时",
-    "liveHint": "正在接收实时帧 — 可回放最近区间",
     "play": "播放",
     "pause": "暂停",
     "enterPause": "暂停（进入回放）",

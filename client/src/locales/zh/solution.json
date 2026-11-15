@@ -372,7 +372,6 @@
       "outOfReach": "{{role}}账户无法以{{viewer}}权限修改",
       "alreadyDeleted": "该账户已被删除",
       "selfBlocked": "不能删除或锁定自己的账户",
-      "roleNote": "更改角色后，权限表会随之变化",
       "lockedIndefinite": "管理员锁定（无限期）",
       "notLocked": "未锁定"
     },
@@ -1280,7 +1279,6 @@
       "overlayEmpty": "尚未绘制布局"
     },
     "robots": {
-      "runModeNote": "运行模式与仿真器在构成标签页中修改",
       "retiredNote": "已归档的解决方案 — 分配为只读",
       "model": "机器人型号",
       "robots": "机器人",
@@ -1318,7 +1316,6 @@
       "selected": "所选版本",
       "noNewer": "除当前版本外没有已发布的版本",
       "selectedValue": "v{{version}} · {{date}}",
-      "caption": "World Pack 将在晋级时重新生成",
       "mapVersion": "背景版本",
       "current": "当前",
       "latest": "最新",
@@ -1336,7 +1333,6 @@
     "softwareNone": "无",
     "summary": { "title": "目标摘要", "background": "已固定底图", "overlay": "覆盖层", "software": "软件" },
     "overall": { "none": "未判定", "blocked": "晋级受阻", "passed": "通过" },
-    "subtitle": "通过关卡后将切换该背景的 Live 解决方案",
     "replaceLive": "当前 Live：{{name}} → 将被切换",
     "firstLive": "这将是该背景的第一个 Live 解决方案",
     "candidate": "{{name}} · v{{version}}",
@@ -1877,7 +1873,7 @@
     "save": "保存",
     "saved": "已保存叠加层",
     "saveFailed": "叠加层保存失败",
-    "unitWriteFailed": "未能写入设备个体 — {{detail}}",
+    "unitWriteFailed": "未能写入设备 — {{detail}}",
     "savedState": "已保存",
     "unsaved": "有未保存的更改",
     "undo": "撤销",
@@ -1899,7 +1895,6 @@
     },
     "hint": {
       "drawing": "点击添加顶点，双击完成，Esc 取消",
-      "idle": "在背景 {{name}} 上编辑叠加层",
       "node": "点击放置节点，Esc 取消",
       "link": "按 节点 → 节点 顺序点击以连接，Esc 取消",
       "port": "点击节点添加货口，Esc 取消",
