@@ -42,7 +42,7 @@
 | 경계 | `client/` · `design/` 만 · 생성물(`openapi.json` · `generated*.ts` · wasm)은 서버를 바꾼 메인이 같은 커밋에서 다시 만든다 | 생성물을 두 좌석이 만들면 서로 덮는다 · Lux 가 빌드하는 Rust 를 하나로 줄인다 |
 | 피처 · 산출물 자리 | `dev_environment_guide.md` §2-5 빌드 표(바이너리 14 · 피처 · 좌석 · `target/` 자리마다 지침 · Lux 15 GB) | Master #439 — 피처를 빠뜨린 사고(#129 · #436)와 worktree 마다 커지는 `target/` |
 | 판 ↔ e2e | **포트 분리**(Solution 8180 · 27520 · 27521 · vite 5273) + **e2e 전용 DB** `probe_solution_e2e` + 저장소 `storages/e2e/` | 멈추고 기다리는 방식은 판(30 분 이상)마다 Lux 를 세운다 · 개발 DB 에 남은 e2e 데이터가 첫 화면을 차지했다(B147 ⑥) · `playwright.config.ts` 의 `reuseExistingServer` 가 판 스택의 vite(5173)를 그대로 쓸 수 있다 |
-| Pulse 측정 창 | Lux 는 Pulse 가 지연 · RT 를 재는 동안 빌드하지 않는다 — e2e 서버 빌드 전에 메인에 시점 신호 | 전역 지침(#388 ⑱-27) |
+| 측정 창 | Lux 는 측정 창(메인 판 · Pulse 측정) 동안 무거운 실행(cargo · vite · tsc · eslint · vitest · e2e · 브라우저 · npm)만 하지 않는다 · `.ts` 편집 · git 은 된다 · `.rs` 는 금지 · 시작 · 끝 = 메인 「멈춤」 · 「재개」(#439 Lux 제안 → 메인 판단) | 전역 지침(#388 ⑱-27) · 편집은 짧은 순간 부하 · 이 호스트 32 코어 |
 | 디자인 창구 | Lux 가 `design/design-context.md` 왕복을 맡는다 · `/design-login` 은 VS Code 확장에 없어 Master 가 터미널 CLI 에서 승인(#439) · 그 로그인은 단독 Claude Design 용이라 2026-12-14 까지 = 이월 B156 | Master 몫 Done |
 | 첫 일감 | TASK-247(B147 + 리뷰 2026-11-11 2부 · 3부) | Master #439 |
 

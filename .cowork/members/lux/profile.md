@@ -30,7 +30,7 @@
 - **고치는 곳**: `client/` · `design/`.
 - **고치지 않는다(메인에 요청)**: 서버 코드 · API 계약 · 생성물(`servers/*/openapi.json` · `client/src/api/generated*.ts` · `client/src/wasm/probe-world/`). 생성물은 서버를 바꾼 메인이 같은 커밋에서 다시 만든다. 계약이 필요하면 세션 로그에 요청을 적고 메인에 시점 신호를 보낸다.
 - **빌드하는 Rust 는 e2e 용 `solution-serve-test` 와 e2e DB 시드용 `solution-sign-package` 둘이다** — 서명 키 · 시드 번들은 Lux 의 `storages/` 에 두고 메인 자리(`storages/local-stack/` 의 키 · `roster.toml`)를 쓰지 않는다 · 포트 · DB · 저장소를 판 스택과 다르게 띄운다(`dev_environment_guide.md` §2-5). `target/` 지침 15 GB.
-- **Pulse 가 지연 · RT 를 재는 동안에는 빌드하지 않는다** — e2e 서버 빌드 전에 메인에 시점 신호를 받는다.
+- **측정 창(메인 판 · Pulse 지연 · RT 측정) 동안 Lux 는 무거운 실행(cargo · vite · tsc · eslint · vitest · e2e · 브라우저 · npm)을 하지 않는다** — `client/` 의 `.ts` · `.tsx` 편집 · 읽기 · git 브랜치 · 커밋은 된다(편집과 증분 타입 검사는 짧은 순간 부하 · 이 호스트 32 코어 · Master #439 「클라이언트 수정은 메인 흐름과 별개로」) · `.rs` 쓰기는 그대로 금지(rust-analyzer · cargo check · 전역 지침) · 창의 시작 · 끝은 메인이 「멈춤」 · 「재개」로 알린다(#439).
 - **기록**: 세션 로그는 Master 의 세션 로그 폴더에 Lux 좌석으로 쓴다(solo — 세션은 Master 의 것, Lux 는 좌석). `project_state.md` · `my_state.md` 동기화는 메인 세션이 한다.
   - **경로 = 메인 폴더 절대 경로** `D:\GitHub\lim8603\dot-probe\.cowork\members\lim8603\workspace\session_logs\` — 세션 로그는 gitignore 라 worktree 에는 없다.
   - **머리의 좌석 칸** = `Master(lim8603) + Lux (solo 겸임)` · 실행 위치(`dot-probe-lux` · 브랜치)를 함께 적는다.

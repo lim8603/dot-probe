@@ -208,7 +208,7 @@ docker compose exec timescale psql -U probe -d postgres -c 'CREATE DATABASE prob
 | WSL 클론 | `~/…/target` | — | 20 GB(§3-3) |
 
 - 한 Windows 안에서 좌석끼리 `CARGO_TARGET_DIR` 을 함께 쓰지 않는다 — 소스 경로가 달라 산출물이 겹치지 않고(크기는 그대로) 빌드 잠금만 서로 기다린다.
-- **Pulse 가 지연 · RT 를 재는 동안에는 어느 좌석도 빌드하지 않는다**(전역 지침 · 메모리 `real-fleet-drill`) — Lux 는 e2e 서버 빌드 전에 메인에 시점 신호를 받는다.
+- **측정 창(메인 판 · Pulse 지연 · RT 측정) 동안 Lux 는 무거운 실행(cargo · vite · tsc · eslint · vitest · e2e · 브라우저 · npm)을 하지 않는다** — `client/` 의 `.ts` · `.tsx` 편집 · 읽기 · git 브랜치 · 커밋은 된다(편집과 증분 타입 검사는 짧은 순간 부하 · 이 호스트 32 코어 · Master #439 「클라이언트 수정은 메인 흐름과 별개로」) · `.rs` 쓰기는 그대로 금지(rust-analyzer · cargo check · 전역 지침) · 창의 시작 · 끝은 메인이 「멈춤」 · 「재개」로 알린다(#439). 메인 · Pulse 의 빌드도 측정 창에는 하지 않는다(전역 지침 · 메모리 `real-fleet-drill`).
 
 **Lux 의 e2e 는 판 스택과 따로 띄운다** — 판 스택이 8080 · 27420 · 27421 · 5173 · 개발 DB(`probe_solution`)를 쓰고, e2e 가 개발 DB 에 남긴 솔루션이 첫 화면을 차지한 일이 있었다(B147 ⑥).
 
