@@ -35,7 +35,7 @@
       "saved": "저장되었습니다",
       "conflict": "다른 곳에서 먼저 변경되어 최신 내용을 다시 불러왔습니다",
       "readonlyViewer": "읽기 전용 — 편집 권한이 없습니다",
-      "pinnedBy": "핀 {{count}}",
+      "pinnedBy": "고정 {{count}}",
       "referencedHint": "참조 중인 솔루션이 있어 삭제할 수 없습니다",
       "placeholderTitle": "작업지시서를 선택하세요"
     },
@@ -630,10 +630,10 @@
     "empty": "참조하는 솔루션이 없습니다",
     "solution": "솔루션",
     "lifecycle": "상태",
-    "pin": "핀 버전",
+    "pin": "고정 버전",
     "pending": "예정",
     "outdated": "업데이트 가능",
-    "outdatedHint": "최신 v{{latest}} 보다 낮은 핀 — 재핀은 솔루션 상세에서 합니다"
+    "outdatedHint": "최신 v{{latest}} 보다 낮은 고정 버전 — 고정 버전 바꾸기는 솔루션 상세에서 합니다"
   },
   "protocols": {
     "branch": {
@@ -1177,7 +1177,7 @@
       "source": "복제할 솔루션",
       "carries": {
         "follows": "따라감",
-        "followsValue": "배경 핀 · 오버레이 · 규칙 · 시뮬레이션 시나리오",
+        "followsValue": "배경 고정 버전 · 오버레이 · 규칙 · 시뮬레이션 시나리오",
         "chooses": "새로 고름",
         "choosesValue": "관제 · 시뮬레이터",
         "unusable": "쓸 수 없음",
@@ -1256,23 +1256,23 @@
       "policies": "정책·규칙",
       "policyCount": "{{count}}건",
       "noPolicies": "설정된 정책이 없습니다",
-      "swPins": "SW 핀",
-      "noSwPins": "핀된 소프트웨어가 없습니다",
-      "protocolPins": "규약 핀",
-      "noProtocolPins": "핀된 규약이 없습니다",
+      "swPins": "SW 고정 버전",
+      "noSwPins": "고정된 소프트웨어가 없습니다",
+      "protocolPins": "규약 고정 버전",
+      "noProtocolPins": "고정된 규약이 없습니다",
       "protocolPinsPlanned": "예정",
-      "protocolPinsDraftNote": "승격 시 head 버전으로 핀합니다",
+      "protocolPinsDraftNote": "승격 시 최신 버전으로 고정합니다",
       "protocolPinsDraftNone": "오버레이가 참조하는 규약이 없습니다",
       "workInstructions": "작업지시서",
       "jobTemplates": "작업양식",
       "payloads": "운반물",
       "declarePlaceholder": "선택",
       "noDeclaration": "선언된 것이 없습니다",
-      "noMasterPins": "핀된 것이 없습니다",
-      "declareNote": "승격 시 head 버전으로 핀합니다",
+      "noMasterPins": "고정된 것이 없습니다",
+      "declareNote": "승격 시 최신 버전으로 고정합니다",
       "swPlaceholder": "소프트웨어 선택",
-      "swPreserved": "목록에 없는 기존 핀 {{count}}건은 저장 시 유지됩니다",
-      "swDraftNote": "승격 시 각 계열의 최신 버전으로 핀합니다",
+      "swPreserved": "목록에 없는 기존 고정 버전 {{count}}건은 저장 시 유지됩니다",
+      "swDraftNote": "승격 시 각 계열의 최신 버전으로 고정합니다",
       "overlay": "오버레이",
       "overlayLoading": "불러오는 중…",
       "overlayCounts": "노드 {{nodes}} · 링크 {{links}} · 구역 {{zones}} · 설비 {{equipments}} · 포트 {{ports}}",
@@ -1331,7 +1331,7 @@
     "overlayLoading": "불러오는 중…",
     "softwareSummary": "{{names}}",
     "softwareNone": "없음",
-    "summary": { "title": "대상 요약", "background": "핀한 배경", "overlay": "오버레이", "software": "소프트웨어" },
+    "summary": { "title": "대상 요약", "background": "고정한 배경", "overlay": "오버레이", "software": "소프트웨어" },
     "overall": { "none": "판정 전", "blocked": "승격 차단됨", "passed": "통과" },
     "replaceLive": "현재 라이브: {{name}} → 전환됨",
     "firstLive": "이 배경의 첫 라이브입니다",
@@ -1377,9 +1377,9 @@
       "signal_less_port_evidence": "신호 없는 이재의 근거",
       "instruction_targets_resolve": "작업양식 목적지 해석",
       "job_templates_have_steps": "작업양식 단계 있음",
-      "background_assembles": "배경 핀 · 월드 IR 조립",
+      "background_assembles": "배경 고정 버전 · 월드 IR 조립",
       "recorded_ports_current": "기록된 포트 = 지금 설비",
-      "pins_resolve": "핀 해석",
+      "pins_resolve": "고정 버전 확인",
       "replay": "Replay 재현",
       "benchmark": "Benchmark KPI",
       "contract": "Contract 테스트"
@@ -1498,13 +1498,13 @@
         "pass": "모든 노드가 서로 닿습니다"
       },
       "background_assembles": {
-        "pass": "핀된 배경 버전 위에서 월드 IR 조립 확인됨"
+        "pass": "고정된 배경 버전 위에서 월드 IR 조립 확인됨"
       },
       "recorded_ports_current": {
         "pass": "팩에 기록된 포트가 지금 설비 기준정보와 같습니다"
       },
       "pins_resolve": {
-        "pass": "소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 핀이 모두 해석됩니다"
+        "pass": "소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 고정 버전을 모두 찾았습니다"
       }
     },
     "advisory": "경고",
@@ -1535,10 +1535,10 @@
     "subtitle": "배경 · {{name}}",
     "empty": "발행된 월드팩이 없습니다",
     "published": "발행됨(불변)",
-    "pinnedHere": "이 솔루션의 핀",
+    "pinnedHere": "이 솔루션이 고정한 버전",
     "copyHash": "해시 복사",
-    "pinsTitle": "이 배경을 핀한 솔루션",
-    "noPins": "이 배경을 핀한 솔루션이 없습니다",
+    "pinsTitle": "이 배경을 고정한 솔루션",
+    "noPins": "이 배경을 고정한 솔루션이 없습니다",
     "stale": "업데이트 가능",
     "noAutoPropagate": "자동 반영되지 않습니다 — 각 솔루션에서 '배경 업데이트'를 실행해야 합니다"
   },
@@ -1855,7 +1855,7 @@
       "slotKindNode": "노드",
       "noSteps": "등록된 스텝이 없습니다",
       "unknownPack": "참조를 찾을 수 없음 ({{id}}…)",
-      "pinnedBy": "핀 {{count}}",
+      "pinnedBy": "고정 {{count}}",
       "referencedHint": "참조 중인 솔루션이 있어 삭제할 수 없습니다"
     }
   },
@@ -2472,7 +2472,7 @@
           },
           "s5": {
             "title": "참조 솔루션",
-            "body": "이 배경을 핀한 솔루션과 핀 버전이다. 핀이 최신보다 낮으면 화살표가 붙는다 — 재핀은 솔루션 상세에서 한다."
+            "body": "이 배경을 고정한 솔루션과 고정 버전이다. 고정 버전이 최신보다 낮으면 화살표가 붙는다 — 고정 버전 바꾸기는 솔루션 상세에서 한다."
           },
           "s6": {
             "title": "아직 없는 것",
@@ -2551,11 +2551,11 @@
           },
           "s3": {
             "title": "참조 솔루션",
-            "body": "이 규약을 핀한 솔루션과 그 핀 버전이다. 초안 솔루션은 아직 핀이 서지 않아 「예정」으로 보인다."
+            "body": "이 규약을 고정한 솔루션과 그 고정 버전이다. 초안 솔루션은 아직 고정 버전이 서지 않아 「예정」으로 보인다."
           },
           "s4": {
             "title": "편집과 버전",
-            "body": "「+ 추가」는 출발 템플릿 · 이름 · 조직 · 매체 · 접점까지 받고, 만들면 상세 카드가 열린다. 카드는 읽기로 열린다. 「편집」을 눌러 이름 · 매체 · 접점 · 조직 · 격자를 고치고 저장한다 — 핀한 솔루션이 있으면 저장이 새 버전을 낳는다. 라이브 솔루션의 핀은 그대로이고, 재핀은 솔루션 상세에서 한다."
+            "body": "「+ 추가」는 출발 템플릿 · 이름 · 조직 · 매체 · 접점까지 받고, 만들면 상세 카드가 열린다. 카드는 읽기로 열린다. 「편집」을 눌러 이름 · 매체 · 접점 · 조직 · 격자를 고치고 저장한다 — 고정한 솔루션이 있으면 저장이 새 버전을 낳는다. 라이브 솔루션이 고정한 버전은 그대로이고, 고정 버전 바꾸기는 솔루션 상세에서 한다."
           },
           "s5": {
             "title": "삭제",
@@ -2614,7 +2614,7 @@
           },
           "s3": {
             "title": "편집과 버전",
-            "body": "카드는 읽기로 열린다. 「편집」을 눌러 이름 · 조직 · 스텝을 고치고 저장한다 — 라이브 솔루션이 이 지시서를 핀하고 있으면 저장이 새 버전을 낳고, 아니면 제자리다. 승인 절차는 없다. 라이브 솔루션이 핀한 버전이 곧 쓰이는 버전이다."
+            "body": "카드는 읽기로 열린다. 「편집」을 눌러 이름 · 조직 · 스텝을 고치고 저장한다 — 라이브 솔루션이 이 지시서를 고정하고 있으면 저장이 새 버전을 낳고, 아니면 제자리다. 승인 절차는 없다. 라이브 솔루션이 고정한 버전이 곧 쓰이는 버전이다."
           },
           "s4": {
             "title": "되돌리기",

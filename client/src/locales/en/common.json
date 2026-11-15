@@ -114,8 +114,8 @@
   },
   "editBar": {
     "label": "Save bar",
-    "inPlace": "No solution pins v{{version}} — the save lands in place",
-    "pinned": "{{count}} solution(s) pin this version → saving makes v{{next}}",
+    "inPlace": "No solution fixes v{{version}} — the save lands in place",
+    "pinned": "{{count}} solution(s) fix this version → saving makes v{{next}}",
     "always": "Saving makes v{{next}}"
   },
   "versions": {
@@ -145,7 +145,7 @@
     "restoreTitle": "Restore v{{version}}",
     "restoreSub": "Re-publishes that version’s content as a new version. The current version stays in the history.",
     "restoreConfirm": "Restoring makes v{{next}} — its origin will read “restored from v{{from}}”.",
-    "restoreConfirmInPlace": "No solution pins v{{head}}, so it is restored in place — its origin will read “restored from v{{from}}”.",
+    "restoreConfirmInPlace": "No solution fixes v{{head}}, so it is restored in place — its origin will read “restored from v{{from}}”.",
     "restored": "Restored v{{from}} as v{{to}}."
   },
   "status": {

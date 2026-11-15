@@ -105,7 +105,7 @@ test('protocol master-detail - read-only standard templates, create from templat
   await expect(page.getByTestId('detail-editing')).toBeVisible();
   const authoring = page.locator('[data-protocol-editor="editable"]');
   await expect(authoring).toBeVisible();
-  await expect(page.getByTestId('edit-toggle-note')).toHaveText('핀한 솔루션이 없어 v1 제자리에서 저장됩니다');
+  await expect(page.getByTestId('edit-toggle-note')).toHaveText('고정한 솔루션이 없어 v1 제자리에서 저장됩니다');
   await expect(page.getByTestId('edit-toggle-save')).toBeDisabled();
   // Set the most frequently failing stage (2, equipment ready) to a field value, save, and the card returns to read-only.
   await authoring.locator('[data-protocol-stage="2"]').getByLabel('타임아웃').fill('240');

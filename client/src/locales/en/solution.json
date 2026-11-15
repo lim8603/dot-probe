@@ -35,7 +35,7 @@
       "saved": "Saved",
       "conflict": "It was changed elsewhere first — the latest content has been reloaded",
       "readonlyViewer": "Read-only — you do not have edit permission",
-      "pinnedBy": "{{count}} pin(s)",
+      "pinnedBy": "Fixed by {{count}}",
       "referencedHint": "A solution references this pack, so it cannot be deleted",
       "placeholderTitle": "Select a work instruction"
     },
@@ -630,10 +630,10 @@
     "empty": "No solution references this",
     "solution": "Solution",
     "lifecycle": "State",
-    "pin": "Pinned",
+    "pin": "Fixed version",
     "pending": "Pending",
     "outdated": "Update available",
-    "outdatedHint": "Pinned below the latest v{{latest}} — re-pin from the solution detail"
+    "outdatedHint": "Fixed below the latest v{{latest}} — change it from the solution detail"
   },
   "protocols": {
     "branch": {
@@ -862,7 +862,7 @@
       "site_tuning": "Site tuning",
       "gross_mass": "Gross mass",
       "pair": "Pair",
-      "pinned": "Pinned",
+      "pinned": "Fixed",
       "tag": "Tag · {{tag}}",
       "calculated": "Calculated · {{rule}}",
       "battery": "Battery",
@@ -913,7 +913,7 @@
       "cog": "Centre of gravity height",
       "cogHalf": "Empty · half the height",
       "tags": "Tags",
-      "pinned": "Pinned numbers"
+      "pinned": "Fixed numbers"
     },
     "robot": {
       "tab": "Drive · body",
@@ -1115,7 +1115,7 @@
       },
       "active": "Active now",
       "noActive": "No fleet holds the lease",
-      "swDrift": "{{host}} runs {{package}} {{installed}}, not the {{pinned}} pinned at promotion",
+      "swDrift": "{{host}} runs {{package}} {{installed}}, not the {{pinned}} fixed at promotion",
       "change": "Change fleet",
       "changed": "The fleet has been changed",
       "changeBlocked": {
@@ -1177,7 +1177,7 @@
       "source": "Solution to copy",
       "carries": {
         "follows": "Carried",
-        "followsValue": "Background pin · overlay · rules · simulation scenarios",
+        "followsValue": "Fixed background version · overlay · rules · simulation scenarios",
         "chooses": "Chosen anew",
         "choosesValue": "Fleet · simulators",
         "unusable": "Not usable",
@@ -1246,7 +1246,7 @@
       "runMode": "Run mode",
       "runModeSimulators": "No simulators",
       "runModeByPromotion": "The promotion gate is what makes a solution live",
-      "title": "Pinned composition",
+      "title": "Fixed composition",
       "count": "{{count}}",
       "colItem": "Item",
       "colValue": "Value",
@@ -1256,23 +1256,23 @@
       "policies": "Policies & rules",
       "policyCount": "{{count}} item(s)",
       "noPolicies": "No policies configured",
-      "swPins": "SW pins",
-      "noSwPins": "No SW packages pinned",
-      "protocolPins": "Protocol pins",
-      "noProtocolPins": "No pinned protocols",
+      "swPins": "Fixed SW versions",
+      "noSwPins": "No fixed software",
+      "protocolPins": "Fixed protocol versions",
+      "noProtocolPins": "No fixed protocols",
       "protocolPinsPlanned": "pending",
-      "protocolPinsDraftNote": "Pinned at the head version on promotion",
+      "protocolPinsDraftNote": "Fixed at the latest version on promotion",
       "protocolPinsDraftNone": "The overlay references no protocol",
       "workInstructions": "Work instructions",
       "jobTemplates": "Job templates",
       "payloads": "Payloads",
       "declarePlaceholder": "Select",
       "noDeclaration": "Nothing declared",
-      "noMasterPins": "Nothing pinned",
-      "declareNote": "Pinned at the head version on promotion",
+      "noMasterPins": "Nothing fixed",
+      "declareNote": "Fixed at the latest version on promotion",
       "swPlaceholder": "Select SW packages",
-      "swPreserved": "{{count}} existing pin(s) not in this list are preserved on save",
-      "swDraftNote": "Pinned at each family's newest version on promotion",
+      "swPreserved": "{{count}} existing fixed version(s) not in this list are kept on save",
+      "swDraftNote": "Fixed at each family's latest version on promotion",
       "overlay": "Overlay",
       "overlayLoading": "Loading…",
       "overlayCounts": "{{nodes}} nodes · {{links}} links · {{zones}} zones · {{equipments}} equipment · {{ports}} ports",
@@ -1331,7 +1331,7 @@
     "overlayLoading": "Loading…",
     "softwareSummary": "{{names}}",
     "softwareNone": "None",
-    "summary": { "title": "Target summary", "background": "Pinned background", "overlay": "Overlay", "software": "Software" },
+    "summary": { "title": "Target summary", "background": "Fixed background", "overlay": "Overlay", "software": "Software" },
     "overall": { "none": "Not checked", "blocked": "Promotion blocked", "passed": "Passed" },
     "replaceLive": "Current live: {{name}} → will be switched out",
     "firstLive": "This will be the first live solution for this background",
@@ -1377,9 +1377,9 @@
       "signal_less_port_evidence": "Signal-less transfer evidence",
       "instruction_targets_resolve": "Job template targets resolve",
       "job_templates_have_steps": "Job templates have steps",
-      "background_assembles": "Background pin · World IR assembly",
+      "background_assembles": "Fixed background version · World IR assembly",
       "recorded_ports_current": "Recorded ports = today's equipment",
-      "pins_resolve": "Pins resolve",
+      "pins_resolve": "Fixed versions found",
       "replay": "Replay",
       "benchmark": "Benchmark KPI",
       "contract": "Contract test"
@@ -1498,13 +1498,13 @@
         "pass": "Every node reaches every other"
       },
       "background_assembles": {
-        "pass": "World IR assembles on the pinned background version"
+        "pass": "World IR assembles on the fixed background version"
       },
       "recorded_ports_current": {
         "pass": "The pack's ports match today's equipment master data"
       },
       "pins_resolve": {
-        "pass": "Software, protocol, work instruction, job template and release pins all resolve"
+        "pass": "Every fixed software, protocol, work instruction, job template and release version was found"
       }
     },
     "advisory": "Warning",
@@ -1535,10 +1535,10 @@
     "subtitle": "Background · {{name}}",
     "empty": "No world packs published",
     "published": "Published (immutable)",
-    "pinnedHere": "Pinned by this solution",
+    "pinnedHere": "Fixed by this solution",
     "copyHash": "Copy hash",
-    "pinsTitle": "Solutions pinning this background",
-    "noPins": "No solutions pin this background",
+    "pinsTitle": "Solutions that fix this background",
+    "noPins": "No solution fixes this background",
     "stale": "Update available",
     "noAutoPropagate": "Never propagated automatically — run 'Update background' in each solution"
   },
@@ -1855,7 +1855,7 @@
       "slotKindNode": "node",
       "noSteps": "No steps registered",
       "unknownPack": "Reference not found ({{id}}…)",
-      "pinnedBy": "Pinned {{count}}",
+      "pinnedBy": "Fixed by {{count}}",
       "referencedHint": "A solution references this template, so it cannot be deleted"
     }
   },
@@ -2472,7 +2472,7 @@
           },
           "s5": {
             "title": "Referencing solutions",
-            "body": "Solutions pinning this background and their pinned version. An arrow marks a pin older than the latest — re-pin from the solution detail."
+            "body": "Solutions that fix this background and their fixed version. An arrow marks a fixed version older than the latest — change it from the solution detail."
           },
           "s6": {
             "title": "Not yet",
@@ -2551,11 +2551,11 @@
           },
           "s3": {
             "title": "Referencing solutions",
-            "body": "Solutions pinning this protocol and their pinned version. Draft solutions have no pin yet and show as \"planned\"."
+            "body": "Solutions that fix this protocol and their fixed version. Draft solutions have no fixed version yet and show as \"planned\"."
           },
           "s4": {
             "title": "Editing and versions",
-            "body": "Add takes the starting template, name, organization, medium and contact level, and opens the detail card once created. The card opens read-only. Press Edit to change name, medium, contact level, organisation and the grid, then save — if a solution pins it, the save creates a new version. Live pins stay put; re-pin from the solution detail."
+            "body": "Add takes the starting template, name, organization, medium and contact level, and opens the detail card once created. The card opens read-only. Press Edit to change name, medium, contact level, organisation and the grid, then save — if a solution fixes it, the save creates a new version. Live fixes stay put; change the fixed version from the solution detail."
           },
           "s5": {
             "title": "Delete",
@@ -2576,7 +2576,7 @@
           },
           "s2": {
             "title": "Changes apply at once",
-            "body": "Editing a tag changes the drive limits of every payload carrying it at once. A number a payload pins on that axis wins. A tag a payload carries cannot be deleted."
+            "body": "Editing a tag changes the drive limits of every payload carrying it at once. A number a payload sets on that axis wins. A tag a payload carries cannot be deleted."
           }
         }
       },
@@ -2614,7 +2614,7 @@
           },
           "s3": {
             "title": "Editing and versions",
-            "body": "The card opens read-only. Press Edit to change name, organisation and steps, then save — if a live solution pins this pack the save creates a new version, otherwise it lands in place. There is no approval step; the version a live solution pins is the one in use."
+            "body": "The card opens read-only. Press Edit to change name, organisation and steps, then save — if a live solution fixes this pack the save creates a new version, otherwise it lands in place. There is no approval step; the version a live solution fixes is the one in use."
           },
           "s4": {
             "title": "Restore",
