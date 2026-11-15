@@ -970,7 +970,7 @@ impl RobotProcess {
             driver,
             config,
             move |sensor: &mut D| read.store(sensor.payload()),
-            move || lost.store(None),
+            move || lost.fall_silent(),
             codes::PAYLOAD_SENSOR_COMM_LOSS,
         )?;
         Ok(reading)

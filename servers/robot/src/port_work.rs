@@ -64,8 +64,9 @@
 //!   the entry node, or backs out without lifting. The robot's load sensor reading
 //!   otherwise once the transfer is done stops it where it stands under
 //!   `TRANSFER_LOAD_MISMATCH`, the payload's place unknown. A layer is read once
-//!   the robot has stood at it for [`SENSE_SETTLE_MS`], and a sensor that still
-//!   cannot tell by [`SENSE_WAIT_MS`] fails the work as the robot's own action.
+//!   the robot has stood at it for [`SENSE_SETTLE_MS`], and a sensor that talks and
+//!   still cannot tell by [`SENSE_WAIT_MS`] fails the work as the robot's own action;
+//!   one fallen silent is waited for under its comm-loss alarm.
 //!
 //! See ADR-085.
 
@@ -129,7 +130,8 @@ pub const MOVED_OFF_MS: u64 = 1_000;
 /// ms: a sensor reads at its own rate, and its first readings may be of where the
 /// robot came from.
 pub const SENSE_SETTLE_MS: u64 = 200;
-/// How long a payload sensor may go on not telling before the work fails, in ms.
+/// How long a payload sensor that talks may go on not telling before the work fails,
+/// in ms. One fallen silent is waited for: its comm-loss alarm stands meanwhile.
 pub const SENSE_WAIT_MS: u64 = 1_000;
 /// How long the check after a charge waits for the charge contactor to read open
 /// with its auxiliary contact agreeing, in ms: longer than a contactor bank takes to
@@ -441,8 +443,11 @@ pub enum Layer {
     /// The robot has no sensor at this layer: the upstream's word stands.
     #[default]
     Unfitted,
-    /// Its sensor is silent or cannot tell.
+    /// Its sensor talks and cannot tell.
     Unread,
+    /// Its sensor has fallen silent: its comm-loss alarm stands, and the work waits
+    /// for it to talk again rather than failing for a late device.
+    Silent,
     /// Its sensor finds a payload (`true`) or none.
     Reads(bool),
 }
@@ -451,7 +456,11 @@ impl Layer {
     /// The layer `reading` gives, `None` for a layer without a sensor.
     fn of(reading: Option<&PayloadReading>) -> Self {
         reading.map_or(Self::Unfitted, |reading| {
-            reading.payload().map_or(Self::Unread, Self::Reads)
+            if reading.silent() {
+                Self::Silent
+            } else {
+                reading.payload().map_or(Self::Unread, Self::Reads)
+            }
         })
     }
 }
@@ -1345,6 +1354,11 @@ impl PortWork {
         };
         let waited = now.saturating_sub(since);
         let verdict = match layer {
+            // Its readings start over once it talks again: settled, then judged.
+            Layer::Silent => {
+                checks.reading = Some((order, now));
+                Verdict::Wait
+            }
             _ if waited < SENSE_SETTLE_MS => Verdict::Wait,
             Layer::Reads(false) if receive => Verdict::Fail(ActionFailure::PayloadAbsent),
             Layer::Reads(true) if !receive => Verdict::Fail(ActionFailure::PlaceOccupied),
