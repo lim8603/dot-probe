@@ -9,6 +9,8 @@
 인스턴스의 `history` 스키마에 버릴 수 있는 묶음 쓰기로 둔다. DB 가 없으면 로봇 제어는 계속하고 **새 주문 접수만 거절**한다.
 
 ## 상태
+**다른 ADR 이 정정한 결정이 있다** — ADR-081. 정정된 자리에는 그 줄에 표지가 있다 — 첫 판의 문장보다 표지를 따른다.
+
 **Accepted (#217)** — Master 결정. [PROP-005](../../members/lim8603/proposals/PROP-005_fleet_sqlite_to_timescaledb.md) #217 개정 전부 승인. **Amendment 1 (#223) — 원장 호환 창 = 한 버전.**
 
 ## 날짜

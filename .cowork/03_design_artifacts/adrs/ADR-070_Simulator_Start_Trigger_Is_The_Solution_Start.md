@@ -10,7 +10,11 @@
 [design_decisions_simulation_start_trigger.md](../design_notes/design_decisions_simulation_start_trigger.md).
 
 ## 상태
+**다른 ADR 이 정정한 결정이 있다** — ADR-073(Amendment 2). 정정된 자리에는 그 줄에 표지가 있다 — 첫 판의 문장보다 표지를 따른다.
+
 **Accepted (#197 · Am.3 정지 순서 = #216 · Am.4 가상 로봇 = 로봇 서버 조립 = #264 · Am.5 주행 시뮬레이터 실행 · 이름 `robot-sim` = #296)** — Master 결정(「권고대로 진행하자」). 이월 **B33** 이 「착수 시 ADR 후보」라 적은 자리.
+
+**개정 색인** — Amendment 1 – 5(이 문서 아래쪽의 절). 개정이 본문 결정을 바꾼 자리는 그 줄의 표지와 개정 절을 따른다.
 
 ## 날짜
 2026-09-12

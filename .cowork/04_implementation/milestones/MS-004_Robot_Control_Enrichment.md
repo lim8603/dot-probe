@@ -12,7 +12,7 @@
 | 관련 Intent | INT-003 (Robot Control), INT-004 (Fleet) |
 | 관련 ADR | ADR-005 (ISO 3691-4 안전 속도 제한 + Amendment 2026-04-18 post-TASK-103), ADR-006 (Port Architecture), ADR-013 (Slot Layout + Amendment 2026-04-18) |
 | 의존 | MS-002 |
-| 상태 | In Progress (Phase 5 진행 중) |
+| 상태 | **In Progress** — 진행 중 Task 없음 · 남은 것 = Planned 3(TASK-040 · 041 · 099) · 닫을지 판정 필요(#438) |
 | Task 범위 | TASK-020 ~ TASK-041 + TASK-099~103 (Phase 7 제거 → MS-012 이관) |
 | 테스트 | **1162 tests (누적, Phase 5 TASK-103 Review 완료 시점)** |
 | 세션 | #012 (도메인 분석), #013 (Phase 1+2), #014 (Phase 2 완료), #015 (Phase 2.5), #017 (Phase 3), #018 (Phase 3 완료), #019 (Phase 4 시작), #030~037 (Phase 5 TASK-101/102/103) |

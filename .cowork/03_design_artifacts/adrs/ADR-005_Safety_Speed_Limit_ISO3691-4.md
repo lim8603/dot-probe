@@ -15,6 +15,8 @@
 안전 레벨별 속도 제한에 ISO 3691-4 이중 제한 방식(비례 감속 + 절대 상한) 채택
 
 ## 상태
+**다른 ADR 이 정정한 결정이 있다** — ADR-079(Emergency 래치) · ADR-099. 정정된 자리에는 그 줄에 표지가 있다 — 첫 판의 문장보다 표지를 따른다.
+
 `Accepted` (2026-04-18 amended #1 — 5 grades, #2 — MotionEnvelope 직교 축 추가, 2026-04-23 amended #3 — Thermal Grade 독립 경로 (RSK-009))
 
 ## 날짜

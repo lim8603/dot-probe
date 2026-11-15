@@ -13,7 +13,7 @@
 | 관련 Intent | INT-002 (Core Framework), INT-003 (Robot Control) |
 | 관련 ADR | **ADR-093 (현장 시뮬레이션이 파일럿을 대체)** · ADR-070 (시뮬레이터 시작 = 솔루션 시작 · 단계 C) · ADR-073 (시뮬레이션과 실물은 주소만 다르다) · ADR-075 (승격 게이트) · ADR-003 · ADR-004 · ADR-006 |
 | 의존 | MS-002, MS-004 |
-| 상태 | **Planned · 핵심 (#290 재정의)** — #136 재계획은 #290 에 실행(TASK-053 범위 재기술 · TASK-056 취소 → B6) |
+| 상태 | **In Progress** · 핵심(#290 재정의 · ADR-093) — #438 정정: Task 여섯이 진행 중인데 Planned 로 남아 있었다 |
 | Task 범위 | **핵심** TASK-210 · 211 · 212 · 213 · **뒤** TASK-052 · 053 · 054 · 055 · 129 · 142 · 163 · 164 · **끝** 130 · 139 · **취소** 056 |
 | 근거 문서 | `imported_context/probe_simulation_scope_discussion.md` |
 

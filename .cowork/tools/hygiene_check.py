@@ -1,4 +1,4 @@
-""".cowork 문서의 위생을 잰다 — 규칙은 `.cowork/01_cowork_protocol/document_hygiene.md`(H1 – H8)가 정본이다.
+""".cowork 문서의 위생을 잰다 — 규칙은 `.cowork/01_cowork_protocol/document_hygiene.md`(H1 – H9)가 정본이다.
 
 왜 있는가 — #436 에 상태 문서의 낡은 「다음」 칸 하나가 끝난 일을 다시 지시하게 했고, #438 재기에서
 같은 종류가 원장 8 행 · 상태 문서 9 행 · Task 문서 7 개에 있었다. 규칙을 적어 두는 것만으로는 막지
@@ -230,10 +230,73 @@ def check_state(rows):
     return out
 
 
+def milestone_counts(rows):
+    """마일스톤마다 원장의 Task 를 상태별로 센다 — 소속의 정본은 원장의 「관련 Milestone」 칸이다."""
+    counts = {}
+    for task, row in rows.items():
+        if len(row) < 9:
+            continue
+        word = re.match(r"(In Progress|[A-Za-z]+)?", plain(row[6])).group(1) or "?"
+        for ms in set(re.findall(r"MS-\d{3}", row[3])):
+            counts.setdefault(ms, {}).setdefault(word, []).append(task)
+    return counts
+
+
+def milestone_rows():
+    """마일스톤 목록 한 행 = (id -> (상태 칸, 문서 경로))."""
+    out = {}
+    for line in read(posixpath.join(IMPL, "milestone_registry.md")).split("\n"):
+        m = re.match(r"^\| [*~ ]*(MS-\d{3})[*~ ]* \|", line)
+        if m:
+            row = cells(line)
+            path = re.search(r"milestones/MS-\d{3}_[\w-]+\.md", row[8]) if len(row) > 8 else None
+            out[m.group(1)] = (row[5] if len(row) > 5 else "", path.group(0) if path else "")
+    return out
+
+
+def check_milestones(rows):
+    """H9 — 마일스톤의 상태는 그 Task 들과 맞고, 마일스톤 문서 머리의 상태 줄은 목록의 상태 칸과 같은 문장이다."""
+    out = []
+    counts = milestone_counts(rows)
+    for ms, (status, path) in sorted(milestone_rows().items()):
+        running = counts.get(ms, {}).get("In Progress", [])
+        first = plain(status)
+        if running and "In Progress" not in first:
+            out.append(("E", "H9", f"{ms} — 진행 중 Task 가 있는데({' · '.join(sorted(running))}) 상태 칸에 In Progress 가 없다"))
+        if first.startswith("Done") and running:
+            out.append(("E", "H9", f"{ms} — Done 인데 진행 중 Task 가 있다({' · '.join(sorted(running))})"))
+        doc = posixpath.join(IMPL, path)
+        if not path or not os.path.exists(doc):
+            out.append(("E", "H9", f"{ms} — 마일스톤 문서가 없다({path or '경로 칸 없음'})"))
+            continue
+        head = next((l for l in read(doc).split("\n")[:40] if l.startswith("| 상태")), None)
+        if head is None:
+            out.append(("E", "H9", f"{ms} — 문서 머리에 `| 상태 |` 줄이 없다"))
+        elif head != "| 상태 | " + status + " |":
+            out.append(("E", "H9", f"{ms} — 문서 머리의 상태 줄이 목록의 상태 칸과 다르다"))
+    return out
+
+
+def print_milestones():
+    """`--milestones` — 마일스톤마다 원장에서 센 Task 수. 목록에 손으로 적지 않는 숫자다."""
+    rows = registry_rows()
+    counts = milestone_counts(rows)
+    statuses = milestone_rows()
+    for ms in sorted(set(counts) | set(statuses)):
+        by = counts.get(ms, {})
+        total = sum(len(v) for v in by.values())
+        parts = " · ".join(f"{word} {len(tasks)}" for word, tasks in sorted(by.items()))
+        print(f"{ms}  Task {total:3}  {parts}")
+        for word in ("In Progress", "Parked"):
+            if by.get(word):
+                print(f"        {word}: {' · '.join(sorted(by[word]))}")
+
+
 def findings():
     documents = {path: read(path) for path in sorted(set(living_documents()))}
     rows = registry_rows()
     out = []
+    out += check_milestones(rows)
     out += check_task_file_names()
     out += check_suffixed_ids(documents)
     out += check_open_tasks(rows)
@@ -245,6 +308,9 @@ def findings():
 
 
 def main():
+    if "--milestones" in sys.argv:
+        print_milestones()
+        return 0
     found = findings()
     by_rule = {}
     for level, rule, text in found:

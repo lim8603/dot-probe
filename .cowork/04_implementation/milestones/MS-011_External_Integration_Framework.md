@@ -12,7 +12,7 @@
 | 관련 Intent | INT-001 ~ INT-007 |
 | 관련 ADR | ADR-016 (Probe Variant Hexagonal — 현 구조 권위), ADR-017 (Simulation Architecture), ADR-001 (FleetInterfacePort), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016) |
 | 의존 | MS-005 (Fleet Server MVP) |
-| 상태 | Planned |
+| 상태 | Planned · **TASK-152 Done(#291)** — ⑤ = 이월 B1 · 생성자 감사 = B2 |
 | Task 범위 | TASK-090 ~ TASK-098 + TASK-111, TASK-112 |
 | 4 Phase | 통신 Port → 서비스 Port → 알고리즘 SDK → 영상 스트리밍 |
 

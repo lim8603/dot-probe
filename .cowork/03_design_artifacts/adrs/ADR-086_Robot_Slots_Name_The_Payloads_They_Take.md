@@ -9,6 +9,8 @@
 ## 상태
 **Accepted (#261)** — Master 「승인」(#261) · 설계 = [B104_robot_payload_reference_design.md](../design_notes/B104_robot_payload_reference_design.md) P1 ~ P9 · 구현 = [TASK-201](../../04_implementation/tasks/TASK-201.md)(다음 세션).
 
+**개정 색인** — Amendment 1(이 문서 아래쪽의 절). 개정이 본문 결정을 바꾼 자리는 그 줄의 표지와 개정 절을 따른다.
+
 ## 날짜
 2026-10-08
 

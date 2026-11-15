@@ -12,7 +12,7 @@
 | 관련 Intent | INT-004 (Fleet Management) |
 | 관련 ADR | ADR-016 (Probe Variant Hexagonal — 현 구조 권위), ADR-017 (Simulation — Fleet sim-agnostic), ADR-003 (EventLog Pipeline), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016) |
 | 의존 | MS-001, MS-004 |
-| 상태 | In Progress (8/9 Done — TASK-044~050 + 104 Done #072; 잔여 TASK-051 E2E만) |
+| 상태 | **MVP Done (9/9, #073) · 후속 In Progress(#288 정정)** |
 | Task 범위 | TASK-044 ~ TASK-051 + TASK-104 |
 
 ---

@@ -27,6 +27,8 @@ tracer 2건**: conduit 로봇이 `executing_task`(완전 충실도)를 보고 �
 `dag_execution` 을 자동 스탬프해 기존 매처(`can_perform`)가 VDA5050 로봇을 거절(천장이 문다)·conduit 로봇 수용.
 잔여 = 프로덕션 전송(⛔ 사실 대기)·port dispatch 확장·`recovery_policy_for` 배선·MQTT B2·실3프로세스.
 
+**개정 색인** — Amendment 1 – 3(이 문서 아래쪽의 절). 개정이 본문 결정을 바꾼 자리는 그 줄의 표지와 개정 절을 따른다.
+
 ## 날짜
 2026-08-22
 

@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#434)** — Master 「고급 관제 정책 · 스케줄 정리 잘해줘」(#371) · #434 결정 = [ADR-109](../../03_design_artifacts/adrs/ADR-109_Work_Goes_To_The_Robot_That_Finishes_It_Soonest.md) · P4 실시간 혼잡 가중 추가 |
+| 상태 | **In Progress (#434)** — Master 「고급 관제 정책 · 스케줄 정리」(#371) · #434 ADR-109 Accepted · 시기 AI 위임 |
 | 단계 | Build |
 | Intent | INT-004 |
 | 유래 | #371 Master 논의 — 교통(MS-015)이 「어떻게 안 막히게 가나」라면, 이 마일스톤은 「누구를 어느 길로 보내나」 |

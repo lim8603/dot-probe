@@ -12,7 +12,7 @@
 | 관련 Intent | INT-003 (Robot Control & Simulation) |
 | 관련 ADR | ADR-016 (Probe Variant Hexagonal — R3/R4 권위), ADR-017 (Simulation — 가상 device), ADR-012 (2-Layer Device), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016), **ADR-018 (Teleop Input Binding — JoystickPort 후속 3계층)** |
 | 의존 | MS-004 (Robot Control Enrichment) |
-| 상태 | **Done (2026-06-24 #065)** — Phase 1~3 + 데이터기록/예지보전(089) + Safety Brake(103S) + 통합테스트(110) 전부 Done |
+| 상태 | **MVP Done (#065) · 후속 In Progress** — TASK-206 · 207(TASK-209 는 Done #352) |
 | Task 범위 | TASK-081 ~ TASK-089 + TASK-103 §S + TASK-107~110 |
 | 설계 원칙 | **2-Layer Device 추상화** — Layer 1 행동 계약 (시뮬/관제 의존), Layer 2 하드웨어 상세 (실로봇 확장) |
 

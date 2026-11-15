@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#218)** — 트리거 대기 · **#290 축별 재걸기(ADR-093)** |
+| 상태 | **Planned (#218)** — 트리거 = **#290 축별 재걸기**(관측성 = TASK-211 S5 전 · 되돌리기 = TASK-211 S6 · 설치 절차 · 설정 = 첫 출시 준비 · ADR-093) |
 | 단계 | Verify |
 | Intent | INT-001~007 |
 | 유래 | [PROP-004](../../members/lim8603/proposals/PROP-004_operational_readiness_triggers.md) Approved(#218) |
