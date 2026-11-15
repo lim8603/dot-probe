@@ -1134,6 +1134,22 @@ export default function FleetView() {
         )}
       </Stack>
 
+      {/*
+       * Standing fleet-wide holds sit above the map, where the operator is looking; a band under the
+       * map is missed. Feedback for an act just taken (seed error, order notice) stays below.
+       */}
+      {fleetEstopLatched && <EstopLatchBand onRelease={releaseEstop} />}
+      {fleetLedgerStalled && (
+        <Alert
+          data-ledger-stalled
+          severity="error"
+          icon={<WarningAmberIcon fontSize="inherit" />}
+          sx={{ flexShrink: 0 }}
+        >
+          {t('live.ledgerStalled')}
+        </Alert>
+      )}
+
       {/* Map and operations panel */}
       {/* useFlexGap: margin-based spacing would offset the floor-switch cover, which is a child too. */}
       <Stack direction="row" spacing={1.5} useFlexGap sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
@@ -1290,17 +1306,6 @@ export default function FleetView() {
         )}
       </Stack>
 
-      {fleetEstopLatched && <EstopLatchBand onRelease={releaseEstop} />}
-      {fleetLedgerStalled && (
-        <Alert
-          data-ledger-stalled
-          severity="error"
-          icon={<WarningAmberIcon fontSize="inherit" />}
-          sx={{ flexShrink: 0 }}
-        >
-          {t('live.ledgerStalled')}
-        </Alert>
-      )}
       {seedError && (
         <Alert severity="error" onClose={() => setSeedError(null)} sx={{ flexShrink: 0 }}>
           {seedError}
