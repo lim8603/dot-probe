@@ -183,7 +183,7 @@ docker compose exec timescale psql -U probe -d postgres -c 'CREATE DATABASE prob
 |---|---|---|---|
 | `solution-serve` (`probe-solution-server`) | `insecure-plaintext` (현장 = 없음 · TLS) | 로컬 스택 · 판의 Solution(8080 · 에이전트 27420 · 관제 신호 27421) | 메인 |
 | `solution-serve-test` (같은 패키지) | `test-support,insecure-plaintext` | **e2e 전용** — 강제 삭제 경로가 있다(`solution-serve` 로는 e2e 셋업이 일부러 멈춘다 · §4) | Lux · 메인 |
-| `solution-migrate` · `solution-seed` · `solution-sign-package` | 없음 | 스키마 · 시드 · 패키지 서명(로컬 스택이 `sign-package` 를 함께 빌드) | 메인 |
+| `solution-migrate` · `solution-seed` · `solution-sign-package` | 없음 | 스키마 · 시드 · 패키지 서명(로컬 스택이 `sign-package` 를 함께 빌드) | 메인 · `solution-sign-package` 는 Lux 도(e2e DB 에 녹화 재생 맵을 넣을 때 `seed_reference.py` 가 서명 — 키 = e2e 고정 개인키 시드 · Lux 의 `storages/` 에만 · #441) |
 | `solution-openapi` · `fleet-openapi` | 없음 · `serve` | `servers/<svc>/openapi.json` → `npm run gen:api[:fleet]`(§4 「openapi 재생성」) | 메인(아래 생성물 규칙) |
 | `fleet-serve` (`probe-fleet-server`) | `serve,insecure-plaintext` · 판 = `--release` | 관제 | 메인 |
 | `agent-serve` (`probe-agent-server`) | `serve,insecure-plaintext` | 에이전트 | 메인 |
@@ -196,7 +196,7 @@ docker compose exec timescale psql -U probe -d postgres -c 'CREATE DATABASE prob
 
 **라이브러리 피처**(바이너리를 직접 만들지 않는 것): `probe-world` `seeded-protocols`(핸드셰이크 · conduit · 가상 PIO · 로봇 · robot-sim 이 켬) · `openapi` · `wasm` · `probe-event` `wasm` · `probe-runtime` `test-support`(로봇 서버 시험) · `probe-fleet-server` `test-support` · `probe-tls` `grpc` · `issue` · conduit `embedded-broker`(관제가 켬). 게이트의 피처 조합 = `gates.py` — 기본 · `--all-features` clippy 둘 · 로봇 `--no-default-features` clippy · 관제 · 에이전트 시험 `serve,insecure-plaintext`.
 
-**생성물 규칙(누가 다시 만드는가)** — 서버 계약(REST · wasm 소스)을 바꾼 **메인이 같은 커밋에서** `openapi.json` · `client/src/api/generated*.ts` · `client/src/wasm/probe-world/` 를 다시 만든다. Lux 는 생성물을 고치지 않고, 계약이 필요하면 메인에 요청한다(TASK-246). 그래서 Lux 좌석이 빌드하는 Rust 는 e2e 용 `solution-serve-test` 하나다.
+**생성물 규칙(누가 다시 만드는가)** — 서버 계약(REST · wasm 소스)을 바꾼 **메인이 같은 커밋에서** `openapi.json` · `client/src/api/generated*.ts` · `client/src/wasm/probe-world/` 를 다시 만든다. Lux 는 생성물을 고치지 않고, 계약이 필요하면 메인에 요청한다(TASK-246). 그래서 Lux 좌석이 빌드하는 Rust 는 e2e 용 `solution-serve-test` 와 e2e DB 시드용 `solution-sign-package` 둘이다(피처 없음 · 같은 패키지).
 
 **산출물 자리(`target/`) — worktree 마다 따로 생긴다**
 

@@ -29,7 +29,7 @@
 
 - **고치는 곳**: `client/` · `design/`.
 - **고치지 않는다(메인에 요청)**: 서버 코드 · API 계약 · 생성물(`servers/*/openapi.json` · `client/src/api/generated*.ts` · `client/src/wasm/probe-world/`). 생성물은 서버를 바꾼 메인이 같은 커밋에서 다시 만든다. 계약이 필요하면 세션 로그에 요청을 적고 메인에 시점 신호를 보낸다.
-- **빌드하는 Rust 는 e2e 용 `solution-serve-test` 하나다** — 포트 · DB · 저장소를 판 스택과 다르게 띄운다(`dev_environment_guide.md` §2-5). `target/` 지침 15 GB.
+- **빌드하는 Rust 는 e2e 용 `solution-serve-test` 와 e2e DB 시드용 `solution-sign-package` 둘이다** — 서명 키 · 시드 번들은 Lux 의 `storages/` 에 두고 메인 자리(`storages/local-stack/` 의 키 · `roster.toml`)를 쓰지 않는다 · 포트 · DB · 저장소를 판 스택과 다르게 띄운다(`dev_environment_guide.md` §2-5). `target/` 지침 15 GB.
 - **Pulse 가 지연 · RT 를 재는 동안에는 빌드하지 않는다** — e2e 서버 빌드 전에 메인에 시점 신호를 받는다.
 - **기록**: 세션 로그는 Master 의 세션 로그 폴더에 Lux 좌석으로 쓴다(solo — 세션은 Master 의 것, Lux 는 좌석). `project_state.md` · `my_state.md` 동기화는 메인 세션이 한다.
   - **경로 = 메인 폴더 절대 경로** `D:\GitHub\lim8603\dot-probe\.cowork\members\lim8603\workspace\session_logs\` — 세션 로그는 gitignore 라 worktree 에는 없다.
