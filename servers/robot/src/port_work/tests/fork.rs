@@ -409,7 +409,7 @@ fn a_payload_sensor_that_cannot_tell_fails_the_work_before_the_robot_moves() {
     let spec = rack(true);
     let mut robot = forked(&spec, false, FORK, 2_000);
     robot.scans = true;
-    robot.sensors_silent = true;
+    robot.sensors_unsure = true;
 
     let (result, _) = robot.run(&fork_step(&spec, TransferDirection::Receive));
 
@@ -426,6 +426,21 @@ fn a_payload_sensor_that_cannot_tell_fails_the_work_before_the_robot_moves() {
         "waited for a reading: {} ms",
         robot.ended_ms
     );
+}
+
+/// A payload sensor fallen silent is late, not unsure: the work waits under its
+/// comm-loss alarm past the time an unsure one gets, and goes on once it reads.
+#[test]
+fn a_payload_sensor_fallen_silent_is_waited_for_and_the_work_goes_on() {
+    let spec = rack(true);
+    let mut robot = forked(&spec, false, FORK, 2_000);
+    robot.scans = true;
+    robot.sensors_silent_until = 3 * SENSE_WAIT_MS;
+
+    let (result, _) = robot.run(&fork_step(&spec, TransferDirection::Receive));
+
+    assert!(result.is_ok(), "{result:?}");
+    assert!(!robot.paths.is_empty(), "drove in once it read");
 }
 
 #[test]

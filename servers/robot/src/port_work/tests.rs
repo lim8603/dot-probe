@@ -222,8 +222,10 @@ struct SimRobot {
     scans: bool,
     /// The robot has a payload sensor at the fork's root.
     seats: bool,
-    /// Its payload sensors cannot tell.
-    sensors_silent: bool,
+    /// Its payload sensors talk and cannot tell.
+    sensors_unsure: bool,
+    /// Its payload sensors are silent until this time, in ms.
+    sensors_silent_until: u64,
     /// Its PIO module never writes the lines the work declares, so every sample
     /// answers the lines before.
     pio_stale: bool,
@@ -365,7 +367,8 @@ impl SimRobot {
             cancelled_at_end: false,
             scans: false,
             seats: false,
-            sensors_silent: false,
+            sensors_unsure: false,
+            sensors_silent_until: 0,
             pio_stale: false,
             senses_load: true,
             load_mismatch: false,
@@ -409,12 +412,16 @@ impl SimRobot {
             })
     }
 
-    /// What a payload sensor reads of the port, if the robot has one there.
-    fn layer(&self, fitted: bool) -> Layer {
-        match (fitted, self.sensors_silent) {
-            (false, _) => Layer::Unfitted,
-            (true, true) => Layer::Unread,
-            (true, false) => Layer::Reads(self.material.load(Ordering::Acquire)),
+    /// What a payload sensor reads of the port at `now`, if the robot has one there.
+    fn layer(&self, fitted: bool, now: u64) -> Layer {
+        if !fitted {
+            Layer::Unfitted
+        } else if now < self.sensors_silent_until {
+            Layer::Silent
+        } else if self.sensors_unsure {
+            Layer::Unread
+        } else {
+            Layer::Reads(self.material.load(Ordering::Acquire))
         }
     }
 
@@ -472,8 +479,8 @@ impl SimRobot {
                 })
             }),
             stops_charge: self.stops_charge,
-            before_entry: self.layer(self.scans),
-            before_lift: self.layer(self.seats),
+            before_entry: self.layer(self.scans, now),
+            before_lift: self.layer(self.seats, now),
         }
     }
 

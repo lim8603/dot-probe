@@ -1090,6 +1090,37 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
     }
 }
 
+/// A runtime that takes a path up later than a host that keeps up would, as on a
+/// loaded host, is waited for: the path is driven, not refused.
+#[tokio::test]
+async fn a_path_the_runtime_takes_up_late_is_driven_not_refused() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let Dispatch::Take(job) = link.offer(&navigate(&task(1), MISSION, &["B"], &on.0)) else {
+        panic!("taken");
+    };
+    let (events_tx, events) = tokio::sync::broadcast::channel(8);
+    let (duty_tx, duty) = tokio::sync::watch::channel(DutySample::START);
+    let path = job.path_id;
+    let late = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+        duty_tx.send_modify(|d| d.task = Some(path));
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        events_tx
+            .send(probe_robot::runtime::RuntimeEvent::NavigationCompleted { task_id: path })
+            .unwrap();
+        duty_tx
+    });
+    let link = std::sync::Mutex::new(link);
+    assert_eq!(
+        super::mqtt::watch_path(&link, &duty, events, job.run, path, None).await,
+        Ok(super::mqtt::Driven::Completed {
+            marker_writes: None
+        })
+    );
+    drop(late.await.unwrap());
+}
+
 #[tokio::test]
 async fn a_finished_path_counts_the_marker_writes_only_while_no_later_take_has_begun() {
     let on = layout("f1", 2.0);

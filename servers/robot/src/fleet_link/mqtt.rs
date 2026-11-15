@@ -1133,6 +1133,11 @@ pub(super) fn marker_writes(link: &Link, run: Run, marker: Option<&DockMarker>) 
 /// Watches path `path` of take `run` to its end, reading the runtime's `events`
 /// from before the path started. Returns how it ended.
 ///
+/// A path not yet taken up is waited for, however long: the runtime refuses a path
+/// it will not drive with an event, and a command held behind a full ring is not
+/// lost, so a path not taken up is only late. A runtime that stops ticking is
+/// stopped by its supervisor, which ends the process and this wait with it.
+///
 /// The marker's writes are counted under the link's lock, while no later take has
 /// begun: a take begins only under that lock, and its docking writes the marker
 /// after, so the count cannot be that docking's. Counted after the lock is let go,
@@ -1147,6 +1152,7 @@ pub(super) async fn watch_path(
 ) -> Result<Driven, &'static str> {
     let started = Instant::now();
     let mut taken_up = false;
+    let mut late_logged = false;
     let mut gone_since = None;
     let mut cycle = tokio::time::interval(DRIVE_CYCLE);
     loop {
@@ -1185,15 +1191,20 @@ pub(super) async fn watch_path(
             if since.elapsed() >= ENDING_GRACE {
                 return Err(PATH_DROPPED);
             }
-        } else if started.elapsed() >= TAKE_UP {
-            return Err(PATH_REFUSED);
+        } else if !late_logged && started.elapsed() >= TAKE_UP {
+            late_logged = true;
+            tracing::warn!(
+                "fleet link: path {path} not taken up by the runtime within {} ms, still waiting",
+                TAKE_UP.as_millis()
+            );
         }
     }
 }
 
 /// How often a task's drive is watched.
 const DRIVE_CYCLE: Duration = Duration::from_millis(20);
-/// How long the runtime may take to take a path up.
+/// How long the runtime takes a path up within on a host that keeps up; past it the
+/// wait is logged, not ended.
 const TAKE_UP: Duration = Duration::from_secs(1);
 /// How long a path may be gone from the runtime before its ending is missed.
 const ENDING_GRACE: Duration = Duration::from_millis(500);
