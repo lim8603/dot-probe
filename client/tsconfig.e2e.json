@@ -23,5 +23,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["e2e", "bench", "playwright.config.ts", "playwright.bench.config.ts"]
+  "include": ["e2e", "bench", "album", "playwright.config.ts", "playwright.bench.config.ts", "playwright.album.config.ts"]
 }

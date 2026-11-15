@@ -17,6 +17,7 @@
     "e2e": "playwright test",
     "e2e:seed": "playwright test --project=seed",
     "bench": "playwright test -c playwright.bench.config.ts",
+    "album": "playwright test -c playwright.album.config.ts",
     "gen:api:fleet": "openapi-typescript ../servers/fleet/openapi.json -o src/api/generatedFleet.ts",
     "gen:wasm": "node scripts/gen-wasm.ts"
   },
