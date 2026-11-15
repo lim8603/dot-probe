@@ -12,7 +12,7 @@
 | 관련 Intent | INT-003 (Robot Control), INT-004 (Fleet) |
 | 관련 ADR | ADR-005 (ISO 3691-4 안전 속도 제한 + Amendment 2026-04-18 post-TASK-103), ADR-006 (Port Architecture), ADR-013 (Slot Layout + Amendment 2026-04-18) |
 | 의존 | MS-002 |
-| 상태 | **In Progress** — 진행 중 Task 없음 · 남은 것 = Planned 3(TASK-040 · 041 · 099) · 닫을지 판정 필요(#438) |
+| 상태 | **MVP Done (#438 · Master 「권고대로」) · 후속 Planned 3** — TASK-040 · 041(고급 경로 계획) · 099 |
 | Task 범위 | TASK-020 ~ TASK-041 + TASK-099~103 (Phase 7 제거 → MS-012 이관) |
 | 테스트 | **1162 tests (누적, Phase 5 TASK-103 Review 완료 시점)** |
 | 세션 | #012 (도메인 분석), #013 (Phase 1+2), #014 (Phase 2 완료), #015 (Phase 2.5), #017 (Phase 3), #018 (Phase 3 완료), #019 (Phase 4 시작), #030~037 (Phase 5 TASK-101/102/103) |
@@ -71,7 +71,7 @@ MS-002에서 RobotRuntime의 골격(상태머신, 기본 플래너, Differential
 | TASK-028 | 프로세스 아키텍처 | Done | probe-runtime 크레이트, RT 3스레드 + tokio, 25 tests |
 | TASK-099 | AlgorithmThread → tokio task 전환 확인/리팩터링 | Planned | ADR-006 §2 정합성 검증 (구 TASK-028A) |
 
-### Phase 3: 네비게이션 (TASK-029~033) — Planned
+### Phase 3: 네비게이션 (TASK-029~033) — Done
 
 > 📌 **구현 전 ADR-006 §1.1 (알고리즘 Port) 참조** — NavigationPort/PerceptionPort trait 기반으로 구현.
 
@@ -83,7 +83,7 @@ MS-002에서 RobotRuntime의 골격(상태머신, 기본 플래너, Differential
 | TASK-032 | MPPI Local Planner + Cost Function 시스템 | Planned |
 | TASK-033 | Node-Link 그래프 + 5-Node 슬라이딩 윈도우 | Planned |
 
-### Phase 4: 위치 추종 (TASK-034~036) — In Progress
+### Phase 4: 위치 추종 (TASK-034~036) — Done
 
 > 📌 **ADR-006 §1.2 (디바이스 Port) 참조** — TASK-034는 로컬라이제이션용 최소 센서 인터페이스만 정의. 전체 DeviceInfo + 카테고리 Port 확장은 MS-010 Phase 1에서 수행.
 
@@ -93,7 +93,7 @@ MS-002에서 RobotRuntime의 골격(상태머신, 기본 플래너, Differential
 | TASK-035 | 반사판 기반 로컬라이제이션 | Planned |
 | TASK-036 | SBRH 하이브리드 (반사판+SLAM) | Planned |
 
-### Phase 5: 시스템 인프라 + BMS (TASK-037~039, 100~103) — Planned
+### Phase 5: 시스템 인프라 + BMS (TASK-037~039, 100~103) — Done
 
 > 📌 **구현 전 ADR-006 §2, §4 참조** — 스레드/태스크 아키텍처, 크레이트 구조 정합성 확인.
 > 📌 **BMS**: 디바이스 GAP 분석(세션 #019)으로 MS-004에 삽입. 배터리는 모션 제어 직결 (저배터리 감속 → 충전 복귀).
@@ -111,14 +111,14 @@ MS-002에서 RobotRuntime의 골격(상태머신, 기본 플래너, Differential
 | TASK-124 | probe-system I/O saturation (Linux PSI + Windows PDH) | **Done** (2026-04-22 #047, io_backend.rs ~300 LOC, workspace 1192 tests, clippy 0, `unsafe_code` 예외 Appendix C.9 선례 적용) |
 | TASK-125 | Thermal Safety Grade 독립 경로 (RSK-009) — SafetyMonitor 가 `max_cell_temp_c` 연속값 직접 판정, BMS flag 와 worst-wins 독립 bump | **Done (2026-04-23 #048)**. ADR-005 Amendment #3 수반. Phase A~E 모두 완료. `SafetyMonitor::classify_thermal` + `ThermalBand` + `set_thermal_thresholds` API (배터리 모델별 UI 튜닝), 2°C Danger→Warning hysteresis, NaN/Inf → Emergency, serial 간헐 패킷 손실은 driver 책임 (Q6 세션 내 Human 재정의). 단위 16 (probe-robot) + 통합 1 (probe-tests `scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag` 10× flake-free). workspace 1192 → **1209 tests**. clippy 0. RSK-009 Closed, TASK-103 RV-103-01 Resolved |
 
-### Phase 6: 고급 경로 계획 (TASK-040~041) — Planned
+### Phase 6: 고급 경로 계획 (TASK-040~041) — Planned(후속)
 
 | Task | 제목 | 상태 |
 |------|------|------|
 | TASK-040 | SMAC Lattice Planner | Planned |
 | TASK-041 | 드라이브 타입별 경로 추종 | Planned |
 
-### Infra / Quality: Workspace Pedantic Drift 전량 정리 (TASK-123 §A–H) — In Progress (Phase C Done)
+### Infra / Quality: Workspace Pedantic Drift 전량 정리 (TASK-123 §A–H) — Done
 
 > 📌 **활성 milestone 귀속 (실제 영향 범위는 workspace 전체)**. 2026-04-04 TASK-001 부터 누적된 `clippy::pedantic="warn"` drift 를 정식으로 정리 + CI 에 `-D warnings` gate 수립.
 > 📌 Essence (Q1~Q7, 세션 #038 Human 승인): Hybrid 전략 / No ADR / `coding_convention.md` Appendix C / minimal `#[allow]` scope / mandatory rationale / `approx` crate for test float_cmp / SAFETY-style cast comments / tests 포함.
