@@ -148,6 +148,9 @@ pub struct SteerCheckReport {
     /// warning included (ms): it grows every control tick the check goes on, so a
     /// reader on another clock can tell a check under way from a runtime gone quiet.
     pub elapsed_ms: u64,
+    /// The longest the latest check may go on, on the same clock (ms): the start
+    /// warning, then every turn to its limit. Zero before any check.
+    pub limit_ms: u64,
 }
 
 impl SteerCheckReport {
@@ -156,6 +159,7 @@ impl SteerCheckReport {
         round: 0,
         outcome: None,
         elapsed_ms: 0,
+        limit_ms: 0,
     };
 }
 

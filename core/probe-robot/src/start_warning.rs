@@ -122,6 +122,12 @@ impl StartWarning {
     pub fn is_warning(&self) -> bool {
         matches!(self.phase, Phase::Warning { .. })
     }
+
+    /// How long a warning lasts, in ms.
+    #[must_use]
+    pub const fn warning_ms(&self) -> u64 {
+        self.config.warning_ms
+    }
 }
 
 #[cfg(test)]

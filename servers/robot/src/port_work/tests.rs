@@ -32,6 +32,9 @@ use probe_fleet_interface::equipment::dock_refusal::{CANNOT_DRIVE_ENTRY, TRANSFE
 
 /// Longer than any standard protocol's run, retries and all.
 const GIVE_UP_MS: u64 = 600_000;
+/// The bound the simulated runtime reports for a steering check it takes, in ms: a
+/// start warning of 2 s and three turns of 1 s.
+const STEER_BOUND_MS: u64 = 5_000;
 const CONTACT: Pose = Pose {
     x: 0.0,
     y: 0.0,
@@ -655,6 +658,7 @@ impl SimRobot {
             self.duty.steer_check.round += 1;
             self.duty.steer_check.outcome = None;
             self.duty.steer_check.elapsed_ms = 0;
+            self.duty.steer_check.limit_ms = STEER_BOUND_MS;
         }
         if let (Some(at), Some((found, after))) = (self.steer_asked_at, self.steer_answer) {
             if now >= at + after {

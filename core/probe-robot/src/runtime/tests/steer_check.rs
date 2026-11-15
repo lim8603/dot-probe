@@ -94,6 +94,11 @@ fn the_check_waits_for_the_start_warning_and_the_drive_after_it_is_not_warned_ag
     let warning_ms = 400;
     let mut rt = steering_robot(KinematicsModel::SingleSteer, warning_ms);
     rt.check_steering();
+    assert_eq!(
+        rt.steer_check().limit_ms,
+        warning_ms + SteerCheckSpec::default().limit_ms(),
+        "bounded by the warning and every turn"
+    );
     for tick in 1..=warning_ms / TICK_MS {
         rt.tick(TICK_MS);
         assert!(rt.start_warning.is_warning(), "warning first");

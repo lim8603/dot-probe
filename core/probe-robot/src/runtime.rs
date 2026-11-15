@@ -976,6 +976,11 @@ impl RobotRuntime {
         report.round = report.round.wrapping_add(1);
         report.outcome = None;
         report.elapsed_ms = 0;
+        report.limit_ms = self.steering.spec.as_ref().map_or(0, |spec| {
+            self.start_warning
+                .warning_ms()
+                .saturating_add(spec.limit_ms())
+        });
         let can = self.steering.spec.is_some()
             && steering_wheels(self.motor.model()) > 0
             && self.steer_check_may_run(false)

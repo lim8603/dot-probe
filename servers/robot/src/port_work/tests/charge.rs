@@ -20,7 +20,10 @@ use super::super::{
     CHARGE_SIDE_AWAY, CHECK_ALARM_WAIT_MS, CONTACTOR_CHECK_MS, ChargeStop, ContactorCheck,
     DockingModel, IN_THE_DOCK, PortWork, STEER_REPORT_WAIT_MS, check_alarms, steer_alarms,
 };
-use super::{Aux, CONTACT, CYCLE_MS, DOCK, GIVE_UP_MS, SimRobot, TIGHT, drawn_dock, port, step};
+use super::{
+    Aux, CONTACT, CYCLE_MS, DOCK, GIVE_UP_MS, STEER_BOUND_MS, SimRobot, TIGHT, drawn_dock, port,
+    step,
+};
 
 /// Cycles of power into the closed contactor that fill the battery.
 const FILLS_IN: u32 = 150;
@@ -979,7 +982,25 @@ fn the_check_after_a_charge_shows_the_steering_after_the_contactor() {
         .steps()[1];
     assert_eq!(
         running.limit_ms,
-        u32::try_from(STEER_LIMIT_MS + STEER_REPORT_WAIT_MS).ok()
+        u32::try_from(STEER_LIMIT_MS + STEER_REPORT_WAIT_MS).ok(),
+        "asked, before the runtime takes it"
+    );
+    // Taken up, it shows the runtime's own clock against the runtime's bound.
+    let taken: Vec<_> = robot
+        .shown_checks
+        .iter()
+        .map(|(_, check)| check.steps()[1])
+        .filter(|step| step.state == StepState::Running)
+        .skip(1)
+        .collect();
+    assert!(!taken.is_empty(), "shown while the runtime runs it");
+    for step in &taken {
+        assert_eq!(step.limit_ms, u32::try_from(STEER_BOUND_MS).ok());
+        assert!(step.elapsed_ms <= step.limit_ms, "{step:?}");
+    }
+    assert!(
+        taken.windows(2).all(|w| w[0].elapsed_ms <= w[1].elapsed_ms),
+        "counted on"
     );
 }
 

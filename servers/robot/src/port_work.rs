@@ -356,6 +356,9 @@ struct SteerWatch {
     /// How long the runtime last reported the check under way, and when that report
     /// last grew, in ms.
     heard: Option<(u64, u64)>,
+    /// How long the runtime last reported the check under way and the longest it may
+    /// take, both on the runtime's clock, in ms: what the check's progress shows.
+    shown: Option<(u64, u64)>,
     found: Option<SteerOutcome>,
     /// When the check failed, in ms.
     failed_at: Option<u64>,
@@ -372,6 +375,7 @@ impl SteerWatch {
             skipped: false,
             asked: None,
             heard: None,
+            shown: None,
             found: None,
             failed_at: None,
             failure_out: false,
@@ -782,6 +786,9 @@ impl PortWork {
                     if taken && grew {
                         watch.heard = Some((report.elapsed_ms, now));
                     }
+                    if taken {
+                        watch.shown = Some((report.elapsed_ms, report.limit_ms));
+                    }
                     let quiet_since = watch.heard.map_or(since, |(_, at)| at);
                     if now.saturating_sub(quiet_since) <= watch.limit_ms + STEER_REPORT_WAIT_MS {
                         return (false, None);
@@ -869,10 +876,16 @@ impl PortWork {
         let item = CheckItem::SteerDirection;
         let step = match (watch.found, watch.asked) {
             (None, None) => CheckStep::new(item, StepState::Waiting),
-            (None, Some((_, since))) => CheckStep::new(item, StepState::Running).timed(
-                now_ms.saturating_sub(since),
-                watch.limit_ms + STEER_REPORT_WAIT_MS,
-            ),
+            // Taken up, it shows on the runtime's clock against the runtime's bound,
+            // its start warning included; asked and not yet taken, on this cycle's
+            // clock against the wait for the runtime to take it.
+            (None, Some((_, since))) => {
+                let (elapsed, limit) = watch.shown.unwrap_or((
+                    now_ms.saturating_sub(since),
+                    watch.limit_ms + STEER_REPORT_WAIT_MS,
+                ));
+                CheckStep::new(item, StepState::Running).timed(elapsed, limit)
+            }
             (Some(SteerOutcome::Passed), _) => CheckStep::new(item, StepState::Passed),
             (Some(SteerOutcome::Failed { .. }), _) => {
                 CheckStep::new(item, StepState::Failed).raised(STEER_CHECK_FAILED)
