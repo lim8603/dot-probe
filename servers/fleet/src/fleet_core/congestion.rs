@@ -500,7 +500,10 @@ mod tests {
         assert!(read.ms.nodes.is_empty(), "read again with nobody there");
 
         let mut by_metres = core_with_a_way_round();
-        by_metres.set_drive_times(GradeTimes::default());
+        by_metres.set_drive_times(GradeTimes {
+            by_time: false,
+            ..GradeTimes::default()
+        });
         by_metres.begin_tick(&[standing]);
         assert!(busy_ms(&by_metres).nodes.is_empty());
     }

@@ -249,10 +249,11 @@ impl Default for GradeTimes {
     /// steering figures come from that model given a steering drive and turns
     /// of 45 and 90 degrees only: it rounds a corner off without stopping.
     ///
-    /// Routes are costed by metres: costed by time alone, every robot takes
-    /// the way with the fewest turns and the main aisles fill, which a run of
-    /// 200 robots finished fewer orders by. Time is for a fleet that also
-    /// weighs how busy the way is. See ADR-109.
+    /// Routes are costed by time, and time always comes with how busy the way
+    /// is: costed by time alone, every robot takes the way with the fewest
+    /// turns and the main aisles fill, which a run of 200 robots finished fewer
+    /// orders by. With the busy weighting, two pairs of 200-robot runs finished
+    /// about 3 % more than by metres. See ADR-109.
     fn default() -> Self {
         Self {
             pivots: DriveTimes {
@@ -265,7 +266,7 @@ impl Default for GradeTimes {
                 turn_ms_per_rad: 107,
                 stop_ms: 1140,
             },
-            by_time: false,
+            by_time: true,
         }
     }
 }

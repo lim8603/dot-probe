@@ -234,7 +234,8 @@ fn env_drive_times(
 /// How a robot of each drive grade spends time on a route: what a dispatch is
 /// routed by and work is allocated by (ADR-109). The defaults are measured on
 /// the simulation server; a site whose robots drive otherwise sets its own.
-/// Routes are costed by metres unless `FLEET_ROUTE_BY=time`.
+/// Routes are costed by time, busy weighting included, unless
+/// `FLEET_ROUTE_BY=metres`.
 fn wire_drive_times(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
