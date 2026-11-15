@@ -22,7 +22,7 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ① | **TASK-245** `.cowork` 위생 정리 | In Progress (#438) — 구조 · 내용 · 도구(H1 – H10) · ADR 다섯 통합 Done · 남음 = Master 확인 넷(TASK-245 §6-5) |
+| ① | ~~TASK-245 `.cowork` 위생 정리~~ | **Done (#438)** |
 | ② | **TASK-246** 프런트엔드 전담 좌석 세우기 | Planned — TASK-245 뒤 · S0 준비(worktree · 지시 칸 · `client/` 경계 · 디자인 창구) |
 | ③ | **TASK-238** 시간 기반 경로 비용(MS-016) | In Progress — 업무 복귀 첫 일 = 반복 판(200g ↔ 200h) |
 | ④ | **TASK-244** 관제 코어 파일 분리 | Planned — ③ 뒤 · Pulse 멈춘 창 |
