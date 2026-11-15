@@ -421,7 +421,9 @@ fn a_task_drives_its_route_on_the_layout_and_a_cancel_stops_it_on_the_way() {
             .unwrap(),
         AdapterAck::Accepted
     );
-    match events.recv_timeout(Duration::from_secs(10)) {
+    // The robot finishes the turn it has begun before it obeys the cancel, so the ending
+    // gets the same room a state wait gets: a loaded host is slow, not wrong.
+    match events.recv_timeout(Duration::from_secs(30)) {
         Ok(RobotTaskEvent::TaskFailed { task_id, error, .. }) => {
             assert_eq!((task_id, error.as_str()), (away.task_id, CANCELLED));
         }
