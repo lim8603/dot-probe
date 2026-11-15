@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, request as playwrightRequest, test as setup } from '@playwright/test';
-import { apiToken, standInFleetInstall } from './helpers';
+import { apiToken, E2E_BASE_URL, standInFleetInstall } from './helpers';
 import { DEMO_BACKGROUND_DXF, DEMO_WORLD_IR, SEED, SIM_SERIALS } from './seed-data';
 
 /**
@@ -87,7 +87,7 @@ async function ensureDeviationLimits(
 }
 
 setup('fixed demo seed gives every master view something to show', async () => {
-  const api = await playwrightRequest.newContext({ baseURL: 'http://localhost:5173' });
+  const api = await playwrightRequest.newContext({ baseURL: E2E_BASE_URL });
   const token = await apiToken(api);
 
   const organizationId = await ensure(api, token, 'organizations', 'name', SEED.organization, {

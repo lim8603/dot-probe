@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { STORAGE_STATE } from './e2e/helpers';
+import { E2E_BASE_URL, E2E_VITE_PORT, STORAGE_STATE } from './e2e/helpers';
 
 /**
  * Browser E2E against real servers.
@@ -31,7 +31,29 @@ import { STORAGE_STATE } from './e2e/helpers';
  *
  * Tests log in as the bootstrap admin/admin; if BOOTSTRAP_ADMIN_* was changed, override with
  * E2E_ADMIN_USERNAME / E2E_ADMIN_PASSWORD.
+ *
+ * **Beside a running stack.** The stack holds Solution 8080, vite 5173 and the dev database,
+ * and `reuseExistingServer` would drive its vite. Give the e2e server its own ports, database
+ * and storage (BIND_ADDR 127.0.0.1:8180, SOLUTION_AGENT_GRPC_ADDR / SOLUTION_FLEET_GRPC_ADDR
+ * 27520 / 27521, DATABASE_URL .../probe_solution_e2e, OTA_STORAGE_ROOT / MAP_STORAGE_ROOT under
+ * storages/e2e/), then:
+ *
+ * ```powershell
+ * $env:E2E_VITE_PORT = "5273"
+ * $env:VITE_API_PROXY_TARGET = "http://localhost:8180"
+ * npm run e2e
+ * ```
+ *
+ * A non-default E2E_VITE_PORT without VITE_API_PROXY_TARGET is refused: the new vite would
+ * still proxy to 8080 and write fixtures into the stack's database.
  */
+if (process.env.E2E_VITE_PORT && !process.env.VITE_API_PROXY_TARGET) {
+  throw new Error(
+    'E2E_VITE_PORT is set but VITE_API_PROXY_TARGET is not; the e2e vite would proxy to the ' +
+      "stack's Solution server (8080). Point VITE_API_PROXY_TARGET at the e2e server.",
+  );
+}
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
@@ -50,7 +72,7 @@ export default defineConfig({
   // The first route transform in vite dev (thousands of modules) can exceed 5 s.
   expect: { timeout: 15_000 },
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: E2E_BASE_URL,
     trace: 'on-first-retry',
   },
   // Login happens once in the setup project; specs start from the stored session. Then seed
@@ -67,8 +89,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run dev',
-    url: 'http://localhost:5173',
+    // strictPort: a taken port fails at once instead of vite moving to a port nobody waits on.
+    command: `npm run dev -- --port ${E2E_VITE_PORT} --strictPort`,
+    url: E2E_BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
   },
