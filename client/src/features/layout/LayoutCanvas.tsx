@@ -34,6 +34,7 @@ import Modify from 'ol/interaction/Modify';
 import Snap from 'ol/interaction/Snap';
 import OverviewMap from 'ol/control/OverviewMap';
 import Overlay from 'ol/Overlay';
+import { unByKey } from 'ol/Observable';
 import { Circle as CircleStyle, Fill, Icon, RegularShape, Stroke, Style, Text } from 'ol/style';
 import type { Extent } from 'ol/extent';
 import 'ol/ol.css';
@@ -44,7 +45,9 @@ import {
   createMapProjection,
   createMapTileGrid,
   extentCenter,
+  framedExtent,
   paddedExtent,
+  planFit,
   pyramidResolutions,
 } from './mapProjection';
 import type { OverlayLayerKey } from './editorTools';
@@ -1029,25 +1032,53 @@ export default function LayoutCanvas({
     // depending on site and window size (a 10 m site showed only 7.4 m, leaving the origin robot off
     // screen).
     let fitted = false;
+    // Resolution and centre the last fit left, so a later fit can tell whether the user has moved
+    // the view since.
+    let fitState: { resolution: number; center: number[] } | null = null;
+    // The open minimap's box in map px; a collapsed one leaves only its toggle and hides nothing.
+    const minimapCover = () => {
+      const box = container.querySelector('.ol-overviewmap');
+      if (!box || minimap.getCollapsed()) return null;
+      const outer = container.getBoundingClientRect();
+      const inner = box.getBoundingClientRect();
+      return {
+        left: inner.left - outer.left,
+        top: inner.top - outer.top,
+        right: inner.right - outer.left,
+        bottom: inner.bottom - outer.top,
+      };
+    };
     const fitToExtent = () => {
       const size = map.getSize();
       if (!size || size[0] === 0 || size[1] === 0) return false;
       const view = map.getView();
+      const robotPoints = sources.robots
+        .getFeatures()
+        .map((f) => (f.getGeometry() as Point).getCoordinates() as [number, number]);
       // Fit exactly into the area left after occlusion (rewind bar) and margins. Pyramid steps
       // are not used: they halve at each level, so landing on the next step can leave
       // the site using half the screen. The displayed resolution was never a pyramid step anyway (the
-      // extent clamp picked it), so no tile sharpness is lost. Padding handles the centre correction
-      // (setCenter centres in the unoccluded area).
-      const usable: [number, number] = [
-        Math.max(1, size[0] - FIT_MARGIN_PX * 2),
-        Math.max(1, size[1] - bottomClearance - FIT_MARGIN_PX * 2),
-      ];
-      const fitExact = Math.max(
-        (viewExtent[2] - viewExtent[0]) / usable[0],
-        (viewExtent[3] - viewExtent[1]) / usable[1],
+      // extent clamp picked it), so no tile sharpness is lost. The area is the one the view padding
+      // leaves, so setCenter centres in it.
+      const area = {
+        left: FIT_MARGIN_PX,
+        top: FIT_MARGIN_PX,
+        right: size[0] - FIT_MARGIN_PX,
+        bottom: size[1] - bottomClearance - FIT_MARGIN_PX,
+      };
+      const plan = planFit(
+        framedExtent(extent, robotPoints),
+        robotPoints,
+        area,
+        minimapCover(),
+        FIT_MARGIN_PX,
       );
-      view.setResolution(fitExact);
-      view.setCenter(extentCenter(extent));
+      view.setResolution(plan.resolution);
+      view.setCenter(plan.center);
+      fitState = {
+        resolution: view.getResolution() ?? plan.resolution,
+        center: view.getCenter() ?? [],
+      };
       return true;
     };
     const resizeObserver = new ResizeObserver(() => {
@@ -1056,6 +1087,24 @@ export default function LayoutCanvas({
     });
     resizeObserver.observe(container);
     fitted = fitToExtent();
+
+    // The first fit runs before the first robot frame, so a robot off the drawing is not in it yet.
+    // When robots first arrive, fit once more, unless the user has already moved the view.
+    const refitOnFirstRobots = () => {
+      if (mapRef.current !== map) return;
+      const view = map.getView();
+      const center = view.getCenter();
+      const untouched =
+        fitState !== null &&
+        view.getResolution() === fitState.resolution &&
+        center?.[0] === fitState.center[0] &&
+        center?.[1] === fitState.center[1];
+      if (untouched) fitToExtent();
+    };
+    const robotsArrived = sources.robots.once('addfeature', () => {
+      // A frame adds its robots one by one; fit after the whole frame is in.
+      queueMicrotask(refitOnFirstRobots);
+    });
 
     // Zoom moves in pyramid levels rather than by a factor. The current zoom may sit between steps
     // (squeezed by constraints), so round, then move one level.
@@ -1090,6 +1139,7 @@ export default function LayoutCanvas({
         popupOverlayRef.current = null;
       }
       resizeObserver.disconnect();
+      unByKey(robotsArrived);
       minimapButton?.removeEventListener('click', onMinimapToggle);
       syncMinimapButtonRef.current = null;
       minimapCanvasArea?.removeEventListener('pointerdown', onMinimapJump);
