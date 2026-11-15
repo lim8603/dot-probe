@@ -1,398 +1,268 @@
 # ADR-005: ISO 3691-4 기반 안전 레벨별 속도 제한
 
-> 아키텍처 의사결정 기록 — 왜 이 결정을 했는가를 미래의 우리에게 남기는 문서
-
-> **Amendment #1 (2026-04-18)**: 본문의 원래 4단계(Emergency/Warning/Caution/Info) + Warning factor 0.3 테이블은 실제 구현과 불일치했다. 실제 코드는 5단계(Caution/Warning/Danger/Emergency/Critical)로 확장되었고 factor/cap 값도 조정되었다. 아래 **§ Amendment 2026-04-18 (#1)** 섹션에 현행 구현과 의도를 명시한다. 신규 작성자는 **Amendment 테이블을 정답**으로 본다. 본문의 원래 결정(§결정) 섹션은 역사적 기록 목적으로만 유지한다.
-
-> **Amendment #2 (2026-04-18, post-TASK-103)**: TASK-103 완료 (세션 #036) 로 SafetySpeedLimit 과 **직교하는** 새로운 제한 축 `MotionEnvelope` 이 `VelocityShaper` 단계에 도입되었다. SafetySpeedLimit (AlarmGrade 기반 commanded-velocity clamp) 는 변경되지 않으나, 파이프라인에는 MotionEnvelope (BMS 출력 한계 기반 `max_accel` + `velocity_factor`) 이 추가로 합성된다. 아래 **§ Amendment 2026-04-18 (#2, post-TASK-103)** 섹션에 합성 순서와 분리 의도를 명시한다.
-
----
-
 ## ADR ID
 `ADR-005`
 
 ## 제목
-안전 레벨별 속도 제한에 ISO 3691-4 이중 제한 방식(비례 감속 + 절대 상한) 채택
+안전 등급별 속도 제한에 ISO 3691-4 이중 제한 방식(비례 감속 + 절대 상한)을 채택한다. 등급은 다섯(Caution · Warning · Danger · Emergency · Critical)이고,
+배터리가 정하는 가속 · 회생 감속 한계(`MotionEnvelope`)는 이 속도 제한과 따로 계산해 차례로 합성한다. 온도 등급은 BMS 플래그와 독립으로 연속값에서 직접 판정한다.
 
 ## 상태
-**다른 ADR 이 정정한 결정이 있다** — ADR-079(Emergency 래치) · ADR-099. 정정된 자리에는 그 줄에 표지가 있다 — 첫 판의 문장보다 표지를 따른다.
+**Accepted — 통합본 (#438)**. 원안(#014)과 개정 넷(#1 #029 · #2 #036 · #3 #048 · #4 2026-06-30)과 #350 정정을 ADR-066 의 선례대로 **현재 결정 하나로 다시 썼다**
+(TASK-245 · Master #438 「진행」). 원안에는 결정 번호가 없었으므로 이 판이 D1 – D10 을 새로 붙였다. 옛 절과 개정은 맨 아래 §개정 이력에 한 줄씩 남는다 —
+다른 문서의 옛 인용(「Amendment #N」 · 「Am.N」 · 「본문」)은 그 표로 이 판의 자리를 찾는다. 원문 전체는 git 이력에 있다
+(`git show cdc5d5d2:.cowork/03_design_artifacts/adrs/ADR-005_Safety_Speed_Limit_ISO3691-4.md`).
 
-`Accepted` (2026-04-18 amended #1 — 5 grades, #2 — MotionEnvelope 직교 축 추가, 2026-04-23 amended #3 — Thermal Grade 독립 경로 (RSK-009))
+다른 ADR 이 정본인 자리가 둘 있다. 등급별 **운전과 해제**(Danger = 일시정지 · Emergency = 래치 · 사람이 해제)는
+[ADR-079](ADR-079_Robot_State_Is_State_Control_Plus_Alarm_Control.md) D4 · Amendment 2 가 정본이고, **짐 · 총중량이 정상 감속과 진행 저크를 좁히는 일**과
+감속에 맞춘 최고 속도는 [ADR-099](ADR-099_A_Robot_Drives_As_Its_Load_Needs.md) D1 · D7 · D8 이 정본이다 — 이 문서는 속도 제한 표와 배터리 쪽 한계의 몫만 적는다.
 
 ## 날짜
-2026-04-05 (초안) · 2026-04-18 (#1 5-grade 정합) · 2026-04-18 (#2 post-TASK-103 MotionEnvelope) · 2026-04-23 (#3 Thermal Grade 독립 경로, RSK-009)
+2026-04-05(원안) · 2026-04-18(개정 #1 · #2) · 2026-04-23(개정 #3) · 2026-06-30(개정 #4) · 2026-11-15(통합)
 
----
+## 맥락
 
-## ADR 필요성 판단
-
-- [x] 제약: 이 결정이 이후 선택 가능 범위를 장기적으로 좁히는가?
-  — 모든 안전 관련 속도 제어 로직이 이 모델에 의존한다.
-- [x] 확장성: 이후 기능 확장, 성능 확장, 구조 분리에 장기 영향을 주는가?
-  — MS-005 Safety Scanner Zone, DWA, Fleet 속도 조율 등이 이 구조를 기반으로 확장된다.
-- [x] 위 축 중 하나라도 장기적이고 되돌리기 어렵거나, 두 축 이상이 함께 얽혀 있어 ADR로 남길 가치가 있다.
-
----
-
-## 컨텍스트
-
-AGV/AMR의 안전 속도 제한은 로봇 운영에서 가장 중요한 안전 기능이다.
-
-### 비례 감속 단독 접근
-현장에서 흔히 쓰이는 방식은 안전 레벨별 **비례 감속만** 적용하는 것이다:
-- Emergency → 즉시 정지
-- Warning → max_speed × 0.3
-- Caution → max_speed × 0.6
-
-### 문제
-비례 감속만으로는 **설정 오류에 대한 안전 보장이 불가능**하다.
-예: max_speed = 40 m/s (설정 오류) → Warning × 0.3 = 12 m/s → AGV에서 치명적.
-
-### 표준 참조
-ISO 3691-4:2020 (Industrial trucks — Safety requirements — Driverless industrial trucks) §5.3.4는 안전 등급별 속도 모니터링(safety-rated speed monitoring)에서 **절대 속도 상한**을 요구한다. 각 안전 영역(zone)에 대해 최대 허용 속도를 정의하고, 이를 초과하면 즉시 감속 또는 정지해야 한다.
-
----
+- AGV/AMR 의 안전 속도 제한은 로봇 운영에서 가장 중요한 안전 기능이고, 모든 안전 관련 속도 제어 로직이 이 모델에 의존한다(안전 스캐너 존 · 로컬 플래너 ·
+  관제의 속도 조율이 이 구조 위에 선다).
+- 현장에서 흔한 방식은 등급별 **비례 감속만** 거는 것이다(정지 / `max_speed × 0.3` / `max_speed × 0.6`). 비례 감속만으로는 **설정 오류를 막지 못한다** —
+  `max_speed = 40 m/s` 로 잘못 설정되면 `× 0.3 = 12 m/s` 가 나온다.
+- ISO 3691-4:2020(무인 산업용 트럭 안전 요구사항) §5.3.4 는 안전 등급 속도 감시에서 **절대 속도 상한**을 요구한다 — 안전 영역마다 최대 허용 속도를 정하고
+  넘으면 즉시 감속하거나 정지한다.
+- 온도 등급을 BMS `protection_flags` 에만 기대면 안전의 가장 약한 고리가 BMS 벤더의 품질이 된다 — 저품질 BMS IC 가 플래그를 올리지 않으면 셀이 60 °C 를
+  넘어도 Emergency 가 서지 않는다(RSK-009 · High). `BatteryStatus` 는 이미 온도 연속값을 들고 있었다.
+- 회생 제동은 모터를 발전기로 써서 운동에너지를 **팩의 충전 전류**로 되돌린다. 수명이 줄었거나 · 가득 찼거나 · 차가운 팩에서 BMS 가 강제하는
+  CCL(충전 전류 한계 · `charge_current_limit_a`)보다 빠르게 회생 감속하면 BMS 보호 차단(충전 과전류)이나 버스 과전압 위험이 있다(RSK-012).
 
 ## 결정
 
-**이중 제한 방식 채택**: `effective_speed = min(commanded × factor, absolute_cap)`
+### 속도 제한 (등급 → 속도)
 
-### 4단계 AlarmGrade
+**D1. 이중 제한.** `effective_speed = min(commanded × factor, absolute_cap)` — 정상 때는 비례 감속이, 설정이 틀렸을 때는 절대 상한이 막는다.
+- `SafetySpeedLimit` 이 factor 와 절대 상한(선속도 · 각속도)을 함께 들고 `apply()` 로 `VelocityCommand` 에 건다.
+- `SafetyMonitor::speed_limit()` 이 지금 등급의 `SafetySpeedLimit` 을 낸다(`SafetySpeedLimit::for_grade`).
+- `VelocityCommand::scaled()` / `clamped()` 가 비례 감속과 절대 제한을 거는 헬퍼다.
 
-| 레벨 | Factor | Linear Cap (m/s) | Angular Cap (rad/s) | 동작 |
-|------|--------|-------------------|---------------------|------|
-| Emergency | 0.0 | 0.0 | 0.0 | 즉시 정지 → EmergencyStop 상태 |
-| Warning | 0.3 | 0.5 | 0.3 | 심각한 감속 |
-| Caution | 0.6 | 1.0 | 0.6 | 주의 감속 |
-| Info | 1.0 | ∞ | ∞ | 로깅만 |
+**D2. 등급은 다섯이고, 표는 아래와 같다.**
 
-### 구현 구조
-- `SafetySpeedLimit` — factor + absolute cap을 함께 보유, `apply()` 메서드로 VelocityCommand에 적용
-- `SafetyMonitor::speed_limit()` — AlarmGrade에서 SafetySpeedLimit 조회
-- `VelocityCommand::scaled()` / `clamped()` — 비례 감속과 절대 제한 적용 헬퍼
+| 등급 | Factor | 선속도 상한 (m/s) | 각속도 상한 (rad/s) | 뜻 · 운전과 해제 | 트리거 예시(개정 #1 시점) |
+|---|---|---|---|---|---|
+| `Caution` | 0.8 | 1.2 | 0.8 | 경미한 이상 · 감속 | 배터리 20 % 이하 · 미세한 위치 추정 열화 |
+| `Warning` | 0.5 | 0.7 | 0.4 | 뚜렷한 저하 · 감속 | 배터리 15 % 이하 · 센서 값이 낡음 |
+| `Danger` | 0.2 | 0.3 | 0.2 | 준임계 · **운전 = 일시정지**(작업 유지 · 조건이 풀리면 이어서) | 배터리 8 % 이하 · 안전 스캐너 경고 필드 |
+| `Emergency` | 0.0 | 0.0 | 0.0 | 즉시 정지 · **래치 — 조건이 풀린 뒤 사람이 해제** | E-Stop · 배터리 3 % 이하 · 스캐너 보호 필드 침범 |
+| `Critical` | 0.0 | 0.0 | 0.0 | 즉시 정지 · **복구 불가 — 서비스 필요** | 엔코더 고장 · 펌웨어 이상 · 영구 하드웨어 결함 |
+
+- 등급별 운전과 해제의 정본 = ADR-079 D4 · Amendment 2. Danger 의 운전은 일시정지이고, 표의 Danger 속도 상한(0.2 · 0.3 · 0.2)은 `SafetySpeedLimit` 의 값으로 남는다.
+- 어느 알람 코드가 어느 등급인지는 이 표가 아니라 ADR-079 의 알람 표(D2 — 카탈로그 기본값 + 모델 설정 덮어쓰기)가 정한다. 위 트리거는 예시다.
+- 「제한 없음」(`factor = 1.0` · 상한 ∞)은 등급의 한 값이 아니다 — `Option<AlarmGrade>::None` → `SafetySpeedLimit::NONE` 으로 나타낸다.
+
+**D3. 순서는 `Caution < Warning < Danger < Emergency < Critical` 이다.** `AlarmGrade` 는 `PartialOrd` / `Ord` 를 선언 순서대로 파생한다.
+- Emergency 와 Critical 은 속도 제한이 **정확히 같다**(`SafetySpeedLimit::for_grade(Some(Emergency)) == for_grade(Some(Critical))`). 차이는 속도가 아니라 수명
+  주기와 알람 집계에서 난다 — Emergency 는 래치된 하드 스톱(사람이 해제), Critical 은 서비스 · 수리 전까지 동작 금지다.
+- 둘이 동시에 서면 `AlarmManager::highest_grade()` 가 Critical 을 낸다 — Emergency 가 Critical 을 가리지 않도록 Critical 을 더 높게 둔다.
+- 운영 코드는 `grade >= AlarmGrade::Emergency` 같은 순서 비교 대신 `grade.is_full_stop()` / `grade.is_operational()` 헬퍼를 먼저 쓴다(등급을 다시 늘어놓을 때
+  회귀를 막는다).
 
 ### 파이프라인 위치
-```
-planner(+arrival decel) → safety_limit.apply() → VelocityShaper → Motor → FK → Localization
-```
 
----
-
-## 고려한 대안
-
-| 대안 | 장점 | 단점 | 기각 이유 |
-|------|------|------|----------|
-| 비례 감속만 | 단순 | 설정 오류 시 안전 미보장 | ISO 3691-4 미준수 |
-| 절대 cap만 | 설정 오류 방어 | 정상 프로필에서 과도한 제한 가능 | 유연성 부족 |
-| **이중 제한** (채택) | 정상 시 비례, 이상 시 cap 방어 | 파라미터 2배 | ISO 3691-4 준수, 안전 보장 |
-
----
-
-## 결과
-
-- `AlarmGrade`: Critical → Emergency 리네이밍, Caution 추가 (4단계)
-- `SafetySpeedLimit`: 새 구조체, 비례 factor + 절대 cap 이중 제한
-- `SafetyMonitor`: caution threshold 추가, `speed_limit()` 메서드
-- `VelocityCommand`: `scaled()`, `clamped()` 헬퍼 추가
-- Runtime tick: `deceleration_factor()` → `safety_limit.apply()` 교체
-- 388 tests 통과 (신규 11개 safety tests)
-
----
-
-## 참조
-
-- ISO 3691-4:2020 §5.3.4 — Safety-rated speed monitoring
-- 6영역 도메인 분석 §1.3 (원문 로컬 보관)
-- TASK-027: 안전 레벨별 속도 제한
-
----
-
-## Amendment 2026-04-18 (#1) — 5-grade 정합
-
-### 배경
-
-2026-04-18 code review (세션 #029) 중, ADR-005 원문의 4단계 테이블이 실제 코드(probe-robot `AlarmGrade` / `SafetySpeedLimit::for_grade`)와 불일치함이 확인되었다.
-
-- ADR 원문: Emergency / Warning / Caution / Info (4단계), Warning factor 0.3
-- 실제 코드: Caution / Warning / Danger / Emergency / Critical (5단계), Warning factor 0.5
-
-코드가 이미 프로덕션이며 하위 플러그인(localization-reflector, perception-traversal-grid 등)이 이 5단계 모델에 의존하므로, **ADR을 코드 쪽으로 갱신**한다.
-
-### 현행 AlarmGrade (5단계)
-
-| Grade | Factor | Linear Cap (m/s) | Angular Cap (rad/s) | 의미 / 트리거 예시 |
-|-------|--------|------------------|---------------------|-------------------|
-| `Caution` | 0.8 | 1.2 | 0.8 | 경미한 이상 — 배터리 20% 이하, 미세 로컬라이제이션 열화 |
-| `Warning` | 0.5 | 0.7 | 0.4 | 뚜렷한 저하 — 배터리 15% 이하, 센서 stale |
-| `Danger` | 0.2 | 0.3 | 0.2 | 준임계 — 배터리 8% 이하, 안전 스캐너 경고 필드 · **운전 = 일시정지(작업 유지 · 조건이 풀리면 이어서)**(#350 주석 — ADR-079 D4 · Am.2 · 이 칸의 속도 상한은 `SafetySpeedLimit` 표 값으로 남는다) |
-| `Emergency` | 0.0 | 0.0 | 0.0 | 즉시 정지, ~~**복구 가능**~~ **래치 — 사람이 해제**(#350 정정 — ADR-079 D4) — E-Stop, 배터리 3% 이하, 스캐너 보호 필드 침범 |
-| `Critical` | 0.0 | 0.0 | 0.0 | 즉시 정지, **복구 불가 / 서비스 필요** — 엔코더 고장, 펌웨어 이상, 영구 HW 결함 |
-
-`factor=1.0, cap=∞`는 별도 enum 변형이 아니라 `Option<AlarmGrade>::None` → `SafetySpeedLimit::NONE`으로 표현한다.
-
-### Ordering: `Critical > Emergency`
-
-`AlarmGrade`는 `PartialOrd`/`Ord`를 derive하며, 선언 순서대로 `Caution < Warning < Danger < Emergency < Critical`이다. 속도 제한 관점에서 Emergency와 Critical이 동일(factor=0.0)이지만, **수명 주기와 알람 집계에서는 Critical이 우선**한다.
-
-- **Emergency**: ~~트리거 조건이 해소되면 자동 복구 가능한 하드 스톱~~ **하드 스톱 · 래치 — 조건이 풀린 뒤 사람이 해제한다**(#350 정정 — ADR-079 D4 · Am.2)
-- **Critical**: 서비스/수리 전까지 동작 금지. `AlarmManager::highest_grade()`에서 동시 활성 시 Emergency가 Critical을 가리지 않도록 Critical이 더 높게 정렬됨
-
-운영 코드는 `grade >= AlarmGrade::Emergency` 같은 순서 의존 비교 대신 `grade.is_full_stop()` / `grade.is_operational()` 헬퍼를 우선 사용한다 (변형 재정렬 시 회귀 방지).
-
-### 비교: Emergency vs Critical 속도 출력
-
-두 등급의 `SafetySpeedLimit`은 정확히 동일해야 한다:
-
-```rust
-assert_eq!(
-    SafetySpeedLimit::for_grade(Some(AlarmGrade::Emergency)),
-    SafetySpeedLimit::for_grade(Some(AlarmGrade::Critical)),
-);
-```
-
-속도 제한이 등급별로 달라지는 것이 아니라, `highest_grade()` 반환 시 어느 등급이 이기는지로 차이가 드러난다.
-
-### 변경 기록
-
-- 2026-04-05: 원본 ADR (4단계)
-- 2026-04-18: Amendment #1 — 실제 5단계 구현에 맞춰 테이블 갱신. Critical/Emergency 정렬 의도 명시. `is_full_stop` / `is_operational` 헬퍼 추가 (probe-robot types.rs).
-- 2026-04-18: Amendment #2 (post-TASK-103) — MotionEnvelope 직교 축 추가. 아래 섹션 참조.
-- 2026-04-23: Amendment #3 (RSK-009, TASK-125) — Thermal Grade 독립 경로 추가. BMS flag 에만 의존하던 thermal safety 를 `SafetyMonitor` 가 cell/pack 온도 연속값에서 직접 판정하도록 worst-wins 독립 bump 소스 신설. 아래 섹션 참조.
-
----
-
-## Amendment 2026-04-18 (#2, post-TASK-103) — MotionEnvelope 직교 축
-
-### 배경
-
-TASK-103 (세션 #032~#037) 구현으로 **SafetySpeedLimit 과 직교하는** 새로운 제한 축이 도입되었다:
-
-- `SafetySpeedLimit` (이 ADR 본문 + Amendment #1) — **AlarmGrade 기반**, `commanded velocity` 를 factor × cap 으로 제한.
-- `MotionEnvelope` (신규) — **BMS 출력 한계 기반**, `VelocityShaper` 내부의 `max_accel` 과 추가 `velocity_factor` 를 제한.
-
-두 축은 개념적으로 독립적이며 파이프라인에서 **순차 합성** 된다. Amendment #1 이 현행 AlarmGrade 테이블의 정답을 명시한 것처럼, Amendment #2 는 현행 파이프라인과 MotionEnvelope 의 자리를 명시한다.
-
-### 현행 파이프라인 (TASK-103 이후)
+**D4. 속도 제한은 `VelocityShaper` 의 상류다.**
 
 ```
-planner (+ arrival decel)
+planner (+ 도착 감속)
   ↓
-safety_limit.apply(&cmd)              ← AlarmGrade 기반 (이 ADR 본문)
-  ↓                                      factor × cap, commanded velocity clamp
-VelocityShaper::shape_with_envelope()  ← MotionEnvelope 기반 (TASK-103)
-  │                                      ├── max_linear_accel / max_angular_accel (accel cap)
-  │                                      └── velocity_factor (target scale + effective max clamp)
+safety_limit.apply(&cmd)               ← 등급 기반 (D1 – D3) · factor × 상한으로 명령 속도를 자른다
+  │                                       등급 판정의 입력 셋 · 가장 나쁜 것이 이긴다:
+  │                                         (a) bms_protection_to_grade  (BMS 플래그)
+  │                                         (b) contactor_* / interlock
+  │                                         (c) classify_thermal          (온도 연속값 · D7)
   ↓
-SteeringServo (+ cable protect)
+VelocityShaper::shape_with_envelope()  ← MotionEnvelope 기반 (D5 · D10)
+  │                                       ├── max_linear_accel / max_angular_accel (가속 한계)
+  │                                       ├── max_regen_accel (정상 회생 감속 한계)
+  │                                       └── velocity_factor (목표 속도 비율 + 실효 최대 속도)
+  ↓
+SteeringServo (+ 케이블 보호)
   ↓
 Motor → FK → Localization
 ```
 
-### MotionEnvelope 의 트리거 원천
+### 배터리가 정하는 한계 (`MotionEnvelope`)
 
-`MotionEnvelope` 은 `PowerEnvelope` 이 `BatteryStatus` (SoC, pack current, cell temperature, DCL) 로부터 도출한다:
+**D5. `MotionEnvelope` 은 속도 제한과 직교하는 축이고, 둘은 차례로 합성한다.** `SafetySpeedLimit` 은 등급으로 명령 속도를 자르고, `MotionEnvelope` 은
+`VelocityShaper` 안에서 가속 한계와 속도 비율을 좁힌다. 배터리 쪽 원천은 `PowerEnvelope` 이 `BatteryStatus`(SoC · 팩 전류 · 셀 온도 · DCL)에서 낸다.
 
 | 입력 | 영향 |
-|------|------|
-| BMS `discharge_current_limit_a` (DCL) | 있으면 DCL-first 로 `max_linear_accel` / `max_angular_accel` 캡 도출 |
-| DCL 미제공 | `DerateTable` (SoC × CellTemp → factor) fallback |
-| SoC < 10% | factor 0.5 |
-| SoC 10~20% | factor 0.8 |
-| CellTemp 55~60°C or -10~0°C | factor 0.2 ~~+ Warning AlarmGrade 별도~~ |
-| CellTemp > 60°C or < -10°C | factor 0.0 ~~+ Emergency~~ |
+|---|---|
+| BMS `discharge_current_limit_a`(DCL · 방전 전류 한계) | 있으면 DCL 을 먼저 써서 `max_linear_accel` / `max_angular_accel` 을 낸다 |
+| DCL 미제공 | `DerateTable`(SoC × 셀 온도 → factor)로 대신한다 |
+| SoC < 10 % | factor 0.5 |
+| SoC 10 – 20 % | factor 0.8 |
+| 셀 온도 55 – 60 °C 또는 -10 – 0 °C | factor 0.2 |
+| 셀 온도 > 60 °C 또는 < -10 °C | factor 0.0 |
 
-**(#350 정정 — 온도 알람 등급은 이 표가 세우지 않는다: `DerateTable::is_temperature_*` 는 `power_envelope.rs` 시험 밖에서 쓰지 않고, 알람은 아래 Am.#3 `classify_thermal`(Warning 50 °C · **Danger 55 °C** · Emergency 60 °C · -10 °C)이 세운다 · 이 표의 factor 는 그대로)**
+- 이 표는 **알람 등급을 세우지 않는다** — 온도 알람은 D7 의 `classify_thermal` 이 세운다(`DerateTable::is_temperature_*` 는 `power_envelope.rs` 시험 밖에서 쓰지 않는다).
+- 왜 한 구조체로 묶지 않았는가: 묶으면 「등급 판정이 SoC 를 읽어 등급을 정한다」 같은 결합이 생겨 등급의 순수한 안전 의미가 흐려진다.
 
-상세는 TASK-103.md Phase C (PowerEnvelope) 및 Q7 (본질 결정) 참조.
+  | 차원 | `SafetySpeedLimit` | `MotionEnvelope` |
+  |---|---|---|
+  | 트리거 | 알람 등급(이산 · 다섯 단계) | BMS 연속 상태(SoC · 온도의 연속 함수) |
+  | 대상 | 명령 속도 | 가속 한계 · 정상 회생 감속 한계 · 속도 비율 |
+  | 뜻 | 「얼마나 빨라도 되는가」(안전 등급) | 「얼마나 세게 가속 · 회생 감속해도 되는가」(전기 화학 한계) |
+  | 복구 | 등급이 내려가면 원복(Emergency · Critical 의 해제는 D2) | 배터리 상태가 나아지면 연속적으로 원복 |
 
-### 왜 SafetySpeedLimit 과 분리했는가
+- **배터리 밖의 원천**(운반물 · 총중량 · 현장 튜닝)이 봉투의 축(속도 · 가속 · 정상 감속 · 회전 가속 · 횡가속 · 진행 저크)을 좁히는 일은 이 문서가 아니라
+  ADR-099 D1 이 정한다(축마다 출처의 가장 낮은 값 · `MotionEnvelope::min`). 짐은 정상 감속과 진행 저크를 좁힌다(ADR-099 D7 · D8).
 
-| 차원 | SafetySpeedLimit | MotionEnvelope |
-|------|------------------|----------------|
-| **트리거** | AlarmGrade (discrete, 5-step) | BMS 연속 상태 (SoC/Temp 연속함수) |
-| **대상** | commanded velocity | accel cap + velocity factor (jerk 무관) |
-| **의미** | "얼마나 빠르게 움직여도 되는가" (safety rating) | "얼마나 세게 가속/감속해도 되는가" (전기 화학 한계) |
-| **복구** | AlarmGrade 해소 시 원복 | 배터리 상태 개선 시 연속적으로 원복 |
-| **감속** | 영향 있음 (cap = 0 → 정지) | **영향 없음** (decel 은 profile 유지 — 브레이크 우선) |
+**D6. 멈추는 길은 봉투가 늦추지 않는다.** 봉투가 좁아져도 **멈추는 속도**가 늦어지지 않는다는 불변식이다.
+- `RobotRuntime::tick_with_envelope` 의 Emergency / Critical 갈래는 봉투를 읽기 전에 돌아간다 — 빠른 정지 경로는 BMS 상태와 무관하게 보장된다. 온도가
+  Emergency 에 닿아도(D7) 이 경로를 그대로 탄다.
+- 비상정지 · 안전 정지는 배터리도 짐도 묶지 않는다(D10 · ADR-099 D7). 봉투가 좁히는 것은 정상 주행의 가속과 정상 감속이다.
 
-두 축을 한 구조체로 묶었다면 "AlarmGrade 에서 SoC 를 읽어서 grade 를 정한다" 같은 결합이 발생해 AlarmGrade 의 순수 safety semantic 이 흐려진다. 분리는 이 오염을 막는다.
+### 온도 등급의 독립 경로
 
-### MotionEnvelope 이 영향 주지 않는 것
-
-- **Emergency/Critical short-circuit**: `RobotRuntime::tick_with_envelope` 의 Emergency/Critical 분기는 envelope 을 읽기 전에 early-return. 빠른 정지 경로는 BMS 상태와 무관히 보장.
-- **jerk limit**: `VelocityShaper` 의 jerk-limited S-curve 연속성은 motor/load mechanical 특성이라 envelope 와 독립.
-- **decel cap**: `profile.linear_decel` / `angular_decel` 유지 — 브레이크는 BMS 출력과 무관하게 항상 가능해야 안전. 회생 제동 CCL 제약은 현재 단일 accel 필드 스키마로 표현 불가 (TASK-104 후속에서 `max_regen_accel` 분리 필드 고려).
-- **→ ADR-099(#334)가 아래 승격 기준 ①로 갈음**: 운반물 · 총중량이 envelope 의 원천이 되어 **정상 감속과 진행 저크를 짐이 좁힌다**(위 표의 「감속 영향 없음」 · 「jerk 무관」을 갈음). Emergency/Critical · 비상정지 경로가 짐 · 배터리와 무관한 것은 그대로다. 정상 감속이 경고 필드 기준보다 낮으면 최고 속도를 낮춘다(ADR-099 D7).
-
-### 관련 산출물
-
-- `core/probe-robot/src/envelope.rs` — `MotionEnvelope` (UNRESTRICTED / FULL_STOP 상수)
-- `core/probe-robot/src/power_envelope.rs` — `PowerEnvelope` + `DerateTable`
-- `core/probe-robot/src/motion.rs` — `VelocityShaper::shape_with_envelope`
-- `core/probe-robot/src/runtime.rs` — `RobotRuntime::tick_with_envelope`
-- `core/probe-runtime/src/thread.rs` — `SharedHealthState`
-- `core/probe-runtime/src/control_thread.rs` — 매 tick `health_state.envelope()` → `tick_with_envelope`
-- TASK-103.md §Q7 (PowerEnvelope 본질 결정) + Phase G (VelocityShaper dynamic cap)
-
-### 향후 독립 ADR 승격 기준
-
-`MotionEnvelope` 이 아래 조건 중 하나를 만족할 때 별도 ADR 로 승격 검토:
-
-1. BMS 외 **다른 출처** (fleet-wide coordination, external brake command, attachment mass variation) 에서 envelope 이 주입되기 시작하는 경우.
-2. envelope 스키마가 `max_accel` / `velocity_factor` 2-field 를 넘어 구조적으로 확장되는 경우 (예: `max_regen_accel`, per-axis factor).
-3. 다른 서브시스템 (host integration, OTA policy) 이 MotionEnvelope 을 명시적으로 참조/조작하게 되는 경우.
-
-현재 시점에서는 TASK-103 essence + 이 amendment 조합으로 충분. 별도 ADR 작성은 YAGNI.
-
----
-
-## Amendment 2026-04-23 (#3, RSK-009, TASK-125) — Thermal Grade 독립 경로
-
-### 배경
-
-본문 + Amendment #1 의 AlarmGrade 판정에서 thermal 관련 grade 는 **BMS `protection_flags`** (`CellOvertempCharge/Discharge`, `CellUndertempCharge/Discharge`, `ThermalRunaway` 등) 에만 의존했다. `BatteryStatus` 가 이미 연속값 `cell_temperatures_c: Vec<f32>` + `pack_temperature_c: Option<f32>` 를 포함하고 있음에도 SafetyMonitor 는 이 값을 **직접 판정에 사용하지 않고** BMS IC 가 먼저 flag 를 올려 주길 의존했다.
-
-이 설계는 BMS 벤더의 품질에 safety 의 weakest link 를 연결한다 — 저품질 BMS IC 가 flag 를 올리지 않으면 cell 이 60°C 를 넘어도 Emergency 가 발동하지 않는다. Amendment #2 의 `MotionEnvelope::DerateTable` 은 온도를 읽지만 이것은 **accel cap** 축(전기 화학 한계) 이지 safety rating 축이 아니다.
-
-RSK-009 (High 등급) 의 근본 완화로, SafetyMonitor 가 cell/pack 온도 연속값을 **직접** 읽어 BMS flag 와 **독립된** AlarmGrade bump 소스를 갖는다. 두 축은 `bump(&mut highest, ...)` worst-wins 로 합쳐져 둘 중 하나만 발화해도 grade 가 상승한다.
-
-### 현행 파이프라인에서의 위치
-
-Amendment #2 의 다이어그램과 동일한 자리, **SafetyMonitor::check 내부** 에만 변화가 있다. 파이프라인 외형은 불변:
-
-```
-planner (+ arrival decel)
-  ↓
-safety_limit.apply(&cmd)              ← AlarmGrade (본문 + Amendment #1)
-  │                                      AlarmGrade 판정의 입력 축이 2 → 3 으로 확장:
-  │                                        (a) bms_protection_to_grade  (기존, BMS flag)
-  │                                        (b) contactor_* / interlock   (기존)
-  │                                        (c) classify_thermal          ← 신규 (Amendment #3)
-  │                                      worst-wins 집계
-  ↓
-VelocityShaper::shape_with_envelope()  ← MotionEnvelope (Amendment #2, accel cap)
-  ↓
-SteeringServo → Motor → FK → Localization
-```
-
-### `classify_thermal` 규약
+**D7. `SafetyMonitor` 가 온도 연속값에서 등급을 직접 판정한다(`classify_thermal`).** BMS 플래그 경로(`bms_protection_to_grade`)와 **별개 원천**이고, 둘은
+`bump(&mut highest, …)` 로 합쳐져 가장 나쁜 쪽이 이긴다 — 둘 중 하나만 서도 등급이 오른다. 고품질 BMS 에서는 플래그가 빠르고, 저품질 BMS 에서는 연속값
+경로가 안전망이다. 바뀌는 자리는 `SafetyMonitor::check` 안뿐이다(D4).
 
 | 항목 | 값 | 근거 |
-|------|-----|------|
-| **소스** | `battery.max_cell_temp_c: f32` 스칼라. `BatteryStatus::from(&BmsTelemetry)` 가 상한 집계 (`max(cell_temperatures_c.max(), pack_temperature_c).unwrap_or(25.0)`) 를 upstream 에서 완료 **(#350 주석 — 현재 코드 `snapshot.rs` `From<&BmsTelemetry>` 는 셀 값이 있으면 셀 최댓값만 쓰고 팩 값은 셀 값이 없을 때만 쓴다 — `max(cell, pack)` 이 아니다 · 어느 쪽에 맞출지는 25.0 채움(점검 001–033 ③ ④ · Pulse 수정)과 함께 정한다)** | SafetyMonitor 는 스칼라 하나만 읽으면 Q1 의 "cell max + pack 상한" 의도 충족. BatteryStatus 스키마 변경 없음 |
-| **기본 임계값** | Warning 50°C / Danger 55°C / Emergency 60°C (High) · Emergency -10°C (Low) | 일반 Li-ion / NMC 기준 |
-| **사용자 설정 가능성** | `SafetyMonitor::set_thermal_thresholds(warning, danger, emergency, low_emergency)` API 로 런타임 변경 가능. 향후 probe-admin UI 에서 배터리 프로파일별 노출 | **배터리 모델에 따라 안전 임계값이 달라진다** (LiFePO4 vs NMC vs LTO) — 하드코딩은 safety weakest link 를 프로젝트 자체로 이동시키는 셈 |
-| **단계 수** | 3 (Warning / Danger / Emergency). Caution 제외 | Caution 은 MotionEnvelope `DerateTable` factor 0.8 과 의미 중복. AlarmGrade 축은 safety rating 축으로 유지 |
-| **Hysteresis** | Danger → Warning 하강 시 2°C 히스테리시스. Emergency / Warning 진입은 즉시 | SoC band (`BAND_HYSTERESIS_DELTA = 0.03`) 선례 재사용. 정상 복귀 시 진동 방지 |
-| **센서 fault** | `max_cell_temp_c.is_nan() \|\| !max_cell_temp_c.is_finite()` → Emergency. "데이터 부재" 는 SafetyMonitor 범위 밖 — driver 책임 (아래 "Driver contract" 섹션 참조) | SoC `classify_soc` 의 NaN/Inf → Emergency 선례. **Serial 통신의 간헐 패킷 손실은 driver 가 흡수해야 하는 책임이지 SafetyMonitor 가 매 tick 판정할 영역이 아니다.** 단발 loss 에 Emergency false-positive 를 내지 않기 위해 NaN/Inf 값 자체만 fault 로 본다 |
-| **BMS flag 와 결합** | **독립 bump, worst-wins**. `bms_protection_to_grade` 와 별개 소스로 `bump(&mut highest, classify_thermal(...))` | 두 축 중 하나만 발화해도 grade 상승. BMS 고품질 환경에서는 flag 가 빠르고, 저품질 환경에서는 연속값 경로가 safety net |
+|---|---|---|
+| 원천 | `battery.max_cell_temp_c: f32` 스칼라 하나. `BatteryStatus::from_frame(frame, capabilities)` 가 **셀과 팩 가운데 높은 값**으로 미리 집계한다 | `SafetyMonitor` 는 스칼라 하나만 읽으면 「셀 최댓값 + 팩 상한」 의도가 충족된다 · `BatteryStatus` 스키마는 그대로 |
+| 기본 임계값 | Warning 50 °C · Danger 55 °C · Emergency 60 °C(높은 쪽) · Emergency -10 °C(낮은 쪽) | 일반 Li-ion / NMC 기준 |
+| 설정 가능 | `SafetyMonitor::set_thermal_thresholds(warning, danger, emergency, low_emergency)` 로 런타임에 바꾼다. 뒤에 관리 화면에서 배터리 프로파일별로 낸다 | 배터리 모델(LiFePO4 · NMC · LTO)마다 안전 임계값이 다르다 — 하드코딩은 가장 약한 고리를 프로젝트 자신으로 옮긴다 |
+| 단계 수 | 셋(Warning · Danger · Emergency). Caution 은 없다 | Caution 은 `DerateTable` factor 0.8 과 뜻이 겹친다 · 등급 축은 안전 등급 축으로 둔다 |
+| 히스테리시스 | Danger → Warning 으로 내려올 때 2 °C. Emergency · Warning 진입은 즉시 | SoC 밴드(`BAND_HYSTERESIS_DELTA = 0.03`)의 선례 · 정상 복귀 때 떨림을 막는다 |
+| 센서 고장 | 값이 NaN 이거나 유한하지 않으면 **Emergency**(`BATTERY_TEMP_INVALID`). 「데이터 없음」은 `SafetyMonitor` 가 아니라 드라이버의 몫이다(D9) | SoC `classify_soc` 의 NaN / Inf → Emergency 선례 · 한 번의 패킷 손실에 Emergency 오탐을 내지 않는다 |
 
-### SafetySpeedLimit / MotionEnvelope / ThermalDemand 축 정리
+- **값이 없음을 정상 25 °C 로 바꾸지 않는다.** BMS 가 온도를 재겠다고 선언해 놓고 그 출처를 비우거나 어느 값이든 NaN 이면 `max_cell_temp_c` 는 NaN 이 되고
+  `BATTERY_TEMP_INVALID` 가 선다. 온도를 선언하지 않은 BMS 만 25 °C 로 읽는다(지켜볼 온도가 없다).
+- `DerateTable`(D5)은 그대로 둔다. 같은 온도에 두 경로가 함께 반응하는 것은 의도한 설계다(안전 = 속도 상한 · 봉투 = 가속 한계).
 
-세 축이 모두 온도를 참조하므로 의미를 분리하여 명시:
+**D8. 온도 · 배터리를 읽는 축은 따로 계산하고 각자 다른 곳으로 간다.**
 
-| 축 | 정의 위치 | 소스 | 작용 대상 | 축 성격 |
-|----|----------|------|---------|--------|
-| **SafetySpeedLimit** (본문 + Amendment #1 + **Amendment #3**) | AlarmGrade → `SafetySpeedLimit::for_grade` | (a) BMS flag · (b) contactor/interlock · (c) **thermal 연속값 (Amendment #3)** worst-wins | commanded velocity clamp (factor × cap) | **safety rating** — "얼마나 빨라도 되는가" |
-| **MotionEnvelope** (Amendment #2) | `PowerEnvelope` / `DerateTable` → `MotionEnvelope` | BMS DCL + SoC + CellTemp 연속값 | accel cap + velocity_factor | **전기 화학 한계** — "얼마나 세게 가속해도 되는가" |
-| **ThermalDemand** (TASK-103 Q5) | `HealthDemand::from_signals` | BMS ThermalRunaway flag + cell temp band | fleet 라우팅 (Monitor / Isolate / Evacuate) | **fleet routing** — "어디로 보내야 하는가" |
+| 축 | 정의 위치 | 원천 | 작용 대상 | 성격 |
+|---|---|---|---|---|
+| `SafetySpeedLimit` (D1 – D3 · D7) | 등급 → `SafetySpeedLimit::for_grade` | (a) BMS 플래그 · (b) 컨택터 / 인터록 · (c) 온도 연속값 — 가장 나쁜 것 | 명령 속도(factor × 상한) | **안전 등급** — 「얼마나 빨라도 되는가」 · Emergency = factor 0(정지) |
+| `MotionEnvelope.max_linear_accel` (D5) | `PowerEnvelope` → `MotionEnvelope` | DCL | 구동 가속 한계 | **전기 화학 한계** — 가속만 묶는다 |
+| `MotionEnvelope.max_regen_accel` (D10) | `PowerEnvelope` → `MotionEnvelope` | CCL | 정상 회생 감속 한계 | 정상 제동만 · 비상정지 = 기계식 브레이크(회생과 무관) |
+| `MotionEnvelope.velocity_factor` (D5) | `PowerEnvelope` / `DerateTable` | SoC · 셀 온도 | 속도 비율 | 전기 화학 한계 |
+| `ThermalDemand` (TASK-103 Q5) | `HealthDemand::from_signals` | BMS ThermalRunaway 플래그 + 셀 온도 구간 | 관제 라우팅(Monitor · Isolate · Evacuate) | **관제 라우팅** — 「어디로 보내야 하는가」 |
 
-세 축은 **독립 연산** 되고 각자 다른 방향으로 전달된다. Amendment #3 은 (1) 에만 영향.
+- `ThermalDemand` 의 임계값(Monitor 45 · Isolate 55 · Evacuate = ThermalRunaway 플래그)과 D7 의 임계값은 **일부러 다를 수 있다** — 화면에 설정으로 낼 때 두
+  축을 독립 파라미터로 다룬다.
 
-### 영향 주지 않는 것
+### Driver contract
 
-- **Emergency short-circuit 경로**: `RobotRuntime::tick_with_envelope` 의 Emergency/Critical early-return 은 불변. thermal 이 Emergency 에 도달하면 기존 경로를 그대로 타게 된다.
-- **MotionEnvelope DerateTable**: Amendment #2 의 덴케이팅 테이블 (SoC × Temp → factor) 는 그대로 유지. 목적이 다른 축이므로 `classify_thermal` 신설에도 제거/변경하지 않음. 두 경로가 동일 온도에서 동시 반응하는 것은 의도된 설계 (safety = velocity cap, envelope = accel cap).
-- **ThermalDemand**: fleet routing 축은 Amendment #3 의 영향 없이 `HealthDemand::from_signals` 가 계속 판정. Amendment #3 의 임계값과 ThermalDemand 의 임계값 (Monitor 45 / Isolate 55 / Evacuate ThermalRunaway flag) 은 **의도적으로 다를 수 있다** (UI 설정 노출 시 두 축을 독립 파라미터로 취급).
-- **BatteryStatus 스키마**: `max_cell_temp_c: f32` 스칼라 그대로 유지. ~~`From<&BmsTelemetry>` 의 `unwrap_or(25.0)` fallback 도 유지 — 초기 부트 / unit-test fixture 의 permissive default 역할.~~ **#350 정정(ADR 상식 점검 001–033 ③ ④ · Pulse `c2e323b5`)**: 변환은 `BatteryStatus::from_frame(frame, capabilities)` — 온도 = 셀과 팩 가운데 높은 값 · BMS 가 선언한 출처가 비거나 어느 값이든 NaN 이면 NaN → `BATTERY_TEMP_INVALID`(값 없음을 정상 25 °C 로 바꾸지 않는다) · 온도를 선언하지 않은 BMS 만 25 °C(지켜볼 온도가 없다).
+**D9. `classify_thermal` 은 BMS 드라이버가 순간 손실을 흡수한다는 전제에 선다.** `SafetyMonitor` 는 매 주기 「센서 데이터가 유효한가」를 다시 판정하지 않고
+드라이버가 드러낸 상태를 믿는다. 직렬 통신(RS-232 / 485 / CAN) BMS 는 한두 주기의 단발 패킷 손실이 흔하고, 그때마다 Emergency 를 올리면 안전이 오탐으로
+무력해진다.
 
-### Driver contract (Amendment #3 가 의존하는 경계)
+| 상황 | 드라이버의 책임 | `SafetyMonitor` 가 보는 것 | 등급 |
+|---|---|---|---|
+| 단발 · 간헐 패킷 손실(N 주기 미만) | 마지막 유효 값을 유지하고 `BatteryStatus` 를 흔들지 않는다 | `max_cell_temp_c` = 직전 유효 값 | 직전 등급 유지 |
+| 회복되지 않는 끊김(초 단위 이상) | `BmsProtectionFlags::CommunicationLost` 를 올린다 | 마지막 유효 값 + `CommunicationLost` | `bms_protection_to_grade` → **Danger**(D7 경로와 독립 · 가장 나쁜 것) |
+| 센서 하드웨어 고장(단선 · 교정 오류) | `BmsProtectionFlags::SensorFault` 를 올리거나 `max_cell_temp_c = NaN` 으로 드러낸다 | 플래그 또는 NaN | 어느 쪽이든 **Emergency**(`BMS_SENSOR_FAULT` · `BATTERY_TEMP_INVALID`) |
+| BMS 미접속(초기 부트 · 시뮬) | `BatteryStatus` 를 발행하지 않거나 `BatteryStatus::UNKNOWN` 을 기준값으로 낸다 | `max_cell_temp_c = 25.0` | 영향 없음(시뮬 · 시험의 기준값 보존) |
 
-Amendment #3 의 `classify_thermal` 은 **BMS driver 의 transient-loss 흡수 책임** 을 전제로 한다. 즉 SafetyMonitor 가 매 tick 마다 "센서 데이터가 유효한가" 를 재판정하지 않고, driver 가 표면화한 상태를 신뢰한다.
+드라이버 구현 지침(BMS 포트 계약의 확장 — `BmsPort` / `BmsTelemetry` 문서 주석에 반영한다):
+1. 단발 손실은 드라이버 안의 재시도 + 마지막 유효 값 버퍼로 조용히 흡수한다. `SafetyMonitor` 가 알 필요가 없다.
+2. 드라이버가 스스로 끊김 창(예: 1 – 3 초)을 판단해 회복 불가로 보면 `CommunicationLost` 를 올린다. 이 플래그가 `bms_protection_to_grade` 로 Danger 가 된다.
+3. `max_cell_temp_c` 를 NaN 으로 드러내는 것은 **「방금 잰 값이 물리적으로 무효」**라는 뜻이지 「데이터 없음」이 아니다. 「데이터 없음」은 1 · 2 로 처리한다.
+4. BMS 가 온도 보고를 선언했으면 드라이버는 `cell_temperatures_c` 나 `pack_temperature_c` 가운데 하나는 채워 발행한다. 둘 다 비운 발행은 계약 위반이고
+   **센서 고장(`BATTERY_TEMP_INVALID`)으로 올린다.** 같은 고장의 플래그 표면 `BMS_SENSOR_FAULT` 도 Emergency 로 맞춘다 — 원인 하나에 등급 하나다(Master #350
+   「권고대로」: 배터리 열 상태를 모르는 채 달리지 않는다 · 그 로봇만 서고 사람이 해제한다).
 
-이 경계는 특히 **serial 통신 기반 BMS driver** 에 중요하다. RS-232/485/CAN 등 line-of-sight serial link 는 본질적으로 1~2 cycle 의 단발 패킷 손실이 일반적이며, 이를 매번 Emergency 로 올리면 safety 가 false-positive 로 무력화된다.
+### 회생 감속 한계
 
-| 상황 | driver 책임 | SafetyMonitor 입력 상태 | 결과 grade |
-|------|-----------|----------------------|----------|
-| **단발/간헐 serial 패킷 손실** (< N cycles) | **last-known-good 유지**, BatteryStatus 를 flap 시키지 않음 | `max_cell_temp_c` = 직전 유효 값 | 직전 grade 유지 (Emergency false-positive 없음) |
-| **회복 불가 staleness** (초 이상) | `BmsProtectionFlags::CommunicationLost` 발행 | `max_cell_temp_c` = 마지막 유효 값 + `CommunicationLost` flag set | `bms_protection_to_grade` → **Danger** (TASK-103 Q2 기존 매핑, Amendment #3 경로와 worst-wins 독립) |
-| **센서 HW 장애 (단선/교정 오류)** | `BmsProtectionFlags::SensorFault` 발행 또는 `max_cell_temp_c = NaN` 으로 surface | flag 경로 or NaN 경로 | flag → **Warning** (TASK-103 Q2), NaN → **Emergency** (Amendment #3) |
-| **BMS 자체 미접속** (초기 부트 / 시뮬) | 어떠한 BatteryStatus 도 publish 하지 않거나, `BatteryStatus::UNKNOWN` 을 baseline 으로 반환 | `max_cell_temp_c = 25.0` (permissive default) | grade 영향 없음 (Healthy) — 시뮬/테스트 baseline 보존 |
+**D10. 회생 감속 한계 `max_regen_accel` 은 정상 모터 제동만 묶고, 비상정지는 기계식 브레이크다.**
+- `MotionEnvelope` 에 `max_regen_accel`(회생 감속 한계 · m/s²) 필드를 따로 둔다. `PowerEnvelope` 하나가 DCL → `max_linear_accel`, **CCL → `max_regen_accel`**
+  을 대칭으로 낸다(`CCL ÷ amperes_per_mps2` · 정격 상한). CCL 을 보고하지 않으면 `max_regen_accel = INFINITY` 다(근거 없이 감속을 제한하지 않는다).
+- `shape_with_envelope` 의 선속도 · 횡방향 감속은 `min(profile.linear_decel, max_regen_accel)` 로 제한된다. 회전 감속은 회생 한계로 묶지 않는다(회전 회생은
+  2 차이고 CCL → 가속도 변환은 병진 기준이다).
+- **비상정지 · `FULL_STOP` 은 회생에 묶이지 않는다.** 멈추는 힘은 기계식 브레이크(`brake_binding`)가 내고, 운동에너지를 **열로** 내보내므로 팩의 충전 수용량과
+  무관하다. 그래서 `MotionEnvelope::FULL_STOP.max_regen_accel = INFINITY` 다(0 이면 감속을 못 해 멈추지 못한다). 인자 셋의 `MotionEnvelope::new()` 기본값도
+  `INFINITY` 다.
+- `is_full_stop` 판정은 가속 둘과 속도 비율, 세 필드만 본다 — 회생 한계는 제동 쪽 한계라 움직임을 허락하는 값이 아니다.
+- Emergency 등급 → factor 0 + `brake_binding` 체결 경로는 회생 한계를 지나지 않는다.
+- 회생 한계 때문에 정상 감속이 낮아졌을 때 **최고 속도를 낮추는 규칙**과, 회생 없이도 감속하는 모델(`brakes_without_regen`)에서 이 한계가 정상 감속을 묶지
+  않는 것은 ADR-099 D7 이 정본이다(출처를 가리지 않는다 — 운반물 · 총중량 · 배터리 모두 같은 규칙).
 
-**Driver 구현 지침 (BmsPort doc 에 반영될 계약)**:
+## 대안
 
-1. 단발 serial 손실은 driver 내부 retry + last-known-good buffer 로 조용히 흡수한다. SafetyMonitor 가 알 필요 없다.
-2. Driver 가 자체적으로 staleness window (예: 1~3 초) 를 판단하여 회복 불가로 판정되면 `CommunicationLost` flag 를 set 한다. 이 flag 는 SafetyMonitor 의 `bms_protection_to_grade` 경로로 자연스럽게 Danger grade 로 연결된다.
-3. Driver 가 `max_cell_temp_c` 를 NaN 으로 surface 하는 것은 **"방금 측정한 값이 물리적으로 invalid"** 의미이지 "데이터 부재" 의미가 아니다. "데이터 부재" 는 (1) + (2) 로 처리한다.
-4. BMS capability 에 temperature 보고가 포함되어 있으면 driver 는 반드시 cell_temperatures_c 또는 pack_temperature_c 중 하나는 non-empty 로 publish 해야 한다. 둘 다 비운 상태의 publish 는 contract 위반이며 ~~디버그 로그로 경고한다 (향후 capability verifier TASK 에서 강제화 검토)~~ **센서 고장(`BATTERY_TEMP_INVALID`)으로 올린다(#350 · `from_frame`)**. 같은 고장의 플래그 표면 `BMS_SENSOR_FAULT` 도 **Emergency** 로 올려 등급 하나로 맞춘다(Master 「권고대로」 #350 — 배터리 열 상태를 모르는 채 달리지 않는다 · 그 로봇만 서고 사람이 해제 · Pulse ⑦).
+| 대안 | 장점 | 단점 | 판정 |
+|---|---|---|---|
+| 비례 감속만 | 단순 | 설정 오류 때 안전을 보장하지 못한다 | 기각 — ISO 3691-4 미준수 |
+| 절대 상한만 | 설정 오류 방어 | 정상 프로파일에서 지나치게 묶일 수 있다 | 기각 — 유연성 부족 |
+| **이중 제한** | 정상 때 비례 · 이상 때 상한 방어 | 파라미터가 두 배 | **채택** |
 
-이 driver contract 는 BMS port 계약의 확장으로 간주하며, BmsPort / BmsTelemetry 의 rustdoc 에 반영된다 (TASK-125 Phase B 에서는 safety.rs 에 한정, 문서 확장은 별도 TASK 또는 Phase E 범위).
+## 결과
 
-### 관련 산출물 (구현 후 갱신)
+- **속도 제한**: `SafetySpeedLimit`(factor + 절대 상한) · `SafetyMonitor::speed_limit()` · `VelocityCommand::scaled()` / `clamped()` · 런타임 틱의
+  `safety_limit.apply()` · `AlarmGrade` 다섯 등급과 `is_full_stop` / `is_operational`(`core/probe-robot/src/types.rs`).
+- **봉투**: `core/probe-robot/src/envelope.rs`(`MotionEnvelope` · `UNRESTRICTED` / `FULL_STOP` · `max_regen_accel` · `new_with_regen`) ·
+  `core/probe-robot/src/power_envelope.rs`(`PowerEnvelope` + `DerateTable` · DCL / CCL 결선) · `core/probe-robot/src/motion.rs`(`VelocityShaper::shape_with_envelope`) ·
+  `core/probe-robot/src/runtime.rs`(`RobotRuntime::tick_with_envelope`) · `core/probe-runtime/src/thread.rs`(`SharedHealthState`) ·
+  `core/probe-runtime/src/control_thread.rs`(매 틱 `health_state.envelope()` → `tick_with_envelope`).
+- **온도**: `core/probe-robot/src/safety.rs`(`ThermalBand` · `classify_thermal` · `set_thermal_thresholds` · `check()` 의 bump) ·
+  `core/probe-robot/src/snapshot.rs`(`BatteryStatus::from_frame`) · `core/probe-tests/src/safety_bms_integration.rs`(「저품질 BMS 온도 사다리」 통합 시나리오).
+- **위험 등록부**: RSK-009(온도 등급이 BMS 플래그에만 의존)와 RSK-012(회생 제동 CCL)의 완화가 D7 · D10 이다([risk_register.md](../../02_project_definition/risk_register.md)).
+- **별도 ADR 로 올리는 기준(후속 후보)**
+  - 봉투: ① BMS 밖의 출처가 봉투를 넣기 시작할 때 — **운반물 · 총중량으로 실현됐고 ADR-099 가 그 ADR 이다** ② 봉투 스키마가 구조적으로 넓어질 때(예시였던
+    `max_regen_accel` 은 D10 으로 이 문서 안에 들어왔다 · 축별 factor) ③ 다른 서브시스템(호스트 연동 · OTA 정책)이 봉투를 명시적으로 참조 · 조작할 때.
+  - 온도: ① 온도 원천이 BMS 밖의 센서(차체 주변 · 모터 권선 · 무선 충전 결합부)로 넓어져 여러 입력의 판정이 필요할 때 ② 임계값 비교가 아니라 시간
+    미분(dT/dt → 열 폭주 조기 탐지)이나 융합 규칙(BMS 플래그 + 셀 온도 + 셀 전압 강하)이 들어올 때 ③ 배터리 모델별 프로파일을 빌드 시점 설정으로 넓힐 때
+    (지금은 런타임 `set_thermal_thresholds` 뿐).
+  - 회생: ① 회생으로 되찾은 에너지를 충전 스케줄링 · SoC 회복과 이어 관제 에너지 정책에 되먹일 때(지금은 안전 한계만) ② 기계식 브레이크의 마모 · 페이드
+    모델을 넣어 「비상정지도 무제한이 아니다」로 정밀하게 할 때(지금은 기계식 = 무제한 가정).
 
-- `core/probe-robot/src/safety.rs` — `ThermalBand` enum + 4 field + `classify_thermal` + `set_thermal_thresholds` + `check()` bump 확장
-- `core/probe-tests/src/safety_bms_integration.rs` — "저품질 BMS thermal ladder" 통합 시나리오 1건
-- TASK-125.md — 본 amendment 수반 TASK, Phase A~E 로그
-- `risk_register.md` RSK-009 상태 `Mitigating → Resolved` (Phase E 에서)
-- `TASK-103.md` RV-103-01 Landing Resolved (Phase E 에서)
+## 개정 이력 — 한 줄 요약 (옛 인용 → 이 판의 자리)
 
-### 향후 독립 ADR 승격 기준
+원안과 개정에는 결정 번호가 없었다. 「옛 자리」 칸은 원문의 절 이름이다.
 
-`classify_thermal` 이 아래 조건 중 하나를 만족할 때 별도 ADR 로 승격 검토:
+| 개정 | 옛 자리 | 요지 | 이 판 |
+| --- | --- | --- | --- |
+| 원안 #014 | §결정 머리 | 이중 제한 `min(commanded × factor, absolute_cap)` | D1 |
+| 원안 #014 | §결정 「4 단계 AlarmGrade」 표 | Emergency 0.0 · Warning 0.3 / 0.5 / 0.3 · Caution 0.6 / 1.0 / 0.6 · Info 1.0 / ∞ | **정정(개정 #1)** → D2(다섯 등급 · 값 조정 · Info 는 등급이 아니라 `None`) |
+| 원안 #014 | §결정 「구현 구조」 | `SafetySpeedLimit` · `speed_limit()` · `scaled()` / `clamped()` | D1 |
+| 원안 #014 | §결정 「파이프라인 위치」 | `planner → safety_limit.apply() → VelocityShaper → …` | D4 |
+| 원안 #014 | §고려한 대안 | 비례만 · 상한만 · 이중 제한 | §대안 |
+| 원안 #014 | §결과 | 「Critical → Emergency 리네이밍 · Caution 추가(4 단계)」 | **정정(개정 #1)** → D2 · D3(Critical 은 Emergency 위의 별도 등급) |
+| 원안 #014 | §결과 · §참조 | 구조체 · 헬퍼 · 틱 교체 · ISO 3691-4 §5.3.4 · TASK-027 | §결과 · §맥락 · §관련 |
+| 원안 #014 | §ADR 필요성 판단 | 모든 안전 속도 로직이 이 모델에 의존 · 뒤의 확장이 이 구조 위에 선다 | §맥락 |
+| #1 #029 | 「현행 AlarmGrade (5 단계)」 표 | 다섯 등급의 factor · 상한 · `None` → `NONE` | D2 |
+| #1 #029 | 같은 표 · 「Ordering」 | Emergency = 「복구 가능 · 조건이 풀리면 자동 복구」 | **정정(#350 · ADR-079 D4)** → D2 · D3(래치 · 사람이 해제) |
+| #1 #029 | 「Ordering: Critical > Emergency」 | 순서 · `highest_grade()` · `is_full_stop` / `is_operational` | D3 |
+| #1 #029 | 「비교: Emergency vs Critical 속도 출력」 | 두 등급의 `SafetySpeedLimit` 은 같다 | D3 |
+| #1 #029 | 「변경 기록」 | 개정 날짜 목록 | 이 표 · §날짜 |
+| #2 #036 | 「배경」 · 「왜 분리했는가」 | `MotionEnvelope` = 직교 축 · 차례로 합성 · 분리 이유 표 | D5 |
+| #2 #036 | 「현행 파이프라인」 | `shape_with_envelope` 의 자리 | D4 |
+| #2 #036 | 「트리거 원천」 표 | DCL 우선 · `DerateTable` · SoC · 온도 factor | D5 |
+| #2 #036 | 같은 표의 온도 칸 | 「+ Warning AlarmGrade 별도」 · 「+ Emergency」 | **정정(#350)** → D5 · D7(이 표는 등급을 세우지 않는다 · 55 °C = Danger) |
+| #2 #036 | 분리 표 「감속 = 영향 없음」 · 「jerk 무관」 · 「decel cap = profile 유지」 · 「jerk limit 은 envelope 와 독립」 | 봉투는 감속과 저크를 건드리지 않는다 | **갈음(개정 #4 · ADR-099 #334)** → D5 · D6 · D10(회생 한계와 짐이 정상 감속을, 짐이 진행 저크를 좁힌다 · 비상정지는 그대로 무구속) |
+| #2 #036 | 「영향 주지 않는 것」 Emergency / Critical short-circuit | 정지 갈래는 봉투를 읽기 전에 돌아간다 | D6 |
+| #2 #036 | 「관련 산출물」 · 「승격 기준」 | 파일 목록 · 별도 ADR 기준 셋 | §결과(기준 ① = ADR-099 로 실현) |
+| #3 #048 | 「배경」 | BMS 플래그에만 의존 · RSK-009 | §맥락 · D7 |
+| #3 #048 | 「현행 파이프라인에서의 위치」 | 등급 판정 입력이 둘 → 셋 | D4 |
+| #3 #048 | 「`classify_thermal` 규약」 표 | 임계값 · 설정 가능 · 단계 셋 · 히스테리시스 · NaN → Emergency · 독립 bump | D7 |
+| #3 #048 | 같은 표 「소스」 칸 · 「영향 주지 않는 것」 BatteryStatus 줄 | `From<&BmsTelemetry>` · `unwrap_or(25.0)` 을 너그러운 기본값으로 유지 | **기각(#350)** → D7(`from_frame` · 값 없음 = NaN → `BATTERY_TEMP_INVALID` · 선언 없는 BMS 만 25 °C) |
+| #3 #048 | 「축 정리」 표 · 「영향 주지 않는 것」 | 세 축은 독립 · `DerateTable` 유지 · `ThermalDemand` 임계값은 다를 수 있다 | D8 · D7 · D6 |
+| #3 #048 | 「Driver contract」 표 · 지침 1 – 3 | 순간 손실은 드라이버가 흡수 · `CommunicationLost` → Danger · NaN 의 뜻 | D9 |
+| #3 #048 | 「Driver contract」 센서 고장 줄 | 플래그 → Warning · NaN → Emergency | **정정(#350)** → D9(둘 다 Emergency) |
+| #3 #048 | 「Driver contract」 지침 4 | 둘 다 비운 발행 = 디버그 로그로 경고 | **정정(#350)** → D9(센서 고장으로 올린다) |
+| #3 #048 | 「관련 산출물」 · 「승격 기준」 | 파일 목록 · 별도 ADR 기준 셋 | §결과 |
+| #4 2026-06-30 | 「결정」 | `max_regen_accel` · CCL 대칭 유도 · 미보고 = `INFINITY` · 정상 제동만 · 비상정지 = 기계식 브레이크 · 불변식 | D10 · D6 |
+| #4 2026-06-30 | 「4 축 정리」 표 | 축 넷의 입력 · 방향 · 안전 경계 | D8 |
+| #4 2026-06-30 | 회전 감속 줄 · 「영향 주지 않는 것」 | 회전 감속은 묶지 않는다 · 비상정지 경로 · `is_full_stop` · 기존 동작 보존 | D10 |
+| #4 2026-06-30 | 「관련 산출물」 · 「승격 기준」 | 파일 목록 · 별도 ADR 기준 둘 | §결과 |
+| #350 | 개정 #1 표 · 「Ordering」의 주석과 정정 | Danger 의 운전 = 일시정지 · Emergency = 래치(ADR-079 D4 · Amendment 2) | D2 · D3 |
+| #350 | 개정 #2 표 · 개정 #3 의 정정 넷 | 온도 등급은 `classify_thermal` · `from_frame` · 빈 온도 = 센서 고장 · `BMS_SENSOR_FAULT` = Emergency | D5 · D7 · D9 |
+| ADR-099 #334 | 개정 #2 「영향 주지 않는 것」 끝 줄 | 짐 · 총중량이 정상 감속 · 진행 저크를 좁힌다 · 감속이 낮으면 최고 속도를 낮춘다 | D5 · D6 · D10(정본 = ADR-099) |
+| 머리 표지 | 문서 머리의 Amendment #1 · #2 안내 두 줄 · 상태 절의 개정 색인 | 「개정 표를 정답으로 본다」 | 이 판의 §상태 |
 
-1. 온도 소스가 BMS 외 **다른 sensor** (차체 ambient, 모터 winding temp, wireless charger coupling temp) 로 확장되어 구조적 multi-input 판정이 필요해지는 경우.
-2. 단순 임계값 비교가 아닌 **시간 미분** (dT/dt rate-of-rise → ThermalRunaway 조기 탐지) 이나 **fusion rule** (BMS flag + cell temp + 셀 전압 drop 상관) 이 도입되는 경우.
-3. 배터리 모델별 profile 을 coding-time 에 나열하여 build-time config 로 확장하는 경우 (현재는 runtime set_thermal_thresholds 만).
-
-현재 시점에서는 이 amendment + TASK-125 essence 조합으로 충분. 별도 ADR 작성은 YAGNI.
-
----
-
-## Amendment 2026-06-30 (#4, RSK-012, TASK-104) — 회생 제동 CCL 경계 (`max_regen_accel`)
-
-### 배경
-
-본문 + Amendment #2 의 `MotionEnvelope` 는 단일 `max_linear_accel` 필드로 가속도 cap 을 표현했다. 이는 **traction (가속, 방전)** 방향만 다루고 **regen (감속, 충전)** 방향을 구분하지 못한다. `shape_with_envelope` 의 감속 경로는 `profile.linear_decel` 만 사용했고, doc 주석은 "Regenerative-braking (CCL) limits are out of scope … will be addressed by a follow-up task" 로 명시했다 — 본 amendment 가 그 follow-up 이다.
-
-물리적 문제: 회생 제동은 모터를 발전기로 써서 운동에너지를 **팩으로 충전 전류** 로 되돌린다. 저 SoH / 고 SoC / 저온 팩에서 BMS 가 강제하는 **CCL (charge current limit, `charge_current_limit_a`)** 보다 빠른 회생 감속이 발생하면 BMS 보호 차단 (charge overcurrent) 또는 bus 과전압 위험이 있다. CCL 자체는 TASK-101 Amendment 로 `BmsTelemetry` 에 이미 확보되어 있었고, 남은 작업은 **motion 계층 연결** 이었다.
-
-### 결정 — regen cap 은 정상 모터 제동만, 비상정지는 기계식 브레이크
-
-`MotionEnvelope` 에 **`max_regen_accel`** (regen 감속 cap, m/s²) 분리 필드를 추가한다. 단일 `PowerEnvelope` 가 DCL → `max_linear_accel`, **CCL → `max_regen_accel`** 를 대칭으로 유도한다 (`CCL ÷ amperes_per_mps2`, nominal cap). CCL 미보고 시 `max_regen_accel = INFINITY` (감속 무게이팅 — 근거 없는 감속 제한 금지).
-
-**핵심 안전 경계 (이 amendment 의 본질):**
-
-- `max_regen_accel` 은 **정상 (comfort) 모터 회생 제동** 만 캡한다. `shape_with_envelope` 의 linear/lateral 감속이 `min(profile.linear_decel, max_regen_accel)` 로 제한된다.
-- **비상정지·`FULL_STOP` 은 regen 에 묶이지 않는다.** 멈추는 힘은 기계식 브레이크 (`brake_binding`, TASK-103 §S) 가 제공하며, 이는 운동에너지를 **열로 소산** 하므로 팩 충전 수용량과 무관하다. 따라서:
-  - `MotionEnvelope::FULL_STOP.max_regen_accel = INFINITY` (0 이 아님 — 0 이면 감속 불가로 못 멈추는 위험).
-  - `MotionEnvelope::new()` (3-arg) 기본값 `max_regen_accel = INFINITY` → 기존 동작 bit-identical 보존.
-- **불변식:** "tighter envelope 가 *멈추는 속도* 를 늦춰선 안 된다" (본문 Amendment #2 의 감속 불간섭 원칙). regen cap 은 정상 주행 감속만 늦추고, 안전 정지 경로 (Emergency grade → SafetySpeedLimit factor 0 + brake engage) 는 무영향.
-
-### 4축 정리 (Amendment #2/#3 표 확장)
-
-| 축 | 입력 | 방향 | 안전 경계 |
-|----|------|------|-----------|
-| `SafetySpeedLimit` | AlarmGrade | velocity clamp | Emergency=factor 0 (정지) |
-| `MotionEnvelope.max_linear_accel` | DCL | traction accel cap | 가속만, 감속 무영향 |
-| **`MotionEnvelope.max_regen_accel` (#4)** | **CCL** | **regen decel cap** | **정상 제동만; 비상정지=기계식 브레이크 (regen 무관)** |
-| `MotionEnvelope.velocity_factor` | SoC/Temp derate | velocity scale | — |
-
-angular 감속은 `profile.angular_decel` 유지 (회전 회생은 2차, CCL→accel 변환은 병진 기준).
-
-### 영향 주지 않는 것
-
-- **비상정지 경로 불변:** Emergency AlarmGrade → factor 0 + `brake_binding` engage 는 그대로. regen cap 은 이 경로를 거치지 않음.
-- **`is_full_stop` 술어 불변:** traction/velocity 3필드만 검사 (regen 은 braking cap 이라 motion-enabling 아님, FULL_STOP 에서도 INFINITY).
-- **기존 동작 보존:** `new()` 3-arg 호출처 전부 regen=INFINITY → `min(profile.decel, INF)=profile.decel` → 감속 bit-identical. 381 tests 회귀 0.
-
-### 관련 산출물
-
-- `core/probe-robot/src/envelope.rs` — `MotionEnvelope.max_regen_accel` 필드 + `new_with_regen` + UNRESTRICTED/FULL_STOP/min/doc (4 신규 테스트)
-- `core/probe-robot/src/power_envelope.rs` — `compute` 에 CCL → `max_regen_accel` 결선 (2 신규 테스트)
-- `core/probe-robot/src/motion.rs` — `shape_with_envelope` linear/lateral 감속에 regen cap (2 신규 테스트)
-- `risk_register.md` RSK-012 `Open → Resolved`
-
-### 향후 독립 ADR 승격 기준
-
-1. regen 회수 에너지를 **충전 스케줄링/SoC 회복** 과 연동하여 fleet 에너지 정책에 피드백하는 경우 (현재는 안전 cap 만).
-2. 기계식 브레이크 마모/페이드 모델을 도입하여 "비상정지도 무제한 아님" 으로 정밀화하는 경우 (현재는 기계식=무제한 가정).
+## 관련
+- ISO 3691-4:2020 §5.3.4(안전 등급 속도 감시) · 6 영역 도메인 분석 §1.3(원문 로컬 보관).
+- [ADR-079](ADR-079_Robot_State_Is_State_Control_Plus_Alarm_Control.md)(등급 → 행동 · 알람 표) · [ADR-099](ADR-099_A_Robot_Drives_As_Its_Load_Needs.md)(짐이
+  좁히는 축 · 감속에 맞춘 최고 속도 · 저크) · [ADR-096](ADR-096_A_Link_May_Be_A_Curve.md) D8(곡선 횡가속).
+- [TASK-027](../../04_implementation/tasks/TASK-027.md)(안전 등급별 속도 제한) · [TASK-103](../../04_implementation/tasks/TASK-103.md)(§Q7 `PowerEnvelope` ·
+  Phase G · Q2 플래그 → 등급 · Q5 `ThermalDemand`) · [TASK-125](../../04_implementation/tasks/TASK-125.md)(온도 독립 경로) · TASK-104(회생 한계) ·
+  TASK-101(`BmsTelemetry` 의 CCL) · RSK-009 · RSK-012.
+- #350 정정의 근거 = [adr_sanity_2026-10-24.md](../design_notes/adr_sanity_2026-10-24.md)(001 – 033 ③ ④ · 유형 4).
