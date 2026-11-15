@@ -81,7 +81,11 @@ async function settle(page: Page): Promise<void> {
 for (const shot of SHOTS) {
   for (const theme of THEMES) {
     test(`${shot.id} (${theme})`, async ({ browser, page: signedIn }) => {
-      const context = shot.anonymous ? await browser.newContext({ viewport: { width: 1440, height: 900 } }) : null;
+      // A context made inside a test inherits the project's stored login; an empty storage state
+      // is what signs it out, so /login does not redirect to the fleet view.
+      const context = shot.anonymous
+        ? await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: { cookies: [], origins: [] } })
+        : null;
       const page = context ? await context.newPage() : signedIn;
       const misses: string[] = [];
       await page.addInitScript((mode) => localStorage.setItem('probe.themeMode', mode), theme);

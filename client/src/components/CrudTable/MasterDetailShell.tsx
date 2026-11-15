@@ -233,7 +233,6 @@ export default function MasterDetailShell({
                 gap: '16px 20px',
                 px: 2.5,
                 py: 2.25,
-                bgcolor: 'probe.bgSubtle',
               }}
             >
               {attributes.map((attr) => (
@@ -276,7 +275,7 @@ export default function MasterDetailShell({
               ))}
             </Box>
             {attributes.some((attr) => attr.pending) && (
-              <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', px: 2.5, pb: 1.75, mt: -1, bgcolor: 'probe.bgSubtle' }}>
+              <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', px: 2.5, pb: 1.75, mt: -1 }}>
                 {t('pendingContract.legend')}
               </Typography>
             )}
