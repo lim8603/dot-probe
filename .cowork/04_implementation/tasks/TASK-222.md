@@ -7,7 +7,7 @@
 | Milestone | MS-005 · MS-006 |
 | Intent | INT-002 · INT-006 |
 | 유래 | #310 P16 무언정지 점검 → Master 교정 「PIO 타임아웃은 그 자체가 알람 · 주행 실패는 주행 실패 알람 · 알람은 함께 서고 모두 보고 · 단계마다 코드」 → 권고 T1 – T8 「권고대로」 |
-| 관련 | ADR-085 D7 · D9 · §#310 보강(정본) · ADR-079(카탈로그 · Am.10 해제 증거) · P16(`domain_principles.md`) · 근거 표 = [P16_silent_stop_sweep.md](P16_silent_stop_sweep.md) §0 · B20(콘솔 번역 묶음) |
+| 관련 | ADR-085 D7 · D9 · §#310 보강(정본) · ADR-079(카탈로그 · Am.10 해제 증거) · P16(`domain_principles.md`) · 근거 표 = [P16_silent_stop_sweep.md](../../03_design_artifacts/design_notes/P16_silent_stop_sweep.md) §0 · B20(콘솔 번역 묶음) |
 
 ## 1. 목표
 

@@ -1,6 +1,6 @@
 # TASK-199 S3 설계 — 운영 꺼짐(오버라이드) 전달 실패 복구 (H19)
 
-> #238 · 근거 = [TASK-199.md](TASK-199.md) §2 S3 · 감사 H19 · ADR-068 결정 6 · Amendment 2 「도착 경로」 · 선례 = `solution_stop.rs`(관제가 답할 때까지 다시 묻는 일꾼 · PROP-003 D5)
+> #238 · 근거 = [TASK-199.md](../../04_implementation/tasks/TASK-199.md) §2 S3 · 감사 H19 · ADR-068 결정 6 · Amendment 2 「도착 경로」 · 선례 = `solution_stop.rs`(관제가 답할 때까지 다시 묻는 일꾼 · PROP-003 D5)
 > Master 결정 필요 없음(#236 분류). 화면은 기존 관용구(「지금 꺼진 것」 배지)에 얹는다(#198 · #237 방침).
 
 ## 1. 지금의 구멍 (실사 #238)

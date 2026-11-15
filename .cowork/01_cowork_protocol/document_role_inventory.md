@@ -99,6 +99,7 @@
 | 경로 | 분류 | 누적 규모 | 비고 |
 |------|------|----------|------|
 | `01_cowork_protocol/communication_convention.md` | 운영 기준 문서 | 낮음 | 언어, 톤, 시각화의 단일 기준 |
+| `01_cowork_protocol/document_hygiene.md` | 운영 기준 문서 | 낮음 | 문서 위생 규칙(#438 신설 · Master 「관리가 되는 `.cowork`」) — 정본은 하나 · H1 – H8 은 `tools/hygiene_check.py` 가 잰다 |
 | `01_cowork_protocol/decision_authority_matrix.md` | 운영 기준 문서 | 낮음 | 변동 적음. 협업 실행 모드(solo/team) 포함 |
 | `01_cowork_protocol/role_realization.md` | 운영 기준 문서 | 낮음 | 역할 좌석 실행 방식 가이드(F-07) |
 | `01_cowork_protocol/onboarding_runbook.md` | 운영 기준 문서 | 낮음 | 동료 온보딩 절차(F-08) |

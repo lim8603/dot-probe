@@ -6,7 +6,7 @@
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-007 |
-| 유래 | ADR 상식 점검 2026-10-24 067–100 ⑤(`tasks/adr_sanity_2026-10-24.md`) — ADR-068 Am.2 D11 「로봇을 가리키는 이름 = `serial_number`」 · 메모리 원칙 「식별은 불변 id · 이름은 표시」 · ADR-073 · ADR-091 은 같은 이유로 시리얼 키를 버렸다 |
+| 유래 | ADR 상식 점검 2026-10-24 067–100 ⑤(`design_notes/adr_sanity_2026-10-24.md`) — ADR-068 Am.2 D11 「로봇을 가리키는 이름 = `serial_number`」 · 메모리 원칙 「식별은 불변 id · 이름은 표시」 · ADR-073 · ADR-091 은 같은 이유로 시리얼 키를 버렸다 |
 | 관련 | ADR-068 Am.2 D11 · ADR-091 · ADR-039 · `servers/fleet/src/serve.rs` 로스터 조인(「the join key」) · `fleet_core.rs` 고정 임무 `pinned` · `servers/solution/src/fleet_client.rs` · `proto/fleet_signal.proto` `robot_serial` |
 
 ## 1. 결함

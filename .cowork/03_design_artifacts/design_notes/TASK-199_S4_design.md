@@ -1,6 +1,6 @@
 # TASK-199 S4 설계 — 원장 장애 알람 (H12)
 
-> #238 · 근거 = [TASK-199.md](TASK-199.md) §2 S4 · 감사 H12 · ADR-077 ③ ⑦ · Amendment 2(#232 명령 관문)
+> #238 · 근거 = [TASK-199.md](../../04_implementation/tasks/TASK-199.md) §2 S4 · 감사 H12 · ADR-077 ③ ⑦ · Amendment 2(#232 명령 관문)
 > Master 결정 필요 없음(#236 분류). 화면은 기존 관용구(연결 칩 · 주문 추가 막힘 사유 · `Alert` 띠)에 얹는다.
 
 ## 1. 지금의 구멍 (실사 #238 · Explore)

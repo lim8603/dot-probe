@@ -39,7 +39,7 @@
 - **영문 페이지네이션의 원인** = DataGrid 로케일 미주입(`@mui/x-data-grid/locales` 는 코어 로케일과 별개). 주입했고, koKR 도 「of」를 남기므로 「1–20 / 48」 언어 중립 표기를 로케일 뒤에 얹었다. `App.tsx` 는 `createAppTheme(mode, lang)`.
 - 게이트: tsc 0 · eslint 0 · vitest 341(+3) · e2e 109 통과 / 1 skip(첫 실행에서 툴팁이 열린 메뉴를 가린 실결함 하나 → `disableInteractive` 로 닫고 재실행 그린).
 - 조사 수치(다음 슬라이스 재료): 손지정 `size="small"` 401건/72파일(medium 명시 0 → 전부 중복, 걷어도 됨) · `fontSize` 리터럴 400건/20값(10.5~13 여섯 값이 76%) · Chip 132(sx 척도 손지정 40) · 채움 위 `#fff` 리터럴 16 · 다크 리터럴은 `RewindBar` 집중 · 공통 조각은 `features/ui` 가 아니라 `components/`(`CrudTable` · `MasterDetailLayout/Shell` · `EmptyState` · `CardRow` · `CrudForm/*`).
-- 스크린샷 21 경로 × 4 폭(1920/1536/1366/1280) + 다크 3장 = 세션 스크래치 `shots-after/`(저장소 밖). 시안과의 잔차 목록 = [TASK-189_residuals.md](TASK-189_residuals.md)(S2 공통 12 · S3 화면별 · 제외 · 범위 밖 · 디자인 되물음 7) → S2 · S3 의 입력.
+- 스크린샷 21 경로 × 4 폭(1920/1536/1366/1280) + 다크 3장 = 세션 스크래치 `shots-after/`(저장소 밖). 시안과의 잔차 목록 = [TASK-189_residuals.md](../../03_design_artifacts/design_notes/TASK-189_residuals.md)(S2 공통 12 · S3 화면별 · 제외 · 범위 밖 · 디자인 되물음 7) → S2 · S3 의 입력.
 
 ## 종료 (#213 · 2026-09-24)
 

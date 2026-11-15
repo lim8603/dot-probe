@@ -1,6 +1,6 @@
 # TASK-199 S1 설계 — conduit 인터럽트 · 태스크 끝 신호 (H3 + B79)
 
-> #236 · 근거 = [TASK-199.md](TASK-199.md) §2 S1 · 감사 H3 · 이월 B79 · ADR-052 · ADR-053 Am.1 · ADR-051 Am.2
+> #236 · 근거 = [TASK-199.md](../../04_implementation/tasks/TASK-199.md) §2 S1 · 감사 H3 · 이월 B79 · ADR-052 · ADR-053 Am.1 · ADR-051 Am.2
 
 ## 1. 지금의 구멍 (실사 #236)
 

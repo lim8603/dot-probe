@@ -108,7 +108,7 @@ BC: Solution (INT-001)
 
 ---
 
-### 2.2.1 `map_versions` (0023 — ADR-028, TASK-059B)
+### 2.2.1 `map_versions` (0023 — ADR-028, TASK-059 §B)
 
 배경의 **발행 단위**(`domain_model` §3.7 `MapVersion`). 원본 도면 + 레이어 시맨틱 매핑 + CRS + 파생 extent + 렌더된 타일 피라미드 + 콘텐츠 해시가 한 벌이며, **발행되면 불변**이다(ADR-020 축 5) — 재임포트·CRS 변경은 덮어쓰지 않고 v(n+1)을 발행한다.
 

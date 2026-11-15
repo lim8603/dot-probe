@@ -7,7 +7,7 @@
 | Milestone | MS-005 · MS-006 |
 | Intent | INT-004 |
 | 유래 | #317 사전조사 확인(볼트 전달 사항 D13 · 시험 요소 H1 · H4 · H7) → 계획 「모두 제안대로」 — 정책 빈칸은 시드로 재고 정한다 |
-| 관련 | B15 · TASK-134 · 135 · RSK-013 · `domain_model.md` `ResourceLease`(설계) · ADR-095 D3(충전기 점유 선례) · VDA5050 3.0 구역 종류(`imported_context/VDA5050_EN.md`) · [TASK-220_gaps.md](TASK-220_gaps.md) P2 · P5 |
+| 관련 | B15 · TASK-134 · 135 · RSK-013 · `domain_model.md` `ResourceLease`(설계) · ADR-095 D3(충전기 점유 선례) · VDA5050 3.0 구역 종류(`imported_context/VDA5050_EN.md`) · [TASK-220_gaps.md](../../03_design_artifacts/design_notes/TASK-220_gaps.md) P2 · P5 |
 
 ## 1. 목표
 

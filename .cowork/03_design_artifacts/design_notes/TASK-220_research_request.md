@@ -1,7 +1,7 @@
 # 볼트 조사 요청 R003 — 레퍼런스 시드 사양에 들어갈 사실 (dot-probe #317 → 볼트 세션)
 
 > 받는 쪽: 볼트 `D:\Obsidian` 의 레퍼런스 시드 조사 세션(`raw/layout-seed/`). Master 가 이 파일을 넘긴다.
-> 보내는 쪽: dot-probe 주 세션 #317(2026-10-17). 근거 = dot-probe `.cowork/04_implementation/tasks/TASK-220_gaps.md`(사전조사 확인 · 빈칸) · `TASK-220_plan.md`(계획 · Master 「모두 제안대로」).
+> 보내는 쪽: dot-probe 주 세션 #317(2026-10-17). 근거 = dot-probe `.cowork/04_implementation/design_notes/TASK-220_gaps.md`(사전조사 확인 · 빈칸) · `TASK-220_plan.md`(계획 · Master 「모두 제안대로」).
 
 ## 0. 먼저 — 무엇을 이어받았는가
 

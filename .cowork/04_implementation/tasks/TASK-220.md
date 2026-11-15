@@ -27,7 +27,7 @@
 | 관제 `CONDUIT_MQTT_ROBOTS`(개발용 덮어쓰기) | 규모 현장은 정식 경로(Solution 로스터의 개체 id = 명단 id · 로스터의 `conduit` 채널)를 쓴다 |
 | 승격 게이트 `chargers_enough`(로봇 수의 30 %) · `wait_nodes_enough`(로봇 수만큼) · `route_connected` | 생성기가 처음부터 맞춘다(두 칸 시드는 앞 둘이 부족했다) |
 
-## 3. 계획 (조각 · #317 재편 — 상세 = [TASK-220_plan.md](TASK-220_plan.md))
+## 3. 계획 (조각 · #317 재편 — 상세 = [TASK-220_plan.md](../../03_design_artifacts/design_notes/TASK-220_plan.md))
 
 S0 의 원래 주제 다섯(현장 유형 · 규모 축 · 주문 흐름 · 시작 배치 · 모델 구성 · 판정)은 사전조사가 대부분 답했다(종합 T1 – T6 · 축별 규칙 · H1 – H18). 남은 것은 반입 · 데이터 층 · 남은 결정이다.
 

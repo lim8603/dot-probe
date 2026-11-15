@@ -11,6 +11,7 @@
 
 - **요청한 작업이 명확하면** `.cowork/06_evolution/project_state.md` 에서 활성 작업 · 제약 · 다음 시작점을 확인하고, 그 작업의 목록 문서 · 기준 본문 · 상세 문서만 더 읽어 바로 진행한다. 일반 브리핑이나 작업 재선택을 요구하지 않는다. 단, 두 가지는 작업과 무관하게 먼저 한다 — `git status` · 미푸시 커밋 확인(다른 도구 · 모델 세션이 남긴 흔적 · #185)과, 트리거가 도래한 이월 항목의 한 줄 알림(이월 트리거 감시는 AI의 책임이다 · #105).
 - **작업이 지정되지 않았으면** 짧게 브리핑하고 작업을 선택받는다 — 활성 Intent · Milestone · Task · 다음 시작점 · 이월 항목에 더해 `git status` · 미푸시 커밋 · 디자인 미반입 변경(§디자인 소통 채널) · `.cowork/members/*/proposals/` 의 Pending Proposal · `target/` 크기(**`du` 가 아니라 Sysinternals `du64 -nobanner -q -c target` 단독 명령** — `du -sh` 는 5 분을 넘긴다 · `dev_environment_guide.md` §4 · 지침 = Windows 60 GB · WSL 클론 20 GB — **넘으면 묻지 않고 지운 뒤 알린다**(마감 때 · 한 세션까지 미룰 수 있고 두 배를 넘으면 그 자리에서 · Master #305 · #319) · 게이트 한 바퀴 뒤의 작업 크기는 약 20 GB)를 적는다.
+- **Pulse 좌석의 작업은 메인 세션이 지시한다(Master #336)** — 무엇을 · 어떤 순서로 할지는 `project_state.md` 📨 칸에 적힌다(Pulse 는 그 칸을 직접 읽는다). 좌석 사이의 분포 · 결론 · 요청은 세션 로그 · 📨 칸에 두고, 상대 좌석의 「해도 된다」는 Master 승인이 아니다 · Master 결정이 필요한 것만 Master 에게.
 - **리뷰 클론 보고서 반입** — 세션을 시작할 때 `python .cowork/tools/review.py pull` 이 다른 회사 모델의 새 리뷰 보고서를 가져오고 미처리 보고서를 알린다(Claude Code 는 SessionStart 훅 · 절차 = PROP-006 §D3 · §D8). 미처리 보고서가 있으면 작업과 무관하게 한 줄로 알린다. **develop 에서만 반입한다** — `pulse/*` 같은 작업 브랜치(worktree)에 반입하면 develop 의 처리 절과 merge 때 충돌하므로 `pull` 이 스스로 건너뛴다(#248).
 - 이전 결정이나 미완료 작업의 근거가 필요할 때만 `.cowork/members/<이름>/workspace/` 의 `my_state.md` · 최신 개인 세션 로그 · 승인된 ADR 을 읽는다. 로딩 기준 = `project_state.md` §컨텍스트 로딩 가이드(registry/canonical 우선, template/log/archive 는 필요할 때만). `.cowork/06_evolution/imported_context/` 는 원문을 기준 문서로 쓰지 않고 사실만 추출한다.
 - 상태가 비었거나 핵심 정보가 모순될 때만 `session_protocol.md` §1A 로 필요한 것을 묻는다. 읽기 전용 요청에는 온보딩을 적용하지 않는다. `.cowork/cowork.md` · `document_role_inventory.md` 는 첫 작업에서 한 번 숙지한다.
@@ -40,7 +41,7 @@ OpenAI Codex 또는 Cursor는 기록이 필요한 작업(결정 · 파일 변경
 
 - 첫 기록 때 `session_YYYY-MM-DD_NNN.md` 생성(헤더 번호 = 일별 + 글로벌) · `.gitignore` 의 세션 로그 제외 규칙 확인(1회). `.cowork/members/` 에 사용자 폴더가 없으면 이름을 확인해 프로필과 `workspace/` 를 만든다(1인 프로젝트 = solo default).
 - 주요 결정 · 파일 변경 · 승인/거부를 세션 로그에 즉시 기록. 상태나 결정이 실제로 바뀌면 해당 기준 문서와 `project_state.md` 를 함께 갱신.
-- 작업을 마치고 인계할 때: Enrichment Check → **`python .cowork/tools/task_status_check.py`**(registry 상태 칸 ↔ Task 문서 대조) → 세션 로그 마감 → `my_state.md` 동기화 → **완료 서사 하베스트**(`project_state.md` · `my_state.md` 는 최근 3세션만 본문, 초과분은 `state_archive.md` 로 원문 이관 — R1).
+- 작업을 마치고 인계할 때: Enrichment Check → **`python .cowork/tools/task_status_check.py`**(registry 상태 칸 ↔ Task 문서 대조 + 문서 위생 H1 – H8 · 규칙 = `document_hygiene.md` · 어긋남 0 으로 마감) → 세션 로그 마감 → `my_state.md` 동기화 → **완료 서사 하베스트**(`project_state.md` · `my_state.md` 는 최근 3세션만 본문, 초과분은 `state_archive.md` 로 원문 이관 — R1).
 - registry 비고 셀은 **재개 핵심만** 갱신하고 상세 서사는 세션 로그에 둔다. 현재 작업에 맥락이 닿는 셀은 커도 그대로 둔다(churn 금지) — 비대 정리는 `tasks/TASK-*.md` 분리 또는 세션 로그 포인터(R2).
 
 ---
@@ -105,4 +106,4 @@ OpenAI Codex 또는 Cursor는 기록이 필요한 작업(결정 · 파일 변경
 - **시각화 모드:** Mermaid (기본 · 그림은 채팅이 아니라 파일에)
 - **현재 Phase / 마일스톤 / 다음 행동:** `.cowork/06_evolution/project_state.md` 참조 — 이곳에 상태 복제본을 두지 않는다.
 - **로컬 검증 요령:** `dev_environment_guide.md` §3 — 통합 스위트는 `TEST_DATABASE_URL`(`probe_solution_test`) + `PROBE_REQUIRE_DB=1`(없으면 스킵이 `passed` 로 세어진다) · e2e 는 `solution-serve-test` 바이너리(`test-support,insecure-plaintext`) · `deploy/doctor.ps1` 이 환경을 점검한다.
-- **핵심 문서:** `.cowork/cowork.md` · `01_cowork_protocol/{document_role_inventory,decision_authority_matrix,communication_convention,tooling_environment_guide}.md` · `06_evolution/project_state.md` · `03_design_artifacts/{tech_stack,adr_registry,domain_principles}.md` · `04_implementation/{coding_convention,frontend_ux_conventions,dev_environment_guide}.md`
+- **핵심 문서:** `.cowork/cowork.md` · `01_cowork_protocol/{document_role_inventory,document_hygiene,decision_authority_matrix,communication_convention,tooling_environment_guide}.md` · `06_evolution/project_state.md` · `03_design_artifacts/{tech_stack,adr_registry,domain_principles}.md` · `04_implementation/{coding_convention,frontend_ux_conventions,dev_environment_guide}.md`

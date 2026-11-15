@@ -229,8 +229,8 @@ bitflags! {
 - [x] `cargo test --workspace` — **1247 passed / 0 failed / 2 ignored** (1213 → 1247, **+34**)
 - [x] `cargo clippy --workspace --all-targets -- -D warnings` 0 warnings (Appendix C.8 regression-gate at commit `55fa969` 유지)
 - [x] `cargo fmt --all -- --check` clean
-- [x] trait doc 에 fail-safe semantic + "소비자는 의미 기반 명령, driver 가 power-wiring 담당" 명시 — [port.rs](../../../core/probe-device/src/brake/port.rs) module-level doc + `BrakePort` trait doc + [types.rs](../../../core/probe-device/src/brake/types.rs) module-level doc
-- [x] Stub 2종 (StubBrake + StubBrakeNone) — StubBrakeNone 은 `supported_ids()` 빈 slice, 모든 명령 `UnknownId` reject ([stub.rs:295-358](../../../core/probe-device/src/brake/stub.rs))
+- [x] trait doc 에 fail-safe semantic + "소비자는 의미 기반 명령, driver 가 power-wiring 담당" 명시 — [port.rs](../../../ports/probe-device/src/brake/port.rs) module-level doc + `BrakePort` trait doc + [types.rs](../../../ports/probe-device/src/brake/types.rs) module-level doc
+- [x] Stub 2종 (StubBrake + StubBrakeNone) — StubBrakeNone 은 `supported_ids()` 빈 slice, 모든 명령 `UnknownId` reject ([stub.rs:295-358](../../../ports/probe-device/src/brake/stub.rs))
 
 ---
 
@@ -296,7 +296,7 @@ bitflags! {
 
 ### 참조
 
-- 선례 모듈: [core/probe-device/src/bms/](../../../core/probe-device/src/bms/) (TASK-101) · [core/probe-device/src/contactor/](../../../core/probe-device/src/contactor/) (TASK-102)
+- 선례 모듈: [core/probe-device/src/bms/](../../../ports/probe-device/src/bms/) (TASK-101) · [core/probe-device/src/contactor/](../../../ports/probe-device/src/contactor/) (TASK-102)
 - ADR-013 Amendment 2026-04-18: `probe-device::{slot}` 모듈 패턴 (crate 분리는 MS-010 일괄 해체 시점)
 - 발굴 세션: [session_2026-04-18_007.md](../../../.cowork/members/lim8603/workspace/session_logs/session_2026-04-18_007.md) §"추가 발견 — 브레이크 전원 유형 (off/on) 미모델링"
 - ISO 13849-1 (기능안전) / IEC 60204-1 (기계 전기장치) — 브레이크 fail-safe 설계 원칙 근거

@@ -1,0 +1,264 @@
+""".cowork 문서의 위생을 잰다 — 규칙은 `.cowork/01_cowork_protocol/document_hygiene.md`(H1 – H8)가 정본이다.
+
+왜 있는가 — #436 에 상태 문서의 낡은 「다음」 칸 하나가 끝난 일을 다시 지시하게 했고, #438 재기에서
+같은 종류가 원장 8 행 · 상태 문서 9 행 · Task 문서 7 개에 있었다. 규칙을 적어 두는 것만으로는 막지
+못했으므로 잴 수 있는 것은 도구가 잰다.
+
+쓰는 법: 저장소 루트에서 `python .cowork/tools/hygiene_check.py`(단독) — `task_status_check.py` 가
+마감 절차에서 함께 부른다. 어긋남(E)이 있으면 종료 코드 1, 경고(W)만 있으면 0.
+
+기록(세션 로그 · 이관 원문 · 반입 원문 · 리뷰 요청과 보고서)은 고치지 않는 문서라 재지 않는다.
+"""
+
+import io
+import os
+import posixpath
+import re
+import sys
+
+COWORK = ".cowork"
+IMPL = posixpath.join(COWORK, "04_implementation")
+TASKS = posixpath.join(IMPL, "tasks")
+DESIGN = posixpath.join(COWORK, "03_design_artifacts")
+NOTES = posixpath.join(DESIGN, "design_notes")
+ADRS = posixpath.join(DESIGN, "adrs")
+STATE = posixpath.join(COWORK, "06_evolution", "project_state.md")
+ENTRY_POINTS = ("CLAUDE.md", "AGENTS.md", "GEMINI.md", ".github/copilot-instructions.md")
+RECORDS = (
+    "/session_logs/",
+    "state_archive.md",
+    "knowledge_base_archive",
+    "/imported_context/",
+    "/sage/reviews/",
+    "/sage/requests/",
+    "/templates/",
+    "design_briefs_retired.md",
+)
+# 상태 문서 활성 표의 한 칸 · 「다음 시작점」 한 문단이 이보다 길면 지난 서사가 쌓인 것이다.
+CELL_LIMIT = 700
+PARAGRAPH_LIMIT = 2500
+
+
+def read(path):
+    return io.open(path, encoding="utf-8").read()
+
+
+def living_documents():
+    """고칠 수 있는 문서 — `.cowork` 의 기록 밖 `.md` 와 네 진입점."""
+    for folder, _, names in os.walk(COWORK):
+        for name in names:
+            path = posixpath.join(folder.replace("\\", "/"), name)
+            if name.endswith(".md") and not any(r in "/" + path for r in RECORDS):
+                yield path
+    for path in ENTRY_POINTS:
+        if os.path.exists(path):
+            yield path
+
+
+def cells(line):
+    """표 한 행의 칸 — 역슬래시로 이스케이프한 세로줄은 가르지 않는다."""
+    return [c.strip() for c in re.split(r"(?<![\\])[|]", line)]
+
+
+def plain(text):
+    return re.sub(r"[*~]", "", text).strip()
+
+
+def registry_rows():
+    """원장 한 행 = (Task id, 칸 목록)."""
+    rows = {}
+    for line in read(posixpath.join(IMPL, "task_registry.md")).split("\n"):
+        m = re.match(r"^\| [*~ ]*(TASK-\d{3})[*~ ]* \|", line)
+        if m:
+            rows.setdefault(m.group(1), cells(line))
+    return rows
+
+
+def check_task_file_names():
+    """H1 — `tasks/` 에는 `TASK-NNN.md` 만 둔다."""
+    out = []
+    for name in sorted(os.listdir(TASKS)):
+        if name == ".gitkeep":
+            continue
+        if not re.match(r"TASK-\d{3}\.md$", name):
+            out.append(("E", "H1", f"tasks/{name} — `TASK-NNN.md` 가 아니다(설계 · 조사 문서는 design_notes/ 로)"))
+    return out
+
+
+def check_suffixed_ids(documents):
+    """H2 — 접미사가 붙은 Task 번호를 새로 쓰지 않는다. 스텝은 `TASK-NNN §X` · `TASK-NNN S3` 로 적는다."""
+    out = []
+    pattern = re.compile(r"TASK-\d{3}[A-Z]\b")
+    for path, text in documents.items():
+        for number, line in enumerate(text.split("\n"), 1):
+            for m in pattern.finditer(line):
+                before = line[max(0, m.start() - 12) : m.start()]
+                if "옛 번호" in before or "구 " in before or "`TASK-NNNX`" in line or "꼴" in line[m.end() : m.end() + 6]:
+                    continue
+                out.append(("E", "H2", f"{path}:{number} {m.group(0)} — 접미사 번호(스텝이면 `TASK-NNN §X`)"))
+    return out
+
+
+def check_open_tasks(rows):
+    """H3 · H4 — 열린 Task 는 문서가 있고, 문서 머리의 상태 줄은 원장 상태 칸과 같은 문장이며,
+    문서가 끝났다고 표시한 스텝을 원장이 「남음」으로 적지 않는다."""
+    out = []
+    for task, row in sorted(rows.items()):
+        if len(row) < 9:
+            continue
+        status = row[6]
+        if not plain(status).startswith(("In Progress", "Parked")):
+            continue
+        path = posixpath.join(TASKS, task + ".md")
+        if not os.path.exists(path):
+            if plain(status).startswith("In Progress"):
+                out.append(("E", "H3", f"{task} — 진행 중인데 Task 문서가 없다"))
+            continue
+        lines = read(path).split("\n")
+        head = next((l for l in lines[:40] if l.startswith("| 상태")), None)
+        expected = "| 상태 | " + status.replace("](tasks/", "](") + " |"
+        if head is None:
+            out.append(("E", "H3", f"{task} — 문서 머리에 `| 상태 |` 줄이 없다"))
+        elif head != expected:
+            out.append(("E", "H3", f"{task} — 문서 머리의 상태 줄이 원장 상태 칸과 다르다(원장을 고친 뒤 문서에 그대로 옮긴다)"))
+        left = status.rsplit("남음 =", 1)
+        if len(left) == 2:
+            finished = set()
+            for line in lines:
+                m = re.match(r"^\| \**(S\d+[a-z]?)\** \| (.{0,40})", line)
+                if m and ("✅" in m.group(2) or "Done" in m.group(2)):
+                    finished.add(m.group(1))
+            for step in sorted(set(re.findall(r"\bS\d+[a-z]?\b", left[1])) & finished):
+                out.append(("E", "H4", f"{task} — 원장이 「남음」으로 적은 {step} 를 문서는 끝났다고 표시했다"))
+    return out
+
+
+def check_links(documents):
+    """H5 — 살아 있는 문서의 상대 링크는 있는 파일을 가리킨다."""
+    out = []
+    pattern = re.compile(r"\]\(([^)\s#]+)(#[^)\s]*)?\)")
+    for path, text in documents.items():
+        fenced = False
+        for number, line in enumerate(text.split("\n"), 1):
+            if line.lstrip().startswith("```"):
+                fenced = not fenced
+            if fenced:
+                continue
+            for m in pattern.finditer(line):
+                target = m.group(1)
+                if re.match(r"[a-z][a-z0-9+.-]*:", target) or target.startswith("/") or "<" in target or "{" in target:
+                    continue
+                resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+                if not os.path.exists(resolved):
+                    out.append(("E", "H5", f"{path}:{number} 죽은 링크 → {target}"))
+    return out
+
+
+def check_design_notes():
+    """H6 — 번호 없는 결정 노트는 design_notes/ 에 있고, 머리에 현재 결정의 정본을 적는다."""
+    out = []
+    for name in sorted(os.listdir(DESIGN)):
+        if name.startswith(("design_decisions_", "task_command_")):
+            out.append(("E", "H6", f"03_design_artifacts/{name} — 결정 노트는 design_notes/ 에 둔다"))
+    for name in sorted(os.listdir(NOTES)):
+        if not name.startswith(("design_decisions_", "task_command_")):
+            continue
+        head = "\n".join(read(posixpath.join(NOTES, name)).split("\n")[:6])
+        if "현재 결정의 정본" not in head:
+            out.append(("E", "H6", f"design_notes/{name} — 머리에 「현재 결정의 정본 = …」 줄이 없다"))
+    return out
+
+
+def check_adrs():
+    """H7 — ADR 목록과 본문은 하나씩 짝이고, 목록 표는 여덟 칸이며, 상태의 첫 낱말이 같다."""
+    out = []
+    listed = {}
+    for number, line in enumerate(read(posixpath.join(DESIGN, "adr_registry.md")).split("\n"), 1):
+        m = re.match(r"^\| [*~ ]*(ADR-\d{3})", line)
+        if not m:
+            continue
+        row = cells(line)
+        if len(row) != 10:
+            out.append(("E", "H7", f"adr_registry.md:{number} {m.group(1)} — 칸이 {len(row) - 2} 개다(여덟 칸 · 칸 안의 `|` 는 `\\|`)"))
+        if not re.match(r"^\| [*~ ]*ADR-\d{3}[*~ ]* \|", line):
+            out.append(("E", "H7", f"adr_registry.md:{number} {m.group(1)} — ID 칸에 번호 말고 다른 것이 있다"))
+        listed[m.group(1)] = plain(row[3]) if len(row) > 3 else ""
+    bodies = {}
+    for name in sorted(os.listdir(ADRS)):
+        m = re.match(r"(ADR-\d{3})_.*\.md$", name)
+        if m:
+            bodies[m.group(1)] = name
+        elif name != ".gitkeep":
+            out.append(("E", "H7", f"adrs/{name} — `ADR-NNN_제목.md` 가 아니다"))
+    for adr in sorted(set(listed) - set(bodies)):
+        out.append(("E", "H7", f"{adr} — 목록에는 있는데 본문 파일이 없다"))
+    for adr in sorted(set(bodies) - set(listed)):
+        out.append(("E", "H7", f"{adr} — 본문은 있는데 목록에 행이 없다"))
+    grade = re.compile(r"(Accepted|Proposed|Superseded|Deprecated|Rejected)")
+    for adr in sorted(set(bodies) & set(listed)):
+        lines = read(posixpath.join(ADRS, bodies[adr])).split("\n")
+        start = next((i for i, l in enumerate(lines) if re.match(r"^#+ *(상태|Status)", l)), None)
+        if start is None:
+            continue
+        block = " ".join(lines[start + 1 : start + 12])
+        in_body, in_list = grade.search(block), grade.search(listed[adr])
+        if in_body and in_list and in_body.group(1) != in_list.group(1):
+            out.append(("E", "H7", f"{adr} — 목록은 {in_list.group(1)} · 본문은 {in_body.group(1)}"))
+    return out
+
+
+def check_state(rows):
+    """H8 — 상태 문서는 현재만 든다: 끝난 Task 의 행 · 지난 서사가 쌓인 칸 · 접을 이월 행."""
+    out = []
+    if not os.path.exists(STATE):
+        return out
+    lines = read(STATE).split("\n")
+    section = ""
+    for number, line in enumerate(lines, 1):
+        if line.startswith("## ") or line.startswith("### "):
+            section = line
+        if "활성 Task 요약" in section and line.startswith("| **"):
+            row = cells(line)
+            tasks = re.findall(r"TASK-\d{3}", row[1])
+            if tasks and all(plain(rows.get(t, ["", "", "", "", "", "", ""])[6]).startswith("Done") for t in tasks):
+                out.append(("E", "H8", f"project_state.md:{number} {row[1]} — 원장에서 Done 인 행이 활성 표에 남았다"))
+            for index in (4, 6):
+                if len(row) > index and len(row[index]) > CELL_LIMIT:
+                    out.append(("W", "H8", f"project_state.md:{number} {row[1]} — 칸이 {len(row[index])} 자다(지난 서사는 세션 로그 · 이관 문서로)"))
+        if "다음 시작점" in section and len(line) > PARAGRAPH_LIMIT:
+            out.append(("W", "H8", f"project_state.md:{number} — 문단이 {len(line)} 자다(지난 판은 이관 문서로)"))
+    return out
+
+
+def findings():
+    documents = {path: read(path) for path in sorted(set(living_documents()))}
+    rows = registry_rows()
+    out = []
+    out += check_task_file_names()
+    out += check_suffixed_ids(documents)
+    out += check_open_tasks(rows)
+    out += check_links(documents)
+    out += check_design_notes()
+    out += check_adrs()
+    out += check_state(rows)
+    return out
+
+
+def main():
+    found = findings()
+    by_rule = {}
+    for level, rule, text in found:
+        by_rule.setdefault((rule, level), []).append(text)
+    for (rule, level), texts in sorted(by_rule.items()):
+        print(f"[{rule} · {'어긋남' if level == 'E' else '경고'} {len(texts)}]")
+        for text in texts[:40]:
+            print("  " + text)
+        if len(texts) > 40:
+            print(f"  … 그 밖 {len(texts) - 40}")
+    errors = sum(1 for level, _, _ in found if level == "E")
+    print(f"\n위생 점검 · 어긋남 {errors} · 경고 {len(found) - errors}")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

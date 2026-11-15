@@ -175,7 +175,7 @@ conduit 도 VDA5050 과 같은 층에서 본다. 로봇이 **어느 채널로 �
 - 관제가 보낸 취소 · 비상정지로 끝난 태스크는 차단기의 연속 실패로 세지 않는다(`RobotSession`). 그런 태스크 셋이 이어지면 멀쩡한 로봇이 일에서 빠지던 결함이 stub 에도 있었다.
 - 최소 로봇(`MqttConduitRobot` · `ConduitRobotServer` · `conduit-robot`)은 움직이지 않는다. Pause 는 `paused` 보고로, 비상정지는 `estop_activated`(Emergency · Manual) 알람과 진행 중 태스크의 끝으로 나타난다. 원격 해제 인터럽트는 포트에 없다.
 
-실측 = 허브 + MQTT 로봇 둘의 관제 드릴(`servers/fleet/tests/conduit_interrupts.rs`): 한 구역을 두고 Wait → 로봇이 `paused` 로 보고 · 미션 취소 → 로봇이 태스크를 놓고 다시 할당 가능 · ~~한 로봇의 비상정지 → 다른 conduit 로봇도 비상정지~~ **한 로봇의 비상정지 → 그 로봇만 · 주변 conduit 로봇은 계속(#350 · ADR-015 Amendment 2026-10-24 · 도메인 원칙 P17)** · 거절된 Pause 는 다시 나감. 설계 = [TASK-199_S1_design.md](../../04_implementation/tasks/TASK-199_S1_design.md).
+실측 = 허브 + MQTT 로봇 둘의 관제 드릴(`servers/fleet/tests/conduit_interrupts.rs`): 한 구역을 두고 Wait → 로봇이 `paused` 로 보고 · 미션 취소 → 로봇이 태스크를 놓고 다시 할당 가능 · ~~한 로봇의 비상정지 → 다른 conduit 로봇도 비상정지~~ **한 로봇의 비상정지 → 그 로봇만 · 주변 conduit 로봇은 계속(#350 · ADR-015 Amendment 2026-10-24 · 도메인 원칙 P17)** · 거절된 Pause 는 다시 나감. 설계 = [TASK-199_S1_design.md](../design_notes/TASK-199_S1_design.md).
 
 ## Amendment 3 — 상태 박동과 Offline 판정 (2026-10-03 #237, TASK-199 S2)
 
@@ -191,7 +191,7 @@ conduit 로봇은 상태가 **바뀔 때만** 보냈다(retained). 할 일 없�
 | 액터 | 액터의 동기 단계(폴 · 디스패치 · 인터럽트)는 panic 을 잡아 그 단계만 잃는다. 세 번 이어지면 액터를 멈추고, 멈춘 액터의 로봇은 곧바로 `silent` 로 읽는다. 런타임은 어댑터를 다시 만들 방법을 갖지 않으므로 「그 로봇만 재시작」(ADR-015 §4)은 이 모양으로 성립한다 |
 | 전달 못 한 명령 | 액터 큐에 넣지 못한 교통 인터럽트(큐가 참 · 액터가 멈춤)도 거절과 같은 길로 되돌려 다음 틱에 다시 판단한다. 디스패치는 확정되지 않아 다음 틱에 다시 나가고, 취소는 로봇이 끝난 태스크를 계속 보고할 때 다시 나간다. 어느 경우도 조용히 버리지 않고 경고를 남긴다 |
 
-실측 = 허브 + MQTT 로봇 드릴(`servers/fleet/tests/conduit_comms_lost.rs`): 서 있는 로봇은 판정 시간을 넘겨도 Online · 연결은 연 채 침묵하는 로봇(`MqttConduitRobot::radio_shadow`)은 판정 시간 뒤 Offline · 알람 · 들고 있던 태스크를 예비 로봇에 주지 않음 · 침묵을 풀면 복귀 · 알람 해제. 설계 = [TASK-199_S2_design.md](../../04_implementation/tasks/TASK-199_S2_design.md).
+실측 = 허브 + MQTT 로봇 드릴(`servers/fleet/tests/conduit_comms_lost.rs`): 서 있는 로봇은 판정 시간을 넘겨도 Online · 연결은 연 채 침묵하는 로봇(`MqttConduitRobot::radio_shadow`)은 판정 시간 뒤 Offline · 알람 · 들고 있던 태스크를 예비 로봇에 주지 않음 · 침묵을 풀면 복귀 · 알람 해제. 설계 = [TASK-199_S2_design.md](../design_notes/TASK-199_S2_design.md).
 
 ---
 

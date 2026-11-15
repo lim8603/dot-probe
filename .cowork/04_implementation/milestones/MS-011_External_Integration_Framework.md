@@ -248,9 +248,9 @@ endpoint = "localhost:50051"
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-111 | MotorControlUnitPort (MCU CANOpen 다채널) | Planned | 9벤더 (구 TASK-096A) |
+| TASK-111 | MotorControlUnitPort (MCU CANOpen 다채널) | Planned | 9벤더 (구 TASK-096 §A) |
 | TASK-097 | VideoStreamPort (RTSP 엔드포인트 + WebRTC 온디맨드 스트리밍) | Planned | 동시 시청 제한, 해상도 자동 조절, MS-007 TASK-106 연계 |
-| TASK-112 | CctvPort PTZ 제어 (Pan/Tilt/Zoom, Modbus TCP 서보) | Planned | ServoStar 참조 (구 TASK-097A) |
+| TASK-112 | CctvPort PTZ 제어 (Pan/Tilt/Zoom, Modbus TCP 서보) | Planned | ServoStar 참조 (구 TASK-097 §A) |
 
 ### 4.1 DVR / 블랙박스
 
@@ -288,8 +288,8 @@ VideoStreamPort
 ## 클라이언트 뷰 확장 (MS-007 연계)
 
 기존 뷰에 추가 (MS-007에서 TASK 배치):
-- **키오스크 뷰** → MS-007 TASK-060A
-- **관제 라이브 뷰** → MS-007 TASK-060B (TASK-097 VideoStreamPort 연계)
+- **키오스크 뷰** → MS-007 TASK-060 §A
+- **관제 라이브 뷰** → MS-007 TASK-060 §B (TASK-097 VideoStreamPort 연계)
 
 WebGL 공통 렌더링 엔진은 기존 모든 뷰와 공유.
 

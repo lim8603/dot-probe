@@ -311,7 +311,7 @@ release 는 거둘 수 없으므로 링크 위에서 멈춰 세우는 길은 쓰
 구현 = `FleetCore::give_way` · `give_way_answer` · `held_for_giving_way` · `task_priority` · `YieldRank` · `clear_the_way` · `SitePolicy::laden_yield`. 확인 = 시험대 TC-12 `facing_no_way_round`(대기 노드가 한쪽에만 · 그쪽이 물러남 · 판정 순서 둘) · `facing_no_way_round_nor_aside`(대기 노드 없음 → 고리 정체) · `facing_the_laden_one_holds`(짐 없는 쪽이 물러남 · `holds` 에서도 · 짐 든 쪽에만 자리면 `gives_way` 는 풀리고 `holds` 는 정체) · `the_first_to_give_way` · `a_task_is_as_urgent_as_its_order` · 변이 Y1(양보 판정 끔) · Y2(이동 중 작업 보류 끔) → TC-12 · 짐 장면 깸 · Y3(옵션 무시) → 짐 장면만 깸. 남은 것 = 실주행 확인(⑱ — 50 대 주행에서 양보가 걸리는 꼴이 나오는지).
 
 ## 관계
-- RSK-013 · TASK-134 · TASK-135 · [설계 자료](../../04_implementation/tasks/TASK-134_design.md)(§6 · §8)
+- RSK-013 · TASK-134 · TASK-135 · [설계 자료](../design_notes/TASK-134_design.md)(§6 · §8)
 - ADR-021(base/horizon 재사용 원칙의 구현) · ADR-097(쉬는 로봇 밀기 — D5 와 나란히) · ADR-085 §#328(정체 알람) · ADR-102(문 구역) · ADR-099(운반물 간격 —
   D4 짐 여유) · ADR-088(로봇 알림 · 능력 대조) · ADR-020 §2(교통 정책 = 솔루션의 독립 칸 — D2 · D5 · D6 옵션이 첫 내용)
 - 이월 B15(흡수) · B101(D6 과 한 계약) · B137(D4)

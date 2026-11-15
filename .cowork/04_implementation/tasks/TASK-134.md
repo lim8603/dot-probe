@@ -1,0 +1,27 @@
+# TASK-134 — 교통 정책 구현 — 창 갱신 · 노드 · 링크 자원 · 교차로 · 주행 그림자 · 양보 · 링크 회피 (ADR-103)
+
+| 항목 | 내용 |
+|------|------|
+| Task ID | TASK-134 |
+| 관련 Milestone | MS-015 |
+| 관련 Intent | INT-004 |
+| 담당 | Forge + Sage · 로봇 쪽 Pulse |
+| 상태 | **In Progress (#420)** — T1a 창 갱신 · T1b-1 노드 배타 · Am.1 방향 잠금 · P1 – P3 판정 모음 · T0 고리 탐지 · TC-15 – TC-24 고침(#371 – #384) · **T3 양보 `715e0201`(#401 · 옵션 `traffic.laden`)** · **T1c 주행 그림자 S1 – S4 merge `f3b3a5b0`(#418) · 리뷰 R1 · R2 `22a2ae2b` · 노드 앞 몸체 `06e03022` · ⑱-57 · ⑱-58 · ⑱-60 합격(#420)** · 남음 = T1c S5 300 대 예산(300 대 시드 판 때) · T3 양보 실주행 확인 · R1 · R2 일시정지 경로 드릴 · T3 · R6 나머지 · T1a 남은 정리 |
+| 의존 | TASK-048 · TASK-049 |
+
+## 1. 무엇을 하는가
+
+교통 정책(ADR-103)의 구현이다. 관제가 로봇에게 길을 내주는 방식을 창 갱신 · 노드와 링크 자원의 배타 · 교차로 · 주행 그림자 ·
+양보 · 링크 회피로 세운다. 마일스톤 = [MS-015](../milestones/MS-015_Traffic_Policy.md) ·
+결정 = [ADR-103](../../03_design_artifacts/adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md).
+
+## 2. 설계 문서
+
+- 전체 설계 = [TASK-134_design.md](../../03_design_artifacts/design_notes/TASK-134_design.md)
+- T1a 창 갱신 = [TASK-134_T1a_route_window.md](../../03_design_artifacts/design_notes/TASK-134_T1a_route_window.md)
+- T1c 주행 그림자 = [TASK-134_T1c_drive_shadow.md](../../03_design_artifacts/design_notes/TASK-134_T1c_drive_shadow.md)
+- 교통 케이스 = [TASK-236.md](TASK-236.md) · 시험대 = [TASK-237.md](TASK-237.md)
+
+## 3. 스텝
+
+끝난 것과 남은 것의 정본은 위 「상태」 줄(원장과 같은 문장)이다. 세션별 경위는 세션 로그 #365 – #420 에 있다.

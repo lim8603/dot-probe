@@ -1,6 +1,6 @@
 # B104 — 로봇 ↔ 운반물 참조 설계안 (#261)
 
-> 이월 B104 · B103 흡수. Master 답(#260 ⑪): 자리 = **모델** · 대상 = **운반물 종류 목록** · 사실 = **슬롯** · `load_handling` 과 함께 · 비는 경우 = **작업양식 주문**(작업양식이 운반물 종류를 선언). Master #261: 운반물 기준정보(무게 · 크기 · 유형 등)도 관제로 보낸다 · 권고(선언한 종류만 · 무게 판정)대로. ADR = [ADR-086](../../03_design_artifacts/adrs/ADR-086_Robot_Slots_Name_The_Payloads_They_Take.md)(**Accepted #261** · Master 「승인」) · 구현 = [TASK-201](TASK-201.md).
+> 이월 B104 · B103 흡수. Master 답(#260 ⑪): 자리 = **모델** · 대상 = **운반물 종류 목록** · 사실 = **슬롯** · `load_handling` 과 함께 · 비는 경우 = **작업양식 주문**(작업양식이 운반물 종류를 선언). Master #261: 운반물 기준정보(무게 · 크기 · 유형 등)도 관제로 보낸다 · 권고(선언한 종류만 · 무게 판정)대로. ADR = [ADR-086](../adrs/ADR-086_Robot_Slots_Name_The_Payloads_They_Take.md)(**Accepted #261** · Master 「승인」) · 구현 = [TASK-201](../../04_implementation/tasks/TASK-201.md).
 
 ## 1. 지금 있는 것 (조사 #261 · 분석 에이전트 + 메인 확인)
 
@@ -75,7 +75,7 @@ flowchart LR
 - 최대 노출 시간은 이제 선언한 종류에서만 걸린다(지금은 선언 무관 전역).
 - 상위 계약: 거절 사유 `UnknownPayloadType` 하나(Rust · proto `RejectionReason`).
 
-## 5. 조각 → [TASK-201](TASK-201.md)
+## 5. 조각 → [TASK-201](../../04_implementation/tasks/TASK-201.md)
 
 1. Solution: 운반물 이름 유일 마이그레이션 · `Cell.payload_ids` · 모델 검증(있는 운반물 · 타입 포트엔 거절) · OpenAPI.
 2. 전달: `PayloadConfig`(선언한 종류) · `RobotConfig` 적재 칸 · `SyncFleet` 범위.

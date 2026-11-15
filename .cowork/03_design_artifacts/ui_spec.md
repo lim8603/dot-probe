@@ -792,7 +792,7 @@ client/src/locales/
 | ID | 항목 | 질문 | 상태 |
 |----|------|------|------|
 | OQ-UI-001 | 타일 피라미드 생성 | ~~서버사이드 (Python/Rust CLI) vs 클라이언트 WASM 렌더링~~ → **ADR-028 이 해소** — 파싱·타일 렌더·해시 산출 전부 **서버사이드 Rust**(`dxf` + `tiny-skia`). 클라 WASM 기각(해시 산출 주체 단일화 = ADR-020 콘텐츠 주소화 전제) | **Closed (#107)** |
-| OQ-UI-002 | 레이아웃 편집기 draw 구현 | ~~MapLibre draw plugin vs 커스텀 Canvas 구현~~ → **ADR-023(OpenLayers) 이 해소** — 내장 `Draw`/`Modify`/`Snap` 사용(외부 플러그인·커스텀 Canvas 모두 불요), TASK-059A 에서 실증 | **Closed (#099)** |
+| OQ-UI-002 | 레이아웃 편집기 draw 구현 | ~~MapLibre draw plugin vs 커스텀 Canvas 구현~~ → **ADR-023(OpenLayers) 이 해소** — 내장 `Draw`/`Modify`/`Snap` 사용(외부 플러그인·커스텀 Canvas 모두 불요), TASK-059 §A 에서 실증 | **Closed (#099)** |
 | OQ-UI-003 | 모바일 주행 뷰 | 모바일 브라우저에서 수동 제어(조이스틱) UX 최적화 수준 | Deferred |
 | OQ-UI-004 | DWG 지원 | Rust DWG 파서 실현 가능성 (현재 라이브러리 1개, 성숙도 낮음) | Deferred |
 

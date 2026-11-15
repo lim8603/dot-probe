@@ -19,7 +19,7 @@ lim8603 (Master)
 
 ## Context (맥락)
 
-TASK-059B 스트림 B(배경 파이프라인) 착수 시점에 두 갈래의 미결이 드러났다.
+TASK-059 §B 스트림 B(배경 파이프라인) 착수 시점에 두 갈래의 미결이 드러났다.
 
 **① OQ-UI-001(타일 피라미드 생성 위치)이 Open인 채 캐노니컬 문서가 서로 다른 답을 쓰고 있었다.**
 
@@ -152,6 +152,6 @@ tracer(#107)의 발행은 동기였다 — 요청이 피라미드를 다 쓰고 
 
 ## 관련
 
-- **구현**: TASK-059B 스트림 B(MS-007). 슬라이스 = tracer 종단 관통 후 심화.
+- **구현**: TASK-059 §B 스트림 B(MS-007). 슬라이스 = tracer 종단 관통 후 심화.
 - **선행/정정**: ADR-020(배경 버전 불변 + 해시 핀 — 본 ADR이 실체화) · ADR-023(OpenLayers · 비지리 m CRS · z0~z9) · ADR-024(어휘 "배경", `Map`/`maps`) · [domain_model.md](../domain_model.md) §3.7 `MapVersion`/`MapPin` · [ui_spec.md](../ui_spec.md) §4.3(WASM 표기 정정)·§5.2 · [tech_stack.md](../tech_stack.md)(WASM 표기 정정) · **OQ-UI-001 Closed**.
 - **선례**: `sw_packages.storage_path`(multipart 업로드 + 파일시스템 자산 + 해시 검증, 0011).

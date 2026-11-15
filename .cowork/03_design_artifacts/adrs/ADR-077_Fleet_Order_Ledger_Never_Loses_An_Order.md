@@ -89,7 +89,7 @@ TASK-169(예외 대기) 설계 중 이 원칙에 비춰 본 실사(#217):
 - **원장 상태는 `Ledger` 가 든다**(`LedgerHealth` · 클론끼리 공유) — 막힘 = 기록기의 마지막 쓰기 실패(DB 가 거절한 주문은 제외 — 그것은 DB 가 답한 것) ∨ 5 s 마다의 점검(`SELECT 1`) 실패. 점검은 기록기 곁에서 돈다 — 실행 박동은 늦게 닿은 원장에서는 돌지 않는다.
 - **알람 하나 · 주인 하나 = 틱.** 매 틱 `막힘 = 원장 막힘(연결 전 포함) ∨ 명령 관문 보류(Amendment 2)` 를 계산해 상태 알람 `fleet_ledger_stalled`(source `fleet` · Warning · 자동 해제 · Control)를 올리고 내린다. `RunState` · `GET /status` 에 `ledger_stalled`.
 - **접수 거절 = `FleetNotReady`.** gRPC `SubmitOrder` = `success:false` + `REJECTION_FLEET_NOT_READY`, 콘솔 `POST /orders` = `200` + `{accepted:false, rejection:"FleetNotReady"}`. 원장 미도달 · 막힘(곧바로) · 쓰기 오류 셋 모두. **취소 · 상태 조회는 `UNAVAILABLE` 그대로** — 응답에 사유 칸이 없고, 상위가 다시 보낼 전송 오류로 읽는 것이 맞다.
-- 콘솔 = `/status` 의 `ledger_stalled` 로 띠(글자 + 아이콘) · 주문 추가 막힘 사유 · 활성 알람 목록. 설계 = [TASK-199_S4_design.md](../../04_implementation/tasks/TASK-199_S4_design.md).
+- 콘솔 = `/status` 의 `ledger_stalled` 로 띠(글자 + 아이콘) · 주문 추가 막힘 사유 · 활성 알람 목록. 설계 = [TASK-199_S4_design.md](../design_notes/TASK-199_S4_design.md).
 
 ## 결과
 

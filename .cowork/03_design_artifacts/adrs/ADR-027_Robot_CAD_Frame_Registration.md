@@ -21,7 +21,7 @@ lim8603 (Master)
 
 각 localization 알고리즘(반사판 삼각측량·SLAM 등)은 **자기 프레임**에서 pose를 낸다 — ~~센서 장착 위치와~~ 알고리즘 내부 원점(반사판 맵 원점·SLAM 맵 원점)에 종속된 좌표계다. **(#350 정정 — ADR-031 D2: 센서는 프레임을 정하지 않는다 · 같은 측위 맵을 쓰는 다른 센서는 같은 프레임 위에 있고 차이는 잔차 RMS 로 드러난다)** 반면 시스템의 권위 프레임은 **CAD 기준 프레임**(ADR-024의 `Map` — 운영자가 레이아웃·존·노드를 그리는 좌표계)이다.
 
-localization pose를 항법·교통 관제·화면 표시에 쓰려면 그 pose를 CAD 프레임으로 올려야 한다. 두 프레임 사이에는 **(준)정적 강체 변환**이 존재한다. 지금까지 이 변환은 암묵(원점 일치 가정)으로 남아 있었고, [fusion.rs](../../plugins/strategies/localizations/probe-localization-reflector/src/fusion.rs)의 future-extension 주석이 *"Dynamic TF between SLAM and reflector frames"* · *"Drift correction with absolute anchors"* 를 MS-012+ 미래 확장으로만 표기해 두었다.
+localization pose를 항법·교통 관제·화면 표시에 쓰려면 그 pose를 CAD 프레임으로 올려야 한다. 두 프레임 사이에는 **(준)정적 강체 변환**이 존재한다. 지금까지 이 변환은 암묵(원점 일치 가정)으로 남아 있었고, [fusion.rs](../../../plugins/strategies/localizations/probe-localization-reflector/src/fusion.rs)의 future-extension 주석이 *"Dynamic TF between SLAM and reflector frames"* · *"Drift correction with absolute anchors"* 를 MS-012+ 미래 확장으로만 표기해 두었다.
 
 #106의 A1(fusion 소스 랭킹)은 "여러 소스 중 **어느 것을 신뢰**하냐"를 다룬다. 그러나 **프레임 정합이 틀어지면 랭킹이 아무리 옳아도 pose가 틀린다** — 정합은 랭킹과 직교하되 **선행하는 층**이다. 본 ADR은 그 정합 층을 정적 방식으로 확정한다.
 
@@ -72,4 +72,4 @@ localization pose를 항법·교통 관제·화면 표시에 쓰려면 그 pose�
 
 - **정정**: **ADR-031**(#113) 이 §5 저장 스코프의 키를 `robot` 에서 **측위 프로파일**로 옮겼다. 본 ADR 의 변환 클래스·추정 방식·적용 위치는 전부 유효하다(Superseded 아님).
 - **구현**: TASK-156(MS-012 Advanced Localization). 구현 파라미터(`N`·`M`·잔차 임계·아티팩트 저장 바인딩)는 TASK 수준에서 확정.
-- **선행/직교**: ADR-011(LocalizationPort quality 계약) · ADR-024(`Map` = CAD 기준 프레임) · ADR-026(sans-IO 순수 변환) · ADR-023(실내 2D 비지리 CAD 범위) · A1 fusion(#106, 직교 선행 층) · [fusion.rs](../../plugins/strategies/localizations/probe-localization-reflector/src/fusion.rs) future-extension(구체화) · #076 초기 위치 지정(상보).
+- **선행/직교**: ADR-011(LocalizationPort quality 계약) · ADR-024(`Map` = CAD 기준 프레임) · ADR-026(sans-IO 순수 변환) · ADR-023(실내 2D 비지리 CAD 범위) · A1 fusion(#106, 직교 선행 층) · [fusion.rs](../../../plugins/strategies/localizations/probe-localization-reflector/src/fusion.rs) future-extension(구체화) · #076 초기 위치 지정(상보).

@@ -7,7 +7,7 @@
 | Milestone | MS-008 · MS-007 |
 | Intent | INT-002 · INT-006 |
 | 유래 | 이월 B104(로봇 ↔ 운반물 참조) · B103(첫 할당이 「짐 다루기」를 미션 단위로 안 봄) 흡수 |
-| 설계 | [B104_robot_payload_reference_design.md](B104_robot_payload_reference_design.md) P1 ~ P9 · §4 영향 |
+| 설계 | [B104_robot_payload_reference_design.md](../../03_design_artifacts/design_notes/B104_robot_payload_reference_design.md) P1 ~ P9 · §4 영향 |
 | 관련 | ADR-086 · ADR-002(Amendment #083) · ADR-039(⑤ push) · ADR-065(Am.2) · ADR-066 · ADR-074 · ADR-075 · ADR-085(`mission_pio`) |
 
 ## 조각

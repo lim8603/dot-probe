@@ -10,7 +10,7 @@ Master 증언 · 가정)를 단다. **사양이 쓰는 사실은 저장소의 �
 
 ## 상태
 **Accepted (#350 · Master 「ADR-100 승인」) · Amendment 1 (#350 — 지식 꾸러미)** — #350 개정(사실을 저장소로 · Master 「필요한 데이터는 가공 · 통합 · 복사해 레포 안으로」) · TASK-220 S0c. D1 · D4 · D6 의 결정 셋은 #317 Master 「모두 제안대로」(TASK-220_plan §2). 현장 질문의 답은 #348
-([TASK-220_S0_intake.md](../../04_implementation/tasks/TASK-220_S0_intake.md) §5).
+([TASK-220_S0_intake.md](../design_notes/TASK-220_S0_intake.md) §5).
 
 ## 날짜
 2026-10-24
@@ -144,6 +144,6 @@ Master 증언 · 가정)를 단다. **사양이 쓰는 사실은 저장소의 �
 ## 관련
 
 - ADR-093 D4(회귀) · ADR-075(승격 검사) · ADR-094(도크 모양) · ADR-096(곡선 링크) · ADR-068(켜짐 층) · ADR-085(규약 · 도어) · ADR-070 Am.5(명단)
-- [TASK-220.md](../../04_implementation/tasks/TASK-220.md) · [TASK-220_plan.md](../../04_implementation/tasks/TASK-220_plan.md) ·
-  [TASK-220_gaps.md](../../04_implementation/tasks/TASK-220_gaps.md) · [TASK-220_S0_intake.md](../../04_implementation/tasks/TASK-220_S0_intake.md) ·
+- [TASK-220.md](../../04_implementation/tasks/TASK-220.md) · [TASK-220_plan.md](../design_notes/TASK-220_plan.md) ·
+  [TASK-220_gaps.md](../design_notes/TASK-220_gaps.md) · [TASK-220_S0_intake.md](../design_notes/TASK-220_S0_intake.md) ·
   TASK-229 · TASK-228 · TASK-210 S2

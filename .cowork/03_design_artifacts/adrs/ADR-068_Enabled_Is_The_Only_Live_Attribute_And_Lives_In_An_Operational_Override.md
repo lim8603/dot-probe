@@ -242,7 +242,7 @@ Amendment 2 「도착 경로」는 쓰기 직후 통지를 「최선 노력이�
 
 - 결정 6 「Fleet 적용」 · Amendment 2 「도착 경로」의 **최선 노력**은 그대로다 — 저장은 관제를 기다리지 않는다. 바뀐 것은 실패가 **기록되고 보이고
   다시 보내진다**는 것.
-- 설계 = [TASK-199_S3_design.md](../../04_implementation/tasks/TASK-199_S3_design.md).
+- 설계 = [TASK-199_S3_design.md](../design_notes/TASK-199_S3_design.md).
 
 ## Amendment 5 (2026-10-03 #243, 리뷰 005 R1 · R10) — **늦게 온 옛 전송은 관제가 거른다 · 한 번의 전송에는 기한이 있다**
 

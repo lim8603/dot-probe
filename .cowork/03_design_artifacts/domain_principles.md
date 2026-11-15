@@ -89,7 +89,7 @@
 
 - 실시간 경로: 기동 뒤 할당 없음 · 잠금 없음 · 막히는 호출 없음 · 절대 단조 기한. 그 경로의 포트 시그니처도 이를 허용해야 한다(`&self` 명령 API 는 구현에 잠금을 강요한다).
 - 판정: 검증된 크레이트 먼저(`rtrb` SPSC · `crossbeam-queue` MPMC · `heapless` · `assert_no_alloc`) · 아주 가벼운 것만 직접(삼중 버퍼 · 원자 비트맵 — `loom` 으로 증명) · MPMC/MPSC 큐는 직접 짓지 않는다. `deny.toml` 라이선스 밖 크레이트는 목록을 넓히지 말고 가벼운 것을 직접.
-- 근거: ADR-078(+ Amendment 1) · `tasks/TASK-195_p1_audit.md`.
+- 근거: ADR-078(+ Amendment 1) · `design_notes/TASK-195_p1_audit.md`.
 
 ### P9. 에이전트는 기본 구성 · 수행만 한다 — 판단은 Solution
 

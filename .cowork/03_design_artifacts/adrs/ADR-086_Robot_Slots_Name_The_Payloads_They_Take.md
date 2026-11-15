@@ -7,7 +7,7 @@
 로봇 모델의 **슬롯**(`Cell`)이 받을 수 있는 **운반물 종류 목록**을 든다. 관제는 솔루션이 **선언한 운반물 종류의 기준정보 전체**(이름 · 무게 · 크기 · 적재 방식 · 최대 노출 시간)와 로봇 모델의 **적재 사실**(최대 하중 · 슬롯별 받는 종류)을 받고, 운반 주문을 **접수 때와 미션 단위 할당 때** 「짐 다루기 ∧ 받는 종류 ∧ 무게」로 판정한다. 작업양식은 운반물 종류를 하나 선언할 수 있다.
 
 ## 상태
-**Accepted (#261)** — Master 「승인」(#261) · 설계 = [B104_robot_payload_reference_design.md](../../04_implementation/tasks/B104_robot_payload_reference_design.md) P1 ~ P9 · 구현 = [TASK-201](../../04_implementation/tasks/TASK-201.md)(다음 세션).
+**Accepted (#261)** — Master 「승인」(#261) · 설계 = [B104_robot_payload_reference_design.md](../design_notes/B104_robot_payload_reference_design.md) P1 ~ P9 · 구현 = [TASK-201](../../04_implementation/tasks/TASK-201.md)(다음 세션).
 
 ## 날짜
 2026-10-08

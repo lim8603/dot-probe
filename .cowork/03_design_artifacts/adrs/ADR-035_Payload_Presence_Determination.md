@@ -367,7 +367,7 @@ pub struct PayloadJudgement {
 
 ## Amendment 1 — 예외 대기 흐름 편입 (2026-09-25 #217 Master 확정 · 구현 #218~#221)
 
-재검토(#176 제기 → #216 PROP-007 → #217 확정)의 결론이다. 설계 원문 = [TASK-169 설계 §7](../../04_implementation/tasks/TASK-169_design.md).
+재검토(#176 제기 → #216 PROP-007 → #217 확정)의 결론이다. 설계 원문 = [TASK-169 설계 §7](../design_notes/TASK-169_design.md).
 
 | 축 | 원안(#125) | 개정 | 이유 |
 |---|---|---|---|

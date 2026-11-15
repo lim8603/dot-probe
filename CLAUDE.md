@@ -41,7 +41,7 @@ Claude Code는 기록이 필요한 작업(결정 · 파일 변경 · 미완료 �
 
 - 첫 기록 때 `session_YYYY-MM-DD_NNN.md` 생성(헤더 번호 = 일별 + 글로벌) · `.gitignore` 의 세션 로그 제외 규칙 확인(1회). `.cowork/members/` 에 사용자 폴더가 없으면 이름을 확인해 프로필과 `workspace/` 를 만든다(1인 프로젝트 = solo default).
 - 주요 결정 · 파일 변경 · 승인/거부를 세션 로그에 즉시 기록. 상태나 결정이 실제로 바뀌면 해당 기준 문서와 `project_state.md` 를 함께 갱신.
-- 작업을 마치고 인계할 때: Enrichment Check → **`python .cowork/tools/task_status_check.py`**(registry 상태 칸 ↔ Task 문서 대조) → 세션 로그 마감 → `my_state.md` 동기화 → **완료 서사 하베스트**(`project_state.md` · `my_state.md` 는 최근 3세션만 본문, 초과분은 `state_archive.md` 로 원문 이관 — R1).
+- 작업을 마치고 인계할 때: Enrichment Check → **`python .cowork/tools/task_status_check.py`**(registry 상태 칸 ↔ Task 문서 대조 + 문서 위생 H1 – H8 · 규칙 = `document_hygiene.md` · 어긋남 0 으로 마감) → 세션 로그 마감 → `my_state.md` 동기화 → **완료 서사 하베스트**(`project_state.md` · `my_state.md` 는 최근 3세션만 본문, 초과분은 `state_archive.md` 로 원문 이관 — R1).
 - registry 비고 셀은 **재개 핵심만** 갱신하고 상세 서사는 세션 로그에 둔다. 현재 작업에 맥락이 닿는 셀은 커도 그대로 둔다(churn 금지) — 비대 정리는 `tasks/TASK-*.md` 분리 또는 세션 로그 포인터(R2).
 
 ---
@@ -106,4 +106,4 @@ Claude Code는 기록이 필요한 작업(결정 · 파일 변경 · 미완료 �
 - **시각화 모드:** Mermaid (기본 · 그림은 채팅이 아니라 파일에)
 - **현재 Phase / 마일스톤 / 다음 행동:** `.cowork/06_evolution/project_state.md` 참조 — 이곳에 상태 복제본을 두지 않는다.
 - **로컬 검증 요령:** `dev_environment_guide.md` §3 — 통합 스위트는 `TEST_DATABASE_URL`(`probe_solution_test`) + `PROBE_REQUIRE_DB=1`(없으면 스킵이 `passed` 로 세어진다) · e2e 는 `solution-serve-test` 바이너리(`test-support,insecure-plaintext`) · `deploy/doctor.ps1` 이 환경을 점검한다.
-- **핵심 문서:** `.cowork/cowork.md` · `01_cowork_protocol/{document_role_inventory,decision_authority_matrix,communication_convention,tooling_environment_guide}.md` · `06_evolution/project_state.md` · `03_design_artifacts/{tech_stack,adr_registry,domain_principles}.md` · `04_implementation/{coding_convention,frontend_ux_conventions,dev_environment_guide}.md`
+- **핵심 문서:** `.cowork/cowork.md` · `01_cowork_protocol/{document_role_inventory,document_hygiene,decision_authority_matrix,communication_convention,tooling_environment_guide}.md` · `06_evolution/project_state.md` · `03_design_artifacts/{tech_stack,adr_registry,domain_principles}.md` · `04_implementation/{coding_convention,frontend_ux_conventions,dev_environment_guide}.md`

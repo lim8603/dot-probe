@@ -7,7 +7,7 @@
 | Milestone | MS-005 |
 | Intent | INT-004 |
 | 유래 | #317 사전조사 확인 — 계약 · 편집기에 칸이 있고 문서 · 주석이 뜻을 약속하는데 관제 · 로봇이 실행 때 읽지 않는 칸, 그리고 겹친 구역 결함 → 계획 「모두 제안대로」 |
-| 관련 | ADR-094 D5(진입 링크 속도 = `speed_limit`) · ADR-072 · ADR-075 · `core/probe-world/src/types.rs`(`ZoneTaxonomy` 주석) · [TASK-220_gaps.md](TASK-220_gaps.md) P2 · P3 · P4 · 문서 불일치 |
+| 관련 | ADR-094 D5(진입 링크 속도 = `speed_limit`) · ADR-072 · ADR-075 · `core/probe-world/src/types.rs`(`ZoneTaxonomy` 주석) · [TASK-220_gaps.md](../../03_design_artifacts/design_notes/TASK-220_gaps.md) P2 · P3 · P4 · 문서 불일치 |
 
 ## 1. 목표
 

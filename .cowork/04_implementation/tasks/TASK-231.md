@@ -7,7 +7,7 @@
 | Milestone | MS-005 |
 | Intent | INT-002 · INT-004 |
 | 유래 | #332 push 드릴 — 주문을 취소해 링크 중간에 세운 로봇의 새 경로가 직선거리로 가장 가까운 노드(다른 코너의 C2A)에서 시작해 **링크 없는 공간을 가로질렀다**. Master 원칙 「정해진 곳이 아닌 곳에서의 회전은 후진보다 위험하니까, 가능하면 후진처리, 근데 후진 불가인 곳에서는 그냥 오류로 서야해」 · 「차도 아무데서나 유턴 안하잖아」 · 알람 등급 = Warning(ⓑ) |
-| 관련 | ADR-072(링크 = 방향 하나) · ADR-094(`LinkDrive` 주행 자세) · ADR-051 Am.4(`route_next`) · ADR-085(정지 감시) · ADR-097(push) · 검토 [B136_reverse_allowed_link_review.md](B136_reverse_allowed_link_review.md)(역행 허용 칸 = TASK-134 양보와 함께) · B133 · B134 |
+| 관련 | ADR-072(링크 = 방향 하나) · ADR-094(`LinkDrive` 주행 자세) · ADR-051 Am.4(`route_next`) · ADR-085(정지 감시) · ADR-097(push) · 검토 [B136_reverse_allowed_link_review.md](../../03_design_artifacts/design_notes/B136_reverse_allowed_link_review.md)(역행 허용 칸 = TASK-134 양보와 함께) · B133 · B134 |
 
 ## 1. 목표
 

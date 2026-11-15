@@ -445,7 +445,7 @@ sequenceDiagram
 
 ## Amendment 6 — 관제 주문 업데이트의 실패 · 포기 · 시한 (2026-10-03 #242, TASK-199 S7 · 감사 H11 · Master 「사람 대기 + 알람」)
 
-§B-2 의 관제 주문 채널은 「설치됨 → hold 해제」 한 갈래만 있었다. 설치가 실패하면 Solution 은 `sw_update_signals` 에만 적고 관제에 알리지 않았고, 준비 신호와 완료 보고는 각각 한 번뿐이라 어느 하나를 잃으면 로봇은 서비스 지점에 아무도 모르게 섰다. 설계 = [TASK-199_S7_design.md](../../04_implementation/tasks/TASK-199_S7_design.md).
+§B-2 의 관제 주문 채널은 「설치됨 → hold 해제」 한 갈래만 있었다. 설치가 실패하면 Solution 은 `sw_update_signals` 에만 적고 관제에 알리지 않았고, 준비 신호와 완료 보고는 각각 한 번뿐이라 어느 하나를 잃으면 로봇은 서비스 지점에 아무도 모르게 섰다. 설계 = [TASK-199_S7_design.md](../design_notes/TASK-199_S7_design.md).
 
 | 항목 | 결정 |
 |---|---|

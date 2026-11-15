@@ -7,7 +7,7 @@
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-007 |
 | 의존 | ADR-085(Accepted) · TASK-199 S10 N1 · N3 · N4 · D11 ① ②-a(Done) |
-| 근거 | [TASK-199_S10_design.md](TASK-199_S10_design.md) §6 · #290 In Progress 실사(TASK-199 「Done + 잔여 분리」 권고) · #291 결정 ① |
+| 근거 | [TASK-199_S10_design.md](../../03_design_artifacts/design_notes/TASK-199_S10_design.md) §6 · #290 In Progress 실사(TASK-199 「Done + 잔여 분리」 권고) · #291 결정 ① |
 
 ## 1. 목표
 
