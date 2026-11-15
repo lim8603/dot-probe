@@ -1463,7 +1463,7 @@ async fn start(
         id,
         main,
         backup,
-        crate::fleet_client::fleet_wired(),
+        crate::fleet_client::server_fleet_url().as_deref(),
     )
     .await?
     {

@@ -246,14 +246,14 @@ pub async fn own_roster(
     ))
 }
 
-/// Whether the server has a fleet address configured (`FLEET_GRPC_URL`).
+/// The fleet address the server has configured (`FLEET_GRPC_URL`), if any.
 #[must_use]
-pub fn fleet_wired() -> bool {
-    std::env::var(FLEET_GRPC_URL).is_ok()
+pub fn server_fleet_url() -> Option<String> {
+    std::env::var(FLEET_GRPC_URL).ok()
 }
 
 /// Fleet gRPC port an install is reached on unless its `service_url` says otherwise.
-const DEFAULT_FLEET_GRPC_PORT: u16 = 21061;
+pub(crate) const DEFAULT_FLEET_GRPC_PORT: u16 = 21061;
 
 /// Where solution `solution_id`'s fleet is reached: its fleet installs, main first
 /// (with redundancy only the active one answers), or the server's fleet address
