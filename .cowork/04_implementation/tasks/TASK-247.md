@@ -41,7 +41,7 @@
 | A3 | 영역이 안 보이고, 표시 옵션 체크가 지도에 영향이 없다(노드를 꺼도 점이 남는다) | B147 ③ |
 | A4 | 휠 확대 · 축소가 안 된다 | B147 ④ |
 | A5 | 되감기 바 — 시작 · 종료 시각 · 사건 표시 자리 · 시간이 지나면 막대가 버퍼 길이(600 s)와 상관없이 한쪽으로 몰린다 | B147 ⑤ · #426 |
-| A6 | e2e 가 개발 DB 에 남긴 솔루션(`demo-1층-운영` · Running)이 첫 화면으로 골라진다 — e2e 를 따로 띄우는 것(TASK-246 S0)으로 원인은 막히고, 남은 데이터 정리 + 첫 화면 고르는 규칙을 본다 | B147 ⑥ |
+| A6 | e2e 가 개발 DB 에 남긴 솔루션(`demo-1층-운영` · Running)이 첫 화면으로 골라진다 — e2e 를 따로 띄우는 것(TASK-246 S0)으로 원인은 막히고, 남은 데이터 정리 + 첫 화면 고르는 규칙을 본다 · **데이터 정리 Done #442(메인 · Master 「퇴역 · 50 대 맵으로 교체」)** — `demo-1층-운영` 퇴역(SQL · 라이브 삭제는 API 가 막음) · 지난 판이 남긴 `secondary_battery_200` 의 Running 은 시드 도구가 API 로 정지 · 개발 데모 = `secondary_battery_050`(띄우는 법 = `run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -Roster storages/seeds/secondary_battery_050/roster.toml -SwInstanceId f0d98058-…` → `deploy/seed_reference.py storages/seeds/secondary_battery_050 --fleet http://127.0.0.1:21061 --start`) · 남음 = 첫 화면 고르는 규칙(Lux) | B147 ⑥ |
 | A7 | 지도에 노드 번호 · 교차로 구역이 보이지 않아 운영자가 위치를 짚을 수단이 없다 | B147 ⑦ |
 
 ### §B 공통 셸과 토큰 (리뷰 3부 Step 1 · 2 — 적은 고침으로 모든 화면에 번지는 것)
