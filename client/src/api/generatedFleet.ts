@@ -228,6 +228,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /orders` — an order the console operator submits: a transport, a move,
+         *     a job template or a software update, one body shape for all four. A refusal
+         *     is a `200` with `accepted: false` and the reason: the request was well formed
+         *     and the fleet judged it (ADR-034). A software update takes Administrator.
+         */
+        post: operations["submit_order_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orders/endings": {
         parameters: {
             query?: never;
@@ -660,6 +682,13 @@ export interface components {
              */
             offline_after_secs: number;
         };
+        /**
+         * @description Which console order a `POST /orders` body carries, one per tab of the
+         *     console's add-order dialog. Each becomes an order intent and goes through the
+         *     same admission as an upstream order.
+         * @enum {string}
+         */
+        ConsoleOrderKind: "transport" | "move" | "job_template" | "software_update";
         /**
          * @description Answer to `POST /doors/{id}/closed`: the door whose left-open alarm a person
          *     cleared.
@@ -1429,6 +1458,55 @@ export interface components {
              *     it. `false`: the robot is empty and takes any work.
              */
             aboard: boolean;
+        };
+        /**
+         * @description `POST /orders` request body — an order the console operator submits. `kind`
+         *     drives which of the other fields are read; the rest default so one shape
+         *     carries every tab (the same fields the gRPC `SubmitOrderRequest` spreads).
+         */
+        SubmitOrderBody: {
+            /** @description Job-template: values filling the template's `{…}` slots (may be empty). */
+            bindings?: {
+                [key: string]: string;
+            };
+            /** @description Transport/move: where the payload (or robot) goes. Required for both. */
+            destination?: string;
+            /** @description Which kind of order this is (drives which other fields are read). */
+            kind: components["schemas"]["ConsoleOrderKind"];
+            /** @description Transport: where the payload is picked up. Required for transport. */
+            origin?: string;
+            /** @description Transport: what is carried. Required for transport. */
+            payload_type?: string;
+            /** @description Software-update: the release to install. Required for that kind. */
+            release_id?: string;
+            /**
+             * @description Every kind but a software update: an optional robot to pin the order to
+             *     (usually the fleet chooses). A job template whose first pick or drop is a
+             *     drop needs one.
+             */
+            robot?: string | null;
+            /** @description Software-update: target robot serials. At least one required. */
+            robots?: string[];
+            /** @description Job-template: which template to run. Required for job-template. */
+            template_id?: string;
+        };
+        /**
+         * @description `POST /orders` response — what the fleet did with the order, so the dialog
+         *     can close on success or show the rejection in place.
+         */
+        SubmitOrderReceipt: {
+            /** @description `true` when the order stands (missions built); `false` when refused. */
+            accepted: boolean;
+            /** @description How many missions it became (one per target robot), present when accepted. */
+            mission_count?: number | null;
+            /** @description Probe-issued order id, present when accepted. */
+            order_id?: string | null;
+            /**
+             * @description The rejection reason's name (`UnknownRobot`, `NoServicePoint`, …) — the
+             *     same string the `OrderRejected` event carries — present when refused, for
+             *     the console to read to the operator.
+             */
+            rejection?: string | null;
         };
         /**
          * @description `GET /config/sw-update` response (also what a successful `PUT` echoes): how
@@ -2321,6 +2399,58 @@ export interface operations {
                 content?: never;
             };
             /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    submit_order_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitOrderBody"];
+            };
+        };
+        responses: {
+            /** @description Judged: accepted with its order id, or refused with the reason. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitOrderReceipt"];
+                };
+            };
+            /** @description Malformed: a field its kind needs is missing, or the body is not JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A software update below Administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet is on standby, starting, stopping or shutting down */
             503: {
                 headers: {
                     [name: string]: unknown;

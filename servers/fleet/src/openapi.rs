@@ -500,13 +500,32 @@ fn status_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn estop_release_doc() {}
 
+/// `POST /orders` — an order the console operator submits: a transport, a move,
+/// a job template or a software update, one body shape for all four. A refusal
+/// is a `200` with `accepted: false` and the reason: the request was well formed
+/// and the fleet judged it (ADR-034). A software update takes Administrator.
+#[utoipa::path(
+    post,
+    path = "/orders",
+    request_body = wire::SubmitOrderBody,
+    responses(
+        (status = 200, description = "Judged: accepted with its order id, or refused with the reason.", body = wire::SubmitOrderReceipt),
+        (status = 400, description = "Malformed: a field its kind needs is missing, or the body is not JSON"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 403, description = "A software update below Administrator"),
+        (status = 503, description = "The fleet is on standby, starting, stopping or shutting down")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn submit_order_doc() {}
+
 /// Aggregated contract for the realtime channel: the WebSocket fanout payloads
 /// plus the Live-Rewind replay reads.
 #[derive(OpenApi)]
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits. Every REST path takes the access token as an `Authorization: Bearer` header.",
         version = "0.1.0"
     ),
     paths(
@@ -536,7 +555,8 @@ fn estop_release_doc() {}
         unreadable_orders_doc,
         settle_unreadable_doc,
         status_doc,
-        estop_release_doc
+        estop_release_doc,
+        submit_order_doc
     ),
     components(schemas(
         wire::FleetUpdate,
@@ -552,6 +572,9 @@ fn estop_release_doc() {}
         wire::EventCategory,
         wire::MissionLive,
         wire::OrderLive,
+        wire::ConsoleOrderKind,
+        wire::SubmitOrderBody,
+        wire::SubmitOrderReceipt,
         wire::ZoneLive,
         wire::ChargerLive,
         wire::RewindEntry,
@@ -615,6 +638,9 @@ mod tests {
             "EventCategory",
             "MissionLive",
             "OrderLive",
+            "ConsoleOrderKind",
+            "SubmitOrderBody",
+            "SubmitOrderReceipt",
             "ZoneLive",
             "ChargerLive",
             "RewindEntry",

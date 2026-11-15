@@ -1169,6 +1169,77 @@ pub struct PayloadSettleRefused {
     pub reason_code: String,
 }
 
+/// Which console order a `POST /orders` body carries, one per tab of the
+/// console's add-order dialog. Each becomes an order intent and goes through the
+/// same admission as an upstream order.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsoleOrderKind {
+    /// Carry a payload from `origin` to `destination` (a two-leg mission).
+    Transport,
+    /// Send a robot to `destination`; an optional named robot pins it up front.
+    Move,
+    /// Run a job template, filling its `{…}` bindings.
+    JobTemplate,
+    /// Update the named robots to a release: parks each at its nearest service
+    /// point, holds it, installs, and returns it.
+    SoftwareUpdate,
+}
+
+/// `POST /orders` request body — an order the console operator submits. `kind`
+/// drives which of the other fields are read; the rest default so one shape
+/// carries every tab (the same fields the gRPC `SubmitOrderRequest` spreads).
+#[derive(Clone, Debug, serde::Deserialize, ToSchema)]
+pub struct SubmitOrderBody {
+    /// Which kind of order this is (drives which other fields are read).
+    pub kind: ConsoleOrderKind,
+    /// Software-update: the release to install. Required for that kind.
+    #[serde(default)]
+    pub release_id: String,
+    /// Software-update: target robot serials. At least one required.
+    #[serde(default)]
+    pub robots: Vec<String>,
+    /// Transport: where the payload is picked up. Required for transport.
+    #[serde(default)]
+    pub origin: String,
+    /// Transport/move: where the payload (or robot) goes. Required for both.
+    #[serde(default)]
+    pub destination: String,
+    /// Transport: what is carried. Required for transport.
+    #[serde(default)]
+    pub payload_type: String,
+    /// Every kind but a software update: an optional robot to pin the order to
+    /// (usually the fleet chooses). A job template whose first pick or drop is a
+    /// drop needs one.
+    #[serde(default)]
+    pub robot: Option<String>,
+    /// Job-template: which template to run. Required for job-template.
+    #[serde(default)]
+    pub template_id: String,
+    /// Job-template: values filling the template's `{…}` slots (may be empty).
+    #[serde(default)]
+    pub bindings: std::collections::BTreeMap<String, String>,
+}
+
+/// `POST /orders` response — what the fleet did with the order, so the dialog
+/// can close on success or show the rejection in place.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SubmitOrderReceipt {
+    /// `true` when the order stands (missions built); `false` when refused.
+    pub accepted: bool,
+    /// Probe-issued order id, present when accepted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
+    /// How many missions it became (one per target robot), present when accepted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mission_count: Option<usize>,
+    /// The rejection reason's name (`UnknownRobot`, `NoServicePoint`, …) — the
+    /// same string the `OrderRejected` event carries — present when refused, for
+    /// the console to read to the operator.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejection: Option<String>,
+}
+
 /// `GET /orders/unreadable` row: an unfinished order the ledger holds whose
 /// record this fleet version cannot read, so nobody drives it.
 /// `POST /orders/{id}/settle-unreadable` ends it the way a person found it.

@@ -375,6 +375,7 @@ pub enum ServerCommand {
 // The fanout payload shapes live in `crate::wire` so the OpenAPI export and
 // its drift guard build without the `serve` feature (ADR-025). Re-exported for
 // `serve::FleetUpdate` paths.
+use crate::wire::{ConsoleOrderKind, SubmitOrderBody, SubmitOrderReceipt};
 pub use crate::wire::{FleetEvent, FleetUpdate, MissionLive, RobotLive};
 
 /// A status snapshot of the fleet: robots and active missions.
@@ -4694,77 +4695,6 @@ async fn orders_preflight() -> AxumResponse {
         )
             .into_response(),
     )
-}
-
-/// Which console order a `POST /orders` body carries, one per tab of the
-/// console's add-order dialog. Each maps to an [`OrderIntent`] variant and goes
-/// through the same admission as an upstream order.
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ConsoleOrderKind {
-    /// Carry a payload from `origin` to `destination` (a two-leg mission).
-    Transport,
-    /// Send a robot to `destination`; an optional named robot pins it up front.
-    Move,
-    /// Run a job template, filling its `{…}` bindings.
-    JobTemplate,
-    /// Update the named robots to a release: parks each at its nearest service
-    /// point, holds it, installs, and returns it.
-    SoftwareUpdate,
-}
-
-/// `POST /orders` request body — an order the console operator submits. `kind`
-/// drives which of the other fields are read; the rest default so one shape
-/// carries every tab (the same fields the gRPC `SubmitOrderRequest` spreads).
-#[derive(serde::Deserialize)]
-struct SubmitOrderBody {
-    /// Which kind of order this is (drives which other fields are read).
-    kind: ConsoleOrderKind,
-    /// Software-update: the release to install. Required for that kind.
-    #[serde(default)]
-    release_id: String,
-    /// Software-update: target robot serials. At least one required.
-    #[serde(default)]
-    robots: Vec<String>,
-    /// Transport: where the payload is picked up. Required for transport.
-    #[serde(default)]
-    origin: String,
-    /// Transport/move: where the payload (or robot) goes. Required for both.
-    #[serde(default)]
-    destination: String,
-    /// Transport: what is carried. Required for transport.
-    #[serde(default)]
-    payload_type: String,
-    /// Every kind but a software update: an optional robot to pin the order to
-    /// (usually the fleet chooses). A job template whose first pick or drop is a
-    /// drop needs one.
-    #[serde(default)]
-    robot: Option<String>,
-    /// Job-template: which template to run. Required for job-template.
-    #[serde(default)]
-    template_id: String,
-    /// Job-template: values filling the template's `{…}` slots (may be empty).
-    #[serde(default)]
-    bindings: std::collections::BTreeMap<String, String>,
-}
-
-/// `POST /orders` response — what the fleet did with the order, so the dialog
-/// can close on success or show the rejection in place.
-#[derive(serde::Serialize)]
-struct SubmitOrderReceipt {
-    /// `true` when the order stands (missions built); `false` when refused.
-    accepted: bool,
-    /// Probe-issued order id, present when accepted.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    order_id: Option<String>,
-    /// How many missions it became (one per target robot), present when accepted.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    mission_count: Option<usize>,
-    /// The rejection reason's name (`UnknownRobot`, `NoServicePoint`, …) — the
-    /// same string the `OrderRejected` event carries — present when refused, for
-    /// the console to read to the operator.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rejection: Option<String>,
 }
 
 /// Turn a `POST /orders` body into a

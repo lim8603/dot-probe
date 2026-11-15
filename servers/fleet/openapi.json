@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits. Every REST path takes the access token as an `Authorization: Bearer` header.",
     "license": {
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
@@ -521,6 +521,47 @@
           },
           "503": {
             "description": "The fleet loop is not running"
+          }
+        }
+      }
+    },
+    "/orders": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /orders` — an order the console operator submits: a transport, a move,\na job template or a software update, one body shape for all four. A refusal\nis a `200` with `accepted: false` and the reason: the request was well formed\nand the fleet judged it (ADR-034). A software update takes Administrator.",
+        "operationId": "submit_order_doc",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitOrderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Judged: accepted with its order id, or refused with the reason.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitOrderReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed: a field its kind needs is missing, or the body is not JSON"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "403": {
+            "description": "A software update below Administrator"
+          },
+          "503": {
+            "description": "The fleet is on standby, starting, stopping or shutting down"
           }
         }
       }
@@ -1298,6 +1339,16 @@
             "minimum": 0
           }
         }
+      },
+      "ConsoleOrderKind": {
+        "type": "string",
+        "description": "Which console order a `POST /orders` body carries, one per tab of the\nconsole's add-order dialog. Each becomes an order intent and goes through the\nsame admission as an upstream order.",
+        "enum": [
+          "transport",
+          "move",
+          "job_template",
+          "software_update"
+        ]
       },
       "DoorClosed": {
         "type": "object",
@@ -2457,6 +2508,98 @@
           "aboard": {
             "type": "boolean",
             "description": "`true`: a payload is aboard, and the robot takes only work pinned to\nit. `false`: the robot is empty and takes any work."
+          }
+        }
+      },
+      "SubmitOrderBody": {
+        "type": "object",
+        "description": "`POST /orders` request body — an order the console operator submits. `kind`\ndrives which of the other fields are read; the rest default so one shape\ncarries every tab (the same fields the gRPC `SubmitOrderRequest` spreads).",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "bindings": {
+            "type": "object",
+            "description": "Job-template: values filling the template's `{…}` slots (may be empty).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "destination": {
+            "type": "string",
+            "description": "Transport/move: where the payload (or robot) goes. Required for both."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConsoleOrderKind",
+            "description": "Which kind of order this is (drives which other fields are read)."
+          },
+          "origin": {
+            "type": "string",
+            "description": "Transport: where the payload is picked up. Required for transport."
+          },
+          "payload_type": {
+            "type": "string",
+            "description": "Transport: what is carried. Required for transport."
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Software-update: the release to install. Required for that kind."
+          },
+          "robot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Every kind but a software update: an optional robot to pin the order to\n(usually the fleet chooses). A job template whose first pick or drop is a\ndrop needs one."
+          },
+          "robots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Software-update: target robot serials. At least one required."
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Job-template: which template to run. Required for job-template."
+          }
+        }
+      },
+      "SubmitOrderReceipt": {
+        "type": "object",
+        "description": "`POST /orders` response — what the fleet did with the order, so the dialog\ncan close on success or show the rejection in place.",
+        "required": [
+          "accepted"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "description": "`true` when the order stands (missions built); `false` when refused."
+          },
+          "mission_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many missions it became (one per target robot), present when accepted.",
+            "minimum": 0
+          },
+          "order_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Probe-issued order id, present when accepted."
+          },
+          "rejection": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rejection reason's name (`UnknownRobot`, `NoServicePoint`, …) — the\nsame string the `OrderRejected` event carries — present when refused, for\nthe console to read to the operator."
           }
         }
       },
