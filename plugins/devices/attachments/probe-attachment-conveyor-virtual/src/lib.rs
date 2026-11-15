@@ -36,6 +36,14 @@ use probe_device::{DeviceInfo, SensorHealth, SensorStatus};
 /// one cycle of a device at 50 Hz.
 pub const RESPONSE_MS: u64 = 20;
 
+/// How far past each look a run that has not reached its goal is noted to work on.
+///
+/// Such a run goes on until it reaches its goal or is stopped, which no clock
+/// foretells, and every look moves the note on; this only bounds how long it is
+/// still noted as working if the looks stop. It must outlast the longest gap
+/// between looks, or a run that still turns is noted as idle in between.
+const RUNS_ON: Duration = Duration::from_secs(10);
+
 /// The equipment's material flag the payload moves to or from, if the robot faces
 /// any.
 pub type Peer = Box<dyn Fn() -> Option<Arc<AtomicBool>> + Send + Sync>;
@@ -45,8 +53,8 @@ pub type Peer = Box<dyn Fn() -> Option<Arc<AtomicBool>> + Send + Sync>;
 struct Run {
     motion: ConveyorMotion,
     started: Instant,
-    /// The payload has crossed in this run.
-    crossed: bool,
+    /// When the payload crossed in this run, if it has.
+    crossed: Option<Instant>,
     /// The run began with the sensor at its goal, so it stops at once.
     at_goal_from_start: bool,
 }
@@ -60,9 +68,20 @@ impl Run {
             motion,
             started,
             // A run whose sensor already reads its goal has nothing to move.
-            crossed: at_goal_from_start,
+            crossed: at_goal_from_start.then_some(started),
             at_goal_from_start,
         }
+    }
+
+    /// When this run, no longer running, stopped: as it began for a stop or a run
+    /// already at its goal, else once both its transfer's time had passed and the
+    /// payload had crossed.
+    fn stopped_at(&self, transfer: Duration) -> Instant {
+        if self.motion == ConveyorMotion::Stop || self.at_goal_from_start {
+            return self.started;
+        }
+        let done = self.started + transfer;
+        self.crossed.map_or(done, |crossed| crossed.max(done))
     }
 }
 
@@ -82,8 +101,8 @@ pub struct VirtualConveyor {
     /// The robot's own load sensor.
     loaded: Arc<AtomicBool>,
     runs: Mutex<Runs>,
-    /// Where it notes when the motion it acts on ends, for whoever draws power
-    /// for it (a simulated battery).
+    /// Where it notes until when it works, for whoever draws power for it (a
+    /// simulated battery).
     work_until: Option<Arc<Mutex<Instant>>>,
 }
 
@@ -112,8 +131,14 @@ impl VirtualConveyor {
         }
     }
 
-    /// Notes in `until`, as it acts on each command, when the run ends: a
-    /// transfer's time after it starts, at once for a stop.
+    /// Notes in `until`, at every look, until when it works.
+    ///
+    /// A run that has stopped worked until it stopped. A run still going works
+    /// until the stop given for it is acted on, if one is; else at least for its
+    /// transfer's time, and on past it for as long as it has not reached its goal.
+    /// The end is noted from what the run does, not foretold when it is commanded:
+    /// a run with nothing to move turns on past its transfer's time, and one
+    /// already at its goal stops at once.
     #[must_use]
     pub fn with_work_until(mut self, until: Option<Arc<Mutex<Instant>>>) -> Self {
         self.work_until = until;
@@ -149,7 +174,18 @@ impl VirtualConveyor {
             self.advance(&mut runs.run, at);
             runs.run = Run::begin(motion, at, self.loaded.load(Ordering::Acquire));
         }
-        self.advance(&mut runs.run, now)
+        let running = self.advance(&mut runs.run, now);
+        if let Some(until) = &self.work_until {
+            let ends = if !running {
+                runs.run.stopped_at(self.transfer)
+            } else if let Some((ConveyorMotion::Stop, at)) = runs.next {
+                at
+            } else {
+                (runs.run.started + self.transfer).max(now + RUNS_ON)
+            };
+            *until.lock().unwrap_or_else(PoisonError::into_inner) = ends;
+        }
+        running
     }
 
     /// Moves `run` on to `until`, crossing the payload if the run has reached
@@ -161,8 +197,8 @@ impl VirtualConveyor {
             ConveyorMotion::Reverse => false,
         };
         let elapsed = until.saturating_duration_since(run.started);
-        if elapsed >= self.transfer / 2 && !run.crossed {
-            run.crossed = self.cross(forward);
+        if elapsed >= self.transfer / 2 && run.crossed.is_none() && self.cross(forward) {
+            run.crossed = Some(until);
         }
         let at_goal = self.loaded.load(Ordering::Acquire) == forward;
         !(at_goal && (run.at_goal_from_start || elapsed >= self.transfer))
@@ -194,19 +230,13 @@ impl VirtualConveyor {
     }
 
     /// Gives `motion`, acted on [`with_response`](Self::with_response) from now.
+    ///
+    /// It looks again once the command is given, so a stop is noted at once as
+    /// when the work ends, and a command with no response time is acted on.
     fn command(&mut self, motion: ConveyorMotion) {
         self.settle();
-        let at = Instant::now() + self.response;
-        if let Some(until) = &self.work_until {
-            *until.lock().unwrap_or_else(PoisonError::into_inner) = match motion {
-                ConveyorMotion::Stop => at,
-                _ => at + self.transfer,
-            };
-        }
-        self.runs().next = Some((motion, at));
-        if self.response.is_zero() {
-            self.settle();
-        }
+        self.runs().next = Some((motion, Instant::now() + self.response));
+        self.settle();
     }
 }
 
