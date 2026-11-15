@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#348)** — **S6 Done #348**(드릴 네 장면 PASS · 관제 고침 `0215d716`) · 남음 = 메인 S5 · S7 · 〔#317〕 **S8 Done**(메인 `7abbb5c5` · `8a6e7ec9` #315 · 리뷰 003 고침 `c796ac87` #317 · Pulse 연결 `9edd3f01` merge `e51981d8` #317) · **S9 Done #330** · 남음 = 메인 S5 · S7 · 함께 S6 · 〔#313 판〕 메인 S1 · S5a Done · Pulse S2 · S3 Done(merge #311) · S3b · S3c · S3d · S4 (가) Done(merge `88d93337` #313) · S4 (나) 로봇 쪽 Done(merge `51aaaafd` #313) · 남음 = 메인 S5 · S7 · S8(#314 신설) · 함께 S6 |
+| 상태 | **In Progress (#348)** — S1 · S2 · S3 · S3b – S3d · S4 (가) · (나) · S5a · S8 · S9 Done(#311 – #330) · **S6 Done #348**(PIO 단계 시한 드릴 네 장면 · 관제 고침 `0215d716`) · 남음 = 메인 S5 번역(새 코드 54 · B20) · S7 계약(포트 pause 상한) |
 | 담당 | Forge + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 · MS-006 |
 | Intent | INT-002 · INT-006 |

@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#293)** — S0 · S1 · S2(a – c) Done(Pulse · merge #293 `57778cdf`) · 다음 = **S2d 충전 한 번 기록(스키마 v2) → S2e 부품 작동 횟수**(Pulse · 핵심 기능이라 이월하지 않음) · S3 – S6 메인 〔#292 판: S0 · S1 Done(Pulse `aed22ee8` · 저장 실패 경고 `042efef5` · merge #291 `729a6ec0`)〕 〔이전: **Planned (#288)** — S0 끝 = [ADR-091](../../03_design_artifacts/adrs/ADR-091_Robot_Keeps_Its_Lifetime_Counters.md) Accepted(Pulse 검토 · 리뷰 006 반영 뒤 Master 승인) · 다음 = S1(로봇 쪽 = Pulse) · 질문 마감 #284 · 등재 #277〕 |
+| 상태 | **In Progress (#435)** — S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · 남음 = S5 Solution 사본 · S6 콘솔 · S8 실기 드릴 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-010 · MS-005 |
 | Intent | INT-003 |
@@ -38,10 +38,10 @@
 | S0 | 새 ADR(정본 · 보존 위치 · 항목 · 계약 · 초기화 권한) · ADR-006 §7 포인터 · Master 답 | 메인 | Master 승인 |
 | S1 | ✅ **Done (#292 Pulse `aed22ee8` · `042efef5`)** — 로봇 데이터 디렉터리 — OS 별 절대 기본값(리눅스 `/var/lib/probe/robot` · 설치 루트 밖) + `ROBOT_DATA_DIR`(ADR-091 · #292 구현 이름) · 기존 SQLite 어댑터에 로봇 단위 표(스키마 버전) · 장치 키 = 설정 이름 + 장치 시리얼(있으면) · `attach_maintenance` 결선 · 쓰기 = N초마다 + 종료 때 · 저장 실패 = `ROBOT_DATA_STORE_FAILED` Warning · 실측 = 커밋 한 번 WAL 8,240 B(60 s = 하루 11.9 MB · 연 4.3 GB · ADR-091 추정 안) | Pulse | 새 버전 → 롤백 → 같은 버전 재설치 뒤 값 유지 · `kill -9` 손실 ≤ 쓰기 주기 · 디스크 쓰기량 먼저 셈 |
 | S2 | ✅ **Done (#293 Pulse `98b507da` S2a · `55e3141c` S2b · `68ae8e55` S2c · merge `57778cdf` · 리뷰 = REQ-064 → `review_2026-10-12_002.md` #296 처리: R4 첫 표본 · R5 건너뛴 작업 계수 · R6 `Unknown` 부팅 PC 시간 = Pulse 고침 대기 · S2d 전)** 생산자 — 시간 넷(PC 켜짐 = 부팅 기준값 + 호스트 단조 시계 · 주행 서버 · 자동 · 작업) · 주행거리(제어 스레드 원자 누산 = 명령 속도 적분 · 밀림 · 미끄러짐 빠짐) · 비상정지 진입 · BMS 충전(전류가 흐른 시간 · Ah · 충전 횟수 — BMS `Charging` + 무전류 문턱 · 5 s 넘는 공백은 세지 않음 · 1 분 안 끊김은 한 번) · 작업 완료 · 설비 이재. 벽시계 ±1h 에 움직이지 않음(단조 시계만). 알려진 한계 = 기록기 시작 전 1 초 · 새 부팅 첫 기동이 첫 커밋 전에 죽으면 그 부팅 PC 시간 과소 | Pulse | 시뮬에서 증가 · 벽시계 ±1h 드릴에서 튀지 않음 |
-| S2d | 충전 한 번의 기록(ADR-091 D2) — 시작 · 끝 잔량 · 걸린 시간 · Ah · 최고 셀 온도 · 보존 개수 상한 = 저장소 사건 표(**스키마 v2** — 저장 형식 변경이라 따로 리뷰) | Pulse | 스키마 이관 · 롤백 |
-| S2e | 부품 작동 횟수(ADR-091 D2) — 브레이크 체결 · 주 / 충전 컨택터 닫힘 · 키 = 장치 설정 이름(필드버스 슬레이브는 조립 때 이름) · 프로세스가 붙인 장치 이름을 기억하도록 배선 · **구현 #297 Pulse `e830adc4` · `59641034`(merge 대기)**: 체결 = 「모두 풀림 → 아님」 · 닫힘 = 「닫히지 않음 → 닫힘」 — 두 프레임이 본 전이만(첫 프레임 전 · 공백을 건넌 상태는 추측하지 않음) · 항목 = 부품 키 아래 `engagements` · `main_closes` · `charge_closes` · 필드버스 슬레이브 = 슬레이브의 `device_id()` | Pulse | 시뮬에서 증가 — 브레이크 = 프로세스 시험 · 충전 컨택터 = 충전 드릴(커밋된 값) |
+| S2d | ✅ **Done (merge `a5a0649b`)** — 충전 한 번의 기록(ADR-091 D2) — 시작 · 끝 잔량 · 걸린 시간 · Ah · 최고 셀 온도 · 보존 개수 상한 = 저장소 사건 표(**스키마 v2** — 저장 형식 변경이라 따로 리뷰) | Pulse | 스키마 이관 · 롤백 |
+| S2e | ✅ **Done (merge `25f5373f`)** — 부품 작동 횟수(ADR-091 D2) — 브레이크 체결 · 주 / 충전 컨택터 닫힘 · 키 = 장치 설정 이름(필드버스 슬레이브는 조립 때 이름) · 프로세스가 붙인 장치 이름을 기억하도록 배선 · **구현 #297 Pulse `e830adc4` · `59641034`(merge 대기)**: 체결 = 「모두 풀림 → 아님」 · 닫힘 = 「닫히지 않음 → 닫힘」 — 두 프레임이 본 전이만(첫 프레임 전 · 공백을 건넌 상태는 추측하지 않음) · 항목 = 부품 키 아래 `engagements` · `main_closes` · `charge_closes` · 필드버스 슬레이브 = 슬레이브의 `device_id()` | Pulse | 시뮬에서 증가 — 브레이크 = 프로세스 시험 · 충전 컨택터 = 충전 드릴(커밋된 값) |
 | S3 | 계약 — conduit 별도 메시지 `RobotCounters`(접속 때 + 바뀌면 최대 N분마다) + `RobotState.counters_revision` 한 칸 · 보고 없는 로봇 = 0 이 아니라 「보고 없음」 | 메인 + Pulse | ✅ Done #349(Pulse `0e7b953a` · merge `fad42d55`) — 잎 `counters` retained `RobotCounters{robot_id, head}` · `CounterChainRow{seq, kind, body, hash}` · 몸통 `CountersBody{seq, prev_hash, robot_id, taken_ms, robot, parts}` 바이트의 SHA-256 = hash · `RobotState.counters_revision` = 21(보고 없음 ≠ 0) · 10 분 · 접속 · 멈춤 · 관제 허브는 모르는 잎을 버림(섞인 버전 안전) · 게이트 = RT PC 로봇 2,037 · Windows 워크스페이스 4,446 / 0 · merge 뒤 conduit 67 / 0 |
-| S4 | 관제 사본 = 원장 `robot_counters`(로봇마다 최신 행 · 보존 정리 대상에서 뺌) · 조회 | 메인 | 승격 드릴에서 유지 |
+| S4 | ✅ **Done (#435 `b692a297`)** — 관제 사본 = 원장 `robot_counters`(로봇마다 최신 행 · 보존 정리 대상에서 뺌) · 조회 | 메인 | 승격 드릴에서 유지 |
 | S5 | Solution 사본(`serial_number` 키) · 조회 · 초기화 · 이관(감사) — 범위는 Q1 · Q3 답 · #292 Pulse 참고 = 「한 번도 센 적 없음」은 「보고한 사슬 행이 없음」(`StoredCounters::never_reported` — 새 PC 는 관제에 닿기 전에 기동부터 센다) → **복구 = 사본 + 로컬 값 · 사슬은 사본의 머리에서 잇는다**(보고 안 한 값은 사본이 없어 이중으로 세지 않는다) | 메인 | 통합 스위트 |
 | S6 | 콘솔 — 로봇 상세 누적 칸(디자인 요청) | 메인 | vitest · e2e |
 | S7 | 부품 수명 KPI(§6-1 `HealthGrade` 재정의 · 부품 축 · SoH) = **별도 Task 로 분리 권고** | — | — |

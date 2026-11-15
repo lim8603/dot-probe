@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#375) — S1 · S2 Done `8dd637f9` · S3 Done `9ac61338`(재승격 = ⑱-14 기동 때 Pulse)** — Master 「제안대로 진행하자」 · ADR-104 Accepted · 「시작」 · 「진행」 · **S4 Done `25e19032` · e2e(#384)** · 다음 = S5(⑱ 주행) |
+| 상태 | **In Progress (#384) — S1 · S2 Done `8dd637f9` · S3 Done `9ac61338` · S4 Done `25e19032`** — Master 「제안대로 진행하자」 · 「시작」 · 「진행」 |
 | Milestone | MS-015 교통 정책 |
 | 담당 | Forge + Lux + Sage |
 | 결정 | [ADR-104](../../03_design_artifacts/adrs/ADR-104_A_Robot_Done_With_Its_Work_Goes_To_The_Nearest_Wait_Node_Its_Model_May_Use.md) · ADR-095 · ADR-097 |

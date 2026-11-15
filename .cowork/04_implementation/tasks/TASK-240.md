@@ -5,7 +5,7 @@
 | 마일스톤 | MS-006 (현장 시뮬레이션) — MS-015 교통 드릴(⑱)의 판정 기준을 만든다 |
 | 근거 | ADR-101 Am.1 (#386 Accepted) · 도메인 원칙 P19 · ADR-079 Am.2 · Am.3 · 이월 B145 |
 | 좌석 | Forge(세계 · 판정) · Pulse(가상 스캐너 장치 · 모델) · Sage(리뷰) |
-| 상태 | **In Progress (#386)** — 설계 Accepted · 구현 착수 = ⑱-24 측정 뒤 |
+| 상태 | **In Progress (#388)** — 설계 Accepted · S1 – S6 Done · **S7 ⑱-27 판정 = 불합격(#388 · 새 결함 `SAFETY_FIELD_SET_UNCONFIRMED` → Pulse 고침)** · 그 뒤 ⑱-28 – ⑱-60 은 가상 스캐너를 켠 채 돌았다 |
 
 ## 목표
 

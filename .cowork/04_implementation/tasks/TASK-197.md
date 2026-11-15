@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Parked (#291)** — 트리거 = TASK-211 S6(A2-w) · 로봇 모델 파일을 손으로 놓지 않아야 할 때(A4) · TASK-211 S5 의 시계 드릴(A3) 중 먼저 · 「TASK-193 M5 · R9 뒤」 묶음은 풀렸다(TASK-193 Done #291) 〔닫기 전: **In Progress (#230) — A0 · A1 Done**(A1 드릴 `r11c_rejoin.py` 34/34 #230) — ADR-083 · Master 「승인」〕 |
+| 상태 | **Parked (#291)** — A0 · A1 Done · 트리거 = TASK-211 S6(A2-w) · 로봇 모델 파일을 손으로 놓지 않아야 할 때(A4) · TASK-211 S5 의 시계 드릴(A3) 중 먼저 |
 | 담당 | Forge + Sage |
 | Milestone | MS-008 · MS-005 |
 | Intent | INT-006 · INT-008 |

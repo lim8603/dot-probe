@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#271) — S1 · S3 Done · S2 = TASK-203 S1 에서 끝남 · 다음 = S4 관제 판단**(#268 Master 순서: TASK-203 S2 앞 → S3 → **TASK-203 S2 뒤**) · ADR-087 Accepted(#263 · Master 「모두 권고대로, 상한 시간은 관제 옵션 설정으로 변경 가능하도록」) |
+| 상태 | **In Progress (#271) — S1 · S3 Done · S2 = TASK-203 S1 · 다음 S4** |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |

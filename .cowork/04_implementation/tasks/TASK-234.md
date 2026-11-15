@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#362)** — **#362 S5c 사람 해제 · 문 점유 Done** — 관제 `POST /doors/{id}/closed` `972f396e`(역할 넷 · 409 = 선 알람 없음 · `ledger.door_closures` 0015 · 202 = DB 미기록 · `ZoneLive.polygon` = 문 구역 외곽) · 콘솔 `24592489`(문 구역 띠 · 「열린 채」 배지 · 알람 행 → 문 팝업 · 「닫힘 확인」 대화 · 로캘 셋) · 확인 = 관제 980 / 0 · vitest 542 / 0 · tsc · eslint · **미확인 = e2e(문 시나리오 하나 · Pulse ⑱ 주행이 8080 을 쓰는 동안 대기)** · ADR-102 Accepted(Master 「승인」) · S1 · S2 · S3(Pulse merge `4c909a12`) · S4 Done · S5 게이트 · 번역 Done · Pulse ⑰ 실제 스택 문 드릴 PASS(merge `2ee35c6b`) · 남음 S5c 사람 해제 · 문 점유(디자인 요청 42) |
+| 상태 | **In Progress (#362)** — ADR-102 Accepted · S1 계약 `7a73835b` · S2 · S3 Pulse merge `4c909a12` · S4 관제 `25c53999` · `e0ae0ac8` · `69c026c9` · S5 게이트 문 검사 넷 · 번역 `1ff05935` · Pulse 실제 스택 드릴 PASS merge `2ee35c6b`(#360) · **S5c 사람 해제 · 문 점유 Done #362**(관제 `972f396e` · 콘솔 `24592489`) · 남음 = e2e 문 시나리오 하나(실행 기록 없음) → Done 판정 · 시드 판정 목록(`LAYOUT_CHECKS`)의 문 검사 = TASK-220 S1b |
 | 담당 | Forge + Sage · 로봇 쪽 Pulse |
 | Milestone | MS-006 |
 | Intent | INT-002 · INT-003 |

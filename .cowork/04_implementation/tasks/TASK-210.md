@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#296)** — **S0 Done**(조립 라이브러리 · 시뮬레이터 첫 모양 · Windows 실측 · 설계안 D1 – D12 **Master 승인 #296** · ADR-070 Am.5 · 이름 = `servers/robot-sim` · `robot-sim-serve`) · **S1 Done #298**(명단 · 로봇마다 TLS · 관제 링크 · 개발 스택 두 대 · 두 로봇 주문 드릴 통과 · WSL 1 – 300 대 · 두 대 주행 주기 초과 0 — §6 · §6.1) · 50 대 이상 주행 측정 = TASK-220 S1 · 다음 = S2 기동(Solution 시뮬레이션 시작 → 시뮬레이터 켜짐 · 명단을 Solution 이 넘김) · S3 규모 — 순서 = 다음 시작점 〔#295: S0 승인 대기〕 〔#288 계획 편입: Master 「지금이라도 주행 시뮬레이터 서버 얼른 계획에 넣자 · 없을 줄이야」〕 |
+| 상태 | **In Progress (#296)** |
 | 담당 | Forge + Sage · 가상 로봇 조립(로봇 서버 라이브러리) = Pulse 와 경계 협의 |
 | Milestone | MS-006 |
 | Intent | INT-002 · INT-003 |

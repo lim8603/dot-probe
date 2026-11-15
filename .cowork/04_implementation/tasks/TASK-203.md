@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#275) — S0 · S1 Done · S2 Done(#268 앞부분 · #274 상태 사유 = TASK-204 S4 · #275 `cc45c6b5` 계약 판 · 레이아웃 · 시간 · 능력 — 남음 = 시계 문턱 관제 옵션 · 짐 항목은 TASK-205 S3) · S3 Done(걸쇠 #267 · D5 멈춤 다시 맞추기 #271 `c83f9623`) · 리뷰 003 R1 ~ R6 Done(`ff2b3025`)** · TASK-202 S3(url) Done #271 · 다음 = S2 남은 둘 → S5 콘솔(투입 조건 표시) · ADR-088 Accepted(Master 「이런 체계가 갖춰져 있다는게 중요하고 … 권고대로 처리」) |
+| 상태 | **In Progress (#275) — S0 · S1 · S3 Done · S2 Done(시계 문턱 관제 옵션 남음 · 짐 = TASK-205 S3) · 리뷰 003 Done** |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |

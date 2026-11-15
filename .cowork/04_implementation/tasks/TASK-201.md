@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#355) — S1 · S2 · S3 Done** · **#355 S3** `6ab41af8`(접수 `UnknownPayloadType` · 할 수 있는 로봇 = 받는 슬롯 ∧ 정격 ≥ 무게 · 배정 = `payload:<종류>` 능력(도크 선례) · 목록에서 사라진 종류 · 종류 없는 주문은 판정 안 함 · 라이브가 선언한 운반물 이름 변경 409 = ADR-086 Am.1 Master 「권고대로」) · 같은 세션 `5237a8b8` 승격 게이트 외곽 = 슬롯이 받는 운반물만 · 다음 = S4 작업양식 · S5 게이트(`payload_handling_covered` 가 종류 · 무게까지) · **S6 종류 없는 운반 주문 거절 + 드릴 · order-sim · 시험 `payload_type` 맞춤** · S7 화면(거절 사유 번역 · order-sim 막대) · 〔#338〕 (S1 `94d9c7af` — 마이그레이션 0107 이름 유일 · `Cell.payload_ids` · 슬롯 = 있는 운반물만 422 · 타입 포트 값 422 / **S2 `6a02bc93`** — TASK-230 S2 와 한 계약: `InitFleet` · `SyncFleet` `PayloadCatalog`(선언 운반물만 · 무게 · 부피 · 치수 · `handling` · 최대 노출 · 태그 풀어 씀 — 「안 보냄」과 「선언 0」을 메시지로 가름) · 옛 `payloads = 9` 기한 목록 그대로 함께 · `RobotConfig` += 정격 · 슬롯(받는 운반물 이름) · `Scope::Payloads` = 솔루션별 · `SyncFleetRequest` 낡은 주석 정정) · 다음 = S3 관제 판정(관제는 카탈로그를 보관만 — 접수 · 할당 판정은 아직) |
+| 상태 | **In Progress (#355) — S1 · S2 · S3 Done**(S3 `6ab41af8` 접수 · 배정 판정 · ADR-086 Am.1 라이브 운반물 이름 고정 · 다음 = S4 · S5 · S6 종류 없는 주문 · S7) · 〔#338〕(`94d9c7af` · 0107 · S2 = `6a02bc93` TASK-230 S2 와 같은 계약 — 선언 운반물 카탈로그 · `RobotConfig` 정격 · 슬롯 이름) · 다음 = S3 관제 판정 |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-008 · MS-007 |
 | Intent | INT-002 · INT-006 |
