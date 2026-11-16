@@ -1,33 +1,44 @@
 import { describe, expect, it } from 'vitest';
-import type { LiveSolution } from '../fleet/useLiveSolutions';
-import { pickSim, simulationsOf } from './useSimTarget';
+import { pickSim, simulationsOf, type SimSolution } from './useSimTarget';
 
-const solution = (id: string, lifecycle: string): LiveSolution => ({
+const row = (id: string, lifecycle: string, state: string, simulator: string | null = null) => ({
   id,
   name: id,
   lifecycle,
-  mapId: 'm',
-  mapVersionId: null,
-  consoleUrls: [],
+  state,
+  sim_order_sw_instance_id: simulator,
 });
 
 describe('simulationsOf', () => {
-  it('keeps only the running simulations: a live solution has no order simulator', () => {
-    const lives = [solution('live-1', 'live'), solution('sim-a', 'draft'), solution('sim-b', 'draft')];
-    expect(simulationsOf(lives).map((s) => s.id)).toEqual(['sim-a', 'sim-b']);
+  it('lists running simulations first, then drafts waiting with a simulator chosen', () => {
+    const rows = [
+      row('live-1', 'live', 'Running(Live)'),
+      row('wait-b', 'draft', 'Stopped', 'install'),
+      row('run-a', 'draft', 'Running(Simulation)'),
+      row('no-sim', 'draft', 'Created'),
+      row('wait-a', 'draft', 'Created', 'install'),
+      row('old', 'retired', 'Stopped', 'install'),
+    ];
+    expect(simulationsOf(rows).map((s) => [s.id, s.running])).toEqual([
+      ['run-a', true],
+      ['wait-a', false],
+      ['wait-b', false],
+    ]);
   });
 });
 
 describe('pickSim', () => {
-  const sims = [solution('sim-a', 'draft'), solution('sim-b', 'draft')];
+  const sim = (id: string, running: boolean): SimSolution => ({ id, name: id, lifecycle: 'draft', running });
+  const sims = [sim('run-a', true), sim('run-b', true), sim('wait-a', false)];
 
-  it('returns to the simulation picked last, else the first', () => {
-    expect(pickSim(sims, 'sim-b')?.id).toBe('sim-b');
-    expect(pickSim(sims, 'gone')?.id).toBe('sim-a');
-    expect(pickSim(sims, null)?.id).toBe('sim-a');
+  it('returns to the simulation picked last, waiting ones included', () => {
+    expect(pickSim(sims, 'run-b')?.id).toBe('run-b');
+    expect(pickSim(sims, 'wait-a')?.id).toBe('wait-a');
   });
 
-  it('picks nothing when no simulation runs', () => {
-    expect(pickSim([], 'sim-a')).toBeNull();
+  it('otherwise opens the first running one, never a waiting one on its own', () => {
+    expect(pickSim(sims, 'gone')?.id).toBe('run-a');
+    expect(pickSim([sim('wait-a', false)], null)).toBeNull();
+    expect(pickSim([], 'run-a')).toBeNull();
   });
 });

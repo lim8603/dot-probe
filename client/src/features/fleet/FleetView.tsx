@@ -1028,7 +1028,7 @@ export default function FleetView() {
           pickLabel={t('live.pick')}
           placeholder={t('live.none')}
           noResults={t('live.noResults')}
-          groups={{ live: t('live.groupLive'), simulation: t('live.groupSimulation') }}
+          groupOf={(option) => t(option.lifecycle === 'live' ? 'live.groupLive' : 'live.groupSimulation')}
           badgeOf={liveAlarmCountOf}
           badgeLabel={(n) => t('live.liveAlarms', { n })}
           open={liveListOpen}

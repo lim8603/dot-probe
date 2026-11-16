@@ -6,13 +6,15 @@
     "unauthorized": "认证已过期 · 请刷新"
   },
   "picker": {
-    "barLabel": "运行中的仿真",
+    "barLabel": "仿真方案",
     "pick": "选择仿真方案",
     "none": "没有运行中的仿真",
     "noResults": "没有搜索结果。",
     "consoleUnknown": "无法读取 {{name}} 订单模拟器地址",
     "boundElsewhere": "该订单模拟器当前正在运行其他方案",
-    "boundElsewhereName": "运行中的方案：{{name}}"
+    "boundElsewhereName": "运行中的方案：{{name}}",
+    "groupRunning": "运行中",
+    "groupIdle": "待运行"
   },
   "runBar": {
     "elapsed": "已运行",

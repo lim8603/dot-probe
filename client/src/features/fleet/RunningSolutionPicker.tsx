@@ -19,8 +19,8 @@ export interface RunningSolutionPickerProps<T extends PickableSolution> {
   pickLabel: string;
   placeholder: string;
   noResults: string;
-  /** Group headings; without them the list is not grouped. */
-  groups?: { live: string; simulation: string };
+  /** An option's group heading; without it the list is not grouped. Options come in group order. */
+  groupOf?: (option: T) => string;
   /** A count drawn on an option (active alarms, say); null or 0 draws nothing. */
   badgeOf?: (id: string) => number | null;
   badgeLabel?: (n: number) => string;
@@ -46,7 +46,7 @@ export default function RunningSolutionPicker<T extends PickableSolution>({
   pickLabel,
   placeholder,
   noResults,
-  groups,
+  groupOf,
   badgeOf,
   badgeLabel,
   open,
@@ -70,7 +70,7 @@ export default function RunningSolutionPicker<T extends PickableSolution>({
       </Typography>
       <Autocomplete
         options={options}
-        groupBy={groups ? (option) => (option.lifecycle === 'live' ? groups.live : groups.simulation) : undefined}
+        groupBy={groupOf}
         value={value}
         open={open}
         onOpen={onOpen}

@@ -139,9 +139,10 @@ function Centered({ children }: { children: ReactNode }) {
 }
 
 /**
- * Order simulation view: the running simulation picked above, then its simulator's run bar with
- * start, stop and reset, the tally, the schedule list with reservation editing, and recent
- * publications with targeted cancel.
+ * Order simulation view: the simulation picked above, then its simulator's run bar with start,
+ * stop and reset, the tally, the schedule list with reservation editing, and recent publications
+ * with targeted cancel. A simulation not running shows only its reservations, to edit before the
+ * start.
  */
 export default function OrderSimulationView() {
   const { t } = useTranslation(['simulation']);
@@ -169,10 +170,20 @@ export default function OrderSimulationView() {
         pickLabel={t('simulation:picker.pick')}
         placeholder={t('simulation:picker.none')}
         noResults={t('simulation:picker.noResults')}
+        groupOf={(option) => t(option.running ? 'simulation:picker.groupRunning' : 'simulation:picker.groupIdle')}
       />
     </Stack>
   );
 
+  // A simulation that is not running has no simulator to read: its reservations are edited for
+  // the next start.
+  if (target.picked && !target.picked.running) {
+    return (
+      <Frame bar={bar}>
+        <IdleReservations solutionId={target.picked.id} />
+      </Frame>
+    );
+  }
   if (target.picked && target.urlError !== null) {
     return (
       <Frame bar={bar}>
@@ -581,6 +592,118 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
         <Typography sx={{ mt: 1, fontSize: fs.caption, color: 'error.main' }}>
           {scenario.error}
         </Typography>
+      )}
+      <ReservationDialog
+        open={dialog.open}
+        row={dialog.row}
+        saving={saving}
+        error={dialog.open ? scenario.error : null}
+        onSave={(body) => void save(body)}
+        onClose={() => setDialog({ open: false, row: null })}
+      />
+      <ConfirmDeleteDialog
+        open={doomed !== null}
+        targetName={doomed?.name ?? ''}
+        deleting={saving}
+        onConfirm={() => void remove()}
+        onClose={() => setDoomed(null)}
+      />
+    </Box>
+  );
+}
+
+/**
+ * Reservations of a simulation that is not running, edited before its start (ADR-046). There are no
+ * run facts to show: the Solution rows are the whole truth until the simulator takes them at the
+ * start, so the table carries only what the reservation says.
+ */
+function IdleReservations({ solutionId }: { solutionId: string }) {
+  const { t } = useTranslation('simulation');
+  const scenario = useScenario(solutionId);
+  const [dialog, setDialog] = useState<{ open: boolean; row: SimulationReservation | null }>({
+    open: false,
+    row: null,
+  });
+  const [doomed, setDoomed] = useState<SimulationReservation | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const save = async (body: UpsertReservation) => {
+    setSaving(true);
+    const ok = dialog.row ? await scenario.updateRow(dialog.row, body) : await scenario.addRow(body);
+    setSaving(false);
+    if (ok) setDialog({ open: false, row: null });
+  };
+  const remove = async () => {
+    if (!doomed) return;
+    setSaving(true);
+    const ok = await scenario.removeRow(doomed);
+    setSaving(false);
+    if (ok) setDoomed(null);
+  };
+
+  return (
+    <Box component="section" data-testid="idle-reservations">
+      <Stack direction="row" alignItems="center" sx={{ mb: 1, gap: 1 }}>
+        <Typography sx={{ fontWeight: 700, flex: 1 }}>{t('schedules.title')}</Typography>
+        <Button
+          variant="outlined"
+          color="inherit"
+          startIcon={<AddIcon />}
+          onClick={() => setDialog({ open: true, row: null })}
+          data-testid="reservation-add"
+        >
+          {t('schedules.add')}
+        </Button>
+      </Stack>
+      {scenario.loading && scenario.rows.length === 0 ? (
+        <Typography color="text.secondary" sx={{ p: 2 }}>
+          {t('loading')}
+        </Typography>
+      ) : scenario.rows.length === 0 ? (
+        <EmptyState variant="panel" title={t('schedules.empty.title')} description={t('schedules.empty.boundBody')} />
+      ) : (
+        <Table>
+          <TableHead sx={{ '& th': { whiteSpace: 'nowrap' } }}>
+            <TableRow>
+              <TableCell>{t('schedules.col.name')}</TableCell>
+              <TableCell>{t('schedules.col.route')}</TableCell>
+              <TableCell align="right">{t('schedules.col.period')}</TableCell>
+              <TableCell align="right" sx={{ width: 76 }} />
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {scenario.rows.map((row) => (
+              <TableRow key={row.id}>
+                <TableCell>
+                  <Stack direction="row" alignItems="center" sx={{ gap: 1 }}>
+                    <Typography sx={{ fontSize: fs.body }}>{row.name}</Typography>
+                    {row.paused && <Chip label={t('schedules.paused')} />}
+                  </Stack>
+                  <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{row.payload_type}</Typography>
+                </TableCell>
+                <TableCell sx={{ fontSize: fs.body, whiteSpace: 'nowrap' }}>
+                  {row.origin} → {row.destination}
+                </TableCell>
+                <TableCell align="right" sx={{ fontSize: fs.body, fontVariantNumeric: 'tabular-nums' }}>
+                  {row.jitter_secs > 0 ? `${row.period_secs}s ±${row.jitter_secs}` : `${row.period_secs}s`}
+                </TableCell>
+                <TableCell align="right" sx={{ py: 0.5, px: 1, whiteSpace: 'nowrap' }}>
+                  <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
+                    <RowIconButton title={t('schedules.edit', { name: row.name })} onClick={() => setDialog({ open: true, row })}>
+                      <EditIcon />
+                    </RowIconButton>
+                    <RowIconButton title={t('schedules.delete', { name: row.name })} color="error" onClick={() => setDoomed(row)}>
+                      <DeleteIcon />
+                    </RowIconButton>
+                  </Stack>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {scenario.error && !dialog.open && (
+        <Typography sx={{ mt: 1, fontSize: fs.caption, color: 'error.main' }}>{scenario.error}</Typography>
       )}
       <ReservationDialog
         open={dialog.open}

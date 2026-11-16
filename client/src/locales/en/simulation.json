@@ -6,13 +6,15 @@
     "unauthorized": "Session expired · reload"
   },
   "picker": {
-    "barLabel": "Running simulation",
+    "barLabel": "Simulation solution",
     "pick": "Pick a simulation solution",
     "none": "No simulation is running",
     "noResults": "No results.",
     "consoleUnknown": "Could not read where the {{name}} order simulator is",
     "boundElsewhere": "This order simulator is running another solution now",
-    "boundElsewhereName": "Running: {{name}}"
+    "boundElsewhereName": "Running: {{name}}",
+    "groupRunning": "Running",
+    "groupIdle": "Waiting"
   },
   "runBar": {
     "elapsed": "Elapsed",

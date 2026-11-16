@@ -6,13 +6,15 @@
     "unauthorized": "인증 만료 · 새로고침 필요"
   },
   "picker": {
-    "barLabel": "실행 중 시뮬레이션",
+    "barLabel": "시뮬레이션 솔루션",
     "pick": "시뮬레이션 솔루션 선택",
     "none": "실행 중인 시뮬레이션이 없습니다",
     "noResults": "검색 결과가 없습니다.",
     "consoleUnknown": "{{name}} 주문 시뮬레이터 주소를 읽지 못했습니다",
     "boundElsewhere": "이 주문 시뮬레이터는 지금 다른 솔루션을 실행 중입니다",
-    "boundElsewhereName": "실행 중인 솔루션: {{name}}"
+    "boundElsewhereName": "실행 중인 솔루션: {{name}}",
+    "groupRunning": "실행 중",
+    "groupIdle": "대기"
   },
   "runBar": {
     "elapsed": "경과",

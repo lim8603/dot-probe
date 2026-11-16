@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useLiveSolutions, type LiveSolution } from '../fleet/useLiveSolutions';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { components } from '../../api/generated';
+import { fetchAllPages } from '../../api/pages';
+import { isRunning } from '../solution/solutionMeta';
 import { ORDER_SIM_URL, fetchOrderSimConsole } from './orderSimApi';
+
+type Solution = components['schemas']['Solution'];
 
 /** Browser storage key of the simulation solution picked last on this screen. */
 export const PICKED_SIM_KEY = 'probe.simulation.pickedSolution';
@@ -22,21 +26,44 @@ function savePickedSim(id: string | null): void {
   }
 }
 
-/** The running simulation solutions, in the order the picker lists them. */
-export function simulationsOf(lives: readonly LiveSolution[]): LiveSolution[] {
-  return lives.filter((l) => l.lifecycle !== 'live');
+/** A simulation solution the screen can show: one that runs, or one waiting with a simulator chosen. */
+export interface SimSolution {
+  id: string;
+  name: string;
+  lifecycle: string;
+  running: boolean;
 }
 
-/** The simulation on screen: the picked one, else the first; none when nothing runs. */
-export function pickSim(sims: readonly LiveSolution[], pickedId: string | null): LiveSolution | null {
-  return sims.find((s) => s.id === pickedId) ?? sims[0] ?? null;
+/**
+ * The simulations the picker lists: running ones first, then the drafts that chose an order
+ * simulator and are not running, whose reservations are edited before the start (ADR-046). A live
+ * solution has no order simulator; a retired one runs nothing again.
+ */
+export function simulationsOf(rows: readonly Pick<Solution, 'id' | 'name' | 'lifecycle' | 'state' | 'sim_order_sw_instance_id'>[]): SimSolution[] {
+  const sims = rows
+    .filter((s) => s.lifecycle !== 'live' && s.lifecycle !== 'retired')
+    .map((s) => ({ s, running: isRunning(String(s.state ?? '')) }))
+    .filter(({ s, running }) => running || Boolean(s.sim_order_sw_instance_id))
+    .map(({ s, running }) => ({ id: s.id, name: s.name, lifecycle: s.lifecycle, running }));
+  return sims.sort((a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name));
+}
+
+/**
+ * The simulation on screen: the picked one, else the first running one; none when nothing runs,
+ * and the screen then shows the console's own simulator. A waiting one opens only when picked.
+ */
+export function pickSim(sims: readonly SimSolution[], pickedId: string | null): SimSolution | null {
+  return sims.find((s) => s.id === pickedId) ?? sims.find((s) => s.running) ?? null;
 }
 
 export interface SimTarget {
-  sims: LiveSolution[];
-  picked: LiveSolution | null;
+  sims: SimSolution[];
+  picked: SimSolution | null;
   pick: (id: string | null) => void;
-  /** The simulator to read; null while the running list or the picked solution's address loads. */
+  /**
+   * The simulator to read; null while the list or the picked solution's address loads, and for a
+   * waiting solution, which has no simulator running for it.
+   */
   url: string | null;
   /** Solution could not say where the picked solution's simulator is; its reason. */
   urlError: string | null;
@@ -57,33 +84,49 @@ interface Resolved {
  * Solution cannot give is not replaced by the default: that may be another solution's simulator.
  */
 export function useSimTarget(): SimTarget {
-  const { lives, loading } = useLiveSolutions();
-  const sims = useMemo(() => simulationsOf(lives), [lives]);
+  const [sims, setSims] = useState<SimSolution[]>([]);
+  const [listed, setListed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchAllPages<Solution>('/solutions', { sort: 'name:asc' }, controller.signal)
+      .then((rows) => {
+        setSims(simulationsOf(rows));
+        setListed(true);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        // Without the list the screen still shows the console's own simulator.
+        setSims([]);
+        setListed(true);
+      });
+    return () => controller.abort();
+  }, []);
+
   const [pickedId, setPickedId] = useState<string | null>(loadPickedSim);
-  const picked = pickSim(sims, pickedId);
-  const pickedKey = picked?.id ?? null;
+  const picked = useMemo(() => pickSim(sims, pickedId), [sims, pickedId]);
+  const runningKey = picked?.running ? picked.id : null;
 
   const [resolved, setResolved] = useState<Resolved | null>(null);
   useEffect(() => {
-    if (pickedKey === null) return undefined;
+    if (runningKey === null) return undefined;
     const controller = new AbortController();
-    fetchOrderSimConsole(pickedKey, controller.signal)
-      .then((url) => setResolved({ solutionId: pickedKey, url, error: null }))
+    fetchOrderSimConsole(runningKey, controller.signal)
+      .then((url) => setResolved({ solutionId: runningKey, url, error: null }))
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
-        setResolved({ solutionId: pickedKey, url: null, error: err instanceof Error ? err.message : String(err) });
+        setResolved({ solutionId: runningKey, url: null, error: err instanceof Error ? err.message : String(err) });
       });
     return () => controller.abort();
-  }, [pickedKey]);
+  }, [runningKey]);
 
-  const own = resolved !== null && resolved.solutionId === pickedKey;
-  const url = loading ? null : pickedKey === null ? ORDER_SIM_URL : own ? resolved.url : null;
-  const urlError = pickedKey !== null && own ? resolved.error : null;
+  const own = resolved !== null && resolved.solutionId === runningKey;
+  const url = !listed || (picked !== null && !picked.running) ? null : runningKey === null ? ORDER_SIM_URL : own ? resolved.url : null;
+  const urlError = runningKey !== null && own ? resolved.error : null;
 
-  const pick = (id: string | null) => {
+  const pick = useCallback((id: string | null) => {
     savePickedSim(id);
     setPickedId(id);
-  };
+  }, []);
 
   return { sims, picked, pick, url, urlError };
 }
