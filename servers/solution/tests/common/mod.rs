@@ -280,6 +280,55 @@ async fn reclaim(pool: &PgPool) {
     }
 
     tx.commit().await.expect("commit reclaim");
+    retire_dead_live_addresses(pool).await;
+}
+
+/// Moves each fleet install of a test's live solution off a loopback address
+/// nothing listens on any more, to one no fleet can take.
+///
+/// A stand-in fleet's port goes back to the OS when its binary ends, but the
+/// live solution a suite left on it stays until that suite runs again. A start
+/// guard keeps a draft off every install at a live fleet's host and port, so a
+/// later stand-in handed the same port would turn any suite's draft away. Only
+/// dead addresses move: a stand-in still answering belongs to a binary running
+/// now and is that suite's to keep.
+async fn retire_dead_live_addresses(pool: &PgPool) {
+    let installs: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT DISTINCT i.id, i.service_url FROM solutions s
+           JOIN sw_instances i
+             ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+          WHERE s.lifecycle = 'live' AND s.name LIKE 't-%'
+            AND i.service_url LIKE 'http://127.0.0.1:%'",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("read live test installs");
+    for (id, url) in installs {
+        let Some(port) = url
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|port| port.parse::<u16>().ok())
+        else {
+            continue;
+        };
+        let answers = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            tokio::net::TcpStream::connect(("127.0.0.1", port)),
+        )
+        .await
+        .is_ok_and(|connected| connected.is_ok());
+        if answers {
+            continue;
+        }
+        sqlx::query(
+            "UPDATE sw_instances SET service_url = 'http://gone-' || id::text || '.invalid:21061'
+              WHERE id = $1 AND service_url = $2",
+        )
+        .bind(id)
+        .bind(&url)
+        .execute(pool)
+        .await
+        .expect("retire a dead live address");
+    }
 }
 
 /// The suite's solutions: by name, and any naming the suite's simulators or fleet
