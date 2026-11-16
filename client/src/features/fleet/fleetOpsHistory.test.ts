@@ -5,6 +5,7 @@ import {
   getRetention,
   opsRowToEvent,
   putRetention,
+  recordedWallMs,
   timelineBaseFrom,
 } from './fleetOpsHistory';
 import type {
@@ -71,6 +72,12 @@ describe('fleetOpsHistory — foldSeverityCounts', () => {
     expect(e.severity).toBe('Critical');
     expect(e.robot_id).toBe('R-7');
     expect(e.detail).toBe('e-stop');
+    // The row's own wall clock survives, so an earlier run's row is not placed by sim time.
+    expect(recordedWallMs(e)).toBe(1000);
+  });
+
+  it('recordedWallMs is null for a live event, which carries sim time only', () => {
+    expect(recordedWallMs({ sim_time_ms: 5, kind: 'AlarmRaised', category: 'Alarm' } as never)).toBeNull();
   });
 });
 

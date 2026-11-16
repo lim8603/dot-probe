@@ -1,7 +1,33 @@
 import type { useTranslation } from 'react-i18next';
 
+import { formatDateTime } from '../../lib/dateFormat';
+
 type FleetT = ReturnType<typeof useTranslation<'fleet'>>['t'];
 type Params = Record<string, string> | null | undefined;
+
+/**
+ * Times inside sentence values arrive as the database writes them, in UTC
+ * (`2026-11-16 10:19:22.689634+00`). A value named `*_at` reads in the viewer's local time like
+ * every other time on screen; one that does not parse stays as sent.
+ */
+function localTimes(params: Params): Params {
+  if (!params) return params;
+  let out: Record<string, string> | null = null;
+  for (const [key, value] of Object.entries(params)) {
+    if (!key.endsWith('_at')) continue;
+    // To ISO 8601: `T` between date and time, milliseconds only, and a `+hh:mm` offset.
+    const iso = value
+      .trim()
+      .replace(' ', 'T')
+      .replace(/(\.\d{3})\d+/, '$1')
+      .replace(/([+-]\d{2})$/, '$1:00');
+    const shown = formatDateTime(iso);
+    if (shown === '—') continue;
+    out ??= { ...params };
+    out[key] = shown;
+  }
+  return out ?? params;
+}
 
 /**
  * The alarm sentence in the viewer's language: the console's words for `code` filled with
@@ -18,7 +44,11 @@ export function alarmSentence(
   fallback: string | null | undefined,
 ): string | null {
   if (code) {
-    const worded = t(`alarm.message.${code}`, { ...params, context: params?.variant, defaultValue: '' });
+    const worded = t(`alarm.message.${code}`, {
+      ...localTimes(params),
+      context: params?.variant,
+      defaultValue: '',
+    });
     if (worded) return worded;
   }
   return fallback ?? null;

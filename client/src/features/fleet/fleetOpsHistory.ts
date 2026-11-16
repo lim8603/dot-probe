@@ -86,12 +86,15 @@ export async function fetchTimelineList(
  * Maps a server list row (`TimelineRow`) to the `FleetEvent` the panel renders, so events pulled
  * by "show more" merge with the live `timeline` in one shape.
  *
- * `sim_ms` is the sort and display key, which is only meaningful within one run (rows from before
- * a server restart do not order correctly against it). List only; markers and replay do not use it.
+ * `sim_ms` is the sort key, which is only meaningful within one run (rows from before a server
+ * restart do not order correctly against it). The row keeps its own `wall_ms` for display, since a
+ * row from an earlier run cannot be placed on the clock from sim time. List only; markers and
+ * replay do not use it.
  */
 export function opsRowToEvent(row: TimelineRow): FleetEvent {
   return {
     sim_time_ms: row.sim_ms,
+    wall_ms: row.wall_ms,
     kind: row.kind,
     category: row.category as FleetEvent['category'],
     robot_id: row.robot_id,
@@ -102,6 +105,15 @@ export function opsRowToEvent(row: TimelineRow): FleetEvent {
     code: row.code ?? null,
     params: row.params ?? null,
   } as FleetEvent;
+}
+
+/**
+ * The wall clock (epoch ms) an event pulled from the list carries, else null. Sim time restarts with
+ * each fleet run, so only this places an earlier run's row on the clock.
+ */
+export function recordedWallMs(event: FleetEvent): number | null {
+  const wall = (event as { wall_ms?: unknown }).wall_ms;
+  return typeof wall === 'number' && wall > 0 ? wall : null;
 }
 
 /**
