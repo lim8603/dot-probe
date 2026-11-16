@@ -40,9 +40,9 @@ test('a tag, a payload and a robot model override meet in one preview', async ({
 
   // The tag: a name in the dialog, then the card opens in edit mode for its presets.
   await page.goto('/master/payload-tags');
-  await expect(page.getByRole('heading', { name: '운반물 태그', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '주행 프로파일', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '추가' }).click();
-  await expect(dialog.getByText('운반물 태그 추가')).toBeVisible();
+  await expect(dialog.getByText('주행 프로파일 추가')).toBeVisible();
   await dialog.getByLabel('이름').fill(tag);
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -73,7 +73,7 @@ test('a tag, a payload and a robot model override meet in one preview', async ({
   // The preview works on the draft before it is saved.
   const table = page.getByTestId('drive-limits-table');
   await expect(table.locator('[data-axis="speed_mps"]')).toContainText('고정');
-  await expect(table.locator('[data-axis="lateral_accel_mps2"]')).toContainText(`태그 · ${tag}`);
+  await expect(table.locator('[data-axis="lateral_accel_mps2"]')).toContainText(`프로파일 · ${tag}`);
   await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
   await expect(page.getByTestId('payload-tags')).toContainText(tag);

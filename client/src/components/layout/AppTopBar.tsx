@@ -27,10 +27,11 @@ export default function AppTopBar() {
   const navigate = useNavigate();
   // Active fleet alarm count. On the fleet screen the visible floor's socket carries it (a snapshot
   // after disconnect is not the truth). Elsewhere no socket is open, so every live floor's fleet is
-  // asked instead; without that the bell read zero while a floor stood on an alarm.
+  // asked instead; without that the bell read zero while a floor stood on an alarm. A fleet serving
+  // another solution carries that solution's alarms, which the fleet screen covers.
   const onFleet = useLocation().pathname.startsWith('/fleet');
   const socketAlarms = useAppSelector((s) =>
-    s.fleet.connectionStatus === 'connected' ? s.fleet.alarms.length : 0,
+    s.fleet.connectionStatus === 'connected' && !s.fleet.servedElsewhere ? s.fleet.alarms.length : 0,
   );
   const polledAlarms = useAllLiveAlarmTotal(!onFleet);
   const alarms = onFleet ? socketAlarms : (polledAlarms ?? 0);

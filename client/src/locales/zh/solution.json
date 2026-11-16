@@ -861,7 +861,7 @@
       "gross_mass": "总重",
       "pair": "配对",
       "pinned": "固定",
-      "tag": "标签 · {{tag}}",
+      "tag": "配置 · {{tag}}",
       "calculated": "计算 · {{rule}}",
       "battery": "电池",
       "slowing_held": "受减速限制",
@@ -910,53 +910,53 @@
       "tabDrive": "行驶限值",
       "cog": "重心高度",
       "cogHalf": "留空 · 高度的一半",
-      "tags": "标签",
+      "tags": "行驶配置",
       "pinned": "固定数值"
     },
     "robot": {
       "tab": "行驶 · 车体",
-      "profile": "行驶曲线",
+      "profile": "行驶限值",
       "body": "车体",
       "bodyMass": "车体重量 (kg)",
       "supportWidth": "支撑宽度 (mm)",
       "deckHeight": "承载面高度 (mm)",
       "bodyCog": "车体重心高度 (mm)",
-      "overrides": "按载荷覆盖",
+      "overrides": "按载荷行驶限值",
       "overridePayload": "载荷",
-      "overrideAxes": "覆盖的轴",
+      "overrideAxes": "设定的轴",
       "overrideBands": "区间",
-      "overrideAdd": "+ 覆盖",
-      "overrideEdit": "编辑覆盖",
-      "overrideRemove": "删除覆盖",
-      "overrideDialogAdd": "添加按载荷覆盖",
-      "overrideDialogEdit": "编辑按载荷覆盖",
-      "overrideNoPayload": "没有可覆盖的载荷",
-      "overrideRemoveConfirm": "删除 {{payload}} 的覆盖"
+      "overrideAdd": "+ 载荷",
+      "overrideEdit": "编辑行驶限值",
+      "overrideRemove": "删除行驶限值",
+      "overrideDialogAdd": "添加按载荷行驶限值",
+      "overrideDialogEdit": "编辑按载荷行驶限值",
+      "overrideNoPayload": "没有可添加的载荷",
+      "overrideRemoveConfirm": "删除 {{payload}} 的行驶限值"
     }
   },
   "payloadTags": {
-    "title": "载荷标签",
+    "title": "行驶配置",
     "filterPlaceholder": "按名称搜索…",
-    "empty": "没有载荷标签",
+    "empty": "没有行驶配置",
     "columns": {
       "name": "名称",
       "payloads": "载荷"
     },
     "detail": {
-      "placeholderTitle": "请选择标签",
+      "placeholderTitle": "请选择行驶配置",
       "payloadCount": "载荷 {{count}}",
-      "presets": "各轴预设",
+      "presets": "各轴限值",
       "friction": "摩擦系数"
     },
     "form": {
-      "createTitle": "添加载荷标签",
+      "createTitle": "添加行驶配置",
       "name": "名称"
     },
     "validation": {
       "required": "请输入名称",
-      "taken": "已有同名标签"
+      "taken": "已有同名行驶配置"
     },
-    "deleteBlocked": "有 {{count}} 个载荷带有此标签"
+    "deleteBlocked": "有 {{count}} 个载荷使用此行驶配置"
   },
   "payloads": {
     "title": "载荷",
@@ -2562,12 +2562,12 @@
         "notices": {},
         "sections": {
           "s1": {
-            "title": "标签由现场创建",
-            "body": "产品不附带任何标签。按现场了解的性质（如液体、易振货物）各建一个标签，填写各轴预设、摩擦系数和振动区间。留空的轴表示该标签不作规定。"
+            "title": "行驶配置由现场创建",
+            "body": "产品不附带任何行驶配置。按现场了解的性质（如液体、易振货物）各建一个配置，填写各轴限值、摩擦系数和振动区间。留空的轴表示该配置不作规定。"
           },
           "s2": {
             "title": "立即生效",
-            "body": "修改标签后，带此标签的所有载荷的行驶限值立即改变。载荷在该轴固定的数值优先。载荷正在使用的标签不能删除。"
+            "body": "修改配置后，使用此配置的所有载荷的行驶限值立即改变。载荷在该轴固定的数值优先。载荷正在使用的配置不能删除。"
           }
         }
       },

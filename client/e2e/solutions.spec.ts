@@ -345,7 +345,7 @@ test('gate failure -> forced approval path (Layout Integrity)', async ({ page, r
   await page.getByRole('tab', { name: '승격 게이트' }).click();
   const gate = page.getByTestId('solution-gate-panel');
   await gate.getByRole('button', { name: '승격 실행', exact: true }).click();
-  await expect(gate.getByText(/핀된 배경 버전이 없습니다/)).toBeVisible();
+  await expect(gate.getByText(/고정된 배경 버전이 없습니다/)).toBeVisible();
   await expect(gate.getByText('일부 검증 항목이 실패했습니다')).toBeVisible();
 
   // Disabled until a reason is typed and the confirmation is checked; then forced promotion is possible.
@@ -532,7 +532,7 @@ test('run mode - not asked at creation, read-only on the compose tab, live is se
   const runModeRow = page.getByTestId('solution-run-mode-row');
   await expect(runModeRow).toBeVisible();
   await page.getByRole('button', { name: '시작', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('오더 시뮬레이터 · 로봇 시뮬레이터');
+  await expect(page.getByRole('alert')).toContainText('주문 시뮬레이터 · 로봇 시뮬레이터');
 
   // (4) The compose tab's mode is **read-only**: both options show but are disabled, and the tooltip says how it changes.
   const segment = runModeRow.getByTestId('solution-run-mode');

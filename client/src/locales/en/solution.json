@@ -861,7 +861,7 @@
       "gross_mass": "Gross mass",
       "pair": "Pair",
       "pinned": "Fixed",
-      "tag": "Tag · {{tag}}",
+      "tag": "Profile · {{tag}}",
       "calculated": "Calculated · {{rule}}",
       "battery": "Battery",
       "slowing_held": "Held by braking",
@@ -910,53 +910,53 @@
       "tabDrive": "Drive limits",
       "cog": "Centre of gravity height",
       "cogHalf": "Empty · half the height",
-      "tags": "Tags",
+      "tags": "Drive profiles",
       "pinned": "Fixed numbers"
     },
     "robot": {
       "tab": "Drive · body",
-      "profile": "Drive profile",
+      "profile": "Drive limits",
       "body": "Body",
       "bodyMass": "Body mass (kg)",
       "supportWidth": "Support width (mm)",
       "deckHeight": "Deck height (mm)",
       "bodyCog": "Body centre of gravity height (mm)",
-      "overrides": "Overrides by payload",
+      "overrides": "Drive limits by payload",
       "overridePayload": "Payload",
       "overrideAxes": "Axes set",
       "overrideBands": "Bands",
-      "overrideAdd": "+ Override",
-      "overrideEdit": "Edit override",
-      "overrideRemove": "Delete override",
-      "overrideDialogAdd": "Add override by payload",
-      "overrideDialogEdit": "Edit override by payload",
-      "overrideNoPayload": "No payload is left to override",
-      "overrideRemoveConfirm": "Deletes the override for {{payload}}"
+      "overrideAdd": "+ Payload",
+      "overrideEdit": "Edit drive limits",
+      "overrideRemove": "Delete drive limits",
+      "overrideDialogAdd": "Add drive limits by payload",
+      "overrideDialogEdit": "Edit drive limits by payload",
+      "overrideNoPayload": "No payload is left to add",
+      "overrideRemoveConfirm": "Deletes the drive limits for {{payload}}"
     }
   },
   "payloadTags": {
-    "title": "Payload tags",
+    "title": "Drive profiles",
     "filterPlaceholder": "Search by name…",
-    "empty": "No payload tags",
+    "empty": "No drive profiles",
     "columns": {
       "name": "Name",
       "payloads": "Payloads"
     },
     "detail": {
-      "placeholderTitle": "Select a tag",
+      "placeholderTitle": "Select a drive profile",
       "payloadCount": "Payloads {{count}}",
-      "presets": "Presets by axis",
+      "presets": "Limits by axis",
       "friction": "Friction coefficient"
     },
     "form": {
-      "createTitle": "Add payload tag",
+      "createTitle": "Add drive profile",
       "name": "Name"
     },
     "validation": {
       "required": "Enter a name",
-      "taken": "A tag with this name exists"
+      "taken": "A drive profile with this name exists"
     },
-    "deleteBlocked": "{{count}} payload(s) carry this tag"
+    "deleteBlocked": "{{count}} payload(s) use this drive profile"
   },
   "payloads": {
     "title": "Payloads",
@@ -2562,12 +2562,12 @@
         "notices": {},
         "sections": {
           "s1": {
-            "title": "Tags are made on site",
-            "body": "The product ships no tags. Make one for each property the site knows, such as liquid or vibration-sensitive loads, and enter its presets by axis, friction coefficient and vibration bands. An empty axis is one the tag says nothing about."
+            "title": "Drive profiles are made on site",
+            "body": "The product ships no drive profiles. Make one for each property the site knows, such as liquid or vibration-sensitive loads, and enter its limits by axis, friction coefficient and vibration bands. An empty axis is one the profile says nothing about."
           },
           "s2": {
             "title": "Changes apply at once",
-            "body": "Editing a tag changes the drive limits of every payload carrying it at once. A number a payload sets on that axis wins. A tag a payload carries cannot be deleted."
+            "body": "Editing a profile changes the drive limits of every payload using it at once. A number a payload sets on that axis wins. A profile a payload uses cannot be deleted."
           }
         }
       },
