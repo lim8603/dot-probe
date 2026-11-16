@@ -197,14 +197,17 @@ impl TravelTime {
         }
     }
 
-    /// Seconds along `leg`. A limit of zero is read as no limit: no robot
-    /// drives at it.
+    /// Seconds along `leg`.
     fn along(&self, leg: &Leg) -> f64 {
-        let speed = leg
-            .speed_limit
+        leg.cost / self.speed_on(leg)
+    }
+
+    /// The speed `leg` is driven at, m/s. A limit of zero is read as no limit:
+    /// no robot drives at it.
+    fn speed_on(&self, leg: &Leg) -> f64 {
+        leg.speed_limit
             .filter(|limit| *limit > 0.0)
-            .map_or(self.cruise_mps, |limit| limit.min(self.cruise_mps));
-        leg.cost / speed
+            .map_or(self.cruise_mps, |limit| limit.min(self.cruise_mps))
     }
 
     /// Seconds on the node between `arrive` and `leave`, the facings a robot
@@ -287,6 +290,33 @@ impl Leg {
             arrive: facing(arrive),
         }
     }
+}
+
+/// The nodes and links a search may not use, by id.
+struct ClosedSets<'a> {
+    nodes: HashSet<&'a str>,
+    links: HashSet<&'a str>,
+}
+
+impl<'a> ClosedSets<'a> {
+    fn of(nodes: &'a [String], links: &'a [String]) -> Self {
+        Self {
+            nodes: nodes.iter().map(String::as_str).collect(),
+            links: links.iter().map(String::as_str).collect(),
+        }
+    }
+}
+
+/// How long the quickest path to one goal takes from setting off along each
+/// link, as [`RouteGraph::times_to_with_links`] found it: what
+/// [`RouteGraph::time_from_link`] reads for a robot that stands on a link.
+/// Read only with the graph it was found on.
+#[derive(Debug, Clone, Default)]
+pub struct LegTimes {
+    /// `None` where the goal is unknown or closed: nothing reaches it.
+    goal: Option<String>,
+    /// Seconds by leg index, infinite where no path goes on from it.
+    left: Vec<f64>,
 }
 
 /// Open-set entry of a search by time: a leg and the least seconds known for it.
@@ -749,9 +779,74 @@ impl RouteGraph {
         travel: &TravelTime,
         busy: &Congestion,
     ) -> Result<PathResult, WorldError> {
+        let closed = ClosedSets::of(closed_nodes, closed_links);
+        self.quickest_from(start, None, goal, &closed, travel, busy)
+    }
+
+    /// [`quickest_path_avoiding`](Self::quickest_path_avoiding) for a robot on
+    /// the link `way_in`, given as its `(from, to)` nodes, that sets off from
+    /// its far end `to`: the turn at `to` from that link onto the first link of
+    /// the path is counted, as at any node a path passes. The path starts at
+    /// `to`. A pair no link joins counts no turn.
+    ///
+    /// # Errors
+    ///
+    /// As [`shortest_path_avoiding`](Self::shortest_path_avoiding).
+    pub fn quickest_path_arriving(
+        &self,
+        way_in: (&str, &str),
+        goal: &str,
+        closed_nodes: &[String],
+        closed_links: &[String],
+        travel: &TravelTime,
+        busy: &Congestion,
+    ) -> Result<PathResult, WorldError> {
+        let closed = ClosedSets::of(closed_nodes, closed_links);
+        let arrive = self.leg_between(way_in).map(|leg| leg.arrive);
+        self.quickest_from(way_in.1, arrive, goal, &closed, travel, busy)
+    }
+
+    /// The leg of the link from `way.0` to `way.1`: one link per pair.
+    fn leg_between(&self, way: (&str, &str)) -> Option<&Leg> {
+        self.legs_out
+            .get(way.0)
+            .into_iter()
+            .flatten()
+            .map(|&i| &self.legs[i])
+            .find(|leg| leg.to == way.1)
+    }
+
+    /// Seconds a robot `metres_left` short of the far end of the link `way`,
+    /// given as its `(from, to)` nodes, takes to reach that end and enter it:
+    /// the rest of the link at its own speed and what stands on its far node.
+    /// What stands on the link itself is left out: the robot standing or
+    /// driving there is most of it. `None` where no link joins the pair.
+    #[must_use]
+    pub fn time_to_far_end(
+        &self,
+        way: (&str, &str),
+        metres_left: f64,
+        travel: &TravelTime,
+        busy: &Congestion,
+    ) -> Option<f64> {
+        let leg = self.leg_between(way)?;
+        Some(metres_left / travel.speed_on(leg) + busy.nodes.get(&leg.to).copied().unwrap_or(0.0))
+    }
+
+    /// The search of [`quickest_path_avoiding`](Self::quickest_path_avoiding),
+    /// counting a turn onto the first link from `arrive`, the facing the robot
+    /// reaches `start` with, where it is known.
+    fn quickest_from(
+        &self,
+        start: &str,
+        arrive: Option<f64>,
+        goal: &str,
+        closed: &ClosedSets<'_>,
+        travel: &TravelTime,
+        busy: &Congestion,
+    ) -> Result<PathResult, WorldError> {
         let along = |leg: &Leg| travel.along(leg) + busy.on(leg);
-        let closed_nodes: HashSet<&str> = closed_nodes.iter().map(String::as_str).collect();
-        let closed_links: HashSet<&str> = closed_links.iter().map(String::as_str).collect();
+        let (closed_nodes, closed_links) = (&closed.nodes, &closed.links);
         for end in [start, goal] {
             if !self.nodes.contains_key(end) || closed_nodes.contains(end) {
                 return Err(WorldError::RouteNodeNotFound(end.to_owned()));
@@ -782,7 +877,8 @@ impl RouteGraph {
         for &first in self.legs_out.get(start).into_iter().flatten() {
             let leg = &self.legs[first];
             if open_leg(leg) {
-                reached[first] = along(leg);
+                let turn = arrive.map_or(0.0, |arrive| travel.corner(arrive, leg.leave));
+                reached[first] = turn + along(leg);
                 open.push(LegEntry {
                     leg: first,
                     score: reached[first] + left(&leg.to),
@@ -852,12 +948,27 @@ impl RouteGraph {
         travel: &TravelTime,
         busy: &Congestion,
     ) -> HashMap<String, f64> {
+        self.times_to_with_links(goal, closed_nodes, closed_links, travel, busy)
+            .0
+    }
+
+    /// [`times_to`](Self::times_to), with what the same search found for each
+    /// link, for [`time_from_link`](Self::time_from_link).
+    #[must_use]
+    pub fn times_to_with_links(
+        &self,
+        goal: &str,
+        closed_nodes: &[String],
+        closed_links: &[String],
+        travel: &TravelTime,
+        busy: &Congestion,
+    ) -> (HashMap<String, f64>, LegTimes) {
         let along = |leg: &Leg| travel.along(leg) + busy.on(leg);
         let closed_nodes: HashSet<&str> = closed_nodes.iter().map(String::as_str).collect();
         let closed_links: HashSet<&str> = closed_links.iter().map(String::as_str).collect();
         let mut times: HashMap<String, f64> = HashMap::new();
         if !self.nodes.contains_key(goal) || closed_nodes.contains(goal) {
-            return times;
+            return (times, LegTimes::default());
         }
         times.insert(goal.to_owned(), 0.0);
         let open_leg = |leg: &Leg| {
@@ -906,7 +1017,47 @@ impl RouteGraph {
                 }
             }
         }
-        times
+        let legs = LegTimes {
+            goal: Some(goal.to_owned()),
+            left,
+        };
+        (times, legs)
+    }
+
+    /// How long the quickest path to the goal of `times` takes a robot
+    /// `metres_left` short of the far end of the link `way`, given as its
+    /// `(from, to)` nodes, in seconds: the rest of the link and what stands on
+    /// its far node ([`time_to_far_end`](Self::time_to_far_end)), the turn
+    /// there onto the next link, and the path on, as
+    /// [`quickest_path_arriving`](Self::quickest_path_arriving) would find it.
+    /// `None` where no path goes on from the link.
+    #[must_use]
+    pub fn time_from_link(
+        &self,
+        times: &LegTimes,
+        way: (&str, &str),
+        metres_left: f64,
+        travel: &TravelTime,
+        busy: &Congestion,
+    ) -> Option<f64> {
+        let goal = times.goal.as_deref()?;
+        let leg = self.leg_between(way)?;
+        let to_end = self.time_to_far_end(way, metres_left, travel, busy)?;
+        if leg.to == goal {
+            return Some(to_end);
+        }
+        let on = self
+            .legs_out
+            .get(&leg.to)
+            .into_iter()
+            .flatten()
+            .filter_map(|&next| {
+                let left = *times.left.get(next)?;
+                left.is_finite()
+                    .then(|| travel.corner(leg.arrive, self.legs[next].leave) + left)
+            })
+            .min_by(f64::total_cmp)?;
+        Some(to_end + on)
     }
 
     /// Get a node by ID.

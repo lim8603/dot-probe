@@ -569,3 +569,86 @@ fn time_takes_the_longer_way_when_it_is_quicker() {
         .unwrap();
     assert_eq!(long_wait.node_ids, ["A", "M", "D"]);
 }
+
+/// `A` (0, 0) → `B` (10, 0) and `S` (10, -10) → `B`, the two ways onto `B`;
+/// from `B` to `G` (20, 10) either up to `C` (10, 10) and right, or right to
+/// `D` (20, 0) and up: as long, one right-angle corner on each beyond `B`.
+fn two_ways_on_from_b() -> RouteGraph {
+    let at = [
+        ("A", 0.0, 0.0),
+        ("B", 10.0, 0.0),
+        ("S", 10.0, -10.0),
+        ("C", 10.0, 10.0),
+        ("D", 20.0, 0.0),
+        ("G", 20.0, 10.0),
+    ];
+    let nodes = at
+        .iter()
+        .map(|&(id, x, y)| RouteNode {
+            id: id.to_owned(),
+            ..node(0, (x, y), false)
+        })
+        .collect();
+    let named = |id: &str, from: &str, to: &str| RouteLink {
+        id: id.to_owned(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+        ..link(0, 0, 0, None)
+    };
+    let links = [
+        named("AB", "A", "B"),
+        named("SB", "S", "B"),
+        named("BC", "B", "C"),
+        named("CG", "C", "G"),
+        named("BD", "B", "D"),
+        named("DG", "D", "G"),
+    ];
+    RouteGraph::from_nodes_and_links(nodes, &links)
+}
+
+/// A robot on a link reaching `B` turns there onto the first link of its
+/// path, as a robot passing `B` would: the path that goes straight on at `B`
+/// is the quicker, whichever way the robot comes in, and the time read off
+/// one search back from the goal is the time of that path.
+#[test]
+fn a_robot_on_a_link_counts_the_turn_at_the_node_ahead() {
+    let graph = two_ways_on_from_b();
+    let travel = TravelTime {
+        cruise_mps: 1.0,
+        turn_s_per_rad: 1.0,
+        stop_s: 2.0,
+    };
+    let none = Congestion::default();
+    let corner = 2.0 + std::f64::consts::FRAC_PI_2;
+
+    let from_a = graph
+        .quickest_path_arriving(("A", "B"), "G", &[], &[], &travel, &none)
+        .unwrap();
+    assert_eq!(from_a.node_ids, ["B", "D", "G"]);
+    assert!(
+        close(from_a.total_cost, 20.0 + corner),
+        "{}",
+        from_a.total_cost
+    );
+    let from_s = graph
+        .quickest_path_arriving(("S", "B"), "G", &[], &[], &travel, &none)
+        .unwrap();
+    assert_eq!(from_s.node_ids, ["B", "C", "G"]);
+
+    let busy = Congestion {
+        nodes: [("B".to_owned(), 3.0)].into(),
+        ..Congestion::default()
+    };
+    let (_, legs) = graph.times_to_with_links("G", &[], &[], &travel, &busy);
+    let from_link = graph
+        .time_from_link(&legs, ("A", "B"), 4.0, &travel, &busy)
+        .unwrap();
+    assert!(
+        close(from_link, 4.0 + 3.0 + 20.0 + corner),
+        "the rest of the link, what stands on B, the path on: {from_link}"
+    );
+    assert_eq!(
+        graph.time_from_link(&legs, ("A", "G"), 4.0, &travel, &busy),
+        None
+    );
+}

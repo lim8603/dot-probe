@@ -44,8 +44,8 @@ use probe_orchestration::{
     TrafficPort, ZoneOccupancy, ZoneRequest,
 };
 use probe_world::{
-    BundleRef, Departure, Equipment, LayoutBundle, LinkShape, PathResult, PinnedProtocol, Port,
-    ProtocolExecutor, RouteGraph, RouteNode, TravelTime, WorldError, Zone, ZoneTaxonomy,
+    BundleRef, Departure, Equipment, LayoutBundle, LegTimes, LinkShape, PathResult, PinnedProtocol,
+    Port, ProtocolExecutor, RouteGraph, RouteNode, TravelTime, WorldError, Zone, ZoneTaxonomy,
     node_constraint,
 };
 
@@ -353,6 +353,9 @@ struct RouteCosts {
     closed: Closed,
     busy: Arc<congestion::Busyness>,
     costs: Arc<HashMap<String, f64>>,
+    /// The same search by link, for a robot standing on one; empty with
+    /// routes costed by metres, where the turn at the node ahead is not costed.
+    legs: Arc<LegTimes>,
 }
 
 /// How a wait node stands to a robot's model, in the order a robot is sent to
@@ -1074,6 +1077,29 @@ impl WorldContext {
         Ok(path)
     }
 
+    /// [`Self::quickest_route_for`] from the far end of the link `way_in`,
+    /// given as its `(from, to)` nodes, for a robot on that link: the turn at
+    /// `to` onto the route is counted. Routes costed by time only.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    fn quickest_route_arriving(
+        &self,
+        way_in: (&str, &str),
+        destination: &str,
+        reach: &Reach,
+    ) -> Result<PathResult, WorldError> {
+        let (nodes, links) = self.closed_for(way_in.1, destination, reach);
+        self.graph.quickest_path_arriving(
+            way_in,
+            destination,
+            &nodes,
+            &links,
+            &self.travel(reach),
+            &self.costing.busy.seconds,
+        )
+    }
+
     /// The nodes `input`'s robot can set off for from where it stands, each
     /// with the metres it drives to reach it: the node it stands at, as
     /// [`Self::node_at`] reads it, else the far ends of the links it stands on
@@ -1234,6 +1260,22 @@ impl WorldContext {
         self.exits(input, Bound::To(goal))
             .into_iter()
             .filter_map(|(node, lead, from)| {
+                if self.costing.times.by_time
+                    && let Some(behind) = from.as_deref()
+                {
+                    let busy = &self.costing.busy.seconds;
+                    let to_end =
+                        self.graph
+                            .time_to_far_end((behind, &node), lead, &travel, busy)?;
+                    let on = if node == goal {
+                        0.0
+                    } else {
+                        self.quickest_route_arriving((behind, &node), goal, &reach)
+                            .ok()?
+                            .total_cost
+                    };
+                    return Some((to_end + on, node, from));
+                }
                 let cost = if node == goal {
                     0.0
                 } else {
@@ -1262,20 +1304,21 @@ impl WorldContext {
     fn costs_back(&self, goal: &str, closed: Closed, reach: &Reach) -> RouteCosts {
         let travel = self.travel(reach);
         let busy = Arc::clone(&self.costing.busy);
-        let costs = if self.costing.times.by_time {
+        let (costs, legs) = if self.costing.times.by_time {
             self.graph
-                .times_to(goal, &closed.0, &closed.1, &travel, &busy.seconds)
+                .times_to_with_links(goal, &closed.0, &closed.1, &travel, &busy.seconds)
         } else {
             let mut metres = self.graph.costs_to(goal, &closed.0, &closed.1);
             for cost in metres.values_mut() {
                 *cost /= travel.cruise_mps;
             }
-            metres
+            (metres, LegTimes::default())
         };
         RouteCosts {
             closed,
             busy,
             costs: Arc::new(costs),
+            legs: Arc::new(legs),
         }
     }
 
@@ -1304,7 +1347,21 @@ impl WorldContext {
         let travel = self.travel(reach);
         exits
             .iter()
-            .filter_map(|(node, lead, _)| {
+            .filter_map(|(node, lead, from)| {
+                // On a link, the robot turns at the node ahead onto the route
+                // on and meets what stands there, as one passing it does.
+                if self.costing.times.by_time
+                    && let Some(from) = from.as_deref()
+                    && let Some(cost) = self.graph.time_from_link(
+                        &back.legs,
+                        (from, node),
+                        *lead,
+                        &travel,
+                        &back.busy.seconds,
+                    )
+                {
+                    return Some(cost);
+                }
                 let cost = if node == goal {
                     0.0
                 } else if let Some(cost) = back.costs.get(node) {
@@ -1386,6 +1443,7 @@ impl WorldContext {
             } else {
                 Busy::default()
             },
+            arriving_from: None,
         }
     }
 
@@ -10048,6 +10106,14 @@ impl FleetCore {
             dispatches,
             &mut held,
         ));
+        signals.extend(self.give_held_robots_on(
+            &free_tasks,
+            &context,
+            inputs,
+            &mut allocations,
+            dispatches,
+            &mut held,
+        ));
         let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
         self.judge_held(&held, &planned, inputs);
         let left = free_tasks
@@ -13822,6 +13888,74 @@ impl FleetCore {
         signals
     }
 
+    /// Gives the robots whose work this tick was held back to the free work no
+    /// robot took, in rounds, while a round frees a robot.
+    ///
+    /// The scheduler hands each robot one task, so a robot given work it does
+    /// not drive to this tick (no route, a port's protocol or PIO module
+    /// missing, idle robots in the way) is passed over for the work behind it.
+    /// Given the same work again every tick, it would keep that work waiting
+    /// for as long as the work ahead cannot go: one order would stop others.
+    /// Held work is not offered again this tick: [`Self::offer_elsewhere`] has
+    /// already offered it to every robot left. Each round allocates work out of
+    /// those left, so the rounds end.
+    fn give_held_robots_on(
+        &mut self,
+        free: &[TaskView],
+        context: &AllocationContext,
+        inputs: &[RobotInput],
+        allocations: &mut Vec<Allocation>,
+        dispatches: &mut Vec<DispatchIntent>,
+        held: &mut HeldBack,
+    ) -> Vec<UpdateReadySignal> {
+        let mut signals = Vec::new();
+        loop {
+            let sent: HashSet<Uuid> = dispatches.iter().map(|d| d.robot_id).collect();
+            let given: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
+            let freed = context
+                .robots
+                .iter()
+                .any(|r| given.contains(&r.robot_id) && !sent.contains(&r.robot_id));
+            if !freed {
+                break;
+            }
+            let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
+            let tasks: Vec<TaskView> = free
+                .iter()
+                .filter(|t| !planned.contains(&t.task_id))
+                .cloned()
+                .collect();
+            if tasks.is_empty() {
+                break;
+            }
+            let round = AllocationContext {
+                tasks: tasks.clone(),
+                robots: context
+                    .robots
+                    .iter()
+                    .filter(|r| !sent.contains(&r.robot_id))
+                    .cloned()
+                    .collect(),
+                estimates: context.estimates.clone(),
+            };
+            let more = self.scheduler.allocate(&round);
+            if more.is_empty() {
+                break;
+            }
+            signals.extend(self.dispatch_allocations(&more, inputs, dispatches, held));
+            allocations.extend(more);
+            signals.extend(self.offer_elsewhere(
+                &tasks,
+                &context.estimates,
+                inputs,
+                allocations,
+                dispatches,
+                held,
+            ));
+        }
+        signals
+    }
+
     /// Settle what this tick held back: each kind keeps its tasks and its alarm.
     fn judge_held(&mut self, held: &HeldBack, planned: &HashSet<Uuid>, inputs: &[RobotInput]) {
         self.judge_unroutable(&held.unroutable, planned);
@@ -14248,9 +14382,10 @@ impl FleetCore {
             };
             // A robot that joins links is told the link it stands on: the route
             // starts at that link's start node, already behind it.
-            let joined = link_from.filter(|_| joins_links(input));
             let mut req =
                 world.plan_request(spec.task_id, robot_id, origin, target, &Reach::of(input));
+            req.arriving_from.clone_from(&link_from);
+            let joined = link_from.filter(|_| joins_links(input));
             self.keep_round_doors(world, spec.task_id, &mut req);
             let toward = world.lane_links_toward(&self.standing_nodes(robot_id, inputs));
             Some((req, toward, input.position, joined))
@@ -25060,6 +25195,44 @@ pub(crate) mod tests {
         assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
         assert_eq!(d.dispatches[0].robot_id, capable.robot_id);
         assert!(!alarm_up(&core));
+    }
+
+    /// Work no route reaches, waiting ahead in the queue, does not keep the
+    /// robot it is given from work behind it that the robot can reach: the
+    /// robot its drive is held back from is given the work behind, the same
+    /// tick, and the work ahead waits with its alarm.
+    #[test]
+    fn work_no_route_reaches_does_not_keep_its_robot_from_work_behind() {
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        let links = [graph.links().to_vec(), two_way("IB", "I", "B").to_vec()].concat();
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones);
+        core.set_overrides(Overrides::from_wire([
+            ("link", "IB", false),
+            ("link", "IB~r", false),
+        ]));
+        let (blocked, _) = nav_mission_to("I");
+        let (reachable, reachable_task) = nav_mission_to("B");
+        core.submit_mission(blocked).unwrap();
+        core.submit_mission(reachable).unwrap();
+        let robot = input(Uuid::new_v4(), 0.0, 0.0, true);
+
+        let d = core.begin_tick(std::slice::from_ref(&robot));
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(d.dispatches[0].task_uuid, reachable_task);
+        assert_eq!(d.dispatches[0].robot_id, robot.robot_id);
+        assert!(
+            core.active_alarms()
+                .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE),
+            "the work ahead waits for a way, and says so"
+        );
     }
 
     /// A robot holding a way out goes on once the robot asking moves only if

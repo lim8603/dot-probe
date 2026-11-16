@@ -50,7 +50,8 @@ pub struct BusyWeights {
     pub standing_ms: u32,
     /// What a robot driving a link adds to it for one that follows.
     pub following_ms: u32,
-    /// What a robot driving a link adds to the link back the other way.
+    /// What a robot driving or standing on a link adds to the link back the
+    /// other way; one standing longer adds the time it has stood.
     pub opposing_ms: u32,
     /// What each robot adds to a node its route has yet to pass.
     pub bound_ms: u32,
@@ -202,6 +203,12 @@ impl FleetCore {
                             if let Some(id) = link_ids.get(&(from, to)) {
                                 tally.link(id, ms);
                             }
+                            // A two-way lane is one lane: standing in it, the
+                            // robot is in the way back too, and faces whoever
+                            // comes along it.
+                            if let Some(id) = link_ids.get(&(to, from)) {
+                                tally.link(id, ms.max(weights.opposing_ms));
+                            }
                         }
                     }
                 }
@@ -216,9 +223,12 @@ impl FleetCore {
                     }
                 }
             }
-            // The nodes it has yet to reach: the one it drives to and on.
+            // The nodes it has yet to reach: the one it drives to and on. One
+            // yet to set off stands on the first, and already adds to it.
             if let (Some(route), Some(next)) = (self.routes.get(&robot), input.route_next) {
-                for node in route.iter().skip(next) {
+                let here =
+                    usize::from(node.is_some() && route.get(next).map(String::as_str) == node);
+                for node in route.iter().skip(next + here) {
                     tally.node(node, weights.bound_ms);
                 }
             }
@@ -376,6 +386,48 @@ mod tests {
         );
     }
 
+    /// A robot on the link `A` (0, 0) → `B` (10, 0), facing along it, turns at
+    /// `B` onto its route: up to `C` (10, 8) and on to `G` (20, 9) is a little
+    /// shorter, but turns at `B`, where right to `D` (20, 0) and up goes
+    /// straight on. Its route is the one that goes straight on.
+    #[test]
+    fn a_robot_on_a_link_is_routed_by_the_turn_at_the_node_ahead() {
+        let nodes = vec![
+            node("A", 0.0, 0.0),
+            node("B", 10.0, 0.0),
+            node("C", 10.0, 8.0),
+            node("D", 20.0, 0.0),
+            node("G", 20.0, 9.0),
+        ];
+        let links = [
+            link("AB", "A", "B"),
+            link("BC", "B", "C"),
+            link("CG", "C", "G"),
+            link("BD", "B", "D"),
+            link("DG", "D", "G"),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![]);
+        core.set_drive_times(GradeTimes {
+            by_time: true,
+            ..GradeTimes::default()
+        });
+        let (mission, _) = nav_mission_to("G");
+        core.submit_mission(mission).unwrap();
+
+        let decision = core.begin_tick(&[input(Uuid::new_v4(), 5.0, 0.0, true)]);
+        assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+        assert_eq!(
+            decision.dispatches[0].spec.parameters["route"],
+            serde_json::json!(["B", "D", "G"])
+        );
+    }
+
     /// Each robot adds to the nodes its route has yet to pass, and no place
     /// adds more than the cap.
     #[test]
@@ -414,6 +466,37 @@ mod tests {
             reading.ms.nodes.iter().all(|(_, ms)| *ms <= 1_000),
             "{:?}",
             reading.ms.nodes
+        );
+    }
+
+    /// A robot yet to set off from its route's first node adds to that node
+    /// once, as the robot standing there, and not again as bound for it.
+    #[test]
+    fn a_robot_yet_to_set_off_is_not_also_bound_for_the_node_it_stands_on() {
+        let mut core = core_with_a_way_round();
+        let mut setting_off = input(Uuid::new_v4(), 0.0, 0.0, false);
+        setting_off.route_next = Some(0);
+        core.routes.insert(
+            setting_off.robot_id,
+            vec!["A".to_owned(), "M".to_owned(), "B".to_owned()],
+        );
+        core.spots.insert(
+            setting_off.robot_id,
+            crate::fleet_core::Spot {
+                position: (0.0, 0.0),
+                node: Some("A".to_owned()),
+                by: None,
+            },
+        );
+        let world = core.world.as_ref().expect("a world");
+        let reading = core.read_the_way(world, std::slice::from_ref(&setting_off), 0);
+        assert_eq!(
+            reading.ms.nodes,
+            [
+                ("A".to_owned(), 5_000),
+                ("B".to_owned(), 500),
+                ("M".to_owned(), 500)
+            ]
         );
     }
 
@@ -459,6 +542,14 @@ mod tests {
         assert_eq!(
             reading.ms.links,
             [("AM".to_owned(), 1_000), ("MA".to_owned(), 20_000)]
+        );
+
+        driving.drive.speed = 0.0;
+        let reading = core.read_the_way(world, std::slice::from_ref(&driving), 0);
+        assert_eq!(
+            reading.ms.links,
+            [("AM".to_owned(), 5_000), ("MA".to_owned(), 20_000)],
+            "a robot standing on a two-way lane blocks the way back as well"
         );
 
         let (waiting, holding) = (Uuid::new_v4(), Uuid::new_v4());

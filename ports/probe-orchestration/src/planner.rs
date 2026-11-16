@@ -33,6 +33,13 @@ pub struct PlanRequest {
     /// the time it saves. Read only with `travel`. See ADR-109.
     #[serde(default)]
     pub busy: Busy,
+    /// The node behind a robot that stands on the link from it into
+    /// `origin`: a route by time counts the turn at `origin` from that link
+    /// onto the first link of the route, as at any node a route passes.
+    /// `None` for a robot on `origin`, whose facing there is not counted.
+    /// Read only with `travel`. See ADR-109.
+    #[serde(default)]
+    pub arriving_from: Option<String>,
 }
 
 /// What stands in the way of a route right now, as the time it adds: the
@@ -127,6 +134,7 @@ mod tests {
             closed_links: Vec::new(),
             travel: None,
             busy: Busy::default(),
+            arriving_from: None,
         }
     }
 

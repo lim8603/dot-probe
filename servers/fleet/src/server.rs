@@ -640,6 +640,7 @@ mod tests {
                 closed_links: Vec::new(),
                 travel: None,
                 busy: probe_orchestration::Busy::default(),
+                arriving_from: None,
             })
             .unwrap();
         assert_eq!(plan.waypoints, vec!["A", "B"]);

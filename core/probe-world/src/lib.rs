@@ -46,7 +46,7 @@ pub use layout_bundle::{
 pub use probe_math::nurbs;
 pub use protocol::{PinnedProtocol, ProtocolBody, SignalRole, StageAction};
 pub use route_graph::{
-    Congestion, Departure, LinkExit, LinkShape, PathResult, RouteGraph, TravelTime,
+    Congestion, Departure, LegTimes, LinkExit, LinkShape, PathResult, RouteGraph, TravelTime,
 };
 pub use types::{Polygon, Pose, ZoneTaxonomy};
 pub use world_model::WorldModel;
