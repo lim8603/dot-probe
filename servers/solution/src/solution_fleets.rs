@@ -39,7 +39,7 @@
 //! the two choices (`main` or `backup`) breaks the rule, so the console marks that
 //! one and words it in the operator's language.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -533,7 +533,12 @@ pub async fn start_refusal(
     backup: Option<Uuid>,
     server_fleet: Option<&str>,
 ) -> ApiResult<Option<ApiError>> {
-    if let Some(reserved) = live_reserved(conn, Some(solution), &fields(main, backup)).await? {
+    let mut chosen = Vec::new();
+    for (field, install) in fields(main, backup) {
+        let (same, _) = one_fleet_with(&mut *conn, &[install], None).await?;
+        chosen.extend(same.into_iter().map(|same| (field, same)));
+    }
+    if let Some(reserved) = live_reserved(conn, Some(solution), &chosen).await? {
         return Ok(Some(reserved));
     }
     if let (None, Some(url)) = (main, server_fleet) {
@@ -572,6 +577,45 @@ async fn installs_at(conn: &mut PgConnection, url: &str) -> ApiResult<Vec<Uuid>>
         .collect())
 }
 
+/// The installs whose fleet is the one `installs` reach, and whether the
+/// server's fleet address `server_fleet` reaches it too: `installs` and every
+/// other install whose gRPC address, as a start would dial it, is at the same
+/// host and port. Two installs written for one fleet process are one fleet;
+/// judged by id, a solution on each would run on it at once.
+async fn one_fleet_with(
+    conn: &mut PgConnection,
+    installs: &[Uuid],
+    server_fleet: Option<&str>,
+) -> ApiResult<(Vec<Uuid>, bool)> {
+    let rows: Vec<(Uuid, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT id, host_address, service_url FROM sw_instances")
+            .fetch_all(conn)
+            .await?;
+    let at = |host: &Option<String>, service: &Option<String>| {
+        crate::fleet_client::install_url(
+            host.as_deref(),
+            service.as_deref(),
+            false,
+            crate::fleet_client::DEFAULT_FLEET_GRPC_PORT,
+        )
+        .map(|url| reached_at(&url))
+    };
+    let places: HashSet<String> = rows
+        .iter()
+        .filter(|(id, _, _)| installs.contains(id))
+        .filter_map(|(_, host, service)| at(host, service))
+        .collect();
+    let same = rows
+        .iter()
+        .filter(|(id, host, service)| {
+            installs.contains(id) || at(host, service).is_some_and(|place| places.contains(&place))
+        })
+        .map(|(id, _, _)| *id)
+        .collect();
+    let server = server_fleet.is_some_and(|url| places.contains(&reached_at(url)));
+    Ok((same, server))
+}
+
 /// The `host:port` a gRPC URL reaches: the scheme and any path dropped, the host
 /// lowercased, the fleet's default port where the URL names none. Two names for
 /// one host (`localhost` and `127.0.0.1`) still read as two hosts.
@@ -597,12 +641,13 @@ fn reached_at(url: &str) -> String {
 }
 
 /// Why solution `solution` cannot start now, as the 409 to answer with: another
-/// running or stopping solution uses one of its fleet installs, or, naming none,
-/// the fleet at the server's address (`fleet_serving` — `install` empty for that
-/// fleet, `stopping` when the other is still stopping). That fleet serves the
-/// solutions that name no install and those on an install it reaches.
-/// `server_fleet` is the server's configured fleet address; without one, the
-/// solutions that name no install share nothing.
+/// running or stopping solution uses its fleet — one of its installs, an install
+/// at the same host and port, or, when the server's fleet address is there too,
+/// no install at all — or, naming none, the fleet at the server's address
+/// (`fleet_serving` — `install` empty for that fleet, `stopping` when the other
+/// is still stopping). That fleet serves the solutions that name no install and
+/// those on an install it reaches. `server_fleet` is the server's configured
+/// fleet address; without one, the solutions that name no install share nothing.
 ///
 /// # Errors
 ///
@@ -615,18 +660,27 @@ pub async fn serving_elsewhere(
     server_fleet: Option<&str>,
 ) -> ApiResult<Option<ApiError>> {
     let busy: Option<(Option<Uuid>, String, String, String)> = if let Some(main) = main {
-        let installs: Vec<Uuid> = std::iter::once(main).chain(backup).collect();
+        let chosen: Vec<Uuid> = std::iter::once(main).chain(backup).collect();
+        let (installs, server_too) = one_fleet_with(&mut *conn, &chosen, server_fleet).await?;
         sqlx::query_as(
-            "SELECT i.id, i.host_name, s.name, s.state FROM solutions s
-               JOIN sw_instances i
-                 ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
-                AND i.id = ANY($2)
-              WHERE s.id <> $1 AND (s.state LIKE 'Running%' OR s.state = 'Stopping')
-              ORDER BY s.name
-              LIMIT 1",
+            "SELECT * FROM (
+                SELECT i.id, i.host_name, s.name, s.state FROM solutions s
+                  JOIN sw_instances i
+                    ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+                   AND i.id = ANY($2)
+                 WHERE s.id <> $1 AND (s.state LIKE 'Running%' OR s.state = 'Stopping')
+                UNION ALL
+                SELECT NULL::uuid, 'the fleet at the server''s address', s.name, s.state
+                  FROM solutions s
+                 WHERE $3 AND s.id <> $1 AND s.fleet_sw_instance_id IS NULL
+                   AND (s.state LIKE 'Running%' OR s.state = 'Stopping')
+             ) busy
+             ORDER BY name
+             LIMIT 1",
         )
         .bind(solution)
         .bind(&installs)
+        .bind(server_too)
         .fetch_optional(conn)
         .await?
     } else if let Some(url) = server_fleet {
