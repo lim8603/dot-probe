@@ -2283,6 +2283,28 @@ test('the all tab counts standing alarms, the same number the top bar bell shows
   await expect(ops.locator('[data-stat="alarm"]')).toContainText(String(ACTIVE_ALARMS.length));
 });
 
+test('the bell can leave warnings out, says so, and keeps the choice after a reload', async ({ page }) => {
+  // One Warning and one Emergency standing.
+  await mockFleetSocket(page, frame({ alarms: ACTIVE_ALARMS }));
+  await page.goto('/fleet');
+
+  const bell = page.getByTestId('appbar-alarms');
+  await expect(bell.locator('.MuiBadge-badge')).toHaveText(String(ACTIVE_ALARMS.length));
+  await expect(bell).toHaveAccessibleName(common.app.alarms);
+
+  await page.getByRole('button', { name: 'admin' }).click();
+  const option = page.getByTestId('bell-excludes-warnings');
+  await expect(option).toHaveAttribute('aria-checked', 'false');
+  await option.click();
+  await page.keyboard.press('Escape');
+
+  await expect(bell.locator('.MuiBadge-badge')).toHaveText('1');
+  await expect(bell).toHaveAccessibleName(common.app.alarmsNoWarnings);
+
+  await page.reload();
+  await expect(bell.locator('.MuiBadge-badge')).toHaveText('1');
+});
+
 test('fleet database stalled - a banner says orders wait and adding an order is refused with the reason', async ({ page }) => {
   await page.route(/:8081\/status$/, (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });

@@ -4,6 +4,8 @@ import fleetReducer from '../features/fleet/fleetSlice';
 import uiReducer, {
   NAV_COLLAPSED_KEY,
   OPS_PANEL_COLLAPSED_KEY,
+  BELL_EXCLUDES_WARNINGS_KEY,
+  bellWarningsToggled,
   THEME_MODE_STORAGE_KEY,
   navCollapseToggled,
   opsPanelCollapseToggled,
@@ -93,6 +95,17 @@ listenerMiddleware.startListening({
     const { opsPanelCollapsed } = (api.getState() as RootState).ui;
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(OPS_PANEL_COLLAPSED_KEY, String(opsPanelCollapsed));
+    }
+  },
+});
+
+// Persist the bell's leave-out-warnings choice.
+listenerMiddleware.startListening({
+  actionCreator: bellWarningsToggled,
+  effect: (_action, api) => {
+    const { bellExcludesWarnings } = (api.getState() as RootState).ui;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(BELL_EXCLUDES_WARNINGS_KEY, String(bellExcludesWarnings));
     }
   },
 });

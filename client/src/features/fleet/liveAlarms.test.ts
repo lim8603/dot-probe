@@ -1,6 +1,26 @@
 import { describe, expect, it } from 'vitest';
 
-import { liveAlarmCount, otherLiveAlarmTotal } from './liveAlarms';
+import type { FleetRunStatus } from './fleetRunApi';
+import { liveAlarmCount, otherLiveAlarmTotal, statusAlarmCount } from './liveAlarms';
+
+describe('statusAlarmCount', () => {
+  const status = (active: number, byGrade?: Record<string, number>): FleetRunStatus =>
+    ({ active_alarms: active, active_alarms_by_grade: byGrade }) as FleetRunStatus;
+  const grades = { Caution: 1, Warning: 4, Danger: 0, Emergency: 2, Critical: 1 };
+
+  it('counts every alarm unless warnings are left out', () => {
+    expect(statusAlarmCount(status(8, grades), false)).toBe(8);
+  });
+
+  it('leaves out only the grade the console calls a warning', () => {
+    expect(statusAlarmCount(status(8, grades), true)).toBe(4);
+  });
+
+  it('counts a fleet without per-grade counts whole rather than undercount it', () => {
+    expect(statusAlarmCount(status(5), true)).toBe(5);
+    expect(statusAlarmCount(status(5, {}), true)).toBe(5);
+  });
+});
 
 describe('liveAlarmCount', () => {
   it('takes the active host of a pair: the standby answers 0', () => {

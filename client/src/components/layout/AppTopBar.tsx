@@ -4,7 +4,7 @@ import { useTheme } from '@mui/material/styles';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
-import { feedFilterChanged, statusFilterToggled } from '../../features/fleet/fleetSlice';
+import { feedFilterChanged, severityOfGrade, statusFilterToggled } from '../../features/fleet/fleetSlice';
 import { useAllLiveAlarmTotal } from '../../features/fleet/liveAlarms';
 import { opsPanelCollapseToggled, sidebarToggled } from '../../features/ui/uiSlice';
 import BrandMark from '../BrandMark';
@@ -28,12 +28,19 @@ export default function AppTopBar() {
   // Active fleet alarm count. On the fleet screen the visible floor's socket carries it (a snapshot
   // after disconnect is not the truth). Elsewhere no socket is open, so every live floor's fleet is
   // asked instead; without that the bell read zero while a floor stood on an alarm. A fleet serving
-  // another solution carries that solution's alarms, which the fleet screen covers.
+  // another solution carries that solution's alarms, which the fleet screen covers. The user may
+  // leave warnings out of the count; the tooltip then says so, so the number never reads as all.
   const onFleet = useLocation().pathname.startsWith('/fleet');
+  const excludeWarnings = useAppSelector((s) => s.ui.bellExcludesWarnings);
   const socketAlarms = useAppSelector((s) =>
-    s.fleet.connectionStatus === 'connected' && !s.fleet.servedElsewhere ? s.fleet.alarms.length : 0,
+    s.fleet.connectionStatus === 'connected' && !s.fleet.servedElsewhere
+      ? excludeWarnings
+        ? s.fleet.alarms.filter((a) => severityOfGrade(a.grade) !== 'warning').length
+        : s.fleet.alarms.length
+      : 0,
   );
-  const polledAlarms = useAllLiveAlarmTotal(!onFleet);
+  const polledAlarms = useAllLiveAlarmTotal(!onFleet, excludeWarnings);
+  const bellLabel = t(excludeWarnings ? 'app.alarmsNoWarnings' : 'app.alarms');
   const alarms = onFleet ? socketAlarms : (polledAlarms ?? 0);
   const opsPanelCollapsed = useAppSelector((s) => s.ui.opsPanelCollapsed);
 
@@ -74,8 +81,8 @@ export default function AppTopBar() {
         <Box sx={{ flexGrow: 1 }} />
         {/* Right-hand order: theme, alarms, language, user. */}
         <ColorModeToggle />
-        <Tooltip title={t('app.alarms')}>
-          <IconButton aria-label={t('app.alarms')} onClick={openAlarms} data-testid="appbar-alarms">
+        <Tooltip title={bellLabel}>
+          <IconButton aria-label={bellLabel} onClick={openAlarms} data-testid="appbar-alarms">
             <Badge badgeContent={alarms} color="error">
               <BellIcon fontSize="small" />
             </Badge>
