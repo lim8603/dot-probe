@@ -1160,6 +1160,19 @@ export interface components {
             /** Format: int32 */
             version_no: number;
         };
+        /**
+         * @description Where the console reaches a solution's order simulator
+         *     (`GET /solutions/{id}/order-sim-console`).
+         */
+        OrderSimConsole: {
+            /**
+             * @description The simulator's console surface, `http://` or `https://`: the install's
+             *     `console_url`, else its host at the console port. `null` = the solution
+             *     chose no order simulator install, or one with no address: the console's
+             *     own order simulator address.
+             */
+            url?: string | null;
+        };
         /** @description An organization as the list and detail reads return it. */
         Organization: {
             code?: string | null;
@@ -2519,8 +2532,9 @@ export interface components {
              */
             autostart_overridden: string[];
             /**
-             * @description Where a browser reaches this install's console socket (`ws://` or `wss://`)
-             *     when the host address and the default port are not it. `None` = derived.
+             * @description Where a browser reaches this install's console when the host address and
+             *     the default port are not it: a fleet's socket (`ws://` or `wss://`), an
+             *     order simulator's surface (`http://` or `https://`). `None` = derived.
              */
             console_url?: string | null;
             /** Format: date-time */
@@ -2618,7 +2632,10 @@ export interface components {
             agent_instance_id?: string | null;
             /** Format: uuid */
             artifact_id: string;
-            /** @description Console socket address override (`ws://` or `wss://`); `None` = derived. */
+            /**
+             * @description Console address override (a fleet's `ws://` or `wss://`, an order
+             *     simulator's `http://` or `https://`); `None` = derived.
+             */
             console_url?: string | null;
             /** Format: date-time */
             created_at: string;
@@ -3303,7 +3320,10 @@ export interface components {
              *     what a host holds is one OS build.
              */
             artifact_id: string;
-            /** @description Console socket address override, `ws://` or `wss://`; same rules. */
+            /**
+             * @description Console address override, a fleet's `ws://` or `wss://` or an order
+             *     simulator's `http://` or `https://`; same rules.
+             */
             console_url?: string | null;
             /**
              * Format: uuid

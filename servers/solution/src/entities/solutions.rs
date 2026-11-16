@@ -558,6 +558,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/solutions/{id}/history", get(history))
         .route("/solutions/{id}/fleet-console", get(fleet_console))
+        .route("/solutions/{id}/order-sim-console", get(order_sim_console))
 }
 
 /// Where the console reaches a solution's fleet (`GET /solutions/{id}/fleet-console`).
@@ -577,6 +578,28 @@ async fn fleet_console(
         .await
         .map_err(ApiError::Conflict)?;
     Ok(Json(FleetConsole { urls }))
+}
+
+/// Where the console reaches a solution's order simulator
+/// (`GET /solutions/{id}/order-sim-console`).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OrderSimConsole {
+    /// The simulator's console surface, `http://` or `https://`: the install's
+    /// `console_url`, else its host at the console port. `null` = the solution
+    /// chose no order simulator install, or one with no address: the console's
+    /// own order simulator address.
+    pub url: Option<String>,
+}
+
+async fn order_sim_console(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<OrderSimConsole>> {
+    fetch(&state, id).await?;
+    let url = crate::ordersim_client::console_address(&state.pool, id)
+        .await
+        .map_err(ApiError::Conflict)?;
+    Ok(Json(OrderSimConsole { url }))
 }
 
 async fn list(

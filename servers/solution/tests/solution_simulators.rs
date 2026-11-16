@@ -300,6 +300,95 @@ async fn a_clone_does_not_inherit_the_simulators() {
     cleanup(&fx, &id).await;
 }
 
+/// The console reaches a solution's order simulator at the install's
+/// `console_url`, else at its host on the console port; a solution that chose
+/// no install, or one with no address, gets none (the console's own order
+/// simulator address). A socket address is a fleet's form and is refused.
+#[tokio::test]
+async fn the_console_reaches_the_solutions_order_simulator_at_its_install() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let order_sw = seed_sw_instance(&fx, "ordersim").await;
+    let robot_sw = seed_sw_instance(&fx, "robotsim").await;
+    let set = |host: Option<&'static str>, console: Option<&'static str>| {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query(
+                "UPDATE sw_instances SET host_address = $2, console_url = $3 WHERE id = $1",
+            )
+            .bind(order_sw)
+            .bind(host)
+            .bind(console)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    let console = |id: String| {
+        let app = fx.app.clone();
+        async move {
+            send(
+                &app,
+                "GET",
+                &format!("/api/v1/solutions/{id}/order-sim-console"),
+                None,
+            )
+            .await
+        }
+    };
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(create_body(
+            map_id,
+            "SIMULATION",
+            Some(order_sw),
+            Some(robot_sw),
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {sol}");
+    let id = sol["id"].as_str().unwrap().to_owned();
+    let (status, none_chosen) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(create_body(map_id, "SIMULATION", None, None)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {none_chosen}");
+    let none_id = none_chosen["id"].as_str().unwrap().to_owned();
+
+    set(Some("10.1.2.4"), Some("https://sim-1.local:9443")).await;
+    let (status, body) = console(id.clone()).await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    assert_eq!(body["url"], "https://sim-1.local:9443");
+
+    set(Some("10.1.2.4"), None).await;
+    let (_, body) = console(id.clone()).await;
+    assert_eq!(
+        body["url"], "http://10.1.2.4:21071",
+        "its host at the console port"
+    );
+
+    set(None, None).await;
+    let (_, body) = console(id.clone()).await;
+    assert!(
+        body["url"].is_null(),
+        "no address: the console's own: {body}"
+    );
+    let (_, body) = console(none_id.clone()).await;
+    assert!(body["url"].is_null(), "no install chosen: {body}");
+
+    set(None, Some("ws://sim-1.local/ws")).await;
+    let (status, body) = console(id.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+
+    cleanup(&fx, &none_id).await;
+    cleanup(&fx, &id).await;
+}
+
 /// Deletes only the solution row. The seeded installs and backgrounds are left
 /// to the namespace reclaim, like in the other suites.
 async fn cleanup(fx: &Fixture, id: &str) {

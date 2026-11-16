@@ -1473,7 +1473,10 @@ pub struct FleetRunStatus {
     pub host: String,
     /// Fleet build version.
     pub version: String,
-    /// The solution it serves, once one has handed over.
+    /// The solution it serves, once one has handed over: the solution's id as
+    /// Solution handed it over, kept as given and not parsed. `null` before a
+    /// handover, after the fleet has let the solution go, and on a standby.
+    /// While the fleet still drains a stopped solution, that solution's id.
     pub serving_solution: Option<String>,
     /// The handover is past its deadline and the fleet still waits for it.
     pub handover_overdue: bool,

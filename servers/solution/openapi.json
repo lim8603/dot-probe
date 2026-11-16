@@ -2265,6 +2265,19 @@
           }
         }
       },
+      "OrderSimConsole": {
+        "type": "object",
+        "description": "Where the console reaches a solution's order simulator\n(`GET /solutions/{id}/order-sim-console`).",
+        "properties": {
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The simulator's console surface, `http://` or `https://`: the install's\n`console_url`, else its host at the console port. `null` = the solution\nchose no order simulator install, or one with no address: the console's\nown order simulator address."
+          }
+        }
+      },
       "Organization": {
         "type": "object",
         "description": "An organization as the list and detail reads return it.",
@@ -4781,7 +4794,7 @@
               "string",
               "null"
             ],
-            "description": "Where a browser reaches this install's console socket (`ws://` or `wss://`)\nwhen the host address and the default port are not it. `None` = derived."
+            "description": "Where a browser reaches this install's console when the host address and\nthe default port are not it: a fleet's socket (`ws://` or `wss://`), an\norder simulator's surface (`http://` or `https://`). `None` = derived."
           },
           "created_at": {
             "type": "string",
@@ -4966,7 +4979,7 @@
               "string",
               "null"
             ],
-            "description": "Console socket address override (`ws://` or `wss://`); `None` = derived."
+            "description": "Console address override (a fleet's `ws://` or `wss://`, an order\nsimulator's `http://` or `https://`); `None` = derived."
           },
           "created_at": {
             "type": "string",
@@ -6518,7 +6531,7 @@
               "string",
               "null"
             ],
-            "description": "Console socket address override, `ws://` or `wss://`; same rules."
+            "description": "Console address override, a fleet's `ws://` or `wss://` or an order\nsimulator's `http://` or `https://`; same rules."
           },
           "equipment_id": {
             "type": [

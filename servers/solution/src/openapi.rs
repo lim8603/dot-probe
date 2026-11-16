@@ -134,6 +134,7 @@ use crate::entities::{
         solutions::SetFleet,
         solutions::CloneSolution,
         solutions::FleetConsole,
+        solutions::OrderSimConsole,
         solutions::PromoteRequest,
         solutions::PromoteOutcome,
         solutions::SyncFleetOutcome,

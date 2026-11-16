@@ -826,7 +826,12 @@ export interface components {
             ledger_stalled: boolean;
             /** @description Boot phase. */
             phase: components["schemas"]["BootPhase"];
-            /** @description The solution it serves, once one has handed over. */
+            /**
+             * @description The solution it serves, once one has handed over: the solution's id as
+             *     Solution handed it over, kept as given and not parsed. `null` before a
+             *     handover, after the fleet has let the solution go, and on a standby.
+             *     While the fleet still drains a stopped solution, that solution's id.
+             */
             serving_solution?: string | null;
             /** @description Fleet build version. */
             version: string;

@@ -654,11 +654,26 @@ async fn the_console_reaches_the_solutions_fleet_at_its_installs() {
         }
     };
     assert_eq!(
-        console(redundant).await,
+        console(redundant.clone()).await,
         json!(["wss://floor-1a.local/ws", "ws://10.1.2.3:8081/ws"]),
         "main first"
     );
     assert_eq!(console(default).await, json!([]));
+
+    // A page address is an order simulator's console form; a fleet's is a socket.
+    sqlx::query("UPDATE sw_instances SET console_url = 'https://floor-1a.local' WHERE id = $1")
+        .bind(main)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, body) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{}/fleet-console", id_of(&redundant)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
 }
 
 /// Deleting the last solution on a pair removes the pair.
@@ -1043,7 +1058,7 @@ async fn an_install_carries_its_service_and_console_addresses() {
     for bad in [
         json!({ "service_url": "ws://floor1:21061" }),
         json!({ "service_url": "floor1:21061" }),
-        json!({ "console_url": "http://floor1:8080/ws" }),
+        json!({ "console_url": "floor1:8080/ws" }),
         json!({ "console_url": "wss://" }),
     ] {
         let (status, body) = put(with(bad.clone())).await;

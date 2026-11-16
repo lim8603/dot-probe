@@ -177,8 +177,9 @@ pub struct SwInstance {
     /// Where this install's service is reached (`http://` or `https://`) when the host
     /// address and the default port are not it. `None` = derived. See ADR-082.
     pub service_url: Option<String>,
-    /// Where a browser reaches this install's console socket (`ws://` or `wss://`)
-    /// when the host address and the default port are not it. `None` = derived.
+    /// Where a browser reaches this install's console when the host address and
+    /// the default port are not it: a fleet's socket (`ws://` or `wss://`), an
+    /// order simulator's surface (`http://` or `https://`). `None` = derived.
     pub console_url: Option<String>,
     /// What the host agent gets as start options: each override where set, the package value
     /// otherwise. `None` where no agent starts this install — the agent row itself, or a row
@@ -221,7 +222,8 @@ pub struct SwInstanceRow {
     pub restart_policy: String,
     /// Service address override (`http://` or `https://`); `None` = derived.
     pub service_url: Option<String>,
-    /// Console socket address override (`ws://` or `wss://`); `None` = derived.
+    /// Console address override (a fleet's `ws://` or `wss://`, an order
+    /// simulator's `http://` or `https://`); `None` = derived.
     pub console_url: Option<String>,
 }
 
@@ -260,7 +262,8 @@ pub struct UpsertSwInstance {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     pub service_url: Option<Option<String>>,
-    /// Console socket address override, `ws://` or `wss://`; same rules.
+    /// Console address override, a fleet's `ws://` or `wss://` or an order
+    /// simulator's `http://` or `https://`; same rules.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     pub console_url: Option<Option<String>>,
@@ -309,7 +312,13 @@ fn addresses(body: &UpsertSwInstance) -> ApiResult<Addresses> {
     let console = body
         .console_url
         .as_ref()
-        .map(|v| address("console_url", v.as_deref(), &["ws://", "wss://"]))
+        .map(|v| {
+            address(
+                "console_url",
+                v.as_deref(),
+                &["ws://", "wss://", "http://", "https://"],
+            )
+        })
         .transpose()?;
     Ok((service, console))
 }

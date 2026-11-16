@@ -328,6 +328,16 @@ pub async fn console_addresses(pool: &PgPool, solution_id: Uuid) -> Result<Vec<S
     installs
         .into_iter()
         .map(|(id, host, console)| {
+            if let Some(page) = console
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            {
+                return Err(format!(
+                    "fleet install {id} has console_url {page}, a page address; \
+                     a fleet's console is a socket, ws:// or wss://"
+                ));
+            }
             console_url(host.as_deref(), console.as_deref(), tls)
                 .ok_or_else(|| format!("fleet install {id} has no host address or console_url"))
         })

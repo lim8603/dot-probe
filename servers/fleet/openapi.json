@@ -1592,7 +1592,7 @@
               "string",
               "null"
             ],
-            "description": "The solution it serves, once one has handed over."
+            "description": "The solution it serves, once one has handed over: the solution's id as\nSolution handed it over, kept as given and not parsed. `null` before a\nhandover, after the fleet has let the solution go, and on a standby.\nWhile the fleet still drains a stopped solution, that solution's id."
           },
           "version": {
             "type": "string",

@@ -24,6 +24,10 @@ use uuid::Uuid;
 /// push to (standalone Solution deployments).
 const ORDER_SIM_GRPC_URL: &str = "ORDER_SIM_GRPC_URL";
 
+/// The port an order simulator serves its console surface on unless told
+/// otherwise (`ORDER_SIM_HTTP_ADDR`).
+const DEFAULT_CONSOLE_PORT: u16 = 21071;
+
 /// Same bound as the fleet push: the save already committed, and an
 /// unreachable simulator must not hold the HTTP request open — the retry path
 /// is explicit (`POST /solutions/{id}/sync-simulation`).
@@ -245,6 +249,50 @@ async fn address(pool: &PgPool, solution_id: Uuid) -> Result<Option<String>, Str
         .map(|url| url.trim().to_owned())
         .filter(|url| !url.is_empty())
         .or_else(|| std::env::var(ORDER_SIM_GRPC_URL).ok()))
+}
+
+/// Where a browser reaches the console surface of solution `solution_id`'s
+/// order simulator (`/state` and the controls): the `console_url` of the
+/// install it chose (`sim_order_sw_instance_id`) when one is written, else that
+/// install's host at the order simulator's console port, `https` when this
+/// server has TLS client material. `Ok(None)` when it chose no install or the
+/// install carries no address: the console's own order simulator address,
+/// as the server falls back to `ORDER_SIM_GRPC_URL`. See ADR-082.
+///
+/// # Errors
+/// The install's `console_url` is a socket address (`ws://`, `wss://`): that
+/// is a fleet console's form, and an order simulator has no socket.
+pub async fn console_address(pool: &PgPool, solution_id: Uuid) -> Result<Option<String>, String> {
+    let install: Option<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT i.id, i.host_address, i.console_url
+           FROM solutions s JOIN sw_instances i ON i.id = s.sim_order_sw_instance_id
+          WHERE s.id = $1",
+    )
+    .bind(solution_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("could not read the solution's order simulator: {e}"))?;
+    let Some((id, host, console)) = install else {
+        return Ok(None);
+    };
+    let console = console.as_deref().map(str::trim).filter(|u| !u.is_empty());
+    if let Some(url) = console
+        && !(url.starts_with("http://") || url.starts_with("https://"))
+    {
+        return Err(format!(
+            "order simulator install {id} has console_url {url}, a socket address; \
+             its console is reached over http:// or https://"
+        ));
+    }
+    let tls = probe_tls::client_material()
+        .map_err(|e| format!("TLS material: {e:#}"))?
+        .is_some();
+    Ok(crate::fleet_client::install_url(
+        host.as_deref(),
+        console,
+        tls,
+        DEFAULT_CONSOLE_PORT,
+    ))
 }
 
 /// Carry one snapshot to the simulator. `Ok(None)` = no simulator configured.
