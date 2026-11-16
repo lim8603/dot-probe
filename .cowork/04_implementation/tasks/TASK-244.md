@@ -6,7 +6,7 @@
 | Milestone | MS-005 Fleet |
 | 담당 | Forge + Sage · 창 조율 = Pulse(그 창에는 `pulse/next` 를 비우고 멈춤) |
 | 착수 시점 | **TASK-238 D4 혼잡 가중의 판이 끝난 직후**(그 전에 하면 D4 비교 기준 200f 가 낡는다 · 분리는 파일 전체를 건드려 Pulse 변경과 충돌한다) |
-| 연결 | TASK-238(D4 는 처음부터 `fleet_core/congestion.rs`) · TASK-190(주석 규칙 · 동작 불변 확인 도구) · 이월 B153(계측 정리) |
+| 연결 | TASK-238(D4 는 처음부터 `fleet_core/congestion.rs`) · TASK-190(주석 규칙 · 동작 불변 확인 도구) · 이월 B153(계측 정리) · **TASK-248(Cargo 피처 정리 · 같은 창에서 · #446)** |
 
 ## 1. 지금 모양 (2026-11-13 `8ee3622f` 실측)
 
