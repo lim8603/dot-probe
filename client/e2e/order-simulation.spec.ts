@@ -540,3 +540,73 @@ test('order sim run bar - a simulator no solution has started locks start and sa
   // Reset stays usable: only the start action is locked.
   await expect(page.getByRole('button', { name: sim.runBar.reset, exact: true })).toBeEnabled();
 });
+
+/**
+ * One Solution serves a simulator per running simulation solution: the screen picks the solution
+ * and reads the simulator Solution names for it. The running list and the address are stubbed so
+ * the suite needs no running simulation.
+ */
+async function stubRunningSims(
+  page: Page,
+  sims: { id: string; name: string }[],
+  answer: { url: string | null } | 'refused' = { url: null },
+) {
+  await page.route(/\/api\/v1\/solutions\?/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: sims.map((s) => ({ ...s, lifecycle: 'draft', state: 'Running(Simulation)', map_id: 'm' })),
+        page: 0,
+        page_size: 100,
+        total: sims.length,
+      }),
+    }),
+  );
+  await page.route(/\/api\/v1\/solutions\/[^/]+\/order-sim-console$/, (route) =>
+    answer === 'refused'
+      ? route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 'conflict', message: 'the install carries a socket address' }),
+        })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(answer) }),
+  );
+}
+
+const SIM_A = { id: '0a000000-0000-4000-8000-00000000000a', name: 'e2e-sim-a' };
+const SIM_B = { id: '0b000000-0000-4000-8000-00000000000b', name: 'e2e-sim-b' };
+
+test('order sim picker - a simulator bound to another solution covers its numbers until that one is picked', async ({
+  page,
+}) => {
+  await stubRunningSims(page, [SIM_A, SIM_B]);
+  await stubOrderSim(page, { boundTo: SIM_B.id });
+  await page.goto('/simulation/orders');
+
+  // The first simulation is picked, but the simulator serves the other one.
+  const cover = page.getByTestId('order-sim-bound-elsewhere');
+  await expect(cover).toContainText(sim.picker.boundElsewhere);
+  await expect(cover).toContainText(sim.picker.boundElsewhereName.replace('{{name}}', SIM_B.name));
+  await expect(page.getByText(sim.schedules.title, { exact: true })).toHaveCount(0);
+
+  const picker = page.getByRole('combobox', { name: sim.picker.pick });
+  await picker.click();
+  await page.getByRole('option', { name: SIM_B.name }).click();
+  await expect(cover).toHaveCount(0);
+  await expect(page.getByText(sim.schedules.title, { exact: true })).toBeVisible();
+});
+
+test('order sim picker - an address Solution cannot give is not replaced by the default', async ({ page }) => {
+  await stubRunningSims(page, [SIM_A], 'refused');
+  let read = 0;
+  await page.route('**/state', (route) => {
+    read += 1;
+    return route.abort('connectionrefused');
+  });
+  await page.goto('/simulation/orders');
+
+  await expect(page.getByText(sim.picker.consoleUnknown.replace('{{name}}', SIM_A.name))).toBeVisible();
+  // The console's own simulator may be another solution's: it is never read in its place.
+  expect(read).toBe(0);
+});

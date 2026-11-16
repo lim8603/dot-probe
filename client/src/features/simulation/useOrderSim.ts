@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppSelector } from '../../app/hooks';
-import { ORDER_SIM_URL, cancelSimOrder, controlSim, fetchSimState } from './orderSimApi';
+import { cancelSimOrder, controlSim, fetchSimState } from './orderSimApi';
 import type { SimControl } from './orderSimApi';
 import type { SimSnapshot } from './orderSimTypes';
 
@@ -15,35 +15,50 @@ export interface OrderSimState {
   loading: boolean;
 }
 
+/** What one simulator answered, kept with its address so another simulator's never shows. */
+interface HeldSim {
+  url: string | null;
+  snapshot: SimSnapshot | null;
+  error: OrderSimState['error'];
+  answered: boolean;
+}
+
 /**
- * Polls order-sim `/state`.
+ * Polls order-sim `/state` at `url`; null polls nothing (the address is not known yet).
  *
- * The last snapshot is never cleared: blanking the screen on disconnect would read as "the
- * simulator did nothing". The error is carried alongside instead, so the connection chip
- * says the numbers on screen are old. A dead simulator with its last numbers still on
- * screen is the most dangerous lie this screen can tell.
+ * The last snapshot is never cleared while the address stays: blanking the screen on
+ * disconnect would read as "the simulator did nothing". The error is carried alongside
+ * instead, so the connection chip says the numbers on screen are old. A dead simulator with
+ * its last numbers still on screen is the most dangerous lie this screen can tell. A new
+ * address is another simulator, so the render that names it already shows nothing of the
+ * previous one.
  */
-export function useOrderSim(): OrderSimState {
+export function useOrderSim(url: string | null): OrderSimState {
   const token = useAppSelector((s) => s.auth.fleetToken);
-  const [snapshot, setSnapshot] = useState<SimSnapshot | null>(null);
-  const [error, setError] = useState<OrderSimState['error']>(null);
-  const [loading, setLoading] = useState(true);
+  const [held, setHeld] = useState<HeldSim>({ url, snapshot: null, error: null, answered: false });
+  const own = held.url === url;
+  const snapshot = own ? held.snapshot : null;
+  const error = own ? held.error : null;
+  const loading = !own || !held.answered;
   const alive = useRef(true);
 
   const poll = useCallback(async () => {
-    if (!token) return;
+    if (!token || url === null) return;
     try {
-      const next = await fetchSimState(ORDER_SIM_URL, token);
+      const next = await fetchSimState(url, token);
       if (!alive.current) return;
-      setSnapshot(next);
-      setError(null);
+      setHeld({ url, snapshot: next, error: null, answered: true });
     } catch (e) {
       if (!alive.current) return;
-      setError(e instanceof Error && e.message === 'orderSim:401' ? 'unauthorized' : 'unreachable');
-    } finally {
-      if (alive.current) setLoading(false);
+      const reason = e instanceof Error && e.message === 'orderSim:401' ? 'unauthorized' : 'unreachable';
+      setHeld((prev) => ({
+        url,
+        snapshot: prev.url === url ? prev.snapshot : null,
+        error: reason,
+        answered: true,
+      }));
     }
-  }, [token]);
+  }, [token, url]);
 
   useEffect(() => {
     alive.current = true;
@@ -82,7 +97,7 @@ export interface RunControlState {
  * Instead the buttons lock while the response is pending: a second of not knowing
  * whether the press registered is the worst stretch for this button.
  */
-export function useRunControl(): RunControlState {
+export function useRunControl(url: string): RunControlState {
   const token = useAppSelector((s) => s.auth.fleetToken);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -92,11 +107,11 @@ export function useRunControl(): RunControlState {
       if (!token) return;
       setBusy(true);
       setFailed(false);
-      void controlSim(ORDER_SIM_URL, token, action)
+      void controlSim(url, token, action)
         .catch(() => setFailed(true))
         .finally(() => setBusy(false));
     },
-    [token],
+    [token, url],
   );
 
   return { busy, failed, send };
@@ -137,7 +152,7 @@ function forget<T>(map: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
-export function useWithdraw(): WithdrawState {
+export function useWithdraw(url: string): WithdrawState {
   const token = useAppSelector((s) => s.auth.fleetToken);
   const [pending, setPending] = useState<Record<string, true>>({});
   const [failed, setFailed] = useState<Record<string, WithdrawError>>({});
@@ -147,7 +162,7 @@ export function useWithdraw(): WithdrawState {
       if (!token) return;
       setPending((p) => ({ ...p, [externalId]: true }));
       setFailed((f) => forget(f, externalId));
-      void cancelSimOrder(ORDER_SIM_URL, token, externalId)
+      void cancelSimOrder(url, token, externalId)
         .catch((e: unknown) => {
           const status = e instanceof Error ? e.message : '';
           const reason: WithdrawError =
@@ -162,7 +177,7 @@ export function useWithdraw(): WithdrawState {
           setPending((p) => forget(p, externalId));
         });
     },
-    [token],
+    [token, url],
   );
 
   return { pending, failed, withdraw };

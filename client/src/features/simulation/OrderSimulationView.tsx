@@ -30,6 +30,8 @@ import {
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import EmptyState from '../../components/EmptyState';
+import RunningSolutionPicker from '../fleet/RunningSolutionPicker';
+import { servedElsewhere } from '../fleet/servingGate';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { localClock } from '../fleet/fleetRewind';
@@ -42,6 +44,7 @@ import {
   type WithdrawError,
 } from './useOrderSim';
 import ReservationDialog from './ReservationDialog';
+import { useSimTarget } from './useSimTarget';
 import {
   useScenario,
   type SimulationReservation,
@@ -99,64 +102,134 @@ const RESULT_LABEL: Record<ResultKey, `result.${ResultKey}`> = {
  * solution pages. Loading and no-simulator states sit in the same frame. Inside, sections
  * are a title plus divider with no nested borders.
  */
-function Frame({ children }: { children: ReactNode }) {
+function Frame({ bar, children }: { bar: ReactNode; children: ReactNode }) {
   return (
-    <Box sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box', overflow: 'auto' }}>
-      <Paper
-        variant="outlined"
-        data-testid="order-simulation-frame"
-        sx={{
-          minHeight: 640,
-          borderRadius: 2.5,
-          px: 2.5,
-          pt: 2,
-          pb: 2.5,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 2,
-          minWidth: 0,
-        }}
-      >
-        {children}
-      </Paper>
+    <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      {bar}
+      <Box sx={{ px: 3.5, py: 2, flex: 1, minHeight: 0, boxSizing: 'border-box', overflow: 'auto' }}>
+        <Paper
+          variant="outlined"
+          data-testid="order-simulation-frame"
+          sx={{
+            minHeight: 640,
+            borderRadius: 2.5,
+            px: 2.5,
+            pt: 2,
+            pb: 2.5,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 2,
+            minWidth: 0,
+          }}
+        >
+          {children}
+        </Paper>
+      </Box>
+    </Box>
+  );
+}
+
+/** A panel-sized empty state centred in the card. */
+function Centered({ children }: { children: ReactNode }) {
+  return (
+    <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2 }}>
+      {children}
     </Box>
   );
 }
 
 /**
- * Order simulation view: run bar with start, stop and reset, the tally, the schedule list
- * with reservation editing, and recent publications with targeted cancel.
+ * Order simulation view: the running simulation picked above, then its simulator's run bar with
+ * start, stop and reset, the tally, the schedule list with reservation editing, and recent
+ * publications with targeted cancel.
  */
 export default function OrderSimulationView() {
   const { t } = useTranslation(['simulation']);
-  const { snapshot, error, loading } = useOrderSim();
+  const target = useSimTarget();
+  const { snapshot, error, loading } = useOrderSim(target.url);
+  // The simulator reports a binding to another solution than the picked one: its schedules and
+  // tally are not this solution's, so they are not shown as if they were.
+  const elsewhere =
+    target.picked && snapshot ? servedElsewhere(target.picked.id, snapshot.solution_id, target.sims) : null;
 
+  // Live bar: a full-width white strip with a bottom rule, as on the fleet screen.
+  const bar = (
+    <Stack
+      direction="row"
+      spacing={2}
+      alignItems="center"
+      useFlexGap
+      sx={{ px: 3.5, py: 1.25, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider', flex: 'none' }}
+    >
+      <RunningSolutionPicker
+        options={target.sims}
+        value={target.picked}
+        onChange={(picked) => target.pick(picked?.id ?? null)}
+        barLabel={t('simulation:picker.barLabel')}
+        pickLabel={t('simulation:picker.pick')}
+        placeholder={t('simulation:picker.none')}
+        noResults={t('simulation:picker.noResults')}
+      />
+    </Stack>
+  );
+
+  if (target.picked && target.urlError !== null) {
+    return (
+      <Frame bar={bar}>
+        <Centered>
+          <EmptyState
+            variant="panel"
+            title={t('simulation:picker.consoleUnknown', { name: target.picked.name })}
+            description={target.urlError}
+          />
+        </Centered>
+      </Frame>
+    );
+  }
   if (loading && !snapshot) {
     return (
-      <Frame>
+      <Frame bar={bar}>
         <Typography color="text.secondary" sx={{ p: 2 }}>
           {t('simulation:loading')}
         </Typography>
       </Frame>
     );
   }
-  if (!snapshot) {
+  if (!snapshot || target.url === null) {
     return (
-      <Frame>
-        <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2 }}>
+      <Frame bar={bar}>
+        <Centered>
           <EmptyState
             variant="panel"
             title={t('simulation:empty.noSimulator.title')}
             description={t('simulation:empty.noSimulator.body')}
           />
-        </Box>
+        </Centered>
+      </Frame>
+    );
+  }
+  if (elsewhere) {
+    return (
+      <Frame bar={bar}>
+        <Centered>
+          <Box data-testid="order-sim-bound-elsewhere">
+            <EmptyState
+              variant="panel"
+              icon={<UnreachableIcon sx={{ color: 'warning.main' }} />}
+              title={t('simulation:picker.boundElsewhere')}
+              description={
+                elsewhere.name !== null ? t('simulation:picker.boundElsewhereName', { name: elsewhere.name }) : undefined
+              }
+            />
+          </Box>
+        </Centered>
       </Frame>
     );
   }
 
   return (
-    <Frame>
-      <RunBar snapshot={snapshot} error={error} />
+    <Frame bar={bar}>
+      <RunBar url={target.url} snapshot={snapshot} error={error} />
       <Reconciliation snapshot={snapshot} />
       <Stack direction={{ xs: 'column', xl: 'row' }} sx={{ gap: 2.5, minWidth: 0 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -176,7 +249,7 @@ export default function OrderSimulationView() {
             pl: { xs: 0, xl: 2.5 },
           }}
         >
-          <RecentPublications snapshot={snapshot} />
+          <RecentPublications url={target.url} snapshot={snapshot} />
         </Box>
       </Stack>
     </Frame>
@@ -184,21 +257,23 @@ export default function OrderSimulationView() {
 }
 
 /**
- * Run bar: simulator, elapsed time, simulation rate and connection.
+ * Run bar: elapsed time, simulation rate and connection; the simulator is the picked solution's.
  *
  * The simulation rate is not the fleet view's speed: the fleet view's speeds are rewind
  * playback (client only), while this rate is how much faster the simulation clock runs than
  * the wall clock (server). Hence its own label, and no reason for the value sets to match.
  */
 function RunBar({
+  url,
   snapshot,
   error,
 }: {
+  url: string;
   snapshot: SimSnapshot;
   error: OrderSimState['error'];
 }) {
   const { t } = useTranslation('simulation');
-  const { busy, failed, send } = useRunControl();
+  const { busy, failed, send } = useRunControl(url);
   // No scenario to start. Shipped builds have no file path (ADR-070), so `none` means no
   // solution has started this simulator yet. A stopped scenario does not count: it must be
   // resumable.
@@ -226,11 +301,6 @@ function RunBar({
           variant="outlined"
           label={t(snapshot.running ? 'runBar.running' : 'runBar.stopped')}
         />
-        {/*
-         * Simulator choice: only one shows up, because `ORDER_SIM_URL` is a single constant;
-         * listing several needs the Solution-to-Fleet lifecycle first.
-         */}
-        <Field label={t('runBar.simulator')} value={t('runBar.singleInstance')} />
         <Field label={t('runBar.elapsed')} value={countdown(snapshot.elapsed_ms)} />
         <Field label={t('runBar.speed')} value={`${snapshot.rate}×`} />
         <Field
@@ -605,9 +675,9 @@ function ScheduleRow({
 }
 
 /** Recent publications: where the tally lands, plus targeted cancel. */
-function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
+function RecentPublications({ url, snapshot }: { url: string; snapshot: SimSnapshot }) {
   const { t } = useTranslation('simulation');
-  const { pending, failed, withdraw } = useWithdraw();
+  const { pending, failed, withdraw } = useWithdraw(url);
   return (
     <Box component="section" sx={{ height: '100%' }}>
       <Stack direction="row" alignItems="baseline" sx={{ gap: 1, mb: 1 }}>

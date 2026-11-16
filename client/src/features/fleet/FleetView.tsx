@@ -1,13 +1,11 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  Autocomplete,
   Box,
   Chip,
   CircularProgress,
   Paper,
   Stack,
-  TextField,
   Typography,
 } from '@mui/material';
 import { visuallyHidden } from '@mui/utils';
@@ -101,7 +99,7 @@ import {
   opsRowToEvent,
 } from './fleetOpsHistory';
 import { loadPickedLive, pickLive, savePickedLive, useLiveSolutions } from './useLiveSolutions';
-import LifecycleChip from '../solution/LifecycleChip';
+import RunningSolutionPicker from './RunningSolutionPicker';
 import { useSeedPoses } from './useSeedPoses';
 import { robotTopAlarm } from './robotStatus';
 import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
@@ -217,8 +215,6 @@ export default function FleetView() {
   }, [liveId, consoleKey]);
   // The floor list and the "other floors" chip that opens it.
   const [liveListOpen, setLiveListOpen] = useState(false);
-  // The closed selector's pill describes its field, so the lifecycle is read out with the name.
-  const pickedLifecycleId = useId();
 
   // "Add order" opens the order dialog; on success a one-line notice appears above the operations panel.
   const [orderOpen, setOrderOpen] = useState(false);
@@ -1020,106 +1016,24 @@ export default function FleetView() {
         <Typography component="h1" sx={visuallyHidden}>
           {t('title')}
         </Typography>
-        <Typography
-          sx={{
-            fontSize: fs.tableHead,
-            fontWeight: 700,
-            color: 'probe.textFaint',
-            textTransform: 'uppercase',
-            letterSpacing: '.05em',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {t('live.barLabel')}
-        </Typography>
-        {/*
-         * Searchable dropdown of the running solutions in two groups, live first, each row and the
-         * closed field carrying the same lifecycle pill as the solution list: a console attached to a
-         * simulation says so at a glance. Fixed width: with only minWidth, the length of the chosen
-         * name would make the width jump.
-         */}
-        <Autocomplete
+        <RunningSolutionPicker
           options={lives}
-          groupBy={(option) => (option.lifecycle === 'live' ? t('live.groupLive') : t('live.groupSimulation'))}
           value={live}
-          open={liveListOpen}
-          onOpen={() => setLiveListOpen(true)}
-          onClose={() => setLiveListOpen(false)}
-          onChange={(_, picked) => {
+          onChange={(picked) => {
             const id = picked?.id ?? null;
             savePickedLive(id);
             setPickedId(id);
           }}
-          getOptionLabel={(option) => option.name}
-          isOptionEqualToValue={(option, value) => option.id === value.id}
-          noOptionsText={t('live.noResults')}
-          sx={{ width: 280, flex: 'none' }}
-          renderOption={({ key, ...optionProps }, option) => {
-            const alarms = liveAlarmCountOf(option.id);
-            return (
-            <Box
-              component="li"
-              key={key}
-              {...optionProps}
-              sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}
-            >
-              <Typography component="span" noWrap sx={{ fontSize: fs.bodyStrong, flex: 1 }}>
-                {option.name}
-              </Typography>
-              {alarms !== null && alarms > 0 && (
-                <Box
-                  component="span"
-                  data-testid="live-alarm-count"
-                  title={t('live.liveAlarms', { n: alarms })}
-                  aria-label={t('live.liveAlarms', { n: alarms })}
-                  sx={{
-                    flex: 'none',
-                    minWidth: 18,
-                    height: 16,
-                    px: 0.625,
-                    boxSizing: 'border-box',
-                    borderRadius: '8px',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: fs.badge,
-                    fontWeight: 700,
-                    bgcolor: 'error.main',
-                    color: 'error.contrastText',
-                  }}
-                >
-                  {alarms}
-                </Box>
-              )}
-              <LifecycleChip lifecycle={option.lifecycle} small />
-            </Box>
-            );
-          }}
-          renderInput={(params) => (
-            <TextField
-              {...params}
-              placeholder={t('live.none')}
-              slotProps={{
-                htmlInput: {
-                  ...params.inputProps,
-                  'aria-label': t('live.pick'),
-                  'aria-describedby': live ? pickedLifecycleId : undefined,
-                },
-                input: {
-                  ...params.InputProps,
-                  startAdornment: live ? (
-                    <Box
-                      id={pickedLifecycleId}
-                      sx={{ ml: 0.5, display: 'inline-flex' }}
-                      data-testid="live-picked-lifecycle"
-                    >
-                      <LifecycleChip lifecycle={live.lifecycle} small />
-                    </Box>
-                  ) : undefined,
-                },
-              }}
-            />
-          )}
+          barLabel={t('live.barLabel')}
+          pickLabel={t('live.pick')}
+          placeholder={t('live.none')}
+          noResults={t('live.noResults')}
+          groups={{ live: t('live.groupLive'), simulation: t('live.groupSimulation') }}
+          badgeOf={liveAlarmCountOf}
+          badgeLabel={(n) => t('live.liveAlarms', { n })}
+          open={liveListOpen}
+          onOpen={() => setLiveListOpen(true)}
+          onClose={() => setLiveListOpen(false)}
         />
         {/* The bell counts only the visible floor; the other floors' active alarms live in the floor list. */}
         {otherLiveAlarms.total > 0 && (

@@ -5,9 +5,16 @@
     "stale": "Disconnected · last known",
     "unauthorized": "Session expired · reload"
   },
+  "picker": {
+    "barLabel": "Running simulation",
+    "pick": "Pick a simulation solution",
+    "none": "No simulation is running",
+    "noResults": "No results.",
+    "consoleUnknown": "Could not read where the {{name}} order simulator is",
+    "boundElsewhere": "This order simulator is running another solution now",
+    "boundElsewhereName": "Running: {{name}}"
+  },
   "runBar": {
-    "simulator": "Simulator",
-    "singleInstance": "Order Simulation",
     "elapsed": "Elapsed",
     "speed": "Sim speed",
     "nextDue": "Next publish",

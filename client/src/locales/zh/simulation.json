@@ -5,9 +5,16 @@
     "stale": "已断开 · 最后数值",
     "unauthorized": "认证已过期 · 请刷新"
   },
+  "picker": {
+    "barLabel": "运行中的仿真",
+    "pick": "选择仿真方案",
+    "none": "没有运行中的仿真",
+    "noResults": "没有搜索结果。",
+    "consoleUnknown": "无法读取 {{name}} 订单模拟器地址",
+    "boundElsewhere": "该订单模拟器当前正在运行其他方案",
+    "boundElsewhereName": "运行中的方案：{{name}}"
+  },
   "runBar": {
-    "simulator": "仿真器",
-    "singleInstance": "订单仿真",
     "elapsed": "已运行",
     "speed": "仿真倍速",
     "nextDue": "下次发布",
