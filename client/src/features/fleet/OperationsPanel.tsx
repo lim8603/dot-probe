@@ -46,7 +46,7 @@ import {
   type FeedFilter,
   type Severity,
 } from './fleetSlice';
-import type { OpsSeverityCounts } from './fleetOpsHistory';
+import { recordedWallMs, type OpsSeverityCounts } from './fleetOpsHistory';
 import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
 import { alarmSentence, alarmSubject, eventDetail, eventHeadline, formatElapsed } from './alarmText';
@@ -237,8 +237,8 @@ export default function OperationsPanel({
     return (robotId: string) => names.get(robotId) ?? null;
   }, [allRobots]);
   const timeOf = useCallback(
-    (simMs: number) => {
-      const wall = toWall?.(simMs) ?? null;
+    (simMs: number, recordedWall: number | null = null) => {
+      const wall = recordedWall ?? toWall?.(simMs) ?? null;
       return wall !== null ? localClock(wall) : `${(simMs / 1000).toFixed(1)}s`;
     },
     [toWall],
@@ -368,7 +368,7 @@ export default function OperationsPanel({
       : toCsv(
           [t('export.time'), t('export.kind'), t('export.robot'), t('export.detail')],
           events.map((e) => [
-            timeOf(e.sim_time_ms),
+            timeOf(e.sim_time_ms, recordedWallMs(e)),
             eventHeadline(t, e),
             e.robot_id ? (robotName(e.robot_id) ?? e.robot_id.slice(0, 8)) : '',
             eventDetail(t, e) ?? '',
@@ -969,8 +969,8 @@ function Timeline({
   events: FleetEvent[];
   /** Runtime robot_id to display name (serial); null when unresolved, since UUIDs are never shown. */
   robotName: (robotId: string) => string | null;
-  /** Formats a sim time for display (local wall time when known). */
-  timeOf: (simMs: number) => string;
+  /** Formats a sim time for display (local wall time when known); a recorded wall time wins. */
+  timeOf: (simMs: number, recordedWall?: number | null) => string;
 }) {
   const { t } = useTranslation('fleet');
   const keys = useMemo(() => eventRowKeys(events), [events]);
@@ -986,7 +986,7 @@ function Timeline({
           key={keys[index]}
           event={event}
           who={event.robot_id ? robotName(event.robot_id) : null}
-          time={timeOf(event.sim_time_ms)}
+          time={timeOf(event.sim_time_ms, recordedWallMs(event))}
           last={index === events.length - 1}
         />
       ))}

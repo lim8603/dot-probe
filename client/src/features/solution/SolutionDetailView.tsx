@@ -6,7 +6,10 @@ import {
   Button,
   Chip,
   CircularProgress,
+  Divider,
   Link,
+  ListItemText,
+  ListSubheader,
   Menu,
   MenuItem,
   Stack,
@@ -21,7 +24,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { Add as AddIcon, ArrowBack as ArrowBackIcon, Edit as EditIcon, Lock as LockOutlinedIcon, PlayArrow as PlayArrowIcon, Stop as StopIcon } from '../../components/icons';
+import { Add as AddIcon, ArrowBack as ArrowBackIcon, Edit as EditIcon, Lock as LockOutlinedIcon, MoreHoriz as MoreIcon, PlayArrow as PlayArrowIcon, Stop as StopIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../master/refusalText';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -57,12 +60,12 @@ type SheetFormat = (typeof SHEET_FORMATS)[number];
 /**
  * One header action. With `reason` it explains itself in a tooltip: a locked button's reason
  * belongs where the button is. MUI Tooltip gets no events from a disabled button, so it is
- * wrapped in a `span`. `asHint` is a secondary explanation on an enabled button.
+ * wrapped in a `span`.
  */
-function HeaderAction({ reason, asHint, children }: { reason: string | null; asHint?: boolean; children: ReactElement }) {
+function HeaderAction({ reason, children }: { reason: string | null; children: ReactElement }) {
   if (!reason) return children;
   return (
-    <Tooltip title={reason} placement="bottom" describeChild={asHint}>
+    <Tooltip title={reason} placement="bottom">
       <span style={{ display: 'inline-flex' }}>{children}</span>
     </Tooltip>
   );
@@ -196,7 +199,7 @@ export default function SolutionDetailView({
   const [lineageOpen, setLineageOpen] = useState(false);
   const [repinOpen, setRepinOpen] = useState(false);
   const [stopOpen, setStopOpen] = useState(false);
-  const [sheetAnchor, setSheetAnchor] = useState<HTMLElement | null>(null);
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const [sheetBusy, setSheetBusy] = useState(false);
   // Edit draft, together with which solution it belongs to, like the tab choice, so a copy's
   // new URL never shows another solution's draft.
@@ -214,7 +217,7 @@ export default function SolutionDetailView({
   const exportSheet = useCallback(
     async (format: SheetFormat) => {
       if (!solution) return;
-      setSheetAnchor(null);
+      setMoreAnchor(null);
       setSheetBusy(true);
       try {
         const blob = await apiClient.getBlob(
@@ -649,16 +652,41 @@ export default function SolutionDetailView({
           ? t('solutions.fleet.changeBlocked.editing')
           : null;
   const stateKey = stateLabelKey(solution.state);
+  const layoutReason = isDraft ? editingReason : t('detail.reasons.notDraft');
+  // A disabled menu item cannot show a tooltip, so a locked one carries its reason as a second
+  // line, kept readable rather than faded with the label.
+  const moreItem = (key: string, label: string, reason: string | null, onClick: () => void) => (
+    <MenuItem
+      key={key}
+      data-menu-item={key}
+      disabled={busy || reason !== null}
+      onClick={() => {
+        setMoreAnchor(null);
+        onClick();
+      }}
+      sx={{
+        '&.Mui-disabled': { opacity: 1, '& .MuiListItemText-primary': { color: 'text.disabled' } },
+      }}
+    >
+      <ListItemText
+        primary={label}
+        secondary={reason}
+        slotProps={{ secondary: { sx: { maxWidth: 280, whiteSpace: 'normal' } } }}
+      />
+    </MenuItem>
+  );
 
   return (
     <Stack sx={{ flex: 1, minHeight: 0 }}>
       {/*
-       * Header: row one is name, chips and Edit; row two is actions (always one line, so the tab row
-       * never jumps); row three is attributes.
+       * Header: one row with the name and chips on the left and, on the right, only the actions this
+       * lifecycle uses, then More for the rest; the attributes follow. Actions are hidden without the
+       * permission and shown locked with the reason when the state prevents them. Promotion is not in
+       * the header: the gate tab holds the checklist and the run together.
        */}
       <Box sx={{ px: 2.5, pt: 2.25, pb: 2, flex: 'none' }}>
-        {/* Row one has a fixed height for the Edit button, so rows below do not jump when it hides during editing. */}
-        <Stack direction="row" spacing={2} alignItems="center" sx={{ minHeight: 36 }}>
+        {/* A fixed height, so the attributes do not jump when Edit hides during editing. */}
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ minHeight: 36 }}>
           <Stack direction="row" alignItems="center" useFlexGap sx={{ flex: 1, minWidth: 0, flexWrap: 'wrap', columnGap: 1.25, rowGap: 0.5 }}>
             {/* No back button: the list is right beside the detail. */}
             <Typography variant="h5" component="h2" noWrap sx={{ maxWidth: '100%' }}>
@@ -684,6 +712,20 @@ export default function SolutionDetailView({
               />
             )}
           </Stack>
+          {/* Only a draft's layout can change, so the header offers it only there; More keeps it with the reason otherwise. */}
+          {canWrite && isDraft && (
+            <HeaderAction reason={editingReason}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                disabled={busy || editing}
+                onClick={() => void navigate(`/solutions/${solution.id}/layout`)}
+                sx={{ flex: 'none' }}
+              >
+                {t('detail.editLayout')}
+              </Button>
+            </HeaderAction>
+          )}
           {canWrite && !editing && (
             <HeaderAction reason={editLocked}>
               <Button
@@ -693,18 +735,12 @@ export default function SolutionDetailView({
                 disabled={busy || editLocked !== null}
                 onClick={startEdit}
                 data-testid="detail-edit"
+                sx={{ flex: 'none' }}
               >
                 {tc('action.edit')}
               </Button>
             </HeaderAction>
           )}
-        </Stack>
-        {/*
-         * Actions are hidden without the permission, and shown locked with the reason in a tooltip
-         * when the state prevents them. Promotion is not in the header: the gate tab holds the
-         * checklist and the run together.
-         */}
-        <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'nowrap', overflowX: 'auto' }}>
           {canOperate && (
             <HeaderAction
               reason={
@@ -724,69 +760,57 @@ export default function SolutionDetailView({
               </Button>
             </HeaderAction>
           )}
-          {canWrite && (
-            <HeaderAction reason={isDraft ? editingReason : t('detail.reasons.notDraft')}>
-              <Button
-                variant="outlined"
-                color="inherit"
-                disabled={busy || !isDraft || editing}
-                onClick={() => void navigate(`/solutions/${solution.id}/layout`)}
-                sx={{ flex: 'none' }}
-              >
-                {t('detail.editLayout')}
-              </Button>
-            </HeaderAction>
-          )}
-          {canWrite && (
-            <HeaderAction reason={isDraft ? editingReason : t('detail.reasons.notDraft')}>
-              <Button
-                variant="outlined"
-                color="inherit"
-                disabled={busy || !isDraft || editing}
-                onClick={() => setRepinOpen(true)}
-                sx={{ flex: 'none' }}
-              >
-                {t('detail.updateBackground')}
-              </Button>
-            </HeaderAction>
-          )}
-          {canWrite && onClone && (
-            <HeaderAction reason={editingReason}>
-              <Button
-                variant="outlined"
-                color="inherit"
-                disabled={busy || editing}
-                onClick={() => onClone(solution)}
-                sx={{ flex: 'none' }}
-              >
-                {t('detail.clone')}
-              </Button>
-            </HeaderAction>
-          )}
-          {/*
-           * The reference sheet is available in every lifecycle; for a draft the sheet header says it
-           * is pre-promotion.
-           */}
-          <HeaderAction reason={isDraft ? t('detail.referenceSheetHint') : null} asHint>
+          <Tooltip title={tc('action.more')}>
             <Button
               variant="outlined"
               color="inherit"
+              aria-label={tc('action.more')}
+              aria-haspopup="menu"
+              aria-expanded={moreAnchor !== null}
               disabled={sheetBusy}
-              data-testid="solution-reference-sheet"
-              onClick={(e) => setSheetAnchor(e.currentTarget)}
-              sx={{ flex: 'none' }}
+              onClick={(e) => setMoreAnchor(e.currentTarget)}
+              data-testid="solution-more"
+              sx={{ flex: 'none', minWidth: 36, px: 0 }}
             >
-              {t('detail.referenceSheet')}
+              <MoreIcon fontSize="small" />
             </Button>
-          </HeaderAction>
-          <Menu anchorEl={sheetAnchor} open={sheetAnchor !== null} onClose={() => setSheetAnchor(null)}>
-            {SHEET_FORMATS.map((format) => (
-              <MenuItem key={format} onClick={() => void exportSheet(format)}>
-                {t(`detail.referenceSheetFormats.${format}`)}
-              </MenuItem>
-            ))}
-          </Menu>
+          </Tooltip>
         </Stack>
+        <Menu
+          anchorEl={moreAnchor}
+          open={moreAnchor !== null}
+          onClose={() => setMoreAnchor(null)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+          slotProps={{ list: { dense: true, 'aria-label': tc('action.more') } }}
+        >
+          {canWrite && !isDraft &&
+            moreItem('layout', t('detail.editLayout'), layoutReason, () => void navigate(`/solutions/${solution.id}/layout`))}
+          {canWrite && moreItem('background', t('detail.updateBackground'), layoutReason, () => setRepinOpen(true))}
+          {canWrite && onClone && moreItem('clone', t('detail.clone'), editingReason, () => onClone(solution))}
+          {canWrite && <Divider />}
+          {/* Every lifecycle can export; a draft's sheet carries values from before promotion. */}
+          <ListSubheader sx={{ lineHeight: 1.5, py: 0.75, bgcolor: 'transparent' }}>
+            <Typography variant="body2" fontWeight={600} color="text.primary">
+              {t('detail.referenceSheet')}
+            </Typography>
+            {isDraft && (
+              <Typography variant="caption" color="text.secondary" component="div">
+                {t('detail.referenceSheetHint')}
+              </Typography>
+            )}
+          </ListSubheader>
+          {SHEET_FORMATS.map((format) => (
+            <MenuItem
+              key={format}
+              data-menu-item={`sheet-${format}`}
+              disabled={sheetBusy}
+              onClick={() => void exportSheet(format)}
+            >
+              {t(`detail.referenceSheetFormats.${format}`)}
+            </MenuItem>
+          ))}
+        </Menu>
         {/*
          * Attribute row. Permission hints are not always on screen; the page help carries them. The
          * background pin is the composition tab's first row. There is no "last gate" field, since

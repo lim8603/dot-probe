@@ -1231,7 +1231,7 @@
       "stopping": "正在停止 — 调度完成进行中的任务后停止"
     },
     "referenceSheet": "导出参照表",
-    "referenceSheetHint": "草稿导出的是晋级前的值 — 表头标有生命周期",
+    "referenceSheetHint": "草稿导出的是晋级前的值",
     "referenceSheetFailed": "无法下载参照表",
     "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
     "tabs": {

@@ -1231,7 +1231,7 @@
       "stopping": "정지하는 중입니다 — 관제가 진행 중인 일을 마치면 정지됩니다"
     },
     "referenceSheet": "참조표 내보내기",
-    "referenceSheetHint": "초안이면 승격 전 값이 실립니다 — 시트 머리에 라이프사이클이 찍힙니다",
+    "referenceSheetHint": "초안이라 승격 전 값이 실립니다",
     "referenceSheetFailed": "참조표를 내려받지 못했습니다",
     "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
     "tabs": {

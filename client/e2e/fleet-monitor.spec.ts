@@ -1330,6 +1330,51 @@ test('monitor view - the selected robot planned route and zone occupancy reach t
   await request.post(`/api/v1/solutions/${live.solutionId}/stop`, live.auth);
 });
 
+/**
+ * The overlay document usually arrives after the map is built from the background version. The
+ * canvas builds zone, node, port and equipment features once per document, so a late document
+ * must still reach the canvas. Holding the overlay until the background version has answered
+ * forces that order.
+ */
+test('monitor view - an overlay that arrives after the map still draws its zones', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(page, frame());
+
+  let versionAnswered!: () => void;
+  const versionLoaded = new Promise<void>((resolve) => (versionAnswered = resolve));
+  page.on('response', (response) => {
+    if (/\/api\/v1\/maps\/[^/]+\/versions/.test(response.url())) versionAnswered();
+  });
+  await page.route('**/api/v1/solutions/*/overlay', async (route) => {
+    await versionLoaded;
+    // The response event fires on headers; give the extent a moment to reach the map.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.continue();
+  });
+
+  await page.goto('/fleet');
+  await page.getByRole('combobox').click();
+  await page.getByRole('option', { name: live.name }).click();
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+
+  const zoneFeatures = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __probeLayoutTest?: { zones?: { getFeatures(): unknown[] } };
+          }
+        ).__probeLayoutTest?.zones?.getFeatures().length ?? -1,
+    );
+  await expect.poll(zoneFeatures).toBe(1);
+
+  await request.post(`/api/v1/solutions/${live.solutionId}/stop`, live.auth);
+});
+
 test('monitor view - switching chips changes the stats row and primary action together', async ({ page }) => {
   await mockFleetSocket(page, frame());
   await page.goto('/fleet');

@@ -1231,7 +1231,7 @@
       "stopping": "Stopping — it stops once the fleet finishes the work under way"
     },
     "referenceSheet": "Reference sheet",
-    "referenceSheetHint": "A draft exports pre-promotion values — the sheet header carries the lifecycle",
+    "referenceSheetHint": "A draft exports pre-promotion values",
     "referenceSheetFailed": "Could not download the reference sheet",
     "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
     "tabs": {

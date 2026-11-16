@@ -376,6 +376,12 @@ export default function FleetMap({
   const theme = useTheme();
   const { background } = useMapBackground(mapId, mapVersionId);
   const { doc } = useOverlayDocument(solutionId ?? undefined);
+  // The canvas rebuilds zone, node, port and equipment features only when `renderKey` changes. The
+  // monitor never drags, so every new document gets a new key: otherwise a document that arrives
+  // after the map was built is never drawn, and a switch keeps the previous solution's objects.
+  // Adjusted during render rather than in an effect, so the frame that shows the document draws it.
+  const [docKey, setDocKey] = useState({ doc, key: 0 });
+  if (docKey.doc !== doc) setDocKey({ doc, key: docKey.key + 1 });
   // Runtime override layer (ADR-068). The overlay is the **design source** and can draw disabled
   // objects; this list says what is disabled now.
   const overrides = useSolutionOverrides(solutionId ?? undefined);
@@ -827,7 +833,7 @@ export default function FleetMap({
       <LayoutCanvas
         doc={doc ?? EMPTY_OVERLAY}
         selection={picked}
-        renderKey={0}
+        renderKey={docKey.key}
         tool="select"
         readOnly
         visibility={visibility}

@@ -64,6 +64,7 @@ import { curveFactsOf, curvePoints } from './linkCurves';
 import type { OverlayTrajectory } from './overlayTypes';
 import { ARROW_RADIUS_PX, arrowRadius, linkDrawing } from './linkGeometry';
 import { layoutIndex } from './layoutIndex';
+import { sharedLabelHead } from './mapLabels';
 import { fs } from '../../theme/tokens';
 import { attachMapPerf } from '../perf/framePerf';
 
@@ -476,6 +477,14 @@ function offText(name: string | undefined, offLabel: string | undefined): string
   return name ? `${name} (${offLabel})` : `(${offLabel})`;
 }
 
+/**
+ * Monitor density thresholds. Above this many metres per pixel a node is a small dot without its
+ * label: a site of a thousand nodes a metre or two apart would otherwise draw rings touching rings.
+ */
+const NODE_DOT_RESOLUTION = 0.125;
+/** On the monitor a zone narrower than this on screen drops its name, which would spill past it. */
+const ZONE_LABEL_MIN_PX = 56;
+
 /** Point label, placed below the marker. */
 function pointLabel(text: string | undefined, color: string, offsetY = 16): Text | undefined {
   return text
@@ -663,6 +672,9 @@ export default function LayoutCanvas({
     equipmentStates,
   );
   const leftOpenLabelRef = useRef(leftOpenLabel);
+
+  // The serial head all robots share, which monitor labels leave out (`sharedLabelHead`).
+  const robotLabelHeadRef = useRef('');
 
   // Link tool progress (start node). A ref, not React state: only node styles depend on it, so a
   // change repaints just the node layer.
@@ -1284,6 +1296,13 @@ export default function LayoutCanvas({
     }
     layer.setVisible(true);
 
+    // A changed head must reach robots standing still too, which get no change of their own.
+    const head = subdued ? sharedLabelHead(robots.map((r) => r.label)) : '';
+    if (head !== robotLabelHeadRef.current) {
+      robotLabelHeadRef.current = head;
+      layer.changed();
+    }
+
     const seen = new Set<string>();
     for (const robot of robots) {
       seen.add(robot.robotId);
@@ -1314,7 +1333,7 @@ export default function LayoutCanvas({
     }
   // `extent` triggers a map rebuild: markers must be re-added right after it, even without a new WS
   // frame (robots with only a seed pose).
-  }, [robots, extent]);
+  }, [robots, extent, subdued]);
 
   // Robot marker style: status colour and heading arrow; selection shows as a ring.
   //
@@ -1352,7 +1371,10 @@ export default function LayoutCanvas({
           // The grid was rasterised at 2×, so one grid unit = one CSS px.
           image: new Icon({ src: discSrc, scale: 0.5, declutterMode: 'obstacle' }),
           text: pointLabel(
-            offDuty ? offText(marker.label, offLabel) : marker.label,
+            (() => {
+              const label = marker.label.slice(robotLabelHeadRef.current.length);
+              return offDuty ? offText(label, offLabel) : label;
+            })(),
             color,
             selected ? 20 : 18,
           ),
@@ -1410,7 +1432,8 @@ export default function LayoutCanvas({
 
   // In the fleet view, overlapping point labels (nodes, equipment, robots) are decluttered: symbols
   // are always drawn and only labels drop out. Robot discs are obstacles, so no other label lands
-  // on them. Zone names always show. The editor must show everything, so decluttering is off there.
+  // on them. Zone names are not decluttered; one drops only when its zone is too narrow on screen
+  // (the zone style). The editor must show everything, so decluttering is off there.
   useEffect(() => {
     const layers = layersRef.current;
     const robotLayer = robotLayerRef.current;
@@ -1663,11 +1686,14 @@ export default function LayoutCanvas({
     };
     const offColor = theme.palette.text.disabled;
 
-    layers.zones.setStyle((feature) => {
+    layers.zones.setStyle((feature, resolution) => {
       const zone = layoutIndex(docRef.current).zones.get(feature.get('featureId'));
       if (!zone) return undefined;
       const color = colors[zone.taxonomy];
       const selected = isSelected('zone', zone.id);
+      const [minX, , maxX] = feature.getGeometry()?.getExtent() ?? [0, 0, 0, 0];
+      const labelFits = !subdued || selected || (maxX - minX) / resolution >= ZONE_LABEL_MIN_PX;
+      const name = labelFits ? zone.name : undefined;
 
       // A disabled zone keeps the area and drops only its rules (ADR-068), so it stays, grey and
       // dashed. It precedes occupancy and reservation because a zone without rules cannot be occupied.
@@ -1680,7 +1706,7 @@ export default function LayoutCanvas({
             lineDash: OFF_DASH,
           }),
           text: (() => {
-            const label = offText(zone.name, offLabel);
+            const label = labelFits ? offText(zone.name, offLabel) : undefined;
             return label
               ? new Text({
                   text: label,
@@ -1710,9 +1736,9 @@ export default function LayoutCanvas({
               width: 2.5,
               ...(occupied ? {} : { lineDash: [6, 4] }),
             }),
-            text: zone.name
+            text: name
               ? new Text({
-                  text: zone.name,
+                  text: name,
                   font: LABEL_FONT,
                   fill: new Fill({ color: liveColor }),
                   overflow: true,
@@ -1742,8 +1768,8 @@ export default function LayoutCanvas({
       return new Style({
         fill: new Fill({ color: alpha(color, theme.palette.mode === 'dark' ? 0.16 : 0.12) }),
         stroke: new Stroke({ color: selected ? selectedColor : color, width: selected ? 3.5 : 2.5 }),
-        text: zone.name
-          ? new Text({ text: zone.name, font: LABEL_FONT, fill: new Fill({ color }), overflow: true })
+        text: name
+          ? new Text({ text: name, font: LABEL_FONT, fill: new Fill({ color }), overflow: true })
           : undefined,
       });
     });
@@ -1799,11 +1825,23 @@ export default function LayoutCanvas({
       ];
     });
 
-    layers.nodes.setStyle((feature) => {
+    layers.nodes.setStyle((feature, resolution) => {
       const node = layoutIndex(docRef.current).nodes.get(feature.get('featureId'));
       if (!node) return undefined;
       const selected = isSelected('node', node.id);
       const pending = pendingLinkRef.current === node.id;
+
+      // Zoomed out on the monitor, a node is only a dot on its links; a picked node stays whole.
+      if (subdued && resolution > NODE_DOT_RESOLUTION && !selected && !pending) {
+        const on = inUse('node', node.id, node.enabled);
+        return new Style({
+          image: new CircleStyle({
+            declutterMode: 'none',
+            radius: 2,
+            fill: new Fill({ color: on ? alpha(theme.palette.info.main, 0.6) : offColor }),
+          }),
+        });
+      }
 
       // A disabled node is a place nobody can stand, so its links and ports are unusable too (ADR-068).
       // The map draws only the node grey and dashed; links and ports get their own verdicts.

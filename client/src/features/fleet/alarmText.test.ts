@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import i18n from '../../i18n';
+import { formatDateTime } from '../../lib/dateFormat';
 import { alarmSentence, alarmSubject, eventDetail, eventHeadline } from './alarmText';
 
 type FleetT = Parameters<typeof alarmSentence>[0];
@@ -27,6 +28,22 @@ describe('alarmSentence', () => {
       alarmSentence(tOf('ko'), 'order_payload_held', { order: 'W-1', variant: 'restart_suspect' }, 'x'),
     ).toContain('직전 관제 실행들');
     expect(alarmSentence(tOf('ko'), 'order_payload_held', { order: 'W-1' }, 'x')).toContain('운반물을 실었을');
+  });
+
+  it('shows a time value in local time rather than the database UTC text', () => {
+    const local = formatDateTime(new Date('2026-11-16T10:19:22.689Z'));
+    const text = alarmSentence(
+      tOf('ko'),
+      'fleet_unclean_stop',
+      { host: 'H1', started_at: '2026-11-16 10:19:22.689634+00' },
+      'x',
+    );
+    expect(text).toContain(local);
+    expect(text).not.toContain('+00');
+    // A value that is not a time stays as sent.
+    expect(alarmSentence(tOf('ko'), 'fleet_unclean_stop', { host: 'H1', started_at: 'unknown' }, 'x')).toContain(
+      'unknown',
+    );
   });
 
   it('promises no wait for a failed charge while the robot stands on its own alarm', () => {
