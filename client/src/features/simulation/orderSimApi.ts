@@ -1,16 +1,33 @@
+import { apiClient } from '../../api/client';
+import type { components } from '../../api/generated';
 import { fetchWithSession } from '../../api/sessionFetch';
 import type { SimSnapshot } from './orderSimTypes';
 
 /**
- * order-sim read surface (`GET /state`).
- *
- * The default is the runner's default binding (`ORDER_SIM_HTTP_ADDR=0.0.0.0:21071`). It is a
- * single constant, like the fleet view's `VITE_FLEET_WS_URL`, which is why only one
- * simulator shows up; listing several needs the Solution-to-Fleet lifecycle (`InitFleet`)
- * first.
+ * The console's own order simulator, the runner's default binding
+ * (`ORDER_SIM_HTTP_ADDR=0.0.0.0:21071`). A solution that chose no simulator install is served
+ * by it, and with no simulation running the screen shows it.
  */
 export const ORDER_SIM_URL: string =
   import.meta.env.VITE_ORDER_SIM_URL ?? 'http://127.0.0.1:21071';
+
+type OrderSimConsole = components['schemas']['OrderSimConsole'];
+
+/**
+ * Where a solution's order simulator console is (`GET /solutions/{id}/order-sim-console`): its
+ * install's address, or {@link ORDER_SIM_URL} when the solution chose none.
+ *
+ * @throws When Solution cannot say (an install carrying a socket address answers 409 with the
+ *   reason); the caller must not fall back to the default, which may be another solution's.
+ */
+export async function fetchOrderSimConsole(solutionId: string, signal?: AbortSignal): Promise<string> {
+  const answer = await apiClient.get<OrderSimConsole>(
+    `/solutions/${encodeURIComponent(solutionId)}/order-sim-console`,
+    { signal },
+  );
+  const url = answer.url?.trim();
+  return url ? url.replace(/\/+$/, '') : ORDER_SIM_URL;
+}
 
 /**
  * One read is one snapshot. Fetching schedules, recent publications and the tally

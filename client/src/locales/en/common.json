@@ -2,7 +2,9 @@
   "app": {
     "brand": "Probe",
     "brandSub": "Fleet Console",
-    "alarms": "Active alarms"
+    "alarms": "Active alarms",
+    "alarmsNoWarnings": "Active alarms · warnings left out",
+    "bellExcludesWarnings": "Leave warnings out of the alarm count"
   },
   "nav": {
     "section": {

@@ -540,3 +540,144 @@ test('order sim run bar - a simulator no solution has started locks start and sa
   // Reset stays usable: only the start action is locked.
   await expect(page.getByRole('button', { name: sim.runBar.reset, exact: true })).toBeEnabled();
 });
+
+/**
+ * One Solution serves a simulator per running simulation solution: the screen picks the solution
+ * and reads the simulator Solution names for it. The running list and the address are stubbed so
+ * the suite needs no running simulation.
+ */
+async function stubRunningSims(
+  page: Page,
+  sims: { id: string; name: string }[],
+  answer: { url: string | null } | 'refused' = { url: null },
+) {
+  await page.route(/\/api\/v1\/solutions\?/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: sims.map((s) => ({ ...s, lifecycle: 'draft', state: 'Running(Simulation)', map_id: 'm' })),
+        page: 0,
+        page_size: 100,
+        total: sims.length,
+      }),
+    }),
+  );
+  await page.route(/\/api\/v1\/solutions\/[^/]+\/order-sim-console$/, (route) =>
+    answer === 'refused'
+      ? route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 'conflict', message: 'the install carries a socket address' }),
+        })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(answer) }),
+  );
+}
+
+const SIM_A = { id: '0a000000-0000-4000-8000-00000000000a', name: 'e2e-sim-a' };
+const SIM_B = { id: '0b000000-0000-4000-8000-00000000000b', name: 'e2e-sim-b' };
+
+test('order sim picker - a simulator bound to another solution covers its numbers until that one is picked', async ({
+  page,
+}) => {
+  await stubRunningSims(page, [SIM_A, SIM_B]);
+  await stubOrderSim(page, { boundTo: SIM_B.id });
+  await page.goto('/simulation/orders');
+
+  // The first simulation is picked, but the simulator serves the other one.
+  const cover = page.getByTestId('order-sim-bound-elsewhere');
+  await expect(cover).toContainText(sim.picker.boundElsewhere);
+  await expect(cover).toContainText(sim.picker.boundElsewhereName.replace('{{name}}', SIM_B.name));
+  await expect(page.getByText(sim.schedules.title, { exact: true })).toHaveCount(0);
+
+  const picker = page.getByRole('combobox', { name: sim.picker.pick });
+  await picker.click();
+  await page.getByRole('option', { name: SIM_B.name }).click();
+  await expect(cover).toHaveCount(0);
+  await expect(page.getByText(sim.schedules.title, { exact: true })).toBeVisible();
+});
+
+test('order sim picker - an address Solution cannot give is not replaced by the default', async ({ page }) => {
+  await stubRunningSims(page, [SIM_A], 'refused');
+  let read = 0;
+  await page.route('**/state', (route) => {
+    read += 1;
+    return route.abort('connectionrefused');
+  });
+  await page.goto('/simulation/orders');
+
+  await expect(page.getByText(sim.picker.consoleUnknown.replace('{{name}}', SIM_A.name))).toBeVisible();
+  // The console's own simulator may be another solution's: it is never read in its place.
+  expect(read).toBe(0);
+});
+
+test('order sim picker - a waiting simulation opens on its reservations, edited through the Solution API before the start', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const draftName = 'e2e-sim-waiting-draft';
+  cleanup.track('solutions', draftName);
+  await cleanup.reclaim();
+  const solutions = (await (await request.get('/api/v1/solutions?page_size=1', auth)).json()) as {
+    items: { map_id: string }[];
+  };
+  const draft = await request.post('/api/v1/solutions', {
+    ...auth,
+    data: { name: draftName, map_id: solutions.items[0].map_id },
+  });
+  expect(draft.status(), await draft.text()).toBe(201);
+  const solutionId = ((await draft.json()) as { id: string }).id;
+
+  // Listed as a draft that chose a simulator and is not running; no simulator is read for it.
+  await page.route(/\/api\/v1\/solutions\?/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: [{ id: solutionId, name: draftName, lifecycle: 'draft', state: 'Created', map_id: 'm', sim_order_sw_instance_id: SIM_A.id }],
+        page: 0,
+        page_size: 100,
+        total: 1,
+      }),
+    }),
+  );
+  let read = 0;
+  await page.route('**/state', (route) => {
+    read += 1;
+    return route.abort('connectionrefused');
+  });
+  await page.goto('/simulation/orders');
+
+  // Nothing runs, so the console's own simulator is shown until the waiting one is picked.
+  const picker = page.getByRole('combobox', { name: sim.picker.pick });
+  await picker.click();
+  await page.getByRole('option', { name: draftName }).click();
+  const idle = page.getByTestId('idle-reservations');
+  await expect(idle.getByText(sim.schedules.empty.title)).toBeVisible();
+  const readBefore = read;
+
+  await idle.getByTestId('reservation-add').click();
+  await page.getByLabel(sim.dialog.name).fill('e2e-대기편집');
+  await page.getByLabel(sim.dialog.origin).fill('N-WH-N');
+  await page.getByLabel(sim.dialog.destination).fill('N-SHIP');
+  await page.getByLabel(sim.dialog.payload).fill('pallet');
+  await page.getByLabel(sim.dialog.period).fill('300');
+  await page.getByRole('button', { name: sim.dialog.add, exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(idle.getByText('e2e-대기편집')).toBeVisible();
+  await expect(idle.getByText('N-WH-N → N-SHIP')).toBeVisible();
+  // A waiting simulation has no simulator to read.
+  expect(read).toBe(readBefore);
+
+  const jobs = (await (
+    await request.get(`/api/v1/simulation-jobs?filter[solution_id]=${solutionId}`, auth)
+  ).json()) as { items: { id: string; active: boolean }[] };
+  const active = jobs.items.find((j) => j.active);
+  const rows = (await (await request.get(`/api/v1/simulation-jobs/${active!.id}/reservations`, auth)).json()) as {
+    name: string;
+  }[];
+  expect(rows.map((r) => r.name)).toContain('e2e-대기편집');
+});

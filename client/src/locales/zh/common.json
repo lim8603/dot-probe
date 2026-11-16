@@ -2,7 +2,9 @@
   "app": {
     "brand": "Probe",
     "brandSub": "Fleet Console",
-    "alarms": "活动报警"
+    "alarms": "活动报警",
+    "alarmsNoWarnings": "活动报警 · 不含警告",
+    "bellExcludesWarnings": "报警数不含警告"
   },
   "nav": {
     "section": {

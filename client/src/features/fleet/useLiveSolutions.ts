@@ -55,11 +55,15 @@ export interface LiveSolutionsState {
 }
 
 /**
- * The floor on screen: the picked one, else the first. Monitoring is the default view after login,
- * not a place to pick every time, and a picked floor that leaves the list falls back the same way.
+ * The floor on screen: the picked one, else the first whose fleet address is known, else the first.
+ * Monitoring is the default view after login, not a place to pick every time, and a picked floor
+ * that leaves the list falls back the same way.
+ *
+ * A floor whose address could not be read would open on an offline screen while another floor runs.
+ * The fleets' own answers are not waited for: the view would jump to another floor once they came.
  */
 export function pickLive(lives: readonly LiveSolution[], pickedId: string | null): LiveSolution | null {
-  return lives.find((l) => l.id === pickedId) ?? lives[0] ?? null;
+  return lives.find((l) => l.id === pickedId) ?? lives.find((l) => l.consoleUrls !== null) ?? lives[0] ?? null;
 }
 
 /** Browser storage key of the last picked floor. */

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { currentFleetToken } from '../../api/client';
-import { fetchFleetRunStatus } from './fleetRunApi';
+import { fetchFleetRunStatus, type FleetRunStatus } from './fleetRunApi';
+import { severityOfGrade } from './fleetSlice';
 import { pickLive, useLiveSolutions, type LiveSolution } from './useLiveSolutions';
 
 /** How often the other floors' fleets are asked for their active alarm count. */
@@ -20,6 +21,18 @@ const FLOOR_ALARM_TIMEOUT_MS = 5_000;
 export function liveAlarmCount(answers: ReadonlyArray<number | null>): number | null {
   const known = answers.filter((n): n is number => n !== null);
   return known.length > 0 ? Math.max(...known) : null;
+}
+
+/**
+ * A fleet's active alarm count, optionally without the ones the console calls warnings.
+ *
+ * The per-grade counts sum to the total; a fleet that does not send them yet is counted whole,
+ * since leaving out what cannot be told apart would undercount.
+ */
+export function statusAlarmCount(status: FleetRunStatus, excludeWarnings: boolean): number {
+  const byGrade = status.active_alarms_by_grade;
+  if (!excludeWarnings || !byGrade || Object.keys(byGrade).length === 0) return status.active_alarms;
+  return Object.entries(byGrade).reduce((sum, [grade, n]) => (severityOfGrade(grade) === 'warning' ? sum : sum + n), 0);
 }
 
 /** Sum of the active alarms on every floor but the visible one; the "other floors" chip hides at 0. */
@@ -43,7 +56,7 @@ export interface OtherLiveAlarms {
  * `floorsKey` is the JSON of `{ id, urls }[]`; a string, so a list refetched unchanged does not
  * restart the polling. A floor none of whose fleet URLs answered is absent from the result.
  */
-function useFloorAlarmCounts(floorsKey: string): Record<string, number> {
+function useFloorAlarmCounts(floorsKey: string, excludeWarnings = false): Record<string, number> {
   const [counts, setCounts] = useState<Record<string, number>>({});
 
   useEffect(() => {
@@ -63,7 +76,7 @@ function useFloorAlarmCounts(floorsKey: string): Record<string, number> {
             const answers = await Promise.all(
               floor.urls.map((url) =>
                 fetchFleetRunStatus(token, url, { signal: AbortSignal.timeout(FLOOR_ALARM_TIMEOUT_MS) })
-                  .then((status) => status.active_alarms)
+                  .then((status) => statusAlarmCount(status, excludeWarnings))
                   .catch(() => null),
               ),
             );
@@ -85,7 +98,7 @@ function useFloorAlarmCounts(floorsKey: string): Record<string, number> {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [floorsKey]);
+  }, [floorsKey, excludeWarnings]);
 
   return counts;
 }
@@ -129,7 +142,7 @@ export function useOtherLiveAlarms(
  * some fleet answers: the bell then shows nothing rather than a zero it does not know. The running
  * solutions are read again each time `enabled` turns on, so a floor started meanwhile counts.
  */
-export function useAllLiveAlarmTotal(enabled: boolean): number | null {
+export function useAllLiveAlarmTotal(enabled: boolean, excludeWarnings = false): number | null {
   const { lives, reload } = useLiveSolutions();
   useEffect(() => {
     if (enabled) reload();
@@ -146,7 +159,7 @@ export function useAllLiveAlarmTotal(enabled: boolean): number | null {
       })
     : [];
   const key = JSON.stringify(floors.map((l) => ({ id: l.id, urls: l.consoleUrls ?? [] })));
-  const counts = useFloorAlarmCounts(key);
+  const counts = useFloorAlarmCounts(key, excludeWarnings);
 
   return useMemo(() => {
     const ids = new Set((JSON.parse(key) as Array<{ id: string }>).map((floor) => floor.id));

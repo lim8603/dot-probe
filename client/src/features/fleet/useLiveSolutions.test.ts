@@ -73,6 +73,15 @@ describe('remembered floor pick', () => {
     expect(pickLive([floor('a')], loadPickedLive())?.id).toBe('a');
   });
 
+  it('opens on a floor whose fleet address is known before one that would stay offline', () => {
+    vi.stubGlobal('localStorage', memoryStorage());
+    const unknown: LiveSolution = { ...floor('a'), consoleUrls: null };
+    expect(pickLive([unknown, floor('b')], loadPickedLive())?.id).toBe('b');
+    // A picked floor stays picked even when its address is unknown: the screen then says so.
+    expect(pickLive([unknown, floor('b')], 'a')?.id).toBe('a');
+    expect(pickLive([unknown], loadPickedLive())?.id).toBe('a');
+  });
+
   it('forgets the pick when it is cleared', () => {
     vi.stubGlobal('localStorage', memoryStorage());
     savePickedLive('b');

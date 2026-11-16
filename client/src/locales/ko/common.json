@@ -2,7 +2,9 @@
   "app": {
     "brand": "Probe",
     "brandSub": "Fleet Console",
-    "alarms": "활성 알람"
+    "alarms": "활성 알람",
+    "alarmsNoWarnings": "활성 알람 · 경고 제외",
+    "bellExcludesWarnings": "알람 수에서 경고 제외"
   },
   "nav": {
     "section": {
