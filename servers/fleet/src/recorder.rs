@@ -305,9 +305,18 @@ impl SegmentRecorder {
 pub struct RecorderHandle {
     tx: tokio::sync::mpsc::Sender<Vec<StreamEvent>>,
     sealed: tokio::sync::oneshot::Receiver<()>,
+    first_seq: u64,
 }
 
 impl RecorderHandle {
+    /// The number this run's first segment takes: the recorder numbers on from
+    /// the segments already in its directory, so those from it on are this
+    /// run's.
+    #[must_use]
+    pub fn first_seq(&self) -> u64 {
+        self.first_seq
+    }
+
     /// Offer one tick's batch; `false` means the recorder is backed up or
     /// gone and this tick will be missing from the recording.
     #[must_use]
@@ -317,7 +326,7 @@ impl RecorderHandle {
 
     /// Stop recording and wait until the open segment is sealed.
     pub async fn closed(self) {
-        let Self { tx, sealed } = self;
+        let Self { tx, sealed, .. } = self;
         drop(tx);
         let _ = sealed.await;
     }
@@ -334,6 +343,7 @@ impl RecorderHandle {
 /// When the segment directory cannot be created or the thread cannot spawn.
 pub fn spawn(cfg: RecorderConfig) -> Result<RecorderHandle, RecorderError> {
     let mut recorder = SegmentRecorder::new(cfg)?;
+    let first_seq = recorder.next_seq;
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<StreamEvent>>(RECORD_BUFFER);
     let (sealed_tx, sealed) = tokio::sync::oneshot::channel();
     let started = std::time::Instant::now();
@@ -355,7 +365,11 @@ pub fn spawn(cfg: RecorderConfig) -> Result<RecorderHandle, RecorderError> {
             }
             let _ = sealed_tx.send(());
         })?;
-    Ok(RecorderHandle { tx, sealed })
+    Ok(RecorderHandle {
+        tx,
+        sealed,
+        first_seq,
+    })
 }
 
 /// Unix epoch ms — the same reading `build_update` stamps frames with.

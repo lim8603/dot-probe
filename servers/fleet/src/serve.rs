@@ -424,6 +424,9 @@ pub struct FleetServerHandle {
     pub drive_stall: Arc<crate::drive_stall_config::DriveStallConfig>,
     /// The run's emergency stop latch, which the REST surface releases.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
+    /// The furthest sim time (ms) the loop has ticked to. Raised only: the sim
+    /// clock never steps back within a run.
+    pub reached_ms: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// Opens a conduit channel to one robot, addressed by its master-data id
@@ -601,6 +604,8 @@ pub fn spawn_fleet_loop(
     }
     let beat = runtime.take_loop_beat();
     let tick_times = runtime.tick_times();
+    let reached_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let loop_reached = Arc::clone(&reached_ms);
 
     // Decoupled publisher: own the stream in a separate task fed by a bounded
     // mpsc, so the tick loop only does a non-blocking `try_send`.
@@ -706,6 +711,7 @@ pub fn spawn_fleet_loop(
             for _ in 1..ticks {
                 report = runtime.tick_gated(outbox.as_mut()).await;
             }
+            loop_reached.fetch_max(report.sim_time_ms, std::sync::atomic::Ordering::Relaxed);
             let lap = Lap::start(tick_times.as_ref());
             match &mut outbox {
                 Some(outbox) => offer_tick(outbox, &mut runtime),
@@ -878,6 +884,7 @@ pub fn spawn_fleet_loop(
         sw_update,
         drive_stall,
         estop_latch,
+        reached_ms,
     }
 }
 
@@ -3618,6 +3625,8 @@ struct WsState {
     /// Stream time (Unix ms) this fleet run started; see [`ReplaySources`].
     live_since_wall_ms: u64,
     rewind_dir: Option<std::path::PathBuf>,
+    /// This run's first sealed segment number; see [`ReplaySources`].
+    first_segment_seq: u64,
     /// Ops-history index db (`None` = indexing disabled → `/timeline` answers
     /// 503). Handlers open a read connection per query (ADR-056).
     timeline_db: Option<std::path::PathBuf>,
@@ -3649,6 +3658,9 @@ pub struct RunInfo {
     pub drive_stall: Arc<crate::drive_stall_config::DriveStallConfig>,
     /// The run's emergency stop latch: `/estop/release`.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
+    /// The furthest sim time (ms) the run has ticked to: which run a rewind
+    /// window's sim time names.
+    pub reached_ms: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Default for RunInfo {
@@ -3662,6 +3674,7 @@ impl Default for RunInfo {
             sw_update: Arc::default(),
             drive_stall: Arc::default(),
             estop_latch: Arc::default(),
+            reached_ms: Arc::default(),
         }
     }
 }
@@ -3797,6 +3810,7 @@ pub fn ws_router(
             stream: replay.stream,
             live_since_wall_ms: replay.live_since_wall_ms,
             rewind_dir: replay.segments,
+            first_segment_seq: replay.first_segment_seq,
             timeline_db: replay.timeline_db,
             retention: replay.retention,
             commands,
@@ -5653,13 +5667,11 @@ struct RewindWindowQuery {
 /// chunk index picks the chunks covering the head, only those decompress, and
 /// the transfer scales with the span watched.
 ///
-/// The sim clock repeats across runs, so the window resolves within the
-/// **latest** run covering it; the live tail (event stream) is appended only
-/// for sim times past that run's last closed entry. The `sim > closed_end`
-/// filter keeps a previous run's window from absorbing current-run entries —
-/// except in the narrow seam where the current run has not yet closed its
-/// first segment *and* has already outlived the previous run's sim range; one
-/// rotation heals it, and the player enters from live where the seam is empty.
+/// The sim clock repeats across runs, so the window resolves to one run
+/// ([`crate::replay::window_source`]): this run wherever it has reached the
+/// window's start, sealed or not, else the latest earlier run covering it.
+/// This run's live tail (event stream) is appended for sim times past its last
+/// closed entry; an earlier run's window has none.
 async fn rewind_window_handler(
     State(state): State<WsState>,
     Query(query): Query<RewindWindowQuery>,
@@ -5676,27 +5688,19 @@ async fn rewind_window_handler(
     let at_ms = query.at_ms;
     let end_ms = at_ms.saturating_add(u64::from(span_secs).saturating_mul(1_000));
 
+    let first_seq = state.first_segment_seq;
+    let reached_ms = state
+        .run
+        .reached_ms
+        .load(std::sync::atomic::Ordering::Relaxed);
     let closed = tokio::task::spawn_blocking(move || {
         let segments = crate::replay::scan(&dir);
-        let run = crate::replay::resolve_run(&segments, at_ms, end_ms);
-        let latest = crate::replay::latest_run(&segments);
-        let slice = match run {
-            Some(run) => crate::replay::read_closed_window(
-                &segments,
-                run,
-                at_ms,
-                end_ms,
-                REWIND_WINDOW_MAX_BYTES,
-            ),
-            None => Ok(crate::replay::WindowSlice {
-                entries: Vec::new(),
-                truncated: false,
-            }),
-        };
-        slice.map(|s| (s, run, latest))
+        let source = crate::replay::window_source(&segments, first_seq, reached_ms, at_ms, end_ms);
+        crate::replay::read_closed_window(&source.segments, at_ms, end_ms, REWIND_WINDOW_MAX_BYTES)
+            .map(|slice| (slice, source.live_tail))
     })
     .await;
-    let (mut slice, run, latest) = match closed {
+    let (mut slice, live_tail) = match closed {
         Ok(Ok(parts)) => parts,
         Ok(Err(e)) => {
             tracing::warn!("/rewind/window read failed: {e}");
@@ -5712,10 +5716,9 @@ async fn rewind_window_handler(
         }
     };
 
-    // Live tail: only when the resolved run is the newest recording (or there
-    // are no closed segments at all) and the window reaches past its coverage.
+    // Live tail: only for this run's window, past its sealed coverage.
     if !slice.truncated
-        && (run == latest || latest.is_none())
+        && live_tail
         && let Some(stream) = &state.stream
     {
         let closed_end = slice
@@ -5845,6 +5848,10 @@ pub struct ReplaySources {
     pub live_since_wall_ms: u64,
     /// Sealed-segment directory (`None` = recording disabled → replay 503s).
     pub segments: Option<std::path::PathBuf>,
+    /// The number this run's first sealed segment takes: segments numbered from
+    /// it on are this run's, earlier ones an earlier run's. `0` = all are this
+    /// run's.
+    pub first_segment_seq: u64,
     /// Ops-history index db path (`None` = indexing disabled → `/timeline` 503s).
     pub timeline_db: Option<std::path::PathBuf>,
     /// Runtime-mutable retention settings (`None` = recording off →
@@ -5933,6 +5940,7 @@ pub async fn serve(
             sw_update: Arc::clone(&handle.sw_update),
             drive_stall: Arc::clone(&handle.drive_stall),
             estop_latch: Arc::clone(&handle.estop_latch),
+            reached_ms: Arc::clone(&handle.reached_ms),
         },
     );
 

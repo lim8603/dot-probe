@@ -73,7 +73,17 @@ async fn serve_run(
     rewind_dir: std::path::PathBuf,
     since_wall_ms: u64,
 ) -> u16 {
-    serve_with(Some(stream), Some(rewind_dir), None, None, since_wall_ms).await
+    serve_with(
+        Some(stream),
+        Some(rewind_dir),
+        None,
+        None,
+        This {
+            since_wall_ms,
+            ..This::default()
+        },
+    )
+    .await
 }
 
 /// Like [`serve_router`] but also wires the ops-history index db (ADR-056) and,
@@ -84,7 +94,17 @@ async fn serve_full(
     timeline_db: Option<std::path::PathBuf>,
     retention: Option<Arc<probe_fleet_server::retention_config::RetentionConfig>>,
 ) -> u16 {
-    serve_with(stream, rewind_dir, timeline_db, retention, 0).await
+    serve_with(stream, rewind_dir, timeline_db, retention, This::default()).await
+}
+
+/// Where the served run stands: when it started on the stream, the number of
+/// its first sealed segment, and the furthest sim time it has ticked to. The
+/// default is a run that owns every segment and has reached nothing past them.
+#[derive(Default)]
+struct This {
+    since_wall_ms: u64,
+    first_segment_seq: u64,
+    reached_ms: u64,
 }
 
 async fn serve_with(
@@ -92,7 +112,7 @@ async fn serve_with(
     rewind_dir: Option<std::path::PathBuf>,
     timeline_db: Option<std::path::PathBuf>,
     retention: Option<Arc<probe_fleet_server::retention_config::RetentionConfig>>,
-    live_since_wall_ms: u64,
+    this: This,
 ) -> u16 {
     let (updates, _) = broadcast::channel::<Arc<str>>(16);
     // `/orders` is unexercised here; hand it a live-but-unread command channel.
@@ -102,14 +122,18 @@ async fn serve_with(
         Arc::new(WsAuth::from_secret(SECRET)),
         ReplaySources {
             stream,
-            live_since_wall_ms,
+            live_since_wall_ms: this.since_wall_ms,
             segments: rewind_dir,
+            first_segment_seq: this.first_segment_seq,
             timeline_db,
             retention,
         },
         commands,
         probe_fleet_server::ledger::Intake::Volatile,
-        probe_fleet_server::serve::RunInfo::default(),
+        probe_fleet_server::serve::RunInfo {
+            reached_ms: Arc::new(std::sync::atomic::AtomicU64::new(this.reached_ms)),
+            ..probe_fleet_server::serve::RunInfo::default()
+        },
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -421,6 +445,87 @@ async fn the_live_tail_reads_this_run_only_and_no_ledger_copies() {
     assert_eq!(entries.len(), 2, "{entries:?}");
     assert_eq!(entries[0].0, 103_000, "sealed end");
     assert_eq!(entries[1], (103_600, r#"{"run":"this"}"#.to_owned()));
+}
+
+/// Right after a restart this run has sealed nothing yet while the previous
+/// run's segments cover the sim times it ticks through: a window there is this
+/// run's live tail alone, and the previous run answers only past what this run
+/// has reached.
+#[tokio::test]
+async fn a_window_after_a_restart_is_this_runs_until_past_what_it_reached() {
+    let stream = MemoryStream::new();
+    stream
+        .publish(&[
+            StreamEvent::new(102_600, REWIND_FRAME_KIND, r#"{"run":"this"}"#),
+            StreamEvent::new(103_100, REWIND_FRAME_KIND, r#"{"run":"this"}"#),
+        ])
+        .await
+        .expect("this run's tail");
+    let stream: Arc<dyn EventStream> = Arc::new(stream);
+    let previous = segment_dir("restart");
+    let window = |port: u16, at_ms: u64| async move {
+        let (status, body) = http_get(
+            port,
+            &format!("/rewind/window?at_ms={at_ms}&span_secs=2"),
+            Some(&access_token()),
+        )
+        .await;
+        assert_eq!(status, 200, "body: {body}");
+        let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
+        parsed["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .map(|e| {
+                (
+                    e["sim_time_ms"].as_u64().expect("sim"),
+                    e["payload"].as_str().expect("payload").contains("this"),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // The previous run sealed segments 1 and 2; this run's first is 3.
+    let reached = serve_with(
+        Some(Arc::clone(&stream)),
+        Some(previous.clone()),
+        None,
+        None,
+        This {
+            first_segment_seq: 3,
+            reached_ms: 103_200,
+            ..This::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        window(reached, 102_500).await,
+        [(102_600, true), (103_100, true)],
+        "this run's tail, none of the previous run's 103 s"
+    );
+    assert_eq!(
+        window(reached, 100_000).await,
+        Vec::<(u64, bool)>::new(),
+        "a sim time this run has reached is not the previous run's"
+    );
+
+    let not_yet = serve_with(
+        Some(stream),
+        Some(previous),
+        None,
+        None,
+        This {
+            first_segment_seq: 3,
+            reached_ms: 101_000,
+            ..This::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        window(not_yet, 102_500).await,
+        [(103_000, false)],
+        "past what this run reached: the previous run, with no live tail"
+    );
 }
 
 /// Recording not configured = the replay surface says so on both routes.

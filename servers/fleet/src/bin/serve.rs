@@ -63,10 +63,12 @@ use probe_fleet_server::ledger::{self, Intake, Ledger};
 use probe_fleet_server::managed::{self, ManagedSurface, ShutdownRequest};
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::pair::{self, PairService, PairVotes, Peers};
+use probe_fleet_server::recorder::RecorderHandle;
 use probe_fleet_server::replication::{self, SyncGuard};
+use probe_fleet_server::retention_config::RetentionConfig;
 use probe_fleet_server::runtime::{FleetRuntime, RunState};
 use probe_fleet_server::serve::{
-    ConduitConnector, FleetServerHandle, ServerCommand, serve, spawn_fleet_loop,
+    ConduitConnector, FleetServerHandle, ReplaySources, ServerCommand, serve, spawn_fleet_loop,
 };
 use probe_fleet_server::session::RobotSession;
 use probe_fleet_server::task::{Task, TaskDag};
@@ -441,6 +443,29 @@ fn rewind_recorder(
             eprintln!("rewind: recording DISABLED ({e})");
             Ok((None, None, None))
         }
+    }
+}
+
+/// What the replay and history routes read: the event stream's live tail since
+/// this run began, the sealed segments with the number this run's first takes,
+/// and the ops-history index. The index is the file the ops-history writer
+/// opened beside the recording, so the HTTP read connections hit the writer's
+/// table (ADR-056).
+fn replay_sources(
+    stream: Option<Arc<dyn EventStream>>,
+    live_since_wall_ms: u64,
+    rewind_dir: Option<std::path::PathBuf>,
+    first_segment_seq: u64,
+    retention: Option<Arc<RetentionConfig>>,
+) -> ReplaySources {
+    let timeline_db = rewind_dir.as_ref().map(|d| d.join("ops_history.sqlite"));
+    ReplaySources {
+        stream,
+        live_since_wall_ms,
+        segments: rewind_dir,
+        first_segment_seq,
+        timeline_db,
+        retention,
     }
 }
 
@@ -2476,6 +2501,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     spawn_ledger_copy(&intake, event_stream.as_ref(), stream_retention);
     let (recorder, rewind_dir, retention) = rewind_recorder(segment_secs)?;
     let ops_index = ops_history_index(rewind_dir.as_deref(), retention.as_ref());
+    let first_segment_seq = recorder.as_ref().map_or(0, RecorderHandle::first_seq);
 
     let mut handle = spawn_fleet_loop(
         runtime,
@@ -2519,21 +2545,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         transport.http_scheme(),
         transport.ws_scheme()
     );
-    // Same file the ops-history writer opened (beside the recording), so the HTTP
-    // read connections hit the writer's table (ADR-056).
-    let timeline_db = rewind_dir.as_ref().map(|d| d.join("ops_history.sqlite"));
     let serving = serve(
         &handle,
         grpc_addr,
         http_addr,
         auth,
-        probe_fleet_server::serve::ReplaySources {
-            stream: event_stream,
+        replay_sources(
+            event_stream,
             live_since_wall_ms,
-            segments: rewind_dir,
-            timeline_db,
+            rewind_dir,
+            first_segment_seq,
             retention,
-        },
+        ),
         probe_fleet_server::serve::OrderIntake {
             queue: order_host,
             intake,

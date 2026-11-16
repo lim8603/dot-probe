@@ -183,27 +183,60 @@ fn read_footer_summary(path: &Path) -> Result<Option<mcap::Summary>, RecorderErr
     Ok(reader.finish())
 }
 
-/// Resolve which run a window request means: the **latest** run whose sim
-/// coverage intersects `[at_ms, end_ms]`, or the latest run overall when none
-/// does (the caller may still have a live tail to serve from).
+/// What a window request reads: sealed segments of one run, and whether this
+/// run's live tail goes on from them.
+#[derive(Debug)]
+pub struct WindowSource {
+    /// The run's sealed segments, in order.
+    pub segments: Vec<SegmentMeta>,
+    /// The window is this run's, so the live tail continues the segments.
+    pub live_tail: bool,
+}
+
+/// Resolve which run a window request `[at_ms, end_ms]` means.
+///
+/// The sim clock starts over with each run, so a sim time alone is ambiguous.
+/// It names this run wherever this run has reached it: this run's sealed
+/// segments are those numbered `first_seq` on (the recorder numbers on from
+/// the segments already there, whatever the wall clock says), and `reached_ms`
+/// is the furthest sim time its loop has ticked to, sealed or not. Only past
+/// that does a window fall to an earlier run: the latest one whose sealed
+/// coverage meets it, with no live tail, or nothing when none does.
+///
+/// Sealed coverage alone cannot tell: right after a restart this run has sealed
+/// nothing yet, and past its last seal it is still running, while an earlier
+/// run's segments cover the same sim times.
 #[must_use]
-pub fn resolve_run(segments: &[SegmentMeta], at_ms: u64, end_ms: u64) -> Option<u32> {
-    let covering = segments
+pub fn window_source(
+    segments: &[SegmentMeta],
+    first_seq: u64,
+    reached_ms: u64,
+    at_ms: u64,
+    end_ms: u64,
+) -> WindowSource {
+    let (this, earlier): (Vec<SegmentMeta>, Vec<SegmentMeta>) =
+        segments.iter().cloned().partition(|s| s.seq >= first_seq);
+    let sealed_to = this.iter().map(|s| s.sim_to_ms).max().unwrap_or(0);
+    if at_ms <= reached_ms.max(sealed_to) {
+        return WindowSource {
+            segments: this,
+            live_tail: true,
+        };
+    }
+    let run = earlier
         .iter()
         .filter(|s| s.sim_from_ms <= end_ms && s.sim_to_ms >= at_ms)
         .map(|s| s.run)
         .max();
-    covering.or_else(|| segments.iter().map(|s| s.run).max())
+    WindowSource {
+        segments: earlier.into_iter().filter(|s| Some(s.run) == run).collect(),
+        live_tail: false,
+    }
 }
 
-/// Latest run index in the catalog (`None` when it is empty).
-#[must_use]
-pub fn latest_run(segments: &[SegmentMeta]) -> Option<u32> {
-    segments.iter().map(|s| s.run).max()
-}
-
-/// Read the closed-segment part of one window: entries of `run` with sim time
-/// in `[at_ms, end_ms]`, oldest first, stopping at `max_bytes` of payload.
+/// Read the closed-segment part of one window: entries of `segments` (one
+/// run's, from [`window_source`]) with sim time in `[at_ms, end_ms]`, oldest
+/// first, stopping at `max_bytes` of payload.
 ///
 /// Seekable segments decompress only the chunks the summary index says cover
 /// the range; an adopted (summary-less) segment falls back to a linear walk.
@@ -213,7 +246,6 @@ pub fn latest_run(segments: &[SegmentMeta]) -> Option<u32> {
 /// readable (the scan already skipped unreadable ones).
 pub fn read_closed_window(
     segments: &[SegmentMeta],
-    run: u32,
     at_ms: u64,
     end_ms: u64,
     max_bytes: usize,
@@ -229,7 +261,7 @@ pub fn read_closed_window(
     let mut budget = max_bytes;
     for meta in segments
         .iter()
-        .filter(|s| s.run == run && s.sim_from_ms <= end_ms && s.sim_to_ms >= at_ms)
+        .filter(|s| s.sim_from_ms <= end_ms && s.sim_to_ms >= at_ms)
     {
         let bytes = fs::read(&meta.path)?;
         if meta.seekable {
@@ -402,21 +434,86 @@ mod tests {
         assert_eq!((segments[0].run, segments[1].run), (0, 0), "one run");
     }
 
+    /// Run 1 (segment 2) is this run, reached to sim 80: a sim time it has
+    /// reached is its own, and only past that does run 0 answer.
     #[test]
-    fn ambiguous_sim_time_resolves_to_the_latest_run() {
+    fn a_sim_time_this_run_reached_is_this_runs() {
         let dir = scratch("resolve");
         two_runs(&dir);
         let segments = scan(&dir);
+        let this_run = segments[1].seq;
 
-        // sim 50 exists in both runs — the newer recording wins.
-        assert_eq!(resolve_run(&segments, 50, 60), Some(1));
-        // sim 90..100 only ever happened in run 0.
-        assert_eq!(resolve_run(&segments, 90, 100), Some(0));
-
-        let window = read_closed_window(&segments, 1, 0, 60, usize::MAX).expect("window");
+        // sim 50 exists in both runs — this run has reached it.
+        let source = window_source(&segments, this_run, 80, 50, 60);
+        assert!(source.live_tail);
+        let window = read_closed_window(&source.segments, 0, 60, usize::MAX).expect("window");
         assert_eq!(window.entries.len(), 1);
         assert!(window.entries[0].payload.contains("\"run\":1"));
         assert!(!window.truncated);
+        // sim 90..100 only ever happened in run 0.
+        let source = window_source(&segments, this_run, 80, 90, 100);
+        assert!(!source.live_tail, "an earlier run has no live tail");
+        let window = read_closed_window(&source.segments, 90, 100, usize::MAX).expect("window");
+        assert_eq!(window.entries.len(), 1);
+        assert!(window.entries[0].payload.contains("\"run\":0"));
+    }
+
+    fn sealed(seq: u64, run: u32, sim_from_ms: u64, sim_to_ms: u64) -> SegmentMeta {
+        SegmentMeta {
+            file: format!("rewind-{seq}.mcap"),
+            path: PathBuf::from(format!("rewind-{seq}.mcap")),
+            seq,
+            wall_start_ms: seq,
+            sim_from_ms,
+            sim_to_ms,
+            entries: 1,
+            seekable: true,
+            run,
+        }
+    }
+
+    fn seqs(source: &WindowSource) -> Vec<u64> {
+        source.segments.iter().map(|s| s.seq).collect()
+    }
+
+    /// Right after a restart this run has sealed nothing, and the previous run
+    /// covers the sim times it is ticking through: the window is this run's
+    /// live tail alone.
+    #[test]
+    fn right_after_a_restart_the_window_is_this_runs_tail_alone() {
+        let earlier = [sealed(1, 0, 0, 300_000), sealed(2, 0, 300_000, 600_000)];
+        let source = window_source(&earlier, 3, 20_000, 0, 30_000);
+        assert!(source.live_tail);
+        assert!(source.segments.is_empty(), "{:?}", seqs(&source));
+    }
+
+    /// Past this run's last seal it is still running: a window there is its
+    /// live tail, not the earlier run that covers the same sim times.
+    #[test]
+    fn past_this_runs_last_seal_the_window_is_still_this_runs() {
+        let segments = [sealed(1, 0, 0, 600_000), sealed(2, 1, 0, 300_000)];
+        let source = window_source(&segments, 2, 400_000, 350_000, 380_000);
+        assert!(source.live_tail);
+        assert_eq!(seqs(&source), [2]);
+    }
+
+    /// Past every sim time this run has reached, the latest earlier run that
+    /// covers the window answers, and nothing does where none covers it.
+    #[test]
+    fn past_what_this_run_reached_an_earlier_run_answers_or_nothing() {
+        let segments = [
+            sealed(1, 0, 0, 900_000),
+            sealed(2, 1, 0, 600_000),
+            sealed(3, 2, 0, 100_000),
+        ];
+        let source = window_source(&segments, 3, 120_000, 500_000, 530_000);
+        assert!(!source.live_tail);
+        assert_eq!(seqs(&source), [2], "the latest earlier run covering it");
+        let source = window_source(&segments, 3, 120_000, 700_000, 730_000);
+        assert_eq!(seqs(&source), [1]);
+        let source = window_source(&segments, 3, 120_000, 950_000, 980_000);
+        assert!(!source.live_tail);
+        assert!(source.segments.is_empty(), "no run covers it");
     }
 
     #[test]
@@ -436,9 +533,13 @@ mod tests {
 
         let segments = scan(&dir);
         assert_eq!(segments.len(), 2);
-        assert_eq!(latest_run(&segments), Some(0), "one run, two segments");
+        assert_eq!(
+            (segments[0].run, segments[1].run),
+            (0, 0),
+            "one run, two segments"
+        );
 
-        let window = read_closed_window(&segments, 0, 15, 35, usize::MAX).expect("window");
+        let window = read_closed_window(&segments, 15, 35, usize::MAX).expect("window");
         let sims: Vec<u64> = window.entries.iter().map(|e| e.sim_time_ms).collect();
         assert_eq!(sims, vec![20, 30], "joint crossed, range respected");
     }
@@ -461,7 +562,7 @@ mod tests {
         rec.close_segment().expect("seal");
 
         let segments = scan(&dir);
-        let window = read_closed_window(&segments, 0, 0, 100, 700).expect("window");
+        let window = read_closed_window(&segments, 0, 100, 700).expect("window");
         assert_eq!(window.entries.len(), 2, "third entry exceeds the budget");
         assert!(window.truncated, "truncation must be declared, not silent");
     }
@@ -509,7 +610,7 @@ mod tests {
             (10, 20, 2)
         );
 
-        let window = read_closed_window(&segments, 0, 0, 100, usize::MAX).expect("window");
+        let window = read_closed_window(&segments, 0, 100, usize::MAX).expect("window");
         assert_eq!(window.entries.len(), 2);
         assert_eq!(window.entries[1].kind, "Frame");
     }
