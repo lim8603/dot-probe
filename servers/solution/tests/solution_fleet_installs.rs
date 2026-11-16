@@ -869,6 +869,58 @@ async fn two_installs_at_one_address_are_one_fleet() {
         .unwrap();
 }
 
+/// A live fleet reached through another install at its address is reserved
+/// from a solution that is not live: it would simulate where real robots
+/// connect. A live solution of another background may take that process in
+/// turn, as one development fleet stands in for several sites' live fleets.
+#[tokio::test]
+async fn a_live_fleet_is_reserved_by_address_from_a_draft_only() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (live_install, _) = seed_fleet(&fx, "fleet-live-x").await;
+    let (other_install, _) = seed_fleet(&fx, "fleet-live-y").await;
+    let (draft_install, _) = seed_fleet(&fx, "fleet-draft-z").await;
+    // An address no other test reaches: stand-in fleets free their ports.
+    let one_process = format!("http://fleet-{}.invalid:21061", Uuid::new_v4().simple());
+    sqlx::query("UPDATE sw_instances SET service_url = $1 WHERE id = ANY($2)")
+        .bind(&one_process)
+        .bind(vec![live_install, other_install, draft_install])
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let live = created(&fx, body(map_id, sims, Some(live_install), None)).await;
+    let draft = created(&fx, body(map_id, sims, Some(draft_install), None)).await;
+    let other_map = seed_map(&fx).await;
+    let other_live = created(&fx, body(other_map, sims, Some(other_install), None)).await;
+    for sol in [&live, &other_live] {
+        sqlx::query("UPDATE solutions SET lifecycle = 'live' WHERE id = $1::uuid")
+            .bind(id_of(sol))
+            .execute(&fx.pool)
+            .await
+            .unwrap();
+    }
+    let mut conn = fx.pool.acquire().await.unwrap();
+
+    let draft_id: Uuid = id_of(&draft).parse().unwrap();
+    let reason = start_refusal(&mut conn, draft_id, Some(draft_install), None, None)
+        .await
+        .unwrap();
+    let Some(ApiError::Refused(refusal)) = &reason else {
+        panic!("a refusal: {reason:?}");
+    };
+    assert_eq!(refusal.code, "fleet_live_reserved", "{refusal:?}");
+
+    let other_id: Uuid = id_of(&other_live).parse().unwrap();
+    let reason = start_refusal(&mut conn, other_id, Some(other_install), None, None)
+        .await
+        .unwrap();
+    assert!(
+        !matches!(&reason, Some(ApiError::Refused(r)) if r.code == "fleet_live_reserved"),
+        "a live solution takes the process in turn: {reason:?}"
+    );
+}
+
 /// Rule 4: solutions on different fleets run together; the server's fleet address is not
 /// shared with a solution that names a fleet install.
 #[tokio::test]

@@ -520,7 +520,8 @@ async fn make_pair(
 }
 
 /// Why solution `solution` cannot start on its fleet now, as the 409 to answer
-/// with: one of its installs is another solution's live fleet — a draft that named
+/// with: one of its installs is another solution's live fleet, or, for a solution
+/// that is not live, an install at the same host and port is — a draft that named
 /// it before it went live does not simulate there — or [`serving_elsewhere`].
 ///
 /// # Errors
@@ -533,10 +534,28 @@ pub async fn start_refusal(
     backup: Option<Uuid>,
     server_fleet: Option<&str>,
 ) -> ApiResult<Option<ApiError>> {
-    let mut chosen = Vec::new();
-    for (field, install) in fields(main, backup) {
-        let (same, _) = one_fleet_with(&mut *conn, &[install], None).await?;
-        chosen.extend(same.into_iter().map(|same| (field, same)));
+    // A solution that is not live is kept off every install at the address a
+    // live fleet is reached at: it would simulate where real robots connect. A
+    // live one is kept off only by the installs named, since one fleet process
+    // may stand in for several backgrounds' live fleets in turn (a development
+    // host does); that two never run on it at once is [`serving_elsewhere`]'s.
+    let live: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM solutions WHERE id = $1 AND lifecycle = 'live')",
+    )
+    .bind(solution)
+    .fetch_one(&mut *conn)
+    .await?;
+    let mut chosen = fields(main, backup);
+    if !live {
+        let named = chosen.clone();
+        for (field, install) in named {
+            let (same, _) = one_fleet_with(&mut *conn, &[install], None).await?;
+            chosen.extend(
+                same.into_iter()
+                    .filter(|s| *s != install)
+                    .map(|s| (field, s)),
+            );
+        }
     }
     if let Some(reserved) = live_reserved(conn, Some(solution), &chosen).await? {
         return Ok(Some(reserved));
