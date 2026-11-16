@@ -224,7 +224,7 @@ const RobotPinList = memo(function RobotPinList({
                           fontSize: fs.badge,
                           fontWeight: 600,
                           bgcolor: markColor,
-                          color: '#fff',
+                          color: 'common.white',
                         }}
                       >
                         {t(mark.labelKey)}
@@ -872,7 +872,7 @@ function OrderDialog({
                                 fontSize: fs.badge,
                                 fontWeight: 600,
                                 bgcolor: markColor,
-                                color: '#fff',
+                                color: 'common.white',
                               }}
                             >
                               {t(mark.labelKey)}

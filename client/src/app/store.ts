@@ -3,11 +3,14 @@ import { recoverSession, setAuthTokenProvider, setFleetTokenProvider, setSession
 import fleetReducer from '../features/fleet/fleetSlice';
 import uiReducer, {
   NAV_COLLAPSED_KEY,
+  NAV_SECTIONS_CLOSED_KEY,
   OPS_PANEL_COLLAPSED_KEY,
   BELL_EXCLUDES_WARNINGS_KEY,
   bellWarningsToggled,
   THEME_MODE_STORAGE_KEY,
   navCollapseToggled,
+  navSectionOpened,
+  navSectionToggled,
   opsPanelCollapseToggled,
   themeModeSet,
   themeModeToggled,
@@ -84,6 +87,17 @@ listenerMiddleware.startListening({
     const { navCollapsed } = (api.getState() as RootState).ui;
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(NAV_COLLAPSED_KEY, String(navCollapsed));
+    }
+  },
+});
+
+// Persist which SideNav sections are folded.
+listenerMiddleware.startListening({
+  matcher: isAnyOf(navSectionToggled, navSectionOpened),
+  effect: (_action, api) => {
+    const { navSectionsClosed } = (api.getState() as RootState).ui;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(NAV_SECTIONS_CLOSED_KEY, JSON.stringify(navSectionsClosed));
     }
   },
 });

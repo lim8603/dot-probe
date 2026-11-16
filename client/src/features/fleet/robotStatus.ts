@@ -1,3 +1,4 @@
+import { color } from '../../theme/tokens';
 import { alarmGradeRank } from './fleetSlice';
 import type { AlarmLive, RobotStatus } from './fleetTypes';
 
@@ -56,9 +57,13 @@ export function modeMark(mode: string | null | undefined): ModeMark | null {
       return null;
     case 'Manual':
     case 'SemiAutomatic':
-      return { labelKey: 'mode.Manual', color: '#8E24AA', colorDark: '#8E24AA' };
+      return { labelKey: 'mode.Manual', color: color['mode-manual'].light, colorDark: color['mode-manual'].dark };
     case 'Maintenance':
-      return { labelKey: 'mode.Maintenance', color: '#546E7A', colorDark: '#78909C' };
+      return {
+        labelKey: 'mode.Maintenance',
+        color: color['mode-maintenance'].light,
+        colorDark: color['mode-maintenance'].dark,
+      };
     default:
       // `Unknown` and unrecognized values: tagged so they never read as automatic, but uncolored;
       // the dashed outline is the non-color cue (WCAG 1.4.1).

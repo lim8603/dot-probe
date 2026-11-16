@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import reducer, {
+  navSectionOpened,
+  navSectionToggled,
   notificationDismissed,
   notificationEnqueued,
   sidebarToggled,
@@ -25,6 +27,16 @@ describe('ui slice', () => {
   it('themeModeSet sets the given mode', () => {
     const state = reducer(initialState(), themeModeSet('dark'));
     expect(state.themeMode).toBe('dark');
+  });
+
+  it('nav sections start open, fold and unfold on toggle, and opening an open one changes nothing', () => {
+    const start = initialState();
+    expect(start.navSectionsClosed).toEqual([]);
+    const folded = reducer(start, navSectionToggled('master'));
+    expect(folded.navSectionsClosed).toEqual(['master']);
+    expect(reducer(folded, navSectionToggled('master')).navSectionsClosed).toEqual([]);
+    expect(reducer(folded, navSectionOpened('master')).navSectionsClosed).toEqual([]);
+    expect(reducer(folded, navSectionOpened('system')).navSectionsClosed).toEqual(['master']);
   });
 
   it('sidebarToggled flips the sidebar state', () => {

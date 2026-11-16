@@ -720,7 +720,7 @@ export default function FleetMap({
     const primary = theme.palette.primary.main;
     const secondary = theme.palette.secondary.main;
     const success = theme.palette.success.main;
-    const warn = '#F57C00';
+    const warn = theme.palette.probe.fillWarning;
     const graph = alpha(theme.palette.info.main, 0.5);
     const off = theme.palette.text.disabled;
     const svg = (children: ReactNode) => (
@@ -735,11 +735,11 @@ export default function FleetMap({
         // navigation arrowhead.
         glyph: svg(
           <>
-            <circle cx={12} cy={6} r={5.4} fill={primary} stroke="#fff" strokeWidth={1.2} />
+            <circle cx={12} cy={6} r={5.4} fill={primary} stroke={theme.palette.common.white} strokeWidth={1.2} />
             <g transform="rotate(45 12 6) translate(12 6) scale(0.27) translate(-12 -12)">
               <path
                 d="M12 3.4 19.6 20.6a.6.6 0 0 1-.83.75L12 17.9l-6.77 3.45a.6.6 0 0 1-.83-.75z"
-                fill="#fff"
+                fill={theme.palette.common.white}
               />
             </g>
           </>,

@@ -46,6 +46,9 @@ export const color = {
   scrim: { light: 'rgba(33, 33, 33, 0.45)', dark: 'rgba(0, 0, 0, 0.6)' },
   'action-disabled-bg': { light: 'rgba(0, 0, 0, 0.12)', dark: 'rgba(255, 255, 255, 0.12)' },
   'action-disabled': { light: 'rgba(0, 0, 0, 0.26)', dark: 'rgba(255, 255, 255, 0.3)' },
+  'mode-manual': { light: '#8E24AA', dark: '#8E24AA' },
+  'mode-maintenance': { light: '#546E7A', dark: '#78909C' },
+  'zone-wait': { light: '#8E24AA', dark: '#BA68C8' },
 } as const satisfies Record<string, Themed>;
 
 export type ColorToken = keyof typeof color;

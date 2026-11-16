@@ -32,7 +32,7 @@ import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';
 import { fs } from '../../theme/tokens';
-import { localClock } from './fleetRewind';
+import { REWIND_ACCENT, localClock } from './fleetRewind';
 import { downloadCsv, toCsv } from './fleetExport';
 import {
   alarmGradeRank,
@@ -591,8 +591,8 @@ export default function OperationsPanel({
             px: '9px',
             py: '6px',
             borderRadius: '7px',
-            border: '1px dashed rgba(245,124,0,.5)',
-            bgcolor: 'rgba(245,124,0,.08)',
+            border: `1px dashed ${alpha(REWIND_ACCENT, 0.5)}`,
+            bgcolor: alpha(REWIND_ACCENT, 0.08),
             color: 'probe.fillWarning',
             fontSize: fs.help,
             fontWeight: 600,
@@ -1084,7 +1084,7 @@ function ModeTag({ mark, color }: { mark: ModeMark; color: string | null }) {
         fontWeight: 600,
         whiteSpace: 'nowrap',
         ...(color
-          ? { bgcolor: color, color: '#fff' }
+          ? { bgcolor: color, color: 'common.white' }
           : { border: '1px dashed', borderColor: 'text.disabled', color: 'text.secondary' }),
       }}
     >

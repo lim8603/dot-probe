@@ -209,7 +209,7 @@ export default function RobotPopup({
                 fontWeight: 700,
                 whiteSpace: 'nowrap',
                 ...(markColor
-                  ? { bgcolor: markColor, color: '#fff' }
+                  ? { bgcolor: markColor, color: 'common.white' }
                   : { border: '1px dashed', borderColor: 'grey.500', color: 'grey.300' }),
               }}
             >
