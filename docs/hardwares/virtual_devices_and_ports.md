@@ -84,3 +84,16 @@
 | 개발 `dev-fork` | 배터리 · PIO · 짐 센서 둘 · IMU · 리프트 |
 
 - 규모별 리허설 판(200 대 등)의 로봇에는 **브레이크 · 표시등 · 운전 스위치 · IMU · 시스템 패널이 붙지 않는다.** 이 다섯 장치의 처리 코드는 판에서는 돌지 않고 안전 모델 · 드릴 · 시험에서만 돈다.
+
+## 6. 빈 자리는 어디서 채우는가
+
+포트 정의는 세션 #019 의 장치 30 종 조사([general_device_gap_analysis.md](../research/general_device_gap_analysis.md))에서 나왔고, 정의 Task 는 모두 끝났다(TASK-081 · 084 · 104 · 107 · 108 · 109). 남은 것은 실물 드라이버와, 아직 소비처가 없는 포트의 구현이다.
+
+| 빈 자리 | 채우는 곳 | 언제 |
+|---|---|---|
+| 실물 드라이버 전반(포트 생성자 정리 · 센서 출력 생성자 · 실충전 · 부착물 적재 여부 세 상태) | 이월 B2 「실드라이버 전 묶음」 | 첫 실드라이버 착수 전 |
+| `FieldbusPort` 실 마스터(EtherCAT · ethercrab) · CANopen 버스 마스터 | 이월 B96 | EtherCAT 시험 장비 도착 |
+| `ScannerPort` 가상 라이다 · 레이캐스팅 | MS-013 센서 시뮬레이션(TASK-117 · 118) | Planned |
+| `ChargerPort` 실제 충전기 | 이월 B2(TASK-104 실충전 후속 · 벤더 사양 필요) | 첫 실드라이버 착수 전 |
+| `VisionPort` · `IdentificationPort` · `PositionFeedbackPort` · `IoMapPort` · `GripperPort` · `ManipulatorPort` · `ValveControllerPort` · `WirelessChargerPort` | 그 포트를 쓰는 기능과 함께(예: 식별 = 정밀 도킹 · 밸브 = 유압 포크 모델 · 그리퍼 · 매니퓰레이터 = 모바일 매니퓰레이터) | 소비 기능이 생길 때. 가상 구현만 먼저 만들지 않는다: 읽는 코드가 없으면 돌려 볼 것이 없다 |
+| 실물 장치 대표 제품 조사 · 장치별 요구사항(`bms_requirements.md` 꼴) | 새 Task(Master #447 승인 · 등록 = 메인) | 지금 · Pulse |
