@@ -122,7 +122,17 @@ export default function KpiStrip({
               bgcolor: alpha(severityColor, 0.06),
               boxShadow: `inset 3px 0 0 ${severityColor}`,
             }
-          : { flex: 'none', borderColor: 'divider', bgcolor: 'background.paper' }),
+          : {
+              // The strip shrinks to the room left in the header instead of widening the page. Cells
+              // that do not fit wrap to a second line, which the fixed height and overflow hide, so a
+              // narrow window drops whole cells from the end rather than clipping one in half.
+              flex: '0 1 auto',
+              minWidth: 0,
+              flexWrap: 'wrap',
+              alignContent: 'flex-start',
+              borderColor: 'divider',
+              bgcolor: 'background.paper',
+            }),
       }}
     >
       {/* During rewind the strip shows values of that moment; without saying so they would read as now. */}
@@ -300,6 +310,7 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
         gap: 0.5,
         px: 1.9,
         flex: 'none',
+        height: '100%',
         whiteSpace: 'nowrap',
         borderLeft: first ? undefined : '1px solid',
         borderColor: 'divider',
@@ -333,7 +344,14 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
         <Typography sx={{ fontSize: fs.badge, fontWeight: 700, color: cell.color, opacity: 0.75 }}>
           {cell.unit}
         </Typography>
-        <Typography sx={{ fontSize: fs.micro, color: 'text.secondary', ml: 0.4 }}>{cell.sub}</Typography>
+        {/* A robot name can be long; it ends in an ellipsis and the full text is in the tooltip. */}
+        <Typography
+          noWrap
+          title={cell.sub}
+          sx={{ fontSize: fs.micro, color: 'text.secondary', ml: 0.4, maxWidth: 160 }}
+        >
+          {cell.sub}
+        </Typography>
       </Stack>
       {cell.bar !== null && (
         <Box sx={{ height: 3, borderRadius: '2px', bgcolor: 'action.hover' }}>
