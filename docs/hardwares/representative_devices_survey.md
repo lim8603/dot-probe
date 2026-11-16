@@ -34,7 +34,7 @@ USB · 시리얼(IMU · 게임패드 · 저가 라이다)과 GMSL2 · USB 3(뎁�
 | 자리 | 조사에서 본 것 | 지금 Probe |
 |---|---|---|
 | 안전 스캐너 | 실물은 ① 측정 스트림(비안전) ② 필드 세트 선택(안전 경로) ③ 안전 상태 셋으로 갈리고, 산업 AMR 은 측정 데이터를 주행 · 위치 추정에 겸용한다 | `ProtectiveStopPort`(②③) · `ScannerPort`(주행 스캔 · 연결 안 됨)가 따로 있다 → S1 |
-| 안전 PLC | 스캐너 · E-Stop · STO · 속도 감시를 한 장치가 묶고 로봇 PC 는 Modbus TCP 로 상태만 읽는다 | 안전 PLC 를 부르는 포트가 없고 컨택터 · 스캐너 · 패널 포트에 나뉘어 있다 → S1 |
+| 안전 PLC | 스캐너 · E-Stop · STO · 속도 감시를 한 장치가 묶고 로봇 PC 는 Modbus TCP 로 상태만 읽는다 | **어긋남 아님(S1 확인)** — `ProtectiveStopPort` 는 「여러 스캐너 앞의 안전 컨트롤러」를 장치 하나로 받도록 되어 있고(필드 세트 대조 · `SPEED_MONITORING` · 자가 시험 포함) 런타임은 보호 정지 장치를 하나만 붙인다 → [safety_scanner_requirements.md](safety_scanner_requirements.md) §1 |
 | 서보 드라이브 | CiA 402 상태기계 · STO / SBC · 브레이크 지연이 드라이브 몫 | `WheelDrive`(코어) · 실물 경로는 B96 → S2 |
 | 브레이크 해제 확인 | 서보용 · 휠 모듈 내장 브레이크는 해제 스위치가 대개 없다 | `VirtualBrakeBank` 는 스위치가 있는 꼴만 흉내 낸다 → S3 |
 | IMU | 실물은 거의 다 자이로가 있고 타임스탬프 지연 보정이 필요하다 | `VirtualImu` 는 자이로 없는 정지 로봇 → S3 |
@@ -290,7 +290,7 @@ USB · 시리얼(IMU · 게임패드 · 저가 라이다)과 GMSL2 · USB 3(뎁�
 
 - 사실상 표준은 **SICK Flexi Soft(+ Drive Monitor) + SICK 스캐너를 한 안전 고리로 묶고, 고리는 하드와이어 · 안전 필드버스로 닫는** 구성이다. 로봇 PC 는 **비안전 게이트웨이(Modbus TCP 가 가장 흔함)** 로 상태를 읽고 요청(리셋 · 필드 세트 선택)만 보낸다.
 - FSoE · PROFIsafe 로 로봇 PC 가 안전 고리에 들어가는 Rust 구현은 없다. 그래서 드라이버 공통 몫 = 상태 비트 매핑(설정 파일) · 시간 초과 감시 · 리셋 요청 핸드셰이크 · 「읽기 + 비안전 요청」 경계. 이 구성은 도메인 원칙(최종 방어선 = 로봇의 하드웨어 안전 고리)과 맞는다.
-- Probe 에는 안전 컨트롤러를 따로 부르는 포트가 없고 `ContactorPort`(메인 컨택터 뒤 PLC) · `ProtectiveStopPort`(스캐너) · `SystemPanelPort`(리셋)에 나뉘어 있다. 안전 PLC 하나가 이 셋을 겸하는 구성을 어떻게 받을지는 S1(안전 스캐너 요구사항)에서 다룬다.
+- Probe 의 `ProtectiveStopPort` 는 「여러 스캐너 앞의 안전 컨트롤러」를 장치 하나로 받도록 되어 있다(E-Stop · 보호 · 경고 필드 · 필드 세트 대조 · 속도 감시 · 자가 시험). 런타임은 보호 정지 장치를 하나만 붙이므로, 스캐너 여러 대는 안전 컨트롤러가 묶어 대표한다. 리셋 버튼은 `SystemPanelPort`, 메인 컨택터 뒤 PLC 는 `ContactorPort` 다. 상세 = [safety_scanner_requirements.md](safety_scanner_requirements.md).
 
 ### 3.5 설비 연동 PIO · 문 · 엘리베이터
 
@@ -523,7 +523,7 @@ USB · 시리얼(IMU · 게임패드 · 저가 라이다)과 GMSL2 · USB 3(뎁�
 
 | 자리 | 기준 장치 | 로봇 SW 가 붙는 길 | 근거 |
 |---|---|---|---|
-| 안전 스캐너 | SICK nanoScan3 Pro 또는 microScan3 Pro × 2(대각 모서리 · 360°) | 측정 = Ethernet UDP(주행 · 위치 추정 겸용) · 필드 세트 = 안전 PLC 경유 · 활성 세트를 되읽어 대조 | 1.1 |
+| 안전 스캐너 | SICK nanoScan3 Pro 또는 microScan3 Pro × 2(대각 모서리 · 360°) | 두 대를 안전 PLC 가 묶어 로봇에는 보호 정지 장치 하나로 보인다 · 필드 세트 = 안전 PLC 경유 · 활성 세트를 되읽어 대조 · 측정 = 스캐너마다 Ethernet UDP(주행 · 위치 추정 겸용) | 1.1 · [요구사항](safety_scanner_requirements.md) |
 | 안전 PLC | SICK Flexi Soft + Drive Monitor(SLS · SS1) | FX0-GMOD Modbus TCP 로 상태만 읽고 리셋 · 필드 세트 요청만 | 3.4 |
 | 주행 구동 | EtherCAT CiA 402 48 V 드라이브(Synapticon Circulo · 벤치 = Beckhoff ELM72xx) + 휠 모듈 내장 브레이크(SBC) · 보급형 두 번째 프로필 = ZLAC8015D(CANopen CiA 402) | `ethercrab` + Probe 의 CiA 402 상태기계 · STO / SBC 는 하드와이어 | 2.1 · 2.2 · 2.4 |
 | IMU | Xsens MTi-630(또는 MTi-3) | 시리얼 Xbus(`xsens-mti` 참고) · 타임스탬프 보정 | 2.6 |
