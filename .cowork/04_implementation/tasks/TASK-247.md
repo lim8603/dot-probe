@@ -50,9 +50,9 @@
 |---|---|---|
 | B1 | `MasterDetailShell` 상세 영역의 회색 박스(`bgSubtle` · 테두리) 제거 → `Divider` + 여백 — 관리 화면 10 여 개의 「카드 속 회색 상자」 · **Done `fecccfbf`(Lux #441)** | 3부 원인 1 · 규칙 8 |
 | B2 | `MasterDetailLayout` 열 너비 — 목록 452 px 고정 + 오른쪽 440 px 가 함께 열리면 가운데 상세가 약 300 px 로 눌린다 → 목록 축소 · 오른쪽 패널이 열리면 목록 접기 또는 Drawer · 설비 화면은 가운데가 최소 너비 밑이면 셋째 열을 Drawer 로 이미 옮김 · **판정 #450(Lux) = 규칙 9(목록 452 px) 유지 · 개정 제안 없음** — 1440 사진첩에서 목록 열 서넛이 알맞고 상세 675 px · 셋째 패널은 설비가 이미 서랍(근거 = Lux 세션 로그 #450 ⑩) · 남았던 몫 = 목록 452 px 고정 → 공통 셸 재설계에서 사진첩과 함께(#448) | 3부 원인 3 |
-| B3 | 글자 크기 15 단계(10 – 16.5 px · 0.5 px 간격) → 다섯 단계 · 하드코딩 글자 크기(텍스트 15) 제거 · **다섯 단계 Done `4fef2ac0`(Lux #441)** · 남은 하드코딩 글자 크기는 대부분 관제 화면 파일이라 §C 관제 조각에서(#448) | 3부 원인 2 · 3-A |
+| B3 | 글자 크기 15 단계(10 – 16.5 px · 0.5 px 간격) → 다섯 단계 · 하드코딩 글자 크기(텍스트 15) 제거 · **다섯 단계 Done `4fef2ac0`(Lux #441)** · 남은 하드코딩 글자 크기는 대부분 관제 화면 파일이라 §C 관제 조각에서(#448) · **관제 화면 글자 크기 토큰화 `0bf1c6dd`(Lux #450)** | 3부 원인 2 · 3-A |
 | B4 | 섹션 여백 토큰 추가(24 · 32 px) — 지금 `spacing` 이 20 px 에서 멈춘다 · **Done `4fef2ac0`(Lux #441)** | 3부 원인 2 |
-| B5 | 토큰 밖 색(UI 31 곳 — `robotStatus.ts` 보라 · `KpiStrip` 주황 · `LoginPage` 다크 색 등)을 토큰으로 · #448 실측 = 토큰 밖 색 68 곳 · 14 파일 · 대부분 관제 화면 파일 → §C 관제 조각에서 · 로봇 모드 색(수동 보라 · 정비 청회색)은 규칙 39 의 네 뜻 밖이라 그 조각에서 판정 | 3-A · 규칙 39 |
+| B5 | 토큰 밖 색(UI 31 곳 — `robotStatus.ts` 보라 · `KpiStrip` 주황 · `LoginPage` 다크 색 등)을 토큰으로 · #448 실측 = 토큰 밖 색 68 곳 · 14 파일 · 대부분 관제 화면 파일 → §C 관제 조각에서 · 로봇 모드 색(수동 보라 · 정비 청회색)은 규칙 39 의 네 뜻 밖이라 그 조각에서 판정 · **진행 #450(Lux) = 68 → 46 `0bf1c6dd` · 로봇 모드 색 = IEC 60073 근거로 유지 + 토큰 `mode-manual` · `mode-maintenance` · `zone-wait`(정본 `tokens.json`) · 남음 = 지도 캔버스 18 · 로그인 12 · 배경 캔버스 10** | 3-A · 규칙 39 |
 
 다섯 단계의 값(리뷰 안 = 18 · 14 · 13 · 12 · 11 px)은 제안일 뿐이다 — 좌석이 지금 화면에 대 보고 정한다.
 
@@ -60,10 +60,10 @@
 
 | # | 무엇을 | 근거 |
 |---|---|---|
-| C1 | 카드 안 이중 테두리 걷기 — `SettingsView` · `PromotionGatePanel` · `ProtocolBodyEditor` · `EquipmentPortsField` · `AgentDiscoveryPanel` · `RobotPopup` · `SoftwareView` 탭 안의 탭 | 원인 1 · 규칙 8 |
-| C2 | 상세 화면의 점진적 공개 — `RobotsView`(속성 16 개 평면 나열) · `SolutionDetailView` · `RobotPopup`(폭 214 px · 섹션 9 개)은 핵심 상태 몇 개 + 접는 「고급」 · 운영자 화면의 내부 키(`batch_prefix.*`) | 원인 5 |
+| C1 | 카드 안 이중 테두리 걷기 — `SettingsView` · `PromotionGatePanel` · `ProtocolBodyEditor` · `EquipmentPortsField` · `AgentDiscoveryPanel` · `RobotPopup` · `SoftwareView` 탭 안의 탭 · **일부 #450 = `RobotPopup` `99774a58`(`lux/cards` · merge = 다음 메인 세션) · 남음 = 나머지 화면(Lux 로그 #450 ⑭)** | 원인 1 · 규칙 8 |
+| C2 | 상세 화면의 점진적 공개 — `RobotsView`(속성 16 개 평면 나열) · `SolutionDetailView` · `RobotPopup`(폭 214 px · 섹션 9 개)은 핵심 상태 몇 개 + 접는 「고급」 · 운영자 화면의 내부 키(`batch_prefix.*`) · **일부 #450 = `RobotPopup` `99774a58`(C1 과 같은 커밋) · 남음 = `RobotsView` · `SolutionDetailView` · 설정 · 승격 게이트** | 원인 5 |
 | C3 | `Chip` 줄이기 — 한 행에 색 있는 상태 하나 · 중립 메타데이터는 보조 텍스트 | 3-A · 3-C Step 3 |
-| C4 | 관제 화면 위의 띠 · 부유 레이어 아홉(솔루션 바 · `KpiStrip` · `WorldSwapBand` · 시드 배너 · 맵 툴바 · 미니맵 · 로봇 팝업 · 되감기 바 둘 · `OperationsPanel`) — 위쪽 띠 하나로 · 부유 컨트롤의 모서리 · 배경 통일 | 원인 3 · Step 4 |
+| C4 | 관제 화면 위의 띠 · 부유 레이어 아홉(솔루션 바 · `KpiStrip` · `WorldSwapBand` · 시드 배너 · 맵 툴바 · 미니맵 · 로봇 팝업 · 되감기 바 둘 · `OperationsPanel`) — 위쪽 띠 하나로 · 부유 컨트롤의 모서리 · 배경 통일 · **Done `5fbda45a`(Lux #450 · merge `3ad45cc1`) · 미확인 = 큰 맵 화면(시드 안내 · 세계 교체 띠 · 되감기 표지 — 데모 스택 때)** | 원인 3 · Step 4 |
 | C5 | 다이얼로그 스크롤 — `OrderDialog`(1,142 줄 · 스크롤 영역 셋)를 단계로 나누거나 JSON 편집기를 분리 · `FormDialogFrame` 의 `dividers` · `ReservationDialog` · `BackgroundAddDialog` · `FleetSettings` | 원인 4 · 규칙 11 |
 | C6 | 버튼 규칙 — `LoginPage` 보조 버튼 · `OrderSimulationView` 「+ 예약 추가」 · `PromotionGatePanel` 행 안 색 버튼 · `OrderDialog` · `RewindBar` 의 손수 만든 탭 · 버튼 | 원인 5 · 규칙 38 · 39 |
 
