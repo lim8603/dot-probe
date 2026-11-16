@@ -44,6 +44,9 @@ declare module '@mui/material/styles' {
     successBorder: string;
     primaryOutline: string;
     scrim: string;
+    modeManual: string;
+    modeMaintenance: string;
+    zoneWait: string;
   }
   interface Palette {
     probe: ProbePalette;
@@ -171,6 +174,9 @@ function palette(mode: ThemeId) {
       successBorder: c('success-border'),
       primaryOutline: c('primary-outline'),
       scrim: c('scrim'),
+      modeManual: c('mode-manual'),
+      modeMaintenance: c('mode-maintenance'),
+      zoneWait: c('zone-wait'),
     },
   };
 }

@@ -13,6 +13,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import { fs } from '../../theme/tokens';
+import { REWIND_ACCENT } from './fleetRewind';
 import { batteryTone, type Severity } from './fleetSlice';
 import type { FleetKpi, Ratio, StripAlarm } from './fleetKpi';
 import type { TimelineThroughput } from './fleetTypes';
@@ -145,8 +146,8 @@ export default function KpiStrip({
             px: 1.4,
             flex: 'none',
             color: 'probe.fillWarning',
-            bgcolor: 'rgba(245,124,0,.10)',
-            borderRight: '1px dashed rgba(245,124,0,.5)',
+            bgcolor: alpha(REWIND_ACCENT, 0.1),
+            borderRight: `1px dashed ${alpha(REWIND_ACCENT, 0.5)}`,
             fontSize: fs.badge,
             fontWeight: 700,
             whiteSpace: 'nowrap',

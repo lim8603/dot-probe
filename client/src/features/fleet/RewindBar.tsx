@@ -10,6 +10,7 @@ import {
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
+import { fs } from '../../theme/tokens';
 import { REWIND_ACCENT, localClock, localShort, rewindClock } from './fleetRewind';
 import { eventRowKeys, type RewindMode, type RewindSpeed } from './fleetSlice';
 import type { FleetEvent } from './fleetTypes';
@@ -95,10 +96,10 @@ const TickMark = memo(function TickMark({
       placement="top"
       title={
         <Box sx={{ textAlign: 'center' }}>
-          <Typography sx={{ fontSize: '11.5px', fontWeight: 700 }}>
+          <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>
             {[eventHeadline(t, event), who].filter(Boolean).join(' · ')}
           </Typography>
-          <Typography sx={{ fontSize: '10.5px', opacity: 0.8, fontVariantNumeric: 'tabular-nums' }}>
+          <Typography sx={{ fontSize: fs.tag, opacity: 0.8, fontVariantNumeric: 'tabular-nums' }}>
             {[clock, eventDetail(t, event)].filter(Boolean).join(' · ')}
           </Typography>
         </Box>
@@ -288,7 +289,7 @@ export default function RewindBar({
     >
       {/* ── Track row ── */}
       <Stack direction="row" alignItems="center" spacing="10px">
-        <Typography sx={{ fontSize: '10.5px', color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+        <Typography sx={{ fontSize: fs.tag, color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
           {t('rewind.windowStart', { time: shortOf(trackStart) })}
         </Typography>
         <Box
@@ -349,7 +350,7 @@ export default function RewindBar({
                     left: `${(ratio + 1) * 50}%`,
                     top: -2,
                     transform: 'translate(-50%, -100%)',
-                    fontSize: '9.5px',
+                    fontSize: fs.micro,
                     fontWeight: 700,
                     color: REWIND_ACCENT,
                     // Opaque chip: the counter floats up onto the bar's top accent
@@ -424,7 +425,7 @@ export default function RewindBar({
               transform: 'translateX(-50%)',
               bgcolor: accent,
               border: `2.5px solid ${theme.palette.background.paper}`,
-              boxShadow: '0 1px 5px rgba(0,0,0,.35)',
+              boxShadow: 2,
               boxSizing: 'border-box',
               zIndex: 6,
             }}
@@ -433,7 +434,7 @@ export default function RewindBar({
         {!offline && (
           <Typography
             sx={{
-              fontSize: '10.5px',
+              fontSize: fs.tag,
               fontWeight: 700,
               color: isLive ? 'success.main' : 'probe.textFaint',
               fontVariantNumeric: 'tabular-nums',
@@ -486,7 +487,7 @@ export default function RewindBar({
                 px: '8px',
                 py: '3px',
                 borderRadius: '5px',
-                fontSize: '11px',
+                fontSize: fs.tag,
                 fontWeight: 700,
                 fontVariantNumeric: 'tabular-nums',
                 // Speed rests while live, so even the selected cell is grey; orange is the rewind color.
@@ -511,7 +512,7 @@ export default function RewindBar({
             flex: 'none',
             whiteSpace: 'nowrap',
             borderRadius: '13px',
-            fontSize: '11.5px',
+            fontSize: fs.label,
             fontWeight: 700,
             fontVariantNumeric: 'tabular-nums',
             ...(offline
@@ -557,11 +558,11 @@ export default function RewindBar({
               height: 30,
               px: '13px',
               borderRadius: '7px',
-              fontSize: '12.5px',
+              fontSize: fs.label,
               fontWeight: 700,
               color: 'primary.contrastText',
               bgcolor: 'primary.main',
-              boxShadow: '0 1px 4px rgba(0,0,0,.18)',
+              boxShadow: 1,
               gap: '6px',
               flex: 'none',
               whiteSpace: 'nowrap',
@@ -634,20 +635,20 @@ export function RewindModeOverlay({ clockText }: { clockText: string }) {
           px: '12px',
           py: '6px',
           gap: '8px',
-          boxShadow: '0 4px 14px rgba(0,0,0,.24)',
+          boxShadow: 4,
         }}
       >
         <HistoryIcon sx={{ fontSize: 15 }} />
-        <Typography sx={{ fontSize: '12.5px', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+        <Typography sx={{ fontSize: fs.label, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
           {t('rewind.pill', { time: clockText })}
         </Typography>
         <Typography
           sx={{
-            fontSize: '10.5px',
+            fontSize: fs.tag,
             fontWeight: 600,
             opacity: 0.85,
             pl: '8px',
-            borderLeft: '1px solid rgba(255,255,255,.4)',
+            borderLeft: `1px solid ${alpha(theme.palette.common.white, 0.4)}`,
           }}
         >
           {t('rewind.pillSub')}

@@ -65,7 +65,7 @@ import type { OverlayTrajectory } from './overlayTypes';
 import { ARROW_RADIUS_PX, arrowRadius, linkDrawing } from './linkGeometry';
 import { layoutIndex } from './layoutIndex';
 import { sharedLabelHead } from './mapLabels';
-import { fs } from '../../theme/tokens';
+import { color, fs } from '../../theme/tokens';
 import { attachMapPerf } from '../perf/framePerf';
 
 export type CanvasTool =
@@ -389,7 +389,7 @@ function taxonomyColors(theme: Theme): Record<ZoneTaxonomy, string> {
     route: theme.palette.secondary.main,
     restricted: theme.palette.error.main,
     charge: theme.palette.warning.main,
-    wait: theme.palette.mode === 'dark' ? '#BA68C8' : '#8E24AA',
+    wait: theme.palette.probe.zoneWait,
     safety: theme.palette.success.main,
   };
 }
@@ -412,7 +412,7 @@ const SMALL_LABEL_FONT = '600 11px Pretendard, Roboto, sans-serif';
  * Reserved (zone, equipment) colour: an orange apart from the theme warning, which the charge zone
  * already uses.
  */
-const ZONE_RESERVED_COLOR = '#F57C00';
+const ZONE_RESERVED_COLOR = color['fill-warning'].light;
 
 /**
  * Roster status → colour. Marker, route and trail share the mapping so they read as one.

@@ -116,7 +116,7 @@ export default function OffObjectsBadge({
         display: 'flex',
         alignItems: 'center',
         borderRadius: '13px',
-        fontSize: '11.5px',
+        fontSize: fs.label,
         fontWeight: 700,
         fontVariantNumeric: 'tabular-nums',
         bgcolor: 'transparent',
