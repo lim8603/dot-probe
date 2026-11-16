@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
+import { MAP_INSET, mapNotice } from '../layout/mapChrome';
 import { usePermission } from '../auth/usePermission';
 import type { WorldSwapStatus } from './worldApi';
 
@@ -43,11 +44,12 @@ export default function WorldSwapBand({ status, robotName, onSelectRobot, onWith
     <>
       <Paper
         data-world-band
-        elevation={4}
+        elevation={0}
         sx={{
+          ...mapNotice((theme) => theme.palette.primary.main),
           position: 'absolute',
           zIndex: 2,
-          top: 12,
+          top: MAP_INSET,
           left: 64,
           maxWidth: 'calc(100% - 128px)',
           display: 'flex',
@@ -58,9 +60,6 @@ export default function WorldSwapBand({ status, robotName, onSelectRobot, onWith
           py: 0.875,
           pl: 1.5,
           pr: 1,
-          borderRadius: '9px',
-          border: '1px solid',
-          borderColor: 'primary.main',
         }}
       >
         <Typography sx={{ fontSize: fs.label, fontWeight: 700, color: 'primary.main', whiteSpace: 'nowrap' }}>

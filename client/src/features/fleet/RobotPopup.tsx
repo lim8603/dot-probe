@@ -25,6 +25,7 @@ import type { LiveDriveLimits } from './driveLimitsLive';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark } from './robotStatus';
 import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
+import { mapPopover } from '../layout/mapChrome';
 import { alarmSentence } from './alarmText';
 
 const NO_ALARMS: readonly AlarmLive[] = [];
@@ -162,10 +163,7 @@ export default function RobotPopup({
   const alarmColor = alarmMark ? theme.palette[alarmMark.tone].main : theme.palette.text.secondary;
 
   return (
-    <Paper
-      elevation={8}
-      sx={{ width: 214, borderRadius: 2, overflow: 'hidden', border: 1, borderColor: 'divider' }}
-    >
+    <Paper elevation={0} sx={{ ...mapPopover, width: 214 }}>
       <Stack
         direction="row"
         alignItems="center"

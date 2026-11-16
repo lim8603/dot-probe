@@ -11,6 +11,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import { fs } from '../../theme/tokens';
+import { MAP_INSET, mapSurface } from '../layout/mapChrome';
 import { REWIND_ACCENT, localClock, localShort, rewindClock } from './fleetRewind';
 import { eventRowKeys, type RewindMode, type RewindSpeed } from './fleetSlice';
 import type { FleetEvent } from './fleetTypes';
@@ -616,7 +617,8 @@ export function RewindModeOverlay({ clockText }: { clockText: string }) {
           pointerEvents: 'none',
           border: `2px solid ${REWIND_ACCENT}`,
           boxShadow: `inset 0 0 0 1px ${alpha(REWIND_ACCENT, dark ? 0.25 : 0.18)}`,
-          borderRadius: '10px',
+          // The map card's own corner, so the frame traces its edge.
+          borderRadius: 2,
         }}
       />
       <Stack
@@ -625,17 +627,18 @@ export function RewindModeOverlay({ clockText }: { clockText: string }) {
         alignItems="center"
         sx={{
           position: 'absolute',
-          top: 14,
+          top: MAP_INSET,
           left: '50%',
           transform: 'translateX(-50%)',
           zIndex: 17,
+          // A mode, not a notice: filled rather than edged, in the map surface's shape.
           bgcolor: REWIND_ACCENT,
           color: 'common.white',
-          borderRadius: '9px',
+          borderRadius: mapSurface.borderRadius,
           px: '12px',
           py: '6px',
           gap: '8px',
-          boxShadow: 4,
+          boxShadow: mapSurface.boxShadow,
         }}
       >
         <HistoryIcon sx={{ fontSize: 15 }} />

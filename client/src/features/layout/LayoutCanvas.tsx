@@ -65,6 +65,7 @@ import type { OverlayTrajectory } from './overlayTypes';
 import { ARROW_RADIUS_PX, arrowRadius, linkDrawing } from './linkGeometry';
 import { layoutIndex } from './layoutIndex';
 import { sharedLabelHead } from './mapLabels';
+import { MAP_INSET, mapSurface } from './mapChrome';
 import { color, fs } from '../../theme/tokens';
 import { attachMapPerf } from '../perf/framePerf';
 
@@ -2376,14 +2377,12 @@ export default function LayoutCanvas({
         inset: 0,
         cursor: crosshair ? 'crosshair' : 'default',
         bgcolor: theme.palette.mode === 'dark' ? '#181c1f' : '#eef1f4',
-        // Minimap (OverviewMap): fixed bottom-left, per the mockup. Its edge is only rounding and shadow.
+        // Minimap (OverviewMap): fixed bottom-left, the same surface as everything else on the map.
         '& .ol-overviewmap': {
-          left: 12,
-          bottom: `${12 + bottomClearance}px`,
-          borderRadius: 1.5,
+          ...mapSurface,
+          left: MAP_INSET,
+          bottom: `${MAP_INSET + bottomClearance}px`,
           overflow: 'hidden',
-          bgcolor: 'background.paper',
-          boxShadow: 3,
         },
         '& .ol-overviewmap .ol-overviewmap-map': {
           width: MINIMAP_SIZE.width,
@@ -2425,9 +2424,8 @@ export default function LayoutCanvas({
           bgcolor: 'transparent',
         },
         '& .ol-overviewmap.ol-collapsed button': {
+          ...mapSurface,
           m: 0,
-          bgcolor: 'background.paper',
-          boxShadow: 2,
         },
         // Popups sit above the minimap and toolbar: picking a bottom-left target (a robot at the origin)
         // otherwise hid the lower half of the popup under the minimap.
