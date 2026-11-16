@@ -272,6 +272,11 @@ export interface FleetState {
   shownLiveId: string | null;
   /** Switched floors and the new fleet's first frame has not arrived yet. */
   awaitingFirstFrame: boolean;
+  /**
+   * The fleet reports serving another solution than the floor's, so what its socket carries is not
+   * this floor's: the shell's robot summary and bell leave it out as the fleet screen covers it.
+   */
+  servedElsewhere: boolean;
 }
 
 /** Operations panel filter chips: `all` plus the four server lanes (System shows only under `all`). */
@@ -306,6 +311,7 @@ const initialState: FleetState = {
   selectedRobotId: null,
   shownLiveId: null,
   awaitingFirstFrame: false,
+  servedElsewhere: false,
 };
 
 const fleetSlice = createSlice({
@@ -489,6 +495,26 @@ const fleetSlice = createSlice({
         shownLiveId: action.payload,
         awaitingFirstFrame: state.shownLiveId !== null,
       };
+    },
+
+    /**
+     * The same floor's fleet address changed, so another fleet answers from now on. What the old one
+     * sent is dropped as on a floor switch, and the view waits for the new fleet's first frame.
+     */
+    liveSourceChanged(state) {
+      return {
+        ...initialState,
+        connectionStatus: state.connectionStatus,
+        feedFilter: state.feedFilter,
+        statusFilter: state.statusFilter,
+        rewind: { ...initialRewind, showEventMarks: state.rewind.showEventMarks },
+        shownLiveId: state.shownLiveId,
+        awaitingFirstFrame: state.shownLiveId !== null,
+      };
+    },
+
+    servedElsewhereChanged(state, action: PayloadAction<boolean>) {
+      state.servedElsewhere = action.payload;
     },
 
     feedFilterChanged(state, action: PayloadAction<FeedFilter>) {
@@ -694,6 +720,8 @@ export const {
   connectionStatusChanged,
   fleetReached,
   liveViewChanged,
+  liveSourceChanged,
+  servedElsewhereChanged,
   feedFilterChanged,
   statusFilterToggled,
   alarmsAcknowledged,

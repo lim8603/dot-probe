@@ -29,6 +29,8 @@ import {
   feedFilterChanged,
   filterRoster,
   liveViewChanged,
+  liveSourceChanged,
+  servedElsewhereChanged,
   filterTimeline,
   matchRobot,
   poseSource,
@@ -74,6 +76,7 @@ import WorldSwapBand from './WorldSwapBand';
 import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldApi';
 import { fetchFleetRunStatus, releaseFleetEstop, type FleetRunStatus } from './fleetRunApi';
 import EstopLatchBand from './EstopLatchBand';
+import { servedElsewhere } from './servingGate';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import {
   fetchRewindManifest,
@@ -121,6 +124,11 @@ interface LiveOps {
    * last value: not knowing is not a release.
    */
   estopLatched?: boolean | null;
+  /**
+   * The solution id the fleet reports serving; null when it serves none. A failed read keeps the last
+   * value, so a mismatch once seen is not lifted by a lost response.
+   */
+  serving?: string | null;
 }
 
 /** Zone occupancy as drawn: the same kind and chip text need no repaint. */
@@ -202,11 +210,11 @@ export default function FleetView() {
   const switching = liveId !== null && consoleKey !== '' && (liveReady ? awaitingFirstFrame : shownLiveId !== null);
   // Counts floor visits: a response started under an earlier visit is dropped when it lands, and the
   // once-per-floor loads below run again on the next visit. A number rather than the floor id keeps
-  // the id out of mutable refs.
+  // the id out of mutable refs. A new fleet address for the same floor is a new visit too.
   const visitGenRef = useRef(0);
   useEffect(() => {
     visitGenRef.current += 1;
-  }, [liveId]);
+  }, [liveId, consoleKey]);
   // The floor list and the "other floors" chip that opens it.
   const [liveListOpen, setLiveListOpen] = useState(false);
   // The closed selector's pill describes its field, so the lifecycle is read out with the name.
@@ -225,9 +233,19 @@ export default function FleetView() {
   //
   // The token is passed as a **supplier**, not a value: the socket refreshes and reconnects on
   // expiry by itself, and a token captured at connect time would get the reconnect rejected again.
+  //
+  // The same floor reached at a new fleet address drops what the old fleet sent, as a floor switch
+  // does; otherwise its robots and alarms would stay merged under the new one's frames.
+  const sourceRef = useRef<{ liveId: string; consoleKey: string } | null>(null);
   useEffect(() => {
     if (!liveId) return undefined;
-    dispatch(liveViewChanged(liveId));
+    const prev = sourceRef.current;
+    sourceRef.current = { liveId, consoleKey };
+    if (prev !== null && prev.liveId === liveId && prev.consoleKey !== '' && prev.consoleKey !== consoleKey) {
+      dispatch(liveSourceChanged());
+    } else {
+      dispatch(liveViewChanged(liveId));
+    }
     if (!consoleKey) return undefined;
     return connectFleetSocket(dispatch, consoleKey.split('\n'), currentFleetToken);
   }, [dispatch, liveId, consoleKey]);
@@ -445,7 +463,12 @@ export default function FleetView() {
       .catch(() => put({ world: null }));
     fetchFleetRunStatus(token)
       .then((next) =>
-        put({ runPhase: next.phase, ledgerStalled: next.ledger_stalled, estopLatched: next.estop_latched }),
+        put({
+          runPhase: next.phase,
+          ledgerStalled: next.ledger_stalled,
+          estopLatched: next.estop_latched,
+          serving: next.serving_solution ?? null,
+        }),
       )
       .catch(() => put({ runPhase: null, ledgerStalled: null }));
   }, [opsBase, dispatch, shownLiveId]);
@@ -940,21 +963,33 @@ export default function FleetView() {
   const fleetDisconnected = Boolean(live) && !frame && connectionStatus !== 'connected';
   // The fleet holds its emergency stop: nothing is assigned or resumed until an administrator releases it.
   const fleetEstopLatched = Boolean(live) && !frame && connectionStatus === 'connected' && estopLatched;
+  // The fleet reports serving another solution: whatever it sends is not this floor's, so map, panel
+  // and counts are covered instead of shown mixed. Rewind is covered too; its recording is that fleet's.
+  const servingId = ops?.serving;
+  const elsewhere = useMemo(
+    () => (live && !switching ? servedElsewhere(live.id, servingId, lives) : null),
+    [live, switching, servingId, lives],
+  );
+  const coveredElsewhere = elsewhere !== null;
+  useEffect(() => {
+    dispatch(servedElsewhereChanged(coveredElsewhere));
+  }, [coveredElsewhere, dispatch]);
   // Connection chip: a floor switch and an unknown console address come before the socket's state.
   const liveName = live?.name ?? '';
   const connection = useMemo(() => {
     if (switching) return { dot: CONN_DOT.connecting, text: t('live.switching', { name: liveName }) };
     if (consoleKey === '') return { dot: CONN_DOT.disconnected, text: t('live.consoleUnknown', { name: liveName }) };
+    if (elsewhere) return { dot: 'warning.main', text: t('live.servingOtherShort') };
     if (fleetStopping) return { dot: 'warning.main', text: t('live.stopping') };
     if (connectionStatus === 'connected') {
       return { dot: CONN_DOT.connected, text: t('live.connectedTo', { name: liveName }) };
     }
     return { dot: CONN_DOT[connectionStatus], text: t(`connection.${connectionStatus}`, { ns: 'common' }) };
-  }, [switching, consoleKey, fleetStopping, connectionStatus, liveName, t]);
+  }, [switching, consoleKey, elsewhere, fleetStopping, connectionStatus, liveName, t]);
   // A floor's count in the floor list: the visible floor's from its socket frames, the others' from
   // their fleets' `/status`; null shows nothing.
   const visibleLiveAlarms =
-    liveReady && !switching && connectionStatus === 'connected' ? liveAlarms.length : null;
+    liveReady && !switching && !elsewhere && connectionStatus === 'connected' ? liveAlarms.length : null;
   const liveAlarmCountOf = useCallback(
     (id: string): number | null =>
       id === liveId ? visibleLiveAlarms : (otherLiveAlarms.counts[id] ?? null),
@@ -1122,16 +1157,18 @@ export default function FleetView() {
                 {connection.text}
               </Typography>
             </Stack>
-            <KpiStrip
-              kpi={kpi}
-              throughput={live ? throughput : null}
-              alarms={stripAlarms}
-              rewindAt={playClock}
-              timeOf={stripTimeOf}
-              robotName={stripRobotName}
-              held={heldSummary}
-              onOpenHeld={openHeld}
-            />
+            {!elsewhere && (
+              <KpiStrip
+                kpi={kpi}
+                throughput={live ? throughput : null}
+                alarms={stripAlarms}
+                rewindAt={playClock}
+                timeOf={stripTimeOf}
+                robotName={stripRobotName}
+                held={heldSummary}
+                onOpenHeld={openHeld}
+              />
+            )}
           </>
         )}
       </Stack>
@@ -1268,13 +1305,15 @@ export default function FleetView() {
             onClear={() => dispatch(timelineCleared())}
             onAddOrder={() => setOrderOpen(true)}
             addOrderBlocked={
-              fleetDisconnected
-                ? t('live.disconnectedNoOrders')
-                : fleetStopping
-                  ? t('live.stoppingNoOrders')
-                  : fleetLedgerStalled
-                    ? t('live.ledgerStalledNoOrders')
-                    : null
+              elsewhere
+                ? t('live.servingOtherNoOrders')
+                : fleetDisconnected
+                  ? t('live.disconnectedNoOrders')
+                  : fleetStopping
+                    ? t('live.stoppingNoOrders')
+                    : fleetLedgerStalled
+                      ? t('live.ledgerStalledNoOrders')
+                      : null
             }
             countsKnown={Boolean(frame) || connectionStatus === 'connected'}
             rewindAt={playClock}
@@ -1307,6 +1346,34 @@ export default function FleetView() {
             <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 700, color: 'text.secondary' }}>
               {t('live.switching', { name: live.name })}
             </Typography>
+          </Box>
+        )}
+        {elsewhere && (
+          <Box
+            role="status"
+            data-testid="fleet-served-elsewhere"
+            sx={{
+              position: 'absolute',
+              inset: 0,
+              zIndex: 20,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 1,
+              bgcolor: 'background.default',
+              borderRadius: 1,
+            }}
+          >
+            <WarningAmberIcon sx={{ color: 'warning.main', fontSize: 24 }} />
+            <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 700, color: 'text.primary' }}>
+              {t('live.servingOther')}
+            </Typography>
+            {elsewhere.name !== null && (
+              <Typography sx={{ fontSize: fs.body, color: 'text.secondary' }}>
+                {t('live.servingOtherName', { name: elsewhere.name })}
+              </Typography>
+            )}
           </Box>
         )}
       </Stack>

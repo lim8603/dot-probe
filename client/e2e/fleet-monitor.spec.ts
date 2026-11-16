@@ -2195,6 +2195,74 @@ test('fleet stopping - the connection says so and adding an order is refused wit
   await expect(page.locator('[data-primary-action]')).toBeDisabled();
 });
 
+test('fleet serving another solution - map and panel are covered and adding an order is refused', async ({
+  page,
+}) => {
+  // An id no running solution has: the cover still stands, without a name to show.
+  await page.route(/:8081\/status$/, (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        epoch: 'e',
+        handover_overdue: false,
+        host: 'h',
+        phase: 'serving',
+        version: '0',
+        active_alarms: 0,
+        ledger_stalled: false,
+        estop_latched: false,
+        serving_solution: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      }),
+    });
+  });
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+
+  const cover = page.getByTestId('fleet-served-elsewhere');
+  await expect(cover).toContainText(ko.live.servingOther);
+  await expect(cover.getByText(ko.live.servingOtherName.replace('{{name}}', ''))).toHaveCount(0);
+  await expect(page.getByTestId('fleet-connection')).toContainText(ko.live.servingOtherShort);
+  await expect(page.locator('[data-primary-action]')).toBeDisabled();
+  // The shell's robot summary would count the other solution's robots.
+  await expect(
+    page.getByText(common.status.robots.replace('{{online}}', '2').replace('{{charging}}', '0')),
+  ).toHaveCount(0);
+});
+
+test('fleet serving no solution yet - nothing is covered', async ({ page }) => {
+  let answered = 0;
+  await page.route(/:8081\/status$/, (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    answered += 1;
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        epoch: 'e',
+        handover_overdue: false,
+        host: 'h',
+        phase: 'serving',
+        version: '0',
+        active_alarms: 0,
+        ledger_stalled: false,
+        estop_latched: false,
+        serving_solution: null,
+      }),
+    });
+  });
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+
+  // Judged only after the status was answered, so an absent cover is not just an unread one.
+  await expect.poll(() => answered).toBeGreaterThan(0);
+  await expect(page.getByTestId('fleet-connection')).toContainText(ko.live.connectedTo.split('{{name}}')[1].trim());
+  await expect(page.getByTestId('fleet-served-elsewhere')).toHaveCount(0);
+});
+
 test('fleet unreachable - counts read as unknown, not zero, and adding an order is refused', async ({ page }) => {
   // The socket closes as soon as it opens: the console has no live stream.
   await page.routeWebSocket(WS_URL, (ws) => ws.close());

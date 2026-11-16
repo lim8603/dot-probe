@@ -34,7 +34,9 @@ export default function StatusBar() {
   const connectionStatus = useAppSelector((s) => s.fleet.connectionStatus);
   const latencyMs = useAppSelector((s) => s.fleet.latencyMs);
   const robots = useAppSelector(robotsSelectors.selectAll);
-  const live = connectionStatus === 'connected';
+  // A fleet serving another solution sends robots that are not the floor's; the fleet screen covers them.
+  const servedElsewhere = useAppSelector((s) => s.fleet.servedElsewhere);
+  const live = connectionStatus === 'connected' && !servedElsewhere;
   const charging = robots.filter((r) => r.status === 'Charging').length;
 
   // Minute clock: seconds are not drawn, so a 30-second tick never lags the display.

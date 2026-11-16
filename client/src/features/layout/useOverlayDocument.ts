@@ -41,9 +41,25 @@ export interface OverlayDocumentState {
   reload: () => Promise<void>;
 }
 
+/** A loaded document with the solution it belongs to, so another solution's never shows. */
+interface HeldOverlay {
+  solutionId: string | undefined;
+  doc: OverlayDocument;
+  etag: string | null;
+}
+
 export function useOverlayDocument(solutionId: string | undefined): OverlayDocumentState {
-  const [doc, setDoc] = useState<OverlayDocument>(EMPTY_OVERLAY);
-  const [etag, setEtag] = useState<string | null>(null);
+  const [held, setHeld] = useState<HeldOverlay>({ solutionId, doc: EMPTY_OVERLAY, etag: null });
+  // Derived rather than reset in an effect: the render that names a new solution already draws
+  // nothing of the previous one, even while its document is still loading or failed to load.
+  const own = held.solutionId === solutionId;
+  const doc = own ? held.doc : EMPTY_OVERLAY;
+  const etag = own ? held.etag : null;
+  const setDoc = useCallback(
+    (next: OverlayDocument) =>
+      setHeld((prev) => ({ solutionId, doc: next, etag: prev.solutionId === solutionId ? prev.etag : null })),
+    [solutionId],
+  );
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -61,8 +77,7 @@ export function useOverlayDocument(solutionId: string | undefined): OverlayDocum
           { signal },
         );
         if (signal?.aborted) return;
-        setDoc(parseOverlay(data.data));
-        setEtag(tag);
+        setHeld({ solutionId, doc: parseOverlay(data.data), etag: tag });
         setConflict(false);
       } catch (err) {
         if (signal?.aborted) return;
@@ -93,8 +108,7 @@ export function useOverlayDocument(solutionId: string | undefined): OverlayDocum
           etag ? { ifMatch: etag } : undefined,
         );
         // Use the response as is, so no refetch is needed after saving.
-        setDoc(parseOverlay(data.data));
-        setEtag(tag);
+        setHeld({ solutionId, doc: parseOverlay(data.data), etag: tag });
         return 'saved';
       } catch (err) {
         if (err instanceof ApiError && err.status === 412) {
