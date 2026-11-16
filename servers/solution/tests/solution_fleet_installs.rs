@@ -861,6 +861,15 @@ async fn two_installs_at_one_address_are_one_fleet() {
         refusal.params["install"], "",
         "the fleet at the server's address"
     );
+    let list = format!("{SERVER_FLEET},{server_fleet}");
+    let reason = serving_elsewhere(&mut conn, on_y_id, Some(second_fleet), None, Some(&list))
+        .await
+        .unwrap();
+    let Some(ApiError::Refused(refusal)) = &reason else {
+        panic!("{list}: a refusal: {reason:?}");
+    };
+    assert_eq!(refusal.code, "fleet_serving", "{list}: {refusal:?}");
+    assert_eq!(refusal.params["install"], "", "{list}");
     drop(conn);
     sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
         .bind(id_of(&without))
@@ -1051,6 +1060,22 @@ async fn a_draft_does_not_take_a_live_fleet_through_the_servers_address() {
         !matches!(&elsewhere, Some(ApiError::Refused(r)) if r.code == "fleet_live_reserved"),
         "an address that reaches no live fleet: {elsewhere:?}"
     );
+    // A redundant pair's address list reaches the live fleet when any of its
+    // addresses does, read as a connection splits it.
+    let lists = [
+        format!("{server_fleet},{SERVER_FLEET}"),
+        format!("{SERVER_FLEET}, ,{server_fleet} "),
+    ];
+    for list in &lists {
+        let reason = start_refusal(&mut conn, draft_id, None, None, Some(list))
+            .await
+            .unwrap();
+        let Some(ApiError::Refused(refusal)) = &reason else {
+            panic!("{list}: a refusal: {reason:?}");
+        };
+        assert_eq!(refusal.code, "fleet_live_reserved", "{list}: {refusal:?}");
+        assert_eq!(refusal.params["install"], fleet.to_string());
+    }
 
     sqlx::query(
         "UPDATE solutions SET lifecycle = 'draft', state = 'Running(Simulation)'
@@ -1068,6 +1093,16 @@ async fn a_draft_does_not_take_a_live_fleet_through_the_servers_address() {
     };
     assert_eq!(refusal.code, "fleet_serving", "{refusal:?}");
     assert_eq!(refusal.params["solution"], live["name"].as_str().unwrap());
+    for list in &lists {
+        let reason = start_refusal(&mut conn, draft_id, None, None, Some(list))
+            .await
+            .unwrap();
+        let Some(ApiError::Refused(refusal)) = &reason else {
+            panic!("{list}: a refusal: {reason:?}");
+        };
+        assert_eq!(refusal.code, "fleet_serving", "{list}: {refusal:?}");
+        assert_eq!(refusal.params["solution"], live["name"].as_str().unwrap());
+    }
     sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
         .bind(id_of(&live))
         .execute(&fx.pool)

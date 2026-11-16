@@ -153,8 +153,10 @@ fn chain(error: &dyn std::error::Error) -> String {
     text
 }
 
-/// Splits a list of endpoint URLs separated by commas, skipping blanks.
-fn addresses(list: &str) -> impl Iterator<Item = &str> {
+/// Splits a list of endpoint URLs separated by commas, skipping blanks: the
+/// addresses [`connect_first`] tries. A caller judging where a list reaches
+/// splits it here so it reads the list as a connection does.
+pub fn addresses(list: &str) -> impl Iterator<Item = &str> {
     list.split(',').map(str::trim).filter(|a| !a.is_empty())
 }
 

@@ -574,9 +574,9 @@ pub async fn start_refusal(
 }
 
 /// The installs whose fleet `url` reaches: their gRPC address, as a start would
-/// dial it, at the same host and port.
+/// dial it, at the same host and port as any address of the list `url`.
 async fn installs_at(conn: &mut PgConnection, url: &str) -> ApiResult<Vec<Uuid>> {
-    let at = reached_at(url);
+    let at = reached_by(url);
     let installs: Vec<(Uuid, Option<String>, Option<String>)> =
         sqlx::query_as("SELECT id, host_address, service_url FROM sw_instances")
             .fetch_all(conn)
@@ -590,7 +590,7 @@ async fn installs_at(conn: &mut PgConnection, url: &str) -> ApiResult<Vec<Uuid>>
                 false,
                 crate::fleet_client::DEFAULT_FLEET_GRPC_PORT,
             )
-            .is_some_and(|install| reached_at(&install) == at)
+            .is_some_and(|install| at.contains(&reached_at(&install)))
         })
         .map(|(id, _, _)| id)
         .collect())
@@ -631,8 +631,14 @@ async fn one_fleet_with(
         })
         .map(|(id, _, _)| *id)
         .collect();
-    let server = server_fleet.is_some_and(|url| places.contains(&reached_at(url)));
+    let server = server_fleet.is_some_and(|url| !reached_by(url).is_disjoint(&places));
     Ok((same, server))
+}
+
+/// The `host:port`s a fleet address reaches: one per URL of the list, split as
+/// a connection splits it — a redundant pair is two addresses, either the fleet.
+fn reached_by(list: &str) -> HashSet<String> {
+    probe_tls::grpc::addresses(list).map(reached_at).collect()
 }
 
 /// The `host:port` a gRPC URL reaches: the scheme and any path dropped, the host
