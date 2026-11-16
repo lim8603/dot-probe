@@ -806,6 +806,15 @@ export interface components {
              *     socket of its own. A standby has none.
              */
             active_alarms: number;
+            /**
+             * @description The same alarms counted by grade, keyed by the grade's wire name
+             *     (`Caution`, `Warning`, `Danger`, `Emergency`, `Critical`). Every grade
+             *     is present, zero where none is active, so the counts always sum to
+             *     `active_alarms`.
+             */
+            active_alarms_by_grade: {
+                [key: string]: number;
+            };
             /** @description This run's epoch: the run record's key and the `fleet-epoch` header. */
             epoch: string;
             /**

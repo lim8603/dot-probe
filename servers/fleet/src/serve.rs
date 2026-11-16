@@ -3822,6 +3822,7 @@ async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> Axu
             serving_solution: run.serving_solution,
             handover_overdue: run.handover_overdue,
             active_alarms: run.active_alarms,
+            active_alarms_by_grade: run.active_alarms_by_grade,
             ledger_stalled: run.ledger_stalled,
             estop_latched: run.estop_latched,
         })
@@ -5992,6 +5993,7 @@ pub async fn serve_standby_status(
                 serving_solution: None,
                 handover_overdue: false,
                 active_alarms: 0,
+                active_alarms_by_grade: crate::wire::alarms_by_grade(std::iter::empty()),
                 ledger_stalled: false,
                 estop_latched: false,
             })

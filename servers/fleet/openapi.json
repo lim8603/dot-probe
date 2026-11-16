@@ -1554,6 +1554,7 @@
           "version",
           "handover_overdue",
           "active_alarms",
+          "active_alarms_by_grade",
           "ledger_stalled",
           "estop_latched"
         ],
@@ -1562,6 +1563,17 @@
             "type": "integer",
             "description": "Alarms active now; a console on another floor counts them without a\nsocket of its own. A standby has none.",
             "minimum": 0
+          },
+          "active_alarms_by_grade": {
+            "type": "object",
+            "description": "The same alarms counted by grade, keyed by the grade's wire name\n(`Caution`, `Warning`, `Danger`, `Emergency`, `Critical`). Every grade\nis present, zero where none is active, so the counts always sum to\n`active_alarms`.",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "epoch": {
             "type": "string",

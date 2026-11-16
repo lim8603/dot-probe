@@ -804,6 +804,71 @@ async fn a_second_solution_on_the_same_fleet_does_not_start() {
     stop(&fx, &second).await;
 }
 
+/// Rule 4 by address: two installs written for one fleet process are one fleet.
+/// A second solution does not start on an install at the same host and port as
+/// the one a running solution is on, nor on an install the server's fleet
+/// address reaches while a solution that names no install runs there.
+#[tokio::test]
+async fn two_installs_at_one_address_are_one_fleet() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-x").await;
+    let (second_fleet, _) = seed_fleet(&fx, "fleet-y").await;
+    let url: String = sqlx::query_scalar(
+        "UPDATE sw_instances SET service_url = (SELECT service_url FROM sw_instances WHERE id = $1)
+          WHERE id = $2 RETURNING service_url",
+    )
+    .bind(first_fleet)
+    .bind(second_fleet)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let on_x = created(&fx, body(map_id, sims, Some(first_fleet), None)).await;
+    let on_y = created(&fx, body(map_id, sims, Some(second_fleet), None)).await;
+
+    let (status, started) = start(&fx, &on_x).await;
+    assert_eq!(status, StatusCode::OK, "body = {started}");
+    let (status, refused) = start(&fx, &on_y).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refused["reason_code"], "fleet_serving");
+    assert_eq!(refused["reason_params"]["solution"], on_x["name"]);
+    stop(&fx, &on_x).await;
+
+    let without = created(&fx, body(map_id, sims, None, None)).await;
+    sqlx::query("UPDATE solutions SET state = 'Running(Simulation)' WHERE id = $1::uuid")
+        .bind(id_of(&without))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let on_y_id: Uuid = id_of(&on_y).parse().unwrap();
+    let server_fleet = url.replacen("http://", "https://", 1);
+    let mut conn = fx.pool.acquire().await.unwrap();
+    let reason = serving_elsewhere(
+        &mut conn,
+        on_y_id,
+        Some(second_fleet),
+        None,
+        Some(&server_fleet),
+    )
+    .await
+    .unwrap();
+    let Some(ApiError::Refused(refusal)) = &reason else {
+        panic!("a refusal: {reason:?}");
+    };
+    assert_eq!(refusal.code, "fleet_serving", "{refusal:?}");
+    assert_eq!(
+        refusal.params["install"], "",
+        "the fleet at the server's address"
+    );
+    drop(conn);
+    sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
+        .bind(id_of(&without))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+}
+
 /// Rule 4: solutions on different fleets run together; the server's fleet address is not
 /// shared with a solution that names a fleet install.
 #[tokio::test]
