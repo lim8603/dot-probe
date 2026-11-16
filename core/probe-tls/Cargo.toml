@@ -14,6 +14,15 @@ name = "probe-cert-issue"
 path = "src/bin/cert_issue.rs"
 required-features = ["issue"]
 
+# Both issue certificates, so a build without `issue` has nothing to run them on.
+[[test]]
+name = "handshake"
+required-features = ["issue"]
+
+[[test]]
+name = "cert_issue_cli"
+required-features = ["issue"]
+
 [features]
 default = ["issue"]
 
