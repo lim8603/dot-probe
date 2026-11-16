@@ -65,7 +65,7 @@
   },
   "pendingContract": {
     "value": "계약 준비 중",
-    "legend": "* 표시 항목은 화면 설계에는 있으나 아직 서버 계약에 없습니다 — 계약이 생기면 이 자리가 채워집니다."
+    "legend": "* 계약 준비 중"
   },
   "user": {
     "menu": "사용자 메뉴"
@@ -114,8 +114,8 @@
   },
   "editBar": {
     "label": "저장 막대",
-    "inPlace": "핀한 솔루션이 없어 v{{version}} 제자리에서 저장됩니다",
-    "pinned": "핀한 솔루션 {{count}}곳 → 저장하면 v{{next}}",
+    "inPlace": "고정한 솔루션이 없어 v{{version}} 제자리에서 저장됩니다",
+    "pinned": "고정한 솔루션 {{count}}곳 → 저장하면 v{{next}}",
     "always": "저장하면 v{{next}}"
   },
   "versions": {
@@ -145,7 +145,7 @@
     "restoreTitle": "v{{version}} 로 되돌리기",
     "restoreSub": "그 버전의 내용을 새 버전으로 복원합니다. 지금 버전은 기록에 그대로 남습니다.",
     "restoreConfirm": "되돌리면 v{{next}} 이 됩니다 — 출처에 「v{{from}} 에서 복원」이 적힙니다.",
-    "restoreConfirmInPlace": "핀한 솔루션이 없어 v{{head}} 제자리에서 복원됩니다 — 출처에 「v{{from}} 에서 복원」이 적힙니다.",
+    "restoreConfirmInPlace": "고정한 솔루션이 없어 v{{head}} 제자리에서 복원됩니다 — 출처에 「v{{from}} 에서 복원」이 적힙니다.",
     "restored": "v{{from}} 을 v{{to}} 으로 복원했습니다."
   },
   "status": {

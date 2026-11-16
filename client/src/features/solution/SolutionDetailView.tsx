@@ -665,11 +665,12 @@ export default function SolutionDetailView({
               {solution.name}
             </Typography>
             <LifecycleChip lifecycle={lifecycle} testId="solution-lifecycle-chip" />
+            {/* The lifecycle pill beside it already says live, so a running state is just "running" here. */}
             {isLive && (
               <Chip
                 color={running ? 'success' : 'default'}
                 variant="outlined"
-                label={stateKey ? t(stateKey) : solution.state}
+                label={running ? t('solutions.state.running') : stateKey ? t(stateKey) : solution.state}
                 data-testid="solution-state-chip"
               />
             )}
@@ -1112,11 +1113,6 @@ function MasterDeclarationRow({
         }}
         renderInput={(params) => <TextField {...params} placeholder={t('detail.manifest.declarePlaceholder')} />}
       />
-      {declaredIds.length > 0 && pins !== null && (
-        <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          {t('detail.manifest.declareNote')}
-        </Typography>
-      )}
     </Stack>
   );
 }
@@ -1222,15 +1218,14 @@ function CompositionTab({
           {/*
            * The mode itself is read-only: only the promotion gate goes live (ADR-022; `promote` sets
            * lifecycle and profile together), and flipping a draft's profile alone would reach a dead
-           * end where neither start nor promote works. The axis stays visible, and the text beside it
-           * says where the way to change it is.
+           * end where neither start nor promote works. The axis stays visible, and its tooltip says
+           * where the way to change it is.
            */}
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <RunModeSegment value={runMode} />
-            <Typography variant="caption" color="probe.textFaint">
-              {t('detail.manifest.runModeByPromotion')}
-            </Typography>
-          </Stack>
+          <Tooltip title={t('detail.manifest.runModeByPromotion')} describeChild placement="top-start">
+            <Box sx={{ alignSelf: 'flex-start' }}>
+              <RunModeSegment value={runMode} />
+            </Box>
+          </Tooltip>
           {runMode === 'SIMULATION' &&
             (draft ? (
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -1268,16 +1263,6 @@ function CompositionTab({
           <Typography variant="body2" data-testid="solution-background-pin">
             {map?.name ?? ''}{' '}
             {pinnedVersion && <Box component="span" data-testid="solution-pinned-version">v{pinnedVersion.version_no} </Box>}
-            {/* The hash is a promotion artifact (ADR-067): only live and retired have one; a draft gets it on promotion. */}
-            {solution.world_pack_hash ? (
-              <Box component="span" sx={{ fontFamily: MONO_FONT, color: 'text.secondary' }}>
-                @{shortHash(solution.world_pack_hash)}
-              </Box>
-            ) : (
-              <Box component="span" sx={{ color: 'text.secondary' }} data-testid="solution-pack-pending">
-                · {t('detail.manifest.packPending')}
-              </Box>
-            )}
           </Typography>
           <Link component="button" type="button" variant="body2" onClick={onOpenLineage}>
             {t('detail.manifest.viewLineage')}
@@ -1339,11 +1324,6 @@ function CompositionTab({
                 })}
               </Typography>
             )}
-          {pinnedIds.length > 0 && (
-            <Typography variant="caption" color="text.secondary" fontWeight={600}>
-              {t('detail.manifest.swDraftNote')}
-            </Typography>
-          )}
         </Stack>
       ) : solution.lifecycle !== 'draft' ? (
         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-testid="solution-sw-pinned">
@@ -1404,11 +1384,6 @@ function CompositionTab({
                 }
               />
             ))}
-            {overlayProtocolRefs.length > 0 && (
-              <Typography variant="caption" color="text.secondary" fontWeight={600}>
-                {t('detail.manifest.protocolPinsDraftNote')}
-              </Typography>
-            )}
           </Stack>
         ) : (
           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-protocol-pins="pinned">
@@ -1607,10 +1582,6 @@ function RobotsTab({
             {simNames.length > 0 ? simNames.join(' · ') : t('detail.manifest.runModeSimulators')}
           </Typography>
         )}
-        <Box sx={{ flex: 1 }} />
-        <Typography variant="caption" color="probe.textFaint">
-          {t('detail.robots.runModeNote')}
-        </Typography>
       </Stack>
       {solution.lifecycle === 'retired' && (
         <Typography variant="caption" color="probe.textFaint">
@@ -1916,8 +1887,7 @@ function RepinDialog({
               version: selected.version_no,
               date: formatDate(selected.created_at),
             })}
-            {selected.created_by_name ? ` · ${selected.created_by_name}` : ''} · {originLabel(originOf(selected), tc)} ·{' '}
-            {t('detail.repin.caption')}
+            {selected.created_by_name ? ` · ${selected.created_by_name}` : ''} · {originLabel(originOf(selected), tc)}
           </Typography>
         </Box>
       )}

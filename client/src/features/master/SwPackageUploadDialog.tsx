@@ -4,9 +4,9 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
   Alert,
+  Button,
   Chip,
   Grid,
-  IconButton,
   LinearProgress,
   MenuItem,
   Stack,
@@ -154,7 +154,6 @@ export default function SwPackageUploadDialog({
   // chosen; taking the first row could show another build's hash.
   const uploadedHash =
     uploaded?.artifacts.find((a) => a.os === form.getValues('os'))?.package_hash ?? '';
-  const hashShort = uploadedHash.slice(0, 8);
 
   return (
     <FormDialogFrame
@@ -201,25 +200,22 @@ export default function SwPackageUploadDialog({
                 </Typography>
                 <Chip color="success" label={t('swPackages.upload.verifiedChip')} />
               </Stack>
-              <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.75 }}>
-                <Typography variant="caption" fontWeight={600} color="text.secondary">
-                  SHA-256
-                </Typography>
-                <Typography variant="caption" sx={{ fontFamily: MONO_FONT }}>
-                  {hashCopied ? tc('action.copied') : hashShort}
-                </Typography>
-                <IconButton
-                  aria-label={tc('action.copy')}
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(uploadedHash);
-                    setHashCopied(true);
-                    clearTimeout(copyTimer.current);
-                    copyTimer.current = setTimeout(() => setHashCopied(false), 1200);
-                  }}
-                >
-                  <CopyIcon sx={{ fontSize: 14 }} />
-                </IconButton>
-              </Stack>
+              {/* The hash is for pasting into a check, not for reading: one button copies it. */}
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                startIcon={<CopyIcon sx={{ fontSize: 14 }} />}
+                sx={{ mt: 0.75 }}
+                onClick={() => {
+                  void navigator.clipboard?.writeText(uploadedHash);
+                  setHashCopied(true);
+                  clearTimeout(copyTimer.current);
+                  copyTimer.current = setTimeout(() => setHashCopied(false), 1200);
+                }}
+              >
+                {hashCopied ? tc('action.copied') : t('swPackages.upload.copyHash')}
+              </Button>
             </Alert>
           )}
         </>

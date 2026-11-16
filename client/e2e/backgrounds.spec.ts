@@ -160,7 +160,7 @@ test('add background: DXF file, wizard mapping, CRS, publish, restore (confirm o
   await expect(wizard.getByText('폭 10.0 m × 높이 6.0 m')).toBeVisible();
   await wizard.getByRole('button', { name: '임포트 시작' }).click();
   await expect(wizard.getByText('배경 버전이 생성되었습니다')).toBeVisible({ timeout: 30_000 });
-  await expect(wizard.getByText('v1 @', { exact: false })).toBeVisible();
+  await expect(wizard.getByText(/@[0-9a-f]{6}/)).toHaveCount(0);
   // The header strip and the footer both have a close button with the same name; use the footer's.
   await wizard.getByRole('button', { name: '닫기' }).last().click();
   await expect(wizard).toBeHidden();
@@ -285,7 +285,7 @@ test('add background: PNG skips the mapping step and publishes with a scale', as
   await wizard.getByRole('button', { name: '임포트 시작' }).click();
 
   await expect(wizard.getByText('배경 버전이 생성되었습니다')).toBeVisible({ timeout: 30_000 });
-  await expect(wizard.getByText('v1 @', { exact: false })).toBeVisible();
+  await expect(wizard.getByText(/@[0-9a-f]{6}/)).toHaveCount(0);
   await wizard.getByRole('button', { name: '닫기' }).last().click();
   await expect(wizard).toBeHidden();
 

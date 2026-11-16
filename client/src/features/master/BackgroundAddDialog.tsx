@@ -214,7 +214,6 @@ export default function BackgroundAddDialog({
         value={description}
         onChange={(e) => setDescription(e.target.value)}
         placeholder={t('backgrounds.form.descriptionPlaceholder')}
-        helperText={t('backgrounds.form.descriptionHelp')}
       />
 
       {source === 'file' ? (

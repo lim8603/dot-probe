@@ -13,7 +13,7 @@
     },
     "error": {
       "noSerial": "This robot has no serial number, so its initial pose cannot be stored.",
-      "unregistered": "No baseline-data robot matches {{serial}}. Register the robot instance before setting an initial pose.",
+      "unregistered": "No baseline-data robot matches {{serial}}. Register the robot before setting an initial pose.",
       "saveFailed": "Could not save the initial pose."
     }
   },
@@ -549,7 +549,6 @@
     "pill": "Rewind {{time}} — not real-time",
     "pillSub": "Real-time frames on hold",
     "returnLive": "Back to real-time",
-    "liveHint": "Receiving live frames — recent window rewindable",
     "play": "Play",
     "pause": "Pause",
     "enterPause": "Pause (enter rewind)",
@@ -674,14 +673,12 @@
   "fleetSettings": {
     "open": "Control settings",
     "title": "Control settings",
-    "subtitle": "Saved values take effect immediately, no restart.",
     "readOnlyBody": "Editing these settings requires Administrator or above; values are visible but locked.",
     "unavailable": "Recording is off for this control view, so there are no retention settings.",
     "unreachable": "Cannot reach the control server.",
     "loading": "Loading…",
     "scope": "Per-control-view setting. You are editing the control server behind “{{solution}}”.",
     "scopeFallback": "current control view",
-    "scopeNote": "Other control views of the same solution are unaffected.",
     "history": {
       "label": "Operations history retention",
       "axis": "Aggregate · long",
@@ -724,7 +721,6 @@
     "decrease": "Decrease by 1",
     "increase": "Increase by 1",
     "invalid": "Must be a whole number of 1 or more.",
-    "why": "The two differ on purpose: playback (recording) stays short, history (aggregates) stays long.",
     "boundary": {
       "label": "“Today” boundary",
       "value": "Daily 00:00 · server TZ {{offset}}",

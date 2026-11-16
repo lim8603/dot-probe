@@ -92,7 +92,7 @@ test('robot model to instance master-detail, cell array and batch add', async ({
   await page.getByPlaceholder('모델명으로 검색…').fill(model);
   await expect(rowByName(page, model)).toBeVisible();
   await expect(page.getByRole('heading', { name: model })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '개체', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^개체/ })).toBeVisible();
   await expect(page.getByText('비활성 1', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'A2 사용 안 함' })).toBeVisible();
 
@@ -131,7 +131,7 @@ test('robot model to instance master-detail, cell array and batch add', async ({
   await expect(page.getByText('비활성 1', { exact: true })).toBeVisible();
   await page.getByTestId('edit-toggle-bar').getByRole('button', { name: '취소' }).click();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
-  await expect(page.getByRole('heading', { name: '개체', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^개체/ })).toBeVisible();
   await expect(rowByName(page, serials[0])).toBeVisible();
 
   // API check: kind, cell array, binding.

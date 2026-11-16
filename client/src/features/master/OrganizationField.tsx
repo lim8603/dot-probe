@@ -2,6 +2,7 @@ import { MenuItem, TextField } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { COMBO_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
 import { FilterSelect } from '../../components/master/FilterField';
+import HintLabel from '../../components/master/HintLabel';
 import { activeOrganizations, type Organization } from './useOrganizations';
 
 /**
@@ -27,6 +28,8 @@ interface OrganizationSelectProps {
    * dropped (the name goes to `aria-label`) and the combo aligns right like the row's other values.
    */
   inRow?: boolean;
+  /** What the field means here, on the label's tooltip (not shown inside a property row). */
+  hint?: string;
 }
 
 /**
@@ -45,6 +48,7 @@ export function OrganizationSelect({
   helperText,
   label,
   inRow,
+  hint,
 }: OrganizationSelectProps) {
   const { t } = useTranslation('solution');
   const options = activeOrganizations(organizations, value);
@@ -54,7 +58,7 @@ export function OrganizationSelect({
     <TextField
       select
       fullWidth
-      label={inRow ? undefined : name}
+      label={inRow ? undefined : hint ? <HintLabel label={name} hint={hint} /> : name}
       sx={inRow ? COMBO_CHEVRON_LEFT_SX : undefined}
       slotProps={
         inRow

@@ -11,6 +11,7 @@ import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../../features/ui/uiSlice';
 import { OrganizationSelect } from '../../features/master/OrganizationField';
 import { useOrganizations } from '../../features/master/useOrganizations';
+import HintLabel from './HintLabel';
 
 /** Same cap as the server's `MAX_BATCH`; larger requests get a 422. */
 const MAX_BATCH = 500;
@@ -132,7 +133,6 @@ export default function BatchCreateDialog({
       onClose={onClose}
       busy={busy}
       submitLabel={tc('action.add')}
-      footerCaption={t('batch.footNote')}
     >
       <Controller
         name="serial_prefix"
@@ -140,21 +140,20 @@ export default function BatchCreateDialog({
         render={({ field, fieldState }) => (
           <TextField
             {...field}
-            label={t(noun === 'asset' ? 'batch.prefixAsset' : 'batch.prefix')}
+            label={<HintLabel label={t(noun === 'asset' ? 'batch.prefixAsset' : 'batch.prefix')} hint={t('batch.prefixHelp')} />}
             required
             autoFocus
             error={!!fieldState.error}
             helperText={
               fieldState.error?.message ??
+              // The way to the default stays on screen: it is a link, not an explanation.
               (defaultPrefix ? (
                 <Trans
                   t={t}
                   i18nKey="batch.prefixDefaultHelp"
                   components={{ settingsLink: <Link component={RouterLink} to="/settings" /> }}
                 />
-              ) : (
-                t('batch.prefixHelp')
-              ))
+              ) : undefined)
             }
           />
         )}
@@ -166,11 +165,11 @@ export default function BatchCreateDialog({
           render={({ field, fieldState }) => (
             <TextField
               {...field}
-              label={t('batch.startNo')}
+              label={<HintLabel label={t('batch.startNo')} hint={t('batch.startNoHelp')} />}
               required
               fullWidth
               error={!!fieldState.error}
-              helperText={fieldState.error?.message ?? t('batch.startNoHelp')}
+              helperText={fieldState.error?.message}
               slotProps={{ htmlInput: { inputMode: 'numeric' } }}
             />
           )}

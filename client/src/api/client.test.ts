@@ -78,7 +78,7 @@ describe('apiClient', () => {
   // The shape our server really sends; without reading it the screen shows a status code instead of the reason.
   it('reads the server error body `{ error }` as the message', async () => {
     stubFetch(
-      new Response(JSON.stringify({ error: '시뮬레이션 모드로 시작하려면 오더 시뮬레이터 를 지정해야 합니다' }), {
+      new Response(JSON.stringify({ error: '시뮬레이션 모드로 시작하려면 주문 시뮬레이터 를 지정해야 합니다' }), {
         status: 422,
         statusText: 'Unprocessable Entity',
         headers: { 'Content-Type': 'application/json' },
@@ -87,7 +87,7 @@ describe('apiClient', () => {
     await expect(apiClient.get('/solutions/1')).rejects.toMatchObject({
       name: 'ApiError',
       status: 422,
-      message: '시뮬레이션 모드로 시작하려면 오더 시뮬레이터 를 지정해야 합니다',
+      message: '시뮬레이션 모드로 시작하려면 주문 시뮬레이터 를 지정해야 합니다',
     });
   });
 

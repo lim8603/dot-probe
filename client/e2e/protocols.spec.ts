@@ -105,7 +105,7 @@ test('protocol master-detail - read-only standard templates, create from templat
   await expect(page.getByTestId('detail-editing')).toBeVisible();
   const authoring = page.locator('[data-protocol-editor="editable"]');
   await expect(authoring).toBeVisible();
-  await expect(page.getByTestId('edit-toggle-note')).toHaveText('핀한 솔루션이 없어 v1 제자리에서 저장됩니다');
+  await expect(page.getByTestId('edit-toggle-note')).toHaveText('고정한 솔루션이 없어 v1 제자리에서 저장됩니다');
   await expect(page.getByTestId('edit-toggle-save')).toBeDisabled();
   // Set the most frequently failing stage (2, equipment ready) to a field value, save, and the card returns to read-only.
   await authoring.locator('[data-protocol-stage="2"]').getByLabel('타임아웃').fill('240');
@@ -352,12 +352,11 @@ test('instance port protocol -> read by the editor -> save -> protocol pin row o
   const mine = refs.find((r) => r.solution_id === solutionId);
   expect(mine).toMatchObject({ lifecycle: 'draft', version: null, placements: 1 });
 
-  // Solution detail (compose tab): a draft shows a dashed "planned" chip and "pins the head version on promotion".
+  // Solution detail (compose tab): a draft shows a dashed "planned" chip.
   await page.goto(`/solutions/${solutionId}`);
   const draftPins = page.locator('[data-protocol-pins="draft"]');
   await expect(draftPins).toContainText('프로브 표준 이재 RF');
   await expect(draftPins).toContainText('예정');
-  await expect(draftPins).toContainText('승격 시 head 버전으로 핀합니다');
 
   // Protocol detail "referencing solutions": this draft appears as planned (dashed).
   await page.goto('/master/protocols');

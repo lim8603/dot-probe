@@ -709,11 +709,12 @@ export default function LayoutEditorView() {
     equipments: doc.equipments.length,
   };
 
+  // The select tool has nothing to say: the hint is only the steps of a drawing tool in use.
   const hintKey =
     tool === 'zone'
       ? 'drawing'
       : tool === 'select'
-        ? 'idle'
+        ? null
         : tool; // node, link, port, equipment and measure use the tool name as the hint key.
 
   return (
@@ -965,7 +966,7 @@ export default function LayoutEditorView() {
             </Alert>
           )}
 
-          {!overlay.loading && !overlay.conflict && (
+          {!overlay.loading && !overlay.conflict && hintKey && (
             <Typography
               variant="caption"
               sx={{
@@ -981,7 +982,7 @@ export default function LayoutEditorView() {
                 fontWeight: 600,
               }}
             >
-              {t(`layoutEditor.hint.${hintKey}`, { name: pin.mapName })}
+              {t(`layoutEditor.hint.${hintKey}`)}
             </Typography>
           )}
 
@@ -1040,6 +1041,8 @@ export default function LayoutEditorView() {
                     <span>
                       <IconButton
                         aria-label={t(`layoutEditor.tools.${entry.id}`)}
+                        // Delete and coordinate are one-shot actions; the others are tools that stay on.
+                        aria-pressed={entry.id === 'delete' || entry.id === 'coordinate' ? undefined : active}
                         disabled={locked}
                         color={active ? 'primary' : 'default'}
                         onClick={() => {
@@ -1183,7 +1186,7 @@ export default function LayoutEditorView() {
                                     ? t('layoutEditor.properties.instanceGeneric')
                                     : unit.type_name}
                                   {' · '}
-                                  {unit.equipment_type}
+                                  {t(`equipments.kinds.${unit.equipment_type}`, { defaultValue: unit.equipment_type })}
                                 </Typography>
                               </Stack>
                               <Chip

@@ -35,7 +35,6 @@
       "saved": "已保存",
       "conflict": "已被他处先行修改 — 已重新加载最新内容",
       "readonlyViewer": "只读 — 您没有编辑权限",
-      "pinnedBy": "固定 {{count}}",
       "referencedHint": "有解决方案引用此指导书，无法删除",
       "placeholderTitle": "请选择作业指导书"
     },
@@ -88,7 +87,6 @@
       "location": "位置",
       "locationHelper": "厂区、楼栋等自由格式（可选）",
       "description": "说明",
-      "descriptionHelper": "写给阅读此卡片的人的一句话（可选）",
       "state": "状态"
     },
     "validation": {
@@ -293,6 +291,7 @@
       "failTitle": "签名验证失败 — 发布未添加",
       "failCaption": "请检查签名值后重新添加。您输入的内容已保留。",
       "successTitle": "发布已添加",
+      "copyHash": "复制哈希",
       "verifiedChip": "签名已验证",
       "errorTitle": "添加失败",
       "series": "软件包",
@@ -372,7 +371,6 @@
       "outOfReach": "{{role}}账户无法以{{viewer}}权限修改",
       "alreadyDeleted": "该账户已被删除",
       "selfBlocked": "不能删除或锁定自己的账户",
-      "roleNote": "更改角色后，权限表会随之变化",
       "lockedIndefinite": "管理员锁定（无限期）",
       "notLocked": "未锁定"
     },
@@ -805,23 +803,15 @@
   "settings": {
     "title": "设置",
     "readOnly": "只读",
-    "scope": "适用于本服务器上的所有解决方案",
-    "sectionMeta": "服务器全局",
     "readOnlyBanner": "只读 — 没有编辑权限",
-    "readOnlyDetail": "仅 administrator 可编辑 — 当前权限只能查看值。",
-    "previewLabel": "预览",
     "note": {
-      "readOnly": "只读 — 没有编辑权限",
-      "empty": "前缀为空时无法保存",
-      "idle": "保存后，从下一次批量添加 · 升级判定起使用此值",
-      "saved": "已保存 — 从下一次批量添加 · 升级判定起生效"
+      "empty": "前缀为空时无法保存"
     },
     "batchPrefix": {
       "title": "批量添加前缀默认值",
-      "robot": "机器人实例",
-      "equipment": "设备实例",
-      "payload": "载运物实例",
-      "why": "批量添加对话框将以此值打开 — 在那里修改只影响那一批。"
+      "robot": "机器人",
+      "equipment": "设备",
+      "payload": "载运物"
     },
     "gate": {
       "title": "晋级门禁",
@@ -848,7 +838,6 @@
     "countHelp": "1 ~ {{max}}",
     "preview": "将生成的序列号（{{count}} 个）",
     "previewAsset": "将生成的资产编号（{{count}} 个）",
-    "footNote": "全部创建或全部不创建 — 若已有相同序列号则整批拒绝",
     "created": "已创建 {{count}} 个个体。",
     "validation": {
       "prefixRequired": "此项为必填项",
@@ -1157,6 +1146,7 @@
     },
     "state": {
       "created": "已创建",
+      "running": "运行中",
       "runningSimulation": "运行中（仿真）",
       "runningLive": "运行中（在线）",
       "stopped": "已停止",
@@ -1260,7 +1250,6 @@
       "colItem": "项目",
       "colValue": "值",
       "background": "背景",
-      "packPending": "World Pack 在晋级时生成",
       "viewLineage": "查看版本谱系",
       "policies": "策略与规则",
       "policyCount": "{{count}} 项",
@@ -1270,7 +1259,6 @@
       "protocolPins": "协议固定",
       "noProtocolPins": "没有固定的协议",
       "protocolPinsPlanned": "待定",
-      "protocolPinsDraftNote": "升级时固定为 head 版本",
       "protocolPinsDraftNone": "叠加层未引用任何协议",
       "workInstructions": "作业指导书",
       "jobTemplates": "作业模板",
@@ -1278,17 +1266,14 @@
       "declarePlaceholder": "选择",
       "noDeclaration": "尚未声明",
       "noMasterPins": "尚未固定",
-      "declareNote": "升级时按head版本固定",
       "swPlaceholder": "选择 SW 包",
       "swPreserved": "不在列表中的 {{count}} 个现有固定将在保存时保留",
-      "swDraftNote": "升级时按各系列的最新版本固定",
       "overlay": "覆盖层",
       "overlayLoading": "加载中…",
       "overlayCounts": "节点 {{nodes}} · 连线 {{links}} · 区域 {{zones}} · 设备 {{equipments}} · 端口 {{ports}}",
       "overlayEmpty": "尚未绘制布局"
     },
     "robots": {
-      "runModeNote": "运行模式与仿真器在构成标签页中修改",
       "retiredNote": "已归档的解决方案 — 分配为只读",
       "model": "机器人型号",
       "robots": "机器人",
@@ -1326,7 +1311,6 @@
       "selected": "所选版本",
       "noNewer": "除当前版本外没有已发布的版本",
       "selectedValue": "v{{version}} · {{date}}",
-      "caption": "World Pack 将在晋级时重新生成",
       "mapVersion": "背景版本",
       "current": "当前",
       "latest": "最新",
@@ -1344,7 +1328,6 @@
     "softwareNone": "无",
     "summary": { "title": "目标摘要", "background": "已固定底图", "overlay": "覆盖层", "software": "软件" },
     "overall": { "none": "未判定", "blocked": "晋级受阻", "passed": "通过" },
-    "subtitle": "通过关卡后将切换该背景的 Live 解决方案",
     "replaceLive": "当前 Live：{{name}} → 将被切换",
     "firstLive": "这将是该背景的第一个 Live 解决方案",
     "candidate": "{{name}} · v{{version}}",
@@ -1796,8 +1779,7 @@
       "createTitle": "添加背景",
       "name": "名称",
       "description": "背景说明",
-      "descriptionPlaceholder": "这个背景是哪里 — 例：3工厂 3层自动化仓库",
-      "descriptionHelp": "背景本身的说明 — 不是每个版本填写"
+      "descriptionPlaceholder": "这个背景是哪里 — 例：3工厂 3层自动化仓库"
     },
     "validation": {
       "required": "此项为必填项"
@@ -1866,8 +1848,7 @@
       "slots": "由订单填充的位点",
       "slotKindNode": "节点",
       "noSteps": "未登记步骤",
-      "unknownPack": "未找到引用 ({{id}}…)",
-      "pinnedBy": "固定 {{count}}",
+      "unknownPack": "已删除的作业指示",
       "referencedHint": "有解决方案引用此作业样式，无法删除"
     }
   },
@@ -1885,7 +1866,7 @@
     "save": "保存",
     "saved": "已保存叠加层",
     "saveFailed": "叠加层保存失败",
-    "unitWriteFailed": "未能写入设备个体 — {{detail}}",
+    "unitWriteFailed": "未能写入设备 — {{detail}}",
     "savedState": "已保存",
     "unsaved": "有未保存的更改",
     "undo": "撤销",
@@ -1907,7 +1888,6 @@
     },
     "hint": {
       "drawing": "点击添加顶点，双击完成，Esc 取消",
-      "idle": "在背景 {{name}} 上编辑叠加层",
       "node": "点击放置节点，Esc 取消",
       "link": "按 节点 → 节点 顺序点击以连接，Esc 取消",
       "port": "点击节点添加货口，Esc 取消",
@@ -2160,8 +2140,7 @@
       "settledLocked": "此更新已经结束",
       "cancelTitle": "取消更新",
       "cancelMessage": "取消 {{name}} 的更新，并让机器人恢复作业。",
-      "cancelCaption": "更新订单将以取消结束且无法撤销。如需更新，请重新下达更新订单。机器人继续使用原有版本运行。",
-      "why": "安装失败时，机器人停在服务点，调度画面出现告警。请重新安装或取消更新。"
+      "cancelCaption": "更新订单将以取消结束且无法撤销。如需更新，请重新下达更新订单。机器人继续使用原有版本运行。"
     },
     "tabs": {
       "packages": "软件包",
@@ -2221,7 +2200,6 @@
       "artifactColumns": {
         "os": "操作系统",
         "size": "大小",
-        "hash": "SHA-256",
         "signature": "签名"
       },
       "placeholderTitle": "请选择版本",
@@ -2695,6 +2673,10 @@
           "s5": {
             "title": "权限",
             "body": "添加软件包 · 版本仅限开发者。安装 · 启动 · 停止需要管理员及以上，强制终止仅限开发者。"
+          },
+          "s6": {
+            "title": "更新失败时",
+            "body": "安装失败时，机器人停在服务点，调度画面出现告警。请重新安装或取消更新。"
           }
         }
       },
@@ -2704,7 +2686,8 @@
           "s1": { "title": "生命周期", "body": "解决方案从草稿开始，通过晋级关卡后成为在线。同一背景的另一个解决方案上线时，之前在线的解决方案会归档——需先将其停止。" },
           "s2": { "title": "添加", "body": "选择背景和已发布版本，以草稿开始。草稿绘制在所选版本上，发布新版本也不会移动——要迁移请使用「更新背景」。复制会带上原解决方案的构成。" },
           "s3": { "title": "权限", "body": "晋级由 Admin 执行，其余变更由 Dev 或 Admin 执行。没有权限时按钮不显示；因当前状态无法使用的按钮会锁定，原因显示在提示中。" },
-          "s4": { "title": "编辑", "body": "组成 · 机器人分配 · 策略通过头部的「编辑」在卡片内修改，底部「保存」一次性保存。在线解决方案只能修改机器人分配。策略为规则与交通策略 JSON — 规则编辑界面位于 运营 > 规则。" }
+          "s4": { "title": "编辑", "body": "组成 · 机器人分配 · 策略通过头部的「编辑」在卡片内修改，底部「保存」一次性保存。在线解决方案只能修改机器人分配。策略为规则与交通策略 JSON — 规则编辑界面位于 运营 > 规则。" },
+          "s5": { "title": "固定版本", "body": "草稿中选择的软件 · 协议 · 作业指示 · 作业模板在晋级时固定为当时的最新版本。上线方案按固定版本运行。" }
         }
       },
       "layoutEditor": {

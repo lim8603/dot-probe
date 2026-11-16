@@ -49,7 +49,7 @@ test('payload type to instance master-detail, tracking gate and type swap', asyn
   await page.getByPlaceholder('이름으로 검색…').fill(tracked);
   await expect(rowByName(page, tracked)).toBeVisible();
   await page.getByRole('gridcell', { name: tracked, exact: true }).click();
-  await expect(page.getByRole('heading', { name: '개체', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^개체/ })).toBeVisible();
   // Detail attributes: dimensions, weight, handling. The list's dimensions (mm) column and
   // the detail value both show without a unit.
   await expect(page.getByText('400 × 300 × 150', { exact: true })).toHaveCount(2);
@@ -171,7 +171,7 @@ test('payload type to instance master-detail, tracking gate and type swap', asyn
   await expect(rowByName(page, untracked)).toBeVisible();
   await page.getByRole('gridcell', { name: untracked, exact: true }).click();
   await expect(page.getByText(/개체 추적을 하지 않습니다/)).toBeVisible();
-  await expect(page.getByRole('heading', { name: '개체', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('grid')).toHaveCount(1);
 
   // Cleanup: delete the untracked type.
   await rowByName(page, untracked).getByRole('button', { name: '삭제' }).click();

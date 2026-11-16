@@ -21,7 +21,6 @@ import { formatDate } from '../../lib/dateFormat';
 import { SwDrillCard, SwOsBadges } from './swParts';
 import type { SwPanelProps } from './softwareScope';
 import { SearchField } from '../../components/master/FilterField';
-import { MONO_FONT } from '../../theme/theme';
 
 type SwRelease = components['schemas']['SwRelease'];
 type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
@@ -274,7 +273,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                       role="row"
                       sx={{
                         display: 'grid',
-                        gridTemplateColumns: '120px 100px minmax(0, 1fr) 96px',
+                        gridTemplateColumns: '120px minmax(0, 1fr) 96px',
                         alignItems: 'center',
                         columnGap: 1.5,
                         px: 1.5,
@@ -289,7 +288,6 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                         <>
                           <Box role="columnheader">{t('software.releases.artifactColumns.os')}</Box>
                           <Box role="columnheader">{t('software.releases.artifactColumns.size')}</Box>
-                          <Box role="columnheader">{t('software.releases.artifactColumns.hash')}</Box>
                           <Box role="columnheader" sx={{ textAlign: 'center' }}>
                             {t('software.releases.artifactColumns.signature')}
                           </Box>
@@ -302,19 +300,14 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                           <Typography role="cell" sx={{ fontSize: fs.label, color: 'text.secondary' }}>
                             {artifact.file_size_bytes == null ? '—' : formatFileSize(artifact.file_size_bytes)}
                           </Typography>
-                          {/* The hash is an identifier, so monospace; head and tail shown, the full value in the tooltip. */}
-                          <Tooltip title={artifact.package_hash}>
-                            <Typography
-                              role="cell"
-                              noWrap
-                              sx={{ fontSize: fs.code, fontFamily: MONO_FONT, color: 'text.secondary' }}
-                            >
-                              {artifact.package_hash.slice(0, 12)}⋯{artifact.package_hash.slice(-4)}
-                            </Typography>
-                          </Tooltip>
                           <Box role="cell" sx={{ textAlign: 'center' }}>
-                            {/* Every stored build passed signature verification. */}
-                            <Chip color="success" label={t('swPackages.verified')} sx={{ height: 20, fontSize: fs.tag }} />
+                            {/*
+                             * Every stored build passed signature verification; the hash it was verified
+                             * against is not readable, so it is the chip's tooltip rather than a column.
+                             */}
+                            <Tooltip title={`SHA-256 ${artifact.package_hash}`}>
+                              <Chip color="success" label={t('swPackages.verified')} sx={{ height: 20, fontSize: fs.tag }} />
+                            </Tooltip>
                           </Box>
                         </>
                       )}

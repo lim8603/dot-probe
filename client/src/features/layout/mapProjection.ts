@@ -59,6 +59,95 @@ export function paddedExtent(extent: Extent, ratio = 0.05): Extent {
 }
 
 /**
+ * What "fit" frames: the padded site, widened to take in every robot with the same margin.
+ *
+ * A robot can stand outside the drawing (lost localisation, a floor larger than its drawing), and
+ * that robot is the one an operator most needs to find; fitting only the drawing cuts it at the
+ * screen edge. A robot reporting a wild coordinate cannot shrink the site to a dot: the view clamps
+ * the resolution at the coarsest pyramid step, where the site still spans one tile.
+ */
+export function framedExtent(
+  extent: Extent,
+  points: Iterable<readonly [number, number]>,
+  ratio = 0.05,
+): Extent {
+  const pad = Math.max(extent[2] - extent[0], extent[3] - extent[1]) * ratio;
+  const out = paddedExtent(extent, ratio);
+  for (const [x, y] of points) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    out[0] = Math.min(out[0], x - pad);
+    out[1] = Math.min(out[1], y - pad);
+    out[2] = Math.max(out[2], x + pad);
+    out[3] = Math.max(out[3], y + pad);
+  }
+  return out;
+}
+
+/** Screen rectangle in px, relative to the map's top-left corner. */
+export interface ScreenRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * Resolution and centre that fit `framed` into `area`, keeping every point clear of `cover`.
+ *
+ * `cover` is a fixed control drawn over the map (the minimap). The site under it is still visible
+ * in the minimap itself, but a robot under it is hidden. When a point would land under the cover
+ * (grown by `clearance` for the marker and its label), the fit moves the site either beside or above
+ * the cover, whichever leaves it larger. Otherwise the plain fit is returned.
+ *
+ * The returned centre is for a view whose padding leaves exactly `area`: it lands the centre of
+ * `framed` at the centre of the area the fit chose.
+ */
+export function planFit(
+  framed: Extent,
+  points: readonly (readonly [number, number])[],
+  area: ScreenRect,
+  cover: ScreenRect | null,
+  clearance: number,
+): { resolution: number; center: [number, number] } {
+  const resolutionIn = (r: ScreenRect) =>
+    Math.max(
+      (framed[2] - framed[0]) / Math.max(1, r.right - r.left),
+      (framed[3] - framed[1]) / Math.max(1, r.bottom - r.top),
+    );
+  const [cx, cy] = getCenter(framed);
+  const midX = (r: ScreenRect) => (r.left + r.right) / 2;
+  const midY = (r: ScreenRect) => (r.top + r.bottom) / 2;
+
+  let chosen = area;
+  if (cover) {
+    const resolution = resolutionIn(area);
+    const hidden = points.some(([x, y]) => {
+      const px = midX(area) + (x - cx) / resolution;
+      const py = midY(area) - (y - cy) / resolution;
+      return (
+        px > cover.left - clearance &&
+        px < cover.right + clearance &&
+        py > cover.top - clearance &&
+        py < cover.bottom + clearance
+      );
+    });
+    if (hidden) {
+      const beside = { ...area, left: Math.max(area.left, cover.right + clearance) };
+      const above = { ...area, bottom: Math.min(area.bottom, cover.top - clearance) };
+      chosen = resolutionIn(beside) <= resolutionIn(above) ? beside : above;
+    }
+  }
+  const resolution = resolutionIn(chosen);
+  return {
+    resolution,
+    center: [
+      cx - (midX(chosen) - midX(area)) * resolution,
+      cy + (midY(chosen) - midY(area)) * resolution,
+    ],
+  };
+}
+
+/**
  * Tile grid for background raster tiles. It derives from the same resolution array as the view, so
  * the two cannot drift apart.
  *

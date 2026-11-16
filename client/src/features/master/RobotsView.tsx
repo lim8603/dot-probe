@@ -52,6 +52,7 @@ import { useBatchPrefix } from '../settings/useSettings';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { MONO_FONT } from '../../theme/theme';
 import { withUnit } from '../../components/master/withUnit';
+import HintLabel from '../../components/master/HintLabel';
 import { fs } from '../../theme/tokens';
 import { systemName, withNameSearch } from '../../lib/systemNames';
 import { formatDate } from '../../lib/dateFormat';
@@ -812,15 +813,19 @@ export default function RobotsView() {
             <Controller
               name="field_front_margin_mm"
               control={form.control}
-              render={({ field, fieldState }) => (
-                <TextField
-                  {...field}
-                  {...withUnit(t('robots.form.fieldFrontMarginMm'), { htmlInput: { inputMode: 'numeric' } })}
-                  fullWidth
-                  error={!!fieldState.error}
-                  helperText={fieldState.error?.message ?? t('robots.form.fieldFrontMarginHint')}
-                />
-              )}
+              render={({ field, fieldState }) => {
+                const unit = withUnit(t('robots.form.fieldFrontMarginMm'), { htmlInput: { inputMode: 'numeric' } });
+                return (
+                  <TextField
+                    {...field}
+                    {...unit}
+                    label={<HintLabel label={unit.label} hint={t('robots.form.fieldFrontMarginHint')} />}
+                    fullWidth
+                    error={!!fieldState.error}
+                    helperText={fieldState.error?.message}
+                  />
+                );
+              }}
             />
           </Box>
         )}
@@ -831,9 +836,13 @@ export default function RobotsView() {
             // Prefix: model, then global setting. When empty, the setting fills batch adds.
             <TextField
               {...field}
-              label={t('robots.form.serialPrefix')}
+              label={
+                <HintLabel
+                  label={t('robots.form.serialPrefix')}
+                  hint={t('robots.form.serialPrefixHelp', { prefix: globalPrefix ?? '' })}
+                />
+              }
               placeholder={globalPrefix ?? ''}
-              helperText={t('robots.form.serialPrefixHelp', { prefix: globalPrefix ?? '' })}
               slotProps={{ input: { autoComplete: 'off' } }}
             />
           )}
@@ -1129,6 +1138,12 @@ export default function RobotsView() {
                   model={selectedModel}
                   canWrite={canWrite}
                   globalPrefix={globalPrefix}
+                  // A model that does not drive has no tabs, so the list keeps its own title there.
+                  namedByTab={
+                    isFixedKind(robotKindOf(selectedModel.robot_kind))
+                      ? undefined
+                      : { count: selectedModel.instance_count, onCountDrift: crud.refresh }
+                  }
                 />
               )}
             </MasterDetailShell>

@@ -31,6 +31,7 @@ import { fs } from '../../theme/tokens';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { unitAdornment } from '../../components/master/withUnit';
 import { RIGHT_INPUT } from '../../components/master/fieldStyles';
+import HintLabel from '../../components/master/HintLabel';
 
 /** Stepper buttons: outlined squares as tall as the input. */
 const STEP_SX = { width: 34, height: 34, border: 1, borderColor: 'divider', borderRadius: 1 } as const;
@@ -396,13 +397,14 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     <Stack key={f.key} spacing={0.875} sx={{ p: 1.75, borderRadius: 1, border: 1, borderColor: 'divider' }}>
       <Stack direction="row" alignItems="center" spacing={0.875}>
         <f.Icon sx={{ fontSize: 15, color: f.color, flex: 'none' }} />
-        <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 700 }}>{f.label}</Typography>
+        <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 700 }}>
+          <HintLabel label={f.label} hint={f.note} />
+        </Typography>
         <Chip
           label={f.axis}
           sx={{ ml: 'auto', height: 18, fontSize: fs.badge, fontWeight: 700, color: f.color, bgcolor: alpha(f.color, dark ? 0.16 : 0.1) }}
         />
       </Stack>
-      <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', lineHeight: 1.5 }}>{f.note}</Typography>
       <Stack direction="row" alignItems="center" spacing={0.75} sx={{ pt: 0.25 }}>
         <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, -1, f.min, f.max)} aria-label={t('fleetSettings.decrease')} sx={STEP_SX}>
           <RemoveIcon sx={{ fontSize: 16 }} />
@@ -457,7 +459,6 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     <FormDialogFrame
       open={open}
       title={t('fleetSettings.title')}
-      subtitle={t('fleetSettings.subtitle')}
       onSubmit={(e) => {
         e.preventDefault();
         void save();
@@ -484,7 +485,6 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
             <Typography sx={{ fontSize: fs.label, fontWeight: 600 }}>
               {t('fleetSettings.scope', { solution: solutionName || t('fleetSettings.scopeFallback') })}
             </Typography>
-            <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t('fleetSettings.scopeNote')}</Typography>
           </Alert>
           {!canEditAny && (
             <Alert severity="warning" icon={<LockIcon fontSize="inherit" />} sx={{ py: 0.5 }}>
@@ -512,7 +512,6 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
                 </Typography>
                 <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('fleetSettings.boundary.note')}</Typography>
               </Stack>
-              <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>{t('fleetSettings.why')}</Typography>
             </>
           )}
 

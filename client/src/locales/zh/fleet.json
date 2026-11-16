@@ -13,7 +13,7 @@
     },
     "error": {
       "noSerial": "该机器人没有序列号，无法保存初始位置。",
-      "unregistered": "基准信息中没有匹配 {{serial}} 的机器人。请先登记机器人个体。",
+      "unregistered": "基准信息中没有匹配 {{serial}} 的机器人。请先登记机器人。",
       "saveFailed": "初始位置保存失败。"
     }
   },
@@ -549,7 +549,6 @@
     "pill": "回放 {{time}} — 非实时",
     "pillSub": "实时帧暂存中",
     "returnLive": "返回实时",
-    "liveHint": "正在接收实时帧 — 可回放最近区间",
     "play": "播放",
     "pause": "暂停",
     "enterPause": "暂停（进入回放）",
@@ -674,14 +673,12 @@
   "fleetSettings": {
     "open": "管控设置",
     "title": "管控设置",
-    "subtitle": "保存后立即生效，无需重启。",
     "readOnlyBody": "修改这些设置需要管理员及以上权限；当前权限只能查看。",
     "unavailable": "该管控视图未开启录制，无法提供保留设置。",
     "unreachable": "无法连接管控服务器。",
     "loading": "加载中…",
     "scope": "该值因管控视图而异。当前修改的是「{{solution}}」背后的管控服务器。",
     "scopeFallback": "当前管控视图",
-    "scopeNote": "同一方案的其他管控视图不受影响。",
     "history": {
       "label": "运营状态历史保留",
       "axis": "汇总 · 长",
@@ -724,7 +721,6 @@
     "decrease": "减 1",
     "increase": "加 1",
     "invalid": "必须为大于等于 1 的整数。",
-    "why": "两个值用途不同，本就应该不一样：回放（录制）短、历史（汇总）长。",
     "boundary": {
       "label": "「今天」边界",
       "value": "每日 00:00 · 服务器时区 {{offset}}",

@@ -43,7 +43,7 @@ test('off the fleet view the bell still counts standing alarms and no outage is 
 
   await expect(page.getByTestId('appbar-alarms').locator('.MuiBadge-badge')).toHaveText('3');
   // The socket is closed here on purpose; the status bar does not call that a disconnection.
-  await expect(page.getByTestId('status-connection')).toHaveCount(0);
+  await expect(page.locator('footer')).not.toContainText('관제 서버');
 });
 
 test('the breadcrumb follows section / screen', async ({ page }) => {

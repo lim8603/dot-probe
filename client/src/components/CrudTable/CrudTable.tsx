@@ -259,9 +259,9 @@ export default function CrudTable<T extends { id: string | number }>({
         <Toolbar
           disableGutters
           sx={{
-            // A sub-list header inside a detail card (`header`) aligns with the section title, no indent.
-            // The left list card (fillHeight) keeps its padding.
-            px: header && !fillHeight ? 0 : 1,
+            // A sub-list inside a detail card aligns with the section title, no indent, whether or not
+            // it has a header (a tab may name it). The left list card (fillHeight) keeps its padding.
+            px: fillHeight ? 1 : 0,
             justifyContent: 'space-between',
             gap: 2,
             ...(fillHeight && {

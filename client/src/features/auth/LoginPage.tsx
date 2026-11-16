@@ -112,11 +112,8 @@ export default function LoginPage() {
       <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 5, bgcolor: 'background.default' }}>
         <Box component="form" onSubmit={submit} sx={{ width: '100%', maxWidth: 360 }}>
           {/* Only the auth screens use a 26px title, outside the type scale. */}
-          <Typography variant="h5" sx={{ fontSize: 26, fontWeight: 600, mb: 0.75 }}>
+          <Typography variant="h5" sx={{ fontSize: 26, fontWeight: 600, mb: 4 }}>
             {t('title')}
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 4 }}>
-            {t('subtitle')}
           </Typography>
 
           <TextField

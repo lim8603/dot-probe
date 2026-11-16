@@ -18,10 +18,8 @@ import { ContentCopy as ContentCopyIcon, Lock as LockOutlinedIcon } from '../../
 import { useTranslation } from 'react-i18next';
 import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
-import { shortHash } from './solutionMeta';
 import { formatDateTime } from '../../lib/dateFormat';
 import { useWorldPacks } from './useWorldPacks';
-import { MONO_FONT } from '../../theme/theme';
 
 type BackgroundMap = components['schemas']['Map'];
 type Solution = components['schemas']['Solution'];
@@ -104,9 +102,6 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
                 }}
                 secondaryAction={
                   <Stack direction="row" spacing={0.5} alignItems="center">
-                    <Typography variant="body2" sx={{ fontFamily: MONO_FONT }} color="text.secondary">
-                      @{shortHash(pack.world_pack_hash)}
-                    </Typography>
                     <Tooltip title={t('lineage.copyHash')}>
                       <IconButton
                         onClick={() => void navigator.clipboard.writeText(pack.world_pack_hash)}
@@ -148,16 +143,6 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
             <ListItem key={sol.id} disableGutters>
               <ListItemText
                 primary={sol.name}
-                // A draft has no artifact yet (ADR-067), so one line saying it is created on promotion
-                // replaces the hash.
-                secondary={
-                  sol.world_pack_hash
-                    ? `@${shortHash(sol.world_pack_hash)}`
-                    : t('detail.manifest.packPending')
-                }
-                slotProps={{
-                  secondary: { sx: { fontFamily: sol.world_pack_hash ? MONO_FONT : undefined } },
-                }}
               />
               {newestHash && sol.world_pack_hash && sol.world_pack_hash !== newestHash && (
                 <Chip color="warning" variant="outlined" label={t('lineage.stale')} />

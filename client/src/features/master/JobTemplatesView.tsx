@@ -118,9 +118,8 @@ function MissionSkeletonChain({
             </Stack>
             <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
               {step.kind === 'PackRef'
-                ? // A broken (deleted) pack reference shows its id; a blank would read as an empty step.
-                  (packNameById.get(step.pack_id) ??
-                    t('jobTemplates.detail.unknownPack', { id: step.pack_id.slice(0, 8) }))
+                ? // A broken (deleted) pack reference says so; a blank would read as an empty step.
+                  (packNameById.get(step.pack_id) ?? t('jobTemplates.detail.unknownPack'))
                 : step.action || '—'}
             </Typography>
             {step.target && (
@@ -395,14 +394,8 @@ export default function JobTemplatesView() {
                   </Stack>
                 ) : undefined
               }
-              titleAdornment={
-                <Stack direction="row" spacing={0.5}>
-                  <Chip color="primary" variant="outlined" label={`v${selected.version}`} />
-                  {selected.referenced_by_count > 0 && (
-                    <Chip variant="outlined" label={t('jobTemplates.detail.pinnedBy', { count: selected.referenced_by_count })} />
-                  )}
-                </Stack>
-              }
+              // The version only: how many solutions use it is the references tab's count.
+              titleAdornment={<Chip color="primary" variant="outlined" label={`v${selected.version}`} />}
               subtitle={selected.description ?? undefined}
               editing={editing}
               tabs={{
@@ -410,7 +403,7 @@ export default function JobTemplatesView() {
                 onChange: (key) => setTabFor({ id: selected.id, tab: key }),
                 items: [
                   { key: 'compose', label: tc('detail.compose') },
-                  { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
+                  { key: 'versions', label: tc('versions.tab') },
                   // References are the third tab.
                   { key: 'references', label: t('references.tab'), count: references.items?.length },
                 ],

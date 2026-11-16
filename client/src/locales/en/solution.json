@@ -35,7 +35,6 @@
       "saved": "Saved",
       "conflict": "It was changed elsewhere first — the latest content has been reloaded",
       "readonlyViewer": "Read-only — you do not have edit permission",
-      "pinnedBy": "{{count}} pin(s)",
       "referencedHint": "A solution references this pack, so it cannot be deleted",
       "placeholderTitle": "Select a work instruction"
     },
@@ -88,7 +87,6 @@
       "location": "Location",
       "locationHelper": "Site, building — free text (optional)",
       "description": "Description",
-      "descriptionHelper": "One line for whoever reads this card (optional)",
       "state": "State"
     },
     "validation": {
@@ -293,6 +291,7 @@
       "failTitle": "Signature verification failed — the release was not added",
       "failCaption": "Check the signature value and add again. Your input is kept.",
       "successTitle": "Release added",
+      "copyHash": "Copy hash",
       "verifiedChip": "Signature verified",
       "errorTitle": "Adding failed",
       "series": "Package",
@@ -372,7 +371,6 @@
       "outOfReach": "A {{role}} account cannot be changed with {{viewer}} rights",
       "alreadyDeleted": "This account is already deleted",
       "selfBlocked": "You cannot delete or lock your own account",
-      "roleNote": "Changing the role changes the permission table with it",
       "lockedIndefinite": "Locked by administrator (indefinite)",
       "notLocked": "Not locked"
     },
@@ -631,10 +629,10 @@
     "empty": "No solution references this",
     "solution": "Solution",
     "lifecycle": "State",
-    "pin": "Pinned",
+    "pin": "Fixed version",
     "pending": "Pending",
     "outdated": "Update available",
-    "outdatedHint": "Pinned below the latest v{{latest}} — re-pin from the solution detail"
+    "outdatedHint": "Fixed below the latest v{{latest}} — change it from the solution detail"
   },
   "protocols": {
     "branch": {
@@ -805,23 +803,15 @@
   "settings": {
     "title": "Settings",
     "readOnly": "Read only",
-    "scope": "Applies to every solution on this server",
-    "sectionMeta": "Server-wide",
     "readOnlyBanner": "Read only — you cannot edit these",
-    "readOnlyDetail": "Only administrators edit settings — your role sees the values.",
-    "previewLabel": "Preview",
     "note": {
-      "readOnly": "Read only — you cannot edit these",
-      "empty": "An empty prefix cannot be saved",
-      "idle": "Saved values apply from the next batch add and gate check",
-      "saved": "Saved — applies from the next batch add and gate check"
+      "empty": "An empty prefix cannot be saved"
     },
     "batchPrefix": {
       "title": "Default prefixes for batch creation",
-      "robot": "Robot instances",
-      "equipment": "Equipment instances",
-      "payload": "Payload instances",
-      "why": "The batch dialog opens with this value — changing it there affects that batch only."
+      "robot": "Robots",
+      "equipment": "Equipment",
+      "payload": "Payloads"
     },
     "gate": {
       "title": "Promotion gate",
@@ -848,7 +838,6 @@
     "countHelp": "1 – {{max}}",
     "preview": "Serials to create ({{count}})",
     "previewAsset": "Asset numbers to create ({{count}})",
-    "footNote": "All or nothing — an existing serial rejects the whole batch",
     "created": "Created {{count}} instance(s).",
     "validation": {
       "prefixRequired": "This field is required",
@@ -871,7 +860,7 @@
       "site_tuning": "Site tuning",
       "gross_mass": "Gross mass",
       "pair": "Pair",
-      "pinned": "Pinned",
+      "pinned": "Fixed",
       "tag": "Tag · {{tag}}",
       "calculated": "Calculated · {{rule}}",
       "battery": "Battery",
@@ -922,7 +911,7 @@
       "cog": "Centre of gravity height",
       "cogHalf": "Empty · half the height",
       "tags": "Tags",
-      "pinned": "Pinned numbers"
+      "pinned": "Fixed numbers"
     },
     "robot": {
       "tab": "Drive · body",
@@ -1124,7 +1113,7 @@
       },
       "active": "Active now",
       "noActive": "No fleet holds the lease",
-      "swDrift": "{{host}} runs {{package}} {{installed}}, not the {{pinned}} pinned at promotion",
+      "swDrift": "{{host}} runs {{package}} {{installed}}, not the {{pinned}} fixed at promotion",
       "change": "Change fleet",
       "changed": "The fleet has been changed",
       "changeBlocked": {
@@ -1157,6 +1146,7 @@
     },
     "state": {
       "created": "Created",
+      "running": "Running",
       "runningSimulation": "Running (simulation)",
       "runningLive": "Running (live)",
       "stopped": "Stopped",
@@ -1186,7 +1176,7 @@
       "source": "Solution to copy",
       "carries": {
         "follows": "Carried",
-        "followsValue": "Background pin · overlay · rules · simulation scenarios",
+        "followsValue": "Fixed background version · overlay · rules · simulation scenarios",
         "chooses": "Chosen anew",
         "choosesValue": "Fleet · simulators",
         "unusable": "Not usable",
@@ -1255,40 +1245,35 @@
       "runMode": "Run mode",
       "runModeSimulators": "No simulators",
       "runModeByPromotion": "The promotion gate is what makes a solution live",
-      "title": "Pinned composition",
+      "title": "Fixed composition",
       "count": "{{count}}",
       "colItem": "Item",
       "colValue": "Value",
       "background": "Background",
-      "packPending": "The world pack is produced at promotion",
       "viewLineage": "View version lineage",
       "policies": "Policies & rules",
       "policyCount": "{{count}} item(s)",
       "noPolicies": "No policies configured",
-      "swPins": "SW pins",
-      "noSwPins": "No SW packages pinned",
-      "protocolPins": "Protocol pins",
-      "noProtocolPins": "No pinned protocols",
+      "swPins": "Fixed SW versions",
+      "noSwPins": "No fixed software",
+      "protocolPins": "Fixed protocol versions",
+      "noProtocolPins": "No fixed protocols",
       "protocolPinsPlanned": "pending",
-      "protocolPinsDraftNote": "Pinned at the head version on promotion",
       "protocolPinsDraftNone": "The overlay references no protocol",
       "workInstructions": "Work instructions",
       "jobTemplates": "Job templates",
       "payloads": "Payloads",
       "declarePlaceholder": "Select",
       "noDeclaration": "Nothing declared",
-      "noMasterPins": "Nothing pinned",
-      "declareNote": "Pinned at the head version on promotion",
+      "noMasterPins": "Nothing fixed",
       "swPlaceholder": "Select SW packages",
-      "swPreserved": "{{count}} existing pin(s) not in this list are preserved on save",
-      "swDraftNote": "Pinned at each family's newest version on promotion",
+      "swPreserved": "{{count}} existing fixed version(s) not in this list are kept on save",
       "overlay": "Overlay",
       "overlayLoading": "Loading…",
       "overlayCounts": "{{nodes}} nodes · {{links}} links · {{zones}} zones · {{equipments}} equipment · {{ports}} ports",
       "overlayEmpty": "No layout drawn yet"
     },
     "robots": {
-      "runModeNote": "The run mode and its simulators change on the composition tab",
       "retiredNote": "Retired solution — assignments are read-only",
       "model": "Robot model",
       "robots": "Robots",
@@ -1326,7 +1311,6 @@
       "selected": "Selected version",
       "noNewer": "No published version other than the current one",
       "selectedValue": "v{{version}} · {{date}}",
-      "caption": "The world pack is rebuilt at promotion",
       "mapVersion": "Background version",
       "current": "current",
       "latest": "latest",
@@ -1342,9 +1326,8 @@
     "overlayLoading": "Loading…",
     "softwareSummary": "{{names}}",
     "softwareNone": "None",
-    "summary": { "title": "Target summary", "background": "Pinned background", "overlay": "Overlay", "software": "Software" },
+    "summary": { "title": "Target summary", "background": "Fixed background", "overlay": "Overlay", "software": "Software" },
     "overall": { "none": "Not checked", "blocked": "Promotion blocked", "passed": "Passed" },
-    "subtitle": "Passing the gate switches this background's live solution",
     "replaceLive": "Current live: {{name}} → will be switched out",
     "firstLive": "This will be the first live solution for this background",
     "candidate": "{{name}} · v{{version}}",
@@ -1389,9 +1372,9 @@
       "signal_less_port_evidence": "Signal-less transfer evidence",
       "instruction_targets_resolve": "Job template targets resolve",
       "job_templates_have_steps": "Job templates have steps",
-      "background_assembles": "Background pin · World IR assembly",
+      "background_assembles": "Fixed background version · World IR assembly",
       "recorded_ports_current": "Recorded ports = today's equipment",
-      "pins_resolve": "Pins resolve",
+      "pins_resolve": "Fixed versions found",
       "replay": "Replay",
       "benchmark": "Benchmark KPI",
       "contract": "Contract test"
@@ -1510,13 +1493,13 @@
         "pass": "Every node reaches every other"
       },
       "background_assembles": {
-        "pass": "World IR assembles on the pinned background version"
+        "pass": "World IR assembles on the fixed background version"
       },
       "recorded_ports_current": {
         "pass": "The pack's ports match today's equipment master data"
       },
       "pins_resolve": {
-        "pass": "Software, protocol, work instruction, job template and release pins all resolve"
+        "pass": "Every fixed software, protocol, work instruction, job template and release version was found"
       }
     },
     "advisory": "Warning",
@@ -1547,10 +1530,10 @@
     "subtitle": "Background · {{name}}",
     "empty": "No world packs published",
     "published": "Published (immutable)",
-    "pinnedHere": "Pinned by this solution",
+    "pinnedHere": "Fixed by this solution",
     "copyHash": "Copy hash",
-    "pinsTitle": "Solutions pinning this background",
-    "noPins": "No solutions pin this background",
+    "pinsTitle": "Solutions that fix this background",
+    "noPins": "No solution fixes this background",
     "stale": "Update available",
     "noAutoPropagate": "Never propagated automatically — run 'Update background' in each solution"
   },
@@ -1796,8 +1779,7 @@
       "createTitle": "Add background",
       "name": "Name",
       "description": "Background description",
-      "descriptionPlaceholder": "What this background is — e.g. Plant 3, 3F automated warehouse",
-      "descriptionHelp": "Describes the background itself — not written per version"
+      "descriptionPlaceholder": "What this background is — e.g. Plant 3, 3F automated warehouse"
     },
     "validation": {
       "required": "This field is required"
@@ -1866,8 +1848,7 @@
       "slots": "Slots the order fills",
       "slotKindNode": "node",
       "noSteps": "No steps registered",
-      "unknownPack": "Reference not found ({{id}}…)",
-      "pinnedBy": "Pinned {{count}}",
+      "unknownPack": "Deleted work instruction",
       "referencedHint": "A solution references this template, so it cannot be deleted"
     }
   },
@@ -1885,7 +1866,7 @@
     "save": "Save",
     "saved": "Overlay saved",
     "saveFailed": "Could not save the overlay",
-    "unitWriteFailed": "Could not write the equipment unit — {{detail}}",
+    "unitWriteFailed": "Could not write the equipment — {{detail}}",
     "savedState": "Saved",
     "unsaved": "Unsaved changes",
     "undo": "Undo",
@@ -1907,7 +1888,6 @@
     },
     "hint": {
       "drawing": "Click to add points, double-click to finish, Esc to cancel",
-      "idle": "Editing the overlay on background {{name}}",
       "node": "Click to place a node, Esc to cancel",
       "link": "Click node → node to connect, Esc to cancel",
       "port": "Click a node to add a port, Esc to cancel",
@@ -2160,8 +2140,7 @@
       "settledLocked": "This update has already ended",
       "cancelTitle": "Cancel update",
       "cancelMessage": "Cancel the update for {{name}} and return the robot to work.",
-      "cancelCaption": "The update order ends as cancelled and cannot be undone. To update after all, place a new update order. The robot keeps running the version it had.",
-      "why": "When an install fails the robot stays at its service point with an alarm in the fleet view. Install again or cancel the update."
+      "cancelCaption": "The update order ends as cancelled and cannot be undone. To update after all, place a new update order. The robot keeps running the version it had."
     },
     "tabs": {
       "packages": "Packages",
@@ -2221,7 +2200,6 @@
       "artifactColumns": {
         "os": "OS",
         "size": "Size",
-        "hash": "SHA-256",
         "signature": "Signature"
       },
       "placeholderTitle": "Select a release",
@@ -2485,7 +2463,7 @@
           },
           "s5": {
             "title": "Referencing solutions",
-            "body": "Solutions pinning this background and their pinned version. An arrow marks a pin older than the latest — re-pin from the solution detail."
+            "body": "Solutions that fix this background and their fixed version. An arrow marks a fixed version older than the latest — change it from the solution detail."
           },
           "s6": {
             "title": "Not yet",
@@ -2564,11 +2542,11 @@
           },
           "s3": {
             "title": "Referencing solutions",
-            "body": "Solutions pinning this protocol and their pinned version. Draft solutions have no pin yet and show as \"planned\"."
+            "body": "Solutions that fix this protocol and their fixed version. Draft solutions have no fixed version yet and show as \"planned\"."
           },
           "s4": {
             "title": "Editing and versions",
-            "body": "Add takes the starting template, name, organization, medium and contact level, and opens the detail card once created. The card opens read-only. Press Edit to change name, medium, contact level, organisation and the grid, then save — if a solution pins it, the save creates a new version. Live pins stay put; re-pin from the solution detail."
+            "body": "Add takes the starting template, name, organization, medium and contact level, and opens the detail card once created. The card opens read-only. Press Edit to change name, medium, contact level, organisation and the grid, then save — if a solution fixes it, the save creates a new version. Live fixes stay put; change the fixed version from the solution detail."
           },
           "s5": {
             "title": "Delete",
@@ -2589,7 +2567,7 @@
           },
           "s2": {
             "title": "Changes apply at once",
-            "body": "Editing a tag changes the drive limits of every payload carrying it at once. A number a payload pins on that axis wins. A tag a payload carries cannot be deleted."
+            "body": "Editing a tag changes the drive limits of every payload carrying it at once. A number a payload sets on that axis wins. A tag a payload carries cannot be deleted."
           }
         }
       },
@@ -2627,7 +2605,7 @@
           },
           "s3": {
             "title": "Editing and versions",
-            "body": "The card opens read-only. Press Edit to change name, organisation and steps, then save — if a live solution pins this pack the save creates a new version, otherwise it lands in place. There is no approval step; the version a live solution pins is the one in use."
+            "body": "The card opens read-only. Press Edit to change name, organisation and steps, then save — if a live solution fixes this pack the save creates a new version, otherwise it lands in place. There is no approval step; the version a live solution fixes is the one in use."
           },
           "s4": {
             "title": "Restore",
@@ -2695,6 +2673,10 @@
           "s5": {
             "title": "Permissions",
             "body": "Only Developers add packages and releases. Install, start and stop need Administrator or above; force stop is Developer only."
+          },
+          "s6": {
+            "title": "When an update fails",
+            "body": "When an install fails the robot stays at its service point with an alarm in the fleet view. Install again or cancel the update."
           }
         }
       },
@@ -2704,7 +2686,8 @@
           "s1": { "title": "Lifecycle", "body": "A solution starts as a draft and goes live once it passes the promotion gate. When another solution on the same background goes live, the previous live one is retired — stop it first." },
           "s2": { "title": "Add", "body": "Pick a background and a published version to start a draft. The draft is drawn on that version and does not move when a newer one is published — use \"Update background\" to move it. Copy takes the original composition." },
           "s3": { "title": "Permissions", "body": "Admin promotes; Dev or Admin makes every other change. Without the permission a button is hidden; a button the current state blocks stays visible, locked, with the reason in its tooltip." },
-          "s4": { "title": "Editing", "body": "Composition, robot assignments and policies change inside the card after “Edit”; “Save” at the bottom stores them together. A live solution changes robot assignments only. Policies are the rules & traffic policy JSON — rule authoring lives in Operations > Rules." }
+          "s4": { "title": "Editing", "body": "Composition, robot assignments and policies change inside the card after “Edit”; “Save” at the bottom stores them together. A live solution changes robot assignments only. Policies are the rules & traffic policy JSON — rule authoring lives in Operations > Rules." },
+          "s5": { "title": "Fixed versions", "body": "The software, protocols, work instructions and job templates a draft names are fixed at their latest version when it is promoted. A live solution runs on the fixed versions." }
         }
       },
       "layoutEditor": {

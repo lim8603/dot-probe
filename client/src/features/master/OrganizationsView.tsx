@@ -44,6 +44,7 @@ import {
   type OrganizationReferences,
 } from './useOrganizationReferences';
 import { SearchField } from '../../components/master/FilterField';
+import HintLabel from '../../components/master/HintLabel';
 
 type Organization = components['schemas']['Organization'];
 type UpsertOrganization = components['schemas']['UpsertOrganization'];
@@ -496,9 +497,7 @@ export default function OrganizationsView() {
           render={({ field }) => (
             <TextField
               {...field}
-              label={t('organizations.form.code')}
-              helperText={t('organizations.form.codeHelper')}
-              
+              label={<HintLabel label={t('organizations.form.code')} hint={t('organizations.form.codeHelper')} />}
             />
           )}
         />
@@ -508,8 +507,7 @@ export default function OrganizationsView() {
           render={({ field }) => (
             <TextField
               {...field}
-              label={t('organizations.form.location')}
-              helperText={t('organizations.form.locationHelper')}
+              label={<HintLabel label={t('organizations.form.location')} hint={t('organizations.form.locationHelper')} />}
             />
           )}
         />
@@ -520,7 +518,6 @@ export default function OrganizationsView() {
             <TextField
               {...field}
               label={t('organizations.form.description')}
-              helperText={t('organizations.form.descriptionHelper')}
             />
           )}
         />

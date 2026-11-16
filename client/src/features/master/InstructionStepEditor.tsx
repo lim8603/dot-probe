@@ -6,12 +6,13 @@ import {
   MenuItem,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { Add as AddIcon, AttachFile as AttachFileIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as ArrowUpwardIcon, DeleteOutline as DeleteOutlineIcon, Edit as EditIcon } from '../../components/icons';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
-import { STEP_CATEGORIES, categoryChipColor, type InstructionEditStep } from './workInstructionMeta';
+import { STEP_CATEGORIES, categoryChipColor, stepCategoryOf, type InstructionEditStep } from './workInstructionMeta';
 import { fs } from '../../theme/tokens';
 
 interface Props {
@@ -119,7 +120,7 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
                   {step.step_type && (
                     <Chip
                       color={categoryChipColor(step.step_type)}
-                      label={t(`workInstructions.steps.categories.${step.step_type}`, step.step_type)}
+                      label={t(`workInstructions.steps.categories.${stepCategoryOf(step.step_type)}`, step.step_type)}
                       sx={{ flex: 'none', height: 20, fontSize: fs.tag }}
                     />
                   )}
@@ -187,15 +188,17 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
 
                     {/* Attachments are designed but have no server contract yet (rule 30). */}
                     <Stack direction="row" spacing={1} alignItems="center">
-                      <Chip
-                        variant="outlined"
-                        icon={<AttachFileIcon />}
-                        label={t('workInstructions.steps.attach')}
-                        disabled
-                      />
-                      <Typography variant="caption" color="probe.textFaint">
-                        {t('workInstructions.steps.attachHint')}
-                      </Typography>
+                      {/* Attachments are not built yet: the chip stays disabled and says so on hover. */}
+                      <Tooltip title={t('workInstructions.steps.attachHint')}>
+                        <span>
+                          <Chip
+                            variant="outlined"
+                            icon={<AttachFileIcon />}
+                            label={t('workInstructions.steps.attach')}
+                            disabled
+                          />
+                        </span>
+                      </Tooltip>
                     </Stack>
                   </Stack>
                 )}

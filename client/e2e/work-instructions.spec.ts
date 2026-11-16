@@ -61,7 +61,7 @@ test('work instruction: add blank draft, save a step (v1 in place), delete', asy
 
   // Edit → add a rich step and save (the server recomputes the hash; with no pinning solution v1 stays in place).
   await page.getByTestId('detail-edit').click();
-  await expect(page.getByTestId('edit-toggle-note')).toHaveText('핀한 솔루션이 없어 v1 제자리에서 저장됩니다');
+  await expect(page.getByTestId('edit-toggle-note')).toHaveText('고정한 솔루션이 없어 v1 제자리에서 저장됩니다');
   await page.getByRole('button', { name: '스텝 추가' }).click();
   await page.getByLabel('지시 본문').fill(body);
   // Attachments have no server contract yet: the chip shows, disabled.
