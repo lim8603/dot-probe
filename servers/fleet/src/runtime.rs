@@ -862,6 +862,8 @@ pub struct RunState {
     pub charging: usize,
     /// Standing alarms active now — the set the console's bell counts.
     pub active_alarms: usize,
+    /// The same alarms counted by grade (see [`crate::wire::alarms_by_grade`]).
+    pub active_alarms_by_grade: std::collections::BTreeMap<String, usize>,
     /// The order ledger is not taking writes, or robot commands wait on it.
     pub ledger_stalled: bool,
     /// The fleet holds its emergency stop until a person releases it.
@@ -2262,6 +2264,7 @@ impl FleetRuntime {
             under_way: blockers.missions.len() + blockers.parking.len(),
             charging: blockers.charging.len(),
             active_alarms: self.active_alarms().count(),
+            active_alarms_by_grade: crate::wire::alarms_by_grade(self.active_alarms()),
             ledger_stalled: self.ledger_stalled,
             estop_latched: self.estop_latch.is_engaged(),
         }

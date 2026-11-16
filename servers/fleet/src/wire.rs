@@ -1483,6 +1483,11 @@ pub struct FleetRunStatus {
     /// Alarms active now; a console on another floor counts them without a
     /// socket of its own. A standby has none.
     pub active_alarms: usize,
+    /// The same alarms counted by grade, keyed by the grade's wire name
+    /// (`Caution`, `Warning`, `Danger`, `Emergency`, `Critical`). Every grade
+    /// is present, zero where none is active, so the counts always sum to
+    /// `active_alarms`.
+    pub active_alarms_by_grade: BTreeMap<String, usize>,
     /// The order ledger is not taking writes, or robot commands wait on it:
     /// new orders are refused `FleetNotReady` until it clears.
     pub ledger_stalled: bool,
@@ -1493,6 +1498,34 @@ pub struct FleetRunStatus {
     pub estop_latched: bool,
 }
 
+/// `alarms` counted by grade, keyed by each grade's wire name, every grade
+/// present ([`FleetRunStatus::active_alarms_by_grade`]).
+pub fn alarms_by_grade<'a>(
+    alarms: impl Iterator<Item = &'a probe_alarm::Alarm>,
+) -> BTreeMap<String, usize> {
+    use probe_alarm::AlarmGrade;
+    let name = |grade: AlarmGrade| {
+        serde_json::to_value(grade)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| format!("{grade:?}"))
+    };
+    let mut counts: BTreeMap<String, usize> = [
+        AlarmGrade::Caution,
+        AlarmGrade::Warning,
+        AlarmGrade::Danger,
+        AlarmGrade::Emergency,
+        AlarmGrade::Critical,
+    ]
+    .into_iter()
+    .map(|grade| (name(grade), 0))
+    .collect();
+    for alarm in alarms {
+        *counts.entry(name(alarm.grade)).or_default() += 1;
+    }
+    counts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1500,6 +1533,28 @@ mod tests {
     use probe_fleet_interface::{
         EmergencyStopRelease, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
     };
+
+    /// Active alarms are counted under each grade's wire name, every grade
+    /// present, and the counts sum to the alarms counted.
+    #[test]
+    fn active_alarms_are_counted_by_grade_with_every_grade_present() {
+        use probe_alarm::{Alarm, AlarmGrade};
+        let alarm = |code: &str, grade| Alarm::new(code, grade, "m", "fleet", 0);
+        let alarms = [
+            alarm("a", AlarmGrade::Warning),
+            alarm("b", AlarmGrade::Warning),
+            alarm("c", AlarmGrade::Critical),
+        ];
+        let counts = alarms_by_grade(alarms.iter());
+        assert_eq!(
+            serde_json::to_value(&counts).unwrap(),
+            serde_json::json!({
+                "Caution": 0, "Warning": 2, "Danger": 0, "Emergency": 0, "Critical": 1
+            })
+        );
+        assert_eq!(counts.values().sum::<usize>(), alarms.len());
+        assert_eq!(alarms_by_grade(std::iter::empty()).len(), 5);
+    }
 
     fn snapshot(run_state: RobotRunState, battery: f64) -> RobotSnapshot {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
