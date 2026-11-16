@@ -1039,9 +1039,9 @@ test('monitor - a robot popup asks for its drive limits only unfolded, and names
   const section = page.locator('[data-popup-drive-limits]');
   await expect(section).toHaveAttribute('data-popup-drive-limits', 'folded');
   expect(asked).toBe(0);
-  await section.getByRole('button', { name: '주행 한계' }).click();
+  await section.getByRole('button', { name: '주행 제한값' }).click();
   await expect(section.locator('[data-axis="speed_mps"]')).toContainText('감속에 묶임');
-  await expect(section.locator('[data-axis="lateral_accel_mps2"]')).toContainText('태그 · open-tank');
+  await expect(section.locator('[data-axis="lateral_accel_mps2"]')).toContainText('프로파일 · open-tank');
   // An axis the robot does not report is not drawn as limited.
   await expect(section.locator('[data-axis="accel_mps2"]')).toHaveCount(0);
   await expect(section.locator('[data-drive-limits-without-settings]')).toHaveCount(0);
@@ -1079,9 +1079,9 @@ test('monitor - a robot driving without drive settings shows its hardware limits
   await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
 
   const section = page.locator('[data-popup-drive-limits]');
-  await section.getByRole('button', { name: '주행 한계' }).click();
+  await section.getByRole('button', { name: '주행 제한값' }).click();
   await expect(section.locator('[data-drive-limits-without-settings]')).toHaveText(
-    '주행 설정을 받지 않아 하드웨어 · 현장 튜닝 한계로 달립니다',
+    '주행 설정을 받지 않아 하드웨어 · 현장 튜닝 제한값으로 달립니다',
   );
   await expect(section.locator('[data-axis="speed_mps"]')).toContainText('1.2');
 });

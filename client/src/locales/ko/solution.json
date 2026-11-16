@@ -861,7 +861,7 @@
       "gross_mass": "총중량",
       "pair": "쌍",
       "pinned": "고정",
-      "tag": "태그 · {{tag}}",
+      "tag": "프로파일 · {{tag}}",
       "calculated": "계산 · {{rule}}",
       "battery": "배터리",
       "slowing_held": "감속에 묶임",
@@ -884,9 +884,9 @@
       "remove": "이 대역을 지웁니다"
     },
     "table": {
-      "title": "축별 한계",
+      "title": "축별 제한값",
       "axis": "축",
-      "limit": "한계",
+      "limit": "제한값",
       "source": "출처",
       "noSource": "출처 없음",
       "refused": "계산할 수 없는 값이 있습니다 — {{reason}}",
@@ -900,63 +900,63 @@
       "accel": "지날 때 가속은 0 보다 커야 합니다"
     },
     "live": {
-      "title": "주행 한계",
-      "notReported": "로봇이 보고한 한계가 없습니다",
-      "withoutSettings": "주행 설정을 받지 않아 하드웨어 · 현장 튜닝 한계로 달립니다",
+      "title": "주행 제한값",
+      "notReported": "로봇이 보고한 제한값이 없습니다",
+      "withoutSettings": "주행 설정을 받지 않아 하드웨어 · 현장 튜닝 제한값으로 달립니다",
       "failed": "관제에서 읽지 못했습니다"
     },
     "payload": {
       "tabInstances": "개체",
-      "tabDrive": "주행 한계",
+      "tabDrive": "주행 제한값",
       "cog": "무게 중심 높이",
       "cogHalf": "비움 · 높이의 절반",
-      "tags": "태그",
+      "tags": "주행 프로파일",
       "pinned": "고정 숫자"
     },
     "robot": {
       "tab": "주행 · 차체",
-      "profile": "주행 프로파일",
+      "profile": "주행 제한값",
       "body": "차체",
       "bodyMass": "차체 중량 (kg)",
       "supportWidth": "지지 폭 (mm)",
       "deckHeight": "적재면 높이 (mm)",
       "bodyCog": "차체 무게 중심 높이 (mm)",
-      "overrides": "운반물별 덮어쓰기",
+      "overrides": "운반물별 주행 제한값",
       "overridePayload": "운반물",
-      "overrideAxes": "덮은 축",
+      "overrideAxes": "정한 축",
       "overrideBands": "대역",
-      "overrideAdd": "+ 덮어쓰기",
-      "overrideEdit": "덮어쓰기 편집",
-      "overrideRemove": "덮어쓰기 삭제",
-      "overrideDialogAdd": "운반물별 덮어쓰기 추가",
-      "overrideDialogEdit": "운반물별 덮어쓰기 편집",
-      "overrideNoPayload": "덮어쓸 운반물이 남아 있지 않습니다",
-      "overrideRemoveConfirm": "{{payload}} 덮어쓰기를 지웁니다"
+      "overrideAdd": "+ 운반물",
+      "overrideEdit": "주행 제한값 편집",
+      "overrideRemove": "주행 제한값 삭제",
+      "overrideDialogAdd": "운반물별 주행 제한값 추가",
+      "overrideDialogEdit": "운반물별 주행 제한값 편집",
+      "overrideNoPayload": "더 추가할 운반물이 없습니다",
+      "overrideRemoveConfirm": "{{payload}} 주행 제한값을 지웁니다"
     }
   },
   "payloadTags": {
-    "title": "운반물 태그",
+    "title": "주행 프로파일",
     "filterPlaceholder": "이름으로 검색…",
-    "empty": "운반물 태그가 없습니다",
+    "empty": "주행 프로파일이 없습니다",
     "columns": {
       "name": "이름",
       "payloads": "운반물"
     },
     "detail": {
-      "placeholderTitle": "태그를 선택하세요",
+      "placeholderTitle": "주행 프로파일을 선택하세요",
       "payloadCount": "운반물 {{count}}",
-      "presets": "축별 프리셋",
+      "presets": "축별 제한값",
       "friction": "마찰계수"
     },
     "form": {
-      "createTitle": "운반물 태그 추가",
+      "createTitle": "주행 프로파일 추가",
       "name": "이름"
     },
     "validation": {
       "required": "이름을 입력하세요",
-      "taken": "같은 이름의 태그가 있습니다"
+      "taken": "같은 이름의 주행 프로파일이 있습니다"
     },
-    "deleteBlocked": "이 태그를 단 운반물이 {{count}}개 있습니다"
+    "deleteBlocked": "이 주행 프로파일을 쓰는 운반물이 {{count}}개 있습니다"
   },
   "payloads": {
     "title": "운반물",
@@ -2562,12 +2562,12 @@
         "notices": {},
         "sections": {
           "s1": {
-            "title": "태그는 현장이 만든다",
-            "body": "제품은 태그를 하나도 싣지 않는다. 액체 · 진동에 약한 짐처럼 현장이 아는 성질마다 태그를 만들고 축별 프리셋 · 마찰계수 · 떨림 대역을 적는다. 빈 축은 그 태그가 말하지 않는 축이다."
+            "title": "주행 프로파일은 현장이 만든다",
+            "body": "제품은 주행 프로파일을 하나도 싣지 않는다. 액체 · 진동에 약한 짐처럼 현장이 아는 성질마다 프로파일을 만들고 축별 제한값 · 마찰계수 · 떨림 대역을 적는다. 빈 축은 그 프로파일이 말하지 않는 축이다."
           },
           "s2": {
             "title": "바로 반영된다",
-            "body": "태그를 고치면 그 태그를 단 운반물 모두의 주행 한계가 바로 바뀐다. 운반물이 그 축에 숫자를 고정했으면 고정 숫자가 이긴다. 운반물이 달고 있는 태그는 지울 수 없다."
+            "body": "프로파일을 고치면 그 프로파일을 쓰는 운반물 모두의 주행 제한값이 바로 바뀐다. 운반물이 그 축에 숫자를 고정했으면 고정 숫자가 이긴다. 운반물이 쓰고 있는 프로파일은 지울 수 없다."
           }
         }
       },
