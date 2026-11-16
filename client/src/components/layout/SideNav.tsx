@@ -1,5 +1,8 @@
+import { useEffect, useRef } from 'react';
 import {
   Box,
+  ButtonBase,
+  Collapse,
   Drawer,
   IconButton,
   List,
@@ -16,12 +19,18 @@ import {
 import {
   ArrowBack as BackIcon,
   ArrowForward as ForwardIcon,
+  ExpandMore as ExpandIcon,
   ViewSidebar as SidebarToggleIcon,
 } from '../icons';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
-import { navCollapseToggled, sidebarSet } from '../../features/ui/uiSlice';
+import {
+  navCollapseToggled,
+  navSectionOpened,
+  navSectionToggled,
+  sidebarSet,
+} from '../../features/ui/uiSlice';
 import { hasPermission } from '../../features/auth/rbac';
 import { NAV_SECTIONS } from './navConfig';
 import { useViewHistory } from './useViewHistory';
@@ -56,6 +65,19 @@ export default function SideNav() {
     .map((i) => i.path)
     .filter((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
     .sort((a, b) => b.length - a.length)[0];
+
+  // Opening a page opens its section, so the selected row is never folded away out of sight. Only on
+  // a new page: folding the section of the page in view afterwards is the user's choice.
+  const closedSections = useAppSelector((s) => s.ui.navSectionsClosed);
+  const currentSection = NAV_SECTIONS.find((s) => s.items.some((i) => i.path === selectedPath))?.key;
+  const openedForPath = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (openedForPath.current === selectedPath) return;
+    openedForPath.current = selectedPath;
+    if (currentSection && closedSections.includes(currentSection)) {
+      dispatch(navSectionOpened(currentSection));
+    }
+  }, [selectedPath, currentSection, closedSections, dispatch]);
 
   /**
    * Collapsing means nothing for the temporary (mobile) Drawer: it closes entirely rather than
@@ -122,38 +144,71 @@ export default function SideNav() {
             (item) => !item.permission || hasPermission(role, item.permission),
           );
           if (items.length === 0) return null;
+          const rows = items.map(({ key, path, Icon }) => (
+            <NavRow
+              key={path}
+              to={path}
+              label={t(`nav.${key}`)}
+              section={t(`nav.section.${section.key}`)}
+              Icon={Icon}
+              selected={path === selectedPath}
+              collapsed={collapsed}
+              onNavigate={() => dispatch(sidebarSet(false))}
+            />
+          ));
+          // Collapsed to icons there are no headers, so every row shows whatever is folded.
+          if (collapsed) {
+            return (
+              <List key={section.key} dense sx={{ pt: 1 }}>
+                {rows}
+              </List>
+            );
+          }
+          const open = !closedSections.includes(section.key);
+          const listId = `nav-section-${section.key}`;
           return (
             <List
               key={section.key}
               dense
+              disablePadding
+              sx={{ pb: 0.5 }}
               subheader={
-                // Collapsed, a section label would be cut into meaningless fragments.
-                collapsed ? undefined : (
-                  // Five sections and twenty items overflow on low resolutions. Headers stay sticky and only the
-                  // items scroll: scrolling the whole list would push the last section out of view and lose where
-                  // you are. Group header = 11 / 700, uppercase, faint text.
-                  <ListSubheader
-                    component="div"
-                    sx={{ lineHeight: '32px', fontSize: fs.tableHead, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: 'probe.textFaint' }}
+                // Five sections and twenty items do not fit a 900 px screen, so a header folds its
+                // section and the choice is kept. Headers stay sticky and only the items scroll:
+                // scrolling the whole list would push the last section out of view.
+                <ListSubheader component="div" disableGutters sx={{ lineHeight: 'normal', bgcolor: 'background.paper' }}>
+                  <ButtonBase
+                    onClick={() => dispatch(navSectionToggled(section.key))}
+                    aria-expanded={open}
+                    aria-controls={listId}
+                    sx={{
+                      width: '100%',
+                      height: 28,
+                      px: 2,
+                      justifyContent: 'space-between',
+                      fontSize: fs.tableHead,
+                      fontWeight: 700,
+                      letterSpacing: '.04em',
+                      color: 'probe.textFaint',
+                      '&:hover': { color: 'text.secondary' },
+                      '&.Mui-focusVisible': { bgcolor: 'action.focus' },
+                    }}
                   >
                     {t(`nav.section.${section.key}`)}
-                  </ListSubheader>
-                )
+                    <ExpandIcon
+                      sx={{
+                        fontSize: 16,
+                        transform: open ? 'none' : 'rotate(-90deg)',
+                        transition: (theme) => theme.transitions.create('transform', { duration: theme.transitions.duration.shortest }),
+                      }}
+                    />
+                  </ButtonBase>
+                </ListSubheader>
               }
-              sx={collapsed ? { pt: 1 } : undefined}
             >
-              {items.map(({ key, path, Icon }) => (
-                <NavRow
-                  key={path}
-                  to={path}
-                  label={t(`nav.${key}`)}
-                  section={t(`nav.section.${section.key}`)}
-                  Icon={Icon}
-                  selected={path === selectedPath}
-                  collapsed={collapsed}
-                  onNavigate={() => dispatch(sidebarSet(false))}
-                />
-              ))}
+              <Collapse in={open} timeout="auto" unmountOnExit id={listId}>
+                {rows}
+              </Collapse>
             </List>
           );
         })}
@@ -252,13 +307,14 @@ function NavRow({
       // MUI adds no `aria-label` when the tooltip title is not a string, and a collapsed row has no
       // visible text, so the name is given directly.
       aria-label={collapsed ? label : undefined}
-      sx={collapsed ? { justifyContent: 'center', px: 1 } : undefined}
+      // Expanded rows are 32 px so the whole tree nearly fits a 900 px screen before any folding.
+      sx={collapsed ? { justifyContent: 'center', px: 1 } : { minHeight: 32, py: 0 }}
     >
       <ListItemIcon sx={{ minWidth: collapsed ? 0 : 40 }}>
         {/* 18px; MUI `small` is 20px, slightly too big. */}
         <Icon sx={{ fontSize: 18 }} />
       </ListItemIcon>
-      {!collapsed && <ListItemText primary={label} />}
+      {!collapsed && <ListItemText primary={label} sx={{ my: 0 }} />}
     </ListItemButton>
   );
   return collapsed ? (
