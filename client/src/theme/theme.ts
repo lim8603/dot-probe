@@ -487,9 +487,9 @@ function surfaces(): Theme['components'] {
       },
     },
     MuiDataGrid: {
-      // Every list shares a 48px row height so two-line cells (name plus a secondary line) have room and
-      // tables keep one rhythm. Headers stay at 36.
-      defaultProps: { density: 'standard', rowHeight: 48, columnHeaderHeight: 36 },
+      // Every list shares a 44px row height: two-line cells (name plus a secondary line) still fit, and a
+      // list shows more rows before it pages. Headers stay at 36.
+      defaultProps: { density: 'standard', rowHeight: 44, columnHeaderHeight: 36 },
       styleOverrides: {
         root: ({ theme }) => ({
           fontSize: px(typeStyle.body.fontSize),
@@ -519,6 +519,15 @@ function surfaces(): Theme['components'] {
           '& .MuiDataGrid-cell--textCenter:has(> *)': { justifyContent: 'center' },
           '& .MuiDataGrid-footerContainer': { minHeight: 40, borderTop: `1px solid ${theme.palette.divider}` },
           '& .MuiTablePagination-root': { borderTop: 0 },
+          // Row actions stand on the row being worked on: the hovered one, the one holding keyboard focus
+          // and the selected one. A column of identical icons down every row read as noise and hid the
+          // data. Hidden by opacity only, so nothing moves and keyboard focus still reaches them; a device
+          // that cannot hover shows them always.
+          '@media (hover: hover)': {
+            '& .crud-row-actions': { opacity: 0, transition: 'opacity .12s' },
+            '& .MuiDataGrid-row:hover .crud-row-actions, & .MuiDataGrid-row:focus-within .crud-row-actions, & .crud-row--selected .crud-row-actions':
+              { opacity: 1 },
+          },
         }),
       },
     },

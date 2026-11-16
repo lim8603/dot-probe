@@ -50,7 +50,10 @@ function RowActionsCell({ id, row }: { id: string | number; row: Record<string, 
   const deleteDisabled =
     deleteReason !== null || (actions.deletableRow ? !actions.deletableRow(row) : false);
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, height: '100%' }}>
+    <Box
+      className="crud-row-actions"
+      sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, height: '100%' }}
+    >
       {actions.rowActions?.(row)}
       {actions.onEdit && (
         <RowIconButton
