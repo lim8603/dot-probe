@@ -404,7 +404,8 @@ test('background editor -> repin - drag an endpoint + save v2, the solution keep
 
   // ── "Update background" = explicit repin (confirmed with "Change background") ──
   await page.goto(`/solutions/${solution.id}`);
-  await page.getByRole('button', { name: '배경 업데이트' }).click();
+  await page.getByRole('button', { name: '더 보기', exact: true }).click();
+  await page.getByRole('menuitem', { name: '배경 업데이트' }).click();
   await expect(dialog.getByText('배경 업데이트', { exact: true })).toBeVisible();
   await dialog.getByRole('combobox').click();
   // Version option = "v{n} · date (latest)"; no hash.

@@ -234,8 +234,9 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
 
   // ── Clone: the add dialog opens on "copy" with this solution chosen; the copy keeps the
   // background pin and chooses its own fleet and simulators ──────
-  // The row has the same button, so use the one in the detail header.
-  await detail.getByRole('button', { name: '복제' }).click();
+  // The row has the same action; the detail header keeps it under More.
+  await detail.getByRole('button', { name: '더 보기', exact: true }).click();
+  await page.getByRole('menuitem', { name: '복제' }).click();
   const cloneDialog = page.getByRole('dialog');
   await expect(cloneDialog.getByRole('radio', { name: '기존 솔루션 복제' })).toBeChecked();
   await expect(cloneDialog.getByTestId('solution-clone-carries')).toContainText('관제 · 시뮬레이터');
