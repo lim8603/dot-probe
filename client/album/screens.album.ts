@@ -29,6 +29,8 @@ interface Shot {
   select?: { name: string; generic?: boolean };
   /** Button to press once the screen is up (an add dialog, the order dialog). */
   press?: string;
+  /** Several to press in turn, for a state a single press does not reach (a robot's popup). */
+  steps?: string[];
   fleet?: boolean;
   anonymous?: boolean;
 }
@@ -46,6 +48,14 @@ async function solutionId(page: Page): Promise<string> {
 const SHOTS: Shot[] = [
   { id: 'fleet', group: 'fleet', path: '/fleet', fleet: true },
   { id: 'fleet-order-dialog', group: 'fleet', path: '/fleet', fleet: true, press: '[data-primary-action]' },
+  {
+    id: 'fleet-robot-popup',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-002")'],
+  },
+  { id: 'fleet-map-options', group: 'fleet', path: '/fleet', fleet: true, press: '[aria-label="표시 옵션"]' },
   { id: 'rules', group: 'other', path: '/rules' },
   { id: 'analysis', group: 'other', path: '/analysis' },
   { id: 'solutions', group: 'solution', path: '/solutions', select: { name: SEED.solution } },
@@ -103,12 +113,12 @@ for (const shot of SHOTS) {
           .catch(() => misses.push(`row ${shot.select!.name}`));
         await settle(page);
       }
-      if (shot.press) {
+      for (const selector of shot.steps ?? (shot.press ? [shot.press] : [])) {
         await page
-          .locator(shot.press)
+          .locator(selector)
           .first()
           .click({ timeout: 5_000 })
-          .catch(() => misses.push(`button ${shot.press}`));
+          .catch(() => misses.push(`button ${selector}`));
         await settle(page);
       }
 

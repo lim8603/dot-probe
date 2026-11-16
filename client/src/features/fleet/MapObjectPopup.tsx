@@ -18,6 +18,7 @@ import DoorConfirmDialog, { type DoorLeftOpenFacts } from './DoorConfirmDialog';
 import OverrideSwitch from './OverrideSwitch';
 import type { OverrideKind, SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
+import { mapPopover } from '../layout/mapChrome';
 
 /** Kinds this popup handles; robots have their own popup. */
 export type MapObjectKind = Exclude<OverrideKind, 'robot'>;
@@ -79,11 +80,7 @@ export default function MapObjectPopup({
   const { t } = useTranslation('fleet');
 
   return (
-    <Paper
-      elevation={8}
-      data-object-popup={kind}
-      sx={{ width: 240, borderRadius: 2, overflow: 'hidden', border: 1, borderColor: 'divider' }}
-    >
+    <Paper elevation={0} data-object-popup={kind} sx={{ ...mapPopover, width: 240 }}>
       <Stack
         direction="row"
         alignItems="center"

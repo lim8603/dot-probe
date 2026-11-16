@@ -40,6 +40,7 @@ import LayoutCanvas, {
   type ZoneOccupancy,
 } from '../layout/LayoutCanvas';
 import { useMapBackground } from '../layout/useMapBackground';
+import { MAP_INSET, mapNotice, mapSurface } from '../layout/mapChrome';
 import {
   effectiveEnabled,
   isOverridePending,
@@ -998,11 +999,12 @@ export default function FleetMap({
        */}
       {seeding && (
         <Paper
-          elevation={3}
+          elevation={0}
           data-seed-banner
           sx={{
+            ...mapNotice((th) => th.palette.primary.main),
             position: 'absolute',
-            top: 12,
+            top: MAP_INSET,
             left: '50%',
             transform: 'translateX(-50%)',
             px: 2,
@@ -1011,9 +1013,6 @@ export default function FleetMap({
             display: 'flex',
             alignItems: 'center',
             gap: 1.5,
-            borderRadius: 2,
-            border: 1,
-            borderColor: 'primary.main',
           }}
         >
           <Typography variant="body2">
@@ -1029,18 +1028,16 @@ export default function FleetMap({
        * way to zoom exactly one step, and "fit to screen" is the only way back when lost.
        */}
       <Paper
-        elevation={2}
+        elevation={0}
         sx={{
+          ...mapSurface,
           position: 'absolute',
-          top: 12,
-          left: 12,
+          top: MAP_INSET,
+          left: MAP_INSET,
           p: 0.75,
           display: 'flex',
           flexDirection: 'column',
           gap: 0.5,
-          borderRadius: 2,
-          border: 1,
-          borderColor: 'divider',
         }}
       >
         <Tooltip title={t('map.zoomIn')} placement="right">
@@ -1100,7 +1097,7 @@ export default function FleetMap({
         }}
         anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'left' }}
-        slotProps={{ paper: { sx: { width: SEARCH_WIDTH, ml: 1, borderRadius: 2 }, 'data-testid': 'map-search-popover' } as never }}
+        slotProps={{ paper: { sx: { width: SEARCH_WIDTH, ml: 1 }, 'data-testid': 'map-search-popover' } as never }}
       >
         <Box sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: 'divider' }}>
           <InputBase
