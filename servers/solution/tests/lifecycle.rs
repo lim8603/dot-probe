@@ -654,7 +654,7 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
         .as_str()
         .unwrap_or_default();
     assert!(
-        detail.contains("핀된 배경 버전이 없습니다"),
+        detail.contains("고정된 배경 버전이 없습니다"),
         "background_assembles names the missing version: {outcome}"
     );
 

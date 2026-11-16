@@ -36,7 +36,10 @@ use uuid::Uuid;
 mod common;
 use common::{Fixture, Opts, fixture, name, request, role_token, send};
 use probe_solution_server::error::ApiError;
-use probe_solution_server::solution_fleets::serving_elsewhere;
+use probe_solution_server::solution_fleets::{serving_elsewhere, start_refusal};
+
+/// A server fleet address no seeded install reaches.
+const SERVER_FLEET: &str = "https://fleet.invalid:21061";
 
 /// One background with one published version, for the solution to pin.
 async fn seed_map(fx: &Fixture) -> Uuid {
@@ -823,7 +826,7 @@ async fn solutions_without_a_fleet_install_share_the_servers_fleet_address() {
         .unwrap();
     let other_id: Uuid = id_of(&other).parse().unwrap();
     let mut conn = fx.pool.acquire().await.unwrap();
-    let reason = serving_elsewhere(&mut conn, other_id, None, None, true)
+    let reason = serving_elsewhere(&mut conn, other_id, None, None, Some(SERVER_FLEET))
         .await
         .unwrap();
     let Some(ApiError::Refused(refusal)) = &reason else {
@@ -845,21 +848,96 @@ async fn solutions_without_a_fleet_install_share_the_servers_fleet_address() {
         running["name"].as_str().unwrap()
     );
     assert!(
-        serving_elsewhere(&mut conn, other_id, None, None, false)
+        serving_elsewhere(&mut conn, other_id, None, None, None)
             .await
             .unwrap()
             .is_none(),
         "no fleet address configured on the server"
     );
     assert!(
-        serving_elsewhere(&mut conn, other_id, Some(first_fleet), None, true)
-            .await
-            .unwrap()
-            .is_none(),
+        serving_elsewhere(
+            &mut conn,
+            other_id,
+            Some(first_fleet),
+            None,
+            Some(SERVER_FLEET)
+        )
+        .await
+        .unwrap()
+        .is_none(),
         "a solution on its own install does not share the server's fleet address"
     );
     sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
         .bind(id_of(&running))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+}
+
+/// The server's fleet address may reach an install's fleet. A draft that names
+/// no install does not start there when that install is a live solution's fleet,
+/// whether or not the live solution runs: a simulation would run where real
+/// robots connect. Nor does it start while another solution runs on that install.
+/// The address is matched by host and port, whatever its scheme.
+#[tokio::test]
+async fn a_draft_does_not_take_a_live_fleet_through_the_servers_address() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (fleet, host) = seed_fleet(&fx, "fleet-live").await;
+    let url: String = sqlx::query_scalar("SELECT service_url FROM sw_instances WHERE id = $1")
+        .bind(fleet)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    let server_fleet = url.replacen("http://", "https://", 1);
+    let live = created(&fx, body(map_id, sims, Some(fleet), None)).await;
+    let draft = created(&fx, body(map_id, sims, None, None)).await;
+    let draft_id: Uuid = id_of(&draft).parse().unwrap();
+    sqlx::query("UPDATE solutions SET lifecycle = 'live' WHERE id = $1::uuid")
+        .bind(id_of(&live))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let mut conn = fx.pool.acquire().await.unwrap();
+
+    let reason = start_refusal(&mut conn, draft_id, None, None, Some(&server_fleet))
+        .await
+        .unwrap();
+    let Some(ApiError::Refused(refusal)) = &reason else {
+        panic!("a refusal: {reason:?}");
+    };
+    assert_eq!(refusal.code, "fleet_live_reserved", "{refusal:?}");
+    assert_eq!(refusal.params["install"], fleet.to_string());
+    assert_eq!(refusal.params["host"], host);
+    // Other tests may run a solution with no install meanwhile, which this
+    // address serves: only the live reservation is judged here.
+    let elsewhere = start_refusal(&mut conn, draft_id, None, None, Some(SERVER_FLEET))
+        .await
+        .unwrap();
+    assert!(
+        !matches!(&elsewhere, Some(ApiError::Refused(r)) if r.code == "fleet_live_reserved"),
+        "an address that reaches no live fleet: {elsewhere:?}"
+    );
+
+    sqlx::query(
+        "UPDATE solutions SET lifecycle = 'draft', state = 'Running(Simulation)'
+          WHERE id = $1::uuid",
+    )
+    .bind(id_of(&live))
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let reason = start_refusal(&mut conn, draft_id, None, None, Some(&server_fleet))
+        .await
+        .unwrap();
+    let Some(ApiError::Refused(refusal)) = &reason else {
+        panic!("a refusal: {reason:?}");
+    };
+    assert_eq!(refusal.code, "fleet_serving", "{refusal:?}");
+    assert_eq!(refusal.params["solution"], live["name"].as_str().unwrap());
+    sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
+        .bind(id_of(&live))
         .execute(&fx.pool)
         .await
         .unwrap();

@@ -394,7 +394,7 @@ wasm-pack build core/probe-world --target web --features wasm && wasm-pack build
 | openapi 재생성 | `solution-openapi` · `fleet-openapi`(`--features serve`)는 **stdout** 으로 낸다 — 그냥 돌리면 파일이 안 바뀐다 · 실패한 리다이렉트는 커밋본을 빈 파일로 덮는다 | 임시 파일로 받아 exit 0 일 때만 `servers/<svc>/openapi.json` 에 복사 → `npm run gen:api[:fleet]`. 관제 REST 추가 = `wire.rs` 구조체 · 데이터층 · `serve.rs` 라우트 · `openapi.rs` 스텁 + `paths` + `schemas` · 재생성 · 테스트 두 목록(`all_wire_schemas_are_registered` · 경로 목록) |
 | client 에서 `prettier` 실행 | 설정 파일이 없어 기본값(큰따옴표)으로 전 파일 재포맷 | 포맷 게이트는 `eslint .` 하나 · 관례는 작은따옴표 · 2칸. 이미 돌렸으면 `git show HEAD:<path> > <path>` 로 원복 |
 | vitest 를 저장소 루트에서 실행 | 가짜 `node_modules` 캐시가 남는다 | 언제나 `client/` 에서 |
-| vitest 를 **소문자 드라이브** 경로(`d:\…` — VS Code 가 주는 작업 폴더)에서 실행 | 테스트 파일 전부가 `TypeError: Cannot read properties of undefined (reading 'config')`(`describe` 자리)로 실패 · 테스트 0 실행 — 경로 대소문자가 달라 vitest 모듈이 두 벌 올라오는 것으로 본다(#441) | `cd 'D:/…/client'`(대문자)에서 실행 · Git Bash 의 `/d/…` 는 괜찮다(#439 메인 실측 564 통과) |
+| vitest 를 **소문자 드라이브** 경로(`d:\…` — VS Code 가 주는 작업 폴더)에서 실행 | 테스트 파일 전부가 `TypeError: Cannot read properties of undefined (reading 'config')`(`describe` 자리)로 실패 · 테스트 0 실행 — 경로 대소문자가 달라 vitest 모듈이 두 벌 올라오는 것으로 본다(#441) | `cd 'D:/…/client'`(대문자)에서 실행 · Git Bash 의 `/d/…` 도 셸의 시작 폴더가 소문자면 `d:/` 로 잡힐 수 있다(#439 메인 = 통과 · #442 메인 = 같은 `cd /d/…` 에서 63 파일 실패 → `cd "D:/…"` 로 564 통과) — 실행 머리의 `RUN v… <경로>` 드라이브 글자를 본다 |
 | 목록 API 의 `page=1` | 첫 페이지가 비어 「데이터 없음」 오판 | 페이지는 **0-based** |
 | MUI 요소를 역할로 찾음 | `Select` 는 숨은 input 이 라벨을 받아 `getByLabel` 실패 · `Typography` 는 heading 이 아니다 | `getByRole('combobox', { name })` · 다이얼로그는 `role='dialog'` |
 | 프롭 이름 `valueOf` · `toString` | TS 가 JSX 프롭 전체를 거절(「The 'Object' type is assignable to very few other types」) | `Object.prototype` 멤버 이름을 프롭으로 쓰지 않는다 |

@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-15 (#439 마감) |
-| 참조 세션 로그 | session_2026-11-15_002.md (#439) · session_2026-11-15_001.md (#438) · session_2026-11-13_001.md (#436) |
+| 마지막 갱신일 | 2026-11-15 (#442 마감) |
+| 참조 세션 로그 | session_2026-11-15_005.md (#442) · session_2026-11-15_002.md (#439) · session_2026-11-15_001.md (#438) |
 
 ---
 
@@ -22,10 +22,9 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ① | **TASK-246** 프런트엔드 전담 좌석 | In Progress — S0 · S1 첫 왕복 Done · 남음 = 작은 스택 옆 e2e 한 바퀴 → Done |
-| ② | **TASK-247** 콘솔 화면 정리(Lux) | Planned — Lux 가 §0 사진첩부터 · 메인 몫 = A6 개발 DB 정리 |
-| ③ | **TASK-238** 시간 기반 경로 비용(MS-016) | In Progress — 기본 = 시간 Done · 다음 = 항별 기여 판 · 에너지(배터리 든 판) |
-| ④ | **TASK-244** 관제 코어 파일 분리 | Planned — ③ 뒤 · Pulse 멈춘 창 |
+| ① | **Lux 서버 몫**(TASK-247 · Lux #445 요청) | `lux/console-diag` merge → 주문 시뮬레이터 주소 계약(`order-sim-console` · Master 「이것부터」) → 같은 host:port 설치본 둘 → `/status` 등급별 알람 수 · B160(관제 갱신의 솔루션 범위)은 설계 |
+| ② | **TASK-238** 시간 기반 경로 비용(MS-016) | In Progress — 항별 기여 판 셋(#442 · 한 항씩 끄면 이득 그대로) → 다음 = 200l(혼잡 항 셋 모두 끔) · 에너지(배터리 든 판) |
+| ③ | **TASK-244** 관제 코어 파일 분리 | Planned — ② 뒤 · Pulse 멈춘 창 |
 
 ## 다음 시작점
 
@@ -40,6 +39,6 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-15_005.md](session_logs/session_2026-11-15_005.md) (#442) — 리뷰 R1 · R2 · R3 고침 · Solution 시작 가드(서버 관제 주소로 라이브 관제 넘겨받기) · TASK-246 Done · A6 개발 데모 = 50 대 맵 · 낱말 넷(개체 · 고정 버전 · 주행 프로파일 · 주행 제한값) · 예비 노트북 · 항별 기여 판 200i · j · k · REQ-112 – 114
 - [session_2026-11-15_002.md](session_logs/session_2026-11-15_002.md) (#439) — TASK-246 Lux 좌석(S0 · S1 첫 왕복) · TASK-247 · 빌드 표 · Pulse #440 merge 여섯 · 반복 판 → 기본 = 시간 기준 · 좌석 운영 규칙(흐름 관리 · 리뷰 좌석별 · 게이트 네 단계) · REQ-109 – 111
 - [session_2026-11-15_001.md](session_logs/session_2026-11-15_001.md) (#438) — `cargo audit` 22 → 0 · TASK-245 `.cowork` 위생 정리 Done(규칙 `document_hygiene.md` · 도구 H1 – H10 · ADR 다섯 통합) · 정기 CI(macOS 만 실패 · Pulse 첫 일) · Master 「맞선 로봇은 맵이 막는다」 · 「무언정지를 감싸는 표현 금지」 · 메모리 정리
-- [session_2026-11-13_001.md](session_logs/session_2026-11-13_001.md) (#436) — ADR-109 D1 시간 탐색 · 판 200d – 200f(시간만 켜면 −5 %) · D4 혼잡 가중 · 판 200g ↔ 200h(+3.2 %) · Pulse 제어 주기 고침 · B153 산출물 정리 · TASK-244 · 245 · 246 등재 · `cargo audit` 22 건 · Master 「보고에 MS · TASK 명시」

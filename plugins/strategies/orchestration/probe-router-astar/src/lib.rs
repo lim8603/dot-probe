@@ -38,8 +38,8 @@ impl AstarRouter {
 
 impl PlannerPort for AstarRouter {
     fn plan(&mut self, req: &PlanRequest) -> Result<ExecutionPlan, PlanError> {
-        let found = match req.travel {
-            Some(times) => self.graph.quickest_path_avoiding(
+        let found = match (req.travel, req.arriving_from.as_deref()) {
+            (Some(times), None) => self.graph.quickest_path_avoiding(
                 &req.origin,
                 &req.destination,
                 &req.closed_nodes,
@@ -47,7 +47,15 @@ impl PlannerPort for AstarRouter {
                 &TravelTime::from_millis(times.cruise_mm_s, times.turn_ms_per_rad, times.stop_ms),
                 &congestion(&req.busy),
             ),
-            None => self.graph.shortest_path_avoiding(
+            (Some(times), Some(behind)) => self.graph.quickest_path_arriving(
+                (behind, &req.origin),
+                &req.destination,
+                &req.closed_nodes,
+                &req.closed_links,
+                &TravelTime::from_millis(times.cruise_mm_s, times.turn_ms_per_rad, times.stop_ms),
+                &congestion(&req.busy),
+            ),
+            (None, _) => self.graph.shortest_path_avoiding(
                 &req.origin,
                 &req.destination,
                 &req.closed_nodes,
@@ -142,6 +150,7 @@ mod tests {
             closed_links: Vec::new(),
             travel: None,
             busy: probe_orchestration::Busy::default(),
+            arriving_from: None,
         }
     }
 

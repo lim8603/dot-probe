@@ -60,6 +60,81 @@ fn it_notes_when_its_run_ends() {
     assert!(ends_in() < Duration::from_millis(100), "a stop ends it");
 }
 
+/// `conveyor` noting when its run ends; returns it with whether, as noted now, it
+/// still works.
+fn noting(conveyor: VirtualConveyor) -> (VirtualConveyor, impl Fn() -> bool) {
+    let until = Arc::new(std::sync::Mutex::new(Instant::now()));
+    let conveyor = conveyor.with_work_until(Some(Arc::clone(&until)));
+    (conveyor, move || Instant::now() < *until.lock().unwrap())
+}
+
+/// A run with nothing to move runs on past its transfer's time, and works for as
+/// long as it does; once the payload comes and crosses, it stops and works no more.
+#[test]
+fn a_run_that_runs_on_past_its_transfer_works_until_it_stops() {
+    let (conveyor, material) = facing(RUN_MS, false, false);
+    let (mut conveyor, works) = noting(conveyor);
+    conveyor.set_motion(ConveyorMotion::Forward).unwrap();
+
+    past_the_run();
+    assert_eq!(conveyor.state(), AttachmentState::Working);
+    assert!(works(), "still running");
+
+    material.store(true, Ordering::Release);
+    assert_eq!(conveyor.state(), AttachmentState::Idle);
+    assert!(conveyor.is_loaded());
+    assert!(!works(), "stopped at its goal");
+}
+
+/// A run whose sensor already reads its goal stops at once, and so does not work.
+#[test]
+fn a_run_at_its_goal_from_the_start_does_not_work() {
+    let (conveyor, _) = facing(SLOW_RUN_MS, true, true);
+    let (mut conveyor, works) = noting(conveyor);
+    conveyor.set_motion(ConveyorMotion::Forward).unwrap();
+    assert_eq!(conveyor.state(), AttachmentState::Idle);
+    assert!(!works());
+}
+
+/// A stop not yet acted on ends the work when it will be, and the run before works
+/// until then.
+#[test]
+fn a_delayed_stop_ends_the_work_when_it_is_acted_on() {
+    let material = Arc::new(AtomicBool::new(false));
+    let peer = Arc::clone(&material);
+    let (mut conveyor, works) = noting(
+        VirtualConveyor::new(
+            "conveyor",
+            SLOW_RUN_MS,
+            Arc::new(AtomicBool::new(false)),
+            Box::new(move || Some(Arc::clone(&peer))),
+        )
+        .with_response(Duration::from_millis(200)),
+    );
+    conveyor.set_motion(ConveyorMotion::Forward).unwrap();
+    sleep(Duration::from_millis(250));
+    conveyor.cancel().unwrap();
+    assert!(works(), "running until the stop is acted on");
+
+    sleep(Duration::from_millis(400));
+    assert!(!works(), "with no look at it since the stop was given");
+    assert_eq!(conveyor.state(), AttachmentState::Idle);
+    assert!(!works());
+}
+
+/// A run that reaches its goal works until its transfer is done, and no longer.
+#[test]
+fn a_run_that_reaches_its_goal_works_until_its_transfer_is_done() {
+    let (conveyor, _) = facing(RUN_MS, false, true);
+    let (mut conveyor, works) = noting(conveyor);
+    conveyor.set_motion(ConveyorMotion::Forward).unwrap();
+    assert!(works());
+
+    past_the_run();
+    assert_eq!(conveyor.state(), AttachmentState::Idle);
+    assert!(!works());
+}
+
 #[test]
 fn running_forward_takes_the_payload_from_the_equipment_and_stops_loaded() {
     let (mut conveyor, material) = facing(RUN_MS, false, true);
