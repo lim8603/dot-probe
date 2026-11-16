@@ -6,6 +6,7 @@
 |------|------|
 | [realtime_cpu_core_planning.md](realtime_cpu_core_planning.md) | 실시간 주행 SW 의 CPU 코어 활용 계획 — 코어 역할 · 선택 규칙 · 격리 개수(최소 · 증가 · 최대) · 코어 개수별 배정 · 시판 로봇 CPU 별 권장 배정 · 최소 CPU 요구사항(잠정) |
 | [virtual_devices_and_ports.md](virtual_devices_and_ports.md) | 가상 장치와 장치 포트 구현 현황 — 포트마다 가상 구현 · 흉내 내는 동작 · 고장 주입 · 실제 드라이버 · 런타임 연결 · 쓰는 모델 · 설비 쪽 시뮬레이션 · 모델별 장치(기준 시점 develop `84ae57e6`) |
+| [representative_devices_survey.md](representative_devices_survey.md) | 로봇 하드웨어 대표 제품 조사(TASK-249 S0) — 감지 · 안전 센서 · 구동 · 전원 · 안전 제어 · 설비 연동 · 표시 · 식별 · 이재 장치 · 나머지 장치마다 대표 제품 · 통신 · 드라이버 생태계(ROS 2 · Rust crate) · 근거 URL · 네 갈래 전송 · 공통 결론 · 포트 계약과 어긋날 자리 · #019 30 종 대응표 · AMR 1 대 기본 구성(조사 시점 2026-11-16) |
 | [bms_requirements.md](bms_requirements.md) | BMS 가 최소한 보고해야 하는 데이터 — 보고 주기 · 필수 항목(SoC · 팩 전압 · 전류 · 충방전 상태 · 온도 · 보호 차단) · 권장 항목 · 보호 · 알람 정보 · 공개 표준 · 공급사에서 받을 자료(잠정) |
 
 ---
