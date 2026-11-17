@@ -119,6 +119,28 @@ flowchart TB
 - **게임 방식의 한계**: 게임 캐릭터는 대본이 없으면 미끄러지거나 넘어지지 않는다. 그래서 ① 층으로는 **관제 · 교통 · 오더 · 작업 시간**을 시험하고, 넘어짐 · 계단에서의 거동 · 정지 단계처럼 **안전에 닿는 판단은 ③ 층과 제조사 자료로** 한다. ① 층의 숫자(속도 · 가감속 · 전환 시간)를 게임의 손맛으로 정하지 않고 제조사 제원 · ③ 층 측정으로 정한다.
 - 출처 — [Unity Character Controller](https://docs.unity.com/en-us/engine/6000.7/manual/physics-section/physics-overview/character-control-section/class-character-controller.md) · [Unity Character Controller(2018.3 · 턱 높이 권장값)](https://docs.unity3d.com/ru/2018.3/Manual/class-CharacterController.html) · [Ubisoft Learned Motion Matching](https://www.ubisoft.com/en-us/studio/laforge/news/6xXL85Q3bF2vEj76xmnmIu/introducing-learned-motion-matching) · [모션 매칭 해설](https://sites.google.com/view/realtime-animation-tips/tutorials/animation-motion-matching) · [GDC 2016 애니메이션 기술 발표 모음](https://gamedeveloper.com/programming/most-inspiring-game-animation-tech-talks-of-2016) · [발 디딤 · 계단 해설](https://sites.google.com/view/realtime-animation-tips/tutorials/animation-stepping-stones) · [절차적 애니메이션](https://abratabia.com/game-animation/procedural-animation.php) · [애니메이션이 세상에 닿을 때(2026)](https://app.cinevva.com/blog/2026-09-13-animation-that-meets-the-world)
 
+### 3B. 로봇에 든 AI — Probe 가 다룰 것과 다루지 않을 것 (Master #453 「휴머노이드는 인공지능 탑재가 필수니까 그것도 고려해야 되려나?」)
+
+**사실**
+- 휴머노이드의 작업 지능은 **VLA(시각 · 언어 · 동작) 기반 모델**로 모인다 — 카메라 영상과 말로 된 지시를 받아 동작을 낸다. Figure Helix(자사 전용 · 원격 조작 데이터 500 시간 이상 + 시뮬레이션으로 학습 · 말로 지시) · NVIDIA GR00T(상용 허락이 있는 공개 모델 · 2026 년 N1.7 · N2 예고 = 행동 계획에 세계 모델) · Agility 의 전신 제어 기반 모델(2 차 자료 위주).
+- 실제 배치는 **「대부분 스스로 · 막히면 원격의 사람이 거든다」(공유 자율)** 다. 원격 개입은 지원 인력이자 다시 학습할 데이터다. 판단 지표 = 개입률 · 사람 한 명당 로봇 수 · 회복 시간 · 같은 실패의 반복(2 차 자료 · 회사 공개 수치는 못 찾음).
+- 관제(WMS · 관제기)가 휴머노이드에 일을 어떻게 넘기는지(구조화된 동작인지 · 말로 된 지시인지)는 공개 자료로 확인하지 못했다.
+
+**Probe 에 대한 뜻**
+
+| 자리 | Probe 가 할 것 | 하지 않을 것 |
+|---|---|---|
+| 일 주기 | 「무엇을 · 어디서 · 언제」를 오더 · 동작(VDA 5050 동작 + 매개변수)으로 준다. 말로 된 지시가 필요한 로봇이면 동작 매개변수에 지시문을 싣는 자리를 둔다 | 「어떻게」(팔 · 손 · 다리)를 정하는 것 — 로봇 AI 의 몫(도메인 원칙 「에이전트는 수행만」의 반대편 · 로봇 쪽 판단) |
+| 결과 | AI 작업은 **결정적이지 않다** — 걸린 시간이 흩어지고, 실패 · 포기 · 「도와 달라」가 정상 결과로 온다. 오더 유실 금지 · 무언정지 금지(도메인 원칙)대로 이것들을 상태 · 알람 · 재시도로 받는다 | AI 가 성공했다고 말하면 그대로 믿는 것 — 결과 확인(짐 센서 · 설비 신호 · 다음 공정)으로 대조 |
+| 원격 개입 | 「도와 달라」를 받아 사람에게 넘기는 줄(원격 조작은 이미 있다 · 텔레옵) · **사람 수가 자원**이 된다 | 원격 조작 화면 자체를 AI 대신으로 키우는 것(제조사 도구가 있을 수 있음) |
+| 안전 | 금지 구역 · 속도 상한 · 정지는 AI 밖에서 지킨다 — 로봇의 인증된 안전 층 + Probe 규칙(도메인 원칙 「안전 최우선」) | AI 판단을 안전 근거로 쓰는 것 |
+| 데이터 | 기록 · 재생(이미 있다)이 개입 · 실패 사례를 남긴다 | 학습 파이프라인 · 모델 운영 — 제품 범위 밖(필요하면 따로 결정) |
+
+**시뮬레이션에서는**
+- ① 층(판): AI 를 흉내 내지 않고 **AI 가 내는 결과를 분포로** 둔다 — 작업 시간 분포 · 성공 · 실패 · 포기 확률 · 「도와 달라」 사건 · 원격 담당자 수와 대기열. 그러면 판이 「사람 한 명이 로봇 몇 대를 감당하나 · 개입률이 몇 % 면 라인이 서나」를 잰다(부하는 실패가 아니라 느려짐 — 도메인 원칙).
+- ③ 층(물리): 공개 모델(GR00T 등)을 Isaac 에 올려 한 대로 돌리는 것은 가능하지만 NVIDIA GPU 가 필요하고, 실물 로봇의 AI 와는 다르다 — 필요할 때만.
+- 출처 — [VLA 모델 개요](https://metavert.io/vision-language-action-models) · [VLA 와 휴머노이드](https://www.labellerr.com/blog/vision-language-action-vla-models-2/) · [2026 로봇 · 휴머노이드 · 피지컬 AI 동향](https://www.raisesummit.com/post/robotics-humanoids-physical-ai-leaders) · [로봇 공장의 기반 모델 서빙(arXiv 2607.01088)](https://arxiv.org/pdf/2607.01088) · [VLA 로봇의 불확실성 · 품질 평가(arXiv 2507.17049)](https://arxiv.org/pdf/2507.17049) · [대체 전략(공유 자율)](https://thehumanoid.ai/glossary/fallback-strategy/) · [사람 개입이 자율을 키운다(Sacra)](https://sacra.com/chat/h/93dc70de-7775-4bc2-b477-ce4cd741da03/) · [원격 조작 지침(Physical AI Lab)](https://fondsites.pages.dev/physical-ai-lab/guidebooks/robot-teleoperation/)
+
 ---
 
 ## 4. 결정이 필요한 것 (Master)
