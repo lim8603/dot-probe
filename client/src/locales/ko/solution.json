@@ -1247,8 +1247,6 @@
       "runModeByPromotion": "라이브로 올리는 것은 승격 게이트입니다",
       "title": "고정된 구성",
       "count": "{{count}}건",
-      "colItem": "항목",
-      "colValue": "값",
       "background": "배경",
       "viewLineage": "버전 계보 보기",
       "policies": "정책·규칙",

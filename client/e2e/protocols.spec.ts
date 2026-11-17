@@ -354,6 +354,8 @@ test('instance port protocol -> read by the editor -> save -> protocol pin row o
 
   // Solution detail (compose tab): a draft shows a dashed "planned" chip.
   await page.goto(`/solutions/${solutionId}`);
+  // Pins sit among the folded declarations.
+  await page.getByTestId('detail-advanced-toggle').click();
   const draftPins = page.locator('[data-protocol-pins="draft"]');
   await expect(draftPins).toContainText('프로브 표준 이재 RF');
   await expect(draftPins).toContainText('예정');

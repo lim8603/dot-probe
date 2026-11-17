@@ -113,7 +113,8 @@
   },
   "detail": {
     "compose": "구성",
-    "editing": "편집 중"
+    "editing": "편집 중",
+    "advanced": "세부 속성 {{count}}개"
   },
   "editBar": {
     "label": "저장 막대",

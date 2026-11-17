@@ -1247,8 +1247,6 @@
       "runModeByPromotion": "The promotion gate is what makes a solution live",
       "title": "Fixed composition",
       "count": "{{count}}",
-      "colItem": "Item",
-      "colValue": "Value",
       "background": "Background",
       "viewLineage": "View version lineage",
       "policies": "Policies & rules",

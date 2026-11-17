@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Box, Button, Chip, Divider, Stack, Tab, Tabs, Tooltip, Typography } from '@mui/material';
 import { Edit as EditIcon } from '../icons';
 import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
+import AdvancedToggle from './AdvancedToggle';
 
 /**
  * Field labels inside grid cells and the header editor are hidden **visually only**: the cell label
@@ -37,6 +38,12 @@ export interface DetailAttribute {
    * replaces `value`; label and position stay, so the grid does not move between reading and editing.
    */
   editor?: ReactNode;
+  /**
+   * An engineering fact a reader rarely needs at a glance (margins, tolerances, timestamps). Such
+   * cells move under one folded "more properties" row after the others, so the first screen keeps
+   * the few facts that tell items apart. Editing unfolds them: every editable cell stays reachable.
+   */
+  advanced?: boolean;
 }
 
 export interface MasterDetailShellProps {
@@ -130,6 +137,57 @@ export default function MasterDetailShell({
   footer,
 }: MasterDetailShellProps) {
   const { t } = useTranslation('common');
+  // Kept across item switches: a reader comparing models keeps the fold the way they left it.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const primaryCells = attributes?.filter((attr) => !attr.advanced) ?? [];
+  const advancedCells = attributes?.filter((attr) => attr.advanced) ?? [];
+  const showAdvanced = advancedOpen || Boolean(editing);
+  const gridSx = {
+    display: 'grid',
+    gridTemplateColumns: attributeMinWidth
+      ? `repeat(auto-fit, minmax(min(${attributeMinWidth}px, calc(50% - 10px)), 1fr))`
+      : { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)' },
+    gap: '16px 20px',
+    px: 2.5,
+  } as const;
+  const cell = (attr: DetailAttribute) => (
+    <Box key={attr.label} sx={{ minWidth: 0 }}>
+      <Typography
+        sx={{
+          fontSize: fs.tableHead,
+          fontWeight: 600,
+          color: 'probe.textFaint',
+          // No uppercase transform: labels carry units such as "Dimensions (mm)".
+          letterSpacing: '.03em',
+          mb: 0.5,
+        }}
+      >
+        {attr.label}
+        {attr.pending && (
+          // Decoration only: kept out of the accessible name so label lookups still match.
+          <Box component="span" aria-hidden sx={{ ml: 0.4, color: 'warning.main' }}>
+            *
+          </Box>
+        )}
+      </Typography>
+      {attr.pending ? (
+        <Typography
+          noWrap
+          data-attr-pending
+          sx={{ fontSize: fs.bodyStrong, fontStyle: 'italic', color: 'probe.textFaint' }}
+        >
+          {t('pendingContract.value')}
+        </Typography>
+      ) : attr.editor ? (
+        <Box sx={HIDE_FIELD_LABEL}>{attr.editor}</Box>
+      ) : (
+        // A div, because the value may be a chip row (Stack); a <div> inside <p> warns.
+        <Typography component="div" noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 500 }}>
+          {attr.value || '—'}
+        </Typography>
+      )}
+    </Box>
+  );
   const inBody = tabs?.placement === 'body';
   const hasBody = children !== undefined && children !== null && children !== false;
   const tabRow = tabs && (
@@ -225,56 +283,27 @@ export default function MasterDetailShell({
       <Box className={editing ? 'probe-form' : undefined} sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {attributes && attributes.length > 0 && (
           <>
-            <Box
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: attributeMinWidth
-                  ? `repeat(auto-fit, minmax(min(${attributeMinWidth}px, calc(50% - 10px)), 1fr))`
-                  : { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)' },
-                gap: '16px 20px',
-                px: 2.5,
-                py: 2.25,
-              }}
-            >
-              {attributes.map((attr) => (
-                <Box key={attr.label} sx={{ minWidth: 0 }}>
-                  <Typography
-                    sx={{
-                      fontSize: fs.tableHead,
-                      fontWeight: 600,
-                      color: 'probe.textFaint',
-                      // No uppercase transform: labels carry units such as "Dimensions (mm)".
-                      letterSpacing: '.03em',
-                      mb: 0.5,
-                    }}
-                  >
-                    {attr.label}
-                    {attr.pending && (
-                      // Decoration only: kept out of the accessible name so label lookups still match.
-                      <Box component="span" aria-hidden sx={{ ml: 0.4, color: 'warning.main' }}>
-                        *
-                      </Box>
-                    )}
-                  </Typography>
-                  {attr.pending ? (
-                    <Typography
-                      noWrap
-                      data-attr-pending
-                      sx={{ fontSize: fs.bodyStrong, fontStyle: 'italic', color: 'probe.textFaint' }}
-                    >
-                      {t('pendingContract.value')}
-                    </Typography>
-                  ) : attr.editor ? (
-                    <Box sx={HIDE_FIELD_LABEL}>{attr.editor}</Box>
-                  ) : (
-                    // A div, because the value may be a chip row (Stack); a <div> inside <p> warns.
-                    <Typography component="div" noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 500 }}>
-                      {attr.value || '—'}
-                    </Typography>
-                  )}
-                </Box>
-              ))}
-            </Box>
+            {primaryCells.length > 0 && (
+              <Box sx={{ ...gridSx, pt: 2.25, pb: advancedCells.length > 0 ? 1 : 2.25 }}>{primaryCells.map(cell)}</Box>
+            )}
+            {advancedCells.length > 0 && (
+              <>
+                {!editing && (
+                  <Box sx={{ px: 1.75, pb: showAdvanced ? 1 : 1.5, pt: primaryCells.length > 0 ? 0 : 1.5 }}>
+                    <AdvancedToggle
+                      open={showAdvanced}
+                      count={advancedCells.length}
+                      onToggle={() => setAdvancedOpen(!advancedOpen)}
+                    />
+                  </Box>
+                )}
+                {showAdvanced && (
+                  <Box sx={{ ...gridSx, pt: editing ? 0 : 0.5, pb: 2.25 }} data-testid="detail-advanced">
+                    {advancedCells.map(cell)}
+                  </Box>
+                )}
+              </>
+            )}
             {attributes.some((attr) => attr.pending) && (
               <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', px: 2.5, pb: 1.75, mt: -1 }}>
                 {t('pendingContract.legend')}

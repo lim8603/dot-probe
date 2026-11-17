@@ -1247,8 +1247,6 @@
       "runModeByPromotion": "只有升级闸门才能将解决方案切换为实机",
       "title": "固定构成",
       "count": "{{count}} 项",
-      "colItem": "项目",
-      "colValue": "值",
       "background": "背景",
       "viewLineage": "查看版本谱系",
       "policies": "策略与规则",

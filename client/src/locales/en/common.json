@@ -113,7 +113,8 @@
   },
   "detail": {
     "compose": "Compose",
-    "editing": "Editing"
+    "editing": "Editing",
+    "advanced": "More properties ({{count}})"
   },
   "editBar": {
     "label": "Save bar",

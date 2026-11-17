@@ -113,7 +113,8 @@
   },
   "detail": {
     "compose": "构成",
-    "editing": "编辑中"
+    "editing": "编辑中",
+    "advanced": "更多属性（{{count}}）"
   },
   "editBar": {
     "label": "保存栏",
