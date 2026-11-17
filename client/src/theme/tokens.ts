@@ -49,6 +49,16 @@ export const color = {
   'mode-manual': { light: '#8E24AA', dark: '#8E24AA' },
   'mode-maintenance': { light: '#546E7A', dark: '#78909C' },
   'zone-wait': { light: '#8E24AA', dark: '#BA68C8' },
+  'map-canvas': { light: '#EEF1F4', dark: '#181C1F' },
+  'map-placeholder': { light: '#9AA5AF', dark: '#555555' },
+  'map-payload': { light: '#455A64', dark: '#90A4AE' },
+  'drawing-canvas': { light: '#FBFCFD', dark: '#171717' },
+  'drawing-structure': { light: '#37474F', dark: '#E8E8E8' },
+  'drawing-line': { light: '#546E7A', dark: '#7E9AAE' },
+  'drawing-excluded': { light: '#90A4AE', dark: '#8D8D8D' },
+  'drawing-ghost': { light: '#B0BEC5', dark: '#5C6B74' },
+  'brand-deep': { light: '#123772', dark: '#123772' },
+  'brand-night': { light: '#101827', dark: '#101827' },
 } as const satisfies Record<string, Themed>;
 
 export type ColorToken = keyof typeof color;
