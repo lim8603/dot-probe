@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, robotTopAlarm } from './robotStatus';
+import {
+  STATUS_TONE,
+  alarmGradeMark,
+  modeIsTrustworthy,
+  modeMark,
+  poseSource,
+  robotTopAlarm,
+  speedFraction,
+  speedText,
+} from './robotStatus';
 import type { AlarmLive } from './fleetTypes';
 
 describe('modeMark', () => {
@@ -121,5 +130,52 @@ describe('robotTopAlarm', () => {
 
   it('returns null when the robot has no alarm', () => {
     expect(robotTopAlarm([alarm('r2', 'Critical', 5)], 'r1')).toBeNull();
+  });
+});
+
+describe('poseSource', () => {
+  const pose = { x: 1, y: 2, theta: 0 };
+
+  it('reads a measured pose as localized, even with a seed still stored', () => {
+    expect(poseSource({ livePose: pose, seedPose: pose })).toBe('localized');
+  });
+
+  it('reads a seed alone as a seed, never as localized', () => {
+    expect(poseSource({ livePose: null, seedPose: pose })).toBe('seed');
+  });
+
+  it('reads neither as unknown', () => {
+    expect(poseSource({ livePose: null, seedPose: null })).toBe('unknown');
+  });
+});
+
+describe('speedFraction', () => {
+  it('fills the arc by speed over the reported limit', () => {
+    expect(speedFraction(0.6, 1.2)).toBeCloseTo(0.5);
+  });
+
+  it('reads reverse driving by its magnitude', () => {
+    expect(speedFraction(-0.3, 1.2)).toBeCloseTo(0.25);
+  });
+
+  it('clamps a speed above the limit to a full arc', () => {
+    expect(speedFraction(1.5, 1.2)).toBe(1);
+  });
+
+  it('draws nothing without a speed or a usable limit', () => {
+    expect(speedFraction(null, 1.2)).toBeNull();
+    expect(speedFraction(0.5, null)).toBeNull();
+    expect(speedFraction(0.5, 0)).toBeNull();
+  });
+});
+
+describe('speedText', () => {
+  it('prints two decimals without a sign', () => {
+    expect(speedText(0.8)).toBe('0.80');
+    expect(speedText(-0.25)).toBe('0.25');
+  });
+
+  it('prints a dash for an unknown speed', () => {
+    expect(speedText(null)).toBe('—');
   });
 });

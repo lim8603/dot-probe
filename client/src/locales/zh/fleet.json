@@ -680,12 +680,25 @@
     "close": "关闭",
     "battery": "电量",
     "zone": "区域",
-    "link": "连接",
     "estop": "急停",
-    "linkUp": "已连接",
-    "linkLost": "已断开",
-    "pose": "位置",
-    "poseUnknown": "未知"
+    "poseUnknown": "位置未知",
+    "poseSource": {
+      "localized": "已定位",
+      "seed": "初始位置"
+    },
+    "poseTip": {
+      "localized": "机器人自己知道所在位置",
+      "seed": "人工放置的初始位置 · 机器人尚不知道自己的位置",
+      "unknown": "既没有机器人的位置，也没有人工放置的初始位置"
+    },
+    "loadAboard": "有货",
+    "loadEmpty": "无货",
+    "alarm": "报警",
+    "noAlarm": "无报警",
+    "speed": "速度",
+    "speedLimit": "最高速度 {{limit}} m/s · 机器人上报的值",
+    "speedLimitUnknown": "机器人未上报最高速度",
+    "details": "详细信息"
   },
   "zoneState": {
     "occupied": "在场 {{names}}",

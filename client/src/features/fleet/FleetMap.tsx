@@ -676,6 +676,16 @@ export default function FleetMap({
     return zone ? zone.name : null;
   }, [selectedMarker, doc]);
 
+  /**
+   * Where the selected robot is heading, for its popup: the last route node's name, or its id when
+   * unnamed. Unlike the map's destination chip it does not wait for the route layer to be on.
+   */
+  const popupDestination = useMemo(() => {
+    if (!selectedRobot || !doc || selectedRobot.route.length === 0) return null;
+    const lastId = selectedRobot.route[selectedRobot.route.length - 1];
+    return doc.nodes.find((n) => n.id === lastId)?.label ?? lastId;
+  }, [selectedRobot, doc]);
+
   // Planned route and trail: selected robot only, and only while the route toggle is on. The route is
   // derived anew on every frame but keeps its identity while it runs through the same points, so the
   // map rebuilds it only when the robot moves or the route changes.
@@ -921,6 +931,7 @@ export default function FleetMap({
             <RobotPopup
               robot={selectedRobot}
               zoneLabel={zoneLabel}
+              destinationLabel={popupDestination}
               poseKnown={selectedMarker !== null}
               alarm={selectedRobotAlarm}
               alarms={alarms}

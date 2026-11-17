@@ -631,3 +631,16 @@ MUI 에 대응이 없고, 시안이 인라인 SVG 로 직접 그린다. 구현�
 | --- | --- |
 | 검사 행 「예외 허용」 | §12 `lock-open` |
 | 검사 행 「예외 해제」 | §5 `lock` |
+
+## 33. 로봇 계기판 팝업 (2026-11-17 Lux #454 · TASK-250 S1)
+
+**새 이름 셋 — `pose-fixed` · `pose-seed` · `pose-off`.** 계기판 칸 「측위」는 위치를 누가 아는지(로봇 측위 · 사람이 놓은 초기 위치 · 모름)를 가른다. 「초기 위치 지정」 버튼의 `coordinate`(`MyLocationOutlined`)는 좌표를 **고치는 도구**라는 뜻이라 함께 쓰지 않는다 — 같은 팝업에 둘 다 서므로 도형이 갈려야 한다. 늘 글자(「측위」 · 「초기 위치」 · 「모름」)와 함께 선다(규칙 19).
+
+| 자리 | 이름 | MUI |
+| --- | --- | --- |
+| 계기판 「측위」 — 로봇이 스스로 위치를 앎 | `pose-fixed` | `GpsFixedOutlined` |
+| 계기판 「측위」 — 사람이 놓은 초기 위치만 | `pose-seed` | `GpsNotFixedOutlined` |
+| 계기판 「측위」 — 모름 | `pose-off` | `GpsOffOutlined` |
+| 계기판 「배터리」 · 「짐」 · 「알람」 | §3 `battery` · §1 `package` · §3 `alert-triangle` 재사용 | — |
+| 「세부 정보」 접기 · 펴기 | §2 `chevron-right` · `chevron-down` | — |
+| 속도 반원 | 아이콘 없음 — 그린 호 + 숫자 + `m/s` | — |

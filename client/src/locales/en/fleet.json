@@ -680,12 +680,25 @@
     "close": "Close",
     "battery": "Battery",
     "zone": "Zone",
-    "link": "Link",
     "estop": "E-Stop",
-    "linkUp": "Connected",
-    "linkLost": "Lost",
-    "pose": "Pose",
-    "poseUnknown": "Unknown"
+    "poseUnknown": "Pose unknown",
+    "poseSource": {
+      "localized": "Localized",
+      "seed": "Initial pose"
+    },
+    "poseTip": {
+      "localized": "The robot knows where it is",
+      "seed": "An initial pose a person placed · the robot does not know where it is yet",
+      "unknown": "Neither the robot's pose nor an initial pose a person placed"
+    },
+    "loadAboard": "Laden",
+    "loadEmpty": "Empty",
+    "alarm": "Alarm",
+    "noAlarm": "No alarm",
+    "speed": "Speed",
+    "speedLimit": "Top speed {{limit}} m/s · as the robot reports",
+    "speedLimitUnknown": "The robot reports no top speed",
+    "details": "Details"
   },
   "zoneState": {
     "occupied": "Occupied {{names}}",

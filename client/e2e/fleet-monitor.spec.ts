@@ -831,7 +831,9 @@ test('monitor - a disabled robot stays listed with an "unavailable" chip beside 
   // so `Working` and unavailable are true at the same time.
   await expect(page.locator('[data-robot-unavailable]')).toHaveText(ko.override.unavailable);
   await expect(page.getByText(ko.status.Working).first()).toBeVisible();
-  // It is also stated in text, so disabled is not read as stopped.
+  // It is also stated in text beside the switch, in the popup's folded details, so disabled is not
+  // read as stopped.
+  await page.locator('[data-popup-details]').click();
   await expect(page.locator('[data-robot-off-note]')).toHaveText(ko.override.robotNote);
 });
 
@@ -966,6 +968,9 @@ test('monitor - a laden robot without a sensor is marked, and confirming the sam
   await expect(row.locator('[data-payload-chip="laden"]')).toHaveText(ko.payload.ladenChip);
   await row.click();
 
+  // A load that agrees is read on the dashboard; its memory, sensor and settling are in the details.
+  await expect(page.locator('[data-popup-gauge="load"]')).toHaveText(ko.popup.loadAboard);
+  await page.locator('[data-popup-details]').click();
   const section = page.locator('[data-popup-payload="laden"]');
   await expect(section.locator('[data-payload-sensor]')).toHaveText(ko.payload.noSensor);
   await section.locator('[data-payload-confirm="aboard"]').click();
@@ -987,7 +992,7 @@ test('monitor - a laden robot without a sensor is marked, and confirming the sam
   await page.getByRole('button', { name: ko.map.fit }).click();
   await page.locator('[data-chip="robot"]').click();
   await row.click();
-  await expect(section).toBeVisible();
+  await expect(page.locator('[data-popup-details="folded"]')).toBeVisible();
   const viewport = (await page.locator('.ol-viewport').first().boundingBox())!;
   await expect(async () => {
     const head = (await page.getByRole('button', { name: ko.popup.close }).boundingBox())!;
@@ -997,7 +1002,7 @@ test('monitor - a laden robot without a sensor is marked, and confirming the sam
   await expect(section).toHaveCount(0);
 });
 
-test('monitor - a robot popup asks for its drive limits only unfolded, and names what set each', async ({
+test('monitor - a robot popup reads its drive limits once for the speed gauge, again only unfolded, and names what set each', async ({
   page,
   request,
   cleanup,
@@ -1035,10 +1040,13 @@ test('monitor - a robot popup asks for its drive limits only unfolded, and names
   await page.locator('[data-chip="robot"]').click();
   await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
 
-  // The fleet keeps the limits off the frame: a folded section asks for nothing.
+  // The fleet keeps the limits off the frame: the speed gauge reads its scale once, and the folded
+  // details ask for nothing more.
+  await expect.poll(() => asked).toBe(1);
+  await page.locator('[data-popup-details]').click();
   const section = page.locator('[data-popup-drive-limits]');
   await expect(section).toHaveAttribute('data-popup-drive-limits', 'folded');
-  expect(asked).toBe(0);
+  expect(asked).toBe(1);
   await section.getByRole('button', { name: '주행 제한값' }).click();
   await expect(section.locator('[data-axis="speed_mps"]')).toContainText('감속에 묶임');
   await expect(section.locator('[data-axis="lateral_accel_mps2"]')).toContainText('프로파일 · open-tank');
@@ -1078,6 +1086,7 @@ test('monitor - a robot driving without drive settings shows its hardware limits
   await page.locator('[data-chip="robot"]').click();
   await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
 
+  await page.locator('[data-popup-details]').click();
   const section = page.locator('[data-popup-drive-limits]');
   await section.getByRole('button', { name: '주행 제한값' }).click();
   await expect(section.locator('[data-drive-limits-without-settings]')).toHaveText(
@@ -1207,9 +1216,11 @@ test('monitor - a finished check keeps an unconfirmed step open with its alarm, 
   await expect(active.getByRole('listitem')).toHaveCount(1);
   await expect(active).toContainText('Charge contactor not confirmed open');
 
-  // All passed folds behind its header and opens on a press.
+  // All passed is a detail: it sits in the popup's folded details, folds behind its own header and
+  // opens on a press.
   await page.locator('[data-chip="robot"]').click();
   await page.getByRole('option').filter({ hasText: FAULT_ROBOT.serial_number }).click();
+  await page.locator('[data-popup-details]').click();
   const folded = page.locator('[data-popup-self-check="allPassed"]');
   await expect(folded).toContainText(ko.selfCheck.allPassed);
   await expect(folded.locator('[data-self-check-step]')).toHaveCount(0);
@@ -1218,6 +1229,7 @@ test('monitor - a finished check keeps an unconfirmed step open with its alarm, 
 
   // A robot that sends no check says so rather than hiding the section.
   await page.getByRole('option').filter({ hasText: silent.serial_number }).click();
+  await page.locator('[data-popup-details]').click();
   await expect(page.locator('[data-popup-self-check="unknown"]')).toContainText(ko.selfCheck.unknown);
 });
 

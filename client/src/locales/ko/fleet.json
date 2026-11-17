@@ -680,12 +680,25 @@
     "close": "닫기",
     "battery": "배터리",
     "zone": "구역",
-    "link": "연결",
     "estop": "비상",
-    "linkUp": "연결됨",
-    "linkLost": "연결 끊김",
-    "pose": "위치",
-    "poseUnknown": "미상"
+    "poseUnknown": "위치 미상",
+    "poseSource": {
+      "localized": "측위",
+      "seed": "초기 위치"
+    },
+    "poseTip": {
+      "localized": "로봇이 스스로 위치를 압니다",
+      "seed": "사람이 놓은 초기 위치 · 로봇은 아직 위치를 모릅니다",
+      "unknown": "로봇의 위치도, 사람이 놓은 초기 위치도 없습니다"
+    },
+    "loadAboard": "짐 있음",
+    "loadEmpty": "짐 없음",
+    "alarm": "알람",
+    "noAlarm": "알람 없음",
+    "speed": "속도",
+    "speedLimit": "최고 속도 {{limit}} m/s · 로봇이 보고한 값",
+    "speedLimitUnknown": "로봇이 보고한 최고 속도가 없습니다",
+    "details": "세부 정보"
   },
   "zoneState": {
     "occupied": "재실 {{names}}",

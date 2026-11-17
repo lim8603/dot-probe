@@ -76,6 +76,10 @@ export {
   GridOnOutlined as GridOn,
   ExpandMoreOutlined as ExpandMore,
   FormatListBulletedOutlined as FormatListBulleted,
+  // A robot's own localization: fixed, a person's seed only, none (icon-map `pose-*`).
+  GpsFixedOutlined as GpsFixed,
+  GpsNotFixedOutlined as GpsNotFixed,
+  GpsOffOutlined as GpsOff,
   GroupOutlined as Group,
   HistoryOutlined as History,
   HourglassEmptyOutlined as HourglassEmpty,
