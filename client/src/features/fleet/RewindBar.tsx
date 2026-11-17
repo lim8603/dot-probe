@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useRef } from 'react';
-import { Box, ButtonBase, Stack, Tooltip, Typography, alpha, useTheme } from '@mui/material';
+import { Box, Button, IconButton, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography, alpha, useTheme } from '@mui/material';
 import {
   History as HistoryIcon,
   Pause as PauseIcon,
@@ -449,7 +449,7 @@ export default function RewindBar({
 
       {/* ── Control row ── */}
       <Stack direction="row" alignItems="center" spacing="8px">
-        <ButtonBase
+        <IconButton
           aria-label={isLive ? t('rewind.enterPause') : mode === 'playing' ? t('rewind.pause') : t('rewind.play')}
           disabled={loading}
           onClick={() => (isLive ? onEnter() : onPlayPause())}
@@ -460,46 +460,50 @@ export default function RewindBar({
             border: isLive ? `1px solid ${theme.palette.divider}` : `1px solid ${REWIND_ACCENT}`,
             bgcolor: isLive ? 'transparent' : REWIND_ACCENT,
             color: isLive ? 'text.secondary' : 'common.white',
+            '&:hover': { bgcolor: isLive ? 'action.hover' : alpha(REWIND_ACCENT, 0.85) },
           }}
         >
           {isLive || mode === 'playing' ? <PauseIcon sx={{ fontSize: 18 }} /> : <PlayIcon sx={{ fontSize: 18 }} />}
-        </ButtonBase>
+        </IconButton>
 
-        {/* Speed, segmented; disabled while live. */}
-        <Stack
-          direction="row"
-          role="group"
+        {/* Speed, segmented; rests while live, so even the selected cell is grey then. Orange is the rewind colour. */}
+        <ToggleButtonGroup
+          exclusive
+          value={speed}
+          onChange={(_, value: RewindSpeed | null) => value !== null && onSpeed(value)}
+          disabled={isLive}
           aria-label={t('rewind.speedAria')}
           sx={{
             gap: '2px',
             p: '2px',
             borderRadius: '7px',
             bgcolor: 'probe.bgHover',
-            opacity: isLive ? 0.4 : 1,
-            pointerEvents: isLive ? 'none' : 'auto',
+            '& .MuiToggleButton-root': {
+              px: '8px',
+              py: '3px',
+              border: 0,
+              borderRadius: '5px !important',
+              fontSize: fs.tag,
+              fontWeight: 700,
+              lineHeight: 1.5,
+              fontVariantNumeric: 'tabular-nums',
+              color: 'text.secondary',
+            },
+            '& .MuiToggleButton-root.Mui-selected': {
+              color: 'common.white',
+              bgcolor: REWIND_ACCENT,
+              '&:hover': { bgcolor: alpha(REWIND_ACCENT, 0.85) },
+            },
+            '& .MuiToggleButton-root.Mui-disabled': { color: 'text.disabled' },
+            '& .MuiToggleButton-root.Mui-selected.Mui-disabled': { color: 'text.secondary', bgcolor: 'action.selected' },
           }}
         >
           {SPEEDS.map((value) => (
-            <ButtonBase
-              key={value}
-              aria-pressed={speed === value}
-              onClick={() => onSpeed(value)}
-              sx={{
-                px: '8px',
-                py: '3px',
-                borderRadius: '5px',
-                fontSize: fs.tag,
-                fontWeight: 700,
-                fontVariantNumeric: 'tabular-nums',
-                // Speed rests while live, so even the selected cell is grey; orange is the rewind color.
-                color: speed === value && !isLive ? 'common.white' : 'text.secondary',
-                bgcolor: speed === value ? (isLive ? 'action.selected' : REWIND_ACCENT) : 'transparent',
-              }}
-            >
+            <ToggleButton key={value} value={value}>
               {value}×
-            </ButtonBase>
+            </ToggleButton>
           ))}
-        </Stack>
+        </ToggleButtonGroup>
 
         {/* Mode badge */}
         <Stack
@@ -553,25 +557,14 @@ export default function RewindBar({
         <Box sx={{ flex: 1 }} />
 
         {!isLive && (
-          <ButtonBase
+          <Button
+            variant="contained"
             onClick={onExit}
-            sx={{
-              height: 30,
-              px: '13px',
-              borderRadius: '7px',
-              fontSize: fs.label,
-              fontWeight: 700,
-              color: 'primary.contrastText',
-              bgcolor: 'primary.main',
-              boxShadow: 1,
-              gap: '6px',
-              flex: 'none',
-              whiteSpace: 'nowrap',
-            }}
+            startIcon={<LiveIcon />}
+            sx={{ height: 30, flex: 'none', whiteSpace: 'nowrap' }}
           >
-            <LiveIcon sx={{ fontSize: 14 }} />
             {t('rewind.returnLive')}
-          </ButtonBase>
+          </Button>
         )}
 
         {/*
@@ -580,7 +573,7 @@ export default function RewindBar({
          */}
         {onOpenSettings && (
           <Tooltip title={t('fleetSettings.open')}>
-            <ButtonBase
+            <IconButton
               aria-label={t('fleetSettings.open')}
               data-fleet-settings
               onClick={onOpenSettings}
@@ -594,7 +587,7 @@ export default function RewindBar({
               }}
             >
               <SettingsIcon sx={{ fontSize: 16 }} />
-            </ButtonBase>
+            </IconButton>
           </Tooltip>
         )}
       </Stack>

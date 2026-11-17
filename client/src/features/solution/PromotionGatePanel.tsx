@@ -20,10 +20,12 @@ import {
   Cancel as CancelOutlinedIcon,
   CheckCircle as CheckCircleOutlineIcon,
   HourglassEmpty as HourglassEmptyIcon,
+  Lock as LockIcon,
   LockOpen as LockOpenIcon,
   Schedule as ScheduleIcon,
   SwapHoriz as SwapHorizIcon,
 } from '../../components/icons';
+import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../../features/ui/uiSlice';
@@ -479,16 +481,13 @@ export default function PromotionGatePanel({
                     data-testid={`gate-check-${row.key}`}
                     secondaryAction={
                       showWaive ? (
-                        <Button
-                          color="warning"
-                          onClick={() => setWaiving({ key: row.key, reason: '' })}
-                        >
-                          {t('gate.waive')}
-                        </Button>
+                        <RowIconButton title={t('gate.waive')} onClick={() => setWaiving({ key: row.key, reason: '' })}>
+                          <LockOpenIcon />
+                        </RowIconButton>
                       ) : waiver && canWaive ? (
-                        <Button onClick={() => void removeWaiver(row.key)}>
-                          {t('gate.unwaive')}
-                        </Button>
+                        <RowIconButton title={t('gate.unwaive')} onClick={() => void removeWaiver(row.key)}>
+                          <LockIcon />
+                        </RowIconButton>
                       ) : undefined
                     }
                   >

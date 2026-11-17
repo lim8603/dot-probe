@@ -7,6 +7,8 @@ import {
   IconButton,
   MenuItem,
   Stack,
+  Tab,
+  Tabs,
   TextField,
   Tooltip,
   Typography,
@@ -672,45 +674,25 @@ function OrderDialog({
         </IconButton>
       </Stack>
 
-      {/* Order kind tabs; values survive switching tabs. */}
-      <Stack
-        direction="row"
-        spacing={0.75}
-        sx={{ px: 2.25, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}
+      {/* Order kind tabs, the same tab row as the detail cards; values survive switching tabs. */}
+      <Tabs
+        value={kind}
+        onChange={(_, next: typeof kind) => {
+          setKind(next);
+          setRejects([]);
+        }}
+        sx={{ px: 1.25, minHeight: 40, borderBottom: 1, borderColor: 'divider', flex: 'none' }}
       >
-        {kinds.map((k) => {
-          const on = k === kind;
-          return (
-            <Box
-              key={k}
-              role="tab"
-              aria-selected={on}
-              data-order-kind={k}
-              onClick={() => {
-                setKind(k);
-                setRejects([]);
-              }}
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                height: 30,
-                px: 1.5,
-                borderRadius: '7px',
-                cursor: 'pointer',
-                fontSize: fs.label,
-                fontWeight: on ? 700 : 600,
-                whiteSpace: 'nowrap',
-                color: on ? 'primary.main' : 'text.secondary',
-                bgcolor: on ? alpha(theme.palette.primary.main, 0.14) : 'transparent',
-                border: '1px solid',
-                borderColor: on ? 'primary.main' : 'divider',
-              }}
-            >
-              {t(`order.kind.${k}`)}
-            </Box>
-          );
-        })}
-      </Stack>
+        {kinds.map((k) => (
+          <Tab
+            key={k}
+            value={k}
+            data-order-kind={k}
+            label={t(`order.kind.${k}`)}
+            sx={{ minHeight: 40, py: 0, fontSize: fs.label, fontWeight: 700 }}
+          />
+        ))}
+      </Tabs>
 
       {/* Body */}
       <Box sx={{ px: 2.25, py: 2, display: 'flex', flexDirection: 'column', gap: 2, overflowY: 'auto' }}>

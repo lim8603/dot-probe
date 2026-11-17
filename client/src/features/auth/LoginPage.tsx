@@ -174,6 +174,7 @@ export default function LoginPage() {
           <Button
             fullWidth
             variant="outlined"
+            color="inherit"
             sx={{ py: 1.1 }}
             startIcon={<Box sx={{ width: 16, height: 16, borderRadius: 1, border: '2px solid', borderColor: 'secondary.main' }} />}
           >
