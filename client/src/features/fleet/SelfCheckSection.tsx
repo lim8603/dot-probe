@@ -63,7 +63,6 @@ export default function SelfCheckSection({
     <Stack
       spacing={0.75}
       data-popup-self-check={view.headline}
-      sx={{ px: 1.1, py: 1, mx: -0.25, borderRadius: 1.5, border: 1, borderColor: 'divider' }}
     >
       <Stack
         direction="row"

@@ -43,7 +43,6 @@ export default function DriveLimitsSection({ load }: { load: (signal: AbortSigna
     <Stack
       spacing={0.75}
       data-popup-drive-limits={open ? 'open' : 'folded'}
-      sx={{ px: 1.1, py: 1, mx: -0.25, borderRadius: 1.5, border: 1, borderColor: 'divider' }}
     >
       <Stack
         direction="row"
@@ -54,6 +53,8 @@ export default function DriveLimitsSection({ load }: { load: (signal: AbortSigna
         onClick={() => setOpen(!open)}
         sx={{ cursor: 'pointer' }}
       >
+        {/* The header has no icon by design; the gap keeps its words in line with the rows above. */}
+        <Box sx={{ width: 15, flex: 'none' }} />
         <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, color: 'text.secondary', flex: 1 }}>
           {t('driveLimits.live.title')}
         </Typography>
