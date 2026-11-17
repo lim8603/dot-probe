@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Box,
   Button,
@@ -61,6 +61,7 @@ import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
 import RobotPopup from './RobotPopup';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
+import { NON_MODAL, useCloseOnOutsidePress } from './nonModalPanel';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import type { HeldMission } from './heldApi';
 import type { AlarmLive, Robot, ZoneLive } from './fleetTypes';
@@ -392,6 +393,14 @@ export default function FleetMap({
   // Toolbar search shares its place with the display options menu: opening one closes the other.
   const [searchAt, setSearchAt] = useState<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
+  const layerPanelRef = useRef<HTMLDivElement | null>(null);
+  const searchPanelRef = useRef<HTMLDivElement | null>(null);
+  const closeSearch = () => {
+    setSearchAt(null);
+    setQuery('');
+  };
+  useCloseOnOutsidePress(layerMenuAt, layerPanelRef, () => setLayerMenuAt(null));
+  useCloseOnOutsidePress(searchAt, searchPanelRef, closeSearch);
   /**
    * World object picked on the map (ADR-068), stored **bound to the live solution**.
    *
@@ -1089,15 +1098,19 @@ export default function FleetMap({
       </Paper>
       {/* Toolbar search: a popover in the same place and width as display options. */}
       <Popover
+        {...NON_MODAL}
         open={searchAt !== null}
         anchorEl={searchAt}
-        onClose={() => {
-          setSearchAt(null);
-          setQuery('');
-        }}
+        onClose={closeSearch}
         anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'left' }}
-        slotProps={{ paper: { sx: { width: SEARCH_WIDTH, ml: 1 }, 'data-testid': 'map-search-popover' } as never }}
+        slotProps={{
+          paper: {
+            ref: searchPanelRef,
+            sx: { width: SEARCH_WIDTH, ml: 1, pointerEvents: 'auto' },
+            'data-testid': 'map-search-popover',
+          } as never,
+        }}
       >
         <Box sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: 'divider' }}>
           <InputBase
@@ -1118,7 +1131,13 @@ export default function FleetMap({
           onPick={pickHit}
         />
       </Popover>
-      <Menu anchorEl={layerMenuAt} open={layerMenuAt !== null} onClose={() => setLayerMenuAt(null)}>
+      <Menu
+        {...NON_MODAL}
+        anchorEl={layerMenuAt}
+        open={layerMenuAt !== null}
+        onClose={() => setLayerMenuAt(null)}
+        slotProps={{ paper: { ref: layerPanelRef, sx: { pointerEvents: 'auto' } } }}
+      >
         {FLEET_LAYER_KEYS.map((key) => (
           <MenuItem key={key} dense onClick={() => toggleLayer(key)}>
             <Checkbox checked={visibility[key]} sx={{ mr: 0.5, p: 0.5 }} />

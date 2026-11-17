@@ -1325,6 +1325,23 @@ test('monitor view - the selected robot planned route and zone occupancy reach t
   // Turning the toggle off removes the route.
   await pathToggle.click();
   await expect.poll(routeFeatures).toBe(0);
+
+  // The panel is not modal: with it open, the wheel still zooms the map and the panel stays.
+  const resolution = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __probeLayoutTest?: { map?: { getView(): { getResolution(): number | undefined } } };
+          }
+        ).__probeLayoutTest?.map?.getView().getResolution() ?? -1,
+    );
+  const before = await resolution();
+  const viewport = await page.locator('.ol-viewport').first().boundingBox();
+  await page.mouse.move(viewport!.x + viewport!.width / 2, viewport!.y + viewport!.height / 2);
+  await page.mouse.wheel(0, -600);
+  await expect.poll(resolution).toBeLessThan(before);
+  await expect(pathToggle).toBeVisible();
   await page.keyboard.press('Escape');
 
   await request.post(`/api/v1/solutions/${live.solutionId}/stop`, live.auth);
