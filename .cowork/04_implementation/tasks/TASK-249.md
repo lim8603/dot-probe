@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#449)** — S0 Done(Pulse #447 · `docs/hardwares/representative_devices_survey.md`) · 다음 = S1 안전 스캐너 요구사항 |
+| 상태 | **In Progress (#451)** — S0 Done(Pulse #447 · `docs/hardwares/representative_devices_survey.md`) · **S1 Done**(Pulse #447 · `docs/hardwares/safety_scanner_requirements.md` · merge `5b1212ae`) · 다음 = S2 서보 드라이브 요구사항(Pulse) |
 | Milestone | MS-010 후속(장치 · 부착물 프레임워크) |
 | 담당 | Pulse · 등록 · 흐름 = Forge(메인) |
 | 근거 | Pulse 세션 로그 #447(`session_2026-11-16_002.md`) ③-4 — Master 「스텁만 있는 포트는 인터넷 조사 먼저 · 포트 구현 TASK 가 있는지 확인하고 없으면 수행해야 하지 않을까?」 → 「권고대로 하자 · 그래도 가장 많이 쓰는 대표 디바이스 조사는 한 번 해 놓자」 |
