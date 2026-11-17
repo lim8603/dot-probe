@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#453)** — S0 Done(Pulse #447 · `docs/hardwares/representative_devices_survey.md`) · **S1 Done**(Pulse #447 · `docs/hardwares/safety_scanner_requirements.md` · merge `5b1212ae`) · **S2 Done**(Pulse #453 · `docs/hardwares/servo_drive_requirements.md` · §2B · merge `0cc9d9b5`) · **S3 Done**(Pulse #453 · `docs/hardwares/imu_requirements.md` · §2C) · 다음 = S4 컨택터 · 안전 PLC · 브레이크 해제 |
+| 상태 | **In Progress (#453)** — S0 Done(Pulse #447 · `docs/hardwares/representative_devices_survey.md`) · **S1 Done**(Pulse #447 · `docs/hardwares/safety_scanner_requirements.md` · merge `5b1212ae`) · **S2 Done**(Pulse #453 · `docs/hardwares/servo_drive_requirements.md` · §2B · merge `0cc9d9b5`) · **S3 Done**(Pulse #453 · `docs/hardwares/imu_requirements.md` · §2C · merge `8da06dcd`) · **S4 Done**(Pulse #453 · `docs/hardwares/safety_power_path_requirements.md` · §2D) · 다음 = S5 PIO 모듈 |
 | Milestone | MS-010 후속(장치 · 부착물 프레임워크) |
 | 담당 | Pulse · 등록 · 흐름 = Forge(메인) |
 | 근거 | Pulse 세션 로그 #447(`session_2026-11-16_002.md`) ③-4 — Master 「스텁만 있는 포트는 인터넷 조사 먼저 · 포트 구현 TASK 가 있는지 확인하고 없으면 수행해야 하지 않을까?」 → 「권고대로 하자 · 그래도 가장 많이 쓰는 대표 디바이스 조사는 한 번 해 놓자」 |
@@ -42,6 +42,13 @@
 - IMU 는 하나 · 안전 장치가 아니다 — 없거나 끊기면 수평 판정에 기대는 동작(브레이크 해제 시험 · 서보 유지)이 안전한 쪽(체결 · 보류)으로 물러난다. 지금 소비처 둘(안전 스레드 기울기 · 위치 추정 입력) 모두 실제 사용은 뒤에 온다(시험은 기동 때 거절 · 반사판 위치 추정은 IMU 를 읽지 않음).
 - 필수 = 중력 포함 가속도 · 자이로 · 100 Hz 이상 · 표본 시각을 단조 시계로 옮길 카운터 · 1 s 안 보고 · 프로토콜 문서. 정밀도 = 기울기 0.2°(문턱 2° 의 1/10 · 가속도계 바이어스 ≈ 3.5 mg) · 자이로 바이어스 10 °/h 이하.
 - 포트 계약과 어긋나는 자리 여섯(문서 §6) — 큰 것 = ① 최신 값 하나만 넘겨 자이로 적분 표본이 버려짐 ② `timestamp_ms` 의 시계 · 단위 미정 ③ 장착 회전 칸 없음 ⑤ 가속도의 중력 포함 여부 미정. 위치 추정이 IMU 를 쓸 때(MS-013) · 첫 실드라이버 때(B2) 몫. 정할 것 없음.
+
+## 2D. S4 결과 (Pulse #453 · 근거 = Pulse 세션 로그 `session_2026-11-17_003.md`)
+
+- 안전 컨트롤러가 E-Stop · 스캐너 · 범퍼 · 리셋 버튼을 받아 드라이브 STO · 브레이크 · 메인 컨택터를 한 고리로 끊고, 로봇 SW 는 비안전 게이트웨이로 읽고 요청만 한다 · 로봇에 보이는 포트 넷(보호 정지 · 컨택터 · 브레이크 · 시스템 패널).
+- 하드웨어 몫 = PL d 이상 · 정지 순서(STO → 브레이크 → E-Stop 이면 컨택터) · 메인 컨택터는 안전 컨트롤러가 리셋 · 프리차지 뒤 닫는다(로봇 SW 는 끊기 요청만 — 지금 코드와 같음) · 수동 리셋(원격 리셋 안 씀 — `reset_bank` 호출 없음) · 미러 접점 융착 감지 · 프리차지 문턱.
+- 포트 계약과 어긋나는 자리(문서 §6) — 큰 것 = ① 안전 컨트롤러 하나가 여러 포트를 내는 바인딩 없음(필드버스는 슬레이브 하나 = 바인딩 하나 · Modbus TCP 는 포트마다 연결 · 알람도 포트 수만큼) ② 스위치 없는 브레이크는 체결 실패를 모르고 시작 시험도 `none` 뿐(실제 시험 = `holding_torque` · B96) ⑤ 컨택터 · 브레이크 포트에 시작 시험 결과 칸 없음(`main_contactor = "plc"` 의 결과를 받을 자리). 첫 안전 컨트롤러 드라이버(B2) · B96 몫.
+- Master 에게 물을 것 = 리셋 버튼 위치 · 누가 누르는가(현장 절차) — 시운전 때. 지금 정할 것 없음.
 
 ## 3. 하지 않는다
 

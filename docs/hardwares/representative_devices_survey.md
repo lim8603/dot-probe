@@ -36,7 +36,7 @@ USB · 시리얼(IMU · 게임패드 · 저가 라이다)과 GMSL2 · USB 3(뎁�
 | 안전 스캐너 | 실물은 ① 측정 스트림(비안전) ② 필드 세트 선택(안전 경로) ③ 안전 상태 셋으로 갈리고, 산업 AMR 은 측정 데이터를 주행 · 위치 추정에 겸용한다 | `ProtectiveStopPort`(②③) · `ScannerPort`(주행 스캔 · 연결 안 됨)가 따로 있다 → S1 |
 | 안전 PLC | 스캐너 · E-Stop · STO · 속도 감시를 한 장치가 묶고 로봇 PC 는 Modbus TCP 로 상태만 읽는다 | **어긋남 아님(S1 확인)** — `ProtectiveStopPort` 는 「여러 스캐너 앞의 안전 컨트롤러」를 장치 하나로 받도록 되어 있고(필드 세트 대조 · `SPEED_MONITORING` · 자가 시험 포함) 런타임은 보호 정지 장치를 하나만 붙인다 → [safety_scanner_requirements.md](safety_scanner_requirements.md) §1 |
 | 서보 드라이브 | CiA 402 상태기계 · STO / SBC · 브레이크 지연이 드라이브 몫 | `WheelDrive`(코어) · 실물 경로는 B96 · **S2 확인** — 드라이브 장치 포트 · 버스 바인딩 · 고장 알람 · 활성화 순서 · 단위 환산 · 조향 원점이 비어 있다(실드라이버 착수 몫) → [servo_drive_requirements.md](servo_drive_requirements.md) §6 |
-| 브레이크 해제 확인 | 서보용 · 휠 모듈 내장 브레이크는 해제 스위치가 대개 없다 | `VirtualBrakeBank` 는 스위치가 있는 꼴만 흉내 낸다 → S3 |
+| 브레이크 해제 확인 | 서보용 · 휠 모듈 내장 브레이크는 해제 스위치가 대개 없다 | `VirtualBrakeBank` 는 스위치가 있는 꼴만 흉내 낸다 · **S4 확인** — 스위치 없는 브레이크는 체결 실패를 모르고 시작 시험도 `none` 뿐(실제 시험 = 드라이브 토크 · B96) · 안전 컨트롤러 하나가 여러 포트를 내는 바인딩이 없다 → [safety_power_path_requirements.md](safety_power_path_requirements.md) §6 |
 | IMU | 실물은 거의 다 자이로가 있고 타임스탬프 지연 보정이 필요하다 | `VirtualImu` 는 자이로 없는 정지 로봇 · **S3 확인** — 포트가 최신 값 하나만 넘겨 자이로 적분 표본이 버려지고, 표본 시각 · 장착 회전 · 중력 포함 여부가 계약에 없다(위치 추정이 IMU 를 쓸 때 몫) → [imu_requirements.md](imu_requirements.md) §6 |
 | 무선 충전기 | 로봇 쪽 CAN 장치(충전 허가 · 상한 · 실측 전류) | 로봇 쪽 충전은 PIO 핸드셰이크 + 충전 컨택터로 흉내 · `ChargerPort` 는 관제 쪽 → S3 |
 | 감지 · 표시 I/O | 광전 · 범퍼 상태 · 표시등 · 팬 · E84 는 DIO / IO-Link 이고 신호 이름 매핑이 본체 | `IoMapPort`(연결 안 됨) · `IndicatorPort` · `PioPort` |
