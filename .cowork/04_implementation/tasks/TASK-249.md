@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#451)** — S0 Done(Pulse #447 · `docs/hardwares/representative_devices_survey.md`) · **S1 Done**(Pulse #447 · `docs/hardwares/safety_scanner_requirements.md` · merge `5b1212ae`) · 다음 = S2 서보 드라이브 요구사항(Pulse) |
+| 상태 | **In Progress (#453)** — S0 Done(Pulse #447 · `docs/hardwares/representative_devices_survey.md`) · **S1 Done**(Pulse #447 · `docs/hardwares/safety_scanner_requirements.md` · merge `5b1212ae`) · **S2 Done**(Pulse #453 · `docs/hardwares/servo_drive_requirements.md` · §2B) · 다음 = S3 이후(순서는 메인) · 정할 것 둘(§2B)은 메인을 거쳐 Master 에게 |
 | Milestone | MS-010 후속(장치 · 부착물 프레임워크) |
 | 담당 | Pulse · 등록 · 흐름 = Forge(메인) |
 | 근거 | Pulse 세션 로그 #447(`session_2026-11-16_002.md`) ③-4 — Master 「스텁만 있는 포트는 인터넷 조사 먼저 · 포트 구현 TASK 가 있는지 확인하고 없으면 수행해야 하지 않을까?」 → 「권고대로 하자 · 그래도 가장 많이 쓰는 대표 디바이스 조사는 한 번 해 놓자」 |
@@ -25,6 +25,13 @@
 - 안전 경로는 하드웨어에서 닫히고 로봇 SW 는 읽고 요청만 한다.
 - 포트 계약이 실물과 안 맞을 수 있는 자리 일곱 = 안전 스캐너의 세 역할 · 안전 PLC · 서보 · 브레이크 해제 스위치 · IMU 자이로 · 무선 충전기 · I/O 매핑 → S1 이후 요구사항에서 하나씩 판정.
 - 뒤에 정할 것(S2 부터 · 메인을 거쳐 Master 에게): CANopen 스택 = `canopen-rs` 를 쓸지 직접 만들지 · CiA 402 / ESI 를 저장소 안에 둘지 바깥 크레이트를 쓸지.
+
+## 2B. S2 결과 (Pulse #453 · 근거 = Pulse 세션 로그 `session_2026-11-17_003.md`)
+
+- 로봇에 보이는 것은 `WheelDrive` 하나 · 버스는 EtherCAT(CoE · CiA 402 · ETG.6010)이 기본이고 CANopen 은 보급형 · 주행 축 = CSV · 조향 축 = CSP · 오도메트리는 실제 위치(0x6064) 증분으로.
+- 하드웨어 몫 = STO(SIL 2 / PL d 이상) · 토크가 끊기면 브레이크 체결(SBC) · 실제 정지 감속 ≥ 모델 `brake_decel_mps2` · 통신이 끊기면 드라이브가 스스로 선다(0x6007 공장 기본값이 제조사마다 달라 시운전 때 설정) · 회생 과전압 대책.
+- 런타임 계약과 어긋나는 자리 아홉(문서 §6) — 큰 것 = ① 드라이브 장치 포트 · 버스 바인딩 없음 ② 드라이브 고장 · 통신 끊김 알람 없음(고장이 「못 따라가는 바퀴」로만 보인다) ③ 활성화 순서 없음 ④ 제어 스레드가 멈췄을 때 버스 쪽이 목표를 거두는 장치를 찾지 못함 ⑥ 바퀴 반지름 · 감속비 · 분해능 칸 없음 ⑦ 조향 원점 복귀 없음. 모두 실드라이버 착수(B96 · B2) 몫.
+- **정할 것 둘(첫 실물 드라이브 착수 때 · 권고)**: CANopen 스택 = Probe 안에 최소 마스터를 직접(`canopen-rs` 는 교차 검증 상대) · CiA 402 상태기계 = Probe 안 · ESI 는 실행 경로에 두지 않음(드라이브 설정 파일 · 필요하면 오프라인 도구에 `taktora-ethercat-esi`).
 
 ## 3. 하지 않는다
 
