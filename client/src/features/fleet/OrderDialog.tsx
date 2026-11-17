@@ -33,6 +33,7 @@ import PayloadChip from './PayloadChip';
 import { payloadMark, robotPayload } from './payloadMemory';
 import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
 import { submitOrder, submitSwUpdateOrder } from './orderApi';
+import { rejectionSentence } from './alarmText';
 import { fs } from '../../theme/tokens';
 
 type SwRelease = components['schemas']['SwRelease'];
@@ -490,25 +491,6 @@ function OrderDialog({
   // Transport with origin = destination is caught inline before submitting; it never reaches the server.
   const carrySameLocation = carryOrigin !== '' && carryOrigin === carryDest;
 
-  const rejectionMessage = (reason: string | undefined): string => {
-    switch (reason) {
-      case 'NoServicePoint':
-        return t('order.reject.noServicePoint');
-      case 'PortDirectionMismatch':
-        return t('order.reject.portDirectionMismatch');
-      case 'DropWithoutRobot':
-        return t('order.reject.dropWithoutRobot');
-      case 'MoveIntoDock':
-        return t('order.reject.moveIntoDock');
-      case 'UnknownRobot':
-        return t('order.reject.unknownRobotServer');
-      case 'FleetNotReady':
-        return t('order.reject.fleetNotReady');
-      default:
-        return t('order.reject.refused', { reason: reason ?? '' });
-    }
-  };
-
   const submit = useCallback(async () => {
     const local: string[] = [];
 
@@ -596,14 +578,13 @@ function OrderDialog({
         }
         onClose();
       } else {
-        setRejects([rejectionMessage(receipt.rejection)]);
+        setRejects([rejectionSentence(t, receipt.rejection)]);
       }
     } catch (e) {
       setRejects([t('order.reject.network', { detail: e instanceof Error ? e.message : '' })]);
     } finally {
       setSubmitting(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     kind,
     currentLine,

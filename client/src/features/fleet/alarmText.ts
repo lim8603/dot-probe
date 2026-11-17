@@ -69,14 +69,44 @@ export function missionName(
   return params?.error ? `${name} — ${params.error}` : name;
 }
 
+/** Locale key under `order.reject` per fleet `RejectionReason` name; the dialog's own wording where it has one. */
+const REJECTION_KEYS = {
+  FleetNotReady: 'fleetNotReady',
+  ExternalIdConflict: 'externalIdConflict',
+  QueueOverflow: 'queueOverflow',
+  DestinationUnavailable: 'destinationUnavailable',
+  NoRoute: 'noRoute',
+  NoCapableRobot: 'noCapableRobot',
+  PositionUnknown: 'positionUnknown',
+  UnknownJobTemplate: 'unknownJobTemplate',
+  UnboundTemplateBinding: 'unboundTemplateBinding',
+  UnknownRobot: 'unknownRobotServer',
+  NoServicePoint: 'noServicePoint',
+  PortDirectionMismatch: 'portDirectionMismatch',
+  DropWithoutRobot: 'dropWithoutRobot',
+  MoveIntoDock: 'moveIntoDock',
+  UnknownPayloadType: 'unknownPayloadType',
+} as const;
+
 /**
- * An event's detail line: a mission event's name or an alarm's sentence in the viewer's
- * language, else the event's own detail.
+ * Why the fleet refused an order, in the viewer's language. The fleet sends the reason as its
+ * discriminant name, on the submit receipt and on the `OrderRejected` event alike, and leaves the
+ * wording to the console; a name this table does not know yet still shows, inside the generic line.
+ */
+export function rejectionSentence(t: FleetT, reason: string | null | undefined): string {
+  const key = reason && reason in REJECTION_KEYS ? REJECTION_KEYS[reason as keyof typeof REJECTION_KEYS] : undefined;
+  return key ? t(`order.reject.${key}`) : t('order.reject.refused', { reason: reason ?? '' });
+}
+
+/**
+ * An event's detail line: a refused order's reason, a mission event's name or an alarm's sentence
+ * in the viewer's language, else the event's own detail.
  */
 export function eventDetail(
   t: FleetT,
   event: { kind?: string; code?: string | null; params?: Params; detail?: string | null },
 ): string | null {
+  if (event.kind === 'OrderRejected' && event.detail) return rejectionSentence(t, event.detail);
   if (!event.code) return event.detail ?? null;
   return event.kind?.startsWith('Mission')
     ? missionName(t, event.code, event.params, event.detail)

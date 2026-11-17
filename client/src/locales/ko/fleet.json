@@ -417,7 +417,8 @@
     "WorldStateChanged": "월드 상태 변경",
     "OrderReceived": "주문 접수",
     "OrderCompleted": "주문 완료",
-    "OrderFailed": "주문 실패"
+    "OrderFailed": "주문 실패",
+    "OrderRejected": "주문 거부"
   },
   "map": {
     "zoomIn": "확대",
@@ -669,6 +670,15 @@
       "dropWithoutRobot": "놓기로 시작하는 주문은 짐을 싣고 있는 로봇을 지정해야 합니다.",
       "moveIntoDock": "이동으로는 도크 안에 들어갈 수 없습니다 — 도크에는 그 포트의 받기 · 놓기로만 들어갑니다. 도크 옆에 세우려면 진입 노드로 이동하십시오.",
       "fleetNotReady": "관제가 지금 주문을 받을 수 없습니다 — 잠시 뒤 다시 제출하세요.",
+      "externalIdConflict": "같은 외부 번호로 내용이 다른 주문을 이미 받았습니다.",
+      "queueOverflow": "진행 중인 주문이 받을 수 있는 한도만큼 차 있습니다.",
+      "destinationUnavailable": "주문이 가리키는 지점이 월드에 없습니다.",
+      "noRoute": "출발과 도착을 잇는 경로가 없습니다.",
+      "noCapableRobot": "이 운반에 필요한 능력을 가진 로봇이 없습니다.",
+      "positionUnknown": "위치를 아는 로봇이 한 대도 없습니다.",
+      "unknownJobTemplate": "관제에 없는 작업양식입니다.",
+      "unboundTemplateBinding": "작업양식의 자리에 값이 없습니다.",
+      "unknownPayloadType": "관제에 없는 운반물 타입입니다.",
       "refused": "주문이 거부됐습니다 ({{reason}}).",
       "noSession": "세션이 만료됐습니다 — 다시 로그인하세요.",
       "network": "제출에 실패했습니다. {{detail}}"

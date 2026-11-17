@@ -417,7 +417,8 @@
     "WorldStateChanged": "World state changed",
     "OrderReceived": "Order received",
     "OrderCompleted": "Order completed",
-    "OrderFailed": "Order failed"
+    "OrderFailed": "Order failed",
+    "OrderRejected": "Order rejected"
   },
   "map": {
     "zoomIn": "Zoom in",
@@ -669,6 +670,15 @@
       "dropWithoutRobot": "An order that starts with a drop must name the robot carrying its payload.",
       "moveIntoDock": "A move cannot go into a dock — a robot enters a dock only through a pick or drop at its port. To stand by the dock, move to its entry node.",
       "fleetNotReady": "The fleet cannot take orders right now — submit again shortly.",
+      "externalIdConflict": "An order with this external id but different content was already taken.",
+      "queueOverflow": "The fleet already holds as many live orders as it will take.",
+      "destinationUnavailable": "The order names a place the world does not have.",
+      "noRoute": "No route links the pickup and the drop.",
+      "noCapableRobot": "No robot has the capabilities this transport needs.",
+      "positionUnknown": "No robot knows where it is.",
+      "unknownJobTemplate": "The fleet does not hold this job template.",
+      "unboundTemplateBinding": "A job template slot has no value.",
+      "unknownPayloadType": "The fleet does not know this payload type.",
       "refused": "The order was refused ({{reason}}).",
       "noSession": "Session expired — please sign in again.",
       "network": "Submit failed. {{detail}}"

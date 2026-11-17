@@ -417,7 +417,8 @@
     "WorldStateChanged": "世界状态变更",
     "OrderReceived": "订单接收",
     "OrderCompleted": "订单完成",
-    "OrderFailed": "订单失败"
+    "OrderFailed": "订单失败",
+    "OrderRejected": "订单被拒绝"
   },
   "map": {
     "zoomIn": "放大",
@@ -669,6 +670,15 @@
       "dropWithoutRobot": "以放货开始的订单必须指定载有货物的机器人。",
       "moveIntoDock": "移动无法进入停靠位 — 机器人只能通过该端口的取货或放货进入停靠位。如需停在停靠位旁，请移动到其进入节点。",
       "fleetNotReady": "管控当前无法接收订单 — 请稍后重新提交。",
+      "externalIdConflict": "已接收过外部编号相同但内容不同的订单。",
+      "queueOverflow": "进行中的订单已达上限。",
+      "destinationUnavailable": "订单指定的地点在世界中不存在。",
+      "noRoute": "没有连接起点与终点的路径。",
+      "noCapableRobot": "没有具备该运输所需能力的机器人。",
+      "positionUnknown": "没有一台机器人知道自己的位置。",
+      "unknownJobTemplate": "管控中没有该作业模板。",
+      "unboundTemplateBinding": "作业模板的占位项没有值。",
+      "unknownPayloadType": "管控中没有该运载物类型。",
       "refused": "订单被拒绝（{{reason}}）。",
       "noSession": "会话已过期 — 请重新登录。",
       "network": "提交失败。{{detail}}"

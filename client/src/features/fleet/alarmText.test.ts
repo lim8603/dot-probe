@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import i18n from '../../i18n';
 import { formatDateTime } from '../../lib/dateFormat';
-import { alarmSentence, alarmSubject, eventDetail, eventHeadline } from './alarmText';
+import { alarmSentence, alarmSubject, eventDetail, eventHeadline, rejectionSentence } from './alarmText';
 
 type FleetT = Parameters<typeof alarmSentence>[0];
 const tOf = (lng: string) => i18n.getFixedT(lng, 'fleet') as unknown as FleetT;
@@ -190,5 +190,33 @@ describe('alarmSubject', () => {
       alarmSubject(tOf('ko'), { source: '3f2a9c1e-0000-0000-0000-000000000000', params: { order: 'MES-7' } }, noRobot),
     ).toBe('주문 MES-7');
     expect(alarmSubject(tOf('ko'), { source: '3f2a9c1e-0000-0000-0000-000000000000' }, noRobot)).toBe('3f2a9c1e');
+  });
+});
+
+describe('rejectionSentence', () => {
+  // Every RejectionReason name the fleet sends (servers/fleet/src/order.rs), so a new one shows up here.
+  const reasons = [
+    'FleetNotReady', 'ExternalIdConflict', 'QueueOverflow', 'DestinationUnavailable', 'NoRoute',
+    'NoCapableRobot', 'PositionUnknown', 'UnknownJobTemplate', 'UnboundTemplateBinding', 'UnknownRobot',
+    'NoServicePoint', 'PortDirectionMismatch', 'DropWithoutRobot', 'MoveIntoDock', 'UnknownPayloadType',
+  ];
+
+  it('words every fleet reason in every language instead of showing its name', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      for (const reason of reasons) {
+        const text = rejectionSentence(tOf(lng), reason);
+        expect(text, `${lng} ${reason}`).not.toContain(reason);
+        expect(text, `${lng} ${reason}`).not.toContain('order.reject');
+      }
+    }
+  });
+
+  it('keeps a reason it does not know inside the generic line', () => {
+    expect(rejectionSentence(tOf('ko'), 'SomethingNew')).toContain('SomethingNew');
+  });
+
+  it('is the detail line of a refused-order event', () => {
+    expect(eventDetail(tOf('ko'), { kind: 'OrderRejected', detail: 'NoRoute' })).toBe('출발과 도착을 잇는 경로가 없습니다.');
+    expect(eventHeadline(tOf('ko'), { kind: 'OrderRejected' })).toBe('주문 거부');
   });
 });
