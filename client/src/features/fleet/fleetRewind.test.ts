@@ -4,6 +4,7 @@ import {
   frameAt,
   rewindTrailPoints,
   rewindUrlFrom,
+  liveSpanFromManifest,
   timelineFromManifest,
   trailAt,
   windowFromEntries,
@@ -98,6 +99,17 @@ describe('timelineFromManifest', () => {
       toMs: 700_000,
     });
     expect(timelineFromManifest(manifest([], false), 700_000, 600_000)).toBeNull();
+  });
+
+  it('gives the live track the sim span the recording really holds, not a fixed ten minutes', () => {
+    // 600 s of wall clock held 321 s of sim on a slow 300-robot run.
+    const m = manifest([segment(1, 1_000_000, 1_300_000)], true);
+    expect(liveSpanFromManifest(m, 1_321_400)).toBe(321_000);
+  });
+
+  it('has no live span before anything is recorded', () => {
+    expect(liveSpanFromManifest(manifest([], true), 700_000)).toBeNull();
+    expect(liveSpanFromManifest(manifest([], false), 700_000)).toBeNull();
   });
 });
 

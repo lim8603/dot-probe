@@ -17,7 +17,7 @@ import { eventRowKeys, type RewindMode, type RewindSpeed } from './fleetSlice';
 import type { FleetEvent } from './fleetTypes';
 import { eventDetail, eventHeadline } from './alarmText';
 
-/** Window length in ms the track assumes while live; display only. */
+/** Window length in ms the track assumes while live until the recording's own span is known. */
 const LIVE_TRACK_SPAN_MS = 600_000;
 
 /** `h:mm` for the track end labels (no seconds). */
@@ -34,6 +34,11 @@ export interface RewindBarProps {
   windowEndMs: number;
   /** Latest live sim time, for the "now" label and the held counter; null before the first frame. */
   liveNowMs: number | null;
+  /**
+   * Sim span the recording holds, for the track while live; null until known. It changes only
+   * when the recording is read again, so the event ticks do not move on every frame.
+   */
+  liveSpanMs?: number | null;
   /** Whether the monitoring socket is connected; when not, the live cues (green, "now", hint) are dropped. */
   connected?: boolean;
   /**
@@ -157,6 +162,7 @@ export default function RewindBar({
   windowStartMs,
   windowEndMs,
   liveNowMs,
+  liveSpanMs,
   connected = true,
   toWall,
   robotName,
@@ -178,17 +184,18 @@ export default function RewindBar({
   const offline = isLive && !connected;
   const trackRef = useRef<HTMLDivElement | null>(null);
 
-  // Window the track shows; when live it is a display window ending at "now"
-  // (the real window is read from the server on entry).
+  // Window the track shows; when live it is the recording's span ending at "now" (the exact window
+  // is read from the server on entry).
+  const liveSpan = liveSpanMs ?? LIVE_TRACK_SPAN_MS;
   const [trackStart, trackEnd] = useMemo<[number, number]>(() => {
     if (!isLive) return [windowStartMs, windowEndMs];
     const now = liveNowMs ?? 0;
-    return [Math.max(0, now - LIVE_TRACK_SPAN_MS), now];
-  }, [isLive, windowStartMs, windowEndMs, liveNowMs]);
+    return [Math.max(0, now - liveSpan), now];
+  }, [isLive, windowStartMs, windowEndMs, liveNowMs, liveSpan]);
   const span = Math.max(1, trackEnd - trackStart);
   const ratio = isLive ? 1 : Math.min(1, Math.max(0, (playheadMs - trackStart) / span));
   // Origin the event ticks are placed from: a whole live span while live, so it moves once per span.
-  const tickAnchor = isLive ? Math.floor(trackStart / LIVE_TRACK_SPAN_MS) * LIVE_TRACK_SPAN_MS : trackStart;
+  const tickAnchor = isLive ? Math.floor(trackStart / liveSpan) * liveSpan : trackStart;
   const tickKeys = useMemo(() => eventRowKeys(events), [events]);
 
   /**

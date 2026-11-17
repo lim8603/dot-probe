@@ -133,6 +133,19 @@ export function timelineFromManifest(
 }
 
 /**
+ * How much sim time the recording holds right now, for the track while live: from the start of
+ * the latest run's recording to now, whole seconds. The server keeps a wall-clock span, so at any
+ * sim speed but 1x a fixed sim span would draw the track wider or narrower than what can be
+ * rewound. Null when the manifest has nothing to measure, so the caller keeps its fallback.
+ */
+export function liveSpanFromManifest(manifest: RewindManifest, liveNowMs: number | null): number | null {
+  const timeline = timelineFromManifest(manifest, liveNowMs, 0);
+  if (!timeline) return null;
+  const span = Math.round((timeline.toMs - timeline.fromMs) / 1000) * 1000;
+  return span > 0 ? span : null;
+}
+
+/**
  * Fetches the shape of the recording (`GET /rewind/manifest`), all that entering rewind needs.
  *
  * @throws On a non-2xx status (503 = recording not configured; the caller tells it apart).

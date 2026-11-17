@@ -78,6 +78,7 @@ import { servedElsewhere } from './servingGate';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import {
   fetchRewindManifest,
+  liveSpanFromManifest,
   fetchRewindWindow,
   frameAt,
   localClock,
@@ -405,6 +406,32 @@ export default function FleetView() {
         // Recording not configured (503) and the like: skip silently.
       });
   }, [liveReady, simTimeMs, rewindUrl, dispatch]);
+
+  // The live track's span: what the recording holds now, read on connect and every 15 s while live.
+  // The server keeps a wall-clock span, so at the run's sim speed it is not a fixed ten minutes.
+  const [liveSpanMs, setLiveSpanMs] = useState<number | null>(null);
+  const readsLiveSpan = liveReady && !frame;
+  useEffect(() => {
+    if (!readsLiveSpan) return undefined;
+    let stopped = false;
+    const read = () => {
+      const token = currentFleetToken();
+      if (!token) return;
+      fetchRewindManifest(rewindUrl, token)
+        .then((manifest) => {
+          if (!stopped) setLiveSpanMs(liveSpanFromManifest(manifest, simTimeRef.current));
+        })
+        .catch(() => {
+          // Recording not configured (503) and the like: the bar keeps its fallback span.
+        });
+    };
+    read();
+    const timer = window.setInterval(read, 15_000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [readsLiveSpan, rewindUrl]);
 
   // Today's critical / warning / info counts come from the server aggregate (ADR-056). The window
   // is a calendar day, so nothing accumulates over the session. Fetched once on connect and every
@@ -1165,6 +1192,7 @@ export default function FleetView() {
               windowStartMs={rewind.windowStartMs}
               windowEndMs={rewind.windowEndMs}
               liveNowMs={simTimeMs}
+              liveSpanMs={liveSpanMs}
               connected={connectionStatus === 'connected'}
               toWall={toWall}
               robotName={stripRobotName}
