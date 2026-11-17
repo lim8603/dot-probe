@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#451)** — 목업 합의(Master · Lux #452) · 착수 = `lux/cards2` 사진첩 · e2e · merge 뒤 새 브랜치 `lux/navmode` |
+| 상태 | **In Progress (#454)** — 목업 합의(Master · Lux #452) · **S1 계기판 팝업 커밋 `46e0ce50`**(Lux #454 · `lux/navmode` = `lux/cards2` 머리 위 · 미merge · tsc · eslint · vitest 622 · 화면 · e2e 미확인) · 다음 = 창 뒤 `cards2` · `navmode` 사진첩 · e2e → merge → S2 |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux(프런트엔드 좌석) · 등록 · 흐름 = Forge(메인) · 검증 = Sage |
 | 근거 | Lux 세션 로그 #452(`session_2026-11-17_002.md`) ③ — Master 제안 「로봇을 화면 중앙에 고정하고 주변을 움직이는 내비게이션 모드 · 팝업은 자동차 계기판처럼」 → 목업 두 장 → Master 「맞아 이런 느낌이야」 · 낱말 「가까운 노드」 |
