@@ -18,6 +18,8 @@ import { systemStageName } from '../../lib/systemNames';
 import { Close as CloseIcon } from '../../components/icons';
 import {
   SIGNAL_BEHAVIORS,
+  SIGNAL_ROLES,
+  STAGE_ACTIONS,
   mapSignalNames,
   type ProtocolBody,
   type ProtocolSignal,
@@ -35,6 +37,8 @@ const STAGE_KEY: Record<Direction, 'output' | 'expect'> = {
 
 const CELL = 34;
 const LABEL_WIDTH = 88;
+/** Width of the stage action column, which fits its longest word ("charge disconnect"). */
+const ACTION_WIDTH = 132;
 /** Width that fits the sequence panel header (title, stage count, direction toggle) on one line. */
 const SEQUENCE_HEAD_WIDTH = 360;
 
@@ -126,8 +130,10 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
   const removeLastStage = () => emit({ ...body, stages: stages.slice(0, -1) });
 
   const signals = body.signals[direction];
-  // Signal behaviors show as localized words, not the stored code.
+  // Signal behaviors, roles and stage actions show as localized words, not the stored code.
   const behaviorLabel = (behavior: string) => t(`protocols.behavior.${behavior}`, { defaultValue: behavior });
+  const roleLabel = (role: (typeof SIGNAL_ROLES)[number]) => t(`protocols.editor.roles.${role}`);
+  const actionLabel = (action: (typeof STAGE_ACTIONS)[number]) => t(`protocols.editor.actions.${action}`);
   // Width that shows every stage; when the card is narrower, the bit panel wraps below.
   const sequenceWidth = Math.max(SEQUENCE_HEAD_WIDTH, LABEL_WIDTH + stages.length * CELL + 24);
   const directionLabel =
@@ -254,7 +260,7 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
                     {signal.name}
                   </Typography>
                   <Typography variant="caption" color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0 }}>
-                    {behaviorLabel(signal.behavior)}
+                    {[behaviorLabel(signal.behavior), signal.role ? roleLabel(signal.role) : null].filter(Boolean).join(' · ')}
                   </Typography>
                 </>
               ) : (
@@ -282,6 +288,20 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
                     {SIGNAL_BEHAVIORS.map((b) => (
                       <MenuItem key={b} value={b}>
                         {behaviorLabel(b)}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  <TextField
+                    select
+                    value={signal.role ?? ''}
+                    inputProps={{ 'aria-label': t('protocols.editor.role') }}
+                    sx={{ flex: 1, minWidth: 0 }}
+                    onChange={(e) => setSignal(direction, sIndex, { role: (e.target.value || null) as ProtocolSignal['role'] })}
+                  >
+                    <MenuItem value="">{t('protocols.editor.none')}</MenuItem>
+                    {SIGNAL_ROLES.map((r) => (
+                      <MenuItem key={r} value={r}>
+                        {roleLabel(r)}
                       </MenuItem>
                     ))}
                   </TextField>
@@ -320,6 +340,9 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
           <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
             {t('protocols.editor.stage')}
           </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ width: ACTION_WIDTH, flex: 'none' }}>
+            {t('protocols.editor.action')}
+          </Typography>
           <Typography variant="caption" color="text.secondary" sx={{ flex: 2 }}>
             {t('protocols.editor.combo')}
           </Typography>
@@ -350,6 +373,26 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
                 sx={{ flex: 1, minWidth: 0 }}
                 onChange={(e) => setStage(index, { name: e.target.value })}
               />
+            )}
+            {readOnly ? (
+              <Typography variant="body2" color={stage.action ? undefined : 'probe.textFaint'} noWrap sx={{ width: ACTION_WIDTH, flex: 'none' }}>
+                {stage.action ? actionLabel(stage.action) : '—'}
+              </Typography>
+            ) : (
+              <TextField
+                select
+                value={stage.action ?? ''}
+                inputProps={{ 'aria-label': `${t('protocols.editor.action')} ${index}` }}
+                sx={{ width: ACTION_WIDTH, flex: 'none' }}
+                onChange={(e) => setStage(index, { action: (e.target.value || null) as ProtocolStage['action'] })}
+              >
+                <MenuItem value="">{t('protocols.editor.none')}</MenuItem>
+                {STAGE_ACTIONS.map((a) => (
+                  <MenuItem key={a} value={a}>
+                    {actionLabel(a)}
+                  </MenuItem>
+                ))}
+              </TextField>
             )}
             <Typography variant="caption" color="text.secondary" fontFamily={MONO_FONT} noWrap sx={{ flex: 2, minWidth: 0 }}>
               {stage.output.length ? stage.output.join(' · ') : 'OFF'} / {stage.expect.length ? stage.expect.join(' · ') : 'OFF'}

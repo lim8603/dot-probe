@@ -737,7 +737,27 @@
       "bits": "신호 · 비트 자리",
       "stages": "단계 설정",
       "combo": "신호 조합",
-      "empty": "단계 없음"
+      "empty": "단계 없음",
+      "role": "역할",
+      "action": "동작",
+      "none": "없음",
+      "roles": {
+        "material": "운반물 감지",
+        "pause": "일시정지",
+        "error": "오류",
+        "charging": "충전 중",
+        "door_open": "문 열림",
+        "door_closed": "문 닫힘"
+      },
+      "actions": {
+        "dock": "도크 진입",
+        "transfer": "이재",
+        "transfer_done": "이재 완료",
+        "charge_connect": "충전 연결",
+        "charge_disconnect": "충전 분리",
+        "undock": "도크 이탈",
+        "pass": "문 통과"
+      }
     }
   },
   "port": {

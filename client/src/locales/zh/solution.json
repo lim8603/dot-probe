@@ -737,7 +737,27 @@
       "bits": "信号 · 位",
       "stages": "阶段设置",
       "combo": "信号组合",
-      "empty": "暂无阶段"
+      "empty": "暂无阶段",
+      "role": "作用",
+      "action": "动作",
+      "none": "无",
+      "roles": {
+        "material": "运载物检测",
+        "pause": "暂停",
+        "error": "错误",
+        "charging": "充电中",
+        "door_open": "门开",
+        "door_closed": "门关"
+      },
+      "actions": {
+        "dock": "进入停靠位",
+        "transfer": "移载",
+        "transfer_done": "移载完成",
+        "charge_connect": "充电连接",
+        "charge_disconnect": "充电断开",
+        "undock": "离开停靠位",
+        "pass": "过门"
+      }
     }
   },
   "port": {
