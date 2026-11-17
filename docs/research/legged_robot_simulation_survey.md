@@ -104,6 +104,21 @@ flowchart TB
 
 **하지 않는다**: Probe 안에 보행 패턴 생성기 · 균형 제어기 · 전신 제어기 · 관절 명령(`JointCommands`)을 만드는 것(MS-009 Phase 2 · 3 의 지금 문안). 실물 보행 로봇에서 그 자리는 제조사 제어기(강화학습 정책)이고 바깥에 열리지 않거나 연구용으로만 열린다. 만들면 시뮬레이션에서만 사는 코드가 되고, 그 시뮬레이션은 실물의 거동과도 다르다(실물은 학습 정책 · 우리는 손으로 짠 제어기).
 
+### 3A. 게임은 이족 보행을 어떻게 하는가 — ① 층과 같은 꼴 (Master #453 「게임처럼 구현해도 괜찮겠다 · UI 만 3D 가 아닐 뿐」)
+
+게임 캐릭터는 **다리로 균형을 잡지 않는다.** 몸통을 캡슐 하나로 움직이고(캐릭터 컨트롤러), 다리는 그 위에 애니메이션으로 입힌다. 물리 강체로 움직이면 「바로 서고 · 바로 도는」 반응이 안 나와 일부러 피한다(Unity 문서). ① 층 몸통 모델과 같은 생각이고, Probe 의 판은 이미 「틱마다 객체를 움직이는 게임 루프」이니 화면이 2D 일 뿐 같은 방식이 그대로 맞는다.
+
+| 게임 기법 | 하는 일 | Probe ① 층에 옮기면 |
+|---|---|---|
+| 캐릭터 컨트롤러(캡슐) | 몸통 = 캡슐 · 스크립트가 속도를 주고 충돌이 막는다 · 물리 힘에 반응하지 않는다 | 몸통 = 2D 외곽선(원 · 사각) · 런타임이 몸통 속도를 준다 — 지금 로봇 객체와 같다 |
+| 계단 높이(step offset) · 경사 한계(slope limit) | 넘을 수 있는 턱 높이 · 오를 수 있는 기울기 — 사람 크기면 턱 0.1 – 0.4 m | **링크 속성**(턱 높이 · 경사 · 계단)과 **모델 제원**(넘을 수 있는 높이 · 경사)을 대조해 그 링크를 갈 수 있는지 판정 |
+| 루트 모션 · 블렌드 · 모션 매칭 | 걷기 · 뛰기 · 출발 · 정지 · 회전 동작을 데이터에서 골라 이어 붙인다 · 「얼마나 빨리 따르나 ↔ 얼마나 자연스러운가」를 가중치 몇 개로 조절(Ubisoft) | 보행 방식마다 **속도 · 가감속 · 회전 상한과 출발 · 정지 · 방향 전환에 드는 시간**을 표로 둔다 — 게임은 반응을 빠르게 맞추지만 Probe 는 **제조사 제원으로** 맞춘다 |
+| 발 IK · 발자국 배치 | 발을 바닥 · 계단에 붙이는 보이는 몫 · 계단은 IK 만으로 안 되고 계단용 동작이 따로 | 판에는 필요 없다(관절이 없으니까). 3D 화면이 생기면 그때 보이는 몫으로 |
+| 능동 래그돌(물리 캐릭터) | 맞거나 밀리면 물리로 비틀거리고 쓰러진다 | **넘어짐 = 사건**(고장 주입 · 조건 · 확률) — 쓰러진 뒤 로봇은 서고 사람 개입 알람. 넘어지는 과정 자체는 ③ 층(MuJoCo)의 몫 |
+
+- **게임 방식의 한계**: 게임 캐릭터는 대본이 없으면 미끄러지거나 넘어지지 않는다. 그래서 ① 층으로는 **관제 · 교통 · 오더 · 작업 시간**을 시험하고, 넘어짐 · 계단에서의 거동 · 정지 단계처럼 **안전에 닿는 판단은 ③ 층과 제조사 자료로** 한다. ① 층의 숫자(속도 · 가감속 · 전환 시간)를 게임의 손맛으로 정하지 않고 제조사 제원 · ③ 층 측정으로 정한다.
+- 출처 — [Unity Character Controller](https://docs.unity.com/en-us/engine/6000.7/manual/physics-section/physics-overview/character-control-section/class-character-controller.md) · [Unity Character Controller(2018.3 · 턱 높이 권장값)](https://docs.unity3d.com/ru/2018.3/Manual/class-CharacterController.html) · [Ubisoft Learned Motion Matching](https://www.ubisoft.com/en-us/studio/laforge/news/6xXL85Q3bF2vEj76xmnmIu/introducing-learned-motion-matching) · [모션 매칭 해설](https://sites.google.com/view/realtime-animation-tips/tutorials/animation-motion-matching) · [GDC 2016 애니메이션 기술 발표 모음](https://gamedeveloper.com/programming/most-inspiring-game-animation-tech-talks-of-2016) · [발 디딤 · 계단 해설](https://sites.google.com/view/realtime-animation-tips/tutorials/animation-stepping-stones) · [절차적 애니메이션](https://abratabia.com/game-animation/procedural-animation.php) · [애니메이션이 세상에 닿을 때(2026)](https://app.cinevva.com/blog/2026-09-13-animation-that-meets-the-world)
+
 ---
 
 ## 4. 결정이 필요한 것 (Master)
