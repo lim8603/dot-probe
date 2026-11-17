@@ -2146,6 +2146,7 @@
       "packages": "软件包",
       "releases": "版本",
       "instances": "安装",
+      "discovery": "发现",
       "updates": "更新记录"
     },
     "scope": {
@@ -2211,8 +2212,6 @@
     },
     "instances": {
       "title": "安装",
-      "viewRegistered": "已登记",
-      "viewDiscovery": "发现",
       "searchPlaceholder": "按主机、设备名称或地址查找",
       "placeholderTitle": "请选择安装",
       "columns": {

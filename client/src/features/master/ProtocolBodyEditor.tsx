@@ -136,9 +136,9 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
       : t('protocols.direction.equipment_to_robot');
 
   return (
-    <Stack spacing={1.5} data-protocol-editor={readOnly ? 'readonly' : 'editable'}>
+    <Stack spacing={3} data-protocol-editor={readOnly ? 'readonly' : 'editable'}>
       {/* The two panels sit side by side by card width, not viewport; when narrow the bit panel wraps below. */}
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'flex-start' }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
         <Panel
           title={t('protocols.editor.sequence')}
           meta={t('protocols.editor.stageCount', { count: stages.length })}
@@ -157,11 +157,11 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
           }
         >
           {stages.length === 0 ? (
-            <Typography variant="caption" color="probe.textFaint" sx={{ display: 'block', p: 1.5 }}>
+            <Typography variant="caption" color="probe.textFaint" sx={{ display: 'block', py: 1.5 }}>
               {t('protocols.editor.empty')}
             </Typography>
           ) : (
-            <Box sx={{ overflowX: 'auto', p: 1.5 }}>
+            <Box sx={{ overflowX: 'auto', py: 1.5 }}>
               <Box component="table" sx={{ borderCollapse: 'collapse', minWidth: LABEL_WIDTH + stages.length * CELL }}>
                 <Box component="thead">
                   <Box component="tr">
@@ -243,7 +243,7 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
               spacing={1}
               alignItems="center"
               data-protocol-bit={signal.name}
-              sx={{ px: 1.5, minHeight: 36, borderBottom: 1, borderColor: 'divider', '&:last-of-type': { borderBottom: 0 } }}
+              sx={{ minHeight: 36, borderBottom: 1, borderColor: 'divider', '&:last-of-type': { borderBottom: 0 } }}
             >
               {readOnly ? (
                 <>
@@ -313,7 +313,7 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
           )
         }
       >
-        <Stack direction="row" spacing={1.5} sx={{ px: 1.5, py: 0.75, borderBottom: 1, borderColor: 'divider' }}>
+        <Stack direction="row" spacing={1.5} sx={{ py: 0.75, borderBottom: 1, borderColor: 'divider' }}>
           <Typography variant="caption" color="text.secondary" sx={{ width: 20, textAlign: 'right' }}>
             #
           </Typography>
@@ -334,7 +334,7 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
             spacing={1.5}
             alignItems="center"
             data-protocol-stage={index}
-            sx={{ px: 1.5, minHeight: 36, borderBottom: 1, borderColor: 'divider', '&:last-of-type': { borderBottom: 0 } }}
+            sx={{ minHeight: 36, borderBottom: 1, borderColor: 'divider', '&:last-of-type': { borderBottom: 0 } }}
           >
             <Typography variant="caption" color="text.secondary" sx={{ width: 20, textAlign: 'right' }}>
               {index}
@@ -377,7 +377,11 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
   );
 }
 
-/** One panel: border plus a header strip (title, meta, actions on the right). */
+/**
+ * One panel: a header line (title, meta, actions on the right) over a divider, then the body. No
+ * border or tinted strip: the panels already sit inside the detail card, so spacing between them
+ * does the separating.
+ */
 function Panel({
   title,
   meta,
@@ -392,12 +396,12 @@ function Panel({
   children: ReactNode;
 }) {
   return (
-    <Box sx={[{ border: 1, borderColor: 'divider', borderRadius: 1, minWidth: 0, overflow: 'hidden' }, ...(Array.isArray(sx) ? sx : [sx])]}>
+    <Box sx={[{ minWidth: 0 }, ...(Array.isArray(sx) ? sx : [sx])]}>
       <Stack
         direction="row"
         alignItems="center"
         spacing={1}
-        sx={{ px: 1.5, py: 1, minHeight: 44, bgcolor: 'probe.bgSubtle', borderBottom: 1, borderColor: 'divider' }}
+        sx={{ py: 0.5, minHeight: 40, borderBottom: 1, borderColor: 'divider' }}
       >
         {/* The title never wraps mid-word; when narrow, the meta shrinks first. */}
         <Typography variant="subtitle2" noWrap sx={{ flex: 'none' }}>

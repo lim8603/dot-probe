@@ -2146,6 +2146,7 @@
       "packages": "패키지",
       "releases": "릴리즈",
       "instances": "설치본",
+      "discovery": "발견",
       "updates": "업데이트 기록"
     },
     "scope": {
@@ -2211,8 +2212,6 @@
     },
     "instances": {
       "title": "설치본",
-      "viewRegistered": "등록본",
-      "viewDiscovery": "발견",
       "searchPlaceholder": "호스트 · 개체 이름 · 주소로 찾기",
       "placeholderTitle": "설치본을 선택하세요",
       "columns": {

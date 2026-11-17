@@ -3,22 +3,28 @@ import { Box, Button, Chip, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import PageGuide from '../../components/layout/PageGuide';
 import { apiClient, buildPageQuery } from '../../api/client';
-import { Dns, Layers, LocalOffer, SystemUpdateAlt, type SvgIconComponent } from '../../components/icons';
+import { Dns, Layers, LocalOffer, Search, SystemUpdateAlt, type SvgIconComponent } from '../../components/icons';
 import SwPackagesPanel from './SwPackagesPanel';
 import SwReleasesPanel from './SwReleasesPanel';
 import SwInstancesPanel from './SwInstancesPanel';
 import SwUpdatesPanel from './SwUpdatesPanel';
+import AgentDiscoveryPanel from './AgentDiscoveryPanel';
 import { SW_TABS, type SwScope, type SwTab } from './softwareScope';
 import { fs } from '../../theme/tokens';
 
-// Tab glyphs from icon-map: `layers`, `tag`, `server`, `update`.
+// Tab glyphs from icon-map: `layers`, `tag`, `server`, `search`, `update`.
 const TAB_ICON: Record<SwTab, SvgIconComponent> = {
   packages: Layers,
   releases: LocalOffer,
   instances: Dns,
+  discovery: Search,
   updates: SystemUpdateAlt,
 };
-const TAB_RESOURCE: Record<SwTab, string> = {
+/**
+ * Paged resource behind each count badge. Discovery has none: it is a fresh scan, not stored
+ * rows, so its tab carries no count.
+ */
+const TAB_RESOURCE: Partial<Record<SwTab, string>> = {
   packages: 'sw-packages',
   releases: 'sw-releases',
   instances: 'sw-instances',
@@ -31,8 +37,10 @@ function useTabCounts(tab: SwTab) {
   useEffect(() => {
     let cancelled = false;
     for (const key of SW_TABS) {
+      const resource = TAB_RESOURCE[key];
+      if (!resource) continue;
       void apiClient
-        .get<{ total: number }>(`/${TAB_RESOURCE[key]}${buildPageQuery({ page: 0, pageSize: 1 })}`)
+        .get<{ total: number }>(`/${resource}${buildPageQuery({ page: 0, pageSize: 1 })}`)
         .then((paged) => {
           if (!cancelled) setCounts((prev) => ({ ...prev, [key]: paged.total }));
         })
@@ -181,6 +189,17 @@ export default function SoftwareView() {
         {tab === 'packages' && <SwPackagesPanel scope={scope} onDrill={drill} />}
         {tab === 'releases' && <SwReleasesPanel scope={scope} onDrill={drill} />}
         {tab === 'instances' && <SwInstancesPanel scope={scope} onDrill={drill} />}
+        {tab === 'discovery' && (
+          <AgentDiscoveryPanel
+            head={
+              <Typography variant="h6" noWrap>
+                {t('software.tabs.discovery')}
+              </Typography>
+            }
+            // An approved host is an install now; the installs tab reloads its list when it mounts.
+            onApproved={() => setTab('instances')}
+          />
+        )}
         {tab === 'updates' && <SwUpdatesPanel />}
       </Box>
     </Box>

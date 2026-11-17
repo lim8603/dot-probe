@@ -134,10 +134,7 @@ export default function EquipmentPortsField({
       )}
 
       {selected && !editable && (
-        <Stack
-          data-testid="equipment-port-selected"
-          sx={{ px: 1.5, py: 0.75, borderRadius: 1, border: 1, borderColor: 'divider', bgcolor: 'probe.bgSubtle' }}
-        >
+        <Stack data-testid="equipment-port-selected">
           <CardRow label={<Chip color="primary" variant="outlined" label={t('equipments.instances.ports.title')} />}>
             <CardValue dim={false}>
               {selectedIds.length > 1 ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}
@@ -174,11 +171,7 @@ export default function EquipmentPortsField({
       )}
 
       {selected && editable && (
-        <Stack
-          spacing={1}
-          data-testid="equipment-port-selected"
-          sx={{ p: 1.25, borderRadius: 1, border: 1, borderColor: 'divider' }}
-        >
+        <Stack spacing={1} data-testid="equipment-port-selected">
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Chip
               label={selectedIds.length > 1 ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}

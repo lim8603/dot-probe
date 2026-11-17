@@ -2146,6 +2146,7 @@
       "packages": "Packages",
       "releases": "Releases",
       "instances": "Installs",
+      "discovery": "Discovery",
       "updates": "Updates"
     },
     "scope": {
@@ -2211,8 +2212,6 @@
     },
     "instances": {
       "title": "Installs",
-      "viewRegistered": "Registered",
-      "viewDiscovery": "Discovered",
       "searchPlaceholder": "Find by host, machine name, or address",
       "placeholderTitle": "Select an install",
       "columns": {

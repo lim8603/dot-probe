@@ -4,8 +4,11 @@
  * Kept out of the component file for react-refresh/only-export-components.
  */
 
-/** The three layers in tab order (package, release, installed instance), then the updates the fleet handed over. */
-export const SW_TABS = ['packages', 'releases', 'instances', 'updates'] as const;
+/**
+ * The three layers in tab order (package, release, installed instance), the hosts that answered
+ * discovery and can become installs, then the updates the fleet handed over.
+ */
+export const SW_TABS = ['packages', 'releases', 'instances', 'discovery', 'updates'] as const;
 export type SwTab = (typeof SW_TABS)[number];
 
 /**

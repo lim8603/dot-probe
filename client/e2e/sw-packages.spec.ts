@@ -285,8 +285,7 @@ test('software discovery: a Manager reads the candidates but sees no scan, appro
 
     await loginAs(page, username, password);
     await page.goto('/master/sw-packages');
-    await page.getByRole('tab', { name: '설치본', exact: true }).click();
-    await page.getByRole('button', { name: '발견', exact: true }).click();
+    await page.getByRole('tab', { name: '발견', exact: true }).click();
 
     // Reading stays: the candidate list and its search.
     await expect(page.getByRole('button', { name: /e2e-disc-plain/ })).toBeVisible();
