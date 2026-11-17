@@ -255,7 +255,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
         }
         // Header shows `v{n}` only: the hash is not shown (see ADR-065), and how many solutions use it is
         // the references tab's count.
-        titleAdornment={<Chip color="primary" variant="outlined" label={`v${detail.pack.version}`} />}
+        titleAdornment={<Chip variant="outlined" label={`v${detail.pack.version}`} />}
         subtitle={detail.pack.organization_id ? orgLabel(detail.pack.organization_id) : undefined}
         editing={editing}
         tabs={{

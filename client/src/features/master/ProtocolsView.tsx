@@ -496,7 +496,7 @@ export default function ProtocolsView() {
               titleAdornment={
                 // Medium, direction and owning organization are attribute cells; the header does not repeat them.
                 <Stack direction="row" spacing={0.5}>
-                  <Chip color="primary" variant="outlined" label={`v${selected.version}`} />
+                  <Chip variant="outlined" label={`v${selected.version}`} />
                   {selected.is_system && (
                     <Chip variant="outlined" label={t('protocols.system.badge')} sx={{ borderStyle: 'dashed' }} />
                   )}
