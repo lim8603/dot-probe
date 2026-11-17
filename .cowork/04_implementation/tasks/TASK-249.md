@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#453)** — S0 Done(Pulse #447 · `docs/hardwares/representative_devices_survey.md`) · **S1 Done**(Pulse #447 · `docs/hardwares/safety_scanner_requirements.md` · merge `5b1212ae`) · **S2 Done**(Pulse #453 · `docs/hardwares/servo_drive_requirements.md` · §2B · merge `0cc9d9b5`) · **S3 Done**(Pulse #453 · `docs/hardwares/imu_requirements.md` · §2C · merge `8da06dcd`) · **S4 Done**(Pulse #453 · `docs/hardwares/safety_power_path_requirements.md` · §2D · merge `27e9a1e1`) · **S5 Done**(Pulse #453 · `docs/hardwares/pio_module_requirements.md` · §2E) · 다음 = S6 표시등 · 리프트 · 컨베이어 구동 |
+| 상태 | **In Progress (#453)** — S0 Done(Pulse #447 · `docs/hardwares/representative_devices_survey.md`) · **S1 Done**(Pulse #447 · `docs/hardwares/safety_scanner_requirements.md` · merge `5b1212ae`) · **S2 Done**(Pulse #453 · `docs/hardwares/servo_drive_requirements.md` · §2B · merge `0cc9d9b5`) · **S3 Done**(Pulse #453 · `docs/hardwares/imu_requirements.md` · §2C · merge `8da06dcd`) · **S4 Done**(Pulse #453 · `docs/hardwares/safety_power_path_requirements.md` · §2D · merge `27e9a1e1`) · **S5 Done**(Pulse #453 · `docs/hardwares/pio_module_requirements.md` · §2E · merge `b191b724`) · **S6 Done**(Pulse #453 · `docs/hardwares/indicator_lift_conveyor_requirements.md` · §2F) · 조각 모두 끝 · Done 판정 = 메인(근거 §5) |
 | Milestone | MS-010 후속(장치 · 부착물 프레임워크) |
 | 담당 | Pulse · 등록 · 흐름 = Forge(메인) |
 | 근거 | Pulse 세션 로그 #447(`session_2026-11-16_002.md`) ③-4 — Master 「스텁만 있는 포트는 인터넷 조사 먼저 · 포트 구현 TASK 가 있는지 확인하고 없으면 수행해야 하지 않을까?」 → 「권고대로 하자 · 그래도 가장 많이 쓰는 대표 디바이스 조사는 한 번 해 놓자」 |
@@ -56,6 +56,11 @@
 - 필수 = 링크 신호(짐이 움직이는 동안 끊기면 `PIO_TRANSFER_FAULT` 로 정지) · 끊기면 입력 0 · 송신 끄기 · 무선은 실행 중 주소 바꾸기 · 1 s 보고 · 설비 쪽과 같은 제품군. 선 전송 100 ms 이하(DMS-GB1-V = 40 ms).
 - 어긋남은 사실상 하나 — ③ 무선 모듈이 주소를 바꾸고 다시 붙는 시간(상대는 포트 작업 시작 때 고른다 · 첫 무선 모듈 때 판단). ④ E84 신호 · 시간 초과 표준값은 원문(유료) 대조 전 — 첫 E84 설비 연동 때 설비 쪽 규약서로. 정할 것 없음.
 
+## 2F. S6 결과 (Pulse #453 · 근거 = Pulse 세션 로그 `session_2026-11-17_003.md`)
+
+- 표시 · 리프트 · 컨베이어는 「로봇 SW 가 뜻을 정하고 장치는 출력 · 상태로 옮긴다」로 한 장(`docs/hardwares/indicator_lift_conveyor_requirements.md`). 표시 = 뜻(`IndicatorMode`) → 패턴은 드라이버 설정 · 24 V DIO 기본 · 색만으로 뜻을 나누지 않는다. 리프트 = 하드웨어 끝 리밋 · 전원이 끊겨도 떨어지지 않음 · 끊기면 스스로 멈춤. 컨베이어 = 양 끝 짐 센서로 스스로 멈춤 · 막힘 판정 · 주행 중 짐 고정.
+- 어긋남 = 표시 ① 진행 방향 표시 자리 없음 · 이재 ① 리프트 · 컨베이어 통신 끊김 알람 코드 없음 ② 짐 감지 `bool`(B2 에 이미 있음) ③ 부착물 실행이 tokio(P7 · B96) ④ 스토퍼 상태 없음. 정할 것 없음.
+
 ## 3. 하지 않는다
 
 - 소비처 없는 포트의 가상 구현 · 실물 드라이버 구현(실드라이버 착수 = 이월 B2 · B96 트리거).
@@ -64,3 +69,37 @@
 
 - S0 표가 #019 30 종을 모두 덮고, 장치마다 대표 제품 · 통신 · 드라이버 생태계 칸이 출처와 함께 채워진다.
 - S1 · S2 요구사항 문서가 `bms_requirements.md` 꼴(제품군이 같아도 달라지는 값 · 런타임이 기대하는 동작 · 안전 쪽 기본값)로 서고, 런타임 포트 계약과 어긋나는 자리를 목록으로 낸다.
+
+## 5. 완료 판정 근거 (Pulse #453 · 판정 = 메인)
+
+**§4 의 두 조건**
+- S0 — `representative_devices_survey.md` §0.4 대응표가 #019 30 종을 모두 덮는다(30 행) · 장치마다 대표 제품 · 통신 · 드라이버 생태계 · 근거 URL · #019 에 없던 장치도 더했다(§0.4 끝 줄 · 구동 모듈 · 안전 컨트롤러 · E84 PIO 등).
+- S1 – S6 — 요구사항 문서 여섯이 `bms_requirements.md` 꼴(구성 · 안전 쪽 기본값 · 필수 · 권장 · 시간 · **포트 계약과 어긋나는 자리** · 공급사 자료)로 섰다. 조건은 S1 · S2 까지였고 S3 – S6 은 메인 #451 순서로 더했다.
+
+**산출 문서** (`docs/hardwares/`)
+
+| 조각 | 문서 | 요지 |
+|---|---|---|
+| S0 | `representative_devices_survey.md` | 장치 통신 네 갈래 · 실물용 Rust 드라이버 거의 없음 → 프로토콜 문서가 첫 선정 기준 · 안전 경로는 하드웨어가 닫음 |
+| S1 | `safety_scanner_requirements.md` | 로봇에 보이는 보호 정지 장치는 하나(여러 스캐너는 안전 컨트롤러가 묶음) |
+| S2 | `servo_drive_requirements.md` | 바퀴 구동기 하나 · EtherCAT CiA 402 기본 · 드라이브 장치 포트 · 고장 알람 · 활성화 순서가 비었음 |
+| S3 | `imu_requirements.md` | IMU 는 안전 장치가 아님 · 최신 값 하나만 넘겨 자이로 적분 표본이 버려짐 |
+| S4 | `safety_power_path_requirements.md` | 안전 컨트롤러 · 메인 컨택터 · 브레이크를 한 고리로 · 로봇은 메인 컨택터를 닫지 않음(지금 코드와 같음) |
+| S5 | `pio_module_requirements.md` | 지금 포트 꼴이 실물과 맞음 · 무선 주소 바꾸는 시간만 남음 |
+| S6 | `indicator_lift_conveyor_requirements.md` | 뜻은 SW · 출력은 장치 · 리프트 · 컨베이어 통신 끊김 알람 없음 |
+
+**포트 계약과 어긋나는 자리 모음** (문서 § 번호 · 갈 곳별 — 모두 지금 고칠 것이 아니라 트리거가 오면 여는 것)
+
+| 갈 곳(트리거) | 자리 |
+|---|---|
+| **B96 — EtherCAT 실장 · 드라이브 포트** | S2 ① 드라이브 장치 포트 · 버스 바인딩 · ② 드라이브 고장 · 통신 끊김 알람 · ③ 활성화 순서 · ④ 제어 스레드가 멈췄을 때 목표 거두기(찾지 못함 — 착수 때 확인) · ⑥ 바퀴 반지름 · 감속비 · 분해능 · ⑦ 조향 원점 · ⑨ 브레이크 유지 토크 시험 / S4 ② 스위치 없는 브레이크의 실제 시험 · ③ 드라이브 SBC 브레이크 · ④ STO 상태 / S6 이재 ③ 부착물 버스 I/O 실시간 경로 |
+| **B2 — 첫 실드라이버** | S1 ③ 장치 경고(오염) 칸 / S3 ⑤ 가속도 「중력 포함」 문서화 / S4 ① 안전 컨트롤러 하나가 여러 포트를 내는 바인딩 · ⑤ 시작 시험 결과 칸 / S6 이재 ① 리프트 · 컨베이어 통신 끊김 알람 · ② 짐 감지 세 상태(이미 B2) |
+| **MS-013 — 위치 추정이 센서를 읽을 때** | S1 ① 스캐너 측정 데이터 연결 / S3 ① 표본 묶음 · 증분 각 · ② 표본 시각(단조 · µs) · ④ 자세 요의 신뢰 · ⑥ 가상 IMU 자이로 |
+| **첫 실물 장치 때 판단** | S1 ④ 필드 형상 대조 · ⑤ 뮤팅 대신 세트 전환 확인 / S2 ⑧ 회생 · BMS 충전 한계 / S3 ③ 장착 회전 / S5 ③ 무선 주소 바꾸는 시간 · ④ E84 원문 / S6 표시 ① 진행 방향 표시 · 이재 ④ 스토퍼 |
+| **어긋남 아님(확인됨)** | S1 ② 보호 정지 장치 하나 / S2 ⑤ 오도메트리 = 위치 증분 / S4 ⑥ 리셋 버튼 하나 · ⑦ 프리차지 순서 / S5 ① 선 8 + 8 · ② 광 모듈 GO · SELECT / S6 표시 ② 장치 여럿 |
+
+**남은 결정 · 물을 것**
+- Master 결정(첫 실물 드라이브 착수 때 · 메인 목록 #451): S2 §8 — CANopen 스택(권고 = Probe 안 직접) · CiA 402 상태기계 위치 · ESI(권고 = Probe 안 · ESI 는 실행 경로 밖).
+- 현장 절차(시운전 때 Master 에게): S1 ④ 필드 형상을 사람이 맞추는 시운전 절차 · S4 ⑥ 리셋 버튼 위치와 누가 누르는가.
+
+**권고(메인 몫)**: 이월 B2 · B96 행의 트리거 칸에 「착수 때 TASK-249 §5 의 그 행을 먼저 연다」 포인터를 걸어 둔다 — 실드라이버를 시작하는 세션이 이 모음을 놓치지 않게.
