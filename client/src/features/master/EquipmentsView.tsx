@@ -429,13 +429,16 @@ export default function EquipmentsView() {
         field: 'kind',
         headerName: t('equipments.columns.kind'),
         width: 160,
+        // Kind and the standard mark are plain metadata, read as text like the protocol list does.
         renderCell: (params) => (
-          <Stack direction="row" spacing={0.5} sx={{ minWidth: 0 }}>
-            <Chip variant="outlined" label={kindLabel(String(params.value))} />
+          <Typography component="span" noWrap sx={{ fontSize: fs.body }}>
+            {kindLabel(String(params.value))}
             {params.row.is_system && (
-              <Chip variant="outlined" label={t('equipments.system.badge')} sx={{ borderStyle: 'dashed' }} />
+              <Box component="span" sx={{ color: 'text.secondary' }}>
+                {` · ${t('equipments.system.badge')}`}
+              </Box>
             )}
-          </Stack>
+          </Typography>
         ),
       },
       {

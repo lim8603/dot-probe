@@ -1811,11 +1811,8 @@ function HistoryTab({ solutionId, version }: { solutionId: string; version: numb
               <TableCell sx={{ whiteSpace: 'nowrap' }}>
                 {formatDateTime(entry.created_at)}
               </TableCell>
-              <TableCell>
-                <Chip
-                  variant="outlined"
-                  label={t(`detail.history.actions.${entry.action}`, { defaultValue: entry.action })}
-                />
+              <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                {t(`detail.history.actions.${entry.action}`, { defaultValue: entry.action })}
               </TableCell>
               <TableCell>
                 <Typography variant="body2" color="text.secondary">

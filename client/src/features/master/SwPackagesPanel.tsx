@@ -204,7 +204,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
         sortable: false,
         renderCell: (params) =>
           params.value ? (
-            <Chip color="primary" variant="outlined" label={String(params.value)} />
+            <Typography sx={{ fontSize: fs.body }}>{String(params.value)}</Typography>
           ) : (
             // Package with no release yet: a single `—` rather than a negative sentence.
             <Typography sx={{ fontSize: fs.body, color: 'probe.textFaint' }}>—</Typography>

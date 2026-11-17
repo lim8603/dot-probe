@@ -349,15 +349,11 @@ export default function RobotsView() {
         renderCell: (params) => {
           const caps = asStringArray(params.value);
           if (caps.length === 0) return <Typography variant="caption" color="probe.textFaint">—</Typography>;
+          // Plain metadata, so text: the cell ellipsizes and the tooltip carries the whole list.
           return (
-            <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'nowrap', overflow: 'hidden' }}>
-              {caps.slice(0, 2).map((c) => (
-                <Chip key={c} label={c} />
-              ))}
-              {caps.length > 2 && (
-                <Chip label={`+${caps.length - 2}`} variant="outlined" />
-              )}
-            </Stack>
+            <Typography noWrap title={caps.join(' · ')} sx={{ fontSize: fs.body }}>
+              {caps.join(' · ')}
+            </Typography>
           );
         },
       },

@@ -400,9 +400,7 @@ export default function ProtocolsView() {
         width: 70,
         align: 'center',
         headerAlign: 'center',
-        renderCell: (params) => (
-          <Chip variant="outlined" label={t(`protocols.medium.${params.value as ProtocolMedium}`)} sx={{ height: 20, fontSize: fs.tag }} />
-        ),
+        valueFormatter: (value: ProtocolMedium) => t(`protocols.medium.${value}`),
       },
       {
         field: 'referenced_by_count',

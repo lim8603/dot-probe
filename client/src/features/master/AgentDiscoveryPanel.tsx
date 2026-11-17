@@ -417,41 +417,40 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 600 }}>
                         {candidate.host_name}
                       </Typography>
-                      <Chip
-                        variant="outlined"
-                        color={candidate.already_registered ? 'default' : 'primary'}
-                        label={t(
-                          candidate.already_registered
-                            ? 'software.discovery.registered'
-                            : 'software.discovery.unregistered',
-                        )}
-                      />
                       {/*
-                       * Which channel saw it: seen only over mDNS means broadcast is blocked, and the reverse means
-                       * multicast is blocked.
+                       * One state per row, by precedence. Cloned: the same id answered from several addresses
+                       * (machines cloned from one SSD), which blocks approval. Owned elsewhere: approving needs a
+                       * take-over. Otherwise whether the ledger already has it.
                        */}
-                      {candidate.via.map((via) => (
-                        <Chip key={via} variant="outlined" label={via} />
-                      ))}
-                      {/* Enrolled with another server: approving needs a take-over. */}
-                      {candidate.owned_elsewhere && (
-                        <Chip
-                          color="warning"
-                          label={t('software.discovery.ownedElsewhereChip', {
-                            server: candidate.owner_server_name ?? '',
-                          })}
-                        />
-                      )}
-                      {/* The same id answered from several addresses: machines cloned from one SSD. */}
-                      {candidate.clone_addresses.length > 0 && (
+                      {candidate.clone_addresses.length > 0 ? (
                         <Chip
                           color="warning"
                           label={t('software.discovery.clonedChip', {
                             count: candidate.clone_addresses.length + 1,
                           })}
                         />
+                      ) : candidate.owned_elsewhere ? (
+                        <Chip
+                          color="warning"
+                          label={t('software.discovery.ownedElsewhereChip', {
+                            server: candidate.owner_server_name ?? '',
+                          })}
+                        />
+                      ) : (
+                        <Chip
+                          variant="outlined"
+                          label={t(
+                            candidate.already_registered
+                              ? 'software.discovery.registered'
+                              : 'software.discovery.unregistered',
+                          )}
+                        />
                       )}
                     </Stack>
+                    {/*
+                     * The channel that saw it rides on the address line: seen only over mDNS means broadcast is
+                     * blocked, and the reverse means multicast is blocked.
+                     */}
                     <Typography
                       sx={{
                         fontSize: fs.help,
@@ -459,7 +458,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         fontFamily: MONO_FONT,
                       }}
                     >
-                      {candidate.host_address} · {candidate.os} · agent {candidate.agent_version}
+                      {[candidate.host_address, candidate.os, `agent ${candidate.agent_version}`, ...candidate.via].join(' · ')}
                     </Typography>
                   </Box>
                 ))}
