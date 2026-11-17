@@ -11,6 +11,7 @@
 | [servo_drive_requirements.md](servo_drive_requirements.md) | 서보 드라이브 요구사항(TASK-249 S2) — 로봇에 보이는 것은 바퀴 구동기 하나 · EtherCAT CiA 402 기본(CANopen 보급형) · 하드웨어가 닫는 안전 기능(STO · SBC · 정지 감속 · 통신 끊김 정지 · 회생) · 필수 객체 · 권장 항목 · 주기와 시간 · 런타임 계약과 어긋나는 자리 · 공급사 자료 · CANopen 스택 · CiA 402 / ESI 판단 자료(잠정) |
 | [imu_requirements.md](imu_requirements.md) | IMU 요구사항(TASK-249 S3) — 로봇에 보이는 IMU 는 하나 · 안전 장치가 아니라 없으면 수평 판정이 안전한 쪽으로 물러남 · 필수 항목(중력 포함 가속도 · 자이로 · 출력률 · 표본 시각) · 권장 항목(자기장 없는 자세 · 증분 각) · 정밀도와 시간 · 포트 계약과 어긋나는 자리 · 공급사 자료(잠정) |
 | [safety_power_path_requirements.md](safety_power_path_requirements.md) | 안전 경로 요구사항(TASK-249 S4) — 안전 컨트롤러 · 메인 컨택터와 프리차지 · 브레이크를 한 고리로(로봇에 보이는 포트 넷) · 정지 순서 · 로봇 SW 는 메인 컨택터를 닫지 않음 · 수동 리셋 · 융착 감지 · 필수 상태 보고 · 권장 항목(브레이크 해제 스위치) · 시간 · 포트 계약과 어긋나는 자리 · 공급사 자료(잠정) |
+| [pio_module_requirements.md](pio_module_requirements.md) | PIO 모듈 요구사항(TASK-249 S5) — 모듈 하나 = 상대 하나와 선 8 + 8(광 = 주소 없음 · 무선 = 주소) · 규약은 모듈이 아니라 핸드셰이크 실행기가 읽음 · 안전 쪽 기본값(짐이 움직이는 동안 링크가 끊기면 정지 · 상대를 바꾸면 출력 0) · 필수 항목(링크 신호) · 권장 항목 · 시간 · 포트 계약과 어긋나는 자리 · 공급사 · 설비 쪽 자료(잠정) |
 | [bms_requirements.md](bms_requirements.md) | BMS 가 최소한 보고해야 하는 데이터 — 보고 주기 · 필수 항목(SoC · 팩 전압 · 전류 · 충방전 상태 · 온도 · 보호 차단) · 권장 항목 · 보호 · 알람 정보 · 공개 표준 · 공급사에서 받을 자료(잠정) |
 
 ---

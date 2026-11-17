@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#453)** — S0 Done(Pulse #447 · `docs/hardwares/representative_devices_survey.md`) · **S1 Done**(Pulse #447 · `docs/hardwares/safety_scanner_requirements.md` · merge `5b1212ae`) · **S2 Done**(Pulse #453 · `docs/hardwares/servo_drive_requirements.md` · §2B · merge `0cc9d9b5`) · **S3 Done**(Pulse #453 · `docs/hardwares/imu_requirements.md` · §2C · merge `8da06dcd`) · **S4 Done**(Pulse #453 · `docs/hardwares/safety_power_path_requirements.md` · §2D) · 다음 = S5 PIO 모듈 |
+| 상태 | **In Progress (#453)** — S0 Done(Pulse #447 · `docs/hardwares/representative_devices_survey.md`) · **S1 Done**(Pulse #447 · `docs/hardwares/safety_scanner_requirements.md` · merge `5b1212ae`) · **S2 Done**(Pulse #453 · `docs/hardwares/servo_drive_requirements.md` · §2B · merge `0cc9d9b5`) · **S3 Done**(Pulse #453 · `docs/hardwares/imu_requirements.md` · §2C · merge `8da06dcd`) · **S4 Done**(Pulse #453 · `docs/hardwares/safety_power_path_requirements.md` · §2D · merge `27e9a1e1`) · **S5 Done**(Pulse #453 · `docs/hardwares/pio_module_requirements.md` · §2E) · 다음 = S6 표시등 · 리프트 · 컨베이어 구동 |
 | Milestone | MS-010 후속(장치 · 부착물 프레임워크) |
 | 담당 | Pulse · 등록 · 흐름 = Forge(메인) |
 | 근거 | Pulse 세션 로그 #447(`session_2026-11-16_002.md`) ③-4 — Master 「스텁만 있는 포트는 인터넷 조사 먼저 · 포트 구현 TASK 가 있는지 확인하고 없으면 수행해야 하지 않을까?」 → 「권고대로 하자 · 그래도 가장 많이 쓰는 대표 디바이스 조사는 한 번 해 놓자」 |
@@ -49,6 +49,12 @@
 - 하드웨어 몫 = PL d 이상 · 정지 순서(STO → 브레이크 → E-Stop 이면 컨택터) · 메인 컨택터는 안전 컨트롤러가 리셋 · 프리차지 뒤 닫는다(로봇 SW 는 끊기 요청만 — 지금 코드와 같음) · 수동 리셋(원격 리셋 안 씀 — `reset_bank` 호출 없음) · 미러 접점 융착 감지 · 프리차지 문턱.
 - 포트 계약과 어긋나는 자리(문서 §6) — 큰 것 = ① 안전 컨트롤러 하나가 여러 포트를 내는 바인딩 없음(필드버스는 슬레이브 하나 = 바인딩 하나 · Modbus TCP 는 포트마다 연결 · 알람도 포트 수만큼) ② 스위치 없는 브레이크는 체결 실패를 모르고 시작 시험도 `none` 뿐(실제 시험 = `holding_torque` · B96) ⑤ 컨택터 · 브레이크 포트에 시작 시험 결과 칸 없음(`main_contactor = "plc"` 의 결과를 받을 자리). 첫 안전 컨트롤러 드라이버(B2) · B96 몫.
 - Master 에게 물을 것 = 리셋 버튼 위치 · 누가 누르는가(현장 절차) — 시운전 때. 지금 정할 것 없음.
+
+## 2E. S5 결과 (Pulse #453 · 근거 = Pulse 세션 로그 `session_2026-11-17_003.md`)
+
+- PIO 모듈은 선 8 + 8 을 옮기는 일만 하고, 규약(E84 · 충전기 · 문)은 핸드셰이크 실행기가 데이터로 읽는다(ADR-085) — 지금 포트 꼴(선 수준 · 링크 · 상대 선택 · 상대를 바꾸면 출력 0)이 실물(Hokuyo DMS 의 GO · SELECT · 무선 I/O 의 주소)과 맞는다.
+- 필수 = 링크 신호(짐이 움직이는 동안 끊기면 `PIO_TRANSFER_FAULT` 로 정지) · 끊기면 입력 0 · 송신 끄기 · 무선은 실행 중 주소 바꾸기 · 1 s 보고 · 설비 쪽과 같은 제품군. 선 전송 100 ms 이하(DMS-GB1-V = 40 ms).
+- 어긋남은 사실상 하나 — ③ 무선 모듈이 주소를 바꾸고 다시 붙는 시간(상대는 포트 작업 시작 때 고른다 · 첫 무선 모듈 때 판단). ④ E84 신호 · 시간 초과 표준값은 원문(유료) 대조 전 — 첫 E84 설비 연동 때 설비 쪽 규약서로. 정할 것 없음.
 
 ## 3. 하지 않는다
 
