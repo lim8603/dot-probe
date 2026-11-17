@@ -27,7 +27,7 @@ USB · 시리얼(IMU · 게임패드 · 저가 라이다)과 GMSL2 · USB 3(뎁�
 1. **장치 전용 Rust 드라이버는 거의 없다.** 안전 스캐너 · 산업 2D 라이다 · 서보 드라이브 · BMS · 충전기 · 바코드 리더 · 안전 PLC 모두 0 개다. 있는 것은 Livox · Hesai(XT32) · RPLIDAR · RealSense · Orbbec · ZED · Basler · Xsens · Robotiq · UR · Patlite · Daly BMS 정도이고 대부분 커뮤니티 0.x 판이다. → **직접 구현이 기본값**이고, 그래서 **「프로토콜 문서를 받을 수 있는가」가 장치 선정의 첫 판정 기준**이다(Wiferion · Delta · BMS DBC · Orion 등은 요청해야 받는다).
 2. **안전 경로는 하드웨어가 닫고, 로봇 SW 는 읽고 요청만 한다.** 안전 스캐너의 필드 세트 전환 · STO / SBC · E-Stop · 범퍼 · enabling 스위치는 모든 제조사가 안전 입력 · 안전 PLC · 안전 필드버스로만 다룬다. 이더넷 측정 데이터와 게이트웨이 데이터는 비안전이다. FSoE · PROFIsafe · CIP Safety 를 Rust 로 직접 하는 길은 미성숙하므로 필요하지도 않게 짠다. 도메인 원칙(최종 방어선 = 로봇)과 맞는다.
 3. **두 공통 계층이 드라이버 대부분을 덮는다.** ① CiA 402 상태기계 하나(EtherCAT 과 CANopen 이 같은 객체 사전을 씀) + 장치별 PDO · ESI / EDS 프로필 ② 신호 매핑을 데이터로 주입하는 I/O · CAN 백엔드(DBC · EDS · 신호 이름 표). 장치별 드라이버는 그 위의 얇은 층이 된다.
-4. **결정이 필요한 것**: CANopen 스택을 `canopen-rs` 위에 얹을지 직접 만들지 · CiA 402 상태기계 · ESI 처리를 Probe 안에 둘지 외부 crate(`taktora-cia402` · `taktora-ethercat-esi`, 아직 젊음)를 쓸지. S2(서보 드라이브 요구사항)에서 판단 자료를 모아 메인을 거쳐 묻는다.
+4. **결정이 필요한 것**: CANopen 스택을 `canopen-rs` 위에 얹을지 직접 만들지 · CiA 402 상태기계 · ESI 처리를 Probe 안에 둘지 외부 crate(`taktora-cia402` · `taktora-ethercat-esi`, 아직 젊음)를 쓸지. S2 가 판단 자료와 권고를 모았다(직접 구현 · ESI 는 실행 경로 밖) → [servo_drive_requirements.md](servo_drive_requirements.md) §8 · 메인을 거쳐 묻는다.
 
 ### 0.3 지금 포트 계약과 어긋날 수 있는 자리 (S1 이후의 입력)
 
@@ -35,7 +35,7 @@ USB · 시리얼(IMU · 게임패드 · 저가 라이다)과 GMSL2 · USB 3(뎁�
 |---|---|---|
 | 안전 스캐너 | 실물은 ① 측정 스트림(비안전) ② 필드 세트 선택(안전 경로) ③ 안전 상태 셋으로 갈리고, 산업 AMR 은 측정 데이터를 주행 · 위치 추정에 겸용한다 | `ProtectiveStopPort`(②③) · `ScannerPort`(주행 스캔 · 연결 안 됨)가 따로 있다 → S1 |
 | 안전 PLC | 스캐너 · E-Stop · STO · 속도 감시를 한 장치가 묶고 로봇 PC 는 Modbus TCP 로 상태만 읽는다 | **어긋남 아님(S1 확인)** — `ProtectiveStopPort` 는 「여러 스캐너 앞의 안전 컨트롤러」를 장치 하나로 받도록 되어 있고(필드 세트 대조 · `SPEED_MONITORING` · 자가 시험 포함) 런타임은 보호 정지 장치를 하나만 붙인다 → [safety_scanner_requirements.md](safety_scanner_requirements.md) §1 |
-| 서보 드라이브 | CiA 402 상태기계 · STO / SBC · 브레이크 지연이 드라이브 몫 | `WheelDrive`(코어) · 실물 경로는 B96 → S2 |
+| 서보 드라이브 | CiA 402 상태기계 · STO / SBC · 브레이크 지연이 드라이브 몫 | `WheelDrive`(코어) · 실물 경로는 B96 · **S2 확인** — 드라이브 장치 포트 · 버스 바인딩 · 고장 알람 · 활성화 순서 · 단위 환산 · 조향 원점이 비어 있다(실드라이버 착수 몫) → [servo_drive_requirements.md](servo_drive_requirements.md) §6 |
 | 브레이크 해제 확인 | 서보용 · 휠 모듈 내장 브레이크는 해제 스위치가 대개 없다 | `VirtualBrakeBank` 는 스위치가 있는 꼴만 흉내 낸다 → S3 |
 | IMU | 실물은 거의 다 자이로가 있고 타임스탬프 지연 보정이 필요하다 | `VirtualImu` 는 자이로 없는 정지 로봇 → S3 |
 | 무선 충전기 | 로봇 쪽 CAN 장치(충전 허가 · 상한 · 실측 전류) | 로봇 쪽 충전은 PIO 핸드셰이크 + 충전 컨택터로 흉내 · `ChargerPort` 는 관제 쪽 → S3 |
