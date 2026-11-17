@@ -288,6 +288,9 @@ fn plan_roster(roster: &Roster) -> Result<Vec<Planned>, Box<dyn std::error::Erro
         if let (Some(start), Some(simulation)) = (robot.start, config.simulation.as_mut()) {
             simulation.start = Some(start);
         }
+        if let Some(soc) = robot.start_soc {
+            start_charged(&mut config, soc).map_err(|e| format!("robot {}: {e}", robot.id))?;
+        }
         let brokers = roster
             .fleet
             .as_ref()
@@ -303,6 +306,32 @@ fn plan_roster(roster: &Roster) -> Result<Vec<Planned>, Box<dyn std::error::Erro
         });
     }
     Ok(planned)
+}
+
+/// Starts every virtual battery of `config` at `soc`, in place of the model's own
+/// `initial_soc`.
+///
+/// # Errors
+/// The model has no virtual battery: the roster's charge would otherwise be
+/// dropped without a word and the run would start from the model's.
+fn start_charged(config: &mut ModelConfig, soc: f64) -> Result<(), String> {
+    let mut batteries = config
+        .devices
+        .iter_mut()
+        .filter(|device| device.kind == "virtual_battery")
+        .peekable();
+    if batteries.peek().is_none() {
+        return Err(format!(
+            "start_soc needs a virtual battery and model '{}' has none",
+            config.robot.name
+        ));
+    }
+    for battery in batteries {
+        battery
+            .params
+            .insert("initial_soc".to_owned(), toml::Value::Float(soc));
+    }
+    Ok(())
 }
 
 /// The model at `path`, or the virtual default, as [`simulated_model`] takes it.
@@ -655,5 +684,24 @@ mod tests {
         assert_ne!(unsimulated, DEFAULT_CONFIG, "the fixture removed the table");
         let err = simulated_model(&unsimulated, "plain.toml").expect_err("refused");
         assert!(err.contains("has no [simulation]"), "{err}");
+    }
+
+    #[test]
+    fn a_roster_charge_replaces_the_models_and_needs_a_battery() {
+        let soc = |config: &ModelConfig| {
+            config
+                .devices
+                .iter()
+                .find(|d| d.kind == "virtual_battery")
+                .and_then(|d| d.params["initial_soc"].as_float())
+        };
+        let mut config = simulated_model(DEFAULT_CONFIG, "(default)").expect("the default runs");
+        assert_eq!(soc(&config), Some(0.85), "the model's own");
+        start_charged(&mut config, 0.4).expect("the default has a battery");
+        assert_eq!(soc(&config), Some(0.4));
+
+        config.devices.retain(|d| d.kind != "virtual_battery");
+        let err = start_charged(&mut config, 0.4).expect_err("no battery to start");
+        assert!(err.contains("needs a virtual battery"), "{err}");
     }
 }

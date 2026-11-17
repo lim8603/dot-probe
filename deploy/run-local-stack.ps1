@@ -90,7 +90,9 @@
 # site, TASK-220), and the stack runs those robots instead of the two. It adds the
 # fleet's broker, a data folder and each robot's certificate, issuing one under the
 # existing CA where it is missing. A relative model is read from the roster's
-# folder, else from deploy/robot-sim.
+# folder, else from deploy/robot-sim. A robot's start_soc (its battery's charge at
+# start) is kept as written; deploy/drills/roster_start_soc.py writes a copy of a
+# roster with one for each robot.
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -Roster <roster.toml>
 #
@@ -176,8 +178,8 @@ $simRobots = @(
 $repo = Split-Path -Parent $PSScriptRoot
 foreach ($r in $simRobots) { $r.Model = Join-Path $repo "deploy\robot-sim\dev-amr.toml"; $r.Start = "start = { x = $($r.X).0, y = $($r.Y).0 }" }
 # An outside roster's robots, read line by line from the shape robot-sim takes: each
-# [[robots]] table's id, model, start, body and side margin, the last three kept as
-# written. The simulated world places only a robot with a body (ADR-101), so dropping
+# [[robots]] table's id, model, start, body, side margin and start charge, the last
+# four kept as written. The simulated world places only a robot with a body (ADR-101), so dropping
 # it here would run every robot unseen by the others' scanners; a dropped side margin
 # would draw its fields at robot-sim's default, not the margin the fleet was given.
 if ($Roster) {
@@ -195,6 +197,7 @@ if ($Roster) {
         elseif ($line -match '^\s*start\s*=') { $current.Start = $line.Trim() }
         elseif ($line -match '^\s*body\s*=') { $current.Body = $line.Trim() }
         elseif ($line -match '^\s*side_margin_m\s*=') { $current.SideMargin = $line.Trim() }
+        elseif ($line -match '^\s*start_soc\s*=') { $current.StartSoc = $line.Trim() }
     }
     if ($simRobots.Count -eq 0) { Write-Host "-Roster: $Roster lists no [[robots]]" -ForegroundColor Red; exit 1 }
     foreach ($r in $simRobots) {
@@ -604,6 +607,7 @@ if ($Conduit) {
         if ($r.Start -and -not (ModelStarts $model)) { $rosterLines += $r.Start }
         if ($r.Body) { $rosterLines += $r.Body }
         if ($r.SideMargin) { $rosterLines += $r.SideMargin }
+        if ($r.StartSoc) { $rosterLines += $r.StartSoc }
         if (-not $Plaintext) {
             $rosterLines += @("cert = $(TomlString "$certs\$($r.Cert).crt")",
                 "key = $(TomlString "$certs\$($r.Cert).key")")

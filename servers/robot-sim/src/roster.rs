@@ -18,6 +18,8 @@
 //! id = "11111111-1111-1111-1111-111111111111"  # its id in the fleet's roster
 //! model = "models/amr.toml"       # a simulated model; the virtual default when absent
 //! start = { x = 14.0, y = 30.0 }  # where it starts; the model's own when absent
+//! start_soc = 0.55                # its battery's charge at start, 0 to 1; the
+//!                                 # model's own when absent
 //! cert = "certs/robot-1111.crt"   # its own certificate: the broker reads the
 //! key = "certs/robot-1111.key"    # robot's tenant from it
 //! ```
@@ -60,6 +62,8 @@ struct RobotFile {
     #[serde(default)]
     start: Option<StartPose>,
     #[serde(default)]
+    start_soc: Option<f64>,
+    #[serde(default)]
     body: Option<BodyFile>,
     #[serde(default)]
     side_margin_m: Option<f64>,
@@ -89,6 +93,8 @@ pub struct RosterRobot {
     /// Its model file; the virtual default when `None`.
     pub model: Option<PathBuf>,
     pub start: Option<StartPose>,
+    /// Its battery's charge at start, `[0, 1]`; the model's own when `None`.
+    pub start_soc: Option<f64>,
     /// Its body, for the world to place; without one the world does not see it.
     pub body: Option<probe_robot::Body>,
     /// How far its safety fields reach past its body's sides, m.
@@ -190,6 +196,12 @@ impl Roster {
                         }
                     })
                     .transpose()?;
+                if robot
+                    .start_soc
+                    .is_some_and(|soc| !(soc.is_finite() && (0.0..=1.0).contains(&soc)))
+                {
+                    return Err(format!("robot {}: start_soc must be 0 to 1", robot.id));
+                }
                 let side_margin_m = robot.side_margin_m.unwrap_or(DEFAULT_SIDE_MARGIN_M);
                 if !(side_margin_m.is_finite() && side_margin_m >= 0.0) {
                     return Err(format!(
@@ -201,6 +213,7 @@ impl Roster {
                     id: robot.id,
                     model: robot.model.map(at),
                     start: robot.start,
+                    start_soc: robot.start_soc,
                     body,
                     side_margin_m,
                     identity,
@@ -279,6 +292,7 @@ ca = "certs/ca.crt"
 id = "{ID_A}"
 model = "models/amr.toml"
 start = {{ x = 14.0, y = 30.0 }}
+start_soc = 0.55
 cert = "certs/a.crt"
 key = {abs_key:?}
 "#
@@ -307,6 +321,7 @@ key = {abs_key:?}
             robot.start.map(|s| (s.x, s.y, s.theta)),
             Some((14.0, 30.0, 0.0))
         );
+        assert_eq!(robot.start_soc, Some(0.55));
     }
 
     #[test]
@@ -315,6 +330,7 @@ key = {abs_key:?}
         assert_eq!(roster.fleet, None);
         assert_eq!(roster.robots[0].data_dir, None);
         assert_eq!(roster.robots[0].identity, None);
+        assert_eq!(roster.robots[0].start_soc, None, "the model's own charge");
     }
 
     #[test]
@@ -345,6 +361,14 @@ key = {abs_key:?}
             (
                 format!("[[robots]]\nid = \"{ID_A}\"\nmodle = \"x\"\n"),
                 "unknown field",
+            ),
+            (
+                format!("[[robots]]\nid = \"{ID_A}\"\nstart_soc = 1.2\n"),
+                "start_soc must be 0 to 1",
+            ),
+            (
+                format!("[[robots]]\nid = \"{ID_A}\"\nstart_soc = -0.1\n"),
+                "start_soc must be 0 to 1",
             ),
         ] {
             let err = parse(&text).unwrap_err();
