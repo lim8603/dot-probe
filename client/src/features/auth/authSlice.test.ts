@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import reducer, { languageChosen, loggedOut, login } from './authSlice';
+import { describe, expect, it, vi } from 'vitest';
+import reducer, { languageChosen, loggedOut, login, logout } from './authSlice';
 import { normalizeRole } from './authTypes';
+
+const post = vi.hoisted(() => vi.fn<(path: string, body?: unknown, options?: unknown) => Promise<unknown>>());
+vi.mock('../../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/client')>();
+  return { ...actual, apiClient: { ...actual.apiClient, post } };
+});
 
 function initialState() {
   return reducer(undefined, { type: '@@INIT' });
@@ -72,5 +78,26 @@ describe('normalizeRole', () => {
 
   it('throws on an unknown role', () => {
     expect(() => normalizeRole('Wizard')).toThrow();
+  });
+});
+
+describe('logout', () => {
+  const signedIn = () => ({
+    auth: reducer(initialState(), { type: login.fulfilled.type, payload: session('operator') }),
+  });
+
+  it('tells the server with the access token and clears the session without waiting for the answer', async () => {
+    post.mockReset().mockReturnValue(new Promise(() => {}));
+    const dispatch = vi.fn();
+    await logout()(dispatch, signedIn, undefined);
+    expect(post).toHaveBeenCalledWith('/auth/logout', undefined, { headers: { Authorization: 'Bearer acc' } });
+    expect(dispatch).toHaveBeenCalledWith(loggedOut());
+  });
+
+  it('still clears the session when the server is down', async () => {
+    post.mockReset().mockRejectedValue(new Error('down'));
+    const dispatch = vi.fn();
+    await logout()(dispatch, signedIn, undefined);
+    expect(dispatch).toHaveBeenCalledWith(loggedOut());
   });
 });
