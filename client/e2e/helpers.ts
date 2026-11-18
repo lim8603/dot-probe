@@ -99,10 +99,10 @@ export function rowByName(page: Page, name: string) {
 /**
  * The seeded (generic) row whose name cell reads `label`. A seeded equipment type is named after
  * its kind, so the kind cell of every type of that kind reads the same label; only the seeded
- * row also carries the generic badge.
+ * row also carries the generic mark, which the kind cell appends as grey text ("충전기 · 범용").
  */
 export function genericRowByName(page: Page, label: string) {
-  return rowByName(page, label).filter({ has: page.getByText('범용', { exact: true }) });
+  return rowByName(page, label).filter({ has: page.getByRole('gridcell', { name: /· 범용$/ }) });
 }
 
 /**

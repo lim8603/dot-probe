@@ -1040,13 +1040,16 @@ test('monitor - a robot popup reads its drive limits once for the speed gauge, a
   await page.locator('[data-chip="robot"]').click();
   await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
 
-  // The fleet keeps the limits off the frame: the speed gauge reads its scale once, and the folded
-  // details ask for nothing more.
-  await expect.poll(() => asked).toBe(1);
+  // The fleet keeps the limits off the frame: the speed gauge reads its scale on opening, and the
+  // folded details ask for nothing more. The count is taken after the gauge has its scale because
+  // the dev server's strict mode mounts the popup twice and may send a first, aborted read.
+  await expect(page.locator('[data-popup-speed-limit]')).toHaveAttribute('data-popup-speed-limit', '0.40');
+  const gaugeReads = asked;
+  expect(gaugeReads).toBeGreaterThanOrEqual(1);
   await page.locator('[data-popup-details]').click();
   const section = page.locator('[data-popup-drive-limits]');
   await expect(section).toHaveAttribute('data-popup-drive-limits', 'folded');
-  expect(asked).toBe(1);
+  expect(asked).toBe(gaugeReads);
   await section.getByRole('button', { name: '주행 제한값' }).click();
   await expect(section.locator('[data-axis="speed_mps"]')).toContainText('감속에 묶임');
   await expect(section.locator('[data-axis="lateral_accel_mps2"]')).toContainText('프로파일 · open-tank');
@@ -1206,7 +1209,8 @@ test('monitor - a finished check keeps an unconfirmed step open with its alarm, 
   const step = last.locator('[data-self-check-step="ChargeContactorOpen"]');
   await expect(step).toContainText(ko.selfCheck.state.Unconfirmed);
   const alarm = step.locator('[data-self-check-alarm="CONTACTOR_OPEN_UNCONFIRMED"]');
-  await expect(alarm).toContainText('Charge contactor not confirmed open');
+  // The console words a known code itself rather than showing the robot's English message.
+  await expect(alarm).toContainText(ko.alarm.message.CONTACTOR_OPEN_UNCONFIRMED);
   await expect(alarm).toContainText('CONTACTOR_OPEN_UNCONFIRMED');
 
   // The step's alarm leads to the alarm lane's standing list.
@@ -1214,7 +1218,7 @@ test('monitor - a finished check keeps an unconfirmed step open with its alarm, 
   const opsPanel = page.getByRole('region', { name: ko.ops.title });
   const active = opsPanel.getByRole('list', { name: ko.stats.active });
   await expect(active.getByRole('listitem')).toHaveCount(1);
-  await expect(active).toContainText('Charge contactor not confirmed open');
+  await expect(active).toContainText(ko.alarm.message.CONTACTOR_OPEN_UNCONFIRMED);
 
   // All passed is a detail: it sits in the popup's folded details, folds behind its own header and
   // opens on a press.
@@ -1349,8 +1353,22 @@ test('monitor view - the selected robot planned route and zone occupancy reach t
         ).__probeLayoutTest?.map?.getView().getResolution() ?? -1,
     );
   const before = await resolution();
-  const viewport = await page.locator('.ol-viewport').first().boundingBox();
-  await page.mouse.move(viewport!.x + viewport!.width / 2, viewport!.y + viewport!.height / 2);
+  // The selected robot's popup sits over the map and keeps the wheel to itself, as any map overlay
+  // does, so the wheel goes to a point where the map canvas itself is on top.
+  const bare = await page.evaluate(() => {
+    const viewport = document.querySelector('.ol-viewport')!.getBoundingClientRect();
+    for (const fy of [0.5, 0.65, 0.35, 0.8, 0.2]) {
+      for (const fx of [0.2, 0.8, 0.35, 0.65, 0.5]) {
+        const x = viewport.left + viewport.width * fx;
+        const y = viewport.top + viewport.height * fy;
+        const hit = document.elementFromPoint(x, y);
+        if (hit instanceof HTMLCanvasElement && hit.closest('.ol-layers')) return { x, y };
+      }
+    }
+    return null;
+  });
+  expect(bare).not.toBeNull();
+  await page.mouse.move(bare!.x, bare!.y);
   await page.mouse.wheel(0, -600);
   await expect.poll(resolution).toBeLessThan(before);
   await expect(pathToggle).toBeVisible();

@@ -21,6 +21,7 @@ export default function SpeedGauge({ velocity, limit }: { velocity: number | nul
     <Tooltip title={tip}>
       <Box
         data-popup-speed={speedText(velocity)}
+        data-popup-speed-limit={limit === null ? 'unknown' : limit.toFixed(2)}
         role="img"
         aria-label={`${t('popup.speed')} ${speedText(velocity)} m/s`}
         sx={{ position: 'relative', width: W, height: R + STROKE + 10, flex: 'none' }}

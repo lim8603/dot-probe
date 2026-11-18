@@ -101,6 +101,8 @@ test('robot model to instance master-detail, cell array and batch add', async ({
   // prefix; that is also the precedence check.
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
+  // The model's serial prefix is an engineering fact, folded under "more properties".
+  await page.getByTestId('detail-advanced-toggle').click();
   await expect(page.getByText('e2e-M-', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '추가' }).last().click();
   await expect(dialog.getByText('개체 추가 · ')).toBeVisible();
