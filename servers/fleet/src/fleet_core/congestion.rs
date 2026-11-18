@@ -490,6 +490,8 @@ mod tests {
                         releasing_since_ms: None,
                         charging_from: None,
                         for_work: false,
+                        rise_from: None,
+                        jump_from: None,
                     },
                 );
                 // 0.1 % a second: 0.6 to go takes ten minutes.

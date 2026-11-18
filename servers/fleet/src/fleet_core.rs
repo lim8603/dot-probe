@@ -3654,6 +3654,13 @@ pub const CHARGE_HELD_UNFIT_CODE: &str = "robot_charge_held_unfit";
 /// See ADR-085.
 pub const CHARGE_FAILED_CODE: &str = "robot_charge_failed";
 
+/// A charging robot's `SoC` rose faster than any charger delivers: by
+/// [`SOC_JUMP`] within [`SOC_JUMP_WINDOW_MS`]. The reading cannot be trusted,
+/// so a person checks the robot's battery management. The charge goes on: the
+/// value may be wrong, but no harm has shown. It clears once the robot next
+/// charges to its target. See ADR-085.
+pub const CHARGE_SOC_JUMP_CODE: &str = "robot_charge_soc_jump";
+
 /// The first wait before a robot whose charge its safety policy stopped is sent
 /// to charge again. See [`CHARGE_STOPPED_CODE`].
 const CHARGE_RETRY_FIRST_MS: u64 = 5 * 60 * 1000;
@@ -4498,12 +4505,50 @@ struct ChargeAssignment {
     /// (see [`FleetCore::release_charging_for_work`]): while it frees
     /// itself, it counts for that work.
     for_work: bool,
+    /// Sim time (ms) and `SoC` the charge last rose by
+    /// [`CHARGE_RISE_MIN`] from (see [`FleetCore::watch_charge_progress`]).
+    rise_from: Option<(u64, f64)>,
+    /// Sim time (ms) and `SoC` the current jump window began at.
+    jump_from: Option<(u64, f64)>,
+}
+
+/// A jump in a charging robot's `SoC` (see [`CHARGE_SOC_JUMP_CODE`]).
+#[derive(Debug, Clone)]
+struct SocJump {
+    charger: ChargerId,
+    from: f64,
+    to: f64,
+    /// How long the rise took, sim ms.
+    within_ms: u64,
 }
 
 /// The least `SoC` a charging robot is let go at for work no other robot can
 /// take: well above where it is sent to charge, so a robot let go works a
 /// while before it needs a charger again rather than coming straight back.
 const WORK_FROM_CHARGE_SOC: f64 = 0.6;
+
+/// How long (sim ms) a charge may go without its `SoC` rising by
+/// [`CHARGE_RISE_MIN`] before the fleet ends it as failed. Longer than the
+/// robot's own watch, which is to judge first; the fleet's is for a robot whose
+/// own watch is missing or has stopped. See ADR-085.
+const CHARGE_NOT_RISING_MS: u64 = 10 * 60 * 1000;
+
+/// The rise in `SoC` that counts as a charge making progress.
+const CHARGE_RISE_MIN: f64 = 0.01;
+
+/// The `SoC` above which a charge is not judged for progress: the top of a
+/// charge is slow by nature.
+const CHARGE_WATCH_BELOW_SOC: f64 = 0.95;
+
+/// The `reason` of a charge the fleet ended as failed for not rising.
+const CHARGE_NOT_RISING: &str = "soc_not_rising";
+
+/// A rise in `SoC` past which a charge has risen faster than a charger
+/// delivers, within [`SOC_JUMP_WINDOW_MS`]. See [`CHARGE_SOC_JUMP_CODE`].
+const SOC_JUMP: f64 = 0.10;
+
+/// The window (sim ms) a rise of [`SOC_JUMP`] is judged in.
+const SOC_JUMP_WINDOW_MS: u64 = 60_000;
 
 /// How long (sim ms) a charge is watched before its rate is read: sooner, one
 /// reading of `SoC` moves the rate by more than the charge does.
@@ -4748,6 +4793,9 @@ pub struct FleetCore {
     /// The rate (`SoC` per sim ms) each robot charged at, as last read: what
     /// a charge just begun is taken to go at until its own rate reads.
     charge_rates: HashMap<Uuid, f64>,
+    /// The jump each robot's `SoC` made while charging, until it next charges
+    /// to its target. See [`CHARGE_SOC_JUMP_CODE`].
+    soc_jumps: HashMap<Uuid, SocJump>,
     /// Robots whose charge their safety policy stopped, until one charges to
     /// the end. See [`CHARGE_STOPPED_CODE`].
     stopped_charges: BTreeMap<Uuid, ChargeWait>,
@@ -5211,6 +5259,7 @@ impl FleetCore {
             unstarted_on_stop: UnstartedOnStop::Cancel,
             charge_assignments: HashMap::new(),
             charge_rates: HashMap::new(),
+            soc_jumps: HashMap::new(),
             stopped_charges: BTreeMap::new(),
             failed_charges: BTreeMap::new(),
             low_soc: DEFAULT_LOW_SOC,
@@ -9688,8 +9737,8 @@ impl FleetCore {
 
     /// Raises, for each robot, what its last charge ended on or what keeps it
     /// from any charger: [`CHARGE_STOPPED_CODE`], [`CHARGE_FAILED_CODE`],
-    /// [`PULLED_OFF_CHARGER_CODE`] and [`CHARGE_HELD_UNFIT_CODE`], and clears each
-    /// once it no longer holds. A
+    /// [`CHARGE_SOC_JUMP_CODE`], [`PULLED_OFF_CHARGER_CODE`] and
+    /// [`CHARGE_HELD_UNFIT_CODE`], and clears each once it no longer holds. A
     /// silent robot's stand as they are.
     fn signal_charge_trouble(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
@@ -9768,6 +9817,25 @@ impl FleetCore {
                 ])))
             });
             self.stand_alarm(CHARGE_FAILED_CODE, &source, alarm);
+
+            let alarm = self.soc_jumps.get(&robot).map(|jump| {
+                Alarm::new(
+                    CHARGE_SOC_JUMP_CODE,
+                    AlarmGrade::Warning,
+                    "the robot's charge rose faster than a charger delivers — its charge \
+                     reading cannot be trusted; check its battery management. The charge \
+                     goes on",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([
+                    ("charger", jump.charger.to_string()),
+                    ("from_pct", format!("{:.0}", jump.from * 100.0)),
+                    ("to_pct", format!("{:.0}", jump.to * 100.0)),
+                    ("within_s", (jump.within_ms / 1000).to_string()),
+                ]))
+            });
+            self.stand_alarm(CHARGE_SOC_JUMP_CODE, &source, alarm);
 
             let alarm = self.unfit_for_chargers(input, &stands, now);
             self.stand_alarm(CHARGE_HELD_UNFIT_CODE, &source, alarm);
@@ -11031,7 +11099,23 @@ impl FleetCore {
                             }
                         }
                     }
-                    if input.battery >= assignment.target_soc {
+                    if self.watch_charge_progress(robot_id, input.battery, now_ms) {
+                        // Not rising: a failed charge, tried again after a wait
+                        // at another charger first. See ADR-085.
+                        let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
+                        if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
+                            a.stage = ChargeStage::Releasing;
+                            a.releasing_since_ms = Some(now_ms);
+                        }
+                        self.note_failed_charge(robot_id, &assignment.charger, CHARGE_NOT_RISING);
+                        interrupts.push(InterruptIntent {
+                            robot_id,
+                            interrupt: Interrupt::CancelTask {
+                                task_id: assignment.charge_task,
+                            },
+                        });
+                    } else if input.battery >= assignment.target_soc {
+                        self.soc_jumps.remove(&robot_id);
                         // Target reached: release the charger, stop the robot,
                         // and record the completion. Keep the assignment in
                         // `Releasing` so the robot's CancelTask event is absorbed
@@ -11124,6 +11208,8 @@ impl FleetCore {
                 releasing_since_ms: None,
                 charging_from: None,
                 for_work: false,
+                rise_from: None,
+                jump_from: None,
             };
             let (task_uuid, spec) = if in_place {
                 (assignment.charge_task, self.charge_task_spec(&assignment))
@@ -11415,6 +11501,56 @@ impl FleetCore {
             || input.capabilities.clone(),
             |r| r.capabilities(&input.capabilities),
         )
+    }
+
+    /// Watches `robot_id`'s charge for progress at `soc`, `now_ms`: notes a jump
+    /// of [`SOC_JUMP`] within [`SOC_JUMP_WINDOW_MS`], and returns whether the
+    /// charge has gone [`CHARGE_NOT_RISING_MS`] without rising by
+    /// [`CHARGE_RISE_MIN`] below [`CHARGE_WATCH_BELOW_SOC`]. An unreadable
+    /// `SoC` is not judged.
+    fn watch_charge_progress(&mut self, robot_id: Uuid, soc: f64, now_ms: u64) -> bool {
+        if !soc.is_finite() {
+            return false;
+        }
+        let Some(cycle) = self.charge_assignments.get_mut(&robot_id) else {
+            return false;
+        };
+        let mut jumped = None;
+        match cycle.jump_from {
+            Some((at, from)) if soc - from >= SOC_JUMP => {
+                jumped = Some(SocJump {
+                    charger: cycle.charger.clone(),
+                    from,
+                    to: soc,
+                    within_ms: now_ms.saturating_sub(at),
+                });
+                cycle.jump_from = Some((now_ms, soc));
+            }
+            Some((at, _)) if now_ms.saturating_sub(at) < SOC_JUMP_WINDOW_MS => {}
+            _ => cycle.jump_from = Some((now_ms, soc)),
+        }
+        let stalled = match cycle.rise_from {
+            Some((_, from)) if soc >= from + CHARGE_RISE_MIN => {
+                cycle.rise_from = Some((now_ms, soc));
+                false
+            }
+            Some((at, _)) => {
+                soc < CHARGE_WATCH_BELOW_SOC && now_ms.saturating_sub(at) >= CHARGE_NOT_RISING_MS
+            }
+            None => {
+                cycle.rise_from = Some((now_ms, soc));
+                false
+            }
+        };
+        if let Some(jump) = jumped {
+            tracing::warn!(
+                robot = %robot_id, charger = %jump.charger, from = jump.from, to = jump.to,
+                within_ms = jump.within_ms,
+                "a charging robot's SoC rose faster than a charger delivers",
+            );
+            self.soc_jumps.insert(robot_id, jump);
+        }
+        stalled
     }
 
     /// Records that `robot_id` charged to the end at `charger`, which settles
@@ -21096,6 +21232,80 @@ pub(crate) mod tests {
             (false, ChargeStage::Charging),
             "a free robot"
         );
+    }
+
+    /// A [`charge_core`] with `robot` charging on its charger.
+    fn charging_core(robot: Uuid) -> FleetCore {
+        let mut core = charge_core();
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle")
+            .stage = ChargeStage::Charging;
+        core
+    }
+
+    /// A charge whose `SoC` does not rise for [`CHARGE_NOT_RISING_MS`] is
+    /// ended as failed, to be tried again after a wait; one that keeps rising,
+    /// however slowly, goes on.
+    #[test]
+    fn a_charge_that_does_not_rise_is_ended_as_failed() {
+        let ticks = usize::try_from(CHARGE_NOT_RISING_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 2;
+        let run = |rising: bool| {
+            let robot = Uuid::new_v4();
+            let mut core = charging_core(robot);
+            let charge_task = core.charge_assignments[&robot].charge_task;
+            let mut cancelled = false;
+            for i in 0..ticks {
+                #[allow(clippy::cast_precision_loss, reason = "a few thousand ticks")]
+                let soc = if rising {
+                    0.3 + i as f64 * 0.000_02
+                } else {
+                    0.5
+                };
+                let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, soc, vec![])]);
+                core.finish_tick();
+                cancelled |= d.interrupts.iter().any(|i| {
+                    i.interrupt
+                        == Interrupt::CancelTask {
+                            task_id: charge_task,
+                        }
+                });
+            }
+            let reason = core.failed_charges.get(&robot).map(|f| f.reason.clone());
+            (cancelled, reason)
+        };
+        assert_eq!(run(false), (true, Some(CHARGE_NOT_RISING.to_owned())));
+        assert_eq!(run(true), (false, None), "rising slowly");
+    }
+
+    /// A charge whose `SoC` jumps by [`SOC_JUMP`] within a window stands
+    /// [`CHARGE_SOC_JUMP_CODE`] and goes on; the alarm clears once the robot
+    /// charges to its target.
+    #[test]
+    fn a_soc_jump_while_charging_stands_an_alarm_until_the_next_full_charge() {
+        let robot = Uuid::new_v4();
+        let mut core = charging_core(robot);
+        let jump_alarm = |core: &FleetCore| {
+            core.active_alarms()
+                .find(|a| a.code.as_str() == CHARGE_SOC_JUMP_CODE && a.source == robot.to_string())
+                .map(|a| a.grade)
+        };
+        for soc in [0.40, 0.52, 0.53] {
+            core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, soc, vec![])]);
+            core.finish_tick();
+        }
+        assert_eq!(jump_alarm(&core), Some(AlarmGrade::Warning));
+        assert_eq!(
+            core.charge_assignments[&robot].stage,
+            ChargeStage::Charging,
+            "the charge goes on"
+        );
+        for _ in 0..2 {
+            core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.95, vec![])]);
+            core.finish_tick();
+        }
+        assert_eq!(jump_alarm(&core), None, "charged to its target");
     }
 
     /// [`charge_core`] with `edit` applied to its nodes and `zones` drawn.
