@@ -185,6 +185,7 @@
       "BMS_CALIBRATION_INVALID": "The BMS calibration is invalid",
       "CHARGE_SOC_STAGNANT": "Battery charge is not rising while charging",
       "CHARGE_NO_CURRENT": "No charge current flows while charging",
+      "CHARGE_SOC_AHEAD": "Battery charge rises ahead of the current that flowed in — the charge reading cannot be trusted (charging goes on)",
       "BMS_CHARGE_OVERCURRENT_WARNING": "Charge current is approaching its trip limit",
       "BMS_CELL_IMBALANCE_WARNING": "Cell voltage spread is approaching the imbalance trip",
       "SAFETY_FIELD_WARNING_1": "Something is in safety warning field 1, the nearest; the robot slows",

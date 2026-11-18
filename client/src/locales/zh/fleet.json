@@ -185,6 +185,7 @@
       "BMS_CALIBRATION_INVALID": "BMS 校准无效",
       "CHARGE_SOC_STAGNANT": "充电中电量未上升",
       "CHARGE_NO_CURRENT": "充电中没有充电电流",
+      "CHARGE_SOC_AHEAD": "电量（SoC）的上升超前于流入的电流 — 电量读数不可信（充电继续）",
       "BMS_CHARGE_OVERCURRENT_WARNING": "充电电流接近切断上限",
       "BMS_CELL_IMBALANCE_WARNING": "电芯电压差接近不均衡切断阈值",
       "SAFETY_FIELD_WARNING_1": "安全警告区域 1（最近）内有物体，机器人降速",

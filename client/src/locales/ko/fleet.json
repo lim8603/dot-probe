@@ -185,6 +185,7 @@
       "BMS_CALIBRATION_INVALID": "BMS 의 보정 값이 맞지 않습니다",
       "CHARGE_SOC_STAGNANT": "충전 중인데 배터리 잔량이 오르지 않습니다",
       "CHARGE_NO_CURRENT": "충전 중인데 충전 전류가 흐르지 않습니다",
+      "CHARGE_SOC_AHEAD": "충전량(SoC)이 흘러 들어간 전류보다 앞서 오릅니다 — 충전량 값을 믿을 수 없습니다(충전은 계속)",
       "BMS_CHARGE_OVERCURRENT_WARNING": "충전 전류가 차단 한계에 가까워졌습니다",
       "BMS_CELL_IMBALANCE_WARNING": "셀 전압 차이가 불균형 차단 기준에 가까워졌습니다",
       "SAFETY_FIELD_WARNING_1": "안전 스캐너 경고 필드 1(가장 가까운 필드)에 무언가 있어 속도를 낮춥니다",
