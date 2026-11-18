@@ -303,6 +303,43 @@ pub fn takes_battery_from_device(config: &ModelConfig) -> bool {
     config.devices.iter().any(|d| d.kind == "virtual_battery")
 }
 
+/// The pack's capacity, Ah, as the model's BMS device gives it in `capacity_ah`;
+/// `None` when it does not. The charge-progress monitor sets the current that
+/// flowed against the `SoC` rise by it, so the process must be told before it
+/// spawns.
+///
+/// # Errors
+/// [`FactoryError::InvalidParam`] for a capacity that is not a positive number.
+pub fn battery_capacity_ah(config: &ModelConfig) -> Result<Option<f32>, FactoryError> {
+    config
+        .devices
+        .iter()
+        .find(|d| d.kind == "virtual_battery")
+        .map_or(Ok(None), battery_capacity_ah_of)
+}
+
+/// `capacity_ah` of the BMS device `section`, Ah; `None` when it gives none.
+fn battery_capacity_ah_of(section: &DeviceSection) -> Result<Option<f32>, FactoryError> {
+    let Some(value) = section.params.get("capacity_ah") else {
+        return Ok(None);
+    };
+    // A whole number of amp-hours is small, which f64 holds exactly.
+    #[allow(clippy::cast_precision_loss)]
+    let number = value
+        .as_float()
+        .or_else(|| value.as_integer().map(|n| n as f64));
+    // A pack's capacity is far inside f32.
+    #[allow(clippy::cast_possible_truncation)]
+    number
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .map(|n| Some(n as f32))
+        .ok_or_else(|| FactoryError::InvalidParam {
+            device: section.id.clone(),
+            key: "capacity_ah",
+            expected: "a positive number of amp-hours",
+        })
+}
+
 /// The causes a simulation puts on the robot's virtual devices.
 #[cfg(feature = "virtual")]
 pub type Causes = crate::causes::Causes;
@@ -933,7 +970,10 @@ fn virtual_battery(
                 }),
                 idle as f32,
             );
-    Ok(battery)
+    Ok(match battery_capacity_ah_of(section)? {
+        Some(capacity) => battery.with_capacity(capacity),
+        None => battery,
+    })
 }
 
 /// The virtual brake bank `section` describes.
@@ -1766,6 +1806,33 @@ situations = ["forward"]
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+    }
+
+    #[test]
+    fn the_battery_capacity_is_the_bms_devices_and_must_be_positive() {
+        let battery = |extra: &str| {
+            model(
+                &format!("[[devices]]\nid = \"bat\"\ntype = \"virtual_battery\"\n{extra}"),
+                None,
+            )
+        };
+        assert_eq!(battery_capacity_ah(&battery("")).unwrap(), None);
+        assert_eq!(
+            battery_capacity_ah(&battery("capacity_ah = 105.5\n")).unwrap(),
+            Some(105.5)
+        );
+        assert_eq!(
+            battery_capacity_ah(&battery("capacity_ah = 80\n")).unwrap(),
+            Some(80.0)
+        );
+        assert!(matches!(
+            battery_capacity_ah(&battery("capacity_ah = 0\n")),
+            Err(FactoryError::InvalidParam {
+                key: "capacity_ah",
+                ..
+            })
+        ));
+        assert_eq!(battery_capacity_ah(&model("", None)).unwrap(), None);
     }
 
     #[cfg(feature = "virtual")]

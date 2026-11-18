@@ -577,6 +577,10 @@ catalog! {
     /// the link rides through, as a roam between access points, raises nothing. See
     /// ADR-110.
     FLEET_LINK_LOST = Caution, Communication, Observed("the robot connects to its fleet's broker again");
+    /// The `SoC` rose ahead of the charge that flowed into the pack, or rose with
+    /// no charge current at all: the estimate is not to be trusted. The charge
+    /// goes on.
+    CHARGE_SOC_AHEAD = Warning, Power, Source;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

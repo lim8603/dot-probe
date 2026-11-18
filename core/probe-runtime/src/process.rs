@@ -114,6 +114,15 @@ impl RobotProcessConfig {
         self
     }
 
+    /// The pack's capacity, Ah, by which the charge-progress monitor sets the
+    /// current that flowed against the `SoC` rise; `None` judges only a rise with
+    /// no current. Set after [`with_safety`](Self::with_safety), which replaces it.
+    #[must_use]
+    pub fn with_battery_capacity(mut self, capacity_ah: Option<f32>) -> Self {
+        self.safety.charge_progress.capacity_ah = capacity_ah;
+        self
+    }
+
     #[must_use]
     pub fn with_supervisor(mut self, config: SupervisorConfig) -> Self {
         self.supervisor = config;
