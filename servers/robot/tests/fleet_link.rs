@@ -235,9 +235,23 @@ fn a_robot_off_its_broker_for_a_while_raises_its_link_alarm_and_lowers_it_once_b
 
     relay.cut();
     std::thread::sleep(Duration::from_secs(6));
+    let _ = states.try_iter().count();
+    let mended_ms = chrono::Utc::now().timestamp_millis();
     relay.mend();
-    await_state(&states, &mut robot, "showing the link was lost", link_lost);
+    let back = await_state(&states, &mut robot, "showing the link was lost", link_lost);
+    // No frame made while the link was down reaches the fleet after it: the
+    // first it hears again says what holds then. The robot's clock and this one
+    // are the host's.
+    assert!(
+        back.handover.wall_clock_ms.unwrap() >= mended_ms,
+        "a frame from the outage came first: {:?} < {mended_ms}",
+        back.handover.wall_clock_ms
+    );
     await_state(&states, &mut robot, "with the link alarm lowered", |s| {
+        assert!(
+            s.handover.wall_clock_ms.unwrap() >= mended_ms,
+            "a stale frame"
+        );
         !link_lost(s)
     });
 

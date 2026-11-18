@@ -1568,9 +1568,20 @@ impl Link {
         });
     }
 
-    /// The first `count` doors left open went out on a state frame.
-    pub fn doors_left_open_sent(&mut self, count: usize) {
-        self.left_open.drain(..count.min(self.left_open.len()));
+    /// The first `count` doors left open went out on a state frame. Returns them,
+    /// for [`doors_left_open_again`](Self::doors_left_open_again) should the link
+    /// turn out to have dropped that frame.
+    pub fn doors_left_open_sent(&mut self, count: usize) -> Vec<DoorLeftOpen> {
+        self.left_open
+            .drain(..count.min(self.left_open.len()))
+            .collect()
+    }
+
+    /// Carries `doors` on the next state frame again, ahead of those left open
+    /// since: the frames that took them may have been lost with the link. The
+    /// fleet raises a door's alarm once per task, however often it is named.
+    pub fn doors_left_open_again(&mut self, doors: Vec<DoorLeftOpen>) {
+        self.left_open.splice(..0, doors);
     }
 
     /// Take `run` drives a new piece of its route, `path` by the runtime's id, its
