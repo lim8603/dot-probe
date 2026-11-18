@@ -7,8 +7,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::collections::HashMap;
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
@@ -77,6 +79,60 @@ fn broker() -> u16 {
     port
 }
 
+/// A TCP relay from a loopback port to a broker, which a test cuts as a wireless
+/// link drops: cutting closes every connection through it and refuses new ones
+/// until it is mended.
+struct Relay {
+    port: u16,
+    cut: Arc<AtomicBool>,
+    through: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl Relay {
+    fn to(broker: u16) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let cut = Arc::new(AtomicBool::new(false));
+        let through = Arc::new(Mutex::new(Vec::new()));
+        let (cutting, holding) = (Arc::clone(&cut), Arc::clone(&through));
+        std::thread::spawn(move || {
+            for robot in listener.incoming().flatten() {
+                if cutting.load(Ordering::Acquire) {
+                    continue;
+                }
+                let Ok(broker) = TcpStream::connect(("127.0.0.1", broker)) else {
+                    continue;
+                };
+                let pipe = |mut from: TcpStream, mut to: TcpStream| {
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut from, &mut to);
+                        let _ = to.shutdown(Shutdown::Both);
+                    });
+                };
+                pipe(robot.try_clone().unwrap(), broker.try_clone().unwrap());
+                pipe(broker.try_clone().unwrap(), robot.try_clone().unwrap());
+                holding.lock().unwrap().extend([robot, broker]);
+            }
+        });
+        Self { port, cut, through }
+    }
+
+    fn cut(&self) {
+        self.cut.store(true, Ordering::Release);
+        for stream in self.through.lock().unwrap().drain(..) {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn mend(&self) {
+        self.cut.store(false, Ordering::Release);
+    }
+}
+
+fn link_lost(state: &RobotStateUpdated) -> bool {
+    state.alarms.iter().any(|a| a.code == "FLEET_LINK_LOST")
+}
+
 fn await_state(
     states: &mpsc::Receiver<RobotStateUpdated>,
     robot: &mut Robot,
@@ -114,13 +170,10 @@ fn dispatch_once_started(fleet: &mut MqttConduitAdapter, task: &TaskSpec) {
     }
 }
 
-#[test]
-#[allow(clippy::too_many_lines)]
-fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
-    let port = broker();
-    let robot_id = Uuid::new_v4();
+/// Starts `robot-serve` as robot `robot_id`, linked to the broker at `port`.
+fn robot_serve(robot_id: Uuid, port: u16) -> Robot {
     let data = std::env::temp_dir().join(format!("robot-serve-data-{robot_id}"));
-    let mut robot = Robot(
+    Robot(
         Command::new(env!("CARGO_BIN_EXE_robot-serve"))
             .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{}", free_port()))
             .env("ROBOT_ID", robot_id.to_string())
@@ -136,7 +189,72 @@ fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
             .spawn()
             .expect("start robot-serve"),
         data,
-    );
+    )
+}
+
+/// Hands the robot's announced boot over with nothing to reclaim.
+fn hand_over(fleet: &mut MqttConduitAdapter, robot_id: Uuid, boot: &str) {
+    let _ = fleet.init(&InitRobot {
+        robot_id,
+        boot_id: boot.to_owned(),
+        fleet_epoch: "epoch-1".into(),
+        reclaim: Vec::new(),
+        layout_current: None,
+        layout_next: None,
+        emergency_stop: false,
+        paused: false,
+        fleet_clock_ms: 0,
+        not_ready: Vec::new(),
+        layout_generation: 0,
+        robot_settings: None,
+        robot_settings_generation: 0,
+    });
+}
+
+#[test]
+fn a_robot_off_its_broker_for_a_while_raises_its_link_alarm_and_lowers_it_once_back() {
+    let port = broker();
+    let relay = Relay::to(port);
+    let robot_id = Uuid::new_v4();
+    let mut robot = robot_serve(robot_id, relay.port);
+
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    let boot = fleet
+        .subscribe_announce()
+        .expect("a conduit robot announces itself")
+        .recv_timeout(Duration::from_secs(30))
+        .expect("robot-serve's announcement")
+        .boot_id;
+    hand_over(&mut fleet, robot_id, &boot);
+    await_state(&states, &mut robot, "linked, with no link alarm", |s| {
+        s.handover.handover_boot_id.as_deref() == Some(boot.as_str()) && !link_lost(s)
+    });
+
+    relay.cut();
+    std::thread::sleep(Duration::from_secs(6));
+    relay.mend();
+    await_state(&states, &mut robot, "showing the link was lost", link_lost);
+    await_state(&states, &mut robot, "with the link alarm lowered", |s| {
+        !link_lost(s)
+    });
+
+    // Back on the link, the robot works again.
+    let here = TaskSpec::new(Uuid::new_v4(), "navigate");
+    dispatch_once_started(&mut fleet, &here);
+    await_state(&states, &mut robot, "with the task done", |s| {
+        s.completed_tasks.contains(&here.task_id)
+    });
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
+    let port = broker();
+    let robot_id = Uuid::new_v4();
+    let mut robot = robot_serve(robot_id, port);
 
     let mut fleet =
         MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
@@ -172,21 +290,7 @@ fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
         "no work before the handover"
     );
 
-    let _ = fleet.init(&InitRobot {
-        robot_id,
-        boot_id: boot.clone(),
-        fleet_epoch: "epoch-1".into(),
-        reclaim: Vec::new(),
-        layout_current: None,
-        layout_next: None,
-        emergency_stop: false,
-        paused: false,
-        fleet_clock_ms: 0,
-        not_ready: Vec::new(),
-        layout_generation: 0,
-        robot_settings: None,
-        robot_settings_generation: 0,
-    });
+    hand_over(&mut fleet, robot_id, &boot);
     await_state(&states, &mut robot, "with this boot handed over", |s| {
         s.handover.handover_boot_id.as_deref() == Some(boot.as_str())
     });

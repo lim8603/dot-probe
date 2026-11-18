@@ -569,6 +569,14 @@ catalog! {
     /// robot's log. The threads are read off the real-time path; they do nothing for
     /// it. See ADR-079.
     RT_TICKS_LATE = Caution, System, Observed("the real-time threads keep their periods for a whole window");
+    /// The robot has not reached its fleet's broker for a few seconds: what the fleet
+    /// sends meanwhile, a cancel, a pause or an emergency stop among it, does not reach
+    /// it. The robot drives on no further than the fleet has released it and stands at
+    /// the end of that until the link comes back; this alarm is what shows it at the
+    /// robot, where the fleet's own alarm for the lost robot is not seen. A short drop
+    /// the link rides through, as a roam between access points, raises nothing. See
+    /// ADR-110.
+    FLEET_LINK_LOST = Caution, Communication, Observed("the robot connects to its fleet's broker again");
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
