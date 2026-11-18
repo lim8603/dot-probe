@@ -1,0 +1,40 @@
+# A wireless field for robot-sim-serve --signal (deploy/run-local-stack.ps1 -Signal):
+# two Wi-Fi access points and one stretch of racks between them that takes 40 dB
+# away, so a robot driving from one end to the other reads a clean signal, fades
+# out in the racks, and roams to the second point past them. See ADR-110.
+#
+# Laid for the link drill (servers/robot-sim/tests/link_drill.rs): a straight lane
+# along y = 0 from x = 0 to x = 26, the racks over x = 11 to 19. A field for another
+# map places its own points; the numbers below are the drill's, not a site's.
+
+# How fast the signal falls with distance: about 3 on a shop floor among racks.
+path_loss_exponent = 3.0
+# The noise under any signal, dBm: a sample's quality is the signal above it.
+noise_floor_dbm = -95.0
+# Below this the link fades out; it comes back 3 dB above it.
+drop_below_dbm = -85.0
+# How far a reading strays, dB, one standard deviation.
+jitter_db = 2.0
+
+[[ap]]
+x = 0.0
+y = 0.0
+tx_dbm = -30.0
+medium = "wifi"
+attach_id = "02:00:00:00:00:01"
+band = "ch36"
+
+[[ap]]
+x = 30.0
+y = 0.0
+tx_dbm = -30.0
+medium = "wifi"
+attach_id = "02:00:00:00:00:02"
+band = "ch149"
+
+[[shadow]]
+min_x = 11.0
+min_y = -3.0
+max_x = 19.0
+max_y = 3.0
+loss_db = 40.0

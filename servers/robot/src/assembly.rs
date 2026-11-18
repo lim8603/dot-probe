@@ -75,9 +75,22 @@ pub struct AssembledRobot {
     /// it raises its code, and the fleet link reports them.
     pub alarm_params: crate::alarm_params::AlarmParams,
     fleet: Option<FleetStart>,
+    /// The robot's wireless link as something reads it, which the state frames
+    /// report; `None` reports none. See ADR-110.
+    link:
+        Option<tokio::sync::watch::Receiver<Option<probe_fleet_interface_conduit::pb::LinkReport>>>,
 }
 
 impl AssembledRobot {
+    /// Reports the wireless link `link` reads in the state frames, from the next
+    /// [`start`](Self::start) on. See ADR-110.
+    pub fn reads_link(
+        &mut self,
+        link: tokio::sync::watch::Receiver<Option<probe_fleet_interface_conduit::pb::LinkReport>>,
+    ) {
+        self.link = Some(link);
+    }
+
     /// Initializes the robot, then starts its fleet link when it has one.
     ///
     /// # Errors
@@ -109,6 +122,7 @@ impl AssembledRobot {
             drive_report: process.async_handle.drive_report_rx.clone(),
             field_sets: fleet.field_sets.map(|sets| *sets),
             alarm_params: self.alarm_params.clone(),
+            link: self.link.take(),
         };
         tracing::info!(
             "fleet link: robot {} via {:?}{}",
@@ -197,6 +211,7 @@ pub async fn assemble(
         causes,
         alarm_params: crate::alarm_params::AlarmParams::default(),
         fleet,
+        link: None,
     })
 }
 

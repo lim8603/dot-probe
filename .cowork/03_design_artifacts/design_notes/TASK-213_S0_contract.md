@@ -42,7 +42,7 @@
 | `bms_silent` | — | BMS 프레임이 끊긴다 | BMS 무응답 |
 | `device_silent` | `device` = 장치 역할 이름 | 그 장치 읽기 = 시한 초과(`DeviceError::Timeout`) | 장치 무응답 |
 | `device_disconnected` | `device` | 그 장치 = 접속 끊김(`NotConnected`) · 재접속 시도는 실제 경로대로 | 장치 끊김 |
-| `fleet_link_lost` | — | 로봇의 관제 브로커 연결을 끊고, 걸린 동안 다시 붙지 못하게 한다 | 관제 쪽 통신 두절 · 로봇 쪽 링크 알람 |
+| `fleet_link_lost` | `mode` = `cut`(기본) \| `silent`(TASK-251 B5) | `cut` = 로봇의 관제 브로커 연결을 끊고, 걸린 동안 다시 붙지 못하게 한다 · `silent` = 연결은 두고 새 연결도 받되 양쪽 모두 아무것도 흘리지 않는다(무선이 사그라든 것처럼 — 붙잡은 바이트는 다시 열리면 온전히 지나감) | 관제 쪽 통신 두절 · 로봇 쪽 링크 알람 `FLEET_LINK_LOST`(3 s · `cut` = 곧바로 알아챔 · `silent` = keepalive 로 5 – 10 s 뒤) |
 | `switch_position` | `position` = `auto` \| `manual` \| `maintenance` | 운전 스위치 위치 | 모드 전환 |
 | `tilt` | `roll_deg` | IMU 기울기 | 수평 판정 |
 

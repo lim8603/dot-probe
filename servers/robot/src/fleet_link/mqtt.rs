@@ -170,6 +170,9 @@ pub struct RobotFeed {
     /// The lifetime counters, which count the tasks done and the transfers; `None`
     /// when the robot keeps none.
     pub counters: Option<Arc<crate::counters::CounterBook>>,
+    /// The robot's wireless link as something reads it; `None` reports none.
+    /// See ADR-110.
+    pub link: Option<watch::Receiver<Option<pb::LinkReport>>>,
     /// Works out what the robot drives by from the drive settings the fleet set
     /// and its load. See ADR-099.
     pub drive: Mutex<probe_robot::payload_limits::DriveComposer>,
@@ -239,6 +242,7 @@ impl RobotFeed {
             .field_sets
             .as_ref()
             .and_then(|sets| sets.stand_reach_m(lock(&self.drive).empty_decel()?));
+        let link_now = self.link.as_ref().and_then(|link| link.borrow().clone());
         let seen = Observed {
             pose: motion.pose,
             velocity: motion.velocity,
@@ -251,6 +255,7 @@ impl RobotFeed {
             field_stand_reach_m,
             counters_revision: self.counters.as_ref().and_then(|book| book.head_seq()),
             alarm_params: Some(&self.alarm_params),
+            link: link_now.as_ref(),
         };
         link.state(&seen, wall_ms())
     }
@@ -1452,6 +1457,7 @@ fn changed(last: &pb::RobotState, now: &pb::RobotState) -> bool {
         theta: 0.0,
         wall_clock_ms: None,
         battery: None,
+        link: None,
         drive_limits: s.drive_limits.as_ref().map(sources_of),
         ..s.clone()
     };

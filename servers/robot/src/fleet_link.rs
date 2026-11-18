@@ -146,6 +146,8 @@ pub struct Observed<'a> {
     /// The params of the raised alarms, set off the real-time path; `None` reports
     /// every alarm without any.
     pub alarm_params: Option<&'a crate::alarm_params::AlarmParams>,
+    /// The robot's wireless link as last read; `None` when nothing reads it.
+    pub link: Option<&'a pb::LinkReport>,
 }
 
 /// What the robot is to do to itself on the fleet's word.
@@ -603,8 +605,7 @@ impl Link {
             field_stand_reach_mm: seen.field_stand_reach_m.and_then(reach_mm),
             counters_revision: seen.counters_revision,
             last_failure: self.last_failure.clone(),
-            // TODO: report the link once the robot reads it through a link port.
-            link: None,
+            link: seen.link.cloned(),
         }
     }
 

@@ -140,6 +140,7 @@ param(
     [switch]$Fork,        # (with -Conduit) the first robot is the fork model (deploy/robot-sim/dev-fork.toml)
     [string]$RobotModels = "", # (with -Conduit) a deploy/robot-sim model per robot in roster order, comma-separated
     [string]$Roster = "",  # (with -Conduit) an outside roster ([[robots]] id, model, start, body) run instead of the two dev robots
+    [string]$Signal = "",  # (with -Conduit) a wireless field (deploy/robot-sim/signal-*.toml) the robots read their link from; below its drop line a robot's link fades (ADR-110)
     [string]$SwInstanceId = "", # the fleet's install on Solution's ledger (PROBE_SW_INSTANCE_ID), for a host with more than one in use
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
@@ -158,6 +159,8 @@ if (($NoPatrol -or $RobotEquipment) -and -not $Conduit) {
 if ($ResetLedger -and ($RestartFleet -or $Stop)) { Write-Host "-ResetLedger applies to a full start only" -ForegroundColor Red; exit 1 }
 if ($Fork -and $RobotModels) { Write-Host "-Fork and -RobotModels both pick the first robot's model: give one" -ForegroundColor Red; exit 1 }
 if ($Roster -and -not $Conduit) { Write-Host "-Roster runs the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
+if ($Signal -and -not $Conduit) { Write-Host "-Signal is read by the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
+if ($Signal -and -not (Test-Path $Signal)) { Write-Host "-Signal: no file $Signal" -ForegroundColor Red; exit 1 }
 if ($Roster -and ($Fork -or $RobotModels)) { Write-Host "-Roster names each robot's model: drop -Fork and -RobotModels" -ForegroundColor Red; exit 1 }
 # A comma list reaches -File as one string.
 $robotModelFiles = @($RobotModels -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -618,8 +621,10 @@ if ($Conduit) {
     # The robots' own lines (tasks taken, done and failed) are at info. The entrance for
     # causes inside the robots (ADR-101) listens on 21111 and takes the fleet's token.
     $simEnv = @{ RUST_LOG = "info"; JWT_SECRET = $jwt } + $tlsServer
+    $simArgs = @("--roster", $rosterFile)
+    if ($Signal) { $simArgs += @("--signal", (Resolve-Path $Signal).Path) }
     Launch "robot-sim" $robotSimBin $simEnv `
-        (Join-Path $runtime "robot-sim.log") @("--roster", $rosterFile) | Out-Null
+        (Join-Path $runtime "robot-sim.log") $simArgs | Out-Null
 } else {
     # order-sim binds its own defaults (21071/21081/21091, all below the ephemeral
     # range — ADR-057), so no port overrides are needed here.
