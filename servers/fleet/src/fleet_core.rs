@@ -17031,6 +17031,7 @@ impl FleetCore {
                     && (waiting || !self.wait_moves.contains_key(&input.robot_id))
                     && !locked.contains(&input.robot_id)
                     && !self.has_work_out(input.robot_id)
+                    && !self.needs_charging(input)
                     && self.robot_in_service(input)
                     && self.takes_work(input.robot_id)
             })
@@ -17056,6 +17057,16 @@ impl FleetCore {
                 }
             })
             .collect()
+    }
+
+    /// Whether `input`'s robot is down to where it is sent to charge, on a site
+    /// with a charger: it takes no new work then, but waits for a charger, as
+    /// work given to it would drain it on past the threshold job after job while
+    /// every charger was taken at the moment each job ended. With no charger on
+    /// the site it works on: nothing would ever take it back. An unreadable
+    /// charge is not low (see [`Self::start_charge_cycles`]).
+    fn needs_charging(&self, input: &RobotInput) -> bool {
+        !self.chargers.is_empty() && input.battery.is_finite() && input.battery <= self.low_soc
     }
 
     fn apply_robot_event(&mut self, event: &RobotTaskEvent) {
@@ -20435,6 +20446,40 @@ pub(crate) mod tests {
         assert_eq!(route, &serde_json::json!(["A", "M", "B"]));
         // Charger was reserved for the robot.
         assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+    }
+
+    /// A robot that needs charging takes no new work while it waits for a
+    /// charger: given work, it would drain on past the threshold job after job
+    /// and never reach one. On a site with no charger it works on.
+    #[test]
+    fn a_robot_that_needs_charging_takes_no_new_work_while_it_waits_for_a_charger() {
+        let (low, on_the_charger) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut core = charge_core();
+        let (mission, _) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let d = core.begin_tick(&[
+            charge_input(low, 0.0, 0.0, true, 0.2, vec![]),
+            charge_input(on_the_charger, 20.0, 0.0, false, 0.8, vec![]),
+        ]);
+        assert!(
+            d.dispatches.iter().all(|i| i.robot_id != low),
+            "{:?}",
+            d.dispatches
+        );
+
+        let (graph, zones) = line_world();
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones)
+        .with_energy_policy(0.3, 0.9);
+        let (mission, _) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let d = core.begin_tick(&[charge_input(low, 0.0, 0.0, true, 0.2, vec![])]);
+        assert_eq!(d.dispatches.len(), 1, "no charger: {:?}", d.dispatches);
+        assert_eq!(d.dispatches[0].robot_id, low);
     }
 
     /// [`charge_core`] with `edit` applied to its nodes and `zones` drawn.
