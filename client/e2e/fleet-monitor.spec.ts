@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { type APIRequestContext, type Page } from '@playwright/test';
-import { apiToken, FLEET_WS_URL, standInFleetInstall } from './helpers';
+import { apiToken, FLEET_WS_URL, fleetRoute, standInFleetInstall } from './helpers';
 import { expect, forceDeletePath, test, type Cleanup } from './fixtures';
 import { SEED } from './seed-data';
 // UI copy is read from the bundle: hard-coding it would break the tests on every
@@ -22,7 +22,7 @@ const common = JSON.parse(
 /**
  * Monitor view E2E against the real server.
  *
- * This suite does not start the Fleet server (:8081). It **intercepts the WS** and streams
+ * This suite does not start a Fleet server (none runs at the e2e fleet address). It **intercepts the WS** and streams
  * frames shaped like the real contract (`FleetUpdate` in `servers/fleet/openapi.json`), so
  * the whole "server contract -> runtime guard -> store -> roster, timeline, map" path runs
  * in the browser without starting two servers.
@@ -2113,7 +2113,7 @@ const CORS = {
  */
 async function mockHeld(page: Page, rows: typeof HELD_ROWS) {
   const acts: Array<{ path: string; body: unknown }> = [];
-  await page.route(/:8081\/missions\//, (route) => {
+  await page.route(fleetRoute('missions/'), (route) => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const path = new URL(request.url()).pathname;
@@ -2240,7 +2240,7 @@ test('world swap - the band shows what it waits on, and withdrawing drops it', a
   };
   const withdrawn: string[] = [];
   // Fleet's surface only: a glob like `**/world**` would also catch the app's own `worldApi.ts` module.
-  await page.route(/:8081\/world(\/withdraw)?$/, (route) => {
+  await page.route(fleetRoute('world(/withdraw)?$'), (route) => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     if (request.method() === 'POST') {
@@ -2271,7 +2271,7 @@ test('world swap - the band shows what it waits on, and withdrawing drops it', a
 });
 
 test('fleet stopping - the connection says so and adding an order is refused with the reason', async ({ page }) => {
-  await page.route(/:8081\/status$/, (route) => {
+  await page.route(fleetRoute('status$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     return route.fulfill({
       status: 200,
@@ -2291,7 +2291,7 @@ test('fleet serving another solution - map and panel are covered and adding an o
   page,
 }) => {
   // An id no running solution has: the cover still stands, without a name to show.
-  await page.route(/:8081\/status$/, (route) => {
+  await page.route(fleetRoute('status$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     return route.fulfill({
       status: 200,
@@ -2326,7 +2326,7 @@ test('fleet serving another solution - map and panel are covered and adding an o
 
 test('fleet serving no solution yet - nothing is covered', async ({ page }) => {
   let answered = 0;
-  await page.route(/:8081\/status$/, (route) => {
+  await page.route(fleetRoute('status$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     answered += 1;
     return route.fulfill({
@@ -2398,7 +2398,7 @@ test('the bell can leave warnings out, says so, and keeps the choice after a rel
 });
 
 test('fleet database stalled - a banner says orders wait and adding an order is refused with the reason', async ({ page }) => {
-  await page.route(/:8081\/status$/, (route) => {
+  await page.route(fleetRoute('status$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     return route.fulfill({
       status: 200,
@@ -2430,7 +2430,7 @@ test('fleet emergency stop held - a banner says so, and an administrator release
 }) => {
   let latched = true;
   const released: string[] = [];
-  await page.route(/:8081\/(status|estop\/release)$/, (route) => {
+  await page.route(fleetRoute('(status|estop/release)$'), (route) => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     if (request.method() === 'POST') {

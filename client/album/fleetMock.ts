@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { FLEET_WS_URL } from '../e2e/helpers';
+import { FLEET_WS_URL, fleetRoute } from '../e2e/helpers';
 
 /**
  * A fleet the album can photograph without starting one: the console socket is answered with
@@ -60,7 +60,7 @@ export async function mockFleet(page: Page): Promise<void> {
   await page.routeWebSocket(FLEET_WS_URL, (ws) => {
     ws.send(frame());
   });
-  await page.route(/:8081\/status$/, (route) => {
+  await page.route(fleetRoute('status$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     return route.fulfill({
       status: 200,

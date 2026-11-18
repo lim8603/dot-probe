@@ -67,8 +67,23 @@ export async function apiToken(request: APIRequestContext): Promise<string> {
   return token!;
 }
 
-/** The fleet console socket the specs stub (`routeWebSocket`); no fleet server runs. */
-export const FLEET_WS_URL = 'ws://127.0.0.1:8081/ws';
+/**
+ * Port of the fleet address the e2e console is built with. No fleet server runs there: specs
+ * stub its socket and the routes they read, and whatever they leave alone is refused. It is not
+ * the stack's 8081, so a run beside a stack never sends that fleet a request.
+ */
+export const E2E_FLEET_PORT = 18081;
+
+/** The fleet console socket the specs stub (`routeWebSocket`); the e2e vite builds the console with it. */
+export const FLEET_WS_URL = `ws://127.0.0.1:${E2E_FLEET_PORT}/ws`;
+
+/** The e2e fleet's HTTP base, for specs that fetch or route its REST paths. */
+export const FLEET_HTTP_URL = `http://127.0.0.1:${E2E_FLEET_PORT}`;
+
+/** Matches a request to the e2e fleet whose path (after the leading `/`) matches `path`, a regex source. */
+export function fleetRoute(path: string): RegExp {
+  return new RegExp(`:${E2E_FLEET_PORT}/${path}`);
+}
 
 /**
  * A fleet install reached at the stand-in fleet `solution-serve-test` runs, to name as a live
