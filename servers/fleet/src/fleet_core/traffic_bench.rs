@@ -2972,7 +2972,7 @@ fn an_undelivered_stop_of_an_ended_move_keeps_the_course_change() {
         assert!(!core.may_change_course(&turned, false));
 
         let stop = core
-            .judge_reported_task(robot, Some(old))
+            .judge_reported_task(robot, Some(old), false)
             .expect("the ended move the robot reports is stopped");
         assert_eq!(stop.interrupt, Interrupt::CancelTask { task_id: old });
         if forgotten {

@@ -15201,7 +15201,7 @@ impl FleetCore {
                 .reported_executing
                 .filter(|task| self.reported_task_variant(input.robot_id, *task) == Some("ended"))
                 .or(input.reported_task);
-            stops.extend(self.judge_reported_task(input.robot_id, executing));
+            stops.extend(self.judge_reported_task(input.robot_id, executing, input.silent));
             self.reconcile_mission_progress(
                 input.robot_id,
                 input.reported_task,
@@ -15389,11 +15389,21 @@ impl FleetCore {
     /// A task the fleet does not hold, or one pinned to another robot: a
     /// person's (`robot_task_mismatch`); the robot stays out of assignment while
     /// it reports a task.
+    ///
+    /// A `silent` robot's report is the last it sent before it went quiet, so it
+    /// is not judged until the robot is heard again: an alarm already standing
+    /// stays, and a stop it could not hear is told again once it is heard, its
+    /// grace counted from then.
     fn judge_reported_task(
         &mut self,
         robot_id: Uuid,
         executing: Option<Uuid>,
+        silent: bool,
     ) -> Option<InterruptIntent> {
+        if silent {
+            self.ended_stops.retain(|(robot, _), _| *robot != robot_id);
+            return None;
+        }
         let now_ms = self.clock.sim_time_ms();
         let source = robot_id.to_string();
         self.ended_stops
@@ -19090,8 +19100,44 @@ pub(crate) mod tests {
         assert_eq!(task_mismatch(&core, robot).as_deref(), Some("ended_kept"));
     }
 
-    /// Work that ended is still known once it leaves memory: a robot reporting
-    /// it later is told to stop, not taken for a stranger.
+    /// A robot that went quiet still shows its last report, from before the
+    /// stop: it is not called a person's past the grace while unheard, and is
+    /// told to stop again once heard, the grace counted from then.
+    #[test]
+    fn a_quiet_robot_on_ended_work_is_judged_once_heard_again() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let ended = Uuid::new_v4();
+        core.note_ended_tasks([ended]);
+        let mut on_it = input(robot, 0.0, 0.0, false);
+        on_it.reported_task = Some(ended);
+        assert!(stop_sent(
+            &core.begin_tick(std::slice::from_ref(&on_it)),
+            robot,
+            ended
+        ));
+
+        let mut quiet = on_it.clone();
+        quiet.silent = true;
+        let ticks = ENDED_TASK_GRACE_MS / DEFAULT_TICK_DT_MS + 1;
+        for _ in 0..ticks {
+            core.begin_tick(std::slice::from_ref(&quiet));
+        }
+        assert_eq!(
+            task_mismatch(&core, robot),
+            None,
+            "not judged while unheard"
+        );
+
+        let heard = core.begin_tick(std::slice::from_ref(&on_it));
+        assert!(stop_sent(&heard, robot, ended), "told again once heard");
+        assert_eq!(task_mismatch(&core, robot), None);
+        for _ in 0..ticks {
+            core.begin_tick(std::slice::from_ref(&on_it));
+        }
+        assert_eq!(task_mismatch(&core, robot).as_deref(), Some("ended_kept"));
+    }
+
     fn refused_alarm(core: &FleetCore, robot: Uuid) -> Option<String> {
         core.active_alarms()
             .find(|a| a.code.as_str() == DISPATCH_REFUSED_CODE && a.source == robot.to_string())
@@ -19287,6 +19333,8 @@ pub(crate) mod tests {
         assert_eq!(refused, 2);
     }
 
+    /// Work that ended is still known once it leaves memory: a robot reporting
+    /// it later is told to stop, not taken for a stranger.
     #[test]
     fn ended_work_is_remembered_after_it_leaves_memory() {
         let mut core = core_with_world();
