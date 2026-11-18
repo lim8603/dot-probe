@@ -1664,6 +1664,23 @@ export default function LayoutCanvas({
     }
   }, [popupAt, popupKey, extent, bottomClearance]);
 
+  // A shown popup that grows (a fold opened, a line added) pans again. A popup attached by its
+  // bottom grows upward, so without this its head, and the close button on it, would leave the map.
+  useEffect(() => {
+    const element = popupRef.current;
+    const map = mapRef.current;
+    if (!element || !map || typeof ResizeObserver === 'undefined') return;
+    let height = element.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      const grew = element.offsetHeight > height;
+      height = element.offsetHeight;
+      if (!grew || pannedForRef.current === null || map.getView().getAnimating()) return;
+      panIntoView(map, popupOverlayRef.current?.getElement(), bottomClearance);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [extent, bottomClearance]);
+
   // Layer visibility mirrors the panel toggles.
   useEffect(() => {
     const layers = layersRef.current;

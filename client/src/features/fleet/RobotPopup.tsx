@@ -115,7 +115,7 @@ function Gauge({
 
 export interface RobotPopupProps {
   robot: Robot;
-  /** Name of the zone the robot is in, looked up in the overlay; `—` when none. */
+  /** Name of the zone the robot is in, looked up in the overlay; `null` when it is in none. */
   zoneLabel: string | null;
   /** Name of the last node of the robot's route, where it is heading; `null` when it has no route. */
   destinationLabel?: string | null;
@@ -433,13 +433,14 @@ export default function RobotPopup({
             </Typography>
           </Stack>
         )}
-        {/* Where it is and where it is heading; an unknown pose has no zone to name. */}
-        {(poseKnown || destinationLabel) && (
+        {/* Where it is and where it is heading; an unknown pose has no zone to name, and with neither
+            a zone nor a destination the line is left out rather than drawn empty. */}
+        {((poseKnown && zoneLabel) || destinationLabel) && (
           <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }}>
             <ZoneIcon sx={{ fontSize: 15, color: 'probe.textFaint', flex: 'none' }} />
             <Typography noWrap data-popup-where sx={{ fontSize: fs.caption, color: 'text.secondary', minWidth: 0 }}>
               {[
-                poseKnown ? `${t('popup.zone')} ${zoneLabel ?? '—'}` : null,
+                poseKnown && zoneLabel ? `${t('popup.zone')} ${zoneLabel}` : null,
                 destinationLabel ? t('map.destination', { name: destinationLabel }) : null,
               ]
                 .filter(Boolean)

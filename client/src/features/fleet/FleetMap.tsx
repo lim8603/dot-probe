@@ -928,7 +928,9 @@ export default function FleetMap({
               onRevert={() => void overrides.clear(objectCard.kind, objectCard.id)}
             />
           ) : selectedRobot ? (
+            // Another robot is a new popup: its fold and a payload confirmation under way start afresh.
             <RobotPopup
+              key={selectedRobot.robotId}
               robot={selectedRobot}
               zoneLabel={zoneLabel}
               destinationLabel={popupDestination}
