@@ -114,6 +114,7 @@ fn frame_with(
             field_stand_reach_m: None,
             counters_revision: None,
             alarm_params,
+            link: None,
         },
         WALL_MS,
     )
@@ -464,6 +465,7 @@ fn the_state_frame_reports_the_local_offset_in_use_when_it_is_sent() {
                 field_stand_reach_m: None,
                 counters_revision: None,
                 alarm_params: None,
+                link: None,
             },
             WALL_MS,
         )
@@ -1722,6 +1724,7 @@ fn the_state_frame_names_the_route_node_driven_to_next_and_the_speed_measured() 
             field_stand_reach_m: None,
             counters_revision: None,
             alarm_params: None,
+            link: None,
         },
         WALL_MS,
     );
@@ -2741,6 +2744,7 @@ fn the_frame_carries_the_field_reach_rounded_up() {
                 field_stand_reach_m,
                 counters_revision: None,
                 alarm_params: None,
+                link: None,
             },
             WALL_MS,
         )

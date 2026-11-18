@@ -31,12 +31,18 @@ pub fn is_loopback(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]")
 }
 
-/// Starts relaying a listener on `host` to `upstream`, cut while `link` reads
-/// disconnected. Returns the port it listens on.
+/// Starts relaying a listener on `host` to `upstream`, as the worse of `link`, the
+/// causes put on it, and `radio`, the wireless field where the robot stands, reads.
+/// Returns the port it listens on.
 ///
 /// # Errors
 /// The listener cannot be bound.
-pub async fn start(host: &str, upstream: (String, u16), link: LinkCause) -> std::io::Result<u16> {
+pub async fn start(
+    host: &str,
+    upstream: (String, u16),
+    link: LinkCause,
+    radio: LinkCause,
+) -> std::io::Result<u16> {
     let listener = TcpListener::bind((host.trim_matches(['[', ']']), 0)).await?;
     let port = listener.local_addr()?.port();
     tokio::spawn(async move {
@@ -44,18 +50,34 @@ pub async fn start(host: &str, upstream: (String, u16), link: LinkCause) -> std:
             let Ok((inbound, _)) = listener.accept().await else {
                 continue;
             };
+            let link = Links(link.clone(), radio.clone());
             if link.state() == LinkState::Disconnected {
                 drop(inbound);
                 continue;
             }
-            tokio::spawn(carry(inbound, upstream.clone(), link.clone()));
+            tokio::spawn(carry(inbound, upstream.clone(), link));
         }
     });
     Ok(port)
 }
 
+/// What a relayed link reads: the causes put on it, then the wireless field.
+#[derive(Clone)]
+struct Links(LinkCause, LinkCause);
+
+impl Links {
+    /// The worse of the two: a cut over a silence, a silence over a link up.
+    fn state(&self) -> LinkState {
+        match (self.0.state(), self.1.state()) {
+            (LinkState::Disconnected, _) | (_, LinkState::Disconnected) => LinkState::Disconnected,
+            (LinkState::Silent, _) | (_, LinkState::Silent) => LinkState::Silent,
+            (LinkState::Up, LinkState::Up) => LinkState::Up,
+        }
+    }
+}
+
 /// Passes one connection through until either side closes it or the link is cut.
-async fn carry(inbound: TcpStream, (host, port): (String, u16), link: LinkCause) {
+async fn carry(inbound: TcpStream, (host, port): (String, u16), link: Links) {
     let Ok(outbound) = TcpStream::connect((host.as_str(), port)).await else {
         return;
     };
@@ -74,7 +96,7 @@ async fn carry(inbound: TcpStream, (host, port): (String, u16), link: LinkCause)
 /// faded and came back; the robot finds the silence by its own keep-alive. Bytes
 /// are never dropped from the middle of a stream: that would break the stream in
 /// a way no real link does.
-async fn pump(from: &mut OwnedReadHalf, to: &mut OwnedWriteHalf, link: &LinkCause) {
+async fn pump(from: &mut OwnedReadHalf, to: &mut OwnedWriteHalf, link: &Links) {
     let mut buf = vec![0_u8; 16 * 1024];
     loop {
         match link.state() {
@@ -141,9 +163,14 @@ mod tests {
     async fn a_relay_carries_the_link_and_a_cut_drops_it_until_fixed() {
         let upstream = echo().await;
         let link = LinkCause::default();
-        let port = start("127.0.0.1", ("127.0.0.1".into(), upstream), link.clone())
-            .await
-            .unwrap();
+        let port = start(
+            "127.0.0.1",
+            ("127.0.0.1".into(), upstream),
+            link.clone(),
+            LinkCause::default(),
+        )
+        .await
+        .unwrap();
 
         let mut carried = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         assert!(round_trip(&mut carried).await, "carried");
@@ -163,9 +190,14 @@ mod tests {
     async fn a_silent_link_holds_the_bytes_back_and_passes_them_intact_once_up() {
         let upstream = echo().await;
         let link = LinkCause::default();
-        let port = start("127.0.0.1", ("127.0.0.1".into(), upstream), link.clone())
-            .await
-            .unwrap();
+        let port = start(
+            "127.0.0.1",
+            ("127.0.0.1".into(), upstream),
+            link.clone(),
+            LinkCause::default(),
+        )
+        .await
+        .unwrap();
         let mut carried = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         assert!(round_trip(&mut carried).await, "carried");
 
