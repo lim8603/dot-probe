@@ -274,6 +274,7 @@
       "HOST_MEMORY_UNREPORTED": "机器人主机内存报告中断，当前状态未知",
       "EQUIPMENT_PAUSED": "设备暂停了进行中的交握步骤",
       "PERCEPTION_TARGET_DETECTED": "感知检测到目标，机器人降速并发出警告",
+      "FLEET_LINK_LOST": "与管控服务器的连接已中断数秒以上（中断期间降速，在已放行区段末端停车等待重新连接）",
       "order_deadline_exceeded": "订单 {{order}} 已超过运载物暴露期限",
       "order_partially_completed": "订单 {{order}} 仅部分完成",
       "order_failed": "订单 {{order}} 失败",
