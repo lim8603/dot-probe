@@ -486,7 +486,7 @@ impl Seat {
             )
             .await;
         self.report();
-        self.publish_counters(true).await;
+        self.publish_counters(true);
         if let Some(book) = &self.feed.counters {
             book.ask_report();
         }
@@ -496,7 +496,13 @@ impl Seat {
     /// unless it is the one this connection published last or `again` asks for it
     /// again: the fleet holds the robot's counters by it. Nothing on a robot that
     /// keeps none or has no row yet. See ADR-091.
-    async fn publish_counters(&self, again: bool) {
+    ///
+    /// It never waits on the request queue: the task that beats the state frames
+    /// calls it, and waiting there on a queue the link down keeps full would stop
+    /// the frames and what the robot drives by with them. A row that cannot go out
+    /// now, or off the broker, goes out on a later call, and every connection
+    /// publishes the newest again.
+    fn publish_counters(&self, again: bool) {
         let Some(row) = self
             .feed
             .counters
@@ -505,27 +511,24 @@ impl Seat {
         else {
             return;
         };
-        {
-            let mut sent = lock(&self.counters_sent);
-            if !again && *sent == Some(row.seq) {
-                return;
-            }
-            *sent = Some(row.seq);
+        let mut sent = lock(&self.counters_sent);
+        if (!again && *sent == Some(row.seq)) || !*self.up.borrow() {
+            return;
         }
         let robot = self.robot();
         let counters = pb::RobotCounters {
             robot_id: robot.to_string(),
             head: Some(chain_row_to_pb(&row)),
         };
-        let _ = self
-            .client
-            .publish(
-                counters_topic(robot),
-                QoS::AtLeastOnce,
-                true,
-                counters.encode_to_vec(),
-            )
-            .await;
+        let published = self.client.try_publish(
+            counters_topic(robot),
+            QoS::AtLeastOnce,
+            true,
+            counters.encode_to_vec(),
+        );
+        if published.is_ok() {
+            *sent = Some(row.seq);
+        }
     }
 
     /// Reports the state now, without waiting on a full request queue. The alarms
@@ -1318,7 +1321,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
                 _ = beat.tick() => last = Some(beating.report()),
                 _ = poll.tick() => {
                     beating.drive_by().await;
-                    beating.publish_counters(false).await;
+                    beating.publish_counters(false);
                     let now = beating.frame();
                     if last.as_ref().is_none_or(|last| changed(last, &now)) {
                         last = Some(beating.report());
