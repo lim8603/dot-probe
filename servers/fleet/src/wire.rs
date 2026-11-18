@@ -1351,7 +1351,8 @@ pub struct RetentionUpdate {
 }
 
 /// `GET /config/comms` response (also what a successful `PUT` echoes): how long
-/// a robot may stay silent before it reads as offline, with the accepted range.
+/// a robot may stay silent before it reads as offline, and how long one may stay
+/// silent holding work before its alarm turns Danger, with the accepted ranges.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct CommsSettings {
     /// Seconds without a report before a robot reads as offline.
@@ -1362,6 +1363,17 @@ pub struct CommsSettings {
     pub max_offline_after_secs: u64,
     /// The value a fleet runs with when none was saved, in seconds.
     pub default_offline_after_secs: u64,
+    /// Minutes a robot may stay silent holding work (a task, a move, the ground
+    /// it was let drive over, or work it may have taken unanswered) before its
+    /// `robot_comms_lost` alarm turns Danger. The fleet never hands that work or
+    /// ground to another robot on its own; a person decides.
+    pub danger_after_mins: u64,
+    /// Shortest accepted danger threshold, in minutes.
+    pub min_danger_after_mins: u64,
+    /// Longest accepted danger threshold, in minutes.
+    pub max_danger_after_mins: u64,
+    /// The danger threshold a fleet runs with when none was saved, in minutes.
+    pub default_danger_after_mins: u64,
 }
 
 /// `PUT /config/comms` request body.
@@ -1369,6 +1381,10 @@ pub struct CommsSettings {
 pub struct CommsUpdate {
     /// New offline threshold in seconds, within the range the `GET` reports.
     pub offline_after_secs: u64,
+    /// New danger threshold in minutes, within the range the `GET` reports.
+    /// Left out, the threshold stays as it is.
+    #[serde(default)]
+    pub danger_after_mins: Option<u64>,
 }
 
 /// `GET /config/sw-update` response (also what a successful `PUT` echoes): how

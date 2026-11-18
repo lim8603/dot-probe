@@ -2973,6 +2973,9 @@ impl FleetRuntime {
             .set_sw_update_timeout_ms(self.sw_update.timeout_ms());
         self.core
             .set_drive_stall_timeout_ms(self.drive_stall.timeout_ms());
+        self.core.set_comms_danger_after_ms(
+            u64::try_from(self.comms.danger_after().as_millis()).unwrap_or(u64::MAX),
+        );
         let lap = Lap::start(self.tick_times.as_ref());
         let decision = self.core.begin_tick(&inputs);
         lap.end(Phase::Core);

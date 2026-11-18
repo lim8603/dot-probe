@@ -44,11 +44,19 @@ pub async fn write_lock() -> MutexGuard<'static, ()> {
     WRITES.lock().await
 }
 
-/// The offline threshold as stored.
+/// The comms thresholds as stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredComms {
     /// Seconds without a report before a robot reads as offline.
     pub offline_after_secs: u64,
+    /// Minutes a robot may stay silent holding work before its comms alarm
+    /// turns Danger. A row saved before this existed reads as the default.
+    #[serde(default = "default_danger_after_mins")]
+    pub danger_after_mins: u64,
+}
+
+fn default_danger_after_mins() -> u64 {
+    crate::comms_config::DEFAULT_DANGER_AFTER.as_secs() / 60
 }
 
 /// The software-update time limit as stored.
@@ -235,6 +243,9 @@ pub async fn restore(
             if let Err(e) = comms.apply_secs(saved.offline_after_secs) {
                 tracing::warn!("fleet settings: saved offline threshold refused ({e})");
             }
+            if let Err(e) = comms.apply_danger_mins(saved.danger_after_mins) {
+                tracing::warn!("fleet settings: saved danger threshold refused ({e})");
+            }
         }
         Ok(None) => {}
         Err(e) => tracing::warn!(
@@ -274,4 +285,23 @@ pub async fn restore(
     }
     retention.settle();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A row saved before the danger threshold existed still reads, with the
+    /// default, so an upgraded fleet keeps its saved offline threshold.
+    #[test]
+    fn a_comms_row_without_the_danger_threshold_reads_with_the_default() {
+        let saved: StoredComms = serde_json::from_str(r#"{"offline_after_secs":30}"#).unwrap();
+        assert_eq!(
+            saved,
+            StoredComms {
+                offline_after_secs: 30,
+                danger_after_mins: 5,
+            }
+        );
+    }
 }

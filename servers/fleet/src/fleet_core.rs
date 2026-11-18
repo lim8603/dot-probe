@@ -4927,6 +4927,11 @@ pub struct FleetCore {
     /// How long (sim ms) a robot holding a move may make no progress before
     /// [`DRIVE_STALLED_CODE`] stands.
     drive_stall_timeout_ms: u64,
+    /// How long (sim ms) a robot may stay silent holding work before its
+    /// [`COMMS_LOST_CODE`] alarm turns Danger.
+    comms_danger_after_ms: u64,
+    /// When (sim ms) each robot went silent, until it is heard steadily again.
+    silent_since: HashMap<Uuid, u64>,
     /// Drives held back last tick for want of a route, so each is logged once
     /// when it starts waiting.
     unroutable: HashSet<Uuid>,
@@ -5235,6 +5240,11 @@ impl FleetCore {
             unpushed: HashSet::new(),
             field_stopped_since: HashMap::new(),
             drive_stall_timeout_ms: DEFAULT_DRIVE_STALL_TIMEOUT_MS,
+            comms_danger_after_ms: u64::try_from(
+                crate::comms_config::DEFAULT_DANGER_AFTER.as_millis(),
+            )
+            .unwrap_or(u64::MAX),
+            silent_since: HashMap::new(),
             unroutable: HashSet::new(),
             behind_idle: HashMap::new(),
             unworkable: HashSet::new(),
@@ -9276,13 +9286,46 @@ impl FleetCore {
     /// robot heard from again steadily. One still settling keeps the alarm as it
     /// stands, so a link flickering at the threshold does not raise and clear it
     /// on every report.
+    ///
+    /// A robot silent for the danger threshold while it holds work (see
+    /// [`Self::holds_while_silent`]) has the alarm turned Danger. Nothing is taken
+    /// from it: it may still be driving or carrying, so handing its work or ground
+    /// to another robot risks a collision or the same work done twice. A person
+    /// decides, by cancelling the order or taking the robot out of service. Once
+    /// it holds nothing the alarm falls back to Warning.
     fn detect_comms_lost(&mut self, inputs: &[RobotInput]) {
         let now_ms = self.clock.sim_time_ms();
         let code = AlarmCode::new(COMMS_LOST_CODE);
+        self.silent_since.retain(|robot, _| {
+            inputs
+                .iter()
+                .any(|i| i.robot_id == *robot && (i.silent || i.settling))
+        });
+        let busy = if inputs.iter().any(|i| i.silent) {
+            self.busy_robots()
+        } else {
+            HashSet::new()
+        };
         for input in inputs {
             let source = input.robot_id.to_string();
             let transition = if input.silent {
-                self.alarms.raise(
+                let since = *self.silent_since.entry(input.robot_id).or_insert(now_ms);
+                let alarm = if now_ms.saturating_sub(since) >= self.comms_danger_after_ms
+                    && self.holds_while_silent(input.robot_id, &busy)
+                {
+                    let after_min = (self.comms_danger_after_ms / 60_000).to_string();
+                    Alarm::new(
+                        COMMS_LOST_CODE,
+                        AlarmGrade::Danger,
+                        "no report from the robot past the danger threshold while it holds work — its work and the ground it holds go to no other robot; once it is safe, cancel its order or take it out of service",
+                        &source,
+                        now_ms,
+                    )
+                    .with_params(alarm_params([
+                        ("variant", "holding".to_owned()),
+                        ("after_min", after_min),
+                    ]))
+                } else {
                     Alarm::new(
                         COMMS_LOST_CODE,
                         AlarmGrade::Warning,
@@ -9290,8 +9333,11 @@ impl FleetCore {
                         &source,
                         now_ms,
                     )
-                    .with_recovery(AlarmRecovery::Auto)
-                    .with_origin(AlarmOrigin::Control),
+                };
+                self.alarms.raise(
+                    alarm
+                        .with_recovery(AlarmRecovery::Auto)
+                        .with_origin(AlarmOrigin::Control),
                 )
             } else if input.settling {
                 None
@@ -9302,6 +9348,16 @@ impl FleetCore {
                 self.emit_alarm_transition(t);
             }
         }
+    }
+
+    /// Whether a silent robot still holds something only it may finish or
+    /// give up: work or a move (`busy`, from [`Self::busy_robots`]), a route, the
+    /// ground it was let drive over, or work it may have taken unanswered.
+    fn holds_while_silent(&self, robot: Uuid, busy: &HashSet<Uuid>) -> bool {
+        busy.contains(&robot)
+            || self.routes.contains_key(&robot)
+            || self.unheard_ways.contains_key(&robot)
+            || self.unanswered.values().any(|r| *r == robot)
     }
 
     /// Judges each robot by what it announced and reports against what the
@@ -11858,6 +11914,12 @@ impl FleetCore {
     /// [`DRIVE_STALLED_CODE`] stands.
     pub fn set_drive_stall_timeout_ms(&mut self, timeout_ms: u64) {
         self.drive_stall_timeout_ms = timeout_ms;
+    }
+
+    /// How long (sim ms) a robot may stay silent holding work before its
+    /// [`COMMS_LOST_CODE`] alarm turns Danger.
+    pub fn set_comms_danger_after_ms(&mut self, after_ms: u64) {
+        self.comms_danger_after_ms = after_ms;
     }
 
     /// Raise [`DRIVE_STALLED_CODE`] on each robot that holds a move and has made
@@ -19060,6 +19122,47 @@ pub(crate) mod tests {
         let decision = core.begin_tick(&[input(robot, 5.0, 0.0, true)]);
         assert!(comms_lost_alarm(&core, robot).is_none(), "heard steadily");
         assert_eq!(decision.dispatches.len(), 1, "the waiting work goes out");
+    }
+
+    /// A robot silent past the danger threshold while it holds work has its
+    /// alarm turned Danger and keeps the work; one that went silent holding
+    /// nothing stays at Warning however long it is gone.
+    #[test]
+    fn a_robot_silent_past_the_danger_threshold_holding_work_is_alarmed_danger() {
+        let mut core = core_with_world();
+        core.set_comms_danger_after_ms(1_000);
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let holder = Uuid::new_v4();
+        let idle = Uuid::new_v4();
+        let decision =
+            core.begin_tick(&[input(holder, 0.0, 0.0, true), input(idle, 5.0, 0.0, false)]);
+        assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+        core.confirm_dispatch(task, holder);
+        core.finish_tick();
+
+        let ticks = usize::try_from(1_000 / DEFAULT_TICK_DT_MS).expect("a small count");
+        for _ in 0..ticks {
+            core.begin_tick(&[silent(holder), silent(idle)]);
+            core.finish_tick();
+        }
+        let grade = |core: &FleetCore, robot| comms_lost_alarm(core, robot).map(|a| a.grade);
+        assert_eq!(grade(&core, holder), Some(AlarmGrade::Warning), "early");
+
+        core.begin_tick(&[silent(holder), silent(idle)]);
+        core.finish_tick();
+        let alarm = comms_lost_alarm(&core, holder).expect("an alarm stands");
+        assert_eq!(alarm.grade, AlarmGrade::Danger);
+        assert_eq!(
+            alarm.params.get("variant").map(String::as_str),
+            Some("holding")
+        );
+        assert_eq!(
+            grade(&core, idle),
+            Some(AlarmGrade::Warning),
+            "holds nothing"
+        );
+        assert_eq!(core.robot_of_task(task), Some(holder), "the work stays");
     }
 
     /// The robot may be carrying the load, so its mission is not handed to a
