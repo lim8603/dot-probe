@@ -55,8 +55,21 @@ pub enum Cause {
     SwitchPosition(SwitchPosition),
     /// The robot leans by this roll, in degrees.
     Tilt(f64),
-    /// The robot's link to the fleet's broker is cut, and no new one gets through.
-    FleetLinkLost,
+    /// The robot's link to the fleet's broker is lost, the way [`LinkLoss`] says.
+    FleetLinkLost(LinkLoss),
+}
+
+/// How a robot's link to the fleet's broker is lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkLoss {
+    /// Cut, as a cable pulled: the connection drops at once and no new one gets
+    /// through. The robot finds it lost at once.
+    Cut,
+    /// Silent, as a wireless link fades: connections stay open and new ones are
+    /// taken, but nothing passes either way. The robot finds it lost only when
+    /// its keep-alive goes unanswered, and what was held back passes intact if
+    /// the link comes back first, as TCP's retransmits carry it.
+    Silent,
 }
 
 /// Every cause name, in the order a robot lists the ones it takes.
@@ -150,7 +163,14 @@ impl Cause {
                     })?;
                 Self::Tilt(roll)
             }
-            "fleet_link_lost" => Self::FleetLinkLost,
+            "fleet_link_lost" => Self::FleetLinkLost(match params.get("mode") {
+                None => LinkLoss::Cut,
+                Some(_) => match text(params, "mode")? {
+                    "cut" => LinkLoss::Cut,
+                    "silent" => LinkLoss::Silent,
+                    other => return Err(bad("mode", other, "cut or silent")),
+                },
+            }),
             other => return Err(CauseError::Unknown(other.to_owned())),
         };
         let known = cause.param_keys();
@@ -174,7 +194,7 @@ impl Cause {
             Self::DeviceDisconnected(_) => "device_disconnected",
             Self::SwitchPosition(_) => "switch_position",
             Self::Tilt(_) => "tilt",
-            Self::FleetLinkLost => "fleet_link_lost",
+            Self::FleetLinkLost(_) => "fleet_link_lost",
         }
     }
 
@@ -186,7 +206,8 @@ impl Cause {
             | Self::BrakeStuckReleased
             | Self::ContactorWelded
             | Self::BmsSilent
-            | Self::FleetLinkLost => json!({}),
+            | Self::FleetLinkLost(LinkLoss::Cut) => json!({}),
+            Self::FleetLinkLost(LinkLoss::Silent) => json!({ "mode": "silent" }),
             Self::FieldBreach(field) => json!({ "field": match field {
                 Field::Protective => "protective",
                 Field::Warning => "warning",
@@ -215,6 +236,7 @@ impl Cause {
             Self::DeviceSilent(_) | Self::DeviceDisconnected(_) => &["device"],
             Self::SwitchPosition(_) => &["position"],
             Self::Tilt(_) => &["roll_deg"],
+            Self::FleetLinkLost(_) => &["mode"],
             _ => &[],
         }
     }
@@ -384,7 +406,7 @@ impl Causes {
             Cause::BmsSilent
             | Cause::DeviceSilent(_)
             | Cause::DeviceDisconnected(_)
-            | Cause::FleetLinkLost => {}
+            | Cause::FleetLinkLost(_) => {}
         }
     }
 
@@ -412,12 +434,17 @@ impl Causes {
             device.link.set(state);
         }
         if let Some(link) = &self.fleet_link {
-            let lost = standing.iter().any(|s| s.cause == Cause::FleetLinkLost);
-            link.set(if lost {
-                LinkState::Disconnected
-            } else {
-                LinkState::Up
-            });
+            let mut state = LinkState::Up;
+            for standing in standing {
+                match standing.cause {
+                    Cause::FleetLinkLost(LinkLoss::Cut) => state = LinkState::Disconnected,
+                    Cause::FleetLinkLost(LinkLoss::Silent) if state == LinkState::Up => {
+                        state = LinkState::Silent;
+                    }
+                    _ => {}
+                }
+            }
+            link.set(state);
         }
     }
 }
@@ -545,6 +572,25 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_fleet_link_is_cut_unless_it_is_asked_silent() {
+        let lost = |params| parse("fleet_link_lost", &params);
+        assert_eq!(
+            lost(json!({})).unwrap(),
+            Cause::FleetLinkLost(LinkLoss::Cut)
+        );
+        let silent = lost(json!({ "mode": "silent" })).unwrap();
+        assert_eq!(silent, Cause::FleetLinkLost(LinkLoss::Silent));
+        assert_eq!(
+            Cause::parse("fleet_link_lost", &silent.params()).unwrap(),
+            silent
+        );
+        assert!(matches!(
+            lost(json!({ "mode": "slow" })),
+            Err(CauseError::Params(_))
+        ));
+    }
+
+    #[test]
     fn unknown_names_keys_and_values_are_refused() {
         assert!(matches!(
             parse("warp_core_breach", &json!({})),
@@ -606,7 +652,7 @@ mod tests {
         assert!(board.standing().is_empty(), "nothing changed");
         assert!(
             matches!(
-                board.put(Cause::FleetLinkLost, 0),
+                board.put(Cause::FleetLinkLost(LinkLoss::Cut), 0),
                 Err(CauseError::NoDevice(_))
             ),
             "no relayed fleet link"
@@ -620,7 +666,7 @@ mod tests {
         causes.set_fleet_link(link.clone());
         let board = CauseBoard::new(causes);
         assert!(board.causes().accepts().contains(&"fleet_link_lost"));
-        board.put(Cause::FleetLinkLost, 0).unwrap();
+        board.put(Cause::FleetLinkLost(LinkLoss::Cut), 0).unwrap();
         assert_eq!(link.state(), LinkState::Disconnected);
         board.put(Cause::DeviceSilent("bms".into()), 1).unwrap();
         assert_eq!(

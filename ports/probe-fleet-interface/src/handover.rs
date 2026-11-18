@@ -33,10 +33,17 @@ pub const ROUTE_WINDOW_CONTRACT: u32 = 4;
 /// none. See ADR-107.
 pub const REJOIN_CONTRACT: u32 = 5;
 
+/// The first conduit contract version whose robots carry their last failed task
+/// in every state frame until their next dispatch, so a failure lost with a
+/// dropped link still reaches the fleet, and report their wireless link. An older
+/// robot's failures come by event alone, and its link goes unreported. See
+/// ADR-110.
+pub const LINK_CONTRACT: u32 = 6;
+
 /// The conduit contract versions a fleet of this build gives work to: from the
 /// first with the handover up to the newest it knows. A robot announcing
 /// another is not given work. See ADR-088.
-pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=REJOIN_CONTRACT;
+pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=LINK_CONTRACT;
 
 /// How far from the node a rejoin may start, m: the fleet asks for one no farther,
 /// and the robot refuses one farther from where it stands as it takes it

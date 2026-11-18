@@ -346,6 +346,49 @@ message RobotState {
   // front margin its interference table reads the robot by. Absent on a robot
   // without field sets, or one that does not say. See ADR-105.
   optional uint32 field_stand_reach_mm = 29;
+  // The last task the robot ended without completing it, carried in every frame
+  // from the moment it ends until the robot takes its next dispatch. The
+  // TaskFailed event of that ending is lost when the link was already down as it
+  // went out; this copy reaches the fleet with the first frame that does, and in
+  // the same frame that shows the robot off the task, so the fleet never sees the
+  // task gone without why. The fleet reads it as it reads TaskFailed, once per
+  // task and attempt. Absent when nothing has ended so since the last dispatch,
+  // or on a robot that does not say.
+  TaskFailed last_failure = 30;
+  // The robot's wireless link as it last read it. Absent on a robot that does not
+  // read its link. See ADR-110.
+  LinkReport link = 31;
+}
+
+// A robot's wireless link, read as one sample: Wi-Fi and cellular in the same
+// fields, so one map draws both by strength and quality. A field the robot could
+// not read is absent, never zero. See ADR-110.
+message LinkReport {
+  LinkMedium medium = 1;
+  // Wi-Fi: the RSSI. Cellular: the RSRP. dBm.
+  optional sint32 signal_dbm = 2;
+  // Wi-Fi: the SNR. Cellular: the SINR. dB.
+  optional sint32 quality_db = 3;
+  // Cellular only: the RSRQ, dB.
+  optional sint32 rsrq_db = 4;
+  // Wi-Fi: the access point's BSSID. Cellular: the cell id. Empty when not read.
+  string attach_id = 5;
+  // Wi-Fi: the channel, as "ch36". Cellular: the band, as "n78". Empty when not
+  // read.
+  string band = 6;
+  // Totals since this boot, the frame's boot_id: the fleet takes the difference
+  // between the samples it gets, so the frames lost in a weak spot still count
+  // there. A new boot starts them again.
+  optional uint64 retries = 7;
+  optional uint64 failures = 8;
+  // Moves to another access point or cell.
+  optional uint64 attach_changes = 9;
+}
+
+enum LinkMedium {
+  LINK_MEDIUM_UNSPECIFIED = 0;
+  LINK_MEDIUM_WIFI = 1;
+  LINK_MEDIUM_CELLULAR = 2;
 }
 
 // A door the robot left open behind it.

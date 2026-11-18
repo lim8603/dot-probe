@@ -82,6 +82,13 @@ pub struct RobotSnapshot {
     /// field is the last thing we heard, not the robot's present.
     #[serde(default)]
     pub silent: bool,
+    /// Whether a robot heard again after going [`silent`](Self::silent) has not
+    /// yet been heard steadily: its reports are read as they come, but it takes
+    /// no new work and its comms alarm stands until they have kept coming, so a
+    /// link that flickers at the threshold does not hand work to a robot about to
+    /// drop again. The session judges it ([`crate::session::RobotSession::judge_silence`]).
+    #[serde(default)]
+    pub settling: bool,
     /// The previous value of each axis, kept so consumers can read a **transition**
     /// rather than only a level.
     ///
@@ -212,6 +219,7 @@ impl RobotSnapshot {
             // anything else.
             reported: false,
             silent: false,
+            settling: false,
             // Nothing has changed yet, so previous equals current — a consumer
             // reading an edge sees none, which is the truth before the first report.
             prev_mode: RobotModeState::Unknown,
@@ -414,8 +422,8 @@ impl RobotSnapshot {
     }
 
     /// Why this robot takes no new work now, the first reason that applies; `None`
-    /// when it may. After the fleet's own reasons (silent, not handed over) the
-    /// order is the robot's: starting up, mode, fault, busy, alarm.
+    /// when it may. After the fleet's own reasons (silent, settling, not handed
+    /// over) the order is the robot's: starting up, mode, fault, busy, alarm.
     ///
     /// A robot that never announced itself is not held to the handover, and one
     /// that does not report a reason's input reads as it did before that input
@@ -428,6 +436,9 @@ impl RobotSnapshot {
     pub fn not_ready(&self) -> Option<NotReady> {
         if self.silent {
             return Some(NotReady::Silent);
+        }
+        if self.settling {
+            return Some(NotReady::Settling);
         }
         if self.handover.announce.is_some() && !self.handover.handed_over() {
             return Some(NotReady::NoHandover);
@@ -457,6 +468,8 @@ impl RobotSnapshot {
 pub enum NotReady {
     /// Heard from before and quiet past the offline threshold.
     Silent,
+    /// Heard again after a silence, not yet steadily.
+    Settling,
     /// Announced itself but has not taken the handover of that boot.
     NoHandover,
     /// Still starting up.
@@ -478,6 +491,7 @@ impl NotReady {
     pub fn code(&self) -> String {
         match self {
             Self::Silent => SILENT.to_owned(),
+            Self::Settling => SETTLING.to_owned(),
             Self::NoHandover => NO_HANDOVER.to_owned(),
             Self::Initializing => INITIALIZING.to_owned(),
             Self::NotAutomatic => NOT_AUTOMATIC.to_owned(),
@@ -491,6 +505,9 @@ impl NotReady {
 
 /// The reason code for a robot the fleet no longer hears from.
 pub const SILENT: &str = "silent";
+
+/// The reason code for a robot heard again after a silence but not yet steadily.
+pub const SETTLING: &str = "settling";
 
 /// Map a robot's reported fault and battery to a Fleet health grade.
 ///

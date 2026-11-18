@@ -289,6 +289,7 @@ fn robot_input(
         capabilities: session.capabilities().clone(),
         available: snapshot.is_available(),
         silent: snapshot.silent,
+        settling: snapshot.settling,
         tripped: session.consecutive_failures() >= threshold,
         battery: snapshot.known_battery(),
         position: (snapshot.x, snapshot.y),

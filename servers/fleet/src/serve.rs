@@ -5188,12 +5188,19 @@ fn retention_settings_body(
 
 /// The `/config/comms` body for the threshold the run judges by now.
 fn comms_settings_body(comms: &crate::comms_config::CommsConfig) -> crate::wire::CommsSettings {
-    use crate::comms_config::{DEFAULT_OFFLINE_AFTER, MAX_OFFLINE_AFTER, MIN_OFFLINE_AFTER};
+    use crate::comms_config::{
+        DEFAULT_DANGER_AFTER, DEFAULT_OFFLINE_AFTER, MAX_DANGER_AFTER_MINS, MAX_OFFLINE_AFTER,
+        MIN_DANGER_AFTER_MINS, MIN_OFFLINE_AFTER,
+    };
     crate::wire::CommsSettings {
         offline_after_secs: comms.offline_after_secs(),
         min_offline_after_secs: MIN_OFFLINE_AFTER.as_secs(),
         max_offline_after_secs: MAX_OFFLINE_AFTER.as_secs(),
         default_offline_after_secs: DEFAULT_OFFLINE_AFTER.as_secs(),
+        danger_after_mins: comms.danger_after_mins(),
+        min_danger_after_mins: MIN_DANGER_AFTER_MINS,
+        max_danger_after_mins: MAX_DANGER_AFTER_MINS,
+        default_danger_after_mins: DEFAULT_DANGER_AFTER.as_secs() / 60,
     }
 }
 
@@ -5211,8 +5218,8 @@ async fn config_comms_get_handler(
     with_cors(axum::Json(comms_settings_body(&state.run.comms)).into_response())
 }
 
-/// Serve `PUT /config/comms` — set the offline threshold. Administrator and
-/// above only.
+/// Serve `PUT /config/comms` — set the offline threshold and, when given, the
+/// danger threshold. Administrator and above only.
 ///
 /// The value is saved to the fleet database before it applies, so a pair's
 /// standby takes over with it and a failed save changes nothing. A fleet whose
@@ -5248,6 +5255,12 @@ async fn config_comms_put_handler(
     if let Err(e) = crate::comms_config::check_secs(update.offline_after_secs) {
         return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
     }
+    if let Some(Err(e)) = update
+        .danger_after_mins
+        .map(crate::comms_config::check_danger_mins)
+    {
+        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+    }
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         crate::ledger::Intake::Volatile => None,
@@ -5263,9 +5276,13 @@ async fn config_comms_put_handler(
     };
     // Saved and applied as one step, so a restore cannot land in between.
     let _writes = crate::fleet_settings::write_lock().await;
+    let danger_after_mins = update
+        .danger_after_mins
+        .unwrap_or_else(|| state.run.comms.danger_after_mins());
     if let Some(ledger) = ledger {
         let stored = crate::fleet_settings::StoredComms {
             offline_after_secs: update.offline_after_secs,
+            danger_after_mins,
         };
         if let Err(e) =
             crate::fleet_settings::save(&ledger, crate::fleet_settings::COMMS, &stored).await
@@ -5280,8 +5297,9 @@ async fn config_comms_put_handler(
             );
         }
     }
-    // Checked above, so this cannot refuse.
+    // Checked above, so these cannot refuse.
     let _ = state.run.comms.apply_secs(update.offline_after_secs);
+    let _ = state.run.comms.apply_danger_mins(danger_after_mins);
     with_cors(axum::Json(comms_settings_body(&state.run.comms)).into_response())
 }
 

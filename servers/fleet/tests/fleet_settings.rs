@@ -203,6 +203,30 @@ async fn the_threshold_reads_for_anyone_and_changes_for_an_administrator() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(threshold(&body), 20);
     assert_eq!(comms.offline_after(), Duration::from_secs(20));
+    assert!(
+        body.contains("\"danger_after_mins\":5"),
+        "left out, it stays: {body}"
+    );
+
+    let (status, _) = request(
+        port,
+        "PUT",
+        r#"{"offline_after_secs":20,"danger_after_mins":61}"#,
+        Some(&token("Administrator")),
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert_eq!(comms.danger_after_mins(), 5, "refusals change nothing");
+    let (status, body) = request(
+        port,
+        "PUT",
+        r#"{"offline_after_secs":20,"danger_after_mins":15}"#,
+        Some(&token("Administrator")),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"danger_after_mins\":15"), "{body}");
+    assert_eq!(comms.danger_after(), Duration::from_mins(15));
 }
 
 /// Anyone signed in reads the software-update time limit and its range; only an
@@ -352,7 +376,8 @@ async fn a_saved_change_is_applied_by_the_next_run() {
     assert_eq!(
         saved,
         Some(StoredComms {
-            offline_after_secs: 25
+            offline_after_secs: 25,
+            danger_after_mins: 5,
         })
     );
 
@@ -476,6 +501,7 @@ async fn the_restore_waits_for_a_change_and_settles(ledger: &Ledger, dir: &Path)
         fleet_settings::COMMS,
         &StoredComms {
             offline_after_secs: 40,
+            danger_after_mins: 12,
         },
     )
     .await
@@ -499,6 +525,7 @@ async fn the_restore_waits_for_a_change_and_settles(ledger: &Ledger, dir: &Path)
         40,
         "the change's value, not the older one"
     );
+    assert_eq!(comms.danger_after_mins(), 12);
     assert_eq!(host.ops_history_days(), 7);
     assert_eq!(host.ops_ms_handle().load(Ordering::Relaxed), 7 * DAY_MS);
 

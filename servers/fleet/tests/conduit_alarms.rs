@@ -48,6 +48,7 @@ fn input_with_alarms(
         capabilities: Capabilities::new(),
         available: true,
         silent: false,
+        settling: false,
         tripped: false,
         battery: 1.0,
         position: (0.0, 0.0),

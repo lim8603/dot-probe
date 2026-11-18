@@ -63,7 +63,7 @@ use probe_fleet_interface::equipment::{
     DoorFailure, DoorLeftOpen, DoorPass, EquipmentStep, HandshakeFailure, TransferDirection,
 };
 use probe_fleet_interface::handover::{
-    BundleNotice, DeviationLimits, REJOIN_CONTRACT, ReclaimAction, RobotAnnounce, RobotSettings,
+    BundleNotice, DeviationLimits, LINK_CONTRACT, ReclaimAction, RobotAnnounce, RobotSettings,
     SyncOrder, SyncScope,
 };
 use probe_fleet_interface::types::capability;
@@ -146,6 +146,8 @@ pub struct Observed<'a> {
     /// The params of the raised alarms, set off the real-time path; `None` reports
     /// every alarm without any.
     pub alarm_params: Option<&'a crate::alarm_params::AlarmParams>,
+    /// The robot's wireless link as last read; `None` when nothing reads it.
+    pub link: Option<&'a pb::LinkReport>,
 }
 
 /// What the robot is to do to itself on the fleet's word.
@@ -480,6 +482,10 @@ pub struct Link {
     /// The route indices of the node before and the node past each door on the
     /// route of the take it is on: no release may end between them.
     door_spans: Vec<(u32, u32)>,
+    /// The last task the robot ended without completing it, which every state
+    /// frame carries until the robot takes its next dispatch: the event of that
+    /// ending is lost if the link was already down as it went out.
+    last_failure: Option<pb::TaskFailed>,
 }
 
 impl Link {
@@ -510,6 +516,7 @@ impl Link {
             left_open: Vec::new(),
             released: None,
             door_spans: Vec::new(),
+            last_failure: None,
         }
     }
 
@@ -537,7 +544,7 @@ impl Link {
             robot_id: self.identity.robot_id,
             boot_id: self.boot.id.to_string(),
             software_version: env!("CARGO_PKG_VERSION").to_owned(),
-            contract_version: REJOIN_CONTRACT,
+            contract_version: LINK_CONTRACT,
             model: self.identity.model.clone(),
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,
@@ -597,6 +604,8 @@ impl Link {
             drive_limits: seen.drive.map(drive_limits_to_pb),
             field_stand_reach_mm: seen.field_stand_reach_m.and_then(reach_mm),
             counters_revision: seen.counters_revision,
+            last_failure: self.last_failure.clone(),
+            link: seen.link.cloned(),
         }
     }
 
@@ -759,6 +768,9 @@ impl Link {
                 self.frontier
                     .take(msg.task_id.clone(), msg.mission_id.clone());
                 self.attempt = msg.attempt;
+                // The fleet gives work only to a robot it read as off its last
+                // task, from a frame that carried why it ended.
+                self.last_failure = None;
                 self.released = job.released.map(|until| Released { until, revision: 0 });
                 self.door_spans = job
                     .doors
@@ -1521,6 +1533,7 @@ impl Link {
         let mut ended = self.abandon(error)?;
         ended.handshake = handshake.map(handshake_to_pb);
         ended.door = door.map(door_failure_to_pb);
+        self.last_failure = Some(ended.clone());
         Some(ended)
     }
 
@@ -1556,9 +1569,20 @@ impl Link {
         });
     }
 
-    /// The first `count` doors left open went out on a state frame.
-    pub fn doors_left_open_sent(&mut self, count: usize) {
-        self.left_open.drain(..count.min(self.left_open.len()));
+    /// The first `count` doors left open went out on a state frame. Returns them,
+    /// for [`doors_left_open_again`](Self::doors_left_open_again) should the link
+    /// turn out to have dropped that frame.
+    pub fn doors_left_open_sent(&mut self, count: usize) -> Vec<DoorLeftOpen> {
+        self.left_open
+            .drain(..count.min(self.left_open.len()))
+            .collect()
+    }
+
+    /// Carries `doors` on the next state frame again, ahead of those left open
+    /// since: the frames that took them may have been lost with the link. The
+    /// fleet raises a door's alarm once per task, however often it is named.
+    pub fn doors_left_open_again(&mut self, doors: Vec<DoorLeftOpen>) {
+        self.left_open.splice(..0, doors);
     }
 
     /// Take `run` drives a new piece of its route, `path` by the runtime's id, its
@@ -1571,8 +1595,9 @@ impl Link {
         }
     }
 
-    /// Leaves the task and its mission, back to idle, and names the task ended;
-    /// `None` when the robot was on none.
+    /// Leaves the task and its mission, back to idle, and names the task ended,
+    /// which the state frames carry from now on; `None` when the robot was on
+    /// none.
     fn abandon(&mut self, error: &str) -> Option<pb::TaskFailed> {
         if self.frontier.task.is_empty() {
             return None;
@@ -1584,6 +1609,7 @@ impl Link {
             handshake: None,
             attempt: self.attempt,
         };
+        self.last_failure = Some(ended.clone());
         self.settle();
         Some(ended)
     }

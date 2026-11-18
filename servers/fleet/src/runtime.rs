@@ -268,6 +268,7 @@ impl RobotActorHandle {
             .is_some_and(|heard| heard.elapsed() >= self.comms.offline_after());
         if report.snapshot.reported && (self.join.is_finished() || quiet) {
             report.snapshot.silent = true;
+            report.snapshot.settling = false;
         }
         report
     }
@@ -2830,6 +2831,7 @@ impl FleetRuntime {
                     capabilities: handle.capabilities.clone(),
                     available: report.snapshot.is_available(),
                     silent: report.snapshot.silent,
+                    settling: report.snapshot.settling,
                     tripped: report.consecutive_failures >= self.threshold,
                     battery: report.snapshot.known_battery(),
                     position: (report.snapshot.x, report.snapshot.y),
@@ -2971,6 +2973,9 @@ impl FleetRuntime {
             .set_sw_update_timeout_ms(self.sw_update.timeout_ms());
         self.core
             .set_drive_stall_timeout_ms(self.drive_stall.timeout_ms());
+        self.core.set_comms_danger_after_ms(
+            u64::try_from(self.comms.danger_after().as_millis()).unwrap_or(u64::MAX),
+        );
         let lap = Lap::start(self.tick_times.as_ref());
         let decision = self.core.begin_tick(&inputs);
         lap.end(Phase::Core);
@@ -3210,9 +3215,12 @@ impl FleetRuntime {
     }
 
     /// Hands the core a robot's answer to a dispatch: it confirms work the robot
-    /// accepted and paces work it refused. No answer (the adapter could not be
-    /// asked), or one the fleet does not know, leaves the work to be offered
-    /// again. Returns whether it was accepted.
+    /// accepted and paces work it refused. No answer (none came in the
+    /// adapter's bound, or the adapter could not be asked) holds the work for
+    /// the robot until it is heard ([`FleetCore::dispatch_unanswered`]): the
+    /// dispatch may have reached it. Returns whether it was accepted.
+    ///
+    /// [`FleetCore::dispatch_unanswered`]: crate::fleet_core::FleetCore::dispatch_unanswered
     fn take_answer(&mut self, task: Uuid, robot: Uuid, answer: Option<AdapterAck>) -> bool {
         match answer {
             Some(AdapterAck::Accepted) => {
@@ -3223,7 +3231,12 @@ impl FleetRuntime {
                 self.core.refuse_dispatch(task, robot, &reason);
                 false
             }
-            _ => {
+            None => {
+                self.core.dispatch_unanswered(task, robot);
+                false
+            }
+            // An answer the fleet does not know: offered again.
+            Some(_) => {
                 self.core.dispatch_not_taken(task, robot);
                 false
             }
@@ -3682,6 +3695,7 @@ mod tests {
             capabilities: nav_caps(),
             available: true,
             silent: false,
+            settling: false,
             tripped: false,
             battery: 1.0,
             // On the demo world's `N-WH-N`: a robot off the graph gets no work.
@@ -3782,6 +3796,7 @@ mod tests {
             capabilities: nav_caps(),
             available: true,
             silent: false,
+            settling: false,
             tripped: false,
             battery: 1.0,
             position: (14.0, 30.0),

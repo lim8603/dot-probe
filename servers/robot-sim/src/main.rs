@@ -33,6 +33,7 @@
 mod http;
 mod relay;
 mod roster;
+mod signal;
 mod world;
 
 use std::collections::HashMap;
@@ -51,17 +52,20 @@ use probe_runtime::config::ModelConfig;
 use probe_runtime::realtime::{RealtimeConfig, RealtimeMode};
 
 use crate::roster::{DEFAULT_SIDE_MARGIN_M, Roster};
+use crate::signal::SignalField;
 use crate::world::{Collisions, World, WorldRobot};
 
 /// The robot server's virtual model, used when no model is given.
 const DEFAULT_CONFIG: &str = include_str!("../../robot/models/virtual_default.toml");
 
-const USAGE: &str = "robot-sim-serve --roster <roster.toml> [--seconds <S>] \
-                     | robot-sim-serve [model.toml] --robots <N> [--seconds <S>]";
+const USAGE: &str = "robot-sim-serve --roster <roster.toml> [--signal <signal.toml>] \
+                     [--seconds <S>] | robot-sim-serve [model.toml] --robots <N> [--seconds <S>]";
 
 /// What `robot-sim-serve` was asked to run.
 struct Args {
     what: Run,
+    /// The wireless field the linked robots read; none read a link without one.
+    signal: Option<PathBuf>,
     /// How long to run; until an OS stop signal when `None`.
     run_for: Option<Duration>,
 }
@@ -128,12 +132,14 @@ fn parse_args() -> Result<Args, String> {
     let mut model_path = None;
     let mut robots = None;
     let mut run_for = None;
+    let mut signal = None;
     let value = |args: &mut dyn Iterator<Item = String>, flag: &str| {
         args.next().ok_or(format!("{flag} needs a value ({USAGE})"))
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--roster" => roster = Some(PathBuf::from(value(&mut args, "--roster")?)),
+            "--signal" => signal = Some(PathBuf::from(value(&mut args, "--signal")?)),
             "--robots" => {
                 let n = value(&mut args, "--robots")?;
                 robots = Some(
@@ -164,12 +170,17 @@ fn parse_args() -> Result<Args, String> {
         (None, Some(robots)) => Run::Count { model_path, robots },
         (None, None) => return Err(format!("--roster or --robots is required ({USAGE})")),
     };
-    Ok(Args { what, run_for })
+    Ok(Args {
+        what,
+        signal,
+        run_for,
+    })
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args = parse_args()?;
     let entrance = Entrance::from_env()?;
+    let field = args.signal.as_deref().map(SignalField::load).transpose()?;
     let planned = match &args.what {
         Run::Roster(path) => plan_roster(&Roster::load(path)?)?,
         Run::Count { model_path, robots } => {
@@ -198,7 +209,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut stop = StopSignals::listen()?;
     let started = Instant::now();
     let linked = planned.iter().filter(|p| p.brokers.is_some()).count();
-    let (robots, boards, placed) = Box::pin(start_robots(planned)).await?;
+    let Started {
+        robots,
+        boards,
+        placed,
+    } = Box::pin(start_robots(planned, field)).await?;
     let collisions = Collisions::default();
     let world = tokio::spawn(
         World::new(placed, collisions.clone()).run(Duration::from_millis(WORLD_CYCLE_MS)),
@@ -400,27 +415,39 @@ async fn shut_down(robots: Vec<AssembledRobot>) -> Result<(), Box<dyn std::error
 /// robot's control loop moves it.
 const WORLD_CYCLE_MS: u64 = 20;
 
+/// What [`start_robots`] started.
+struct Started {
+    robots: Vec<AssembledRobot>,
+    /// The boards the entrance puts causes on.
+    boards: Vec<http::SimRobot>,
+    /// The robots the world places, those the roster gives a body.
+    placed: Vec<WorldRobot>,
+}
+
 /// Assembles and starts every robot `planned`, each linked through a relay where it
-/// can be, and returns them with the boards the entrance puts causes on and the
-/// robots the world places, those the roster gives a body.
+/// can be; with a wireless `field`, each relayed robot reads its link off it and its
+/// relay fades with it.
 ///
 /// # Errors
 /// A robot that does not assemble or start, or a relay that cannot be bound.
 async fn start_robots(
     planned: Vec<Planned>,
-) -> Result<(Vec<AssembledRobot>, Vec<http::SimRobot>, Vec<WorldRobot>), Box<dyn std::error::Error>>
-{
-    let mut robots = Vec::with_capacity(planned.len());
-    let mut boards = Vec::with_capacity(planned.len());
-    let mut placed = Vec::with_capacity(planned.len());
+    field: Option<SignalField>,
+) -> Result<Started, Box<dyn std::error::Error>> {
+    let mut started = Started {
+        robots: Vec::with_capacity(planned.len()),
+        boards: Vec::with_capacity(planned.len()),
+        placed: Vec::with_capacity(planned.len()),
+    };
+    let mut radios = Vec::new();
     for plan in planned {
         if let Some(dir) = &plan.data_dir {
             forget_dock(dir).await?;
         }
-        let (brokers, fleet_link) = match plan.brokers {
+        let (brokers, links) = match plan.brokers {
             Some(brokers) => {
-                let (brokers, link) = relayed(brokers).await?;
-                (Some(brokers), link)
+                let (brokers, links) = relayed(brokers).await?;
+                (Some(brokers), links)
             }
             None => (None, None),
         };
@@ -432,11 +459,21 @@ async fn start_robots(
             restarted_on_reset: false,
         };
         let mut robot = Box::pin(assembly::assemble(&plan.config, spec)).await?;
-        if let Some(link) = fleet_link {
+        if let Some((link, radio)) = links {
             robot.causes.set_fleet_link(link);
+            if field.is_some() {
+                let (tx, rx) = tokio::sync::watch::channel(None);
+                robot.reads_link(rx);
+                radios.push(signal::FieldRobot {
+                    motion: robot.process.async_handle.motion_rx.clone(),
+                    link: tx,
+                    radio,
+                    seed: plan.id.as_u64_pair().0,
+                });
+            }
         }
         if let Some(body) = plan.body {
-            placed.push(WorldRobot {
+            started.placed.push(WorldRobot {
                 id: plan.id,
                 body,
                 side_margin_m: plan.side_margin_m,
@@ -445,24 +482,30 @@ async fn start_robots(
                 motion: robot.process.async_handle.motion_rx.clone(),
             });
         }
-        boards.push(http::SimRobot {
+        started.boards.push(http::SimRobot {
             id: plan.id,
             model: plan.config.robot.name.clone(),
             board: Arc::new(CauseBoard::new(std::mem::take(&mut robot.causes))),
         });
         Box::pin(robot.start()).await?;
-        robots.push(robot);
+        started.robots.push(robot);
     }
-    Ok((robots, boards, placed))
+    if let Some(field) = field {
+        tokio::spawn(signal::run(field, radios));
+    }
+    Ok(started)
 }
 
-/// `brokers` as the robot dials them through a relay the simulator can cut, with the
-/// link that cuts it: each broker on a loopback host gets its own relay on that host.
+/// `brokers` as the robot dials them through a relay the simulator can cut or fade,
+/// with the two links the relay reads: the one causes cut, and the one the wireless
+/// field fades. Each broker on a loopback host gets its own relay on that host.
 /// Brokers elsewhere are dialled directly and the robot takes no `fleet_link_lost`.
 ///
 /// # Errors
 /// A relay cannot be bound.
-async fn relayed(mut brokers: Brokers) -> Result<(Brokers, Option<LinkCause>), String> {
+async fn relayed(
+    mut brokers: Brokers,
+) -> Result<(Brokers, Option<(LinkCause, LinkCause)>), String> {
     if !brokers
         .addrs
         .iter()
@@ -471,13 +514,14 @@ async fn relayed(mut brokers: Brokers) -> Result<(Brokers, Option<LinkCause>), S
         return Ok((brokers, None));
     }
     let link = LinkCause::default();
+    let radio = LinkCause::default();
     for (host, port) in &mut brokers.addrs {
         let upstream = (host.clone(), *port);
-        *port = relay::start(host, upstream, link.clone())
+        *port = relay::start(host, upstream, link.clone(), radio.clone())
             .await
             .map_err(|e| format!("relay to {host}:{port}: {e}"))?;
     }
-    Ok((brokers, Some(link)))
+    Ok((brokers, Some((link, radio))))
 }
 
 /// Where the entrance for causes listens, if anywhere, read before any robot starts

@@ -650,9 +650,23 @@ export interface components {
         };
         /**
          * @description `GET /config/comms` response (also what a successful `PUT` echoes): how long
-         *     a robot may stay silent before it reads as offline, with the accepted range.
+         *     a robot may stay silent before it reads as offline, and how long one may stay
+         *     silent holding work before its alarm turns Danger, with the accepted ranges.
          */
         CommsSettings: {
+            /**
+             * Format: int64
+             * @description Minutes a robot may stay silent holding work (a task, a move, the ground
+             *     it was let drive over, or work it may have taken unanswered) before its
+             *     `robot_comms_lost` alarm turns Danger. The fleet never hands that work or
+             *     ground to another robot on its own; a person decides.
+             */
+            danger_after_mins: number;
+            /**
+             * Format: int64
+             * @description The danger threshold a fleet runs with when none was saved, in minutes.
+             */
+            default_danger_after_mins: number;
             /**
              * Format: int64
              * @description The value a fleet runs with when none was saved, in seconds.
@@ -660,9 +674,19 @@ export interface components {
             default_offline_after_secs: number;
             /**
              * Format: int64
+             * @description Longest accepted danger threshold, in minutes.
+             */
+            max_danger_after_mins: number;
+            /**
+             * Format: int64
              * @description Longest accepted value, in seconds.
              */
             max_offline_after_secs: number;
+            /**
+             * Format: int64
+             * @description Shortest accepted danger threshold, in minutes.
+             */
+            min_danger_after_mins: number;
             /**
              * Format: int64
              * @description Shortest accepted value, in seconds.
@@ -676,6 +700,12 @@ export interface components {
         };
         /** @description `PUT /config/comms` request body. */
         CommsUpdate: {
+            /**
+             * Format: int64
+             * @description New danger threshold in minutes, within the range the `GET` reports.
+             *     Left out, the threshold stays as it is.
+             */
+            danger_after_mins?: number | null;
             /**
              * Format: int64
              * @description New offline threshold in seconds, within the range the `GET` reports.

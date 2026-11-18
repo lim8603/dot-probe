@@ -150,6 +150,12 @@ impl ControlSender {
         self.safety.set_rt_late(late);
     }
 
+    /// Says whether the robot has lost its fleet's broker. The safety loop raises
+    /// `FLEET_LINK_LOST` on its next cycle while it has.
+    pub fn set_fleet_link_lost(&self, lost: bool) {
+        self.safety.set_fleet_link_lost(lost);
+    }
+
     /// Says whether `store`, one the robot keeps on its own disk, failed its last
     /// write. The safety loop raises `ROBOT_DATA_STORE_FAILED` while any has.
     pub fn set_data_store_failed(&self, store: crate::safety_thread::DataStore, failed: bool) {
