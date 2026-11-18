@@ -437,6 +437,33 @@ fn not_in_contract(interrupt: &Interrupt) -> AdapterAck {
     }
 }
 
+/// Passes each of one robot's task failures on once, whether it came as its
+/// event or in a state frame's `last_failure`: the frames repeat it until the
+/// robot's next dispatch, and the event may come too, before or after them.
+///
+/// The fleet still reads a failure it has already settled as nothing new: a
+/// gate starts empty with each adapter, so after a reconnect or a fleet restart
+/// the failure a frame still carries is passed on once more.
+#[derive(Debug, Default)]
+pub(crate) struct FailureGate(Mutex<Option<(String, u32)>>);
+
+impl FailureGate {
+    /// The port's event for `msg`, unless this failure was passed on already.
+    pub(crate) fn pass(&self, robot_id: Uuid, msg: &pb::TaskFailed) -> Option<RobotTaskEvent> {
+        let key = (msg.task_id.clone(), msg.attempt);
+        let mut last = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last.as_ref() == Some(&key) {
+            return None;
+        }
+        let event = task_failed_from_pb(robot_id, msg)?;
+        *last = Some(key);
+        Some(event)
+    }
+}
+
 /// Map a robot's [`pb::TaskFailed`] to the port's task event. A task id that does
 /// not parse names nothing the fleet holds, so it maps to nothing.
 fn task_failed_from_pb(robot_id: Uuid, msg: &pb::TaskFailed) -> Option<RobotTaskEvent> {
@@ -1382,6 +1409,7 @@ struct Inbound {
     ack: DispatchAcks,
     interrupt_ack: mpsc::Sender<pb::InterruptAck>,
     event: mpsc::Sender<RobotTaskEvent>,
+    failures: FailureGate,
     announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
     counters: mpsc::Sender<RobotCounters>,
 }
@@ -1397,6 +1425,13 @@ impl Inbound {
             Some("state") => {
                 if let Ok(msg) = pb::RobotState::decode(payload) {
                     let _ = self.state.send(from_pb_state(&msg));
+                    if let Some(event) = msg
+                        .last_failure
+                        .as_ref()
+                        .and_then(|failed| self.failures.pass(self.robot_id, failed))
+                    {
+                        let _ = self.event.send(event);
+                    }
                 }
             }
             Some("ack") => {
@@ -1412,7 +1447,7 @@ impl Inbound {
             Some("event") => {
                 if let Some(event) = pb::TaskFailed::decode(payload)
                     .ok()
-                    .and_then(|msg| task_failed_from_pb(self.robot_id, &msg))
+                    .and_then(|msg| self.failures.pass(self.robot_id, &msg))
                 {
                     let _ = self.event.send(event);
                 }
@@ -1522,6 +1557,7 @@ impl MqttConduitAdapter {
             ack: acks.clone(),
             interrupt_ack: interrupt_ack_tx,
             event: event_tx,
+            failures: FailureGate::default(),
             announce: announce_tx,
             counters: counters_tx,
         };
@@ -2675,6 +2711,57 @@ impl Reactor {
 mod tracer {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// A failure whose event was lost with the link reaches the fleet from the
+    /// frames that carry it, once however many frames and events repeat it; a
+    /// new attempt at the same task is a new failure.
+    #[test]
+    fn a_failure_carried_by_the_frames_reaches_the_fleet_once() {
+        let robot_id = Uuid::new_v4();
+        let task_id = Uuid::new_v4();
+        let (state, states) = mpsc::channel();
+        let (event, events) = mpsc::channel();
+        let inbound = Inbound {
+            robot_id,
+            state,
+            ack: DispatchAcks::default(),
+            interrupt_ack: mpsc::channel().0,
+            event,
+            failures: FailureGate::default(),
+            announce: mpsc::channel().0,
+            counters: mpsc::channel().0,
+        };
+        let failed = |attempt| pb::TaskFailed {
+            task_id: task_id.to_string(),
+            error: "path_failed".into(),
+            attempt,
+            ..Default::default()
+        };
+        let frame = |attempt| {
+            pb::RobotState {
+                robot_id: robot_id.to_string(),
+                last_failure: Some(failed(attempt)),
+                ..Default::default()
+            }
+            .encode_to_vec()
+        };
+        let topic = |leaf: &str| format!("/tenants/{robot_id}/conduit/{leaf}");
+
+        inbound.deliver(&topic("state"), &frame(1));
+        inbound.deliver(&topic("state"), &frame(1));
+        inbound.deliver(&topic("event"), &failed(1).encode_to_vec());
+        inbound.deliver(&topic("state"), &frame(2));
+        inbound.deliver(&topic("event"), &failed(2).encode_to_vec());
+
+        let passed: Vec<_> = events.try_iter().collect();
+        assert_eq!(passed.len(), 2, "one per attempt: {passed:?}");
+        assert!(matches!(
+            &passed[0],
+            RobotTaskEvent::TaskFailed { task_id: t, error, attempt: 1, .. }
+                if *t == task_id && error == "path_failed"
+        ));
+        assert_eq!(states.try_iter().count(), 3, "every frame is still state");
+    }
 
     /// Only an alarm that stops the robot faults it: below a stop the robot still
     /// runs, slowed or paused. An emergency stop is one asked for, by the wired

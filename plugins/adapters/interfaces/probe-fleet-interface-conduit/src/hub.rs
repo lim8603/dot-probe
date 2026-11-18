@@ -21,10 +21,10 @@ use rumqttd::{Broker, Notification};
 use uuid::Uuid;
 
 use crate::{
-    DispatchAcks, ack_topic, announce_from_pb, announce_topic, await_interrupt_ack, awaits_ack,
-    cmd_topic, counters_from_pb, counters_topic, drop_unawaited_acks, event_topic, from_pb_state,
-    init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic, not_in_contract, pb, state_topic,
-    sync_to_pb, sync_topic, task_failed_from_pb, tenant, to_pb_dispatch, to_pb_interrupt,
+    DispatchAcks, FailureGate, ack_topic, announce_from_pb, announce_topic, await_interrupt_ack,
+    awaits_ack, cmd_topic, counters_from_pb, counters_topic, drop_unawaited_acks, event_topic,
+    from_pb_state, init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic, not_in_contract,
+    pb, state_topic, sync_to_pb, sync_topic, tenant, to_pb_dispatch, to_pb_interrupt,
 };
 
 /// The client id of the fleet's link, as the broker's logs name it.
@@ -56,6 +56,7 @@ struct Route {
     ack: DispatchAcks,
     interrupt_ack: mpsc::Sender<pb::InterruptAck>,
     event: mpsc::Sender<RobotTaskEvent>,
+    failures: FailureGate,
     announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
     counters: mpsc::Sender<RobotCounters>,
 }
@@ -140,6 +141,7 @@ impl ConduitHub {
                     ack: acks.clone(),
                     interrupt_ack: interrupt_ack_tx,
                     event: event_tx,
+                    failures: FailureGate::default(),
                     announce: announce_tx,
                     counters: counters_tx,
                 },
@@ -206,6 +208,13 @@ impl Inner {
                     let mut state = from_pb_state(&msg);
                     state.robot_id = route.robot_id;
                     let _ = route.state.send(state);
+                    if let Some(event) = msg
+                        .last_failure
+                        .as_ref()
+                        .and_then(|failed| route.failures.pass(route.robot_id, failed))
+                    {
+                        let _ = route.event.send(event);
+                    }
                 }
             }
             "ack" => {
@@ -221,7 +230,7 @@ impl Inner {
             "event" => {
                 if let Some(event) = pb::TaskFailed::decode(payload)
                     .ok()
-                    .and_then(|msg| task_failed_from_pb(route.robot_id, &msg))
+                    .and_then(|msg| route.failures.pass(route.robot_id, &msg))
                 {
                     let _ = route.event.send(event);
                 }

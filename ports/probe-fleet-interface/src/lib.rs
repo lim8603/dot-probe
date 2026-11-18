@@ -28,10 +28,10 @@ pub use handover::{
     ACCEPTED_CONTRACTS, ALARM_REFUSAL_PREFIX, AnnouncedDrive, BUSY, BundleNotice, CANCELLED,
     CHARGE_STOPPED, CONTRACT_VERSION, DOORS_CONTRACT, DeviationLimits, DriveSettings,
     EMERGENCY_STOP, FAULT, HANDSHAKE, HandoverReport, INITIALIZING, InitCurrent, InitRobot,
-    Kinematics, LAYOUT_MISMATCH, LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED,
-    PATH_FAILED, PATH_REFUSED, REJOIN_CONTRACT, REJOIN_MAX_OFF_AXIS_RAD, REJOIN_NEEDS_TURN,
-    REJOIN_OUT_OF_REACH, REJOIN_REACH_M, ROUTE_WINDOW_CONTRACT, ReclaimAction, ReclaimVerdict,
-    RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope, alarm_refusal,
+    Kinematics, LAYOUT_MISMATCH, LINK_CONTRACT, LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC,
+    PATH_DROPPED, PATH_FAILED, PATH_REFUSED, REJOIN_CONTRACT, REJOIN_MAX_OFF_AXIS_RAD,
+    REJOIN_NEEDS_TURN, REJOIN_OUT_OF_REACH, REJOIN_REACH_M, ROUTE_WINDOW_CONTRACT, ReclaimAction,
+    ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope, alarm_refusal,
 };
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
