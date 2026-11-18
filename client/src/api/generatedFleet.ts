@@ -982,6 +982,48 @@ export interface components {
             /** @description Where the payload is now. */
             place: components["schemas"]["PayloadPlaceWire"];
         };
+        /**
+         * @description A robot's wireless link sample as the console shows it. A value the robot
+         *     could not read is `None`.
+         */
+        LinkLive: {
+            /**
+             * Format: int64
+             * @description Moves to another access point or cell since the robot booted.
+             */
+            attach_changes?: number | null;
+            /** @description Wi-Fi: the access point's BSSID. Cellular: the cell id. */
+            attach_id?: string | null;
+            /** @description Wi-Fi: the channel, as `ch36`. Cellular: the band, as `n78`. */
+            band?: string | null;
+            /**
+             * Format: int64
+             * @description Failures since the robot booted.
+             */
+            failures?: number | null;
+            /** @description `wifi`, `cellular` or `unknown`. */
+            medium: string;
+            /**
+             * Format: int32
+             * @description Wi-Fi: the SNR. Cellular: the SINR. dB.
+             */
+            quality_db?: number | null;
+            /**
+             * Format: int64
+             * @description Retries since the robot booted.
+             */
+            retries?: number | null;
+            /**
+             * Format: int32
+             * @description Cellular only: the RSRQ, dB.
+             */
+            rsrq_db?: number | null;
+            /**
+             * Format: int32
+             * @description Wi-Fi: the RSSI. Cellular: the RSRP. dBm.
+             */
+            signal_dbm?: number | null;
+        };
         /** @description The load mass behind gross-mass scaling. */
         LoadMassLive: {
             /**
@@ -1346,6 +1388,7 @@ export interface components {
              *     rewind frames recorded before this field existed.
              */
             fault?: string | null;
+            link?: null | components["schemas"]["LinkLive"];
             /**
              * @description The robot's own load sensor: `Some(true)` a payload on board,
              *     `Some(false)` none, `None` when the robot reports no load sensor, so the
