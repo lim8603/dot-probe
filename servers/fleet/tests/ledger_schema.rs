@@ -114,6 +114,7 @@ async fn migrations_create_the_ledger_tables() {
             "fleet_lease",
             "fleet_runs",
             "fleet_settings",
+            "link_drops",
             "order_events",
             "orders",
             "robot_counters",

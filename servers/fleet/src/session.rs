@@ -5,10 +5,11 @@ use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, FleetInterfacePort, InitRobot, Interrupt,
-    RobotAnnounce, RobotCounters, RobotTaskEvent, SyncRobot, TaskSpec,
+    RobotAnnounce, RobotCounters, RobotStateUpdated, RobotTaskEvent, SyncRobot, TaskSpec,
 };
 use uuid::Uuid;
 
+use crate::link_drops::{LINK_DROP_GAP, LinkDrop};
 use crate::robot_handover::next_announcement;
 use crate::snapshot::RobotSnapshot;
 
@@ -68,6 +69,8 @@ pub struct RobotSession {
     unsteady: bool,
     /// The report the current steady run of reports began with, while `unsteady`.
     steady_from: Option<Instant>,
+    /// Gaps in the reports since the last [`Self::take_link_drops`].
+    link_drops: Vec<LinkDrop>,
 }
 
 impl std::fmt::Debug for RobotSession {
@@ -106,6 +109,7 @@ impl RobotSession {
             link_closed: false,
             unsteady: false,
             steady_from: None,
+            link_drops: Vec::new(),
         }
     }
 
@@ -210,6 +214,7 @@ impl RobotSession {
         loop {
             match self.state_rx.try_recv() {
                 Ok(state) => {
+                    self.note_link_drop(&state);
                     self.snapshot.apply_state(&state);
                     self.snapshot.handover.heard_wall_ms = Some(wall_clock_ms());
                     self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
@@ -282,6 +287,35 @@ impl RobotSession {
             events.push(event);
         }
         events
+    }
+
+    /// Records a link drop when `state` ends a gap of [`LINK_DROP_GAP`] or more
+    /// since the report before, with where and how the robot was last heard;
+    /// called before `state` is folded in, while the snapshot still holds that.
+    fn note_link_drop(&mut self, state: &RobotStateUpdated) {
+        let Some(heard) = self.last_heard else {
+            return;
+        };
+        let gap = heard.elapsed();
+        if gap < LINK_DROP_GAP {
+            return;
+        }
+        let gap_ms = i64::try_from(gap.as_millis()).unwrap_or(i64::MAX);
+        self.link_drops.push(LinkDrop {
+            robot_id: self.snapshot.robot_id,
+            started_wall_ms: wall_clock_ms().saturating_sub(gap_ms),
+            duration: gap,
+            from: (self.snapshot.x, self.snapshot.y),
+            to: (state.x, state.y),
+            link_before: self.snapshot.link.clone(),
+        });
+    }
+
+    /// Takes the link drops recorded since the last call, oldest first. The
+    /// fleet keeps them for the dead-spot map and judges nothing by them.
+    /// See ADR-110.
+    pub fn take_link_drops(&mut self) -> Vec<LinkDrop> {
+        std::mem::take(&mut self.link_drops)
     }
 
     /// Takes the counter rows the robot reported since the last call, oldest
@@ -963,6 +997,50 @@ mod tests {
             "steady reports for half the threshold settle it"
         );
         assert!(session.snapshot().is_available());
+    }
+
+    /// A report after a gap of the link-drop gap or more records a drop from
+    /// where and how the robot was last heard to where it is heard again; a
+    /// shorter gap records none.
+    #[test]
+    fn a_report_after_a_gap_records_a_link_drop() {
+        let (mut session, _events, states) = session();
+        let robot = session.robot_id();
+        let at = |x: f64, signal: i32| {
+            let mut s = RobotStateUpdated::new(
+                robot,
+                x,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            s.link = Some(probe_fleet_interface::LinkSample {
+                signal_dbm: Some(signal),
+                ..Default::default()
+            });
+            s
+        };
+        states.send(at(1.0, -60)).unwrap();
+        session.reconcile();
+        states.send(at(2.0, -70)).unwrap();
+        session.reconcile();
+        assert!(session.take_link_drops().is_empty(), "no gap");
+
+        session.last_heard = Instant::now().checked_sub(LINK_DROP_GAP + Duration::from_millis(500));
+        states.send(at(6.0, -65)).unwrap();
+        session.reconcile();
+        let drops = session.take_link_drops();
+        assert_eq!(drops.len(), 1);
+        let drop = &drops[0];
+        assert_eq!(drop.robot_id, robot);
+        assert_eq!((drop.from, drop.to), ((2.0, 0.0), (6.0, 0.0)));
+        assert!(drop.duration >= LINK_DROP_GAP);
+        assert_eq!(
+            drop.link_before.as_ref().and_then(|l| l.signal_dbm),
+            Some(-70),
+            "the link as last heard before the gap"
+        );
+        assert!(session.take_link_drops().is_empty(), "taken once");
     }
 
     /// An adapter that dropped its sender will never report again; waiting out
