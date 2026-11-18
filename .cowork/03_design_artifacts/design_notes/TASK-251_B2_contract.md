@@ -1,6 +1,6 @@
 # TASK-251 B2 — conduit 계약 판 6 모양 (위험 3 + ADR-110 D1) · 초안
 
-> Pulse #459 · 2026-11-18 · 상태 = **메인 확인 대기**(계약을 바꾸기 전에 모양 알림 · 📨 〔#458〕). 코드는 200t 측정 창 뒤.
+> Pulse #459 · 2026-11-18 · 상태 = **메인 동의(#458)** — 한 군데 고침: 재전송 · 실패 · 접속 변경은 차분이 아니라 부팅 이후 누적값(`uint64`) · 관제가 차를 계산(빠지는 프레임이 바로 약전계 구간이라 차분이면 음영 지역의 재전송이 적게 잡힌다) = ADR-110 Am.1. 코드는 200t 측정 창 뒤 · 순서 B1 → B2.
 > 근거 = [network_link_loss_audit.md](network_link_loss_audit.md) 위험 3 · [ADR-110](../adrs/ADR-110_Robots_Report_Their_Link_And_The_Fleet_Maps_Dead_Spots.md) D1 · [TASK-251](../../04_implementation/tasks/TASK-251.md) §2 「계약 판은 한 번만」.
 
 ## 1. 판
@@ -38,10 +38,12 @@ message LinkReport {
   string attach_id = 5;
   // Wi-Fi: the channel ("ch36"). Cellular: the band ("n78"). Empty when not read.
   string band = 6;
-  // Counts since the previous sample, so a sample stands on its own.
-  optional uint32 retries = 7;
-  optional uint32 failures = 8;
-  optional uint32 attach_changes = 9;
+  // Totals since this boot (the frame's boot_id). The fleet takes the
+  // difference between the samples it gets, so frames lost in a weak spot
+  // still count there; a new boot_id starts the totals again.
+  optional uint64 retries = 7;
+  optional uint64 failures = 8;
+  optional uint64 attach_changes = 9;
 }
 
 enum LinkMedium {
@@ -57,7 +59,7 @@ enum LinkMedium {
 - **하나만 싣는다(`repeated` 아님).** 로봇은 한 번에 한 작업만 하고, 디스패치 사이에 실패로 끝나는 작업은 하나다.
 - **재부팅이면 사라진다.** 메모리에만 둔다 — 재부팅 뒤는 인계(ADR-088 · 부팅 id)와 짐 센서(`load`)가 맡는 지금 규칙 그대로.
 - **링크 값은 박동 칸이다.** `changed()` 에서 빼서 1 s 박동에만 실린다(배터리와 같은 관용구 · ADR-110 D1) · 정수 dB(장비 해상도가 1 dB 안팎).
-- **관제 쪽 몫(메인)**: `last_failure` 를 `TaskFailed` 처리로 넘기고 (task_id, attempt)로 한 번만 · `link` 를 포트 상태 → 스냅숏으로(ADR-110 D4).
+- **관제 쪽 몫(메인)**: `last_failure` 를 `TaskFailed` 처리로 넘기되 멱등으로 받는다 — 이미 끝난 작업의 실패는 무시(관제 전환 뒤 중복 기록이 없어도 되게) · `link` 를 포트 상태 → 스냅숏으로 · 누적값의 차를 관제가 계산(부팅 id 가 바뀌면 다시 시작 · ADR-110 D4).
 
 ## 5. 확인 (B2 끝 조건)
 
