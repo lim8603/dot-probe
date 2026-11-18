@@ -4491,6 +4491,26 @@ struct ChargeAssignment {
     step: Option<EquipmentStep>,
     /// Sim time the fleet told the robot to stop, once in `Releasing`.
     releasing_since_ms: Option<u64>,
+    /// Sim time (ms) and `SoC` when the fleet first saw it charging, the rate
+    /// it charges at is read from.
+    charging_from: Option<(u64, f64)>,
+}
+
+/// How long (sim ms) a charge is watched before its rate is read: sooner, one
+/// reading of `SoC` moves the rate by more than the charge does.
+const CHARGE_RATE_AFTER_MS: u64 = 30_000;
+
+/// The rate (`SoC` per sim ms) a charge that began at `from` (sim ms, `SoC`)
+/// has gone at by `now_ms`, at `soc`; `None` before
+/// [`CHARGE_RATE_AFTER_MS`] or while it has not risen.
+fn charge_rate(from: (u64, f64), now_ms: u64, soc: f64) -> Option<f64> {
+    let elapsed = now_ms.saturating_sub(from.0);
+    let risen = soc - from.1;
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a charge lasts hours of ms at most, far inside f64's exact range"
+    )]
+    (elapsed >= CHARGE_RATE_AFTER_MS && risen > 0.0).then(|| risen / elapsed as f64)
 }
 
 /// A robot whose last charge ended short, waiting to be sent to charge again.
@@ -4716,6 +4736,9 @@ pub struct FleetCore {
     unstarted_on_stop: UnstartedOnStop,
     /// Active fleet-managed charge cycles, keyed by robot id.
     charge_assignments: HashMap<Uuid, ChargeAssignment>,
+    /// The rate (`SoC` per sim ms) each robot charged at, as last read: what
+    /// a charge just begun is taken to go at until its own rate reads.
+    charge_rates: HashMap<Uuid, f64>,
     /// Robots whose charge their safety policy stopped, until one charges to
     /// the end. See [`CHARGE_STOPPED_CODE`].
     stopped_charges: BTreeMap<Uuid, ChargeWait>,
@@ -5178,6 +5201,7 @@ impl FleetCore {
             awaiting_handover: false,
             unstarted_on_stop: UnstartedOnStop::Cancel,
             charge_assignments: HashMap::new(),
+            charge_rates: HashMap::new(),
             stopped_charges: BTreeMap::new(),
             failed_charges: BTreeMap::new(),
             low_soc: DEFAULT_LOW_SOC,
@@ -10892,6 +10916,19 @@ impl FleetCore {
                     });
                 }
                 ChargeStage::Charging => {
+                    let now_ms = self.clock.sim_time_ms();
+                    match assignment.charging_from {
+                        None => {
+                            if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
+                                a.charging_from = Some((now_ms, input.battery));
+                            }
+                        }
+                        Some(from) => {
+                            if let Some(rate) = charge_rate(from, now_ms, input.battery) {
+                                self.charge_rates.insert(robot_id, rate);
+                            }
+                        }
+                    }
                     if input.battery >= assignment.target_soc {
                         // Target reached: release the charger, stop the robot,
                         // and record the completion. Keep the assignment in
@@ -10983,6 +11020,7 @@ impl FleetCore {
                 dock_xy,
                 step,
                 releasing_since_ms: None,
+                charging_from: None,
             };
             let (task_uuid, spec) = if in_place {
                 (assignment.charge_task, self.charge_task_spec(&assignment))
