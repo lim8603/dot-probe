@@ -66,7 +66,7 @@
 | C2 | 상세 화면의 점진적 공개 — `RobotsView`(속성 16 개 평면 나열) · `SolutionDetailView` · `RobotPopup`(폭 214 px · 섹션 9 개)은 핵심 상태 몇 개 + 접는 「고급」 · 운영자 화면의 내부 키(`batch_prefix.*`) · **일부 #450 = `RobotPopup` `99774a58`(C1 과 같은 커밋) · 나머지 Done `0d157084`(Lux #452 · 로봇 타입 · 솔루션 구성)** | 원인 5 |
 | C3 | `Chip` 줄이기 — 한 행에 색 있는 상태 하나 · 중립 메타데이터는 보조 텍스트 — **일부 `b897ff58` · `3b3ae30a`(Lux #452 · 칩 141 → 127)** | 3-A · 3-C Step 3 |
 | C4 | 관제 화면 위의 띠 · 부유 레이어 아홉(솔루션 바 · `KpiStrip` · `WorldSwapBand` · 시드 배너 · 맵 툴바 · 미니맵 · 로봇 팝업 · 되감기 바 둘 · `OperationsPanel`) — 위쪽 띠 하나로 · 부유 컨트롤의 모서리 · 배경 통일 · **Done `5fbda45a`(Lux #450 · merge `3ad45cc1`) · 미확인 = 큰 맵 화면(시드 안내 · 세계 교체 띠 · 되감기 표지 — 데모 스택 때)** | 원인 3 · Step 4 |
-| C5 | 다이얼로그 스크롤 — `OrderDialog`(1,142 줄 · 스크롤 영역 셋)를 단계로 나누거나 JSON 편집기를 분리 · `FormDialogFrame` 의 `dividers` · `ReservationDialog` · `BackgroundAddDialog` · `FleetSettings` | 원인 4 · 규칙 11 |
+| C5 | 다이얼로그 스크롤 — `OrderDialog`(1,142 줄 · 스크롤 영역 셋)를 단계로 나누거나 JSON 편집기를 분리 · `FormDialogFrame` 의 `dividers` · `ReservationDialog` · `BackgroundAddDialog` · `FleetSettings` — **`FleetSettings` Done `95487ba1`(Lux #461 · 칸마다 테두리 카드 → 속성 행 · 두 묶음 · 설명 · 범위는 툴팁 · 장식 색 아이콘 · 칩 걷음 · 사진첩 사진 `fleet-settings` `eb1c16a1`)** · 판정(Lux #461): `dividers` = 제목 · 본문 · 버튼 줄 구분선이라 그대로(규칙 11 이 막는 것은 본문 길이) · `ReservationDialog` 본문 약 280 px · `BackgroundAddDialog` 약 350 px = 이미 두 칸씩 묶여 넘치지 않음 · 남음 = `OrderDialog`(Master 결정 대기) · 화면 확인 = 측정 창 뒤 | 원인 4 · 규칙 11 |
 | C6 | 버튼 규칙 — `LoginPage` 보조 버튼 · `OrderSimulationView` 「+ 예약 추가」 · `PromotionGatePanel` 행 안 색 버튼 · `OrderDialog` · `RewindBar` 의 손수 만든 탭 · 버튼 — **Done `70cf200c`(Lux #452)** | 원인 5 · 규칙 38 · 39 |
 
 C4 · C5 는 화면 동작이 바뀌는 조각이라 시작 전에 디자인 창구(`design/design-context.md`)에 안을 올릴지 좌석이 판단한다.
