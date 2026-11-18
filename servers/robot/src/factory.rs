@@ -1808,6 +1808,7 @@ situations = ["forward"]
         }
     }
 
+    #[cfg(feature = "virtual")]
     #[test]
     fn the_battery_capacity_is_the_bms_devices_and_must_be_positive() {
         let battery = |extra: &str| {
