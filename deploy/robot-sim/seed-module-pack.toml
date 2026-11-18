@@ -47,6 +47,10 @@ type = "virtual_battery"
 initial_soc = 0.85
 drain_per_cycle = 0.00001
 idle_drain_per_cycle = 0.000001
+# A working robot drains about 40 %/h here and charges six times as fast: the
+# run-to-charge ratio of a real AMR (about 8 h on, 1 - 2 h charging), on a clock
+# some five times faster so a long run sees several charge cycles.
+charge_per_cycle = 0.000033
 full_draw_mps = 1.5
 
 # The seed fits every model a charge contactor and an IR PIO: it charges at an IR
