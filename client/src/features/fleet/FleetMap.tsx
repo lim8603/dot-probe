@@ -1238,9 +1238,18 @@ export default function FleetMap({
         onClose={() => setRobotMenu(null)}
         anchorReference="anchorPosition"
         anchorPosition={robotMenu ? { top: robotMenu.y, left: robotMenu.x } : undefined}
-        slotProps={{ paper: { 'data-robot-menu': menuRobot?.robotId, sx: { minWidth: 200 } } as object }}
+        slotProps={{
+          paper: { 'data-robot-menu': menuRobot?.robotId, sx: { minWidth: 200 } } as object,
+          list: { 'aria-label': menuRobot?.label },
+        }}
       >
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 2, pt: 0.5, pb: 0.75, fontWeight: 700 }}>
+        {/* The name heads the menu for the eye; a screen reader has it as the menu's own name. */}
+        <Typography
+          aria-hidden
+          variant="caption"
+          color="text.secondary"
+          sx={{ display: 'block', px: 2, pt: 0.5, pb: 0.75, fontWeight: 700 }}
+        >
           {menuRobot?.label}
         </Typography>
         {onFollow && (
