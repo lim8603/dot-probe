@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축 · MS-015 교통 정책(#367 신설) · MS-016 관제 계획 고도화(#434 In Progress) · MS-006 현장 시뮬레이션(TASK-220 · 213 등) · MS-010 후속(TASK-206 · 207)** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **#458 = 리뷰 2026-11-17 001 처리(R1 · R2 고침) + 200 대 배터리 판 준비(충전 속도 = 방전의 약 6 배) + 판이 드러낸 관제 충전 결함 둘 고침(충전이 필요한 로봇 = 새 일 없음 · 충전기 = 닿는 시간이 가장 짧은 것 · 낮은 충전량 먼저) + TASK-251 등재 · A1 · A2 · B1 – B5(Pulse) · ADR-110(Master · 신호강도 보고)** · 좌석 = Lux #457(TASK-250 S1 – S5 · 머리 `869a49f5` · e2e 전체 뒤 merge) · Pulse #459(TASK-251 B1 – B5 · 신호장 도구 · 끝) · **200v 판 밤새**(끝 ≈ 01:0x) · 상세 = 세션 로그 #458 |
+| 활성 Task | **#458 = 리뷰 2026-11-17 001 처리(R1 · R2 고침) + 200 대 배터리 판 준비(충전 속도 = 방전의 약 6 배) + 판이 드러낸 관제 충전 결함 둘 고침(충전이 필요한 로봇 = 새 일 없음 · 충전기 = 닿는 시간이 가장 짧은 것 · 낮은 충전량 먼저) + TASK-251 등재 · A1 · A2 · B1 – B5(Pulse) · ADR-110(Master · 신호강도 보고)** · 좌석 = Lux #457(TASK-250 S1 – S5 · 머리 `869a49f5` · e2e 전체 뒤 merge) · Pulse #459(TASK-251 B1 – B5 · 신호장 도구 · 끝) · **200v 는 다음 세션 첫 일**(Master #458 「200v 띄우기 전에 셋 다 세션 스위치」) · 상세 = 세션 로그 #458 |
 | 상태 | **Green — #458(2026-11-18)**: Windows = fmt · clippy 둘 · 관제 스위트 1,229(`0b6fd56a` · wait_bench 상한 포함 — 200 대 판이 돌 때만 넘침 · 판 내린 뒤 통과) · tsc · eslint · vitest 622(Lux merge `565ffd11` · Pulse B1 · Lux 문장 `5c842c90`) · WSL 로봇 넷 + 포트 · conduit = clippy · 시험 1,622(`1ec7c651` · 링크 드릴 포함) · **미확인 = WSL 전체 · Solution · 에이전트 스위트(오늘 손대지 않음 · 마감 게이트 몫) · 200v 결과 · Lux TASK-250 S2 – S5 e2e 전체 · macOS 레그(11/29 정기)** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -43,7 +43,7 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #458(2026-11-18): Sage 리뷰 R1(끊긴 몸체가 그림자에서 빠져 멈춘 로봇을 풀던 것) · R2(구역 안 링크 출발의 시간 예상)를 고쳤다. 200 대 배터리 판을 위해 시드 충전 속도를 방전의 약 6 배로 정했고, 판 둘(200t · 200u)이 관제 충전 결함 둘을 드러내 멈추고 고쳤다(문턱 아래 로봇이 계속 일을 받음 · 충전기를 목록 첫 번째로 골라 맵을 가로질러 몰림). Pulse 의 무선 끊김 점검에서 TASK-251 · ADR-110(Master · 신호강도 보고 · 음영 지역 지도)이 나왔고 관제 A1 · A2 · 로봇 B1 – B5 가 들어갔다. 고친 정책으로 200v 를 밤새 돈다.**
+**Build Phase — #458(2026-11-18): Sage 리뷰 R1(끊긴 몸체가 그림자에서 빠져 멈춘 로봇을 풀던 것) · R2(구역 안 링크 출발의 시간 예상)를 고쳤다. 200 대 배터리 판을 위해 시드 충전 속도를 방전의 약 6 배로 정했고, 판 둘(200t · 200u)이 관제 충전 결함 둘을 드러내 멈추고 고쳤다(문턱 아래 로봇이 계속 일을 받음 · 충전기를 목록 첫 번째로 골라 맵을 가로질러 몰림). Pulse 의 무선 끊김 점검에서 TASK-251 · ADR-110(Master · 신호강도 보고 · 음영 지역 지도)이 나왔고 관제 A1 · A2 · 로봇 B1 – B5 가 들어갔다. 고친 정책으로 도는 200v 는 다음 세션 첫 일(셋 다 세션 스위치 · Master).**
 
 
 ### 현재 작업 스트림
@@ -96,15 +96,15 @@
 
 
 
-**▶ 다음 (#458 · 2026-11-18 마감)** — **⓪ 첫 일** = `git status` · 미푸시 · 리뷰 반입 · 좌석 상태 한 줄 · **200v 결과**(`storages/bench/chain-458c.log` 의 `CHAIN_END` · `python storages/bench/run-tools/soc-report.py storages/bench/soc-200v.jsonl $(cat storages/bench/run-200v-start.txt) 30` · 볼 것 = 최저 SoC(0.2 아래로 가는가) · 충전하러 가는 시간 · 충전기 점유 · 마지막 1 – 2 시간의 분포 = 짧은 판 시작 조건) · Lux TASK-250 merge(머리 `869a49f5` + e2e 포트 분리 · e2e 전체 · 사진첩 뒤 해시 → merge · REQ) ① **TASK-251 남은 관제 몫** = A3(다시 붙은 뒤 5 s) · A4(긴 끊김 = Danger) · **C**(LinkReport → 포트 상태 · 스냅숏 · 약전계 알람 · 끊김 사건 · 10 분 분석 · REST — ADR-110 D4 · D5 · 어댑터 `from_pb_state` 부터) → Pulse E 드릴에 「끊김 사건 · link 값」 단언 ② 200v 분포로 짧은 판 시작 조건 · TASK-238 §4 에너지 확인 · 200 대 신호장 판(`deploy/drills/signal_field.py`) ③ TASK-238 곡선 감속 → D3 ④ 마감 게이트 = WSL 전체(오늘 Solution · 에이전트 스위트 안 돌림). **좌석 운영** = Forge 가 흐름 관리 · 지시 전 Task 문서 · `git log` 로 끝났는지 확인 · **마감 점검** = `python .cowork/tools/task_status_check.py` 어긋남 0.
+**▶ 다음 (#458 · 2026-11-18 마감)** — **⓪ 첫 일** = `git status` · 미푸시 · 리뷰 반입 · 좌석 상태 한 줄 · **200v 띄우기** = Pulse 의 개발 스택 `-Signal` 확인(「스택 내림」) 뒤 `bash storages/bench/run-tools/chain-458c.sh`(백그라운드 · 4 시간 · 측정 창 알림 · 좌석은 크레이트 단위만) → 결과(`chain-458c.log` 의 `CHAIN_END` · `python storages/bench/run-tools/soc-report.py storages/bench/soc-200v.jsonl $(cat storages/bench/run-200v-start.txt) 30` · 볼 것 = 최저 SoC(0.2 아래로 가는가) · 충전하러 가는 시간 · 충전기 점유 · 마지막 1 – 2 시간의 분포 = 짧은 판 시작 조건) · Lux TASK-250 merge(머리 `869a49f5` + e2e 포트 분리 · e2e 전체 · 사진첩 뒤 해시 → merge · REQ) ① **TASK-251 남은 관제 몫** = A3(다시 붙은 뒤 5 s) · A4(긴 끊김 = Danger) · **C**(LinkReport → 포트 상태 · 스냅숏 · 약전계 알람 · 끊김 사건 · 10 분 분석 · REST — ADR-110 D4 · D5 · 어댑터 `from_pb_state` 부터) → Pulse E 드릴에 「끊김 사건 · link 값」 단언 ② 200v 분포로 짧은 판 시작 조건 · TASK-238 §4 에너지 확인 · 200 대 신호장 판(`deploy/drills/signal_field.py`) ③ TASK-238 곡선 감속 → D3 ④ 마감 게이트 = WSL 전체(오늘 Solution · 에이전트 스위트 안 돌림). **좌석 운영** = Forge 가 흐름 관리 · 지시 전 Task 문서 · `git log` 로 끝났는지 확인 · **마감 점검** = `python .cowork/tools/task_status_check.py` 어긋남 0.
 
 
 **❓ Master 결정 대기** — 없음(#439 에 받은 것: TASK-246 시작 · 전역 지침 문구 · macOS 상한 40 분 · 11/29 정기에서 확인 · H8 기준 유지 · Forge 가 두 좌석 흐름 관리 · 리뷰 좌석별 + 묶음 · 예외). 다음에 물을 것(하나씩 · 설명 뒤 질문 · Master #451) = ~~① shadow worktree~~ **지움 #451**(Master 「삭제」 · 16.0 GB · `shadow/t1c` 브랜치 삭제) ② 배터리 든 판에서 시간 기준이 지면 경로 비용에 에너지 항(TASK-238 §4 12 · 알고리즘 방향 · 배터리 판 결과와 함께) ③ MS-009 세 층 안 ④ OrderDialog 단계 나누기(Lux 화면) ⑤ CANopen 스택 · CiA 402 상태기계 위치(첫 실물 드라이브 착수 때 · TASK-249 S2 문서가 자료) ⑥ 좌석 지시 전 Task 상태를 보여 주는 훅(#451 권고 · 답 없음).
 
-**📨 Pulse (#373 마감 판 · Pulse 는 이 칸을 직접 읽는다 · 지시는 메인이 · Master #336 · #340)**: 〔#458 메인 → Pulse · 마감〕 TASK-251 B1 – B5 + 신호장 도구 모두 merge(`7339ac1f` · `84a7b4c7` · `032dedca` · `1ec7c651` · `a32e4ba4`) · WSL 게이트 모두 초록 · B2 계약 판 6 = 메인 몫 ① 처리(`f1d25399`) · ②(link → 스냅숏) = 메인 C. **다음 Pulse 일(다음 세션 · 메인 신호 뒤)** = ① TASK-251 E 끊김 드릴 장면(이동 중 · 작업 중 · 간헐 · robot-sim 주입 · 관제 C 가 들어오면 끊김 사건 · link 값 단언) ② 200 대 신호장 판은 200v 다음 판부터(메인이 창을 연다) ③ 그 밖은 메인 지시.
+**📨 Pulse (#373 마감 판 · Pulse 는 이 칸을 직접 읽는다 · 지시는 메인이 · Master #336 · #340)**: 〔#458 메인 → Pulse · 마감〕 TASK-251 B1 – B5 + 신호장 도구 모두 merge(`7339ac1f` · `84a7b4c7` · `032dedca` · `1ec7c651` · `a32e4ba4`) · WSL 게이트 모두 초록 · B2 계약 판 6 = 메인 몫 ① 처리(`f1d25399`) · ②(link → 스냅숏) = 메인 C. **다음 Pulse 일(다음 세션)** = ⓪ 개발 스택 `run-local-stack.ps1 -Signal deploy/robot-sim/signal-drill.toml` 파싱 확인(3 대 · 짧게) → 스택 내리고 메인에 「스택 내림」(메인이 200v 를 띄움) ① TASK-251 E 끊김 드릴 장면(이동 중 · 작업 중 · 간헐 · robot-sim 주입 · 관제 C 가 들어오면 끊김 사건 · link 값 단언) ② 200 대 신호장 판은 200v 다음 판부터(메인이 창을 연다) ③ 그 밖은 메인 지시.
   〔지난 판 원문(#451 – #458 지시 · 보고) = state_archive §#458 하베스트 이관분〕
 
-**🖌 Lux (프런트엔드 좌석 · #439 신설 · Lux 는 이 칸을 직접 읽는다 · 지시는 메인이 · 좌석 규칙 = `members/lux/profile.md`)**: 〔#458 메인 → Lux · 마감〕 merge 받음 = `565ffd11`(cards2 · S1 · e2e 180) · `5c842c90`(FLEET_LINK_LOST 문장) · REQ-115. **남은 Lux 일** = ① TASK-250 S2 – S5(`lux/navmode-s2` 머리 `869a49f5`) + e2e · 사진첩 관제 주소를 판 스택(8081)과 떼기 + 콘솔 결함 후보 둘(새 토큰도 거절되면 15 s 마다 끝없이 다시 받기 · 핸드셰이크 거절에도 같은 토큰으로 재연결 — 확인되면 고치고 TASK-247 §A 에) → e2e 전체 · 사진첩 전체 → 머리 해시 → 메인 merge · REQ ② 그 뒤 = TASK-251 D(신호 지도 레이어 — 메인 C 의 REST 뒤) · TASK-247 남은 몫. 측정 창(200v · 밤새) 동안은 e2e 전체 · 사진첩을 돌리지 않는다.  〔지난 판 원문 = state_archive §#458 하베스트 이관분〕
+**🖌 Lux (프런트엔드 좌석 · #439 신설 · Lux 는 이 칸을 직접 읽는다 · 지시는 메인이 · 좌석 규칙 = `members/lux/profile.md`)**: 〔#458 메인 → Lux · 마감〕 merge 받음 = `565ffd11`(cards2 · S1 · e2e 180) · `5c842c90`(FLEET_LINK_LOST 문장) · REQ-115. **남은 Lux 일** = ① TASK-250 S2 – S5(`lux/navmode-s2` 머리 `869a49f5`) + e2e · 사진첩 관제 주소를 판 스택(8081)과 떼기 + 콘솔 결함 후보 둘(새 토큰도 거절되면 15 s 마다 끝없이 다시 받기 · 핸드셰이크 거절에도 같은 토큰으로 재연결 — 확인되면 고치고 TASK-247 §A 에) → e2e 전체 · 사진첩 전체 → 머리 해시 → 메인 merge · REQ ② 그 뒤 = TASK-251 D(신호 지도 레이어 — 메인 C 의 REST 뒤) · TASK-247 남은 몫. #458 마감 때 e2e 전체가 돌던 중 — 결과는 Lux 로그에. 200v 측정 창 동안은 e2e 전체 · 사진첩을 돌리지 않는다(메인이 알림).  〔지난 판 원문 = state_archive §#458 하베스트 이관분〕
 
 
 상시 —
