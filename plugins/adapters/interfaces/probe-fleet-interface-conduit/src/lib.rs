@@ -36,7 +36,9 @@ use probe_fleet_interface::state::{
 use probe_fleet_interface::types::{
     AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec, capability,
 };
-use probe_fleet_interface::{CounterRowKind, DispatchReceipt, FleetInterfacePort, RobotCounters};
+use probe_fleet_interface::{
+    CounterRowKind, DispatchReceipt, FleetInterfacePort, LinkMedium, LinkSample, RobotCounters,
+};
 use uuid::Uuid;
 
 /// The tonic-generated `conduit` protocol module.
@@ -389,8 +391,30 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     state.self_check = msg.self_check.as_ref().map(self_check_from_pb);
     state.drive_limits = msg.drive_limits.as_ref().map(drive_limits_from_pb);
     state.field_stand_reach_m = msg.field_stand_reach_mm.map(|mm| f64::from(mm) / 1000.0);
+    state.link = msg.link.as_ref().map(link_from_pb);
     state.handover = report_from_pb(msg);
     state
+}
+
+/// Map a wire [`pb::LinkReport`] to the port's [`LinkSample`]. An empty string
+/// is a value the robot did not read.
+fn link_from_pb(link: &pb::LinkReport) -> LinkSample {
+    let text = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+    LinkSample {
+        medium: match pb::LinkMedium::try_from(link.medium) {
+            Ok(pb::LinkMedium::Wifi) => LinkMedium::Wifi,
+            Ok(pb::LinkMedium::Cellular) => LinkMedium::Cellular,
+            _ => LinkMedium::Unknown,
+        },
+        signal_dbm: link.signal_dbm,
+        quality_db: link.quality_db,
+        rsrq_db: link.rsrq_db,
+        attach_id: text(&link.attach_id),
+        band: text(&link.band),
+        retries: link.retries,
+        failures: link.failures,
+        attach_changes: link.attach_changes,
+    }
 }
 
 /// Build the wire [`pb::InterruptRequest`] for `interrupt`, tagged with a fresh
@@ -2828,6 +2852,41 @@ mod tracer {
         assert!(!with("SAFETY_FIELD_WARNING_1"));
         assert!(!with("LOCALIZATION_LOST"));
         assert!(!from_pb_state(&pb::RobotState::default()).field_violation);
+    }
+
+    /// A link report reaches the fleet as the robot read it; an empty string is
+    /// a value not read, and a frame without a report carries none.
+    #[test]
+    fn a_link_report_reaches_the_fleet_as_read() {
+        let state = from_pb_state(&pb::RobotState {
+            link: Some(pb::LinkReport {
+                medium: pb::LinkMedium::Wifi.into(),
+                signal_dbm: Some(-67),
+                quality_db: Some(28),
+                rsrq_db: None,
+                attach_id: "AP1".into(),
+                band: String::new(),
+                retries: Some(12),
+                failures: Some(1),
+                attach_changes: Some(3),
+            }),
+            ..Default::default()
+        });
+        assert_eq!(
+            state.link,
+            Some(LinkSample {
+                medium: LinkMedium::Wifi,
+                signal_dbm: Some(-67),
+                quality_db: Some(28),
+                rsrq_db: None,
+                attach_id: Some("AP1".into()),
+                band: None,
+                retries: Some(12),
+                failures: Some(1),
+                attach_changes: Some(3),
+            })
+        );
+        assert_eq!(from_pb_state(&pb::RobotState::default()).link, None);
     }
 
     /// An alarm's params reach the fleet as the robot gave them; an alarm with

@@ -11,6 +11,7 @@ pub mod drive_report;
 pub mod equipment;
 pub mod error;
 pub mod handover;
+pub mod link_report;
 pub mod self_check;
 pub mod state;
 pub mod types;
@@ -33,6 +34,7 @@ pub use handover::{
     REJOIN_NEEDS_TURN, REJOIN_OUT_OF_REACH, REJOIN_REACH_M, ROUTE_WINDOW_CONTRACT, ReclaimAction,
     ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope, alarm_refusal,
 };
+pub use link_report::{LinkMedium, LinkSample};
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,

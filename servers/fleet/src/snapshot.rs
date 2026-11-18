@@ -187,6 +187,11 @@ pub struct RobotSnapshot {
     /// replaced on every fold. See ADR-105.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field_stand_reach_m: Option<f64>,
+    /// The robot's wireless link as its latest report gives it, replaced on
+    /// every fold. Shown and mapped, never used for traffic, assignment or
+    /// speed. See ADR-110.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<probe_fleet_interface::LinkSample>,
     /// The robot's side of the handover: its announcement and the handover
     /// fields of its latest frame. See ADR-088.
     #[serde(default)]
@@ -242,6 +247,7 @@ impl RobotSnapshot {
             self_check: None,
             drive_limits: None,
             field_stand_reach_m: None,
+            link: None,
             handover: HandoverInput::default(),
         }
     }
@@ -309,6 +315,7 @@ impl RobotSnapshot {
         self.self_check.clone_from(&state.self_check);
         self.drive_limits.clone_from(&state.drive_limits);
         self.field_stand_reach_m = state.field_stand_reach_m;
+        self.link.clone_from(&state.link);
         // The robot's current alarm set is its latest assertion of what is active,
         // and the fleet reconciles it against its `AlarmManager` each tick. An empty
         // list means "no active alarms now", a real fact the reconcile must see (it
@@ -603,6 +610,23 @@ mod tests {
         let mut s = state(RobotRunState::Idle, battery);
         s.mode = mode;
         s
+    }
+
+    /// Every report carries the link as the robot read it then, so one without
+    /// a sample is a link not read, not the last sample still standing.
+    #[test]
+    fn each_report_replaces_the_link_sample() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut with_link = state(RobotRunState::Idle, 0.9);
+        with_link.link = Some(probe_fleet_interface::LinkSample {
+            medium: probe_fleet_interface::LinkMedium::Wifi,
+            signal_dbm: Some(-71),
+            ..Default::default()
+        });
+        snap.apply_state(&with_link);
+        assert_eq!(snap.link.as_ref().and_then(|l| l.signal_dbm), Some(-71));
+        snap.apply_state(&state(RobotRunState::Idle, 0.9));
+        assert_eq!(snap.link, None);
     }
 
     /// What we hold of a silent robot is only the last thing it said, so it takes

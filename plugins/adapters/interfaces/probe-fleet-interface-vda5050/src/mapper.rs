@@ -294,6 +294,8 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         // VDA5050 states no limit a robot drives by, nor where it came from.
         drive_limits: None,
         field_stand_reach_m: None,
+        // TODO: read the `probe.link` information entry once this adapter has I/O.
+        link: None,
         handover: probe_fleet_interface::HandoverReport::default(),
     }
 }

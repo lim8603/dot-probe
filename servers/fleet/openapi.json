@@ -1850,6 +1850,84 @@
           }
         }
       },
+      "LinkLive": {
+        "type": "object",
+        "description": "A robot's wireless link sample as the console shows it. A value the robot\ncould not read is `None`.",
+        "required": [
+          "medium"
+        ],
+        "properties": {
+          "attach_changes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Moves to another access point or cell since the robot booted.",
+            "minimum": 0
+          },
+          "attach_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Wi-Fi: the access point's BSSID. Cellular: the cell id."
+          },
+          "band": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Wi-Fi: the channel, as `ch36`. Cellular: the band, as `n78`."
+          },
+          "failures": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Failures since the robot booted.",
+            "minimum": 0
+          },
+          "medium": {
+            "type": "string",
+            "description": "`wifi`, `cellular` or `unknown`."
+          },
+          "quality_db": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Wi-Fi: the SNR. Cellular: the SINR. dB."
+          },
+          "retries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Retries since the robot booted.",
+            "minimum": 0
+          },
+          "rsrq_db": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Cellular only: the RSRQ, dB."
+          },
+          "signal_dbm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Wi-Fi: the RSSI. Cellular: the RSRP. dBm."
+          }
+        }
+      },
       "LoadMassLive": {
         "type": "object",
         "description": "The load mass behind gross-mass scaling.",
@@ -2384,6 +2462,17 @@
               "null"
             ],
             "description": "Reported abnormality (`RobotFaultState` discriminant name). `None` on\nrewind frames recorded before this field existed."
+          },
+          "link": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LinkLive",
+                "description": "The robot's wireless link as it read it for its latest report. `None`\nfrom a robot that does not report one and on rewind frames recorded\nbefore this field existed. For the screen and the dead-spot map only.\nSee ADR-110."
+              }
+            ]
           },
           "load": {
             "type": [
