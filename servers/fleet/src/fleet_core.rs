@@ -11118,8 +11118,9 @@ impl FleetCore {
     /// Reserve a free charger `input`'s robot fits, commanding it `Reserve`.
     /// Returns its id and the step at its port when the robot works it over its
     /// own PIO, or `None` if none is free. The charger the robot stands on comes
-    /// first; then the first in order. The charger the robot's last charge
-    /// stopped at is passed over while another is free.
+    /// first; then, of the few nearest in a straight line, the one it reaches
+    /// soonest by route, which reads what stands in the way. The charger the
+    /// robot's last charge stopped at is passed over while another is free.
     ///
     /// A charger is free only if it reports assignable, no active assignment
     /// still references it, **and** no other robot stands on it or on a node
