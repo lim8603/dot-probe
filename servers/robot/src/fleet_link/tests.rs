@@ -1,7 +1,7 @@
 use chrono::FixedOffset;
 use probe_fleet_interface::equipment::{DoorPass, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
-use probe_fleet_interface::handover::REJOIN_CONTRACT;
+use probe_fleet_interface::handover::LINK_CONTRACT;
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
     PATH_FAILED, PATH_REFUSED,
@@ -388,7 +388,7 @@ fn the_announcement_names_this_boot_and_the_contract() {
     assert_eq!(announced.robot_id, ROBOT.to_string());
     assert_eq!(announced.boot_id, boot().id.to_string());
     assert_eq!(
-        announced.contract_version, REJOIN_CONTRACT,
+        announced.contract_version, LINK_CONTRACT,
         "it drives a route only as far as released, and a rejoin"
     );
     assert_eq!(announced.model, "virtual-amr");
@@ -968,6 +968,45 @@ fn a_task_given_up_is_ended_once_with_its_attempt() {
         link.failed(one, PATH_FAILED, None, None),
         None,
         "no longer on it"
+    );
+}
+
+#[test]
+fn a_failed_task_rides_every_state_frame_until_the_next_dispatch_is_taken() {
+    use probe_fleet_interface::equipment::{
+        HandshakeCause, HandshakeFailure, PayloadHolder, TransferPhase,
+    };
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    assert_eq!(state(&link).last_failure, None, "nothing ended yet");
+
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    let handshake = HandshakeFailure {
+        phase: TransferPhase::During,
+        stage: 2,
+        branch: None,
+        cause: Some(HandshakeCause::EquipmentDelay),
+        retries_used: 1,
+        payload: PayloadHolder::Unknown,
+    };
+    let ended = link
+        .failed(one, PATH_FAILED, Some(&handshake), None)
+        .unwrap();
+    for _ in 0..3 {
+        let frame = state(&link);
+        assert_eq!(frame.executing_task, "");
+        assert_eq!(
+            frame.last_failure.as_ref(),
+            Some(&ended),
+            "the frame that shows the robot off the task says why, handshake and all"
+        );
+    }
+
+    take(&mut link, &navigate(&task(2), MISSION, &["A"], &on.0));
+    assert_eq!(
+        state(&link).last_failure,
+        None,
+        "the next dispatch settles it"
     );
 }
 
