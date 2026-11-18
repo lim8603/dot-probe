@@ -62,6 +62,12 @@ const CHANGE_POLL: Duration = Duration::from_millis(100);
 /// How long the link rests before dialling again when no broker answers.
 const REDIAL_PAUSE: Duration = Duration::from_millis(500);
 
+/// How long the robot may stay off its fleet's broker before it raises
+/// `FLEET_LINK_LOST`: long enough to ride through a reconnect after a roam between
+/// access points, which takes a [`REDIAL_PAUSE`] and a handshake, so a link that
+/// drops often and briefly does not keep slowing the robot.
+const LINK_LOST_AFTER: Duration = Duration::from_secs(3);
+
 /// How long a failed fetch rests before the first try again; the rest doubles
 /// on every failure up to [`FETCH_PAUSE_MAX`].
 const FETCH_PAUSE: Duration = Duration::from_secs(1);
@@ -1291,6 +1297,9 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         }
     });
 
+    let (up, up_seen) = watch::channel(false);
+    tokio::spawn(watch_link(up_seen, seat.feed.control.clone()));
+
     let addrs = brokers.addrs;
     tokio::spawn(async move {
         let mut next = 1 % addrs.len();
@@ -1298,6 +1307,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
             match eventloop.poll().await {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     tracing::info!("fleet link: connected");
+                    up.send_replace(true);
                     let _ = inbox.send(Inbound::Connected);
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) => {
@@ -1306,6 +1316,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
                 Ok(_) => {}
                 Err(e) => {
                     tracing::debug!("fleet link: broker unreachable: {e}");
+                    up.send_replace(false);
                     if addrs.len() > 1 {
                         eventloop.mqtt_options = options(&addrs[next]);
                         next = (next + 1) % addrs.len();
@@ -1316,6 +1327,33 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         }
     });
     Ok(())
+}
+
+/// Raises `FLEET_LINK_LOST` once the link has been off its broker for
+/// [`LINK_LOST_AFTER`], from the start too, and lowers it when the link is back.
+///
+/// Its own task: the one that beats the state frames can wait on a full request
+/// queue while the link is down, and the alarm must not wait with it.
+async fn watch_link(mut up: watch::Receiver<bool>, control: ControlSender) {
+    loop {
+        let back = tokio::time::timeout(LINK_LOST_AFTER, up.wait_for(|up| *up))
+            .await
+            .map(|back| back.is_ok());
+        match back {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(_) => {
+                control.set_fleet_link_lost(true);
+                if up.wait_for(|up| *up).await.is_err() {
+                    return;
+                }
+                control.set_fleet_link_lost(false);
+            }
+        }
+        if up.wait_for(|up| !*up).await.is_err() {
+            return;
+        }
+    }
 }
 
 /// What the event loop hands the link.

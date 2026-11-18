@@ -274,6 +274,9 @@ pub struct SafetyInputs {
     /// Whether the real-time threads keep running late: written by whoever reads their
     /// tick timing off the real-time path, read by the safety loop.
     rt_late: std::sync::atomic::AtomicBool,
+    /// Whether the robot has been off its fleet's broker long enough to say so:
+    /// written by the fleet link, read by the safety loop.
+    fleet_link_lost: std::sync::atomic::AtomicBool,
     /// The system panel's reset button as its last read saw it, in the low two bits: 0
     /// before a read or since the panel was lost, 1 released, 2 held. The bits above
     /// count the panel's losses, wrapping, so a reader that missed a short loss still
@@ -785,6 +788,7 @@ impl SafetyInputs {
                 host_unreported: std::sync::atomic::AtomicBool::new(false),
                 data_store: std::sync::atomic::AtomicU8::new(0),
                 rt_late: std::sync::atomic::AtomicBool::new(false),
+                fleet_link_lost: std::sync::atomic::AtomicBool::new(false),
                 reset_button: std::sync::atomic::AtomicU8::new(0),
                 panel_fitted: std::sync::atomic::AtomicBool::new(false),
                 charge_request: std::sync::atomic::AtomicU64::new(0),
@@ -1506,6 +1510,13 @@ impl SafetyInputs {
             .store(late, std::sync::atomic::Ordering::Release);
     }
 
+    /// Says whether the robot has lost its fleet's broker: while it has, the safety
+    /// loop raises `FLEET_LINK_LOST`. Wait-free.
+    pub fn set_fleet_link_lost(&self, lost: bool) {
+        self.fleet_link_lost
+            .store(lost, std::sync::atomic::Ordering::Release);
+    }
+
     /// Says whether `store` failed its last write: while any has, the safety loop raises
     /// `ROBOT_DATA_STORE_FAILED`. Wait-free.
     pub fn set_data_store_failed(&self, store: DataStore, failed: bool) {
@@ -1687,6 +1698,16 @@ impl SafetyInputs {
     fn raise_data_store(&self, raw: &mut ActiveAlarms) {
         if self.data_store.load(std::sync::atomic::Ordering::Acquire) != 0 {
             raw.raise(codes::ROBOT_DATA_STORE_FAILED);
+        }
+    }
+
+    /// Raises `FLEET_LINK_LOST` while the robot has lost its fleet's broker.
+    fn raise_fleet_link(&self, raw: &mut ActiveAlarms) {
+        if self
+            .fleet_link_lost
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            raw.raise(codes::FLEET_LINK_LOST);
         }
     }
 
@@ -2950,6 +2971,7 @@ fn safety_loop(
             inputs.raise_entry_reports(&mut raw);
             inputs.raise_host_health(&mut raw);
             inputs.raise_data_store(&mut raw);
+            inputs.raise_fleet_link(&mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
             inputs.note_safety_alarms(&alarms);
             let final_alarm = config.alarm_table.worst(&alarms);
@@ -3736,6 +3758,26 @@ mod tests {
         assert_eq!(
             codes::ROBOT_DATA_STORE_FAILED.spec().grade,
             probe_robot::AlarmGrade::Warning
+        );
+    }
+
+    #[test]
+    fn a_lost_fleet_link_raises_its_caution_until_the_link_says_it_is_back() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let raised = || {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_fleet_link(&mut raw);
+            raw.contains(codes::FLEET_LINK_LOST)
+        };
+        assert!(!raised());
+        inputs.set_fleet_link_lost(true);
+        assert!(raised());
+        inputs.set_fleet_link_lost(false);
+        assert!(!raised());
+        assert_eq!(
+            codes::FLEET_LINK_LOST.spec().grade,
+            probe_robot::AlarmGrade::Caution,
+            "a robot off its fleet slows a little and goes on within its release"
         );
     }
 
