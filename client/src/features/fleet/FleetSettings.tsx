@@ -1,17 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Chip, IconButton, Stack, TextField, Typography } from '@mui/material';
-import { alpha, useTheme } from '@mui/material/styles';
+import { Alert, Box, Divider, IconButton, Stack, TextField, Typography } from '@mui/material';
 import {
   Add as AddIcon,
-  History as HistoryIcon,
-  HourglassEmpty as HourglassEmptyIcon,
   Info as InfoIcon,
   Lock as LockIcon,
   Remove as RemoveIcon,
-  Rewind as RewindIcon,
-  SystemUpdateAlt as SystemUpdateAltIcon,
-  WifiOff as WifiOffIcon,
-  type SvgIconComponent,
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -32,9 +25,13 @@ import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { unitAdornment } from '../../components/master/withUnit';
 import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 import HintLabel from '../../components/master/HintLabel';
+import { CardRow, CardValue } from '../../components/master/CardRow';
 
 /** Stepper buttons: outlined squares as tall as the input. */
 const STEP_SX = { width: 34, height: 34, border: 1, borderColor: 'divider', borderRadius: 1 } as const;
+
+/** Label column wide enough for the longest setting name, so every stepper lines up on the right. */
+const LABEL_WIDTH = 200;
 
 /** Defaults, equal to the server's `RETENTION_DAYS_DEFAULT` (30) and `DEFAULT_REWIND_RETENTION_HOURS` (24). */
 const DEFAULT_DAYS = 30;
@@ -71,15 +68,16 @@ function formatOffset(minutes: number): string {
 
 interface Field {
   key: FieldKey;
-  Icon: SvgIconComponent;
-  color: string;
   label: string;
-  axis: string;
+  /** What the setting does; shown on hover over its name with `range`. */
   note: string;
+  /** Default and allowed range, in words. */
+  range: string;
   unit: string;
   value: string;
+  /** The value the fleet runs with now. */
+  applied: number;
   err: boolean;
-  meta: string;
   invalid: string;
   min: number;
   max: number;
@@ -104,8 +102,6 @@ interface Field {
  */
 export default function FleetSettings({ open, onClose, base, solutionName }: FleetSettingsProps) {
   const { t } = useTranslation('fleet');
-  const theme = useTheme();
-  const dark = theme.palette.mode === 'dark';
   const canEditRetention = usePermission('fleet:configRetention');
   const canEditComms = usePermission('fleet:configComms');
   const canEditSwUpdate = usePermission('fleet:configSwUpdate');
@@ -293,15 +289,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     () => [
       {
         key: 'hist',
-        Icon: HistoryIcon,
-        color: theme.palette.primary.main,
         label: t('fleetSettings.history.label'),
-        axis: t('fleetSettings.history.axis'),
         note: t('fleetSettings.history.note'),
+        range: t('fleetSettings.history.range'),
         unit: t('fleetSettings.unit.days'),
         value: hist,
+        applied: appliedDays,
         err: histBad,
-        meta: t('fleetSettings.history.meta', { applied: appliedDays }),
         invalid: t('fleetSettings.invalid'),
         min: 1,
         max: Infinity,
@@ -309,134 +303,125 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       },
       {
         key: 'rec',
-        Icon: RewindIcon,
-        color: theme.palette.secondary.main,
         label: t('fleetSettings.recording.label'),
-        axis: t('fleetSettings.recording.axis'),
         note: t('fleetSettings.recording.note'),
+        range: t('fleetSettings.recording.range'),
         unit: t('fleetSettings.unit.hours'),
         value: rec,
+        applied: appliedHours,
         err: recBad,
-        meta: t('fleetSettings.recording.meta', { applied: appliedHours }),
         invalid: t('fleetSettings.invalid'),
         min: 1,
         max: Infinity,
         canEdit: canEditRetention,
       },
     ],
-    [theme, t, hist, rec, histBad, recBad, appliedDays, appliedHours, canEditRetention],
+    [t, hist, rec, histBad, recBad, appliedDays, appliedHours, canEditRetention],
   );
 
-  const commsField: Field = {
-    key: 'offline',
-    Icon: WifiOffIcon,
-    color: theme.palette.warning.main,
-    label: t('fleetSettings.comms.label'),
-    axis: t('fleetSettings.comms.axis'),
-    note: t('fleetSettings.comms.note'),
-    unit: t('fleetSettings.unit.seconds'),
-    value: offline,
-    err: offlineBad,
-    meta: t('fleetSettings.comms.meta', {
-      applied: appliedOffline,
-      default: offlineRange.def,
-      min: offlineRange.min,
-      max: offlineRange.max,
-    }),
-    invalid: t('fleetSettings.comms.invalid', { min: offlineRange.min, max: offlineRange.max }),
-    min: offlineRange.min,
-    max: offlineRange.max,
-    canEdit: canEditComms,
+  /** A bounded field: its range and its invalid line both come from the fleet's own limits. */
+  const bounded = (
+    key: FieldKey,
+    name: 'comms' | 'swUpdate' | 'driveStall',
+    unit: string,
+    value: string,
+    applied: number,
+    err: boolean,
+    range: { min: number; max: number; def: number },
+    canEdit: boolean,
+  ): Field => ({
+    key,
+    label: t(`fleetSettings.${name}.label`),
+    note: t(`fleetSettings.${name}.note`),
+    range: t(`fleetSettings.${name}.range`, { default: range.def, min: range.min, max: range.max }),
+    unit,
+    value,
+    applied,
+    err,
+    invalid: t(`fleetSettings.${name}.invalid`, { min: range.min, max: range.max }),
+    min: range.min,
+    max: range.max,
+    canEdit,
+  });
+
+  const alarmFields: Field[] = [
+    bounded('offline', 'comms', t('fleetSettings.unit.seconds'), offline, appliedOffline, offlineBad, offlineRange, canEditComms),
+    ...(swUpdateOff
+      ? []
+      : [bounded('swUpdate', 'swUpdate', t('fleetSettings.unit.minutes'), swUpdate, appliedSwUpdate, swUpdateBad, swUpdateRange, canEditSwUpdate)]),
+    ...(driveStallOff
+      ? []
+      : [
+          bounded('driveStall', 'driveStall', t('fleetSettings.unit.seconds'), driveStall, appliedDriveStall, driveStallBad, driveStallRange, canEditDriveStall),
+        ]),
+  ];
+
+  // One setting per row: its name on the left (what it does and its range on hover), the stepper on
+  // the right. The line under it appears only when there is something to say now: the value cannot
+  // be saved, or it differs from the one in effect.
+  const row = (f: Field) => {
+    const changed = !f.err && num(f.value) !== f.applied;
+    return (
+      <Box key={f.key}>
+        <CardRow
+          labelWidth={LABEL_WIDTH}
+          label={
+            <HintLabel
+              label={f.label}
+              hint={
+                <>
+                  {f.note}
+                  <br />
+                  {f.range}
+                </>
+              }
+            />
+          }
+        >
+          <Stack direction="row" alignItems="center" spacing={0.75}>
+            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, -1, f.min, f.max)} aria-label={t('fleetSettings.decrease')} sx={STEP_SX}>
+              <RemoveIcon sx={{ fontSize: 16 }} />
+            </IconButton>
+            <TextField
+              value={f.value}
+              disabled={!f.canEdit}
+              error={f.err}
+              onChange={(e) => {
+                setBanner('');
+                const next = e.target.value;
+                setters[f.key](() => next);
+              }}
+              sx={{ width: 132 }}
+              slotProps={{
+                htmlInput: {
+                  ...RIGHT_INPUT.htmlInput,
+                  inputMode: 'numeric',
+                  'aria-label': f.label,
+                  'data-settings-field': f.key,
+                },
+                input: { endAdornment: unitAdornment(f.unit) },
+              }}
+            />
+            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, 1, f.min, f.max)} aria-label={t('fleetSettings.increase')} sx={STEP_SX}>
+              <AddIcon sx={{ fontSize: 16 }} />
+            </IconButton>
+          </Stack>
+        </CardRow>
+        {(f.err || changed) && (
+          <Typography
+            sx={{ textAlign: 'right', fontSize: fs.help, color: f.err ? 'error.main' : 'text.secondary', fontVariantNumeric: 'tabular-nums' }}
+          >
+            {f.err ? f.invalid : t('fleetSettings.inEffect', { applied: f.applied, unit: f.unit })}
+          </Typography>
+        )}
+      </Box>
+    );
   };
 
-  const swUpdateField: Field = {
-    key: 'swUpdate',
-    Icon: SystemUpdateAltIcon,
-    color: theme.palette.info.main,
-    label: t('fleetSettings.swUpdate.label'),
-    axis: t('fleetSettings.swUpdate.axis'),
-    note: t('fleetSettings.swUpdate.note'),
-    unit: t('fleetSettings.unit.minutes'),
-    value: swUpdate,
-    err: swUpdateBad,
-    meta: t('fleetSettings.swUpdate.meta', {
-      applied: appliedSwUpdate,
-      default: swUpdateRange.def,
-      min: swUpdateRange.min,
-      max: swUpdateRange.max,
-    }),
-    invalid: t('fleetSettings.swUpdate.invalid', { min: swUpdateRange.min, max: swUpdateRange.max }),
-    min: swUpdateRange.min,
-    max: swUpdateRange.max,
-    canEdit: canEditSwUpdate,
-  };
-
-  const driveStallField: Field = {
-    key: 'driveStall',
-    Icon: HourglassEmptyIcon,
-    color: theme.palette.error.main,
-    label: t('fleetSettings.driveStall.label'),
-    axis: t('fleetSettings.driveStall.axis'),
-    note: t('fleetSettings.driveStall.note'),
-    unit: t('fleetSettings.unit.seconds'),
-    value: driveStall,
-    err: driveStallBad,
-    meta: t('fleetSettings.driveStall.meta', {
-      applied: appliedDriveStall,
-      default: driveStallRange.def,
-      min: driveStallRange.min,
-      max: driveStallRange.max,
-    }),
-    invalid: t('fleetSettings.driveStall.invalid', { min: driveStallRange.min, max: driveStallRange.max }),
-    min: driveStallRange.min,
-    max: driveStallRange.max,
-    canEdit: canEditDriveStall,
-  };
-
-  const card = (f: Field) => (
-    <Stack key={f.key} spacing={0.875} sx={{ p: 1.75, borderRadius: 1, border: 1, borderColor: 'divider' }}>
-      <Stack direction="row" alignItems="center" spacing={0.875}>
-        <f.Icon sx={{ fontSize: 15, color: f.color, flex: 'none' }} />
-        <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 700 }}>
-          <HintLabel label={f.label} hint={f.note} />
-        </Typography>
-        <Chip
-          label={f.axis}
-          sx={{ ml: 'auto', height: 18, fontSize: fs.badge, fontWeight: 700, color: f.color, bgcolor: alpha(f.color, dark ? 0.16 : 0.1) }}
-        />
-      </Stack>
-      <Stack direction="row" alignItems="center" spacing={0.75} sx={{ pt: 0.25 }}>
-        <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, -1, f.min, f.max)} aria-label={t('fleetSettings.decrease')} sx={STEP_SX}>
-          <RemoveIcon sx={{ fontSize: 16 }} />
-        </IconButton>
-        <TextField
-          value={f.value}
-          disabled={!f.canEdit}
-          error={f.err}
-          onChange={(e) => {
-            setBanner('');
-            const next = e.target.value;
-            setters[f.key](() => next);
-          }}
-          sx={{ width: 132 }}
-          slotProps={{
-            htmlInput: {
-              ...RIGHT_INPUT.htmlInput,
-              inputMode: 'numeric',
-              'aria-label': f.label,
-              'data-settings-field': f.key,
-            },
-            input: { endAdornment: unitAdornment(f.unit) },
-          }}
-        />
-        <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, 1, f.min, f.max)} aria-label={t('fleetSettings.increase')} sx={STEP_SX}>
-          <AddIcon sx={{ fontSize: 16 }} />
-        </IconButton>
-      </Stack>
-      <Typography sx={{ fontSize: fs.help, color: f.err ? 'error.main' : 'probe.textFaint', fontVariantNumeric: 'tabular-nums' }}>
-        {f.err ? f.invalid : f.meta}
-      </Typography>
-    </Stack>
+  const sectionTitle = (title: string) => (
+    <Typography variant="subtitle2" sx={{ pt: 0.5 }}>
+      {title}
+    </Typography>
   );
 
   // Footer caption: the current state (save result, what to fix, or unsaved changes).
@@ -492,32 +477,26 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
             </Alert>
           )}
 
+          {sectionTitle(t('fleetSettings.section.records'))}
           {retentionOff ? (
             <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }} data-settings-unavailable="retention">
               {t('fleetSettings.unavailable')}
             </Typography>
           ) : (
-            <>
-              {/* The two retention values as two identical cards. */}
-              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 1.5 }}>
-                {retentionFields.map(card)}
-              </Box>
-
-              {/* The "today" boundary, read-only (fixed to the calendar day). */}
-              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ px: 1.5, py: 1.25, borderRadius: 1, bgcolor: 'probe.bgSubtle' }}>
-                <LockIcon sx={{ fontSize: 13, color: 'probe.textFaint', flex: 'none' }} />
-                <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'text.secondary' }}>{t('fleetSettings.boundary.label')}</Typography>
-                <Typography sx={{ fontSize: fs.label, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+            <Stack spacing={0.5}>
+              {retentionFields.map(row)}
+              {/* The "today" boundary is fixed to the calendar day: a value to read, not a setting. */}
+              <CardRow labelWidth={LABEL_WIDTH} label={<HintLabel label={t('fleetSettings.boundary.label')} hint={t('fleetSettings.boundary.note')} />}>
+                <CardValue>
                   {t('fleetSettings.boundary.value', { offset: offsetMinutes == null ? '' : formatOffset(offsetMinutes) })}
-                </Typography>
-                <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('fleetSettings.boundary.note')}</Typography>
-              </Stack>
-            </>
+                </CardValue>
+              </CardRow>
+            </Stack>
           )}
 
-          {card(commsField)}
-          {!swUpdateOff && card(swUpdateField)}
-          {!driveStallOff && card(driveStallField)}
+          <Divider />
+          {sectionTitle(t('fleetSettings.section.alarms'))}
+          <Stack spacing={0.5}>{alarmFields.map(row)}</Stack>
         </>
       )}
     </FormDialogFrame>

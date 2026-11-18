@@ -1,3 +1,4 @@
+import { type ReactNode } from 'react';
 import { Tooltip } from '@mui/material';
 
 /**
@@ -8,7 +9,7 @@ import { Tooltip } from '@mui/material';
  * to the tooltip text, which would turn the field's accessible name into the explanation; this way
  * the name stays the label and the explanation is its description.
  */
-export default function HintLabel({ label, hint }: { label: string; hint: string }) {
+export default function HintLabel({ label, hint }: { label: string; hint: ReactNode }) {
   return (
     <Tooltip title={hint} describeChild placement="top-start">
       <span style={{ cursor: 'help' }}>{label}</span>
