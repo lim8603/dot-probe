@@ -28,6 +28,7 @@ import { handlingLabel } from './payloadMeta';
 import { formatDate, formatDateTime } from '../../lib/dateFormat';
 import { systemName } from '../../lib/systemNames';
 import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidth';
+import CountChip from '../../components/CountChip';
 
 type Payload = components['schemas']['Payload'];
 type PayloadInstance = components['schemas']['PayloadInstance'];
@@ -317,7 +318,7 @@ export default function PayloadInstancePanel({
               <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
                 {t('payloads.instances.title')}
               </Typography>
-              <Chip label={crud.total} color="primary" variant="outlined" />
+              <CountChip count={crud.total} />
             </Stack>
           )
         }

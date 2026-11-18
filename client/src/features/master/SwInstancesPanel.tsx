@@ -69,6 +69,7 @@ import {
   ownedFields,
   type AutostartDraft,
 } from './swAutostart';
+import CountChip from '../../components/CountChip';
 
 /**
  * The list state column speaks by shape (icon-map): circle, square, triangle, plug and question
@@ -486,7 +487,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
       <Typography variant="h6" noWrap>
         {t('software.instances.title')}
       </Typography>
-      <Chip label={crud.total} color="primary" variant="outlined" sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }} />
+      <CountChip count={crud.total} />
     </Stack>
   );
 

@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
-import { Box, Button, Chip, Toolbar, Typography } from '@mui/material';
+import { Box, Button, Toolbar, Typography } from '@mui/material';
 import { Add as AddIcon, DeleteOutline as DeleteIcon, Edit as EditIcon } from '../icons';
 import RowIconButton from './RowIconButton';
 import {
@@ -9,7 +9,7 @@ import {
   type GridSortModel,
 } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
-import { fs } from '../../theme/tokens';
+import CountChip from '../CountChip';
 
 // DataGrid slotProps accept no extra overlay props by default; module augmentation registers the
 // props our overlay takes (safer than a cast).
@@ -282,7 +282,7 @@ export default function CrudTable<T extends { id: string | number }>({
                 {title}
               </Typography>
               {titleBadge !== undefined && (
-                <Chip label={titleBadge} color="primary" variant="outlined" sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }} />
+                <CountChip count={titleBadge} />
               )}
               {titleAdornment}
             </Box>
