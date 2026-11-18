@@ -165,6 +165,10 @@ struct AheadWindow {
     flowed: bool,
     /// The latest sample's time, ms.
     last_ms: u64,
+    /// The fault last found and until when, ms, it stands: a rise found just
+    /// before the window rolls over would otherwise stand for one sample, too
+    /// short for the alarm's debounce to let it through.
+    held: Option<(u64, ChargeProgressFault)>,
 }
 
 impl AheadWindow {
@@ -175,11 +179,34 @@ impl AheadWindow {
             charged_ah: 0.0,
             flowed: false,
             last_ms: now_ms,
+            held: None,
         }
     }
 
-    /// Takes a sample; the fault when the rise runs ahead of the charge.
+    /// Takes a sample; the fault while a rise ahead of the charge was found
+    /// within the last `ahead_window_ms`.
     fn sample(
+        &mut self,
+        config: &ChargeProgressConfig,
+        now_ms: u64,
+        soc: f32,
+        current_a: f32,
+    ) -> Option<ChargeProgressFault> {
+        if let Some(fault) = self.judge(config, now_ms, soc, current_a) {
+            self.held = Some((now_ms.saturating_add(config.ahead_window_ms), fault));
+            return Some(fault);
+        }
+        match self.held {
+            Some((until_ms, fault)) if now_ms < until_ms => Some(fault),
+            _ => {
+                self.held = None;
+                None
+            }
+        }
+    }
+
+    /// The fault when this sample's rise runs ahead of the charge.
+    fn judge(
         &mut self,
         config: &ChargeProgressConfig,
         now_ms: u64,
@@ -190,7 +217,10 @@ impl AheadWindow {
         if gap_ms > MAX_SAMPLE_GAP_MS
             || now_ms.saturating_sub(self.started_ms) >= config.ahead_window_ms
         {
-            *self = Self::new(now_ms, soc);
+            *self = Self {
+                held: self.held,
+                ..Self::new(now_ms, soc)
+            };
             return None;
         }
         // A gap is at most MAX_SAMPLE_GAP_MS, which f32 holds exactly.
@@ -577,8 +607,27 @@ mod tests {
         let _ = m.update(&battery_charging(0, 0.5, -60.0));
         let jumped = m.update(&battery_charging(1_000, 0.56, -60.0));
         assert!(matches!(jumped, Some(ChargeProgressFault::SocAhead { .. })));
-        let fault = charge_for(&mut m, (2, 61), |s| 0.56 + s / 6_000.0, -60.0);
+        // The window that saw the jump finds it up to 59 s; it stands a window on.
+        let standing = charge_for(&mut m, (2, 118), |s| 0.56 + s / 6_000.0, -60.0);
+        assert!(matches!(
+            standing,
+            Some(ChargeProgressFault::SocAhead { .. })
+        ));
+        let fault = m.update(&battery_charging(119_000, 0.56 + 119.0 / 6_000.0, -60.0));
         assert_eq!(fault, None, "a new window starts from the jumped SoC");
+    }
+
+    #[test]
+    fn a_rise_found_as_the_window_rolls_over_stands_a_window() {
+        let mut m = with_capacity();
+        let _ = charge_for(&mut m, (0, 58), |s| 0.5 + s / 6_000.0, -60.0);
+        let jumped = m.update(&battery_charging(59_000, 0.6, -60.0));
+        assert!(matches!(jumped, Some(ChargeProgressFault::SocAhead { .. })));
+        // The window rolls over at 60 s; the rise found at 59 s still stands.
+        let rolled = charge_for(&mut m, (60, 118), |s| 0.6 + (s - 59.0) / 6_000.0, -60.0);
+        assert!(matches!(rolled, Some(ChargeProgressFault::SocAhead { .. })));
+        let cleared = m.update(&battery_charging(119_000, 0.6 + 60.0 / 6_000.0, -60.0));
+        assert_eq!(cleared, None);
     }
 
     #[test]
