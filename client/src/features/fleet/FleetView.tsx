@@ -905,14 +905,45 @@ export default function FleetView() {
     void persistSeed(selectedRobot.robotId, null);
   }, [dispatch, persistSeed, selectedRobot]);
 
+  // Navigation mode: the map rides on one robot, picked from its popup. It holds while that robot
+  // stays the selected one; picking anything else ends it.
+  const [follow, setFollow] = useState<{ robotId: string; headingUp: boolean } | null>(null);
+  const activeFollow = follow !== null && selectedRobot?.robotId === follow.robotId ? follow : null;
+  // The map takes the width while following (a robot's screen is 1280 px wide); the person's own
+  // choice for the panel is kept for afterwards.
+  const opsPanelFolded = opsPanelCollapsed || activeFollow !== null;
   const handleSelectRobot = useCallback(
-    (robotId: string | null) => dispatch(robotSelected(robotId)),
+    (robotId: string | null) => {
+      setFollow((current) => (current && current.robotId === robotId ? current : null));
+      dispatch(robotSelected(robotId));
+    },
     [dispatch],
   );
+  const startFollow = useCallback(() => {
+    if (selectedRobot) setFollow({ robotId: selectedRobot.robotId, headingUp: true });
+  }, [selectedRobot]);
+  const endFollow = useCallback(() => setFollow(null), []);
+  const setFollowHeadingUp = useCallback(
+    (headingUp: boolean) => setFollow((current) => (current ? { ...current, headingUp } : null)),
+    [],
+  );
+  // Esc leaves the mode, unless a dialog or a field has the key.
+  useEffect(() => {
+    if (!activeFollow) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [role="dialog"]')) return;
+      setFollow(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeFollow]);
   // A door an alarm row asks for: the map picks it, its popup taking the place of a robot's.
   const [doorRequest, setDoorRequest] = useState<{ doorId: string; at: number } | null>(null);
   const handleSelectDoor = useCallback(
     (doorId: string) => {
+      setFollow(null);
       dispatch(robotSelected(null));
       setDoorRequest({ doorId, at: performance.now() });
     },
@@ -1181,6 +1212,10 @@ export default function FleetView() {
             hasSeed={selectedRobot?.seedPose != null}
             showEventMarks={rewind.showEventMarks}
             onToggleEventMarks={() => dispatch(rewindEventMarksToggled())}
+            follow={activeFollow}
+            onFollow={startFollow}
+            onFollowHeadingUp={setFollowHeadingUp}
+            onFollowEnd={endFollow}
           />
           {/* Live Rewind: the bar is always shown, the past overlay only during rewind. */}
           {frame && playClock && <RewindModeOverlay clockText={playClock} />}
@@ -1214,15 +1249,24 @@ export default function FleetView() {
           variant="outlined"
           sx={{
             // Operations panel width 320.
-            width: opsPanelCollapsed ? 44 : 320,
+            width: opsPanelFolded ? 44 : 320,
             flex: 'none',
             overflow: 'hidden',
             transition: 'width .18s ease',
           }}
         >
           <OperationsPanel
-            collapsed={opsPanelCollapsed}
-            onToggleCollapse={() => dispatch(opsPanelCollapseToggled())}
+            collapsed={opsPanelFolded}
+            onToggleCollapse={() => {
+              // Opening the panel while following is a wish to watch the fleet again: the follow
+              // ends and the panel comes back as the person keeps it.
+              if (activeFollow) {
+                setFollow(null);
+                if (opsPanelCollapsed) dispatch(opsPanelCollapseToggled());
+                return;
+              }
+              dispatch(opsPanelCollapseToggled());
+            }}
             filter={feedFilter}
             onFilterChange={handleFilter}
             statusFilter={statusFilter}

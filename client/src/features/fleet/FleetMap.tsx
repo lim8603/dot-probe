@@ -35,6 +35,7 @@ import EmptyState from '../../components/EmptyState';
 import LayoutCanvas, {
   type EquipmentLiveState,
   type LiveZoneShape,
+  type MapFollow,
   type MapViewApi,
   type RobotMarker,
   type ZoneOccupancy,
@@ -60,6 +61,7 @@ import { EMPTY_OVERLAY } from '../layout/overlayTypes';
 import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
 import RobotPopup from './RobotPopup';
+import RobotNavigation, { NAVIGATION_BOTTOM_PX } from './RobotNavigation';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import { NON_MODAL, useCloseOnOutsidePress } from './nonModalPanel';
 import type { LiveDriveLimits } from './driveLimitsLive';
@@ -133,6 +135,17 @@ export interface FleetMapProps {
    */
   showEventMarks?: boolean;
   onToggleEventMarks?: () => void;
+  /**
+   * The robot followed in navigation mode and whether the map turns with its heading; `null` when
+   * none. While it is on, the view rides on that robot and the navigation chrome takes the place of
+   * the toolbar and the robot's popup.
+   */
+  follow?: { robotId: string; headingUp: boolean } | null;
+  /** Starts following the selected robot; the popup's button is hidden when omitted. */
+  onFollow?: () => void;
+  onFollowHeadingUp?: (headingUp: boolean) => void;
+  /** Ends the follow: its button, a drag of the map. */
+  onFollowEnd?: () => void;
 }
 
 /** The two steps of the initial pose gesture: click the position, then the heading. */
@@ -159,6 +172,9 @@ interface SearchHit {
   sub: string | null;
   at: [number, number] | null;
 }
+
+/** Px the rewind bar covers at the bottom of the map; the canvas and the navigation chrome keep clear of it. */
+const REWIND_BAR_PX = 88;
 
 /** Width of the search menu, the same as the display options menu. */
 const SEARCH_WIDTH = 238;
@@ -371,6 +387,10 @@ export default function FleetMap({
   hasSeed = false,
   showEventMarks = true,
   onToggleEventMarks,
+  follow = null,
+  onFollow,
+  onFollowHeadingUp,
+  onFollowEnd,
 }: FleetMapProps) {
   const { t } = useTranslation('fleet');
   const { t: tc } = useTranslation('common');
@@ -459,6 +479,24 @@ export default function FleetMap({
   const selectedMarker = useMemo(
     () => robots.find((r) => r.robotId === selectedRobotId) ?? null,
     [robots, selectedRobotId],
+  );
+
+  // Navigation mode: the followed robot is the selected one, and the canvas rides on its marker.
+  const following = follow !== null && selectedRobot !== null && follow.robotId === selectedRobot.robotId;
+  const followX = following && selectedMarker ? selectedMarker.x : null;
+  const followY = following && selectedMarker ? selectedMarker.y : null;
+  const followTheta = following && selectedMarker ? selectedMarker.theta : 0;
+  const followHeadingUp = follow?.headingUp ?? true;
+  const mapFollow = useMemo<MapFollow | null>(
+    () =>
+      following
+        ? {
+            at: followX !== null && followY !== null ? [followX, followY] : null,
+            theta: followTheta,
+            headingUp: followHeadingUp,
+          }
+        : null,
+    [following, followX, followY, followTheta, followHeadingUp],
   );
 
   /**
@@ -864,7 +902,7 @@ export default function FleetMap({
         robots={robots}
         selectedRobotId={selectedRobotId}
         subdued
-        bottomClearance={88}
+        bottomClearance={REWIND_BAR_PX}
         minimapLabels={{
           tip: tc('minimap.tip'),
           collapse: tc('minimap.collapse'),
@@ -877,19 +915,27 @@ export default function FleetMap({
         routeLine={routeLine}
         routeDestLabel={routeDestLabel}
         trailLine={trailLine}
+        // While following, a tap on the map is not a pick: on a touch screen held beside the robot a
+        // stray tap would end the follow. Only another robot's marker moves the selection (and ends it).
         onSelect={(sel) => {
+          if (following) return;
           // Competes with the robot: picking an object drops the robot selection.
           pickObject(sel);
           if (sel) onSelectRobot(null);
         }}
         onSelectRobot={(robotId) => {
+          if (following && robotId === null) return;
           if (robotId) pickObject(null);
           onSelectRobot(robotId);
         }}
         pickPoint={Boolean(seeding)}
         onPickPoint={onSeedPoint}
         onViewReady={setView}
-        popupAt={popupAnchor}
+        follow={mapFollow}
+        followBottomClearance={NAVIGATION_BOTTOM_PX}
+        onFollowBreak={onFollowEnd}
+        // While following, the navigation chrome shows the robot; a popup on it would cover the way ahead.
+        popupAt={following ? null : popupAnchor}
         popupKey={objectCard ? `${objectCard.kind}:${objectCard.id}` : selectedRobotId}
         popup={
           objectCard ? (
@@ -927,7 +973,7 @@ export default function FleetMap({
               }
               onRevert={() => void overrides.clear(objectCard.kind, objectCard.id)}
             />
-          ) : selectedRobot ? (
+          ) : selectedRobot && !following ? (
             // Another robot is a new popup: its fold and a payload confirmation under way start afresh.
             <RobotPopup
               key={selectedRobot.robotId}
@@ -945,6 +991,8 @@ export default function FleetMap({
               payloadBlockedReason={payloadBlockedReason}
               loadDriveLimits={loadDriveLimits}
               onOpenOrders={onOpenOrders}
+              onFollow={onFollow}
+              followBlockedReason={selectedMarker ? undefined : t('nav.noPose')}
               onClose={() => onSelectRobot(null)}
               onStartSeeding={onStartSeeding}
               onClearSeed={onClearSeed}
@@ -1045,6 +1093,21 @@ export default function FleetMap({
           </Button>
         </Paper>
       )}
+      {following && selectedRobot && (
+        <RobotNavigation
+          robot={selectedRobot}
+          poseKnown={selectedMarker !== null}
+          alarm={selectedRobotAlarm}
+          payload={selectedRobotPayload}
+          loadDriveLimits={loadDriveLimits}
+          headingUp={followHeadingUp}
+          onHeadingUp={(next) => onFollowHeadingUp?.(next)}
+          onEnd={() => onFollowEnd?.()}
+          onZoomIn={view ? () => view.zoomIn() : undefined}
+          onZoomOut={view ? () => view.zoomOut() : undefined}
+          bottomClearance={REWIND_BAR_PX}
+        />
+      )}
       {/*
        * Map toolbar, vertical at the top left. Wheel and drag work too, but touch and trackpads need a
        * way to zoom exactly one step, and "fit to screen" is the only way back when lost.
@@ -1057,7 +1120,8 @@ export default function FleetMap({
           top: MAP_INSET,
           left: MAP_INSET,
           p: 0.75,
-          display: 'flex',
+          // Navigation mode brings its own way out and zoom; "fit" here would pull the view off the robot.
+          display: following ? 'none' : 'flex',
           flexDirection: 'column',
           gap: 0.5,
         }}

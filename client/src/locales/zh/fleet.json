@@ -677,6 +677,15 @@
     },
     "revert": "恢复"
   },
+  "nav": {
+    "follow": "跟随",
+    "end": "结束跟随",
+    "orientation": "地图方向",
+    "headingUp": "行进方向朝上",
+    "northUp": "北向朝上",
+    "noPose": "机器人位置未知，无法跟随",
+    "lost": "机器人位置未知，地图停留在最后位置"
+  },
   "popup": {
     "close": "关闭",
     "battery": "电量",

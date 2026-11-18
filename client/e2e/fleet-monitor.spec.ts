@@ -2547,3 +2547,102 @@ test('monitor - a door left open: the alarm row opens the door, which a person c
   await expect(popup.locator('[data-door-confirmed]')).toBeVisible();
   await expect(popup.locator('[data-door-section]')).toContainText(ko.door.free);
 });
+
+/** The view the map shows now: centre in site metres and rotation in radians, through the dev hook. */
+async function mapView(page: Page): Promise<{ x: number; y: number; rotation: number }> {
+  return page.evaluate(() => {
+    const view = (
+      window as unknown as {
+        __probeLayoutTest: { map: { getView(): { getCenter(): number[]; getRotation(): number } } };
+      }
+    ).__probeLayoutTest.map.getView();
+    const [x, y] = view.getCenter();
+    return { x, y, rotation: view.getRotation() };
+  });
+}
+
+/** An angle folded into (-π, π], so a turn the long way round compares equal to the short one. */
+function folded(angle: number): number {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+test('monitor - following a robot keeps it in place, turns the map with its heading, and ends on a drag or Esc', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const live = await seedLiveSolution(request, cleanup);
+  let socket: { send(message: string): void } | null = null;
+  // Facing east (θ = 0): heading up turns the map a quarter turn the other way.
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ robots: [{ ...READY_ROBOT, ...INSIDE_SITE, theta: 0 }] }));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  // A person cannot twist the map: only a follow turns it, and nothing else would turn it back.
+  const canvas = page.locator('.ol-viewport').first();
+  const box = (await canvas.boundingBox())!;
+  await page.keyboard.down('Alt');
+  await page.keyboard.down('Shift');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 3 + 60, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await page.keyboard.up('Alt');
+  expect((await mapView(page)).rotation).toBe(0);
+
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  await page.locator('[data-popup-follow]').click();
+
+  // The navigation chrome takes the place of the popup and the toolbar, and the minimap goes.
+  const nav = page.locator('[data-navigation]');
+  await expect(nav).toBeVisible();
+  await expect(nav).toContainText(READY_ROBOT.serial_number);
+  await expect(page.locator('[data-popup-details]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: ko.map.fit })).toBeHidden();
+  await expect(nav.locator('[data-navigation-dashboard] [data-popup-gauge="battery"]')).toHaveText('82%');
+  await expect(page.locator('.ol-overviewmap')).toBeHidden();
+
+  await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(-Math.PI / 2, 2);
+  await expect.poll(async () => (await mapView(page)).x).toBeCloseTo(INSIDE_SITE.x, 2);
+  await expect.poll(async () => (await mapView(page)).y).toBeCloseTo(INSIDE_SITE.y, 2);
+  await page.screenshot({ path: '../storages/e2e/shots/navigation-heading-up.png' });
+
+  // The robot drives on and turns to face west: the map follows it and turns with it.
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 6, y: 3.5, theta: Math.PI }] }));
+  await expect.poll(async () => (await mapView(page)).x).toBeCloseTo(6, 2);
+  await expect.poll(async () => (await mapView(page)).y).toBeCloseTo(3.5, 2);
+  await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(Math.PI / 2, 2);
+
+  // North up keeps the map upright whatever the robot's heading.
+  await nav.locator('[data-navigation-north]').click();
+  await expect.poll(async () => (await mapView(page)).rotation).toBeCloseTo(0, 3);
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 6, y: 3.5, theta: 1 }] }));
+  await expect.poll(async () => (await mapView(page)).rotation).toBeCloseTo(0, 3);
+  await nav.locator('[data-navigation-heading]').click();
+  await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(1 - Math.PI / 2, 2);
+
+  // A drag means looking elsewhere: the follow ends and the map stands upright again.
+  await page.mouse.move(box.x + 200, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 320, box.y + 260, { steps: 6 });
+  await page.mouse.up();
+  await expect(nav).toHaveCount(0);
+  await expect.poll(async () => (await mapView(page)).rotation).toBeCloseTo(0, 3);
+  await expect(page.getByRole('button', { name: ko.map.fit })).toBeVisible();
+
+  // Following again from the popup, Esc ends it too.
+  await page.locator('[data-popup-follow]').click();
+  await expect(nav).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(nav).toHaveCount(0);
+
+  // A robot with no position cannot be followed, and the button says so.
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 0, y: 0, theta: 0, localized: false }] }));
+  await expect(page.locator('[data-popup-follow]')).toBeDisabled();
+});

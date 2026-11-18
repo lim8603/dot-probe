@@ -1,0 +1,242 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { Box, Stack, Tooltip, Typography } from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
+import {
+  BatteryStd as BatteryIcon,
+  GpsFixed as PoseFixedIcon,
+  GpsNotFixed as PoseSeedIcon,
+  GpsOff as PoseOffIcon,
+  Inventory2 as PackageIcon,
+  WarningAmber as WarningIcon,
+  type SvgIconComponent,
+} from '../../components/icons';
+import { useTranslation } from 'react-i18next';
+
+import type { AlarmLive, Robot } from './fleetTypes';
+import type { RobotPayload } from './payloadMemory';
+import type { LiveDriveLimits } from './driveLimitsLive';
+import SpeedGauge from './SpeedGauge';
+import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, poseSource } from './robotStatus';
+import { fs } from '../../theme/tokens';
+
+/**
+ * The speed limit the robot reports driving by, read once per robot and again when its load changes
+ * (a load picked or dropped changes the limit). The fleet keeps the limits off the fanout frame, so
+ * the gauge asks for them; `null` until read, when none is reported, or when the read fails.
+ */
+function useSpeedLimit(
+  load: ((signal: AbortSignal) => Promise<LiveDriveLimits>) | undefined,
+  readKey: string,
+): number | null {
+  const [read, setRead] = useState<{ key: string; limit: number | null } | null>(null);
+  useEffect(() => {
+    if (!load) return;
+    const controller = new AbortController();
+    load(controller.signal)
+      .then((limits) => setRead({ key: readKey, limit: limits?.axes.speed_mps?.value ?? null }))
+      .catch(() => {
+        if (!controller.signal.aborted) setRead({ key: readKey, limit: null });
+      });
+    return () => controller.abort();
+  }, [load, readKey]);
+  // A value read for the previous robot or load is not shown while the next read is on its way.
+  return load && read?.key === readKey ? read.limit : null;
+}
+
+/**
+ * One dashboard cell: a glyph and a short value that names itself ("82%", "Localized", "No alarm"),
+ * so the meaning never rests on the colour alone; the tooltip names the cell.
+ */
+function Gauge({
+  icon: Icon,
+  iconColor,
+  label,
+  value,
+  valueColor,
+  gauge,
+  valueData,
+}: {
+  icon: SvgIconComponent;
+  iconColor: string;
+  label: string;
+  value: ReactNode;
+  valueColor?: string;
+  gauge: string;
+  valueData?: Record<string, string>;
+}) {
+  return (
+    <Tooltip title={label}>
+      <Stack direction="row" alignItems="center" spacing={0.75} data-popup-gauge={gauge} sx={{ minWidth: 0, minHeight: 28 }}>
+        <Icon sx={{ fontSize: 18, color: iconColor, flex: 'none' }} />
+        <Typography
+          noWrap
+          {...valueData}
+          sx={{ fontSize: fs.panelTitle, fontWeight: 600, color: valueColor, minWidth: 0, fontVariantNumeric: 'tabular-nums' }}
+        >
+          {value}
+        </Typography>
+      </Stack>
+    </Tooltip>
+  );
+}
+
+/**
+ * A robot's dashboard row, read like a car's: the speed half-dial, then battery, localization, load
+ * and alarm as four cells. The robot's popup and the navigation mode show the same row, so a person
+ * reads a robot the same way whether they picked it or follow it.
+ */
+export function RobotDashboard({
+  robot,
+  alarm = null,
+  payload = null,
+  loadDriveLimits,
+}: {
+  robot: Robot;
+  /** The robot's highest-grade active alarm. */
+  alarm?: AlarmLive | null;
+  /** What the fleet remembers aboard; the load cell reads it before the robot's own report. */
+  payload?: RobotPayload | null;
+  /** Reads the limits the robot drives by, which scale the gauge; without it the gauge has no scale. */
+  loadDriveLimits?: (signal: AbortSignal) => Promise<LiveDriveLimits>;
+}) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+  const speedLimit = useSpeedLimit(
+    loadDriveLimits,
+    `${robot.robotId}:${String(robot.payloadAboard)}:${String(robot.load)}`,
+  );
+  const battery = robot.battery === null ? null : Math.round(robot.battery * 100);
+  const batteryColor =
+    battery === null
+      ? theme.palette.text.disabled
+      : battery >= 40
+        ? theme.palette.success.main
+        : battery >= 20
+          ? theme.palette.warning.main
+          : theme.palette.error.main;
+  const alarmMark = alarm ? alarmGradeMark(alarm.grade) : null;
+  const alarmColor = alarmMark ? theme.palette[alarmMark.tone].main : theme.palette.text.secondary;
+  const pose = poseSource(robot);
+  const PoseIcon = pose === 'localized' ? PoseFixedIcon : pose === 'seed' ? PoseSeedIcon : PoseOffIcon;
+  const mismatch = payload !== null && payload.mismatch !== null;
+  // The load cell reads the fleet's memory, which is what decides the robot's next work.
+  const aboard = payload ? payload.aboard : (robot.payloadAboard ?? robot.load ?? null);
+
+  return (
+    <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0 }}>
+      <SpeedGauge velocity={robot.velocity} limit={speedLimit} />
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+          columnGap: 1.25,
+          rowGap: 0.75,
+          flex: 1,
+          minWidth: 0,
+        }}
+      >
+        <Gauge
+          gauge="battery"
+          icon={BatteryIcon}
+          iconColor={batteryColor}
+          label={t('popup.battery')}
+          value={battery === null ? '—' : `${battery}%`}
+        />
+        <Gauge
+          gauge="pose"
+          icon={PoseIcon}
+          iconColor={pose === 'localized' ? theme.palette.success.main : theme.palette.warning.main}
+          label={t(`popup.poseTip.${pose}`)}
+          value={pose === 'unknown' ? t('popup.poseUnknown') : t(`popup.poseSource.${pose}`)}
+          valueData={pose === 'unknown' ? { 'data-pose-unknown': '' } : undefined}
+        />
+        <Gauge
+          gauge="load"
+          icon={mismatch ? WarningIcon : PackageIcon}
+          iconColor={mismatch ? theme.palette.warning.dark : theme.palette.text.secondary}
+          label={t('payload.title')}
+          value={
+            mismatch
+              ? t('payload.mismatchChip')
+              : aboard === null
+                ? '—'
+                : t(aboard ? 'popup.loadAboard' : 'popup.loadEmpty')
+          }
+          valueColor={mismatch ? theme.palette.warning.dark : undefined}
+        />
+        <Gauge
+          gauge="alarm"
+          icon={WarningIcon}
+          iconColor={alarmColor}
+          label={t('popup.alarm')}
+          value={alarmMark ? t(alarmMark.labelKey) : alarm ? alarm.grade : t('popup.noAlarm')}
+          valueColor={alarmMark ? alarmColor : theme.palette.text.secondary}
+        />
+      </Box>
+    </Stack>
+  );
+}
+
+/**
+ * The marks beside a robot's name: "unavailable" when the site took it out of service, its mode
+ * when the mode can be trusted and is not automatic, and its status. `onDark` draws them for the
+ * popup's dark head; otherwise for a light surface.
+ */
+export function RobotStateChips({ robot, onDark = false }: { robot: Robot; onDark?: boolean }) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+  const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
+  // A "manual" seen in the list must not vanish here; it states the same facts.
+  const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
+  const markColor = mark && (theme.palette.mode === 'dark' ? mark.colorDark : mark.color);
+  /**
+   * Whether the site keeps this robot enabled (ADR-068); `undefined` = a rewind segment recorded
+   * before the field existed, read as enabled. A separate axis from status: a robot disabled mid-task
+   * keeps carrying its load, so the mark sits beside the status chip rather than replacing it.
+   */
+  const inService = robot.enabled !== false;
+  const dashed = onDark
+    ? { border: '1px dashed', borderColor: 'grey.500', color: 'grey.300' }
+    : { border: '1px dashed', borderColor: 'divider', color: 'text.secondary' };
+  const tag = {
+    px: 0.625,
+    height: 18,
+    lineHeight: '18px',
+    borderRadius: 0.75,
+    fontSize: fs.badge,
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
+  } as const;
+  return (
+    <Stack direction="row" alignItems="center" spacing={1} sx={{ flex: 'none' }}>
+      {!inService && (
+        <Box component="span" data-robot-unavailable sx={{ ...tag, ...dashed }}>
+          {t('override.unavailable')}
+        </Box>
+      )}
+      {mark && (
+        <Box
+          component="span"
+          sx={{ ...tag, ...(markColor ? { bgcolor: markColor, color: 'common.white' } : dashed) }}
+        >
+          {t(mark.labelKey)}
+        </Box>
+      )}
+      <Box
+        sx={{
+          px: 0.9,
+          height: 20,
+          display: 'flex',
+          alignItems: 'center',
+          borderRadius: 5,
+          fontSize: fs.tag,
+          fontWeight: 600,
+          color: 'common.white',
+          bgcolor: alpha(tone === 'disabled' ? theme.palette.grey[500] : theme.palette[tone].main, 0.85),
+        }}
+      >
+        {robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
+      </Box>
+    </Stack>
+  );
+}

@@ -677,6 +677,15 @@
     },
     "revert": "Revert"
   },
+  "nav": {
+    "follow": "Follow",
+    "end": "Stop following",
+    "orientation": "Map orientation",
+    "headingUp": "Heading up",
+    "northUp": "North up",
+    "noPose": "The robot has no position to follow",
+    "lost": "The robot's position is unknown; the map stays where it last was"
+  },
   "popup": {
     "close": "Close",
     "battery": "Battery",

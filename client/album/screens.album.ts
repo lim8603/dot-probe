@@ -55,6 +55,13 @@ const SHOTS: Shot[] = [
     fleet: true,
     steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-002")'],
   },
+  {
+    id: 'fleet-navigation',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-001")', '[data-popup-follow]'],
+  },
   { id: 'fleet-map-options', group: 'fleet', path: '/fleet', fleet: true, press: '[aria-label="표시 옵션"]' },
   { id: 'rules', group: 'other', path: '/rules' },
   { id: 'analysis', group: 'other', path: '/analysis' },
