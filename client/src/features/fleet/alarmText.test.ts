@@ -61,6 +61,41 @@ describe('alarmSentence', () => {
     );
   });
 
+  it('words a failed charge by its reason: a known value, a handshake cause, a known start, or the reason as sent', () => {
+    const failed = (reason: string, lng = 'ko') =>
+      alarmSentence(tOf(lng), 'robot_charge_failed', { charger: 'CH-1', reason, wait_s: '30' }, 'x')!;
+    expect(failed('soc_not_rising')).toContain('충전량이 오르지 않음');
+    expect(failed('soc_not_rising')).toContain('충전기 출력');
+    expect(failed('soc_not_rising')).not.toContain('신호 교환 중 무엇이');
+    expect(failed('handshake:pose_tolerance')).toContain('허용 오차');
+    expect(failed('handshake:door_jam')).toContain('door_jam');
+    expect(failed('no route reaches the charger: blocked at N-4')).toContain('경로가 없음');
+    expect(failed('equipment.protocol: no body for PIO-2')).toContain('도크 설정');
+    // A reason the console does not know reads as sent, with the general places to look.
+    expect(failed('lift_timeout')).toContain('lift_timeout');
+    expect(failed('lift_timeout')).toContain('신호 교환 중 무엇이');
+    for (const lng of ['ko', 'en', 'zh']) {
+      const worded = failed('path_failed', lng);
+      expect(worded).not.toContain('path_failed');
+      expect(worded).not.toContain('{{');
+      // The held variant takes the reason without its own places to look.
+      const held = alarmSentence(tOf(lng), 'robot_charge_failed', { charger: 'CH-1', reason: 'path_failed', variant: 'held' }, 'x')!;
+      expect(held).not.toContain('path_failed');
+      expect(held).not.toContain('{{');
+    }
+  });
+
+  it('words a charge reading that rose faster than a charger delivers, with both readings and how fast', () => {
+    const params = { charger: 'CH-1', from_pct: '42', to_pct: '71', within_s: '60' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const text = alarmSentence(tOf(lng), 'robot_charge_soc_jump', params, 'server words')!;
+      expect(text).not.toBe('server words');
+      expect(text).toContain('42%');
+      expect(text).toContain('71%');
+      expect(text).toContain('60');
+    }
+  });
+
   it('says a robot lost while holding work keeps that work from other robots, and how long it has been', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const holding = alarmSentence(tOf(lng), 'robot_comms_lost', { variant: 'holding', after_min: '5' }, 'x');

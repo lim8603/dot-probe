@@ -29,6 +29,53 @@ function localTimes(params: Params): Params {
   return out ?? params;
 }
 
+/** Why a charge cycle failed, as the fleet and the robot name it, worded under `alarm.chargeFailReason`. */
+const CHARGE_FAIL_REASONS = new Set([
+  'cancelled',
+  'emergency_stop',
+  'path_refused',
+  'path_failed',
+  'path_dropped',
+  'soc_not_rising',
+]);
+
+/** What failed in the handshake with a charger: `handshake:<cause>`. */
+const HANDSHAKE_CAUSES = new Set(['no_signal', 'equipment_delay', 'pose_tolerance', 'interlock', 'robot_action']);
+
+/** Reasons only whose start is fixed, followed by free words: the planner's, and the charger's setup. */
+const CHARGE_FAIL_PREFIXES: ReadonlyArray<[string, string]> = [
+  ['no route reaches the charger:', 'no_route'],
+  ['equipment.protocol:', 'charger_setup'],
+  ['equipment:', 'charger_setup'],
+];
+
+/**
+ * A failed charge's `reason` in words: what happened (`reason`) and where to look
+ * (`reason_check`). The value is free text from the fleet or the robot, so a known value or start
+ * gets its words and anything else reads as sent, with the general places to look.
+ */
+function chargeFailReason(t: FleetT, params: Params): Params {
+  const raw = params?.reason;
+  if (raw === undefined) return params;
+  let key = 'unknown';
+  let detail = raw;
+  if (CHARGE_FAIL_REASONS.has(raw)) {
+    key = raw;
+  } else if (raw.startsWith('handshake:')) {
+    const cause = raw.slice('handshake:'.length);
+    key = HANDSHAKE_CAUSES.has(cause) ? `handshake_${cause}` : 'handshake';
+    detail = cause;
+  } else {
+    const prefixed = CHARGE_FAIL_PREFIXES.find(([start]) => raw.startsWith(start));
+    if (prefixed) key = prefixed[1];
+  }
+  return {
+    ...params,
+    reason: t(`alarm.chargeFailReason.${key}.what`, { detail, defaultValue: raw }),
+    reason_check: t(`alarm.chargeFailReason.${key}.check`, { detail, defaultValue: '' }),
+  };
+}
+
 /**
  * The alarm sentence in the viewer's language: the console's words for `code` filled with
  * `params`, else `fallback` (the server's sentence). A robot's own alarm whose code has no words
@@ -44,8 +91,9 @@ export function alarmSentence(
   fallback: string | null | undefined,
 ): string | null {
   if (code) {
+    const timed = localTimes(params);
     const worded = t(`alarm.message.${code}`, {
-      ...localTimes(params),
+      ...(code === 'robot_charge_failed' ? chargeFailReason(t, timed) : timed),
       context: params?.variant,
       defaultValue: '',
     });
