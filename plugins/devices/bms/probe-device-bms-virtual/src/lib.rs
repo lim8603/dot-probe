@@ -112,6 +112,12 @@ pub struct VirtualBattery {
     supply: Option<Box<dyn ChargeSupply>>,
     /// Below this SOC the battery refuses autonomous operation.
     min_operate_soc: f32,
+    /// The pack's capacity, Ah: with one, the current reported is what moved the
+    /// `SoC` since the last read, so a robot judging its `SoC` against its current
+    /// finds them agree; without one, a fixed [`PACK_CURRENT_A`].
+    capacity_ah: Option<f32>,
+    /// The `SoC` before this read's change.
+    soc_before: f32,
     charging: bool,
     connected: bool,
     /// The BMS frame, refreshed in place on every read; `None` before the first.
@@ -135,6 +141,8 @@ impl VirtualBattery {
             charge_per_cycle: drain_per_cycle.max(0.0),
             supply: None,
             min_operate_soc: 0.10,
+            capacity_ah: None,
+            soc_before: initial_soc.clamp(0.0, 1.0),
             charging: false,
             connected: false,
             telemetry: None,
@@ -165,6 +173,13 @@ impl VirtualBattery {
         self
     }
 
+    /// A pack of `capacity_ah`, whose reported current is what moved its `SoC`.
+    #[must_use]
+    pub fn with_capacity(mut self, capacity_ah: f32) -> Self {
+        self.capacity_ah = Some(capacity_ah).filter(|c| c.is_finite() && *c > 0.0);
+        self
+    }
+
     /// Drains as hard as `load` says the robot works: `idle_drain_per_cycle` each
     /// read standing, rising to the full drain with its share, so a robot left
     /// standing keeps its charge far longer than one driving.
@@ -189,10 +204,26 @@ impl VirtualBattery {
         #[allow(clippy::cast_possible_truncation)]
         let now = self.epoch.elapsed().as_millis() as u64;
         let draining = self.drain_per_cycle > 0.0;
-        let (current, state) = match (self.charging, draining) {
+        let (fixed, state) = match (self.charging, draining) {
             (true, _) => (-PACK_CURRENT_A, ChargeState::Charging),
             (false, true) => (PACK_CURRENT_A, ChargeState::Discharging),
             (false, false) => (0.0, ChargeState::Idle),
+        };
+        let since_ms = self
+            .telemetry
+            .as_ref()
+            .map_or(0, |t| now.saturating_sub(t.timestamp_ms));
+        let moved = self.soc_before - self.soc;
+        // A pack held at empty or full moves no SoC: it reads the fixed current,
+        // as a charger still powering a full pack does.
+        let current = match self.capacity_ah {
+            Some(capacity) if since_ms > 0 && moved.abs() > 0.0 => {
+                // A read interval in ms is small, which f32 holds exactly.
+                #[allow(clippy::cast_precision_loss)]
+                let hours = since_ms as f32 / 3_600_000.0;
+                moved * capacity / hours
+            }
+            _ => fixed,
         };
         #[allow(clippy::cast_precision_loss)]
         // RATIONALE: CELLS is a small constant; f32 holds it exactly.
@@ -263,6 +294,7 @@ impl DeviceDriver for VirtualBattery {
             return Err(DeviceError::NotConnected);
         }
         self.link.request(&mut self.connected)?;
+        self.soc_before = self.soc;
         if let Some(supply) = self.supply.as_mut() {
             self.charging = supply.powered();
             if self.charging && self.soc >= 1.0 {
@@ -549,5 +581,36 @@ mod tests {
         supply.on.store(false, std::sync::atomic::Ordering::Relaxed);
         b.read().unwrap();
         assert_eq!(supply.full.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_pack_with_a_capacity_reports_the_current_that_moved_its_soc() {
+        let mut b = connected_battery(0.5, 0.001).with_capacity(100.0);
+        b.set_charging(true);
+        b.read().unwrap();
+        let first_ms = BmsPort::latest_telemetry(&b).unwrap().timestamp_ms;
+        std::thread::sleep(Duration::from_millis(50));
+        b.read().unwrap();
+        let frame = BmsPort::latest_telemetry(&b).unwrap();
+        // 0.001 of a 100 Ah pack is 0.1 Ah charged over the read interval.
+        let interval_ms = u16::try_from(frame.timestamp_ms - first_ms).unwrap();
+        let hours = f32::from(interval_ms) / 3_600_000.0;
+        let expected = -0.1 / hours;
+        assert!(
+            ((frame.pack_current_a - expected) / expected).abs() < 1e-3,
+            "current {} A, expected {expected} A",
+            frame.pack_current_a
+        );
+    }
+
+    #[test]
+    fn a_full_pack_with_a_capacity_still_reads_its_charger() {
+        let mut b = connected_battery(1.0, 0.001).with_capacity(100.0);
+        b.set_charging(true);
+        b.read().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        b.read().unwrap();
+        let frame = BmsPort::latest_telemetry(&b).unwrap();
+        assert!((frame.pack_current_a + PACK_CURRENT_A).abs() < 1e-6);
     }
 }
