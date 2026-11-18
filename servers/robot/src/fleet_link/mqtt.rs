@@ -8,7 +8,10 @@
 //! reads them. A state frame goes out whenever what the robot does changes and at
 //! least every [`STATE_HEARTBEAT`]: the fleet takes a robot it no longer hears for
 //! lost. A frame that cannot go out at once is dropped, not queued; the next one
-//! says what holds then.
+//! says what holds then. Off the broker no frame is queued at all, so the first
+//! the fleet hears again is what holds then; the alarms raised meanwhile ride it,
+//! and the doors left open that the frames of the last moments before the link
+//! was found down carried are carried again.
 //!
 //! What the fleet sends is handled one message at a time, in the order it came,
 //! and a task's path is started there, so an interrupt reaches the runtime after
@@ -24,7 +27,9 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use probe_fleet_interface::equipment::{DoorFailure, DoorPlace, EquipmentStep, HandshakeFailure};
+use probe_fleet_interface::equipment::{
+    DoorFailure, DoorLeftOpen, DoorPlace, EquipmentStep, HandshakeFailure,
+};
 use probe_fleet_interface::types::LoadAboard;
 use probe_fleet_interface::{
     CANCELLED, CHARGE_STOPPED, HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
@@ -61,6 +66,12 @@ const CHANGE_POLL: Duration = Duration::from_millis(100);
 
 /// How long the link rests before dialling again when no broker answers.
 const REDIAL_PAUSE: Duration = Duration::from_millis(500);
+
+/// How far back a state frame that went out may still be lost when the link is
+/// found off its broker: a link that falls silent is found so only after up to
+/// two keep-alive periods of the broker connection, and the frames of that time
+/// leave with the session.
+const UNCONFIRMED: Duration = Duration::from_secs(15);
 
 /// How long the robot may stay off its fleet's broker before it raises
 /// `FLEET_LINK_LOST`: long enough to ride through a reconnect after a roam between
@@ -363,6 +374,9 @@ struct Seat {
     /// The number of the counters' report chain row published last on this
     /// connection.
     counters_sent: Mutex<Option<u64>>,
+    /// Whether the link is on its broker: while it is not, no state frame is
+    /// queued.
+    up: watch::Receiver<bool>,
 }
 
 /// The alarms the state frames answer for beyond those standing, which reach the
@@ -375,6 +389,14 @@ struct FrameAlarms {
     unsent: ActiveAlarms,
     /// The ones the last state frame that went out carried.
     sent: ActiveAlarms,
+    /// The doors left open that the frames of the last [`UNCONFIRMED`] carried,
+    /// by when each frame went out. A link found down may have lost those frames,
+    /// so the doors are carried again.
+    ///
+    /// The alarms a lost frame carried are not: a frame's alarms are the set
+    /// standing as it goes out, and one long down, carried again, would read as
+    /// standing now.
+    doors_sent: std::collections::VecDeque<(Instant, Vec<DoorLeftOpen>)>,
 }
 
 impl Seat {
@@ -464,7 +486,7 @@ impl Seat {
             )
             .await;
         self.report();
-        self.publish_counters(true).await;
+        self.publish_counters(true);
         if let Some(book) = &self.feed.counters {
             book.ask_report();
         }
@@ -474,7 +496,13 @@ impl Seat {
     /// unless it is the one this connection published last or `again` asks for it
     /// again: the fleet holds the robot's counters by it. Nothing on a robot that
     /// keeps none or has no row yet. See ADR-091.
-    async fn publish_counters(&self, again: bool) {
+    ///
+    /// It never waits on the request queue: the task that beats the state frames
+    /// calls it, and waiting there on a queue the link down keeps full would stop
+    /// the frames and what the robot drives by with them. A row that cannot go out
+    /// now, or off the broker, goes out on a later call, and every connection
+    /// publishes the newest again.
+    fn publish_counters(&self, again: bool) {
         let Some(row) = self
             .feed
             .counters
@@ -483,49 +511,77 @@ impl Seat {
         else {
             return;
         };
-        {
-            let mut sent = lock(&self.counters_sent);
-            if !again && *sent == Some(row.seq) {
-                return;
-            }
-            *sent = Some(row.seq);
+        let mut sent = lock(&self.counters_sent);
+        if (!again && *sent == Some(row.seq)) || !*self.up.borrow() {
+            return;
         }
         let robot = self.robot();
         let counters = pb::RobotCounters {
             robot_id: robot.to_string(),
             head: Some(chain_row_to_pb(&row)),
         };
-        let _ = self
-            .client
-            .publish(
-                counters_topic(robot),
-                QoS::AtLeastOnce,
-                true,
-                counters.encode_to_vec(),
-            )
-            .await;
+        let published = self.client.try_publish(
+            counters_topic(robot),
+            QoS::AtLeastOnce,
+            true,
+            counters.encode_to_vec(),
+        );
+        if published.is_ok() {
+            *sent = Some(row.seq);
+        }
     }
 
     /// Reports the state now, without waiting on a full request queue. The alarms
     /// raised meanwhile are reported with it, and the next frame carries them only
     /// if they still stand or this one could not go out.
+    ///
+    /// Off the broker the frame is not queued: queued, it would reach the fleet
+    /// after the link came back and ahead of the frames that say what holds then.
+    /// The connection's first frame carries what this one would have.
     fn report(&self) -> pb::RobotState {
         let mut link = self.link();
         let mut held = lock(&self.alarms);
         let alarms = self.feed.reported_alarms(&mut held.unsent);
         let frame = self.feed.frame(&link, &alarms);
-        let sent = self.client.try_publish(
-            state_topic(link.robot_id()),
-            QoS::AtLeastOnce,
-            true,
-            frame.encode_to_vec(),
-        );
-        if sent.is_ok() {
+        let sent = *self.up.borrow()
+            && self
+                .client
+                .try_publish(
+                    state_topic(link.robot_id()),
+                    QoS::AtLeastOnce,
+                    true,
+                    frame.encode_to_vec(),
+                )
+                .is_ok();
+        if sent {
             held.unsent = ActiveAlarms::NONE;
             held.sent = alarms;
-            link.doors_left_open_sent(frame.doors_left_open.len());
+            let doors = link.doors_left_open_sent(frame.doors_left_open.len());
+            let now = Instant::now();
+            while held
+                .doors_sent
+                .front()
+                .is_some_and(|(at, _)| now.duration_since(*at) > UNCONFIRMED)
+            {
+                held.doors_sent.pop_front();
+            }
+            if !doors.is_empty() {
+                held.doors_sent.push_back((now, doors));
+            }
         }
         frame
+    }
+
+    /// The link was found off its broker: the doors left open that the frames of
+    /// the last [`UNCONFIRMED`] carried are carried again, as the session that
+    /// took those frames is gone and with it what it had not yet passed on.
+    fn link_dropped(&self) {
+        let mut link = self.link();
+        let doors = std::mem::take(&mut lock(&self.alarms).doors_sent)
+            .into_iter()
+            .flat_map(|(_, doors)| doors)
+            .collect();
+        link.doors_left_open_again(doors);
     }
 
     /// Carries out what the fleet asked, reports the state that follows, then
@@ -1244,6 +1300,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         .first()
         .ok_or_else(|| "the fleet link names no broker".to_owned())?;
     let (client, mut eventloop) = AsyncClient::new(options(first), 32);
+    let (up, up_seen) = watch::channel(false);
     let seat = Arc::new(Seat {
         link: Mutex::new(link),
         client,
@@ -1251,6 +1308,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         tls: brokers.tls.clone(),
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        up: up_seen.clone(),
     });
 
     let beating = Arc::clone(&seat);
@@ -1263,7 +1321,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
                 _ = beat.tick() => last = Some(beating.report()),
                 _ = poll.tick() => {
                     beating.drive_by().await;
-                    beating.publish_counters(false).await;
+                    beating.publish_counters(false);
                     let now = beating.frame();
                     if last.as_ref().is_none_or(|last| changed(last, &now)) {
                         last = Some(beating.report());
@@ -1297,8 +1355,8 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         }
     });
 
-    let (up, up_seen) = watch::channel(false);
     tokio::spawn(watch_link(up_seen, seat.feed.control.clone()));
+    let dropping = Arc::clone(&seat);
 
     let addrs = brokers.addrs;
     tokio::spawn(async move {
@@ -1316,7 +1374,9 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
                 Ok(_) => {}
                 Err(e) => {
                     tracing::debug!("fleet link: broker unreachable: {e}");
-                    up.send_replace(false);
+                    if up.send_replace(false) {
+                        dropping.link_dropped();
+                    }
                     if addrs.len() > 1 {
                         eventloop.mqtt_options = options(&addrs[next]);
                         next = (next + 1) % addrs.len();

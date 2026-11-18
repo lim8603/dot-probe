@@ -2516,8 +2516,19 @@ fn a_door_left_open_rides_the_next_frame_out_once() {
     assert_eq!(frame.doors_left_open[0].equipment_id, "door-1");
     assert_eq!(frame.doors_left_open[0].stage, 6);
     assert_eq!(state(&link).doors_left_open.len(), 1, "until one goes out");
-    link.doors_left_open_sent(frame.doors_left_open.len());
+    let sent = link.doors_left_open_sent(frame.doors_left_open.len());
     assert!(state(&link).doors_left_open.is_empty());
+
+    // The link found down after that frame went out: it is carried again, ahead
+    // of a door left open since.
+    link.left_door_open(job.run, "door-2", 6);
+    link.doors_left_open_again(sent);
+    let again: Vec<_> = state(&link)
+        .doors_left_open
+        .into_iter()
+        .map(|door| door.equipment_id)
+        .collect();
+    assert_eq!(again, ["door-1", "door-2"]);
 }
 
 /// A release of more of task `task`'s route, up to its node `until`, numbered
