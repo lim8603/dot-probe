@@ -401,6 +401,10 @@ pub struct RobotStateUpdated {
     /// robot without field sets, or one that does not say. See ADR-105.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field_stand_reach_m: Option<f64>,
+    /// The robot's wireless link as it read it for this frame. `None` on a
+    /// robot that does not report one. See ADR-110.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<crate::link_report::LinkSample>,
     /// Optional extra fields (vendor-specific telemetry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Value>,
@@ -455,6 +459,7 @@ impl RobotStateUpdated {
             self_check: None,
             drive_limits: None,
             field_stand_reach_m: None,
+            link: None,
             extra: None,
             handover: crate::handover::HandoverReport::default(),
         }

@@ -866,6 +866,55 @@ async fn a_door_closure_is_written_with_who() {
     assert_eq!(role, "Operator");
 }
 
+/// A gap in a robot's reports is written with where it was last heard and
+/// heard again and the link it last reported (ADR-110).
+#[tokio::test]
+async fn a_link_drop_is_written_with_its_place_and_last_link() {
+    use probe_fleet_interface::{LinkMedium, LinkSample};
+    use probe_fleet_server::link_drops::LinkDrop;
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let robot = Uuid::new_v4();
+    ledger
+        .record_link_drop(&LinkDrop {
+            robot_id: robot,
+            started_wall_ms: 1_795_000_000_000,
+            duration: std::time::Duration::from_millis(4_200),
+            from: (12.5, 3.0),
+            to: (14.0, 3.0),
+            link_before: Some(LinkSample {
+                medium: LinkMedium::Wifi,
+                signal_dbm: Some(-83),
+                attach_id: Some("AP2".into()),
+                ..Default::default()
+            }),
+        })
+        .await
+        .unwrap();
+    let (duration, from_x, to_x, medium, signal, attach): (
+        i64,
+        f64,
+        f64,
+        Option<String>,
+        Option<i32>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT duration_ms, from_x, to_x, medium, signal_dbm, attach_id \
+         FROM ledger.link_drops WHERE robot_id = $1",
+    )
+    .bind(robot)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(duration, 4_200);
+    assert!((from_x - 12.5).abs() < 1e-9 && (to_x - 14.0).abs() < 1e-9);
+    assert_eq!(medium.as_deref(), Some("wifi"));
+    assert_eq!(signal, Some(-83));
+    assert_eq!(attach.as_deref(), Some("AP2"));
+}
+
 /// The fleet keeps the newest counter row each robot reported, byte for byte,
 /// even one numbered lower than the row before; the same row again changes
 /// nothing (ADR-091).

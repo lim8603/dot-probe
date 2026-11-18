@@ -133,6 +133,7 @@
 | `03_design_artifacts/domain_model.md` | 기준 본문 | 중간 | 도메인 구조 기준 |
 | `03_design_artifacts/domain_principles.md` | 기준 본문 | 낮음 | 현장 사실 · 설계 판정 원칙(#239 신설 · Master 승인). 새 원칙은 Master 확정 때만 |
 | `03_design_artifacts/interface_contract.md` | 기준 본문 | 중간 | 인터페이스 계약 기준 |
+| `03_design_artifacts/layout_lessons.md` | 기준 본문 | 중간 | 레이아웃 배치 교훈(#460 신설 · Master 요청) — 판 · 드릴 · 리뷰에서 배치가 원인으로 드러난 것 · 처음 레이아웃을 만들 때의 점검표. 입력(현장 지식)은 `data/site_knowledge/`, 정본 결정은 ADR |
 | `03_design_artifacts/tech_stack.md` | 기준 본문 | 중간 | ADR과 연결되는 기술 등록부 |
 | `03_design_artifacts/ui_spec.md` | 기준 본문 | 높음 | 고누적 후보 |
 | `03_design_artifacts/templates/adr_template.md` | 템플릿 | 낮음 | 직접 운영 금지 |

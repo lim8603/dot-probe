@@ -138,6 +138,9 @@ const EVENTS_BUFFER: usize = 1024;
 /// minutes and again on connecting, so this holds every robot reconnecting at
 /// once with room to spare.
 const COUNTERS_BUFFER: usize = 4096;
+/// Link drops on their way to the ledger. Each ends a gap of seconds, so even
+/// every robot dropping at once fits with room to spare.
+const LINK_DROPS_BUFFER: usize = 4096;
 const SAFETY_BUFFER: usize = 256;
 
 /// Bound on how long an interrupt send may wait on a saturated Actor command
@@ -344,6 +347,7 @@ struct RobotActor {
     undelivered_tx: mpsc::UnboundedSender<(Uuid, Interrupt)>,
     safety_tx: mpsc::Sender<SafetyEvent>,
     counters_tx: mpsc::Sender<probe_fleet_interface::RobotCounters>,
+    link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
     command_rx: mpsc::Receiver<Command>,
     /// Fleet-wide Fast Path interrupts (e.g. emergency stop) — bypasses the tick.
     estop_rx: broadcast::Receiver<Interrupt>,
@@ -559,6 +563,17 @@ impl RobotActor {
             off_worker(|| self.interrupt(&Interrupt::EmergencyStop));
         }
 
+        for drop in self.session.take_link_drops() {
+            // A drop lost here is a gap missing from the dead-spot map, a
+            // statistic; a closed channel is a fleet that keeps none.
+            if let Err(mpsc::error::TrySendError::Full(drop)) = self.link_drops_tx.try_send(drop) {
+                tracing::warn!(
+                    robot = %drop.robot_id,
+                    "link drop dropped: the ledger's link-drop channel is full",
+                );
+            }
+        }
+
         for row in self.session.take_counters() {
             // A row dropped here is not lost: the robot keeps its whole chain
             // and sends the newest row again on connecting (ADR-091). A closed
@@ -641,6 +656,9 @@ pub struct FleetRuntime {
     counters_tx: mpsc::Sender<probe_fleet_interface::RobotCounters>,
     /// Taken once by whoever keeps the fleet's copy of the counters.
     counters_rx: Option<mpsc::Receiver<probe_fleet_interface::RobotCounters>>,
+    link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
+    /// Taken once by whoever keeps the link drops for the dead-spot map.
+    link_drops_rx: Option<mpsc::Receiver<crate::link_drops::LinkDrop>>,
     /// Fleet-wide Fast Path interrupt bus — Actors subscribe, the Fast Path
     /// broadcasts an emergency stop on it.
     estop_tx: broadcast::Sender<Interrupt>,
@@ -1032,6 +1050,7 @@ impl FleetRuntime {
         let safety_log = Arc::new(Mutex::new(Vec::new()));
         let (estop_tx, _) = broadcast::channel(SAFETY_BUFFER);
         let (counters_tx, counters_rx) = mpsc::channel(COUNTERS_BUFFER);
+        let (link_drops_tx, link_drops_rx) = mpsc::channel(LINK_DROPS_BUFFER);
         let estop_latch = Arc::new(EstopLatch::default());
         let fast_path = tokio::spawn(fast_path_loop(safety_rx, Arc::clone(&safety_log)));
 
@@ -1047,6 +1066,8 @@ impl FleetRuntime {
             safety_log,
             counters_tx,
             counters_rx: Some(counters_rx),
+            link_drops_tx,
+            link_drops_rx: Some(link_drops_rx),
             estop_tx,
             estop_latch,
             fleet_epoch: Uuid::new_v4().to_string(),
@@ -2450,6 +2471,7 @@ impl FleetRuntime {
             undelivered_tx: self.undelivered_tx.clone(),
             safety_tx: self.safety_tx.clone(),
             counters_tx: self.counters_tx.clone(),
+            link_drops_tx: self.link_drops_tx.clone(),
             command_rx,
             estop_rx: self.estop_tx.subscribe(),
             poll_dt_ms: self.poll_dt_ms,
@@ -2637,6 +2659,13 @@ impl FleetRuntime {
     #[cfg(feature = "serve")]
     pub fn set_loop_beat(&mut self, beat: crate::lease::LoopBeat) {
         self.loop_beat = Some(beat);
+    }
+
+    /// The robots' link drops as they come, taken once by whoever keeps them
+    /// for the dead-spot map. They go past the tick: nothing the fleet decides
+    /// reads them. Dropping the receiver keeps none. See ADR-110.
+    pub fn take_link_drops_rx(&mut self) -> Option<mpsc::Receiver<crate::link_drops::LinkDrop>> {
+        self.link_drops_rx.take()
     }
 
     /// The robots' counter rows as they come, taken once by whoever keeps the

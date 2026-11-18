@@ -171,6 +171,59 @@ pub struct RobotLive {
     /// still starting up or still holds its charge task, and a failed step's
     /// grade is its alarm's, so the console reads those, not this. See ADR-090.
     pub self_check: Option<SelfCheckLive>,
+    /// The robot's wireless link as it read it for its latest report. `None`
+    /// from a robot that does not report one and on rewind frames recorded
+    /// before this field existed. For the screen and the dead-spot map only.
+    /// See ADR-110.
+    pub link: Option<LinkLive>,
+}
+
+/// A robot's wireless link sample as the console shows it. A value the robot
+/// could not read is `None`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct LinkLive {
+    /// `wifi`, `cellular` or `unknown`.
+    pub medium: String,
+    /// Wi-Fi: the RSSI. Cellular: the RSRP. dBm.
+    pub signal_dbm: Option<i32>,
+    /// Wi-Fi: the SNR. Cellular: the SINR. dB.
+    pub quality_db: Option<i32>,
+    /// Cellular only: the RSRQ, dB.
+    pub rsrq_db: Option<i32>,
+    /// Wi-Fi: the access point's BSSID. Cellular: the cell id.
+    pub attach_id: Option<String>,
+    /// Wi-Fi: the channel, as `ch36`. Cellular: the band, as `n78`.
+    pub band: Option<String>,
+    /// Retries since the robot booted.
+    pub retries: Option<u64>,
+    /// Failures since the robot booted.
+    pub failures: Option<u64>,
+    /// Moves to another access point or cell since the robot booted.
+    pub attach_changes: Option<u64>,
+}
+
+impl LinkLive {
+    /// The console's view of a reported sample.
+    #[must_use]
+    pub fn from_sample(sample: &probe_fleet_interface::LinkSample) -> Self {
+        use probe_fleet_interface::LinkMedium;
+        Self {
+            medium: match sample.medium {
+                LinkMedium::Wifi => "wifi",
+                LinkMedium::Cellular => "cellular",
+                LinkMedium::Unknown => "unknown",
+            }
+            .to_owned(),
+            signal_dbm: sample.signal_dbm,
+            quality_db: sample.quality_db,
+            rsrq_db: sample.rsrq_db,
+            attach_id: sample.attach_id.clone(),
+            band: sample.band.clone(),
+            retries: sample.retries,
+            failures: sample.failures,
+            attach_changes: sample.attach_changes,
+        }
+    }
 }
 
 /// A robot's self check as the console shows it.
@@ -379,6 +432,7 @@ impl RobotLive {
             payload_aboard: None,
             load: snapshot.load,
             self_check: snapshot.self_check.as_ref().map(SelfCheckLive::from_check),
+            link: snapshot.link.as_ref().map(LinkLive::from_sample),
         }
     }
 

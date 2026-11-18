@@ -44,9 +44,11 @@ pub(super) struct Busyness {
 pub struct BusyWeights {
     /// How long one reading is used before the next is taken.
     pub every_ms: u32,
-    /// The least a robot standing on a node or a link adds to it. One that has
-    /// stood longer adds the time it has stood: a robot that has waited long is
-    /// likely to wait as long again.
+    /// The least a robot standing on a node or a link adds to it, and to the
+    /// nodes traffic holds with that node. One that has stood longer adds the
+    /// time it has stood: a robot that has waited long is likely to wait as
+    /// long again. One charging adds instead the time its charge has still to
+    /// go, past [`cap_ms`](Self::cap_ms), as that is known rather than guessed.
     pub standing_ms: u32,
     /// What a robot driving a link adds to it for one that follows.
     pub following_ms: u32,
@@ -91,11 +93,19 @@ const STANDING_MPS: f64 = 0.05;
 struct Tally {
     nodes: HashMap<String, u32>,
     links: HashMap<String, u32>,
+    /// What robots known to stand on add to nodes, beyond the cap: the cap
+    /// bounds a guess, and the time a charge has still to go is not one.
+    known_nodes: HashMap<String, u32>,
 }
 
 impl Tally {
     fn node(&mut self, id: &str, ms: u32) {
         let at = self.nodes.entry(id.to_owned()).or_default();
+        *at = at.saturating_add(ms);
+    }
+
+    fn known_node(&mut self, id: &str, ms: u32) {
+        let at = self.known_nodes.entry(id.to_owned()).or_default();
         *at = at.saturating_add(ms);
     }
 
@@ -105,18 +115,23 @@ impl Tally {
     }
 
     fn capped(self, cap_ms: u32) -> Busyness {
-        let sorted = |places: HashMap<String, u32>| {
-            let mut places: Vec<(String, u32)> = places
+        let sorted = |places: HashMap<String, u32>, known: HashMap<String, u32>| {
+            let mut summed: HashMap<String, u32> = places
                 .into_iter()
-                .filter(|(_, ms)| *ms > 0)
                 .map(|(id, ms)| (id, ms.min(cap_ms)))
                 .collect();
+            for (id, ms) in known {
+                let at = summed.entry(id).or_default();
+                *at = at.saturating_add(ms);
+            }
+            let mut places: Vec<(String, u32)> =
+                summed.into_iter().filter(|(_, ms)| *ms > 0).collect();
             places.sort();
             places
         };
         let ms = Busy {
-            nodes: sorted(self.nodes),
-            links: sorted(self.links),
+            nodes: sorted(self.nodes, self.known_nodes),
+            links: sorted(self.links, HashMap::new()),
         };
         let seconds = |places: &[(String, u32)]| {
             places
@@ -177,6 +192,7 @@ impl FleetCore {
             .map(|l| ((l.from.as_str(), l.to.as_str()), l.id.as_str()))
             .collect();
         let mut tally = Tally::default();
+        let partners = world.node_pairs.partners();
 
         for input in inputs.iter().filter(|i| i.localized && !i.silent) {
             let robot = input.robot_id;
@@ -195,8 +211,23 @@ impl FleetCore {
                 let ms = u32::try_from(stood)
                     .unwrap_or(u32::MAX)
                     .max(weights.standing_ms);
+                let charge_left = self
+                    .charge_left_ms(robot, input.battery, now)
+                    .map(|left| u32::try_from(left).unwrap_or(u32::MAX));
                 match node {
-                    Some(node) => tally.node(node, ms),
+                    // The nodes traffic holds with the one it stands on are
+                    // in the way as much: a robot charging off an aisle closes
+                    // the aisle to whoever passes it.
+                    Some(node) => {
+                        for place in std::iter::once(node)
+                            .chain(partners.get(node).into_iter().flatten().map(String::as_str))
+                        {
+                            match charge_left {
+                                Some(left) => tally.known_node(place, left),
+                                None => tally.node(place, ms),
+                            }
+                        }
+                    }
                     None => {
                         for place in on_links {
                             let (from, to) = (place.link.0.as_str(), place.link.1.as_str());
@@ -243,6 +274,28 @@ impl FleetCore {
             }
         }
         tally.capped(weights.cap_ms)
+    }
+
+    /// How long (sim ms) `robot`, at `soc`, has still to charge to its cycle's
+    /// target: at the rate this charge has gone at, or early in it at the rate
+    /// the robot last charged at. `None` for a robot not charging, or one
+    /// whose rate is not known yet.
+    fn charge_left_ms(&self, robot: Uuid, soc: f64, now: u64) -> Option<u64> {
+        let cycle = self
+            .charge_assignments
+            .get(&robot)
+            .filter(|c| c.stage == super::ChargeStage::Charging)?;
+        let rate = cycle
+            .charging_from
+            .and_then(|from| super::charge_rate(from, now, soc))
+            .or_else(|| self.charge_rates.get(&robot).copied())?;
+        let left = (cycle.target_soc - soc).max(0.0) / rate;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "non-negative and finite, from a positive rate"
+        )]
+        Some(left.round() as u64)
     }
 
     /// How many robots hold or wait for each zone that some robot waits for,
@@ -383,6 +436,80 @@ mod tests {
         assert_eq!(
             route_to_b(&mut core, &[standing]),
             serde_json::json!(["A", "U", "V", "B"])
+        );
+    }
+
+    /// A robot standing at `C`, a spur 2.5 m off `M` on the quick way, closes
+    /// `M` as much: traffic holds the two together. Charging there, it costs
+    /// both the time its charge has still to go, past the cap; otherwise the
+    /// capped guess its stand gives.
+    #[test]
+    fn a_robot_charging_beside_the_way_costs_it_the_charge_left() {
+        let reading = |charging: bool| {
+            let graph = RouteGraph::from_nodes_and_links(
+                vec![
+                    node("A", 0.0, 0.0),
+                    node("M", 10.0, 0.0),
+                    node("B", 20.0, 0.0),
+                    node("C", 10.0, -2.5),
+                ],
+                &[
+                    link("AM", "A", "M"),
+                    link("MB", "M", "B"),
+                    link("MC", "M", "C"),
+                    link("CM", "C", "M"),
+                ],
+            );
+            let mut core = FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(graph.clone())),
+                Box::new(BasicTrafficManager::new()),
+            )
+            .with_world(graph, vec![]);
+            let robot = Uuid::new_v4();
+            let mut at_c = input(robot, 10.0, -2.5, false);
+            at_c.battery = 0.3;
+            at_c.footprint = Some(crate::node_pairs::Footprint {
+                length_m: 2.0,
+                width_m: 1.2,
+                field_side_margin_m: 0.3,
+                field_front_margin_m: 0.5,
+            });
+            if charging {
+                core.charge_assignments.insert(
+                    robot,
+                    super::super::ChargeAssignment {
+                        charger: probe_charger::ChargerId("CHG".to_owned()),
+                        stage: super::super::ChargeStage::Charging,
+                        nav_task: Uuid::new_v4(),
+                        charge_task: Uuid::new_v4(),
+                        target_soc: 0.9,
+                        dock_node: Some("C".to_owned()),
+                        dock_xy: (10.0, -2.5),
+                        step: None,
+                        releasing_since_ms: None,
+                        charging_from: None,
+                        for_work: false,
+                        rise_from: None,
+                        jump_from: None,
+                    },
+                );
+                // 0.1 % a second: 0.6 to go takes ten minutes.
+                core.charge_rates.insert(robot, 0.000_001);
+            }
+            let inputs = [at_c];
+            core.refresh_node_pairs(&inputs);
+            core.read_spots(&inputs);
+            let world = core.world.as_ref().expect("a world");
+            core.read_the_way(world, &inputs, 0).ms.nodes
+        };
+        assert_eq!(
+            reading(true),
+            [("C".to_owned(), 600_000), ("M".to_owned(), 600_000)]
+        );
+        assert_eq!(
+            reading(false),
+            [("C".to_owned(), 5_000), ("M".to_owned(), 5_000)]
         );
     }
 

@@ -78,7 +78,7 @@ use probe_fleet_server::witness::{self, HaDb, Witness};
 use probe_fleet_server::world_install::{BOOT_WORLD_MAP, world_install};
 use probe_fleet_server::ws_auth::WsAuth;
 use probe_fleet_server::{
-    ledger_outbox, ledger_restore, ledger_retention, ledger_stream, robot_counters,
+    ledger_outbox, ledger_restore, ledger_retention, ledger_stream, link_drops, robot_counters,
 };
 use probe_host_interface::HostSystem;
 use probe_router_astar::AstarRouter;
@@ -1072,6 +1072,21 @@ fn spawn_counters_copy(intake: &Intake, runtime: &mut FleetRuntime) {
             robot_counters::spawn(opened.clone(), rows);
         }
         Intake::Volatile | Intake::Unavailable => drop(rows),
+    }
+}
+
+/// The robots' link drops go to the ledger for the dead-spot map, once it is
+/// reached. A fleet without a ledger keeps none. See ADR-110.
+fn spawn_link_drops(intake: &Intake, runtime: &mut FleetRuntime) {
+    let Some(drops) = runtime.take_link_drops_rx() else {
+        return;
+    };
+    match intake {
+        Intake::Ledger(ledger) => {
+            link_drops::spawn(watch::channel(Some(ledger.clone())).1, drops);
+        }
+        Intake::Connecting(opened) => link_drops::spawn(opened.clone(), drops),
+        Intake::Volatile | Intake::Unavailable => drop(drops),
     }
 }
 
@@ -2486,6 +2501,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let last_solution = restore_from_ledger(&mut runtime, &intake, &order_host, epoch).await?;
     spawn_retention_sweep(&intake, &order_host);
     spawn_counters_copy(&intake, &mut runtime);
+    spawn_link_drops(&intake, &mut runtime);
 
     wire_runtime_options(&mut runtime)?;
 
