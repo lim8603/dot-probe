@@ -2697,13 +2697,28 @@ test('monitor - while following, the nearest node band says how far the node lie
   await expect(band).toHaveCount(0);
 });
 
-/** The page point a site coordinate is drawn at, through the dev hook, once the map has drawn. */
+/**
+ * The page point a site coordinate is drawn at, through the dev hook, once the map has drawn and
+ * holds still. A popup opening pans the map into view; measured while that pan runs, the point is
+ * where the marker was, not where a click lands on it.
+ */
 async function pagePoint(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
   await page.waitForFunction(() => {
-    const hook = (window as unknown as { __probeLayoutTest?: { map: { getPixelFromCoordinate(c: number[]): number[] | null } } })
-      .__probeLayoutTest;
-    return Boolean(hook?.map.getPixelFromCoordinate([0, 0]));
+    const hook = (
+      window as unknown as {
+        __probeLayoutTest?: {
+          map: {
+            getPixelFromCoordinate(c: number[]): number[] | null;
+            getView(): { getAnimating(): boolean; getInteracting(): boolean };
+          };
+        };
+      }
+    ).__probeLayoutTest;
+    const view = hook?.map.getView();
+    return Boolean(hook?.map.getPixelFromCoordinate([0, 0])) && !view!.getAnimating() && !view!.getInteracting();
   });
+  // The frame that ends a pan is drawn on the next animation frame; the pixel is read from it.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   return page.evaluate(
     ([sx, sy]) => {
       const map = (
