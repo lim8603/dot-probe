@@ -2612,7 +2612,11 @@ test('monitor - following a robot keeps it in place, turns the map with its head
   await pickLive(page, live.name);
 
   // A person cannot twist the map: only a follow turns it, and nothing else would turn it back.
+  // Picking the solution builds its map afresh: measured before that map has drawn, the box is the
+  // one being taken down.
+  await pagePoint(page, 0, 0);
   const canvas = page.locator('.ol-viewport').first();
+  await expect(canvas).toBeVisible();
   const box = (await canvas.boundingBox())!;
   await page.keyboard.down('Alt');
   await page.keyboard.down('Shift');
