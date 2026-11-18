@@ -684,7 +684,18 @@
     "headingUp": "Heading up",
     "northUp": "North up",
     "noPose": "The robot has no position to follow",
-    "lost": "The robot's position is unknown; the map stays where it last was"
+    "lost": "The robot's position is unknown; the map stays where it last was",
+    "nearest": "Nearest node",
+    "ahead": "{{m}} m ahead",
+    "behind": "{{m}} m behind",
+    "toLeft": "{{m}} m left",
+    "toRight": "{{m}} m right",
+    "onNode": "On the node",
+    "turnLeft": "turn {{deg}}° left",
+    "turnRight": "turn {{deg}}° right",
+    "headingOk": "heading matches",
+    "refIn": "Measured against the link in from {{other}}",
+    "refOut": "Measured against the link out to {{other}}; no link comes in"
   },
   "popup": {
     "close": "Close",

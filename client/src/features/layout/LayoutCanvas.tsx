@@ -1784,33 +1784,55 @@ export default function LayoutCanvas({
     followGlideRef.current = true;
   }, [followHeadingUp]);
 
+  // The latest robot pose and heading choice, and whether an update already waits for the view to
+  // come to rest.
+  const followLatestRef = useRef({ x: followX, y: followY, theta: followTheta, headingUp: followHeadingUp });
+  const followWaitingRef = useRef(false);
+
   // Each update while following: the robot back in place and, heading up, the map turned so it faces
-  // up. Left alone while a pinch or an animation is moving the view, so neither is cut short.
+  // up. While a pinch, a drag or an animation moves the view, the update waits for it to end rather
+  // than cutting it short, then applies the latest pose: a robot that stopped meanwhile sends no
+  // change that would bring the view to it later.
   useEffect(() => {
+    followLatestRef.current = { x: followX, y: followY, theta: followTheta, headingUp: followHeadingUp };
     const map = mapRef.current;
     if (!map || !followOn) return;
-    const view = map.getView();
-    if (view.getAnimating() || view.getInteracting()) return;
-    const current = view.getRotation();
-    const target = followHeadingUp ? followTheta - Math.PI / 2 : 0;
-    // The shortest way round, so a heading crossing ±180° turns the map a little, not all the way.
-    const turn = Math.atan2(Math.sin(target - current), Math.cos(target - current));
-    const rotation = Math.abs(turn) > FOLLOW_ROTATION_DEADBAND || !followHeadingUp ? current + turn : current;
-    const center = followX !== null && followY !== null ? [followX, followY] : view.getCenter();
-    if (followGlideRef.current) {
-      followGlideRef.current = false;
-      const resolution = view.getResolution();
-      view.animate({
-        center,
-        rotation,
-        resolution:
-          resolution !== undefined && resolution > FOLLOW_RESOLUTION ? FOLLOW_RESOLUTION : resolution,
-        duration: 300,
-      });
-      return;
-    }
-    if (center) view.setCenter(center);
-    if (rotation !== current) view.setRotation(rotation);
+    const apply = () => {
+      if (!followingRef.current || mapRef.current !== map) return;
+      const view = map.getView();
+      if (view.getAnimating() || view.getInteracting()) {
+        if (!followWaitingRef.current) {
+          followWaitingRef.current = true;
+          map.once('moveend', () => {
+            followWaitingRef.current = false;
+            apply();
+          });
+        }
+        return;
+      }
+      const { x, y, theta, headingUp } = followLatestRef.current;
+      const current = view.getRotation();
+      const target = headingUp ? theta - Math.PI / 2 : 0;
+      // The shortest way round, so a heading crossing ±180° turns the map a little, not all the way.
+      const turn = Math.atan2(Math.sin(target - current), Math.cos(target - current));
+      const rotation = Math.abs(turn) > FOLLOW_ROTATION_DEADBAND || !headingUp ? current + turn : current;
+      const center = x !== null && y !== null ? [x, y] : view.getCenter();
+      if (followGlideRef.current) {
+        followGlideRef.current = false;
+        const resolution = view.getResolution();
+        view.animate({
+          center,
+          rotation,
+          resolution:
+            resolution !== undefined && resolution > FOLLOW_RESOLUTION ? FOLLOW_RESOLUTION : resolution,
+          duration: 300,
+        });
+        return;
+      }
+      if (center) view.setCenter(center);
+      if (rotation !== current) view.setRotation(rotation);
+    };
+    apply();
   }, [followOn, followX, followY, followTheta, followHeadingUp]);
 
   // Layer visibility mirrors the panel toggles.

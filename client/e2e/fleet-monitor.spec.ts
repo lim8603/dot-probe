@@ -2646,3 +2646,53 @@ test('monitor - following a robot keeps it in place, turns the map with its head
   socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 0, y: 0, theta: 0, localized: false }] }));
   await expect(page.locator('[data-popup-follow]')).toBeDisabled();
 });
+
+test('monitor - while following, the nearest node band says how far the node lies and how far to turn, and turns green on it', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const live = await seedLiveSolution(request, cleanup);
+  let socket: { send(message: string): void } | null = null;
+  // Short of P2 and a little to its left, facing almost the way the link from P1 drives in (east).
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ robots: [{ ...READY_ROBOT, x: 8.3, y: 1.6, theta: 0.02 }] }));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  await page.locator('[data-popup-follow]').click();
+
+  const band = page.locator('[data-nearest-node]');
+  await expect(band).toHaveAttribute('data-nearest-node', 'n2');
+  await expect(band).toContainText('P2');
+  await expect(band.locator('[data-nearest-reference]')).toHaveText('← P1');
+  const detail = band.locator('[data-nearest-detail]');
+  const words = (key: 'ahead' | 'toRight', m: string) => ko.nav[key].replace('{{m}}', m);
+  await expect(detail).toHaveText(`${words('ahead', '0.20')} · ${words('toRight', '0.10')} · ${ko.nav.headingOk}`);
+  await expect(band).toHaveAttribute('data-aligned', 'no');
+
+  // On the node and facing the way in: the band says both and turns green.
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: 0.01 }] }));
+  await expect(detail).toHaveText(`${ko.nav.onNode} · ${ko.nav.headingOk}`);
+  await expect(band).toHaveAttribute('data-aligned', 'yes');
+  await page.screenshot({ path: '../storages/e2e/shots/navigation-aligned.png' });
+
+  // Turned away on the node: it says which way and how far to turn back.
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: 0.5 }] }));
+  await expect(detail).toHaveText(`${ko.nav.onNode} · ${ko.nav.turnRight.replace('{{deg}}', '29')}`);
+  await expect(band).toHaveAttribute('data-aligned', 'no');
+  // The robot stops there and sends nothing new: the map still comes to face its heading, even when
+  // the change arrived while the view was gliding.
+  await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(0.5 - Math.PI / 2, 2);
+  await expect.poll(async () => (await mapView(page)).x).toBeCloseTo(8.45, 2);
+  await page.screenshot({ path: '../storages/e2e/shots/navigation-turn.png' });
+
+  // Without a position there is no node to read against; the lost notice speaks instead.
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 0, y: 0, theta: 0, localized: false }] }));
+  await expect(page.locator('[data-navigation-lost]')).toHaveText(ko.nav.lost);
+  await expect(band).toHaveCount(0);
+});

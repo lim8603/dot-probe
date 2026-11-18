@@ -684,7 +684,18 @@
     "headingUp": "行进方向朝上",
     "northUp": "北向朝上",
     "noPose": "机器人位置未知，无法跟随",
-    "lost": "机器人位置未知，地图停留在最后位置"
+    "lost": "机器人位置未知，地图停留在最后位置",
+    "nearest": "最近节点",
+    "ahead": "前方 {{m}} m",
+    "behind": "后方 {{m}} m",
+    "toLeft": "左侧 {{m}} m",
+    "toRight": "右侧 {{m}} m",
+    "onNode": "已在节点上",
+    "turnLeft": "向左转 {{deg}}°",
+    "turnRight": "向右转 {{deg}}°",
+    "headingOk": "方向一致",
+    "refIn": "以从 {{other}} 进入的连线方向为准",
+    "refOut": "以通往 {{other}} 的连线方向为准（没有进入的连线）"
   },
   "popup": {
     "close": "关闭",

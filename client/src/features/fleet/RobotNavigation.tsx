@@ -9,6 +9,8 @@ import type { AlarmLive, Robot } from './fleetTypes';
 import type { RobotPayload } from './payloadMemory';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import { RobotDashboard, RobotStateChips } from './RobotDashboard';
+import NearestNodeBand from './NearestNodeBand';
+import type { NearestNode } from './nearestNode';
 
 /** Height of every control here: the screen is held beside the robot and worked with a finger. */
 const TOUCH = 48;
@@ -19,7 +21,7 @@ export const NAVIGATION_BOTTOM_PX = 96;
 /**
  * The chrome of the navigation mode, over a map that keeps the followed robot in place: a way out
  * and the robot's name at the top left, the map's orientation at the top right, zoom on the right
- * edge, and the robot's dashboard at the bottom. It replaces the map toolbar and the robot's popup
+ * edge, and at the bottom the nearest node band beside the robot's dashboard. It replaces the map toolbar and the robot's popup
  * while it is on, so the screen a person holds beside the robot shows only what bringing it onto a
  * node needs.
  */
@@ -35,8 +37,11 @@ export default function RobotNavigation({
   onZoomIn,
   onZoomOut,
   bottomClearance,
+  near = null,
 }: {
   robot: Robot;
+  /** The node nearest the robot and how to bring the robot onto it; `null` when the layout has none. */
+  near?: NearestNode | null;
   /** Whether the robot has a position; without one the map stays where it last was, and says so. */
   poseKnown: boolean;
   alarm?: AlarmLive | null;
@@ -141,7 +146,7 @@ export default function RobotNavigation({
       <Stack
         spacing={1}
         alignItems="flex-end"
-        sx={{ position: 'absolute', right: MAP_INSET, bottom: MAP_INSET + bottomClearance, maxWidth: `calc(100% - ${MAP_INSET * 2}px)` }}
+        sx={{ position: 'absolute', left: MAP_INSET, right: MAP_INSET, bottom: MAP_INSET + bottomClearance, pointerEvents: 'none', '& > *': { pointerEvents: 'auto' } }}
       >
         {/* Said where the eyes are: a still map must not read as a robot standing still. */}
         {!poseKnown && (
@@ -153,9 +158,16 @@ export default function RobotNavigation({
             <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>{t('nav.lost')}</Typography>
           </Paper>
         )}
-        <Paper elevation={0} data-navigation-dashboard sx={{ ...mapSurface, px: 2, py: 1.25, width: 420, maxWidth: '100%' }}>
-          <RobotDashboard robot={robot} alarm={alarm} payload={payload} loadDriveLimits={loadDriveLimits} />
-        </Paper>
+        <Stack direction="row" spacing={1.5} alignItems="stretch" sx={{ width: '100%', justifyContent: 'flex-end' }}>
+          {poseKnown && near && <NearestNodeBand near={near} />}
+          <Paper
+            elevation={0}
+            data-navigation-dashboard
+            sx={{ ...mapSurface, px: 2, py: 1.25, width: 420, flex: 'none', maxWidth: '100%', display: 'flex', alignItems: 'center' }}
+          >
+            <RobotDashboard robot={robot} alarm={alarm} payload={payload} loadDriveLimits={loadDriveLimits} />
+          </Paper>
+        </Stack>
       </Stack>
     </Box>
   );

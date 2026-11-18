@@ -684,7 +684,18 @@
     "headingUp": "진행 방향 위",
     "northUp": "북쪽 위",
     "noPose": "로봇의 위치를 몰라 따라갈 수 없습니다",
-    "lost": "로봇의 위치를 몰라 지도가 마지막 위치에 머물러 있습니다"
+    "lost": "로봇의 위치를 몰라 지도가 마지막 위치에 머물러 있습니다",
+    "nearest": "가까운 노드",
+    "ahead": "앞으로 {{m}} m",
+    "behind": "뒤로 {{m}} m",
+    "toLeft": "왼쪽 {{m}} m",
+    "toRight": "오른쪽 {{m}} m",
+    "onNode": "노드 위",
+    "turnLeft": "왼쪽으로 {{deg}}° 돌리기",
+    "turnRight": "오른쪽으로 {{deg}}° 돌리기",
+    "headingOk": "방향 맞음",
+    "refIn": "들어오는 링크(← {{other}}) 방향 기준",
+    "refOut": "나가는 링크(→ {{other}}) 방향 기준 · 들어오는 링크가 없습니다"
   },
   "popup": {
     "close": "닫기",

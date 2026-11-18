@@ -76,6 +76,7 @@ import {
   type OverlayZone,
   type ZoneTaxonomy,
   isUnitPort,
+  layoutArrivalRadius,
   portEnabled,
 } from './overlayTypes';
 import { useRobotModels } from './useRobotModels';
@@ -91,9 +92,6 @@ const LABEL = 84;
  * outside the list show as is.
  */
 const NODE_CONSTRAINT_OPTIONS = ['charging-only', 'no-stop', 'dock', 'no-rotation'];
-
-/** The node arrival radius a layout without its own uses, metres (probe-world `DEFAULT_NODE_ARRIVAL_RADIUS_M`). */
-const DEFAULT_ARRIVAL_RADIUS_M = 0.2;
 
 /** The way a robot faces along a link, as the link card offers it. */
 type Attitude = 'forward' | 'backward' | 'left' | 'right' | 'angle' | 'global';
@@ -620,7 +618,7 @@ export function NodeCard({
   const move = (node: OverlayNode, after: OverlayPose) =>
     run({ kind: 'move', collection: 'nodes', id: node.id, before: node.position, after });
   const radius = commonValue(nodes.map((n) => n.arrival_radius ?? null));
-  const layoutRadius = typeof doc.preserved.node_arrival_radius === 'number' ? doc.preserved.node_arrival_radius : DEFAULT_ARRIVAL_RADIUS_M;
+  const layoutRadius = layoutArrivalRadius(doc);
   const setRadius = (next: number | null) => {
     const commands = nodes.map(
       (node): EditorCommand => ({

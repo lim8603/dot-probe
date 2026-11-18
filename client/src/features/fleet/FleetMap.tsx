@@ -62,6 +62,7 @@ import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
 import RobotPopup from './RobotPopup';
 import RobotNavigation, { NAVIGATION_BOTTOM_PX } from './RobotNavigation';
+import { nearestNode } from './nearestNode';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import { NON_MODAL, useCloseOnOutsidePress } from './nonModalPanel';
 import type { LiveDriveLimits } from './driveLimitsLive';
@@ -497,6 +498,14 @@ export default function FleetMap({
           }
         : null,
     [following, followX, followY, followTheta, followHeadingUp],
+  );
+  // The nearest node and how to bring the robot onto it, read against what the site uses now.
+  const near = useMemo(
+    () =>
+      doc && followX !== null && followY !== null
+        ? nearestNode(doc, { x: followX, y: followY, theta: followTheta }, enabledOf)
+        : null,
+    [doc, followX, followY, followTheta, enabledOf],
   );
 
   /**
@@ -1106,6 +1115,7 @@ export default function FleetMap({
           onZoomIn={view ? () => view.zoomIn() : undefined}
           onZoomOut={view ? () => view.zoomOut() : undefined}
           bottomClearance={REWIND_BAR_PX}
+          near={near}
         />
       )}
       {/*
