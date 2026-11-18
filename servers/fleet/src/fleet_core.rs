@@ -4512,6 +4512,21 @@ struct ChargeAssignment {
     jump_from: Option<(u64, f64)>,
 }
 
+/// The reason a failed charge is recorded with: the robot's `error`, and for a
+/// failed handshake with the charger, its cause after a colon
+/// (`handshake:no_signal`), so the operator reads what to look at rather than
+/// only that the handshake failed. See [`CHARGE_FAILED_CODE`].
+fn failed_charge_reason(error: &str, handshake: Option<&HandshakeFailure>) -> String {
+    let cause = handshake
+        .and_then(|h| h.cause)
+        .and_then(|cause| serde_json::to_value(cause).ok())
+        .and_then(|name| name.as_str().map(str::to_owned));
+    match cause {
+        Some(cause) => format!("{error}:{cause}"),
+        None => error.to_owned(),
+    }
+}
+
 /// A jump in a charging robot's `SoC` (see [`CHARGE_SOC_JUMP_CODE`]).
 #[derive(Debug, Clone)]
 struct SocJump {
@@ -11934,7 +11949,8 @@ impl FleetCore {
                     let noted = task_id == assignment.charge_task
                         && self.note_charge_end(robot_id, &charger, error, handshake.as_ref());
                     if !noted && assignment.stage != ChargeStage::Releasing {
-                        self.note_failed_charge(robot_id, &charger, error);
+                        let reason = failed_charge_reason(error, handshake.as_ref());
+                        self.note_failed_charge(robot_id, &charger, &reason);
                     }
                 }
                 let _ = self.command_charger(&charger, ChargeCommand::Idle);
@@ -21277,6 +21293,34 @@ pub(crate) mod tests {
         };
         assert_eq!(run(false), (true, Some(CHARGE_NOT_RISING.to_owned())));
         assert_eq!(run(true), (false, None), "rising slowly");
+    }
+
+    /// A failed handshake with the charger is recorded with its cause, so the
+    /// operator sees what to look at; any other failure with its error as is.
+    #[test]
+    fn a_failed_charge_handshake_is_recorded_with_its_cause() {
+        use probe_fleet_interface::equipment::PayloadHolder;
+        let handshake = HandshakeFailure {
+            phase: TransferPhase::Before,
+            stage: 2,
+            branch: None,
+            cause: Some(HandshakeCause::NoSignal),
+            retries_used: 0,
+            payload: PayloadHolder::Robot,
+        };
+        assert_eq!(
+            failed_charge_reason("handshake", Some(&handshake)),
+            "handshake:no_signal"
+        );
+        let unknown = HandshakeFailure {
+            cause: None,
+            ..handshake
+        };
+        assert_eq!(
+            failed_charge_reason("handshake", Some(&unknown)),
+            "handshake"
+        );
+        assert_eq!(failed_charge_reason("path_failed", None), "path_failed");
     }
 
     /// A charge whose `SoC` jumps by [`SOC_JUMP`] within a window stands
