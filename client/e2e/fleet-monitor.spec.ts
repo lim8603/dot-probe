@@ -977,6 +977,9 @@ test('monitor - the popup details show the wireless link a robot reports, and no
   await expect(section.locator('[data-link-row="errors"]')).toContainText('4 · 1');
   await expect(section.locator('[data-link-row="moves"]')).toContainText('2');
 
+  // Folded again before closing: with every section open the popup is taller than the map at this
+  // size, and its head is not yet kept on the map.
+  await page.locator('[data-popup-details]').click();
   await page.getByRole('button', { name: ko.popup.close }).click();
   await page.locator('[data-chip="robot"]').click();
   await page.getByRole('option').filter({ hasText: silent.serial_number }).click();
