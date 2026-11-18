@@ -99,6 +99,11 @@ pub const DEFAULT_TARGET_SOC: f64 = 0.9;
 /// where the fleet runs without a world.
 const CHARGER_STAND_M: f64 = 0.5;
 
+/// How many free chargers, the nearest by straight line, are routed to find
+/// the one a robot reaches soonest: a farther one is rarely sooner, and each
+/// route is a search.
+const CHARGERS_ROUTED: usize = 4;
+
 /// How far (m) a robot whose model has no size may stand from the route network
 /// before it is off the graph. See [`FleetCore::set_off_graph_tolerance`].
 pub const DEFAULT_OFF_GRAPH_TOLERANCE_M: f64 = 1.0;
@@ -10862,12 +10867,16 @@ impl FleetCore {
     }
 
     /// Starts cycles for idle, healthy, low-`SoC` robots without one, while a
-    /// free charger is left. A robot between the legs of a mission, or held, may
-    /// carry its payload and does not leave for the charger with it.
+    /// free charger is left, the lowest charge first: with fewer chargers free
+    /// than robots that need one, the robot nearest running out goes. A robot
+    /// between the legs of a mission, or held, may carry its payload and does
+    /// not leave for the charger with it.
     fn start_charge_cycles(&mut self, inputs: &[RobotInput], dispatches: &mut Vec<DispatchIntent>) {
         let carrying = self.carrying_robots();
         let now = self.clock.sim_time_ms();
-        for input in inputs {
+        let mut lowest_first: Vec<&RobotInput> = inputs.iter().collect();
+        lowest_first.sort_by(|a, b| a.battery.total_cmp(&b.battery));
+        for input in lowest_first {
             if self.charge_assignments.contains_key(&input.robot_id)
                 || [&self.stopped_charges, &self.failed_charges]
                     .iter()
@@ -11082,7 +11091,7 @@ impl FleetCore {
                 (!taken
                     && self.charger_fits(input, step.as_ref())
                     && self.charger_open(c.id(), step.as_ref()))
-                .then_some((c, step, here))
+                .then_some((c, step, here, node, xy))
             })
             .collect();
         let ended_at: Vec<&ChargerId> = [&self.stopped_charges, &self.failed_charges]
@@ -11090,18 +11099,57 @@ impl FleetCore {
             .filter_map(|waits| waits.get(&input.robot_id))
             .map(|wait| &wait.charger)
             .collect();
-        free.sort_by_key(|(_, _, here)| !here);
-        let pick = free
+        // The charger it stands on first; then the one it reaches soonest. The
+        // few nearest by straight line are routed, as the rest are rarely
+        // sooner and each route is a search.
+        let (x, y) = input.position;
+        let line = |xy: (f64, f64)| (xy.0 - x).hypot(xy.1 - y);
+        free.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| line(a.4).total_cmp(&line(b.4))));
+        let routed = free.len().min(CHARGERS_ROUTED);
+        let soonest: Vec<f64> = free[..routed]
             .iter()
-            .position(|(c, _, _)| !ended_at.contains(&c.id()))
-            .unwrap_or(0);
-        if free.is_empty() {
-            return None;
-        }
-        let (charger, step, _) = free.swap_remove(pick);
+            .map(|(_, _, here, node, _)| match (here, node) {
+                (true, _) => 0.0,
+                (false, Some(node)) => self.time_to(input, node).unwrap_or(f64::INFINITY),
+                (false, None) => f64::INFINITY,
+            })
+            .collect();
+        let mut order: Vec<usize> = (0..routed).collect();
+        order.sort_by(|a, b| soonest[*a].total_cmp(&soonest[*b]));
+        let order: Vec<usize> = order.into_iter().chain(routed..free.len()).collect();
+        let pick = order
+            .iter()
+            .copied()
+            .find(|i| !ended_at.contains(&free[*i].0.id()))
+            .or_else(|| order.first().copied());
+        let (charger, step, ..) = free.swap_remove(pick?);
         // Reserve it (best-effort; a driver that rejects is skipped next tick).
         charger.set_desired(ChargeCommand::Reserve).ok()?;
         Some((charger.id().clone(), step))
+    }
+
+    /// Seconds `input`'s robot takes to reach `node` by its quickest route, the
+    /// drive to the node it sets off from counted, as work is estimated; `None`
+    /// where no route reaches it.
+    fn time_to(&self, input: &RobotInput, node: &str) -> Option<f64> {
+        let world = self.world.as_ref()?;
+        let reach = Reach::of(input);
+        let travel = world.travel(&reach);
+        world
+            .exits(input, Bound::To(node))
+            .into_iter()
+            .filter_map(|(start, lead, _)| {
+                let on = if start == node {
+                    0.0
+                } else {
+                    world
+                        .quickest_route_for(&start, node, &reach)
+                        .ok()?
+                        .total_cost
+                };
+                Some(lead / travel.cruise_mps + on)
+            })
+            .min_by(f64::total_cmp)
     }
 
     /// Whether `input`'s robot can charge at a charger whose port has it run
@@ -20645,6 +20693,40 @@ pub(crate) mod tests {
         assert_eq!(route, &serde_json::json!(["A", "M", "B"]));
         // Charger was reserved for the robot.
         assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+    }
+
+    /// A robot that needs charging is sent to the free charger it reaches
+    /// soonest, not the first listed; and with fewer chargers free than robots
+    /// that need one, the lowest charge goes first.
+    #[test]
+    fn a_robot_is_sent_to_the_charger_it_reaches_soonest_and_the_lowest_first() {
+        let (graph, zones) = line_world();
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones)
+        .with_charger(Box::new(StubCharger::new("far", (20.0, 0.0), 7_000.0)))
+        .with_charger(Box::new(StubCharger::new("near", (0.0, 0.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9);
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 4.0, 0.0, true, 0.2, vec![])]);
+        let to = d
+            .dispatches
+            .iter()
+            .find(|i| i.robot_id == robot)
+            .and_then(|i| i.spec.target.as_ref().map(TaskBinding::place));
+        assert_eq!(to, Some("A"), "{:?}", d.dispatches);
+
+        let (low, lower) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut core = charge_core();
+        let d = core.begin_tick(&[
+            charge_input(low, 0.0, 0.0, true, 0.25, vec![]),
+            charge_input(lower, 10.0, 0.0, true, 0.1, vec![]),
+        ]);
+        let sent: Vec<Uuid> = d.dispatches.iter().map(|i| i.robot_id).collect();
+        assert_eq!(sent, [lower], "the lowest first");
     }
 
     /// A robot that needs charging takes no new work while it waits for a
