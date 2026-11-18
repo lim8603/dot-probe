@@ -268,6 +268,7 @@ impl RobotActorHandle {
             .is_some_and(|heard| heard.elapsed() >= self.comms.offline_after());
         if report.snapshot.reported && (self.join.is_finished() || quiet) {
             report.snapshot.silent = true;
+            report.snapshot.settling = false;
         }
         report
     }
@@ -2830,6 +2831,7 @@ impl FleetRuntime {
                     capabilities: handle.capabilities.clone(),
                     available: report.snapshot.is_available(),
                     silent: report.snapshot.silent,
+                    settling: report.snapshot.settling,
                     tripped: report.consecutive_failures >= self.threshold,
                     battery: report.snapshot.known_battery(),
                     position: (report.snapshot.x, report.snapshot.y),
@@ -3690,6 +3692,7 @@ mod tests {
             capabilities: nav_caps(),
             available: true,
             silent: false,
+            settling: false,
             tripped: false,
             battery: 1.0,
             // On the demo world's `N-WH-N`: a robot off the graph gets no work.
@@ -3790,6 +3793,7 @@ mod tests {
             capabilities: nav_caps(),
             available: true,
             silent: false,
+            settling: false,
             tripped: false,
             battery: 1.0,
             position: (14.0, 30.0),

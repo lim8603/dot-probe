@@ -242,9 +242,18 @@ async fn a_robot_in_a_radio_shadow_goes_offline_keeps_its_task_and_comes_back() 
     assert!(!handed, "the silent robot's task went to the spare");
     assert_eq!(rt.robot_of_task(task), Some(carrier));
 
+    // Heard again, it settles before the alarm clears: half the threshold of
+    // steady reports.
     shadow.store(false, Ordering::Relaxed);
+    let heard = drive_until(&mut rt, Duration::from_secs(5), |rt| {
+        !snapshot(rt, carrier).silent
+    })
+    .await;
+    assert!(heard, "the robot was never heard again");
+    assert!(snapshot(&rt, carrier).settling);
+    assert!(comms_alarm(&rt, carrier), "cleared on the first report");
     let back = drive_until(&mut rt, Duration::from_secs(5), |rt| {
-        !snapshot(rt, carrier).silent && !comms_alarm(rt, carrier)
+        !snapshot(rt, carrier).settling && !comms_alarm(rt, carrier)
     })
     .await;
     assert!(back, "the robot never came back from the shadow");

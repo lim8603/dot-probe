@@ -4092,6 +4092,10 @@ pub struct RobotInput {
     /// offline threshold. Such a robot is never `available`; this says why, so
     /// the fleet can raise the comms alarm.
     pub silent: bool,
+    /// Whether the robot was heard again after going `silent` but not yet
+    /// steadily. Its report is current and read as such; it is not `available`,
+    /// and its comms alarm stands until this clears.
+    pub settling: bool,
     /// Whether the circuit breaker has tripped this robot (excluded from dispatch).
     pub tripped: bool,
     /// The robot's latest state of charge (0.0–1.0) — drives the fleet energy
@@ -9269,7 +9273,9 @@ impl FleetCore {
     }
 
     /// Raises [`COMMS_LOST_CODE`] for every silent robot and clears it for every
-    /// robot heard from again.
+    /// robot heard from again steadily. One still settling keeps the alarm as it
+    /// stands, so a link flickering at the threshold does not raise and clear it
+    /// on every report.
     fn detect_comms_lost(&mut self, inputs: &[RobotInput]) {
         let now_ms = self.clock.sim_time_ms();
         let code = AlarmCode::new(COMMS_LOST_CODE);
@@ -9287,6 +9293,8 @@ impl FleetCore {
                     .with_recovery(AlarmRecovery::Auto)
                     .with_origin(AlarmOrigin::Control),
                 )
+            } else if input.settling {
+                None
             } else {
                 self.alarms.clear(&code, &source, now_ms)
             };
@@ -18484,6 +18492,7 @@ pub(crate) mod tests {
             capabilities: nav_caps(),
             available,
             silent: false,
+            settling: false,
             tripped: false,
             battery: 1.0,
             position: (x, y),
@@ -19024,6 +19033,32 @@ pub(crate) mod tests {
 
         let decision = core.begin_tick(&[input(robot, 5.0, 0.0, true)]);
         assert!(comms_lost_alarm(&core, robot).is_none(), "heard from again");
+        assert_eq!(decision.dispatches.len(), 1, "the waiting work goes out");
+    }
+
+    /// A robot heard again but not yet steadily keeps its comms alarm and gets
+    /// no work: a link flickering at the threshold would otherwise clear and
+    /// raise the alarm on every report and hand work to a robot about to drop.
+    #[test]
+    fn a_robot_heard_again_keeps_its_alarm_and_gets_no_work_until_it_settles() {
+        let mut core = core_with_world();
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[silent(robot)]);
+        assert!(comms_lost_alarm(&core, robot).is_some());
+
+        let mut settling = input(robot, 5.0, 0.0, false);
+        settling.settling = true;
+        let decision = core.begin_tick(&[settling]);
+        assert!(
+            comms_lost_alarm(&core, robot).is_some(),
+            "cleared on the first report after the silence"
+        );
+        assert!(decision.dispatches.is_empty(), "work for a settling robot");
+
+        let decision = core.begin_tick(&[input(robot, 5.0, 0.0, true)]);
+        assert!(comms_lost_alarm(&core, robot).is_none(), "heard steadily");
         assert_eq!(decision.dispatches.len(), 1, "the waiting work goes out");
     }
 
@@ -20640,6 +20675,7 @@ pub(crate) mod tests {
             capabilities: nav_caps(),
             available,
             silent: false,
+            settling: false,
             tripped: false,
             battery,
             position: (x, y),

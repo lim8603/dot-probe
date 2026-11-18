@@ -64,6 +64,10 @@ pub struct RobotSession {
     last_heard: Option<Instant>,
     /// The adapter dropped its state sender: no report will ever come again.
     link_closed: bool,
+    /// Gone silent and not yet heard steadily since. See [`Self::judge_silence`].
+    unsteady: bool,
+    /// The report the current steady run of reports began with, while `unsteady`.
+    steady_from: Option<Instant>,
 }
 
 impl std::fmt::Debug for RobotSession {
@@ -100,6 +104,8 @@ impl RobotSession {
             serial_number: None,
             last_heard: None,
             link_closed: false,
+            unsteady: false,
+            steady_from: None,
         }
     }
 
@@ -161,12 +167,34 @@ impl RobotSession {
     /// has come for `offline_after` since, or its report channel closed. The next
     /// report clears it in [`reconcile`](Self::reconcile).
     ///
+    /// A robot heard again after a silence is `settling` until its reports have
+    /// kept coming for half of `offline_after`, none of them farther apart than
+    /// that: a gap that long starts the count again at the next report, so one
+    /// report followed by quiet never settles it.
+    ///
     /// `now` is monotonic and passed in so a test can step past the threshold.
     pub fn judge_silence(&mut self, now: Instant, offline_after: Duration) {
-        let quiet = self
+        let since_heard = self
             .last_heard
-            .is_some_and(|heard| now.saturating_duration_since(heard) >= offline_after);
+            .map(|heard| now.saturating_duration_since(heard));
+        let quiet = since_heard.is_some_and(|d| d >= offline_after);
         self.snapshot.silent = self.snapshot.reported && (self.link_closed || quiet);
+        let steady_after = offline_after / 2;
+        if self.snapshot.silent {
+            self.unsteady = true;
+            self.steady_from = None;
+        } else if self.unsteady {
+            if since_heard.is_some_and(|d| d >= steady_after) {
+                self.steady_from = None;
+            } else if self
+                .steady_from
+                .is_some_and(|from| now.saturating_duration_since(from) >= steady_after)
+            {
+                self.unsteady = false;
+                self.steady_from = None;
+            }
+        }
+        self.snapshot.settling = self.unsteady && !self.snapshot.silent;
     }
 
     /// Reconcile stage: drain all pending state updates and task events, folding
@@ -190,7 +218,11 @@ impl RobotSession {
                     {
                         self.snapshot.current_task = None;
                     }
-                    self.last_heard = Some(Instant::now());
+                    let now = Instant::now();
+                    self.last_heard = Some(now);
+                    if self.unsteady && self.steady_from.is_none() {
+                        self.steady_from = Some(now);
+                    }
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
@@ -867,6 +899,70 @@ mod tests {
         assert!(!session.snapshot().silent, "the next report clears it");
         session.judge_silence(Instant::now(), threshold);
         assert!(!session.snapshot().silent);
+    }
+
+    /// A robot heard again after a silence settles only once its reports have
+    /// kept coming for half the threshold. One report and then quiet starts the
+    /// count again, so a link flickering at the threshold never settles it.
+    #[test]
+    fn a_robot_heard_again_settles_only_on_steady_reports() {
+        let (mut session, _events, states) = session();
+        let threshold = Duration::from_secs(10);
+        let steady = threshold / 2;
+        let robot = session.robot_id();
+        let report = |session: &mut RobotSession| {
+            states
+                .send(RobotStateUpdated::new(
+                    robot,
+                    0.0,
+                    0.0,
+                    0.0,
+                    probe_fleet_interface::RobotRunState::Idle,
+                ))
+                .unwrap();
+            session.reconcile();
+        };
+
+        report(&mut session);
+        session.judge_silence(Instant::now(), threshold);
+        assert!(!session.snapshot().settling, "never silent is not settling");
+
+        session.judge_silence(Instant::now() + threshold, threshold);
+        assert!(session.snapshot().silent);
+        assert!(!session.snapshot().settling, "silent is not settling");
+
+        report(&mut session);
+        let first = Instant::now();
+        session.judge_silence(first, threshold);
+        assert!(!session.snapshot().silent);
+        assert!(session.snapshot().settling, "one report does not settle it");
+        assert!(!session.snapshot().is_available());
+        assert_eq!(
+            session.snapshot().not_ready(),
+            Some(crate::snapshot::NotReady::Settling)
+        );
+
+        session.judge_silence(first + steady, threshold);
+        assert!(!session.snapshot().silent, "a gap below the threshold");
+        assert!(
+            session.snapshot().settling,
+            "settled by one report and a gap of half the threshold"
+        );
+
+        report(&mut session);
+        let again = Instant::now();
+        session.judge_silence(again, threshold);
+        assert!(
+            session.snapshot().settling,
+            "the gap started the count again"
+        );
+        report(&mut session);
+        session.judge_silence(again + steady, threshold);
+        assert!(
+            !session.snapshot().settling,
+            "steady reports for half the threshold settle it"
+        );
+        assert!(session.snapshot().is_available());
     }
 
     /// An adapter that dropped its sender will never report again; waiting out
