@@ -89,11 +89,22 @@ def summary(kind, text):
     return None
 
 
+def upper_drive(path):
+    """The absolute form of `path` with its drive letter upper-cased.
+
+    vitest started under a lower-case drive (`d:\\...`, as VS Code hands the
+    shell) loads its own module twice and fails every test file; the same run
+    under `D:\\...` passes.
+    """
+    drive, rest = os.path.splitdrive(os.path.abspath(path))
+    return drive.upper() + rest
+
+
 def run(gate, logs, env):
     name, _, cmd, cwd, kind = gate
     exe = shutil.which(cmd[0]) or cmd[0]
     started = time.monotonic()
-    proc = subprocess.run([exe, *cmd[1:]], cwd=cwd, env=env, capture_output=True,
+    proc = subprocess.run([exe, *cmd[1:]], cwd=upper_drive(cwd), env=env, capture_output=True,
                           text=True, encoding="utf-8", errors="replace")
     seconds = time.monotonic() - started
     text = proc.stdout + proc.stderr
