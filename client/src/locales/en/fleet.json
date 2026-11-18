@@ -679,6 +679,7 @@
   },
   "nav": {
     "follow": "Follow",
+    "openDashboard": "Open dashboard",
     "end": "Stop following",
     "orientation": "Map orientation",
     "headingUp": "Heading up",

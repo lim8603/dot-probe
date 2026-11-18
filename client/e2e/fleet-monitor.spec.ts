@@ -2696,3 +2696,79 @@ test('monitor - while following, the nearest node band says how far the node lie
   await expect(page.locator('[data-navigation-lost]')).toHaveText(ko.nav.lost);
   await expect(band).toHaveCount(0);
 });
+
+/** The page point a site coordinate is drawn at, through the dev hook, once the map has drawn. */
+async function pagePoint(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
+  await page.waitForFunction(() => {
+    const hook = (window as unknown as { __probeLayoutTest?: { map: { getPixelFromCoordinate(c: number[]): number[] | null } } })
+      .__probeLayoutTest;
+    return Boolean(hook?.map.getPixelFromCoordinate([0, 0]));
+  });
+  return page.evaluate(
+    ([sx, sy]) => {
+      const map = (
+        window as unknown as { __probeLayoutTest: { map: { getPixelFromCoordinate(c: number[]): number[] } } }
+      ).__probeLayoutTest.map;
+      const [px, py] = map.getPixelFromCoordinate([sx, sy]);
+      const box = document.querySelector('.ol-viewport')!.getBoundingClientRect();
+      return { x: box.left + px, y: box.top + py };
+    },
+    [x, y],
+  );
+}
+
+test('monitor - a right click or a long press on a robot opens its menu: follow, open the dashboard, set the initial pose', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const live = await seedLiveSolution(request, cleanup);
+  const other = { ...FAULT_ROBOT, x: 7, y: 2.5, theta: 0 };
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, ...INSIDE_SITE }, other] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  const menu = page.locator(`[data-robot-menu="${other.robot_id}"]`);
+
+  // A right click on the marker opens the menu there; a right click on empty map does not.
+  const empty = await pagePoint(page, 2, 4.5);
+  await page.mouse.click(empty.x, empty.y, { button: 'right' });
+  await expect(page.locator('[data-robot-menu]')).toHaveCount(0);
+  let at = await pagePoint(page, other.x, other.y);
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText(other.serial_number);
+  const items = menu.getByRole('menuitem');
+  await expect(items).toHaveText([ko.nav.follow, ko.nav.openDashboard, ko.seed.assign]);
+  // Measured once the menu has grown open: it opens from a smaller scale.
+  await expect.poll(async () => (await items.first().boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.screenshot({ path: '../storages/e2e/shots/robot-menu.png' });
+
+  // Open the dashboard: the robot's popup, picked without a first click.
+  await items.filter({ hasText: ko.nav.openDashboard }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('[data-popup-follow]')).toBeVisible();
+  await page.getByRole('button', { name: ko.popup.close }).click();
+
+  // Follow from the menu.
+  at = await pagePoint(page, other.x, other.y);
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await menu.getByRole('menuitem', { name: ko.nav.follow }).click();
+  const nav = page.locator('[data-navigation]');
+  await expect(nav).toContainText(other.serial_number);
+  await nav.locator('[data-navigation-end]').click();
+  await expect(nav).toHaveCount(0);
+  await expect.poll(async () => (await mapView(page)).rotation).toBeCloseTo(0, 3);
+
+  // A finger resting on the marker opens the same menu; the release picks nothing.
+  at = await pagePoint(page, other.x, other.y);
+  const viewport = page.locator('.ol-viewport').first();
+  const touch = { pointerType: 'touch', isPrimary: true, pointerId: 7, clientX: at.x, clientY: at.y, bubbles: true };
+  await viewport.dispatchEvent('pointerdown', touch);
+  await expect(menu).toBeVisible();
+  await page.locator('.MuiBackdrop-root').last().dispatchEvent('pointerup', touch);
+
+  // Set the initial pose from the menu: the placing starts for that robot.
+  await menu.getByRole('menuitem', { name: ko.seed.assign }).click();
+  await expect(page.locator('[data-seed-banner]')).toContainText(other.serial_number);
+});

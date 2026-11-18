@@ -125,8 +125,8 @@ export interface FleetMapProps {
   seeding?: SeedingState | null;
   onSeedPoint?: (x: number, y: number) => void;
   onSeedCancel?: () => void;
-  /** The popup's "set initial pose" action; the button is hidden when omitted. */
-  onStartSeeding?: () => void;
+  /** Starts setting a robot's initial pose (the popup's button, a robot's menu); hidden when omitted. */
+  onStartSeeding?: (robotId: string) => void;
   onClearSeed?: () => void;
   seedBusy?: boolean;
   hasSeed?: boolean;
@@ -142,8 +142,8 @@ export interface FleetMapProps {
    * the toolbar and the robot's popup.
    */
   follow?: { robotId: string; headingUp: boolean } | null;
-  /** Starts following the selected robot; the popup's button is hidden when omitted. */
-  onFollow?: () => void;
+  /** Starts following a robot (the popup's button, a robot's menu); hidden when omitted. */
+  onFollow?: (robotId: string) => void;
   onFollowHeadingUp?: (headingUp: boolean) => void;
   /** Ends the follow: its button, a drag of the map. */
   onFollowEnd?: () => void;
@@ -176,6 +176,12 @@ interface SearchHit {
 
 /** Px the rewind bar covers at the bottom of the map; the canvas and the navigation chrome keep clear of it. */
 const REWIND_BAR_PX = 88;
+
+/**
+ * A robot menu row: a finger's height. Doubled to outrank the menu's own rule that drops its rows to
+ * their content height on wider screens, which a robot's screen is.
+ */
+const ROBOT_MENU_ROW = { '&&': { minHeight: 44 }, fontSize: fs.body } as const;
 
 /** Width of the search menu, the same as the display options menu. */
 const SEARCH_WIDTH = 238;
@@ -411,6 +417,9 @@ export default function FleetMap({
   const [view, setView] = useState<MapViewApi | null>(null);
   const [visibility, setVisibility] = useState<Record<FleetLayerKey, boolean>>(DEFAULT_VISIBLE);
   const [layerMenuAt, setLayerMenuAt] = useState<HTMLElement | null>(null);
+  // A robot's menu, opened on its marker by a right click or a long press, at the page point.
+  const [robotMenu, setRobotMenu] = useState<{ robotId: string; x: number; y: number } | null>(null);
+  const menuRobot = robotMenu ? (robots.find((r) => r.robotId === robotMenu.robotId) ?? null) : null;
   // Toolbar search shares its place with the display options menu: opening one closes the other.
   const [searchAt, setSearchAt] = useState<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
@@ -943,6 +952,8 @@ export default function FleetMap({
         follow={mapFollow}
         followBottomClearance={NAVIGATION_BOTTOM_PX}
         onFollowBreak={onFollowEnd}
+        // Not while placing a pose: there a press on the map is the position being set.
+        onRobotMenu={seeding ? undefined : (robotId, x, y) => setRobotMenu({ robotId, x, y })}
         // While following, the navigation chrome shows the robot; a popup on it would cover the way ahead.
         popupAt={following ? null : popupAnchor}
         popupKey={objectCard ? `${objectCard.kind}:${objectCard.id}` : selectedRobotId}
@@ -1000,10 +1011,10 @@ export default function FleetMap({
               payloadBlockedReason={payloadBlockedReason}
               loadDriveLimits={loadDriveLimits}
               onOpenOrders={onOpenOrders}
-              onFollow={onFollow}
+              onFollow={onFollow ? () => onFollow(selectedRobot.robotId) : undefined}
               followBlockedReason={selectedMarker ? undefined : t('nav.noPose')}
               onClose={() => onSelectRobot(null)}
-              onStartSeeding={onStartSeeding}
+              onStartSeeding={onStartSeeding ? () => onStartSeeding(selectedRobot.robotId) : undefined}
               onClearSeed={onClearSeed}
               hasSeed={hasSeed}
               seedBusy={seedBusy}
@@ -1218,6 +1229,61 @@ export default function FleetMap({
           onPick={pickHit}
         />
       </Popover>
+      {/*
+       * A robot's menu: what a person beside a robot does with another one, without picking it first.
+       * The rows are a finger's height, for the screen held beside the robot.
+       */}
+      <Menu
+        open={robotMenu !== null && menuRobot !== null}
+        onClose={() => setRobotMenu(null)}
+        anchorReference="anchorPosition"
+        anchorPosition={robotMenu ? { top: robotMenu.y, left: robotMenu.x } : undefined}
+        slotProps={{ paper: { 'data-robot-menu': menuRobot?.robotId, sx: { minWidth: 200 } } as object }}
+      >
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 2, pt: 0.5, pb: 0.75, fontWeight: 700 }}>
+          {menuRobot?.label}
+        </Typography>
+        {onFollow && (
+          <MenuItem
+            sx={ROBOT_MENU_ROW}
+            onClick={() => {
+              if (menuRobot) {
+                pickObject(null);
+                onFollow(menuRobot.robotId);
+              }
+              setRobotMenu(null);
+            }}
+          >
+            {t('nav.follow')}
+          </MenuItem>
+        )}
+        <MenuItem
+          sx={ROBOT_MENU_ROW}
+          onClick={() => {
+            if (menuRobot) {
+              pickObject(null);
+              onSelectRobot(menuRobot.robotId);
+            }
+            setRobotMenu(null);
+          }}
+        >
+          {t('nav.openDashboard')}
+        </MenuItem>
+        {onStartSeeding && (
+          <MenuItem
+            sx={ROBOT_MENU_ROW}
+            onClick={() => {
+              if (menuRobot) {
+                pickObject(null);
+                onStartSeeding(menuRobot.robotId);
+              }
+              setRobotMenu(null);
+            }}
+          >
+            {t(menuRobot?.source === 'seed' ? 'seed.reassign' : 'seed.assign')}
+          </MenuItem>
+        )}
+      </Menu>
       <Menu
         {...NON_MODAL}
         anchorEl={layerMenuAt}

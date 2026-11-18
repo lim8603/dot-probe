@@ -840,17 +840,23 @@ export default function FleetView() {
   // looking at the map, and a second click rather than a drag keeps the wiring simple since it does
   // not collide with OpenLayers' pan gesture.
   const [seeding, setSeeding] = useState<{ robotId: string; label: string; anchor: Pose | null } | null>(null);
+  // Navigation mode: the map rides on one robot, picked from its popup or menu. It holds while that
+  // robot stays the selected one; picking anything else ends it.
+  const [follow, setFollow] = useState<{ robotId: string; headingUp: boolean } | null>(null);
   const [seedError, setSeedError] = useState<string | null>(null);
 
-  const startSeeding = useCallback(() => {
-    if (!selectedRobot) return;
-    setSeedError(null);
-    setSeeding({
-      robotId: selectedRobot.robotId,
-      label: robotLabel(selectedRobot),
-      anchor: null,
-    });
-  }, [selectedRobot]);
+  // A robot's menu starts it on a robot not yet picked, so the robot is picked with it.
+  const startSeeding = useCallback(
+    (robotId: string) => {
+      const robot = displayRobots.find((r) => r.robotId === robotId);
+      if (!robot) return;
+      setSeedError(null);
+      setFollow(null);
+      dispatch(robotSelected(robotId));
+      setSeeding({ robotId, label: robotLabel(robot), anchor: null });
+    },
+    [displayRobots, dispatch],
+  );
 
   const cancelSeeding = useCallback(() => setSeeding(null), []);
 
@@ -905,9 +911,6 @@ export default function FleetView() {
     void persistSeed(selectedRobot.robotId, null);
   }, [dispatch, persistSeed, selectedRobot]);
 
-  // Navigation mode: the map rides on one robot, picked from its popup. It holds while that robot
-  // stays the selected one; picking anything else ends it.
-  const [follow, setFollow] = useState<{ robotId: string; headingUp: boolean } | null>(null);
   const activeFollow = follow !== null && selectedRobot?.robotId === follow.robotId ? follow : null;
   // The map takes the width while following (a robot's screen is 1280 px wide); the person's own
   // choice for the panel is kept for afterwards.
@@ -919,9 +922,14 @@ export default function FleetView() {
     },
     [dispatch],
   );
-  const startFollow = useCallback(() => {
-    if (selectedRobot) setFollow({ robotId: selectedRobot.robotId, headingUp: true });
-  }, [selectedRobot]);
+  // Following another robot keeps the map's orientation the person chose.
+  const startFollow = useCallback(
+    (robotId: string) => {
+      dispatch(robotSelected(robotId));
+      setFollow((current) => ({ robotId, headingUp: current?.headingUp ?? true }));
+    },
+    [dispatch],
+  );
   const endFollow = useCallback(() => setFollow(null), []);
   const setFollowHeadingUp = useCallback(
     (headingUp: boolean) => setFollow((current) => (current ? { ...current, headingUp } : null)),

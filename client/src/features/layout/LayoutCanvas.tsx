@@ -378,7 +378,18 @@ export interface LayoutCanvasProps {
   followBottomClearance?: number;
   /** A person dragged the map with one finger or the mouse while following: the caller ends it. */
   onFollowBreak?: () => void;
+  /**
+   * A robot's menu was asked for on its marker: a right click, or a long press on a touch screen.
+   * Gives the page point to open it at; without the handler both keep their usual meaning.
+   */
+  onRobotMenu?: (robotId: string, clientX: number, clientY: number) => void;
 }
+
+/** Milliseconds a finger rests on a robot before its menu opens, as a touch screen's own long press. */
+const LONG_PRESS_MS = 500;
+
+/** Px a finger may wander during a long press before it counts as a drag. */
+const LONG_PRESS_SLOP_PX = 10;
 
 /** The robot the view follows, as the canvas needs it. */
 export interface MapFollow {
@@ -667,6 +678,7 @@ export default function LayoutCanvas({
   follow = null,
   followBottomClearance = 0,
   onFollowBreak,
+  onRobotMenu,
 }: LayoutCanvasProps) {
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -739,7 +751,7 @@ export default function LayoutCanvas({
   const minimapLabelsRef = useRef(minimapLabels);
   // Set while the map is built; relabels the minimap button when the locale changes.
   const syncMinimapButtonRef = useRef<(() => void) | null>(null);
-  const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onReshapeCurve, onPlace, onMove, onLink, onAddPort, onMeasure, onPointerMove, onResolutionChange, onViewReady, onFollowBreak });
+  const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onReshapeCurve, onPlace, onMove, onLink, onAddPort, onMeasure, onPointerMove, onResolutionChange, onViewReady, onFollowBreak, onRobotMenu });
   // Whether a follow is on, read by the map's drag listener, which is attached once.
   const followingRef = useRef(false);
   useEffect(() => {
@@ -764,6 +776,7 @@ export default function LayoutCanvas({
       onResolutionChange,
       onViewReady,
       onFollowBreak,
+      onRobotMenu,
     };
   }, [
     doc,
@@ -787,6 +800,7 @@ export default function LayoutCanvas({
     onResolutionChange,
     onViewReady,
     onFollowBreak,
+    onRobotMenu,
   ]);
 
   useEffect(() => {
@@ -1016,11 +1030,82 @@ export default function LayoutCanvas({
     const leave = () => handlersRef.current.onPointerMove?.(undefined);
     container.addEventListener('mouseleave', leave);
 
+    // A robot's menu: a right click on its marker, or a finger resting on it on a touch screen (which
+    // has no right click). Some touch browsers also send a context menu for the long press, so the
+    // second of the two within a moment is dropped. The release that ends a long press is no pick.
+    const viewport = map.getViewport();
+    let menuOpenedAt = -Infinity;
+    let longPressed = false;
+    const openRobotMenu = (clientX: number, clientY: number, hitTolerance: number): boolean => {
+      const open = handlersRef.current.onRobotMenu;
+      if (!open) return false;
+      const pixel = map.getEventPixel({ clientX, clientY } as MouseEvent);
+      const robotId = map.forEachFeatureAtPixel(
+        pixel,
+        (feature) => (feature.get('featureKind') === 'robot' ? (feature.get('featureId') as string) : undefined),
+        { hitTolerance },
+      );
+      if (!robotId) return false;
+      menuOpenedAt = performance.now();
+      open(robotId, clientX, clientY);
+      return true;
+    };
+    const onContextMenu = (event: MouseEvent) => {
+      if (performance.now() - menuOpenedAt < 800) {
+        event.preventDefault();
+        return;
+      }
+      if (openRobotMenu(event.clientX, event.clientY, 6)) event.preventDefault();
+    };
+    let press: { pointerId: number; x: number; y: number; timer: number } | null = null;
+    const cancelPress = () => {
+      if (press) window.clearTimeout(press.timer);
+      press = null;
+    };
+    const onPressDown = (event: PointerEvent) => {
+      cancelPress();
+      longPressed = false;
+      if (event.pointerType === 'mouse' || !event.isPrimary) return;
+      const { clientX, clientY, pointerId } = event;
+      press = {
+        pointerId,
+        x: clientX,
+        y: clientY,
+        timer: window.setTimeout(() => {
+          press = null;
+          // A finger is wider than a cursor, so the marker is found with a wider margin.
+          if (openRobotMenu(clientX, clientY, 12)) longPressed = true;
+        }, LONG_PRESS_MS),
+      };
+    };
+    const onPressMove = (event: PointerEvent) => {
+      if (press && event.pointerId === press.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > LONG_PRESS_SLOP_PX) {
+        cancelPress();
+      }
+    };
+    viewport.addEventListener('contextmenu', onContextMenu);
+    viewport.addEventListener('pointerdown', onPressDown);
+    viewport.addEventListener('pointermove', onPressMove);
+    viewport.addEventListener('pointerup', cancelPress);
+    viewport.addEventListener('pointercancel', cancelPress);
+    const detachRobotMenu = () => {
+      cancelPress();
+      viewport.removeEventListener('contextmenu', onContextMenu);
+      viewport.removeEventListener('pointerdown', onPressDown);
+      viewport.removeEventListener('pointermove', onPressMove);
+      viewport.removeEventListener('pointerup', cancelPress);
+      viewport.removeEventListener('pointercancel', cancelPress);
+    };
+
     // `singleclick`, not `click`: the double click that finishes a drawing leaves a trailing click; at
     // that moment the new feature does not exist yet, so it reads as an empty-space click and clears
     // the selection just made. `singleclick` does not fire when a double click follows, which removes
     // the race without a timer.
     map.on('singleclick', (event) => {
+      if (longPressed) {
+        longPressed = false;
+        return;
+      }
       // Point picking comes first. It must beat the robot hit test below: if robots crowded at (0,0)
       // overlap the spot being picked, that robot would be selected instead and the gesture silently
       // cancelled.
@@ -1218,6 +1303,7 @@ export default function LayoutCanvas({
       syncMinimapButtonRef.current = null;
       minimapCanvasArea?.removeEventListener('pointerdown', onMinimapJump);
       container.removeEventListener('mouseleave', leave);
+      detachRobotMenu();
       detachPerf();
       map.setTarget(undefined);
       map.dispose();
