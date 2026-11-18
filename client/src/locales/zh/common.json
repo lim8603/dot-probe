@@ -50,7 +50,8 @@
   "connection": {
     "connected": "管控服务器已连接",
     "connecting": "正在连接管控服务器",
-    "disconnected": "管控服务器已断开"
+    "disconnected": "管控服务器已断开",
+    "refused": "管控服务器拒绝认证"
   },
   "language": "语言",
   "theme": {

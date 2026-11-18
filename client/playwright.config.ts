@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { E2E_BASE_URL, E2E_VITE_PORT, STORAGE_STATE } from './e2e/helpers';
+import { E2E_BASE_URL, E2E_VITE_PORT, FLEET_WS_URL, STORAGE_STATE } from './e2e/helpers';
 
 /**
  * Browser E2E against real servers.
@@ -46,6 +46,10 @@ import { E2E_BASE_URL, E2E_VITE_PORT, STORAGE_STATE } from './e2e/helpers';
  *
  * A non-default E2E_VITE_PORT without VITE_API_PROXY_TARGET is refused: the new vite would
  * still proxy to 8080 and write fixtures into the stack's database.
+ *
+ * The vite this config starts builds the console with the e2e fleet address (`FLEET_WS_URL`,
+ * where nothing listens) in place of the stack's fleet on 8081, so requests a spec does not
+ * stub fail at once instead of reaching that fleet. A vite reused from elsewhere keeps its own.
  */
 if (process.env.E2E_VITE_PORT && !process.env.VITE_API_PROXY_TARGET) {
   throw new Error(
@@ -94,5 +98,6 @@ export default defineConfig({
     url: E2E_BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
+    env: { ...process.env, VITE_FLEET_WS_URL: FLEET_WS_URL },
   },
 });

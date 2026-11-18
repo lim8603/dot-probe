@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { fleetRoute } from './helpers';
 
 // Text comes from the bundle: hardcoding it would break the test on every translation fix,
 // which is not a regression. What this pins is structure (role, aria, path).
@@ -29,7 +30,7 @@ test('the app bar shows the product name, not the screen name', async ({ page })
 test('off the fleet view the bell still counts standing alarms and no outage is claimed', async ({ page }) => {
   // The live demo floor's fleet answers its status read with three standing alarms.
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
-  await page.route(/:8081\/status$/, (route) =>
+  await page.route(fleetRoute('status$'), (route) =>
     route.request().method() === 'OPTIONS'
       ? route.fulfill({ status: 204, headers: cors })
       : route.fulfill({

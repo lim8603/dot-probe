@@ -363,6 +363,15 @@ export const EMPTY_OVERLAY: OverlayDocument = {
   preserved: {},
 };
 
+/** The node arrival radius a layout without its own uses, metres (probe-world `DEFAULT_NODE_ARRIVAL_RADIUS_M`). */
+const DEFAULT_ARRIVAL_RADIUS_M = 0.2;
+
+/** Metres within which a robot counts as at nodes without their own radius in this layout. */
+export function layoutArrivalRadius(doc: OverlayDocument): number {
+  const radius = doc.preserved.node_arrival_radius;
+  return typeof radius === 'number' ? radius : DEFAULT_ARRIVAL_RADIUS_M;
+}
+
 function parseArray<T>(raw: unknown, parse: (item: unknown) => T[]): T[] {
   return Array.isArray(raw) ? raw.flatMap(parse) : [];
 }

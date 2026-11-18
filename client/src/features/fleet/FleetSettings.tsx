@@ -1,17 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Chip, IconButton, Stack, TextField, Typography } from '@mui/material';
-import { alpha, useTheme } from '@mui/material/styles';
+import { Alert, Box, Divider, IconButton, Stack, TextField, Typography } from '@mui/material';
 import {
   Add as AddIcon,
-  History as HistoryIcon,
-  HourglassEmpty as HourglassEmptyIcon,
   Info as InfoIcon,
   Lock as LockIcon,
   Remove as RemoveIcon,
-  Rewind as RewindIcon,
-  SystemUpdateAlt as SystemUpdateAltIcon,
-  WifiOff as WifiOffIcon,
-  type SvgIconComponent,
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -32,15 +25,19 @@ import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { unitAdornment } from '../../components/master/withUnit';
 import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 import HintLabel from '../../components/master/HintLabel';
+import { CardRow, CardValue } from '../../components/master/CardRow';
 
 /** Stepper buttons: outlined squares as tall as the input. */
 const STEP_SX = { width: 34, height: 34, border: 1, borderColor: 'divider', borderRadius: 1 } as const;
+
+/** Label column wide enough for the longest setting name, so every stepper lines up on the right. */
+const LABEL_WIDTH = 200;
 
 /** Defaults, equal to the server's `RETENTION_DAYS_DEFAULT` (30) and `DEFAULT_REWIND_RETENTION_HOURS` (24). */
 const DEFAULT_DAYS = 30;
 const DEFAULT_HOURS = 24;
 
-type FieldKey = 'hist' | 'rec' | 'offline' | 'swUpdate' | 'driveStall';
+type FieldKey = 'hist' | 'rec' | 'offline' | 'danger' | 'swUpdate' | 'driveStall';
 
 export interface FleetSettingsProps {
   open: boolean;
@@ -71,15 +68,16 @@ function formatOffset(minutes: number): string {
 
 interface Field {
   key: FieldKey;
-  Icon: SvgIconComponent;
-  color: string;
   label: string;
-  axis: string;
+  /** What the setting does; shown on hover over its name with `range`. */
   note: string;
+  /** Default and allowed range, in words. */
+  range: string;
   unit: string;
   value: string;
+  /** The value the fleet runs with now. */
+  applied: number;
   err: boolean;
-  meta: string;
   invalid: string;
   min: number;
   max: number;
@@ -94,6 +92,9 @@ interface Field {
  *   24 hours). See ADR-056. A fleet with recording off has none, and says so in place.
  * - How long a robot may stay silent before it reads as offline (default 10 seconds). The fleet
  *   then raises `robot_comms_lost` and keeps the robot's work waiting for it.
+ * - How long such a robot may stay silent while it holds work (default 5 minutes). The alarm then
+ *   turns Danger, and the fleet still hands neither the work nor the ground it holds to another
+ *   robot; a person decides. Saved with the offline threshold.
  * - How long a robot held for a software update may wait for an outcome (default 20 minutes). The
  *   fleet then raises `sw_update_overdue`; the robot keeps waiting for a person.
  * - How long a robot holding a move may make no progress (default 30 seconds). The fleet then
@@ -104,8 +105,6 @@ interface Field {
  */
 export default function FleetSettings({ open, onClose, base, solutionName }: FleetSettingsProps) {
   const { t } = useTranslation('fleet');
-  const theme = useTheme();
-  const dark = theme.palette.mode === 'dark';
   const canEditRetention = usePermission('fleet:configRetention');
   const canEditComms = usePermission('fleet:configComms');
   const canEditSwUpdate = usePermission('fleet:configSwUpdate');
@@ -125,6 +124,11 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const [offline, setOffline] = useState('10');
   const [appliedOffline, setAppliedOffline] = useState(10);
   const [offlineRange, setOfflineRange] = useState({ min: 3, max: 300, def: 10 });
+  const [danger, setDanger] = useState('5');
+  const [appliedDanger, setAppliedDanger] = useState(5);
+  const [dangerRange, setDangerRange] = useState({ min: 1, max: 60, def: 5 });
+  /** The fleet does not report the danger threshold (an older fleet): its field is left out. */
+  const [dangerOff, setDangerOff] = useState(false);
   const [swUpdate, setSwUpdate] = useState('20');
   const [appliedSwUpdate, setAppliedSwUpdate] = useState(20);
   const [swUpdateRange, setSwUpdateRange] = useState({ min: 5, max: 240, def: 20 });
@@ -175,6 +179,14 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         max: c.max_offline_after_secs,
         def: c.default_offline_after_secs,
       });
+      // Typed as always there, but a fleet older than the threshold leaves it out of the answer.
+      const hasDanger = typeof (c.danger_after_mins as unknown) === 'number';
+      setDangerOff(!hasDanger);
+      if (hasDanger) {
+        setDanger(String(c.danger_after_mins));
+        setAppliedDanger(c.danger_after_mins);
+        setDangerRange({ min: c.min_danger_after_mins, max: c.max_danger_after_mins, def: c.default_danger_after_mins });
+      }
       setSwUpdateOff(update.status === 'rejected');
       if (update.status === 'fulfilled') {
         const u = update.value;
@@ -213,23 +225,33 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const histBad = !retentionOff && bad(hist, 1);
   const recBad = !retentionOff && bad(rec, 1);
   const offlineBad = bad(offline, offlineRange.min, offlineRange.max);
+  const dangerBad = !dangerOff && bad(danger, dangerRange.min, dangerRange.max);
   const swUpdateBad = !swUpdateOff && bad(swUpdate, swUpdateRange.min, swUpdateRange.max);
   const driveStallBad = !driveStallOff && bad(driveStall, driveStallRange.min, driveStallRange.max);
-  const anyBad = histBad || recBad || offlineBad || swUpdateBad || driveStallBad;
+  const anyBad = histBad || recBad || offlineBad || dangerBad || swUpdateBad || driveStallBad;
   const retentionDirty = !retentionOff && (num(hist) !== appliedDays || num(rec) !== appliedHours);
-  const commsDirty = num(offline) !== appliedOffline;
+  const offlineDirty = num(offline) !== appliedOffline;
+  const dangerDirty = !dangerOff && num(danger) !== appliedDanger;
   const swUpdateDirty = !swUpdateOff && num(swUpdate) !== appliedSwUpdate;
   const driveStallDirty = !driveStallOff && num(driveStall) !== appliedDriveStall;
   const dirtyCount =
     (!retentionOff && num(hist) !== appliedDays ? 1 : 0) +
     (!retentionOff && num(rec) !== appliedHours ? 1 : 0) +
-    (commsDirty ? 1 : 0) +
+    (offlineDirty ? 1 : 0) +
+    (dangerDirty ? 1 : 0) +
     (swUpdateDirty ? 1 : 0) +
     (driveStallDirty ? 1 : 0);
   const dirty = dirtyCount > 0;
 
   const setters: Record<FieldKey, (update: (cur: string) => string) => void> = useMemo(
-    () => ({ hist: setHist, rec: setRec, offline: setOffline, swUpdate: setSwUpdate, driveStall: setDriveStall }),
+    () => ({
+      hist: setHist,
+      rec: setRec,
+      offline: setOffline,
+      danger: setDanger,
+      swUpdate: setSwUpdate,
+      driveStall: setDriveStall,
+    }),
     [],
   );
 
@@ -263,10 +285,19 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         setHist(String(updated.ops_history_retention_days));
         setRec(String(updated.rewind_retention_hours));
       }
-      if (commsDirty && canEditComms) {
-        const updated = await putComms(base, token, { offline_after_secs: num(offline) });
+      // One PUT carries both comms thresholds; the danger one goes only when changed, as the fleet
+      // keeps a left-out value as it is.
+      if ((offlineDirty || dangerDirty) && canEditComms) {
+        const updated = await putComms(base, token, {
+          offline_after_secs: num(offline),
+          ...(dangerDirty ? { danger_after_mins: num(danger) } : {}),
+        });
         setAppliedOffline(updated.offline_after_secs);
         setOffline(String(updated.offline_after_secs));
+        if (typeof (updated.danger_after_mins as unknown) === 'number') {
+          setAppliedDanger(updated.danger_after_mins);
+          setDanger(String(updated.danger_after_mins));
+        }
       }
       if (swUpdateDirty && canEditSwUpdate) {
         const updated = await putSwUpdate(base, token, { timeout_mins: num(swUpdate) });
@@ -287,21 +318,19 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     } finally {
       setSaving(false);
     }
-  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, canEditDriveStall, anyBad, dirty, base, retentionDirty, commsDirty, swUpdateDirty, driveStallDirty, hist, rec, offline, swUpdate, driveStall]);
+  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, canEditDriveStall, anyBad, dirty, base, retentionDirty, offlineDirty, dangerDirty, swUpdateDirty, driveStallDirty, hist, rec, offline, danger, swUpdate, driveStall]);
 
   const retentionFields: Field[] = useMemo(
     () => [
       {
         key: 'hist',
-        Icon: HistoryIcon,
-        color: theme.palette.primary.main,
         label: t('fleetSettings.history.label'),
-        axis: t('fleetSettings.history.axis'),
         note: t('fleetSettings.history.note'),
+        range: t('fleetSettings.history.range'),
         unit: t('fleetSettings.unit.days'),
         value: hist,
+        applied: appliedDays,
         err: histBad,
-        meta: t('fleetSettings.history.meta', { applied: appliedDays }),
         invalid: t('fleetSettings.invalid'),
         min: 1,
         max: Infinity,
@@ -309,134 +338,128 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       },
       {
         key: 'rec',
-        Icon: RewindIcon,
-        color: theme.palette.secondary.main,
         label: t('fleetSettings.recording.label'),
-        axis: t('fleetSettings.recording.axis'),
         note: t('fleetSettings.recording.note'),
+        range: t('fleetSettings.recording.range'),
         unit: t('fleetSettings.unit.hours'),
         value: rec,
+        applied: appliedHours,
         err: recBad,
-        meta: t('fleetSettings.recording.meta', { applied: appliedHours }),
         invalid: t('fleetSettings.invalid'),
         min: 1,
         max: Infinity,
         canEdit: canEditRetention,
       },
     ],
-    [theme, t, hist, rec, histBad, recBad, appliedDays, appliedHours, canEditRetention],
+    [t, hist, rec, histBad, recBad, appliedDays, appliedHours, canEditRetention],
   );
 
-  const commsField: Field = {
-    key: 'offline',
-    Icon: WifiOffIcon,
-    color: theme.palette.warning.main,
-    label: t('fleetSettings.comms.label'),
-    axis: t('fleetSettings.comms.axis'),
-    note: t('fleetSettings.comms.note'),
-    unit: t('fleetSettings.unit.seconds'),
-    value: offline,
-    err: offlineBad,
-    meta: t('fleetSettings.comms.meta', {
-      applied: appliedOffline,
-      default: offlineRange.def,
-      min: offlineRange.min,
-      max: offlineRange.max,
-    }),
-    invalid: t('fleetSettings.comms.invalid', { min: offlineRange.min, max: offlineRange.max }),
-    min: offlineRange.min,
-    max: offlineRange.max,
-    canEdit: canEditComms,
+  /** A bounded field: its range and its invalid line both come from the fleet's own limits. */
+  const bounded = (
+    key: FieldKey,
+    name: 'comms' | 'commsDanger' | 'swUpdate' | 'driveStall',
+    unit: string,
+    value: string,
+    applied: number,
+    err: boolean,
+    range: { min: number; max: number; def: number },
+    canEdit: boolean,
+  ): Field => ({
+    key,
+    label: t(`fleetSettings.${name}.label`),
+    note: t(`fleetSettings.${name}.note`),
+    range: t(`fleetSettings.${name}.range`, { default: range.def, min: range.min, max: range.max }),
+    unit,
+    value,
+    applied,
+    err,
+    invalid: t(`fleetSettings.${name}.invalid`, { min: range.min, max: range.max }),
+    min: range.min,
+    max: range.max,
+    canEdit,
+  });
+
+  const alarmFields: Field[] = [
+    bounded('offline', 'comms', t('fleetSettings.unit.seconds'), offline, appliedOffline, offlineBad, offlineRange, canEditComms),
+    ...(dangerOff
+      ? []
+      : [bounded('danger', 'commsDanger', t('fleetSettings.unit.minutes'), danger, appliedDanger, dangerBad, dangerRange, canEditComms)]),
+    ...(swUpdateOff
+      ? []
+      : [bounded('swUpdate', 'swUpdate', t('fleetSettings.unit.minutes'), swUpdate, appliedSwUpdate, swUpdateBad, swUpdateRange, canEditSwUpdate)]),
+    ...(driveStallOff
+      ? []
+      : [
+          bounded('driveStall', 'driveStall', t('fleetSettings.unit.seconds'), driveStall, appliedDriveStall, driveStallBad, driveStallRange, canEditDriveStall),
+        ]),
+  ];
+
+  // One setting per row: its name on the left (what it does and its range on hover), the stepper on
+  // the right. The line under it appears only when there is something to say now: the value cannot
+  // be saved, or it differs from the one in effect.
+  const row = (f: Field) => {
+    const changed = !f.err && num(f.value) !== f.applied;
+    return (
+      <Box key={f.key}>
+        <CardRow
+          labelWidth={LABEL_WIDTH}
+          label={
+            <HintLabel
+              label={f.label}
+              hint={
+                <>
+                  {f.note}
+                  <br />
+                  {f.range}
+                </>
+              }
+            />
+          }
+        >
+          <Stack direction="row" alignItems="center" spacing={0.75}>
+            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, -1, f.min, f.max)} aria-label={t('fleetSettings.decrease')} sx={STEP_SX}>
+              <RemoveIcon sx={{ fontSize: 16 }} />
+            </IconButton>
+            <TextField
+              value={f.value}
+              disabled={!f.canEdit}
+              error={f.err}
+              onChange={(e) => {
+                setBanner('');
+                const next = e.target.value;
+                setters[f.key](() => next);
+              }}
+              sx={{ width: 132 }}
+              slotProps={{
+                htmlInput: {
+                  ...RIGHT_INPUT.htmlInput,
+                  inputMode: 'numeric',
+                  'aria-label': f.label,
+                  'data-settings-field': f.key,
+                },
+                input: { endAdornment: unitAdornment(f.unit) },
+              }}
+            />
+            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, 1, f.min, f.max)} aria-label={t('fleetSettings.increase')} sx={STEP_SX}>
+              <AddIcon sx={{ fontSize: 16 }} />
+            </IconButton>
+          </Stack>
+        </CardRow>
+        {(f.err || changed) && (
+          <Typography
+            sx={{ textAlign: 'right', fontSize: fs.help, color: f.err ? 'error.main' : 'text.secondary', fontVariantNumeric: 'tabular-nums' }}
+          >
+            {f.err ? f.invalid : t('fleetSettings.inEffect', { applied: f.applied, unit: f.unit })}
+          </Typography>
+        )}
+      </Box>
+    );
   };
 
-  const swUpdateField: Field = {
-    key: 'swUpdate',
-    Icon: SystemUpdateAltIcon,
-    color: theme.palette.info.main,
-    label: t('fleetSettings.swUpdate.label'),
-    axis: t('fleetSettings.swUpdate.axis'),
-    note: t('fleetSettings.swUpdate.note'),
-    unit: t('fleetSettings.unit.minutes'),
-    value: swUpdate,
-    err: swUpdateBad,
-    meta: t('fleetSettings.swUpdate.meta', {
-      applied: appliedSwUpdate,
-      default: swUpdateRange.def,
-      min: swUpdateRange.min,
-      max: swUpdateRange.max,
-    }),
-    invalid: t('fleetSettings.swUpdate.invalid', { min: swUpdateRange.min, max: swUpdateRange.max }),
-    min: swUpdateRange.min,
-    max: swUpdateRange.max,
-    canEdit: canEditSwUpdate,
-  };
-
-  const driveStallField: Field = {
-    key: 'driveStall',
-    Icon: HourglassEmptyIcon,
-    color: theme.palette.error.main,
-    label: t('fleetSettings.driveStall.label'),
-    axis: t('fleetSettings.driveStall.axis'),
-    note: t('fleetSettings.driveStall.note'),
-    unit: t('fleetSettings.unit.seconds'),
-    value: driveStall,
-    err: driveStallBad,
-    meta: t('fleetSettings.driveStall.meta', {
-      applied: appliedDriveStall,
-      default: driveStallRange.def,
-      min: driveStallRange.min,
-      max: driveStallRange.max,
-    }),
-    invalid: t('fleetSettings.driveStall.invalid', { min: driveStallRange.min, max: driveStallRange.max }),
-    min: driveStallRange.min,
-    max: driveStallRange.max,
-    canEdit: canEditDriveStall,
-  };
-
-  const card = (f: Field) => (
-    <Stack key={f.key} spacing={0.875} sx={{ p: 1.75, borderRadius: 1, border: 1, borderColor: 'divider' }}>
-      <Stack direction="row" alignItems="center" spacing={0.875}>
-        <f.Icon sx={{ fontSize: 15, color: f.color, flex: 'none' }} />
-        <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 700 }}>
-          <HintLabel label={f.label} hint={f.note} />
-        </Typography>
-        <Chip
-          label={f.axis}
-          sx={{ ml: 'auto', height: 18, fontSize: fs.badge, fontWeight: 700, color: f.color, bgcolor: alpha(f.color, dark ? 0.16 : 0.1) }}
-        />
-      </Stack>
-      <Stack direction="row" alignItems="center" spacing={0.75} sx={{ pt: 0.25 }}>
-        <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, -1, f.min, f.max)} aria-label={t('fleetSettings.decrease')} sx={STEP_SX}>
-          <RemoveIcon sx={{ fontSize: 16 }} />
-        </IconButton>
-        <TextField
-          value={f.value}
-          disabled={!f.canEdit}
-          error={f.err}
-          onChange={(e) => {
-            setBanner('');
-            const next = e.target.value;
-            setters[f.key](() => next);
-          }}
-          sx={{ width: 132 }}
-          slotProps={{
-            htmlInput: {
-              ...RIGHT_INPUT.htmlInput,
-              inputMode: 'numeric',
-              'aria-label': f.label,
-              'data-settings-field': f.key,
-            },
-            input: { endAdornment: unitAdornment(f.unit) },
-          }}
-        />
-        <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, 1, f.min, f.max)} aria-label={t('fleetSettings.increase')} sx={STEP_SX}>
-          <AddIcon sx={{ fontSize: 16 }} />
-        </IconButton>
-      </Stack>
-      <Typography sx={{ fontSize: fs.help, color: f.err ? 'error.main' : 'probe.textFaint', fontVariantNumeric: 'tabular-nums' }}>
-        {f.err ? f.invalid : f.meta}
-      </Typography>
-    </Stack>
+  const sectionTitle = (title: string) => (
+    <Typography variant="subtitle2" sx={{ pt: 0.5 }}>
+      {title}
+    </Typography>
   );
 
   // Footer caption: the current state (save result, what to fix, or unsaved changes).
@@ -492,32 +515,26 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
             </Alert>
           )}
 
+          {sectionTitle(t('fleetSettings.section.records'))}
           {retentionOff ? (
             <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }} data-settings-unavailable="retention">
               {t('fleetSettings.unavailable')}
             </Typography>
           ) : (
-            <>
-              {/* The two retention values as two identical cards. */}
-              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 1.5 }}>
-                {retentionFields.map(card)}
-              </Box>
-
-              {/* The "today" boundary, read-only (fixed to the calendar day). */}
-              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ px: 1.5, py: 1.25, borderRadius: 1, bgcolor: 'probe.bgSubtle' }}>
-                <LockIcon sx={{ fontSize: 13, color: 'probe.textFaint', flex: 'none' }} />
-                <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'text.secondary' }}>{t('fleetSettings.boundary.label')}</Typography>
-                <Typography sx={{ fontSize: fs.label, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+            <Stack spacing={0.5}>
+              {retentionFields.map(row)}
+              {/* The "today" boundary is fixed to the calendar day: a value to read, not a setting. */}
+              <CardRow labelWidth={LABEL_WIDTH} label={<HintLabel label={t('fleetSettings.boundary.label')} hint={t('fleetSettings.boundary.note')} />}>
+                <CardValue>
                   {t('fleetSettings.boundary.value', { offset: offsetMinutes == null ? '' : formatOffset(offsetMinutes) })}
-                </Typography>
-                <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('fleetSettings.boundary.note')}</Typography>
-              </Stack>
-            </>
+                </CardValue>
+              </CardRow>
+            </Stack>
           )}
 
-          {card(commsField)}
-          {!swUpdateOff && card(swUpdateField)}
-          {!driveStallOff && card(driveStallField)}
+          <Divider />
+          {sectionTitle(t('fleetSettings.section.alarms'))}
+          <Stack spacing={0.5}>{alarmFields.map(row)}</Stack>
         </>
       )}
     </FormDialogFrame>

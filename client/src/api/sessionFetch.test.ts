@@ -54,4 +54,23 @@ describe('fetchWithSession', () => {
     expect(response.status).toBe(401);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  // A server that does not trust this console: every poll would rotate the session for nothing.
+  it('does not refresh again for a token the same server refused fresh, until the token changes', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(answer(401));
+    vi.stubGlobal('fetch', fetchMock);
+    recoverFleetSession.mockResolvedValue('fresh');
+
+    expect((await fetchWithSession('http://refusing/status', 'old')).status).toBe(401);
+    expect(recoverFleetSession).toHaveBeenCalledTimes(1);
+
+    expect((await fetchWithSession('http://refusing/world', 'fresh')).status).toBe(401);
+    expect(recoverFleetSession).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // Another server is not held to it, nor is a token changed by other means.
+    await fetchWithSession('http://other/status', 'fresh');
+    await fetchWithSession('http://refusing/status', 'newer');
+    expect(recoverFleetSession).toHaveBeenCalledTimes(3);
+  });
 });

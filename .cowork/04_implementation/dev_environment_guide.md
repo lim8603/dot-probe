@@ -228,7 +228,7 @@ $env:VITE_API_PROXY_TARGET = "http://localhost:8180"
 npm run e2e
 ```
 
-`E2E_VITE_PORT` 를 주고 `VITE_API_PROXY_TARGET` 을 빠뜨리면 `playwright.config.ts` 가 시작을 거부한다(새 vite 가 판 스택의 8080 으로 프록시하는 사고 방지 · #441). vite 는 `--strictPort` 로 떠서 포트가 차 있으면 다음 포트로 옮기지 않고 바로 실패한다. 첫 바퀴 = 169 통과 · 1 건너뜀(살아 있는 order-sim 이 필요한 `simulation-sync.spec.ts`) · 9.1 분 · 개발 DB 변화 없음(#441 실측).
+`E2E_VITE_PORT` 를 주고 `VITE_API_PROXY_TARGET` 을 빠뜨리면 `playwright.config.ts` 가 시작을 거부한다(새 vite 가 판 스택의 8080 으로 프록시하는 사고 방지 · #441). vite 는 `--strictPort` 로 떠서 포트가 차 있으면 다음 포트로 옮기지 않고 바로 실패한다. **관제 주소도 판 스택과 다르다** — e2e · 사진첩의 vite 는 콘솔을 `ws://127.0.0.1:18081/ws`(아무것도 듣지 않는 자리 · `e2e/helpers.ts` `E2E_FLEET_PORT`)로 빌드하고, 시드가 먼저 대리 관제 설치 행(`e2e-stand-in-*`)을 모두 그 주소로 다시 가리킨다. 그 전에는 콘솔이 판 스택 관제 8081 에 다른 서명 키의 토큰으로 요청했다(#457 · #461). 다른 곳에서 띄워 둔 vite 를 재사용하면 그 vite 의 주소가 남으니 5273 이 비어 있는지 먼저 본다. 첫 바퀴 = 169 통과 · 1 건너뜀(살아 있는 order-sim 이 필요한 `simulation-sync.spec.ts`) · 9.1 분 · 개발 DB 변화 없음(#441 실측).
 
 `probe_solution_e2e` 는 한 번 만든다: `docker compose exec postgres psql -U probe -d postgres -c 'CREATE DATABASE probe_solution_e2e OWNER probe;'`.
 

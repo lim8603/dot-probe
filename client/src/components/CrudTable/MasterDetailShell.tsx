@@ -4,6 +4,7 @@ import { Edit as EditIcon } from '../icons';
 import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
 import AdvancedToggle from './AdvancedToggle';
+import CountChip from '../CountChip';
 
 /**
  * Field labels inside grid cells and the header editor are hidden **visually only**: the cell label
@@ -207,7 +208,7 @@ export default function MasterDetailShell({
             <Stack direction="row" spacing={0.75} alignItems="center">
               <span>{item.label}</span>
               {item.count !== undefined && (
-                <Chip label={item.count} sx={{ height: 18, fontSize: fs.badge, fontWeight: 700 }} />
+                <CountChip count={item.count} />
               )}
             </Stack>
           }

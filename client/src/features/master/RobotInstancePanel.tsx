@@ -34,6 +34,7 @@ import { withUnit } from '../../components/master/withUnit';
 import HintLabel from '../../components/master/HintLabel';
 import { systemName } from '../../lib/systemNames';
 import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidth';
+import CountChip from '../../components/CountChip';
 
 type RobotModel = components['schemas']['RobotModel'];
 type RobotInstance = components['schemas']['RobotInstance'];
@@ -523,7 +524,7 @@ export default function RobotInstancePanel({
               <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
                 {t('robots.instances.title')}
               </Typography>
-              <Chip label={crud.total} color="primary" variant="outlined" />
+              <CountChip count={crud.total} />
             </Stack>
           )
         }

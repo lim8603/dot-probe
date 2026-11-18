@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { type Page } from '@playwright/test';
-import { apiToken } from './helpers';
+import { apiToken, FLEET_HTTP_URL, FLEET_WS_URL } from './helpers';
 import { expect, forceDeletePath, test } from './fixtures';
 
 /**
  * Software update order dialog E2E.
  *
- * Same discipline as fleet-monitor: Fleet (:8081) is not started. The spec **intercepts
+ * Same discipline as fleet-monitor: no Fleet runs at the e2e fleet address. The spec **intercepts
  * the WS** to stream a roster, intercepts `/sw-releases` for packages and versions, and
  * intercepts Fleet `/orders` to return the verdict. That covers "render dialog -> pick
  * release and targets -> submit -> notice or rejection" in a real browser without running
@@ -19,8 +19,8 @@ const ko = JSON.parse(
   readFileSync(fileURLToPath(new URL('../src/locales/ko/fleet.json', import.meta.url)), 'utf8'),
 ) as typeof import('../src/locales/ko/fleet.json');
 
-const WS_URL = 'ws://127.0.0.1:8081/ws';
-const ORDERS_URL = 'http://127.0.0.1:8081/orders';
+const WS_URL = FLEET_WS_URL;
+const ORDERS_URL = `${FLEET_HTTP_URL}/orders`;
 
 const ROBOT = (id: string, serial: string, status: string, mode: string) => ({
   robot_id: id,

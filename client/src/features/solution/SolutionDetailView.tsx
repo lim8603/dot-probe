@@ -77,6 +77,7 @@ import { type Protocol } from '../master/useProtocols';
 import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
 import { systemName } from '../../lib/systemNames';
+import CountChip from '../../components/CountChip';
 
 type Solution = components['schemas']['Solution'];
 type UpdateSolution = components['schemas']['UpdateSolution'];
@@ -1504,7 +1505,7 @@ function CompositionTab({
     <Stack>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
         <Typography variant="subtitle2">{t('detail.manifest.title')}</Typography>
-        <Chip label={t('detail.manifest.count', { count: rows.length })} color="primary" variant="outlined" sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }} />
+        <CountChip count={t('detail.manifest.count', { count: rows.length })} />
       </Stack>
       {primaryRows.map(rowView)}
       {!editable && (
@@ -1525,7 +1526,7 @@ function SectionTitle({ title, count }: { title: string; count?: string }) {
     <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
       <Typography variant="subtitle2">{title}</Typography>
       {count !== undefined && (
-        <Chip label={count} color="primary" variant="outlined" sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }} />
+        <CountChip count={count} />
       )}
     </Stack>
   );

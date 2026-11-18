@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, request as playwrightRequest, test as setup } from '@playwright/test';
-import { apiToken, E2E_BASE_URL, standInFleetInstall } from './helpers';
+import { apiToken, E2E_BASE_URL, FLEET_WS_URL, standInFleetInstall } from './helpers';
 import { DEMO_BACKGROUND_DXF, DEMO_WORLD_IR, SEED, SIM_SERIALS } from './seed-data';
 
 /**
@@ -86,9 +86,55 @@ async function ensureDeviationLimits(
   expect(put.ok(), `give the seed robot model deviation limits (${put.status()}): ${await put.text()}`).toBeTruthy();
 }
 
+/** Prefix every stand-in fleet install's host name carries. */
+const STAND_IN_PREFIX = 'e2e-stand-in-';
+
+/**
+ * Points every stand-in fleet install at the e2e fleet address (`FLEET_WS_URL`).
+ *
+ * The console opens a link to the fleet of every live solution, at its install's console
+ * address. An install registered while that address was another one (the stack's fleet on
+ * 8081) keeps it: the seed leaves an existing demo solution alone, and a spec re-registers only
+ * the installs it uses. Left alone, such a row sends every console the suite and the album open
+ * to whatever fleet runs at the old address, with a token it refuses. This runs on every seed,
+ * ahead of everything else.
+ *
+ * Only the console address moves; the row goes back as it was otherwise, and a missing
+ * `service_url` would clear it. Registering the host name again through the stand-in producer
+ * would also move its service address to this server's stand-in fleet, and the server counts
+ * installs at one service address as one fleet: a running demo there refuses every other live
+ * solution a spec starts on the stand-in.
+ */
+async function repointStandInFleets(api: Awaited<ReturnType<typeof playwrightRequest.newContext>>, token: string) {
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const pageSize = 100;
+  const stale: Array<Record<string, unknown> & { id: string }> = [];
+  for (let page = 0; ; page += 1) {
+    const params = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+      'filter[host_name]': STAND_IN_PREFIX,
+    });
+    const res = await api.get(`/api/v1/sw-instances?${params.toString()}`, auth);
+    expect(res.ok(), `list stand-in fleet installs (${res.status()}): ${await res.text()}`).toBeTruthy();
+    const items =
+      ((await res.json()) as { items?: Array<Record<string, unknown> & { id: string; host_name: string; console_url?: string | null }> })
+        .items ?? [];
+    for (const item of items) {
+      if (item.host_name.startsWith(STAND_IN_PREFIX) && item.console_url !== FLEET_WS_URL) stale.push(item);
+    }
+    if (items.length < pageSize) break;
+  }
+  for (const row of stale) {
+    const put = await api.put(`/api/v1/sw-instances/${row.id}`, { ...auth, data: { ...row, console_url: FLEET_WS_URL } });
+    expect(put.ok(), `repoint ${String(row.host_name)} (${put.status()}): ${await put.text()}`).toBeTruthy();
+  }
+}
+
 setup('fixed demo seed gives every master view something to show', async () => {
   const api = await playwrightRequest.newContext({ baseURL: E2E_BASE_URL });
   const token = await apiToken(api);
+  await repointStandInFleets(api, token);
 
   const organizationId = await ensure(api, token, 'organizations', 'name', SEED.organization, {
     name: SEED.organization,

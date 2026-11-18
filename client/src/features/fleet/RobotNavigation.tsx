@@ -1,0 +1,174 @@
+import { Box, Button, IconButton, Paper, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
+import { alpha } from '@mui/material/styles';
+import { Add as ZoomInIcon, Close as CloseIcon, Remove as ZoomOutIcon } from '../../components/icons';
+import { useTranslation } from 'react-i18next';
+
+import { fs } from '../../theme/tokens';
+import { MAP_INSET, mapNotice, mapSurface } from '../layout/mapChrome';
+import type { AlarmLive, Robot } from './fleetTypes';
+import type { RobotPayload } from './payloadMemory';
+import type { LiveDriveLimits } from './driveLimitsLive';
+import { RobotDashboard, RobotStateChips } from './RobotDashboard';
+import NearestNodeBand from './NearestNodeBand';
+import type { NearestNode } from './nearestNode';
+
+/** Height of every control here: the screen is held beside the robot and worked with a finger. */
+const TOUCH = 48;
+
+/** Px the dashboard takes at the bottom of the map, so the canvas keeps the robot above it. */
+export const NAVIGATION_BOTTOM_PX = 96;
+
+/**
+ * The chrome of the navigation mode, over a map that keeps the followed robot in place: a way out
+ * and the robot's name at the top left, the map's orientation at the top right, zoom on the right
+ * edge, and at the bottom the nearest node band beside the robot's dashboard. It replaces the map toolbar and the robot's popup
+ * while it is on, so the screen a person holds beside the robot shows only what bringing it onto a
+ * node needs.
+ */
+export default function RobotNavigation({
+  robot,
+  poseKnown,
+  alarm = null,
+  payload = null,
+  loadDriveLimits,
+  headingUp,
+  onHeadingUp,
+  onEnd,
+  onZoomIn,
+  onZoomOut,
+  bottomClearance,
+  near = null,
+}: {
+  robot: Robot;
+  /** The node nearest the robot and how to bring the robot onto it; `null` when the layout has none. */
+  near?: NearestNode | null;
+  /** Whether the robot has a position; without one the map stays where it last was, and says so. */
+  poseKnown: boolean;
+  alarm?: AlarmLive | null;
+  payload?: RobotPayload | null;
+  loadDriveLimits?: (signal: AbortSignal) => Promise<LiveDriveLimits>;
+  headingUp: boolean;
+  onHeadingUp: (headingUp: boolean) => void;
+  onEnd: () => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  /** Px the view's own bottom chrome (the rewind bar) covers; the dashboard sits above it. */
+  bottomClearance: number;
+}) {
+  const { t } = useTranslation('fleet');
+  return (
+    <Box data-navigation sx={{ position: 'absolute', inset: 0, pointerEvents: 'none', '& > *': { pointerEvents: 'auto' } }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1.5}
+        sx={{ position: 'absolute', top: MAP_INSET, left: MAP_INSET, right: MAP_INSET, pointerEvents: 'none', '& > *': { pointerEvents: 'auto' } }}
+      >
+        <Button
+          variant="outlined"
+          color="inherit"
+          startIcon={<CloseIcon />}
+          onClick={onEnd}
+          data-navigation-end
+          sx={{ ...mapSurface, minHeight: TOUCH, px: 2, fontSize: fs.body, fontWeight: 600 }}
+        >
+          {t('nav.end')}
+        </Button>
+        <Paper
+          elevation={0}
+          sx={{ ...mapSurface, minHeight: TOUCH, px: 2, display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}
+        >
+          <Typography noWrap sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>
+            {robot.serialNumber ?? robot.robotId.slice(0, 8)}
+          </Typography>
+          <RobotStateChips robot={robot} />
+        </Paper>
+        <Box sx={{ flex: 1, pointerEvents: 'none' }} />
+        <ToggleButtonGroup
+          exclusive
+          value={headingUp ? 'heading' : 'north'}
+          onChange={(_, value: 'heading' | 'north' | null) => value !== null && onHeadingUp(value === 'heading')}
+          aria-label={t('nav.orientation')}
+          sx={{
+            ...mapSurface,
+            p: '3px',
+            gap: '3px',
+            '& .MuiToggleButton-root': {
+              minHeight: TOUCH - 6,
+              px: 2,
+              border: 0,
+              borderRadius: '6px !important',
+              fontSize: fs.body,
+              fontWeight: 600,
+              color: 'text.secondary',
+            },
+            '& .MuiToggleButton-root.Mui-selected': {
+              color: 'common.white',
+              bgcolor: 'primary.main',
+              '&:hover': { bgcolor: (theme) => alpha(theme.palette.primary.main, 0.85) },
+            },
+          }}
+        >
+          <ToggleButton value="heading" data-navigation-heading>
+            {t('nav.headingUp')}
+          </ToggleButton>
+          <ToggleButton value="north" data-navigation-north>
+            {t('nav.northUp')}
+          </ToggleButton>
+        </ToggleButtonGroup>
+      </Stack>
+
+      <Paper
+        elevation={0}
+        sx={{
+          ...mapSurface,
+          position: 'absolute',
+          top: MAP_INSET + TOUCH + 12,
+          right: MAP_INSET,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        <Tooltip title={t('map.zoomIn')} placement="left">
+          <IconButton onClick={onZoomIn} disabled={!onZoomIn} aria-label={t('map.zoomIn')} sx={{ width: 52, height: 52, borderRadius: 0 }}>
+            <ZoomInIcon />
+          </IconButton>
+        </Tooltip>
+        <Box sx={{ height: '1px', bgcolor: 'divider' }} />
+        <Tooltip title={t('map.zoomOut')} placement="left">
+          <IconButton onClick={onZoomOut} disabled={!onZoomOut} aria-label={t('map.zoomOut')} sx={{ width: 52, height: 52, borderRadius: 0 }}>
+            <ZoomOutIcon />
+          </IconButton>
+        </Tooltip>
+      </Paper>
+
+      <Stack
+        spacing={1}
+        alignItems="flex-end"
+        sx={{ position: 'absolute', left: MAP_INSET, right: MAP_INSET, bottom: MAP_INSET + bottomClearance, pointerEvents: 'none', '& > *': { pointerEvents: 'auto' } }}
+      >
+        {/* Said where the eyes are: a still map must not read as a robot standing still. */}
+        {!poseKnown && (
+          <Paper
+            elevation={0}
+            data-navigation-lost
+            sx={{ ...mapNotice((theme) => theme.palette.warning.main), px: 2, py: 1 }}
+          >
+            <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>{t('nav.lost')}</Typography>
+          </Paper>
+        )}
+        <Stack direction="row" spacing={1.5} alignItems="stretch" sx={{ width: '100%', justifyContent: 'flex-end' }}>
+          {poseKnown && near && <NearestNodeBand near={near} />}
+          <Paper
+            elevation={0}
+            data-navigation-dashboard
+            sx={{ ...mapSurface, px: 2, py: 1.25, width: 420, flex: 'none', maxWidth: '100%', display: 'flex', alignItems: 'center' }}
+          >
+            <RobotDashboard robot={robot} alarm={alarm} payload={payload} loadDriveLimits={loadDriveLimits} />
+          </Paper>
+        </Stack>
+      </Stack>
+    </Box>
+  );
+}

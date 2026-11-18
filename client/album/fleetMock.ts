@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { FLEET_WS_URL } from '../e2e/helpers';
+import { FLEET_WS_URL, fleetRoute } from '../e2e/helpers';
 
 /**
  * A fleet the album can photograph without starting one: the console socket is answered with
@@ -60,7 +60,7 @@ export async function mockFleet(page: Page): Promise<void> {
   await page.routeWebSocket(FLEET_WS_URL, (ws) => {
     ws.send(frame());
   });
-  await page.route(/:8081\/status$/, (route) => {
+  await page.route(fleetRoute('status$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     return route.fulfill({
       status: 200,
@@ -77,5 +77,31 @@ export async function mockFleet(page: Page): Promise<void> {
         estop_latched: false,
       }),
     });
+  });
+  // The fleet settings the gear on the rewind bar opens, at the fleet's defaults.
+  const settings: Record<string, unknown> = {
+    retention: {
+      ops_history_retention_days: 30,
+      rewind_retention_hours: 24,
+      boundary_kind: 'calendar-day',
+      boundary_utc_offset_minutes: 540,
+    },
+    comms: {
+      offline_after_secs: 10,
+      min_offline_after_secs: 3,
+      max_offline_after_secs: 300,
+      default_offline_after_secs: 10,
+      danger_after_mins: 5,
+      min_danger_after_mins: 1,
+      max_danger_after_mins: 60,
+      default_danger_after_mins: 5,
+    },
+    'sw-update': { timeout_mins: 20, min_timeout_mins: 5, max_timeout_mins: 240, default_timeout_mins: 20 },
+    'drive-stall': { timeout_s: 30, min_timeout_s: 10, max_timeout_s: 600, default_timeout_s: 30 },
+  };
+  await page.route(fleetRoute('config/(retention|comms|sw-update|drive-stall)$'), (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const name = new URL(route.request().url()).pathname.split('/').pop()!;
+    return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(settings[name]) });
   });
 }

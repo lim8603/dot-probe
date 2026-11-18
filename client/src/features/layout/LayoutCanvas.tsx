@@ -33,6 +33,8 @@ import type ImageTile from 'ol/ImageTile';
 import Draw from 'ol/interaction/Draw';
 import Modify from 'ol/interaction/Modify';
 import Snap from 'ol/interaction/Snap';
+import MouseWheelZoom from 'ol/interaction/MouseWheelZoom';
+import { defaults as defaultInteractions } from 'ol/interaction/defaults';
 import OverviewMap from 'ol/control/OverviewMap';
 import Overlay from 'ol/Overlay';
 import { unByKey } from 'ol/Observable';
@@ -366,7 +368,55 @@ export interface LayoutCanvasProps {
    * it.
    */
   popupKey?: string | null;
+  /**
+   * Keeps the view on one robot (navigation mode): centred on it, lower than the middle so more of
+   * the way ahead shows, and with `headingUp` turned so the robot faces up. Leaving it turns the map
+   * north-up again and gives the toolbar's own view back.
+   */
+  follow?: MapFollow | null;
+  /** Px the caller's own chrome covers at the bottom while following, on top of `bottomClearance`. */
+  followBottomClearance?: number;
+  /** A person dragged the map with one finger or the mouse while following: the caller ends it. */
+  onFollowBreak?: () => void;
+  /**
+   * A robot's menu was asked for on its marker: a right click, or a long press on a touch screen.
+   * Gives the page point to open it at; without the handler both keep their usual meaning.
+   */
+  onRobotMenu?: (robotId: string, clientX: number, clientY: number) => void;
 }
+
+/** Milliseconds a finger rests on a robot before its menu opens, as a touch screen's own long press. */
+const LONG_PRESS_MS = 500;
+
+/** Px a finger may wander during a long press before it counts as a drag. */
+const LONG_PRESS_SLOP_PX = 10;
+
+/** The robot the view follows, as the canvas needs it. */
+export interface MapFollow {
+  /** The robot's position; `null` while it has none, and the view then stays where it was. */
+  at: [number, number] | null;
+  /** Radians, counterclockwise (math convention), like the robot marker's. */
+  theta: number;
+  /** Turn the map so the robot faces up; otherwise north stays up. */
+  headingUp: boolean;
+}
+
+/** Metres per pixel a follow starts at: node numbers and link arrows read at this scale. */
+const FOLLOW_RESOLUTION = 0.01;
+
+/**
+ * A heading change smaller than this (radians, about 2°) leaves the map still: a robot's reported
+ * heading wobbles by a degree or so while it drives straight, and a map that wobbles with it is hard
+ * to read.
+ */
+const FOLLOW_ROTATION_DEADBAND = (2 * Math.PI) / 180;
+
+/**
+ * Top padding while following, as a share of the map height above the bottom chrome. The view centres
+ * in what padding leaves, so 0.3 puts the robot at 65% of that height and the way ahead takes most
+ * of the screen.
+ */
+const FOLLOW_TOP_SHARE = 0.3;
 
 /** Map control handle for the map toolbar. */
 export interface MapViewApi {
@@ -625,6 +675,10 @@ export default function LayoutCanvas({
   popup,
   popupAt,
   popupKey = null,
+  follow = null,
+  followBottomClearance = 0,
+  onFollowBreak,
+  onRobotMenu,
 }: LayoutCanvasProps) {
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -697,7 +751,9 @@ export default function LayoutCanvas({
   const minimapLabelsRef = useRef(minimapLabels);
   // Set while the map is built; relabels the minimap button when the locale changes.
   const syncMinimapButtonRef = useRef<(() => void) | null>(null);
-  const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onReshapeCurve, onPlace, onMove, onLink, onAddPort, onMeasure, onPointerMove, onResolutionChange, onViewReady });
+  const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onReshapeCurve, onPlace, onMove, onLink, onAddPort, onMeasure, onPointerMove, onResolutionChange, onViewReady, onFollowBreak, onRobotMenu });
+  // Whether a follow is on, read by the map's drag listener, which is attached once.
+  const followingRef = useRef(false);
   useEffect(() => {
     docRef.current = doc;
     selectedRef.current = selection;
@@ -719,6 +775,8 @@ export default function LayoutCanvas({
       onPointerMove,
       onResolutionChange,
       onViewReady,
+      onFollowBreak,
+      onRobotMenu,
     };
   }, [
     doc,
@@ -741,6 +799,8 @@ export default function LayoutCanvas({
     onPointerMove,
     onResolutionChange,
     onViewReady,
+    onFollowBreak,
+    onRobotMenu,
   ]);
 
   useEffect(() => {
@@ -836,6 +896,9 @@ export default function LayoutCanvas({
     const map = new OlMap({
       target: container,
       controls: [minimap],
+      // Only the follow turns the map. A person's twist (two fingers, Alt+Shift drag) would tilt it with
+      // nothing on screen to turn it back, and on a touch screen a pinch twists by accident.
+      interactions: defaultInteractions({ altShiftDragRotate: false, pinchRotate: false }),
       layers: [
         tileLayer,
         placeholderLayer,
@@ -880,6 +943,8 @@ export default function LayoutCanvas({
       }),
     });
     mapRef.current = map;
+    // A new map starts with the resting view, so a follow still on is set up on it afresh.
+    followingRef.current = false;
     const detachPerf = attachMapPerf(map);
 
     // E2E-only hook (present in the vite dev build, absent from production builds). Browser tests
@@ -954,15 +1019,93 @@ export default function LayoutCanvas({
       map.addOverlay(overlay);
     }
 
+    // A one-pointer drag while following means the person wants to look elsewhere: the follow ends and
+    // the same drag pans on. A pinch (two pointers) only zooms and keeps the follow.
+    map.on('pointerdrag', (event) => {
+      if (followingRef.current && (event.activePointers?.length ?? 1) === 1) {
+        handlersRef.current.onFollowBreak?.();
+      }
+    });
     map.on('pointermove', (event) => handlersRef.current.onPointerMove?.(event.coordinate));
     const leave = () => handlersRef.current.onPointerMove?.(undefined);
     container.addEventListener('mouseleave', leave);
+
+    // A robot's menu: a right click on its marker, or a finger resting on it on a touch screen (which
+    // has no right click). Some touch browsers also send a context menu for the long press, so the
+    // second of the two within a moment is dropped. The release that ends a long press is no pick.
+    const viewport = map.getViewport();
+    let menuOpenedAt = -Infinity;
+    let longPressed = false;
+    const openRobotMenu = (clientX: number, clientY: number, hitTolerance: number): boolean => {
+      const open = handlersRef.current.onRobotMenu;
+      if (!open) return false;
+      const pixel = map.getEventPixel({ clientX, clientY } as MouseEvent);
+      const robotId = map.forEachFeatureAtPixel(
+        pixel,
+        (feature) => (feature.get('featureKind') === 'robot' ? (feature.get('featureId') as string) : undefined),
+        { hitTolerance },
+      );
+      if (!robotId) return false;
+      menuOpenedAt = performance.now();
+      open(robotId, clientX, clientY);
+      return true;
+    };
+    const onContextMenu = (event: MouseEvent) => {
+      if (performance.now() - menuOpenedAt < 800) {
+        event.preventDefault();
+        return;
+      }
+      if (openRobotMenu(event.clientX, event.clientY, 6)) event.preventDefault();
+    };
+    let press: { pointerId: number; x: number; y: number; timer: number } | null = null;
+    const cancelPress = () => {
+      if (press) window.clearTimeout(press.timer);
+      press = null;
+    };
+    const onPressDown = (event: PointerEvent) => {
+      cancelPress();
+      longPressed = false;
+      if (event.pointerType === 'mouse' || !event.isPrimary) return;
+      const { clientX, clientY, pointerId } = event;
+      press = {
+        pointerId,
+        x: clientX,
+        y: clientY,
+        timer: window.setTimeout(() => {
+          press = null;
+          // A finger is wider than a cursor, so the marker is found with a wider margin.
+          if (openRobotMenu(clientX, clientY, 12)) longPressed = true;
+        }, LONG_PRESS_MS),
+      };
+    };
+    const onPressMove = (event: PointerEvent) => {
+      if (press && event.pointerId === press.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > LONG_PRESS_SLOP_PX) {
+        cancelPress();
+      }
+    };
+    viewport.addEventListener('contextmenu', onContextMenu);
+    viewport.addEventListener('pointerdown', onPressDown);
+    viewport.addEventListener('pointermove', onPressMove);
+    viewport.addEventListener('pointerup', cancelPress);
+    viewport.addEventListener('pointercancel', cancelPress);
+    const detachRobotMenu = () => {
+      cancelPress();
+      viewport.removeEventListener('contextmenu', onContextMenu);
+      viewport.removeEventListener('pointerdown', onPressDown);
+      viewport.removeEventListener('pointermove', onPressMove);
+      viewport.removeEventListener('pointerup', cancelPress);
+      viewport.removeEventListener('pointercancel', cancelPress);
+    };
 
     // `singleclick`, not `click`: the double click that finishes a drawing leaves a trailing click; at
     // that moment the new feature does not exist yet, so it reads as an empty-space click and clears
     // the selection just made. `singleclick` does not fire when a double click follows, which removes
     // the race without a timer.
     map.on('singleclick', (event) => {
+      if (longPressed) {
+        longPressed = false;
+        return;
+      }
       // Point picking comes first. It must beat the robot hit test below: if robots crowded at (0,0)
       // overlap the spot being picked, that robot would be selected instead and the gesture silently
       // cancelled.
@@ -1066,6 +1209,8 @@ export default function LayoutCanvas({
       const size = map.getSize();
       if (!size || size[0] === 0 || size[1] === 0) return false;
       const view = map.getView();
+      // The fit plans an upright site; a view left turned by a follow is turned back first.
+      view.setRotation(0);
       const robotPoints = sources.robots
         .getFeatures()
         .map((f) => (f.getGeometry() as Point).getCoordinates() as [number, number]);
@@ -1158,6 +1303,7 @@ export default function LayoutCanvas({
       syncMinimapButtonRef.current = null;
       minimapCanvasArea?.removeEventListener('pointerdown', onMinimapJump);
       container.removeEventListener('mouseleave', leave);
+      detachRobotMenu();
       detachPerf();
       map.setTarget(undefined);
       map.dispose();
@@ -1507,6 +1653,7 @@ export default function LayoutCanvas({
               points: 3,
               radius: 4.5,
               rotation: Math.PI / 2 - angle,
+              rotateWithView: true,
               fill: new Fill({ color }),
             }),
           }),
@@ -1654,8 +1801,10 @@ export default function LayoutCanvas({
       // Measured after the next render: the overlay's pixel is the last frame's until then, and a
       // view still fitting the site would move it again.
       if (map) {
+        // A drag or an animation under way would cancel the pan, so it waits until both are done.
         const settle = () => {
-          if (map.getView().getAnimating()) map.once('postrender', settle);
+          const view = map.getView();
+          if (view.getAnimating() || view.getInteracting()) map.once('postrender', settle);
           else panIntoView(map, overlay.getElement(), bottomClearance);
         };
         map.once('postrender', settle);
@@ -1680,6 +1829,97 @@ export default function LayoutCanvas({
     observer.observe(element);
     return () => observer.disconnect();
   }, [extent, bottomClearance]);
+
+  const followOn = follow !== null;
+  const followX = follow?.at?.[0] ?? null;
+  const followY = follow?.at?.[1] ?? null;
+  const followTheta = follow?.theta ?? 0;
+  const followHeadingUp = follow?.headingUp ?? false;
+  // The first update after a change of follow or heading glides there; the 5 Hz updates after it jump.
+  const followGlideRef = useRef(false);
+
+  // Entering a follow: padding that puts the robot low on the screen, a scale at which node numbers
+  // read, and a wheel that zooms about the robot rather than the pointer (the next update would pull
+  // the pointer's spot away again). Leaving gives the resting padding back and turns the map upright.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || followingRef.current === followOn) return;
+    followingRef.current = followOn;
+    const view = map.getView();
+    const wheel = map
+      .getInteractions()
+      .getArray()
+      .find((interaction): interaction is MouseWheelZoom => interaction instanceof MouseWheelZoom);
+    if (!followOn) {
+      view.padding = [FIT_MARGIN_PX, FIT_MARGIN_PX, FIT_MARGIN_PX + bottomClearance, FIT_MARGIN_PX];
+      wheel?.setMouseAnchor(true);
+      const upright = () => view.animate({ rotation: 0, duration: 250 });
+      // A drag that ended the follow is still under way, and it would cancel the turn: turn after it.
+      if (view.getInteracting()) map.once('moveend', upright);
+      else upright();
+      return;
+    }
+    const below = bottomClearance + followBottomClearance;
+    const height = map.getSize()?.[1] ?? 0;
+    view.padding = [Math.round(FOLLOW_TOP_SHARE * Math.max(0, height - below)), 0, below, 0];
+    wheel?.setMouseAnchor(false);
+    followGlideRef.current = true;
+  }, [followOn, bottomClearance, followBottomClearance, extent]);
+
+  useEffect(() => {
+    followGlideRef.current = true;
+  }, [followHeadingUp]);
+
+  // The latest robot pose and heading choice, and whether an update already waits for the view to
+  // come to rest.
+  const followLatestRef = useRef({ x: followX, y: followY, theta: followTheta, headingUp: followHeadingUp });
+  const followWaitingRef = useRef(false);
+
+  // Each update while following: the robot back in place and, heading up, the map turned so it faces
+  // up. While a pinch, a drag or an animation moves the view, the update waits for it to end rather
+  // than cutting it short, then applies the latest pose: a robot that stopped meanwhile sends no
+  // change that would bring the view to it later.
+  useEffect(() => {
+    followLatestRef.current = { x: followX, y: followY, theta: followTheta, headingUp: followHeadingUp };
+    const map = mapRef.current;
+    if (!map || !followOn) return;
+    const apply = () => {
+      if (!followingRef.current || mapRef.current !== map) return;
+      const view = map.getView();
+      if (view.getAnimating() || view.getInteracting()) {
+        if (!followWaitingRef.current) {
+          followWaitingRef.current = true;
+          map.once('moveend', () => {
+            followWaitingRef.current = false;
+            apply();
+          });
+        }
+        return;
+      }
+      const { x, y, theta, headingUp } = followLatestRef.current;
+      const current = view.getRotation();
+      const target = headingUp ? theta - Math.PI / 2 : 0;
+      // The shortest way round, so a heading crossing ±180° turns the map a little, not all the way.
+      const turn = Math.atan2(Math.sin(target - current), Math.cos(target - current));
+      const rotation = Math.abs(turn) > FOLLOW_ROTATION_DEADBAND || !headingUp ? current + turn : current;
+      const center = x !== null && y !== null ? [x, y] : view.getCenter();
+      if (followGlideRef.current) {
+        followGlideRef.current = false;
+        const resolution = view.getResolution();
+        view.animate({
+          center,
+          rotation,
+          resolution:
+            resolution !== undefined && resolution > FOLLOW_RESOLUTION ? FOLLOW_RESOLUTION : resolution,
+          duration: 300,
+        });
+        return;
+      }
+      if (center) view.setCenter(center);
+      if (rotation !== current) view.setRotation(rotation);
+    };
+    apply();
+  }, [followOn, followX, followY, followTheta, followHeadingUp]);
 
   // Layer visibility mirrors the panel toggles.
   useEffect(() => {
@@ -1838,6 +2078,7 @@ export default function LayoutCanvas({
             // RegularShape rotation is clockwise and the coordinate angle counterclockwise; the triangle's tip
             // points up (+90°), so both are corrected together.
             rotation: Math.PI / 2 - drawing.angle,
+            rotateWithView: true,
             fill: new Fill({ color }),
           }),
         }),
@@ -1972,6 +2213,7 @@ export default function LayoutCanvas({
             radius: selected ? 10 : 8,
             angle: Math.PI / 4,
             rotation: -equipment.pose.theta,
+            rotateWithView: true,
             fill: new Fill({ color: alpha(offColor, 0.14) }),
             stroke: new Stroke({
               color: selected ? selectedColor : offColor,
@@ -2000,6 +2242,7 @@ export default function LayoutCanvas({
               radius: 9,
               angle: Math.PI / 4,
               rotation: -equipment.pose.theta,
+              rotateWithView: true,
               fill: new Fill({ color: alpha(theme.palette.background.paper, 0.94) }),
               stroke: new Stroke({ color: warn, width: 2.5 }),
             }),
@@ -2036,6 +2279,7 @@ export default function LayoutCanvas({
             radius: 9,
             angle: Math.PI / 4,
             rotation: -equipment.pose.theta,
+            rotateWithView: true,
             fill: new Fill({
               color: filled ? liveColor : alpha(theme.palette.background.paper, 0.94),
             }),
@@ -2057,6 +2301,7 @@ export default function LayoutCanvas({
           radius: selected ? 10 : 8,
           angle: Math.PI / 4,
           rotation: -equipment.pose.theta,
+          rotateWithView: true,
           fill: new Fill({ color: alpha(color, 0.3) }),
           stroke: new Stroke({ color, width: 2 }),
         }),
@@ -2396,11 +2641,14 @@ export default function LayoutCanvas({
         cursor: crosshair ? 'crosshair' : 'default',
         bgcolor: theme.palette.probe.mapCanvas,
         // Minimap (OverviewMap): fixed bottom-left, the same surface as everything else on the map.
+        // While following, the minimap's place is the caller's dashboard, and an upright site box beside
+        // a turned map would read as a second north.
         '& .ol-overviewmap': {
           ...mapSurface,
           left: MAP_INSET,
           bottom: `${MAP_INSET + bottomClearance}px`,
           overflow: 'hidden',
+          ...(followOn ? { display: 'none' } : null),
         },
         '& .ol-overviewmap .ol-overviewmap-map': {
           width: MINIMAP_SIZE.width,

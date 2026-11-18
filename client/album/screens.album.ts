@@ -29,10 +29,43 @@ interface Shot {
   select?: { name: string; generic?: boolean };
   /** Button to press once the screen is up (an add dialog, the order dialog). */
   press?: string;
-  /** Several to press in turn, for a state a single press does not reach (a robot's popup). */
-  steps?: string[];
+  /**
+   * Several to press in turn, for a state a single press does not reach (a robot's popup). A
+   * `{ longPress }` step rests a finger on that robot's marker, as a touch screen opens its menu.
+   */
+  steps?: Array<string | { longPress: string }>;
   fleet?: boolean;
   anonymous?: boolean;
+  /** Shot as on a robot's own screen: 1280 × 800 and touch, where a person stands beside the robot. */
+  robotScreen?: boolean;
+}
+
+/** The robot's own screen, the size navigation mode is laid out for. */
+const ROBOT_SCREEN = { width: 1280, height: 800 };
+
+/** Rests a finger on a robot's marker long enough for its menu, through the map's dev hook. */
+async function longPressRobot(page: Page, robotId: string): Promise<void> {
+  const at = await page.evaluate((id) => {
+    const hook = (
+      window as unknown as {
+        __probeLayoutTest: {
+          map: { getPixelFromCoordinate(c: number[]): number[] };
+          robots: { getFeatures(): Array<{ get(key: string): unknown; getGeometry(): { getCoordinates(): number[] } }> };
+        };
+      }
+    ).__probeLayoutTest;
+    const marker = hook.robots.getFeatures().find((f) => f.get('featureId') === id);
+    if (!marker) return null;
+    const [px, py] = hook.map.getPixelFromCoordinate(marker.getGeometry().getCoordinates());
+    const box = document.querySelector('.ol-viewport')!.getBoundingClientRect();
+    return { x: box.left + px, y: box.top + py };
+  }, robotId);
+  if (!at) throw new Error(`no marker for ${robotId}`);
+  await page
+    .locator('.ol-viewport')
+    .first()
+    .dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 7, clientX: at.x, clientY: at.y, bubbles: true });
+  await page.waitForTimeout(700);
 }
 
 /** Looks a seeded solution up by name, for routes that carry its id. */
@@ -55,7 +88,41 @@ const SHOTS: Shot[] = [
     fleet: true,
     steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-002")'],
   },
+  {
+    id: 'fleet-navigation',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-001")', '[data-popup-follow]'],
+  },
   { id: 'fleet-map-options', group: 'fleet', path: '/fleet', fleet: true, press: '[aria-label="표시 옵션"]' },
+  { id: 'fleet-settings', group: 'fleet', path: '/fleet', fleet: true, press: '[data-fleet-settings]' },
+  // The same fleet view on the screen held beside a robot.
+  { id: 'robot-screen-fleet', group: 'fleet', path: '/fleet', fleet: true, robotScreen: true },
+  {
+    id: 'robot-screen-popup',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    robotScreen: true,
+    steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-001")'],
+  },
+  {
+    id: 'robot-screen-navigation',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    robotScreen: true,
+    steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-001")', '[data-popup-follow]'],
+  },
+  {
+    id: 'robot-screen-menu',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    robotScreen: true,
+    steps: [{ longPress: '22222222-2222-2222-2222-222222222222' }],
+  },
   { id: 'rules', group: 'other', path: '/rules' },
   { id: 'analysis', group: 'other', path: '/analysis' },
   { id: 'solutions', group: 'solution', path: '/solutions', select: { name: SEED.solution } },
@@ -95,7 +162,13 @@ for (const shot of SHOTS) {
       // is what signs it out, so /login does not redirect to the fleet view.
       const context = shot.anonymous
         ? await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: { cookies: [], origins: [] } })
-        : null;
+        : shot.robotScreen
+          ? await browser.newContext({
+              viewport: ROBOT_SCREEN,
+              hasTouch: true,
+              storageState: test.info().project.use.storageState,
+            })
+          : null;
       const page = context ? await context.newPage() : signedIn;
       const misses: string[] = [];
       await page.addInitScript((mode) => localStorage.setItem('probe.themeMode', mode), theme);
@@ -113,12 +186,17 @@ for (const shot of SHOTS) {
           .catch(() => misses.push(`row ${shot.select!.name}`));
         await settle(page);
       }
-      for (const selector of shot.steps ?? (shot.press ? [shot.press] : [])) {
+      for (const step of shot.steps ?? (shot.press ? [shot.press] : [])) {
+        if (typeof step !== 'string') {
+          await longPressRobot(page, step.longPress).catch(() => misses.push(`long press ${step.longPress}`));
+          await settle(page);
+          continue;
+        }
         await page
-          .locator(selector)
+          .locator(step)
           .first()
           .click({ timeout: 5_000 })
-          .catch(() => misses.push(`button ${selector}`));
+          .catch(() => misses.push(`button ${step}`));
         await settle(page);
       }
 

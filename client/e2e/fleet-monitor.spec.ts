@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { type APIRequestContext, type Page } from '@playwright/test';
-import { apiToken, FLEET_WS_URL, standInFleetInstall } from './helpers';
+import { apiToken, FLEET_WS_URL, fleetRoute, standInFleetInstall } from './helpers';
 import { expect, forceDeletePath, test, type Cleanup } from './fixtures';
 import { SEED } from './seed-data';
 // UI copy is read from the bundle: hard-coding it would break the tests on every
@@ -22,7 +22,7 @@ const common = JSON.parse(
 /**
  * Monitor view E2E against the real server.
  *
- * This suite does not start the Fleet server (:8081). It **intercepts the WS** and streams
+ * This suite does not start a Fleet server (none runs at the e2e fleet address). It **intercepts the WS** and streams
  * frames shaped like the real contract (`FleetUpdate` in `servers/fleet/openapi.json`), so
  * the whole "server contract -> runtime guard -> store -> roster, timeline, map" path runs
  * in the browser without starting two servers.
@@ -1884,11 +1884,20 @@ function settingsReply(body: unknown, status = 200) {
   };
 }
 
-const COMMS = {
+/** Comms settings of a fleet older than the danger threshold. */
+const COMMS_BEFORE_DANGER = {
   offline_after_secs: 10,
   min_offline_after_secs: 3,
   max_offline_after_secs: 300,
   default_offline_after_secs: 10,
+};
+
+const COMMS = {
+  ...COMMS_BEFORE_DANGER,
+  danger_after_mins: 5,
+  min_danger_after_mins: 1,
+  max_danger_after_mins: 60,
+  default_danger_after_mins: 5,
 };
 
 const SW_UPDATE = {
@@ -1943,7 +1952,13 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
     if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
     if (req.method() === 'PUT') {
       commsPut = req.postDataJSON() as Record<string, number>;
-      return route.fulfill(settingsReply({ ...COMMS, offline_after_secs: commsPut.offline_after_secs }));
+      return route.fulfill(
+        settingsReply({
+          ...COMMS,
+          offline_after_secs: commsPut.offline_after_secs,
+          danger_after_mins: commsPut.danger_after_mins ?? COMMS.danger_after_mins,
+        }),
+      );
     }
     return route.fulfill(settingsReply(COMMS));
   });
@@ -1976,10 +1991,22 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
   await page.getByRole('button', { name: ko.fleetSettings.save }).click();
   await expect(page.locator('[data-settings-applied]')).toBeVisible();
   expect(retentionPut).toEqual({ ops_history_retention_days: 7, rewind_retention_hours: 24 });
+  // The danger threshold was left alone, so the PUT leaves it out and the fleet keeps it.
   expect(commsPut).toEqual({ offline_after_secs: 20 });
   expect(swUpdatePut).toEqual({ timeout_mins: 45 });
 
   // After saving the values equal the applied ones, so save locks again (no changes).
+  await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+
+  // The danger threshold: past its range save locks; within it, it rides the same comms PUT.
+  const danger = page.locator('[data-settings-field="danger"]');
+  await expect(danger).toHaveValue('5');
+  await danger.fill('61');
+  await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+  await danger.fill('15');
+  await page.getByRole('button', { name: ko.fleetSettings.save }).click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  expect(commsPut).toEqual({ offline_after_secs: 20, danger_after_mins: 15 });
   await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
 });
 
@@ -2002,17 +2029,19 @@ test('monitor view - fleet settings without recording still set the offline thre
     if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
     if (req.method() === 'PUT') {
       commsPut = req.postDataJSON() as Record<string, number>;
-      return route.fulfill(settingsReply({ ...COMMS, offline_after_secs: commsPut.offline_after_secs }));
+      return route.fulfill(settingsReply({ ...COMMS_BEFORE_DANGER, offline_after_secs: commsPut.offline_after_secs }));
     }
-    return route.fulfill(settingsReply(COMMS));
+    return route.fulfill(settingsReply(COMMS_BEFORE_DANGER));
   });
 
   await page.goto('/fleet');
   await page.locator('[data-fleet-settings]').click();
   await expect(page.locator('[data-settings-unavailable="retention"]')).toBeVisible();
   await expect(page.locator('[data-settings-field="hist"]')).toHaveCount(0);
-  // A fleet that does not serve the update limit leaves its field out rather than the dialog.
+  // A fleet that does not serve the update limit leaves its field out rather than the dialog, and
+  // one that does not report the danger threshold leaves that out too.
   await expect(page.locator('[data-settings-field="swUpdate"]')).toHaveCount(0);
+  await expect(page.locator('[data-settings-field="danger"]')).toHaveCount(0);
 
   await page.locator('[data-settings-field="offline"]').fill('30');
   await page.getByRole('button', { name: ko.fleetSettings.save }).click();
@@ -2113,7 +2142,7 @@ const CORS = {
  */
 async function mockHeld(page: Page, rows: typeof HELD_ROWS) {
   const acts: Array<{ path: string; body: unknown }> = [];
-  await page.route(/:8081\/missions\//, (route) => {
+  await page.route(fleetRoute('missions/'), (route) => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const path = new URL(request.url()).pathname;
@@ -2240,7 +2269,7 @@ test('world swap - the band shows what it waits on, and withdrawing drops it', a
   };
   const withdrawn: string[] = [];
   // Fleet's surface only: a glob like `**/world**` would also catch the app's own `worldApi.ts` module.
-  await page.route(/:8081\/world(\/withdraw)?$/, (route) => {
+  await page.route(fleetRoute('world(/withdraw)?$'), (route) => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     if (request.method() === 'POST') {
@@ -2271,7 +2300,7 @@ test('world swap - the band shows what it waits on, and withdrawing drops it', a
 });
 
 test('fleet stopping - the connection says so and adding an order is refused with the reason', async ({ page }) => {
-  await page.route(/:8081\/status$/, (route) => {
+  await page.route(fleetRoute('status$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     return route.fulfill({
       status: 200,
@@ -2291,7 +2320,7 @@ test('fleet serving another solution - map and panel are covered and adding an o
   page,
 }) => {
   // An id no running solution has: the cover still stands, without a name to show.
-  await page.route(/:8081\/status$/, (route) => {
+  await page.route(fleetRoute('status$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     return route.fulfill({
       status: 200,
@@ -2326,7 +2355,7 @@ test('fleet serving another solution - map and panel are covered and adding an o
 
 test('fleet serving no solution yet - nothing is covered', async ({ page }) => {
   let answered = 0;
-  await page.route(/:8081\/status$/, (route) => {
+  await page.route(fleetRoute('status$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     answered += 1;
     return route.fulfill({
@@ -2398,7 +2427,7 @@ test('the bell can leave warnings out, says so, and keeps the choice after a rel
 });
 
 test('fleet database stalled - a banner says orders wait and adding an order is refused with the reason', async ({ page }) => {
-  await page.route(/:8081\/status$/, (route) => {
+  await page.route(fleetRoute('status$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     return route.fulfill({
       status: 200,
@@ -2430,7 +2459,7 @@ test('fleet emergency stop held - a banner says so, and an administrator release
 }) => {
   let latched = true;
   const released: string[] = [];
-  await page.route(/:8081\/(status|estop\/release)$/, (route) => {
+  await page.route(fleetRoute('(status|estop/release)$'), (route) => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     if (request.method() === 'POST') {
@@ -2546,4 +2575,248 @@ test('monitor - a door left open: the alarm row opens the door, which a person c
   await expect(panel).toHaveCount(0);
   await expect(popup.locator('[data-door-confirmed]')).toBeVisible();
   await expect(popup.locator('[data-door-section]')).toContainText(ko.door.free);
+});
+
+/** The view the map shows now: centre in site metres and rotation in radians, through the dev hook. */
+async function mapView(page: Page): Promise<{ x: number; y: number; rotation: number }> {
+  return page.evaluate(() => {
+    const view = (
+      window as unknown as {
+        __probeLayoutTest: { map: { getView(): { getCenter(): number[]; getRotation(): number } } };
+      }
+    ).__probeLayoutTest.map.getView();
+    const [x, y] = view.getCenter();
+    return { x, y, rotation: view.getRotation() };
+  });
+}
+
+/** An angle folded into (-π, π], so a turn the long way round compares equal to the short one. */
+function folded(angle: number): number {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+test('monitor - following a robot keeps it in place, turns the map with its heading, and ends on a drag or Esc', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const live = await seedLiveSolution(request, cleanup);
+  let socket: { send(message: string): void } | null = null;
+  // Facing east (θ = 0): heading up turns the map a quarter turn the other way.
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ robots: [{ ...READY_ROBOT, ...INSIDE_SITE, theta: 0 }] }));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  // A person cannot twist the map: only a follow turns it, and nothing else would turn it back.
+  // Picking the solution builds its map afresh: measured before that map has drawn, the box is the
+  // one being taken down.
+  await pagePoint(page, 0, 0);
+  const canvas = page.locator('.ol-viewport').first();
+  await expect(canvas).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  await page.keyboard.down('Alt');
+  await page.keyboard.down('Shift');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 3 + 60, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await page.keyboard.up('Alt');
+  expect((await mapView(page)).rotation).toBe(0);
+
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  await page.locator('[data-popup-follow]').click();
+
+  // The navigation chrome takes the place of the popup and the toolbar, and the minimap goes.
+  const nav = page.locator('[data-navigation]');
+  await expect(nav).toBeVisible();
+  await expect(nav).toContainText(READY_ROBOT.serial_number);
+  await expect(page.locator('[data-popup-details]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: ko.map.fit })).toBeHidden();
+  await expect(nav.locator('[data-navigation-dashboard] [data-popup-gauge="battery"]')).toHaveText('82%');
+  await expect(page.locator('.ol-overviewmap')).toBeHidden();
+
+  await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(-Math.PI / 2, 2);
+  await expect.poll(async () => (await mapView(page)).x).toBeCloseTo(INSIDE_SITE.x, 2);
+  await expect.poll(async () => (await mapView(page)).y).toBeCloseTo(INSIDE_SITE.y, 2);
+  await page.screenshot({ path: '../storages/e2e/shots/navigation-heading-up.png' });
+
+  // The robot drives on and turns to face west: the map follows it and turns with it.
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 6, y: 3.5, theta: Math.PI }] }));
+  await expect.poll(async () => (await mapView(page)).x).toBeCloseTo(6, 2);
+  await expect.poll(async () => (await mapView(page)).y).toBeCloseTo(3.5, 2);
+  await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(Math.PI / 2, 2);
+
+  // North up keeps the map upright whatever the robot's heading.
+  await nav.locator('[data-navigation-north]').click();
+  await expect.poll(async () => (await mapView(page)).rotation).toBeCloseTo(0, 3);
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 6, y: 3.5, theta: 1 }] }));
+  await expect.poll(async () => (await mapView(page)).rotation).toBeCloseTo(0, 3);
+  await nav.locator('[data-navigation-heading]').click();
+  await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(1 - Math.PI / 2, 2);
+
+  // A drag means looking elsewhere: the follow ends and the map stands upright again.
+  await page.mouse.move(box.x + 200, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 320, box.y + 260, { steps: 6 });
+  await page.mouse.up();
+  await expect(nav).toHaveCount(0);
+  await expect.poll(async () => (await mapView(page)).rotation).toBeCloseTo(0, 3);
+  await expect(page.getByRole('button', { name: ko.map.fit })).toBeVisible();
+
+  // Following again from the popup, Esc ends it too.
+  await page.locator('[data-popup-follow]').click();
+  await expect(nav).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(nav).toHaveCount(0);
+
+  // A robot with no position cannot be followed, and the button says so.
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 0, y: 0, theta: 0, localized: false }] }));
+  await expect(page.locator('[data-popup-follow]')).toBeDisabled();
+});
+
+test('monitor - while following, the nearest node band says how far the node lies and how far to turn, and turns green on it', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const live = await seedLiveSolution(request, cleanup);
+  let socket: { send(message: string): void } | null = null;
+  // Short of P2 and a little to its left, facing almost the way the link from P1 drives in (east).
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ robots: [{ ...READY_ROBOT, x: 8.3, y: 1.6, theta: 0.02 }] }));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  await page.locator('[data-popup-follow]').click();
+
+  const band = page.locator('[data-nearest-node]');
+  await expect(band).toHaveAttribute('data-nearest-node', 'n2');
+  await expect(band).toContainText('P2');
+  await expect(band.locator('[data-nearest-reference]')).toHaveText('← P1');
+  const detail = band.locator('[data-nearest-detail]');
+  const words = (key: 'ahead' | 'toRight', m: string) => ko.nav[key].replace('{{m}}', m);
+  await expect(detail).toHaveText(`${words('ahead', '0.20')} · ${words('toRight', '0.10')} · ${ko.nav.headingOk}`);
+  await expect(band).toHaveAttribute('data-aligned', 'no');
+
+  // On the node and facing the way in: the band says both and turns green.
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: 0.01 }] }));
+  await expect(detail).toHaveText(`${ko.nav.onNode} · ${ko.nav.headingOk}`);
+  await expect(band).toHaveAttribute('data-aligned', 'yes');
+  await page.screenshot({ path: '../storages/e2e/shots/navigation-aligned.png' });
+
+  // Turned away on the node: it says which way and how far to turn back.
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: 0.5 }] }));
+  await expect(detail).toHaveText(`${ko.nav.onNode} · ${ko.nav.turnRight.replace('{{deg}}', '29')}`);
+  await expect(band).toHaveAttribute('data-aligned', 'no');
+  // The robot stops there and sends nothing new: the map still comes to face its heading, even when
+  // the change arrived while the view was gliding.
+  await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(0.5 - Math.PI / 2, 2);
+  await expect.poll(async () => (await mapView(page)).x).toBeCloseTo(8.45, 2);
+  await page.screenshot({ path: '../storages/e2e/shots/navigation-turn.png' });
+
+  // Without a position there is no node to read against; the lost notice speaks instead.
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 0, y: 0, theta: 0, localized: false }] }));
+  await expect(page.locator('[data-navigation-lost]')).toHaveText(ko.nav.lost);
+  await expect(band).toHaveCount(0);
+});
+
+/**
+ * The page point a site coordinate is drawn at, through the dev hook, once the map has drawn and
+ * holds still. A popup opening pans the map into view; measured while that pan runs, the point is
+ * where the marker was, not where a click lands on it.
+ */
+async function pagePoint(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
+  await page.waitForFunction(() => {
+    const hook = (
+      window as unknown as {
+        __probeLayoutTest?: {
+          map: {
+            getPixelFromCoordinate(c: number[]): number[] | null;
+            getView(): { getAnimating(): boolean; getInteracting(): boolean };
+          };
+        };
+      }
+    ).__probeLayoutTest;
+    const view = hook?.map.getView();
+    return Boolean(hook?.map.getPixelFromCoordinate([0, 0])) && !view!.getAnimating() && !view!.getInteracting();
+  });
+  // The frame that ends a pan is drawn on the next animation frame; the pixel is read from it.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  return page.evaluate(
+    ([sx, sy]) => {
+      const map = (
+        window as unknown as { __probeLayoutTest: { map: { getPixelFromCoordinate(c: number[]): number[] } } }
+      ).__probeLayoutTest.map;
+      const [px, py] = map.getPixelFromCoordinate([sx, sy]);
+      const box = document.querySelector('.ol-viewport')!.getBoundingClientRect();
+      return { x: box.left + px, y: box.top + py };
+    },
+    [x, y],
+  );
+}
+
+test('monitor - a right click or a long press on a robot opens its menu: follow, open the dashboard, set the initial pose', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const live = await seedLiveSolution(request, cleanup);
+  const other = { ...FAULT_ROBOT, x: 7, y: 2.5, theta: 0 };
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, ...INSIDE_SITE }, other] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  const menu = page.locator(`[data-robot-menu="${other.robot_id}"]`);
+
+  // A right click on the marker opens the menu there; a right click on empty map does not.
+  const empty = await pagePoint(page, 2, 4.5);
+  await page.mouse.click(empty.x, empty.y, { button: 'right' });
+  await expect(page.locator('[data-robot-menu]')).toHaveCount(0);
+  let at = await pagePoint(page, other.x, other.y);
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText(other.serial_number);
+  const items = menu.getByRole('menuitem');
+  await expect(items).toHaveText([ko.nav.follow, ko.nav.openDashboard, ko.seed.assign]);
+  // Measured once the menu has grown open: it opens from a smaller scale.
+  await expect.poll(async () => (await items.first().boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.screenshot({ path: '../storages/e2e/shots/robot-menu.png' });
+
+  // Open the dashboard: the robot's popup, picked without a first click.
+  await items.filter({ hasText: ko.nav.openDashboard }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('[data-popup-follow]')).toBeVisible();
+  await page.getByRole('button', { name: ko.popup.close }).click();
+
+  // Follow from the menu.
+  at = await pagePoint(page, other.x, other.y);
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await menu.getByRole('menuitem', { name: ko.nav.follow }).click();
+  const nav = page.locator('[data-navigation]');
+  await expect(nav).toContainText(other.serial_number);
+  await nav.locator('[data-navigation-end]').click();
+  await expect(nav).toHaveCount(0);
+  await expect.poll(async () => (await mapView(page)).rotation).toBeCloseTo(0, 3);
+
+  // A finger resting on the marker opens the same menu; the release picks nothing.
+  at = await pagePoint(page, other.x, other.y);
+  const viewport = page.locator('.ol-viewport').first();
+  const touch = { pointerType: 'touch', isPrimary: true, pointerId: 7, clientX: at.x, clientY: at.y, bubbles: true };
+  await viewport.dispatchEvent('pointerdown', touch);
+  await expect(menu).toBeVisible();
+  await page.locator('.MuiBackdrop-root').last().dispatchEvent('pointerup', touch);
+
+  // Set the initial pose from the menu: the placing starts for that robot.
+  await menu.getByRole('menuitem', { name: ko.seed.assign }).click();
+  await expect(page.locator('[data-seed-banner]')).toContainText(other.serial_number);
 });

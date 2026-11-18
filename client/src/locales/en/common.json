@@ -50,7 +50,8 @@
   "connection": {
     "connected": "Fleet server connected",
     "connecting": "Connecting to fleet server",
-    "disconnected": "Fleet server disconnected"
+    "disconnected": "Fleet server disconnected",
+    "refused": "Fleet server refused sign-in"
   },
   "language": "Language",
   "theme": {

@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
-import { E2E_BASE_URL, E2E_VITE_PORT, STORAGE_STATE } from './e2e/helpers';
+import { E2E_BASE_URL, E2E_VITE_PORT, FLEET_WS_URL, STORAGE_STATE } from './e2e/helpers';
 
 /**
  * Screen album: photographs every console screen in light and dark and counts accessibility
@@ -59,5 +59,7 @@ export default defineConfig({
     url: E2E_BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
+    // The e2e fleet address, as in playwright.config.ts: never the stack's fleet on 8081.
+    env: { ...process.env, VITE_FLEET_WS_URL: FLEET_WS_URL },
   },
 });

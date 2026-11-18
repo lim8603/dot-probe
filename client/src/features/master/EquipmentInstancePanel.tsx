@@ -12,7 +12,7 @@ import { type components } from '../../api/types';
 import { systemName } from '../../lib/systemNames';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
-import { fs } from '../../theme/tokens';
+import CountChip from '../../components/CountChip';
 
 type EquipmentType = components['schemas']['EquipmentType'];
 type Equipment = components['schemas']['Equipment'];
@@ -145,12 +145,7 @@ export default function EquipmentInstancePanel({
         header={
           <Stack direction="row" alignItems="center" spacing={1}>
             <Typography variant="subtitle2">{t('equipments.instances.title')}</Typography>
-            <Chip
-              label={crud.total}
-              color="primary"
-              variant="outlined"
-              sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
-            />
+            <CountChip count={crud.total} />
             <Box sx={{ flex: 1 }} />
             {/* "All | unplaced" toggles the server's `placed` shadow filter. */}
             <Chip
