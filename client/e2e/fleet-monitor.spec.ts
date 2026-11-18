@@ -1884,11 +1884,20 @@ function settingsReply(body: unknown, status = 200) {
   };
 }
 
-const COMMS = {
+/** Comms settings of a fleet older than the danger threshold. */
+const COMMS_BEFORE_DANGER = {
   offline_after_secs: 10,
   min_offline_after_secs: 3,
   max_offline_after_secs: 300,
   default_offline_after_secs: 10,
+};
+
+const COMMS = {
+  ...COMMS_BEFORE_DANGER,
+  danger_after_mins: 5,
+  min_danger_after_mins: 1,
+  max_danger_after_mins: 60,
+  default_danger_after_mins: 5,
 };
 
 const SW_UPDATE = {
@@ -1943,7 +1952,13 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
     if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
     if (req.method() === 'PUT') {
       commsPut = req.postDataJSON() as Record<string, number>;
-      return route.fulfill(settingsReply({ ...COMMS, offline_after_secs: commsPut.offline_after_secs }));
+      return route.fulfill(
+        settingsReply({
+          ...COMMS,
+          offline_after_secs: commsPut.offline_after_secs,
+          danger_after_mins: commsPut.danger_after_mins ?? COMMS.danger_after_mins,
+        }),
+      );
     }
     return route.fulfill(settingsReply(COMMS));
   });
@@ -1976,10 +1991,22 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
   await page.getByRole('button', { name: ko.fleetSettings.save }).click();
   await expect(page.locator('[data-settings-applied]')).toBeVisible();
   expect(retentionPut).toEqual({ ops_history_retention_days: 7, rewind_retention_hours: 24 });
+  // The danger threshold was left alone, so the PUT leaves it out and the fleet keeps it.
   expect(commsPut).toEqual({ offline_after_secs: 20 });
   expect(swUpdatePut).toEqual({ timeout_mins: 45 });
 
   // After saving the values equal the applied ones, so save locks again (no changes).
+  await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+
+  // The danger threshold: past its range save locks; within it, it rides the same comms PUT.
+  const danger = page.locator('[data-settings-field="danger"]');
+  await expect(danger).toHaveValue('5');
+  await danger.fill('61');
+  await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+  await danger.fill('15');
+  await page.getByRole('button', { name: ko.fleetSettings.save }).click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  expect(commsPut).toEqual({ offline_after_secs: 20, danger_after_mins: 15 });
   await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
 });
 
@@ -2002,17 +2029,19 @@ test('monitor view - fleet settings without recording still set the offline thre
     if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
     if (req.method() === 'PUT') {
       commsPut = req.postDataJSON() as Record<string, number>;
-      return route.fulfill(settingsReply({ ...COMMS, offline_after_secs: commsPut.offline_after_secs }));
+      return route.fulfill(settingsReply({ ...COMMS_BEFORE_DANGER, offline_after_secs: commsPut.offline_after_secs }));
     }
-    return route.fulfill(settingsReply(COMMS));
+    return route.fulfill(settingsReply(COMMS_BEFORE_DANGER));
   });
 
   await page.goto('/fleet');
   await page.locator('[data-fleet-settings]').click();
   await expect(page.locator('[data-settings-unavailable="retention"]')).toBeVisible();
   await expect(page.locator('[data-settings-field="hist"]')).toHaveCount(0);
-  // A fleet that does not serve the update limit leaves its field out rather than the dialog.
+  // A fleet that does not serve the update limit leaves its field out rather than the dialog, and
+  // one that does not report the danger threshold leaves that out too.
   await expect(page.locator('[data-settings-field="swUpdate"]')).toHaveCount(0);
+  await expect(page.locator('[data-settings-field="danger"]')).toHaveCount(0);
 
   await page.locator('[data-settings-field="offline"]').fill('30');
   await page.getByRole('button', { name: ko.fleetSettings.save }).click();

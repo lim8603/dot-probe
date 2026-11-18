@@ -301,6 +301,7 @@
       "robot_task_mismatch_ended_kept": "已指示停止已结束的任务，机器人仍在报告 — 请确认",
       "off_graph": "距路径网络 {{distance}} m（允许 {{tolerance}} m，最近节点 {{nearest}}）— 请将其移入路径网络或重新定位",
       "robot_comms_lost": "机器人的报告已中断 — 请检查其电源和网络。其持有的作业保留到机器人恢复",
+      "robot_comms_lost_holding": "机器人持有作业时报告已中断超过 {{after_min}} 分钟 — 在有人决定之前，其作业和行驶区段不会转交给其他机器人。请检查其电源和网络；若无法恢复，请取消订单或让机器人退出运行",
       "robot_contract_unsupported": "机器人使用的 conduit 合约版本 {{contract}} 不在本调度接受的范围内（接受 {{accepted}}）— 不再分配新任务。请使机器人与调度的软件一致",
       "robot_clock_off": "机器人时钟与调度相差 {{offset_ms}} ms — 请检查机器人主机的时间同步",
       "robot_clock_off_warn": "机器人时钟与调度相差 {{offset_ms}} ms — 仍继续接收任务。请检查机器人主机的时间同步",
@@ -911,6 +912,12 @@
       "note": "机器人在这段时间内没有报告即变为 Offline 并发出报警。其持有的作业保留到机器人恢复",
       "invalid": "必须为 {{min}} 到 {{max}} 之间的整数。",
       "range": "默认 {{default}} 秒 · {{min}}~{{max}} 秒"
+    },
+    "commsDanger": {
+      "label": "持有作业时断联危险",
+      "note": "持有作业（作业 · 移动 · 已许可的行驶区段）的机器人报告中断超过此时间时，通信中断报警升为危险。管控不会把该作业和区段转交给其他机器人，等待人员判断",
+      "range": "默认 {{default}} 分钟 · {{min}}~{{max}} 分钟",
+      "invalid": "必须是 {{min}}~{{max}} 之间的整数。"
     },
     "swUpdate": {
       "label": "软件更新结果时限",

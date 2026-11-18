@@ -61,6 +61,17 @@ describe('alarmSentence', () => {
     );
   });
 
+  it('says a robot lost while holding work keeps that work from other robots, and how long it has been', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const holding = alarmSentence(tOf(lng), 'robot_comms_lost', { variant: 'holding', after_min: '5' }, 'x');
+      expect(holding).toContain('5');
+      expect(holding).not.toBe(alarmSentence(tOf(lng), 'robot_comms_lost', {}, 'x'));
+    }
+    expect(alarmSentence(tOf('ko'), 'robot_comms_lost', { variant: 'holding', after_min: '5' }, 'x')).toContain(
+      '다른 로봇에 넘기지 않습니다',
+    );
+  });
+
   it('names the docks, not the fitting, when only the chargers’ docks keep a robot from charging', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const dock = alarmSentence(tOf(lng), 'robot_charge_held_unfit', { battery: '20', variant: 'dock' }, 'x');

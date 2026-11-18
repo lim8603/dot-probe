@@ -37,7 +37,7 @@ const LABEL_WIDTH = 200;
 const DEFAULT_DAYS = 30;
 const DEFAULT_HOURS = 24;
 
-type FieldKey = 'hist' | 'rec' | 'offline' | 'swUpdate' | 'driveStall';
+type FieldKey = 'hist' | 'rec' | 'offline' | 'danger' | 'swUpdate' | 'driveStall';
 
 export interface FleetSettingsProps {
   open: boolean;
@@ -92,6 +92,9 @@ interface Field {
  *   24 hours). See ADR-056. A fleet with recording off has none, and says so in place.
  * - How long a robot may stay silent before it reads as offline (default 10 seconds). The fleet
  *   then raises `robot_comms_lost` and keeps the robot's work waiting for it.
+ * - How long such a robot may stay silent while it holds work (default 5 minutes). The alarm then
+ *   turns Danger, and the fleet still hands neither the work nor the ground it holds to another
+ *   robot; a person decides. Saved with the offline threshold.
  * - How long a robot held for a software update may wait for an outcome (default 20 minutes). The
  *   fleet then raises `sw_update_overdue`; the robot keeps waiting for a person.
  * - How long a robot holding a move may make no progress (default 30 seconds). The fleet then
@@ -121,6 +124,11 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const [offline, setOffline] = useState('10');
   const [appliedOffline, setAppliedOffline] = useState(10);
   const [offlineRange, setOfflineRange] = useState({ min: 3, max: 300, def: 10 });
+  const [danger, setDanger] = useState('5');
+  const [appliedDanger, setAppliedDanger] = useState(5);
+  const [dangerRange, setDangerRange] = useState({ min: 1, max: 60, def: 5 });
+  /** The fleet does not report the danger threshold (an older fleet): its field is left out. */
+  const [dangerOff, setDangerOff] = useState(false);
   const [swUpdate, setSwUpdate] = useState('20');
   const [appliedSwUpdate, setAppliedSwUpdate] = useState(20);
   const [swUpdateRange, setSwUpdateRange] = useState({ min: 5, max: 240, def: 20 });
@@ -171,6 +179,14 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         max: c.max_offline_after_secs,
         def: c.default_offline_after_secs,
       });
+      // Typed as always there, but a fleet older than the threshold leaves it out of the answer.
+      const hasDanger = typeof (c.danger_after_mins as unknown) === 'number';
+      setDangerOff(!hasDanger);
+      if (hasDanger) {
+        setDanger(String(c.danger_after_mins));
+        setAppliedDanger(c.danger_after_mins);
+        setDangerRange({ min: c.min_danger_after_mins, max: c.max_danger_after_mins, def: c.default_danger_after_mins });
+      }
       setSwUpdateOff(update.status === 'rejected');
       if (update.status === 'fulfilled') {
         const u = update.value;
@@ -209,23 +225,33 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const histBad = !retentionOff && bad(hist, 1);
   const recBad = !retentionOff && bad(rec, 1);
   const offlineBad = bad(offline, offlineRange.min, offlineRange.max);
+  const dangerBad = !dangerOff && bad(danger, dangerRange.min, dangerRange.max);
   const swUpdateBad = !swUpdateOff && bad(swUpdate, swUpdateRange.min, swUpdateRange.max);
   const driveStallBad = !driveStallOff && bad(driveStall, driveStallRange.min, driveStallRange.max);
-  const anyBad = histBad || recBad || offlineBad || swUpdateBad || driveStallBad;
+  const anyBad = histBad || recBad || offlineBad || dangerBad || swUpdateBad || driveStallBad;
   const retentionDirty = !retentionOff && (num(hist) !== appliedDays || num(rec) !== appliedHours);
-  const commsDirty = num(offline) !== appliedOffline;
+  const offlineDirty = num(offline) !== appliedOffline;
+  const dangerDirty = !dangerOff && num(danger) !== appliedDanger;
   const swUpdateDirty = !swUpdateOff && num(swUpdate) !== appliedSwUpdate;
   const driveStallDirty = !driveStallOff && num(driveStall) !== appliedDriveStall;
   const dirtyCount =
     (!retentionOff && num(hist) !== appliedDays ? 1 : 0) +
     (!retentionOff && num(rec) !== appliedHours ? 1 : 0) +
-    (commsDirty ? 1 : 0) +
+    (offlineDirty ? 1 : 0) +
+    (dangerDirty ? 1 : 0) +
     (swUpdateDirty ? 1 : 0) +
     (driveStallDirty ? 1 : 0);
   const dirty = dirtyCount > 0;
 
   const setters: Record<FieldKey, (update: (cur: string) => string) => void> = useMemo(
-    () => ({ hist: setHist, rec: setRec, offline: setOffline, swUpdate: setSwUpdate, driveStall: setDriveStall }),
+    () => ({
+      hist: setHist,
+      rec: setRec,
+      offline: setOffline,
+      danger: setDanger,
+      swUpdate: setSwUpdate,
+      driveStall: setDriveStall,
+    }),
     [],
   );
 
@@ -259,10 +285,19 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         setHist(String(updated.ops_history_retention_days));
         setRec(String(updated.rewind_retention_hours));
       }
-      if (commsDirty && canEditComms) {
-        const updated = await putComms(base, token, { offline_after_secs: num(offline) });
+      // One PUT carries both comms thresholds; the danger one goes only when changed, as the fleet
+      // keeps a left-out value as it is.
+      if ((offlineDirty || dangerDirty) && canEditComms) {
+        const updated = await putComms(base, token, {
+          offline_after_secs: num(offline),
+          ...(dangerDirty ? { danger_after_mins: num(danger) } : {}),
+        });
         setAppliedOffline(updated.offline_after_secs);
         setOffline(String(updated.offline_after_secs));
+        if (typeof (updated.danger_after_mins as unknown) === 'number') {
+          setAppliedDanger(updated.danger_after_mins);
+          setDanger(String(updated.danger_after_mins));
+        }
       }
       if (swUpdateDirty && canEditSwUpdate) {
         const updated = await putSwUpdate(base, token, { timeout_mins: num(swUpdate) });
@@ -283,7 +318,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     } finally {
       setSaving(false);
     }
-  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, canEditDriveStall, anyBad, dirty, base, retentionDirty, commsDirty, swUpdateDirty, driveStallDirty, hist, rec, offline, swUpdate, driveStall]);
+  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, canEditDriveStall, anyBad, dirty, base, retentionDirty, offlineDirty, dangerDirty, swUpdateDirty, driveStallDirty, hist, rec, offline, danger, swUpdate, driveStall]);
 
   const retentionFields: Field[] = useMemo(
     () => [
@@ -322,7 +357,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   /** A bounded field: its range and its invalid line both come from the fleet's own limits. */
   const bounded = (
     key: FieldKey,
-    name: 'comms' | 'swUpdate' | 'driveStall',
+    name: 'comms' | 'commsDanger' | 'swUpdate' | 'driveStall',
     unit: string,
     value: string,
     applied: number,
@@ -346,6 +381,9 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
 
   const alarmFields: Field[] = [
     bounded('offline', 'comms', t('fleetSettings.unit.seconds'), offline, appliedOffline, offlineBad, offlineRange, canEditComms),
+    ...(dangerOff
+      ? []
+      : [bounded('danger', 'commsDanger', t('fleetSettings.unit.minutes'), danger, appliedDanger, dangerBad, dangerRange, canEditComms)]),
     ...(swUpdateOff
       ? []
       : [bounded('swUpdate', 'swUpdate', t('fleetSettings.unit.minutes'), swUpdate, appliedSwUpdate, swUpdateBad, swUpdateRange, canEditSwUpdate)]),

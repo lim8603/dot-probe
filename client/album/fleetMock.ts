@@ -86,7 +86,16 @@ export async function mockFleet(page: Page): Promise<void> {
       boundary_kind: 'calendar-day',
       boundary_utc_offset_minutes: 540,
     },
-    comms: { offline_after_secs: 10, min_offline_after_secs: 3, max_offline_after_secs: 300, default_offline_after_secs: 10 },
+    comms: {
+      offline_after_secs: 10,
+      min_offline_after_secs: 3,
+      max_offline_after_secs: 300,
+      default_offline_after_secs: 10,
+      danger_after_mins: 5,
+      min_danger_after_mins: 1,
+      max_danger_after_mins: 60,
+      default_danger_after_mins: 5,
+    },
     'sw-update': { timeout_mins: 20, min_timeout_mins: 5, max_timeout_mins: 240, default_timeout_mins: 20 },
     'drive-stall': { timeout_s: 30, min_timeout_s: 10, max_timeout_s: 600, default_timeout_s: 30 },
   };
