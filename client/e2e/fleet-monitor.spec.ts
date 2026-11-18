@@ -952,6 +952,41 @@ test('monitor - a refused settlement points to the hold the fleet names, ahead o
   await expect(dialog.getByRole('button', { name: ko.payload.goHeld })).toBeVisible();
 });
 
+test('monitor - the popup details show the wireless link a robot reports, and none for a robot that reports none', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const link = { medium: 'cellular', signal_dbm: -95, quality_db: 12, rsrq_db: null, band: 'n78', retries: 4, failures: 1, attach_changes: 2 };
+  const silent = { ...FAULT_ROBOT, x: 7, y: 2.5 };
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE, link }, silent] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  await expect(page.locator('[data-popup-details]')).toContainText(ko.link.title);
+  await page.locator('[data-popup-details]').click();
+  const section = page.locator('[data-popup-link="cellular"]');
+  await expect(section).toContainText(`${ko.link.medium.cellular} · -95 dBm`);
+  await expect(section.locator('[data-link-row="quality"]')).toContainText('12 dB');
+  // A value the robot could not read says so rather than leaving the row out.
+  await expect(section.locator('[data-link-row="rsrq"]')).toContainText('—');
+  await expect(section.locator('[data-link-row="band"]')).toContainText('n78');
+  await expect(section.locator('[data-link-row="errors"]')).toContainText('4 · 1');
+  await expect(section.locator('[data-link-row="moves"]')).toContainText('2');
+
+  // Folded again before closing: with every section open the popup is taller than the map at this
+  // size, and its head is not yet kept on the map.
+  await page.locator('[data-popup-details]').click();
+  await page.getByRole('button', { name: ko.popup.close }).click();
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: silent.serial_number }).click();
+  await expect(page.locator('[data-popup-details]')).not.toContainText(ko.link.title);
+  await expect(page.locator('[data-popup-link]')).toHaveCount(0);
+});
+
 test('monitor - a laden robot without a sensor is marked, and confirming the same side only records it', async ({
   page,
   request,

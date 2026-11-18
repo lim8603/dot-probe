@@ -185,6 +185,7 @@
       "BMS_CALIBRATION_INVALID": "The BMS calibration is invalid",
       "CHARGE_SOC_STAGNANT": "Battery charge is not rising while charging",
       "CHARGE_NO_CURRENT": "No charge current flows while charging",
+      "CHARGE_SOC_AHEAD": "Battery charge rises ahead of the current that flowed in — the charge reading cannot be trusted (charging goes on)",
       "BMS_CHARGE_OVERCURRENT_WARNING": "Charge current is approaching its trip limit",
       "BMS_CELL_IMBALANCE_WARNING": "Cell voltage spread is approaching the imbalance trip",
       "SAFETY_FIELD_WARNING_1": "Something is in safety warning field 1, the nearest; the robot slows",
@@ -314,8 +315,9 @@
       "robot_charge_held_laden": "The robot needs charging (battery {{battery}}%) but carries a payload, so it is not sent to a charger — send a drop order pinned to it or take the payload off. The alarm rises as the battery falls; once the robot is empty it goes to charge by itself",
       "robot_charge_stopped": "The robot stopped its charge at {{charger}} on its own safety policy — check its battery alarms and the charger. It is sent to charge again after {{wait_s}} s, to another charger first; the wait doubles if it stops again. It clears once the robot charges to the end",
       "robot_charge_stopped_held": "The robot stopped its charge at {{charger}} on its own safety policy and stands on an alarm of its own that refuses work — check its battery alarms and the charger on the spot and reset it. Once its alarm is cleared it is sent to charge again, to another charger first. It clears once the robot charges to the end",
-      "robot_charge_failed": "The robot's charge at {{charger}} failed ({{reason}}) — check whether the drive, the docking or the handshake with the charger failed, and the charger. It is sent to charge again after {{wait_s}} s, to another charger first; the wait doubles if it fails again. It clears once the robot charges to the end",
+      "robot_charge_failed": "The robot's charge at {{charger}} failed: {{reason}} — {{reason_check}}. It is sent to charge again after {{wait_s}} s, to another charger first; the wait doubles if it fails again. It clears once the robot charges to the end",
       "robot_charge_failed_held": "The robot's charge at {{charger}} failed ({{reason}}) and the robot stands on an alarm of its own that refuses work — check its alarms and the charger on the spot and reset it. Once its alarm is cleared it is sent to charge again, to another charger first. It clears once the robot charges to the end",
+      "robot_charge_soc_jump": "The robot's charge at {{charger}} rose from {{from_pct}}% to {{to_pct}}% within {{within_s}} s — faster than a charger delivers, so its charge reading cannot be trusted. Check its battery management (BMS). The charge goes on; it clears once the robot next charges to its target",
       "robot_pulled_off_charger": "The robot was moved off charger {{charger}} while its contacts touched — before moving a robot at a charger, take it out of automatic and wait for the charger to let it go",
       "robot_charge_held_unfit": "The robot needs charging (battery {{battery}}%) but no charger fits it — it lacks a charge contactor or the PIO module the chargers' protocol asks for. Fit it or correct the roster. The alarm rises as the battery falls",
       "robot_charge_held_unfit_dock": "The robot needs charging (battery {{battery}}%) but no charger fits it — it is fitted for them, but its model cannot drive into and out of any charger's dock. Check the postures the chargers' entry and back links are drawn with against how the robot drives. The alarm rises as the battery falls",
@@ -348,6 +350,68 @@
     "subject": {
       "fleet": "Fleet",
       "order": "Order {{order}}"
+    },
+    "chargeFailReason": {
+      "cancelled": {
+        "what": "the fleet or a person stopped the charge early",
+        "check": "check the record of who stopped it and why"
+      },
+      "emergency_stop": {
+        "what": "an emergency stop ended the charge",
+        "check": "find why the emergency stop was raised and release it"
+      },
+      "path_refused": {
+        "what": "the robot did not take the path to the charger",
+        "check": "check its state and alarms"
+      },
+      "path_failed": {
+        "what": "the robot did not reach the charger",
+        "check": "check whether the way to the charger is blocked"
+      },
+      "path_dropped": {
+        "what": "the path to the charger was cut short (an emergency stop, say)",
+        "check": "check the robot's emergency stop and alarms"
+      },
+      "no_route": {
+        "what": "no route reaches the charger",
+        "check": "check the charger's entry node and any blocked zone or disabled link"
+      },
+      "soc_not_rising": {
+        "what": "the charge did not rise for 10 minutes while charging",
+        "check": "check the charger's output, the contacts and the battery"
+      },
+      "handshake_no_signal": {
+        "what": "a handshake step with the charger timed out with no signal from it",
+        "check": "check the charger's power and its communication link"
+      },
+      "handshake_equipment_delay": {
+        "what": "the charger is signalling but does not answer",
+        "check": "check the charger's state and its protocol settings"
+      },
+      "handshake_pose_tolerance": {
+        "what": "the docking pose is outside its tolerance",
+        "check": "check the dock's position and the robot's localization"
+      },
+      "handshake_interlock": {
+        "what": "the charger raised its error line",
+        "check": "check and reset the charger's error on the spot"
+      },
+      "handshake_robot_action": {
+        "what": "the robot could not drive or work its device",
+        "check": "check the robot's alarms and drive"
+      },
+      "handshake": {
+        "what": "the handshake with the charger failed ({{detail}})",
+        "check": "check the charger and its protocol settings"
+      },
+      "charger_setup": {
+        "what": "the charger's protocol or dock setup is wrong",
+        "check": "check the charger's protocol and dock settings"
+      },
+      "unknown": {
+        "what": "{{detail}}",
+        "check": "check whether the drive, the docking or the handshake with the charger failed, and the charger"
+      }
     }
   },
   "stats": {
@@ -504,6 +568,31 @@
     "showAlarm": "Show in alarms",
     "chip": "Self-check",
     "chipTip": "Self-check running — see the robot popup"
+  },
+  "link": {
+    "title": "Wireless link",
+    "medium": {
+      "wifi": "Wi-Fi",
+      "cellular": "Cellular",
+      "unknown": "Unknown medium"
+    },
+    "signal": "Signal",
+    "signalWifi": "Signal strength from the access point (RSSI)",
+    "signalCellular": "Signal strength from the cell (RSRP)",
+    "quality": "Quality",
+    "qualityWifi": "Signal over noise (SNR)",
+    "qualityCellular": "Signal over interference and noise (SINR)",
+    "rsrq": "Received quality",
+    "rsrqHint": "Received quality of the cell's signal (RSRQ)",
+    "channel": "Channel",
+    "channelHint": "The Wi-Fi channel it is on",
+    "band": "Band",
+    "bandHint": "The cellular band it is on",
+    "errors": "Retries · failures",
+    "errorsValue": "{{retries}} · {{failures}}",
+    "movesWifi": "Access point moves",
+    "movesCellular": "Cell moves",
+    "sinceBoot": "Counted since the robot started"
   },
   "world": {
     "reserved": "World swap pending",

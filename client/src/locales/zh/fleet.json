@@ -185,6 +185,7 @@
       "BMS_CALIBRATION_INVALID": "BMS 校准无效",
       "CHARGE_SOC_STAGNANT": "充电中电量未上升",
       "CHARGE_NO_CURRENT": "充电中没有充电电流",
+      "CHARGE_SOC_AHEAD": "电量（SoC）的上升超前于流入的电流 — 电量读数不可信（充电继续）",
       "BMS_CHARGE_OVERCURRENT_WARNING": "充电电流接近切断上限",
       "BMS_CELL_IMBALANCE_WARNING": "电芯电压差接近不均衡切断阈值",
       "SAFETY_FIELD_WARNING_1": "安全警告区域 1（最近）内有物体，机器人降速",
@@ -314,8 +315,9 @@
       "robot_charge_held_laden": "机器人需要充电（电量 {{battery}}%），但正载有货物，因此不派往充电桩 — 请下发指定该机器人的卸货订单，或将货物取下。电量继续下降时报警等级会升高；卸空后会自动前往充电",
       "robot_charge_stopped": "机器人按自身安全策略在充电桩 {{charger}} 停止了充电 — 请检查其电池报警和充电桩。{{wait_s}} 秒后会再次派去充电，优先换一个充电桩；若再次停止，等待时间加倍。机器人充满后自动解除",
       "robot_charge_stopped_held": "机器人按自身安全策略在充电桩 {{charger}} 停止了充电，且停在其自身不接任务的报警上 — 请到现场检查其电池报警和充电桩并复位。其报警解除后会再次派去充电，优先换一个充电桩。机器人充满后自动解除",
-      "robot_charge_failed": "机器人在充电桩 {{charger}} 充电失败（原因 {{reason}}）— 请检查是行驶、对接还是与充电桩的信号交互失败，并检查充电桩。{{wait_s}} 秒后会再次派去充电，优先换一个充电桩；若再次失败，等待时间加倍。机器人充满后自动解除",
-      "robot_charge_failed_held": "机器人在充电桩 {{charger}} 充电失败（原因 {{reason}}），且停在其自身不接任务的报警上 — 请到现场检查其报警和充电桩并复位。其报警解除后会再次派去充电，优先换一个充电桩。机器人充满后自动解除",
+      "robot_charge_failed": "机器人在充电桩 {{charger}} 充电失败：{{reason}} — {{reason_check}}。{{wait_s}} 秒后会再次派去充电，优先换一个充电桩；若再次失败，等待时间加倍。机器人充满后自动解除",
+      "robot_charge_failed_held": "机器人在充电桩 {{charger}} 充电失败（{{reason}}），且停在其自身不接任务的报警上 — 请到现场检查其报警和充电桩并复位。其报警解除后会再次派去充电，优先换一个充电桩。机器人充满后自动解除",
+      "robot_charge_soc_jump": "机器人在充电桩 {{charger}} 充电时，电量在 {{within_s}} 秒内从 {{from_pct}}% 升到 {{to_pct}}% — 超出充电桩能达到的速度，电量读数不可信。请检查其电池管理系统（BMS）。充电继续；机器人下次充到目标电量后自动解除",
       "robot_pulled_off_charger": "机器人在触点接合时被从充电桩 {{charger}} 拉走 — 移动充电桩上的机器人前，请先退出自动模式并等待充电桩松开",
       "robot_charge_held_unfit": "机器人需要充电（电量 {{battery}}%），但没有适合它的充电桩 — 它缺少充电接触器或充电桩协议所需的 PIO 模块。请加装或更正名册。电量继续下降时报警等级会升高",
       "robot_charge_held_unfit_dock": "机器人需要充电（电量 {{battery}}%），但没有适合它的充电桩 — 它的装备符合要求，但该机型无法驶入并驶出任何充电桩的停靠位。请核对充电桩进入链路与返回链路所画的姿态以及机器人的行驶方式。电量继续下降时报警等级会升高",
@@ -348,6 +350,68 @@
     "subject": {
       "fleet": "管控",
       "order": "订单 {{order}}"
+    },
+    "chargeFailReason": {
+      "cancelled": {
+        "what": "管控或人员提前停止了充电",
+        "check": "请查看记录，确认是谁、为何停止"
+      },
+      "emergency_stop": {
+        "what": "急停结束了充电",
+        "check": "请查明急停原因并解除"
+      },
+      "path_refused": {
+        "what": "机器人未接受去充电桩的路径",
+        "check": "请检查其状态和报警"
+      },
+      "path_failed": {
+        "what": "机器人未能到达充电桩",
+        "check": "请检查去充电桩的路是否被堵"
+      },
+      "path_dropped": {
+        "what": "去充电桩的路径中断（如急停）",
+        "check": "请检查机器人的急停和报警"
+      },
+      "no_route": {
+        "what": "没有到达充电桩的路线",
+        "check": "请检查充电桩的进入节点以及被封锁的区域、停用的链路"
+      },
+      "soc_not_rising": {
+        "what": "充电中 10 分钟电量未上升",
+        "check": "请检查充电桩输出、触点和电池"
+      },
+      "handshake_no_signal": {
+        "what": "与充电桩的信号交互步骤超时（设备无信号）",
+        "check": "请检查充电桩电源和通信连接"
+      },
+      "handshake_equipment_delay": {
+        "what": "充电桩在发信号但不应答",
+        "check": "请检查充电桩状态和协议设置"
+      },
+      "handshake_pose_tolerance": {
+        "what": "对接位置超出允许误差",
+        "check": "请检查充电坞位置和机器人的定位"
+      },
+      "handshake_interlock": {
+        "what": "充电桩发出了错误信号",
+        "check": "请到现场检查并复位充电桩的错误"
+      },
+      "handshake_robot_action": {
+        "what": "机器人无法行驶或执行装置动作",
+        "check": "请检查机器人的报警和驱动"
+      },
+      "handshake": {
+        "what": "与充电桩的信号交互失败（{{detail}}）",
+        "check": "请检查充电桩及其协议设置"
+      },
+      "charger_setup": {
+        "what": "充电桩的协议或充电坞设置有误",
+        "check": "请检查充电桩的协议和充电坞设置"
+      },
+      "unknown": {
+        "what": "{{detail}}",
+        "check": "请检查是行驶、对接还是与充电桩的信号交互失败，并检查充电桩"
+      }
     }
   },
   "stats": {
@@ -504,6 +568,31 @@
     "showAlarm": "在报警页查看",
     "chip": "自检中",
     "chipTip": "自检进行中 — 在机器人弹窗中查看步骤"
+  },
+  "link": {
+    "title": "无线链路",
+    "medium": {
+      "wifi": "Wi-Fi",
+      "cellular": "蜂窝",
+      "unknown": "未知介质"
+    },
+    "signal": "信号强度",
+    "signalWifi": "来自接入点的信号强度（RSSI）",
+    "signalCellular": "来自基站的信号强度（RSRP）",
+    "quality": "信号质量",
+    "qualityWifi": "信噪比（SNR）",
+    "qualityCellular": "信号与干扰加噪声比（SINR）",
+    "rsrq": "接收质量",
+    "rsrqHint": "基站信号的接收质量（RSRQ）",
+    "channel": "信道",
+    "channelHint": "所连接的 Wi-Fi 信道",
+    "band": "频段",
+    "bandHint": "所连接的蜂窝频段",
+    "errors": "重试 · 失败",
+    "errorsValue": "{{retries}} · {{failures}}",
+    "movesWifi": "接入点切换",
+    "movesCellular": "小区切换",
+    "sinceBoot": "机器人启动以来的累计次数"
   },
   "world": {
     "reserved": "世界替换等待",
