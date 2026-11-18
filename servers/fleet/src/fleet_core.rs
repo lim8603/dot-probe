@@ -4778,6 +4778,9 @@ pub struct FleetCore {
     /// while it was not heard, held until it is heard and no longer runs that
     /// route's task.
     unheard_ways: HashMap<Uuid, UnheardWay>,
+    /// Work whose dispatch had no answer, each with the robot it went to: held
+    /// for that robot, and the robot for it, until the robot is heard.
+    unanswered: HashMap<Uuid, Uuid>,
     /// Where each robot is on the network this tick, for the drive shadow:
     /// empty until the world's link stretch table is in. See ADR-103.
     robot_places: HashMap<Uuid, crate::drive_shadow::RobotPlaces>,
@@ -5181,6 +5184,7 @@ impl FleetCore {
             releases: HashMap::new(),
             unheard: HashSet::new(),
             unheard_ways: HashMap::new(),
+            unanswered: HashMap::new(),
             robot_places: HashMap::new(),
             spots: HashMap::new(),
             shadow_held: HashMap::new(),
@@ -9794,6 +9798,7 @@ impl FleetCore {
         let lap = Lap::start(self.tick_times.as_ref());
         let part = Lap::start(self.tick_times.as_ref());
         self.keep_unheard_ways(inputs);
+        self.settle_unanswered(inputs);
         // Handovers are answered even while the clock is paused: a robot that
         // connects then still learns the fleet's state, and why it is given no
         // work.
@@ -16618,6 +16623,7 @@ impl FleetCore {
             for task_id in mission.dag().ready_tasks(&completed) {
                 if let Some(task) = mission.dag().task(task_id)
                     && task.state() == TaskState::Pending
+                    && !self.unanswered.contains_key(&task.id().as_uuid())
                 {
                     let mut required = task.required_capabilities().to_vec();
                     for cap in &rest {
@@ -17015,6 +17021,53 @@ impl FleetCore {
         });
     }
 
+    /// Holds work whose dispatch to `robot_id` had no answer for that robot,
+    /// with the route taken for it, until the robot is heard (see
+    /// [`Self::settle_unanswered`]). No answer is no word either way: the
+    /// dispatch may have reached the robot with only its answer lost, and work
+    /// given to another would then run twice. Anything but a pending mission
+    /// task — a charge, a park or wait move, one already settled — is not taken,
+    /// as before: those are sent again by what made them.
+    pub fn dispatch_unanswered(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        if self
+            .find_task(task_uuid)
+            .is_none_or(|task| task.state() != TaskState::Pending)
+        {
+            self.dispatch_not_taken(task_uuid, robot_id);
+            return;
+        }
+        tracing::warn!(task = %task_uuid, robot = %robot_id, "no answer to a dispatch: held for the robot until it is heard");
+        self.unanswered.insert(task_uuid, robot_id);
+    }
+
+    /// Settles each dispatch [held](Self::dispatch_unanswered) for want of an
+    /// answer once its robot is heard: a robot that says it runs the work took
+    /// it; one that does not, did not, and the work is offered again. A robot
+    /// still not heard keeps it. A robot no longer listed was taken off the
+    /// site: its work is offered again.
+    fn settle_unanswered(&mut self, inputs: &[RobotInput]) {
+        let heard: Vec<(Uuid, Uuid, bool)> = self
+            .unanswered
+            .iter()
+            .filter_map(|(task, robot)| {
+                let Some(input) = inputs.iter().find(|i| i.robot_id == *robot) else {
+                    return Some((*task, *robot, false));
+                };
+                let runs =
+                    input.reported_executing == Some(*task) || input.reported_task == Some(*task);
+                (!input.silent).then_some((*task, *robot, runs))
+            })
+            .collect();
+        for (task, robot, runs) in heard {
+            self.unanswered.remove(&task);
+            if runs {
+                self.confirm_dispatch(task, robot);
+            } else {
+                self.dispatch_not_taken(task, robot);
+            }
+        }
+    }
+
     /// Drop a robot's stored route and traffic-gating state when its task resolves.
     ///
     /// A robot not heard from keeps the way it was let drive (see
@@ -17102,6 +17155,10 @@ impl FleetCore {
                     && (waiting || !self.wait_moves.contains_key(&input.robot_id))
                     && !locked.contains(&input.robot_id)
                     && !self.has_work_out(input.robot_id)
+                    && !self
+                        .unanswered
+                        .values()
+                        .any(|robot| *robot == input.robot_id)
                     && !self.needs_charging(input)
                     && self.robot_in_service(input)
                     && self.takes_work(input.robot_id)
@@ -18676,6 +18733,60 @@ pub(crate) mod tests {
             core.route_of(robot),
             Some(route.as_slice()),
             "another task's route"
+        );
+    }
+
+    /// Work whose dispatch had no answer is held for its robot until the robot
+    /// is heard: it may have taken it with the answer lost, and given to
+    /// another the work would run twice. Heard on it, the robot took it; heard
+    /// off it, it did not, and the work goes out again.
+    #[test]
+    fn work_a_dispatch_had_no_answer_for_waits_for_its_robot_to_be_heard() {
+        let robot = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let scene = || {
+            let mut core = core_with_world();
+            let (mission, task) = nav_mission_to("B");
+            core.submit_mission(mission).unwrap();
+            let d = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+            assert!(
+                d.dispatches
+                    .iter()
+                    .any(|d| d.task_uuid == task && d.robot_id == robot)
+            );
+            core.dispatch_unanswered(task, robot);
+            core.finish_tick();
+            (core, task)
+        };
+
+        let (mut core, task) = scene();
+        let silent = RobotInput {
+            silent: true,
+            ..input(robot, 0.0, 0.0, false)
+        };
+        let d = core.begin_tick(&[silent, input(other, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches.iter().all(|d| d.task_uuid != task),
+            "held for it: {:?}",
+            d.dispatches
+        );
+        core.finish_tick();
+        let on_it = RobotInput {
+            reported_task: Some(task),
+            reported_executing: Some(task),
+            ..input(robot, 0.0, 0.0, false)
+        };
+        let d = core.begin_tick(&[on_it, input(other, 0.0, 0.0, true)]);
+        assert!(d.dispatches.iter().all(|d| d.task_uuid != task));
+        assert_eq!(core.task_robot.get(&task), Some(&robot), "it took it");
+        core.finish_tick();
+
+        let (mut core, task) = scene();
+        let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), input(other, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches.iter().any(|d| d.task_uuid == task),
+            "off it: out again {:?}",
+            d.dispatches
         );
     }
 

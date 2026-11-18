@@ -3210,9 +3210,12 @@ impl FleetRuntime {
     }
 
     /// Hands the core a robot's answer to a dispatch: it confirms work the robot
-    /// accepted and paces work it refused. No answer (the adapter could not be
-    /// asked), or one the fleet does not know, leaves the work to be offered
-    /// again. Returns whether it was accepted.
+    /// accepted and paces work it refused. No answer (none came in the
+    /// adapter's bound, or the adapter could not be asked) holds the work for
+    /// the robot until it is heard ([`FleetCore::dispatch_unanswered`]): the
+    /// dispatch may have reached it. Returns whether it was accepted.
+    ///
+    /// [`FleetCore::dispatch_unanswered`]: crate::fleet_core::FleetCore::dispatch_unanswered
     fn take_answer(&mut self, task: Uuid, robot: Uuid, answer: Option<AdapterAck>) -> bool {
         match answer {
             Some(AdapterAck::Accepted) => {
@@ -3223,7 +3226,12 @@ impl FleetRuntime {
                 self.core.refuse_dispatch(task, robot, &reason);
                 false
             }
-            _ => {
+            None => {
+                self.core.dispatch_unanswered(task, robot);
+                false
+            }
+            // An answer the fleet does not know: offered again.
+            Some(_) => {
                 self.core.dispatch_not_taken(task, robot);
                 false
             }
