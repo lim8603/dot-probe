@@ -11,13 +11,13 @@ import {
 import { Add as AddIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as ArrowUpwardIcon, DeleteOutline as DeleteOutlineIcon } from '../../components/icons';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
-import { fs } from '../../theme/tokens';
 import {
   type SkeletonStep,
   type StepKind,
   isStepValid,
   targetHasEmptyPlaceholder,
 } from './jobTemplateMeta';
+import CountChip from '../../components/CountChip';
 
 export interface PackOption {
   id: string;
@@ -75,12 +75,7 @@ export default function MissionSkeletonEditor({ steps, onChange, packs, showErro
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
         <Typography variant="subtitle2">{t('jobTemplates.steps.title')}</Typography>
-        <Chip
-          label={steps.length}
-          color="primary"
-          variant="outlined"
-          sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
-        />
+        <CountChip count={steps.length} />
         <Box sx={{ flex: 1 }} />
         <Button variant="outlined" color="inherit" startIcon={<AddIcon />} onClick={addStep}>
           {t('jobTemplates.steps.add')}

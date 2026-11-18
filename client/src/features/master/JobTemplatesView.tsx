@@ -39,6 +39,7 @@ import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
 import { SearchField } from '../../components/master/FilterField';
+import CountChip from '../../components/CountChip';
 
 type JobTemplate = components['schemas']['JobTemplate'];
 type UpsertJobTemplate = components['schemas']['UpsertJobTemplate'];
@@ -510,12 +511,7 @@ export default function JobTemplatesView() {
                       {/* The step count is the badge next to the title. */}
                       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.25 }}>
                         <Typography variant="subtitle2">{t('jobTemplates.steps.title')}</Typography>
-                        <Chip
-                          label={current.steps.length}
-                          color="primary"
-                          variant="outlined"
-                          sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
-                        />
+                        <CountChip count={current.steps.length} />
                       </Stack>
                       <MissionSkeletonChain key={selected.id} steps={current.steps} packNameById={packNameById} />
                     </Box>

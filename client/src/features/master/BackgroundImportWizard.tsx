@@ -411,7 +411,7 @@ export default function BackgroundImportWizard({
 
   const fileSummary = analysis && (
     <>
-      <Chip label={analysis.source_format} color="primary" variant="outlined" />
+      <Chip label={analysis.source_format} />
       <Chip label={formatFileSize(analysis.source_size_bytes)} />
       {!isRaster && (
         <Chip

@@ -14,6 +14,7 @@ import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
 import { STEP_CATEGORIES, categoryChipColor, stepCategoryOf, type InstructionEditStep } from './workInstructionMeta';
 import { fs } from '../../theme/tokens';
+import CountChip from '../../components/CountChip';
 
 interface Props {
   steps: InstructionEditStep[];
@@ -65,12 +66,7 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
         <Typography variant="subtitle2">{t('workInstructions.steps.title')}</Typography>
-        <Chip
-          label={steps.length}
-          color="primary"
-          variant="outlined"
-          sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
-        />
+        <CountChip count={steps.length} />
         <Box sx={{ flex: 1 }} />
         <Button variant="outlined" color="inherit" startIcon={<AddIcon />} onClick={addStep}>
           {t('workInstructions.steps.add')}

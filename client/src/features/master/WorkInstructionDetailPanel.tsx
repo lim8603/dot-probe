@@ -25,6 +25,7 @@ import {
 } from './workInstructionMeta';
 import { fs } from '../../theme/tokens';
 import { formatDateTime } from '../../lib/dateFormat';
+import CountChip from '../../components/CountChip';
 
 type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
 type InstructionStep = components['schemas']['InstructionStep'];
@@ -368,12 +369,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
                 {/* The step count is a badge next to the title. */}
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                   <Typography variant="subtitle2">{t('workInstructions.steps.title')}</Typography>
-                  <Chip
-                    label={detail.steps.length}
-                    color="primary"
-                    variant="outlined"
-                    sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
-                  />
+                  <CountChip count={detail.steps.length} />
                 </Stack>
                 <StepReadList steps={detail.steps} />
                 {!canWrite && (
