@@ -96,6 +96,7 @@ const SHOTS: Shot[] = [
     steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-001")', '[data-popup-follow]'],
   },
   { id: 'fleet-map-options', group: 'fleet', path: '/fleet', fleet: true, press: '[aria-label="표시 옵션"]' },
+  { id: 'fleet-settings', group: 'fleet', path: '/fleet', fleet: true, press: '[data-fleet-settings]' },
   // The same fleet view on the screen held beside a robot.
   { id: 'robot-screen-fleet', group: 'fleet', path: '/fleet', fleet: true, robotScreen: true },
   {
