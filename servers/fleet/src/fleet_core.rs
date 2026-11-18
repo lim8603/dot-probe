@@ -1337,6 +1337,12 @@ impl WorldContext {
     /// as [`Self::start_toward`] chooses that node: read off `back`, the times
     /// to the goal ([`Self::costs_back`]), except from a node inside a zone
     /// routes keep out of, which is routed. `None` where there is no way there.
+    ///
+    /// `back` is searched for robots outside every such zone, so it holds no
+    /// way on from a node inside one. A robot on a link to such a node is
+    /// routed from the link as [`Self::start_toward`] and the plan route it:
+    /// read from the node alone, it would lose the rest of the link at its own
+    /// speed, the wait at the node and the turn there.
     fn cost_from(
         &self,
         exits: &[Exit],
@@ -1352,15 +1358,27 @@ impl WorldContext {
                 // on and meets what stands there, as one passing it does.
                 if self.costing.times.by_time
                     && let Some(from) = from.as_deref()
-                    && let Some(cost) = self.graph.time_from_link(
+                {
+                    if let Some(cost) = self.graph.time_from_link(
                         &back.legs,
                         (from, node),
                         *lead,
                         &travel,
                         &back.busy.seconds,
-                    )
-                {
-                    return Some(cost);
+                    ) {
+                        return Some(cost);
+                    }
+                    if node != goal && self.kept_out(node, false) {
+                        let busy = &self.costing.busy.seconds;
+                        let to_end =
+                            self.graph
+                                .time_to_far_end((from, node), *lead, &travel, busy)?;
+                        let on = self
+                            .quickest_route_arriving((from, node), goal, reach)
+                            .ok()?
+                            .total_cost;
+                        return Some(to_end + on);
+                    }
                 }
                 let cost = if node == goal {
                     0.0
@@ -12134,10 +12152,13 @@ impl FleetCore {
         world.node_pairs.refresh(&world.graph, outlines);
     }
 
-    /// Reads where each robot that reports its place is on the network this
-    /// tick, for the drive shadow: its body, the way it was let on, and the
-    /// way it covers before it stands. None until the world's link stretch
-    /// table is in. See ADR-103.
+    /// Reads where each localized robot is on the network this tick, for the
+    /// drive shadow: its body, the way it was let on, and the way it covers
+    /// before it stands. None until the world's link stretch table is in.
+    ///
+    /// A robot gone silent is placed where it was last heard: losing word of
+    /// it is no word that it moved, and dropping its body would read the way
+    /// it stands on as clear. See ADR-103.
     fn place_robots(&mut self, inputs: &[RobotInput], progress: &HashMap<Uuid, RouteProgress>) {
         let lap = Lap::start(self.tick_times.as_ref());
         let mut placed = HashMap::new();
@@ -12147,7 +12168,7 @@ impl FleetCore {
                 reason = "a latency of a few hundred ms is exact in f64"
             )]
             let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
-            for input in inputs.iter().filter(|i| i.localized && !i.silent) {
+            for input in inputs.iter().filter(|i| i.localized) {
                 let robot = input.robot_id;
                 let released = drives_by_release(input);
                 let along = match (self.routes.get(&robot), progress.get(&robot)) {
@@ -12213,9 +12234,10 @@ impl FleetCore {
     /// on past it. One come to stand there after the way was let on, put there
     /// or come off the network, is in its way all the same; read from these
     /// holds, it is found on the way as the holds would have found it then.
+    /// One gone silent stands where it was last heard, as node holds read it.
     fn standing_at_nodes(&self, world: &WorldContext, inputs: &[RobotInput]) -> NodeHolds {
         let mut standing = NodeHolds::of(world, inputs);
-        for input in inputs.iter().filter(|i| i.localized && !i.silent) {
+        for input in inputs.iter().filter(|i| i.localized) {
             if let Some(node) = self.spot_of(input, world).node.as_deref() {
                 standing.take(node, input.robot_id);
             }
@@ -12231,8 +12253,10 @@ impl FleetCore {
     /// a shadow wait, and is resumed once no body stands on the way it was let
     /// on, not once its shadow is clear: paused, it has almost none, and would
     /// set off into the body again. Two paused for each other stand under
-    /// [`SHADOW_HEAD_ON_CODE`]. With no link stretch table every robot this
-    /// paused is resumed: nothing judges it. See ADR-103.
+    /// [`SHADOW_HEAD_ON_CODE`]. A robot gone silent is not judged: the pause
+    /// it holds stands as it was, neither sent again nor let go, until it is
+    /// heard. With no link stretch table every robot this paused is resumed:
+    /// nothing judges it. See ADR-103.
     fn pause_shadowed(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut hit: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
         if let Some(world) = self.world.as_ref().filter(|world| world.shadow.ready()) {
@@ -12261,6 +12285,12 @@ impl FleetCore {
             };
             for input in inputs.iter().filter(|i| drives_by_release(i)) {
                 let robot = input.robot_id;
+                if input.silent {
+                    if let Some(near) = self.shadow_paused.get(&robot) {
+                        hit.insert(robot, near.clone());
+                    }
+                    continue;
+                }
                 let Some(at) = self.robot_places.get(&robot) else {
                     continue;
                 };
@@ -12291,12 +12321,24 @@ impl FleetCore {
                 }
             }
         }
+        self.hold_shadowed(hit, inputs)
+    }
+
+    /// Pauses each robot of `hit` for the robots it was paused for, records
+    /// that it waits for them short of its next node, and resumes each robot
+    /// the shadow paused that `hit` no longer holds, unless a zone holds it.
+    /// A silent robot is sent nothing: its pause stands as it was.
+    fn hold_shadowed(
+        &mut self,
+        hit: BTreeMap<Uuid, Vec<Uuid>>,
+        inputs: &[RobotInput],
+    ) -> Vec<InterruptIntent> {
         let mut out = Vec::new();
         for (robot, near) in &hit {
             let Some(input) = inputs.iter().find(|i| i.robot_id == *robot) else {
                 continue;
             };
-            if !self.shadow_paused.contains_key(robot) || !input.paused {
+            if !input.silent && (!self.shadow_paused.contains_key(robot) || !input.paused) {
                 out.push(InterruptIntent {
                     robot_id: *robot,
                     interrupt: Interrupt::Pause,
@@ -19517,6 +19559,75 @@ pub(crate) mod tests {
         assert_eq!(d.dispatches[0].robot_id, near, "the robot at M");
     }
 
+    /// A robot on `A` (0, 0) → `B` (10, 0), limited to 0.2 m/s, inside a zone
+    /// routes keep out of round both, is estimated for the work at `G`
+    /// (10, 10) as it is planned: the rest of the slow link, the turn at `B`
+    /// and the way on. So estimated, a robot at `F` (40, 10) outside the zone
+    /// is the quicker and takes the work. A restricted and a safety zone
+    /// alike. See ADR-109.
+    #[test]
+    fn a_link_start_inside_a_zone_kept_out_of_is_estimated_as_it_is_planned() {
+        for tag in [ZoneTaxonomy::Restricted, ZoneTaxonomy::Safety] {
+            let nodes = vec![
+                node("A", 0.0, 0.0),
+                node("B", 10.0, 0.0),
+                node("G", 10.0, 10.0),
+                node("F", 40.0, 10.0),
+            ];
+            let links = [
+                RouteLink {
+                    speed_limit: Some(0.2),
+                    ..link("AB", "A", "B")
+                },
+                link("BG", "B", "G"),
+                link("FG", "F", "G"),
+            ];
+            let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+            let zone = Zone {
+                polygon: Polygon::new(vec![[-1.0, -1.0], [11.0, -1.0], [11.0, 1.0], [-1.0, 1.0]]),
+                tags: vec![tag],
+                ..square_zone("K", 0.0, 0.0)
+            };
+            let mut core = FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(graph.clone())),
+                Box::new(BasicTrafficManager::new()),
+            )
+            .with_world(graph, vec![zone]);
+            core.set_drive_times(GradeTimes {
+                by_time: true,
+                ..GradeTimes::default()
+            });
+            let r = input(Uuid::new_v4(), 5.0, 0.0, true);
+            let s = input(Uuid::new_v4(), 40.0, 10.0, true);
+            {
+                let world = core.world.as_ref().expect("a world");
+                let reach = Reach::of(&r);
+                let back = world.costs_back("G", world.closed_toward("G", &reach), &reach);
+                let exits = world.exits(&r, Bound::To("G"));
+                let estimated = world.cost_from(&exits, "G", &reach, &back).expect("a way");
+                let travel = world.travel(&reach);
+                let planned = world
+                    .graph
+                    .time_to_far_end(("A", "B"), 5.0, &travel, &world.costing.busy.seconds)
+                    .expect("a link")
+                    + world
+                        .quickest_route_arriving(("A", "B"), "G", &reach)
+                        .expect("a route")
+                        .total_cost;
+                assert!(
+                    (estimated - planned).abs() < 1e-6,
+                    "{tag:?}: estimated {estimated}, planned {planned}"
+                );
+            }
+            let (mission, _) = nav_mission_to("G");
+            core.submit_mission(mission).unwrap();
+            let d = core.begin_tick(&[r, s.clone()]);
+            assert_eq!(d.dispatches.len(), 1, "{tag:?}: {d:?}");
+            assert_eq!(d.dispatches[0].robot_id, s.robot_id, "{tag:?}");
+        }
+    }
+
     /// Work goes to the robot that gets there soonest, not the one nearest by
     /// route: the robot at `M` is 10 m from `B` along a link limited to
     /// 0.2 m/s, the one at `F` 30 m at full speed. See ADR-109.
@@ -21299,6 +21410,80 @@ pub(crate) mod tests {
         };
         let d = core.begin_tick(&inputs);
         assert!(!sent_to(&d, b, &Interrupt::Pause), "{:?}", d.interrupts);
+    }
+
+    /// A body that goes silent where it stands, on a link or at a node, still
+    /// stands there for the drive shadow: losing word of it is no word that it
+    /// moved off the way. The robot paused for it stays paused until a fresh
+    /// report puts the body off the way.
+    #[test]
+    fn a_body_that_goes_silent_does_not_let_a_shadow_paused_robot_go() {
+        let silence = |inputs: &mut Vec<RobotInput>| {
+            inputs[1].paused = true;
+            inputs[1].drive.speed = 0.0;
+            inputs[0].silent = true;
+            inputs[0].available = false;
+        };
+
+        let (mut core, [a, b], mut inputs) = standing_across(-1.5);
+        assert!(sent_to(&core.begin_tick(&inputs), b, &Interrupt::Pause));
+        core.finish_tick();
+        silence(&mut inputs);
+        let held = core.begin_tick(&inputs);
+        assert!(!sent_to(&held, b, &Interrupt::Resume), "{held:?}");
+        assert_eq!(core.shadow_paused[&b], [a]);
+        core.finish_tick();
+        inputs[0].silent = false;
+        inputs[0].available = true;
+        inputs[0].position = (18.0, 0.0);
+        let clear = core.begin_tick(&inputs);
+        assert!(sent_to(&clear, b, &Interrupt::Resume), "{clear:?}");
+
+        let (mut core, [a, b], mut inputs) = crossing_with(
+            -1.5,
+            false,
+            vec![node("C", 10.0, 0.0), node("C1", 14.0, 4.0)],
+            vec![link("C-out", "C", "C1")],
+        );
+        core.clear_route(a);
+        core.wait_moves.remove(&a);
+        inputs[0] = RobotInput {
+            footprint: inputs[0].footprint,
+            ..input(a, 10.0, 0.0, true)
+        };
+        assert!(sent_to(&core.begin_tick(&inputs), b, &Interrupt::Pause));
+        core.finish_tick();
+        silence(&mut inputs);
+        let held = core.begin_tick(&inputs);
+        assert!(
+            !sent_to(&held, b, &Interrupt::Resume),
+            "at a node: {held:?}"
+        );
+        assert_eq!(core.shadow_paused[&b], [a]);
+    }
+
+    /// A robot the drive shadow paused that goes silent itself is neither
+    /// resumed nor judged again while it is not heard: its pause stands as it
+    /// was. Heard again with the body still on its way, it stays paused.
+    #[test]
+    fn a_shadow_paused_robot_that_goes_silent_is_not_resumed() {
+        let (mut core, [a, b], mut inputs) = standing_across(-1.5);
+        assert!(sent_to(&core.begin_tick(&inputs), b, &Interrupt::Pause));
+        core.finish_tick();
+        inputs[1].paused = true;
+        inputs[1].drive.speed = 0.0;
+        inputs[1].silent = true;
+        inputs[1].available = false;
+        let d = core.begin_tick(&inputs);
+        core.finish_tick();
+        assert!(!sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+        assert_eq!(core.shadow_paused[&b], [a]);
+
+        inputs[1].silent = false;
+        inputs[1].available = true;
+        let d = core.begin_tick(&inputs);
+        assert!(!sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+        assert_eq!(core.shadow_paused[&b], [a]);
     }
 
     /// A robot that halts as it comes within a node's arrival radius stands
